@@ -915,10 +915,12 @@ mod tests {
     /// break, not an additive field.
     #[test]
     fn splitting_selection_from_consumption_bumped_the_schema() {
-        assert!(
-            SCHEMA_VERSION >= 2,
-            "the consumed/unconsumed split changes what `selected` means"
-        );
+        const {
+            assert!(
+                SCHEMA_VERSION >= 2,
+                "the consumed/unconsumed split changes what `selected` means"
+            );
+        }
     }
 
     /// Every analysis must render a distinct `analysis` key: the census keys

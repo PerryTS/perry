@@ -22,7 +22,7 @@ use crate::lower_types::extract_ts_type_with_ctx;
 use crate::types::Type;
 
 use super::lower_expr::{lower_chain_reference_call, parenthesized_chain_member};
-use super::{LoweringContext, lower_expr};
+use super::{FuncDefaults, LoweringContext, lower_expr};
 
 /// A remaining qualified name does not establish an Array receiver.
 fn is_qualified_type_name(name: &str) -> bool {
@@ -242,7 +242,7 @@ pub(crate) enum SuperCallHome {
     /// parent of the class that holds the call.
     Class(String),
     /// The home object by value, and the key evaluated at the call.
-    Object(Expr),
+    Object(Box<Expr>),
 }
 
 /// The member lookup of a super call here, or `None` where no home object is
@@ -252,7 +252,7 @@ pub(crate) fn super_call_home(
     prop: &ast::SuperProp,
 ) -> Option<SuperCallHome> {
     if let Some(home_id) = ctx.object_super_home_stack.last().copied() {
-        return Some(SuperCallHome::Object(Expr::LocalGet(home_id)));
+        return Some(SuperCallHome::Object(Box::new(Expr::LocalGet(home_id))));
     }
     let literal = match prop {
         ast::SuperProp::Ident(ident) => Some(ident.sym.to_string()),
@@ -275,7 +275,8 @@ pub(crate) fn super_call_home(
     };
     match literal {
         Some(method) => Some(SuperCallHome::Class(method)),
-        None => super::expr_misc::class_super_home(ctx).map(SuperCallHome::Object),
+        None => super::expr_misc::class_super_home(ctx)
+            .map(|home| SuperCallHome::Object(Box::new(home))),
     }
 }
 
@@ -308,7 +309,7 @@ pub(crate) fn lower_super_member_call(
                 args: positional(args),
             });
         }
-        SuperCallHome::Object(home) => Box::new(home),
+        SuperCallHome::Object(home) => home,
     };
     let key = Box::new(match &super_prop.prop {
         ast::SuperProp::Ident(ident) => Expr::String(ident.sym.to_string()),
@@ -361,6 +362,29 @@ pub(super) fn static_call_prop_name(prop: &ast::MemberProp) -> Option<&str> {
         },
         ast::MemberProp::PrivateName(_) => None,
     }
+}
+
+/// A call that `text_marks` put in.
+fn try_text_mark(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Result<Option<Expr>> {
+    if !matches!(&call.callee, ast::Callee::Expr(callee) if matches!(callee.as_ref(),
+        ast::Expr::Ident(name) if name.sym == crate::text_marks::MARK))
+    {
+        return Ok(None);
+    }
+    let args = call.args.iter().map(|arg| lower_expr(ctx, &arg.expr));
+    let args = args.collect::<Result<Vec<_>>>()?;
+    Ok(Some(Expr::Call {
+        byte_end: 0,
+        callee: Box::new(Expr::ExternFuncRef {
+            name: "js_text_mark".into(),
+            param_types: vec![Type::Any; 2],
+            return_type: Type::Any,
+        }),
+        args,
+        type_args: Vec::new(),
+        byte_offset: 0,
+        callee_text: None,
+    }))
 }
 
 /// Issue #1132 — scope the native-instance param tags that
@@ -446,6 +470,9 @@ fn lower_call_inner(
     // before the callee tail (which lowers a Member, not a Call), so it never
     // clobbers an in-flight memo for the call currently being lowered.
     ctx.prelowered_member_receiver = None;
+    if let Some(expr) = try_text_mark(ctx, call)? {
+        return Ok(expr);
+    }
     #[cfg(feature = "native-frontend-host")]
     if let Some(expr) = super::native_host::lower_call(ctx, call)? {
         return Ok(expr);
@@ -869,8 +896,12 @@ fn lower_call_inner(
             // Fill in default arguments if callee is a known function
             let mut args = args;
             if let Expr::FuncRef(func_id) = &callee_expr
-                && let Some((defaults, _param_ids, rest_idx, has_synth_args)) =
-                    ctx.lookup_func_defaults(*func_id)
+                && let Some(FuncDefaults {
+                    defaults,
+                    rest_idx,
+                    has_synthetic_arguments,
+                    ..
+                }) = ctx.lookup_func_defaults(*func_id)
             {
                 // Refs #653 followup to v0.5.789's #645 fix: stop the
                 // default-fill loop BEFORE the rest param's slot. Pushing
@@ -897,13 +928,13 @@ fn lower_call_inner(
                 // caller's actual arg count — `f()` reports
                 // `arguments.length === 2` instead of `0`. Skip the
                 // fill loop entirely for synth-args callees.
-                if has_synth_args {
+                if *has_synthetic_arguments {
                     // Skip the default-fill loop. Codegen handles the
                     // fixed-param padding and the body's default-fill
                     // statements substitute user defaults.
                 } else {
                     let num_provided = args.len();
-                    let fill_end = match rest_idx {
+                    let fill_end = match *rest_idx {
                         Some(i) => i,
                         None => defaults.len(),
                     };
@@ -928,7 +959,7 @@ fn lower_call_inner(
                     for _ in num_provided..fill_end {
                         args.push(Expr::Undefined);
                     }
-                } // end of !has_synth_args branch
+                } // end of !has_synthetic_arguments branch
             }
 
             let callee = Box::new(callee_expr);

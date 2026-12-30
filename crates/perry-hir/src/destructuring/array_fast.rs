@@ -2,21 +2,30 @@
 //! used by for-of. Only the step representation differs after the entry proof.
 use super::*;
 
+/// The locals that drive one iterator: the iterator, its `next` method and the
+/// flag that says it is exhausted.
+#[derive(Clone, Copy)]
+pub(crate) struct IteratorLocals {
+    pub(crate) iter: LocalId,
+    pub(crate) next: LocalId,
+    pub(crate) done: LocalId,
+}
+
 /// How one array pattern reaches its elements.
 pub(crate) enum ArraySource {
     /// Drive the spec iterator protocol on this expression, unguarded: the path for a source
     /// statically known not to be an array.
-    Iterator(Expr),
+    Iterator(Box<Expr>),
     /// The source admits the non-iterator arm: [`FastPlan`] carries both the
     /// runtime guard and the fast element source.
-    Guarded(FastPlan),
+    Guarded(Box<FastPlan>),
 }
 
 impl ArraySource {
     /// The initializer for the pattern's iterator local.
     pub(crate) fn iter_init(&mut self, iter_id: LocalId) -> Expr {
         match self {
-            ArraySource::Iterator(source) => Expr::GetIterator(Box::new(source.clone())),
+            ArraySource::Iterator(source) => Expr::GetIterator(source.clone()),
             ArraySource::Guarded(plan) => plan.guarded_get_iterator(iter_id),
         }
     }
@@ -54,11 +63,10 @@ impl ArraySource {
         ctx: &mut LoweringContext,
         id: LocalId,
         name: String,
-        iter: LocalId,
-        next: LocalId,
-        done: LocalId,
+        iterator: IteratorLocals,
         byte_offset: u32,
     ) -> Vec<Stmt> {
+        let IteratorLocals { iter, next, done } = iterator;
         if let Self::Iterator(_) = self {
             return vec![Stmt::Let {
                 lexical: false,

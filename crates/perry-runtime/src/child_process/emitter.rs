@@ -53,11 +53,7 @@ pub(crate) fn cp_emit(target: f64, event: &str, args: &[f64]) -> bool {
     let key = cp_listener_key(event);
     let mut i: u32 = 0;
     let mut fired = false;
-    loop {
-        let arr = match cp_array_ptr(cp_get_field(target.get_nanbox_f64(), &key)) {
-            Some(a) => a,
-            None => break,
-        };
+    while let Some(arr) = cp_array_ptr(cp_get_field(target.get_nanbox_f64(), &key)) {
         if i >= crate::array::js_array_length(arr) {
             break;
         }
@@ -735,7 +731,7 @@ fn cp_defer_stdin_finish(stream: f64) {
         js_closure_set_capture_ptr(deferred, 0, stream.get_nanbox_f64().to_bits() as i64);
     });
     deferred.with_mut_ptr(|deferred: *mut ClosureHeader| {
-        crate::timer::js_set_immediate_callback(deferred as i64);
+        crate::timer::schedule_native_immediate(deferred as i64, &[], "PIPEWRAP");
     });
 }
 

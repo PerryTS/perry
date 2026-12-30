@@ -212,15 +212,28 @@ fn constructed(hir: &Module) -> (HashSet<u32>, HashSet<u32>) {
         .collect();
     (functions, closures)
 }
+/// Where the functions of the module are found.
+#[derive(Clone, Copy)]
+pub(crate) struct FamilySources<'a> {
+    pub(crate) func_names: &'a HashMap<u32, String>,
+    pub(crate) prefix_name: &'a str,
+    pub(crate) globals: &'a HashMap<u32, String>,
+    pub(crate) closures: &'a [(u32, Expr)],
+    pub(crate) boxed: &'a HashSet<u32>,
+    pub(crate) scopes: &'a crate::scope_env::ScopeMap,
+}
+
 pub(crate) fn collect(
     hir: &Module,
     facts_constructed: &dyn crate::read_log::AskedIds,
-    func_names: &HashMap<u32, String>,
-    prefix_name: &str,
-    globals: &HashMap<u32, String>,
-    closures: &[(u32, Expr)],
-    boxed: &HashSet<u32>,
-    scopes: &crate::scope_env::ScopeMap,
+    FamilySources {
+        func_names,
+        prefix_name,
+        globals,
+        closures,
+        boxed,
+        scopes,
+    }: FamilySources<'_>,
     enabled: bool,
 ) {
     PLANS.with(|p| p.borrow_mut().clear());
@@ -544,6 +557,8 @@ pub(crate) fn run_arm(
     };
     ctx.fn_ctor_run = Some(FamilyRun {
         ok: ok.clone(),
+        // A function constructor has no class: its check is of its own layout.
+        class_id: 0,
         last_pos: pos,
         from_birth: false,
     });

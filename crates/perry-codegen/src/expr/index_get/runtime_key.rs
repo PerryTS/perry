@@ -14,6 +14,7 @@
 //! has already lowered (and rooted), and lower no user expression of their
 //! own, so there is no window for a root to span.
 
+use crate::expr::index_get::guarded_array::BoundedReadMode;
 use anyhow::Result;
 
 use crate::types::{DOUBLE, I32};
@@ -32,10 +33,19 @@ pub(super) fn lower_array_index_get_via_runtime_key(
         "0",
         idx_double,
         "0",
-        false,
         coerce_numeric_fallback,
         None,
     )
+}
+
+/// How the read may leave the fast lane, and what is known of it.
+pub(crate) struct CanonicalReadMode<'a> {
+    pub(crate) require_numeric_layout: bool,
+    pub(crate) coerce_numeric_fallback: bool,
+    pub(crate) preserve_claimed_receiver_fallback: bool,
+    pub(crate) receiver_slot: Option<&'a str>,
+    pub(crate) proven: Option<super::proven_array::Proven>,
+    pub(crate) key: Option<crate::expr::index_key::KeyFact>,
 }
 
 /// Split a dynamic numeric array key into the signed-i32 element tier and the
@@ -57,12 +67,14 @@ pub(super) fn lower_array_index_get_via_canonical_i32_split(
     arr_box: &str,
     idx_double: &str,
     index: &perry_hir::Expr,
-    require_numeric_layout: bool,
-    coerce_numeric_fallback: bool,
-    preserve_claimed_receiver_fallback: bool,
-    receiver_slot: Option<&str>,
-    proven: Option<super::proven_array::Proven>,
-    key: Option<crate::expr::index_key::KeyFact>,
+    CanonicalReadMode {
+        require_numeric_layout,
+        coerce_numeric_fallback,
+        preserve_claimed_receiver_fallback,
+        receiver_slot,
+        proven,
+        key,
+    }: CanonicalReadMode<'_>,
 ) -> Result<String> {
     // Key signs: a key the facts prove a non-negative int32 is an array
     // index at every evaluation. It takes the element tier with no
@@ -88,10 +100,12 @@ pub(super) fn lower_array_index_get_via_canonical_i32_split(
                 arr_box,
                 &idx_i32,
                 "aidx.dynamic",
-                require_numeric_layout,
-                coerce_numeric_fallback,
-                receiver_slot,
-                None,
+                BoundedReadMode {
+                    require_numeric_layout,
+                    coerce_numeric_fallback,
+                    receiver_slot,
+                    negative_exit: None,
+                },
             ),
         };
     }
@@ -141,10 +155,12 @@ pub(super) fn lower_array_index_get_via_canonical_i32_split(
             arr_box,
             &idx_i32,
             "aidx.dynamic",
-            require_numeric_layout,
-            coerce_numeric_fallback,
-            receiver_slot,
-            negative_exit.as_deref(),
+            BoundedReadMode {
+                require_numeric_layout,
+                coerce_numeric_fallback,
+                receiver_slot,
+                negative_exit: negative_exit.as_deref(),
+            },
         )?,
     };
     let element_end = ctx.block().label.clone();
@@ -185,5 +201,5 @@ pub(super) fn lower_claimable_array_string_key_get(
     arr_box: &str,
     idx_double: &str,
 ) -> String {
-    super::guarded_array::emit_read_cold(ctx, arr_box, "0", idx_double, "0", false, false, None)
+    super::guarded_array::emit_read_cold(ctx, arr_box, "0", idx_double, "0", false, None)
 }

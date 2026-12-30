@@ -54,6 +54,14 @@
 
 use super::*;
 
+/// The store that is relayed.
+pub(crate) struct RelayedStore {
+    pub(crate) key: Key,
+    pub(crate) src: NodeId,
+    pub(crate) site: SiteId,
+    pub(crate) region: NodeId,
+}
+
 impl Model {
     /// The node of a relay. The direct solve has no such node: each source's
     /// value goes from the source to the relay's targets. So the relay is
@@ -195,10 +203,12 @@ impl Model {
     pub(crate) fn store_relayed(
         &mut self,
         n: NodeId,
-        key: Key,
-        src: NodeId,
-        site: SiteId,
-        region: NodeId,
+        RelayedStore {
+            key,
+            src,
+            site,
+            region,
+        }: RelayedStore,
         toks: Tokens<'_>,
         pv: bool,
     ) -> bool {

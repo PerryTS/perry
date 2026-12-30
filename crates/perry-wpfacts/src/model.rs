@@ -81,8 +81,8 @@ pub const IDX_ENUM_READ: u16 = 65;
 pub const IDX_ENUM_CHAIN: u16 = 66;
 /// An index store watched for the hole it may leave (`Cons::IndexHoleIn`).
 pub const IDX_HOLE_IN: u16 = 67;
-/// `Model::instanceof_walk`: the chain walk of one `instanceof` left side.
-pub const IDX_INSTANCEOF_WALK: u16 = 68;
+/// `Model::proto_chain_walk`: the [[GetPrototypeOf]] walk of one value node.
+pub const IDX_PROTO_CHAIN_WALK: u16 = 68;
 /// `Model::instanceof_prototype`: the Get of `prototype` of one right side.
 pub const IDX_INSTANCEOF_PROTO: u16 = 75;
 /// `builtins::concat_operand`: the Gets of one `concat` argument.
@@ -1027,7 +1027,7 @@ pub enum Key {
 
 /// The string constants a node holds (`Node::strs`): `STRS_NONE`,
 /// `STRS_TOP`, `STRS_ALL` or `STRS_SET0 + i` for the interned atom set
-/// `Model::str_sets[i]` (sorted, at most `STRS_K` atoms).
+/// `Model::str_sets[i]` (sorted).
 pub type StrSet = u32;
 pub const STRS_NONE: StrSet = 0;
 pub const STRS_TOP: StrSet = 1;
@@ -1048,10 +1048,6 @@ pub fn strs_unrestricted(s: StrSet) -> bool {
 /// on with it, and none and any string never carry it.
 /// `Model::str_atoms` reads the atoms without it.
 pub const STRS_RUN: StrSet = 1 << 31;
-/// Past this many constants a node holds any string. Constant sets are
-/// exact (tsc-src holds ~200 option names in one key): interned sets keep
-/// the join cheap, priced on tsc-src and three.js (SEED2).
-pub const STRS_K: usize = usize::MAX;
 
 /// An interned key shape (`Model::key_shapes`); 0: any string.
 pub type KeyShapeId = u32;
@@ -1136,6 +1132,25 @@ pub use node_vec::NodeVec;
 pub use succ_list::SuccList;
 pub mod range;
 pub use range::{Iv, RangeOp, Rg};
+
+#[cfg(test)]
+type ModelHook = Option<Box<dyn FnOnce(&mut Model)>>;
+
+pub type SiteTmplKey = (CallId, &'static str, bool, Option<(&'static str, usize)>);
+
+pub type SolverCallKey = (CallId, u8, u32, u32, u32, u32, ArgList, bool);
+
+pub type ChainCallKey = (
+    CallId,
+    &'static std::panic::Location<'static>,
+    u32,
+    u32,
+    u32,
+    ArgList,
+    bool,
+    bool,
+    NodeId,
+);
 
 #[derive(Default)]
 pub struct Model {
@@ -2306,6 +2321,23 @@ pub struct Model {
     /// with the globals read in their window, as `settled_proto`.
     pub settled_static: FxHashMap<(TmplId, Atom), SettledWin>,
     pub settled_proto: FxHashMap<(TmplId, Atom), SettledWin>,
+    /// Rule R-PROTO-FILLED: the private windows of the program's constructor
+    /// functions (`gen::proto_filled`), and what they leave on the prototype
+    /// objects (`derive::proto_filled`, after the solve; nothing in the solve
+    /// reads them): keys, and accessor halves (setter?).
+    pub proto_windows: Vec<crate::r#gen::proto_filled::ProtoWindow>,
+    pub filled_keys: crate::pts::FxHashSet<(TmplId, Atom)>,
+    pub filled_accessors: crate::pts::FxHashSet<(TmplId, Atom, bool)>,
+    /// The functions no object is born with the prototype object of: a literal
+    /// took its place in the private window.
+    pub dead_protos: crate::pts::FxHashSet<TmplId>,
+    /// The accessor halves (holder, key, setter?) an object has before any
+    /// code can reach it: a class body's (15.7.14) and an object literal's
+    /// (13.2.5.5). `derive::accessor_one` asks for them; the solve does not.
+    pub born_accessors: crate::pts::FxHashSet<(Tok, Atom, bool)>,
+    /// A literal's accessor function at its install, with the literal's
+    /// template (`js_object_define_accessor` on the object it makes).
+    pub literal_accessors: FxHashMap<(NodeId, Atom, bool), TmplId>,
     /// RPG1b: the functions whose body runs at most once per evaluation of
     /// module `.0`, and only while it evaluates (`gen/once.rs`); `.1`: once
     /// with reload (the runtime's path registry may evaluate the module
@@ -2542,6 +2574,8 @@ pub struct Model {
     /// (key or prototype node, object, dst or call, rule): `IdxLoad` /
     /// `IdxKey` use 0-18; the `IDX_*` rules of DECISIONS 217 the rest.
     pub idx_done: crate::pts::FxHashSet<(NodeId, Tok, NodeId, u16)>,
+    /// The chain links each for-in enumerates (`Model::proto_chain`).
+    pub for_in_links: crate::pts::FxHashSet<NodeId>,
     /// OWN1 census (PERRY_FACTS_PROFILE): own-only reads generated, gates
     /// that made one ordinary, object/⊤ keys that ran the full lookup.
     pub own_read_census: [u64; 3],
@@ -2653,7 +2687,7 @@ pub struct Model {
     /// Test only: runs once after the solve's first instance fill, in the
     /// place of a fill that activates a body.
     #[cfg(test)]
-    pub after_fill: Option<Box<dyn FnOnce(&mut Model)>>,
+    pub after_fill: ModelHook,
     /// Scratch of `add_tokens`: the members new to the node, in arrival
     /// order, and their lookup set once the list is long.
     pub(crate) fresh: Vec<Tok>,
@@ -2798,6 +2832,16 @@ pub struct Model {
     /// (`proto_first_holds`); checked again whenever the worklist empties.
     pub proto_first_reads: Vec<(Tok, Atom, NodeId)>,
     pub proto_first_seen: crate::pts::FxHashSet<(Tok, Atom, NodeId)>,
+    /// Rule R-NULL-END: reads that took no `undefined` because the
+    /// receiver's intrinsic chain defines the key under a lock
+    /// (`builtins::locked_chain_defines`) and the receiver's chain reaches
+    /// it; followed to the end whenever the worklist empties
+    /// (`settle_null_end`).
+    pub null_end_reads: Vec<(Tok, Atom, NodeId)>,
+    pub null_end_seen: crate::pts::FxHashSet<(Tok, Atom, NodeId)>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=nullend`): a null prototype
+    /// gives such a read no `undefined`, whenever it arrives.
+    pub null_end_sabotage: bool,
     /// Named stores that wrote no own property: the lookup of the key on
     /// the receiver finds a realm accessor (`realm_accessor_sure`), whose
     /// setter runs instead (10.1.9.2 step 7). Checked again whenever the
@@ -2886,6 +2930,39 @@ pub struct Model {
     /// holds, and whether it has taken the own `length` field
     /// (`Model::ta_len_open`, once an own `length` may exist).
     pub ta_len_gates: FxHashMap<Tok, (NodeId, bool)>,
+    /// Rule R-TALEN-CHAIN: the `length` reads of typed arrays (receiver,
+    /// typed array, target, region) with the stage they were answered at
+    /// (`Model::ta_len_stage`); a read whose typed array reached a later
+    /// stage is answered again when the worklist empties
+    /// (`settle_ta_len_chain`).
+    pub ta_len_reads: Vec<(Tok, Tok, NodeId, Option<NodeId>, u8)>,
+    pub ta_len_seen: crate::pts::FxHashSet<(Tok, Tok, NodeId)>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=talenchain`): a `length`
+    /// read rule C1 answered is not answered again, and another prototype
+    /// from the new target does not end rule C1.
+    pub ta_len_chain_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=reflectdefine`):
+    /// `Reflect.defineProperty` gives its target, not a Boolean.
+    pub reflect_define_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=descclassproto`): a class
+    /// constructor's descriptors lack the value of its `prototype`.
+    pub desc_class_proto_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=staticcallee`): a call of
+    /// a declared static field runs with `this` undefined.
+    pub static_callee_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=nsdefaultname`): the name of
+    /// a declaration exported under another name is a namespace key.
+    pub ns_default_name_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=errproto`): the prototype
+    /// of an error object is `%Error.prototype%` whatever constructor made it.
+    pub err_proto_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=holderwritten`): a member a
+    /// host object inherits is answered from its declaration whatever the
+    /// program wrote onto the interface prototype that holds it.
+    pub holder_written_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=heldarrival`): a value that
+    /// arrives in a node's set is not marked as held.
+    pub held_arrival_sabotage: bool,
     /// A delete or definition through TOP can invalidate own keys only on escaped
     /// objects.
     pub top_reshaped_keys: crate::pts::FxHashSet<Atom>,
@@ -3098,7 +3175,7 @@ pub struct Model {
     /// `what` and whether the birth is plain (`TmplKind::Arr::plain`): a
     /// plain birth never shares its template with a runtime-born one at the
     /// same site (REVIEW-p4l1 R1).
-    pub site_tmpls: FxHashMap<(CallId, &'static str, bool, Option<(&'static str, usize)>), Tok>,
+    pub site_tmpls: FxHashMap<SiteTmplKey, Tok>,
     /// Generation-time birth templates (literals, arrays, builtin objects)
     /// -> the function whose body makes them.
     pub tmpl_fn: FxHashMap<TmplId, FnIdx>,
@@ -3120,6 +3197,9 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=tabirthlen`): that interval is
     /// taken as the length.
     pub ta_birth_len_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=ownermeta`): a typed array
+    /// stays a proven owner whatever its own properties and prototype became.
+    pub owner_props_sabotage: bool,
     /// Rule R-ABUF-LEN off (`PERRY_FACTS_ABUF_LEN=0`): a buffer constructor
     /// called through a value shares its argument's bytes, as before the
     /// rule (`builtins::constructors::new_builtin_ns`).
@@ -3382,6 +3462,9 @@ pub struct Model {
     pub solver_made: u64,
     /// (bound value, `new`) → its merged call.
     pub bound_merged: FxHashMap<(u32, u8), CallId>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=nstag`): a module namespace
+    /// is born without its `@@toStringTag` key (rule R-NS-TAG off).
+    pub ns_tag_sabotage: bool,
     /// A call with spread arguments -> the call a builtin model reads
     /// (`Model::builtin_args_view`); a view maps to itself.
     pub spread_view: FxHashMap<CallId, CallId>,
@@ -3415,8 +3498,7 @@ pub struct Model {
     /// (root, maker, aux, aux2, args, spreads, list, under chain) → the one call that maker
     /// makes for every call of that root, and the node its callee
     /// constraint sits on (`Model::solver_call_keyed`).
-    pub solver_keyed:
-        FxHashMap<(CallId, u8, u32, u32, u32, u32, ArgList, bool), (CallId, Option<NodeId>)>,
+    pub solver_keyed: FxHashMap<SolverCallKey, (CallId, Option<NodeId>)>,
     /// One call of each declared accessor on a receiver under a property key.
     pub recv_calls: FxHashMap<(Tok, Atom, &'static str), CallId>,
     /// (chain root, code position, discriminator, argument count, spread
@@ -3424,20 +3506,7 @@ pub struct Model {
     /// they run under that root (`Model::chain_call`).
     /// The value: (the call, its own target node, which every run's
     /// callee node flows into and the callee constraint sits on).
-    pub chain_calls: FxHashMap<
-        (
-            CallId,
-            &'static std::panic::Location<'static>,
-            u32,
-            u32,
-            u32,
-            ArgList,
-            bool,
-            bool,
-            NodeId,
-        ),
-        (CallId, NodeId),
-    >,
+    pub chain_calls: FxHashMap<ChainCallKey, (CallId, NodeId)>,
     /// A call -> the root-level native-made call it descends from (the call
     /// a native made while it ran for a call that is not itself under such
     /// a root): the chain root of `chain_calls`' keys.

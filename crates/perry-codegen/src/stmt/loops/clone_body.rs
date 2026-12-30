@@ -65,6 +65,7 @@
 //! A `throw` or `return` ends the copy. What it evaluates last is judged by
 //! the tier (`packed_numeric::body_safety`): no guarded access follows it.
 
+use crate::stmt::stable_packed_accumulator::ProvenReads;
 use std::collections::BTreeSet;
 
 use super::*;
@@ -330,10 +331,12 @@ pub(in crate::stmt) fn clone_numbers(
     body: &[Stmt],
     arrays: &BTreeSet<u32>,
     counter_id: u32,
-    offset_reads_inlined: bool,
-    masked_reads_validated: bool,
-    affine_reads: bool,
-    foreign_reads_tested: bool,
+    ProvenReads {
+        offset_reads_inlined,
+        masked_reads_validated,
+        affine_reads,
+        foreign_reads_tested,
+    }: ProvenReads,
 ) -> BTreeSet<u32> {
     let mut numbers = super::stable_packed_accumulator::collect_numeric_element_lets(
         ctx, body, arrays, counter_id,
@@ -344,10 +347,12 @@ pub(in crate::stmt) fn clone_numbers(
             body,
             arrays,
             counter_id,
-            offset_reads_inlined,
-            masked_reads_validated,
-            affine_reads,
-            foreign_reads_tested,
+            ProvenReads {
+                offset_reads_inlined,
+                masked_reads_validated,
+                affine_reads,
+                foreign_reads_tested,
+            },
             &numbers.clone(),
         ),
     );

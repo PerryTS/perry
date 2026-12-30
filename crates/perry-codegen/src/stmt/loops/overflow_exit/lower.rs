@@ -1,6 +1,7 @@
 //! Lowering of a counted loop whose i32 counter exits instead of overflowing.
 
 use super::*;
+use crate::stmt::loops::for_loop::generic::ForParts;
 use crate::types::{DOUBLE, I1, I32, I64};
 
 /// The state of a loop whose counter is int32 only through the overflow-exit
@@ -195,10 +196,12 @@ fn lower_overflow_exit_for_after_skip(
     else {
         return lower_for_after_init_impl(
             ctx,
-            init,
-            condition,
-            update,
-            body,
+            ForParts {
+                init,
+                condition,
+                update,
+                body,
+            },
             "for",
             None,
             true,
@@ -226,10 +229,12 @@ fn lower_overflow_exit_for_after_skip(
         };
         lower_for_after_init_impl(
             ctx,
-            init,
-            condition,
-            update,
-            body,
+            ForParts {
+                init,
+                condition,
+                update,
+                body,
+            },
             prefix,
             None,
             true,

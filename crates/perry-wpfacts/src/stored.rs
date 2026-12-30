@@ -306,12 +306,10 @@ impl<K: Stored + Ord, V: Stored> Stored for BTreeMap<K, V> {
 }
 
 macro_rules! tuples {
-    ($(($($name:ident),*))*) => {$(
-        #[allow(non_snake_case, unused_variables)]
+    ($(($($name:ident $at:tt),*))*) => {$(
         impl<$($name: Stored),*> Stored for ($($name,)*) {
             fn put(&self, out: &mut Vec<u8>) {
-                let ($($name,)*) = self;
-                $($name.put(out);)*
+                $(self.$at.put(out);)*
             }
             fn take(from: &mut &[u8]) -> Option<Self> {
                 Some(($($name::take(from)?,)*))
@@ -319,7 +317,14 @@ macro_rules! tuples {
         }
     )*};
 }
-tuples! { () (A, B) (A, B, C) (A, B, C, D) }
+tuples! { (A 0, B 1) (A 0, B 1, C 2) (A 0, B 1, C 2, D 3) }
+
+impl Stored for () {
+    fn put(&self, _: &mut Vec<u8>) {}
+    fn take(_: &mut &[u8]) -> Option<Self> {
+        Some(())
+    }
+}
 
 impl Stored for [u64; 4] {
     fn put(&self, out: &mut Vec<u8>) {
@@ -393,7 +398,7 @@ structs! {
     crate::TemplateFacts { id, display, kind, module, class_id, escape, hard, chain, prefix_stable, fixed_layout, own_slot_chain, adds_keys, late_keys, deleted, birth_keys, fields, statics, proto_consts, sabotaged, ancestors, record, record_elems }
     crate::FieldFacts { key, private, slot, definite, declared, reserved, adds_past_hole, cedes_slot, data_field, readonly, writers_ctor, writers_post, kind, ta_stable, ta_kind, fns, rep, zero_tol, rest, absent, booleans, nullish_booleans }
     crate::KindFact { prims, objs, funcs, builtin_objs, top }
-    crate::SiteFacts { diagnostic_unit, diagnostic_copies, module, byte_offset, key, is_call, access, receivers, receiver_values, receiver_prims, top, verdict, method_call, builtin_dispatch, intrinsic_callee, pure_read, map_arm, fixed_shape, targets, target_fns, target_bodies, closed_methods, class_targets, class_absent, holder_class, bodies }
+    crate::SiteFacts { diagnostic_unit, diagnostic_copies, module, byte_offset, key, is_call, access, receivers, receiver_values, receiver_prims, top, verdict, method_call, builtin_dispatch, intrinsic_callee, pure_read, map_arm, fixed_shape, targets, target_fns, target_bodies, proto_body, closed_methods, class_targets, class_absent, holder_class, bodies }
     crate::records::RecordArray { tmpl, display, elems_of, verdict }
     crate::records::RecordLayout { fields, words }
     crate::records::Rejected { why, at }

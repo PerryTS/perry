@@ -134,6 +134,7 @@ pub(super) struct PrepInputs<'a> {
     pub(super) target: Option<&'a str>,
     pub(super) compile_packages: &'a HashSet<String>,
     pub(super) package_wildcard: Option<&'a PackageWildcard>,
+    pub(super) watcher_original: bool,
     pub(super) native_addon_paths: &'a BTreeMap<PathBuf, String>,
     pub(super) bunfs_root: Option<&'a Path>,
     pub(super) debug_symbols: bool,
@@ -150,6 +151,7 @@ impl<'a> PrepInputs<'a> {
             target,
             compile_packages: config.compile_packages,
             package_wildcard: config.package_wildcard,
+            watcher_original: config.npm_package_answers("@parcel/watcher"),
             native_addon_paths: config.native_addon_paths,
             bunfs_root: config.bunfs_root,
             debug_symbols: config.debug_symbols || config.strict_eval || config.checks_stdlib_uses,
@@ -170,6 +172,7 @@ struct PrepConfig {
     target: Option<String>,
     compile_packages: HashSet<String>,
     package_wildcard: Option<PackageWildcard>,
+    watcher_original: bool,
     native_addon_paths: BTreeMap<PathBuf, String>,
     debug_symbols: bool,
     cjs_demanded_exports: BTreeMap<PathBuf, BTreeSet<String>>,
@@ -187,6 +190,7 @@ impl PrepConfig {
             target: target.map(str::to_string),
             compile_packages: ctx.compile_packages.clone(),
             package_wildcard: ctx.package_wildcard.clone(),
+            watcher_original: WalkConfig::of(ctx).npm_package_answers("@parcel/watcher"),
             native_addon_paths: ctx.native_addon_paths.clone(),
             debug_symbols: ctx.debug_symbols || ctx.strict_eval || ctx.checks_stdlib_uses(),
             cjs_demanded_exports: ctx.cjs_demanded_exports.clone(),
@@ -203,6 +207,7 @@ impl PrepConfig {
         self.target == other.target
             && self.compile_packages == other.compile_packages
             && self.package_wildcard == other.package_wildcard
+            && self.watcher_original == other.watcher_original
             && self.native_addon_paths == other.native_addon_paths
             && self.debug_symbols == other.debug_symbols
             && self.expression_defines == other.expression_defines
@@ -214,6 +219,7 @@ impl PrepConfig {
             target: self.target.as_deref(),
             compile_packages: &self.compile_packages,
             package_wildcard: self.package_wildcard.as_ref(),
+            watcher_original: self.watcher_original,
             native_addon_paths: &self.native_addon_paths,
             bunfs_root: None,
             debug_symbols: self.debug_symbols,
@@ -291,7 +297,7 @@ pub(super) fn prepare_from_raw(
     canonical: &Path,
     class: PrepClass,
     inputs: &PrepInputs,
-) -> Result<PreparedSource> {
+) -> Result<Box<PreparedSource>> {
     // JSON module import: turn the data file into a native ESM module whose
     // default export is the parsed value.
     let raw_source = if class.is_json {
@@ -363,16 +369,19 @@ pub(super) fn prepare_from_raw(
         let (wrapped, body_off) = wrap_commonjs_with_addon_paths(
             &raw_source,
             canonical,
-            inputs.target,
-            class.is_entry,
-            Some(RequirePackages {
-                listed: inputs.compile_packages,
-                wildcard: inputs.package_wildcard,
-            }),
-            Some(inputs.native_addon_paths),
-            inputs.cjs_demanded_exports.get(canonical),
-            inputs.cjs_wrap_closed,
-            inputs.defines,
+            crate::commands::compile::cjs_wrap::WrapOptions {
+                target: inputs.target,
+                is_entry_module: class.is_entry,
+                compile_packages: Some(RequirePackages {
+                    listed: inputs.compile_packages,
+                    wildcard: inputs.package_wildcard,
+                    watcher_original: inputs.watcher_original,
+                }),
+                native_addon_paths: Some(inputs.native_addon_paths),
+                demanded_exports: inputs.cjs_demanded_exports.get(canonical),
+                closed_program: inputs.cjs_wrap_closed,
+                defines: inputs.defines,
+            },
             &mut messages,
             Some(&mut computed_require_warnings),
         );
@@ -452,7 +461,7 @@ pub(super) fn prepare_from_raw(
         }
         _ => None,
     };
-    Ok(PreparedSource {
+    Ok(Box::new(PreparedSource {
         class_family_syntax,
         source,
         was_cjs_wrapped,
@@ -463,7 +472,7 @@ pub(super) fn prepare_from_raw(
         stdlib_modules,
         loader_call_specifiers,
         debug_prefix_line_count,
-    })
+    }))
 }
 
 /// Whether to keep where each CommonJS module body lands in its wrapped text:
@@ -490,7 +499,7 @@ pub(super) enum ReadSource {
         require_specs: Vec<String>,
         /// The relative `require` targets with a `.node` extension, in order.
         node_targets: Vec<PathBuf>,
-        prepared: Result<PreparedSource>,
+        prepared: Result<Box<PreparedSource>>,
     },
 }
 
@@ -543,7 +552,7 @@ impl Prefetched {
         match &self.read {
             Ok(ReadSource::NeedsWalk(raw)) => raw.len(),
             Ok(ReadSource::Prepared { prepared, .. }) => {
-                prepared.as_ref().map_or(0, PreparedSource::bytes)
+                prepared.as_ref().map_or(0, |prepared| prepared.bytes())
             }
             Err(_) => 0,
         }
@@ -650,7 +659,7 @@ enum KeptSource {
     Prepared {
         class: PrepClass,
         read: KeptRead,
-        prepared: PreparedSource,
+        prepared: Box<PreparedSource>,
         /// The file system questions the preparation asked.
         evidence: Evidence,
     },
@@ -747,7 +756,7 @@ impl PreparedSources {
             KeptSource::Prepared {
                 class,
                 read: KeptRead::AfterRewrite { raw_source },
-                prepared: prepared.clone(),
+                prepared: Box::new(prepared.clone()),
                 evidence,
             },
         );
@@ -800,7 +809,7 @@ impl PreparedSources {
         canonical: &Path,
         class: PrepClass,
         raw_source: &str,
-    ) -> Option<(PreparedSource, Evidence)> {
+    ) -> Option<(Box<PreparedSource>, Evidence)> {
         if matches!(self.modules.get(canonical)?, KeptSource::Normalized { .. }) {
             return None;
         }

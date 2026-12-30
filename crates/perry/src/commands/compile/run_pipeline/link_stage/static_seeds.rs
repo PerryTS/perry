@@ -2,21 +2,37 @@
 
 use super::super::super::pass_results::{PassResult, PassResults};
 use super::super::*;
+use super::TailContext;
 
-#[allow(clippy::too_many_arguments)]
+/// The program's layouts, as the seed unit names them.
+pub(super) struct LayoutRows<'a> {
+    pub(super) ordinals: &'a std::sync::Arc<perry_codegen::ProgramLayoutOrdinals>,
+    pub(super) layouts: &'a std::sync::Arc<perry_codegen::ProgramLayouts>,
+    pub(super) static_seeds: std::sync::Mutex<BTreeMap<u32, perry_codegen::BirthShape>>,
+    pub(super) desc_rows: &'a [perry_codegen::layout_ordinals::DescBandRow],
+}
+
 pub(super) fn write_object(
-    args: &CompileArgs,
-    format: OutputFormat,
-    object_output_dir: &PathBuf,
-    program_layout_ordinals: &std::sync::Arc<perry_codegen::ProgramLayoutOrdinals>,
-    program_layouts: &std::sync::Arc<perry_codegen::ProgramLayouts>,
-    program_static_seeds: std::sync::Mutex<BTreeMap<u32, perry_codegen::BirthShape>>,
-    desc_rows: &[perry_codegen::layout_ordinals::DescBandRow],
+    cx: &TailContext<'_>,
+    rows: LayoutRows<'_>,
     link_plan: &super::plan::LinkPlan,
     census: &mut Option<CensusInputs<'_>>,
-    target: &Option<String>,
-    verbose: u8,
 ) -> Result<Option<PathBuf>> {
+    let TailContext {
+        args,
+        format,
+        object_output_dir,
+        target,
+        verbose,
+        ..
+    } = *cx;
+    let LayoutRows {
+        ordinals: program_layout_ordinals,
+        layouts: program_layouts,
+        static_seeds: program_static_seeds,
+        desc_rows,
+    } = rows;
+
     let program_static_seeds: Vec<(u32, perry_codegen::BirthShape)> = program_static_seeds
         .into_inner()
         .unwrap_or_else(|e| e.into_inner())
@@ -72,14 +88,16 @@ pub(super) fn write_object(
                     &program_static_seeds,
                     program_layout_ordinals,
                     target.as_deref(),
-                    perry_codegen::CompileOptions::image_is_permanent(
-                        &args.output_type,
-                        args.unloadable_image,
-                    ),
-                    program_layouts,
-                    desc_rows,
-                    image,
-                    row_colours.as_ref(),
+                    perry_codegen::stubs::SeedObject {
+                        permanent_image: perry_codegen::CompileOptions::image_is_permanent(
+                            &args.output_type,
+                            args.unloadable_image,
+                        ),
+                        layouts: program_layouts,
+                        desc_rows,
+                        seed_image: image,
+                        row_colours: row_colours.as_ref(),
+                    },
                 )
             },
         )?;
@@ -145,7 +163,7 @@ pub(super) fn write_atom_image(
     link_plan: &super::plan::LinkPlan,
     census: Option<CensusInputs<'_>>,
     obj_paths: &[PathBuf],
-    object_output_dir: &PathBuf,
+    object_output_dir: &Path,
     target: &Option<String>,
 ) -> Result<Option<PathBuf>> {
     let Some(census) = census else {
@@ -1062,7 +1080,7 @@ mod atom_census_tests {
             [(false, b"name".to_vec())].into_iter().collect();
         let named = format!("@perry_atom_637764 = global {STRING}");
         let census = census_of(&[&named, &format!("@wk = private global {WELL_KNOWN}")]);
-        assert!(census.named.contains(&b"cwd".to_vec()));
+        assert!(census.named.contains(b"cwd".as_slice()));
         assert_eq!(census.unnamed_strings, 0);
         assert!(census.places_every_atom(&keys));
 

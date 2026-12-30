@@ -211,8 +211,7 @@ impl ClassDeclaration {
         }
         let members = self.members();
         let mut order: Option<u32> = None;
-        for i in 0..members.len() {
-            let m = &members[i];
+        for m in members {
             if m.is_method() && m.name_bytes() == Some(name) {
                 order = Some(order.map_or(m.definition_order, |o| o.min(m.definition_order)));
             }
@@ -228,8 +227,7 @@ impl ClassDeclaration {
         }
         let members = self.members();
         let mut best: Option<(u32, Option<u32>)> = None;
-        for i in 0..members.len() {
-            let m = &members[i];
+        for m in members {
             if m.is_method()
                 && m.name_bytes() == Some(name)
                 && best.is_none_or(|(order, _)| m.definition_order >= order)
@@ -609,7 +607,7 @@ pub(crate) fn class_identity_birth_word(class_id: u32) -> u64 {
 /// write guard across a GC allocation. A worker sharing the image may hold it
 /// for a moment (a registration touches only the Rust heap), so the read must
 /// become available; a guard this thread holds never would.
-#[cfg(any(test, debug_assertions))]
+#[cfg(debug_assertions)]
 pub(crate) fn debug_assert_declarations_readable() {
     let start = std::time::Instant::now();
     loop {
@@ -748,9 +746,7 @@ fn declaration_publishes(decl: &ClassDeclaration) -> bool {
         return true;
     }
     let members = decl.members();
-    // Index loops: the members are addressed from their base each iteration.
-    for i in 0..members.len() {
-        let member = &members[i];
+    for member in members {
         let Some(name) = member.literal_name() else {
             continue;
         };
@@ -775,8 +771,7 @@ fn declaration_registered(class_id: u32, decl: &ClassDeclaration, previous: &[Cl
         super::registration::publish_unbuilt_holder(class_id, declaration_surfaced(decl));
     }
     let mut noted: Vec<&str> = Vec::new();
-    for i in 0..members.len() {
-        let member = &members[i];
+    for member in members {
         let Some(name) = member.literal_name() else {
             continue;
         };
@@ -994,7 +989,7 @@ fn computed_member_name(class_id: u32, member: &ClassMemberDecl) -> MemberName {
 /// A realm that inherits its spawner's evaluation (a `perry/thread` worker)
 /// has its holder named when the holder is minted, so an unminted holder
 /// of such a class is minted here rather than read as "never evaluated".
-pub(super) fn computed_key_value(class_id: u32, definition_order: u32) -> Option<f64> {
+pub(crate) fn computed_key_value(class_id: u32, definition_order: u32) -> Option<f64> {
     let holder = match crate::object::class_value::class_value_if_minted(class_id) {
         Some(holder) => holder,
         None if super::inherited_evaluation::inherits_class(class_id) => {

@@ -90,6 +90,15 @@ pub(crate) fn declared_symbol_member<'a>(
     member.known_symbol()
 }
 
+/// The layouts and instance cells of the declared classes.
+pub(crate) struct DeclaredCells<'a> {
+    pub(crate) layouts: &'a crate::layout_families::ProgramLayouts,
+    pub(crate) fresh: &'a std::collections::HashSet<u32>,
+    /// R-CLASS-KEY-CELL: per local class id, the seed list cell its keys
+    /// global holds, that global's field count and the birth rep.
+    pub(crate) instance_cells: &'a std::collections::HashMap<u32, (String, u32, u64)>,
+}
+
 /// The declaration constants of `local_classes` (classes this module
 /// defines, keyed by their ClassId). `info_ref` names (and requests) the
 /// `JsFunctionInfo` global of a body. A class with no instance member and no
@@ -100,11 +109,11 @@ pub(super) fn class_declaration_globals(
     strings: &StringPool,
     module_prefix: &str,
     info_ref: &mut dyn FnMut(&str) -> String,
-    layouts: &crate::layout_families::ProgramLayouts,
-    fresh: &std::collections::HashSet<u32>,
-    // R-CLASS-KEY-CELL: per local class id, the seed list cell its keys
-    // global holds, that global's field count and the birth rep.
-    instance_cells: &std::collections::HashMap<u32, (String, u32, u64)>,
+    DeclaredCells {
+        layouts,
+        fresh,
+        instance_cells,
+    }: DeclaredCells<'_>,
 ) -> Vec<ClassDeclarationGlobal> {
     let mut out = Vec::new();
     for &(cid, class) in local_classes {

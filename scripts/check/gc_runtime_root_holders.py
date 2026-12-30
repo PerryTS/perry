@@ -191,6 +191,7 @@ import tempfile
 from pathlib import Path, PurePath, PureWindowsPath
 
 from gc_snapshot_contracts import snapshot_contract_problems, snapshot_contract_self_test
+from rust_params import blank_param_braces
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 INVENTORY_PATH = REPO_ROOT / "scripts/check/baselines" / "gc_runtime_root_holders.json"
@@ -465,7 +466,7 @@ def function_bodies(text: str) -> dict[str, str]:
     brace only ever makes MORE things reachable, i.e. errs toward calling a
     holder covered, which is the direction an inventory entry can correct.
     """
-    code = strip_comments(text)
+    code = blank_param_braces(strip_comments(text))
     lines = code.splitlines()
     bodies: dict[str, str] = {}
     index = 0
@@ -1636,6 +1637,9 @@ def _scan_tree(extra: dict[str, str] | None = None) -> list[dict]:
 
 def self_test() -> int:
     failures: list[str] = []
+    destructured = "fn f(\n    S {\n        a,\n    }: S,\n) {\n    g(a);\n}\n"
+    if "g(a)" not in function_bodies(destructured)["f"]:
+        failures.append("a struct pattern in the parameters ends the function")
     windows_root = PureWindowsPath(r"C:\perry")
     if repo_relative(windows_root / "crates" / "runtime.rs", windows_root) != "crates/runtime.rs":
         failures.append("repository-relative keys are not normalized on Windows")

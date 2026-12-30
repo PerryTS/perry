@@ -34,8 +34,8 @@ fn on_worker(run: impl FnOnce(AgentId) + Send + 'static) {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let worker = std::thread::spawn(move || {
         perry_runtime::gc::gc_init();
-        // SAFETY: installs the process-wide hooks; idempotent.
-        unsafe { crate::common::dispatch::js_stdlib_init_dispatch() };
+        // Installs the process-wide hooks; idempotent.
+        crate::common::dispatch::js_stdlib_init_dispatch();
         let agent = enter_worker_agent();
         run(agent);
         retire_agent(agent);
@@ -56,7 +56,7 @@ fn properties_live_as_long_as_the_server_or_a_reference_to_it() {
         let server = roots.root_nanbox_f64(nanbox_handle(id));
         push_tls_event(PendingTlsEvent::ServerClose(id));
         // SAFETY: no listener for 'close' is registered, so no closure runs.
-        while unsafe { js_tls_process_pending() } != 0 {}
+        while js_tls_process_pending() != 0 {}
         assert!(!is_tls_server_handle(id) && is_closed_tls_handle(id));
         collect();
         assert_eq!(payload(id), Some(73.0));
@@ -67,6 +67,31 @@ fn properties_live_as_long_as_the_server_or_a_reference_to_it() {
         collect();
         assert!(!crate::common::handle::handle_exists(id));
         assert_eq!(payload(id), None);
+    });
+}
+
+#[test]
+fn an_answer_that_can_still_come_keeps_the_id_of_its_client() {
+    on_worker(|_| {
+        let id = new_tls_handle();
+        let roots = RuntimeHandleScope::new();
+        let answer = roots.root_nanbox_f64(callbacks::answer_function(id));
+        release_ended_handle(id);
+        collect();
+        assert!(crate::common::handle::handle_exists(id));
+
+        answer.set_nanbox_f64(undefined());
+        collect();
+        assert!(!crate::common::handle::handle_exists(id));
+    });
+}
+
+#[test]
+fn a_callback_is_a_value_that_the_collector_follows() {
+    on_worker(|_| {
+        let closure = perry_runtime::value::js_nanbox_get_pointer(callbacks::answer_function(1));
+        let callback = JSValue::from_bits(callbacks::callback_value(closure).to_bits());
+        assert!(callback.is_pointer() && !callback.is_handle());
     });
 }
 
@@ -91,7 +116,7 @@ fn a_record_stays_until_its_queued_events_are_delivered() {
         collect();
         assert!(is_closed_tls_handle(id));
         // SAFETY: the event runs no closure.
-        while unsafe { js_tls_process_pending() } != 0 {}
+        while js_tls_process_pending() != 0 {}
         collect();
         assert!(!is_closed_tls_handle(id));
     });

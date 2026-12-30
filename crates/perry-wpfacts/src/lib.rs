@@ -226,8 +226,7 @@ pub struct FactsConfig {
     /// OPTIMISTIC rule, default off, measurement only (owner 2026-11-12;
     /// `PERRY_FACTS_OPTIMISTIC_JSON_KEY=1`): `Model::json_key_optimistic`.
     pub optimistic_json_key: bool,
-    /// DECISIONS 217: `--allow-computed-proto-writes`
-    /// (`PERRY_ALLOW_COMPUTED_PROTO_WRITES=1`). On: a [[Set]] whose key is
+    /// DECISIONS 217: `--allow-computed-proto-writes`. On: a [[Set]] whose key is
     /// computed or copied may name `"__proto__"` where the key's values say so
     /// (the Node treatment, no runtime guard). Off (default): only the source
     /// literal `__proto__` stores under it; codegen guards the rest.
@@ -653,17 +652,17 @@ fn generate<'a>(
     hold: Hold,
     t0: std::time::Instant,
     work_before: u64,
-) -> (r#gen::Gen<'a>, f64, std::time::Instant) {
+) -> (Box<r#gen::Gen<'a>>, f64, std::time::Instant) {
     let loud = act.as_ref().is_none_or(|a| a.fixed || a.inert);
     // Node IDs name the final observed model. Never apply its diagnostic
     // suppression selector to intermediate liveness models with other IDs.
     let birth_census = cfg.diagnostics && loud && cfg.birth_census;
-    let mut g = r#gen::Gen::new_observed(
+    let mut g = Box::new(r#gen::Gen::new_observed(
         sorted.to_vec(),
         cfg.relations && loud,
         cfg.explain && loud,
         birth_census,
-    );
+    ));
     g.m.cjs_compiled =
         cjs_fresh_key::compiled_names(sorted, cfg.sabotage.as_deref() == Some("cjsfreshkey"));
     g.m.json_names = json_names::text_names(sorted);
@@ -959,10 +958,21 @@ fn generate<'a>(
     g.m.ta_proto_sabotage = cfg.sabotage.as_deref() == Some("taproto");
     g.m.ta_slice_sabotage = cfg.sabotage.as_deref() == Some("sliceowner");
     g.m.view_species_sabotage = cfg.sabotage.as_deref() == Some("viewspecies");
+    g.m.ns_tag_sabotage = sabotage_names(cfg, "nstag");
+    g.m.null_end_sabotage = sabotage_names(cfg, "nullend");
+    g.m.ta_len_chain_sabotage = sabotage_names(cfg, "talenchain");
+    g.m.reflect_define_sabotage = sabotage_names(cfg, "reflectdefine");
+    g.m.desc_class_proto_sabotage = sabotage_names(cfg, "descclassproto");
+    g.m.static_callee_sabotage = sabotage_names(cfg, "staticcallee");
+    g.m.ns_default_name_sabotage = sabotage_names(cfg, "nsdefaultname");
+    g.m.err_proto_sabotage = sabotage_names(cfg, "errproto");
+    g.m.holder_written_sabotage = sabotage_names(cfg, "holderwritten");
+    g.m.held_arrival_sabotage = sabotage_names(cfg, "heldarrival");
     g.m.ta_from_sabotage = cfg.sabotage.as_deref() == Some("tafrom");
     g.m.bytes_operand_off = !perry_hir::fact_flags::switch_on("PERRY_FACTS_BYTES_OPERAND");
     g.m.bytes_operand_sabotage = cfg.sabotage.as_deref() == Some("bytesoperand");
     g.m.ta_birth_len_sabotage = cfg.sabotage.as_deref() == Some("tabirthlen");
+    g.m.owner_props_sabotage = cfg.sabotage.as_deref() == Some("ownermeta");
     g.m.abuf_len_off = std::env::var("PERRY_FACTS_ABUF_LEN").is_ok_and(|v| v == "0");
     g.m.abuf_view_sabotage = cfg.sabotage.as_deref() == Some("abufview");
     g.m.arr_cap_sabotage = matches!(cfg.sabotage.as_deref(), Some("arrcap" | "densebirth"));
@@ -1352,12 +1362,15 @@ pub fn activation(modules: &[(String, &Module)], cfg: &FactsConfig) -> Activatio
     }
 }
 
+/// The set the activation pass found and the bodies it walked.
+type ActivationRun = (model::Act, crate::pts::FxHashSet<(u32, String)>);
+
 fn activation_pass<'a>(
     sorted: &[(&'a str, &'a Module)],
     cfg: &FactsConfig,
     t0: std::time::Instant,
     work: &mut u64,
-) -> Result<Option<(model::Act, crate::pts::FxHashSet<(u32, String)>)>, String> {
+) -> Result<Option<ActivationRun>, String> {
     let sabotage = cfg
         .sabotage
         .as_deref()
@@ -1400,7 +1413,7 @@ fn activation_pass<'a>(
         g.m.prof_mark(crate::model::NO_NODE, "activation end");
         g.m.prof_report();
         let mut v: Vec<_> = g.m.label_work.iter().map(|(k, v)| (*k, *v)).collect();
-        v.sort_by(|a, b| (b.1.0 + b.1.1).cmp(&(a.1.0 + a.1.1)));
+        v.sort_by_key(|a| std::cmp::Reverse(a.1.0 + a.1.1));
         for (k, (es, ec, pops)) in v.iter().take(25) {
             eprintln!(
                 "perry: wpfacts activation pass labelwork {k} succ={es} cons={ec} pops={pops}"
@@ -1428,7 +1441,7 @@ fn activation_pass<'a>(
 /// What an analysis returns that its caller stopped (`FactsConfig::stop`) or
 /// whose budget ended after the solve: no
 /// fact, `Stats::aborted`, and how far it got. The graph is dropped here.
-fn stopped_facts(g: r#gen::Gen, t0: std::time::Instant, rounds: usize) -> ProgramFacts {
+fn stopped_facts(g: Box<r#gen::Gen>, t0: std::time::Instant, rounds: usize) -> ProgramFacts {
     ProgramFacts {
         activation_rounds: rounds,
         bound_error: Some(g.m.bound_error("precise solve", t0)),
@@ -1675,7 +1688,7 @@ fn compute_act<'a>(
     }
     if cfg.profile {
         let mut v: Vec<_> = g.m.label_work.iter().map(|(k, v)| (*k, *v)).collect();
-        v.sort_by(|a, b| (b.1.0 + b.1.1).cmp(&(a.1.0 + a.1.1)));
+        v.sort_by_key(|a| std::cmp::Reverse(a.1.0 + a.1.1));
         for (k, (es, ec, pops)) in v.iter().take(25) {
             eprintln!("perry: wpfacts labelwork {k} succ={es} cons={ec} pops={pops}");
         }
@@ -1701,7 +1714,7 @@ fn compute_act<'a>(
                 )
             })
             .collect();
-        gs.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+        gs.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
         for (ar, gt, succ, ng, h, k) in gs.iter().take(12) {
             eprintln!(
                 "perry: wpfacts accgroup {} key={} ar={ar} gt={gt} subs={succ} accessors={ng}",
@@ -1738,7 +1751,7 @@ fn compute_act<'a>(
     tests::family_summary::record(&g.m);
     if g.m.explain && !g.m.bf_mints.is_empty() {
         let mut v: Vec<(&str, u32)> = g.m.bf_mints.iter().map(|(k, n)| (*k, *n)).collect();
-        v.sort_unstable_by(|a, b| b.1.cmp(&a.1));
+        v.sort_unstable_by_key(|a| std::cmp::Reverse(a.1));
         eprintln!("perry: wpfacts explain: builtin-fn minted: {v:?}");
     }
     let solve_ms = t1.elapsed().as_secs_f64() * 1000.0;
@@ -2400,9 +2413,9 @@ pub fn typed_array_sites_enabled() -> bool {
     method_sites::typed_array_enabled()
 }
 
-/// `PERRY_PROGRAM_FACTS=0` turns the pass off (every fact off; digest 0).
-pub fn enabled_from_env() -> bool {
-    perry_hir::fact_flags::switch_on("PERRY_PROGRAM_FACTS")
+/// `--facts off` turns the pass off (every fact off; digest 0).
+pub fn enabled() -> bool {
+    !perry_hir::compile_settings::get().no_program_facts
 }
 
 /// Rule DYN-SRC is on unless `PERRY_FACTS_DYNSRC=0` (its A/B arm).

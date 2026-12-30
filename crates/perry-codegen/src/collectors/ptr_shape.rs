@@ -134,6 +134,11 @@
 //! keyed into the object cache). `PERRY_REPSEL_DEBUG=1` prints one line per
 //! proven local at compile time.
 
+use crate::collectors::proven_args::ArgRoute;
+use crate::collectors::ptr_shape::numeric::ConstructionInputs;
+use crate::collectors::ptr_shape::numeric::GroupInputs;
+use crate::collectors::ptr_shape::numeric::NumericEnv;
+use crate::collectors::ptr_shape::numeric::NumericFieldInputs;
 use std::collections::{HashMap, HashSet};
 
 use perry_hir::{Class, Expr, Stmt};
@@ -287,15 +292,29 @@ enum CollectionPurpose {
     GuardedArgumentRoute,
 }
 
+/// What the shape proof reads beside the body.
+#[derive(Clone, Copy)]
+pub(crate) struct ShapeInputs<'a> {
+    pub(crate) boxed_vars: &'a HashSet<u32>,
+    pub(crate) module_globals: &'a HashMap<u32, String>,
+    pub(crate) classes: &'a HashMap<String, &'a Class>,
+    pub(crate) module_dispatch: &'a ModuleDispatchFacts,
+    pub(crate) not_bigint_locals: &'a HashSet<u32>,
+    pub(crate) element_facts: &'a ElementShapeFacts,
+    pub(crate) numeric_param_seeds: &'a HashSet<u32>,
+}
+
 fn collect_shape_proven_ptr_locals_impl(
     stmts: &[Stmt],
-    boxed_vars: &HashSet<u32>,
-    module_globals: &HashMap<u32, String>,
-    classes: &HashMap<String, &Class>,
-    module_dispatch: &ModuleDispatchFacts,
-    not_bigint_locals: &HashSet<u32>,
-    element_facts: &ElementShapeFacts,
-    numeric_param_seeds: &HashSet<u32>,
+    ShapeInputs {
+        boxed_vars,
+        module_globals,
+        classes,
+        module_dispatch,
+        not_bigint_locals,
+        element_facts,
+        numeric_param_seeds,
+    }: ShapeInputs<'_>,
     purpose: CollectionPurpose,
 ) -> ShapeProof {
     // #7152: Perry's own `cjs_wrap` preamble, recognised once for this region.
@@ -511,20 +530,22 @@ fn collect_shape_proven_ptr_locals_impl(
     // they let a provenance `new C(i, i + 1)` resolve its parameters.
     let mut numeric_locals = collect_numeric_by_construction_locals(
         stmts,
-        boxed_vars,
-        module_globals,
-        not_bigint_locals,
-        &const_local_inits,
-        // #8619: this is the `Ptr<Shape>` provenance pass (feeds `is_numeric_expr`),
-        // not the local rooting proof; it has no specialized `TaPtr` context, so
-        // no view binding is spec-proven here.
-        &HashSet::new(),
-        // #10777: the per-receiver proof supplies its own `members` /
-        // `numeric_fields`; this locals fixpoint feeds it, so it must stay
-        // empty here or the two would be mutually recursive.
-        &HashSet::new(),
-        &HashSet::new(),
-        module_dispatch.globals_written_by_functions(module_globals),
+        ConstructionInputs {
+            boxed_vars,
+            module_globals,
+            not_bigint_locals,
+            const_local_inits: &const_local_inits,
+            // #8619: this is the `Ptr<Shape>` provenance pass (feeds `is_numeric_expr`),
+            // not the local rooting proof; it has no specialized `TaPtr` context, so
+            // no view binding is spec-proven here.
+            numeric_ta_views: &HashSet::new(),
+            // #10777: the per-receiver proof supplies its own `members` /
+            // `numeric_fields`; this locals fixpoint feeds it, so it must stay
+            // empty here or the two would be mutually recursive.
+            shape_members: &HashSet::new(),
+            shape_numeric_fields: &HashSet::new(),
+            written_elsewhere: module_dispatch.globals_written_by_functions(module_globals),
+        },
     );
     // A spec entry has validated these parameters before entering this body.
     // Unlike a TypeScript annotation, that is runtime evidence, so derived
@@ -543,15 +564,17 @@ fn collect_shape_proven_ptr_locals_impl(
         classes,
         module_dispatch,
         element_facts,
-        &groups,
-        &roots,
-        &field_stores,
-        &method_calls,
-        &new_args,
-        &element_pushes,
-        not_bigint_locals,
-        &const_local_inits,
-        &numeric_locals,
+        GroupInputs {
+            groups: &groups,
+            roots: &roots,
+            field_stores: &field_stores,
+            method_calls: &method_calls,
+            new_args: &new_args,
+            element_pushes: &element_pushes,
+            not_bigint_locals,
+            const_local_inits: &const_local_inits,
+            numeric_locals: &numeric_locals,
+        },
     );
     let mut out = HashMap::new();
     let mut lineage = HashMap::new();
@@ -644,16 +667,18 @@ fn collect_shape_proven_ptr_locals_impl(
             let single_new_list: [&[Expr]; 1] = [new_args.get(id).copied().unwrap_or(&[])];
             prove_numeric_fields(
                 &chain,
-                &members,
-                &store_records,
-                field_stores.get(id).map(Vec::as_slice).unwrap_or(&[]),
-                &single_new_list,
-                called,
-                &super_call_args,
-                &internally_invoked,
-                not_bigint_locals,
-                &const_local_inits,
-                &numeric_locals,
+                NumericFieldInputs {
+                    members: &members,
+                    this_stores: &store_records,
+                    local_stores: field_stores.get(id).map(Vec::as_slice).unwrap_or(&[]),
+                    new_arg_lists: &single_new_list,
+                    method_calls: called,
+                    super_call_args: &super_call_args,
+                    internally_invoked: &internally_invoked,
+                    not_bigint_locals,
+                    const_local_inits: &const_local_inits,
+                    numeric_locals: &numeric_locals,
+                },
             )
         };
         if lineage_seeded.contains(id) {
@@ -682,13 +707,15 @@ fn collect_shape_proven_ptr_locals_impl(
                 && stores.iter().all(|v| {
                     expr_numeric_by_construction(
                         v,
-                        &ParamEnv::None,
-                        &members,
-                        &HashSet::new(),
-                        not_bigint_locals,
-                        &const_local_inits,
-                        &numeric_locals,
-                        &HashSet::new(),
+                        NumericEnv {
+                            param_env: &ParamEnv::None,
+                            members: &members,
+                            numeric_fields: &HashSet::new(),
+                            not_bigint_locals,
+                            const_local_inits: &const_local_inits,
+                            numeric_locals: &numeric_locals,
+                            numeric_ta_views: &HashSet::new(),
+                        },
                         0,
                     )
                 });
@@ -1591,10 +1618,12 @@ impl<'a> UseWalk<'a> {
                                     self.roots,
                                     Some(root),
                                     Some(class_name),
-                                    property,
-                                    param_index,
-                                    a,
-                                    args,
+                                    ArgRoute {
+                                        method: property,
+                                        param_index,
+                                        arg: a,
+                                        call_args: args,
+                                    },
                                 )
                             {
                                 continue;
@@ -1622,10 +1651,12 @@ impl<'a> UseWalk<'a> {
                                 self.roots,
                                 None,
                                 None,
-                                property,
-                                param_index,
-                                arg,
-                                args,
+                                ArgRoute {
+                                    method: property,
+                                    param_index,
+                                    arg,
+                                    call_args: args,
+                                },
                             ) {
                                 continue;
                             }
@@ -1796,7 +1827,7 @@ use this_flow::chain_this_flow_verdict;
 /// under the 2000-line CI gate; still a child module, so `use super::*`
 /// reaches the collector's private items.
 #[path = "ptr_shape_numeric.rs"]
-mod numeric;
+pub(crate) mod numeric;
 use numeric::{
     ParamEnv, collect_numeric_by_construction_locals, expr_numeric_by_construction,
     prove_group_numeric_fields, prove_numeric_fields,

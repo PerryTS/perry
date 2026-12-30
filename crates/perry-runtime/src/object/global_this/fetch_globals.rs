@@ -700,7 +700,7 @@ fn realm_setup(phases: RealmPhases, poison: bool) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_global_or_console_property_by_name(
+pub(crate) unsafe extern "C" fn js_global_or_console_property_by_name(
     key: *const crate::StringHeader,
 ) -> f64 {
     if !key.is_null() {
@@ -1232,7 +1232,7 @@ fn is_uncallable_builtin_super_parent_class_id(class_id: u32) -> bool {
 /// preserving the prior behavior for every other
 /// runtime-value parent (Effect's `Data.Class`, etc.).
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
+pub(crate) unsafe extern "C-unwind" fn js_fetch_or_value_super(
     parent_val: f64,
     this_box: f64,
     args_ptr: *const f64,
@@ -1986,6 +1986,7 @@ pub(crate) extern "C" fn global_this_eval_thunk(
     _this: crate::closure::JsThis,
     source: f64,
 ) -> f64 {
+    let entered = crate::text_rule::enter();
     // PerformEval step: "If Type(x) is not String, return x." A non-string
     // argument (number, boolean, null, undefined, or a String/Number/Boolean
     // *wrapper object*) is returned unchanged — eval does not evaluate it. This
@@ -2011,11 +2012,24 @@ pub(crate) extern "C" fn global_this_eval_thunk(
         // that never evaluates source does not link it (see
         // `crate::feature_hooks`). Without it this answers `undefined`, as a
         // build compiled without `dyn-eval` always has.
-        _ => match GLOBAL_EVAL.get() {
-            Some(eval) => eval(body),
-            None => f64::from_bits(crate::value::TAG_UNDEFINED),
-        },
+        _ => {
+            entered.check_eval(body);
+            match GLOBAL_EVAL.get() {
+                Some(eval) => eval(body),
+                None => f64::from_bits(crate::value::TAG_UNDEFINED),
+            }
+        }
     }
+}
+
+/// Is `value` the `eval` of the realm?
+pub(crate) fn is_global_eval(value: f64) -> bool {
+    let value = crate::JSValue::from_bits(value.to_bits());
+    value.is_pointer()
+        && std::ptr::eq(
+            crate::closure::get_valid_func_ptr(value.as_pointer()),
+            global_this_eval_thunk as *const u8,
+        )
 }
 
 /// Indirect `globalThis.eval(source)` of a body the fast paths above did not

@@ -182,10 +182,22 @@ impl RootedSocket {
     /// Submit with one proof when the physical transport cannot drive TLS JS.
     /// Drop the native view and recheck the expected generation on fallback.
     pub fn write(&self, bytes: &[u8], user: u64) -> Option<Result<usize, tl::NetError>> {
+        self.write_two(&[], bytes, user)
+    }
+    /// [`Self::write`] of `head` and `bytes` behind it as one write.
+    pub fn write_two(
+        &self,
+        head: &[u8],
+        bytes: &[u8],
+        user: u64,
+    ) -> Option<Result<usize, tl::NetError>> {
         // SAFETY: the closure submits only callback-free native I/O; it retains
         // no payload/state, and TLS driver work occurs after the view ends.
         let native = unsafe {
-            self.with_native_io(|io| io.can_write_without_js().then(|| io.write(bytes, user)))
+            self.with_native_io(|io| {
+                io.can_write_without_js()
+                    .then(|| io.write_two(head, bytes, user))
+            })
         }?;
         if let Some(result) = native {
             if user != 0 && matches!(result, Ok(1..)) {
@@ -193,6 +205,13 @@ impl RootedSocket {
             }
             Some(result)
         } else if self.is_current() {
+            let joined;
+            let bytes = if head.is_empty() {
+                bytes
+            } else {
+                joined = [head, bytes].concat();
+                &joined
+            };
             Some(write(self.value(), bytes, user))
         } else {
             None
@@ -228,6 +247,9 @@ impl NativeIo<'_> {
         self.payload.ext.bytes_written
     }
     pub fn write(&mut self, bytes: &[u8], user: u64) -> Result<usize, tl::NetError> {
+        self.write_two(&[], bytes, user)
+    }
+    fn write_two(&mut self, head: &[u8], bytes: &[u8], user: u64) -> Result<usize, tl::NetError> {
         assert!(self.can_write_without_js());
         // This is the same submission routine used by Socket.write and TLS.
         unsafe {
@@ -238,6 +260,7 @@ impl NativeIo<'_> {
                     link: self.link,
                     state: self.state,
                 },
+                head,
                 bytes,
                 user,
             )
@@ -610,8 +633,8 @@ pub fn deadline_cancel(owner: f64) {
     }
 }
 
-/// Set once a socket whose timer the HTTP server runs has a timeout: until
-/// then no connection asks for its own.
+/// Set once the timeout of a socket whose timer the HTTP server runs is set or
+/// turned off: until then no connection asks for its own.
 static INACTIVITY_USED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn inactivity_used() -> bool {
@@ -623,11 +646,12 @@ pub fn inactivity_used() -> bool {
 /// soon, and the protocol then takes the first of the two.
 pub(crate) fn note_inactivity_timeout(payload: &mut p::SocketPayload, link: OwnerLink) {
     let ms = payload.ext.timeout_ms;
+    payload.ext.timeout_set = true;
+    INACTIVITY_USED.store(true, std::sync::atomic::Ordering::Relaxed);
     if ms == 0 {
         payload.ext.active_at = None;
         return;
     }
-    INACTIVITY_USED.store(true, std::sync::atomic::Ordering::Relaxed);
     payload.ext.active_at = Some(std::time::Instant::now());
     payload.ext.stuck_bytes = 0;
     let _ = tl::link_deadline_arm(&mut payload.core, link, ms.min(1_000));
@@ -639,6 +663,20 @@ pub fn set_timeout(owner: f64, ms: u64) {
         if let Ok(window) = transport_window(owner) {
             (*window.payload).ext.timeout_ms = ms;
             note_inactivity_timeout(&mut *window.payload, window.link);
+        }
+    }
+}
+
+/// Whether the timeout was set, or turned off, since [`forget_timeout_set`].
+pub fn timeout_set(owner: f64) -> bool {
+    unsafe { transport_window(owner).is_ok_and(|window| (*window.payload).ext.timeout_set) }
+}
+
+/// Another limit takes the place of the timeout, until it is set again.
+pub fn forget_timeout_set(owner: f64) {
+    unsafe {
+        if let Ok(window) = transport_window(owner) {
+            (*window.payload).ext.timeout_set = false;
         }
     }
 }
@@ -838,6 +876,7 @@ pub fn install_server_tls(
 ) -> Result<(), String> {
     crate::payload_tls::install_server(owner, tls)
 }
+pub use crate::payload_tls::{set_key_cert, set_server_callbacks};
 
 /// Owned certificate facts for a prebuilt client configuration. Callback
 /// identity and promises belong to the Socket's ordinary JS state.
@@ -894,6 +933,8 @@ pub fn handshake_failed(state: f64) -> bool {
     let is_set = |key| p::record_get(state, key).to_bits() == JsValue::TRUE.bits();
     !is_set("tlsConnected") || is_set("identityRefused")
 }
+/// The error of a client that went away before it became secure, not rooted.
+pub use crate::payload_tls::hung_up;
 /// Whether the socket's bytes go through TLS, or will once it connects.
 pub fn tls_installed(owner: f64) -> bool {
     socket::transport_link(owner).is_ok_and(|link| {

@@ -4,8 +4,8 @@
 //! may not run JS, so it routes the socket to `net` and queues the error on its
 //! server; the pump emits it here.
 
+use crate::server::http_server::{take_server_event_listeners, with_base_server_mut};
 use crate::server::request::handle_to_pointer_f64;
-use crate::server::server::{take_server_event_listeners, with_base_server_mut};
 use crate::server::types::js_promise_run_microtasks_await_loop;
 use perry_ext_net::native_transport as net;
 use perry_ffi::{JsValue, TransientRootScope};
@@ -201,7 +201,7 @@ unsafe extern "C" fn abort_request(
 ) -> f64 {
     // SAFETY: `abort_on_close` made this closure with one capture slot.
     let request = unsafe { perry_ffi::closure_capture_f64(closure, 0) };
-    crate::server::turnloop_serve::note_aborted_handle(super::server::object_handle(request));
+    crate::server::turnloop_serve::note_aborted_handle(super::http_server::object_handle(request));
     f64::from_bits(JsValue::UNDEFINED.bits())
 }
 
@@ -225,7 +225,7 @@ fn abort_on_close(socket: &net::RootedSocket, request: f64) {
 
 /// Emit every queued `'clientError'` of one server.
 pub(crate) fn drain_client_errors(server_handle: i64) -> i32 {
-    use super::server::{exchanges, object, object_handle};
+    use super::http_server::{exchanges, object, object_handle};
     let owner_scope = TransientRootScope::enter();
     let owner = owner_scope.root_nanbox(object::value(server_handle));
     let server = object::state(server_handle);

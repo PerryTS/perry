@@ -10,16 +10,13 @@ use perry_codegen::target_os_of;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{CompilationContext, ObjectCache, is_android_target};
+use super::{CompilationContext, LinkPlatform, ObjectCache};
 
 /// Strip debug symbols from the final binary (reduces size
 /// significantly). Skipped for: dylib output, every cross-
 /// compilation target whose host `strip` can't parse foreign object
 /// formats (iOS/visionOS/tvOS/watchOS/HarmonyOS/Android), and when
-/// `PERRY_DEBUG_SYMBOLS=1` is set so crash backtraces stay
-/// symbolicated. `--debug-symbols` (#1663) promotes itself to that env
-/// var in the compile driver, so passing the flag also takes this skip
-/// path on Linux/macOS.
+/// `--debug-symbols` is given, so crash backtraces stay symbolicated.
 ///
 /// Plugin hosts, macOS Node-API hosts and macOS programs with `@tool` methods
 /// use `strip -x` to retain the symbols they export from the executable.
@@ -28,11 +25,6 @@ pub(super) fn strip_final_binary(
     exe_path: &Path,
     target: Option<&str>,
     is_dylib: bool,
-    is_ios: bool,
-    is_visionos: bool,
-    is_tvos: bool,
-    is_watchos: bool,
-    is_harmonyos: bool,
 ) -> anyhow::Result<()> {
     super::fallback_diag::emit(exe_path)?;
     if perry_codegen::verify_facts::enabled() {
@@ -45,25 +37,24 @@ pub(super) fn strip_final_binary(
         std::fs::write(path, text)?;
     }
     emit_macos_dsym(exe_path, target);
+    let platform = LinkPlatform::of(target);
     if is_dylib
-        || is_ios
-        || is_visionos
-        || is_tvos
-        || is_watchos
-        || is_harmonyos
+        || platform.is_ios
+        || platform.is_visionos
+        || platform.is_tvos
+        || platform.is_watchos
+        || platform.is_harmonyos
         // Android and Wear OS ship a dlopen'd .so — stripping would drop the
         // no_mangle JNI/FFI symbols PerryActivity resolves at load.
-        || is_android_target(target)
-        // A PE image: the host `strip` of macOS or Linux cannot read it, and
-        // lld-link puts debug data in a PDB, not in the image.
-        || target.is_some_and(|t| target_os_of(t) == Some("windows"))
-        || std::env::var("PERRY_DEBUG_SYMBOLS").is_ok()
+        || platform.is_android
+        // A PE image: a `strip` of macOS or Linux cannot read it, and the linker
+        // puts debug data in a PDB, not in the image.
+        || target.map_or(cfg!(windows), |t| target_os_of(t) == Some("windows"))
+        || perry_hir::compile_settings::get().debug_symbols
         // #7803 tooling: keep the symbol table WITHOUT asking for DWARF.
         //
-        // `PERRY_DEBUG_SYMBOLS` does both — every consumer reads it with
-        // `is_some()`, so there is no value that skips the strip and leaves
-        // `-g` off. That coupling is a problem for an intermittent bug: the
-        // symbolized build of the #7803 corpus passed 7 seeds that the plain
+        // `--debug-symbols` does both. That coupling is a problem for an
+        // intermittent bug: the symbolized build of the #7803 corpus passed 7 seeds that the plain
         // build fails at 44%, so asking for symbols changed the subject. This
         // knob skips ONLY the strip, leaving codegen byte-identical to the
         // build that reproduces, which is what makes the backtrace it yields
@@ -113,18 +104,14 @@ fn strip_with(tool: &std::ffi::OsStr, exe: &Path, keep_exports: bool) {
 
 fn wants_macos_dsym(target: Option<&str>) -> bool {
     cfg!(target_os = "macos")
-        && std::env::var_os("PERRY_DEBUG_SYMBOLS").is_some()
+        && perry_hir::compile_settings::get().debug_symbols
         && target.is_none_or(|t| target_os_of(t) == Some("macos"))
 }
 
-/// Promote `--debug-symbols` to `PERRY_DEBUG_SYMBOLS`, never unsetting it, and
-/// keep codegen-unit objects for `emit_macos_dsym` while the result is held.
-pub(super) fn begin_debug_symbols(
+/// Keep codegen-unit objects for `emit_macos_dsym` while the result is held.
+pub(super) fn retain_unit_objects(
     args: &super::CompileArgs,
 ) -> Option<perry_codegen::debug_units::RetainUnitObjects> {
-    if args.debug_symbols && std::env::var_os("PERRY_DEBUG_SYMBOLS").is_none() {
-        unsafe { std::env::set_var("PERRY_DEBUG_SYMBOLS", "1") };
-    }
     // Held for `--no-link` too: its objects must stay out of the cache a linking
     // build reads.
     wants_macos_dsym(args.target.as_deref())

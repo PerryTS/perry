@@ -4,6 +4,8 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "support/gc_schedule.rs"]
+mod gc_schedule;
 #[path = "support/gc_verify.rs"]
 mod gc_verify;
 
@@ -21,7 +23,7 @@ fn compile_and_run(source: &str) -> String {
 
     let compile = Command::new(perry_bin())
         .current_dir(dir.path())
-        .envs(gc_verify::COMPILE_ENV)
+        .envs(gc_schedule::compile_env())
         .arg("compile")
         .arg(&entry)
         .arg("--no-cache")
@@ -36,13 +38,17 @@ fn compile_and_run(source: &str) -> String {
         String::from_utf8_lossy(&compile.stderr)
     );
 
+    let stderr_path = dir.path().join("stderr");
+    let stderr = || std::fs::read_to_string(&stderr_path).expect("read stderr file");
     let mut child = Command::new(&output)
         .current_dir(dir.path())
-        .env("PERRY_GC_HEAP_LIMIT", "8")
-        .env("PERRY_GC_FORCE_EVACUATE", "1")
-        .envs(gc_verify::RUN_ENV)
+        .envs(gc_schedule::run_env(1))
+        // At rate 1 a run whose loops reach no poll exits with 70: these
+        // programs collect between the events of their sockets.
+        .env("PERRY_GC_SCHEDULE_RATE", "0.9")
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        // The collector's records fill a pipe that is read only at the end.
+        .stderr(std::fs::File::create(&stderr_path).expect("create stderr file"))
         .spawn()
         .expect("run compiled binary");
     let deadline = Instant::now() + RUN_TIMEOUT;
@@ -56,7 +62,7 @@ fn compile_and_run(source: &str) -> String {
             panic!(
                 "compiled binary timed out after {RUN_TIMEOUT:?}\nstdout:\n{}\nstderr:\n{}",
                 String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
+                stderr()
             );
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -67,9 +73,9 @@ fn compile_and_run(source: &str) -> String {
         "compiled binary failed\nstatus: {:?}\nstdout:\n{}\nstderr:\n{}",
         run.status,
         String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
+        stderr()
     );
-    gc_verify::assert_output_verified(&run, "moving gc");
+    gc_verify::assert_verified(&stderr(), "moving gc");
     String::from_utf8_lossy(&run.stdout).into_owned()
 }
 

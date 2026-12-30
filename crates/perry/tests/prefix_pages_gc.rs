@@ -7,6 +7,10 @@
 //! loop on a `perry/thread` worker while the main thread runs it too.
 use std::path::PathBuf;
 
+#[path = "support/gc_schedule.rs"]
+mod gc_schedule;
+#[path = "support/gc_verified_run.rs"]
+mod gc_verified_run;
 #[path = "support/gc_verify.rs"]
 mod gc_verify;
 
@@ -47,16 +51,18 @@ fn dir(name: &str) -> PathBuf {
 }
 
 fn check(name: &str, source: &str, expect: &str) {
-    for verify in [gc_verify::SCHEDULED, gc_verify::Verify::Forced] {
+    let scheduled = gc_schedule::run_env(1);
+    let scheduled: Vec<(&str, &str)> = scheduled.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    for (moved_by, compile_env, run_env) in [
+        ("schedule", gc_schedule::compile_env(), scheduled),
+        ("forced", Vec::new(), vec![("PERRY_GC_FORCE_EVACUATE", "1")]),
+    ] {
         let d = dir(name);
-        let compile_env = verify.compile_env();
-        let run_env: Vec<(&str, String)> = verify.run_env();
-        let run_env: Vec<(&str, &str)> = run_env.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        let out = gc_verify::compile_and_run_verified(&d, source, &compile_env, &run_env);
+        let out = gc_verified_run::compile_and_run_verified(&d, source, &compile_env, &run_env);
         assert_eq!(
             String::from_utf8_lossy(&out.stdout),
             expect,
-            "[{name} {verify:?}]"
+            "[{name} {moved_by}]"
         );
         let _ = std::fs::remove_dir_all(&d);
     }

@@ -57,7 +57,6 @@ fn a_closure_write_under_an_unlisted_variant_is_not_an_int32_local() {
         &HashSet::new(),
         &HashSet::new(),
         &HashSet::new(),
-        &HashSet::new(),
     );
     assert!(!ints.contains(&x), "`x = 0.5` missed: {ints:?}");
 }

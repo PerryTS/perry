@@ -416,7 +416,7 @@ fn rewrite_init_decls(init: &mut Vec<Stmt>, bindings: &HashMap<LocalId, StateBin
 /// children (if/while/for/etc.) so closures buried in `Button(label, () =>
 /// state.set(...))` are visited.
 fn rewrite_stmts(
-    stmts: &mut Vec<Stmt>,
+    stmts: &mut [Stmt],
     bindings: &HashMap<LocalId, StateBinding>,
     fresh: &mut FreshIds,
 ) {

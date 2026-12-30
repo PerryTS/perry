@@ -73,7 +73,7 @@ impl ModuleIdentity {
 
 pub(super) fn compile_module_job(
     env: &ModuleJobEnv<'_>,
-    path: &PathBuf,
+    path: &Path,
     owned_hir: perry_hir::Module,
     opts: Result<perry_codegen::CompileOptions, String>,
 ) -> Result<NativeObjectArtifact, String> {
@@ -478,21 +478,29 @@ fn validate_module_ffi_symbols(
         })
 }
 
+/// The input of a module's codegen job, which takes it out.
+pub(super) type ModuleInput = std::sync::Mutex<
+    Option<(
+        perry_hir::Module,
+        Result<perry_codegen::CompileOptions, String>,
+    )>,
+>;
+
+/// The order and the limits of the codegen jobs.
+pub(super) struct JobSchedule<'a> {
+    pub(super) module_pool: &'a rayon::ThreadPool,
+    pub(super) module_jobs: usize,
+    pub(super) codegen_budget: &'a std::sync::Arc<perry_codegen::workers::CodegenBudget>,
+    pub(super) module_start_order: &'a [usize],
+    pub(super) module_memory_estimates: &'a [u64],
+}
+
 /// Runs every module's codegen job on the pool, largest estimate first, and
 /// returns one result per module in `codegen_modules` order.
 pub(super) fn run_all(
-    module_pool: &rayon::ThreadPool,
-    module_jobs: usize,
-    codegen_budget: &std::sync::Arc<perry_codegen::workers::CodegenBudget>,
-    module_start_order: &[usize],
-    module_memory_estimates: &[u64],
+    schedule: JobSchedule<'_>,
     codegen_modules: &[PathBuf],
-    module_inputs: &[std::sync::Mutex<
-        Option<(
-            perry_hir::Module,
-            Result<perry_codegen::CompileOptions, String>,
-        )>,
-    >],
+    module_inputs: &[ModuleInput],
     slice_shape_ids: &(impl Fn(&PathBuf, &mut perry_codegen::CompileOptions) + Sync),
     compile_module_job: &(
          impl Fn(
@@ -503,6 +511,13 @@ pub(super) fn run_all(
          + Sync
      ),
 ) -> Vec<Result<NativeObjectArtifact, String>> {
+    let JobSchedule {
+        module_pool,
+        module_jobs,
+        codegen_budget,
+        module_start_order,
+        module_memory_estimates,
+    } = schedule;
     let compile_results: Vec<Result<NativeObjectArtifact, String>> =
         super::super::module_schedule::run_module_jobs(
             module_pool,

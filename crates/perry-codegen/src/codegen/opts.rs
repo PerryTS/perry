@@ -71,6 +71,10 @@ pub struct AppMetadata {
     /// `createRequire` — already reach the provider's export dispatcher.
     /// (#10428, #10429)
     pub native_provider_installs: Vec<String>,
+    /// `perry.permissions` limits a linked package: the program texts that may
+    /// become code from anywhere, separated by NUL. The entry gives them to the
+    /// runtime (`perry-runtime/src/text_rule.rs`). `None` emits nothing.
+    pub text_rule: Option<String>,
     /// The modules whose `const`s this module reads as literals
     /// (R-IMPORT-CONST), each as its symbol prefix and the name of one such
     /// binding. The module's start checks that they have finished.
@@ -94,6 +98,7 @@ impl Default for AppMetadata {
             module_source_path: None,
             entry_declared_esm: None,
             native_provider_installs: Vec::new(),
+            text_rule: None,
             imported_const_owners: Vec::new(),
             may_take_uncaught: false,
         }
@@ -122,7 +127,7 @@ impl FpContractMode {
         }
     }
 
-    pub fn from_str(value: &str) -> Option<Self> {
+    pub fn from_name(value: &str) -> Option<Self> {
         match value {
             "off" => Some(Self::Off),
             "on" => Some(Self::On),
@@ -223,6 +228,16 @@ impl ExportReceiver {
         )
     }
 }
+
+/// Translations, key count, locale count, locale codes, default locale, currencies.
+pub type I18nTable = (
+    Vec<String>,
+    usize,
+    usize,
+    Vec<String>,
+    usize,
+    Vec<(String, String)>,
+);
 
 /// Options controlling code generation for a single module.
 #[derive(Debug, Clone, Default)]
@@ -516,21 +531,12 @@ pub struct CompileOptions {
     /// in the `compile_module` rayon worker is a cheap reference bump
     /// instead of duplicating the (potentially large) `Vec<String>` of
     /// every translated string.
-    pub i18n_table: Option<
-        std::sync::Arc<(
-            Vec<String>,
-            usize,
-            usize,
-            Vec<String>,
-            usize,
-            Vec<(String, String)>,
-        )>,
-    >,
+    pub i18n_table: Option<std::sync::Arc<I18nTable>>,
 
     /// When true, emit LLVM `reassoc` per-instruction fast-math flags on
     /// every f64 op. Off by default — Perry produces bit-exact output
-    /// with Node's f64 arithmetic. On (via `--fast-math`,
-    /// `PERRY_FAST_MATH=1`, or `perry.fastMath: true` in package.json),
+    /// with Node's f64 arithmetic. On (via `--fast-math`
+    /// or `perry.fastMath: true` in package.json),
     /// the optimizer is permitted to reassociate FP chains, producing
     /// observable 1-ULP differences from Node in exchange for better
     /// vectorization of tight reductions. See `fp_contract_mode` for the
@@ -1200,8 +1206,8 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// `scope_env::defaulted_params` of this module.
     pub defaulted_params: std::collections::HashSet<u32>,
     /// Module-global runtime kinds proven directly from their initializer and
-    /// invalidated by any module-wide write. Used by the worker-thread safety
-    /// check; declared module types are intentionally excluded (#7846).
+    /// invalidated by any module-wide write; declared module types are
+    /// intentionally excluded (#7846).
     pub module_global_proven_types: std::collections::HashMap<u32, perry_hir::types::Type>,
     /// Immutable String/BigInt candidates read through per-agent replicas
     /// (`codegen/global_transfer.rs`). Empty unless perry/thread agents exist.
@@ -1520,6 +1526,9 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// Only statically-known local closure calls may select these clones after
     /// closure identity/arity and numeric argument guards pass.
     pub typed_f64_closures: std::collections::HashSet<u32>,
+    /// Closures that never read their own function object
+    /// (`codegen::env_free`).
+    pub env_free_closures: std::collections::HashSet<u32>,
     /// R-CLOSURE-SIG: the closures compiled as a typed body `C$sig` behind a
     /// boxed public entry (`signature_entry::select_closures`), with their
     /// signature.

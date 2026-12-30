@@ -25,6 +25,7 @@
 //! No state is learned or validated: the word, the record and the mask are
 //! the object's own data and immutable layout facts.
 
+use crate::expr::put_value_store_ic::IcStore;
 use crate::nanbox::TAG_HOLE_I64;
 use crate::types::{DOUBLE, I8, I16, I32, I64, PTR};
 use perry_hir::Expr;
@@ -1314,9 +1315,11 @@ pub(crate) fn begin_store(
         value_double,
         value_bits,
         "l2s",
-        value_is_scalar,
-        Some(&miss_label),
-        crate::expr::SlotStore::Overwrite,
+        IcStore {
+            value_is_scalar,
+            site: Some(&miss_label),
+            store: crate::expr::SlotStore::Overwrite,
+        },
     );
     // GC_STORE_AUDIT(BARRIERED): the bookkeeping above classified the stored
     // bits exactly as the store site's hit does, before the store.
@@ -1362,6 +1365,8 @@ pub(crate) struct RunArm {
 #[derive(Clone)]
 pub(crate) struct FamilyRun {
     pub ok: String,
+    /// The class whose descendants the check admits.
+    pub class_id: u32,
     pub last_pos: u32,
     /// R-FIELD-HOLE (/root/GCCONC3/DESIGN_p4_fieldhole.md): the run began at
     /// the first field definition of a base class's own phase on the instance
@@ -1488,7 +1493,13 @@ pub(crate) fn family_run_plan(
     }
     let mut plan = run_target(ctx, property, value)?;
     let body = ctx.inline_ctor_return.last_mut()?;
-    plan.run_in = body.family_run.take();
+    // The check of one class says nothing about the slots of a class below it,
+    // unless `this` is still the instance born for the lowest one.
+    let class_id = plan.class_id;
+    plan.run_in = body
+        .family_run
+        .take()
+        .filter(|run| !body.this_replaced || run.class_id == class_id);
     body.bind_watch = (plan.value == RunValue::Bind && plan.run_in.is_some()).then_some(None);
     Some(plan)
 }
@@ -1637,6 +1648,7 @@ fn run_arm(
     let carried = match (plan.value, &run_in) {
         (RunValue::Free, Some(r)) => Some(r.clone()),
         (RunValue::Bind, Some(r)) => watched.map(|b| FamilyRun {
+            class_id: r.class_id,
             ok: ctx.block().and(crate::types::I1, &r.ok, &b),
             last_pos: r.last_pos,
             from_birth: r.from_birth,
@@ -1653,6 +1665,7 @@ fn run_arm(
         Some(r) if plan.pos == r.last_pos + 1 => (
             FamilyRun {
                 ok: r.ok,
+                class_id: r.class_id,
                 last_pos: plan.pos,
                 from_birth: r.from_birth && plan.birth,
             },
@@ -1740,6 +1753,7 @@ fn run_arm(
             (
                 FamilyRun {
                     ok,
+                    class_id: plan.class_id,
                     last_pos: plan.pos,
                     from_birth: opens_birth,
                 },
@@ -1882,9 +1896,11 @@ pub(crate) fn begin_family_init_store(
             value_double,
             value_bits,
             "l2b",
-            value_is_scalar,
-            Some(&miss_label),
-            crate::expr::SlotStore::Init,
+            IcStore {
+                value_is_scalar,
+                site: Some(&miss_label),
+                store: crate::expr::SlotStore::Init,
+            },
         );
     } else {
         crate::expr::put_value_store_ic::emit_static_store_ic_bookkeeping(
@@ -1894,9 +1910,11 @@ pub(crate) fn begin_family_init_store(
             value_double,
             value_bits,
             "l2i",
-            value_is_scalar,
-            Some(&miss_label),
-            crate::expr::SlotStore::Overwrite,
+            IcStore {
+                value_is_scalar,
+                site: Some(&miss_label),
+                store: crate::expr::SlotStore::Overwrite,
+            },
         );
     }
     // GC_STORE_AUDIT(BARRIERED): the bookkeeping above classified the stored

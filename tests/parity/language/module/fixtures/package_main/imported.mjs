@@ -1,0 +1,12 @@
+import p0 from "main-empty";
+import p1 from "main-dot";
+import p2 from "main-slash";
+import p3 from "main-there";
+import p4 from "main-back";
+import p5 from "main-nested";
+console.log("import main-empty", p0);
+console.log("import main-dot", p1);
+console.log("import main-slash", p2);
+console.log("import main-there", p3);
+console.log("import main-back", p4);
+console.log("import main-nested", p5);

@@ -1,0 +1,1 @@
+fix(compile): the "Accessing non-existent property ... inside circular dependency" warning comes only where node gives it: for ordinary exports objects, not for a function, a class, an array, an instance, a Proxy or a transpiled ES module as the exports, and also for names read through a destructuring pattern.

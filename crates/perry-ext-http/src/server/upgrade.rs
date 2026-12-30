@@ -12,9 +12,9 @@
 //!
 //! Attached WebSocket servers are native observers registered by perry-ext-ws.
 
+use crate::server::http_server::HttpServer;
 use crate::server::request::handle_to_pointer_f64;
-use crate::server::server::HttpServer;
-use crate::server::types::{POINTER_TAG, PTR_MASK, js_promise_run_microtasks_await_loop};
+use crate::server::types::{PTR_MASK, js_promise_run_microtasks_await_loop};
 
 fn upgrade_head_arg(head_data: &[u8]) -> f64 {
     let head = perry_ffi::alloc_buffer(head_data);
@@ -41,7 +41,7 @@ pub(crate) fn fire_upgrade_listeners(
     super::request_payload::complete(im_handle);
     let name = perry_ffi::get_handle::<crate::server::request::IncomingMessage>(im_handle)
         .map_or("upgrade", |request| event_of(&request.method));
-    if super::server::object::state(server_handle).is_some() {
+    if super::http_server::object::state(server_handle).is_some() {
         let scope = perry_ffi::TransientRootScope::enter();
         let server = scope.root_nanbox(handle_to_pointer_f64(server_handle));
         let req = scope.root_nanbox(handle_to_pointer_f64(im_handle));
@@ -49,13 +49,13 @@ pub(crate) fn fire_upgrade_listeners(
         let head = scope.root_nanbox(upgrade_head_arg(&head_data));
         let event = perry_ffi::alloc_string(name);
         let event = f64::from_bits(perry_ffi::JsValue::from_string_ptr(event.as_raw()).bits());
-        return super::server::object::emit(
+        return super::http_server::object::emit(
             server.get(),
             &[event, req.get(), socket.get(), head.get()],
         );
     }
-    let listeners = crate::server::server::with_base_server_mut(server_handle, |server| {
-        crate::server::server::take_server_event_listeners(server, name)
+    let listeners = crate::server::http_server::with_base_server_mut(server_handle, |server| {
+        crate::server::http_server::take_server_event_listeners(server, name)
     })
     .unwrap_or_default();
     if listeners.is_empty() {
@@ -89,14 +89,6 @@ pub(crate) fn fire_upgrade_listeners(
     delivered
 }
 
-// The `& 0` is deliberate: the value is the canonical null-pointer NaN-box
-// (POINTER_TAG with an all-zero payload), spelled out so both constants stay
-// referenced by this linker anchor.
-#[allow(clippy::erasing_op)]
-fn _force_link() -> u64 {
-    POINTER_TAG | (PTR_MASK & 0)
-}
-
 /// Read owned address metadata without allocating JS objects or introducing a
 /// reverse dependency from ws to HTTP.
 pub(crate) fn attached_address(handle: i64) -> Option<(String, u16)> {
@@ -122,7 +114,8 @@ pub(crate) fn upgrade_request(value: f64) -> Option<turnloop_http::http1::Head> 
 
 #[cfg(test)]
 mod tests {
-    use super::{POINTER_TAG, PTR_MASK, upgrade_head_arg};
+    use super::{PTR_MASK, upgrade_head_arg};
+    use crate::server::types::POINTER_TAG;
 
     fn head_bytes(data: &[u8]) -> Vec<u8> {
         let arg = upgrade_head_arg(data);

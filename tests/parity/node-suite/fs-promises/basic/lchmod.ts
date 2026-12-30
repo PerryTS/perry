@@ -1,12 +1,13 @@
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 console.log("fsp.lchmod typeof:", typeof (fsp as any).lchmod);
 
 if (process.platform === "darwin") {
-  const ROOT = "/tmp/perry_node_suite_fsp_lchmod";
-  try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
-  fs.mkdirSync(ROOT);
+  const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fsp_lchmod-"));
+  process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
   const p = ROOT + "/file.txt";
   const link = ROOT + "/link.txt";
   fs.writeFileSync(p, "x");

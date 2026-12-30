@@ -24,10 +24,7 @@ fn drain_until_removed(handle: i64) {
             "listener never retired"
         );
         turn();
-        // SAFETY: this test thread is the pump; no user closures are installed.
-        unsafe {
-            js_tls_process_pending();
-        }
+        js_tls_process_pending();
     }
 }
 

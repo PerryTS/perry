@@ -18,15 +18,16 @@
 
 #[path = "support/program.rs"]
 mod program;
-use program::compile_and_run_no_cache;
+use program::compile_and_run;
 
 /// Spreading a Map/number yields `{}` (not UB); spreading a plain object
 /// still copies its fields.
 #[test]
 fn spread_of_non_objects_is_empty_and_safe() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 const m = new Map([["a", 1]]);
 console.log("spread-map:", JSON.stringify({ ...m }));
@@ -45,8 +46,9 @@ console.log("spread-obj:", JSON.stringify({ ...{ x: 1, y: 2 } }));
 #[test]
 fn expando_write_on_one_entry_map_does_not_corrupt() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 const one = new Map([["k", "v"]]);
 (one as any).custom = 5;

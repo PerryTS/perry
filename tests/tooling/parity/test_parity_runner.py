@@ -405,7 +405,7 @@ class CappedOutput(Repo):
 
     def test_js_runtime_retry_reports_the_second_failure(self):
         source = write(self.root / "a.ts")
-        ctx = {"root": self.root, "mode": "fast", "perry": "perry"}
+        ctx = {"root": self.root, "mode": "fast", "perry": "perry", "scratch": str(self.root)}
 
         def fail(cmd, timeout, root, env, log):
             write(log, "second failure" if "--enable-js-runtime" in cmd else "perry-jsruntime")
@@ -905,6 +905,70 @@ class SerialLane(Repo):
                 self.assertRaises(KeyboardInterrupt):
             self.run_cli("--unpinned-oracle")
         self.assertEqual(list(scratch.iterdir()), [])
+
+
+class TemporaryFiles(Repo):
+    # Text only, or a call that throws before it writes.
+    FIXED_TMP = {
+        "fs-promises/arg-validation.ts", "fs/callbacks/arg-validation.ts",
+        "fs/callbacks/callback-error-propagation.ts", "fs/fs-read-stream-error-order.ts",
+        "fs/stats/statfs-sync-invalid.ts", "fs/sync/arg-validation-details.ts",
+        "zlib/node-argvalidation.ts",
+    }
+
+    def test_no_case_writes_to_a_fixed_path_in_tmp(self):
+        fixed = re.compile(
+            r"""^[^\n]*?(?:\b(?:const|let|var)\s+\w+(?:\s*:\s*\w+)?\s*=\s*"""
+            r"""|\b(?:appendFile|copyFile|cp|createWriteStream|link|mkdir|mkdtemp|open|rename|symlink|"""
+            r"""writeFile)(?:Sync)?\(\s*)["'`]/tmp/""", re.M)
+        parity_cases = ROOT / "tests/parity"
+        found = {path.relative_to(parity_cases).as_posix().removeprefix("node-suite/")
+                 for path in parity_cases.rglob("*")
+                 if path.suffix in (".ts", ".mts", ".cts", ".js", ".mjs", ".cjs") and path.is_file()
+                 and not {"node_modules", "output"} & set(path.relative_to(parity_cases).parts)
+                 and fixed.search(path.read_text(encoding="utf-8", errors="replace"))}
+        self.assertEqual(found, self.FIXED_TMP, "write below os.tmpdir(), in a folder of mkdtempSync")
+
+    def test_node_and_perry_get_one_empty_folder_of_the_run(self):
+        for name in ("test_a", "test_b"):
+            write(self.root / "tests/fixtures/programs" / f"{name}.ts", "")
+        scratch, real, seen = self.tmp / "scratch", parity.run, []
+        scratch.mkdir()
+
+        def leaving(cmd, timeout, cwd, env, out_path, job=False):
+            if job:
+                folder = Path(env["TMPDIR"])
+                self.assertEqual({env["TEMP"], env["TMP"]}, {str(folder)})
+                self.assertEqual(list(folder.iterdir()), [])
+                self.assertIn(scratch, folder.parents)
+                write(folder / "left/behind")
+                seen.append(folder)
+            return real(cmd, timeout, cwd, env, out_path, job)
+
+        with mock.patch.object(parity, "run", leaving), \
+                mock.patch.object(parity.tempfile, "tempdir", str(scratch)):
+            code, _ = self.run_cli("--unpinned-oracle")
+        self.assertEqual(code, 0)
+        self.assertEqual(sorted(seen.count(folder) for folder in set(seen)), [2, 2])
+        self.assertEqual(list(scratch.iterdir()), [])
+
+    def test_a_child_that_outlives_its_program_is_ended(self):
+        beat = self.tmp / "beat"
+        child = f"import time\nwhile True: open({str(beat)!r}, 'a').write('.'); time.sleep(0.05)"
+        program = (f"import os, subprocess, sys, time\nsubprocess.Popen([sys.executable, '-c', {child!r}])\n"
+                   f"while not os.path.exists({str(beat)!r}): time.sleep(0.05)")
+        code = parity.run([sys.executable, "-c", program], 30, self.tmp, dict(os.environ),
+                          self.tmp / "out", job=True)
+        self.assertEqual(code, 0)
+        time.sleep(0.3)
+        size = beat.stat().st_size
+        time.sleep(0.5)
+        self.assertEqual(beat.stat().st_size, size)
+
+    def test_a_folder_that_stays_is_named(self):
+        with mock.patch.object(parity.shutil, "rmtree"), mock.patch("sys.stderr", io.StringIO()) as err:
+            parity.remove_tree(str(self.tmp), patience=0)
+        self.assertIn(str(self.tmp), err.getvalue())
 
 
 @unittest.skipIf(parity.WINDOWS, "POSIX signals")

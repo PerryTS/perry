@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import itertools
 import json
 import os
 import platform as host
@@ -43,6 +44,7 @@ import re
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -50,7 +52,7 @@ import threading
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -237,13 +239,66 @@ def expected_for(root: Path, cid: str) -> tuple[Path | None, int]:
     return output, int(code.read_text(encoding="utf-8").strip()) if code else 0
 
 
-def run(cmd, timeout, cwd, env, out_path) -> int:
+def kill_job(pid_handle: int) -> tuple:
+    """A Windows job that holds a process and what it starts from now on.
+
+    `taskkill /T` cannot find the children of a process that has already ended. Windows
+    also ends the job's processes when its last handle closes, so when the runner dies."""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateJobObjectW.restype = ctypes.c_void_p
+    job = ctypes.c_void_p(kernel32.CreateJobObjectW(None, None))
+    limits = ctypes.create_string_buffer(144)  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+    struct.pack_into("<I", limits, 16, 0x2000)  # LimitFlags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if not (job and kernel32.SetInformationJobObject(job, 9, limits, len(limits))
+            and kernel32.AssignProcessToJobObject(job, ctypes.c_void_p(pid_handle))):
+        # A process that has already ended cannot join, and has nothing to end.
+        kernel32.CloseHandle(job)
+        return kernel32, None
+    return kernel32, job
+
+
+def remove_tree(path: str, patience: float = 10) -> None:
+    """Delete `path`. Windows refuses while an ended process still lets go of its files."""
+    deadline = time.monotonic() + patience
+    while os.path.exists(path):
+        shutil.rmtree(path, ignore_errors=True)
+        if time.monotonic() > deadline:
+            break
+        if os.path.exists(path):
+            time.sleep(0.2)
+    if os.path.exists(path):
+        print(f"parity: could not delete {path}", file=sys.stderr)
+
+
+@contextmanager
+def scratch_dir():
+    """The folder of one run: its builds, and the temporary folder of every program."""
+    path = tempfile.mkdtemp(prefix="perry-parity-")
+    try:
+        yield path
+    finally:
+        remove_tree(path)
+
+
+TEMP_NUMBERS = itertools.count()
+
+
+def temp_env(path: Path) -> dict:
+    """The variables that make `path`, emptied, the temporary folder of a program."""
+    remove_tree(str(path))
+    path.mkdir(exist_ok=True)
+    return dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(path))
+
+
+def run(cmd, timeout, cwd, env, out_path, job: bool = False) -> int:
     """Exit status in shell form: 128+signal for a signal death, 124 on timeout."""
     with open(out_path, "wb") as out:
         kwargs = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS
                   else {"start_new_session": True})
         proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=out, stderr=subprocess.STDOUT,
                                 stdin=subprocess.DEVNULL, **kwargs)
+        # Not for a compile: a job would also end a build server that it starts.
+        kernel32, held = kill_job(int(proc._handle)) if WINDOWS and job else (None, None)
         try:
             code = proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -251,7 +306,10 @@ def run(cmd, timeout, cwd, env, out_path) -> int:
         finally:
             # Reaps the whole group, also when the run is interrupted here: forked
             # workers outlive their parent otherwise.
-            if WINDOWS:
+            if held:
+                kernel32.TerminateJobObject(held, 1)
+                kernel32.CloseHandle(held)
+            elif WINDOWS:
                 subprocess.run(["taskkill.exe", "/PID", str(proc.pid), "/T", "/F"],
                                capture_output=True, check=False)
             else:
@@ -359,6 +417,10 @@ def compile_case(ctx: dict, cid: str, path: Path, text: str, hdr: dict, source: 
     auto = auto_optimizes(hdr, mode)
     if not auto:
         env["PERRY_NO_AUTO_OPTIMIZE"] = "1"
+        if not web:
+            # A runtime rebuild and the web build need a temporary folder that outlives the
+            # run: they start a build server there, and lock against other runs.
+            env.update(dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(ctx["scratch"])))
     flags, target = [*hdr["compile_argv"]], ["--target", mode] if web else []
     budget = compile_budget(text, auto)
     if mode == "web":
@@ -429,6 +491,7 @@ def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None,
     if hdr["skip"]:
         return "skipped", hdr["skip"]
     work = built[0] if built else Path(tempfile.mkdtemp(dir=ctx["scratch"]))
+    temp = Path(ctx["scratch"]) / str(next(TEMP_NUMBERS))
     try:
         limits = [sys.executable, "-B", str(SCRIPTS / "test/parity_fixture_limits.py")]
         if hdr["rlimit"] and subprocess.run([*limits, "--print-limit", str(path)],
@@ -437,16 +500,21 @@ def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None,
         base = dict(os.environ)
         node_env = {**base, "FORCE_COLOR": "0", "NO_COLOR": "1", "NODE_DISABLE_COLORS": "1"}
         source, compile_cmd = path, ["compile"] if path.suffix in (".js", ".mjs", ".cjs") else []
-        node_cmd = [ctx["node"], "--experimental-strip-types", *hdr["node_argv"]]
-        node_exit = run([*node_cmd, str(source), *hdr["argv"]], hdr["timeout"], root, node_env, work / "node")
+        # Directly in the run's folder: a socket path has room for 104 bytes on macOS.
+        node_env.update(temp_env(temp))
+        node_cmd = [ctx["node"], "--experimental-strip-types",
+                    *(arg.replace("$TMPDIR", str(temp)) for arg in hdr["node_argv"])]
+        node_exit = run([*node_cmd, str(source), *hdr["argv"]], hdr["timeout"], root, node_env,
+                        work / "node", job=True)
         # A failed import-free globals script retries as CommonJS: the repo's
         # `"type": "module"` makes a plain `.ts` strict-mode ESM for both runtimes.
         if (node_exit != 0 and cid.startswith("node-suite/globals/") and path.suffix == ".ts"
                 and not re.search(r"^\s*(import|export)[\s{]", text, re.M)):
             source, compile_cmd = work / f"{path.stem}.cts", ["compile"]
             shutil.copy(path, source)
+            temp_env(temp)
             node_exit = run([*node_cmd, str(source), *hdr["argv"]], hdr["timeout"], root, node_env,
-                            work / "node")
+                            work / "node", job=True)
         if abnormal(node_exit):
             return "node_fail", f"Node exit {node_exit}"
         node_out = read_capped(work / "node")
@@ -459,13 +527,13 @@ def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None,
         if program is None:
             return status, detail
 
-        run_env = {**base, "PERRY_STUB_DIAG": "off", **hdr["env"]}
+        run_env = {**base, "PERRY_STUB_DIAG": "off", **temp_env(temp), **hdr["env"]}
         if mode == "web" and not WINDOWS:
             # Without a grant the host keeps files in memory; cases read the tree.
-            run_env.setdefault("PERRY_WEB_PREOPEN", f"{root}:/tmp")
+            run_env.setdefault("PERRY_WEB_PREOPEN", f"{root}:{temp}:/tmp")
         prefix = process_budget(ctx["jobs"]) + ([*limits, str(path)] if hdr["rlimit"] else [])
         perry_exit = run([*prefix, *program, *hdr["argv"]], hdr["timeout"], root, run_env,
-                         work / "perry")
+                         work / "perry", job=True)
         perry_out = read_capped(work / "perry")
         if perry_exit == 125 and FORK_CAP_FAILED in perry_out:
             return "crash", FORK_CAP_FAILED
@@ -489,6 +557,7 @@ def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None,
                       if a != b), f"want {len(want.splitlines())} lines, got {len(got.splitlines())}")
         return "parity_fail", f"exit want {want_exit} got {perry_exit}; {first}"
     finally:
+        shutil.rmtree(temp, ignore_errors=True)
         if not keep:
             shutil.rmtree(work, ignore_errors=True)
 
@@ -740,7 +809,7 @@ def cmd_run(args, root: Path) -> int:
     companions = start_companions(root, needed)
     try:
         # Leaving the directory removes the builds a failed or interrupted run still holds.
-        with tempfile.TemporaryDirectory(prefix="perry-parity-", ignore_cleanup_errors=True) as scratch, \
+        with scratch_dir() as scratch, \
                 CasePool(max_workers=args.jobs) as pool:
             ctx["scratch"] = scratch
             # Concurrent first compiles can rebuild the same feature-stripped runtime.
@@ -848,8 +917,30 @@ def main(argv=None, root: Path = ROOT) -> int:
 def stop_on_sigterm() -> None:
     """SIGTERM ends the run like Ctrl-C: running cases finish, their processes and builds go."""
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    if WINDOWS:  # The one that a program can send there.
+        signal.signal(signal.SIGBREAK, lambda *_: sys.exit(143))
+
+
+def end_children_with_this_run():
+    """Windows: a job ends what a case left behind. `taskkill /T` does not find
+    the child of a process that is already gone."""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    handle = ctypes.c_void_p
+    kernel32.CreateJobObjectW.restype = kernel32.GetCurrentProcess.restype = handle
+    kernel32.SetInformationJobObject.argtypes = [handle, ctypes.c_int, handle, ctypes.c_uint32]
+    kernel32.AssignProcessToJobObject.argtypes = [handle, handle]
+    # JOBOBJECT_EXTENDED_LIMIT_INFORMATION with KILL_ON_JOB_CLOSE in its LimitFlags.
+    limits = (ctypes.c_uint32 * 36)()
+    limits[4] = 0x2000
+    # The handle stays open, so the job closes when this process ends in any way.
+    job = kernel32.CreateJobObjectW(None, None)
+    if not (kernel32.SetInformationJobObject(job, 9, limits, ctypes.sizeof(limits))
+            and kernel32.AssignProcessToJobObject(job, kernel32.GetCurrentProcess())):
+        raise ctypes.WinError(ctypes.get_last_error())
 
 
 if __name__ == "__main__":
     stop_on_sigterm()
+    if WINDOWS:
+        end_children_with_this_run()
     sys.exit(main())

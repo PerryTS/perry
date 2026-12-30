@@ -956,9 +956,7 @@ unsafe fn locked_violation_as(
     }
     let keys = own_keys(obj);
     let image = image_key_count(meta, keys);
-    let Some(holder) = holder else {
-        return None;
-    };
+    let holder = holder?;
     // The image members the holder's realm row lets the program replace: the
     // declared positions, and every symbol key of a runtime prototype.
     let symbols_replaceable = matches!(holder, LockHolder::Runtime(_));
@@ -2117,7 +2115,15 @@ pub(crate) unsafe fn redirect_call_text(
     argc: usize,
     callee_text: *const std::ffi::c_char,
 ) -> Option<f64> {
-    select_and_call(recv, recv, name, args, argc, false, None, callee_text)
+    select_and_call(
+        recv,
+        recv,
+        name,
+        CallArgs { args, argc },
+        false,
+        None,
+        callee_text,
+    )
 }
 
 /// `Call(Get(recv, name), recv, args)` whatever the method is: the ordinary
@@ -2132,13 +2138,21 @@ pub(crate) unsafe fn complete_call(recv: f64, name: &[u8], args: &[f64]) -> f64 
         recv,
         recv,
         name,
-        args.as_ptr(),
-        args.len(),
+        CallArgs {
+            args: args.as_ptr(),
+            argc: args.len(),
+        },
         true,
         None,
         std::ptr::null(),
     )
     .expect("a complete call always calls")
+}
+
+/// The argument vector of the call.
+struct CallArgs {
+    args: *const f64,
+    argc: usize,
 }
 
 /// `Call(Get(holder, name), this, args)` — the one body behind every generic
@@ -2154,8 +2168,7 @@ unsafe fn select_and_call(
     holder: f64,
     this: f64,
     name: &[u8],
-    args: *const f64,
-    argc: usize,
+    CallArgs { args, argc }: CallArgs,
     call_builtin: bool,
     refresh: Option<(&mut f64, &mut [f64])>,
     callee_text: *const std::ffi::c_char,
@@ -2233,8 +2246,10 @@ pub(crate) unsafe fn redirect_or_refresh(
         this,
         this,
         name,
-        original.as_ptr(),
-        original.len(),
+        CallArgs {
+            args: original.as_ptr(),
+            argc: original.len(),
+        },
         false,
         Some((recv, args)),
         std::ptr::null(),
@@ -2279,8 +2294,7 @@ pub(crate) unsafe fn redirect_borrowed_call(
         holder,
         this,
         name,
-        args,
-        argc,
+        CallArgs { args, argc },
         false,
         None,
         std::ptr::null(),
@@ -2391,8 +2405,7 @@ pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call(
             holder,
             recv,
             &name,
-            args,
-            argc,
+            CallArgs { args, argc },
             true,
             None,
             std::ptr::null(),
@@ -2471,8 +2484,10 @@ pub(crate) unsafe fn get_and_call_member(
         recv,
         recv,
         name,
-        args.as_ptr(),
-        args.len(),
+        CallArgs {
+            args: args.as_ptr(),
+            argc: args.len(),
+        },
         true,
         None,
         callee_text,
@@ -2485,14 +2500,17 @@ crate::cteval!(dispatch);
 /// in registers: the generic arm of a guarded site then needs no argument
 /// buffer, only the call (#11915 inline-size rule).
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call0(recv: f64, method_id: i64) -> f64 {
+pub(crate) unsafe extern "C-unwind" fn js_builtin_proto_generic_call0(
+    recv: f64,
+    method_id: i64,
+) -> f64 {
     js_builtin_proto_generic_call(GENERIC_RECEIVER, recv, method_id, std::ptr::null(), 0)
 }
 
 crate::cteval!(dispatch);
 /// See [`js_builtin_proto_generic_call0`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call1(
+pub(crate) unsafe extern "C-unwind" fn js_builtin_proto_generic_call1(
     recv: f64,
     method_id: i64,
     a0: f64,
@@ -2504,7 +2522,7 @@ pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call1(
 crate::cteval!(dispatch);
 /// See [`js_builtin_proto_generic_call0`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call2(
+pub(crate) unsafe extern "C-unwind" fn js_builtin_proto_generic_call2(
     recv: f64,
     method_id: i64,
     a0: f64,
@@ -2516,7 +2534,7 @@ pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call2(
 
 /// See [`js_builtin_proto_generic_call0`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call3(
+pub(crate) unsafe extern "C-unwind" fn js_builtin_proto_generic_call3(
     recv: f64,
     method_id: i64,
     a0: f64,

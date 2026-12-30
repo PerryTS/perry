@@ -1,3 +1,4 @@
+use super::hash::js_crypto_sha256_bytes;
 use super::*;
 use perry_runtime::buffer::{
     self,

@@ -8,11 +8,13 @@
 
 #[path = "support/program.rs"]
 mod program;
-use program::compile_and_run_in_tempdir;
+use program::compile_and_run;
 
 #[test]
 fn length_only_works_across_callable_kinds_and_arities() {
-    let stdout = compile_and_run_in_tempdir(
+    let stdout = compile_and_run(
+        tempfile::tempdir().expect("tempdir").path(),
+        &["--no-cache"],
         r#"
 function declared(a?: any, b?: any) { return arguments.length; }
 const expression = function (a?: any) { return arguments.length; };
@@ -37,7 +39,9 @@ console.log(captured(1, 2, 3, 4)());
 
 #[test]
 fn observable_and_mixed_arguments_uses_still_materialize() {
-    let stdout = compile_and_run_in_tempdir(
+    let stdout = compile_and_run(
+        tempfile::tempdir().expect("tempdir").path(),
+        &["--no-cache"],
         r#"
 import { types } from "node:util";
 

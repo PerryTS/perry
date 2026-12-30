@@ -87,7 +87,7 @@ pub(super) unsafe fn response_init(
 /// - status_text_ptr: StringHeader for statusText, or null for ""
 /// - headers_handle: f64 numeric handle from js_headers_new, or 0
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_response_new(
+pub(crate) unsafe extern "C" fn js_response_new(
     body_ptr: *const StringHeader,
     status: f64,
     status_text_ptr: *const StringHeader,

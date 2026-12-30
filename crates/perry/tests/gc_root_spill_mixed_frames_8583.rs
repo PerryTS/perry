@@ -54,11 +54,11 @@ const GC_ENV_OVERRIDES: &[&str] = &[
     "PERRY_GC_HEAP_LIMIT",
 ];
 
-fn compile(dir: &std::path::Path, spill_threshold: &str) -> (PathBuf, String) {
+fn compile(dir: &std::path::Path) -> (PathBuf, String) {
     let entry = dir.join("main.ts");
-    let output = dir.join(format!("bin_spill_{spill_threshold}"));
+    let output = dir.join("bin_spill");
     std::fs::write(&entry, SOURCE).expect("write entry");
-    let ir = dir.join(format!("ir_{spill_threshold}"));
+    let ir = dir.join("ir");
     std::fs::create_dir_all(&ir).unwrap();
     let out = Command::new(perry_bin())
         .current_dir(dir)
@@ -73,12 +73,11 @@ fn compile(dir: &std::path::Path, spill_threshold: &str) -> (PathBuf, String) {
         // The evacuation verifier is compiled in only if a GC diagnostics knob is on WHILE COMPILING.
         .envs(gc_verify::COMPILE_ENV)
         .env("PERRY_SAVE_LL", &ir)
-        .env("PERRY_ROOT_SPILL_RELOCATIONS", spill_threshold)
         .output()
         .expect("run perry compile");
     assert!(
         out.status.success(),
-        "perry compile (PERRY_ROOT_SPILL_RELOCATIONS={spill_threshold}) failed\nstdout:\n{}\nstderr:\n{}",
+        "perry compile failed\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr),
     );
@@ -165,7 +164,7 @@ fn run_arms(binary: &std::path::Path, dir: &std::path::Path, label: &str) -> Str
             String::from_utf8_lossy(&run.stderr),
         );
         if verified {
-            gc_verify::assert_output_verified(&run, &arm_label);
+            gc_verify::assert_verified(&String::from_utf8_lossy(&run.stderr), &arm_label);
         }
         let stdout = String::from_utf8_lossy(&run.stdout).into_owned();
         match &first {
@@ -183,7 +182,7 @@ fn run_arms(binary: &std::path::Path, dir: &std::path::Path, label: &str) -> Str
 #[test]
 fn native_roots_survive_every_moving_gc_arm() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let (native_bin, _) = compile(dir.path(), "0");
+    let (native_bin, _) = compile(dir.path());
     let native_out = run_arms(&native_bin, dir.path(), "native");
     assert!(
         native_out.starts_with("r:"),

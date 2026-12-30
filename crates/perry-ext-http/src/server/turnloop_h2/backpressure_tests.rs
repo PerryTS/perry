@@ -2,7 +2,7 @@
 //! The fixture deliberately has no socket/core: all written bytes remain in
 //! the real stream outbox, while the socket queue reports zero.
 use super::*;
-use crate::server::{response, server};
+use crate::server::{http_server, response};
 use perry_ffi::{get_handle, get_handle_mut, register_handle};
 
 fn connection(id: i64) -> H2Conn {
@@ -207,8 +207,8 @@ fn a_response_destroyed_after_its_end_says_so() {
 fn http2_compat_pump_keeps_unfinished_response_alive() {
     let f = Fixture::new();
     let request = register_handle(String::from("request fixture"));
-    let server_handle = register_handle(server::HttpServer::with_handler(0));
-    let pending = server::HttpPendingRequest {
+    let server_handle = register_handle(http_server::HttpServer::with_handler(0));
+    let pending = http_server::HttpPendingRequest {
         exchange_slot: None,
         server_handle,
         request: crate::server::request::handle_to_pointer_f64(request),
@@ -216,7 +216,7 @@ fn http2_compat_pump_keeps_unfinished_response_alive() {
         route: None,
         h2_stream_handle: 0,
         h2_stream_headers: Vec::new(),
-        is_check_continue: false,
+        expect: crate::server::http_server::Expect::Nothing,
     };
     crate::server::http2_server::process_pending_h2(pending);
     assert!(
@@ -224,11 +224,11 @@ fn http2_compat_pump_keeps_unfinished_response_alive() {
         "a drain-driven producer must retain its response"
     );
     assert!(get_handle::<String>(request).is_some());
-    assert!(server::has_in_flight_requests());
+    assert!(http_server::has_in_flight_requests());
     get_handle_mut::<response::ServerResponse>(f.response)
         .unwrap()
         .writable_ended = true;
-    server::reap_in_flight_requests();
+    http_server::reap_in_flight_requests();
     assert!(get_handle::<response::ServerResponse>(f.response).is_none());
     assert!(get_handle::<String>(request).is_none());
     perry_ffi::drop_handle(server_handle);

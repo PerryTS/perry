@@ -375,17 +375,8 @@ fn copy_symlink_with_options_depth(
             build_fs_error_value(&err, "readlink", &src.to_string_lossy())
         })?;
         let target = resolve_copied_symlink_target(src, target, opts);
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         crate::agent_state::fs::symlink(target, dst).map_err(|err| unsafe {
-            build_fs_error_value_with_dest(
-                &err,
-                "symlink",
-                &src.to_string_lossy(),
-                &dst.to_string_lossy(),
-            )
-        })?;
-        #[cfg(windows)]
-        crate::agent_state::fs::symlink_file(target, dst).map_err(|err| unsafe {
             build_fs_error_value_with_dest(
                 &err,
                 "symlink",

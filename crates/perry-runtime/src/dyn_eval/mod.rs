@@ -562,24 +562,37 @@ pub(crate) fn eval_direct_in(
         source,
         global_this,
         intrinsics,
-        caller_env,
-        caller_variable_env,
-        strings_allowed,
-        wasm_allowed,
-        false,
+        CallerScope {
+            caller_env,
+            caller_variable_env,
+            strings_allowed,
+            wasm_allowed,
+            inherited_strict: false,
+        },
         global_this,
     )
+}
+
+/// The scope of the caller of a direct eval.
+struct CallerScope {
+    caller_env: f64,
+    caller_variable_env: f64,
+    strings_allowed: bool,
+    wasm_allowed: bool,
+    inherited_strict: bool,
 }
 
 fn eval_direct_in_context(
     source: &str,
     global_this: f64,
     intrinsics: f64,
-    caller_env: f64,
-    caller_variable_env: f64,
-    strings_allowed: bool,
-    wasm_allowed: bool,
-    inherited_strict: bool,
+    CallerScope {
+        caller_env,
+        caller_variable_env,
+        strings_allowed,
+        wasm_allowed,
+        inherited_strict,
+    }: CallerScope,
     this_value: f64,
 ) -> f64 {
     // Interpreted code reaches `process`/`console` by name.
@@ -589,11 +602,13 @@ fn eval_direct_in_context(
             source,
             global_this,
             intrinsics,
-            caller_env,
-            caller_variable_env,
-            strings_allowed,
-            wasm_allowed,
-            inherited_strict,
+            CallerScope {
+                caller_env,
+                caller_variable_env,
+                strings_allowed,
+                wasm_allowed,
+                inherited_strict,
+            },
             this_value,
         )
     })
@@ -603,11 +618,13 @@ fn eval_direct_in_entered(
     source: &str,
     global_this: f64,
     intrinsics: f64,
-    caller_env: f64,
-    caller_variable_env: f64,
-    strings_allowed: bool,
-    wasm_allowed: bool,
-    inherited_strict: bool,
+    CallerScope {
+        caller_env,
+        caller_variable_env,
+        strings_allowed,
+        wasm_allowed,
+        inherited_strict,
+    }: CallerScope,
     this_value: f64,
 ) -> f64 {
     let base = roots_len();
@@ -836,6 +853,8 @@ pub extern "C" fn js_eval_in_scope(
     this_value: f64,
     strict: f64,
 ) -> f64 {
+    // The build judged this text: a mark on it has done its work.
+    let _ = crate::text_rule::enter();
     let value = crate::value::JSValue::from_bits(source.to_bits());
     if !value.is_any_string() {
         return source;
@@ -876,11 +895,13 @@ pub extern "C" fn js_eval_in_scope(
         &text,
         global.get_nanbox_f64(),
         global.get_nanbox_f64(),
-        env.get_nanbox_f64(),
-        variable_env.get_nanbox_f64(),
-        true,
-        true,
-        crate::value::js_is_truthy(strict) != 0,
+        CallerScope {
+            caller_env: env.get_nanbox_f64(),
+            caller_variable_env: variable_env.get_nanbox_f64(),
+            strings_allowed: true,
+            wasm_allowed: true,
+            inherited_strict: crate::value::js_is_truthy(strict) != 0,
+        },
         this_value.get_nanbox_f64(),
     )
 }

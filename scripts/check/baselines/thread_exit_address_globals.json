@@ -3852,23 +3852,6 @@
    "why": "Execution-prefix image capture (Linux x86-64, build knob): points to a Box<Baseline> leaked with Box::into_raw in `begin` and never freed (the cut only clears the pointer); Rust global-allocator memory no thread's arena owns. Baseline holds byte copies of data/bss and the main TLS block, their bounds, and table sizes and counters."
   },
   {
-   "file": "crates/perry-runtime/src/tui/ffi.rs",
-   "names": [
-    "GRID"
-   ],
-   "verdict": "no_heap_address",
-   "why": "The TUI cell grid: width, height and two Vec<Cell>, where Cell is a char, two Color enums and a u8 Style; no field holds an address."
-  },
-  {
-   "file": "crates/perry-runtime/src/value/addr_class/image_checks.rs",
-   "names": [
-    "IMAGE",
-    "COUNTERFEIT_DATA"
-   ],
-   "verdict": "no_heap_address",
-   "why": "Test and wasm-image-selftest builds only: immutable string-literal images (GcHeader, StringHeader, eight literal bytes, hash 0) built by the const fn literal_image; scalar headers and bytes in static data, never an arena address."
-  },
-  {
    "file": "crates/perry-runtime/src/object/global_fetch.rs",
    "names": [
     "OBJECT_URL_CREATE",
@@ -4221,6 +4204,22 @@
    ],
    "verdict": "no_heap_address",
    "why": "Immutable group descriptors backed by compile-time data."
+  },
+  {
+   "file": "crates/perry-runtime/src/node_api_host/loader.rs",
+   "names": [
+    "SELF_REGISTERED"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Library handles of the platform loader and descriptors inside those libraries, which are never closed."
+  },
+  {
+   "file": "crates/perry-runtime/src/node_api_host/scopes.rs",
+   "names": [
+    "FOREIGN_RELEASES"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Addresses of an Env box and of its ReferenceRecord boxes (Rust heap). An entry is used only on the thread whose live NODE_API_ENV has that address, after a lookup in its own references, and a new environment drops the entries left at its address."
   }
  ]
 }

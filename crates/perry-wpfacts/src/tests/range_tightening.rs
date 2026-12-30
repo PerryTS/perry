@@ -7,8 +7,11 @@
 
 use super::*;
 
+/// Call text, key interval, in floor.
+pub(super) type KeyRange = (String, Option<(i64, i64)>, bool);
+
 /// `(call text, key interval, in floor)` of every field read call of `src`.
-pub(super) fn keys(src: &str, cfg: FactsConfig) -> Vec<(String, Option<(i64, i64)>, bool)> {
+pub(super) fn keys(src: &str, cfg: FactsConfig) -> Vec<KeyRange> {
     let pf = facts_with(src, cfg);
     let mut out = Vec::new();
     for mb in &pf.bindings {
@@ -28,10 +31,7 @@ pub(super) fn keys(src: &str, cfg: FactsConfig) -> Vec<(String, Option<(i64, i64
     out
 }
 
-pub(super) fn call(
-    calls: &[(String, Option<(i64, i64)>, bool)],
-    text: &str,
-) -> (Option<(i64, i64)>, bool) {
+pub(super) fn call(calls: &[KeyRange], text: &str) -> (Option<(i64, i64)>, bool) {
     let c = calls
         .iter()
         .find(|(t, ..)| t.starts_with(text))
@@ -78,8 +78,13 @@ fn a_write_in_a_branch_that_leaves_keeps_the_narrowed_reads() {
     assert_eq!(call(&calls, "at(q * 1)"), (Some((0, 127)), true));
 }
 
+/// In the production order: how far an interval widens without the rules
+/// depends on the order its steps arrive in, and some orders end narrow.
 #[test]
 fn the_switches_off_give_the_widened_intervals_back() {
+    if super::key_replay::one_at_a_time() {
+        return;
+    }
     let rules_off = keys(
         &probe(),
         FactsConfig {
@@ -190,8 +195,12 @@ fn a_later_write_or_a_capturing_closure_keeps_the_read_wide() {
     assert!(k.is_none_or(|(_, hi)| hi >= 120) && !in_floor, "{k:?}");
 }
 
+/// In the production order, as `the_switches_off_give_the_widened_intervals_back`.
 #[test]
 fn the_version_relay_switch_off_widens_the_version_again() {
+    if super::key_replay::one_at_a_time() {
+        return;
+    }
     let calls = keys(
         &derived(),
         FactsConfig {

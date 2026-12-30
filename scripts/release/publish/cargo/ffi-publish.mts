@@ -48,7 +48,7 @@ async function main(): Promise<void> {
     process.exitCode = 1
     return
   }
-  logger.log(`perry-ffi@${version} published to crates.io.`)
+  logger.log('perry-ffi published to crates.io.')
 }
 
 // Only run when invoked directly (node scripts/release/publish/cargo/ffi-publish.mts),

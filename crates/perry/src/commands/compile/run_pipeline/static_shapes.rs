@@ -4,6 +4,9 @@
 use super::super::pass_results::{PassResult, PassResults};
 use super::*;
 
+/// The static shape ids of one module and the class ids its births name.
+pub(super) type ModuleShapes = (Vec<(perry_codegen::BirthShape, u32)>, BTreeSet<u32>);
+
 /// Each module's static shape ids and the class ids its births name,
 /// completed with the object-literal shapes it imports and the prototypes of
 /// the subclasses other modules declare of its classes.
@@ -14,7 +17,7 @@ pub(super) fn by_module(
     static_shape_ids: &HashMap<perry_codegen::BirthShape, u32>,
     program_layouts: &perry_codegen::ProgramLayouts,
     static_shape_started: Instant,
-) -> Result<HashMap<PathBuf, (Vec<(perry_codegen::BirthShape, u32)>, BTreeSet<u32>)>> {
+) -> Result<HashMap<PathBuf, ModuleShapes>> {
     let prototype_class = |(shape, _): &(perry_codegen::BirthShape, u32)| match shape.proto {
         perry_codegen::BirthProto::Prototype(class, _) => Some(class),
         _ => None,
@@ -27,10 +30,7 @@ pub(super) fn by_module(
         })
         .collect();
     let below = program_layouts.classes_below();
-    let static_shape_ids_by_module: HashMap<
-        PathBuf,
-        (Vec<(perry_codegen::BirthShape, u32)>, BTreeSet<u32>),
-    > = module_births
+    let static_shape_ids_by_module: HashMap<PathBuf, ModuleShapes> = module_births
         .into_iter()
         .map(|(path, births)| -> Result<_> {
             let class_ids: BTreeSet<u32> = births.iter().map(|b| b.class_id).collect();
@@ -193,35 +193,77 @@ pub(super) fn complete(
     opts.program_layouts = std::sync::Arc::clone(program_layouts);
 }
 
-pub(super) fn assign<'a>(
-    ctx: &'a CompilationContext,
-    module_pool: &rayon::ThreadPool,
-    options: &mut module_options::PreparedOptions,
-    constructor_contracts: &perry_codegen::ResolvedConstructorContracts,
-    program_layouts: &std::sync::Arc<perry_codegen::ProgramLayouts>,
-    program_facts: &Option<std::sync::Arc<perry_wpfacts::ProgramFacts>>,
-    accessor_symbol: &(
-         impl Fn(
+/// What the modules of a program share before their codegen.
+pub(super) struct ProgramTables<'a, A> {
+    pub(super) module_pool: &'a rayon::ThreadPool,
+    pub(super) constructor_contracts: &'a perry_codegen::ResolvedConstructorContracts,
+    pub(super) program_layouts: &'a std::sync::Arc<perry_codegen::ProgramLayouts>,
+    pub(super) program_facts: &'a Option<std::sync::Arc<perry_wpfacts::ProgramFacts>>,
+    /// The symbol and the direct ABI of a class member (`AccessorSymbol`).
+    pub(super) accessor_symbol: &'a A,
+}
+
+/// Finds the symbol and the direct ABI of a class member.
+pub(super) trait AccessorSymbol:
+    Fn(
         &str,
         u32,
         u32,
         &str,
         super::super::program_facts::Member,
     ) -> Option<(String, perry_codegen::DirectAbi)>
-         + Sync
-     ),
+    + Sync
+{
+}
+
+impl<F> AccessorSymbol for F where
+    F: Fn(
+            &str,
+            u32,
+            u32,
+            &str,
+            super::super::program_facts::Member,
+        ) -> Option<(String, perry_codegen::DirectAbi)>
+        + Sync
+{
+}
+
+/// What the image being built can hold of the static shapes.
+pub(super) struct ShapeImage<'a> {
+    /// When the work on the shapes began, for the step report.
+    pub(super) static_shape_started: Instant,
+    pub(super) dynamic_layouts: bool,
+    pub(super) layout_bands: &'a super::super::layout_bands::Mode,
+    pub(super) executable: bool,
+    pub(super) target: Option<&'a str>,
+}
+
+pub(super) fn assign<'a>(
+    ctx: &'a CompilationContext,
+    options: &mut module_options::PreparedOptions,
+    tables: &ProgramTables<'_, impl AccessorSymbol>,
     exported_object_literals: &BTreeMap<
         (String, String),
         perry_codegen::ExportedObjectLiteralCapability,
     >,
     program_step: &impl Fn(&str, Option<Instant>),
-    static_shape_started: Instant,
-    dynamic_layouts: bool,
-    layout_bands: &super::super::layout_bands::Mode,
-    executable: bool,
-    target: Option<&str>,
+    image: ShapeImage<'_>,
     kept: Option<&BirthsPass>,
 ) -> Result<StaticShapes<'a>> {
+    let &ProgramTables {
+        module_pool,
+        constructor_contracts,
+        program_layouts,
+        program_facts,
+        accessor_symbol,
+    } = tables;
+    let ShapeImage {
+        static_shape_started,
+        dynamic_layouts,
+        layout_bands,
+        executable,
+        target,
+    } = image;
     let descriptor_inputs = std::sync::Mutex::new(Vec::new());
     let desc_rows = std::sync::Mutex::new(Vec::new());
     let module_births: Vec<(&PathBuf, Vec<perry_codegen::ModuleBirth>)> = module_pool

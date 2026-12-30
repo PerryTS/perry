@@ -38,6 +38,11 @@ pub(crate) struct PtyChild {
     pub master: Arc<PtySession>,
 }
 
+/// Another hold on the session, which closes with the last one.
+pub(super) fn share_master(master: &Arc<PtySession>) -> Arc<PtySession> {
+    Arc::clone(master)
+}
+
 pub(crate) struct PtySession {
     console: Mutex<Console>,
     process: OwnedHandle,

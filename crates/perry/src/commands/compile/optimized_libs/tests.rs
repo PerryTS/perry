@@ -144,17 +144,6 @@ fn builtin_fetch_usage_does_not_synthesize_well_known_fetch() {
 }
 
 #[test]
-fn explicit_node_fetch_import_still_routes_to_well_known_fetch() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let mut ctx = CompilationContext::new(dir.path().to_path_buf());
-    ctx.native_module_imports.insert("node-fetch".to_string());
-
-    let modules = well_known_iteration_set(&ctx);
-
-    assert!(modules.contains("node-fetch"));
-}
-
-#[test]
 fn node_test_usage_enables_mod_node_test_cross_feature() {
     // The `node:test` runner is the only retainer of the JSON serializer in an
     // otherwise plain program (`test::snapshot::assert_snapshot` calls
@@ -265,22 +254,22 @@ fn prebuilt_well_known_archives_resolve_through_perry_lib_dir() {
     let dir = tempfile::tempdir().expect("tempdir");
     let argon2 =
         super::super::well_known::lookup_well_known("argon2").expect("argon2 well-known binding");
-    let pdf = super::super::well_known::lookup_well_known("@perryts/pdf")
-        .expect("@perryts/pdf well-known binding");
+    let sharp =
+        super::super::well_known::lookup_well_known("sharp").expect("sharp well-known binding");
     let argon2_lib = dir
         .path()
         .join(super::super::well_known::ext_staticlib_filename(
             &argon2.archive,
             rust_target_triple(None),
         ));
-    let pdf_lib = dir
+    let sharp_lib = dir
         .path()
         .join(super::super::well_known::ext_staticlib_filename(
-            &pdf.archive,
+            &sharp.archive,
             rust_target_triple(None),
         ));
     std::fs::write(&argon2_lib, b"!<arch>\n").expect("write fake argon2 archive");
-    std::fs::write(&pdf_lib, b"!<arch>\n").expect("write fake pdf archive");
+    std::fs::write(&sharp_lib, b"!<arch>\n").expect("write fake sharp archive");
 
     set_env_var(
         "PERRY_LIB_DIR",
@@ -291,7 +280,7 @@ fn prebuilt_well_known_archives_resolve_through_perry_lib_dir() {
 
     let mut ctx = CompilationContext::new(dir.path().to_path_buf());
     ctx.native_module_imports.insert("argon2".to_string());
-    ctx.native_module_imports.insert("@perryts/pdf".to_string());
+    ctx.native_module_imports.insert("sharp".to_string());
     let libs = resolve_prebuilt_ext_libs(&routed_modules(&ctx), None, OutputFormat::Json);
 
     set_env_var("PERRY_LIB_DIR", old_lib_dir.as_deref());
@@ -306,8 +295,8 @@ fn prebuilt_well_known_archives_resolve_through_perry_lib_dir() {
         "expected the well-known libs to include {argon2_lib:?}, got {libs:?}"
     );
     assert!(
-        libs.contains(&pdf_lib),
-        "expected the well-known libs to include {pdf_lib:?}, got {libs:?}"
+        libs.contains(&sharp_lib),
+        "expected the well-known libs to include {sharp_lib:?}, got {libs:?}"
     );
 }
 
@@ -1410,7 +1399,6 @@ fn regex_unicode_install_selection_covers_external_producers() {
         "vm",
         "test",
         "bun",
-        "node-fetch",
     ] {
         ctx.native_module_imports = BTreeSet::from([producer.to_string()]);
         assert!(selected(&ctx), "{producer}");

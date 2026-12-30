@@ -4,7 +4,6 @@ use super::*;
 
 /// The copy of `e` with a hole (counted in `n`) at each sub-expression, for the
 /// variants of this group; any other variant goes on to the next group.
-#[allow(clippy::clone_on_copy)]
 pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
     match e {
         Expr::UrlGetHref(a0) => Expr::UrlGetHref(Shallow::shallow(a0, n)),
@@ -73,7 +72,7 @@ pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
         } => Expr::UrlSearchParamsMissingArgs {
             params: Shallow::shallow(params, n),
             args: Shallow::shallow(args, n),
-            name_and_value: name_and_value.clone(),
+            name_and_value: *name_and_value,
         },
         Expr::UrlSearchParamsGet { params, name } => Expr::UrlSearchParamsGet {
             params: Shallow::shallow(params, n),
@@ -154,20 +153,20 @@ pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
         } => Expr::Closure {
             type_params: type_params.clone(),
             byte_offset: *byte_offset,
-            func_id: func_id.clone(),
+            func_id: *func_id,
             params: Shallow::shallow(params, n),
             return_type: return_type.clone(),
             body: body.clone(),
             captures: captures.clone(),
             mutable_captures: mutable_captures.clone(),
-            captures_this: captures_this.clone(),
-            captures_new_target: captures_new_target.clone(),
+            captures_this: *captures_this,
+            captures_new_target: *captures_new_target,
             enclosing_class: enclosing_class.clone(),
-            is_arrow: is_arrow.clone(),
-            is_async: is_async.clone(),
-            is_generator: is_generator.clone(),
-            is_strict: is_strict.clone(),
-            construct_only: construct_only.clone(),
+            is_arrow: *is_arrow,
+            is_async: *is_async,
+            is_generator: *is_generator,
+            is_strict: *is_strict,
+            construct_only: *construct_only,
         },
         Expr::RegExp { pattern, flags } => Expr::RegExp {
             pattern: pattern.clone(),
@@ -180,7 +179,7 @@ pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
         } => Expr::RegExpDynamic {
             pattern: Shallow::shallow(pattern, n),
             flags: Shallow::shallow(flags, n),
-            is_call: is_call.clone(),
+            is_call: *is_call,
         },
         Expr::StringMatch { string, regex } => Expr::StringMatch {
             string: Shallow::shallow(string, n),
@@ -234,7 +233,7 @@ pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
             cooked,
             raw,
         } => Expr::TaggedTemplateStrings {
-            site_id: site_id.clone(),
+            site_id: *site_id,
             cooked: Shallow::shallow(cooked, n),
             raw: raw.clone(),
         },
@@ -336,7 +335,7 @@ pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
             param_count,
         } => Expr::JsCreateCallback {
             closure: Shallow::shallow(closure, n),
-            param_count: param_count.clone(),
+            param_count: *param_count,
         },
         Expr::ImportMetaUrl(a0) => Expr::ImportMetaUrl(a0.clone()),
         Expr::ProxyNew { target, handler } => Expr::ProxyNew {
@@ -407,10 +406,10 @@ pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
             key: Shallow::shallow(key, n),
             value: Shallow::shallow(value, n),
             receiver: Shallow::shallow(receiver, n),
-            strict: strict.clone(),
-            element_offset: element_offset.clone(),
-            byte_offset: byte_offset.clone(),
-            byte_end: byte_end.clone(),
+            strict: *strict,
+            element_offset: *element_offset,
+            byte_offset: *byte_offset,
+            byte_end: *byte_end,
         },
         Expr::ReflectHas { target, key } => Expr::ReflectHas {
             target: Shallow::shallow(target, n),
@@ -545,9 +544,9 @@ pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
             paths: paths.clone(),
             arg: Shallow::shallow(arg, n),
             options: Shallow::shallow(options, n),
-            byte_offset: byte_offset.clone(),
+            byte_offset: *byte_offset,
             deferred_error: deferred_error.clone(),
-            synchronous: synchronous.clone(),
+            synchronous: *synchronous,
             deferred: *deferred,
         },
         Expr::WorkerNew {
@@ -558,10 +557,10 @@ pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
             is_eval,
         } => Expr::WorkerNew {
             paths: paths.clone(),
-            partial: partial.clone(),
+            partial: *partial,
             filename: Shallow::shallow(filename, n),
             options: Shallow::shallow(options, n),
-            is_eval: is_eval.clone(),
+            is_eval: *is_eval,
         },
         _ => unreachable!("internal compiler error: Expr::clone: not a web variant"),
     }

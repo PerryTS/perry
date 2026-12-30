@@ -380,7 +380,7 @@ fn fold_module_stmt_run(
                 break;
             }
             keys.push(prop_name_atom(&key));
-            appended.push((key, Box::new((**value).clone())));
+            appended.push((key, Box::new(value.clone())));
             consumed += 1;
         }
         if consumed == 0 {
@@ -454,7 +454,7 @@ fn fold_stmts(
                 break;
             }
             keys.push(prop_name_atom(&key));
-            appended.push((key, Box::new((**value).clone())));
+            appended.push((key, Box::new(value.clone())));
             consumed += 1;
         }
         if consumed > 0 {
@@ -503,10 +503,7 @@ fn decl_object_binding(s: &ast::Stmt) -> (Option<String>, Option<&Vec<ast::PropO
 }
 
 /// `name.key = value;` or `name["key"] = value;` with a plain `=`.
-fn assign_to_name_key<'a>(
-    s: &'a ast::Stmt,
-    name: &str,
-) -> Option<(ast::PropName, &'a Box<ast::Expr>)> {
+fn assign_to_name_key<'a>(s: &'a ast::Stmt, name: &str) -> Option<(ast::PropName, &'a ast::Expr)> {
     let ast::Stmt::Expr(es) = s else { return None };
     let ast::Expr::Assign(a) = &*es.expr else {
         return None;
@@ -531,7 +528,7 @@ fn assign_to_name_key<'a>(
         },
         ast::MemberProp::PrivateName(_) => return None,
     };
-    Some((key, &a.right))
+    Some((key, &*a.right))
 }
 
 /// How many statements between the `{ … }` binding and its first fold-able

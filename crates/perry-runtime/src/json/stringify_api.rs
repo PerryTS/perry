@@ -185,6 +185,8 @@ pub(crate) unsafe fn try_stringify_lazy_array(value: f64) -> Option<*mut StringH
     Some(json_string_from_output_bytes(normalized.as_ref()))
 }
 
+/// # Safety
+/// `value` must be a live JavaScript value.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_json_stringify(value: f64, type_hint: u32) -> *mut StringHeader {
     if let Some(ptr) = super::stringify_string::try_heap_string(value.to_bits()) {
@@ -237,7 +239,7 @@ pub unsafe extern "C" fn js_json_stringify(value: f64, type_hint: u32) -> *mut S
 // ─── Specialized stringify functions ──────────────────────────────────────────
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_json_stringify_string(
+pub(crate) unsafe extern "C" fn js_json_stringify_string(
     str_ptr: *const StringHeader,
 ) -> *mut StringHeader {
     crate::string::quote::quote_header(str_ptr)
@@ -245,7 +247,7 @@ pub unsafe extern "C" fn js_json_stringify_string(
 
 /// Stringify a number
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_json_stringify_number(value: f64) -> *mut StringHeader {
+pub(crate) unsafe extern "C" fn js_json_stringify_number(value: f64) -> *mut StringHeader {
     if value.is_nan() || value.is_infinite() {
         return js_string_from_bytes(b"null".as_ptr(), 4);
     }
@@ -271,7 +273,7 @@ pub(crate) unsafe fn string_from_header(ptr: *const StringHeader) -> Option<Stri
 
 /// Get a number from parsed JSON by key
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_json_get_number(
+pub(crate) unsafe extern "C" fn js_json_get_number(
     json_ptr: *const StringHeader,
     key_ptr: *const StringHeader,
 ) -> f64 {

@@ -10,15 +10,11 @@ pub fn collect_closure_refs_in_stmts<'a>(
             crate::Stmt::Expr(e) | crate::Stmt::Throw(e) => {
                 collect_closure_refs_in_expr(e, seen, out);
             }
-            crate::Stmt::Return(opt, _) => {
-                if let Some(e) = opt {
-                    collect_closure_refs_in_expr(e, seen, out);
-                }
+            crate::Stmt::Return(Some(e), _) => {
+                collect_closure_refs_in_expr(e, seen, out);
             }
-            crate::Stmt::Let { init, .. } => {
-                if let Some(e) = init {
-                    collect_closure_refs_in_expr(e, seen, out);
-                }
+            crate::Stmt::Let { init: Some(e), .. } => {
+                collect_closure_refs_in_expr(e, seen, out);
             }
             crate::Stmt::If {
                 condition,

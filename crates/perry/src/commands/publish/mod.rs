@@ -4,17 +4,13 @@ use crate::terminal_progress::ProgressBar;
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use console::style;
-use dialoguer::{Confirm, Input, Select};
-use flate2::Compression;
-use flate2::write::GzEncoder;
+use dialoguer::Confirm;
 use perry_http_client::ws::Message;
 use perry_http_client::{Form, Request, WebSocket};
-use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use url::Url;
-use walkdir::WalkDir;
 
 use crate::{OutputFormat, Platform};
 
@@ -23,34 +19,31 @@ mod config_types;
 mod credentials;
 mod preflight;
 mod resolve;
-mod saved_config;
 mod server_api;
-mod tarball;
 
 #[cfg(test)]
 mod tests;
 
 // Re-exports — explicit names only (no globs).
-pub use args::PublishArgs;
-#[cfg(test)]
-pub(crate) use saved_config::IosSavedConfig; // consumed only by tests
-pub(crate) use saved_config::{
-    AndroidSavedConfig, AppleSavedConfig, HarmonyosSavedConfig, PerryConfig, check_beta_consent,
-    config_path, is_interactive, load_config, prompt_input, report_beta_error, save_config,
-    update_config_file,
+use super::hub_license::auto_register_license;
+use super::saved_config::{
+    AndroidSavedConfig, PerryConfig, check_beta_consent, config_path, is_interactive, load_config,
+    prompt_input, report_beta_error, save_config,
 };
-pub(crate) use tarball::create_project_tarball_with_filters;
+use super::tarball;
+pub use args::PublishArgs;
 
 // Sibling-only items used by run_async and tests.
 use config_types::{PerryToml, resolve_build_march};
 use credentials::{
-    AppleInputs, LiveAppleSources, drop_apple_flags, prompt_target, remember_apple_credentials,
-    resolve_apple_credentials, resolve_credential, resolve_path_credential,
-    validate_credentials_for_distribute,
+    AppleInputs, LiveAppleSources, UploadCredentials, drop_apple_flags, prompt_target,
+    remember_apple_credentials, resolve_apple_credentials, resolve_credential,
+    resolve_path_credential, validate_credentials_for_distribute,
 };
-use preflight::{ios_preflight_validation, macos_preflight_validation, run_security_audit_step};
+use preflight::{
+    AppRelease, ios_preflight_validation, macos_preflight_validation, run_security_audit_step,
+};
 use resolve::{resolve_bundle_id, resolve_entry};
-pub(crate) use server_api::auto_register_license;
 use server_api::{BuildManifest, BuildResponse, CredentialsPayload, ServerMessage};
 
 const WEB_LEGACY_UNSUPPORTED: &str = "`perry publish web-legacy` is not available: the build hub has no target by that name. Publish with `perry publish web`, or build the previous backend locally with `perry compile main.ts --target web-legacy -o app.html`.";
@@ -122,7 +115,6 @@ fn target_display_name(target: &str) -> &str {
     }
 }
 
-#[allow(unused_assignments)] // see the `done` declaration below
 fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> Result<()> {
     let project_dir = args.project.canonicalize().unwrap_or(args.project.clone());
 
@@ -267,14 +259,7 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
         .unwrap_or_else(|| "https://hub.perryts.com".into());
 
     // --- Resolve entry point ---
-    let entry = resolve_entry(
-        &config,
-        is_ios,
-        is_visionos,
-        is_tvos,
-        is_watchos,
-        is_android,
-    );
+    let entry = resolve_entry(&config, &target_name);
 
     // --- Resolve version (allow override) ---
     let version = if interactive {
@@ -343,11 +328,7 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
         &app_name,
         &app_bundle_id,
         &project_bundle_id,
-        is_ios,
-        is_visionos,
-        is_tvos,
-        is_watchos,
-        is_android,
+        &target_name,
     );
 
     let mut icon = config
@@ -942,20 +923,21 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
     // Pre-flight credential validation — fail fast before building the tarball
     {
         validate_credentials_for_distribute(
-            is_android,
-            android_distribute.as_deref(),
-            google_play_json.as_deref(),
-            is_ios,
-            ios_distribute.as_deref(),
-            apple_key_id.as_deref(),
-            apple_issuer_id.as_deref(),
-            p8_key_content.as_deref(),
-            is_macos,
-            macos_distribute.as_deref(),
-            is_tvos,
-            tvos_distribute.as_deref(),
-            is_watchos,
-            watchos_distribute.as_deref(),
+            &target_name,
+            match target_name.as_str() {
+                "android" => android_distribute.as_deref(),
+                "ios" => ios_distribute.as_deref(),
+                "macos" => macos_distribute.as_deref(),
+                "tvos" => tvos_distribute.as_deref(),
+                "watchos" => watchos_distribute.as_deref(),
+                _ => None,
+            },
+            &UploadCredentials {
+                google_play_json: google_play_json.as_deref(),
+                apple_key_id: apple_key_id.as_deref(),
+                apple_issuer_id: apple_issuer_id.as_deref(),
+                p8_key_content: p8_key_content.as_deref(),
+            },
         )?;
     }
 
@@ -989,11 +971,13 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
             provisioning_profile_path.as_deref(),
             &bundle_id,
             apple_team_id.as_deref(),
-            icon.as_deref(),
-            &project_dir,
-            &version,
-            build_number,
-            apple_certificate_p12_b64.as_deref(),
+            AppRelease {
+                icon: icon.as_deref(),
+                project_dir: &project_dir,
+                version: &version,
+                build_number,
+                apple_certificate_p12_b64: apple_certificate_p12_b64.as_deref(),
+            },
             ios_encryption_exempt,
         )?;
     }
@@ -1002,11 +986,13 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
     if is_macos {
         macos_preflight_validation(
             macos_distribute.as_deref(),
-            icon.as_deref(),
-            &project_dir,
-            &version,
-            build_number,
-            apple_certificate_p12_b64.as_deref(),
+            AppRelease {
+                icon: icon.as_deref(),
+                project_dir: &project_dir,
+                version: &version,
+                build_number,
+                apple_certificate_p12_b64: apple_certificate_p12_b64.as_deref(),
+            },
             notarize_cert_b64.as_deref(),
             macos_encryption_exempt,
         )?;
@@ -1034,22 +1020,20 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
         }
         if is_android && android_distribute.as_deref() == Some("playstore") {
             println!("  Distribute: Google Play");
-        } else if is_ios
+        } else if (is_ios
             && matches!(
                 ios_distribute.as_deref(),
                 Some("appstore") | Some("testflight")
-            )
-        {
-            println!("  Distribute: App Store Connect (TestFlight)");
-        } else if (is_tvos || is_watchos)
-            && matches!(
-                if is_tvos {
-                    tvos_distribute.as_deref()
-                } else {
-                    watchos_distribute.as_deref()
-                },
-                Some("appstore") | Some("testflight")
-            )
+            ))
+            || ((is_tvos || is_watchos)
+                && matches!(
+                    if is_tvos {
+                        tvos_distribute.as_deref()
+                    } else {
+                        watchos_distribute.as_deref()
+                    },
+                    Some("appstore") | Some("testflight")
+                ))
         {
             println!("  Distribute: App Store Connect (TestFlight)");
         } else if is_macos {
@@ -1260,8 +1244,8 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
         let cert_b64 = win
             .and_then(|w| w.gcloud_kms_cert.as_ref())
             .and_then(|path_str| {
-                let path = if path_str.starts_with("~/") {
-                    dirs::home_dir().unwrap_or_default().join(&path_str[2..])
+                let path = if let Some(rest) = path_str.strip_prefix("~/") {
+                    dirs::home_dir().unwrap_or_default().join(rest)
                 } else {
                     std::path::PathBuf::from(path_str)
                 };
@@ -1277,8 +1261,8 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
         let sa_b64 = win
             .and_then(|w| w.gcloud_service_account.as_ref())
             .and_then(|path_str| {
-                let path = if path_str.starts_with("~/") {
-                    dirs::home_dir().unwrap_or_default().join(&path_str[2..])
+                let path = if let Some(rest) = path_str.strip_prefix("~/") {
+                    dirs::home_dir().unwrap_or_default().join(rest)
                 } else {
                     std::path::PathBuf::from(path_str)
                 };
@@ -1456,12 +1440,8 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
         if build_resp.ws_url.starts_with("ws://") || build_resp.ws_url.starts_with("wss://") {
             // Absolute URL from hub
             build_resp.ws_url.clone()
-        } else if server_url.starts_with("https://") {
-            format!(
-                "wss://{}{}",
-                &server_url["https://".len()..],
-                build_resp.ws_url
-            )
+        } else if let Some(rest) = server_url.strip_prefix("https://") {
+            format!("wss://{}{}", rest, build_resp.ws_url)
         } else {
             format!(
                 "ws://{}{}",
@@ -1497,16 +1477,10 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
     let mut download_url: Option<String> = None;
     let mut download_path: Option<String> = None;
     let mut artifact_name: Option<String> = None;
-    let mut build_success = false;
-    // `done` = a terminal Complete/Error was received. Until then, a dropped or
+    // The loop ends at a terminal Complete/Error. Until then, a dropped or
     // closed WebSocket (the hub drops connections while a job sits in the queue)
     // must RECONNECT + re-subscribe rather than silently end the publish — else
     // the command exits without ever downloading the artifact (#flaky-publish).
-    // rustc reports the `done = true` below as never read: the Complete arm
-    // breaks immediately, so both `if done { break }` guards only ever see
-    // `false`. Whether the flag still buys anything is a protocol question,
-    // not a lint one, so the store stays.
-    let mut done = false;
     // `published` = the hub confirmed a server-side publish (TestFlight / App
     // Store etc.), where no local artifact is downloaded.
     let mut published = false;
@@ -1568,12 +1542,8 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
                     continue 'ws_loop;
                 }
                 Ok(None) => {
-                    // Stream ended. If we already have a terminal result, proceed
-                    // to the download/finish step; otherwise the hub dropped us —
-                    // reconnect rather than exit empty-handed.
-                    if done {
-                        break;
-                    }
+                    // Stream ended without a terminal result: the hub dropped us.
+                    // Reconnect rather than exit empty-handed.
                     reconnect_or_bail!("no answer from the server");
                     continue 'ws_loop;
                 }
@@ -1582,9 +1552,6 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
             let text = match msg {
                 Message::Text(t) => t,
                 Message::Close(_) => {
-                    if done {
-                        break;
-                    }
                     reconnect_or_bail!("closed by the server");
                     continue 'ws_loop;
                 }
@@ -1600,12 +1567,12 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
             };
 
             match server_msg {
-                ServerMessage::JobCreated { .. } => {
+                ServerMessage::JobCreated => {
                     if let Some(ref pb) = pb {
                         pb.set_message("Build started");
                     }
                 }
-                ServerMessage::QueueUpdate { position, .. } => {
+                ServerMessage::QueueUpdate { position } => {
                     if let Some(ref pb) = pb {
                         pb.set_message(format!("Queue position: {position}"));
                     }
@@ -1627,14 +1594,14 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
                         pb.set_message(format!("{icon} {message}"));
                     }
                 }
-                ServerMessage::Log { line, stream, .. } => {
+                ServerMessage::Log { line, stream } => {
                     if let Some(ref pb) = pb
                         && stream == "stderr"
                     {
                         pb.println(format!("    {}", style(&line).dim()));
                     }
                 }
-                ServerMessage::Progress { percent, .. } => {
+                ServerMessage::Progress { percent } => {
                     if let Some(ref pb) = pb {
                         pb.set_position(percent as u64);
                     }
@@ -1645,7 +1612,6 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
                     sha256,
                     download_url: url,
                     download_path: dl_path,
-                    ..
                 } => {
                     if let Some(ref pb) = pb {
                         pb.set_position(100);
@@ -1664,11 +1630,7 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
                         println!("  SHA-256:   {}", style(&sha256).dim());
                     }
                 }
-                ServerMessage::Error {
-                    code,
-                    message,
-                    stage: _,
-                } => {
+                ServerMessage::Error { code, message } => {
                     if let Some(ref pb) = pb {
                         pb.finish_and_clear();
                     }
@@ -1677,10 +1639,7 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
                 ServerMessage::Complete {
                     success,
                     duration_secs,
-                    ..
                 } => {
-                    build_success = success;
-                    done = true;
                     if !success {
                         bail!("the build failed after {duration_secs:.1}s");
                     }
@@ -1694,9 +1653,7 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
                     }
                     break;
                 }
-                ServerMessage::Published {
-                    platform, message, ..
-                } => {
+                ServerMessage::Published { platform, message } => {
                     published = true;
                     if let OutputFormat::Text = format {
                         println!(
@@ -1707,16 +1664,11 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
                         );
                     }
                 }
-                // #853: kept as a forward-compat safety net in case future
-                // OutputFormat variants land. Current variants are exhausted.
-                #[allow(unreachable_patterns)]
-                _ => {}
             }
         }
 
         // Download artifact
-        if build_success
-            && !args.no_download
+        if !args.no_download
             && let (Some(url), Some(name)) = (download_url, artifact_name)
         {
             if let OutputFormat::Text = format {
@@ -1811,10 +1763,6 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
         }
         break; // terminal result handled above
     } // end 'ws_loop
-
-    if !build_success {
-        bail!("Build failed");
-    }
 
     // The build reported success but we neither downloaded an artifact nor got a
     // server-side publish confirmation — almost always a hub connection that

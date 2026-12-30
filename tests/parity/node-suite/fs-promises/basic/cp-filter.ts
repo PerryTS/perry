@@ -1,8 +1,10 @@
 import * as fsp from "node:fs/promises";
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fsp_cp_filter";
-try { await fsp.rm(ROOT, { recursive: true, force: true }); } catch (_e) {}
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fsp_cp_filter-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 await fsp.mkdir(ROOT + "/src/a", { recursive: true });
 await fsp.writeFile(ROOT + "/src/keep.txt", "keep");
 await fsp.writeFile(ROOT + "/src/drop.md", "drop");

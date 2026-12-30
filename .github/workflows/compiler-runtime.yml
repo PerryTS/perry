@@ -458,22 +458,24 @@ jobs:
             # LIVENESS: the walker carried every throw. `fallback=0` alone
             # would pass vacuously on a program that never threw, so require
             # a nonzero fast count too.
-            stats=$(PERRY_EH_WALKER=stats "/tmp/$NAME" 2>&1 >/dev/null | grep "eh-walker: fast=")
+            # `|| true`: a run without any throw prints no tally, and must reach
+            # the message below instead of ending the step on grep's status.
+            stats=$(PERRY_EH_WALKER=stats "/tmp/$NAME" 2>&1 >/dev/null | { grep "eh-walker: fast=" || true; })
             echo "$NAME: $stats"
             fast=$(echo "$stats" | sed -E 's/.*fast=([0-9]+).*/\1/')
             fb=$(echo "$stats" | sed -E 's/.*fallback=([0-9]+).*/\1/')
-            [ "$fast" -gt 0 ] || { echo "walker never took the fast path"; exit 1; }
+            [ "${fast:-0}" -gt 0 ] || { echo "walker never took the fast path"; exit 1; }
             [ "$fb" -eq 0 ] || { echo "walker fell back $fb time(s)"; exit 1; }
 
             # AGREEMENT: re-prove the prediction against the system
             # unwinder on this build, rather than trusting the bring-up run.
             # The personality aborts on mismatch; the tally must show real
             # verifications and no declines.
-            diffout=$(PERRY_EH_WALKER=diff "/tmp/$NAME" 2>&1 >/dev/null | grep "eh-walker diff:")
+            diffout=$(PERRY_EH_WALKER=diff "/tmp/$NAME" 2>&1 >/dev/null | { grep "eh-walker diff:" || true; })
             echo "$NAME: $diffout"
             ver=$(echo "$diffout" | sed -E 's/.*verified=([0-9]+).*/\1/')
             dec=$(echo "$diffout" | sed -E 's/.*declined=([0-9]+).*/\1/')
-            [ "$ver" -gt 0 ] || { echo "diff mode verified nothing"; exit 1; }
+            [ "${ver:-0}" -gt 0 ] || { echo "diff mode verified nothing"; exit 1; }
             [ "$dec" -eq 0 ] || { echo "walk declined $dec throw(s)"; exit 1; }
 
             # FALLBACK: the escape hatch must still produce correct output —
@@ -497,18 +499,20 @@ jobs:
           PERRY_EH_WALKER=off /tmp/eh_threads > /tmp/eh_threads.off
           diff /tmp/eh_threads.on /tmp/eh_threads.off
 
-          stats=$(PERRY_EH_WALKER=stats /tmp/eh_threads 2>&1 >/dev/null | grep "eh-walker: fast=")
+          stats=$(PERRY_EH_WALKER=stats /tmp/eh_threads 2>&1 >/dev/null | { grep "eh-walker: fast=" || true; })
           echo "threads: $stats"
           fast=$(echo "$stats" | sed -E 's/.*fast=([0-9]+).*/\1/')
           fb=$(echo "$stats" | sed -E 's/.*fallback=([0-9]+).*/\1/')
-          [ "$fast" -gt 0 ] || { echo "walker never took the fast path on workers"; exit 1; }
+          # 8 elements of 25 throws and a spawn of 20: a throw that the compiler
+          # turns into a branch leaves the walker, and the step its subject.
+          [ "${fast:-0}" -eq 220 ] || { echo "walker carried ${fast:-0} of 220 worker throws"; exit 1; }
           [ "$fb" -eq 0 ] || { echo "walker fell back $fb time(s) on workers"; exit 1; }
 
-          diffout=$(PERRY_EH_WALKER=diff /tmp/eh_threads 2>&1 >/dev/null | grep "eh-walker diff:")
+          diffout=$(PERRY_EH_WALKER=diff /tmp/eh_threads 2>&1 >/dev/null | { grep "eh-walker diff:" || true; })
           echo "threads: $diffout"
           dec=$(echo "$diffout" | sed -E 's/.*declined=([0-9]+).*/\1/')
           ver=$(echo "$diffout" | sed -E 's/.*verified=([0-9]+).*/\1/')
-          [ "$ver" -gt 0 ] || { echo "diff mode verified nothing on workers"; exit 1; }
+          [ "${ver:-0}" -eq 220 ] || { echo "diff mode verified ${ver:-0} of 220 worker throws"; exit 1; }
           [ "$dec" -eq 0 ] || { echo "walk declined $dec worker throw(s)"; exit 1; }
       - name: Cross-helper throws + unwind-table self-check
         run: |
@@ -633,11 +637,6 @@ jobs:
           # correctly do not link. Two groups preserve the real feature boundary
           # while compiling the expensive runtime only a few times, keeping the
           # gate inside its measured 120-minute backstop.
-          #
-          # There was a third group until P11: perry-ext-fetch, whose
-          # `external-fetch-symbols` mode had the same leak. That crate is gone
-          # — `node-fetch` routes to perry-stdlib's WHATWG fetch, which defined
-          # a superset of the same symbols.
           : > /tmp/ext-link.json
           run_link_group() {
             local group="$1"

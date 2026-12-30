@@ -369,7 +369,6 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             );
             let rooted_result = nanbox_pointer_inline(blk, &result);
             rooted_group.release(ctx);
-            let rooted_result = rooted_result;
             args_group.release(ctx);
             Ok(rooted_result)
         }

@@ -348,16 +348,7 @@ unsafe extern "C" fn answer(
         let family = scope.root_nanbox(family);
         let host_text = string(host.get()).unwrap_or_default();
         if let Wanted::All(_) = wanted {
-            answer_all(
-                &scope,
-                &attempt,
-                &host,
-                &host_text,
-                port,
-                wanted,
-                &err,
-                address.get(),
-            );
+            answer_all(&scope, &attempt, &host, port, wanted, &err, address.get());
         } else {
             events::emit(
                 attempt.owner.get(),
@@ -417,7 +408,6 @@ fn answer_all(
     scope: &TransientRootScope,
     attempt: &Attempt,
     host: &TransientRootedNanbox,
-    host_text: &str,
     port: u16,
     wanted: Wanted,
     err: &TransientRootedNanbox,
@@ -436,6 +426,7 @@ fn answer_all(
         attempt.fail(err.get());
         return;
     }
+    let host_text = string(host.get()).unwrap_or_default();
     let addresses = scope.root_nanbox(addresses);
     // SAFETY: The classifier reads a rooted JS value without allocating.
     let is_array =
@@ -489,7 +480,7 @@ fn answer_all(
             );
         }
         let (address, family) = entry(0);
-        if let Some(problem) = invalid(address.get(), family.get(), host_text, port) {
+        if let Some(problem) = invalid(address.get(), family.get(), &host_text, port) {
             attempt.fail(problem);
         }
         return;
@@ -923,7 +914,7 @@ fn family_number(family: f64) -> Option<u8> {
     }
 }
 
-fn display(value: f64) -> String {
+pub(crate) fn display(value: f64) -> String {
     // SAFETY: ToString runs on this agent and returns a live string header.
     unsafe { crate::string_from_header_i64(js_jsvalue_to_string(value)) }.unwrap_or_default()
 }

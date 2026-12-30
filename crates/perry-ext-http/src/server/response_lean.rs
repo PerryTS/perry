@@ -7,7 +7,7 @@ use super::response_payload::{self as heap, Key};
 use super::turnloop_serve;
 use super::types::{PTR_MASK, TAG_UNDEFINED};
 use perry_ext_net::native_transport;
-use perry_ffi::{JsValue, StringHeader, TransientRootScope};
+use perry_ffi::{JsValue, TransientRootScope};
 
 unsafe extern "C" {
     fn js_node_http_response_lean_state(response: f64) -> f64;
@@ -102,7 +102,7 @@ fn text(v: JsValue, short: &mut [u8; perry_ffi::SHORT_STRING_MAX_LEN]) -> Option
     if !v.is_string() {
         return None;
     }
-    let raw = unsafe { perry_ffi::JsString::from_raw(v.as_string_ptr() as *mut StringHeader) };
+    let raw = unsafe { perry_ffi::JsString::from_raw(v.as_string_ptr()) };
     perry_ffi::read_bytes(raw)
 }
 
@@ -159,10 +159,8 @@ pub(crate) fn write_head(handle: i64, status: f64, arg2: i64, arg3: i64) -> Opti
     head.extend_from_slice(message.as_bytes());
     head.extend_from_slice(b"\r\n");
     let (mut length, mut date) = (None, false);
-    for pair in pairs[..2 * count as usize].chunks_exact(2) {
-        let Some(name) = text(JsValue::from_bits(pair[0]), &mut k) else {
-            return None;
-        };
+    for pair in pairs[..2 * count as usize].as_chunks::<2>().0 {
+        let name = text(JsValue::from_bits(pair[0]), &mut k)?;
         let value = JsValue::from_bits(pair[1]);
         if value.is_number() && name.eq_ignore_ascii_case(b"content-length") {
             // Only safe integers have the same decimal spelling in both paths.
@@ -180,9 +178,7 @@ pub(crate) fn write_head(handle: i64, status: f64, arg2: i64, arg3: i64) -> Opti
             head.extend_from_slice(b"\r\n");
             continue;
         }
-        let Some(text) = text(value, &mut v) else {
-            return None;
-        };
+        let text = text(value, &mut v)?;
         if name.is_empty()
             || name[0].is_ascii_digit()
             || !name.iter().all(|b| is_token(*b))
@@ -192,9 +188,9 @@ pub(crate) fn write_head(handle: i64, status: f64, arg2: i64, arg3: i64) -> Opti
         }
         match name.len() {
             14 if name.eq_ignore_ascii_case(b"content-length") => {
-                let Some(n) = std::str::from_utf8(text).ok().and_then(|t| t.parse().ok()) else {
-                    return None;
-                };
+                let n = std::str::from_utf8(text)
+                    .ok()
+                    .and_then(|t| t.parse().ok())?;
                 if length.replace(n).is_some() {
                     return None;
                 }
@@ -214,9 +210,7 @@ pub(crate) fn write_head(handle: i64, status: f64, arg2: i64, arg3: i64) -> Opti
         head.extend_from_slice(text);
         head.extend_from_slice(b"\r\n");
     }
-    let Some(length) = length else {
-        return None;
-    };
+    let length = length?;
     let scope = TransientRootScope::enter();
     let owner = scope.root_addr(handle);
     let seq = state_slot(state, Key::Seq).to_number() as u64;
@@ -267,10 +261,17 @@ fn push_number(out: &mut Vec<u8>, mut n: u64) {
     out.extend_from_slice(&digits[at..]);
 }
 
-/// `end(body, callback)` of a response whose head [`write_head`] committed
-/// and whose body has the declared length. False, having changed nothing,
-/// otherwise.
-pub(crate) fn end(handle: i64, chunk: f64, callback: i64) -> bool {
+/// The body of an answer: text, or bytes that stay where they are.
+enum Body {
+    Text(perry_ffi::TransientRootedNanbox),
+    Bytes(perry_ffi::bytes::Pinned),
+}
+
+/// `end(body, encoding, callback)` of a response whose head [`write_head`]
+/// committed and whose body has the declared length. False, having changed
+/// nothing, otherwise. It comes before the general path's checks of the
+/// chunk, which work on the native state: it takes only what passes them.
+pub(crate) fn end(handle: i64, chunk: f64, encoding: f64, callback: i64) -> bool {
     let Some(state) = state(handle) else {
         return false;
     };
@@ -280,8 +281,8 @@ pub(crate) fn end(handle: i64, chunk: f64, callback: i64) -> bool {
     let body = JsValue::from_bits(chunk.to_bits());
     if is_true(fields[Field::Finished as usize])
         || !fields[Field::Header as usize].is_string()
-        || !body.is_any_string()
         || !state_slot(state, Key::WriteCallbacks).is_undefined()
+        || body.is_any_string() && !super::response::is_utf8(encoding)
     {
         return false;
     }
@@ -289,45 +290,82 @@ pub(crate) fn end(handle: i64, chunk: f64, callback: i64) -> bool {
     let owner = scope.root_addr(handle);
     let callback = scope.root_addr(callback);
     let seq = state_slot(state, Key::Seq).to_number() as u64;
-    let mut short = [0; perry_ffi::SHORT_STRING_MAX_LEN];
-    let Some(body) = text(body, &mut short) else {
-        return false;
-    };
-    let mut unused = [0; perry_ffi::SHORT_STRING_MAX_LEN];
-    let Some(head) = text(fields[Field::Header as usize], &mut unused) else {
-        return false;
-    };
-    // Own the wire bytes before the flush callback can trigger collection.
-    let body_len = body.len() as u64;
-    let len = head.len() + body.len();
-    let mut inline = [0u8; 512];
-    let mut large;
-    let bytes = if len <= inline.len() {
-        let packet = &mut inline[..len];
-        packet[..head.len()].copy_from_slice(head);
-        packet[head.len()..].copy_from_slice(body);
-        &*packet
-    } else {
-        large = Vec::with_capacity(len);
-        large.extend_from_slice(head);
-        large.extend_from_slice(body);
-        large.as_slice()
-    };
     let req = (fields[Field::Req as usize].bits() & PTR_MASK) as i64;
     let socket_value = f64::from_bits(state_slot(state, Key::Socket).bits());
     let Some((socket, committed_length)) = turnloop_serve::committed_length(socket_value, seq)
     else {
         return false;
     };
-    if committed_length != body_len {
+    let mut short = [0; perry_ffi::SHORT_STRING_MAX_LEN];
+    let (body, len) = if body.is_any_string() {
+        let Some(len) = text(body, &mut short).map(<[u8]>::len) else {
+            return false;
+        };
+        (Body::Text(scope.root_nanbox(chunk)), len)
+    } else if is_bytes(chunk) {
+        let Some(bytes) = perry_ffi::bytes::pin(body) else {
+            return false;
+        };
+        let len = bytes.len();
+        (Body::Bytes(bytes), len)
+    } else {
+        return false;
+    };
+    // The long way refuses such a body when `strictContentLength` is set.
+    if committed_length != len as u64 {
         return false;
     }
+    let head = scope.root_nanbox(f64::from_bits(fields[Field::Header as usize].bits()));
     super::request::mark_connection_written(req);
     unsafe { js_node_http_response_mark_ended(value(owner.get())) };
-    turnloop_serve::send_committed(&socket, seq, bytes, body_len, &mut || {
-        super::response_end::lean_flush_callback(value(owner.get()), callback.get())
-    });
+    turnloop_serve::send_committed(
+        &socket,
+        seq,
+        committed_length,
+        &mut || super::response_end::lean_flush_callback(value(owner.get()), callback.get()),
+        &mut |send| {
+            // The callback above may have moved the strings: they are read now,
+            // and nothing allocates on the heap before the socket has them.
+            let (head, chunk) = (
+                JsValue::from_bits(head.get().to_bits()),
+                match &body {
+                    Body::Text(text) => JsValue::from_bits(text.get().to_bits()),
+                    Body::Bytes(_) => JsValue::UNDEFINED,
+                },
+            );
+            let mut unused = [0; perry_ffi::SHORT_STRING_MAX_LEN];
+            let head = text(head, &mut unused).unwrap_or_default();
+            let body = match &body {
+                Body::Text(_) => text(chunk, &mut short).unwrap_or_default(),
+                // SAFETY: pinned until `body` is dropped; no program runs before.
+                Body::Bytes(bytes) if !bytes.is_empty() => unsafe {
+                    std::slice::from_raw_parts(bytes.as_ptr(), bytes.len())
+                },
+                Body::Bytes(_) => &[],
+            };
+            let len = head.len() + body.len();
+            let mut inline = [0u8; 512];
+            if len <= inline.len() {
+                let packet = &mut inline[..len];
+                packet[..head.len()].copy_from_slice(head);
+                packet[head.len()..].copy_from_slice(body);
+                send(&[], packet)
+            } else {
+                send(head, body)
+            }
+        },
+    );
     true
+}
+
+/// A `Buffer` or another `Uint8Array`, which is what a body may be besides text.
+fn is_bytes(chunk: f64) -> bool {
+    unsafe extern "C" {
+        fn js_util_types_is_uint8_array(value: f64) -> f64;
+    }
+    is_true(JsValue::from_bits(
+        unsafe { js_util_types_is_uint8_array(chunk) }.to_bits(),
+    )) && !crate::client_incoming_emitter::is_key(chunk)
 }
 
 /// Give the response the native state the general path works on, read from

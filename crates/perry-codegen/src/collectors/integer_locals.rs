@@ -400,26 +400,34 @@ pub fn collect_integer_locals(
     flat_const_ids: &HashSet<u32>,
     clamp_fn_ids: &HashSet<u32>,
     arg_dependent_clamp_fn_ids: &HashSet<u32>,
-    // #7700: locals whose declared type says they hold a number. A
-    // `Uint8ArrayGet` is a byte read — hence integer-valued — only when its
-    // key is one of those, or is numeric by construction.
-    numeric_locals: &HashSet<u32>,
 ) -> HashSet<u32> {
     collect_integer_locals_with_seeds(
         stmts,
-        flat_const_ids,
-        clamp_fn_ids,
-        arg_dependent_clamp_fn_ids,
-        numeric_locals,
-        &HashSet::new(),
-        &super::not_bigint_locals::NotBigIntFacts::collect(
-            stmts,
-            &[],
-            &HashMap::new(),
-            &HashSet::new(),
-        ),
-        &HashSet::new(),
+        IntegerInputs {
+            flat_const_ids,
+            clamp_fn_ids,
+            arg_dependent_clamp_fn_ids,
+            seed_locals: &HashSet::new(),
+            not_bigint: &super::not_bigint_locals::NotBigIntFacts::collect(
+                stmts,
+                &[],
+                &HashMap::new(),
+                &HashSet::new(),
+            ),
+            written_elsewhere: &HashSet::new(),
+        },
     )
+}
+
+/// What makes a local an integer before its writes are read.
+pub(crate) struct IntegerInputs<'a> {
+    pub(crate) flat_const_ids: &'a HashSet<u32>,
+    pub(crate) clamp_fn_ids: &'a HashSet<u32>,
+    pub(crate) arg_dependent_clamp_fn_ids: &'a HashSet<u32>,
+    pub(crate) seed_locals: &'a HashSet<u32>,
+    /// #10418: which bitwise results are Numbers rather than possible BigInts.
+    pub(crate) not_bigint: &'a super::not_bigint_locals::NotBigIntFacts,
+    pub(crate) written_elsewhere: &'a HashSet<u32>,
 }
 
 /// The ordinary integer-local proof with already-proven i32 locals seeded
@@ -428,24 +436,25 @@ pub fn collect_integer_locals(
 /// seed is a construction proof rather than a declared-type assumption.
 pub(crate) fn collect_integer_locals_with_seeds(
     stmts: &[perry_hir::Stmt],
-    flat_const_ids: &HashSet<u32>,
-    clamp_fn_ids: &HashSet<u32>,
-    arg_dependent_clamp_fn_ids: &HashSet<u32>,
-    numeric_locals: &HashSet<u32>,
-    seed_locals: &HashSet<u32>,
-    // #10418: which bitwise results are Numbers rather than possible BigInts.
-    not_bigint: &super::not_bigint_locals::NotBigIntFacts,
-    written_elsewhere: &HashSet<u32>,
-) -> HashSet<u32> {
-    collect_integer_locals_and_exits(
-        stmts,
+    IntegerInputs {
         flat_const_ids,
         clamp_fn_ids,
         arg_dependent_clamp_fn_ids,
-        numeric_locals,
         seed_locals,
         not_bigint,
         written_elsewhere,
+    }: IntegerInputs<'_>,
+) -> HashSet<u32> {
+    collect_integer_locals_and_exits(
+        stmts,
+        IntegerInputs {
+            flat_const_ids,
+            clamp_fn_ids,
+            arg_dependent_clamp_fn_ids,
+            seed_locals,
+            not_bigint,
+            written_elsewhere,
+        },
     )
     .0
 }
@@ -461,13 +470,14 @@ pub(crate) fn collect_integer_locals_with_seeds(
 /// writes: `stmts` does not show those writes, so no such binding is admitted.
 pub(crate) fn collect_integer_locals_and_exits(
     stmts: &[perry_hir::Stmt],
-    flat_const_ids: &HashSet<u32>,
-    clamp_fn_ids: &HashSet<u32>,
-    arg_dependent_clamp_fn_ids: &HashSet<u32>,
-    numeric_locals: &HashSet<u32>,
-    seed_locals: &HashSet<u32>,
-    not_bigint: &super::not_bigint_locals::NotBigIntFacts,
-    written_elsewhere: &HashSet<u32>,
+    IntegerInputs {
+        flat_const_ids,
+        clamp_fn_ids,
+        arg_dependent_clamp_fn_ids,
+        seed_locals,
+        not_bigint,
+        written_elsewhere,
+    }: IntegerInputs<'_>,
 ) -> (HashSet<u32>, HashSet<u32>) {
     let mut candidates: HashSet<u32> = seed_locals.clone();
 
@@ -517,7 +527,6 @@ pub(crate) fn collect_integer_locals_and_exits(
             flat_const_ids,
             &flat_row_alias_ids,
             clamp_fn_ids,
-            numeric_locals,
         );
         if candidates.len() == before {
             break;
@@ -543,7 +552,6 @@ pub(crate) fn collect_integer_locals_and_exits(
         flat_row_alias_ids: &flat_row_alias_ids,
         clamp_fn_ids,
         arg_dependent_clamp_fn_ids,
-        numeric_locals,
         not_bigint,
         int_ta_views: &int_ta_views,
         dependents: HashMap::new(),
@@ -618,9 +626,6 @@ struct ProvenanceJudge<'a> {
     flat_row_alias_ids: &'a HashSet<u32>,
     clamp_fn_ids: &'a HashSet<u32>,
     arg_dependent_clamp_fn_ids: &'a HashSet<u32>,
-    /// #7700: locals whose declared type says they hold a number, so a
-    /// `u8[k]` keyed on one is a byte read.
-    numeric_locals: &'a HashSet<u32>,
     /// #10418: the non-BigInt proof a BigInt-capable bitwise obligation needs.
     not_bigint: &'a super::not_bigint_locals::NotBigIntFacts,
     /// Const int-typed-array views (`id → length`) whose in-window element
@@ -650,14 +655,15 @@ impl ProvenanceJudge<'_> {
         let mut deps: HashSet<u32> = HashSet::new();
         if int32_producing_deps(
             rhs,
-            self.candidates,
-            self.flat_const_ids,
-            self.flat_row_alias_ids,
-            self.clamp_fn_ids,
-            self.arg_dependent_clamp_fn_ids,
-            self.numeric_locals,
-            self.not_bigint,
-            self.known,
+            Int32Facts {
+                candidates: self.candidates,
+                flat_const_ids: self.flat_const_ids,
+                flat_row_alias_ids: self.flat_row_alias_ids,
+                clamp_fn_ids: self.clamp_fn_ids,
+                arg_dependent_clamp_fn_ids: self.arg_dependent_clamp_fn_ids,
+                not_bigint: self.not_bigint,
+                known: self.known,
+            },
             &mut deps,
         ) {
             for dep in deps {
@@ -682,14 +688,15 @@ impl ProvenanceJudge<'_> {
         exact_range_deps(e, self.candidates, self.known, deps, &|sub, d| {
             int32_producing_deps(
                 sub,
-                self.candidates,
-                self.flat_const_ids,
-                self.flat_row_alias_ids,
-                self.clamp_fn_ids,
-                self.arg_dependent_clamp_fn_ids,
-                self.numeric_locals,
-                self.not_bigint,
-                self.known,
+                Int32Facts {
+                    candidates: self.candidates,
+                    flat_const_ids: self.flat_const_ids,
+                    flat_row_alias_ids: self.flat_row_alias_ids,
+                    clamp_fn_ids: self.clamp_fn_ids,
+                    arg_dependent_clamp_fn_ids: self.arg_dependent_clamp_fn_ids,
+                    not_bigint: self.not_bigint,
+                    known: self.known,
+                },
                 d,
             )
         })
@@ -794,10 +801,8 @@ impl ProvenanceJudge<'_> {
                 }
                 Stmt::Let { init: None, .. } => {}
                 Stmt::Expr(e) | Stmt::Throw(e) => self.walk_expr(e),
-                Stmt::Return(opt, _) => {
-                    if let Some(e) = opt {
-                        self.walk_expr(e);
-                    }
+                Stmt::Return(Some(e), _) => {
+                    self.walk_expr(e);
                 }
                 Stmt::If {
                     condition,
@@ -922,6 +927,18 @@ impl ProvenanceJudge<'_> {
     }
 }
 
+/// What makes an expression an int32.
+#[derive(Clone, Copy)]
+pub(crate) struct Int32Facts<'a> {
+    pub(crate) candidates: &'a HashSet<u32>,
+    pub(crate) flat_const_ids: &'a HashSet<u32>,
+    pub(crate) flat_row_alias_ids: &'a HashSet<u32>,
+    pub(crate) clamp_fn_ids: &'a HashSet<u32>,
+    pub(crate) arg_dependent_clamp_fn_ids: &'a HashSet<u32>,
+    pub(crate) not_bigint: &'a super::not_bigint_locals::NotBigIntFacts,
+    pub(crate) known: &'a super::exact_i32_range::KnownRanges,
+}
+
 /// Disqualification-side judgment: returns `true` if `e` is int-producing
 /// given the current candidate set, accumulating into `deps` every local id
 /// whose candidate-ness the verdict relied on. `collect_integer_locals`
@@ -949,30 +966,31 @@ impl ProvenanceJudge<'_> {
 ///     cannot be a BigInt — an operand `not_bigint` proves, or an operand that
 ///     is itself int-producing (whose deps are then recorded). Admission
 ///     accepts every bitwise expression; `a & b` over two BigInts is a BigInt.
-#[allow(clippy::too_many_arguments)]
 fn int32_producing_deps(
     e: &perry_hir::Expr,
-    candidates: &HashSet<u32>,
-    flat_const_ids: &HashSet<u32>,
-    flat_row_alias_ids: &HashSet<u32>,
-    clamp_fn_ids: &HashSet<u32>,
-    arg_dependent_clamp_fn_ids: &HashSet<u32>,
-    numeric_locals: &HashSet<u32>,
-    not_bigint: &super::not_bigint_locals::NotBigIntFacts,
-    known: &super::exact_i32_range::KnownRanges,
+    Int32Facts {
+        candidates,
+        flat_const_ids,
+        flat_row_alias_ids,
+        clamp_fn_ids,
+        arg_dependent_clamp_fn_ids,
+        not_bigint,
+        known,
+    }: Int32Facts<'_>,
     deps: &mut HashSet<u32>,
 ) -> bool {
     let recurse = |sub: &Expr, deps: &mut HashSet<u32>| {
         int32_producing_deps(
             sub,
-            candidates,
-            flat_const_ids,
-            flat_row_alias_ids,
-            clamp_fn_ids,
-            arg_dependent_clamp_fn_ids,
-            numeric_locals,
-            not_bigint,
-            known,
+            Int32Facts {
+                candidates,
+                flat_const_ids,
+                flat_row_alias_ids,
+                clamp_fn_ids,
+                arg_dependent_clamp_fn_ids,
+                not_bigint,
+                known,
+            },
             deps,
         )
     };
@@ -1013,12 +1031,12 @@ fn int32_producing_deps(
             }
         }
         Expr::Binary {
-            op, left, right, ..
-        } if matches!(
-            op,
-            BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor | BinaryOp::Shl | BinaryOp::Shr
-        ) =>
-        {
+            op:
+                BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor | BinaryOp::Shl | BinaryOp::Shr,
+            left,
+            right,
+            ..
+        } => {
             if not_bigint.bitwise_result_is_number(e) {
                 return true;
             }
@@ -1108,7 +1126,6 @@ pub fn collect_extra_integer_let_ids(
     flat_const_ids: &HashSet<u32>,
     flat_row_alias_ids: &HashSet<u32>,
     clamp_fn_ids: &HashSet<u32>,
-    numeric_locals: &HashSet<u32>,
 ) {
     use perry_hir::Stmt;
     for s in stmts {
@@ -1129,7 +1146,6 @@ pub fn collect_extra_integer_let_ids(
                         flat_const_ids,
                         flat_row_alias_ids,
                         clamp_fn_ids,
-                        numeric_locals,
                     )
                 => {
                     out.insert(*id);
@@ -1145,7 +1161,6 @@ pub fn collect_extra_integer_let_ids(
                     flat_const_ids,
                     flat_row_alias_ids,
                     clamp_fn_ids,
-                    numeric_locals,
                 );
                 if let Some(eb) = else_branch {
                     collect_extra_integer_let_ids(
@@ -1154,7 +1169,6 @@ pub fn collect_extra_integer_let_ids(
                         flat_const_ids,
                         flat_row_alias_ids,
                         clamp_fn_ids,
-                        numeric_locals,
                     );
                 }
             }
@@ -1166,7 +1180,6 @@ pub fn collect_extra_integer_let_ids(
                         flat_const_ids,
                         flat_row_alias_ids,
                         clamp_fn_ids,
-                        numeric_locals,
                     );
                 }
                 collect_extra_integer_let_ids(
@@ -1175,7 +1188,6 @@ pub fn collect_extra_integer_let_ids(
                     flat_const_ids,
                     flat_row_alias_ids,
                     clamp_fn_ids,
-                    numeric_locals,
                 );
             }
             Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => {
@@ -1185,7 +1197,6 @@ pub fn collect_extra_integer_let_ids(
                     flat_const_ids,
                     flat_row_alias_ids,
                     clamp_fn_ids,
-                    numeric_locals,
                 );
             }
             Stmt::Try {
@@ -1200,7 +1211,6 @@ pub fn collect_extra_integer_let_ids(
                     flat_const_ids,
                     flat_row_alias_ids,
                     clamp_fn_ids,
-                    numeric_locals,
                 );
                 if let Some(c) = catch {
                     collect_extra_integer_let_ids(
@@ -1209,7 +1219,6 @@ pub fn collect_extra_integer_let_ids(
                         flat_const_ids,
                         flat_row_alias_ids,
                         clamp_fn_ids,
-                        numeric_locals,
                     );
                 }
                 if let Some(f) = finally {
@@ -1219,7 +1228,6 @@ pub fn collect_extra_integer_let_ids(
                         flat_const_ids,
                         flat_row_alias_ids,
                         clamp_fn_ids,
-                        numeric_locals,
                     );
                 }
             }
@@ -1231,7 +1239,6 @@ pub fn collect_extra_integer_let_ids(
                         flat_const_ids,
                         flat_row_alias_ids,
                         clamp_fn_ids,
-                        numeric_locals,
                     );
                 }
             }
@@ -1242,7 +1249,6 @@ pub fn collect_extra_integer_let_ids(
                     flat_const_ids,
                     flat_row_alias_ids,
                     clamp_fn_ids,
-                    numeric_locals,
                 );
             }
             _ => {}
@@ -1356,8 +1362,6 @@ pub fn is_int32_producing_expr(
     flat_const_ids: &HashSet<u32>,
     flat_row_alias_ids: &HashSet<u32>,
     clamp_fn_ids: &HashSet<u32>,
-    // #7700: see `collect_integer_locals`.
-    numeric_locals: &HashSet<u32>,
 ) -> bool {
     use perry_hir::{BinaryOp, Expr};
     match e {
@@ -1373,22 +1377,23 @@ pub fn is_int32_producing_expr(
             true
         }
         Expr::Binary {
-            op, left, right, ..
-        } if matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul) => {
+            op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul,
+            left,
+            right,
+            ..
+        } => {
             is_int32_producing_expr(
                 left,
                 known_int_locals,
                 flat_const_ids,
                 flat_row_alias_ids,
                 clamp_fn_ids,
-                numeric_locals,
             ) && is_int32_producing_expr(
                 right,
                 known_int_locals,
                 flat_const_ids,
                 flat_row_alias_ids,
                 clamp_fn_ids,
-                numeric_locals,
             )
         }
         Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } => {

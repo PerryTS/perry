@@ -5,6 +5,24 @@
 use super::*;
 use crate::generator::build_box_release_stmts;
 
+/// The statements that a resume runs; they read the resume value from `param`.
+pub(crate) struct ResumeArm {
+    pub(crate) param: LocalId,
+    pub(crate) body: Vec<Stmt>,
+}
+
+/// What the step closure runs.
+pub(crate) struct StepBody<'a> {
+    pub(crate) next: ResumeArm,
+    /// Routes the error to the enclosing catch/finally of the suspended state
+    /// (`build_throw_routing`); the inlined dispatch goes on from there.
+    /// `None` when no try encloses an await: the error is then rethrown.
+    pub(crate) throw: Option<ResumeArm>,
+    /// Boxed body and control locals of this activation. Named at terminal
+    /// states; the runtime keeps a cell that an escaped closure can observe.
+    pub(crate) release_ids: &'a [LocalId],
+}
+
 /// Build the async step driver without allocating the `__iter` object.
 /// allocation entirely. Used for `was_plain_async = true` generators
 /// where the iter object is never observable from user code (the
@@ -16,28 +34,22 @@ use crate::generator::build_box_release_stmts;
 /// for plain-async — spec `gen.return()` can't be called when the
 /// function returns a Promise instead of an iterator).
 pub fn build_async_step_driver_direct(
-    next_body: Vec<Stmt>,
-    next_param_id: LocalId,
-    next_captures: Vec<LocalId>,
-    next_mutable_captures: Vec<LocalId>,
-    // The error resume's routing of `throw_param_id` to the enclosing
-    // catch/finally of the suspended state (`build_throw_routing`), continued
-    // by the inlined dispatch. `None` when no try encloses any await: the
-    // error resume is then a plain rethrow.
-    throw_routing: Option<Vec<Stmt>>,
-    throw_param_id: LocalId,
+    step: StepBody<'_>,
+    outer: OuterScope<'_>,
+    is_strict: bool,
     next_local_id: &mut u32,
     next_func_id: &mut u32,
-    captures_this: bool,
-    captures_new_target: bool,
-    enclosing_class: Option<String>,
-    is_strict: bool,
-    // Boxed body and control locals in this activation. Named at terminal
-    // states; runtime closure lifetime tracking defers publication for any
-    // cell an escaped closure can still observe.
-    release_ids: &[LocalId],
     fn_offset: u32,
 ) -> Vec<Stmt> {
+    let StepBody {
+        next:
+            ResumeArm {
+                param: next_param_id,
+                body: mut next_body,
+            },
+        throw,
+        release_ids,
+    } = step;
     // #691 Phase 2: the step closure does not capture itself. Body
     // uses `Expr::CurrentStepClosure` (reads INLINE_TRAP.current_step
     // TLS) instead of `LocalGet(step_id)`. The wrapper still needs a local to hand the
@@ -63,21 +75,6 @@ pub fn build_async_step_driver_direct(
     let bool_ty = Type::Boolean;
 
     let promise_global = || Expr::GlobalGet(0);
-    // #854: paired resolve-builder kept alongside the used promise_reject for
-    // symmetry of the async-step driver; not emitted on the current path.
-    let _promise_resolve = |arg: Expr| Expr::Call {
-        byte_end: 0,
-        callee: Box::new(Expr::PropertyGet {
-            byte_end: 0,
-            byte_offset: fn_offset,
-            object: Box::new(promise_global()),
-            property: "resolve".to_string(),
-        }),
-        args: vec![arg],
-        type_args: vec![],
-        byte_offset: fn_offset,
-        callee_text: None,
-    };
     let promise_reject = |arg: Expr| Expr::Call {
         byte_end: 0,
         callee: Box::new(Expr::PropertyGet {
@@ -97,7 +94,6 @@ pub fn build_async_step_driver_direct(
     // exiting step entirely. The IterResultSet expression sets the
     // (value, done) TLS slots; LabeledBreak escapes the inlined body.
     let step_done_label = "__step_done".to_string();
-    let mut next_body = next_body;
     rewrite_returns_to_labeled_break(&mut next_body, &step_done_label);
 
     // The inlined next_body references `next_param_id` (the original
@@ -128,8 +124,12 @@ pub fn build_async_step_driver_direct(
     //   }
     //   if (js_iter_result_get_done()) return Promise.resolve(js_iter_result_get_value());
     //   return AsyncStepChain(js_iter_result_get_value(), __step);
-    let direct_routes_enabled = throw_routing.is_some();
-    let throw_arm: Vec<Stmt> = if let Some(mut routing) = throw_routing {
+    let direct_routes_enabled = throw.is_some();
+    let throw_arm: Vec<Stmt> = if let Some(ResumeArm {
+        param: throw_param_id,
+        body: mut routing,
+    }) = throw
+    {
         rewrite_returns_to_labeled_break(&mut routing, &step_done_label);
         let mut body = vec![Stmt::Let {
             lexical: false,
@@ -354,10 +354,9 @@ pub fn build_async_step_driver_direct(
     // pointer via `Expr::CurrentStepClosure` (INLINE_TRAP.current_step
     // TLS). This saves one capture slot per step closure and removes
     // the per-invocation `js_box_alloc` for step_id.
-    let mut step_captures: Vec<LocalId> = next_captures;
+    let mut step_captures: Vec<LocalId> = outer.captures.to_vec();
     step_captures.sort();
     step_captures.dedup();
-    let step_mut_captures: Vec<LocalId> = next_mutable_captures;
 
     let step_closure = Expr::Closure {
         type_params: Vec::new(),
@@ -390,10 +389,10 @@ pub fn build_async_step_driver_direct(
         return_type: any_ty.clone(),
         body: step_body,
         captures: step_captures,
-        mutable_captures: step_mut_captures,
-        captures_this,
-        captures_new_target,
-        enclosing_class: enclosing_class.clone(),
+        mutable_captures: outer.mutable_captures.to_vec(),
+        captures_this: outer.captures_this,
+        captures_new_target: outer.captures_new_target,
+        enclosing_class: outer.enclosing_class,
         is_arrow: false,
         is_strict,
         is_async: false,

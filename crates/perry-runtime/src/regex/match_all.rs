@@ -8,6 +8,7 @@ use super::perex_memory::MemoryBudget;
 use super::perex_runtime::{self as host, EngineError};
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::object::ObjectHeader;
+use crate::regex::perex_runtime::Limits;
 use crate::string::StringHeader;
 use crate::value::{JSValue, TAG_NULL, TAG_UNDEFINED, js_nanbox_pointer, js_nanbox_string};
 use perex::Budget;
@@ -286,8 +287,10 @@ pub(crate) fn next_owned(iter: *mut ObjectHeader, owner: Option<f64>) -> Result<
         &matcher,
         &input,
         true,
-        &mut budget,
-        &memory,
+        Limits {
+            budget: &mut budget,
+            memory: &memory,
+        },
         &mut host::poll,
         None,
         owner.as_ref(),
@@ -315,7 +318,10 @@ pub(crate) fn next_owned(iter: *mut ObjectHeader, owner: Option<f64>) -> Result<
     result(found.get_nanbox_f64(), false)
 }
 
-pub unsafe fn dispatch_regexp_string_iterator_method(iter: *mut ObjectHeader, method: &str) -> f64 {
+pub(crate) unsafe fn dispatch_regexp_string_iterator_method(
+    iter: *mut ObjectHeader,
+    method: &str,
+) -> f64 {
     let scope = RuntimeHandleScope::new();
     let iter = scope.root_raw_mut_ptr(iter);
     if method == "next"

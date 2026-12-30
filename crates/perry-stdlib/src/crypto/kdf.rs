@@ -98,7 +98,7 @@ unsafe fn pbkdf2_lengths(password: f64, salt: f64, iterations: f64, keylen: f64)
 /// # Safety
 /// The arguments must be live NaN-boxed values.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_pbkdf2_bytes(
+pub(crate) unsafe extern "C" fn js_crypto_pbkdf2_bytes(
     password: f64,
     salt: f64,
     iterations: f64,
@@ -117,7 +117,7 @@ pub unsafe extern "C" fn js_crypto_pbkdf2_bytes(
 /// # Safety
 /// The arguments must be live NaN-boxed values.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_pbkdf2_async_alg(
+pub(crate) unsafe extern "C" fn js_crypto_pbkdf2_async_alg(
     password: f64,
     salt: f64,
     iterations: f64,
@@ -299,7 +299,7 @@ fn hkdf_failure() -> *mut StringHeader {
 /// # Safety
 /// The arguments must be live NaN-boxed values.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_hkdf_bytes_alg(
+pub(crate) unsafe extern "C" fn js_crypto_hkdf_bytes_alg(
     digest: f64,
     ikm: f64,
     salt: f64,
@@ -320,7 +320,7 @@ pub unsafe extern "C" fn js_crypto_hkdf_bytes_alg(
 /// # Safety
 /// The arguments must be live NaN-boxed values.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_hkdf_async_alg(
+pub(crate) unsafe extern "C" fn js_crypto_hkdf_async_alg(
     digest: f64,
     ikm: f64,
     salt: f64,
@@ -348,7 +348,7 @@ pub unsafe extern "C" fn js_crypto_hkdf_async_alg(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_scrypt_async(
+pub(crate) unsafe extern "C" fn js_crypto_scrypt_async(
     password: f64,
     salt: f64,
     keylen: f64,
@@ -583,7 +583,7 @@ unsafe fn node_argon2_key(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_argon2_sync(
+pub(crate) unsafe extern "C" fn js_crypto_argon2_sync(
     algorithm_ptr: i64,
     params_bits: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
@@ -591,7 +591,7 @@ pub unsafe extern "C" fn js_crypto_argon2_sync(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_argon2_async(
+pub(crate) unsafe extern "C" fn js_crypto_argon2_async(
     algorithm_ptr: i64,
     params_bits: f64,
     callback_bits: f64,
@@ -616,7 +616,7 @@ pub unsafe extern "C" fn js_crypto_argon2_async(
 
 /// Constant-time equality for equal-length byte inputs.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_timing_safe_equal(a_bits: f64, b_bits: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_crypto_timing_safe_equal(a_bits: f64, b_bits: f64) -> f64 {
     let a = validate_timing_safe_equal_buffer_source(a_bits, "buf1");
     let b = validate_timing_safe_equal_buffer_source(b_bits, "buf2");
     if a.len() != b.len() {
@@ -654,26 +654,28 @@ unsafe fn validate_timing_safe_equal_buffer_source(value: f64, arg_name: &str) -
 
 /// Only names `new_hash_state_or_throw` accepts, in node's sorted order.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_get_hashes() -> *mut perry_runtime::array::ArrayHeader {
-    string_array(&[
-        "RSA-MD5",
-        "RSA-RIPEMD160",
-        "RSA-SHA1",
-        "RSA-SHA224",
-        "RSA-SHA256",
-        "RSA-SHA384",
-        "RSA-SHA512",
-        "md5",
-        "ripemd160",
-        "sha1",
-        "sha224",
-        "sha256",
-        "sha384",
-        "sha512",
-        "sha512-256",
-        "shake128",
-        "shake256",
-    ])
+pub extern "C" fn js_crypto_get_hashes() -> *mut perry_runtime::array::ArrayHeader {
+    unsafe {
+        string_array(&[
+            "RSA-MD5",
+            "RSA-RIPEMD160",
+            "RSA-SHA1",
+            "RSA-SHA224",
+            "RSA-SHA256",
+            "RSA-SHA384",
+            "RSA-SHA512",
+            "md5",
+            "ripemd160",
+            "sha1",
+            "sha224",
+            "sha256",
+            "sha384",
+            "sha512",
+            "sha512-256",
+            "shake128",
+            "shake256",
+        ])
+    }
 }
 
 /// Exactly the names `CipherKind::parse` accepts, in node's sorted order.
@@ -706,8 +708,8 @@ pub(super) const CIPHER_NAMES: &[&str] = &[
 ];
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_get_ciphers() -> *mut perry_runtime::array::ArrayHeader {
-    string_array(CIPHER_NAMES)
+pub extern "C" fn js_crypto_get_ciphers() -> *mut perry_runtime::array::ArrayHeader {
+    unsafe { string_array(CIPHER_NAMES) }
 }
 
 pub(super) struct CipherInfo {
@@ -850,7 +852,7 @@ pub(super) fn cipher_info_for_nid(nid: i32) -> Option<CipherInfo> {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_get_cipher_info(alg_bits: f64, options_bits: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_crypto_get_cipher_info(alg_bits: f64, options_bits: f64) -> f64 {
     let info = if let Some(name) = string_from_jsvalue(alg_bits.to_bits()) {
         cipher_info_for_name(&name)
     } else if alg_bits.is_finite() {
@@ -896,25 +898,27 @@ pub unsafe extern "C" fn js_crypto_get_cipher_info(alg_bits: f64, options_bits: 
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_get_curves() -> *mut perry_runtime::array::ArrayHeader {
-    string_array(&["prime256v1", "secp256k1", "secp384r1", "secp521r1"])
+pub extern "C" fn js_crypto_get_curves() -> *mut perry_runtime::array::ArrayHeader {
+    unsafe { string_array(&["prime256v1", "secp256k1", "secp384r1", "secp521r1"]) }
 }
 
 /// `crypto.secureHeapUsed()` — Perry does not use OpenSSL's secure heap,
 /// so mirror Node's default process state without `--secure-heap`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_secure_heap_used() -> *mut ObjectHeader {
-    let obj = js_object_alloc(0, 4);
-    if obj.is_null() {
-        return std::ptr::null_mut();
+pub extern "C" fn js_crypto_secure_heap_used() -> *mut ObjectHeader {
+    unsafe {
+        let obj = js_object_alloc(0, 4);
+        if obj.is_null() {
+            return std::ptr::null_mut();
+        }
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let obj = scope.root_raw_mut_ptr(obj);
+        set_object_value_field(obj.get_raw_mut_ptr(), b"total", 0.0);
+        set_object_value_field(obj.get_raw_mut_ptr(), b"used", 0.0);
+        set_object_value_field(obj.get_raw_mut_ptr(), b"utilization", f64::NAN);
+        set_object_value_field(obj.get_raw_mut_ptr(), b"min", 2.0);
+        obj.get_raw_mut_ptr()
     }
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let obj = scope.root_raw_mut_ptr(obj);
-    set_object_value_field(obj.get_raw_mut_ptr(), b"total", 0.0);
-    set_object_value_field(obj.get_raw_mut_ptr(), b"used", 0.0);
-    set_object_value_field(obj.get_raw_mut_ptr(), b"utilization", f64::NAN);
-    set_object_value_field(obj.get_raw_mut_ptr(), b"min", 2.0);
-    obj.get_raw_mut_ptr()
 }
 
 // Type aliases for AES-256-CBC
@@ -927,7 +931,7 @@ pub(super) type Aes256CbcDec = Decryptor<Aes256>;
 /// # Safety
 /// All pointers must be valid StringHeader pointers.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_aes256_encrypt(
+pub(crate) unsafe extern "C" fn js_crypto_aes256_encrypt(
     data_ptr: *const StringHeader,
     key_ptr: *const StringHeader,
     iv_ptr: *const StringHeader,
@@ -986,7 +990,7 @@ pub unsafe extern "C" fn js_crypto_aes256_encrypt(
 /// # Safety
 /// All pointers must be valid StringHeader pointers.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_aes256_decrypt(
+pub(crate) unsafe extern "C" fn js_crypto_aes256_decrypt(
     data_ptr: *const StringHeader, // base64 encoded ciphertext
     key_ptr: *const StringHeader,
     iv_ptr: *const StringHeader,
@@ -1047,7 +1051,7 @@ pub unsafe extern "C" fn js_crypto_aes256_decrypt(
 /// # Safety
 /// Pointers must be valid StringHeader pointers.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_pbkdf2(
+pub(crate) unsafe extern "C" fn js_crypto_pbkdf2(
     password_ptr: *const StringHeader,
     salt_ptr: *const StringHeader,
     iterations: f64,
@@ -1084,7 +1088,7 @@ pub unsafe extern "C" fn js_crypto_pbkdf2(
 /// # Safety
 /// Pointers must be valid StringHeader pointers.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_scrypt(
+pub(crate) unsafe extern "C" fn js_crypto_scrypt(
     password_ptr: *const StringHeader,
     salt_ptr: *const StringHeader,
     key_length: f64,
@@ -1123,7 +1127,7 @@ pub unsafe extern "C" fn js_crypto_scrypt(
 /// # Safety
 /// Pointers must be valid StringHeader pointers.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_scrypt_custom(
+pub(crate) unsafe extern "C" fn js_crypto_scrypt_custom(
     password_ptr: *const StringHeader,
     salt_ptr: *const StringHeader,
     key_length: f64,
@@ -1361,7 +1365,7 @@ unsafe fn scrypt_arguments(
 /// options value, validates Node's primary/alias names, and never substitutes
 /// defaults for an invalid or unsupported parameter combination.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_scrypt_bytes(
+pub(crate) unsafe extern "C" fn js_crypto_scrypt_bytes(
     password: f64,
     salt: f64,
     key_length: f64,
@@ -1386,7 +1390,7 @@ pub unsafe extern "C" fn js_crypto_scrypt_bytes(
 /// ArrayBuffer to match Node, so `Buffer.from(result)` / `new
 /// Uint8Array(result)` work. An empty salt means "no salt" per the spec.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_hkdf_sync(
+pub(crate) unsafe extern "C" fn js_crypto_hkdf_sync(
     digest_ptr: i64,
     ikm_ptr: i64,
     salt_ptr: i64,
@@ -1545,8 +1549,8 @@ mod zeroize_tests {
     /// #15740: the password, the Argon2 secret and the derived tag clear on drop.
     #[test]
     fn argon2_secret_inputs_and_tag_are_cleared_on_drop() {
-        let _: fn(&NodeArgon2Params) -> (&Zeroizing<Vec<u8>>, &Zeroizing<Vec<u8>>) =
-            |params| (&params.message, &params.secret);
+        let _: fn(&NodeArgon2Params) -> [&Zeroizing<Vec<u8>>; 2] =
+            |params| [&params.message, &params.secret];
         let _: fn(argon2::Algorithm, argon2::Params, &NodeArgon2Params) -> Zeroizing<Vec<u8>> =
             node_argon2_derive;
         let _: unsafe fn(Delivery<Zeroizing<Vec<u8>>>, f64, &'static str) = deliver_kdf_callback;

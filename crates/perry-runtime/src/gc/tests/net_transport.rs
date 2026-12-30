@@ -43,6 +43,8 @@ static FAMILY: NativePayloadFamily = NativePayloadFamily {
 /// An unclaimed sink slot (the id-route tests hold 3).
 const ROUTE: u8 = 14;
 
+type AttemptListener = fn(OwnerLink, &NetCompletion);
+
 #[derive(Clone, Debug)]
 struct Event {
     kind: i32,
@@ -67,7 +69,7 @@ thread_local! {
     static CHILD: Cell<usize> = const { Cell::new(0) };
     static PUMPS: Cell<usize> = const { Cell::new(0) };
     /// Run inside the sink on each `NET_ATTEMPT`, as a binding's listener would.
-    static ON_ATTEMPT: Cell<Option<fn(OwnerLink, &NetCompletion)>> = const { Cell::new(None) };
+    static ON_ATTEMPT: Cell<Option<AttemptListener>> = const { Cell::new(None) };
     /// Run inside the sink on each `NET_DATA`, as a binding's data path would.
     static ON_DATA: Cell<Option<fn(OwnerLink)>> = const { Cell::new(None) };
     /// When set, the sink queues a nextTick per `Closed` that logs [`TICK`].
@@ -1931,6 +1933,61 @@ fn only_listening_reading_or_owed_requests_hold_the_loop() {
     }));
     assert!(pump_until(|| !crate::turnloop_net::loop_alive()));
     drop(reader.join().unwrap());
+    assert!(destroy(child));
+    assert!(destroy(link));
+    assert!(pump_until(|| refs(child) == 0 && refs(link) == 0));
+}
+
+/// A head and a body from two places arrive as one write, in order and whole,
+/// whether the kernel takes them at once or stops anywhere in between.
+#[test]
+fn a_head_and_its_body_arrive_as_one_write() {
+    use std::io::Read;
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _fixture = Fixture::start();
+    let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let scope = RuntimeHandleScope::new();
+    let (link, child, mut peer) = accepted_after_fin(&scope, b"");
+    // Missing bytes fail the test instead of blocking it.
+    peer.set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .unwrap();
+    let pattern = |len: usize, step: usize| -> Vec<u8> {
+        (0..len).map(|i| (i * step + (i >> 8)) as u8).collect()
+    };
+    // The last two are larger than any socket buffer: one stops in the body,
+    // the other in the head.
+    for (writes, (head, body)) in (1..).zip([
+        (5, 0),
+        (0, 5),
+        (200, 81_000),
+        (200, 16 << 20),
+        (16 << 20, 200),
+    ]) {
+        let (mut head, mut body) = (pattern(head, 3), pattern(body, 7));
+        let want = [&head[..], &body[..]].concat();
+        let queued =
+            unsafe { transport::write_two(child_core(child), child, &head, &body[..], 7).unwrap() };
+        assert!(queued <= want.len());
+        assert!(
+            want.len() < 1 << 20 || queued > 0,
+            "a socket buffer took {} bytes: this run tests no remainder",
+            want.len()
+        );
+        // The caller's bytes are its own again as soon as the call returns.
+        head.fill(b'!');
+        body.fill(b'!');
+        let reader = std::thread::spawn(move || {
+            let mut got = vec![0; want.len()];
+            peer.read_exact(&mut got).unwrap();
+            assert!(got == want, "{} bytes arrived changed", want.len());
+            peer
+        });
+        assert!(pump_until(|| {
+            crate::promise::js_promise_run_microtasks();
+            count(crate::turnloop_net::NET_WROTE, child) == writes
+        }));
+        peer = reader.join().unwrap();
+    }
     assert!(destroy(child));
     assert!(destroy(link));
     assert!(pump_until(|| refs(child) == 0 && refs(link) == 0));

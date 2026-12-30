@@ -106,12 +106,9 @@ pub extern "C" fn perry_ffi_native_async_attach_handle(
 pub extern "C" fn perry_ffi_run_pending(_budget_ms: u64) {}
 
 #[unsafe(no_mangle)]
-pub extern "C" fn js_tls_client_preflight(
-    _port: f64,
-    _servername_ptr: *const u8,
-    _servername_len: usize,
-    _options: f64,
-    _chosen: *mut *const std::ffi::c_void,
-) -> i32 {
+pub extern "C" fn perry_ffi_pool_cancel(_job: u64) -> i32 {
     0
 }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ffi_pool_turn(_budget_ms: u64) {}

@@ -29,10 +29,11 @@ use anyhow::Result;
 use crate::OutputFormat;
 
 use super::audit_manifest::write_audit_manifest_logging_failures;
-use super::collect_modules::{PreparedSources, WalkSources, collect_modules_with_sources};
+use super::collect_modules::{
+    PreparedSources, WalkMode, WalkSources, collect_modules_with_sources,
+};
 use super::resolve::discover_extension_entries;
 use super::resources::find_project_root_for_resources;
-use crate::commands::progress::VerboseProgress;
 
 use super::{CompilationContext, CompileArgs, ParseCache};
 
@@ -121,16 +122,13 @@ pub(super) fn maybe_init_type_checker(
 /// IDs in the final binary.
 pub(super) fn bundle_extensions_into_ctx(
     ext_dir: &Path,
-    args: &CompileArgs,
     ctx: &mut CompilationContext,
     visited: &mut HashSet<PathBuf>,
-    class_ids: &perry_hir::ClassIds,
-    skip_transforms: bool,
-    progress: &VerboseProgress,
+    mode: WalkMode<'_>,
     mut parse_cache: Option<&mut ParseCache>,
-    format: OutputFormat,
     prepared_sources: &mut PreparedSources,
 ) -> Result<Vec<(PathBuf, String)>> {
+    let format = mode.format;
     let ext_entries = discover_extension_entries(ext_dir)?;
     match format {
         OutputFormat::Text => println!("Bundling {} extension(s)...", ext_entries.len()),
@@ -148,11 +146,7 @@ pub(super) fn bundle_extensions_into_ctx(
             entry_path,
             ctx,
             visited,
-            format,
-            args.target.as_deref(),
-            class_ids,
-            skip_transforms,
-            progress,
+            mode,
             parse_cache.as_deref_mut(),
             WalkSources::Keep(prepared_sources),
         )?;
@@ -220,11 +214,8 @@ pub(super) fn rerun_collect_with_class_field_types(
     args: &CompileArgs,
     ctx: &mut CompilationContext,
     visited: &mut HashSet<PathBuf>,
-    class_ids: &perry_hir::ClassIds,
-    skip_transforms: bool,
-    progress: &VerboseProgress,
+    mode: WalkMode<'_>,
     mut parse_cache: Option<&mut ParseCache>,
-    format: OutputFormat,
     mut prepared_sources: PreparedSources,
 ) -> Result<()> {
     // An open addon is a dynamic-code site with global reach: lower every
@@ -375,20 +366,20 @@ pub(super) fn rerun_collect_with_class_field_types(
     ctx.uses_worker_threads = false;
     ctx.worker_url_entries.clear();
     visited.clear();
-    ctx.class_ids = match class_ids.plan(super::class_numbering::forced_band()?) {
+    ctx.class_ids = match mode.class_ids.plan(super::class_numbering::forced_band()?) {
         Some(named) => named,
         None => super::class_numbering::sequential(args),
     };
-    let class_ids = &ctx.class_ids.clone();
+    let class_ids = ctx.class_ids.clone();
+    let mode = WalkMode {
+        class_ids: &class_ids,
+        ..mode
+    };
     collect_modules_with_sources(
         &args.input,
         ctx,
         visited,
-        format,
-        args.target.as_deref(),
-        class_ids,
-        skip_transforms,
-        progress,
+        mode,
         parse_cache.as_deref_mut(),
         WalkSources::Reuse(&mut prepared_sources),
     )?;
@@ -399,11 +390,7 @@ pub(super) fn rerun_collect_with_class_field_types(
                 entry_path,
                 ctx,
                 visited,
-                format,
-                args.target.as_deref(),
-                class_ids,
-                skip_transforms,
-                progress,
+                mode,
                 parse_cache.as_deref_mut(),
                 WalkSources::Reuse(&mut prepared_sources),
             )?;
@@ -857,6 +844,24 @@ pub(super) fn enforce_capability_policy(ctx: &CompilationContext) -> Result<()> 
     Ok(())
 }
 
+/// What the runtime needs to judge a text that reaches `eval` or `Function`
+/// through a value, when `perry.permissions` limits a linked package.
+fn text_rule(ctx: &CompilationContext) -> Option<String> {
+    let host = ctx.host_package_name.as_deref();
+    let limited =
+        |path: &PathBuf| perry_hir::is_limited(&path.to_string_lossy(), &ctx.permissions, host);
+    if ctx.permissions.is_empty() || !ctx.native_modules.keys().any(limited) {
+        return None;
+    }
+    let texts = ctx.free_texts.iter().map(String::as_str);
+    Some(
+        texts
+            .filter(|text| !text.contains('\0'))
+            .collect::<Vec<_>>()
+            .join("\0"),
+    )
+}
+
 /// #502: compile-time URL/host egress allowlist. When the host
 /// has opted in via `perry.allowedHosts`, walk every HIR module
 /// and refuse any literal URL/host that doesn't match a pattern
@@ -1104,7 +1109,7 @@ pub(super) fn validate_windows_subsystem(
 /// perry.toml `[build] march` → `[build] native_tuning` (`false` is shorthand
 /// for `generic`, `true` for `native`). The toml sources are what survive the
 /// `perry publish` worker round-trip, like `[windows] subsystem` above.
-/// Mirrors the `--debug-symbols` → `PERRY_DEBUG_SYMBOLS` promotion: must run
+/// Must run
 /// single-threaded, before module codegen spawns rayon workers, so every
 /// layer observes one value.
 pub(super) fn promote_cpu_baseline_env(args: &CompileArgs) {
@@ -1296,6 +1301,7 @@ pub(super) fn run_post_collect_preflight(
     }
 
     enforce_capability_policy(ctx)?;
+    ctx.app_metadata.text_rule = text_rule(ctx);
     enforce_egress_policy(ctx)?;
     enforce_lockdown_policy(ctx)?;
 

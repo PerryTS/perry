@@ -18,6 +18,8 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+#[path = "support/gc_schedule.rs"]
+mod gc_schedule;
 #[path = "support/gc_verify.rs"]
 mod gc_verify;
 
@@ -52,7 +54,7 @@ fn a_multiply_chain_that_wraps_i64_declines_to_the_generic_path() {
     std::fs::write(&entry, SOURCE).expect("write entry");
     let compile = Command::new(perry_bin())
         .current_dir(dir.path())
-        .envs(gc_verify::SCHEDULED.compile_env())
+        .envs(gc_schedule::compile_env())
         .arg("compile")
         .arg(&entry)
         .arg("-o")
@@ -69,11 +71,11 @@ fn a_multiply_chain_that_wraps_i64_declines_to_the_generic_path() {
         let mut command = Command::new(&output);
         command.current_dir(dir.path());
         if moving_gc {
-            command.envs(gc_verify::SCHEDULED.run_env());
+            command.envs(gc_schedule::run_env(1));
         }
         let run = command.output().expect("run binary");
         if moving_gc {
-            gc_verify::assert_output_verified(&run, "moving gc");
+            gc_verify::assert_verified(&String::from_utf8_lossy(&run.stderr), "moving gc");
         }
         assert!(run.status.success());
         assert_eq!(

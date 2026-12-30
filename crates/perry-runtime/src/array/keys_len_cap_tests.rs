@@ -3,7 +3,7 @@
 //! file moved.
 
 #[cfg(test)]
-mod keys_len_cap_tests {
+mod bounds {
     use crate::array::js_array_length;
     use crate::array::keys_array_len_capped_to_capacity;
 

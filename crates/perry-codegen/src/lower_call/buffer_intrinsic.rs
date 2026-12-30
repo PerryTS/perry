@@ -7,6 +7,8 @@
 //! `try_emit_buffer_equals_intrinsic` inlines `buf.equals(other)` on sealed
 //! constant-length byte views as one equality-only `memcmp`.
 
+use crate::expr::record_value::ConversionRecord;
+use crate::native_value::rep::BufferViewShape;
 use anyhow::Result;
 use perry_hir::Expr;
 
@@ -414,13 +416,15 @@ fn emit_local_view_read(
     let buffer_view = crate::expr::buffer_view_lowered_value(
         &emission.data_ptr,
         &emission.len_i32,
-        proof.view.elem.clone(),
-        proof.view.element_width_bytes,
-        proof.view.index_unit,
-        proof.view.view_byte_offset,
-        proof.view.length_offset_from_data,
-        proof.bounds.clone(),
-        proof.alias.clone(),
+        BufferViewShape {
+            elem: proof.view.elem.clone(),
+            element_width_bytes: proof.view.element_width_bytes,
+            index_unit: proof.view.index_unit,
+            view_byte_offset: proof.view.view_byte_offset,
+            length_offset_from_data: proof.view.length_offset_from_data,
+            bounds: proof.bounds.clone(),
+            alias: proof.alias.clone(),
+        },
     );
     let facts = access_facts_for_spec(access_spec, &proof.view, Some(&emission.len_i32));
     ctx.record_lowered_value_with_access_mode_and_conversion(
@@ -428,15 +432,17 @@ fn emit_local_view_read(
         Some(proof.buffer_local_id),
         "BufferNumericRead.BufferView",
         &buffer_view,
-        Some(proof.bounds.clone()),
-        Some(proof.alias.clone()),
-        Some(proof.access_mode),
-        None,
-        None,
-        Some(facts),
-        proof.may_emit_inbounds,
-        proof.may_emit_noalias,
-        vec![format!("width_bytes={}", spec.width_bytes)],
+        ConversionRecord {
+            bounds_state: Some(proof.bounds.clone()),
+            alias_state: Some(proof.alias.clone()),
+            access_mode: Some(proof.access_mode),
+            materialization_reason: None,
+            scalar_conversion: None,
+            buffer_access: Some(facts),
+            emitted_inbounds: proof.may_emit_inbounds,
+            emitted_noalias: proof.may_emit_noalias,
+            notes: vec![format!("width_bytes={}", spec.width_bytes)],
+        },
     );
     attach_buffer_view_facts(ctx, &proof.view);
     let result_consumer = match result.rep.name() {
@@ -452,19 +458,21 @@ fn emit_local_view_read(
         Some(proof.buffer_local_id),
         result_consumer,
         &result,
-        Some(proof.bounds),
-        Some(proof.alias),
-        Some(proof.access_mode),
-        None,
-        None,
-        Some(facts),
-        false,
-        false,
-        vec![
-            format!("method={}", method),
-            format!("width_bytes={}", spec.width_bytes),
-            format!("endian={:?}", spec.endian),
-        ],
+        ConversionRecord {
+            bounds_state: Some(proof.bounds),
+            alias_state: Some(proof.alias),
+            access_mode: Some(proof.access_mode),
+            materialization_reason: None,
+            scalar_conversion: None,
+            buffer_access: Some(facts),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![
+                format!("method={}", method),
+                format!("width_bytes={}", spec.width_bytes),
+                format!("endian={:?}", spec.endian),
+            ],
+        },
     );
     attach_buffer_view_facts(ctx, &proof.view);
     result

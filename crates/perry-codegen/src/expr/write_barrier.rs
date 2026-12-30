@@ -669,6 +669,17 @@ pub(crate) fn emit_layout_note_slot_aware_on_block(
     );
 }
 
+/// What a slot store has to keep up to date.
+#[derive(Clone, Copy)]
+pub(crate) struct SlotUpkeep<'a> {
+    pub(crate) layout_parent_bits: &'a str,
+    pub(crate) slot_index: &'a str,
+    pub(crate) layout_note_needed: bool,
+    pub(crate) barrier_parent_bits: &'a str,
+    pub(crate) slot_addr: &'a str,
+    pub(crate) write_barrier_needed: bool,
+}
+
 /// Scalar-aware slot store whose GC bookkeeping is gated INLINE on the runtime
 /// note's own early return.
 ///
@@ -693,12 +704,14 @@ pub(crate) fn emit_scalar_aware_store_gated_on_pointerness(
     ctx: &mut FnCtx<'_>,
     slot_ptr: &str,
     value_double: &str,
-    layout_parent_bits: &str,
-    slot_index: &str,
-    layout_note_needed: bool,
-    barrier_parent_bits: &str,
-    slot_addr: &str,
-    write_barrier_needed: bool,
+    SlotUpkeep {
+        layout_parent_bits,
+        slot_index,
+        layout_note_needed,
+        barrier_parent_bits,
+        slot_addr,
+        write_barrier_needed,
+    }: SlotUpkeep<'_>,
     stem: &str,
 ) -> String {
     let (old_bits, value_bits) = {
@@ -825,12 +838,14 @@ pub(crate) fn emit_jsvalue_slot_store_on_block(
     blk: &mut LlBlock,
     slot_ptr: &str,
     value_double: &str,
-    layout_parent_bits: &str,
-    slot_index: &str,
-    layout_note_needed: bool,
-    barrier_parent_bits: &str,
-    slot_addr: &str,
-    write_barrier_needed: bool,
+    SlotUpkeep {
+        layout_parent_bits,
+        slot_index,
+        layout_note_needed,
+        barrier_parent_bits,
+        slot_addr,
+        write_barrier_needed,
+    }: SlotUpkeep<'_>,
 ) -> Option<String> {
     let value_bits = (layout_note_needed || write_barrier_needed)
         .then(|| blk.bitcast_double_to_i64(value_double));
@@ -933,6 +948,15 @@ pub(crate) fn emit_layout_pointer_bearing_check(blk: &mut LlBlock, value_bits: &
     blk.select(I1, &tagged, I1, &payload_nonzero, &bare)
 }
 
+/// What a store that tests its value has to keep up to date.
+#[derive(Clone, Copy)]
+pub(crate) struct TestedSlot<'a> {
+    pub(crate) layout_parent_bits: &'a str,
+    pub(crate) barrier_parent_bits: &'a str,
+    pub(crate) slot_addr: &'a str,
+    pub(crate) write_barrier_needed: bool,
+}
+
 /// Class-field JSValue slot store. A live pointer test gates the write
 /// barrier; object tracing derives its layout from ShapeId.
 /// `write_barrier_needed` as in [`emit_jsvalue_slot_store_value_tested`]:
@@ -941,20 +965,24 @@ pub(crate) fn emit_jsvalue_slot_store_pointer_tested(
     ctx: &mut FnCtx<'_>,
     slot_ptr: &str,
     value_double: &str,
-    layout_parent_bits: &str,
-    barrier_parent_bits: &str,
-    slot_addr: &str,
-    write_barrier_needed: bool,
+    TestedSlot {
+        layout_parent_bits,
+        barrier_parent_bits,
+        slot_addr,
+        write_barrier_needed,
+    }: TestedSlot<'_>,
     stem: &str,
 ) -> Option<String> {
     emit_jsvalue_slot_store_pointer_tested_known(
         ctx,
         slot_ptr,
         value_double,
-        layout_parent_bits,
-        barrier_parent_bits,
-        slot_addr,
-        write_barrier_needed,
+        TestedSlot {
+            layout_parent_bits,
+            barrier_parent_bits,
+            slot_addr,
+            write_barrier_needed,
+        },
         stem,
         false,
     )
@@ -969,10 +997,12 @@ pub(crate) fn emit_jsvalue_slot_store_pointer_tested_known(
     ctx: &mut FnCtx<'_>,
     slot_ptr: &str,
     value_double: &str,
-    layout_parent_bits: &str,
-    barrier_parent_bits: &str,
-    slot_addr: &str,
-    write_barrier_needed: bool,
+    TestedSlot {
+        layout_parent_bits,
+        barrier_parent_bits,
+        slot_addr,
+        write_barrier_needed,
+    }: TestedSlot<'_>,
     stem: &str,
     value_is_heap_pointer: bool,
 ) -> Option<String> {
@@ -980,10 +1010,12 @@ pub(crate) fn emit_jsvalue_slot_store_pointer_tested_known(
         ctx,
         slot_ptr,
         value_double,
-        layout_parent_bits,
-        barrier_parent_bits,
-        slot_addr,
-        write_barrier_needed,
+        TestedSlot {
+            layout_parent_bits,
+            barrier_parent_bits,
+            slot_addr,
+            write_barrier_needed,
+        },
         stem,
         if value_is_heap_pointer {
             StoredValue::HeapPointer
@@ -1049,10 +1081,12 @@ pub(crate) fn emit_jsvalue_slot_store_value_tested(
     ctx: &mut FnCtx<'_>,
     slot_ptr: &str,
     value_double: &str,
-    layout_parent_bits: &str,
-    barrier_parent_bits: &str,
-    slot_addr: &str,
-    write_barrier_needed: bool,
+    TestedSlot {
+        layout_parent_bits,
+        barrier_parent_bits,
+        slot_addr,
+        write_barrier_needed,
+    }: TestedSlot<'_>,
     stem: &str,
     stored: StoredValue,
 ) -> Option<String> {

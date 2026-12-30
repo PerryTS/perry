@@ -34,7 +34,7 @@ fn numeric_index_key(key: JSValue) -> Option<f64> {
 /// keys read the symbol property; other keys go through the polymorphic index
 /// read. In every case the resolved callable is invoked with `this` bound.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_native_call_method_value(
+pub(crate) unsafe extern "C-unwind" fn js_native_call_method_value(
     object: f64,
     key: f64,
     args_ptr: *const f64,
@@ -354,7 +354,7 @@ unsafe fn native_call_method_value_inner(
 /// `js_native_call_method_value`, which resolves the method by key and binds
 /// `this = obj`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_native_call_method_value_apply(
+pub(crate) unsafe extern "C-unwind" fn js_native_call_method_value_apply(
     object: f64,
     key: f64,
     args_array_handle: i64,

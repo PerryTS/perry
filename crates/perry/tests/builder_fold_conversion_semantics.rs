@@ -5,13 +5,15 @@
 
 #[path = "support/program.rs"]
 mod program;
-use program::compile_and_run_in_tempdir;
+use program::compile_and_run;
 
 #[test]
 fn a_value_of_that_reads_the_builder_sees_the_allocated_object() {
     // The #10357 repro: node prints `string:str`; the fold used to move
     // `weird.valueOf()` into `o`'s TDZ.
-    let stdout = compile_and_run_in_tempdir(
+    let stdout = compile_and_run(
+        tempfile::tempdir().expect("tempdir").path(),
+        &["--no-cache"],
         r#"
 function run(): string {
   const weird = { valueOf(): any { return o; } };
@@ -27,7 +29,9 @@ try { console.log(run()); } catch (e: any) { console.log("threw " + e.name); }
 
 #[test]
 fn every_converting_form_sees_the_allocated_object() {
-    let stdout = compile_and_run_in_tempdir(
+    let stdout = compile_and_run(
+        tempfile::tempdir().expect("tempdir").path(),
+        &["--no-cache"],
         r#"
 function probe(kind: string): string {
   const seen: string[] = [];
@@ -52,7 +56,9 @@ for (const kind of ["plus", "neg", "lt", "tpl"]) {
 
 #[test]
 fn a_conversion_in_a_gap_statement_sees_the_allocated_object() {
-    let stdout = compile_and_run_in_tempdir(
+    let stdout = compile_and_run(
+        tempfile::tempdir().expect("tempdir").path(),
+        &["--no-cache"],
         r#"
 function run(): string {
   const w = { toString(): string { return typeof o; } };
@@ -69,7 +75,9 @@ try { console.log(run()); } catch (e: any) { console.log("threw " + e.name); }
 
 #[test]
 fn unobserved_conversions_still_build_the_same_object() {
-    let stdout = compile_and_run_in_tempdir(
+    let stdout = compile_and_run(
+        tempfile::tempdir().expect("tempdir").path(),
+        &["--no-cache"],
         r#"
 function build(r: number, i: number): any {
   const o: any = {};
@@ -91,7 +99,9 @@ fn loop_passes_see_the_right_binding() {
     // unfolded pass 1 has already pointed at a fresh object. `let`: each pass
     // has its own binding, so pass 0's closure reads pass 0's object either
     // way.
-    let stdout = compile_and_run_in_tempdir(
+    let stdout = compile_and_run(
+        tempfile::tempdir().expect("tempdir").path(),
+        &["--no-cache"],
         r#"
 function viaVar(): string {
   const fns: Array<() => any> = [];
@@ -124,7 +134,9 @@ try { console.log("let=" + viaLet()); } catch (e: any) { console.log("let threw 
 
 #[test]
 fn a_closure_created_after_the_builder_still_reads_the_built_object() {
-    let stdout = compile_and_run_in_tempdir(
+    let stdout = compile_and_run(
+        tempfile::tempdir().expect("tempdir").path(),
+        &["--no-cache"],
         r#"
 function build(r: number, i: number): any {
   const o: any = {};
@@ -140,7 +152,9 @@ console.log(JSON.stringify(build(2, 5)));
 
 #[test]
 fn a_global_getter_that_reads_the_builder_sees_the_allocated_object() {
-    let stdout = compile_and_run_in_tempdir(
+    let stdout = compile_and_run(
+        tempfile::tempdir().expect("tempdir").path(),
+        &["--no-cache"],
         r#"
 // @ts-nocheck
 function run() {

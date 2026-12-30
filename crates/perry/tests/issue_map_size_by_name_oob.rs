@@ -18,6 +18,7 @@ fn any_typed_map_size_by_name_does_not_crash() {
     let dir = tempfile::tempdir().expect("tempdir");
     let stdout = compile_and_run(
         dir.path(),
+        &[],
         r#"
 function makeManager(): any {
   const q = new Map<string, { state: string }>();

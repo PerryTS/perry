@@ -287,9 +287,7 @@ unsafe fn own_property_ordinary(obj_value: f64, key_value: f64) -> Option<OwnPro
                         obj_value, key_value,
                     ));
                 }
-                let Some(name) = metadata_key_to_string(key_value) else {
-                    return None;
-                };
+                let name = metadata_key_to_string(key_value)?;
                 let hid = raw as i64;
                 if !crate::object::handle_expando::handle_expando_has(hid, &name) {
                     return None;
@@ -448,9 +446,7 @@ unsafe fn own_property_ordinary(obj_value: f64, key_value: f64) -> Option<OwnPro
             if crate::buffer::is_registered_buffer(addr) {
                 let scope = crate::gc::RuntimeHandleScope::new();
                 let receiver = scope.root_nanbox_f64(obj_value);
-                let Some(name) = metadata_key_to_string(key_value) else {
-                    return None;
-                };
+                let name = metadata_key_to_string(key_value)?;
                 let addr = crate::value::js_nanbox_get_pointer(receiver.get_nanbox_f64()) as usize;
                 // Plain node Buffers are byte-indexed exotic objects but are
                 // not always marked as Uint8Array owners, so the typed-array
@@ -491,9 +487,7 @@ unsafe fn own_property_ordinary(obj_value: f64, key_value: f64) -> Option<OwnPro
                         attrs.configurable(),
                     );
                 }
-                let Some(value) = crate::buffer::buffer_get_own_prop(addr, &name) else {
-                    return None;
-                };
+                let value = crate::buffer::buffer_get_own_prop(addr, &name)?;
                 let attrs = get_property_attrs(addr, &name)
                     .unwrap_or_else(|| PropertyAttrs::new(true, true, true));
                 return OwnProperty::data(
@@ -510,9 +504,7 @@ unsafe fn own_property_ordinary(obj_value: f64, key_value: f64) -> Option<OwnPro
         // `ObjectHeader` — the ordinary path below would bit-cast the cell.
         if let Some((addr, kind)) = super::exotic_expando::exotic_expando_kind_of_value(obj_value) {
             use super::exotic_expando::ExoticKind;
-            let Some(name) = super::metadata_key_to_string(key_value) else {
-                return None;
-            };
+            let name = super::metadata_key_to_string(key_value)?;
             if let Some(acc) = super::get_accessor_descriptor(addr, &name) {
                 let attrs = super::get_property_attrs(addr, &name)
                     .unwrap_or(PropertyAttrs::new(false, false, false));
@@ -865,9 +857,7 @@ unsafe fn own_property_ordinary(obj_value: f64, key_value: f64) -> Option<OwnPro
                             _ => None,
                         }
                     };
-                    let Some((value, writable, enumerable, configurable)) = resolved else {
-                        return None;
-                    };
+                    let (value, writable, enumerable, configurable) = resolved?;
                     return OwnProperty::data(value, writable, enumerable, configurable);
                 }
             }
@@ -954,9 +944,7 @@ unsafe fn own_property_ordinary(obj_value: f64, key_value: f64) -> Option<OwnPro
                 // Accessors and attributes follow array growth, just like reads.
                 let arr = super::array_object_ops::array_header(obj);
                 let obj = arr as *mut ObjectHeader;
-                let Some(ref name) = key_rust else {
-                    return None;
-                };
+                let name = key_rust.as_ref()?;
                 let is_frozen = crate::array::array_is_frozen(arr);
                 if name == "length" {
                     // `defineProperty(arr, "length", {writable:false})` records
@@ -1095,9 +1083,7 @@ unsafe fn ordinary_own_property(obj: *mut ObjectHeader, name: &[u8]) -> Option<O
     // attributes, and that same position supplies either the data value
     // or the accessor pair. Reflection never performs an inherited Get.
     let keys = super::object_keys(obj);
-    let Some(slot) = super::keys_find_property_slot_by_bytes(keys, keys.count(), name) else {
-        return None;
-    };
+    let slot = super::keys_find_property_slot_by_bytes(keys, keys.count(), name)?;
     let entry = super::key_attrs::keys_entry(keys.arr(), slot);
     let attrs = PropertyAttrs {
         bits: super::key_attrs::entry_to_attr_bits(entry),
@@ -1952,6 +1938,10 @@ pub(crate) unsafe fn nm_get_own_descriptor(
         ));
     };
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    // What the program's definition of the member left of its attributes.
+    let defined = super::get_property_attrs(obj as usize, key_name)
+        .unwrap_or(PropertyAttrs::new(true, true, true));
+    let enumerable = defined.enumerable();
     Some(match member {
         NmMember::FsAccessor => {
             let get = super::native_module::fs_namespace_descriptor_getter_value(key_name);
@@ -1960,7 +1950,7 @@ pub(crate) unsafe fn nm_get_own_descriptor(
             } else {
                 super::native_module::fs_namespace_descriptor_setter_value(key_name)
             };
-            build_accessor_descriptor(get, set, true, true)
+            build_accessor_descriptor(get, set, enumerable, defined.configurable())
         }
         // Through the `process` constant registry: a descriptor read needs the
         // `process` value, whose every source installs that registry row.
@@ -1976,9 +1966,12 @@ pub(crate) unsafe fn nm_get_own_descriptor(
                 NmMember::ReadonlyConstant { enumerable } => {
                     build_data_descriptor(value, false, enumerable, false)
                 }
-                NmMember::Data { configurable } => {
-                    build_data_descriptor(value, true, true, configurable)
-                }
+                NmMember::Data { configurable } => build_data_descriptor(
+                    value,
+                    defined.writable(),
+                    enumerable,
+                    configurable && defined.configurable(),
+                ),
                 _ => build_data_descriptor(value, false, true, false),
             }
         }
@@ -1997,17 +1990,29 @@ pub(crate) fn nm_member(module: &str, key: &str) -> Option<super::NmMember> {
     if !native_module_has_enumerable_key(module, key) {
         return None;
     }
+    // The default export of some modules is an object of its own.
+    let module = module.strip_suffix(".default").unwrap_or(module);
     Some(match (module, key) {
         (
             "fs",
             "ReadStream" | "WriteStream" | "FileReadStream" | "FileWriteStream" | "Utf8Stream"
             | "promises",
-        ) => NmMember::FsAccessor,
-        ("fs", "constants")
-        | ("process" | "process.namespace" | "process.default", "permission") => {
-            NmMember::ReadonlyData
+        ) if !super::native_module::native_namespace_prop_stored(
+            super::nm_namespace_hooks::FS_ACCESSORS_REPLACED,
+            key,
+        ) =>
+        {
+            NmMember::FsAccessor
         }
-        ("module" | "async_hooks" | "vm", _) => NmMember::Data {
+        ("fs" | "os", "constants")
+        | ("constants", _)
+        | ("util.types", "isKeyObject" | "isCryptoKey")
+        | ("tls", "rootCertificates")
+        | ("process" | "process.namespace", "permission") => NmMember::ReadonlyData,
+        // These `constants` are built at each read, so no value is their own.
+        ("crypto" | "buffer" | "perf_hooks", "constants")
+        | ("crypto", "webcrypto" | "subtle" | "getRandomValues")
+        | ("events", "defaultMaxListeners" | "captureRejections") => NmMember::Data {
             configurable: false,
         },
         _ => NmMember::Data { configurable: true },

@@ -1,14 +1,25 @@
 use super::*;
 
+/// The read under judgement.
+pub(in crate::derive) struct JudgedRead<'a> {
+    pub(in crate::derive) s: &'a crate::r#gen::ReadSite,
+    pub(in crate::derive) key: &'a str,
+    pub(in crate::derive) toks: &'a [Tok],
+    pub(in crate::derive) prim: u16,
+    pub(in crate::derive) top_recv: NodeId,
+}
+
 pub(in crate::derive) fn judge(
     m: &Model,
     by_id: &FxHashMap<TmplId, &TemplateFacts>,
     runtime: &FxHashSet<FnIdx>,
-    s: &crate::r#gen::ReadSite,
-    key: &str,
-    toks: &[Tok],
-    prim: u16,
-    top_recv: NodeId,
+    JudgedRead {
+        s,
+        key,
+        toks,
+        prim,
+        top_recv,
+    }: JudgedRead<'_>,
 ) -> (Vec<String>, bool, Verdict, bool, FxHashMap<FnIdx, String>) {
     if let Access::Set { strict, .. } = s.access {
         return judge_store(m, by_id, s, key, toks, prim, strict);
@@ -418,7 +429,8 @@ pub(in crate::derive) fn judge(
                                     TokKind::Proto(tm) => {
                                         by_id.get(tm).is_some_and(|pf| {
                                             pf.proto_consts.iter().any(|k| k == key)
-                                        }) || (m.settled_proto.contains_key(&(*tm, s.key))
+                                        }) || ((m.settled_proto.contains_key(&(*tm, s.key))
+                                            || m.filled_keys.contains(&(*tm, s.key)))
                                             && present_from_start(m, h, s.key)
                                             && !m
                                                 .accessor_keys

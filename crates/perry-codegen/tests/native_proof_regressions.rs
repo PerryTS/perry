@@ -3009,6 +3009,8 @@ fn artifact_records_native_module_handle_and_promise_boundary_boxing() {
     );
 }
 
+#[path = "native_proof_regressions/dead_continuation.rs"]
+mod dead_continuation;
 #[path = "native_proof_regressions/native_library.rs"]
 mod native_library;
 
@@ -7800,50 +7802,17 @@ fn abrupt_captured_local_assignment_does_not_emit_orphan_write_barrier() {
         throwing_body.contains("\n  unreachable"),
         "fixture should terminate the assignment before its store:\n{throwing_body}"
     );
-    // #11450: the store after the throw is lowered into a predecessor-less
-    // block (dead code), so whatever it emits must be well-formed IR rather
+    // #11450: the store after the throw is lowered into blocks that no path
+    // from the entry reaches, so whatever it emits must be well-formed IR rather
     // than a barrier naming registers dropped from the terminated block.
-    assert_code_after_abrupt_operand_is_dead(throwing_body);
+    let function_start = ir[..throw]
+        .rfind("\ndefine ")
+        .expect("the throwing function");
+    dead_continuation::assert_code_after_abrupt_operand_is_dead(
+        &ir[function_start + 1..throw + function_end],
+    );
     perry_codegen::testing::verify_ir(&ir, "abrupt_captured_local_set_barrier")
         .unwrap_or_else(|e| panic!("LLVM verifier rejected the module: {e}\n{ir}"));
-}
-
-/// Everything lowered after an abrupt operand's `unreachable` sits in a
-/// predecessor-less continuation block (`ctor.return.after*` for the inlined
-/// no-`super()` constructor used here), which no branch targets (#11450).
-///
-/// #10812's entry-level stack-guard check creates its `stack_guard.ok` block
-/// *before* the function body (including the throw) is lowered into it, and
-/// creates the paired `stack_guard.overflow` block right after — so that
-/// live, unrelated block can now render, by block-creation order, textually
-/// between the throw's `unreachable` and the dead `ctor.return.after`
-/// block below it. That is harmless (it is reached from the guard's
-/// fast-path branch, not from anything after the throw), so the check below
-/// only looks at the throw's *own* block — the text up to the next block
-/// label, whatever that label turns out to be — rather than assuming the
-/// dead block is textually adjacent.
-fn assert_code_after_abrupt_operand_is_dead(after_throw: &str) {
-    let throw_block_tail: String = after_throw
-        .lines()
-        .skip(1) // the `call double @js_throw_reference_error_this_before_super()` line itself
-        .take_while(|l| !(l.ends_with(':') && !l.starts_with(' ')))
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(
-        throw_block_tail.trim_end().ends_with("unreachable"),
-        "the throw's own block must terminate in `unreachable`:\n{after_throw}"
-    );
-    let dead_label = after_throw
-        .lines()
-        .find_map(|l| {
-            l.strip_suffix(':')
-                .filter(|l| l.starts_with("ctor.return.after"))
-        })
-        .unwrap_or_else(|| panic!("no dead continuation block after the throw:\n{after_throw}"));
-    assert!(
-        !after_throw.contains(&format!("label %{dead_label}")),
-        "the dead continuation block must have no predecessors:\n{after_throw}"
-    );
 }
 
 #[test]
@@ -7932,10 +7901,10 @@ fn abrupt_constructor_argument_stops_anonymous_object_construction() {
         "the dynamic Worker fallback must terminate the path:\n{after_throw}"
     );
     // #11450: the later field, allocation and constructor diamond are lowered
-    // into a predecessor-less block after the throw. They are dead, and the
-    // module must verify: none of them may name a register dropped from the
+    // into blocks after the throw that no path from the entry reaches. The
+    // module must still verify: none of them may name a register dropped from the
     // terminated block.
-    assert_code_after_abrupt_operand_is_dead(after_throw);
+    dead_continuation::assert_code_after_abrupt_operand_is_dead(body);
     perry_codegen::testing::verify_ir(&ir, "abrupt_anonymous_object_constructor_arg")
         .unwrap_or_else(|e| panic!("LLVM verifier rejected the module: {e}\n{ir}"));
 }
@@ -14095,7 +14064,7 @@ fn typed_f64_method_clone_rejects_this_default_rest_and_any() {
 #[test]
 fn typed_f64_receiver_method_clone_raw_loads_after_composed_guards() {
     // NOT pinned, deliberately (#7493). #7493's sweep listed this among the
-    // failures `PERRY_RS4GC=0` heals; run alone it fails under BOTH lowerings,
+    // failures the shadow-stack lowering heals; run alone it fails under BOTH lowerings,
     // so that reading was an artifact of whole-suite ordering. It is a plain
     // drifted assertion — the caller no longer emits a `$generic` call on guard
     // failure — and is tracked in #7506, not here.

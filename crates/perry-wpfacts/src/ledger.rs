@@ -23,7 +23,7 @@ pub(crate) enum Unknown {
     /// The receiver of a function unknown code calls.
     EscapedThis,
     /// The result of (or a value handed back by) an unknown callee.
-    UnknownCalleeEscape,
+    CalleeEscape,
     /// ⊤ stored into an intrinsic prototype or builtin function value: every
     /// builtin method read through it is unknown.
     IntrinsicPrototypeTopStore,
@@ -47,7 +47,7 @@ pub(crate) enum Unknown {
     /// A function value without a known body.
     FunctionWithoutIdentity,
     /// An installed accessor whose callable body is unknown.
-    UnknownAccessorFunction,
+    AccessorFunction,
     /// Host input: native modules, process, host globals.
     ExternalInput,
     /// A reflective operation took the object (defineProperty, delete,
@@ -103,7 +103,7 @@ impl Unknown {
             UnitEdgeValue => "unit-edge-value",
             EscapedParameter => "escaped-parameter",
             EscapedThis => "escaped-this",
-            UnknownCalleeEscape => "unknown-callee-escape",
+            CalleeEscape => "unknown-callee-escape",
             IntrinsicPrototypeTopStore => "intrinsic-prototype-top-store",
             IntrinsicPrototypeWrite => "intrinsic-prototype-write",
             HostMemberOpen => "host-member-open",
@@ -112,7 +112,7 @@ impl Unknown {
             EscapedObjectField => "escaped-object-field",
             ModuleNamespace => "module-namespace",
             FunctionWithoutIdentity => "function-without-identity",
-            UnknownAccessorFunction => "unknown-accessor-function",
+            AccessorFunction => "unknown-accessor-function",
             ExternalInput => "external-input",
             ReflectiveOperation => "reflective-operation",
             DynamicCode => "dynamic-code",
@@ -377,7 +377,7 @@ fn composite(origin: &str) -> Option<Unknown> {
         (Route::Unknown, Head::Param) => EscapedParameter,
         (Route::Unknown, Head::This) => EscapedThis,
         (Route::Unknown, Head::Field) => EscapedObjectField,
-        (Route::Unknown, Head::Result) => UnknownCalleeEscape,
+        (Route::Unknown, Head::Result) => CalleeEscape,
     })
 }
 
@@ -424,11 +424,11 @@ pub(crate) fn classify(origin: &str) -> Option<Unknown> {
         {
             ModuleNamespace
         } else if starts("accessor of unknown function value") {
-            UnknownAccessorFunction
+            AccessorFunction
         } else if starts("unregistered function id") || starts("unresolved class value") {
             FunctionWithoutIdentity
         } else if starts("result of an unknown function") {
-            UnknownCalleeEscape
+            CalleeEscape
         } else if starts("`new` of an opaque builtin")
             || starts("result of an opaque builtin")
             // `ret_undescribed`: a builtin method the model gives no result.
@@ -511,7 +511,7 @@ pub(crate) fn classify(origin: &str) -> Option<Unknown> {
             // result`, `argument of native ...`).
             return route(origin).map(|r| match r {
                 Route::Unit => UnitEdgeValue,
-                Route::Unknown => UnknownCalleeEscape,
+                Route::Unknown => CalleeEscape,
                 Route::Intrinsic => IntrinsicPrototypeTopStore,
                 Route::Builtin => OpaqueBuiltin,
                 Route::Dynamic => DynamicCode,
@@ -600,6 +600,7 @@ pub(crate) fn verdict_cause(v: &crate::Verdict) -> Option<Result<Unknown, String
     } else if starts("key not a definite")
         || starts("method not found on the chain")
         || starts("the key may be read before its store has run")
+        || starts("the accessor may not be defined yet")
         // The chain or the primitive's family holds the key
         // (`own_data_or_absent_why`, `family_absent_why`, `accessor_one`,
         // `known_object_store`), or a private name is stored.
@@ -780,6 +781,9 @@ fn span(e: &Expr) -> (u32, u32) {
     }
 }
 
+/// Address, module, kind, span, callee position.
+type HirSite<'a> = (usize, &'a str, &'static str, (u32, u32), bool);
+
 /// The completeness census of one analysis mode (`<census>` unit): every
 /// HIR site of `modules` (the HIR the analyses walked), compared with the
 /// sites the analyses recorded (`recorded`, expression addresses). Each
@@ -794,7 +798,7 @@ pub(crate) fn census(
     use crate::diagnostics::quote;
     let recorded: FxHashSet<usize> = sites.iter().map(|s| s.0).collect();
     // Every HIR site: address, module, kind, span, callee position.
-    let mut hir: Vec<(usize, &str, &'static str, (u32, u32), bool)> = Vec::new();
+    let mut hir: Vec<HirSite<'_>> = Vec::new();
     let mut seen: FxHashSet<usize> = FxHashSet::default();
     for (path, m) in modules {
         // Member reads in callee position belong to their call's record.

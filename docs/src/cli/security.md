@@ -92,7 +92,7 @@ you to notice a package that starts to do something new; it is no barrier.
 | `fs:write` | writing and deleting files; copying, opening and renaming need both |
 | `proc:env`, `proc:argv` | `process.env`, `process.argv` |
 | `proc:exec` | `child_process`, `cluster`, `process.kill`, `Bun.spawn`, `node-pty` |
-| `net:fetch` | `fetch()`, `node-fetch` |
+| `net:fetch` | `fetch()` |
 | `net:connect` | connections of `http`, `https`, `http2`, `net` and `tls`, `WebSocket`, `EventSource`, `dns`; `dgram` needs both |
 | `net:listen` | servers of `http`, `https`, `http2`, `net` and `tls` |
 | `crypto` | `node:crypto`, `bcrypt`, `argon2` |
@@ -100,7 +100,8 @@ you to notice a package that starts to do something new; it is no barrier.
 
 Databases need `fs:read` and `fs:write`. What can do anything needs `*`: `node:vm`,
 `bun:ffi`, `process.binding`, a module or a global loaded by a computed name, and a text
-that is run and is not constant in the source.
+that is run and is not constant in the source, also in a `data:` address. A constant text given
+to `eval`, `Function` or any `value.constructor(...)` needs what the text itself uses.
 
 The check follows a function through imports, `require`, `import()`, other names,
 destructuring, re-exports and `globalThis`. When a package passes a whole module on, such
@@ -110,6 +111,25 @@ object that is passed on, or a function that another package gives.
 When the check finds a call without its name, the build stops and lists the package, the
 call and the name. To start, set
 `"*": []`, build, and allow what the list shows and you agree with.
+
+### Program texts at run time {#permissions-texts}
+
+A program can also reach `Function` or `eval` through a value, and then only the call shows it.
+So when a linked package has no `*`, the program checks each text that arrives that way. It runs a
+text when one of these is true:
+
+- the build has read the text, and the text needs no permission;
+- the call is in your own code or in a package with `*`, and the build sees that it calls `Function`
+  or `eval`: by that name, by another name in the same file, as `value.constructor(...)`, or with
+  `call`, `apply` or `Reflect`.
+
+Any other text throws an `EvalError` that starts with `perry.permissions:` and shows the beginning of
+the text. In your own code, call `Function` or `eval` by that name in the file that makes the text; a
+function that you get from another file or keep in an object is not seen. A package that has to run
+computed texts needs `*`.
+
+Without `permissions`, or when every package has `*`, the program has no such check. A plugin built
+with `--output-type dylib` has none of its own.
 
 ## Allowed hosts {#allowed-hosts}
 

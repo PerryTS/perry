@@ -50,6 +50,8 @@ pub(crate) struct SocketFields {
     /// activity only records its time here ([`super::native_transport::inactivity_left`]).
     pub shared_deadline: bool,
     pub active_at: Option<std::time::Instant>,
+    /// The timeout was set since [`super::native_transport::forget_timeout_set`].
+    pub timeout_set: bool,
     /// The bytes that waited to be sent when the timeout last ended.
     pub stuck_bytes: usize,
     pub tcp_async_id: u64,
@@ -135,6 +137,8 @@ pub(crate) struct TlsLayer {
     /// When a server gives up on a client that is still handshaking. Its own
     /// clock: neither a received byte nor `socket.setTimeout` moves it.
     pub handshake_deadline: Option<std::time::Instant>,
+    /// Holds what the client sends until the server's callbacks answered.
+    pub asking: Option<Box<crate::Asking>>,
 }
 /// The session operations the socket's TLS layer drives. Only the TLS install
 /// functions create a session, so a program without TLS reaches none of them.
@@ -144,10 +148,16 @@ pub(crate) trait TlsSessionOps {
     fn write(&mut self, plaintext: &[u8]);
     fn close_notify(&mut self);
     fn close_sent(&self) -> bool;
+    /// Whether a write is not encrypted yet.
+    fn writes_wait(&self) -> bool;
     fn pump(&mut self) -> crate::turnloop_tls::Progress;
     fn take_output(&mut self) -> Vec<u8>;
     fn take_plaintext(&mut self) -> Vec<u8>;
     fn failure(&self) -> Option<&str>;
+    /// The server's side of the connection.
+    fn accepted(&self) -> Option<&std::sync::Arc<crate::Accepted>>;
+    /// The callbacks of the server answered: the handshake can begin.
+    fn start(&mut self) -> Result<(), String>;
     fn export_keying_material(
         &self,
         length: usize,
@@ -230,6 +240,7 @@ impl SocketFields {
                     + tls.session.retained_bytes()
                     + tls.servername.capacity()
                     + tls.config.retained_bytes()
+                    + tls.asking.as_ref().map_or(0, |it| it.retained_bytes())
                     + tls.pending.capacity() * size_of::<TlsWrite>()
             })
     }

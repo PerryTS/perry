@@ -833,7 +833,6 @@ mod tests {
             &HashSet::new(),
             &HashSet::new(),
             &HashSet::new(),
-            &HashSet::new(),
         )
     }
 

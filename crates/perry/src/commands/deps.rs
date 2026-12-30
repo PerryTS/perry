@@ -8,17 +8,12 @@ use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 /// Result of scanning a package for compatibility
-// #854: analysis record — `path`/`files_checked` are populated for
-// diagnostics but not consumed on the current report path.
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct PackageCompatibility {
     pub name: String,
     pub version: Option<String>,
-    pub path: PathBuf,
     pub is_compatible: bool,
     pub issues: Vec<CompatibilityIssue>,
-    pub files_checked: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -29,9 +24,6 @@ pub struct CompatibilityIssue {
     pub message: String,
 }
 
-// #854: issue-classification enum; `DynamicPropertyAccess`/`UnsupportedSyntax`
-// are handled in `severity()` but not yet constructed by any scan rule.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IssueKind {
     /// eval() usage
@@ -42,10 +34,6 @@ pub enum IssueKind {
     DynamicImport,
     /// Explicit 'any' type
     AnyType,
-    /// Dynamic property access with variable key
-    DynamicPropertyAccess,
-    /// Unsupported syntax
-    UnsupportedSyntax,
     /// Missing type declarations
     MissingTypes,
 }
@@ -55,9 +43,7 @@ impl IssueKind {
         match self {
             IssueKind::Eval | IssueKind::NewFunction => "warning",
             IssueKind::DynamicImport => "error",
-            IssueKind::UnsupportedSyntax => "error",
             IssueKind::AnyType => "warning",
-            IssueKind::DynamicPropertyAccess => "warning",
             IssueKind::MissingTypes => "warning",
         }
     }
@@ -68,8 +54,6 @@ impl IssueKind {
             IssueKind::NewFunction => DiagnosticCode::NewFunctionUsage,
             IssueKind::DynamicImport => DiagnosticCode::DynamicImport,
             IssueKind::AnyType => DiagnosticCode::AnyTypeUsage,
-            IssueKind::DynamicPropertyAccess => DiagnosticCode::DynamicPropertyAccess,
-            IssueKind::UnsupportedSyntax => DiagnosticCode::UnsupportedFeature,
             IssueKind::MissingTypes => DiagnosticCode::MissingTypeAnnotation,
         }
     }
@@ -471,7 +455,6 @@ pub fn check_package_compatibility(
     _source_cache: &mut SourceCache,
 ) -> Result<PackageCompatibility> {
     let mut issues = Vec::new();
-    let mut files_checked = 0;
 
     // Read package.json for version info
     let package_json_path = package_path.join("package.json");
@@ -536,8 +519,6 @@ pub fn check_package_compatibility(
             Err(_) => continue,
         };
 
-        files_checked += 1;
-
         // Quick pattern-based scanning for problematic constructs
         let file_issues = scan_source_for_issues(path, &source);
         issues.extend(file_issues);
@@ -548,10 +529,8 @@ pub fn check_package_compatibility(
     Ok(PackageCompatibility {
         name: package_name.to_string(),
         version,
-        path: package_path.to_path_buf(),
         is_compatible,
         issues,
-        files_checked,
     })
 }
 

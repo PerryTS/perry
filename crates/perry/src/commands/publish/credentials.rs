@@ -1,4 +1,6 @@
 use super::*;
+use crate::commands::saved_config::AppleSavedConfig;
+use dialoguer::Select;
 
 /// Prompt for target platform selection.
 pub(super) fn prompt_target(default: Option<&str>) -> String {
@@ -505,31 +507,29 @@ pub(super) fn resolve_path_credential(
     None
 }
 
+/// The credentials an upload to a store needs.
+#[derive(Default)]
+pub(super) struct UploadCredentials<'a> {
+    /// The service account JSON key of Google Play.
+    pub(super) google_play_json: Option<&'a str>,
+    pub(super) apple_key_id: Option<&'a str>,
+    pub(super) apple_issuer_id: Option<&'a str>,
+    pub(super) p8_key_content: Option<&'a str>,
+}
+
 /// Validate that required distribution credentials are present before starting a build.
 ///
 /// Called immediately after credential resolution, before the tarball is created,
 /// so users get a clear error message without waiting for a full build to complete.
 pub(super) fn validate_credentials_for_distribute(
-    is_android: bool,
-    android_distribute: Option<&str>,
-    google_play_json: Option<&str>,
-    is_ios: bool,
-    ios_distribute: Option<&str>,
-    apple_key_id: Option<&str>,
-    apple_issuer_id: Option<&str>,
-    p8_key_content: Option<&str>,
-    is_macos: bool,
-    macos_distribute: Option<&str>,
-    is_tvos: bool,
-    tvos_distribute: Option<&str>,
-    is_watchos: bool,
-    watchos_distribute: Option<&str>,
+    target: &str,
+    distribute: Option<&str>,
+    credentials: &UploadCredentials<'_>,
 ) -> Result<()> {
-    // Android + playstore
-    if is_android {
-        let distribute = android_distribute.unwrap_or("");
+    let distribute = distribute.unwrap_or("");
+    if target == "android" {
         if distribute == "playstore" || distribute.starts_with("playstore:") {
-            if google_play_json.is_none() {
+            if credentials.google_play_json.is_none() {
                 bail!(
                     "android.distribute = \"playstore\" requires a Google Play service account JSON key.\n\
                      Run `perry setup android`, pass --google-play-key <path>, or set PERRY_GOOGLE_PLAY_KEY_PATH.\n\
@@ -546,112 +546,34 @@ pub(super) fn validate_credentials_for_distribute(
                 );
             }
         }
+        return Ok(());
     }
 
-    // iOS + appstore/testflight
-    if is_ios {
-        let distribute = ios_distribute.unwrap_or("");
-        if distribute == "appstore" || distribute == "testflight" {
-            let mut missing = Vec::new();
-            if apple_key_id.is_none() {
-                missing.push("Key ID (--apple-key-id / PERRY_APPLE_KEY_ID)");
-            }
-            if apple_issuer_id.is_none() {
-                missing.push("Issuer ID (--apple-issuer-id / PERRY_APPLE_ISSUER_ID)");
-            }
-            if p8_key_content.is_none() {
-                missing.push(".p8 key (--apple-p8-key / PERRY_APPLE_P8_KEY)");
-            }
-            if !missing.is_empty() {
-                bail!(
-                    "ios.distribute = \"{distribute}\" requires App Store Connect API credentials.\n\
-                     Missing: {}\n\
-                     Run `perry setup ios` or pass the missing flags.",
-                    missing.join(", ")
-                );
-            }
-        }
+    // tvOS and watchOS sign, package and upload like iOS.
+    let purpose = match (target, distribute) {
+        ("ios" | "tvos" | "watchos", "appstore" | "testflight") => "",
+        ("macos", "appstore" | "testflight") => " for App Store Connect upload",
+        ("macos", "notarize") => " for notarization",
+        ("macos", "both") => " for App Store upload and notarization",
+        _ => return Ok(()),
+    };
+    let mut missing = Vec::new();
+    if credentials.apple_key_id.is_none() {
+        missing.push("Key ID (--apple-key-id / PERRY_APPLE_KEY_ID)");
     }
-
-    // tvOS + appstore/testflight (signs/packages exactly like iOS)
-    if is_tvos {
-        let distribute = tvos_distribute.unwrap_or("");
-        if distribute == "appstore" || distribute == "testflight" {
-            let mut missing = Vec::new();
-            if apple_key_id.is_none() {
-                missing.push("Key ID (--apple-key-id / PERRY_APPLE_KEY_ID)");
-            }
-            if apple_issuer_id.is_none() {
-                missing.push("Issuer ID (--apple-issuer-id / PERRY_APPLE_ISSUER_ID)");
-            }
-            if p8_key_content.is_none() {
-                missing.push(".p8 key (--apple-p8-key / PERRY_APPLE_P8_KEY)");
-            }
-            if !missing.is_empty() {
-                bail!(
-                    "tvos.distribute = \"{distribute}\" requires App Store Connect API credentials.\n\
-                     Missing: {}\n\
-                     Run `perry setup tvos` or pass the missing flags.",
-                    missing.join(", ")
-                );
-            }
-        }
+    if credentials.apple_issuer_id.is_none() {
+        missing.push("Issuer ID (--apple-issuer-id / PERRY_APPLE_ISSUER_ID)");
     }
-
-    // watchOS + appstore/testflight (standalone watch app, uploads like iOS)
-    if is_watchos {
-        let distribute = watchos_distribute.unwrap_or("");
-        if distribute == "appstore" || distribute == "testflight" {
-            let mut missing = Vec::new();
-            if apple_key_id.is_none() {
-                missing.push("Key ID (--apple-key-id / PERRY_APPLE_KEY_ID)");
-            }
-            if apple_issuer_id.is_none() {
-                missing.push("Issuer ID (--apple-issuer-id / PERRY_APPLE_ISSUER_ID)");
-            }
-            if p8_key_content.is_none() {
-                missing.push(".p8 key (--apple-p8-key / PERRY_APPLE_P8_KEY)");
-            }
-            if !missing.is_empty() {
-                bail!(
-                    "watchos.distribute = \"{distribute}\" requires App Store Connect API credentials.\n\
-                     Missing: {}\n\
-                     Run `perry setup watchos` or pass the missing flags.",
-                    missing.join(", ")
-                );
-            }
-        }
+    if credentials.p8_key_content.is_none() {
+        missing.push(".p8 key (--apple-p8-key / PERRY_APPLE_P8_KEY)");
     }
-
-    // macOS + appstore/notarize/both
-    if is_macos {
-        let distribute = macos_distribute.unwrap_or("");
-        if matches!(distribute, "appstore" | "testflight" | "notarize" | "both") {
-            let mut missing = Vec::new();
-            if apple_key_id.is_none() {
-                missing.push("Key ID (--apple-key-id / PERRY_APPLE_KEY_ID)");
-            }
-            if apple_issuer_id.is_none() {
-                missing.push("Issuer ID (--apple-issuer-id / PERRY_APPLE_ISSUER_ID)");
-            }
-            if p8_key_content.is_none() {
-                missing.push(".p8 key (--apple-p8-key / PERRY_APPLE_P8_KEY)");
-            }
-            if !missing.is_empty() {
-                let purpose = match distribute {
-                    "notarize" => "notarization",
-                    "both" => "App Store upload and notarization",
-                    "appstore" | "testflight" => "App Store Connect upload",
-                    _ => "distribution",
-                };
-                bail!(
-                    "macos.distribute = \"{distribute}\" requires App Store Connect API credentials for {purpose}.\n\
-                     Missing: {}\n\
-                     Run `perry setup macos` or pass the missing flags.",
-                    missing.join(", ")
-                );
-            }
-        }
+    if !missing.is_empty() {
+        bail!(
+            "{target}.distribute = \"{distribute}\" requires App Store Connect API credentials{purpose}.\n\
+             Missing: {}\n\
+             Run `perry setup {target}` or pass the missing flags.",
+            missing.join(", ")
+        );
     }
 
     Ok(())

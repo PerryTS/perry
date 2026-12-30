@@ -49,12 +49,12 @@ pub(super) struct DhKeys {
 /// The prototype a program reads from the node:crypto class `export`.
 fn class_prototype(export: extern "C" fn(i32) -> f64) -> f64 {
     unsafe extern "C" {
-        safe fn js_nm_install_crypto();
+        fn js_nm_install_crypto();
     }
     // A named import can create an object without installing the module's
     // constructors, which give a prototype its parent.
     static INSTALLED: std::sync::Once = std::sync::Once::new();
-    INSTALLED.call_once(|| js_nm_install_crypto());
+    INSTALLED.call_once(|| unsafe { js_nm_install_crypto() });
     perry_runtime::object::constructor_prototype_value(export(0))
 }
 
@@ -63,14 +63,14 @@ fn is_handle_of<T: Send + Sync + 'static>(handle: i64) -> bool {
 }
 
 /// The prototype of an `X509Certificate` handle.
-pub unsafe fn certificate_prototype(handle: i64) -> Option<f64> {
+pub fn certificate_prototype(handle: i64) -> Option<f64> {
     is_handle_of::<X509Handle>(handle)
         .then(|| class_prototype(perry_runtime::object::x509_certificate_export_value))
 }
 
 /// The prototype of a signing or key agreement handle. A program calls their
 /// methods in loops, so a method call does not ask for it.
-pub unsafe fn handle_prototype(handle: i64) -> Option<f64> {
+pub fn handle_prototype(handle: i64) -> Option<f64> {
     use perry_runtime::object as exports;
     let export = if is_handle_of::<SignHandle>(handle) {
         exports::sign_export_value

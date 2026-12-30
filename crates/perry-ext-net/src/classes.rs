@@ -368,7 +368,7 @@ fn parse_ip_string(value: &str, family: Option<&str>) -> Option<IpAddr> {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_block_list_new() -> i64 {
+pub(crate) unsafe extern "C" fn js_net_block_list_new() -> i64 {
     handle_from_value(unsafe {
         np::alloc_in(
             &BLOCK_LIST,
@@ -392,7 +392,7 @@ pub extern "C" fn js_net_block_list_is_block_list(value: f64) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_block_list_add_address(
+pub(crate) unsafe extern "C" fn js_net_block_list_add_address(
     handle: i64,
     address_ptr: i64,
     family_ptr: i64,
@@ -406,7 +406,7 @@ pub unsafe extern "C" fn js_net_block_list_add_address(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_block_list_add_range(
+pub(crate) unsafe extern "C" fn js_net_block_list_add_range(
     handle: i64,
     start_ptr: i64,
     end_ptr: i64,
@@ -422,7 +422,7 @@ pub unsafe extern "C" fn js_net_block_list_add_range(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_block_list_add_subnet(
+pub(crate) unsafe extern "C" fn js_net_block_list_add_subnet(
     handle: i64,
     address_ptr: i64,
     prefix: f64,
@@ -477,7 +477,7 @@ unsafe fn socket_address_ip(value: f64) -> Option<IpAddr> {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_block_list_check(
+pub(crate) unsafe extern "C" fn js_net_block_list_check(
     handle: i64,
     address_ptr: i64,
     family_ptr: i64,
@@ -564,7 +564,7 @@ pub extern "C" fn js_net_block_list_rules(handle: i64) -> *mut ArrayHeader {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_block_list_from_json(handle: i64, value: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_net_block_list_from_json(handle: i64, value: f64) -> f64 {
     unsafe {
         let scope = TransientRootScope::enter();
         let receiver = scope.root_addr(handle);
@@ -651,7 +651,7 @@ fn socket_address_new(address: IpAddr, port: u16, flowlabel: u32) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_address_new(options: f64) -> i64 {
+pub(crate) unsafe extern "C" fn js_net_socket_address_new(options: f64) -> i64 {
     unsafe {
         let scope = TransientRootScope::enter();
         let options = scope.root_nanbox(options);
@@ -719,7 +719,7 @@ pub extern "C" fn js_ext_net_is_socket_address_handle(handle: i64) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_address_parse(input_ptr: i64) -> f64 {
+pub(crate) unsafe extern "C" fn js_net_socket_address_parse(input_ptr: i64) -> f64 {
     unsafe {
         let Some(input) = string_from_header_i64(input_ptr) else {
             return undefined();
@@ -794,7 +794,7 @@ pub extern "C" fn js_net_socket_address_get_flowlabel(handle: i64) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_address_parse_value(input: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_net_socket_address_parse_value(input: f64) -> f64 {
     unsafe {
         unsafe extern "C" {
             fn js_net_validate_socket_address_parse_input(input: f64) -> i64;

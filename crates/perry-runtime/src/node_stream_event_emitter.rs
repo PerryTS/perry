@@ -95,20 +95,34 @@ pub(super) extern "C" fn ns_readable_on(
     let stream = scope.root_nanbox_f64(super::emitter_this_value(closure, this));
     let proto = super::stream_prototype_value("Stream");
     let on = scope.root_nanbox_f64(crate::runtime_state_key!(b"on").read_value(proto));
-    let call = crate::runtime_state_key!(b"call").read_value(on.get_nanbox_f64());
-    let args = [
-        stream.get_nanbox_f64(),
-        event.get_nanbox_f64(),
-        cb.get_nanbox_f64(),
-    ];
-    let result = scope.root_nanbox_f64(unsafe {
-        crate::closure::native_call_value_this(
-            call,
-            crate::closure::JsThis::from_f64(on.get_nanbox_f64()),
-            args.as_ptr(),
-            args.len(),
+    // SAFETY: `on` is a live value.
+    let direct = unsafe { crate::object::call_enters(on.get_nanbox_f64(), ns_on2 as *const u8) };
+    let result = if direct {
+        // node's `Stream.prototype.on.call(this, ev, fn)` with neither part
+        // replaced: its own function, entered with this receiver.
+        ns_on2(
+            crate::value::JSValue::from_bits(on.get_nanbox_u64()).as_pointer(),
+            crate::closure::JsThis::from_f64(stream.get_nanbox_f64()),
+            event.get_nanbox_f64(),
+            cb.get_nanbox_f64(),
         )
-    });
+    } else {
+        let call = crate::runtime_state_key!(b"call").read_value(on.get_nanbox_f64());
+        let args = [
+            stream.get_nanbox_f64(),
+            event.get_nanbox_f64(),
+            cb.get_nanbox_f64(),
+        ];
+        unsafe {
+            crate::closure::native_call_value_this(
+                call,
+                crate::closure::JsThis::from_f64(on.get_nanbox_f64()),
+                args.as_ptr(),
+                args.len(),
+            )
+        }
+    };
+    let result = scope.root_nanbox_f64(result);
     listener_added(stream.get_nanbox_f64(), event.get_nanbox_f64());
     result.get_nanbox_f64()
 }
@@ -1530,10 +1544,8 @@ fn warn_listener_limit(target: f64, event: f64, list: f64, max: f64) {
 }
 
 /// node's `inspect(target, { depth: -1 })`, which is the constructor name in
-/// brackets and nothing else. Perry's `util.inspect` has no negative-depth
-/// mode (`builtins/console.rs`'s `decode_dir_depth_option` clamps any negative
-/// `depth` to 0, so it renders the object instead), so the value node's
-/// `getConstructorName` would find is read here directly.
+/// brackets and nothing else: the value node's `getConstructorName` would find,
+/// read directly.
 fn emitter_inspect_label(target: f64) -> String {
     let constructor = get_key(target, name_key(b"constructor"));
     if !is_callable_value(constructor) {
@@ -1726,7 +1738,7 @@ fn remove_listener(stream: f64, event: f64, cb: f64) -> bool {
     let len = listener_array::length(list.get_nanbox_f64());
     let mut position = unsafe { crate::value::js_dynamic_sub(len, 1.0) };
     loop {
-        if !(position >= 0.0) {
+        if position.is_nan() || position < 0.0 {
             return false;
         }
         let item = listener_array::item(list.get_nanbox_f64(), position);

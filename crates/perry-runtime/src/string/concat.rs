@@ -1426,7 +1426,7 @@ fn concat_chain_all_heap_strings_no_collect<const MAX_PARTS: usize>(
     // not n cold
     // `StringHeader` loads it is about to throw away and redo.
     // STRING_TAG = 0x7FFF; `is_valid_string_ptr` is a range test, no deref.
-    for i in 0..n {
+    for (i, piece) in piece_ptrs.iter_mut().enumerate().take(n) {
         let bits = unsafe { *parts.add(i) }.to_bits();
         if !crate::value::is_heap_string_bits(bits) {
             return None;
@@ -1435,7 +1435,7 @@ fn concat_chain_all_heap_strings_no_collect<const MAX_PARTS: usize>(
         if !is_valid_string_ptr(ptr) {
             return None;
         }
-        piece_ptrs[i] = ptr;
+        *piece = ptr;
     }
 
     for i in 0..n {
@@ -1922,7 +1922,7 @@ fn string_handle_of(value: f64) -> *const StringHeader {
 ///
 /// See [`js_value_add_string`] for the mirrored operand order.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_string_add_value(l_value: f64, r_value: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_string_add_value(l_value: f64, r_value: f64) -> f64 {
     if crate::value::JSValue::from_bits(l_value.to_bits()).is_any_string() {
         let handle = string_handle_of(l_value);
         let out = js_string_concat_value(handle, r_value);
@@ -1934,7 +1934,7 @@ pub unsafe extern "C" fn js_string_add_value(l_value: f64, r_value: f64) -> f64 
 /// `l + r` where the declared-only string operand is on the RIGHT — the mirror
 /// of [`js_string_add_value`], guarding `js_value_concat_string` the same way.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_value_add_string(l_value: f64, r_value: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_value_add_string(l_value: f64, r_value: f64) -> f64 {
     if crate::value::JSValue::from_bits(r_value.to_bits()).is_any_string() {
         let handle = string_handle_of(r_value);
         let out = js_value_concat_string(l_value, handle);

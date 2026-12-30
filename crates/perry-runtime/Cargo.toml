@@ -113,7 +113,7 @@ keepalive-anchors = []
 # Route every Rust heap allocation through mimalloc (#62) — ~3-5× faster
 # per-alloc than macOS `malloc` on hot paths, at ~140 KB of binary. In
 # `default` (and force-added by the auto-optimize rebuild) so behavior is
-# unchanged everywhere; a size-optimized rebuild (`PERRY_SIZE_OPT=z|s`)
+# unchanged everywhere; a size-optimized rebuild
 # leaves it off and falls back to the system allocator. The #6882 VM-tag
 # retag rides the same gate (it only exists to label mimalloc's mappings).
 alloc-mimalloc = ["dep:mimalloc", "dep:libmimalloc-sys"]
@@ -410,7 +410,7 @@ icu_locale_core = { version = "2" }
 # CLDR decimal grouping metadata (primary/secondary group widths and the
 # locale's minimum grouping threshold), shared by Intl.NumberFormat and
 # Number/BigInt.prototype.toLocaleString.
-perry-intl-data = { path = "../perry-intl-data", version = "0.5.1663", optional = true }
+perry-intl-data = { path = "../perry-intl-data", version = "0.6.0", optional = true }
 icu_collator = { version = "2", default-features = false, features = ["compiled_data"], optional = true }
 icu_normalizer = { version = "~2.3", default-features = false, features = ["compiled_data"], optional = true }
 icu_list = { version = "2.3", default-features = false, features = ["compiled_data"], optional = true }
@@ -536,7 +536,7 @@ sha2 = "0.11"
 # Build-time only (does NOT ship in the runtime binary): generates the WHATWG
 # single-byte TextDecoder index tables so they are always spec-accurate. Only
 # the generated `[u16; 128]` arrays land in the binary. Already vetted in the
-# workspace lock (allsorts / lopdf depend on it).
+# workspace lock.
 encoding_rs = "0.8"
 
 # #9591: OS change notifications behind `fs.watch` / `fsPromises.watch`

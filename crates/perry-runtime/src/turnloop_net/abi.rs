@@ -808,7 +808,7 @@ pub unsafe extern "C" fn js_perry_net_link_tcp_listen(
 /// Join a primary-managed listen on this link.
 #[cfg(unix)]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_perry_net_link_cluster_listen(
+pub(crate) unsafe extern "C" fn js_perry_net_link_cluster_listen(
     core: *mut c_void,
     link: usize,
     host: *const u8,
@@ -852,7 +852,7 @@ pub unsafe extern "C" fn js_perry_net_link_cluster_listen(
 /// Explicit listener close on the owning JS agent.
 #[cfg(unix)]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_perry_net_cluster_listener_release(token: *mut c_void) {
+pub(crate) unsafe extern "C" fn js_perry_net_cluster_listener_release(token: *mut c_void) {
     // SAFETY: explicit close consumes the unique registration box.
     let registration =
         unsafe { Box::from_raw(token.cast::<crate::cluster_sched::indexed::Registration>()) };
@@ -863,7 +863,7 @@ pub unsafe extern "C" fn js_perry_net_cluster_listener_release(token: *mut c_voi
 /// the module heap is retired wholesale. No driver, IPC or GC operation.
 #[cfg(unix)]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_perry_net_cluster_listener_drop(token: *mut c_void) {
+pub(crate) unsafe extern "C" fn js_perry_net_cluster_listener_drop(token: *mut c_void) {
     // SAFETY: the payload still owns this box when its worker is torn down.
     drop(unsafe { Box::from_raw(token.cast::<crate::cluster_sched::indexed::Registration>()) });
 }
@@ -1153,7 +1153,8 @@ pub unsafe extern "C" fn js_perry_net_link_read_stop(
     )
 }
 
-/// Link form of [`js_perry_net_write`] (the bytes are copied).
+/// Link form of [`js_perry_net_write`]: `head` and `bytes` behind it as one
+/// write. What the kernel does not take at once is copied.
 ///
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`] and [`js_perry_net_write`].
@@ -1161,19 +1162,24 @@ pub unsafe extern "C" fn js_perry_net_link_read_stop(
 pub unsafe extern "C" fn js_perry_net_link_write(
     core: *mut c_void,
     link: usize,
+    head: *const u8,
+    head_len: usize,
     bytes: *const u8,
     len: usize,
     user: u64,
     out_queued: *mut usize,
     err: *mut PerryNetError,
 ) -> i32 {
-    let owned = if bytes.is_null() || len == 0 {
-        Vec::new()
-    } else {
-        // SAFETY: the caller promises a readable range for `len` bytes.
-        unsafe { std::slice::from_raw_parts(bytes, len) }.to_vec()
+    let range = |bytes: *const u8, len: usize| {
+        if bytes.is_null() || len == 0 {
+            &[][..]
+        } else {
+            // SAFETY: the caller promises a readable range for `len` bytes.
+            unsafe { std::slice::from_raw_parts(bytes, len) }
+        }
     };
-    match unsafe { transport::write(core.cast(), link_arg(link), owned, user) } {
+    let (head, bytes) = (range(head, head_len), range(bytes, len));
+    match unsafe { transport::write_two(core.cast(), link_arg(link), head, bytes, user) } {
         Ok(queued) => {
             if !out_queued.is_null() {
                 // SAFETY: the caller supplies a writable `usize`.

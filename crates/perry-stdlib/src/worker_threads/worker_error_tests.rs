@@ -12,14 +12,12 @@ fn marked_error(value: f64) -> worker_error::WorkerErrorMessage {
     worker_error_message(value)
 }
 
+type Text = Option<Vec<u8>>;
+
+/// The name, the message, the stack and the cause.
 fn diagnostics(
     value: worker_error::WorkerErrorMessage,
-) -> (
-    Vec<u8>,
-    Option<Vec<u8>>,
-    Option<Vec<u8>>,
-    Option<Box<SerializedValue>>,
-) {
+) -> (Vec<u8>, Text, Text, Option<Box<SerializedValue>>) {
     match value.value {
         SerializedValue::Error {
             name,

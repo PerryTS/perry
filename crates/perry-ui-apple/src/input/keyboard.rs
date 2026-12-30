@@ -28,7 +28,7 @@ unsafe extern "C" {
         imp: *const c_void,
         types: *const c_char,
     ) -> bool;
-    fn objc_getClass(name: *const c_char) -> *mut c_void;
+    fn objc_getClass(name: *const c_char) -> *const c_void;
     fn sel_registerName(name: *const c_char) -> *const c_void;
 }
 
@@ -139,7 +139,7 @@ fn perry_mods_from_ui(ns_mods: u64) -> u32 {
 /// class is registered. Idempotent — runtime ignores re-adds of the same SEL.
 pub fn install_view_controller_overrides() {
     unsafe {
-        let cls = objc_getClass(c"PerryViewController".as_ptr()) as *mut c_void;
+        let cls = objc_getClass(c"PerryViewController".as_ptr()).cast_mut();
         if cls.is_null() {
             return;
         }

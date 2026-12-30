@@ -12,6 +12,7 @@
 
 use super::*;
 use crate::expr::wpfacts_access;
+use crate::lower_call::property_get::dynamic_dispatch::RestShape;
 use crate::types::PTR;
 
 /// The most distinct bodies a site switches over (each is one call with its
@@ -113,10 +114,12 @@ pub(super) fn try_lower(
             ctx,
             &recv_box,
             &user_args,
-            abi.rest,
-            abi.synthetic_arguments,
-            abi.user_rest,
-            false,
+            RestShape {
+                has_rest: abi.rest,
+                has_synthetic_arguments: abi.synthetic_arguments,
+                has_user_rest: abi.user_rest,
+                arguments_length_only: false,
+            },
             abi.params as usize,
             &undefined,
         );

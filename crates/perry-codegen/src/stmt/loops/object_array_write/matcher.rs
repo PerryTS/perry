@@ -257,9 +257,7 @@ pub(super) fn match_object_array_write_loop(
                     }
                     _ => return None,
                 };
-                let Some((last, head)) = while_body.split_last() else {
-                    return None;
-                };
+                let (last, head) = while_body.split_last()?;
                 if !matches!(
                     last,
                     Stmt::Expr(Expr::Update {

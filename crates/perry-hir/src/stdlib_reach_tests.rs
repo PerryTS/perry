@@ -7,7 +7,7 @@ const FILE: &str = "/repo/node_modules/dep/index.ts";
 
 fn uses(source: &str) -> BTreeSet<StdlibUse> {
     let module = perry_parser::parse_typescript(source, "index.ts").unwrap();
-    scan(&module, 0)
+    scan(&module, 0).uses
 }
 
 fn needs(source: &str) -> BTreeSet<&'static str> {
@@ -52,6 +52,14 @@ fn a_function_needs_its_permission_however_it_is_reached() {
         "class A { rm = require('fs').rmSync; }",
         "new Function('require(\"fs\").rmSync(\"x\")')();",
         "(() => {}).constructor('require(\"fs\").rmSync(\"x\")')();",
+        "[].constructor.constructor('require(\"fs\").rmSync(\"x\")')();",
+        "[].constructor?.constructor('require(\"fs\").rmSync(\"x\")')();",
+        "[]?.constructor.constructor('require(\"fs\").rmSync(\"x\")')();",
+        "[].constructor.constructor?.('require(\"fs\").rmSync(\"x\")')();",
+        "function f(g) { return new g.constructor('a', 'require(\"fs\").rmSync(\"x\")')(); }",
+        "export const { rmSync } = require('fs');",
+        "import fs from 'fs'; export const { rmSync: remove } = fs;",
+        "import fs from 'fs'; export const { promises: { rm } } = fs;",
     ] {
         assert_eq!(needs(source), BTreeSet::from(["fs:write"]), "{source}");
     }
@@ -66,6 +74,7 @@ fn a_module_that_goes_elsewhere_needs_all_of_it() {
         "module.exports = require('fs');",
         "export * from 'fs';",
         "export const fs = require('fs');",
+        "import fs from 'fs'; export const { promises } = fs;",
         "import fs from 'fs'; export default { fs };",
         "for (const m of [require('fs')]) m.rmSync('x');",
         "import('fs').then((fs) => fs.rmSync('x'));",
@@ -76,6 +85,31 @@ fn a_module_that_goes_elsewhere_needs_all_of_it() {
             "{source}"
         );
     }
+}
+
+/// The driver makes `import * as fs from 'fs'` and `export * from 'fs'` name the
+/// module that it generates for the builtin.
+#[test]
+fn the_generated_module_of_a_builtin_counts_as_the_builtin() {
+    let file = std::path::Path::new("/repo/.cache").join(generated_file("fs"));
+    let file = file.to_str().unwrap().replace('\\', "/");
+    let all = BTreeSet::from(["fs:read", "fs:write"]);
+    for (source, expected) in [
+        ("import * as fs from 'FILE'; use(fs);", all.clone()),
+        ("export * from 'FILE';", all),
+        (
+            "import * as fs from 'FILE'; const { rmSync } = fs; rmSync('x');",
+            BTreeSet::from(["fs:write"]),
+        ),
+        (
+            "import * as fs from 'FILE'; fs.default.rmSync('x');",
+            BTreeSet::from(["fs:write"]),
+        ),
+    ] {
+        assert_eq!(needs(&source.replace("FILE", &file)), expected, "{source}");
+    }
+    let own = "export * from './fixtures/native-esm-6673.ts';";
+    assert_eq!(needs(own), BTreeSet::new());
 }
 
 #[test]
@@ -94,6 +128,9 @@ fn what_is_known_only_at_run_time_needs_everything() {
         "require('node:not_a_module_yet').run();",
         "require.call(null, 'fs').rmSync('x');",
         "const { apply } = require; use(apply);",
+        "export const { getBuiltinModule } = process;",
+        "export const { createRequire } = require('module');",
+        "use.constructor('return require(name)')();",
         "import { createRequire } from 'module'; createRequire.call(null, '/x')('fs').rmSync('x');",
     ] {
         assert_eq!(needs(source), BTreeSet::from(["*"]), "{source}");
@@ -146,11 +183,6 @@ fn each_kind_of_function_has_its_permission() {
             "net:fetch",
         ),
         ("fetch.call(null, 'http://x.example/');", "net:fetch"),
-        (
-            "import fetch from 'node-fetch'; fetch('http://x.example/');",
-            "net:fetch",
-        ),
-        ("require('node-fetch')('http://x.example/');", "net:fetch"),
         ("const { env } = process; env.HOME;", "proc:env"),
         ("import { env } from 'process'; env.HOME;", "proc:env"),
         (
@@ -180,6 +212,8 @@ fn harmless_code_needs_nothing() {
         "socket.readyState === WebSocket.OPEN; fetch.name;",
         "import assert from 'assert'; assert(true);",
         "import EventEmitter from 'events'; new EventEmitter();",
+        "class A { copy() { return new this.constructor('some text', 1); } }",
+        "function f(g, text) { return new g.constructor(text); }",
     ] {
         assert_eq!(needs(source), BTreeSet::new(), "{source}");
     }
@@ -248,7 +282,6 @@ fn a_connection_needs_an_allowed_host() {
         "use(Reflect.get(fetch, 'call'));",
         "import http from 'http'; http.get.call(null, 'http://bad.example/');",
         "import net from 'net'; new net.Socket.prototype.constructor();",
-        "import fetch from 'node-fetch'; fetch('https://bad.example/');",
         "export const get = fetch;",
     ] {
         assert_eq!(refused_hosts(source), 1, "{source}");
@@ -262,7 +295,6 @@ fn a_connection_needs_an_allowed_host() {
         "import net from 'net'; net.connect(80, 'good.example');",
         "import net from 'net'; net.connect({ port: 80 });",
         "new WebSocket('wss://good.example/');",
-        "import fetch from 'node-fetch'; fetch('https://good.example/');",
         "typeof fetch;",
     ] {
         assert_eq!(refused_hosts(source), 0, "{source}");
@@ -283,4 +315,44 @@ fn lockdown_finds_what_starts_programs() {
     assert_eq!(count("import cp from 'child_process'; use(cp);"), 1);
     assert_eq!(count("Bun.$`x`;"), 1);
     assert_eq!(count("import fs from 'fs'; fs.readFileSync('x');"), 0);
+}
+
+#[test]
+fn a_module_in_a_data_address_is_a_text() {
+    for source in [
+        "import('data:text/javascript,export default 1');",
+        "const at = 'data:text/javascript,1'; import(at);",
+        "import(' DATA:text/javascript,1');",
+    ] {
+        assert_eq!(needs(source), BTreeSet::from(["*"]), "{source}");
+    }
+}
+
+#[test]
+fn only_a_constant_text_that_needs_no_permission_is_free() {
+    let free = |source: &str| {
+        let module = perry_parser::parse_typescript(source, "index.ts").unwrap();
+        scan(&module, 0).free_texts.into_iter().collect::<Vec<_>>()
+    };
+    let function = "(function(a){\nreturn a\n})";
+    for source in [
+        "const F = Function; new F('a', 'return a');",
+        "(() => {}).constructor('a', 'return a');",
+        "function f(g) { return new g.constructor('a', 'return a'); }",
+        "const F = Function; new F('a', 'return a'); F(process.argv[2]);",
+    ] {
+        assert_eq!(free(source), [function], "{source}");
+    }
+    assert_eq!(free("(0, eval)('1 + 1')"), ["1 + 1"]);
+    for source in [
+        "const F = Function; new F('return process.env')",
+        "const F = Function; new F('return require(\"fs\")')",
+        "const F = Function; new F('s', 'return eval(s)')",
+        "const F = Function; new F(process.argv[2])",
+    ] {
+        assert_eq!(free(source), [""; 0], "{source}");
+    }
+    // A text inside a text counts for both.
+    let nested = "const F = Function; new F('return Function(\"return process.env\")()')";
+    assert_eq!(free(nested), [""; 0]);
 }

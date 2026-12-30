@@ -1,4 +1,5 @@
 use super::*;
+use crate::fs::stats::StatFields;
 
 use crate::agent_state::fs;
 #[cfg(unix)]
@@ -344,18 +345,20 @@ pub(crate) fn fstat_stats_value(fd: i32, bigint: bool) -> Result<f64, crate::err
                 let (atime, mtime, ctime, birth) = metadata_times_ms(&meta);
                 Ok(unsafe {
                     build_stats_object(
-                        ft.is_file(),
-                        ft.is_dir(),
-                        ft.is_symlink(),
-                        meta.len(),
-                        mode,
-                        uid,
-                        gid,
-                        nlink,
-                        atime,
-                        mtime,
-                        ctime,
-                        birth,
+                        StatFields {
+                            is_file: ft.is_file(),
+                            is_dir: ft.is_dir(),
+                            is_symlink: ft.is_symlink(),
+                            size: meta.len(),
+                            mode,
+                            uid,
+                            gid,
+                            nlink,
+                            atime_ms: atime,
+                            mtime_ms: mtime,
+                            ctime_ms: ctime,
+                            birthtime_ms: birth,
+                        },
                         bigint,
                         Some(&meta),
                     )

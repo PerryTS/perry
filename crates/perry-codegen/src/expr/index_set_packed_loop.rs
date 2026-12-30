@@ -3,6 +3,7 @@
 //!
 //! Split out of `index_set.rs` to keep it under the 2,000-line file gate.
 
+use crate::expr::record_value::FactsRecord;
 use anyhow::Result;
 use perry_hir::Expr;
 
@@ -136,29 +137,31 @@ pub(super) fn lower_packed_f64_range_loop_index_set(
             Some(arr_id),
             "packed_f64_range_loop_store",
             &stored,
-            Some(BoundsState::Guarded {
-                guard_id: guard_id.to_string(),
-            }),
-            None,
-            Some(BufferAccessMode::CheckedNative),
-            None,
-            None,
-            None,
-            vec![
-                array_kind_fact(Some(arr_id), "consumed", "packed_f64", None),
-                raw_f64_layout_fact(Some(arr_id), "consumed", guard_id, None),
-            ],
-            Vec::new(),
-            false,
-            false,
-            {
-                let mut notes = vec![
-                    "rhs_numeric_guard=static_genuine_f64_proof".to_string(),
-                    "index_range=range_guarded_i32_window".to_string(),
-                    "storage_layout=raw_f64_or_hole_slots".to_string(),
-                ];
-                notes.extend(rhs_notes);
-                notes
+            FactsRecord {
+                bounds_state: Some(BoundsState::Guarded {
+                    guard_id: guard_id.to_string(),
+                }),
+                alias_state: None,
+                access_mode: Some(BufferAccessMode::CheckedNative),
+                materialization_reason: None,
+                scalar_conversion: None,
+                buffer_access: None,
+                extra_consumed_facts: vec![
+                    array_kind_fact(Some(arr_id), "consumed", "packed_f64", None),
+                    raw_f64_layout_fact(Some(arr_id), "consumed", guard_id, None),
+                ],
+                extra_rejected_facts: Vec::new(),
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: {
+                    let mut notes = vec![
+                        "rhs_numeric_guard=static_genuine_f64_proof".to_string(),
+                        "index_range=range_guarded_i32_window".to_string(),
+                        "storage_layout=raw_f64_or_hole_slots".to_string(),
+                    ];
+                    notes.extend(rhs_notes);
+                    notes
+                },
             },
         );
         let _ = side_exit_label;
@@ -204,25 +207,27 @@ pub(super) fn lower_packed_f64_range_loop_index_set(
             Some(arr_id),
             "packed_f64_range_loop_store_side_exit",
             &fallback,
-            Some(BoundsState::Unknown),
-            None,
-            Some(BufferAccessMode::DynamicFallback),
-            Some(MaterializationReason::RuntimeApi),
-            None,
-            None,
-            Vec::new(),
-            vec![raw_f64_layout_fact(
-                Some(arr_id),
-                "rejected",
-                "packed_f64_range_loop_store_value_check",
-                Some(MaterializationReason::RuntimeApi),
-            )],
-            false,
-            false,
-            vec![
-                "rhs_numeric_guard=inline_nanbox_tag_check".to_string(),
-                "store_guard_failure=side_exit_slow_restart".to_string(),
-            ],
+            FactsRecord {
+                bounds_state: Some(BoundsState::Unknown),
+                alias_state: None,
+                access_mode: Some(BufferAccessMode::DynamicFallback),
+                materialization_reason: Some(MaterializationReason::RuntimeApi),
+                scalar_conversion: None,
+                buffer_access: None,
+                extra_consumed_facts: Vec::new(),
+                extra_rejected_facts: vec![raw_f64_layout_fact(
+                    Some(arr_id),
+                    "rejected",
+                    "packed_f64_range_loop_store_value_check",
+                    Some(MaterializationReason::RuntimeApi),
+                )],
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: vec![
+                    "rhs_numeric_guard=inline_nanbox_tag_check".to_string(),
+                    "store_guard_failure=side_exit_slow_restart".to_string(),
+                ],
+            },
         );
     }
 
@@ -253,33 +258,44 @@ pub(super) fn lower_packed_f64_range_loop_index_set(
         Some(arr_id),
         "packed_f64_range_loop_store",
         &stored,
-        Some(BoundsState::Guarded {
-            guard_id: guard_id.to_string(),
-        }),
-        None,
-        Some(BufferAccessMode::CheckedNative),
-        None,
-        None,
-        None,
-        vec![
-            array_kind_fact(Some(arr_id), "consumed", "packed_f64", None),
-            raw_f64_layout_fact(Some(arr_id), "consumed", guard_id, None),
-        ],
-        Vec::new(),
-        false,
-        false,
-        {
-            let mut notes = vec![
-                "rhs_numeric_guard=inline_nanbox_tag_check".to_string(),
-                "store_guard_failure=side_exit_slow_restart".to_string(),
-                "index_range=range_guarded_i32_window".to_string(),
-                "storage_layout=raw_f64_or_hole_slots".to_string(),
-            ];
-            notes.extend(rhs_notes);
-            notes
+        FactsRecord {
+            bounds_state: Some(BoundsState::Guarded {
+                guard_id: guard_id.to_string(),
+            }),
+            alias_state: None,
+            access_mode: Some(BufferAccessMode::CheckedNative),
+            materialization_reason: None,
+            scalar_conversion: None,
+            buffer_access: None,
+            extra_consumed_facts: vec![
+                array_kind_fact(Some(arr_id), "consumed", "packed_f64", None),
+                raw_f64_layout_fact(Some(arr_id), "consumed", guard_id, None),
+            ],
+            extra_rejected_facts: Vec::new(),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: {
+                let mut notes = vec![
+                    "rhs_numeric_guard=inline_nanbox_tag_check".to_string(),
+                    "store_guard_failure=side_exit_slow_restart".to_string(),
+                    "index_range=range_guarded_i32_window".to_string(),
+                    "storage_layout=raw_f64_or_hole_slots".to_string(),
+                ];
+                notes.extend(rhs_notes);
+                notes
+            },
         },
     );
     Ok(val_double)
+}
+
+/// The guard the store runs under.
+#[derive(Clone, Copy)]
+pub(crate) struct PackedStoreMode<'a> {
+    pub(crate) guard_id: &'a str,
+    pub(crate) side_exit_label: &'a str,
+    pub(crate) array_kind: PackedNumericLoopKind,
+    pub(crate) allow_holes: bool,
 }
 
 pub(super) fn lower_packed_numeric_loop_index_set(
@@ -287,10 +303,12 @@ pub(super) fn lower_packed_numeric_loop_index_set(
     arr_id: u32,
     idx_i32: &str,
     value: &Expr,
-    guard_id: &str,
-    side_exit_label: &str,
-    array_kind: PackedNumericLoopKind,
-    allow_holes: bool,
+    PackedStoreMode {
+        guard_id,
+        side_exit_label,
+        array_kind,
+        allow_holes,
+    }: PackedStoreMode<'_>,
 ) -> Result<String> {
     if matches!(array_kind, PackedNumericLoopKind::F64) {
         // Both F64 fact kinds route to the inline-check store. The
@@ -373,39 +391,41 @@ pub(super) fn lower_packed_numeric_loop_index_set(
             Some(arr_id),
             array_kind.store_side_exit_consumer(),
             &fallback,
-            Some(BoundsState::Unknown),
-            None,
-            Some(BufferAccessMode::DynamicFallback),
-            Some(MaterializationReason::RuntimeApi),
-            None,
-            None,
-            Vec::new(),
-            vec![
-                array_kind_fact(
-                    Some(arr_id),
-                    "rejected",
-                    array_kind.array_kind_label(),
-                    Some(MaterializationReason::RuntimeApi),
-                ),
-                raw_f64_layout_fact(
-                    Some(arr_id),
-                    "rejected",
-                    array_kind.store_guard_detail(),
-                    Some(MaterializationReason::RuntimeApi),
-                ),
-                raw_f64_layout_fact(
-                    Some(arr_id),
-                    "invalidated",
-                    "runtime_api",
-                    Some(MaterializationReason::RuntimeApi),
-                ),
-            ],
-            false,
-            false,
-            vec![
-                "rhs_numeric_guard=side_exit_slow_restart".to_string(),
-                "store_guard_failure=side_exit_slow_restart".to_string(),
-            ],
+            FactsRecord {
+                bounds_state: Some(BoundsState::Unknown),
+                alias_state: None,
+                access_mode: Some(BufferAccessMode::DynamicFallback),
+                materialization_reason: Some(MaterializationReason::RuntimeApi),
+                scalar_conversion: None,
+                buffer_access: None,
+                extra_consumed_facts: Vec::new(),
+                extra_rejected_facts: vec![
+                    array_kind_fact(
+                        Some(arr_id),
+                        "rejected",
+                        array_kind.array_kind_label(),
+                        Some(MaterializationReason::RuntimeApi),
+                    ),
+                    raw_f64_layout_fact(
+                        Some(arr_id),
+                        "rejected",
+                        array_kind.store_guard_detail(),
+                        Some(MaterializationReason::RuntimeApi),
+                    ),
+                    raw_f64_layout_fact(
+                        Some(arr_id),
+                        "invalidated",
+                        "runtime_api",
+                        Some(MaterializationReason::RuntimeApi),
+                    ),
+                ],
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: vec![
+                    "rhs_numeric_guard=side_exit_slow_restart".to_string(),
+                    "store_guard_failure=side_exit_slow_restart".to_string(),
+                ],
+            },
         );
     }
 
@@ -457,42 +477,46 @@ pub(super) fn lower_packed_numeric_loop_index_set(
         Some(arr_id),
         array_kind.store_consumer(),
         &stored,
-        Some(BoundsState::Guarded {
-            guard_id: guard_id.to_string(),
-        }),
-        None,
-        Some(BufferAccessMode::CheckedNative),
-        None,
-        None,
-        None,
-        vec![
-            array_kind_fact(
-                Some(arr_id),
-                "consumed",
-                array_kind.array_kind_label(),
-                None,
-            ),
-            raw_f64_layout_fact(Some(arr_id), "consumed", guard_id, None),
-        ],
-        Vec::new(),
-        false,
-        false,
-        {
-            let mut notes = vec![
-                "rhs_numeric_guard=js_typed_feedback_numeric_array_index_set_guard".to_string(),
-                "array_reloaded_after_rhs=1".to_string(),
-                "array_reloaded_after_store_guard=1".to_string(),
-                "store_guard_failure=side_exit_slow_restart".to_string(),
-                "index_range=nonnegative_i32".to_string(),
-                "length_range=guarded_i32".to_string(),
-                format!("storage_layout={}", array_kind.array_kind_label()),
-            ];
-            if matches!(array_kind, PackedNumericLoopKind::F64) {
-                notes.push("raw_f64_canonicalized=js_array_numeric_value_to_raw_f64".to_string());
-                notes.push("array_reloaded_after_canonicalization=1".to_string());
-            }
-            notes.extend(rhs_notes);
-            notes
+        FactsRecord {
+            bounds_state: Some(BoundsState::Guarded {
+                guard_id: guard_id.to_string(),
+            }),
+            alias_state: None,
+            access_mode: Some(BufferAccessMode::CheckedNative),
+            materialization_reason: None,
+            scalar_conversion: None,
+            buffer_access: None,
+            extra_consumed_facts: vec![
+                array_kind_fact(
+                    Some(arr_id),
+                    "consumed",
+                    array_kind.array_kind_label(),
+                    None,
+                ),
+                raw_f64_layout_fact(Some(arr_id), "consumed", guard_id, None),
+            ],
+            extra_rejected_facts: Vec::new(),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: {
+                let mut notes = vec![
+                    "rhs_numeric_guard=js_typed_feedback_numeric_array_index_set_guard".to_string(),
+                    "array_reloaded_after_rhs=1".to_string(),
+                    "array_reloaded_after_store_guard=1".to_string(),
+                    "store_guard_failure=side_exit_slow_restart".to_string(),
+                    "index_range=nonnegative_i32".to_string(),
+                    "length_range=guarded_i32".to_string(),
+                    format!("storage_layout={}", array_kind.array_kind_label()),
+                ];
+                if matches!(array_kind, PackedNumericLoopKind::F64) {
+                    notes.push(
+                        "raw_f64_canonicalized=js_array_numeric_value_to_raw_f64".to_string(),
+                    );
+                    notes.push("array_reloaded_after_canonicalization=1".to_string());
+                }
+                notes.extend(rhs_notes);
+                notes
+            },
         },
     );
     ctx.current_block = merge_idx;

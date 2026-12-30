@@ -63,7 +63,7 @@ pub fn connects(module: &str, member: &str) -> bool {
             member,
             "fetch" | "WebSocket" | "EventSource" | "WebTransport" | "XMLHttpRequest" | WHOLE
         ),
-        "node-fetch" | "fetch" => true,
+        "fetch" => true,
         "http" | "https" => matches!(
             member,
             "get" | "request" | "ClientRequest" | "WebSocket" | WHOLE
@@ -91,9 +91,18 @@ enum Value {
     LoaderMaker,
 }
 
+/// What [`scan`] finds in a module.
+#[derive(Default)]
+pub struct Scanned {
+    pub uses: BTreeSet<StdlibUse>,
+    /// The constant program texts that need no permission, as
+    /// `dynamic_code::constant_source` writes them.
+    pub free_texts: BTreeSet<String>,
+}
+
 /// The uses of `module`. The lines up to `wrapper_lines` are the CommonJS
 /// wrapper's: what they bind is followed, and they use nothing themselves.
-pub fn scan(module: &ast::Module, wrapper_lines: u32) -> BTreeSet<StdlibUse> {
+pub fn scan(module: &ast::Module, wrapper_lines: u32) -> Scanned {
     let mut uses = BTreeSet::new();
     scan_into(module, wrapper_lines, &mut uses);
     let texts = crate::eval_refusal::texts(module);
@@ -104,12 +113,18 @@ pub fn scan(module: &ast::Module, wrapper_lines: u32) -> BTreeSet<StdlibUse> {
             target: Some(Target::Computed),
         });
     }
+    let mut free_texts = BTreeSet::new();
     for source in texts.constant {
         if let Ok(body) = perry_parser::parse_typescript(&source, "<constant text>.cjs") {
-            scan_into(&body, 0, &mut uses);
+            // With the texts inside this one.
+            let mut taken = scan(&body, 0).uses;
+            if crate::capability::needs_none(&taken) {
+                free_texts.insert(source);
+            }
+            uses.append(&mut taken);
         }
     }
-    uses
+    Scanned { uses, free_texts }
 }
 
 fn scan_into(module: &ast::Module, wrapper_lines: u32, uses: &mut BTreeSet<StdlibUse>) {
@@ -132,7 +147,33 @@ fn scan_into(module: &ast::Module, wrapper_lines: u32, uses: &mut BTreeSet<Stdli
     });
 }
 
+/// Where the driver puts the modules that it generates.
+const GENERATED: &str = "synthetic-modules";
+
+/// The file that the driver generates for the builtin `module`, below its cache
+/// directory. A namespace import and `export *` of the builtin read this file.
+pub fn generated_file(module: &str) -> std::path::PathBuf {
+    let hex: String = module.bytes().map(|byte| format!("{byte:02x}")).collect();
+    std::path::Path::new(GENERATED).join(format!("native-esm-{hex}.ts"))
+}
+
+/// The builtin of a [`generated_file`].
+fn generated_for(specifier: &str) -> Option<String> {
+    let mut parts = specifier.rsplit(['/', '\\']);
+    let name = parts.next()?;
+    let hex = name.strip_prefix("native-esm-")?.strip_suffix(".ts")?;
+    if parts.next() != Some(GENERATED) {
+        return None;
+    }
+    let bytes = (0..hex.len()).step_by(2);
+    let bytes = bytes.map(|at| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok());
+    String::from_utf8(bytes.collect::<Option<_>>()?).ok()
+}
+
 fn native_module(specifier: &str) -> Option<String> {
+    if let Some(module) = generated_for(specifier) {
+        return Some(module);
+    }
     let name = specifier.strip_prefix("node:").unwrap_or(specifier);
     let known = name != specifier
         || name.starts_with("bun:")
@@ -561,6 +602,27 @@ impl Uses<'_> {
         }
     }
 
+    /// Every name that `pattern` binds is read elsewhere.
+    fn escape_bound(&mut self, pattern: &ast::Pat) {
+        match pattern {
+            ast::Pat::Ident(name) => self.escape(self.names.bound(&name.to_id()), name.span),
+            ast::Pat::Assign(assign) => self.escape_bound(&assign.left),
+            ast::Pat::Object(object) => {
+                for prop in &object.props {
+                    match prop {
+                        ast::ObjectPatProp::KeyValue(prop) => self.escape_bound(&prop.value),
+                        ast::ObjectPatProp::Assign(name) => {
+                            self.escape(self.names.bound(&name.key.to_id()), name.key.span);
+                        }
+                        // `pattern` counts the whole source for these.
+                        ast::ObjectPatProp::Rest(_) => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// An expression whose value goes to a place that [`Names`] follows: what
     /// it reads counts, and a module, loader or connecting function does not
     /// escape.
@@ -676,7 +738,9 @@ impl Uses<'_> {
 
     fn load(&mut self, args: &[ast::ExprOrSpread], span: Span) {
         let name = args.first().filter(|arg| arg.spread.is_none());
-        if name.is_none_or(|name| self.names.text(&name.expr).is_none()) {
+        // The text of a module is in a `data:` address.
+        let runs_text = |name: String| name.trim_start().to_lowercase().starts_with("data:");
+        if name.is_none_or(|name| self.names.text(&name.expr).is_none_or(runs_text)) {
             self.add(COMPUTED, WHOLE, None, span);
         }
         args.visit_with(self);
@@ -693,7 +757,7 @@ impl Uses<'_> {
                     let target = self.target(module, member, args);
                     self.add(module, member, Some(target), span);
                 }
-                // `fetch(url)` of `import fetch from "node-fetch"`.
+                // `fetch(url)` of `import fetch from "fetch"`.
                 Value::Module(module) => {
                     let target =
                         connects(module, "default").then(|| self.target(module, "default", args));
@@ -777,7 +841,7 @@ impl Uses<'_> {
                     _ => Target::Computed,
                 }
             }
-            (GLOBAL | "node-fetch" | "fetch" | "http" | "https" | "http2", _) => {
+            (GLOBAL | "fetch" | "http" | "https" | "http2", _) => {
                 // The options of `http.get(url, options)` win over the URL.
                 let overrides = |options: &ast::Expr| match peel(options) {
                     ast::Expr::Arrow(_) | ast::Expr::Fn(_) => false,
@@ -1019,9 +1083,7 @@ impl Visit for Uses<'_> {
         // Another module reads the binding.
         if let ast::Decl::Var(declaration) = &export.decl {
             for declarator in &declaration.decls {
-                if let ast::Pat::Ident(name) = &declarator.name {
-                    self.escape(self.names.bound(&name.to_id()), name.span);
-                }
+                self.escape_bound(&declarator.name);
             }
         }
         export.visit_children_with(self);

@@ -1761,7 +1761,7 @@ use stub_symbols::strip_members_present_in_reference;
 /// `ld64.lld: duplicate symbol`. Localize those shims in the stdlib copy.
 /// No-op (clone) on every other target; a strip failure is non-fatal and
 /// falls back to the original archive.
-pub(super) fn dedup_stdlib_for_tier3(_target: Option<&str>, stdlib: &PathBuf) -> PathBuf {
+pub(super) fn dedup_stdlib_for_tier3(_target: Option<&str>, stdlib: &Path) -> PathBuf {
     // perry-stdlib is kept WHOLE on tier-3 and is the authoritative provider of
     // std/core/alloc + the allocator/panic shims. It is earliest on the link
     // line, so its std symbols win first-definition and stop ld64 from pulling
@@ -1772,7 +1772,7 @@ pub(super) fn dedup_stdlib_for_tier3(_target: Option<&str>, stdlib: &PathBuf) ->
     // [`dedup_native_lib_for_tier3`] localizes the native lib's allocator shims.
     // (Localizing the allocator *here* would leave no global allocator once the
     // runtime copy is stripped, producing undefined-symbol errors.)
-    stdlib.clone()
+    stdlib.to_path_buf()
 }
 
 /// Tier-3 (tvOS/watchOS) dedup for perry-runtime against perry-stdlib.

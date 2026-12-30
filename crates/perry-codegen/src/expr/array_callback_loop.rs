@@ -182,7 +182,17 @@ fn lower(
             method.accumulates(),
             |ctx, acc| {
                 let value = emit_loop(
-                    ctx, group, acc, method, callback, arr_idx, cb_idx, init_idx, arrow,
+                    ctx,
+                    group,
+                    acc,
+                    method,
+                    callback,
+                    LoopRoots {
+                        arr_idx,
+                        cb_idx,
+                        init_idx,
+                    },
+                    arrow,
                 )?;
                 out.set(value).expect("built once");
                 Ok(())
@@ -192,15 +202,25 @@ fn lower(
     })
 }
 
+/// The rooted operands of the loop.
+#[derive(Clone, Copy)]
+pub(crate) struct LoopRoots {
+    pub(crate) arr_idx: usize,
+    pub(crate) cb_idx: Option<usize>,
+    pub(crate) init_idx: Option<usize>,
+}
+
 fn emit_loop<'a>(
     ctx: &mut FnCtx<'_>,
     group: &mut RootedGroup<'a>,
     acc: &mut RootedAcc,
     method: Method,
     callback: &'a Expr,
-    arr_idx: usize,
-    cb_idx: Option<usize>,
-    init_idx: Option<usize>,
+    LoopRoots {
+        arr_idx,
+        cb_idx,
+        init_idx,
+    }: LoopRoots,
     arrow: &InlineCallback,
 ) -> Result<String> {
     let arr_box = group.reread(ctx, arr_idx)?;

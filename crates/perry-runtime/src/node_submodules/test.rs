@@ -726,9 +726,7 @@ fn prepare_mock_state_restore(state: &mut MockState) -> MockRestoreTarget {
 fn restore_mock_state(id: i64) {
     let restore = MOCK_STATES.with(|states| {
         let mut states = states.borrow_mut();
-        let Some(state) = states.iter_mut().find(|state| state.id == id) else {
-            return None;
-        };
+        let state = states.iter_mut().find(|state| state.id == id)?;
         Some(prepare_mock_state_restore(state))
     });
     match restore {
@@ -1428,8 +1426,20 @@ fn record_test_context_assertion() {
     CURRENT_ASSERT_COUNT.with(|count| count.set(count.get() + 1));
 }
 
+/// The message of a comparison: a missing argument arrives as `undefined` here.
+fn comparison_message(message: f64) -> f64 {
+    if message.to_bits() == crate::value::TAG_UNDEFINED {
+        f64::from_bits(crate::value::TAG_HOLE)
+    } else {
+        message
+    }
+}
+
 macro_rules! test_context_assertion3 {
     ($name:ident, $assertion:path) => {
+        test_context_assertion3!($name, $assertion, comparison_message);
+    };
+    ($name:ident, $assertion:path, $message:path) => {
         extern "C" fn $name(
             _closure: *const ClosureHeader,
             _this: crate::closure::JsThis,
@@ -1438,7 +1448,7 @@ macro_rules! test_context_assertion3 {
             message: f64,
         ) -> f64 {
             record_test_context_assertion();
-            $assertion(actual, expected, message)
+            $assertion(actual, expected, $message(message))
         }
     };
 }
@@ -1457,11 +1467,13 @@ test_context_assertion3!(
 );
 test_context_assertion3!(
     test_context_assert_does_not_reject,
-    crate::object::js_assert_does_not_reject
+    crate::object::js_assert_does_not_reject,
+    std::convert::identity
 );
 test_context_assertion3!(
     test_context_assert_does_not_throw,
-    crate::object::js_assert_does_not_throw
+    crate::object::js_assert_does_not_throw,
+    std::convert::identity
 );
 test_context_assertion3!(test_context_assert_equal, crate::object::js_assert_equal);
 test_context_assertion3!(test_context_assert_match, crate::object::js_assert_match);
@@ -1475,13 +1487,18 @@ test_context_assertion3!(
 );
 test_context_assertion3!(
     test_context_assert_rejects,
-    crate::object::js_assert_rejects
+    crate::object::js_assert_rejects,
+    std::convert::identity
 );
 test_context_assertion3!(
     test_context_assert_strict_equal,
     crate::object::js_assert_strict_equal
 );
-test_context_assertion3!(test_context_assert_throws, crate::object::js_assert_throws);
+test_context_assertion3!(
+    test_context_assert_throws,
+    crate::object::js_assert_throws,
+    std::convert::identity
+);
 
 crate::fn_info!(#[realm(throws = passes(3))] declare
 extern "C" fn test_context_assert_ok(

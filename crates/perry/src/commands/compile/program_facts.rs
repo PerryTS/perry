@@ -3,7 +3,7 @@
 //! and hand each module's codegen its view (facts + contract claims).
 //!
 //! Knobs (all keyed into the object cache through the view):
-//! - `PERRY_PROGRAM_FACTS=0` turns the pass off (every fact off);
+//! - `--facts off` turns the pass off (every fact off);
 //! - `PERRY_FACTS_DUMP=<path>` writes the facts dump (and `<path>.rel`, the
 //!   constraint relations for `tests/integration/facts/wpfacts_recompute.py`, when
 //!   `PERRY_FACTS_RELATIONS=1`);
@@ -38,8 +38,7 @@
 //! - `PERRY_FACTS_ONLY=1`: stop after writing the dump (analysis-only runs);
 //! - The facts are solved over the whole program (decision 251: one solve
 //!   over every module, where a body contributes once the program can run
-//!   it, decision 225); owner decision 2026-11-03. The per-unit mode
-//!   (`PERRY_FACTS_UNITS`) is retired; a set variable is ignored.
+//!   it, decision 225); owner decision 2026-11-03.
 //!
 //! Interpreted code (`new Function`, `eval`, `vm`) is no program-wide kill
 //! (decision 150): the analysis models the values it is handed as the ⊤
@@ -264,7 +263,7 @@ pub(crate) fn export_sources(ctx: &super::CompilationContext) -> perry_wpfacts::
 /// must run a requested seed diagnostic.
 pub(super) fn configure(args: &mut super::types::CompileArgs) -> anyhow::Result<()> {
     use super::types::FactsMode;
-    let mode = match args.facts {
+    let mode = match args.speed.facts {
         Some(mode) => Some(mode),
         None => match std::env::var("PERRY_FACTS_MODE").as_deref() {
             Ok("dev") => Some(FactsMode::Dev),
@@ -275,47 +274,25 @@ pub(super) fn configure(args: &mut super::types::CompileArgs) -> anyhow::Result<
         },
     };
     let dev = mode == Some(FactsMode::Dev);
-    if !dev && (args.facts_stop_at.is_some() || args.facts_list_unknown) {
+    if !dev && (args.compiler.facts_stop_at.is_some() || args.compiler.facts_list_unknown) {
         anyhow::bail!("--facts-stop-at and --facts-list-unknown need --facts dev");
     }
-    if dev && args.facts_budget.is_some() {
+    if dev && args.speed.facts_budget.is_some() {
         anyhow::bail!("--facts dev has no budget. Leave out --facts-budget.");
     }
-    if dev && args.facts_memory.is_some() {
+    if dev && args.speed.facts_memory.is_some() {
         anyhow::bail!("--facts dev has no memory limit. Leave out --facts-memory.");
     }
-    if let Some(mode) = mode {
-        // Set process knobs before starting compilation workers, like the
-        // other session knobs. The CLI takes precedence over inherited flags.
-        unsafe {
-            std::env::set_var(
-                "PERRY_PROGRAM_FACTS",
-                if mode == FactsMode::Off { "0" } else { "1" },
-            );
-            if args.facts.is_some()
-                || !dev
-                || args.facts_list_unknown
-                || args.facts_stop_at.is_some()
-            {
-                std::env::remove_var("PERRY_FACTS_STOP_AT_UNKNOWN");
-                std::env::remove_var("PERRY_FACTS_UNKNOWN_SEEDS");
-            }
-        }
-    }
-    let seed = std::env::var("PERRY_FACTS_STOP_AT_UNKNOWN")
-        .ok()
-        .filter(|v| !v.is_empty());
-    let list =
-        args.facts_list_unknown || std::env::var("PERRY_FACTS_UNKNOWN_SEEDS").as_deref() == Ok("1");
-    if dev || seed.is_some() || list {
-        if args.facts_budget.is_some() {
-            anyhow::bail!("unknown-value diagnostics have no budget. Leave out --facts-budget.");
-        }
-        if args.facts_memory.is_some() {
-            anyhow::bail!(
-                "unknown-value diagnostics have no memory limit. Leave out --facts-memory."
-            );
-        }
+    let mut settings = perry_hir::compile_settings::get();
+    settings.no_program_facts = mode == Some(FactsMode::Off);
+    settings.facts_list_unknown = dev && args.compiler.facts_list_unknown;
+    settings.facts_stop_at = if dev && !args.compiler.facts_list_unknown {
+        args.compiler.facts_stop_at.unwrap_or(1)
+    } else {
+        0
+    };
+    perry_hir::compile_settings::set(settings);
+    if dev {
         args.no_cache = true;
         unsafe {
             std::env::set_var("PERRY_FACTS_MAX_WORK", "0");
@@ -323,25 +300,21 @@ pub(super) fn configure(args: &mut super::types::CompileArgs) -> anyhow::Result<
             std::env::remove_var("PERRY_DYNAMIC_REACH_MAX_WORK");
             std::env::remove_var("PERRY_FACTS_MAX_PTS");
             std::env::set_var(facts_memory::TIME_VARIABLE, "0");
-            if list {
-                std::env::set_var("PERRY_FACTS_UNKNOWN_SEEDS", "1");
-            }
-            if !list || seed.is_some() {
-                let n = seed.unwrap_or_else(|| args.facts_stop_at.unwrap_or(1).to_string());
-                std::env::set_var("PERRY_FACTS_STOP_AT_UNKNOWN", &n);
-                eprintln!("perry: dev mode: stopping at unknown value #{n} (exit 88).");
-            } else {
-                eprintln!("perry: dev mode: listing unknown values in discovery order.");
-            }
+        }
+        if settings.facts_list_unknown {
+            eprintln!("perry: dev mode: listing unknown values in discovery order.");
+        } else {
+            let n = settings.facts_stop_at;
+            eprintln!("perry: dev mode: stopping at unknown value #{n} (exit 88).");
         }
     }
-    if let Some(budget) = args.facts_budget.as_deref() {
+    if let Some(budget) = args.speed.facts_budget.as_deref() {
         let units = parse_budget(budget).ok_or_else(|| {
             anyhow::anyhow!("--facts-budget {budget}: expected a number of work units or unlimited")
         })?;
         unsafe { std::env::set_var("PERRY_FACTS_MAX_WORK", units.to_string()) };
     }
-    if let Some(memory) = args.facts_memory.as_deref() {
+    if let Some(memory) = args.speed.facts_memory.as_deref() {
         if facts_memory::parse(memory).is_none() {
             anyhow::bail!("--facts-memory {memory}: expected a number of gigabytes or unlimited");
         }
@@ -565,21 +538,24 @@ fn pass_settings(stage: Stage, dynamic_code: bool) -> perry_wpfacts::FactsConfig
 }
 
 pub(crate) fn run(
-    modules: &perry_hir::ModuleMap,
-    export_sources: perry_wpfacts::ExportSources,
-    dynamic_code: bool,
-    data_url_import: bool,
-    dynamic_code_reach: &perry_hir::dynamic_code::DynamicCodeReach,
+    program: ProgramInputs<'_>,
     wrapped: &std::collections::HashMap<PathBuf, super::types::CjsWrapDebugSource>,
-    roots: Vec<String>,
-    cache_dir: &Path,
     activation: Option<perry_wpfacts::Activation>,
-    native_externs: perry_wpfacts::NativeExterns,
-    node_addons: bool,
     host: Option<&'static perry_wpfacts::host::HostTable>,
-    target: Option<&str>,
 ) -> anyhow::Result<Option<Arc<perry_wpfacts::ProgramFacts>>> {
-    if !perry_wpfacts::enabled_from_env() {
+    let ProgramInputs {
+        modules,
+        export_sources,
+        dynamic_code,
+        data_url_import,
+        dynamic_code_reach,
+        roots,
+        node_addons,
+        native_externs,
+        cache_dir,
+        target,
+    } = program;
+    if !perry_wpfacts::enabled() {
         return Ok(None);
     }
     let started = std::time::Instant::now();
@@ -1778,6 +1754,38 @@ fn elision_for(
             e.dedup();
         }
     }
+    // R-PROTO-CALL: the calls that run one function expression stored on a
+    // prototype object. Every record at the offset must name the same body, one
+    // of this module.
+    if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
+        let mut refused: std::collections::BTreeSet<(u32, String)> = Default::default();
+        for s in pf
+            .sites
+            .iter()
+            .filter(|s| s.module as usize == module && s.is_call)
+        {
+            let at = (s.byte_offset, s.key.clone());
+            if refused.contains(&at) {
+                continue;
+            }
+            let body = s
+                .proto_body
+                .as_ref()
+                .and_then(|b| bodies(std::slice::from_ref(b)).pop());
+            let nullable = s.receiver_prims != 0;
+            let rows = out.proto_calls.rows_mut();
+            match (body, rows.get_mut(&at)) {
+                (Some(b), None) => {
+                    rows.insert(at, (b, nullable));
+                }
+                (Some(b), Some((have, n))) if *have == b => *n |= nullable,
+                _ => {
+                    rows.remove(&at);
+                    refused.insert(at);
+                }
+            }
+        }
+    }
     // The method calls closed over declared methods; a record proving less
     // leaves its offset out.
     if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
@@ -2017,6 +2025,20 @@ mod stable_dump_tests {
 #[path = "program_facts/outlined_tests.rs"]
 mod outlined_tests;
 
+/// The program as the analysis passes see it.
+pub(crate) struct ProgramInputs<'a> {
+    pub(crate) modules: &'a perry_hir::ModuleMap,
+    pub(crate) export_sources: perry_wpfacts::ExportSources,
+    pub(crate) dynamic_code: bool,
+    pub(crate) data_url_import: bool,
+    pub(crate) dynamic_code_reach: &'a perry_hir::dynamic_code::DynamicCodeReach,
+    pub(crate) roots: Vec<String>,
+    pub(crate) node_addons: bool,
+    pub(crate) native_externs: perry_wpfacts::NativeExterns,
+    pub(crate) cache_dir: &'a Path,
+    pub(crate) target: Option<&'a str>,
+}
+
 /// Borrow ordinary modules; reconstruct only outlined module entries.
 /// Dead-code elimination (`dynamic_reach`): the dynamic `import()` /
 /// `require(expr)` specifiers a body that can run holds, by the whole
@@ -2026,18 +2048,21 @@ mod outlined_tests;
 /// Activation`): dynamic reach reads its live `import()` sites, the facts
 /// take it over (`run`). `None` with the facts off.
 pub(crate) fn activation(
-    modules: &perry_hir::ModuleMap,
-    export_sources: perry_wpfacts::ExportSources,
-    dynamic_code: bool,
-    data_url_import: bool,
-    dynamic_code_reach: &perry_hir::dynamic_code::DynamicCodeReach,
-    roots: Vec<String>,
-    node_addons: bool,
-    native_externs: perry_wpfacts::NativeExterns,
-    cache_dir: &Path,
-    target: Option<&str>,
+    program: ProgramInputs<'_>,
 ) -> anyhow::Result<Option<perry_wpfacts::Activation>> {
-    if !perry_wpfacts::enabled_from_env() {
+    let ProgramInputs {
+        modules,
+        export_sources,
+        dynamic_code,
+        data_url_import,
+        dynamic_code_reach,
+        roots,
+        node_addons,
+        native_externs,
+        cache_dir,
+        target,
+    } = program;
+    if !perry_wpfacts::enabled() {
         return Ok(None);
     }
     let flags = format!("{dynamic_code} {data_url_import} {node_addons}");

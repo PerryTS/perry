@@ -4,9 +4,13 @@
 // is meaningful — Perry now reads the .env file and merges `KEY=value` pairs
 // into `process.env`, matching Node 20.12+.
 
-import { writeFileSync, unlinkSync } from "node:fs";
+import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const path = "/tmp/.env_perry_2135";
+const tempDir = mkdtempSync(join(tmpdir(), "perry_load_env_file-"));
+process.on("exit", () => rmSync(tempDir, { recursive: true, force: true }));
+const path = tempDir + "/.env";
 writeFileSync(
     path,
     "# a comment\n" +

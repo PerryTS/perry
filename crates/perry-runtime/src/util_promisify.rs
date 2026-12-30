@@ -780,9 +780,7 @@ fn callable_then_field(value: f64) -> Option<f64> {
     // memory, SIGSEGV on Linux (masked on macOS by its ~2 TB heap floor).
     // `try_read_gc_header` classifies by band first and only then reads the
     // header.
-    let Some(gc_header) = (unsafe { crate::value::addr_class::try_read_gc_header(addr) }) else {
-        return None;
-    };
+    let gc_header = (unsafe { crate::value::addr_class::try_read_gc_header(addr) })?;
     if crate::gc_type_is_not_object!(gc_header.obj_type) {
         return None;
     }

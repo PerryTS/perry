@@ -28,11 +28,8 @@ pub(super) unsafe fn define_declared_class_accessor(
     name: &str,
     descriptor: &DescView<'_>,
 ) -> Option<bool> {
-    let Some((acc, enumerable, configurable)) =
-        crate::object::class_value::class_static_own_accessor(class_id, name)
-    else {
-        return None;
-    };
+    let (acc, enumerable, configurable) =
+        crate::object::class_value::class_static_own_accessor(class_id, name)?;
     // The per-field reads below allocate a field-name string (and may run a
     // user getter on a non-plain descriptor), so the descriptor is re-read from
     // its root at every use.

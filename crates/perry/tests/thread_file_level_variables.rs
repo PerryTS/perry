@@ -20,9 +20,13 @@ function any(f: any, i: number): any { return i > 5 ? parseInt : f; }
 "#;
 
 fn compile(source: &str, lib: Option<&str>) -> (tempfile::TempDir, PathBuf, Output) {
+    compile_text(&format!("{HEAD}{source}"), lib)
+}
+
+fn compile_text(text: &str, lib: Option<&str>) -> (tempfile::TempDir, PathBuf, Output) {
     let dir = tempfile::tempdir().expect("tempdir");
     let entry = dir.path().join("main.ts");
-    std::fs::write(&entry, format!("{HEAD}{source}")).unwrap();
+    std::fs::write(&entry, text).unwrap();
     if let Some(lib) = lib {
         std::fs::write(dir.path().join("lib.ts"), lib).unwrap();
     }
@@ -30,6 +34,7 @@ fn compile(source: &str, lib: Option<&str>) -> (tempfile::TempDir, PathBuf, Outp
     let out = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_perry")))
         .current_dir(dir.path())
         .env("PERRY_NO_CACHE", "1")
+        .env("PERRY_KEEP_SYMBOLS", "1")
         .args(["compile", "--no-auto-optimize"])
         .arg(&entry)
         .arg("-o")
@@ -380,6 +385,59 @@ run(async () => (await spawn(() => all())) + ' ' + (await spawn(() => any(all, 1
     );
 }
 
+/// The body of a file with a top-level await is a function that stores into
+/// the file's variables; their one initialization counts as such.
+#[test]
+fn variables_of_a_file_with_a_top_level_await() {
+    runs(
+        "await null;
+const N = 4, S = 'a ' + 'string', B = 12345678901234567890n;
+let later = 1; later = 5;
+const sab = new SharedArrayBuffer(4);
+function all() { return [N, S, B, later].join('|'); }
+await null;
+const late = 'late ' + 'string';
+await spawn(() => Atomics.add(new Int32Array(sab), 0, 3));
+run(async () => (await spawn(() => all() + late)) + ' ' + (await spawn(() => any(all, 1)())), () => new Int32Array(sab)[0]);",
+        None,
+        &[
+            "resolved 4|a string|12345678901234567890|5late string 4|a string|12345678901234567890|5",
+            "main 3",
+        ],
+    );
+    runs(
+        "await null;
+var unset: any; var sometimes: any;
+if (process.argv.length > 90) sometimes = { n: 1 };
+function get() { return String(unset) + (sometimes === undefined ? 10 : sometimes.n); }
+run(() => spawn(() => get()), () => unset);",
+        None,
+        &["resolved undefined10"],
+    );
+    refused(
+        "await null;
+const list: any[] = [];
+await spawn(() => list.push(1));",
+        None,
+        &["`list`"],
+    );
+    refused(
+        "await null;
+const list: any[] = [];
+function add() { return list.push(1); }
+await spawn(() => add());",
+        None,
+        &["function `add` uses file-level variable `list`"],
+    );
+    runs(
+        "await null;
+const list: any[] = []; function add() { list.push({ w: 1 }); return list.length; }
+run(() => spawn(() => any(add, 1)()), () => list);",
+        None,
+        &["rejected true", "'list'", "main []"],
+    );
+}
+
 // ── A program that also starts Workers ───────────────────────────────────────
 
 /// There every agent has its own file-level variables, and a thread runs no
@@ -446,7 +504,152 @@ function go() {
 }
 go();",
         None,
-        &["rejected true", "main 3"],
+        &[
+            "rejected true perry/thread: a worker cannot read a variable that a class captured",
+            "The class was evaluated more than once",
+            "main 3",
+        ],
+    );
+}
+
+#[test]
+fn a_class_of_a_function_keeps_its_static_members() {
+    runs(
+        "async function main(n = 4) {
+  class B { static b = n; static hi() { return 'hi' + n; } }
+  class S extends B { static #p = n + 1; static o = { a: [1] }; static name = 'own';
+    static get g() { return S.#p; } static #q() { return this.#p; } static q() { return this.#q(); }
+    static s() { return super.hi(); } v = n; m() { return this.v + 1; } }
+  await 0;
+  run(() => spawn(() => { const i = new S();
+    return [S.g, S.q(), S.o.a, S.b, S.hi(), S.s(), S.name, i.m(), i instanceof B, i.constructor === S].join(); }), () => S.g);
+  const made = [1, 2].map((v) => { class K { static v = v; static k() { return this.v; } } return K; });
+  run(() => spawn(() => made.map((K) => K.v + K.k()).join()), () => made.length);
+  run(() => spawn(() => S), () => 0);
+}
+main();",
+        None,
+        &[
+            "resolved 5,5,1,4,hi4,hi4,own,5,true,true",
+            "resolved 2,4",
+            "rejected true Cannot transfer a class that a function declares",
+        ],
+    );
+}
+
+#[test]
+fn a_static_field_is_read_by_name() {
+    runs(
+        "class T { static z = 1; static s = 'text'; static o: any = { n: 1 }; static m() { return 2; } }
+class U extends T {}
+class V { static first = 1; static second = 2; static alpha = 3; }
+function go() {
+  const C: any = T, D: any = V;
+  run(() => spawn(() => [C.z, C.s, C.m(), (U as any).z, Object.keys(D)].join()), () => T.z);
+  run(() => spawn(() => { C.z = 5; return C.z; }), () => T.z);
+  run(() => spawn(() => C), () => 0);
+  run(() => spawn(() => C.o.n), () => T.o.n);
+  console.log('ends');
+}
+go();",
+        None,
+        &[
+            "resolved 1,text,2,1,first,second,alpha",
+            "resolved 5",
+            "held by static field 'T.o'",
+            "ends",
+        ],
+    );
+}
+
+/// Every program makes classes, so the class code reaches the thread copy only
+/// through a slot that a worker fills.
+#[cfg(unix)]
+#[test]
+fn a_program_without_threads_does_not_carry_the_thread_copy() {
+    let class = "class C { static s = { a: 1 }; }\nconst k: any = C;\nconsole.log(k['s'].a);\n";
+    let threads = "run(() => spawn(() => 1), () => 1);\n";
+    for (text, carries) in [
+        (class.to_string(), false),
+        (format!("{HEAD}{class}{threads}"), true),
+    ] {
+        let (_dir, exe, out) = compile_text(&text, None);
+        assert!(
+            out.status.success(),
+            "compile failed\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let nm = Command::new("nm").arg(&exe).output().expect("run nm");
+        assert!(nm.status.success());
+        let symbols = String::from_utf8_lossy(&nm.stdout);
+        assert_eq!(symbols.contains("clone_write"), carries, "{text}");
+    }
+}
+
+#[test]
+fn a_class_with_a_computed_member_of_a_function_is_refused() {
+    runs(
+        "function make(k: string) { return class { static z = 1; [k]() { return 1; } }; }
+function go() { const A = make('a'), B = make('b');
+  try { spawn(() => [A.z, B.z]); console.log('ran'); } catch (e: any) { console.log(e.message); } }
+go();",
+        None,
+        &["Cannot transfer a class with a computed member name"],
+    );
+}
+
+/// Never the member that the program replaced or deleted.
+#[test]
+fn a_class_of_a_function_that_was_changed_is_refused() {
+    runs(
+        "async function main(n = 4) {
+  await 0;
+  const make = () => { class K { static b = n; static a = 1; static m() { return 'old'; }
+    static get g() { return 'old'; } p() { return 'old'; } get q() { return 'old'; } } return K as any; };
+  const all = (K: any) => [K.m(), K.g, new K().p(), new K().q, Object.keys(K)].join();
+  const first = make(); all(first);
+  run(() => spawn(() => all(first) + ' first'), () => 0);
+  const kept = make(); all(kept); kept.c = 2;
+  run(() => spawn(() => all(kept)), () => 0);
+  const changes: ((K: any) => void)[] = [
+    (K) => { K.m = () => 'new'; }, (K) => { delete K.m; },
+    (K) => { Object.defineProperty(K, 'g', { get: () => 'new' }); },
+    (K) => { Object.defineProperty(K, 'hidden', { value: 1 }); },
+    (K) => { K.prototype.p = () => 'new'; }, (K) => { K.prototype.more = 1; }, (K) => { delete K.prototype.p; },
+    (K) => { Object.defineProperty(K.prototype, 'q', { get: () => 'new' }); },
+    (K) => { K.prototype[Symbol.for('s')] = 1; }, (K) => { K[Symbol.iterator] = () => 'new'; },
+    (K) => { K.prototype.p = make().prototype.q; },
+  ];
+  const key = 'k' + n, unique = Symbol('u');
+  class Computed { [key]() { return 2; } plain() { return 3; } get [key + 'g']() { return 4; } [unique]() { return 5; } }
+  run(() => spawn(() => { const c = new Computed() as any; return [c.plain(), c[key](), c[key + 'g']].join(); }), () => 0);
+  class Changed { [key]() { return 2; } } (Changed.prototype as any)[key] = () => 9;
+  class Added { [unique]() { return 2; } } (Added.prototype as any).more = () => 9;
+  class Static { static [key]() { return 2; } }
+  const it = Symbol.iterator, tag = Symbol.toStringTag;
+  class Known { [Symbol.iterator]() { return ['it'][Symbol.iterator](); } get [Symbol.toStringTag]() { return 'tag'; } }
+  run(() => spawn(() => [...new Known() as any, (new Known() as any)[Symbol.toStringTag]].join()), () => 0);
+  class Method { [Symbol.iterator]() { return ['it'][it](); } } (Method.prototype as any)[it] = () => [99][it]();
+  class Gone { [Symbol.iterator]() { return ['it'][it](); } } delete (Gone.prototype as any)[it];
+  class Getter { get [Symbol.toStringTag]() { return 'tag'; } } Object.defineProperty(Getter.prototype, tag, { get: () => 'new' });
+  let refused = 0;
+  for (const change of [...changes, Changed, Added, Static, Method, Gone, Getter]) {
+    const K = changes.includes(change as any) ? make() : change;
+    if (K !== change) (change as any)(K);
+    try { spawn(() => all(K)); console.log('ran ' + change); }
+    catch (e: any) { if (e.message.includes('whose members were changed')) refused++; else console.log(e.message); }
+  }
+  console.log('refused ' + refused);
+}
+main();",
+        None,
+        &[
+            "refused 17",
+            "resolved 3,2,4",
+            "resolved it,tag",
+            "resolved old,old,old,old,b,a first",
+            "resolved old,old,old,old,b,a,c",
+        ],
     );
 }
 

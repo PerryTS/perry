@@ -221,6 +221,20 @@ unsafe fn is_intrinsic_body(value: f64, body: *const u8) -> bool {
         .is_some_and(|info| std::ptr::eq(info.code, body))
 }
 
+/// Does `f.call(...)` enter `body` and nothing else: `f` is the function whose
+/// body is `body`, and the `call` it reads is the realm's own? A leaf: nothing
+/// is allocated and no program code runs, except for the realm's
+/// `Function.prototype` at its first naming.
+pub(crate) unsafe fn call_enters(f: f64, body: *const u8) -> bool {
+    is_intrinsic_body(f, body)
+        && function_member_slot(f, b"call").is_some_and(|call| {
+            is_intrinsic_body(
+                call,
+                super::super::global_this::js_function_prototype_call_body as *const u8,
+            )
+        })
+}
+
 /// `Function.prototype.call` with `f` as its receiver and `args` = `this`,
 /// rest (20.2.3.3): Call(f, args[0], args[1..]). The receiver is called
 /// through its own [[Call]]: a compiled or builtin body is entered with the

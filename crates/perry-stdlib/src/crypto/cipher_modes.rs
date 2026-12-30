@@ -260,7 +260,7 @@ pub(super) struct AeadMac {
 enum AeadHash {
     /// GHASH and the mask `E(K, J0)` the tag is xored with.
     Gcm(ghash::GHash, [u8; 16]),
-    ChaCha(poly1305::Poly1305),
+    ChaCha(Box<poly1305::Poly1305>),
 }
 
 impl AeadHash {
@@ -296,7 +296,9 @@ impl AeadMac {
                 chacha20::ChaCha20::new_from_slices(key, iv)
                     .ok()?
                     .apply_keystream(&mut otk);
-                AeadHash::ChaCha(poly1305::universal_hash::KeyInit::new(&otk.into()))
+                AeadHash::ChaCha(Box::new(poly1305::universal_hash::KeyInit::new(
+                    &otk.into(),
+                )))
             }
             _ => return None,
         };

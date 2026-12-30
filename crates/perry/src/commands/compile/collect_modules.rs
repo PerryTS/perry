@@ -82,6 +82,7 @@ use native_addon::{
 };
 use parse_error::annotate_parse_error;
 pub(super) use source_prep::{PreparedSources, WalkSources};
+pub(crate) use walk::WalkMode;
 #[cfg(test)]
 pub(super) use walk::collect_modules;
 pub(super) use walk::collect_modules_with_sources;
@@ -202,18 +203,31 @@ pub(super) fn module_name(project_root: &Path, canonical: &Path) -> String {
         .into_owned()
 }
 
-fn collect_module_one(
-    entry_path: &PathBuf,
+/// A module file: the path the walk reached it by, and its canonical one.
+struct DiscoveredPath<'a> {
+    entry_path: &'a Path,
     canonical: PathBuf,
+}
+
+fn collect_module_one(
+    at: DiscoveredPath<'_>,
     ctx: &mut ModuleWalk<'_>,
     visited: &HashSet<PathBuf>,
-    format: OutputFormat,
-    target: Option<&str>,
-    progress: &VerboseProgress,
+    mode: WalkMode<'_>,
     parse_cache: Option<&mut ParseCache>,
     prefetch: Option<&source_prep::SourcePrefetch>,
     sources: &mut source_prep::WalkSources,
 ) -> Result<ModuleDiscovery> {
+    let DiscoveredPath {
+        entry_path,
+        canonical,
+    } = at;
+    let WalkMode {
+        format,
+        target,
+        progress,
+        ..
+    } = mode;
     let mut pending = Vec::new();
     ctx.view.note_demand(&canonical);
 
@@ -556,7 +570,7 @@ fn collect_module_one(
         stdlib_modules,
         loader_call_specifiers,
         debug_prefix_line_count,
-    } = prepared?;
+    } = *prepared?;
     if is_in_compiled_pkg && !ctx.view.is_aot_discovered(&canonical) {
         refuse_compile_package_native_addon(ctx, &canonical)?;
     }
@@ -572,6 +586,9 @@ fn collect_module_one(
         perry_parser::say!("{dump}");
     }
     for module in stdlib_modules {
+        if ctx.config.npm_package_answers_require(&module) {
+            continue;
+        }
         ctx.out.needs_stdlib = true;
         ctx.out.native_module_imports.insert(module);
     }
@@ -717,10 +734,9 @@ fn collect_module_one(
         && !super::resolve::tsconfig_paths::use_define_for_class_fields(&canonical);
 
     // If type checking is enabled, resolve types from TypeScript before lowering
-    let resolved_types = if ctx.type_checker.is_some() {
+    let resolved_types = if let Some(client) = ctx.type_checker.as_mut() {
         let positions = crate::commands::typecheck::collect_untyped_positions(ast_module);
         if !positions.is_empty() {
-            let client = ctx.type_checker.as_mut().unwrap();
             match crate::commands::typecheck::resolve_types_for_file(
                 client,
                 &source_file_path,
@@ -778,7 +794,14 @@ fn collect_module_one(
     // is rayon-safe (each worker thread has its own copy) and cleared
     // immediately after the lower call so it can't leak to subsequent
     // unrelated work on the same thread.
-    perry_hir::set_compile_packages_override(ctx.config.compile_packages.clone());
+    perry_hir::set_compile_packages_override(
+        ctx.config
+            .compile_packages
+            .iter()
+            .filter(|package| ctx.config.npm_package_answers(package))
+            .cloned()
+            .collect(),
+    );
     // #5009: install the `process.env.<NAME>` build-time defines so a static
     // `process.env.X` read folds to its `perry.define` literal at lowering —
     // esbuild-style, in every context and independent of tree-shaking. Keyed
@@ -847,10 +870,9 @@ fn collect_module_one(
         .unwrap_or(solid_module.as_ref().unwrap_or(ast_module));
     perry_hir::eval_refusal::scan(dynamic_ast, &source_file_path, wrapper_lines);
     if ctx.config.checks_stdlib_uses && !is_compiler_helper(&canonical, ctx.config.cache_dir) {
-        ctx.out.stdlib_uses.insert(
-            canonical.clone(),
-            perry_hir::stdlib_reach::scan(dynamic_ast, wrapper_lines),
-        );
+        let scanned = perry_hir::stdlib_reach::scan(dynamic_ast, wrapper_lines);
+        ctx.out.stdlib_uses.insert(canonical.clone(), scanned.uses);
+        ctx.out.free_texts.extend(scanned.free_texts);
     }
     let reach = perry_hir::realm_reach::scan(dynamic_ast, perry_codegen::realm_manifest::REALM);
     if reach.names.contains("node:events")
@@ -862,7 +884,7 @@ fn collect_module_one(
     }
     for module in &reach.loaded {
         ctx.out.uses_dns |= is_dns(module);
-        if perry_hir::requires_stdlib(module) {
+        if perry_hir::requires_stdlib(module) && !ctx.config.npm_package_answers_require(module) {
             ctx.out.needs_stdlib = true;
             ctx.out.native_module_imports.insert(module.clone());
         }
@@ -943,23 +965,32 @@ fn collect_module_one(
         Some(ctx.config.cross_module_class_accessors)
     };
     let given = ctx.class_ids.given();
+    let source_module = solid_module.as_ref().unwrap_or(ast_module);
+    let (policy, host) = (ctx.config.permissions, ctx.config.host_package_name);
+    // On the module whose constant texts are written out: a mark would hide them.
+    let marked = (!policy.is_empty()
+        && !perry_hir::is_limited(&canonical.to_string_lossy(), policy, host))
+    .then(|| perry_hir::text_marks::mark(dynamic_ast))
+    .flatten();
     let lower_result = perry_hir::lower_module_full_with_class_ids(
-        solid_module.as_ref().unwrap_or(ast_module),
+        marked.as_ref().unwrap_or(source_module),
         &module_name,
         &source_file_path,
         &ctx.class_ids,
-        resolved_types,
-        imported_class_fields,
-        imported_class_accessors,
-        is_entry_module,
-        is_external_module,
-        if ctx.config.bun_platform {
-            &["Bun"]
-        } else {
-            &[]
+        perry_hir::LowerOptions {
+            resolved_types,
+            imported_class_fields,
+            imported_class_accessors,
+            is_entry_module,
+            is_external_module,
+            platform_globals: if ctx.config.bun_platform {
+                &["Bun"]
+            } else {
+                &[]
+            },
+            assign_class_fields,
+            browser_code_type: ctx.config.native_browser_code_type,
         },
-        assign_class_fields,
-        ctx.config.native_browser_code_type,
     );
     progress.heartbeat(ProgressSnapshot {
         stage: "lower",
@@ -2092,11 +2123,10 @@ fn collect_module_one(
                 }
             }
         } else {
-            if import.source == "perry/ads" && !import.type_only {
-                anyhow::bail!(
-                    "`perry/ads`, imported by {}, was removed because it never showed ads.",
-                    canonical.display()
-                );
+            if !import.type_only
+                && let Some(error) = removed_module(&import.source, &canonical)
+            {
+                return Err(error);
             }
             // Could not resolve - might be a Node.js builtin or missing module
             // Generated inputs must fail at collection time. Continuing with
@@ -2440,6 +2470,8 @@ fn collect_module_one(
                     }
                     ModuleKind::NativeRust => {}
                 }
+            } else if let Some(error) = removed_module(src, &canonical) {
+                return Err(error);
             } else if let Some(attempted_path) =
                 super::resolve::attempted_relative_import_path(src, entry_path)
                     .filter(|p| !has_declaration_file(p))
@@ -2474,6 +2506,19 @@ fn collect_module_one(
         }),
         children: pending,
     })
+}
+
+/// The error for a module that Perry had and removed.
+fn removed_module(source: &str, importer: &Path) -> Option<anyhow::Error> {
+    let why = match source {
+        "perry/ads" => "because it never showed ads",
+        "@perryts/pdf" => "from Perry. Use the npm package `pdf-lib` or `pdfkit` instead",
+        _ => return None,
+    };
+    Some(anyhow::anyhow!(
+        "`{source}`, imported by {}, was removed {why}.",
+        importer.display()
+    ))
 }
 
 /// A re-export whose only target is a `.d.ts` (`./types` or `./types.js` next

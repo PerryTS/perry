@@ -170,11 +170,10 @@ pub extern "C" fn js_map_group_by(items_value: f64, callback: f64) -> f64 {
             groups.push(group);
         }
 
-        for idx in 0..order.len() {
+        for (idx, group) in groups.iter().enumerate() {
             // `group_by_make_array` allocates, so read the Map and the key back
             // out of their roots afterwards, not before.
-            let arr_value =
-                group_by_box_pointer(group_by_make_array(&scope, &groups[idx]) as usize);
+            let arr_value = group_by_box_pointer(group_by_make_array(&scope, group) as usize);
             crate::map::js_map_set(map_ptr(), order.get(idx), arr_value);
         }
 

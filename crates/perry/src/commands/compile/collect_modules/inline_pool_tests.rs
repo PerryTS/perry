@@ -15,11 +15,13 @@ fn collected(files: &[(&str, &str)]) -> (tempfile::TempDir, CompilationContext) 
         &root.join(files.last().unwrap().0),
         &mut ctx,
         &mut HashSet::new(),
-        OutputFormat::Text,
-        None,
-        &perry_hir::ClassIds::sequential(1),
-        false,
-        &VerboseProgress::new(OutputFormat::Text, 0),
+        super::super::WalkMode {
+            format: OutputFormat::Text,
+            target: None,
+            class_ids: &perry_hir::ClassIds::sequential(1),
+            skip_transforms: false,
+            progress: &VerboseProgress::new(OutputFormat::Text, 0),
+        },
         None,
     )
     .unwrap();

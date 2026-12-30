@@ -50,6 +50,7 @@ pub(crate) mod subpath_imports;
 pub(crate) mod tsconfig_paths;
 #[cfg(test)]
 use native_library::split_module_spec;
+#[cfg(feature = "native-cli")]
 pub(crate) use native_library::validate_native_library_manifest_value;
 pub(super) use native_library::{
     ergonomic_export_alias, has_perry_native_library, has_perry_native_module,
@@ -457,6 +458,48 @@ pub(super) fn resolve_with_extensions(base: &Path) -> Option<PathBuf> {
 }
 
 fn resolve_in_order(base: &Path, all_extensions: &[&str]) -> Option<PathBuf> {
+    if let Some(file) = load_as_file(base, all_extensions) {
+        return Some(file);
+    }
+    // A directory is its `package.json` "main", else its index file (node's
+    // LOAD_AS_DIRECTORY).
+    if base.ask_is_dir() {
+        let main = reads::read_to_string(base.join("package.json"))
+            .ok()
+            .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
+            .and_then(|pkg| pkg.get("main")?.as_str().map(str::to_string));
+        return main
+            .and_then(|main| load_main_target(base, &main, all_extensions))
+            .or_else(|| load_index(base, all_extensions));
+    }
+
+    None
+}
+
+/// What a `package.json` "main" names: a file, else a directory's index file.
+/// Node reads no second `package.json` here, so a "main" that names its own
+/// directory, or another one whose "main" points back, ends. An empty "main"
+/// names nothing.
+fn load_main_target(dir: &Path, main: &str, all_extensions: &[&str]) -> Option<PathBuf> {
+    if main.is_empty() {
+        return None;
+    }
+    // Drops `.` segments and a trailing slash, which the extensions would
+    // otherwise be appended to.
+    let target: PathBuf = dir.join(main).components().collect();
+    load_as_file(&target, all_extensions).or_else(|| load_index(&target, all_extensions))
+}
+
+/// The index file of a directory (node's LOAD_INDEX).
+fn load_index(dir: &Path, all_extensions: &[&str]) -> Option<PathBuf> {
+    all_extensions
+        .iter()
+        .map(|ext| dir.join(format!("index{}", ext)))
+        .find(|index| index.ask_exists())
+}
+
+/// `base` itself, or `base` with an extension (node's LOAD_AS_FILE).
+fn load_as_file(base: &Path, all_extensions: &[&str]) -> Option<PathBuf> {
     // Check if the path has an explicit JS extension - if so, try its TS source
     // counterpart(s) first (`.cjs`→`.cts`, `.mjs`→`.mts`, `.js`→`.ts`/`.tsx`).
     if let Some(ext) = base.extension().and_then(|e| e.to_str()) {
@@ -550,27 +593,6 @@ fn resolve_in_order(base: &Path, all_extensions: &[&str]) -> Option<PathBuf> {
         }
     }
 
-    // A directory is its `package.json` "main", else its index file (node's
-    // LOAD_AS_DIRECTORY).
-    if base.ask_is_dir() {
-        let main = reads::read_to_string(base.join("package.json"))
-            .ok()
-            .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
-            .and_then(|pkg| pkg.get("main")?.as_str().map(PathBuf::from));
-        if let Some(entry) = main.map(|main| base.join(main))
-            && !entry.components().eq(base.components())
-            && let Some(resolved) = resolve_in_order(&entry, all_extensions)
-        {
-            return Some(resolved);
-        }
-        for ext in all_extensions {
-            let index = base.join(format!("index{}", ext));
-            if index.ask_exists() {
-                return Some(index);
-            }
-        }
-    }
-
     None
 }
 
@@ -649,9 +671,10 @@ pub(super) fn resolve_package_entry(package_dir: &Path, subpath: Option<&str>) -
     }
 
     // Try "main" field (CommonJS)
-    if let Some(main) = pkg.get("main").and_then(|v| v.as_str()) {
-        let main_path = package_dir.join(main);
-        return resolve_with_extensions(&main_path);
+    if let Some(main) = pkg.get("main").and_then(|v| v.as_str())
+        && let Some(entry) = load_main_target(package_dir, main, &IMPORT_EXTENSIONS)
+    {
+        return Some(entry);
     }
 
     // Fall back to index files
@@ -716,6 +739,11 @@ pub(super) fn is_ts_file(path: &Path) -> bool {
     } else {
         false
     }
+}
+
+/// JSON is data: the walk compiles it for every package, listed or not.
+fn is_json_file(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "json")
 }
 
 pub(super) fn resolve_relative_import_path(
@@ -1080,12 +1108,12 @@ pub(super) fn resolve_import_with_bunfs(
                 return Some((entry.ask_canonicalize().ok()?, ModuleKind::NativeCompiled));
             }
             // For other node_modules packages, classify by file
-            // extension. `.ts` / `.tsx` sources are compiled natively.
+            // extension. `.ts` / `.tsx` sources and JSON are compiled natively.
             // `.js` / `.mjs` / `.cjs` and other shapes stay Interpreted;
             // reaching one of these is a hard error surfaced by the V8-free gate after
             // module collection.
             let canonical = entry.ask_canonicalize().ok()?;
-            let kind = if is_ts_file(&canonical) {
+            let kind = if is_ts_file(&canonical) || is_json_file(&canonical) {
                 ModuleKind::NativeCompiled
             } else {
                 ModuleKind::Interpreted
@@ -1144,7 +1172,7 @@ pub(super) fn resolve_import_with_bunfs(
         // node_modules JS stays Interpreted.
         let canonical = entry.ask_canonicalize().ok()?;
         let in_node_modules = canonical.to_string_lossy().contains("node_modules");
-        let kind = if is_ts_file(&canonical) || !in_node_modules {
+        let kind = if is_ts_file(&canonical) || is_json_file(&canonical) || !in_node_modules {
             ModuleKind::NativeCompiled
         } else {
             ModuleKind::Interpreted

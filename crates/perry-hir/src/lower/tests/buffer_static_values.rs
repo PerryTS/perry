@@ -56,6 +56,38 @@ fn buffer_static_values_keep_the_buffer_receiver() {
     }
 }
 
+/// `Buffer.compare(a, b)` calls the static of `Buffer`: no property of the
+/// first argument is read (Node `lib/buffer.js`: both arguments must be
+/// Uint8Arrays, the bytes are compared).
+#[cfg(not(feature = "native-frontend-host"))]
+#[test]
+fn buffer_compare_call_is_a_member_call_on_buffer() {
+    for source in [
+        "const a: any = { compare() { return 42; } }; const value = Buffer.compare(a, new Uint8Array(1));",
+        "import { Buffer as B } from 'node:buffer'; const a = new Uint8Array(1); const value = B.compare(a, a);",
+        "import * as ns from 'buffer'; const a = new Uint8Array(1); const value = ns.Buffer.compare(a, a);",
+    ] {
+        let value = lowered_value(source);
+        let text = format!("{value:?}");
+        // Whatever form the static call takes, it keeps both arguments and
+        // names `compare`; a plain call reads its callee from `Buffer`.
+        assert!(text.contains("compare"), "{source}: {text}");
+        if let Expr::Call { callee, args, .. } = &value {
+            assert_eq!(
+                args.len(),
+                2,
+                "an argument became the receiver: {source}: {text}"
+            );
+            if let Expr::PropertyGet { object, .. } = callee.as_ref() {
+                assert!(
+                    !matches!(object.as_ref(), Expr::LocalGet(_)),
+                    "the callee is read from an argument: {source}: {text}"
+                );
+            }
+        }
+    }
+}
+
 #[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn buffer_custom_value_reads_keep_the_buffer_receiver() {

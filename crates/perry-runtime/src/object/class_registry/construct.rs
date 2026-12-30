@@ -65,6 +65,10 @@ pub(crate) use nm_ctors::{
 /// Issue #838 followup (b): construct an instance from a function value.
 /// Function prototype methods live on the function's actual prototype,
 /// which is also the fresh instance's recorded prototype.
+///
+/// # Safety
+/// `func_value` must be a live JavaScript value, and `args_ptr` must point to `args_len`
+/// live values.
 #[unsafe(no_mangle)]
 // This is a generated-code boundary whose TypeError paths unwind to the
 // caller's JavaScript catch landing pad. A plain `extern "C"` installs an
@@ -502,7 +506,10 @@ unsafe fn raw_args<'a>(args_ptr: *const f64, args_len: usize) -> &'a [f64] {
 /// `args_array` is a NaN-boxed Array JSValue (POINTER_TAG). A null/0 handle is
 /// treated as an empty argument list.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_new_function_construct_apply(func_value: f64, args_array: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_new_function_construct_apply(
+    func_value: f64,
+    args_array: f64,
+) -> f64 {
     js_new_function_construct_apply_text(func_value, args_array, std::ptr::null())
 }
 
@@ -759,10 +766,7 @@ pub(crate) unsafe fn unwrap_bound_construct_chain(
     } else {
         std::slice::from_raw_parts(args_ptr, args_len).to_vec()
     };
-    loop {
-        let Some(ptr) = bound_function_target_ptr(cur) else {
-            break;
-        };
+    while let Some(ptr) = bound_function_target_ptr(cur) {
         unwrapped = true;
         let target = crate::closure::js_closure_get_capture_f64(ptr, 0);
         if nt.to_bits() == cur.to_bits() {
@@ -804,7 +808,7 @@ fn new_target_class_id(new_target: f64) -> Option<u32> {
 include!("construct/class_return.rs");
 include!("construct/class_object.rs");
 mod site;
-pub use site::{js_class_value_super_construct_site, js_new_function_construct_site};
+pub(crate) use site::js_class_value_super_construct_site;
 include!("construct/promise_subclass.rs");
 
 unsafe fn construct_registered_class_ref(
@@ -994,7 +998,7 @@ pub(crate) fn constructor_prototype_bits(new_target: f64) -> Option<u64> {
 
 #[cfg(not(feature = "native-host-objects"))]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_new_function_construct_with_new_target(
+pub(crate) unsafe extern "C" fn js_new_function_construct_with_new_target(
     func_value: f64,
     args_ptr: *const f64,
     args_len: usize,
@@ -1012,7 +1016,7 @@ pub unsafe extern "C" fn js_new_function_construct_with_new_target(
 // Host callback exceptions may cross this generated-code entry.
 #[cfg(feature = "native-host-objects")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_new_function_construct_with_new_target(
+pub(crate) unsafe extern "C-unwind" fn js_new_function_construct_with_new_target(
     func_value: f64,
     args_ptr: *const f64,
     args_len: usize,

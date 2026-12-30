@@ -44,12 +44,13 @@ pub(crate) struct WalkConfig<'a> {
     pub(crate) auto_skipped_node_addon_packages: &'a HashSet<String>,
     pub(crate) native_addon_packages: &'a BTreeSet<String>,
     pub(crate) native_addon_paths: &'a BTreeMap<PathBuf, String>,
-    #[cfg_attr(not(feature = "target-wasi"), allow(dead_code))]
     pub(crate) native_addon_wasm: &'a BTreeMap<String, BTreeMap<String, Vec<PathBuf>>>,
 
     // What is refused, reported, or run at build time.
     pub(crate) strict_eval: bool,
     pub(crate) checks_stdlib_uses: bool,
+    pub(crate) permissions: &'a perry_hir::CapabilityPolicy,
+    pub(crate) host_package_name: Option<&'a str>,
     pub(crate) strict_unimplemented: bool,
     pub(crate) strict_dynamic_import: bool,
     pub(crate) cjs_require_diagnostics: bool,
@@ -66,6 +67,28 @@ pub(crate) struct WalkConfig<'a> {
 }
 
 impl<'a> WalkConfig<'a> {
+    /// Whether the npm package's own code answers for `package`, not a version
+    /// that Perry carries. `compilePackages` decides, except for the watcher:
+    /// Perry's facade serves its names until `nativeAddons` approves
+    /// `@parcel/watcher` itself, whose code then loads the platform package.
+    pub(super) fn npm_package_answers(&self, package: &str) -> bool {
+        self.compile_packages.contains(package)
+            && (!package.starts_with("@parcel/watcher") || self.watcher_original(package))
+    }
+
+    /// The same for a `require`d name. Perry's own version of the package is
+    /// then not linked. A builtin of Node wins over a package of its name.
+    pub(super) fn npm_package_answers_require(&self, specifier: &str) -> bool {
+        !perry_hir::is_node_builtin_module(specifier)
+            && self.npm_package_answers(
+                &crate::commands::compile::resolve::parse_package_specifier(specifier).0,
+            )
+    }
+
+    fn watcher_original(&self, package: &str) -> bool {
+        package == "@parcel/watcher" && self.native_addon_packages.contains(package)
+    }
+
     pub(crate) fn of(ctx: &'a CompilationContext) -> Self {
         Self {
             project_root: &ctx.project_root,
@@ -98,6 +121,8 @@ impl<'a> WalkConfig<'a> {
             native_addon_wasm: &ctx.native_addon_wasm,
             strict_eval: ctx.strict_eval,
             checks_stdlib_uses: ctx.checks_stdlib_uses(),
+            permissions: &ctx.permissions,
+            host_package_name: ctx.host_package_name.as_deref(),
             strict_unimplemented: ctx.strict_unimplemented,
             strict_dynamic_import: ctx.strict_dynamic_import,
             cjs_require_diagnostics: ctx.cjs_require_diagnostics,

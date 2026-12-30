@@ -467,9 +467,7 @@ pub(crate) fn close(id: u64) {
     let submitted = with_driver(|driver| {
         PROC.with(|state| {
             let mut state = state.borrow_mut();
-            let Some(entry) = state.entries.get_mut(&id) else {
-                return None;
-            };
+            let entry = state.entries.get_mut(&id)?;
             if entry.closing {
                 return None;
             }

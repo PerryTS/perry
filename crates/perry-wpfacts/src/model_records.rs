@@ -279,6 +279,9 @@ pub enum Protocol {
     /// `[util.inspect.custom]` is read off the target and called with
     /// `this` = the Proxy (`Model::proxy_inspect_shown`).
     InspectTarget(InspectAt),
+    /// The formatter naming an object past the depth limit (`[Name [tag]]`):
+    /// its `@@toStringTag`, and nothing else.
+    InspectTag,
     /// Node's `util.inspect(v, { depth: -1 })`, what an argument-type
     /// error's message runs on an object without a named constructor
     /// (lib/internal/errors.js `determineSpecificType`; node 26
@@ -361,7 +364,7 @@ impl Model {
 }
 
 impl Protocol {
-    pub const ALL: [Protocol; 20] = [
+    pub const ALL: [Protocol; 21] = [
         Protocol::ToPrimitive,
         Protocol::Iterate,
         Protocol::IterNext,
@@ -377,6 +380,7 @@ impl Protocol {
         Protocol::Inspect(InspectAt::DEFAULT_ARG),
         Protocol::InspectShown(InspectAt::DEFAULT_ARG),
         Protocol::InspectTarget(InspectAt::DEFAULT_ARG),
+        Protocol::InspectTag,
         Protocol::ShallowInspect,
         Protocol::Clone,
         Protocol::BytesOperand,
@@ -425,6 +429,7 @@ impl Protocol {
             | Protocol::AsyncIterResult
             | Protocol::OwnKeys
             | Protocol::InspectTarget(_)
+            | Protocol::InspectTag
             | Protocol::Clone
             | Protocol::JsonValue
             | Protocol::BytesOperand => &[],
@@ -436,6 +441,7 @@ impl Protocol {
     pub fn reads(self) -> &'static [&'static str] {
         match self {
             Protocol::IterResult | Protocol::AsyncIterResult => &["done", "value"],
+            Protocol::InspectTag => &[WK_TO_STRING_TAG],
             Protocol::ShallowInspect => &[
                 WK_TO_STRING_TAG,
                 "stack",
@@ -518,6 +524,7 @@ impl Protocol {
             | Protocol::HasInstance
             | Protocol::OwnKeys
             | Protocol::InspectTarget(_)
+            | Protocol::InspectTag
             | Protocol::Clone
             | Protocol::JsonValue
             | Protocol::BytesOperand => None,
@@ -557,6 +564,7 @@ impl Protocol {
             Protocol::Inspect(_) => "inspect",
             Protocol::InspectShown(_) => "inspectshown",
             Protocol::InspectTarget(_) => "inspecttarget",
+            Protocol::InspectTag => "inspecttag",
             Protocol::ShallowInspect => "shallowinspect",
             Protocol::Clone => "clone",
             Protocol::BytesOperand => "bytesoperand",
@@ -616,7 +624,7 @@ pub struct Node {
     pub dprim: u16,
     /// The string constants the node may hold (`StrSet`): `STRS_NONE`
     /// without a string, `STRS_TOP` or `STRS_ALL` for any string, else an interned set of
-    /// at most `STRS_K` atoms (`Model::str_sets`). Nonzero exactly when
+    /// atoms (`Model::str_sets`). Nonzero exactly when
     /// `prim` has `prim::STR`. It only grows. `STRS_RUN` marks a set that
     /// may hold a String a rule made.
     pub strs: StrSet,
@@ -955,6 +963,8 @@ pub struct StoreName {
     pub home: FxHashMap<NodeId, u32>,
 }
 
+pub type CountKeys = Box<[(u8, TmplId, Atom)]>;
+
 /// Node `x` is stored into each object of `covered`, and every receiver node
 /// of `users` holds all of them.
 pub struct StoreRelay {
@@ -964,7 +974,7 @@ pub struct StoreRelay {
     pub covered: Vec<Tok>,
     /// The store applications the relay's store into an object counted
     /// (kind, template, key).
-    pub counts: FxHashMap<Tok, Box<[(u8, TmplId, Atom)]>>,
+    pub counts: FxHashMap<Tok, CountKeys>,
 }
 
 /// Rule KEY-REPLAY: the key objects of a key node's whole set (`len`

@@ -84,7 +84,7 @@ if [[ ! -x "$PERRY_BIN" ]]; then
     cargo build --release --quiet -p perry -p perry-runtime -p perry-stdlib
 fi
 
-perry_binary="/tmp/perry_tty_pty_smoke"
+perry_binary="$OUTPUT_DIR/perry/tty-pty-smoke"
 echo "Compiling fixture with Perry..."
 env PERRY_ALLOW_UNIMPLEMENTED=1 PERRY_NO_AUTO_OPTIMIZE="${PERRY_NO_AUTO_OPTIMIZE:-1}" \
     "$PERRY_BIN" "$FIXTURE" -o "$perry_binary"

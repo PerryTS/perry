@@ -3,6 +3,7 @@
 //! the write-back on every exit. Split out of `stmt/loops.rs`.
 
 use super::*;
+use crate::stmt::stable_packed_accumulator::ProvenReads;
 use crate::types::{DOUBLE, I1, I32};
 
 /// The live state of a packed clone's accumulator admission: the admitted
@@ -322,10 +323,12 @@ pub(super) fn emit_packed_numeric_accumulator_admission(
     counter_id: u32,
     slow_pre_label: &str,
     block_prefix: &str,
-    offset_reads_inlined: bool,
-    masked_reads_validated: bool,
-    affine_reads: bool,
-    foreign_reads_tested: bool,
+    ProvenReads {
+        offset_reads_inlined,
+        masked_reads_validated,
+        affine_reads,
+        foreign_reads_tested,
+    }: ProvenReads,
 ) -> PackedAccumulatorScope {
     let element_lets = super::stable_packed_accumulator::collect_numeric_element_lets(
         ctx, body, array_ids, counter_id,
@@ -335,10 +338,12 @@ pub(super) fn emit_packed_numeric_accumulator_admission(
         body,
         array_ids,
         counter_id,
-        offset_reads_inlined,
-        masked_reads_validated,
-        affine_reads,
-        foreign_reads_tested,
+        ProvenReads {
+            offset_reads_inlined,
+            masked_reads_validated,
+            affine_reads,
+            foreign_reads_tested,
+        },
         &element_lets,
     );
     // Integer (`c++`) accumulators admit independently of the float set —

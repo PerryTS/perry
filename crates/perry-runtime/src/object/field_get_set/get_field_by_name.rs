@@ -191,7 +191,7 @@ pub(crate) fn class_value_get_field(
             let class_object = JSValue::from_bits(class_object.to_bits());
             if class_object.is_pointer() {
                 let class_object = class_object.as_pointer::<ObjectHeader>();
-                if !class_object.is_null() && class_object as usize != obj as usize {
+                if !class_object.is_null() && !std::ptr::eq(class_object, obj) {
                     let value = js_object_get_field_by_name(class_object, key);
                     if !value.is_undefined() {
                         return value;
@@ -1349,7 +1349,7 @@ fn get_field_by_name_past_data_probe(
                         }
                         if (pbits >> 48) == 0x7FFD {
                             let praw = (pbits & 0x0000_FFFF_FFFF_FFFF) as *mut ObjectHeader;
-                            if praw as usize != obj as usize
+                            if !std::ptr::eq(praw, obj)
                                 && crate::value::addr_class::is_above_handle_band(praw as usize)
                                 && crate::object::is_valid_obj_ptr(praw as *const u8)
                             {

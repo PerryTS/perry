@@ -1,8 +1,7 @@
 //! DECISIONS 251: the facts codegen reads are the whole-program solve's.
 //!
-//! With no `PERRY_FACTS_UNITS` in the environment a compile solves the
-//! facts over the whole program, where a body contributes only once the
-//! program can run it (DECISIONS 225). The fixture tells the modes apart by
+//! A compile solves the facts over the whole program, where a body contributes
+//! only once the program can run it (DECISIONS 225). The fixture tells the modes apart by
 //! construction: `q.ts` exports `hook`, which nothing calls, and `hook` hands
 //! the `Diagnostics` literal of `a.ts` to a function of unknown code. The
 //! whole solve never walks `hook`, so the reads of `Diagnostics.Alpha.code`
@@ -82,8 +81,6 @@ fn codegen_reads_the_whole_program_solve_by_default() {
         .current_dir(dir.path())
         .env("PERRY_NO_CACHE", "1")
         .env("PERRY_FACTS_DUMP", &dump);
-    // The default, not an opt-in: no facts-mode variable reaches the compile.
-    assert!(cmd.get_envs().all(|(k, _)| k != "PERRY_FACTS_UNITS"));
     let out = cmd
         .arg("compile")
         .arg("main.ts")

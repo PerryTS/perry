@@ -8,7 +8,7 @@ use super::*;
 /// is wrapped — without this, `return X` inside an `if` then-branch
 /// inside the post-await tail of a state slipped through and the bare
 /// value got returned to the runtime's `__step_r.done` access (#594).
-pub fn rewrite_returns_as_done(stmts: &mut Vec<Stmt>) {
+pub fn rewrite_returns_as_done(stmts: &mut [Stmt]) {
     for stmt in stmts.iter_mut() {
         match stmt {
             Stmt::Return(Some(expr), _)
@@ -212,7 +212,7 @@ pub fn is_iter_result(expr: &Expr) -> bool {
 /// Used for `finally` bodies inlined into the abrupt-completion routing: a
 /// user-source `return X` there supersedes the completion and must complete
 /// the activation with X.
-pub fn rewrite_catch_returns_to_iter_result(stmts: &mut Vec<Stmt>) {
+pub fn rewrite_catch_returns_to_iter_result(stmts: &mut [Stmt]) {
     for stmt in stmts.iter_mut() {
         rewrite_catch_returns_to_iter_result_in_stmt(stmt);
     }
@@ -273,7 +273,7 @@ pub fn rewrite_catch_returns_to_iter_result_in_stmt(stmt: &mut Stmt) {
 /// (rather than to a Closure expression). Used by the fused async-step
 /// driver, where next_body is inlined into step's body instead of being
 /// wrapped in a separate closure.
-pub fn rewrite_iter_results_in_stmts(stmts: &mut Vec<Stmt>) {
+pub fn rewrite_iter_results_in_stmts(stmts: &mut [Stmt]) {
     for s in stmts.iter_mut() {
         rewrite_stmt(s);
     }

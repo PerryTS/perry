@@ -56,25 +56,6 @@ unsafe fn validate_load_env_file_url(value: f64) {
     if protocol != "file:" {
         throw_invalid_load_env_file_url_scheme();
     }
-    let pathname = crate::url::href::component_of(obj, crate::url::href::Component::Pathname);
-    if has_encoded_forward_slash(&pathname) {
-        crate::fs::validate::throw_type_error_with_code(
-            "File URL path must not include encoded / characters",
-            "ERR_INVALID_FILE_URL_PATH",
-        );
-    }
-}
-
-fn has_encoded_forward_slash(pathname: &str) -> bool {
-    let bytes = pathname.as_bytes();
-    let mut i = 0usize;
-    while i + 2 < bytes.len() {
-        if bytes[i] == b'%' && bytes[i + 1] == b'2' && (bytes[i + 2] | 0x20) == b'f' {
-            return true;
-        }
-        i += 1;
-    }
-    false
 }
 
 fn throw_invalid_load_env_file_url_scheme() -> ! {
@@ -124,7 +105,7 @@ crate::realm_decl! { "process.chdir", effects = { coerce(arg(0), ShallowInspect)
 /// the right error code instead of garbage-deref'ing to an `ENOENT`
 /// based on whatever bytes the numeric value masqueraded as.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_process_chdir_jsv(value: f64) {
+pub(crate) unsafe extern "C" fn js_process_chdir_jsv(value: f64) {
     crate::process::worker_restrictions::ensure_worker_operation_allowed("chdir");
     let jv = JSValue::from_bits(value.to_bits());
     if !jv.is_any_string() {
@@ -254,6 +235,13 @@ fn execve_parse_env(env: f64) -> Vec<(String, String)> {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_execve(exec_path: f64, args: f64, env: f64) -> f64 {
+    // libc exposes no execve on tvOS and watchOS: the platforms forbid it.
+    if cfg!(any(not(unix), target_os = "tvos", target_os = "watchos")) {
+        crate::fs::validate::throw_type_error_with_code(
+            "The feature process.execve is unavailable on the current platform, which is being used to run Node.js",
+            "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM",
+        )
+    }
     let Some(path) = module_value_to_string(exec_path) else {
         execve_throw_invalid_arg_type("execPath", "of type string", exec_path);
     };
@@ -263,8 +251,6 @@ pub extern "C" fn js_process_execve(exec_path: f64, args: f64, env: f64) -> f64 
     let argv = execve_parse_args(args);
     let env_pairs = execve_parse_env(env);
 
-    // libc exposes no execve on tvOS and watchOS (the platforms forbid it): take the
-    // unsupported arm there.
     #[cfg(all(unix, not(any(target_os = "tvos", target_os = "watchos"))))]
     {
         let path_c = match std::ffi::CString::new(path.as_str()) {
@@ -290,13 +276,9 @@ pub extern "C" fn js_process_execve(exec_path: f64, args: f64, env: f64) -> f64 
             libc::abort();
         }
     }
-
-    #[cfg(not(all(unix, not(any(target_os = "tvos", target_os = "watchos")))))]
+    #[cfg(any(not(unix), target_os = "tvos", target_os = "watchos"))]
     {
         let _ = (path, argv, env_pairs);
-        crate::fs::validate::throw_type_error_with_code(
-            "process.execve() is unavailable on this platform",
-            "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM",
-        )
+        unreachable!("the check at the top throws on this platform")
     }
 }

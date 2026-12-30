@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::expr::{TypedFeedbackContract, TypedFeedbackKind, emit_typed_feedback_register_site};
+use crate::stmt::loops::for_loop::generic::ForParts;
 use crate::types::{DOUBLE, I1, I32, I64};
 
 /// #6750 follow-up: one `js_typed_feedback_masked_window_ta_kind` probe call
@@ -57,6 +58,18 @@ pub(super) fn emit_masked_window_ta_probes(
     ))
 }
 
+/// The guard, bound and labels of the tier.
+#[derive(Clone, Copy)]
+pub(crate) struct WindowTier<'a> {
+    pub(crate) guard_id: &'a str,
+    pub(crate) loop_label: &'a str,
+    pub(crate) values_i32: bool,
+    pub(crate) make_elem: fn(String) -> crate::expr::MaskedWindowElem,
+    pub(crate) bound_i32: &'a str,
+    pub(crate) slow_label: &'a str,
+    pub(crate) merge_label: &'a str,
+}
+
 /// Lower one masked-window typed-array fast copy: hoist each array's element-0
 /// data pointer (`js_typed_array_masked_window_data_ptr` — stable for the
 /// call-free copy), push per-array facts carrying the tier's element kind, and
@@ -64,17 +77,21 @@ pub(super) fn emit_masked_window_ta_probes(
 pub(super) fn lower_masked_window_ta_tier(
     ctx: &mut FnCtx<'_>,
     matched: &PackedF64RangeLoop,
-    init: Option<&Stmt>,
-    condition: Option<&perry_hir::Expr>,
-    update: Option<&perry_hir::Expr>,
-    body: &[Stmt],
-    guard_id: &str,
-    loop_label: &str,
-    values_i32: bool,
-    make_elem: fn(String) -> crate::expr::MaskedWindowElem,
-    bound_i32: &str,
-    slow_label: &str,
-    merge_label: &str,
+    ForParts {
+        init,
+        condition,
+        update,
+        body,
+    }: ForParts<'_>,
+    WindowTier {
+        guard_id,
+        loop_label,
+        values_i32,
+        make_elem,
+        bound_i32,
+        slow_label,
+        merge_label,
+    }: WindowTier<'_>,
 ) -> Result<()> {
     let mut hoisted: Vec<(u32, crate::expr::MaskedWindowElem)> = Vec::new();
     for access in &matched.arrays {

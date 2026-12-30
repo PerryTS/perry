@@ -10,8 +10,8 @@ mod accumulator_scope;
 pub(crate) mod bounded_poll;
 mod bulk_idioms;
 mod clone_body;
-mod counter_bound;
-mod for_loop;
+pub(crate) mod counter_bound;
+pub(crate) mod for_loop;
 mod i32_counter;
 #[cfg(test)]
 mod i32_counter_tests;

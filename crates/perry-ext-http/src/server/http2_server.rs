@@ -25,9 +25,9 @@ use perry_ffi::{
 };
 
 use crate::server::ensure_gc_scanner_registered;
+use crate::server::http_server::HttpServer;
 use crate::server::http2_session_settings::Http2SettingsState;
 use crate::server::request::handle_to_pointer_f64;
-use crate::server::server::HttpServer;
 use crate::server::types::{
     PTR_MASK, STRING_TAG, TAG_NULL, TAG_UNDEFINED, js_value_is_closure, jsvalue_to_owned_string,
 };
@@ -56,7 +56,7 @@ pub(crate) mod server_stream;
 mod session;
 pub(crate) mod stream_state;
 mod turnloop_glue;
-mod turnloop_listen;
+pub(crate) mod turnloop_listen;
 
 pub(crate) use client_stream::bind_turnloop_stream_id;
 pub(crate) use controls::{
@@ -160,6 +160,8 @@ pub(crate) fn retire_events(agent: u64) {
 pub struct Http2SecureServer {
     pub handler: i64,
     pub tls_config: Option<Arc<perry_ext_net::ServerTls>>,
+    /// `options.SNICallback` and `options.ALPNCallback`, undefined for none.
+    pub tls_callbacks: [f64; 2],
     pub plaintext: bool,
     pub base: HttpServer,
     /// `options.settings`, merged over the defaults at construction because the
@@ -480,7 +482,7 @@ pub(crate) fn raw_event_name(value: f64) -> Option<String> {
 /// Assign one of the limits an `allowHTTP1` server puts on its HTTP/1
 /// connections. False for another object, another name or no number.
 pub(crate) fn set_http1_limit(server: i64, name: &str, value: f64) -> bool {
-    use crate::server::server as setters;
+    use crate::server::http_server as setters;
     let field: fn(&mut HttpServer) -> &mut f64 = match name {
         "maxRequestsPerSocket" => |s| &mut s.max_requests_per_socket,
         "keepAliveTimeout" => |s| &mut s.keep_alive_timeout,
@@ -565,6 +567,17 @@ pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handl
             ..perry_ext_net::ServerOptions::read(opts.get())
         })
         .unwrap_or_else(|error| perry_ext_net::throw_option_error(error));
+        let tls_callbacks = [&b"SNICallback"[..], b"ALPNCallback"]
+            .map(|name| scope.root_nanbox(perry_ffi::runtime_get(opts.get(), name)));
+        if tls_config.asks_protocol()
+            && super::https_server::is_truthy(perry_ffi::runtime_get(opts.get(), b"ALPNProtocols"))
+        {
+            perry_ffi::throw_with_code(
+                "The ALPNCallback and ALPNProtocols TLS options are mutually exclusive",
+                "ERR_TLS_ALPN_CALLBACK_WITH_PROTOCOLS",
+                perry_ffi::ErrorKind::TypeError,
+            );
+        }
         let opts_f64 = opts.get();
 
         let (settings, allow_http1, resets) = turnloop_listen::server_options(opts_f64);
@@ -572,6 +585,7 @@ pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handl
         register_handle(Http2SecureServer {
             handler,
             tls_config: Some(tls_config),
+            tls_callbacks: tls_callbacks.map(|it| it.get()),
             plaintext: false,
             base: HttpServer::with_handler(handler),
             settings,
@@ -608,6 +622,7 @@ pub unsafe extern "C" fn js_node_http2_create_server(first_arg: f64, second_arg:
         register_handle(Http2SecureServer {
             handler,
             tls_config: None,
+            tls_callbacks: [f64::from_bits(TAG_UNDEFINED); 2],
             plaintext: true,
             base: HttpServer::with_handler(handler),
             settings,
@@ -658,7 +673,7 @@ pub(super) unsafe fn listen_http2_server(server_handle: i64, args: &[f64]) -> i6
         {
             let callback = perry_ffi::JsValue::from_bits(callback.to_bits());
             let callback = callback.as_pointer::<u8>() as i64;
-            crate::server::server::register_listen_callback(&mut s.base, callback);
+            crate::server::http_server::register_listen_callback(&mut s.base, callback);
         }
         if listening() {
             return server_handle;
@@ -673,9 +688,9 @@ pub(super) unsafe fn listen_http2_server(server_handle: i64, args: &[f64]) -> i6
             let outcome = turnloop_listen::try_listen_on_turnloop(server_handle, &target);
             if let Some(s) = get_handle_mut::<Http2SecureServer>(server_handle) {
                 if outcome.is_bound() {
-                    crate::server::server::queue_deferred_listening_emit(&mut s.base);
+                    crate::server::http_server::queue_deferred_listening_emit(&mut s.base);
                 } else {
-                    crate::server::server::keep_listen_callbacks(&mut s.base);
+                    crate::server::http_server::keep_listen_callbacks(&mut s.base);
                 }
             }
             match outcome {
@@ -688,7 +703,7 @@ pub(super) unsafe fn listen_http2_server(server_handle: i64, args: &[f64]) -> i6
                 }
                 // Only reachable if the loop vanished since `enabled()` said yes.
                 turnloop_listen::H2Listen::NoLoop => {
-                    crate::server::server::queue_listen_error_parts(
+                    crate::server::http_server::queue_listen_error_parts(
                         server_handle,
                         target.address(),
                         target.error_port(),
@@ -706,7 +721,7 @@ pub(super) unsafe fn listen_http2_server(server_handle: i64, args: &[f64]) -> i6
             turnloop_listen::listen_posted(server_handle, &job_target, closes)
         }));
         if let Some(code) = posted.error_code() {
-            crate::server::server::queue_listen_error_parts(
+            crate::server::http_server::queue_listen_error_parts(
                 server_handle,
                 target.address(),
                 target.error_port(),
@@ -715,7 +730,7 @@ pub(super) unsafe fn listen_http2_server(server_handle: i64, args: &[f64]) -> i6
                 "listen",
             );
             if let Some(s) = get_handle_mut::<Http2SecureServer>(server_handle) {
-                crate::server::server::keep_listen_callbacks(&mut s.base);
+                crate::server::http_server::keep_listen_callbacks(&mut s.base);
             }
         }
 

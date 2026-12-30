@@ -9,6 +9,7 @@ fn main() {
     use objc2_core_foundation::{CGPoint, CGSize};
     use objc2_foundation::{MainThreadMarker, NSArray, NSRange, NSString};
     use perry_runtime as _; // links the runtime symbols
+    use perry_ui::style::{Gradient, Shadow, TextRun};
     use perry_ui_macos::widgets::{self, attributed_text};
 
     if std::env::args().any(|arg| arg == "--list") {
@@ -47,9 +48,39 @@ fn main() {
     const ITALIC: usize = 1;
     const BOLD: usize = 2;
 
-    attributed_text::append(label, string("ab"), 1, 1, 0, 18.0, 1.0, 0.0, 0.0, 1.0);
-    attributed_text::append(label, string(""), 1, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
-    attributed_text::append(label, string("cd"), 0, 0, 1, 0.0, 0.0, 0.0, 0.0, 0.0);
+    attributed_text::append(
+        label,
+        string("ab"),
+        TextRun {
+            bold: true,
+            italic: true,
+            underline: false,
+            font_size: 18.0,
+            color: [1.0, 0.0, 0.0, 1.0],
+        },
+    );
+    attributed_text::append(
+        label,
+        string(""),
+        TextRun {
+            bold: true,
+            italic: false,
+            underline: false,
+            font_size: 0.0,
+            color: [0.0, 0.0, 0.0, 0.0],
+        },
+    );
+    attributed_text::append(
+        label,
+        string("cd"),
+        TextRun {
+            bold: false,
+            italic: false,
+            underline: true,
+            font_size: 0.0,
+            color: [0.0, 0.0, 0.0, 0.0],
+        },
+    );
     assert_eq!(field.stringValue().to_string(), "abcd");
     let (traits, size) = font(0);
     assert_eq!((traits & (BOLD | ITALIC), size), (BOLD | ITALIC, 18.0));
@@ -62,7 +93,17 @@ fn main() {
     assert_eq!(red, 1.0);
     attributed_text::clear(label);
     assert_eq!(field.stringValue().to_string(), "");
-    attributed_text::append(label, string("e"), 0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    attributed_text::append(
+        label,
+        string("e"),
+        TextRun {
+            bold: false,
+            italic: false,
+            underline: false,
+            font_size: 0.0,
+            color: [0.0, 0.0, 0.0, 0.0],
+        },
+    );
     assert_eq!(field.stringValue().to_string(), "e");
     assert!(attribute("NSUnderline", 0).is_none());
 
@@ -74,7 +115,13 @@ fn main() {
     let layer: Retained<AnyObject> = unsafe { msg_send![&*view, layer] };
     let clips = || -> bool { unsafe { msg_send![&*layer, masksToBounds] } };
     assert!(clips(), "the corners cut the content");
-    widgets::set_shadow(widget, 0.0, 0.0, 0.0, 0.5, 4.0, 1.0, 2.0);
+    let shadow = Shadow {
+        color: [0.0, 0.0, 0.0, 0.5],
+        blur: 4.0,
+        offset_x: 1.0,
+        offset_y: 2.0,
+    };
+    widgets::set_shadow(widget, shadow);
     assert!(!clips(), "a layer that clips also clips its shadow");
     unsafe {
         let width: f64 = msg_send![&*layer, borderWidth];
@@ -87,8 +134,14 @@ fn main() {
 
     // A stack is not flipped and a label is, so the top is at the other end of the unit square.
     for (widget, top) in [(widgets::vstack::create(0.0), 1.0), (label, 0.0)] {
-        widgets::set_background_gradient(widget, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0);
-        widgets::set_background_gradient(widget, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0);
+        for direction in [1.0, 0.0] {
+            let gradient = Gradient {
+                from: [1.0, 0.0, 0.0, 1.0],
+                to: [0.0, 0.0, 1.0, 1.0],
+                direction,
+            };
+            widgets::set_background_gradient(widget, gradient);
+        }
         let view = widgets::get_widget(widget).unwrap();
         unsafe {
             let layer: Retained<AnyObject> = msg_send![&*view, layer];

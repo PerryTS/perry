@@ -593,11 +593,9 @@ impl Progress {
             return None;
         }
         self.last_draw = Some(now);
-        let percent = if self.total == 0 {
-            0
-        } else {
-            (self.done.min(self.total) * 100 / self.total) as u32
-        };
+        let percent = (self.done.min(self.total) * 100)
+            .checked_div(self.total)
+            .unwrap_or(0) as u32;
         Some(format!(
             "\r  {} / {}  {percent}%",
             megabytes(self.done).trim_end_matches(" MB"),

@@ -308,6 +308,29 @@ fn entries_array_from(entries: Vec<(String, String)>) -> *mut ArrayHeader {
     entries_array_of(list.get_nanbox_f64())
 }
 
+/// A new entries array of the list `query` spells.
+fn entries_array_of_query(query: &str) -> *mut ArrayHeader {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let list = scope.root_nanbox_f64(entries_value(js_array_alloc(
+        query_pairs(query).count() as u32
+    )));
+    let key = scope.root_nanbox_f64(f64::from_bits(crate::value::TAG_UNDEFINED));
+    for (name, value) in query_pairs(query) {
+        key.set_nanbox_f64(decoded_string(name));
+        let value = decoded_string(value);
+        push_entry(list, key.get_nanbox_f64(), value);
+    }
+    entries_array_of(list.get_nanbox_f64())
+}
+
+fn decoded_string(text: &str) -> f64 {
+    if text.bytes().any(|b| matches!(b, b'%' | b'+')) {
+        create_string_f64(&url_decode(text))
+    } else {
+        create_string_f64(text)
+    }
+}
+
 /// Append `[name, value]` to the entries array rooted in `list`.
 fn push_entry(list: crate::gc::RuntimeHandle<'_>, name: f64, value: f64) {
     let pair = fresh_pair(name, value);
@@ -315,26 +338,18 @@ fn push_entry(list: crate::gc::RuntimeHandle<'_>, name: f64, value: f64) {
     list.set_nanbox_f64(entries_value(array));
 }
 
-/// Parse a query string into key-value pairs
-/// Handles formats like "?foo=bar&baz=qux" or "foo=bar&baz=qux"
-pub(crate) fn parse_query_string(query: &str) -> Vec<(String, String)> {
+/// The names and values of a query string, such as "?foo=bar&baz=qux" or
+/// "foo=bar&baz=qux", as they are written.
+fn query_pairs(query: &str) -> impl Iterator<Item = (&str, &str)> {
     let query = query.strip_prefix('?').unwrap_or(query);
-    if query.is_empty() {
-        return Vec::new();
-    }
+    let pairs = query.split('&').filter(|pair| !pair.is_empty());
+    pairs.map(|pair| pair.split_once('=').unwrap_or((pair, "")))
+}
 
-    query
-        .split('&')
-        .filter_map(|pair| {
-            if pair.is_empty() {
-                return None;
-            }
-            let mut parts = pair.splitn(2, '=');
-            let key = parts.next().unwrap_or("");
-            let value = parts.next().unwrap_or("");
-            // URL decode the key and value
-            Some((url_decode(key), url_decode(value)))
-        })
+/// Parse a query string into key-value pairs
+pub(crate) fn parse_query_string(query: &str) -> Vec<(String, String)> {
+    query_pairs(query)
+        .map(|(name, value)| (url_decode(name), url_decode(value)))
         .collect()
 }
 
@@ -481,6 +496,44 @@ fn stored_pairs(params: *mut ObjectHeader) -> Vec<(f64, f64)> {
     out
 }
 
+/// The value of the first pair of `params` with the name `name`, a method's
+/// argument, and nothing is copied to find it.
+fn first_value(params: *mut ObjectHeader, name: f64) -> Option<f64> {
+    // An ASCII string is its own USVString.
+    let direct = crate::string::with_string_value_bytes(name, |name| {
+        name.is_ascii().then(|| find_value(params, name))
+    });
+    direct.flatten().unwrap_or_else(|| {
+        let (params, [name]) = coerce_method_args(params, [name]);
+        find_value(params, name.as_bytes())
+    })
+}
+
+/// [`first_value`] of the text `name`. A leaf: nothing is allocated.
+fn find_value(params: *mut ObjectHeader, name: &[u8]) -> Option<f64> {
+    if params.is_null() {
+        return None;
+    }
+    let params = resolve_search_params_receiver(params);
+    let entries = crate::object::js_object_get_field_f64(params, URL_SEARCH_PARAMS_ENTRIES);
+    let list = entries_array_of(entries);
+    if list.is_null() {
+        return None;
+    }
+    (0..unsafe { (*list).length }).find_map(|i| {
+        let pair = element(entries, i);
+        let key = element(pair, 0);
+        let same = crate::string::with_string_value_bytes(key, |key| key == name) == Some(true);
+        same.then(|| element(pair, 1))
+    })
+}
+
+/// Element `index` of `array`, a value as its slot holds it: the read of a
+/// tagged array is the short one.
+fn element(array: f64, index: u32) -> f64 {
+    crate::array::js_array_get_f64(array.to_bits() as *const ArrayHeader, index)
+}
+
 /// The stored `[name, value]` strings at `index` of the list of the native
 /// params `params` as it is now, or `None` past its end.
 pub(crate) fn stored_pair_at(params: *mut ObjectHeader, index: u32) -> Option<(f64, f64)> {
@@ -503,13 +556,7 @@ pub(crate) fn stored_pair_at(params: *mut ObjectHeader, index: u32) -> Option<(f
 
 /// A fresh `[name, value]` array over two stored strings.
 pub(crate) fn fresh_pair(name: f64, value: f64) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let name = scope.root_nanbox_f64(name);
-    let value = scope.root_nanbox_f64(value);
-    let mut pair = js_array_alloc(2);
-    pair = js_array_push_f64(pair, name.get_nanbox_f64());
-    pair = js_array_push_f64(pair, value.get_nanbox_f64());
-    entries_value(pair)
+    entries_value(crate::array::js_array_from_f64([name, value].as_ptr(), 2))
 }
 
 /// True when the stored string `value` spells `text`.
@@ -567,8 +614,7 @@ pub extern "C" fn js_url_search_params_new(
         }
     };
 
-    let entries = parse_query_string(&init_string);
-    create_url_search_params_object(entries)
+    params_over_entries(entries_value(entries_array_of_query(&init_string)))
 }
 
 /// Create an empty URLSearchParams
@@ -645,12 +691,11 @@ fn append_pair(params: crate::gc::RuntimeHandle<'_>, name: f64, value: f64) {
 
 /// The entries array an `init` that is no object describes.
 fn text_init_entries(init: f64) -> f64 {
-    let entries = if init.to_bits() == crate::value::TAG_UNDEFINED {
-        Vec::new()
+    entries_value(if init.to_bits() == crate::value::TAG_UNDEFINED {
+        js_array_alloc(0)
     } else {
-        parse_query_string(&coerce_search_param_arg(init))
-    };
-    entries_value(entries_array_from(entries))
+        entries_array_of_query(&coerce_search_param_arg(init))
+    })
 }
 
 /// Whether `value` is an Object: a Symbol is a pointer but no object, and a
@@ -958,24 +1003,20 @@ pub extern "C" fn js_url_search_params_get(
     params: *mut ObjectHeader,
     name_value: f64,
 ) -> *mut crate::StringHeader {
-    let (params, [name]) = coerce_method_args(params, [name_value]);
-    stored_pairs(params)
-        .into_iter()
-        .find(|&(k, _)| stored_eq(k, &name))
-        .map_or(std::ptr::null_mut(), |(_, v)| {
-            crate::value::js_get_string_pointer_unified(v) as *mut crate::StringHeader
-        })
+    first_value(params, name_value).map_or(std::ptr::null_mut(), |value| {
+        crate::value::js_get_string_pointer_unified(value) as *mut crate::StringHeader
+    })
 }
 
 /// Check if a name exists
 /// js_url_search_params_has(params, name) -> f64 (boolean)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_has(params: *mut ObjectHeader, name_value: f64) -> f64 {
-    let (params, [name]) = coerce_method_args(params, [name_value]);
-    let found = stored_pairs(params)
-        .into_iter()
-        .any(|(k, _)| stored_eq(k, &name));
-    if found { 1.0 } else { 0.0 }
+    if first_value(params, name_value).is_some() {
+        1.0
+    } else {
+        0.0
+    }
 }
 
 /// Set a value (replaces existing or adds new)
@@ -1332,9 +1373,10 @@ fn search_params_of(object: f64) -> Option<*mut ObjectHeader> {
 /// WebIDL's brand check failure for a `URLSearchParams.prototype` member
 /// (node: `ERR_INVALID_THIS`).
 fn throw_invalid_search_params_this() -> ! {
-    let message = "Value of \"this\" must be of type URLSearchParams";
-    let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
-    crate::exception::throw_core(crate::error::CoreError::type_error(msg));
+    crate::fs::validate::throw_type_error_with_code(
+        "Value of \"this\" must be of type URLSearchParams",
+        "ERR_INVALID_THIS",
+    )
 }
 
 fn search_params_proto_call(method: Method, this: crate::closure::JsThis, args: &[f64]) -> f64 {

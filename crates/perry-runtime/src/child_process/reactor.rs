@@ -483,23 +483,41 @@ fn cp_spawn_ipc_reader_advanced(handle: u64, mut sock: IpcStream) {
     });
 }
 
+/// The child object and its streams.
+pub(super) struct ChildObjects {
+    pub(super) cp: f64,
+    pub(super) stdout_obj: f64,
+    pub(super) stderr_obj: f64,
+    pub(super) stdin_obj: f64,
+}
+
+/// When the child is ended, and with which signal.
+pub(super) struct KillAfter {
+    pub(super) timeout: Option<Duration>,
+    pub(super) kill_signal: i32,
+}
+
 /// Register a freshly-spawned child: take its stdio pipes, insert the registry
 /// entry (with the optional IPC socket for `fork`), start the reader/waiter (+
 /// IPC reader) threads, and set `pid`/`__cpHandle` on the ChildProcess + stdio
 /// sub-objects. Shared by `spawn` (#1934) and `fork` (#1933). Returns the
 /// registry handle.
 pub(super) fn cp_register_live_child(
-    cp: f64,
-    stdout_obj: f64,
-    stderr_obj: f64,
-    stdin_obj: f64,
+    ChildObjects {
+        cp,
+        stdout_obj,
+        stderr_obj,
+        stdin_obj,
+    }: ChildObjects,
     #[cfg(not(unix))] extra_pipes: Vec<(usize, f64, std::fs::File)>,
     readable_sockets: u32,
     #[cfg_attr(unix, allow(unused_mut))] mut child: Child,
     ipc: Option<IpcStream>,
     ipc_advanced: bool,
-    timeout: Option<Duration>,
-    kill_signal: i32,
+    KillAfter {
+        timeout,
+        kill_signal,
+    }: KillAfter,
 ) -> u64 {
     let pid = child.id();
     // Duplicate the process handle BEFORE `child` moves to the waiter thread —
@@ -532,10 +550,12 @@ pub(super) fn cp_register_live_child(
         Err(_) => (Some(-1), None),
     });
     cp_register_live_child_parts(
-        cp,
-        stdout_obj,
-        stderr_obj,
-        stdin_obj,
+        ChildObjects {
+            cp,
+            stdout_obj,
+            stderr_obj,
+            stdin_obj,
+        },
         #[cfg(not(unix))]
         extra_pipes,
         readable_sockets,
@@ -549,8 +569,10 @@ pub(super) fn cp_register_live_child(
         waiter,
         ipc,
         ipc_advanced,
-        timeout,
-        kill_signal,
+        KillAfter {
+            timeout,
+            kill_signal,
+        },
         #[cfg(windows)]
         win_proc_handle,
     )
@@ -601,10 +623,12 @@ pub(super) fn cp_register_windows_live_child(
     });
 
     cp_register_live_child_parts(
-        cp,
-        stdout_obj,
-        stderr_obj,
-        stdin_obj,
+        ChildObjects {
+            cp,
+            stdout_obj,
+            stderr_obj,
+            stdin_obj,
+        },
         extra_pipes,
         0,
         pid,
@@ -618,17 +642,21 @@ pub(super) fn cp_register_windows_live_child(
         waiter,
         Some(ipc),
         ipc_advanced,
-        timeout,
-        kill_signal,
+        KillAfter {
+            timeout,
+            kill_signal,
+        },
         win_proc_handle,
     )
 }
 
 fn cp_register_live_child_parts(
-    cp: f64,
-    stdout_obj: f64,
-    stderr_obj: f64,
-    stdin_obj: f64,
+    ChildObjects {
+        cp,
+        stdout_obj,
+        stderr_obj,
+        stdin_obj,
+    }: ChildObjects,
     #[cfg(not(unix))] extra_pipes: Vec<(usize, f64, std::fs::File)>,
     readable_sockets: u32,
     pid: u32,
@@ -638,8 +666,10 @@ fn cp_register_live_child_parts(
     waiter: CpWaiter,
     ipc: Option<IpcStream>,
     ipc_advanced: bool,
-    timeout: Option<Duration>,
-    kill_signal: i32,
+    KillAfter {
+        timeout,
+        kill_signal,
+    }: KillAfter,
     #[cfg(windows)] win_proc_handle: isize,
 ) -> u64 {
     // Every field store allocates its key, and each async-hooks `init` can run
@@ -1244,16 +1274,20 @@ pub extern "C" fn js_child_process_spawn_streams(cmd_ptr: i64, args: f64, option
             let sockets =
                 cp_attach_pipe_sockets(&scope, cp.get_nanbox_f64(), &stdio_kinds, parents);
             let handle = cp_register_live_child(
-                cp.get_nanbox_f64(),
-                sockets.slot(1),
-                sockets.slot(2),
-                sockets.slot(0),
+                ChildObjects {
+                    cp: cp.get_nanbox_f64(),
+                    stdout_obj: sockets.slot(1),
+                    stderr_obj: sockets.slot(2),
+                    stdin_obj: sockets.slot(0),
+                },
                 sockets.readable.len() as u32,
                 child,
                 None,
                 false,
-                timeout,
-                kill_signal,
+                KillAfter {
+                    timeout,
+                    kill_signal,
+                },
             );
             cp_watch_pipe_closes(handle, &sockets);
             cp_install_abort_signal(
@@ -1265,10 +1299,12 @@ pub extern "C" fn js_child_process_spawn_streams(cmd_ptr: i64, args: f64, option
         #[cfg(not(unix))]
         Ok((child, extra_readers)) => {
             let handle = cp_register_live_child(
-                cp.get_nanbox_f64(),
-                stdout_obj.get_nanbox_f64(),
-                stderr_obj.get_nanbox_f64(),
-                stdin_obj.get_nanbox_f64(),
+                ChildObjects {
+                    cp: cp.get_nanbox_f64(),
+                    stdout_obj: stdout_obj.get_nanbox_f64(),
+                    stderr_obj: stderr_obj.get_nanbox_f64(),
+                    stdin_obj: stdin_obj.get_nanbox_f64(),
+                },
                 extra_readers
                     .into_iter()
                     .filter_map(|(fd, pipe)| {
@@ -1282,8 +1318,10 @@ pub extern "C" fn js_child_process_spawn_streams(cmd_ptr: i64, args: f64, option
                 child,
                 None,
                 false,
-                timeout,
-                kill_signal,
+                KillAfter {
+                    timeout,
+                    kill_signal,
+                },
             );
             cp_install_abort_signal(
                 handle,
@@ -1804,7 +1842,7 @@ fn cp_reactor_pump_inner() {
             // ChildProcess and the signal name are rooted across them.
             let item_scope = crate::gc::RuntimeHandleScope::new();
             let cp = item_scope.root_nanbox_u64(cp_bits);
-            let code_f = item.code.map(|c| c as f64).unwrap_or(TAG_NULL_F64);
+            let code_f = item.code.map(cp_exit_code_number).unwrap_or(TAG_NULL_F64);
             let signal_f = item_scope.root_nanbox_f64(
                 item.signal
                     .map(|s| cp_box_string(cp_signal_name(s)))

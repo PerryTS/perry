@@ -19,6 +19,15 @@ pub(super) fn configure(
     format: OutputFormat,
     verbose: u8,
 ) -> Result<SessionKnobs> {
+    // Every field is written: `perry dev` compiles again in this process.
+    perry_hir::compile_settings::set(perry_hir::compile_settings::Settings {
+        debug_symbols: args.debug_symbols,
+        opt_report: args.compiler.opt_report.is_some() || args.compiler.emit_types.is_some(),
+        function_source_header: args.speed.function_source.as_deref() == Some("header"),
+        allow_computed_proto_writes: args.checks.allow_computed_proto_writes,
+        allow_computed_builtin_writes: args.checks.allow_computed_builtin_writes,
+        ..Default::default()
+    });
     super::super::program_facts::configure(args)?;
     if perry_codegen::verify_facts::enabled() {
         unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
@@ -52,7 +61,7 @@ pub(super) fn configure(
     // ever sees the concrete `linux-musl` triple family.
     super::super::native_class_ids::request(args)?;
     super::super::layout_bands::request(args)?;
-    if args.native_browser_code_type.is_some() {
+    if args.native_host.native_browser_code_type.is_some() {
         anyhow::ensure!(
             cfg!(feature = "native-frontend-host"),
             "--native-browser-code-type requires native-frontend-host"
@@ -62,36 +71,23 @@ pub(super) fn configure(
             "Browser eval V2 requires library output"
         );
     }
-    if args.native_worker_image {
+    if args.native_host.native_worker_image {
         anyhow::ensure!(
             matches!(
-                args.native_browser_code_type,
+                args.native_host.native_browser_code_type,
                 Some(NativeBrowserCodeType::Script)
             ),
             "--native-worker-image requires --native-browser-code-type script"
         );
         anyhow::ensure!(
-            args.native_dynamic_layouts,
+            args.native_host.native_dynamic_layouts,
             "--native-worker-image requires --native-dynamic-layouts (a worker shares its agent's layout plan)"
         );
     }
     args.target = apply_libc_to_target(args.target.take(), args.libc.as_deref())?;
 
-    // `--source-root` / `PERRY_SOURCE_ROOT`: bake module source paths relative
-    // to a root so the output does not depend on the build directory. Resolved
-    // into `args` first so the build-cache key sees the effective value, and
-    // held for the whole compile (HIR lowering, wrapper generation and
-    // codegen all read the process-global remap).
-    if args.source_root.is_none() {
-        args.source_root = std::env::var_os("PERRY_SOURCE_ROOT")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from);
-    }
-    if args.source_root_target.is_none() {
-        args.source_root_target = std::env::var("PERRY_SOURCE_ROOT_TARGET")
-            .ok()
-            .filter(|v| !v.is_empty());
-    }
+    // Held for the whole compile: HIR lowering, wrapper generation and codegen
+    // all read the process-global remap.
     let _source_remap = match args.source_root.as_deref() {
         Some(root) => {
             let canonical_root = fs::canonicalize(root)
@@ -125,51 +121,14 @@ pub(super) fn configure(
     // and keep JSON output machine-clean.
     crate::compile_line::choose_codegen_lines(format, verbose);
 
-    // #1663: make `--debug-symbols` retain a symbol table on every native
-    // target, not just emit a PDB on Windows: without a symbol table a SIGSEGV in a
-    // compiled service (e.g. the Fastify + @perryts/mysql crash reported in #1663)
-    // symbolizes to an unreadable wall of `??`, making crashes hard to report. The
-    // canonical knob for "keep symbols" is the PERRY_DEBUG_SYMBOLS env var,
-    // which the codegen (`-g`/DWARF), the object-cache key, and the final
-    // `strip` step already all honor. Promote the flag to that env var here —
-    // single-threaded, before module codegen spawns rayon workers — so every
-    // layer observes it uniformly. Only set (never unset): the flag is an
-    // explicit opt-in, and a `perry dev` session that asked for symbols once
-    // wants them for the rest of the session.
-    let _unit_objects = post_link::begin_debug_symbols(args);
-
-    // #10574: `--function-source=header` elides function bodies from the
-    // image. Promote to `PERRY_FUNCTION_SOURCE` before rayon codegen so
-    // the object-cache key and the string-pool emitter observe one knob.
-    // Only set (never unset): an already-exported env value wins, matching
-    // `--debug-symbols` / `PERRY_DEBUG_SYMBOLS`.
-    // Precedence is CLI flag > env, matching `--cache-dir`/`PERRY_CACHE_DIR`
-    // and the rest of the CLI. An explicit `--function-source` always wins;
-    // only an omitted flag defers to an exported `PERRY_FUNCTION_SOURCE`.
-    match args.function_source.as_deref() {
-        Some(value) => unsafe { std::env::set_var("PERRY_FUNCTION_SOURCE", value) },
-        None => {
-            // An unknown exported value used to silently select full source, so
-            // a typo (`headeer`) quietly produced a binary with every function
-            // body retained and no diagnostic. `--function-source` is validated
-            // by clap; the env var has to be validated here.
-            if let Some(value) = std::env::var_os("PERRY_FUNCTION_SOURCE") {
-                let value = value.to_string_lossy().trim().to_string();
-                if !matches!(value.as_str(), "full" | "header" | "elide") {
-                    anyhow::bail!(
-                        "PERRY_FUNCTION_SOURCE must be `full` or `header` (got `{value}`)"
-                    );
-                }
-            }
-        }
-    }
+    let _unit_objects = post_link::retain_unit_objects(args);
 
     // Function layout (`perry_codegen::function_order`): a recording build or
     // a recorded order, program-wide like the Worker flag. Set before module
     // codegen; the object-cache key and the link read it back.
-    let function_layout = if args.record_function_order {
+    let function_layout = if args.speed.record_function_order {
         perry_codegen::FunctionLayout::Record
-    } else if let Some(path) = &args.function_order {
+    } else if let Some(path) = &args.speed.function_order {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("reading --function-order {}", path.display()))?;
         perry_codegen::FunctionLayout::Order(std::sync::Arc::new(
@@ -183,15 +142,15 @@ pub(super) fn configure(
 
     // `--report-size` needs a symbol table to attribute size by crate, but not
     // full DWARF — reuse the lighter `PERRY_KEEP_SYMBOLS` strip-skip knob
-    // rather than `PERRY_DEBUG_SYMBOLS`, so asking for a size report doesn't
+    // rather than `--debug-symbols`, so asking for a size report doesn't
     // also pay for `-g` debug info it has no use for.
-    if args.report_size && std::env::var_os("PERRY_KEEP_SYMBOLS").is_none() {
+    if args.speed.report_size && std::env::var_os("PERRY_KEEP_SYMBOLS").is_none() {
         unsafe { std::env::set_var("PERRY_KEEP_SYMBOLS", "1") };
     }
 
     // #6125: resolve the CPU-baseline knob (`--march` / env / perry.toml
     // `[build] march` / `[build] native_tuning`) into the canonical
-    // PERRY_TARGET_CPU env var, exactly like `--debug-symbols` above.
+    // PERRY_TARGET_CPU env var.
     // Codegen's clang invocation and the object/build cache keys read that
     // one var. Unset means the target triple's fixed baseline (x86-64-v3 on
     // x86-64), never the build box's CPU; `native` is an explicit opt-in.
@@ -201,10 +160,11 @@ pub(super) fn configure(
     // `--trace <stages>` consolidates the scattered debug-dump knobs into one
     // flag. Parse it up-front (single-threaded, before codegen spawns rayon
     // workers) so the `llvm` stage can promote itself to the env vars the
-    // codegen + linker already honor, exactly like `--debug-symbols` above.
+    // codegen + linker already honor.
     // `--focus NAME` alone implies `hir` — asking to focus something with no
     // stage selected obviously means "show me that function's HIR".
     let trace_stages: std::collections::HashSet<String> = args
+        .compiler
         .trace
         .as_deref()
         .map(|s| {
@@ -217,8 +177,8 @@ pub(super) fn configure(
     let trace_all = trace_stages.contains("all");
     let trace_hir = trace_all
         || trace_stages.contains("hir")
-        || args.print_hir
-        || (trace_stages.is_empty() && args.focus.is_some());
+        || args.compiler.print_hir
+        || (trace_stages.is_empty() && args.compiler.focus.is_some());
     let trace_llvm = trace_all || trace_stages.contains("llvm");
     if trace_llvm {
         // Land .ll files in a predictable per-build directory so the user
@@ -251,35 +211,10 @@ pub(super) fn configure(
         }
     }
 
-    // `--opt-report` (#6952): promote to the env var the codegen collectors
-    // read, single-threaded before rayon spawns the module workers — the same
-    // discipline as `--debug-symbols` and `--trace llvm` above. `PERRY_NO_CACHE`
-    // goes with it because the per-module object cache short-circuits codegen
-    // for unchanged modules, and a skipped `compile_module` records nothing:
-    // the report would come up empty on the second run of an unchanged file.
-    // The flag is deliberately NOT part of the object-cache key — it changes
-    // no emitted byte, it only forces codegen to actually run.
-    let opt_report_format =
-        args.opt_report
-            .or_else(|| match std::env::var("PERRY_OPT_REPORT").as_deref() {
-                Ok("json") => Some(OptReportFormat::Json),
-                Ok("1") | Ok("text") => Some(OptReportFormat::Text),
-                _ => None,
-            });
-    if let Some(fmt) = opt_report_format {
-        unsafe {
-            std::env::set_var(
-                "PERRY_OPT_REPORT",
-                match fmt {
-                    OptReportFormat::Json => "json",
-                    OptReportFormat::Text => "text",
-                },
-            )
-        };
-        unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
-    } else if args.emit_types.is_some() {
-        // `--emit-types` reads the same entries; the report itself stays unprinted.
-        unsafe { std::env::set_var("PERRY_OPT_REPORT", "1") };
+    // `--opt-report` and `--emit-types` need codegen to run: a cached object
+    // skips `compile_module`, which records the entries. They change no emitted
+    // byte, so they are not part of the object-cache key.
+    if args.compiler.opt_report.is_some() || args.compiler.emit_types.is_some() {
         unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
     }
 
@@ -291,8 +226,7 @@ pub(super) fn configure(
     // `PERRY_STATEPOINT_REPORT` is written here and read by the rayon module
     // workers; it is NOT a user-facing knob. The flag is the single entry point: an env
     // spelling would be a GC env knob with no CI arm (CLAUDE.md's kill policy).
-    // `--opt-report` keeps its env spelling because that one is not a GC knob.
-    let statepoint_report_format = args.statepoint_report;
+    let statepoint_report_format = args.compiler.statepoint_report;
     // Written unconditionally — set when the flag is present, REMOVED when it is
     // not. Two reasons, both found in review of #7322:
     //
@@ -327,7 +261,7 @@ pub(super) fn configure(
         _source_remap,
         _unit_objects,
         trace_hir,
-        opt_report_format,
+        opt_report_format: args.compiler.opt_report,
         statepoint_report_format,
     })
 }

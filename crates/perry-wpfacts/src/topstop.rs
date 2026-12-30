@@ -42,6 +42,7 @@
 
 use crate::model::{CallId, Cons, Model, NO_NODE, NodeId, TOP, Tok};
 use crate::pts::FxHashMap;
+use crate::unknown_seeds::SeedCause;
 use std::panic::Location;
 use std::sync::Mutex;
 
@@ -54,6 +55,14 @@ pub const SHARED: u32 = u32::MAX - 1;
 
 mod origins;
 pub(crate) use origins::{NoposEdge, Origins};
+
+type TopFrom = (
+    NodeId,
+    u32,
+    Option<(NodeId, Cons)>,
+    &'static Location<'static>,
+    String,
+);
 
 #[derive(Default)]
 pub struct StopTop {
@@ -128,21 +137,12 @@ pub struct StopTop {
     /// Under `topfrom`: the first arrival of ⊤ in each node: its sender
     /// (`cur_src`), the reason named, the rule running, the solver line,
     /// the origin `add_top` names and the escape that runs (if any).
-    top_from: FxHashMap<
-        NodeId,
-        (
-            NodeId,
-            u32,
-            Option<(NodeId, Cons)>,
-            &'static Location<'static>,
-            String,
-        ),
-    >,
+    top_from: FxHashMap<NodeId, TopFrom>,
     /// Tests (`tests::amp_flow`): every ⊤ creation is recorded here and the
     /// solve goes on (nothing printed, no exit).
     #[cfg(test)]
     pub(crate) flow: Option<Vec<FlowArrival>>,
-    /// `PERRY_FACTS_STOP_AT_UNKNOWN` / `PERRY_FACTS_UNKNOWN_SEEDS`
+    /// `--facts-stop-at` / `--facts-list-unknown`
     /// (`unknown_seeds`): where each ⊤ is born and what it reaches.
     pub(crate) seeds: Option<Box<crate::unknown_seeds::Seeds>>,
 }
@@ -234,7 +234,7 @@ impl StopTop {
             || std::env::var("PERRY_FACTS_STOP_ON_ANYKEY").ok().as_deref() == Some("1");
         let top = (capture && !anykey_capture)
             || std::env::var("PERRY_FACTS_STOP_ON_TOP").ok().as_deref() == Some("1");
-        let seeds = crate::unknown_seeds::Seeds::from_env();
+        let seeds = crate::unknown_seeds::Seeds::from_settings();
         if !top && !anykey && seeds.is_none() {
             return None;
         }
@@ -950,9 +950,11 @@ impl Model {
                 class == 1,
                 named.map(|v| (v.0, v.1)),
                 &why,
-                rule_any,
-                pos,
-                at,
+                SeedCause {
+                    rule: rule_any,
+                    pos,
+                    at,
+                },
             );
         }
         let s = self.stop_top.as_mut().unwrap();

@@ -205,14 +205,13 @@ impl Function {
 
     /// The accumulator of a callback and its value, unless an error ended it.
     /// The first use sets the value of `start`.
-    #[allow(
-        clippy::mut_from_ref,
-        reason = "SQLite owns the memory of the accumulator, not `self`"
-    )]
-    unsafe fn accumulator(
+    ///
+    /// SQLite owns the memory of the accumulator, so its lifetime is not that of
+    /// `self`: `'a` ends with the callback that got `context`.
+    unsafe fn accumulator<'a>(
         &self,
         context: *mut sqlite3_context,
-    ) -> Option<(&mut Accumulator, Position)> {
+    ) -> Option<(&'a mut Accumulator, Position)> {
         let size = size_of::<Accumulator>() as c_int;
         let accumulator = unsafe {
             let memory = ffi::sqlite3_aggregate_context(context, size);

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::r#gen::StepSlot;
+use crate::r#gen::glue::Descriptor;
 
 impl<'a> Gen<'a> {
     /// The other half of a fold HIR chose by the receiver's bare NAME
@@ -136,7 +137,7 @@ impl<'a> Gen<'a> {
                     None => self.prim_node(prim::UNDEF),
                 };
                 if !self.name_folds {
-                    self.to_sink(h, "FinalizationRegistry held value");
+                    self.send_to_sink(h, "FinalizationRegistry held value");
                     return self.prim_node(prim::UNDEF);
                 }
                 let out = self.tmp("finreg-register");
@@ -213,7 +214,17 @@ impl<'a> Gen<'a> {
                     None => (self.expr(fx, d), [None, None]),
                 };
                 match self.for_in_key_of(mi, k).filter(|_| key.is_none()) {
-                    Some(kp) => self.define_keyed(fx, on, kp, dn, r, accessor, own),
+                    Some(kp) => self.define_keyed(
+                        fx,
+                        on,
+                        kp,
+                        Descriptor {
+                            desc: dn,
+                            r,
+                            accessor,
+                            own,
+                        },
+                    ),
                     None => {
                         let hidden = !accessor && self.non_enumerable_literal(mi, d);
                         // A Symbol key (`Symbol.x`, `Symbol.for("s")`):
@@ -223,16 +234,27 @@ impl<'a> Gen<'a> {
                             fx,
                             on,
                             key,
-                            dn,
-                            r,
-                            accessor,
-                            own,
+                            Descriptor {
+                                desc: dn,
+                                r,
+                                accessor,
+                                own,
+                            },
                             Some((kn, sym)),
                             hidden,
                         );
                     }
                 }
-                on
+                // Rule R-REFLECT-DEFINE-BOOL: `Object.defineProperty`
+                // returns its target (ECMA-262 20.1.2.4 step 6);
+                // `Reflect.defineProperty` returns the Boolean of
+                // [[DefineOwnProperty]] (28.1.3 step 4), never the target.
+                match e {
+                    Expr::ReflectDefineProperty { .. } if !self.m.reflect_define_sabotage => {
+                        self.prim_node(prim::BOOL)
+                    }
+                    _ => on,
+                }
             }
             Expr::ObjectDefineProperties(o, props) => {
                 let on = self.expr(fx, o);
@@ -267,7 +289,7 @@ impl<'a> Gen<'a> {
             | Expr::ReflectGetOwnPropertyDescriptor { target: o, key: k } => {
                 let on = self.expr(fx, o);
                 let kn = self.expr(fx, k);
-                self.to_property_key(kn);
+                self.convert_to_property_key(kn);
                 // A for-in run's key is the one property described.
                 let key = self.for_in_key_of(mi, k).unwrap_or(kn);
                 let d = self.descriptor_of(mi, on, key);
@@ -352,10 +374,12 @@ impl<'a> Gen<'a> {
                             fx,
                             n,
                             None,
-                            descs,
-                            r,
-                            false,
-                            [None, None],
+                            Descriptor {
+                                desc: descs,
+                                r,
+                                accessor: false,
+                                own: [None, None],
+                            },
                             None,
                             false,
                         );

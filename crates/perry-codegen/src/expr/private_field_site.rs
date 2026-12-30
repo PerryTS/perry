@@ -36,6 +36,7 @@
 //! the constructor identity must be checked on every access, and its private
 //! slot may live in a function's own-property bag.
 
+use crate::expr::write_barrier::TestedSlot;
 use anyhow::Result;
 use perry_hir::Expr;
 
@@ -511,10 +512,12 @@ fn emit_boxed_store(
         ctx,
         slot_ptr,
         val,
-        &obj_handle,
-        &obj_bits,
-        &slot_addr,
-        true,
+        TestedSlot {
+            layout_parent_bits: &obj_handle,
+            barrier_parent_bits: &obj_bits,
+            slot_addr: &slot_addr,
+            write_barrier_needed: true,
+        },
         "private_field_set",
         stored,
     );

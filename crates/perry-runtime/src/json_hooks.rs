@@ -7,7 +7,7 @@ static FORCE: Hook<unsafe fn(*mut LazyArrayHeader) -> *mut crate::array::ArrayHe
     Hook::empty();
 static COLD_GET: Hook<unsafe fn(*mut LazyArrayHeader, u32) -> JSValue> = Hook::empty();
 
-pub unsafe fn force_materialize_lazy(
+pub(crate) unsafe fn force_materialize_lazy(
     array: *mut LazyArrayHeader,
 ) -> *mut crate::array::ArrayHeader {
     FORCE
@@ -22,7 +22,8 @@ pub(crate) unsafe fn lazy_get_rooted(array: *mut LazyArrayHeader, index: u32) ->
 // Only the JSON parser creates lazy arrays. An uninstalled program cannot
 // enter these arms; their empty behavior keeps generic array dispatch inert.
 static LAZY_GET: Hook<unsafe fn(*mut LazyArrayHeader, u32) -> JSValue> = Hook::empty();
-static LAZY_SET: Hook<unsafe fn(*mut LazyArrayHeader, f64, f64, i32) -> f64> = Hook::empty();
+type LazySetFn = unsafe fn(*mut LazyArrayHeader, f64, f64, i32) -> f64;
+static LAZY_SET: Hook<LazySetFn> = Hook::empty();
 
 pub(crate) unsafe fn lazy_get(array: *mut LazyArrayHeader, index: u32) -> JSValue {
     LAZY_GET
@@ -39,9 +40,8 @@ pub(crate) unsafe fn set_lazy_index(
         .get()
         .map_or(value, |set| set(array, index, value, strict))
 }
-static PARSE_RESULT: Hook<
-    unsafe fn(*const StringHeader) -> Result<JSValue, crate::error::CoreError>,
-> = Hook::empty();
+type ParseResultFn = unsafe fn(*const StringHeader) -> Result<JSValue, crate::error::CoreError>;
+static PARSE_RESULT: Hook<ParseResultFn> = Hook::empty();
 static PARSE: Hook<unsafe extern "C" fn(*const StringHeader) -> JSValue> = Hook::empty();
 static SCAN_PARSE: Hook<fn(&mut crate::gc::RuntimeRootVisitor<'_>)> = Hook::empty();
 static NOTE_CARRIERS: Hook<fn()> = Hook::empty();

@@ -1,6 +1,8 @@
 //! PutValue of a computed reference (`o[k] = v` with a receiver).
 
 use crate::r#gen::{Fx, Gen, ReadSite};
+use crate::gen_expr::properties::stores::PhasedOwner;
+use crate::gen_expr::properties::stores::StoreParts;
 use crate::model::*;
 use perry_hir::Expr;
 
@@ -18,7 +20,7 @@ impl<'a> Gen<'a> {
             } => {
                 let t = self.expr(fx, target);
                 let k = self.key_expr(fx, key, true);
-                self.to_property_key(k);
+                self.convert_to_property_key(k);
                 if let (
                     Expr::Array(v, _),
                     Expr::String(_),
@@ -136,13 +138,17 @@ impl<'a> Gen<'a> {
                                 fx,
                                 e,
                                 target,
-                                o,
-                                key,
-                                v,
-                                what.into(),
-                                owner,
-                                Some(k),
-                                run_own,
+                                StoreParts {
+                                    recv: o,
+                                    key,
+                                    src: v,
+                                    desc: what.into(),
+                                },
+                                PhasedOwner {
+                                    owner,
+                                    key_value: Some(k),
+                                    run_own,
+                                },
                             );
                         }
                     }

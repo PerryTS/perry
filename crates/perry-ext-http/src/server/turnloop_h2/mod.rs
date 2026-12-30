@@ -74,25 +74,25 @@ pub(crate) fn next_id() -> i64 {
 /// because the hyper HTTP/2 path used them for the `'stream'` event.
 pub(crate) fn take_pending(
     server_handle: i64,
-) -> Option<crate::server::server::HttpPendingRequest> {
-    crate::server::server::take_server_pending(server_handle)
+) -> Option<crate::server::http_server::HttpPendingRequest> {
+    crate::server::http_server::take_server_pending(server_handle)
 }
 
-pub(crate) fn queue_pending(request: crate::server::server::HttpPendingRequest) {
-    crate::server::server::queue_server_pending(request);
+pub(crate) fn queue_pending(request: crate::server::http_server::HttpPendingRequest) {
+    crate::server::http_server::queue_server_pending(request);
 }
 
 /// Whether any turnloop HTTP/2 work is outstanding, so the pump keeps the
 /// process alive while a session is live or a request is queued.
 pub(crate) fn has_pending() -> bool {
-    crate::server::server::any_owned_server(|s| !s.pending.is_empty())
+    crate::server::http_server::any_owned_server(|s| !s.pending.is_empty())
 }
 
 /// Hold the end of `session`'s connection until every request queued on its
 /// server has run its handler; false when none waits. Node runs a request's
 /// handler while it reads the request, before it reads the end behind it.
 fn defer_end(server_handle: i64, session: i64) -> bool {
-    crate::server::server::with_base_server_mut(server_handle, |s| {
+    crate::server::http_server::with_base_server_mut(server_handle, |s| {
         let waits = !s.pending.is_empty();
         if waits {
             s.ended_sessions.push(session);
@@ -106,7 +106,7 @@ fn defer_end(server_handle: i64, session: i64) -> bool {
 /// empty. What a handler has written is on the socket, ahead of its shutdown;
 /// a request without a complete answer is aborted.
 pub(crate) fn settle_ended_sessions(server_handle: i64) {
-    let ended = crate::server::server::with_base_server_mut(server_handle, |s| {
+    let ended = crate::server::http_server::with_base_server_mut(server_handle, |s| {
         if s.pending.is_empty() {
             std::mem::take(&mut s.ended_sessions)
         } else {

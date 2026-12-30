@@ -262,12 +262,15 @@ pub(crate) fn typed_array_to_string_tag_name(value: f64) -> Option<&'static str>
 /// `<tag>` is read from the value's class-level `Symbol.toStringTag` getter
 /// if registered, otherwise `Object` (matching Node for plain objects).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_object_to_string(value: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_object_to_string(value: f64) -> f64 {
     object_prototype_to_string(value)
 }
 
 /// Intrinsic entry for Rust callers whose exception boundary admits throwing
 /// tag getters, without crossing the non-unwinding C export wrapper.
+///
+/// # Safety
+/// `value` must be a live JavaScript value.
 pub unsafe fn object_prototype_to_string(value: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(value);

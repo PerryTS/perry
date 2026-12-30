@@ -11,15 +11,25 @@ use super::method_override::{
 use crate::expr::FnCtx;
 use crate::types::{I1, I8, I32, I64};
 
+/// What the guard expects of the receiver.
+#[derive(Clone, Copy)]
+pub(crate) struct ExpectedShape<'a> {
+    pub(crate) expected_class_id: &'a str,
+    pub(crate) expected_shape_id: &'a str,
+    pub(crate) holder_ok: &'a str,
+}
+
 /// Emit the single-arm equivalent of the runtime `js_method_direct_shape_guard`
 /// inline: the holder shape proof, a pointer gate, then the exact
 /// `(class_id, ShapeId)` compare against the birth pair.
 pub(crate) fn emit_inline_direct_method_shape_guard(
     ctx: &mut FnCtx<'_>,
     recv_box: &str,
-    expected_class_id: &str,
-    expected_shape_id: &str,
-    holder_ok: &str,
+    ExpectedShape {
+        expected_class_id,
+        expected_shape_id,
+        holder_ok,
+    }: ExpectedShape<'_>,
     fast_label: &str,
     fallback_label: &str,
     // `true` at sites whose receiver may arrive in the internal raw-address

@@ -57,6 +57,10 @@ static WEB_DECOMPRESS: crate::feature_hooks::Hook<WebCodecFn> = crate::feature_h
 static WEB_TRANSFORM_FROM_TRANSFORMER_PTR: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 
 /// By-value construction needs the same provider as direct construction.
+///
+/// # Safety
+/// `readable_from_source`, `writable_from_sink` and `transform_from_transformer` must stay
+/// callable, on every thread, for the life of the process.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_web_stream_constructors(
     readable_from_source: WebReadableFromSourceFn,
@@ -75,6 +79,10 @@ pub unsafe extern "C" fn js_register_web_stream_constructors(
 /// other Web stream constructors: the constructors reach every codec,
 /// including the ~820 KB Brotli encoder, so only a program that can name
 /// these classes may link them.
+///
+/// # Safety
+/// `compress` and `decompress` must stay callable, on every thread, for the life of the
+/// process.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_web_compression_stream_constructors(
     compress: WebCodecFn,
@@ -84,6 +92,11 @@ pub unsafe extern "C" fn js_register_web_compression_stream_constructors(
     WEB_DECOMPRESS.set(decompress);
 }
 
+/// # Safety
+/// `readable_new`, `readable_enqueue`, `readable_close`, `readable_error`, `writable_new`,
+/// `readable_get_reader`, `reader_read`, `reader_cancel`, `writable_get_writer`,
+/// `writer_write`, `writer_close` and `writer_abort` must stay callable, on every thread,
+/// for the life of the process.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_node_stream_web_adapter_callbacks(
     readable_new: WebReadableNewFn,
@@ -265,10 +278,20 @@ fn call_method_no_args(receiver: f64, name: crate::runtime_state_key::NamedState
     unsafe { name.call_value(receiver.get_nanbox_f64(), std::ptr::null(), 0) }
 }
 
+/// The web stream's reader gives up, node's `destroyer(stream, reason)`: without
+/// a reason a stream that is not finished gets an AbortError.
 fn destroy_foreign_readable(stream: f64, reason: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let reason = scope.root_nanbox_f64(reason);
+    if crate::value::js_is_truthy(reason.get_nanbox_f64()) == 0
+        && (js_node_stream_is_readable(stream.get_nanbox_f64()).to_bits() == TAG_TRUE
+            || js_node_stream_is_writable(stream.get_nanbox_f64()).to_bits() == TAG_TRUE
+            || is_open_socket(&stream))
+    {
+        reason.set_nanbox_f64(crate::event_target::abort::js_abort_error_value());
+    }
+    release_request_socket(&stream);
     let args = [reason.get_nanbox_f64()];
     unsafe {
         let _ = crate::runtime_state_key!(b"destroy").call_value(
@@ -277,6 +300,16 @@ fn destroy_foreign_readable(stream: f64, reason: f64) {
             args.len(),
         );
     }
+}
+
+/// A socket, a child's stdout among them, keeps its state in its own payload:
+/// its fields say whether a side of it is still open.
+fn is_open_socket(stream: &crate::gc::RuntimeHandle<'_>) -> bool {
+    let is_true = |name| property_value(stream.get_nanbox_f64(), name).to_bits() == TAG_TRUE;
+    crate::node_stream::async_iterator::is_net_socket(stream.get_nanbox_f64())
+        && !is_true(crate::runtime_state_key!(b"destroyed"))
+        && (is_true(crate::runtime_state_key!(b"readable"))
+            || is_true(crate::runtime_state_key!(b"writable")))
 }
 
 fn call_stream_callback(callback: f64, err: f64) {

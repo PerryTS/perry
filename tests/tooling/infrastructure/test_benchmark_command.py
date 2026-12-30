@@ -54,6 +54,38 @@ class Cases(unittest.TestCase):
                 bench.header(source)
 
 
+class TemporaryFiles(unittest.TestCase):
+    def test_what_a_program_leaves_goes_with_its_run(self):
+        folders = []
+
+        def program(outcome):
+            def measured(cmd, cwd, env):
+                folder = Path(env["TMPDIR"])
+                self.assertEqual({env["TEMP"], env["TMP"]}, {str(folder)})
+                (folder / "perry-bench-1.in").write_text("x", encoding="utf-8")
+                folders.append(folder)
+                if isinstance(outcome, BaseException):
+                    raise outcome
+                return outcome
+            return mock.patch.object(bench, "measure", measured)
+
+        for outcome in ({"exit": 0}, {"exit": "timeout"}):
+            with program(outcome):
+                self.assertEqual(bench.once(["x"], 1, None, "."), outcome)
+        with program(KeyboardInterrupt()), self.assertRaises(KeyboardInterrupt):
+            bench.once(["x"], 1, None, ".")
+        self.assertEqual(len(set(folders)), 3)
+        self.assertFalse(any(folder.exists() for folder in folders))
+
+    @unittest.skipIf(os.name == "nt", "bench.py measures on macOS and Linux")
+    def test_the_file_benchmark_leaves_nothing(self):
+        source = bench.HERE / "async/file-copy.ts"
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(tempfile, "tempdir", tmp):
+            sample = bench.once(["node", "--experimental-strip-types", "--no-warnings", str(source)], 1, None, tmp)
+            self.assertEqual(sample["exit"], 0, sample)
+            self.assertEqual(os.listdir(tmp), [])
+
+
 class Limits(unittest.TestCase):
     def test_time(self):
         self.assertEqual(verdict(case(100), case(119)), "ok")

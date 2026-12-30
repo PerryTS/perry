@@ -60,33 +60,33 @@ mod dispatch_ext;
 mod handle_dispatch;
 pub(crate) mod http2_server;
 mod http2_session_settings;
-mod http2_settings;
+pub(crate) mod http2_settings;
 mod http2_stream_props;
 mod https_server;
 // #10428: runtime callback for http/https/http2 exports used as values.
+mod http_server;
 mod native_dispatch;
 mod request;
 pub(crate) mod request_payload;
 pub(crate) mod response;
-mod response_cork;
+pub(crate) mod response_cork;
 pub(crate) mod response_end;
 mod response_fast;
 pub(crate) mod response_lean;
 mod response_methods;
 pub(crate) mod response_payload;
-mod server;
 mod turnloop_h2;
 mod turnloop_route;
 mod turnloop_serve;
 mod types;
 mod upgrade;
 
+pub(crate) use http_server::object::enumerable_method;
+pub use http_server::*;
 pub use http2_server::*;
 pub use https_server::*;
 pub use request::*;
 pub use response::*;
-pub(crate) use server::object::enumerable_method;
-pub use server::*;
 
 // ============================================================================
 // GC root scanner
@@ -125,8 +125,8 @@ pub(crate) fn ensure_gc_scanner_registered() {
         // serves the calling agent's servers and sessions only, so a worker's
         // loop runs it too.
         perry_ffi::register_agent_event_pump(
-            crate::server::server::js_node_http_server_process_pending,
-            crate::server::server::js_node_http_server_has_active,
+            crate::server::http_server::js_node_http_server_process_pending,
+            crate::server::http_server::js_node_http_server_has_active,
         );
         // Wall 10 — register the handle property/method/property-set dispatch
         // extensions so erased-receiver `req.url` / `res.end(...)` etc. route to
@@ -151,12 +151,7 @@ pub(crate) fn ensure_gc_scanner_registered() {
 /// leaves a parked response word stale (the exchange test must go red).
 #[inline]
 fn exchange_slot_sabotage() -> bool {
-    #[cfg(test)]
-    {
-        return std::env::var("PERRY_TEST_CALLBACK_SABOTAGE").as_deref() == Ok("exchange_slot");
-    }
-    #[allow(unreachable_code)]
-    false
+    cfg!(test) && std::env::var("PERRY_TEST_CALLBACK_SABOTAGE").as_deref() == Ok("exchange_slot")
 }
 
 /// GC root scanner — walk every registered server / request /
@@ -164,7 +159,7 @@ fn exchange_slot_sabotage() -> bool {
 /// stashed. Every agent visits its own.
 fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
     let agent = perry_ffi::agent_post::current_agent();
-    server::exchanges::scan(visitor);
+    http_server::exchanges::scan(visitor);
     fn scan_listener_roots(
         listeners: &mut std::collections::HashMap<String, Vec<i64>>,
         visitor: &mut GcRootVisitor<'_>,
@@ -216,7 +211,7 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
         }
     }
 
-    if let Ok(mut upgrades) = server::TURNLOOP_UPGRADES.lock() {
+    if let Ok(mut upgrades) = http_server::TURNLOOP_UPGRADES.lock() {
         for upgrade in upgrades
             .iter_mut()
             .filter(|upgrade| upgrade.owner_agent == agent)
@@ -233,6 +228,9 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
     iter_handles_of_mut::<Http2SecureServer, _>(|s| {
         if s.base.owner_agent == agent {
             visitor.visit_i64_slot(&mut s.handler);
+            for callback in &mut s.tls_callbacks {
+                visitor.visit_nanbox_f64_slot(callback);
+            }
             scan_base_server_roots(&mut s.base, visitor);
         }
     });
@@ -300,7 +298,7 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
 /// The loop is already retired: this hook touches no JS, payload or driver.
 extern "C" fn retire_transport_edges(agent: u64) {
     if agent == perry_ffi::agent_post::current_agent() {
-        server::exchanges::clear();
+        http_server::exchanges::clear();
     }
     http2_server::retire_events(agent);
     let undefined = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
@@ -338,7 +336,7 @@ extern "C" fn retire_transport_edges(agent: u64) {
             session.socket_incarnation = None;
         }
     });
-    if let Ok(mut upgrades) = crate::server::server::TURNLOOP_UPGRADES.lock() {
+    if let Ok(mut upgrades) = crate::server::http_server::TURNLOOP_UPGRADES.lock() {
         upgrades.retain(|upgrade| upgrade.owner_agent != agent);
     }
 }
@@ -474,41 +472,44 @@ mod tests {
         let handle = register_handle(HttpServer::with_handler(0));
         // Sanity: defaults visible through the FFI getter.
         assert_eq!(
-            crate::server::server::js_node_http_server_headers_timeout(handle),
+            crate::server::http_server::js_node_http_server_headers_timeout(handle),
             60_000.0
         );
         assert_eq!(
-            crate::server::server::js_node_http_server_keep_alive_timeout_buffer(handle),
+            crate::server::http_server::js_node_http_server_keep_alive_timeout_buffer(handle),
             1_000.0
         );
         // Set then read back.
-        crate::server::server::js_node_http_server_set_headers_timeout(handle, 0.0);
-        crate::server::server::js_node_http_server_set_keep_alive_timeout_buffer(handle, 250.0);
-        crate::server::server::js_node_http_server_set_idle_timeout(handle, 45_000.0);
-        crate::server::server::js_node_http_server_set_max_requests_per_socket(handle, 100.0);
+        crate::server::http_server::js_node_http_server_set_headers_timeout(handle, 0.0);
+        crate::server::http_server::js_node_http_server_set_keep_alive_timeout_buffer(
+            handle, 250.0,
+        );
+        crate::server::http_server::js_node_http_server_set_idle_timeout(handle, 45_000.0);
+        crate::server::http_server::js_node_http_server_set_max_requests_per_socket(handle, 100.0);
         assert_eq!(
-            crate::server::server::js_node_http_server_headers_timeout(handle),
+            crate::server::http_server::js_node_http_server_headers_timeout(handle),
             0.0
         );
         assert_eq!(
-            crate::server::server::js_node_http_server_keep_alive_timeout_buffer(handle),
+            crate::server::http_server::js_node_http_server_keep_alive_timeout_buffer(handle),
             250.0
         );
         assert_eq!(
-            crate::server::server::js_node_http_server_idle_timeout(handle),
+            crate::server::http_server::js_node_http_server_idle_timeout(handle),
             45_000.0
         );
         assert_eq!(
-            crate::server::server::js_node_http_server_max_requests_per_socket(handle),
+            crate::server::http_server::js_node_http_server_max_requests_per_socket(handle),
             100.0,
         );
         // `setTimeout(ms, cb)` updates the idle timeout and registers
         // the cb as a `'timeout'` listener — returns the handle for chaining.
-        let chained =
-            crate::server::server::js_node_http_server_set_timeout_method(handle, 9_999.0, 0xCAFE);
+        let chained = crate::server::http_server::js_node_http_server_set_timeout_method(
+            handle, 9_999.0, 0xCAFE,
+        );
         assert_eq!(chained, handle);
         assert_eq!(
-            crate::server::server::js_node_http_server_idle_timeout(handle),
+            crate::server::http_server::js_node_http_server_idle_timeout(handle),
             9_999.0
         );
         let listener_count = get_handle::<HttpServer>(handle)
@@ -524,11 +525,11 @@ mod tests {
         server.listeners.insert("request".into(), vec![11]);
         server.once_listeners.insert("request".into(), vec![22]);
         assert_eq!(
-            crate::server::server::take_server_event_listeners(&mut server, "request"),
+            crate::server::http_server::take_server_event_listeners(&mut server, "request"),
             vec![11, 22]
         );
         assert_eq!(
-            crate::server::server::take_server_event_listeners(&mut server, "request"),
+            crate::server::http_server::take_server_event_listeners(&mut server, "request"),
             vec![11]
         );
     }
@@ -545,7 +546,7 @@ mod tests {
         let options = _guard.roots.root_nanbox_f64(f64::from_bits(options.bits()));
 
         let mut server = HttpServer::with_handler(0);
-        crate::server::server::apply_server_options(&mut server, options.get_nanbox_f64());
+        crate::server::http_server::apply_server_options(&mut server, options.get_nanbox_f64());
 
         assert_eq!(server.headers_timeout, 111.0);
         assert_eq!(server.keep_alive_timeout, 222.0);
@@ -575,7 +576,7 @@ mod tests {
             .roots
             .root_nanbox_f64(js_node_https_create_server(undefined, undefined));
         let server = || owner.get_nanbox_f64();
-        assert!(server::object::state(server::object_handle(server())).is_some());
+        assert!(http_server::object::state(http_server::object_handle(server())).is_some());
         assert!(perry_ext_net::native_transport::server_link(server()).is_ok());
         let keys = ["request", "connection", "listening", "ALPNCallback"];
         let before = keys.map(|name| {
@@ -591,19 +592,19 @@ mod tests {
                     perry_ffi::runtime_set(
                         server(),
                         b"ALPNCallback",
-                        server::object::value(callback.get()),
+                        http_server::object::value(callback.get()),
                     )
                 };
             } else {
                 // This fixture has no compiled module prologue. Exercise the
                 // EventEmitter builtins directly on the public server.
                 let event = scope.root_nanbox(event_name(name));
-                let handle = || server::object_handle(server());
+                let handle = || http_server::object_handle(server());
                 let count = js_node_stream_method_listener_count(handle(), event.get());
                 js_node_stream_method_on(
                     handle(),
                     event.get(),
-                    server::object::value(callback.get()),
+                    http_server::object::value(callback.get()),
                 );
                 assert_eq!(
                     js_node_stream_method_listener_count(handle(), event.get()),
@@ -619,14 +620,15 @@ mod tests {
                 unsafe { perry_ffi::runtime_get(server(), b"ALPNCallback") }
             } else {
                 let event = event_name(name);
-                let array = js_node_stream_method_listeners(server::object_handle(server()), event)
-                    as *const perry_ffi::ArrayHeader;
+                let array =
+                    js_node_stream_method_listeners(http_server::object_handle(server()), event)
+                        as *const perry_ffi::ArrayHeader;
                 let count = unsafe { perry_ffi::js_array_length(array) };
                 assert!(count > 0, "{name}");
                 f64::from_bits(unsafe { perry_ffi::js_array_get(array, count - 1) }.bits())
             };
             let current =
-                unsafe { closure_capture_f64(server::object_handle(callback) as *const _, 0) };
+                unsafe { closure_capture_f64(http_server::object_handle(callback) as *const _, 0) };
             assert_nanbox_rewritten(original, current);
         }
     }
@@ -643,16 +645,18 @@ mod tests {
         let http_close_callback = young_gc_root();
         let mut http = http_server(http_handler, listener_map("request", http_listener));
         http.once_listeners = listener_map("connection", http_once_listener);
-        server::register_listen_callback(&mut http, http_listen_callback);
-        server::deferred_events::register_close_callback(&mut http, http_close_callback);
+        http_server::register_listen_callback(&mut http, http_listen_callback);
+        http_server::deferred_events::register_close_callback(&mut http, http_close_callback);
         let http_handle = register_handle(http);
 
         let h2_handler = young_gc_root();
         let h2_base_handler = young_gc_root();
         let h2_listener = young_gc_root();
+        let h2_tls_callbacks = [young_gc_value(), young_gc_value()];
         let h2_handle = register_handle(Http2SecureServer {
             handler: h2_handler,
             tls_config: None,
+            tls_callbacks: h2_tls_callbacks,
             plaintext: false,
             base: http_server(h2_base_handler, listener_map("close", h2_listener)),
             settings: crate::server::http2_session_settings::Http2SettingsState::default(),
@@ -714,6 +718,9 @@ mod tests {
             assert_rewritten(h2_handler, h2.handler);
             assert_rewritten(h2_base_handler, h2.base.handler);
             assert_rewritten(h2_listener, h2.base.listeners["close"][0]);
+            for (before, after) in h2_tls_callbacks.into_iter().zip(h2.tls_callbacks) {
+                assert_nanbox_rewritten(before, after);
+            }
 
             let incoming = get_handle::<IncomingMessage>(incoming_handle).expect("incoming");
             assert_rewritten(incoming_listener, incoming.listeners["data"][0]);
@@ -751,7 +758,7 @@ mod tests {
     /// lacking a throw path here we coerce to the nearest in-range value).
     #[test]
     fn request_timeout_is_sanitized_to_a_u64_safe_ms_count() {
-        use crate::server::server::sanitize_request_timeout;
+        use crate::server::http_server::sanitize_request_timeout;
 
         // Non-finite falls back to Node's 300s default rather than
         // saturating the cast.
@@ -793,18 +800,20 @@ mod tests {
         crate::test_runtime::initialize();
         // Property-setter path: `Infinity` previously stored verbatim.
         let handle = register_handle(HttpServer::with_handler(0));
-        let ret =
-            crate::server::server::js_node_http_server_set_request_timeout(handle, f64::INFINITY);
+        let ret = crate::server::http_server::js_node_http_server_set_request_timeout(
+            handle,
+            f64::INFINITY,
+        );
         // The setter returns the assigned value (JS `a = b` evaluates to `b`)…
         assert!(ret.is_infinite());
         // …but the *stored* field is sanitized to the safe default.
         assert_eq!(
-            crate::server::server::js_node_http_server_request_timeout(handle),
+            crate::server::http_server::js_node_http_server_request_timeout(handle),
             300_000.0
         );
-        crate::server::server::js_node_http_server_set_request_timeout(handle, 7_500.0);
+        crate::server::http_server::js_node_http_server_set_request_timeout(handle, 7_500.0);
         assert_eq!(
-            crate::server::server::js_node_http_server_request_timeout(handle),
+            crate::server::http_server::js_node_http_server_request_timeout(handle),
             7_500.0
         );
         drop_handle(handle);
@@ -818,7 +827,7 @@ mod tests {
         let options = _guard.roots.root_nanbox_f64(f64::from_bits(options.bits()));
 
         let mut server = HttpServer::with_handler(0);
-        crate::server::server::apply_server_options(&mut server, options.get_nanbox_f64());
+        crate::server::http_server::apply_server_options(&mut server, options.get_nanbox_f64());
         // Oversized `requestTimeout` clamped; unrelated knob untouched.
         assert_eq!(server.request_timeout, 9_007_199_254_740_991.0);
         assert_eq!(server.headers_timeout, 222.0);
@@ -830,18 +839,19 @@ mod tests {
         unsafe { native_dispatch::js_ext_http_nm_install() };
         let guard = GcTestGuard::new();
         let undefined = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
-        let owner = guard
-            .roots
-            .root_nanbox_f64(server::js_node_http_create_server_with_options(
-                undefined, undefined,
-            ));
-        let handle = || server::object_handle(owner.get_nanbox_f64());
-        assert!(server::object::state(handle()).is_some());
+        let owner =
+            guard
+                .roots
+                .root_nanbox_f64(http_server::js_node_http_create_server_with_options(
+                    undefined, undefined,
+                ));
+        let handle = || http_server::object_handle(owner.get_nanbox_f64());
+        assert!(http_server::object::state(handle()).is_some());
         assert!(perry_ext_net::native_transport::server_link(owner.get_nanbox_f64()).is_ok());
         assert!(get_handle::<HttpServer>(handle()).is_none());
         let req = young_gc_value();
         let res = young_gc_value();
-        server::queue_server_pending(server::HttpPendingRequest {
+        http_server::queue_server_pending(http_server::HttpPendingRequest {
             exchange_slot: None,
             server_handle: handle(),
             request: req,
@@ -849,14 +859,14 @@ mod tests {
             route: None,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
-            is_check_continue: false,
+            expect: crate::server::http_server::Expect::Nothing,
         });
         let _ = perry_runtime::gc::gc_collect_minor();
-        let exchange = server::take_server_pending(handle()).expect("decoded exchange");
+        let exchange = http_server::take_server_pending(handle()).expect("decoded exchange");
         assert_eq!(exchange.server_handle, handle());
         assert_nanbox_rewritten(req, exchange.request);
         assert_nanbox_rewritten(res, exchange.response);
-        server::exchanges::finish(owner.get_nanbox_f64());
+        http_server::exchanges::finish(owner.get_nanbox_f64());
     }
 
     /// A root that names this agent's nursery is rewritten only in this agent's
@@ -875,6 +885,7 @@ mod tests {
             let http2 = Http2SecureServer {
                 handler: root,
                 tls_config: None,
+                tls_callbacks: [f64::from_bits(types::TAG_UNDEFINED); 2],
                 plaintext: true,
                 base,
                 settings: http2_session_settings::Http2SettingsState::default(),
@@ -977,7 +988,7 @@ mod tests {
         let pending_response = young_gc_value();
         let parked_response = young_gc_value();
         let mut http = HttpServer::with_handler(0);
-        http.pending.push_back(server::HttpPendingRequest {
+        http.pending.push_back(http_server::HttpPendingRequest {
             exchange_slot: None,
             server_handle: 0,
             request: f64::from_bits(crate::server::types::TAG_UNDEFINED),
@@ -985,10 +996,12 @@ mod tests {
             route: None,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
-            is_check_continue: false,
+            expect: crate::server::http_server::Expect::Nothing,
         });
         http.in_flight
-            .push(server::InFlightRequest::parked_for_test(parked_response));
+            .push(http_server::InFlightRequest::parked_for_test(
+                parked_response,
+            ));
         let handle = register_handle(http);
 
         let _ = perry_runtime::gc::gc_collect_minor();

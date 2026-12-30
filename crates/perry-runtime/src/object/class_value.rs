@@ -519,6 +519,7 @@ fn class_value_mint(class_id: u32) -> *mut ClosureHeader {
         install_declared_static_accessor_bytes(class_id, &key);
         install_declared_static_method_bytes(class_id, &key);
     }
+    super::class_registry::inherited_evaluation::replay_inherited_statics(class_id);
     ptr
 }
 
@@ -1665,6 +1666,20 @@ pub(crate) fn class_static_define_accessor_bytes(
     };
 }
 
+/// The state of an evaluation that `closure`, the function object of a class,
+/// holds ([`CLASS_EVALUATION_STATE_SLOT`]).
+pub(crate) unsafe fn evaluation_state(closure: *mut ClosureHeader) -> u64 {
+    *crate::closure::closure_capture_slots_mut(closure).add(CLASS_EVALUATION_STATE_SLOT)
+}
+
+/// This agent's function object of `class_id`, in evaluation `state`.
+pub(crate) unsafe fn class_value_in_state(class_id: u32, state: u64) -> *mut ClosureHeader {
+    let closure = class_value_ptr(class_id);
+    // GC_STORE_AUDIT(POINTER_FREE): the state is an INTERNAL_WORD_TAG integer.
+    *crate::closure::closure_capture_slots_mut(closure).add(CLASS_EVALUATION_STATE_SLOT) = state;
+    closure
+}
+
 /// Change the attributes of class `class_id`'s own accessor `name`.
 pub(crate) fn class_static_set_accessor_attrs(
     class_id: u32,
@@ -1734,7 +1749,7 @@ pub(crate) unsafe fn class_static_accessor_call_get(
     if acc.static_get != 0 {
         crate::object::static_this_arm_if_unarmed(this);
         let f = crate::closure::body_call::js_bare_body_fn!(acc.static_get as *const u8;);
-        return run_static_accessor_at(receiver, this, || f());
+        return run_static_accessor_at(receiver, this, f);
     }
     if acc.get != 0 {
         return f64::from_bits(crate::object::invoke_accessor_getter(acc.get, this).bits());

@@ -252,3 +252,29 @@ fn converted_primitive_operands_answer_as_the_by_name_path() {
         }
     }
 }
+
+/// A short ASCII operand is read where it is: it needs no heap header, and the
+/// one it gets equals that of its heap copy.
+#[test]
+fn a_short_operand_takes_the_fast_path_without_an_allocation() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let short = |t: &str| f64::from_bits(JSValue::try_short_string(t.as_bytes()).unwrap().bits());
+    unsafe {
+        let recv = s("a?b=c/abcde");
+        for t in ["", "?", "b=", "abcde"] {
+            let mut room = ShortOperand::room();
+            let (_, operand) = read_pair(recv, short(t), &mut room).expect(t);
+            assert_eq!(operand, room.as_ptr().cast(), "{t}");
+            let heap = crate::string::js_string_from_bytes(t.as_ptr(), t.len() as u32);
+            let fields = |h: *const StringHeader| ((*h).utf16_len, (*h).byte_len, (*h).flags);
+            assert_eq!(fields(operand), fields(heap), "{t}");
+            assert_eq!(crate::string::string_as_str(operand), t);
+        }
+        for t in ["é", "日"] {
+            assert!(read_pair(recv, short(t), &mut ShortOperand::room()).is_none());
+        }
+        assert_eq!(js_string_b_indexOf1(recv, short("?")), 1.0);
+        assert_eq!(js_string_b_lastIndexOf1(recv, short("abcde")), 6.0);
+    }
+}

@@ -47,6 +47,9 @@
 //! with no GC-managed register live, which is why they are left alone rather
 //! than wrapped.
 
+use crate::expr::i32_fast_path::I32LoweringFacts;
+use crate::expr::record_value::AccessRecord;
+use crate::expr::record_value::ValueRecord;
 use anyhow::{Result, anyhow, bail};
 use perry_hir::Expr;
 use perry_hir::types::Type as HirType;
@@ -78,16 +81,18 @@ use super::index_get::numeric_index_has_integer_array_index_proof;
 fn lower_index_i32(ctx: &mut FnCtx<'_>, index: &Expr) -> Result<String> {
     if can_lower_expr_as_i32(
         index,
-        &ctx.i32_counter_slots,
-        ctx.flat_const_arrays,
-        &ctx.array_row_aliases,
-        ctx.integer_locals,
-        &ctx.const_number_locals,
-        ctx.clamp3_functions,
-        ctx.clamp_u8_functions,
-        ctx.integer_returning_functions,
-        ctx.i32_identity_functions,
-        ctx.unsigned_i32_locals,
+        I32LoweringFacts {
+            i32_slots: &ctx.i32_counter_slots,
+            flat_const_arrays: ctx.flat_const_arrays,
+            array_row_aliases: &ctx.array_row_aliases,
+            integer_locals: ctx.integer_locals,
+            const_number_locals: &ctx.const_number_locals,
+            clamp3_fns: ctx.clamp3_functions,
+            clamp_u8_fns: ctx.clamp_u8_functions,
+            integer_returning_fns: ctx.integer_returning_functions,
+            i32_identity_fns: ctx.i32_identity_functions,
+            unsigned_locals: ctx.unsigned_i32_locals,
+        },
     ) {
         lower_expr_as_i32(ctx, index)
     } else {
@@ -183,13 +188,15 @@ pub(crate) fn lower_uint8array_get_i32(
         None,
         "Uint8ArrayGet.slow_path_i32",
         &slow,
-        Some(BoundsState::Unknown),
-        None,
-        Some(BufferAccessMode::DynamicFallback),
-        Some(buffer_access_materialization_reason(ctx, array)),
-        false,
-        false,
-        Vec::new(),
+        AccessRecord {
+            bounds_state: Some(BoundsState::Unknown),
+            alias_state: None,
+            access_mode: Some(BufferAccessMode::DynamicFallback),
+            materialization_reason: Some(buffer_access_materialization_reason(ctx, array)),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: Vec::new(),
+        },
     );
     Ok(slow)
 }
@@ -293,13 +300,15 @@ pub(crate) fn lower_buffer_index_get_i32(
         None,
         "BufferIndexGet.slow_path_i32",
         &slow,
-        Some(BoundsState::Unknown),
-        None,
-        Some(BufferAccessMode::DynamicFallback),
-        Some(buffer_access_materialization_reason(ctx, buffer)),
-        false,
-        false,
-        Vec::new(),
+        AccessRecord {
+            bounds_state: Some(BoundsState::Unknown),
+            alias_state: None,
+            access_mode: Some(BufferAccessMode::DynamicFallback),
+            materialization_reason: Some(buffer_access_materialization_reason(ctx, buffer)),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: Vec::new(),
+        },
     );
     Ok(slow)
 }
@@ -748,12 +757,14 @@ pub(crate) fn lower(
                 None,
                 "Uint8ArrayLength.native_buffer_len",
                 &lowered,
-                None,
-                None,
-                None,
-                false,
-                false,
-                Vec::new(),
+                ValueRecord {
+                    bounds_state: None,
+                    alias_state: None,
+                    materialization_reason: None,
+                    emitted_inbounds: false,
+                    emitted_noalias: false,
+                    notes: Vec::new(),
+                },
             );
             Ok(materialize_js_value(
                 ctx,
@@ -1050,29 +1061,33 @@ pub(crate) fn lower(
 
             let idx_is_i32 = can_lower_expr_as_i32(
                 index,
-                &ctx.i32_counter_slots,
-                ctx.flat_const_arrays,
-                &ctx.array_row_aliases,
-                ctx.integer_locals,
-                &ctx.const_number_locals,
-                ctx.clamp3_functions,
-                ctx.clamp_u8_functions,
-                ctx.integer_returning_functions,
-                ctx.i32_identity_functions,
-                ctx.unsigned_i32_locals,
+                I32LoweringFacts {
+                    i32_slots: &ctx.i32_counter_slots,
+                    flat_const_arrays: ctx.flat_const_arrays,
+                    array_row_aliases: &ctx.array_row_aliases,
+                    integer_locals: ctx.integer_locals,
+                    const_number_locals: &ctx.const_number_locals,
+                    clamp3_fns: ctx.clamp3_functions,
+                    clamp_u8_fns: ctx.clamp_u8_functions,
+                    integer_returning_fns: ctx.integer_returning_functions,
+                    i32_identity_fns: ctx.i32_identity_functions,
+                    unsigned_locals: ctx.unsigned_i32_locals,
+                },
             );
             let val_is_i32 = can_lower_expr_as_i32(
                 value,
-                &ctx.i32_counter_slots,
-                ctx.flat_const_arrays,
-                &ctx.array_row_aliases,
-                ctx.integer_locals,
-                &ctx.const_number_locals,
-                ctx.clamp3_functions,
-                ctx.clamp_u8_functions,
-                ctx.integer_returning_functions,
-                ctx.i32_identity_functions,
-                ctx.unsigned_i32_locals,
+                I32LoweringFacts {
+                    i32_slots: &ctx.i32_counter_slots,
+                    flat_const_arrays: ctx.flat_const_arrays,
+                    array_row_aliases: &ctx.array_row_aliases,
+                    integer_locals: ctx.integer_locals,
+                    const_number_locals: &ctx.const_number_locals,
+                    clamp3_fns: ctx.clamp3_functions,
+                    clamp_u8_fns: ctx.clamp_u8_functions,
+                    integer_returning_fns: ctx.integer_returning_functions,
+                    i32_identity_fns: ctx.i32_identity_functions,
+                    unsigned_locals: ctx.unsigned_i32_locals,
+                },
             );
             // `idx_d` / `val_d`: the key and value as Numbers, for an
             // unproven receiver's dynamic miss.
@@ -1136,13 +1151,15 @@ pub(crate) fn lower(
                 None,
                 "Uint8ArraySet.slow_path",
                 &slow,
-                Some(BoundsState::Unknown),
-                None,
-                Some(BufferAccessMode::DynamicFallback),
-                Some(reason.clone()),
-                false,
-                false,
-                Vec::new(),
+                AccessRecord {
+                    bounds_state: Some(BoundsState::Unknown),
+                    alias_state: None,
+                    access_mode: Some(BufferAccessMode::DynamicFallback),
+                    materialization_reason: Some(reason.clone()),
+                    emitted_inbounds: false,
+                    emitted_noalias: false,
+                    notes: Vec::new(),
+                },
             );
             if value_discarded {
                 return Ok(double_literal(0.0));
@@ -1235,29 +1252,33 @@ pub(crate) fn lower(
 
             let idx_is_i32 = can_lower_expr_as_i32(
                 index,
-                &ctx.i32_counter_slots,
-                ctx.flat_const_arrays,
-                &ctx.array_row_aliases,
-                ctx.integer_locals,
-                &ctx.const_number_locals,
-                ctx.clamp3_functions,
-                ctx.clamp_u8_functions,
-                ctx.integer_returning_functions,
-                ctx.i32_identity_functions,
-                ctx.unsigned_i32_locals,
+                I32LoweringFacts {
+                    i32_slots: &ctx.i32_counter_slots,
+                    flat_const_arrays: ctx.flat_const_arrays,
+                    array_row_aliases: &ctx.array_row_aliases,
+                    integer_locals: ctx.integer_locals,
+                    const_number_locals: &ctx.const_number_locals,
+                    clamp3_fns: ctx.clamp3_functions,
+                    clamp_u8_fns: ctx.clamp_u8_functions,
+                    integer_returning_fns: ctx.integer_returning_functions,
+                    i32_identity_fns: ctx.i32_identity_functions,
+                    unsigned_locals: ctx.unsigned_i32_locals,
+                },
             );
             let val_is_i32 = can_lower_expr_as_i32(
                 value,
-                &ctx.i32_counter_slots,
-                ctx.flat_const_arrays,
-                &ctx.array_row_aliases,
-                ctx.integer_locals,
-                &ctx.const_number_locals,
-                ctx.clamp3_functions,
-                ctx.clamp_u8_functions,
-                ctx.integer_returning_functions,
-                ctx.i32_identity_functions,
-                ctx.unsigned_i32_locals,
+                I32LoweringFacts {
+                    i32_slots: &ctx.i32_counter_slots,
+                    flat_const_arrays: ctx.flat_const_arrays,
+                    array_row_aliases: &ctx.array_row_aliases,
+                    integer_locals: ctx.integer_locals,
+                    const_number_locals: &ctx.const_number_locals,
+                    clamp3_fns: ctx.clamp3_functions,
+                    clamp_u8_fns: ctx.clamp_u8_functions,
+                    integer_returning_fns: ctx.integer_returning_functions,
+                    i32_identity_fns: ctx.i32_identity_functions,
+                    unsigned_locals: ctx.unsigned_i32_locals,
+                },
             );
             // `idx_d` / `val_d`: the key and value as Numbers, for an
             // unproven receiver's dynamic miss.
@@ -1320,13 +1341,15 @@ pub(crate) fn lower(
                 None,
                 "BufferIndexSet.slow_path",
                 &slow,
-                Some(BoundsState::Unknown),
-                None,
-                Some(BufferAccessMode::DynamicFallback),
-                Some(reason.clone()),
-                false,
-                false,
-                Vec::new(),
+                AccessRecord {
+                    bounds_state: Some(BoundsState::Unknown),
+                    alias_state: None,
+                    access_mode: Some(BufferAccessMode::DynamicFallback),
+                    materialization_reason: Some(reason.clone()),
+                    emitted_inbounds: false,
+                    emitted_noalias: false,
+                    notes: Vec::new(),
+                },
             );
             if value_discarded {
                 return Ok(double_literal(0.0));

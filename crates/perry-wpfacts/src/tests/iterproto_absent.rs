@@ -47,8 +47,10 @@ for (const v of vals) {{
 }
 
 fn iter_facts(src: &str) -> ProgramFacts {
-    let mut cfg = FactsConfig::default();
-    cfg.explain = std::env::var_os("ITERPROTO_EXPLAIN").is_some();
+    let cfg = FactsConfig {
+        explain: std::env::var_os("ITERPROTO_EXPLAIN").is_some(),
+        ..Default::default()
+    };
     facts_with(src, cfg)
 }
 

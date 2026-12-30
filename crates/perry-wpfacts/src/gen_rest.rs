@@ -11,6 +11,7 @@
 //! - everything else fails closed (operands escape, result ⊤).
 
 use crate::r#gen::{Fx, Gen, variant_name};
+use crate::gen_expr::properties::stores::StoreOwner;
 use crate::model::*;
 use perry_hir::{Expr, Stmt};
 
@@ -39,15 +40,13 @@ fn kids(e: &Expr) -> Vec<&Expr> {
     v
 }
 
+type NewCallee<'e> = (&'e str, &'e [Expr], Option<usize>, Option<usize>);
+
 impl<'a> Gen<'a> {
     /// An accessor descriptor literal (`accessor_descriptor`): its class, its
     /// constructor arguments, and which of them its own `get` and `set` are
     /// (a literal shape's constructor stores parameter i under its key).
-    fn accessor_literal<'e>(
-        &self,
-        mi: u32,
-        d: &'e Expr,
-    ) -> Option<(&'e str, &'e [Expr], Option<usize>, Option<usize>)> {
+    fn accessor_literal<'e>(&self, mi: u32, d: &'e Expr) -> Option<NewCallee<'e>> {
         let Expr::New {
             class_name, args, ..
         } = d
@@ -310,7 +309,7 @@ impl<'a> Gen<'a> {
                         }
                         None => {
                             for v in a {
-                                self.to_sink(v, "argument of native module array.push");
+                                self.send_to_sink(v, "argument of native module array.push");
                             }
                         }
                     }
@@ -434,7 +433,7 @@ impl<'a> Gen<'a> {
                     }
                     let why = format!("argument of native module {module}.{method}");
                     for n in o.into_iter().chain(a.iter().copied()) {
-                        self.to_sink(n, &why);
+                        self.send_to_sink(n, &why);
                     }
                     self.native_success_result(module, object.is_some(), method, args, &a)
                 }
@@ -494,7 +493,17 @@ impl<'a> Gen<'a> {
                     let k = self.super_key(fx, key);
                     let r = self.expr(fx, receiver);
                     let v = self.expr(fx, value);
-                    self.store(fx, r, k, v, "super.x=".into(), None, false);
+                    self.store(
+                        fx,
+                        r,
+                        k,
+                        v,
+                        "super.x=".into(),
+                        StoreOwner {
+                            owner: None,
+                            birth: false,
+                        },
+                    );
                     let homes = self.expr(fx, home);
                     self.super_access(homes, r, k, ChainAct::Store(v, self.region()));
                     v
@@ -595,13 +604,11 @@ impl<'a> Gen<'a> {
             | Expr::OsUserInfo
             | Expr::OsLoadavg
             | Expr::RegExpExecGroups
-            | Expr::ForInKeys(..)
             | Expr::TaggedTemplateStrings { .. }
             | Expr::TemplateRaw(..) => {
-                // Own keys and enumeration run no lookup; the others read
-                // elements or dispatch through `@@split` / `@@match`.
+                // These read elements or dispatch through `@@split` /
+                // `@@match`.
                 let proto = match e {
-                    Expr::ForInKeys(..) => Protocol::OwnKeys,
                     // path.parse(p) ToString's its argument (validated as a
                     // string).
                     Expr::PathParse(..) => Protocol::ToPrimitive,
@@ -620,6 +627,29 @@ impl<'a> Gen<'a> {
                 // Arrays of records.
                 let nested = matches!(e, Expr::OsCpus | Expr::OsNetworkInterfaces);
                 self.primbox_kids(fx, e, "primitive container builtin", proto, nested)
+            }
+            // EnumerateObjectProperties (14.7.5.9): the own keys of the
+            // subject and of each object on its chain, the next one
+            // O.[[GetPrototypeOf]]() (`Model::proto_chain`). Only a Proxy
+            // there runs code: its `ownKeys`, `getOwnPropertyDescriptor`
+            // and `getPrototypeOf` traps, whether the body reads or not.
+            Expr::ForInKeys(o) => {
+                let v = self.expr(fx, o);
+                let links = self.m.proto_chain(v);
+                self.m.for_in_links.insert(links);
+                let reason = self.m.reason("primitive container builtin");
+                let region = self.sync_region();
+                for n in [v, links] {
+                    self.m.cons(
+                        n,
+                        Cons::Implicit {
+                            reason,
+                            proto: Protocol::OwnKeys,
+                            region,
+                        },
+                    );
+                }
+                self.primbox_kids_none(fx, "primitive container builtin", false)
             }
             // The calls they lower (`builtins` Object.keys, Reflect.ownKeys):
             // a fresh Array of the operand's own keys, no primitive.
@@ -727,7 +757,7 @@ impl<'a> Gen<'a> {
                         .m
                         .reason("process event handler (called by the runtime)");
                     self.m.family_reach.top_call_reasons.insert(r);
-                    self.to_sink(h, "process event handler (called by the runtime)");
+                    self.send_to_sink(h, "process event handler (called by the runtime)");
                 }
                 match e {
                     // perry-runtime os/os_process_emitter.rs

@@ -206,6 +206,10 @@ pub struct SiteFacts {
     /// Empty when a body in `targets` is a method, a body without a HIR id
     /// or the set is no set of bodies.
     pub target_bodies: Vec<crate::bindings::BodyRef>,
+    /// R-PROTO-CALL: the one body a `T0Mono` / `T0Set` call runs whose method
+    /// every receiver finds on its prototype chain (`super::proto_call`). The
+    /// receiver may also be `undefined` / `null`, never another primitive.
+    pub proto_body: Option<crate::bindings::BodyRef>,
     /// A `T0Mono` / `T0Set` call whose every receiver resolves the key to the
     /// one method its class (or an ancestor) declares under it: no own value,
     /// no write to a prototype on the way. The receiver's class alone then

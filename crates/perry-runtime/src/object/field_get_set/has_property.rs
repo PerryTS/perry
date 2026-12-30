@@ -1526,7 +1526,7 @@ unsafe fn ordinary_has_property(
                         }
                     }
                     let synth_proto = crate::object::class_prototype_object(cur_class_id);
-                    if !synth_proto.is_null() && synth_proto as *const ObjectHeader != cur {
+                    if !synth_proto.is_null() && !std::ptr::eq(synth_proto, cur) {
                         cur = synth_proto as *const ObjectHeader;
                         continue;
                     }
@@ -1568,7 +1568,7 @@ unsafe fn native_module_namespace_has_property(
     key: *const crate::StringHeader,
 ) -> bool {
     let Some(key_name) = super::super::has_own_helpers::str_from_string_header(key) else {
-        return false;
+        return !key.is_null() && ordinary_has_property(obj, key);
     };
     let own = read_native_module_name(obj)
         .as_deref()

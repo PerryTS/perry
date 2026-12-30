@@ -138,18 +138,18 @@ pub(super) fn prune(
     // A computed data-URL import runs interpreted code at no site of the
     // facts model; every other source site runs it where its body runs.
     let data_url_import = ctx.uses_data_url_dynamic_import;
-    let Some(activation) = super::program_facts::activation(
-        &ctx.native_modules,
-        super::program_facts::export_sources(ctx),
+    let Some(activation) = super::program_facts::activation(super::program_facts::ProgramInputs {
+        modules: &ctx.native_modules,
+        export_sources: super::program_facts::export_sources(ctx),
         dynamic_code,
         data_url_import,
-        &ctx.patched_builtins.dynamic_code_reach,
-        roots.iter().map(|p| p.display().to_string()).collect(),
-        !ctx.native_addons.is_empty(),
-        super::program_facts::native_functions(ctx)?,
-        &ctx.cache_dir,
+        dynamic_code_reach: &ctx.patched_builtins.dynamic_code_reach,
+        roots: roots.iter().map(|p| p.display().to_string()).collect(),
+        node_addons: !ctx.native_addons.is_empty(),
+        native_externs: super::program_facts::native_functions(ctx)?,
+        cache_dir: &ctx.cache_dir,
         target,
-    )?
+    })?
     else {
         return Ok(None);
     };

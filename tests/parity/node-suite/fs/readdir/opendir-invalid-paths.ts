@@ -1,8 +1,9 @@
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_opendir_invalid_paths";
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
-fs.mkdirSync(ROOT);
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_opendir_invalid_paths-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 const file = ROOT + "/file.txt";
 const missing = ROOT + "/missing";
 fs.writeFileSync(file, "x");

@@ -131,6 +131,9 @@ jobs:
       - name: Agent build storage policy tests
         run: python3 -m unittest discover -s tests/tooling/infrastructure -p test_zfs_build_storage.py -v
 
+      - name: Local builds delete only their own old variants
+        run: python3 tests/tooling/infrastructure/test_dev_prune.py -v
+
       - name: Changeset gate self-test
         if: ${{ !cancelled() }}
         run: ./scripts/check/check_changeset_fragment.sh --self-test
@@ -258,6 +261,10 @@ jobs:
       - name: Integration test runtime protocol
         if: ${{ !cancelled() }}
         run: node --test tests/tooling/infrastructure/test-require-runtime.test.mjs
+
+      - name: TypeScript half of perry/updater
+        if: ${{ !cancelled() }}
+        run: node --test crates/perry/src/commands/compile/collect_modules/updater.test.mjs
 
       - name: npm launcher and installer
         if: ${{ !cancelled() }}

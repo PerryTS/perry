@@ -5,7 +5,7 @@ first; plain `cargo` commands work without any of this.
 
 | Your case | Use |
 |---|---|
-| You edit and test in one checkout, on macOS or Linux | `scripts/dev_build.sh` |
+| You edit and test in one checkout | `scripts/dev_build.sh` |
 | You make short-lived worktrees | `scripts/dev_build.sh clone` on macOS, or `cargo_cached.sh` |
 | A production build | `make build-prod` |
 | A Linux machine that builds all day for many agents | [ZFS storage](#storage-for-a-build-machine) |
@@ -20,9 +20,14 @@ scripts/dev_build.sh clone ../built-worktree   # first, in a new worktree
 scripts/dev_build.sh                           # perry, the archives, their sidecars
 scripts/dev_build.sh test perry-ext-http       # the unit tests of one crate
 scripts/dev_build.sh instr                     # the archives with GC diagnostics
-scripts/dev_build.sh clean                     # deletes what the current build does not use
+scripts/dev_build.sh clean                     # keeps the current build only
 ```
 
+- **Each build first deletes what the last three builds did not use.** Every change of features or
+  dependencies leaves another copy of a crate in `target/perry-dev`, and Cargo deletes none. What a
+  build used in the last hour stays, and nothing goes while another Cargo command runs.
+  `scripts/build/dev_prune.py` does it, and only in the `target/` of its own checkout. A plain
+  `cargo build` does not delete anything.
 - **The stdlib archive holds the HTTP, net, WebSocket, zlib and bcrypt bindings.** You need no `-p`
   or feature for them.
 - **Other bindings, such as `better-sqlite3`, `argon2` or `sharp`, have an archive of their own**,
@@ -37,7 +42,7 @@ scripts/dev_build.sh clean                     # deletes what the current build 
 
 - **One edit rebuilds more than its crate.** Some build scripts read the sources of every crate that
   is linked with the runtime, so a change there also builds the runtime and the compiler. The script
-  skips a crate when all the files it read have the same content.
+  skips a crate when all the files it read have the same content. On Windows it does not.
 - **The incremental cache takes about 30 GB in each worktree.**
   `scripts/dev_build.sh --no-incremental` builds without it, for a worktree that builds a tree once,
   such as a pull request you check. Do not use it where you edit. The worktree remembers the choice;

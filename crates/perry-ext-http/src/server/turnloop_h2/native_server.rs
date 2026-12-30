@@ -3,7 +3,7 @@
 
 use super::conn::{self, H2Conn, Timer};
 use super::target::Target;
-use crate::server::http2_session_settings::Http2SettingsState;
+use crate::server::http2_server::turnloop_listen::H2Target;
 use perry_ext_net::native_transport::{self as net, RootedSocket};
 use perry_ffi::native_payload::{self as np, PayloadFamily};
 use perry_ffi::turnloop_net as tl;
@@ -87,7 +87,7 @@ unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner
     unsafe {
         let socket = RootedSocket::new(owner);
         let server_handle = perry_ffi::closure_capture_f64(closure, 0) as i64;
-        let Some((settings, allow_http1, resets, secure)) =
+        let Some((settings, allow_http1, resets, secure, tls_callbacks)) =
             perry_ffi::get_handle::<crate::server::http2_server::Http2SecureServer>(server_handle)
                 .map(|server| {
                     (
@@ -95,12 +95,17 @@ unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner
                         server.allow_http1,
                         server.resets,
                         !server.plaintext,
+                        server.tls_callbacks,
                     )
                 })
         else {
             net::destroy(socket.value());
             return undefined();
         };
+        let asks = secure && tls_callbacks.map(f64::to_bits) != [undefined().to_bits(); 2];
+        if asks {
+            net::set_server_callbacks(socket.value(), tls_callbacks);
+        }
         let peer = net::endpoint(socket.value(), true);
         let session = crate::server::http2_server::register_turnloop_server_session(
             server_handle,
@@ -191,6 +196,23 @@ unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner
                 "error",
                 f64::from_bits(JsValue::from_object_ptr(callback.get() as *mut u8).bits()),
             );
+            if asks {
+                // A callback can destroy its socket, which tells no `'error'`.
+                let callback = scope.root_addr(perry_ffi::alloc_closure(
+                    perry_ffi::js_function_info!(handshake_closed, 1; with_flags(perry_ffi::FN_BUILTIN)),
+                    1,
+                ) as i64);
+                perry_ffi::set_closure_capture_f64(
+                    callback.get() as *mut RawClosureHeader,
+                    0,
+                    server_handle as f64,
+                );
+                net::once(
+                    socket.value(),
+                    "close",
+                    f64::from_bits(JsValue::from_object_ptr(callback.get() as *mut u8).bits()),
+                );
+            }
         } else {
             with_session(session, |codec| {
                 conn::start_core(codec);
@@ -210,7 +232,11 @@ unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner
             "close",
             f64::from_bits(JsValue::from_object_ptr(on_close.get() as *mut u8).bits()),
         );
-        crate::server::server::emit_to_listeners(server_handle, "connection", &[socket.value()]);
+        crate::server::http_server::emit_to_listeners(
+            server_handle,
+            "connection",
+            &[socket.value()],
+        );
         if !secure {
             // Node sends the session's first SETTINGS from a scheduled write, after
             // every 'connection' listener has run: a listener that destroys the
@@ -256,9 +282,28 @@ unsafe extern "C" fn handshake_error(
     let server = unsafe { perry_ffi::closure_capture_f64(closure, 0) } as i64;
     if net::handshake_failed(net::state(socket.get())) {
         let args = [error.get(), socket.get()];
-        crate::server::server::emit_to_listeners(server, "tlsClientError", &args);
+        crate::server::http_server::emit_to_listeners(server, "tlsClientError", &args);
     }
     undefined()
+}
+
+/// `'close'` with an error follows the `'error'` that told it.
+unsafe extern "C" fn handshake_closed(
+    closure: *const RawClosureHeader,
+    this: JsThis,
+    had_error: f64,
+) -> f64 {
+    let is_told = had_error.to_bits() == JsValue::TRUE.bits();
+    if is_told || !net::handshake_failed(net::state(this.as_f64())) {
+        return undefined();
+    }
+    let scope = TransientRootScope::enter();
+    let closure = scope.root_addr(closure as i64);
+    let socket = scope.root_nanbox(this.as_f64());
+    let error = net::hung_up();
+    let closure = closure.get() as *const RawClosureHeader;
+    // SAFETY: both closures capture the server; the values are live.
+    unsafe { handshake_error(closure, JsThis::from_f64(socket.get()), error) }
 }
 
 unsafe extern "C" fn secure_ready(closure: *const RawClosureHeader, _: JsThis) -> f64 {
@@ -370,24 +415,21 @@ fn undefined() -> f64 {
     f64::from_bits(JsValue::UNDEFINED.bits())
 }
 
+/// `options` are the bind flags of `target`, with what the cluster adds.
 pub(crate) fn listen(
     server_handle: i64,
-    path: Option<&str>,
-    host: Option<&str>,
-    port: u16,
-    backlog: u32,
-    tls: Option<std::sync::Arc<perry_ext_net::ServerTls>>,
-    _allow_http1: bool,
-    _settings: Http2SettingsState,
+    target: &H2Target,
     options: tl::BindOptions,
+    tls: Option<std::sync::Arc<perry_ext_net::ServerTls>>,
     no_delay: bool,
 ) -> Result<(u16, String), tl::NetError> {
     static REGISTERED: std::sync::Once = std::sync::Once::new();
     REGISTERED.call_once(|| assert!(tl::register_link_sink(LINK_SUBSYSTEM, sink)));
     let scope = TransientRootScope::enter();
-    let existing =
-        crate::server::server::with_base_server(server_handle, |server| server.transport_listener)
-            .ok_or_else(|| tl::error_from_os(None, "listen"))?;
+    let existing = crate::server::http_server::with_base_server(server_handle, |server| {
+        server.transport_listener
+    })
+    .ok_or_else(|| tl::error_from_os(None, "listen"))?;
     let listener = scope.root_nanbox(if net::server_link(existing).is_ok() {
         existing
     } else {
@@ -407,26 +449,26 @@ pub(crate) fn listen(
             f64::from_bits(JsValue::from_object_ptr(callback.get() as *mut u8).bits()),
         )
     });
-    crate::server::server::with_base_server_mut(server_handle, |server| {
+    crate::server::http_server::with_base_server_mut(server_handle, |server| {
         server.transport_listener = listener.get()
     });
-    if let Some(path) = path {
-        net::listen_pipe(listener.get(), path, backlog, tls)?;
+    if let Some(path) = &target.path {
+        net::listen_pipe(listener.get(), path, target.backlog, tls)?;
         return Ok((0, path.to_string()));
     }
     let bind = |host| {
         net::listen_tcp(
             listener.get(),
             host,
-            port,
-            backlog,
+            target.port,
+            target.backlog,
             options,
             no_delay,
             tls.clone(),
         )
     };
     // Node's default is every address, or every IPv4 one where IPv6 is missing.
-    let bound = match host {
+    let bound = match target.host.as_deref() {
         Some(host) => bind(host),
         None => bind("::").or_else(|error| match error.code.as_str() {
             "EAFNOSUPPORT" | "EADDRNOTAVAIL" | "EINVAL" => bind("0.0.0.0"),
@@ -439,6 +481,7 @@ pub(crate) fn listen(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::server::http2_session_settings::Http2SettingsState;
 
     #[test]
     fn the_session_of_a_refused_client_is_dropped() {

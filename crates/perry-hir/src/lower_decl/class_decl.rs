@@ -1363,20 +1363,24 @@ fn lower_class_decl_strict(
     synthesize_class_captures(
         ctx,
         &name,
-        class_decl.class.span.lo.0,
-        capture_parent_name.as_deref(),
-        extends.is_some()
-            || extends_name.is_some()
-            || native_extends.is_some()
-            || extends_expr.is_some(),
-        &mut fields,
-        &mut methods,
-        &mut getters,
-        &mut setters,
-        &mut computed_members,
-        &mut constructor,
-        &mut static_methods,
-        &static_accessor_fn_ids,
+        ClassHeritage {
+            class_offset: class_decl.class.span.lo.0,
+            extends_name: capture_parent_name.as_deref(),
+            has_heritage: extends.is_some()
+                || extends_name.is_some()
+                || native_extends.is_some()
+                || extends_expr.is_some(),
+        },
+        ClassMembers {
+            fields: &mut fields,
+            methods: &mut methods,
+            getters: &mut getters,
+            setters: &mut setters,
+            computed_members: &mut computed_members,
+            constructor: &mut constructor,
+            static_methods: &mut static_methods,
+            static_accessor_fn_ids: &static_accessor_fn_ids,
+        },
         crate::lower_decl::CaptureDefinition::classify(
             ctx.class_definition_runs_once(class_decl.class.span),
             later_evaluations_fresh,

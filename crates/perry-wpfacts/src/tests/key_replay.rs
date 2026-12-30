@@ -57,7 +57,7 @@ fn a_replay_takes_the_kept_answer() {
 
 /// One order of the solve in which the counters and the negative controls
 /// are asked for (the facts are asked for in every order).
-fn one_at_a_time() -> bool {
+pub(super) fn one_at_a_time() -> bool {
     std::env::var("PERRY_FACTS_TEST_ORDER").is_ok_and(|o| o == "lifo" || o.starts_with("shuffle"))
 }
 

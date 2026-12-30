@@ -1112,9 +1112,6 @@ pub extern "C" fn js_string_to_well_formed(s: *const StringHeader) -> *mut Strin
             // Lone surrogate → U+FFFD (EF BF BD)
             result.extend_from_slice(&[0xEF, 0xBF, 0xBD]);
             i += 3;
-        } else if b < 0x80 {
-            result.push(b);
-            i += 1;
         } else if b < 0xC0 {
             result.push(b);
             i += 1;

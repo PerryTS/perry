@@ -50,6 +50,11 @@ unsafe fn fast_path_admissible(obj_value: f64, key_value: f64, getter: f64) -> b
         Some(h) if crate::gc_type_is_object!(h.obj_type) => {}
         _ => return false, // array / typed array / closure / Map / Date / …
     }
+    // A builtin module's namespace has its members in the module's table, which
+    // only the generic arm fills.
+    if (*obj).class_id == super::super::native_module::NATIVE_MODULE_CLASS_ID {
+        return false;
+    }
     // RegExp is an OBJECT-typed exotic cell; Date/Error route their defines
     // through the expando side tables.
     if super::super::exotic_expando::exotic_expando_kind(addr).is_some() {

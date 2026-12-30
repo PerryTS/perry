@@ -266,6 +266,9 @@ pub(crate) fn builtin_prototype_method(builtin_name: &str, method_name: &str) ->
     }
 }
 
+/// # Safety
+/// `builtin_ptr` must be readable for `builtin_len` bytes, and `method_ptr` must be
+/// readable for `method_len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_builtin_prototype_method_value(
     builtin_ptr: *const u8,

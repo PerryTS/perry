@@ -20,6 +20,12 @@
 //! across BOTH the key and the value — falls out of the list order instead of
 //! being a hand-written `recv_collects`, which is easy to get wrong (#7638, #7639).
 
+use crate::expr::index::IndexSetMode;
+use crate::expr::index_set_guarded::InboundsStoreMode;
+use crate::expr::index_set_packed_loop::PackedStoreMode;
+use crate::expr::record_value::AccessRecord;
+use crate::expr::record_value::FactsRecord;
+use crate::expr::record_value::ValueRecord;
 use anyhow::Result;
 use perry_hir::{BinaryOp, Expr};
 
@@ -73,13 +79,15 @@ fn lower_value_for_optional_barrier(
             None,
             "write_barrier.elided_non_pointer_child",
             &lowered_js,
-            None,
-            None,
-            None,
-            None,
-            false,
-            false,
-            vec!["reason=statically_non_pointer_child".to_string()],
+            AccessRecord {
+                bounds_state: None,
+                alias_state: None,
+                access_mode: None,
+                materialization_reason: None,
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: vec!["reason=statically_non_pointer_child".to_string()],
+            },
         );
         return Ok((value_double, None));
     }
@@ -102,12 +110,14 @@ fn lower_value_for_dynamic_index_set(
         None,
         consumer,
         &lowered,
-        None,
-        None,
-        None,
-        false,
-        false,
-        vec![format!("boxed_at={boxed_at}")],
+        ValueRecord {
+            bounds_state: None,
+            alias_state: None,
+            materialization_reason: None,
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![format!("boxed_at={boxed_at}")],
+        },
     );
     Ok((value_double, value_bits))
 }
@@ -182,8 +192,11 @@ fn numeric_index_has_integer_array_index_proof(ctx: &FnCtx<'_>, index: &Expr) ->
         Expr::Integer(i) => (0..=i32::MAX as i64).contains(i),
         Expr::Number(n) => n.is_finite() && n.fract() == 0.0 && *n >= 0.0 && *n <= i32::MAX as f64,
         Expr::Binary {
-            op, left, right, ..
-        } if matches!(op, BinaryOp::BitAnd) => bitand_has_nonnegative_i32_mask(left, right),
+            op: BinaryOp::BitAnd,
+            left,
+            right,
+            ..
+        } => bitand_has_nonnegative_i32_mask(left, right),
         Expr::LocalGet(id) => {
             ctx.integer_locals.contains(id)
                 && ctx.i32_counter_slots.contains_key(id)
@@ -272,21 +285,31 @@ fn typed_array_index_needs_runtime_key(ctx: &FnCtx<'_>, object: &Expr, index: &E
         && !numeric_index_has_loop_array_index_proof(ctx, object, index)
 }
 
+/// How the store is named and what is known of it.
+pub(crate) struct RuntimeKeyStore<'a> {
+    pub(crate) source_label: &'a str,
+    /// #9394: the assignment's own `Throw` flag, carried to the runtime helper
+    /// so a rejected element write is a TypeError only in strict code.
+    pub(crate) assignment_strict: bool,
+    /// Key signs: what the facts prove of this store's key (`index_key::
+    /// store_key_fact`).
+    pub(crate) key: Option<super::index_key::KeyFact>,
+    /// The receiver's rep when the rep-keyed store takes the site
+    /// (`index_set_rep::fact`).
+    pub(crate) rep: Option<super::index_get::proven_array::RepRead>,
+}
+
 fn lower_array_index_set_via_runtime_key(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
     index: &Expr,
     value: &Expr,
-    source_label: &str,
-    // #9394: the assignment's own `Throw` flag, carried to the runtime helper
-    // so a rejected element write is a TypeError only in strict code.
-    assignment_strict: bool,
-    // Key signs: what the facts prove of this store's key (`index_key::
-    // store_key_fact`).
-    key: Option<super::index_key::KeyFact>,
-    // The receiver's rep when the rep-keyed store takes the site
-    // (`index_set_rep::fact`).
-    rep: Option<super::index_get::proven_array::RepRead>,
+    RuntimeKeyStore {
+        source_label,
+        assignment_strict,
+        key,
+        rep,
+    }: RuntimeKeyStore<'_>,
 ) -> Result<String> {
     let layout_note_needed = array_store_needs_layout_note(ctx, object, value);
     let may_assign = matches!(object, Expr::LocalGet(id) if may_assign(ctx, *id, &[index, value]));
@@ -354,10 +377,12 @@ fn lower_array_index_set_via_runtime_key(
                     ctx,
                     object,
                     may_assign,
-                    &arr_box,
-                    &idx_double,
-                    &val_double,
-                    value_needs_barrier,
+                    LoweredKeyStore {
+                        arr_box: &arr_box,
+                        idx_double: &idx_double,
+                        val_double: &val_double,
+                        value_needs_barrier,
+                    },
                     source_label,
                     assignment_strict,
                 )
@@ -371,10 +396,14 @@ fn lower_array_index_set_via_runtime_key(
                     &guard_idx_i32,
                     &val_double,
                     "idxset.runtime_key",
-                    layout_note_needed,
-                    value_needs_barrier,
-                    value_is_numeric,
-                    super::index_set_guarded::AppendGrow::for_receiver(object, may_assign),
+                    InboundsStoreMode {
+                        layout_note_needed,
+                        write_barrier_needed: value_needs_barrier,
+                        value_is_numeric,
+                        append_grow: super::index_set_guarded::AppendGrow::for_receiver(
+                            object, may_assign,
+                        ),
+                    },
                     exact,
                 )
             };
@@ -493,15 +522,26 @@ fn try_lower_loop_proven_array_store(
                 *arr_id,
                 &idx_i32,
                 value,
-                &fact.guard_id,
-                &fact.store_side_exit_label,
-                fact.array_kind,
-                fact.allow_holes,
+                PackedStoreMode {
+                    guard_id: &fact.guard_id,
+                    side_exit_label: &fact.store_side_exit_label,
+                    array_kind: fact.array_kind,
+                    allow_holes: fact.allow_holes,
+                },
             )
             .map(Some);
         }
     }
     Ok(None)
+}
+
+/// The lowered operands of the store.
+#[derive(Clone, Copy)]
+pub(crate) struct LoweredKeyStore<'a> {
+    pub(crate) arr_box: &'a str,
+    pub(crate) idx_double: &'a str,
+    pub(crate) val_double: &'a str,
+    pub(crate) value_needs_barrier: bool,
 }
 
 /// The exact store for a numeric key the inline tier declined: the helper
@@ -519,11 +559,12 @@ fn emit_array_runtime_key_store(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
     may_assign: bool,
-    arr_box: &str,
-    idx_double: &str,
-    val_double: &str,
-
-    value_needs_barrier: bool,
+    LoweredKeyStore {
+        arr_box,
+        idx_double,
+        val_double,
+        value_needs_barrier,
+    }: LoweredKeyStore<'_>,
     source_label: &str,
     assignment_strict: bool,
 ) -> Result<String> {
@@ -915,13 +956,19 @@ fn lower_unguarded(
                                 None,
                                 "TypedArraySet.slow_path",
                                 &slow,
-                                Some(BoundsState::Unknown),
-                                None,
-                                Some(BufferAccessMode::DynamicFallback),
-                                Some(buffer_access_materialization_reason(ctx, object)),
-                                false,
-                                false,
-                                vec!["typed_array_fallback=untracked_or_unproven".to_string()],
+                                AccessRecord {
+                                    bounds_state: Some(BoundsState::Unknown),
+                                    alias_state: None,
+                                    access_mode: Some(BufferAccessMode::DynamicFallback),
+                                    materialization_reason: Some(
+                                        buffer_access_materialization_reason(ctx, object),
+                                    ),
+                                    emitted_inbounds: false,
+                                    emitted_noalias: false,
+                                    notes: vec![
+                                        "typed_array_fallback=untracked_or_unproven".to_string(),
+                                    ],
+                                },
                             );
                             attach_buffer_view_pointer_state_for_expr(ctx, object);
                             Ok(result)
@@ -950,13 +997,17 @@ fn lower_unguarded(
                         None,
                         "TypedArraySet.slow_path",
                         &slow,
-                        Some(BoundsState::Unknown),
-                        None,
-                        Some(BufferAccessMode::DynamicFallback),
-                        Some(buffer_access_materialization_reason(ctx, object)),
-                        false,
-                        false,
-                        vec!["typed_array_fallback=untracked_or_unproven".to_string()],
+                        AccessRecord {
+                            bounds_state: Some(BoundsState::Unknown),
+                            alias_state: None,
+                            access_mode: Some(BufferAccessMode::DynamicFallback),
+                            materialization_reason: Some(buffer_access_materialization_reason(
+                                ctx, object,
+                            )),
+                            emitted_inbounds: false,
+                            emitted_noalias: false,
+                            notes: vec!["typed_array_fallback=untracked_or_unproven".to_string()],
+                        },
                     );
                     attach_buffer_view_pointer_state_for_expr(ctx, object);
                     Ok(result)
@@ -1235,10 +1286,12 @@ fn lower_unguarded(
                     object.as_ref(),
                     index.as_ref(),
                     value.as_ref(),
-                    "array[dynamic_numeric_index]",
-                    assignment_strict,
-                    super::index_key::store_key_fact(ctx, expr),
-                    super::index_set_rep::fact(ctx, object.as_ref(), expr),
+                    RuntimeKeyStore {
+                        source_label: "array[dynamic_numeric_index]",
+                        assignment_strict,
+                        key: super::index_key::store_key_fact(ctx, expr),
+                        rep: super::index_set_rep::fact(ctx, object.as_ref(), expr),
+                    },
                 );
             }
             // Same dispatch tree as IndexGet: known array → fast inline,
@@ -1264,10 +1317,12 @@ fn lower_unguarded(
                             object.as_ref(),
                             index.as_ref(),
                             value.as_ref(),
-                            "array[dynamic_numeric_index]",
-                            assignment_strict,
-                            super::index_key::store_key_fact(ctx, expr),
-                            super::index_set_rep::fact(ctx, object.as_ref(), expr),
+                            RuntimeKeyStore {
+                                source_label: "array[dynamic_numeric_index]",
+                                assignment_strict,
+                                key: super::index_key::store_key_fact(ctx, expr),
+                                rep: super::index_set_rep::fact(ctx, object.as_ref(), expr),
+                            },
                         );
                     };
                     let layout_note_needed = array_store_needs_layout_note(ctx, object, value);
@@ -1362,30 +1417,34 @@ fn lower_unguarded(
                                     Some(*arr_id),
                                     "js_typed_feedback_array_index_set_fallback_boxed",
                                     &fallback,
-                                    Some(BoundsState::Unknown),
-                                    None,
-                                    Some(BufferAccessMode::DynamicFallback),
-                                    Some(MaterializationReason::RuntimeApi),
-                                    None,
-                                    None,
-                                    Vec::new(),
-                                    vec![
-                                        raw_f64_layout_fact(
-                                            Some(*arr_id),
-                                            "rejected",
-                                            "numeric_array_index_set_guard",
-                                            Some(MaterializationReason::RuntimeApi),
+                                    FactsRecord {
+                                        bounds_state: Some(BoundsState::Unknown),
+                                        alias_state: None,
+                                        access_mode: Some(BufferAccessMode::DynamicFallback),
+                                        materialization_reason: Some(
+                                            MaterializationReason::RuntimeApi,
                                         ),
-                                        raw_f64_layout_fact(
-                                            Some(*arr_id),
-                                            "invalidated",
-                                            "runtime_api",
-                                            Some(MaterializationReason::RuntimeApi),
-                                        ),
-                                    ],
-                                    false,
-                                    false,
-                                    Vec::new(),
+                                        scalar_conversion: None,
+                                        buffer_access: None,
+                                        extra_consumed_facts: Vec::new(),
+                                        extra_rejected_facts: vec![
+                                            raw_f64_layout_fact(
+                                                Some(*arr_id),
+                                                "rejected",
+                                                "numeric_array_index_set_guard",
+                                                Some(MaterializationReason::RuntimeApi),
+                                            ),
+                                            raw_f64_layout_fact(
+                                                Some(*arr_id),
+                                                "invalidated",
+                                                "runtime_api",
+                                                Some(MaterializationReason::RuntimeApi),
+                                            ),
+                                        ],
+                                        emitted_inbounds: false,
+                                        emitted_noalias: false,
+                                        notes: Vec::new(),
+                                    },
                                 );
                             }
 
@@ -1435,24 +1494,26 @@ fn lower_unguarded(
                                 Some(*arr_id),
                                 "js_array_numeric_set_f64_unboxed",
                                 &stored,
-                                Some(BoundsState::Guarded {
-                                    guard_id: "numeric_array_index_set_guard".to_string(),
-                                }),
-                                None,
-                                Some(BufferAccessMode::CheckedNative),
-                                None,
-                                None,
-                                None,
-                                vec![raw_f64_layout_fact(
-                                    Some(*arr_id),
-                                    "consumed",
-                                    "numeric_array_index_set_guard",
-                                    None,
-                                )],
-                                Vec::new(),
-                                false,
-                                false,
-                                Vec::new(),
+                                FactsRecord {
+                                    bounds_state: Some(BoundsState::Guarded {
+                                        guard_id: "numeric_array_index_set_guard".to_string(),
+                                    }),
+                                    alias_state: None,
+                                    access_mode: Some(BufferAccessMode::CheckedNative),
+                                    materialization_reason: None,
+                                    scalar_conversion: None,
+                                    buffer_access: None,
+                                    extra_consumed_facts: vec![raw_f64_layout_fact(
+                                        Some(*arr_id),
+                                        "consumed",
+                                        "numeric_array_index_set_guard",
+                                        None,
+                                    )],
+                                    extra_rejected_facts: Vec::new(),
+                                    emitted_inbounds: false,
+                                    emitted_noalias: false,
+                                    notes: Vec::new(),
+                                },
                             );
 
                             let fast_end = ctx.current_block_label();
@@ -1487,12 +1548,14 @@ fn lower_unguarded(
                             &idx_i32,
                             &val_double,
                             "idxset.bounded",
-                            layout_note_needed,
-                            write_barrier_needed,
-                            value_is_numeric,
-                            // The bounded key is below `length`: never an
-                            // append.
-                            super::index_set_guarded::AppendGrow::Off,
+                            InboundsStoreMode {
+                                layout_note_needed,
+                                write_barrier_needed,
+                                value_is_numeric,
+                                // The bounded key is below `length`: never an
+                                // append.
+                                append_grow: super::index_set_guarded::AppendGrow::Off,
+                            },
                             |ctx| {
                                 let fallback_box = ctx.block().call(
                                     DOUBLE,
@@ -1602,14 +1665,16 @@ fn lower_unguarded(
                                 &idx_double,
                                 &val_double,
                                 id,
-                                layout_note_needed,
-                                write_barrier_needed,
-                                value_is_numeric,
-                                require_numeric_layout,
-                                value_is_canonical_raw_f64,
-                                assignment_strict,
-                                &feedback_site_id,
-                                may_assign,
+                                IndexSetMode {
+                                    layout_note_needed,
+                                    write_barrier_needed,
+                                    value_is_numeric,
+                                    require_numeric_layout,
+                                    value_is_canonical_raw_f64,
+                                    assignment_strict,
+                                    feedback_site_id: &feedback_site_id,
+                                    may_assign,
+                                },
                             )
                         } else if let Some(global_name) = ctx.module_globals.get(&id).cloned() {
                             // A module-global receiver took a bare extend call
@@ -1656,10 +1721,12 @@ fn lower_unguarded(
                                     &idx_i32,
                                     &val_double,
                                     "idxset.recv_global",
-                                    layout_note_needed,
-                                    write_barrier_needed,
-                                    value_is_numeric,
-                                    append_grow,
+                                    InboundsStoreMode {
+                                        layout_note_needed,
+                                        write_barrier_needed,
+                                        value_is_numeric,
+                                        append_grow,
+                                    },
                                     slow_store,
                                 )
                             } else {
@@ -1732,10 +1799,12 @@ fn lower_unguarded(
                                     &idx_i32,
                                     &val_double,
                                     "idxset.recv_captured",
-                                    layout_note_needed,
-                                    write_barrier_needed,
-                                    value_is_numeric,
-                                    append_grow,
+                                    InboundsStoreMode {
+                                        layout_note_needed,
+                                        write_barrier_needed,
+                                        value_is_numeric,
+                                        append_grow,
+                                    },
                                     slow_store,
                                 )
                             } else {
@@ -1762,10 +1831,12 @@ fn lower_unguarded(
                                 &idx_i32,
                                 &val_double,
                                 "idxset.recv_prop",
-                                layout_note_needed,
-                                write_barrier_needed,
-                                value_is_numeric,
-                                super::index_set_guarded::AppendGrow::forwarded(),
+                                InboundsStoreMode {
+                                    layout_note_needed,
+                                    write_barrier_needed,
+                                    value_is_numeric,
+                                    append_grow: super::index_set_guarded::AppendGrow::forwarded(),
+                                },
                                 |ctx| {
                                     let (_, kept) =
                                         emit_annotated_set_extend(ctx, &store, &idx_i32);

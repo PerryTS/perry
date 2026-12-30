@@ -1,5 +1,6 @@
 use super::typed_array::*;
 use super::*;
+use crate::object::native_call_method::common_methods::CallRoots;
 
 /// Wall 10 — resolve and invoke a method that a framework attached to a native
 /// registry handle via `Object.setPrototypeOf(handle, proto)` (Express's
@@ -247,9 +248,11 @@ pub(crate) unsafe fn try_dispatch_handle_method_value(
 }
 
 pub(super) unsafe fn dispatch_handle(
-    root_scope: &crate::gc::RuntimeHandleScope,
-    object_handle: &crate::gc::RuntimeHandle,
-    arg_handles: &[crate::gc::RuntimeHandle],
+    CallRoots {
+        root_scope,
+        object_handle,
+        arg_handles,
+    }: CallRoots<'_>,
     object: f64,
     method_name: &str,
     key: &class_holder::MethodKey<'_>,

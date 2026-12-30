@@ -7,8 +7,10 @@ mod archive_kinds;
 #[path = "build/embedded_wasm_ld.rs"]
 mod embedded_wasm_ld;
 
+use std::{env, fs, io, path::Path};
+
 fn main() {
-    android_template::emit().expect("failed to embed Android Gradle template");
+    emit_android_template().expect("failed to embed Android Gradle template");
     println!("cargo:rerun-if-changed=Cargo.toml");
     // CARGO_TARGET_DIR may place the compiler far from its source checkout.
     // Runtime discovery validates this hint before using it; release installs
@@ -54,4 +56,32 @@ fn main() {
     winresource::WindowsResource::new()
         .compile()
         .expect("failed to compile perry.exe VERSIONINFO resource");
+}
+
+/// Embeds the checked-in Gradle project.
+fn emit_android_template() -> io::Result<()> {
+    // Read the manifest dir at build-script RUN time, not via `env!` at its
+    // compile time: cargo reuses a compiled build script across checkouts that
+    // share a target dir, and a baked-in path points at whichever checkout
+    // compiled it (a deleted worktree then panics every later build).
+    let manifest_dir = env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+    let root = Path::new(&manifest_dir).join("../perry-ui-android/template");
+    let mut files = Vec::new();
+    android_template::collect(&root, &root, &mut files)?;
+    files.sort();
+    let mut source = String::from("pub(super) static FILES: &[(&str, &[u8])] = &[\n");
+    for name in files {
+        let path = root.join(&name);
+        println!("cargo:rerun-if-changed={}", path.display());
+        source.push_str(&format!(
+            "    ({:?}, include_bytes!({:?})),\n",
+            name.replace('\\', "/"),
+            path.to_str().expect("Android template path must be UTF-8")
+        ));
+    }
+    source.push_str("];");
+    fs::write(
+        Path::new(&env::var_os("OUT_DIR").unwrap()).join("android_template.rs"),
+        source,
+    )
 }

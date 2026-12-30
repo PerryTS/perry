@@ -485,11 +485,7 @@ mod tests {
             "browser",
             "browser.ts",
             41,
-            None,
-            None,
-            None,
-            false,
-            false,
+            crate::LowerOptions::default(),
         )
         .unwrap()
         .0

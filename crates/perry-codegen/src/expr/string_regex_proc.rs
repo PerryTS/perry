@@ -101,23 +101,14 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)))
         }
         Expr::ProcessExit(code) => {
-            // `process.exit(code?)` terminates immediately. Before the
-            // explicit lowering it fell through to generic NativeMethodCall
-            // which silently no-op'd — scripts whose tail was
-            // `main().then(() => process.exit(0))` would see the callback
-            // fire, fail to exit, and hang in the event loop with any
-            // live net.Socket keeping `js_stdlib_has_active_handles`
-            // non-zero. The runtime fn calls `_exit(code as i32)`.
-            let code_val = if let Some(e) = code {
-                lower_expr(ctx, e)?
-            } else {
-                // #6666: bare `process.exit()` passes `undefined` (not `0`) so
-                // the runtime falls back to the stored `process.exitCode` —
-                // matching Node, where `process.exit()` honours a previously
-                // set `process.exitCode`. An explicit `process.exit(0)` still
-                // forces 0.
-                double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-            };
+            // Node assigns a given code, also `undefined`, to `process.exitCode`.
+            // A bare `process.exit()` leaves the stored one (#6666).
+            if let Some(e) = code {
+                let given = lower_expr(ctx, e)?;
+                ctx.block()
+                    .call(DOUBLE, "js_process_exit_code_set", &[(DOUBLE, &given)]);
+            }
+            let code_val = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
             ctx.block()
                 .call_void("js_process_exit", &[(DOUBLE, &code_val)]);
             Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)))

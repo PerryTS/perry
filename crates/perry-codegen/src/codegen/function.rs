@@ -2,6 +2,7 @@
 //! `codegen/mod.rs`). Behavior is unchanged — this only contains
 //! `compile_function`.
 
+use crate::collectors::hir_facts::TypeFactInputs;
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result, anyhow};
@@ -649,25 +650,46 @@ fn emit_public_spec_function_trampoline(
     );
 }
 
+/// The module tables a function body reads.
+pub(crate) struct FnTables<'a> {
+    pub(crate) func_names: &'a HashMap<u32, String>,
+    pub(crate) strings: &'a mut StringPool,
+    pub(crate) classes: &'a HashMap<String, &'a perry_hir::Class>,
+    pub(crate) methods: &'a HashMap<(String, String), String>,
+    pub(crate) module_globals: &'a HashMap<u32, String>,
+    pub(crate) module_global_types: &'a HashMap<u32, perry_hir::types::Type>,
+    pub(crate) import_function_prefixes: &'a HashMap<String, String>,
+    pub(crate) enums: &'a crate::EnumTable,
+    pub(crate) static_field_globals: &'a HashMap<(String, String), String>,
+    pub(crate) class_ids: &'a HashMap<String, u32>,
+    pub(crate) func_signatures: &'a HashMap<u32, (usize, bool, bool)>,
+    pub(crate) func_synthetic_arguments: &'a std::collections::HashSet<u32>,
+    pub(crate) module_boxed_vars: &'a std::collections::HashSet<u32>,
+    pub(crate) closure_rest_params: &'a HashMap<u32, usize>,
+    pub(crate) cross_module: &'a CrossModuleCtx<'a>,
+}
+
 /// Compile a single user function into the module.
 pub(super) fn compile_function(
     llmod: &mut LlModule,
     f: &Function,
-    func_names: &HashMap<u32, String>,
-    strings: &mut StringPool,
-    classes: &HashMap<String, &perry_hir::Class>,
-    methods: &HashMap<(String, String), String>,
-    module_globals: &HashMap<u32, String>,
-    module_global_types: &HashMap<u32, perry_hir::types::Type>,
-    import_function_prefixes: &HashMap<String, String>,
-    enums: &crate::EnumTable,
-    static_field_globals: &HashMap<(String, String), String>,
-    class_ids: &HashMap<String, u32>,
-    func_signatures: &HashMap<u32, (usize, bool, bool)>,
-    func_synthetic_arguments: &std::collections::HashSet<u32>,
-    module_boxed_vars: &std::collections::HashSet<u32>,
-    closure_rest_params: &HashMap<u32, usize>,
-    cross_module: &CrossModuleCtx,
+    FnTables {
+        func_names,
+        strings,
+        classes,
+        methods,
+        module_globals,
+        module_global_types,
+        import_function_prefixes,
+        enums,
+        static_field_globals,
+        class_ids,
+        func_signatures,
+        func_synthetic_arguments,
+        module_boxed_vars,
+        closure_rest_params,
+        cross_module,
+    }: FnTables<'_>,
     typed_public_trampoline: Option<TypedFunctionTrampolineKind>,
     spec_entry: Option<&SpecFnPlan>,
 ) -> Result<()> {
@@ -922,7 +944,7 @@ pub(super) fn compile_function(
     let _ = lf.create_block("entry");
     let _verify_body = crate::verify_facts::body_scope(&lf.name);
     crate::verify_facts::raw_body_entry(lf, f.id);
-    let _cold = crate::verify_facts::cold_body(f.id);
+    let _cold = crate::verify_facts::cold_body(lf, f.id);
 
     let mut boxed_vars = module_boxed_vars.clone();
     super::arguments::add_arguments_mapped_boxes(&f.params, Some(&f.body), &mut boxed_vars);
@@ -1279,26 +1301,28 @@ pub(super) fn compile_function(
     let mut native_facts = crate::collectors::collect_native_region_fact_graph_with_spec_params(
         &f.body,
         &f.params,
-        &flat_const_ids,
-        &clamp_fn_ids,
-        &cross_module.clamp3_functions,
-        &boxed_vars,
-        module_globals,
-        // #6369: declared types of module-scope bindings this body reads through.
-        &local_types,
-        classes,
-        &cross_module.compile_time_constants,
-        &cross_module.module_dispatch,
-        &spec_ta_lens,
-        &spec_ta_params,
-        &spec_i32_params,
-        &spec_numeric_params,
-        &spec_number_array_params,
-        // #9363: module-scope bindings whose CONSTRUCTION (not annotation)
-        // proves a numeric typed-array/Uint8Array kind, so `g[i]` off one is
-        // Number-or-`undefined` exactly as a body-local `const` view is.
-        &cross_module.module_global_proven_types,
-        &facts_int32_lets,
+        TypeFactInputs {
+            flat_const_ids: &flat_const_ids,
+            clamp_fn_ids: &clamp_fn_ids,
+            arg_dependent_clamp_fn_ids: &cross_module.clamp3_functions,
+            boxed_vars: &boxed_vars,
+            module_globals,
+            // #6369: declared types of module-scope bindings this body reads through.
+            binding_types: &local_types,
+            classes,
+            compile_time_constants: &cross_module.compile_time_constants,
+            module_dispatch: &cross_module.module_dispatch,
+            spec_ta_lens: &spec_ta_lens,
+            spec_ta_params: &spec_ta_params,
+            spec_i32_params: &spec_i32_params,
+            spec_numeric_params: &spec_numeric_params,
+            spec_number_array_params: &spec_number_array_params,
+            // #9363: module-scope bindings whose CONSTRUCTION (not annotation)
+            // proves a numeric typed-array/Uint8Array kind, so `g[i]` off one is
+            // Number-or-`undefined` exactly as a body-local `const` view is.
+            module_global_proven_types: &cross_module.module_global_proven_types,
+            proven_int32: &facts_int32_lets,
+        },
     );
     crate::collectors::bigint64_locals::refine(
         &mut native_facts,
@@ -1851,6 +1875,8 @@ pub(super) fn compile_function(
         typed_string_methods: &cross_module.typed_string_methods,
         typed_i1_method_param_reps: &cross_module.typed_i1_method_param_reps,
         typed_f64_closures: &cross_module.typed_f64_closures,
+        env_free_closures: &cross_module.env_free_closures,
+        closure_object_unread: false,
         closure_signatures: &cross_module.closure_signatures,
         typed_i32_closures: &cross_module.typed_i32_closures,
         typed_i1_closures: &cross_module.typed_i1_closures,

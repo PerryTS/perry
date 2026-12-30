@@ -71,7 +71,7 @@ pub(crate) const NODE_CORE_UTIL_BUFFER_ROWS: &[NativeModSig] = &[
         method: "isDeepStrictEqual",
         class_filter: None,
         runtime: "js_util_is_deep_strict_equal",
-        args: &[NA_F64, NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64],
         ret: NR_F64,
     },
     NativeModSig {
@@ -626,6 +626,15 @@ pub(crate) const NODE_CORE_UTIL_BUFFER_ROWS: &[NativeModSig] = &[
         runtime: "js_buffer_copy_bytes_from",
         args: &[NA_F64, NA_F64, NA_F64],
         ret: NR_GCPTR,
+    },
+    NativeModSig {
+        module: "buffer",
+        has_receiver: false,
+        method: "compare",
+        class_filter: None,
+        runtime: "js_buffer_compare_values",
+        args: &[NA_F64, NA_F64],
+        ret: NR_F64,
     },
     // #2901: TC39 `Uint8Array.fromBase64(str, opts)` / `fromHex(str)`.
     // Routed via the buffer module (Uint8Array ≡ Buffer in Perry); the

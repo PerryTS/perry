@@ -115,9 +115,11 @@ pub fn write(declarations: &[Value], out: &Path) -> Result<(), String> {
     }
     source.push_str("}\n}\n");
     source.push_str(r#"
+type KeyFact<'a> = (u8, u32, Option<&'a str>, Option<bool>, u32, u8);
+
 unsafe fn check_source_layout(desc: *const super::PerryLayoutDesc, name: &str,
     scalar: (u32, u16, u8, u8, u64, u32, u32), prototype: (u8, u64),
-    keys: &[(u8, u32, Option<&str>, Option<bool>, u32, u8)], chain_image: *const core::ffi::c_void) {
+    keys: &[KeyFact<'_>], chain_image: *const core::ffi::c_void) {
     let d = unsafe { &*desc };
     assert_eq!(d.chain_image, chain_image, "{name}: chain image row");
     assert_eq!((d.family, d.variant, d.kind, d.integrity, d.rep, d.class_id, d.parent_class_id), scalar, "{name}");

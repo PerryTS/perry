@@ -63,7 +63,7 @@ Design notes, because the alternatives were tried and are wrong:
   the worked example: it was known, printed on every run, and could not turn a
   run red.
 
-`PERRY_DEBUG_SYMBOLS` is *not* exempt, though it was going to be. `-g` was
+`--debug-symbols` is *not* exempt, though it was going to be. `-g` was
 documented as putting the `.ll`'s absolute path into DWARF; measured on a real
 Perry module it emits no DWARF at all (Perry's codegen produces no DI metadata,
 and `clang -g` on a `.ll` lowers what the IR already has rather than
@@ -164,7 +164,7 @@ def verdict(
         "  The fix was not a more careful unlink (that races a sibling worker\n"
         "  holding the same IR, which is why #7135 stopped deleting at all) but\n"
         "  to stop sharing: `crates/perry-codegen/src/linker.rs` gives each\n"
-        "  compile a private scratch directory. `PERRY_DEBUG_SYMBOLS` is not an\n"
+        "  compile a private scratch directory. `--debug-symbols` is not an\n"
         "  exemption — measured, `-g` emits no DWARF from a Perry `.ll` at all.\n"
         "\n"
         "  `perry-objs-*` — #7167, the compile driver. `run_pipeline.rs` staged\n"
@@ -287,7 +287,7 @@ def self_test(_args: argparse.Namespace) -> int:
     for expected in (
         "#7144",
         "#7131",
-        "PERRY_DEBUG_SYMBOLS",
+        "--debug-symbols",
         "linker.rs",
         "#7167",
         "run_pipeline.rs",

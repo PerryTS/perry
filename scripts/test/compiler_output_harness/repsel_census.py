@@ -662,7 +662,6 @@ def compile_and_census(
     if not source.exists():
         raise HarnessError(f"census source not found: {source}")
     env = dict(os.environ)
-    env.pop("PERRY_OPT_REPORT", None)
     env["PERRY_NO_AUTO_OPTIMIZE"] = "1"
     if extra_env:
         env.update(extra_env)

@@ -1639,6 +1639,14 @@ pub fn namespace_member_patched(ns: &str, member: &str) -> bool {
     lowered_namespace_call_form(ns, member) == NamespaceCallForm::Generic
 }
 
+/// Is `name` one the compiler writes into its generated modules (`__perry_*`)?
+/// The global object has no property of that name, so a store that may reach any
+/// member does not replace it, and a call sent through that object would find
+/// nothing (`ReferenceError`). Only a store that names it counts.
+fn is_compiler_name(name: &str) -> bool {
+    name.starts_with("__perry_")
+}
+
 fn static_written_in(s: &PatchedBuiltins, holder: &str, member: &str) -> bool {
     let has = |h: &str, m: &str| s.contains(&(static_key(h), m.to_string()));
     let escaped = |h: &str| s.contains(&(STATIC_ESCAPED.to_string(), h.to_string()));
@@ -1653,8 +1661,13 @@ fn static_written_in(s: &PatchedBuiltins, holder: &str, member: &str) -> bool {
 }
 
 fn global_written_in(s: &PatchedBuiltins, name: &str) -> bool {
-    s.contains(&(static_key(GLOBAL_HOLDER), name.to_string()))
-        || s.contains(&(static_key(GLOBAL_HOLDER), ANY_MEMBER.to_string()))
+    if s.contains(&(static_key(GLOBAL_HOLDER), name.to_string())) {
+        return true;
+    }
+    if is_compiler_name(name) {
+        return false;
+    }
+    s.contains(&(static_key(GLOBAL_HOLDER), ANY_MEMBER.to_string()))
         || (s.contains(&(STATIC_ESCAPED.to_string(), GLOBAL_HOLDER.to_string()))
             || s.contains(&(static_key(GLOBAL_HOLDER), RUN_TIME_KEY.to_string())))
             && named_anywhere(s, name)

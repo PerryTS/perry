@@ -1,4 +1,5 @@
 use super::*;
+use crate::expr::record_value::ValueRecord;
 
 /// Negative control `PERRY_FACTS_SABOTAGE=regionstart`: a local some iteration
 /// may leave unwritten enters its integer slot untested.
@@ -405,28 +406,15 @@ pub(in super::super) fn lower(
         // its bag may shadow it or install a custom prototype, and a builtin
         // prototype mutation withdraws the existing intrinsic contract.
         let (raw, owner) = (&storage[&id].raw, &storage[&id].owner);
-        let link_addr = ctx
-            .block()
-            .add(I64, raw, &crate::runtime_abi::BYTES_LINK.to_string());
-        let link_ptr = ctx.block().inttoptr(I64, &link_addr);
-        let link = ctx.block().load(I64, &link_ptr);
-        // An owner without a bag links nothing; a view without one links
-        // its owner (an owner never links itself).
-        let unlinked = ctx.block().icmp_eq(I64, &link, "0");
-        let owner_link = ctx.block().icmp_eq(I64, &link, owner);
-        let no_bag = ctx.block().or(I1, &unlinked, &owner_link);
-        let builtin = if claimed {
-            // The check of the claim reads the runtime's word itself, never
-            // a constant another claim folds it to.
-            let word =
-                ctx.block()
-                    .load_atomic_acquire(I8, "@PERRY_TYPED_NAMED_PROPS_INVALIDATED", 1);
-            ctx.block().icmp_eq(I8, &word, "0")
-        } else {
-            crate::expr::property_get::typed_named::emit_named_props_pristine(ctx)
-        };
-        let metadata_ok = ctx.block().and(I1, &no_bag, &builtin);
         if claimed {
+            // The claim is about `length`, not about the bag: a bag that holds
+            // the array's materialized ArrayBuffer or a property of another
+            // name leaves it true. The runtime answers from the bag's keys and
+            // its own word, never from a constant another claim folds that to.
+            let answer = ctx
+                .block()
+                .call(I32, "js_typed_length_witness", &[(I64, raw)]);
+            let metadata_ok = ctx.block().icmp_ne(I32, &answer, "0");
             verify_claim(
                 ctx,
                 &metadata_ok,
@@ -436,6 +424,18 @@ pub(in super::super) fn lower(
                 serde_json::json!({"local":length_receiver}),
             );
         } else {
+            let link_addr = ctx
+                .block()
+                .add(I64, raw, &crate::runtime_abi::BYTES_LINK.to_string());
+            let link_ptr = ctx.block().inttoptr(I64, &link_addr);
+            let link = ctx.block().load(I64, &link_ptr);
+            // An owner without a bag links nothing; a view without one links
+            // its owner (an owner never links itself).
+            let unlinked = ctx.block().icmp_eq(I64, &link, "0");
+            let owner_link = ctx.block().icmp_eq(I64, &link, owner);
+            let no_bag = ctx.block().or(I1, &unlinked, &owner_link);
+            let builtin = crate::expr::property_get::typed_named::emit_named_props_pristine(ctx);
+            let metadata_ok = ctx.block().and(I1, &no_bag, &builtin);
             branch_guard(ctx, &metadata_ok, &slow_l);
         }
     }
@@ -792,32 +792,34 @@ pub(in super::super) fn lower(
             Some(counter),
             "IndexedOwnerLoop.hoisted_numeric_region",
             &marker,
-            None,
-            None,
-            None,
-            false,
-            false,
-            vec![
-                format!(
-                    "owners={:?};ascii_strings={:?};string_arrays={:?};data_views={:?}",
-                    p.arrays, p.strings, p.sarrays, p.data_views
-                ),
-                format!("index_windows={}", indices.len()),
-                format!(
-                    "dynamic_entry_guards={dynamic_entry_guards};nested_loops={}",
-                    p.nested.len()
-                ),
-                format!(
-                    "static_index_windows={static_windows};static_owners={}",
-                    p.arrays
-                        .iter()
-                        .filter(|(id, k)| owner_proof(ctx, **id, **k).is_some())
-                        .count()
-                ),
-                "proof=live_owner_header+exact_integer_intervals+number_inputs".into(),
-                "effects=emitted_call_free;aliases=disjoint_live_byte_spans;exit=original_loop"
-                    .into(),
-            ],
+            ValueRecord {
+                bounds_state: None,
+                alias_state: None,
+                materialization_reason: None,
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: vec![
+                    format!(
+                        "owners={:?};ascii_strings={:?};string_arrays={:?};data_views={:?}",
+                        p.arrays, p.strings, p.sarrays, p.data_views
+                    ),
+                    format!("index_windows={}", indices.len()),
+                    format!(
+                        "dynamic_entry_guards={dynamic_entry_guards};nested_loops={}",
+                        p.nested.len()
+                    ),
+                    format!(
+                        "static_index_windows={static_windows};static_owners={}",
+                        p.arrays
+                            .iter()
+                            .filter(|(id, k)| owner_proof(ctx, **id, **k).is_some())
+                            .count()
+                    ),
+                    "proof=live_owner_header+exact_integer_intervals+number_inputs".into(),
+                    "effects=emitted_call_free;aliases=disjoint_live_byte_spans;exit=original_loop"
+                        .into(),
+                ],
+            },
         );
     }
 

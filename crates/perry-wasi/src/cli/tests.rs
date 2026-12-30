@@ -273,12 +273,15 @@ fn native_stdin_directory_error_is_typed_then_closed() {
         match error {
             StreamError::LastOperationFailed(e) => {
                 let native = e.downcast_ref::<std::io::Error>().unwrap();
-                // epoll rejects registering directories with EPERM; other
-                // backends can accept the handle and reject read with EISDIR.
+                // epoll rejects registering directories with EPERM and kqueue
+                // with EINVAL; a backend that accepts the handle rejects the
+                // read with EISDIR.
                 assert!(native.raw_os_error().is_some());
                 assert!(matches!(
                     native.kind(),
-                    std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::IsADirectory
+                    std::io::ErrorKind::PermissionDenied
+                        | std::io::ErrorKind::InvalidInput
+                        | std::io::ErrorKind::IsADirectory
                 ));
             }
             other => panic!("expected typed directory error, got {other:?}"),

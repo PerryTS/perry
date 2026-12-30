@@ -24,8 +24,10 @@ fn whole(mods: &[(&str, &str)]) -> ProgramFacts {
             (path, hir)
         })
         .collect();
-    let mut cfg = FactsConfig::default();
-    cfg.max_work = Some(50_000_000);
+    let cfg = FactsConfig {
+        max_work: Some(50_000_000),
+        ..Default::default()
+    };
     let list: Vec<(String, &perry_hir::Module)> =
         hirs.iter().map(|(p, h)| (p.clone(), h)).collect();
     let pf = crate::compute(&list, &cfg);

@@ -170,6 +170,11 @@ fn peer() -> StdUdp {
     socket
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
+    // Darwin refuses to send back a datagram larger than this buffer, 9216 bytes by default.
+    #[cfg(target_vendor = "apple")]
+    socket2::SockRef::from(&socket)
+        .set_send_buffer_size(usize::from(u16::MAX))
+        .unwrap();
     socket
 }
 

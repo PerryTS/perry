@@ -4,6 +4,7 @@
 //! flows (`elem_store`, `elem_load`, `callback`, `array_cb`). The match itself
 //! stays in `gen_rest`: routing is one exhaustive table, not a per-group guess.
 use super::*;
+use crate::gen_expr::properties::stores::StoreOwner;
 
 impl<'a> Gen<'a> {
     pub(super) fn typed_array_new(&mut self, fx: &Fx, e: &Expr) -> NodeId {
@@ -246,7 +247,7 @@ impl<'a> Gen<'a> {
         fx: &Fx,
         string: &Expr,
         name: &str,
-        operands: &[&Box<Expr>],
+        operands: &[&Expr],
     ) -> NodeId {
         let s = self.expr(fx, string);
         crate::builtins::string_methods::to_prim(&mut self.m, s, "string method receiver ToString");
@@ -361,7 +362,17 @@ impl<'a> Gen<'a> {
     /// Store `v` into every element/entry of what `recv` holds.
     pub(super) fn elem_store(&mut self, fx: &Fx, recv: NodeId, v: NodeId, what: &str) {
         let ek = self.m.elem_key();
-        self.store(fx, recv, ek, v, what.to_string(), None, false);
+        self.store(
+            fx,
+            recv,
+            ek,
+            v,
+            what.to_string(),
+            StoreOwner {
+                owner: None,
+                birth: false,
+            },
+        );
     }
 
     /// The fill push `e` (`push_fills`) of fill `fill`: the element store

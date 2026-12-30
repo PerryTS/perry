@@ -1,8 +1,8 @@
 //! Relocation must preserve loader-relative libraries and runtime-opened data.
+#![cfg(unix)]
 use super::*;
 
 #[test]
-#[cfg(unix)]
 fn pruned_payload_preserves_libraries_data_and_explicit_inputs_after_relocation() {
     if !require_tool("clang") {
         return;

@@ -245,11 +245,11 @@ fn sanitizer_refusal(
 
 /// Refuses what `--native-sanitize` cannot build, before anything is compiled.
 pub(crate) fn check_sanitizer(args: &CompileArgs) -> Result<()> {
-    let Some(sanitizer) = &args.native_sanitize else {
+    let Some(sanitizer) = &args.checks.native_sanitize else {
         return Ok(());
     };
     let (output_type, target) = (args.output_type.as_str(), args.target.as_deref());
-    match sanitizer_refusal(args.native_debug, output_type, target, cfg!(windows)) {
+    match sanitizer_refusal(args.checks.native_debug, output_type, target, cfg!(windows)) {
         Some(reason) => bail!("--native-sanitize {sanitizer} {reason}"),
         None => Ok(()),
     }
@@ -415,7 +415,8 @@ pub(crate) fn library_object(
 }
 
 /// Whether the output of a linker says that nothing defines `name`: GNU ld,
-/// lld and mold, and Apple's linker, which puts `_` before a C name.
+/// lld and mold, Apple's linker, which puts `_` before a C name, and the one of
+/// MSVC, whose text is in the language of the system: only the code is fixed.
 fn is_reported_missing(linker_errors: &str, name: &str) -> bool {
     let ends = |rest: &str| !rest.starts_with(|next: char| next.is_alphanumeric() || next == '_');
     let after = |start: &str| {
@@ -425,6 +426,13 @@ fn is_reported_missing(linker_errors: &str, name: &str) -> bool {
     after(&format!("undefined reference to `{name}"))
         || after(&format!("undefined symbol: {name}"))
         || after(&format!("\"_{name}\", referenced from"))
+        || linker_errors
+            .lines()
+            .filter(|line| line.contains("LNK2019") || line.contains("LNK2001"))
+            .any(|line| {
+                line.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                    .any(|word| word == name)
+            })
 }
 
 /// Where the text of a native file has `declare function name`, counted in
@@ -555,7 +563,9 @@ mod tests {
                    (.text+0x1c): undefined reference to `pwritee'\ncollect2: error";
         let lld = "ld.lld: error: undefined symbol: pwritee\n>>> referenced by x.o";
         let apple = "Undefined symbols for architecture arm64:\n  \"_pwritee\", referenced from:\n";
-        for errors in [gnu, lld, apple] {
+        let msvc = "a.o : error LNK2019: s\u{ed}mbolo externo pwritee sin resolver al que se \
+                    hace referencia en la funci\u{f3}n perry_native_f\n";
+        for errors in [gnu, lld, apple, msvc] {
             assert!(is_reported_missing(errors, "pwritee"), "{errors}");
             // Not a name that only starts or ends like the missing one.
             assert!(!is_reported_missing(errors, "pwrite"), "{errors}");

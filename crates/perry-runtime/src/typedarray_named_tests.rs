@@ -50,3 +50,33 @@ fn an_ordinary_object_never_receives_a_typed_metadata_leaf() {
         assert_eq!(try_get(JSValue::null(), b"byteLength"), None);
     }
 }
+
+/// The check of a proven `length` read stops for an own `length`, an own
+/// prototype and a written built-in one, and for nothing else in the bag.
+#[test]
+fn the_length_witness_reads_the_bag_not_the_link() {
+    let _reset = pristine();
+    unsafe {
+        let holds = |b: *mut crate::buffer::BufferHeader| js_typed_length_witness(b as i64) == 1;
+        let b = crate::buffer::js_buffer_alloc(12, 0);
+        assert!(holds(b), "no bag");
+        crate::buffer::ensure_buffer_ab_alias(b as usize);
+        assert!(!crate::buffer::store::bag(b as usize).is_null());
+        assert!(holds(b), "the materialized ArrayBuffer");
+        crate::buffer::buffer_define_own_data_prop(b as usize, "note", 1.0);
+        assert!(holds(b), "a property of another name");
+        PERRY_TYPED_NAMED_PROPS_INVALIDATED.store(1, Ordering::Relaxed);
+        assert!(!holds(b), "a written built-in prototype");
+        PERRY_TYPED_NAMED_PROPS_INVALIDATED.store(0, Ordering::Relaxed);
+        crate::buffer::buffer_define_own_data_prop(b as usize, "length", 3.0);
+        assert!(!holds(b), "an own length");
+        let c = crate::buffer::js_buffer_alloc(12, 0);
+        crate::buffer::store::bag_set(
+            c as usize,
+            crate::buffer::store::PROTOTYPE_KEY,
+            crate::value::js_nanbox_pointer(b as i64),
+            true,
+        );
+        assert!(!holds(c), "an own prototype");
+    }
+}

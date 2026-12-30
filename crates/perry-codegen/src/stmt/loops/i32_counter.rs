@@ -1,4 +1,6 @@
 use super::*;
+use crate::stmt::loops::counter_bound::CountedLoop;
+use crate::stmt::loops::for_loop::generic::ForParts;
 use crate::types::{DOUBLE, I1, I32, I64};
 
 /// Select the counter representation once, rather than hoping LLVM unswitches
@@ -62,17 +64,28 @@ pub(super) fn lower(
 
     ctx.current_block = fast_idx;
     lower_proven(
-        ctx, counter_id, &guard, &carried, init, condition, update, body,
+        ctx,
+        counter_id,
+        &guard,
+        &carried,
+        ForParts {
+            init,
+            condition,
+            update,
+            body,
+        },
     )?;
     ctx.block().br(&merge_label);
 
     ctx.current_block = slow_idx;
     lower_for_after_init_impl(
         ctx,
-        init,
-        condition,
-        update,
-        body,
+        ForParts {
+            init,
+            condition,
+            update,
+            body,
+        },
         "for.iv.slow",
         None,
         false,
@@ -155,11 +168,13 @@ pub(super) fn prepare(
         } else {
             emit_guarded_i32_bound_with_start(
                 ctx,
-                counter_id,
-                bound_id,
-                CompareOp::Lt,
-                update,
-                body,
+                CountedLoop {
+                    counter_id,
+                    bound_id,
+                    op: CompareOp::Lt,
+                    update,
+                    body,
+                },
                 "for.iv",
                 None,
                 start,
@@ -188,10 +203,12 @@ pub(super) fn lower_proven(
     counter_id: u32,
     guard: &DynamicI32Bound,
     carried: &[(u32, String)],
-    init: Option<&Stmt>,
-    condition: Option<&perry_hir::Expr>,
-    update: Option<&perry_hir::Expr>,
-    body: &[Stmt],
+    ForParts {
+        init,
+        condition,
+        update,
+        body,
+    }: ForParts<'_>,
 ) -> Result<()> {
     let bound = ctx.block().load(I32, &guard.bound_i32_slot);
     // Scoped canonical storage: LocalGet materializes a double only where
@@ -225,10 +242,12 @@ pub(super) fn lower_proven(
     let clone_start = ctx.func.num_blocks();
     let lowered = lower_for_after_init_impl(
         ctx,
-        init,
-        condition,
-        update,
-        body,
+        ForParts {
+            init,
+            condition,
+            update,
+            body,
+        },
         "for.iv.fast",
         Some((counter_id, bound)),
         false,

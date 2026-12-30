@@ -108,6 +108,17 @@ fn checked_package<'p>(
     (!allows(allowed, "*")).then_some((package, allowed))
 }
 
+/// Does `policy` limit what the source at `source` may do?
+pub fn is_limited(source: &str, policy: &CapabilityPolicy, host_package: Option<&str>) -> bool {
+    checked_package(source, policy, host_package).is_some()
+}
+
+/// Do `uses` need no permission at all?
+pub(crate) fn needs_none(uses: &BTreeSet<StdlibUse>) -> bool {
+    uses.iter()
+        .all(|used| permissions_of(&used.module, &used.member).is_empty())
+}
+
 /// The violations among `uses`, what the source at `source` takes from the
 /// runtime.
 pub fn audit_capabilities_of_uses(
@@ -164,7 +175,6 @@ fn permissions_of(module: &str, member: &str) -> &'static [&'static str] {
         "fs" | "fs/promises" => fs_permissions(member),
         "child_process" | "cluster" | "node-pty" | "bun-pty" | "@lydell/node-pty" => EXEC,
         "crypto" | "bcrypt" | "argon2" => &["crypto"],
-        "node-fetch" => &["net:fetch"],
         "http" | "https" | "http2" => match member {
             "createServer" | "createSecureServer" | "Server" | "performServerHandshake" => LISTEN,
             "get"
@@ -225,7 +235,6 @@ fn permissions_of(module: &str, member: &str) -> &'static [&'static str] {
             _ => CONNECT,
         },
         "sqlite" | "better-sqlite3" | "bun:sqlite" | "sharp" => FS,
-        "@perryts/pdf" => FS_WRITE,
         "process" => match member {
             "env" => &["proc:env"],
             "argv" | "argv0" | "execArgv" => &["proc:argv"],

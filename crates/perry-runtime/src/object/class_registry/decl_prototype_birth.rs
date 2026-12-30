@@ -26,6 +26,7 @@
 
 use super::*;
 use crate::codegen_abi::ShapeId;
+use crate::object::native_module::MethodBody;
 
 /// The attribute entry of a ClassBody method and of `constructor`:
 /// `{ writable: true, enumerable: false, configurable: true }`.
@@ -190,11 +191,13 @@ pub(super) fn decl_prototype_born_final(class_id: u32, parent_bits: u64) -> Opti
             let f = crate::object::native_module::class_method_declaration_value_bytes(
                 class_method_home_word(class_id),
                 display.as_bytes(),
-                m.code as usize,
-                m.param_count,
-                m.has_synthetic_arguments(),
-                m.has_rest(),
-                m.entry as usize,
+                MethodBody {
+                    body: m.code as usize,
+                    params: m.param_count,
+                    synthetic: m.has_synthetic_arguments(),
+                    rest: m.has_rest(),
+                    entry: m.entry as usize,
+                },
                 false,
             );
             drop_request_without_lane(&mut requested, f);

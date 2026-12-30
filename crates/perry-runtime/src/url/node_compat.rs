@@ -223,6 +223,9 @@ pub(crate) fn file_url_to_path_bytes(url_f64: f64, windows: bool) -> Vec<u8> {
     };
     let pathname = pathname.split(['?', '#']).next().unwrap_or_default();
 
+    if cfg!(windows) && host.is_empty() && crate::embedded::is_virtual_path(pathname) {
+        return decode_file_url_pathname_bytes_posix(pathname);
+    }
     if windows {
         // Win32: a non-empty/non-localhost host is a UNC share `\\host\path`.
         let mut decoded = decode_file_url_pathname_bytes_win32(pathname);
@@ -248,7 +251,10 @@ pub(crate) fn file_url_to_path_bytes(url_f64: f64, windows: bool) -> Vec<u8> {
     } else {
         if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
             throw_url_type_error_with_code(
-                "File URL host must be \"localhost\" or empty on darwin",
+                &format!(
+                    "File URL host must be \"localhost\" or empty on {}",
+                    crate::process::node_platform_name()
+                ),
                 "ERR_INVALID_FILE_URL_HOST",
             );
         }
@@ -256,11 +262,11 @@ pub(crate) fn file_url_to_path_bytes(url_f64: f64, windows: bool) -> Vec<u8> {
     }
 }
 
-/// POSIX file URL decoder for fs PathLike URL objects. This intentionally
+/// This system's file URL decoder for fs PathLike URL objects. This intentionally
 /// routes through the same parser as `fileURLToPath()`, so encoded separators
 /// and host/scheme errors surface with Node-compatible codes.
-pub(crate) fn file_url_to_path_string_posix(url_f64: f64) -> String {
-    String::from_utf8_lossy(&file_url_to_path_bytes(url_f64, false)).into_owned()
+pub(crate) fn file_url_to_path_string(url_f64: f64) -> String {
+    String::from_utf8_lossy(&file_url_to_path_bytes(url_f64, cfg!(windows))).into_owned()
 }
 
 /// Convert a file:// URL to a filesystem path
@@ -1320,7 +1326,7 @@ pub(crate) fn legacy_url_parse_impl(url: &str, slashes_denote_host: bool) -> Leg
         let host_str: String = match non_host {
             None => {
                 let h: String = rb[s..].iter().collect();
-                rest = String::new();
+                rest.clear();
                 h
             }
             Some(nh) => {

@@ -180,6 +180,9 @@ pub fn random_bytes_buffer(size: f64) -> *mut crate::buffer::BufferHeader {
 /// (`randomBytes(n, {})`, which Node rejects with ERR_INVALID_CALLBACK) is a
 /// no-op here rather than a miscast closure. `is_closure_ptr` rejects the
 /// handle band and any non-heap address, primitives included.
+///
+/// # Safety
+/// `callback_bits` must be a live JavaScript value.
 pub unsafe fn random_bytes_async(size: f64, callback_bits: f64) -> f64 {
     crate::effect!(host_read, random);
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -220,6 +223,8 @@ pub unsafe fn random_bytes_async(size: f64, callback_bits: f64) -> f64 {
 // (`schedule_native_job_callback`), an object declared `unknown`. It keeps
 // nothing of the program's.
 crate::realm_decl! { "node:crypto.randomBytes", effects = { coerce(arg(0), ShallowInspect); calls(arg(1), this = unknown, args = [prim(null), fresh(Buffer.prototype)]); stores(fresh); returns(prim(undefined) | fresh(Buffer.prototype)) } }
+/// # Safety
+/// `callback_bits` must be a live JavaScript value.
 pub unsafe fn random_bytes_call(size: f64, callback_bits: f64, args_len: usize) -> f64 {
     if args_len >= 2 {
         return random_bytes_async(size, callback_bits);

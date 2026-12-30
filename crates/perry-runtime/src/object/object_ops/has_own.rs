@@ -425,15 +425,12 @@ fn object_has_own_generic(obj_value: f64, key_value: f64) -> f64 {
         }
 
         if (*obj).class_id == super::super::native_module::NATIVE_MODULE_CLASS_ID {
-            let present = super::super::native_module::read_native_module_name(obj)
-                .as_deref()
-                .zip(super::super::has_own_helpers::str_from_string_header(
-                    key_str,
-                ))
-                .map(|(module, key)| {
-                    super::super::native_module::native_namespace_has_own(module, key)
-                })
-                .unwrap_or(false);
+            let present = match super::super::has_own_helpers::str_from_string_header(key_str) {
+                Some(key) => super::super::native_module::read_native_module_name(obj).is_some_and(
+                    |module| super::super::native_module::native_namespace_has_own(&module, key),
+                ),
+                None => super::own_property_present(obj, key_str),
+            };
             return f64::from_bits(if present { TAG_TRUE } else { TAG_FALSE });
         }
 
@@ -450,9 +447,11 @@ fn object_has_own_generic(obj_value: f64, key_value: f64) -> f64 {
         }
 
         if (*obj).class_id == NATIVE_MODULE_CLASS_ID {
+            // The module's tables hold no key with a lone surrogate: the object does.
             let Some(key_name) = super::super::has_own_helpers::str_from_string_header(key_str)
             else {
-                return f64::from_bits(TAG_FALSE);
+                let present = super::own_property_present(obj, key_str);
+                return f64::from_bits(if present { TAG_TRUE } else { TAG_FALSE });
             };
             let present = read_native_module_name(obj)
                 .as_deref()
@@ -535,9 +534,9 @@ unsafe fn has_own_of_non_ordinary_kind(
     {
         let present = super::super::has_own_helpers::str_from_string_header(key_str)
             .map(|key| {
-                if super::super::field_get_set::is_internal_runtime_key(key) {
-                    false
-                } else if super::super::class_registry::class_static_key_deleted(class_id, key) {
+                if super::super::field_get_set::is_internal_runtime_key(key)
+                    || super::super::class_registry::class_static_key_deleted(class_id, key)
+                {
                     false
                 } else if matches!(key, "length" | "prototype") {
                     true

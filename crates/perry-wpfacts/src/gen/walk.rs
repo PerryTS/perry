@@ -149,6 +149,22 @@ impl<'a> Gen<'a> {
                 w.classes.extend(classes);
             }
         }
+        // Interpreted code reaches a module's bindings by their text. A second
+        // net: a direct eval is lowered with accessors for every name in its
+        // reach (`perry-hir` `lower/dynamic_eval.rs`), so it names the carriers
+        // like any code, and it hands them to unknown code
+        // (`js_eval_in_scope`), which `present_from_start` refuses. Other text
+        // runs as global code and reaches what the program put there by name.
+        // (`protofill-off`: no windows, to measure the rule.)
+        if (!self.m.interp_linked || super::proto_filled::sabotage("eval"))
+            && !super::proto_filled::sabotage("off")
+        {
+            let on_cycle = self.modules_on_cycle();
+            for (mi, (_, module)) in modules.iter().enumerate() {
+                let ws = super::proto_filled::proto_windows(mi as u32, module, on_cycle[mi]);
+                self.m.proto_windows.extend(ws);
+            }
+        }
         // Birth keys: root → leaf.
         for (mi, (_, module)) in modules.iter().enumerate() {
             for c in self.classes_of(mi) {

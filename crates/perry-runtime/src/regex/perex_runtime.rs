@@ -494,6 +494,19 @@ fn take_captures<'mem>(
     Ok(())
 }
 
+/// The step budget and the memory of a search.
+pub(crate) struct Limits<'a, 'mem> {
+    pub(crate) budget: &'a mut Budget,
+    pub(crate) memory: &'mem MemoryBudget,
+}
+
+/// The step budget, the memory and the poll distance of a search.
+pub(crate) struct SearchLimits<'a, 'mem> {
+    pub(crate) budget: &'a mut Budget,
+    pub(crate) memory: &'mem MemoryBudget,
+    pub(crate) quantum: usize,
+}
+
 /// Find from an absolute UTF-16 position in the complete original string.
 /// The caller supplies the same budget across repeated global searches.
 pub(crate) fn find<'mem, S: ImmutableSubject<Error = OwnerError>>(
@@ -501,9 +514,11 @@ pub(crate) fn find<'mem, S: ImmutableSubject<Error = OwnerError>>(
     subject: &BoundSubject<S>,
     start: usize,
     mode: CaptureMode,
-    budget: &mut Budget,
-    memory: &'mem MemoryBudget,
-    quantum: usize,
+    SearchLimits {
+        budget,
+        memory,
+        quantum,
+    }: SearchLimits<'_, 'mem>,
     poll: &mut impl FnMut() -> Result<(), EngineError>,
 ) -> Result<Option<Match<'mem>>, EngineError> {
     // A one-shot search: no later search continues from its position.
@@ -511,13 +526,17 @@ pub(crate) fn find<'mem, S: ImmutableSubject<Error = OwnerError>>(
     let (full, _) = find_near_into(
         program,
         subject,
-        start,
-        None,
-        false,
+        SearchFrom {
+            start,
+            near: None,
+            follows: false,
+        },
         mode,
-        budget,
-        memory,
-        quantum,
+        SearchLimits {
+            budget,
+            memory,
+            quantum,
+        },
         &mut captures,
         poll,
     )?;
@@ -540,26 +559,39 @@ pub(crate) fn find_near<'mem, S: ImmutableSubject<Error = OwnerError>>(
     start: usize,
     near: Option<Position>,
     mode: CaptureMode,
-    budget: &mut Budget,
-    memory: &'mem MemoryBudget,
-    quantum: usize,
+    SearchLimits {
+        budget,
+        memory,
+        quantum,
+    }: SearchLimits<'_, 'mem>,
     poll: &mut impl FnMut() -> Result<(), EngineError>,
 ) -> Result<(Option<Match<'mem>>, Option<Position>), EngineError> {
     let mut captures = None;
     let (full, position) = find_near_into(
         program,
         subject,
-        start,
-        near,
-        true,
+        SearchFrom {
+            start,
+            near,
+            follows: true,
+        },
         mode,
-        budget,
-        memory,
-        quantum,
+        SearchLimits {
+            budget,
+            memory,
+            quantum,
+        },
         &mut captures,
         poll,
     )?;
     Ok((full.map(|full| Match { full, captures }), position))
+}
+
+/// Where a search starts and what the hint knows.
+pub(crate) struct SearchFrom {
+    pub(crate) start: usize,
+    pub(crate) near: Option<Position>,
+    pub(crate) follows: bool,
 }
 
 /// [`find_near`] answering the full match and position, with the captures (under
@@ -568,13 +600,17 @@ pub(crate) fn find_near<'mem, S: ImmutableSubject<Error = OwnerError>>(
 pub(crate) fn find_near_into<'mem, S: ImmutableSubject<Error = OwnerError>>(
     program: &BoundProgram<GcProgram<'_>>,
     subject: &BoundSubject<S>,
-    start: usize,
-    near: Option<Position>,
-    follows: bool,
+    SearchFrom {
+        start,
+        near,
+        follows,
+    }: SearchFrom,
     mode: CaptureMode,
-    budget: &mut Budget,
-    memory: &'mem MemoryBudget,
-    quantum: usize,
+    SearchLimits {
+        budget,
+        memory,
+        quantum,
+    }: SearchLimits<'_, 'mem>,
     captures: &mut Option<Captures<'mem>>,
     poll: &mut impl FnMut() -> Result<(), EngineError>,
 ) -> Result<(Option<Span>, Option<Position>), EngineError> {
@@ -582,17 +618,28 @@ pub(crate) fn find_near_into<'mem, S: ImmutableSubject<Error = OwnerError>>(
     search(
         &BoundResources { program, subject },
         &(),
-        None,
-        start,
-        near,
-        follows,
+        Entry {
+            registers: None,
+            start,
+            near,
+            follows,
+        },
         mode,
-        budget,
-        memory,
-        quantum,
+        SearchLimits {
+            budget,
+            memory,
+            quantum,
+        },
         captures,
         poll,
     )
+}
+
+/// The expression, its program and the subject.
+pub(crate) struct RawOperands {
+    pub(crate) re: *const super::RegExpHeader,
+    pub(crate) program: *const u8,
+    pub(crate) input: *const crate::string::StringHeader,
 }
 
 /// One builtin search over `program`, the program cell of the RegExp at `re`,
@@ -605,15 +652,15 @@ pub(crate) fn find_near_into<'mem, S: ImmutableSubject<Error = OwnerError>>(
 /// RegExp's address after the search, which moved only if the search polled.
 #[inline]
 pub(crate) fn find_in_place<'mem>(
-    re: *const super::RegExpHeader,
-    program: *const u8,
-    input: *const crate::string::StringHeader,
+    RawOperands { re, program, input }: RawOperands,
     start: usize,
     hint: bool,
     mode: CaptureMode,
-    budget: &mut Budget,
-    memory: &'mem MemoryBudget,
-    quantum: usize,
+    SearchLimits {
+        budget,
+        memory,
+        quantum,
+    }: SearchLimits<'_, 'mem>,
     captures: &mut Option<Captures<'mem>>,
     poll: &mut impl FnMut() -> Result<(), EngineError>,
 ) -> Result<(Option<Span>, Option<Position>, *mut super::RegExpHeader), EngineError> {
@@ -664,14 +711,18 @@ pub(crate) fn find_in_place<'mem>(
             subject: &subject,
         },
         &place,
-        Some(registers),
-        start,
-        near,
-        hint,
+        Entry {
+            registers: Some(registers),
+            start,
+            near,
+            follows: hint,
+        },
         mode,
-        budget,
-        memory,
-        quantum,
+        SearchLimits {
+            budget,
+            memory,
+            quantum,
+        },
         captures,
         poll,
     )?;
@@ -710,6 +761,13 @@ fn count_search(quantum: usize) -> Result<(), EngineError> {
     Ok(())
 }
 
+/// The registers and the start of a search with its hint.
+struct NearEntry {
+    registers: usize,
+    start: usize,
+    near: Option<Position>,
+}
+
 /// One search over lent scratch. Returns `Fallback` without an answer when the
 /// scratch cannot serve this search; the caller then runs the owned path.
 ///
@@ -722,13 +780,17 @@ fn count_search(quantum: usize) -> Result<(), EngineError> {
 fn find_near_lent<'mem, R, RP, RS, H>(
     resources: &R,
     hooks: &H,
-    registers: usize,
-    start: usize,
-    near: Option<Position>,
+    NearEntry {
+        registers,
+        start,
+        near,
+    }: NearEntry,
     mode: CaptureMode,
-    budget: &mut Budget,
-    memory: &'mem MemoryBudget,
-    quantum: usize,
+    SearchLimits {
+        budget,
+        memory,
+        quantum,
+    }: SearchLimits<'_, 'mem>,
     captures: &mut Option<Captures<'mem>>,
     poll: &mut impl FnMut() -> Result<(), EngineError>,
 ) -> Result<Lent, EngineError>
@@ -797,7 +859,18 @@ where
                 return Ok(Lent::Done(Some(full), position));
             }
             Ok(Run::Paused(search)) => {
-                match resume_lent(search, hooks, mode, budget, memory, quantum, captures, poll)? {
+                match resume_lent(
+                    search,
+                    hooks,
+                    mode,
+                    SearchLimits {
+                        budget,
+                        memory,
+                        quantum,
+                    },
+                    captures,
+                    poll,
+                )? {
                     Resumed::Done(found, position) => return Ok(Lent::Done(found, position)),
                     Resumed::Grow(required) => required,
                 }
@@ -826,9 +899,11 @@ fn resume_lent<'mem, R, RP, RS, H>(
     mut search: Search<'_, R, Scratch<'_>>,
     hooks: &H,
     mode: CaptureMode,
-    budget: &mut Budget,
-    memory: &'mem MemoryBudget,
-    quantum: usize,
+    SearchLimits {
+        budget,
+        memory,
+        quantum,
+    }: SearchLimits<'_, 'mem>,
     captures: &mut Option<Captures<'mem>>,
     poll: &mut impl FnMut() -> Result<(), EngineError>,
 ) -> Result<Resumed, EngineError>
@@ -1139,6 +1214,14 @@ fn capture_pass<'mem>(
     }
 }
 
+/// The registers and the start of a search.
+struct Entry {
+    registers: Option<usize>,
+    start: usize,
+    near: Option<Position>,
+    follows: bool,
+}
+
 /// The search every entry above runs once its resources are bound: the lazy
 /// automaton for the match's bounds where it can answer, then, when capture
 /// groups beyond the match are wanted, the evaluator from the match's start
@@ -1149,14 +1232,18 @@ fn capture_pass<'mem>(
 fn search<'mem, P, S, H>(
     resources: &BoundResources<'_, P, S>,
     hooks: &H,
-    registers: Option<usize>,
-    start: usize,
-    near: Option<Position>,
-    follows: bool,
+    Entry {
+        registers,
+        start,
+        near,
+        follows,
+    }: Entry,
     mode: CaptureMode,
-    budget: &mut Budget,
-    memory: &'mem MemoryBudget,
-    quantum: usize,
+    SearchLimits {
+        budget,
+        memory,
+        quantum,
+    }: SearchLimits<'_, 'mem>,
     captures: &mut Option<Captures<'mem>>,
     poll: &mut impl FnMut() -> Result<(), EngineError>,
 ) -> Result<(Option<Span>, Option<Position>), EngineError>
@@ -1211,7 +1298,21 @@ where
         None => evaluator_register_count(resources.program)?,
     };
     let (found, position) = evaluate(
-        resources, hooks, registers, start, near, mode, budget, memory, quantum, captures, poll,
+        resources,
+        hooks,
+        NearEntry {
+            registers,
+            start,
+            near,
+        },
+        mode,
+        SearchLimits {
+            budget,
+            memory,
+            quantum,
+        },
+        captures,
+        poll,
     )?;
     debug_assert!(
         bounds.is_none() || found == bounds,
@@ -1242,13 +1343,17 @@ where
 fn evaluate<'mem, R, RP, RS, H>(
     resources: &R,
     hooks: &H,
-    registers: usize,
-    start: usize,
-    near: Option<Position>,
+    NearEntry {
+        registers,
+        start,
+        near,
+    }: NearEntry,
     mode: CaptureMode,
-    budget: &mut Budget,
-    memory: &'mem MemoryBudget,
-    quantum: usize,
+    SearchLimits {
+        budget,
+        memory,
+        quantum,
+    }: SearchLimits<'_, 'mem>,
     captures: &mut Option<Captures<'mem>>,
     poll: &mut impl FnMut() -> Result<(), EngineError>,
 ) -> Result<(Option<Span>, Position), EngineError>
@@ -1264,14 +1369,42 @@ where
     if registers <= LENT_REGISTERS {
         let entry = *budget;
         match find_near_lent(
-            resources, hooks, registers, start, near, mode, budget, memory, quantum, captures, poll,
+            resources,
+            hooks,
+            NearEntry {
+                registers,
+                start,
+                near,
+            },
+            mode,
+            SearchLimits {
+                budget,
+                memory,
+                quantum,
+            },
+            captures,
+            poll,
         )? {
             Lent::Done(found, position) => return Ok((found, position)),
             Lent::Fallback => *budget = entry,
         }
     }
     search_owned(
-        resources, hooks, registers, start, near, mode, budget, memory, quantum, captures, poll,
+        resources,
+        hooks,
+        NearEntry {
+            registers,
+            start,
+            near,
+        },
+        mode,
+        SearchLimits {
+            budget,
+            memory,
+            quantum,
+        },
+        captures,
+        poll,
     )
 }
 
@@ -1281,13 +1414,17 @@ where
 fn search_owned<'mem, R, RP, RS, H>(
     resources: &R,
     hooks: &H,
-    registers: usize,
-    start: usize,
-    near: Option<Position>,
+    NearEntry {
+        registers,
+        start,
+        near,
+    }: NearEntry,
     mode: CaptureMode,
-    budget: &mut Budget,
-    memory: &'mem MemoryBudget,
-    quantum: usize,
+    SearchLimits {
+        budget,
+        memory,
+        quantum,
+    }: SearchLimits<'_, 'mem>,
     captures: &mut Option<Captures<'mem>>,
     poll: &mut impl FnMut() -> Result<(), EngineError>,
 ) -> Result<(Option<Span>, Position), EngineError>

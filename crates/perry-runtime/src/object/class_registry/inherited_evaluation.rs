@@ -59,6 +59,12 @@ struct InheritedMember {
 #[derive(Debug, Default)]
 pub struct InheritedEvaluations(Vec<(u32, Box<[InheritedMember]>)>);
 
+/// Gives the class with this id the static fields the launch of this worker
+/// copied. A slot, set by the first worker: every program mints classes, and a
+/// direct call would link the thread copy, with ports and events, into each.
+pub(crate) static REPLAY_STATICS: crate::feature_hooks::Hook<fn(u32)> =
+    crate::feature_hooks::Hook::empty();
+
 impl InheritedEvaluations {
     fn class(&self, class_id: u32) -> Option<&[InheritedMember]> {
         self.0
@@ -220,6 +226,54 @@ pub(crate) fn replay_inherited_evaluation(class_id: u32) {
             replay_member(class_id, member, key, undefined);
         }
     }
+}
+
+/// The holder of class `class_id` has its ClassBody static members: give it the
+/// static fields its definition gave the spawner's.
+pub(crate) fn replay_inherited_statics(class_id: u32) {
+    if let Some(replay) = REPLAY_STATICS.peek() {
+        replay(class_id);
+    }
+}
+
+/// The declared static fields that this agent's classes hold: by class id, each
+/// name with the address of its compiled slot, in the order of the class's own
+/// keys.
+pub(crate) fn declared_static_slots() -> Vec<(u32, Vec<(String, usize)>)> {
+    super::state::CLASS_DECLARED_STATIC_GLOBAL_SLOTS.with(|slots| {
+        let slots = slots.borrow();
+        let classes = slots.iter().map(|(&id, fields)| {
+            let slot = |(name, slot): (&String, &usize)| (name.clone(), *slot);
+            let fields = match crate::object::class_value::class_value_if_minted(id) {
+                // SAFETY: this agent's live class closure.
+                Some(class) => unsafe { crate::closure::props::bag_own_key_names(class as usize) }
+                    .iter()
+                    .filter_map(|name| fields.get_key_value(name).map(slot))
+                    .collect(),
+                None => fields.iter().map(slot).collect(),
+            };
+            (id, fields)
+        });
+        classes.collect()
+    })
+}
+
+/// Is `name` a static field of the body of `class_id`?
+pub(crate) fn is_declared_static_field(class_id: u32, name: &[u8]) -> bool {
+    std::str::from_utf8(name).is_ok_and(|name| {
+        super::state::CLASS_DECLARED_STATIC_GLOBAL_SLOTS.with(|slots| {
+            let slots = slots.borrow();
+            slots
+                .get(&class_id)
+                .is_some_and(|fields| fields.contains_key(name))
+        })
+    })
+}
+
+/// DefineField of a static field, as `js_class_register_static_field` does.
+pub(crate) fn define_static_field(class_id: u32, name: &str, value: f64) {
+    super::class_dynamic_prop_root_store(class_id, name, value);
+    crate::object::class_value::note_static_field_defined(class_id, name);
 }
 
 /// Register computed instance member `member` of `class_id` under `key`,

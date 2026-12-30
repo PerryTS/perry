@@ -239,10 +239,15 @@ fn tcp_accept_inherits_options_and_outlives_listener() {
             assert_eq!(child.keep_alive_count().unwrap(), 3);
             assert!(!child.keep_alive_enabled().unwrap());
             assert_eq!(child.hop_limit().unwrap(), 39);
-            assert_eq!(
-                child.receive_buffer_size().unwrap(),
-                listener.receive_buffer_size().unwrap()
-            );
+            // Darwin grows the receive buffer of a connection on its own, at any
+            // moment after the handshake, so it is a lower bound there.
+            let received = child.receive_buffer_size().unwrap();
+            let inherited = listener.receive_buffer_size().unwrap();
+            if cfg!(target_vendor = "apple") {
+                assert!(received >= inherited, "{received} < {inherited}");
+            } else {
+                assert_eq!(received, inherited);
+            }
             assert_eq!(
                 child.send_buffer_size().unwrap(),
                 listener.send_buffer_size().unwrap()

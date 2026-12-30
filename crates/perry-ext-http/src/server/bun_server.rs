@@ -9,13 +9,13 @@ use perry_ffi::{
     register_handle,
 };
 
-use crate::server::request::{IncomingMessage, handle_to_pointer_f64};
-use crate::server::response::{response_socket, response_state, response_state_mut};
-use crate::server::server::{
+use crate::server::http_server::{
     HttpPendingRequest, HttpServer, finalize_or_park_request, js_node_http_server_close,
     js_node_http_server_close_all_connections, object_handle,
     synthesize_default_response_if_needed, with_base_server, with_base_server_mut,
 };
+use crate::server::request::{IncomingMessage, handle_to_pointer_f64};
+use crate::server::response::{response_socket, response_state, response_state_mut};
 use crate::server::turnloop_route as route;
 use crate::server::types::{
     PTR_MASK, TAG_NULL, TAG_UNDEFINED, js_handle_clear_side_tables,
@@ -196,7 +196,15 @@ const DEFAULT_BODY_LIMIT: usize = 128 * 1024 * 1024;
 /// Bun's default `idleTimeout`.
 const DEFAULT_IDLE_TIMEOUT_MS: f64 = 10_000.0;
 
-static REQUEST_IPS: std::sync::LazyLock<Mutex<HashMap<usize, (usize, String, u16)>>> =
+/// Who sent a request, for `server.requestIP`.
+struct RequestPeer {
+    server_handle: usize,
+    address: String,
+    port: u16,
+}
+
+/// The peers of the requests in progress, by request id.
+static REQUEST_IPS: std::sync::LazyLock<Mutex<HashMap<usize, RequestPeer>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub(crate) struct ClosureCallResult {
@@ -316,7 +324,7 @@ pub unsafe extern "C" fn js_bun_serve(options: f64) -> i64 {
         crate::server::ensure_gc_scanner_registered();
         let handle = register_handle(server);
         let parsed = crate::server::types::parse_listen_values(std::iter::once(options.get()));
-        crate::server::server::listen_http_server(handle, parsed);
+        crate::server::http_server::listen_http_server(handle, parsed);
         if !get_handle::<HttpServer>(handle)
             .map(|server| server.listening)
             .unwrap_or(false)
@@ -460,11 +468,11 @@ fn make_fetch_request(
     }
     REQUEST_IPS.lock().ok()?.insert(
         fetch_request_id(fetch_request),
-        (
-            server_handle as usize,
-            request.remote_address,
-            request.remote_port,
-        ),
+        RequestPeer {
+            server_handle: server_handle as usize,
+            address: request.remote_address,
+            port: request.remote_port,
+        },
     );
     Some(FetchRequest {
         id: fetch_request,
@@ -897,18 +905,16 @@ pub(crate) fn process_pending_promises() -> i32 {
     let roots = TransientRootScope::enter();
     let mut settled = Vec::new();
     let mut count = 0;
-    for server in crate::server::server::owned_server_handles() {
+    for server in crate::server::http_server::owned_server_handles() {
         count += body_stream::pump(server);
         let mut index = 0;
-        loop {
-            let Some((request, response, promise)) = with_base_server(server, |s| {
-                s.bun_promises
-                    .get(index)
-                    .map(|e| (e.request, e.response, e.promise))
-            })
-            .flatten() else {
-                break;
-            };
+        while let Some((request, response, promise)) = with_base_server(server, |s| {
+            s.bun_promises
+                .get(index)
+                .map(|e| (e.request, e.response, e.promise))
+        })
+        .flatten()
+        {
             let pending = unsafe { js_promise_state(promise as *mut Promise) } == 0;
             if pending && !exchange_is_gone(request, response) {
                 index += 1;
@@ -931,7 +937,7 @@ pub(crate) fn process_pending_promises() -> i32 {
             route: None,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
-            is_check_continue: false,
+            expect: crate::server::http_server::Expect::Nothing,
         };
         settle_value(&mut context, &entry.fetch, entry.promise.get(), entry.stage);
     }
@@ -943,8 +949,8 @@ pub(crate) fn process_pending_promises() -> i32 {
 pub extern "C" fn js_bun_server_request_ip(server_handle: i64, request: f64) -> f64 {
     let Some((address, port)) = REQUEST_IPS.lock().ok().and_then(|ips| {
         ips.get(&fetch_request_id(request))
-            .filter(|(owner, _, _)| *owner == server_handle as usize)
-            .map(|(_, address, port)| (address.clone(), *port))
+            .filter(|peer| peer.server_handle == server_handle as usize)
+            .map(|peer| (peer.address.clone(), peer.port))
     }) else {
         return f64::from_bits(TAG_NULL);
     };
@@ -1022,7 +1028,7 @@ pub unsafe extern "C" fn js_bun_server_stop(server_handle: i64, close_active: f6
                 } else {
                     // An earlier `stop()` still waits for its connections.
                     let _ = with_base_server_mut(server_handle, |s| {
-                        crate::server::server::deferred_events::register_close_callback(
+                        crate::server::http_server::deferred_events::register_close_callback(
                             s,
                             callback as i64,
                         )

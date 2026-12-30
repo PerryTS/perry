@@ -33,11 +33,7 @@ pub(super) unsafe fn follow_array_forwarding(
                 first_forwarded_header = gc_header;
             }
             let new_user = crate::gc::forwarding_address(gc_header) as usize;
-            let Some(target_header) =
-                crate::value::addr_class::try_read_tracked_gc_header(new_user)
-            else {
-                return None;
-            };
+            let target_header = crate::value::addr_class::try_read_tracked_gc_header(new_user)?;
             if crate::gc_type_is_not_array!((*target_header.as_ptr()).obj_type) {
                 return None;
             }

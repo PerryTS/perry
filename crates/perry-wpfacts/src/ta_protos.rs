@@ -20,8 +20,6 @@ use crate::model::{Model, TmplKind, Tok, TokKind};
 ///
 /// `%TypedArray%.prototype`, the shared parent, is not listed. Neither is a
 /// changed [[Prototype]]: that link is the caller's to follow.
-// Its callers land separately (typed-array stores, reads and calls).
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn typed_array_protos(m: &Model, t: Tok) -> Vec<&'static str> {
     if !m.typed_array_elements(t) {
         return Vec::new();

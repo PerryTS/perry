@@ -10,7 +10,8 @@ fn conn() -> Conn {
         server: ServerOwner::Legacy(0),
         peer_address: String::new(),
         peer_port: 0,
-        decoder: http1::Decoder::new(http1::Mode::Request, Default::default()),
+        decoder: request_decoder(limits::MAX_HEADER_SIZE),
+        max_header_size: limits::MAX_HEADER_SIZE,
         input: Vec::new(),
         input_stopped: false,
         building: None,
@@ -22,6 +23,8 @@ fn conn() -> Conn {
         seq: 0,
         requests: 0,
         idle_close_ms: 0,
+        idle_heard: false,
+        idle_replaced: false,
         keep_alive_timeout_ms: 5_000.0,
         max_requests: 0.0,
         at_limit: false,
@@ -130,6 +133,48 @@ fn a_client_awaiting_100_continue_is_answered_then_dispatched_without_a_body() {
 }
 
 #[test]
+fn expect_means_something_only_in_http_1_1() {
+    let mut c = conn();
+    let step = receive(
+        &mut c,
+        b"POST / HTTP/1.0\r\nExpect: 100-continue\r\nContent-Length: 3\r\n\r\n",
+    );
+    assert!(
+        matches!(step, Step::Dispatch(_, _, false)),
+        "HTTP/1.0 has no 100 Continue"
+    );
+
+    let of = |version, values: &[&str]| {
+        let line = |value: &&str| ("Expect".to_string(), value.to_string());
+        Expect::of(version, &values.iter().map(line).collect::<Vec<_>>())
+    };
+    assert_eq!(of(1, &[]), Expect::Nothing);
+    for values in [
+        &["100-Continue"][..],
+        &["a, 100-continue;q=1"],
+        &["x-100-continue"],
+        &["\u{e9}100-continue"],
+        &["100-continued 100-continue"],
+        &["100-continue", "other"],
+        &["other", "100-continue"],
+    ] {
+        assert_eq!(of(1, values), Expect::Continue, "{values:?}");
+        assert_eq!(of(0, values), Expect::Nothing, "{values:?}");
+    }
+    for values in [
+        &["other"][..],
+        &[""],
+        &["x100-continue"],
+        &["100-continued"],
+        &["100-continue_"],
+        &["100-", "continue"],
+    ] {
+        assert_eq!(of(1, values), Expect::Other, "{values:?}");
+        assert_eq!(of(0, values), Expect::Nothing, "{values:?}");
+    }
+}
+
+#[test]
 fn an_upgrade_or_connect_waits_for_its_end() {
     let building = |method: &str, upgrade: bool| Building {
         method: method.to_string(),
@@ -138,7 +183,7 @@ fn an_upgrade_or_connect_waits_for_its_end() {
         body: Vec::new(),
         trailers: Vec::new(),
         version: 1,
-        expects_continue: false,
+        expect: Expect::Nothing,
         continue_sent: false,
         connection: None,
         upgrade,
@@ -154,7 +199,7 @@ fn an_upgrade_or_connect_waits_for_its_end() {
 /// whole body, which may not pass `maxRequestBodySize`.
 #[test]
 fn a_bun_server_dispatches_a_complete_body_within_its_limit() {
-    let mut server = crate::server::server::HttpServer::with_handler(0);
+    let mut server = crate::server::http_server::HttpServer::with_handler(0);
     server.bun_body_limit = Some(5);
     let server = perry_ffi::register_handle(server);
     let bun = || Conn {
@@ -166,6 +211,15 @@ fn a_bun_server_dispatches_a_complete_body_within_its_limit() {
     assert!(matches!(receive(&mut c, head), Step::Idle));
     assert_eq!(
         dispatched(receive(&mut c, b"cde")),
+        (false, b"abcde".to_vec())
+    );
+    // Not even an upgrade that expects something is handed over at its head.
+    let mut c = bun();
+    let head = b"POST / HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: other\r\n\
+        Expect: other\r\nContent-Length: 5\r\n\r\n";
+    assert!(matches!(receive(&mut c, head), Step::Idle));
+    assert_eq!(
+        dispatched(receive(&mut c, b"abcde")),
         (false, b"abcde".to_vec())
     );
 
@@ -242,8 +296,9 @@ fn an_http2_server_keeps_the_limits_of_its_http1_connections() {
     let server = perry_ffi::register_handle(Http2SecureServer {
         handler: 0,
         tls_config: None,
+        tls_callbacks: [f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()); 2],
         plaintext: false,
-        base: crate::server::server::HttpServer::with_handler(0),
+        base: crate::server::http_server::HttpServer::with_handler(0),
         settings: Default::default(),
         allow_http1: true,
         resets: Default::default(),

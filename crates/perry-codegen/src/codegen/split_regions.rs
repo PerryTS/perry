@@ -462,8 +462,11 @@ fn guard_proof(cond: &Expr) -> Option<(u32, Type)> {
             ..
         } => guard_proof(left),
         Expr::Compare {
-            op, left, right, ..
-        } if matches!(op, CompareOp::Eq | CompareOp::LooseEq) => {
+            op: CompareOp::Eq | CompareOp::LooseEq,
+            left,
+            right,
+            ..
+        } => {
             let (tested, lit) = match (left.as_ref(), right.as_ref()) {
                 (Expr::TypeOf(x), Expr::String(s)) | (Expr::String(s), Expr::TypeOf(x)) => (x, s),
                 _ => return None,
@@ -1181,13 +1184,19 @@ fn sanitize_tsv(s: &str) -> String {
         .collect()
 }
 
+/// Statements `a..b` of a list.
+#[derive(Clone, Copy)]
+pub(crate) struct StmtSpan {
+    pub(crate) a: usize,
+    pub(crate) b: usize,
+}
+
 /// Extract `list[a..b]`; on failure, halves down to the minimum chunk size.
 /// Returns the replacement statements for `list[a..b]`.
 fn extract_or_halve(
     list: &[Stmt],
     weights: &[usize],
-    a: usize,
-    b: usize,
+    StmtSpan { a, b }: StmtSpan,
     ctx: &mut BodyCtx<'_>,
     sh: &mut Shared<'_>,
     dominating_before: &HashSet<u32>,
@@ -1231,8 +1240,24 @@ fn extract_or_halve(
             break;
         }
     }
-    let right = extract_or_halve(list, weights, mid, b, ctx, sh, dominating_before, proofs);
-    let left = extract_or_halve(list, weights, a, mid, ctx, sh, dominating_before, proofs);
+    let right = extract_or_halve(
+        list,
+        weights,
+        StmtSpan { a: mid, b },
+        ctx,
+        sh,
+        dominating_before,
+        proofs,
+    );
+    let left = extract_or_halve(
+        list,
+        weights,
+        StmtSpan { a, b: mid },
+        ctx,
+        sh,
+        dominating_before,
+        proofs,
+    );
     let mut out = left;
     out.extend(right);
     out
@@ -1288,12 +1313,12 @@ fn split_list(
     // 1. Inside statements: typed guard arms become their own regions, and
     //    big arms/blocks (never loop bodies) are split in turn.
     let mut dom = dominating.clone();
-    for i in 0..list.len() {
+    for stmt in list.iter_mut() {
         // A giant literal birth's values move into chunk functions first; the
         // statement then stays as small as any other.
-        literal::chunk_giant_literal(&mut list[i], ctx, sh, &dom, proofs, None);
-        let weight = sh.cost.body(std::slice::from_ref(&list[i]));
-        match &mut list[i] {
+        literal::chunk_giant_literal(stmt, ctx, sh, &dom, proofs, None);
+        let weight = sh.cost.body(std::slice::from_ref(stmt));
+        match stmt {
             Stmt::If {
                 condition,
                 then_branch,
@@ -1368,12 +1393,12 @@ fn split_list(
         // A statement that stays in the parent (it returns, or declares a
         // preallocated cell, or assigns a shared binding) can still give its
         // big value away: the value becomes a region the parent calls.
-        let stays = stmt_is_pinned(&list[i], ctx.facts)
-            || matches!(&list[i], Stmt::Let { id, .. } if declaration_stays(ctx.facts, *id))
+        let stays = stmt_is_pinned(stmt, ctx.facts)
+            || matches!(stmt, Stmt::Let { id, .. } if declaration_stays(ctx.facts, *id))
             || (!ctx.facts.limits.closures
-                && matches!(&list[i], Stmt::Expr(Expr::LocalSet(id, _)) if shared_mutable(ctx, *id)));
+                && matches!(stmt, Stmt::Expr(Expr::LocalSet(id, _)) if shared_mutable(ctx, *id)));
         if stays {
-            let slot: Option<&mut Expr> = match &mut list[i] {
+            let slot: Option<&mut Expr> = match stmt {
                 Stmt::Let { init: Some(e), .. } | Stmt::Return(Some(e), _) => Some(e),
                 Stmt::Expr(Expr::LocalSet(_, e)) => Some(e.as_mut()),
                 _ => None,
@@ -1400,7 +1425,7 @@ fn split_list(
         // value; only a declaration with an initializer does.
         if let Stmt::Let {
             id, init: Some(_), ..
-        } = &list[i]
+        } = stmt
         {
             dom.insert(*id);
         }
@@ -1505,7 +1530,15 @@ fn split_list(
     }
     // Right to left, so indices before a chunk stay valid.
     for (a, b) in merged.into_iter().rev() {
-        let replacement = extract_or_halve(list, &weights, a, b, ctx, sh, dominating, proofs);
+        let replacement = extract_or_halve(
+            list,
+            &weights,
+            StmtSpan { a, b },
+            ctx,
+            sh,
+            dominating,
+            proofs,
+        );
         list.splice(a..b, replacement);
     }
 }
@@ -1577,16 +1610,28 @@ fn sink_hoisted_functions(body: &mut Vec<Stmt>, facts: &ModuleFacts) {
     *body = entries.into_iter().map(|(s, _)| s).collect();
 }
 
+/// The function whose body is split.
+#[derive(Clone, Copy)]
+pub(crate) struct ParentFn<'a> {
+    pub(crate) parent: &'a str,
+    pub(crate) parent_id: u32,
+    pub(crate) is_strict: bool,
+    pub(crate) is_async: bool,
+    pub(crate) is_generator: bool,
+}
+
 /// Split one body (a function's or a closure's) when it is large enough.
 fn split_body(
     body: &mut Vec<Stmt>,
     params: &[Param],
     captures: &[u32],
-    parent: &str,
-    parent_id: u32,
-    is_strict: bool,
-    is_async: bool,
-    is_generator: bool,
+    ParentFn {
+        parent,
+        parent_id,
+        is_strict,
+        is_async,
+        is_generator,
+    }: ParentFn<'_>,
     facts: &ModuleFacts,
     sh: &mut Shared<'_>,
 ) {
@@ -1736,11 +1781,13 @@ fn split_closures_in_expr(
             body,
             params,
             &caps,
-            &parent,
-            *func_id,
-            *is_strict,
-            *is_async,
-            *is_generator,
+            ParentFn {
+                parent: &parent,
+                parent_id: *func_id,
+                is_strict: *is_strict,
+                is_async: *is_async,
+                is_generator: *is_generator,
+            },
             facts,
             sh,
         );
@@ -1849,11 +1896,13 @@ fn split_function(
         &mut f.body,
         &f.params,
         &f.captures,
-        parent,
-        f.id,
-        f.is_strict,
-        f.is_async || f.was_plain_async,
-        f.is_generator,
+        ParentFn {
+            parent,
+            parent_id: f.id,
+            is_strict: f.is_strict,
+            is_async: f.is_async || f.was_plain_async,
+            is_generator: f.is_generator,
+        },
         facts,
         sh,
     );

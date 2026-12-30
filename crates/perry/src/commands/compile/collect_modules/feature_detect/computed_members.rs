@@ -1188,13 +1188,7 @@ mod tests {
             let (wrapped, _) = crate::commands::compile::cjs_wrap::wrap_commonjs_with_addon_paths(
                 source,
                 &path,
-                None,
-                false,
-                None,
-                None,
-                None,
-                false,
-                Default::default(),
+                crate::commands::compile::cjs_wrap::WrapOptions::default(),
                 &mut Vec::new(),
                 None,
             );

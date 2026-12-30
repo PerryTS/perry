@@ -301,7 +301,7 @@ unsafe fn object_from_shape(
 /// Node's legacy `net._normalizeArgs(args)` helper. It accepts the raw
 /// overload argument array and returns `[options, callback]`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_normalize_args(args_value: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_net_normalize_args(args_value: f64) -> f64 {
     let args = array_from_value(args_value);
     let len = if args.is_null() {
         0
@@ -475,6 +475,9 @@ pub fn classify_ip(s: &str) -> i32 {
 
 /// `classify_ip` over the UTF-8 text `text[..len]`, for perry-ext-net's
 /// sockets (it links the runtime by symbol).
+///
+/// # Safety
+/// `text` must be readable for `len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_classify_ip(text: *const u8, len: usize) -> i32 {
     let bytes = unsafe { std::slice::from_raw_parts(text, len) };

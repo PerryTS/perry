@@ -17,7 +17,7 @@ fn named(args: &CompileArgs) -> bool {
         .target
         .as_deref()
         .and_then(perry_codegen::resolve_target_triple);
-    args.native_class_id_start.is_none()
+    args.native_host.native_class_id_start.is_none()
         && perry_codegen::layout_ordinals::names_words_by_cell(
             args.output_type == "executable",
             triple.as_deref(),
@@ -35,7 +35,7 @@ pub(super) fn first_walk(args: &CompileArgs, entry: &str) -> ClassIds {
 
 /// From 1 on (0 is "no parent"), or from this native image's first class id.
 pub(super) fn sequential(args: &CompileArgs) -> ClassIds {
-    ClassIds::sequential(args.native_class_id_start.unwrap_or(1))
+    ClassIds::sequential(args.native_host.native_class_id_start.unwrap_or(1))
 }
 
 /// The band size [`BAND_VARIABLE`] asks for.

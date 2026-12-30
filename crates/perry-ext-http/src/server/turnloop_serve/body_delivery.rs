@@ -50,10 +50,10 @@ fn note_body(id: &RootedSocket, server: ServerOwner, work: bool, stop: bool) {
     if work {
         let address = server.address();
         with_base_server_mut(address, |s| s.body_ready = true);
-        if crate::server::server::object::state(address).is_some() {
-            crate::server::server::exchanges::schedule(crate::server::server::object::value(
-                address,
-            ));
+        if crate::server::http_server::object::state(address).is_some() {
+            crate::server::http_server::exchanges::schedule(
+                crate::server::http_server::object::value(address),
+            );
         }
     }
 }
@@ -146,7 +146,7 @@ fn flush_body(id: &RootedSocket) -> bool {
     let scope = TransientRootScope::enter();
     let state = scope.root_nanbox(net::state(id.value()));
     let req = scope.root_nanbox(net::own_get(state.get(), INCOMING_KEY));
-    let handle = crate::server::server::object_handle(req.get());
+    let handle = crate::server::http_server::object_handle(req.get());
     let Some((pending, stop, server)) = with_conn(id, |c| {
         c.feed.as_ref().map(|f| {
             (
@@ -226,14 +226,15 @@ fn end_feed(id: &RootedSocket, state: f64) {
     }
     // Still answering: `complete_response` decides. Already closing: it did.
     let waiting = with_conn(id, |c| c.active.is_none() && !c.closing).unwrap_or(false);
-    if !waiting || !feed.reuse {
+    if !waiting || feed.reuse.is_none() {
         return;
     }
     let decision = with_conn(id, |c| {
         c.paused = false;
         let reuse = !c.read_eof && c.decoder.reset().is_ok();
         reuse.then(|| {
-            c.idle_close_ms = 0;
+            // The limit stays set: a request behind the body then gets the
+            // server's timeout again (`inactivity::begin`).
             c.clock = Clock::KeepAlive(Instant::now());
             // A pipelined request may already be buffered.
             decode_turn(c)
@@ -242,7 +243,7 @@ fn end_feed(id: &RootedSocket, state: f64) {
     match decision {
         Some(Some(turn)) => {
             decode_after(id, Some(turn));
-            arm_idle_close(id);
+            inactivity::renew_idle_close(id);
         }
         Some(None) => finish_and_close(id),
         None => {}

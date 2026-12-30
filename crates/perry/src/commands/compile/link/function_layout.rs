@@ -3,20 +3,38 @@
 use anyhow::Result;
 use std::{fs, path::Path, process::Command};
 
+/// The runtime's recorded orders, for a program without an order of its own.
+pub(super) struct DefaultOrders<'a> {
+    pub(super) runtime_archives: &'a [&'a Path],
+    pub(super) lld: bool,
+    pub(super) data_order: bool,
+    pub(super) enabled: bool,
+}
+
 pub(super) fn add_link_args(
     cmd: &mut Command,
     cache: &Path,
-    linux: bool,
-    android: bool,
-    harmony: bool,
-    direct_apple: bool,
-    xlinker_apple: bool,
-    runtime_archives: &[&Path],
-    lld: bool,
-    data_order: bool,
-    default_orders: bool,
+    platform: super::LinkPlatform,
+    orders: DefaultOrders<'_>,
     verbose: u8,
 ) -> Result<()> {
+    let DefaultOrders {
+        runtime_archives,
+        lld,
+        data_order,
+        enabled: default_orders,
+    } = orders;
+    let (linux, android, harmony) = (
+        platform.is_linux,
+        platform.is_android,
+        platform.is_harmonyos,
+    );
+    let direct_apple = platform.is_cross_ios
+        || platform.is_cross_visionos
+        || platform.is_cross_macos
+        || platform.is_cross_tvos;
+    let xlinker_apple = platform.is_watchos || platform.is_visionos;
+
     let dir = cache.join("function-order");
     let elf = linux && !android && !harmony;
     let order = match perry_codegen::program_function_layout() {

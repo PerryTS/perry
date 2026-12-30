@@ -977,10 +977,9 @@ pub(crate) fn prime_prototype_addr_cache() {
     // global binding, including before its first primitive property read.
     // A lazy family not born yet keeps its row unresolved: its birth notes
     // it ([`note_prototype_addr_row`]); priming it here would birth it.
-    for slot in 0..PROTOTYPE_ADDR_CACHE_COUNT {
+    for (slot, builtin) in PROTOTYPE_ADDR_BUILTINS.iter().enumerate() {
         if prototype_addrs()[slot].get() == usize::MAX
-            && (slot == OBJECT_PROTO_CACHE
-                || intrinsic_prototype_addr_if_bound(PROTOTYPE_ADDR_BUILTINS[slot]) != 0)
+            && (slot == OBJECT_PROTO_CACHE || intrinsic_prototype_addr_if_bound(*builtin) != 0)
         {
             bootstrap_prototype_addr(slot);
         }

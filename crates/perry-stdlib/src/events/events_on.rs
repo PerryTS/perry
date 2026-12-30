@@ -343,7 +343,7 @@ extern "C" fn events_on_abort_listener(
 
 /// `events.on(emitter, eventName[, options])` returns the async iterator itself.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_events_on(
+pub(crate) unsafe extern "C" fn js_events_on(
     target_value: f64,
     event_name_ptr: *const StringHeader,
     options: f64,
@@ -459,7 +459,8 @@ pub unsafe extern "C" fn js_events_on(
                 close.get_nanbox_f64(),
                 length_key.get_nanbox_f64(),
             );
-            if !(f64::from(index) < JSValue::from_bits(length.to_bits()).to_number()) {
+            let length = JSValue::from_bits(length.to_bits()).to_number();
+            if length.is_nan() || f64::from(index) >= length {
                 break;
             }
             let key = scope.root_nanbox_f64(name_value(&index.to_string()));

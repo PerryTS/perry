@@ -190,9 +190,9 @@ pub use copy_write::{js_buffer_copy, js_buffer_write, js_buffer_write_len};
 // ---- Re-exports: compare / search ----
 pub(crate) use cmp::{SEARCH_TO_END, buffer_index_of_in, buffer_last_index_of_in};
 pub use cmp::{
-    js_buffer_compare, js_buffer_compare_range, js_buffer_equals, js_buffer_index_of,
-    js_buffer_index_of_enc, js_buffer_last_index_of, js_buffer_last_index_of_enc,
-    js_buffer_to_json, unbox_buffer_ptr,
+    js_buffer_compare, js_buffer_compare_range, js_buffer_compare_values, js_buffer_equals,
+    js_buffer_index_of, js_buffer_index_of_enc, js_buffer_last_index_of,
+    js_buffer_last_index_of_enc, js_buffer_to_json, unbox_buffer_ptr,
 };
 
 // ---- Re-exports: random / swap mutators ----
@@ -225,10 +225,8 @@ pub use transcode::js_buffer_transcode;
 pub use validate::{js_buffer_validate_concat_list, js_buffer_validate_size};
 
 // ---- Re-exports: iterator surface (FFI + dispatch hook) ----
-pub use iter::{
-    BUFFER_ITERATOR_CLASS_ID, dispatch_buffer_iterator_method, js_buffer_entries, js_buffer_keys,
-    js_buffer_values,
-};
+pub(crate) use iter::dispatch_buffer_iterator_method;
+pub use iter::{BUFFER_ITERATOR_CLASS_ID, js_buffer_entries, js_buffer_keys, js_buffer_values};
 pub(crate) use iter::{dispatch_buffer_iterator_method_builtin, dispatch_buffer_iterator_step};
 
 #[cfg(test)]
@@ -639,10 +637,10 @@ mod tests {
                  so this test proves nothing"
             );
 
-            for i in 0..elem_size {
+            for (i, byte) in backing.iter().enumerate() {
                 assert_eq!(
                     js_data_view_get(dv, i as f64, DataViewKind::Uint8, false),
-                    backing[i] as f64,
+                    *byte as f64,
                     "kind={kind}: DataView byte {i} lags the typed-array write"
                 );
             }
