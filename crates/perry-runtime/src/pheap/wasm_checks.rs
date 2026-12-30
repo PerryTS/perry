@@ -89,6 +89,9 @@ fn words_of_the_linear_stack() {
     assert_eq!(forms(raw << 32, cell), [Form::Start]);
     assert_eq!(forms(raw << 32 | 7, cell), [Form::Start]);
     assert_eq!(forms(raw + 8, cell), [Form::Interior]);
+    // The address of a field, computed on the value with its tag in place.
+    let field = crate::value::STRING_TAG | raw + 8;
+    assert_eq!(forms(field, cell), [Form::Interior]);
     let biased = raw - perry_abi::RECEIVER_HANDLE_FLOOR as u64;
     assert_eq!(forms(biased, cell), [Form::Bias]);
     let pair = Pair(8 as *const u8, cell as *const u8);
@@ -105,14 +108,14 @@ fn words_of_the_linear_stack() {
     black_box(&pair);
 }
 
-/// Hold a new cell in one word of the linear stack only, collect, and say
-/// whether the cell is still there.
+/// Hold a new cell in one word of the linear stack only (its address plus
+/// `offset`, under `tag`), collect, and say whether the cell is still there.
 #[inline(never)]
-fn lives_through(collect: fn()) -> bool {
-    let held = [string(2) as u64];
+fn lives_through(collect: fn(), tag: u64, offset: usize) -> bool {
+    let held = [tag | (string(2) + offset) as u64];
     black_box(&held);
     collect();
-    allocated(black_box(&held)[0] as usize)
+    allocated(black_box(&held)[0] as u32 as usize - offset)
 }
 
 /// Run `f` with a scan that reads no stack word.
@@ -134,11 +137,20 @@ fn young() {
 /// Red under `PHEAP_SABOTAGE=nostack`.
 fn a_cell_only_the_stack_names_is_kept() {
     for collect in [full, young] {
-        assert!(
-            !without_stack(|| lives_through(collect)),
-            "nothing was freed"
-        );
-        assert!(lives_through(collect), "the scan missed a stack word");
+        for (tag, offset) in [
+            (0, 0),
+            (crate::value::STRING_TAG, 0),
+            (crate::value::STRING_TAG, 8),
+        ] {
+            assert!(
+                !without_stack(|| lives_through(collect, tag, offset)),
+                "nothing was freed"
+            );
+            assert!(
+                lives_through(collect, tag, offset),
+                "the scan missed a stack word"
+            );
+        }
     }
 }
 
