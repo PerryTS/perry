@@ -29,7 +29,7 @@ fi
 
 # Kernels excluded from the gate, one `name:reason` per line. An entry that
 # names a kernel which no longer exists FAILS below — the same rule
-# `scripts/gc/gc_root_dominance_allowlist.json` uses, so a fixed kernel cannot keep
+# `scripts/gc/gc_root_dominance_check.py` uses, so a fixed kernel cannot keep
 # its exemption by inertia.
 #
 # EMPTY IS THE INTENDED STEADY STATE. `promise_all_chains` was the only entry;

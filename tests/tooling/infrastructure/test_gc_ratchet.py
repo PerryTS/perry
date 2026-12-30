@@ -1192,7 +1192,7 @@ class ProbeRunEnvParsingTests(unittest.TestCase):
         # The subject of `13_large_eden_survivors` is the large-Eden cadence.
         # Without the directive it is a healthy probe of something else, and
         # nothing else in the tree would say so. Same discipline as
-        # `gc_root_dominance_allowlist.json`: the claim has to keep matching.
+        # `gc_root_dominance_check.py`: the claim has to keep matching.
         source = (
             REPO_ROOT
             / "benchmarks"

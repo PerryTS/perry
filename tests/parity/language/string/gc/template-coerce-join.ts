@@ -10,12 +10,9 @@
 // collection between `v` and its root store: 96 violations on the
 // dependency-scale corpus, none in the curated one. On the path through the
 // slow arm the slot receives `%coerced`, not `v`, so that path was never a
-// window for `v`. This file puts the shape in the curated corpus
-// (gc_root_dominance_corpus.sh takes every `gc/` folder), so the
-// checker's phi-edge refinement is exercised on real emitted IR and not only
-// on its self-test fixtures.
+// window for `v`; the checker's self-test holds that case.
 //
-// It also runs the shape under the moving collector. Every template below
+// This program runs the shape under the moving collector. Every template below
 // sits in a loop that allocates, so a back-edge poll has something to move:
 //
 // It must print the same lines as node, with collections in the `[poison]` line.

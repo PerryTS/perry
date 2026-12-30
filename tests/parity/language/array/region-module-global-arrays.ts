@@ -15,10 +15,8 @@
 //  - the rest (quietAlt included): loops that form a region but do not fault
 //    when the refresh is dropped, either because the body can collect and the
 //    region re-checks the array after each such call, or because of how the
-//    loop lowers. They are the checker cases: gc-root-dominance includes this
-//    file in its corpus (scripts/gc/gc_root_dominance_corpus.txt), the region stores the base in an
-//    unrooted slot before the loop, and the checker must discharge that
-//    through the valid-flag correlation rather than report it.
+//    loop lowers. The region stores the base in an unrooted slot before
+//    the loop, and the valid flag says whether it is current.
 //
 // Every case declares its own module const right before its loop, so the
 // array is still young when the loop starts (a const built early is tenured

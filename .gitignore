@@ -37,7 +37,7 @@ docs/examples/_reports/
 
 # `perry compile --trace llvm` dumps per-module .ll files here.
 .perry-trace/
-# scripts/gc/gc_root_dominance_corpus.sh output (regenerate, never commit)
+# LLVM IR dumped for scripts/gc/gc_root_dominance_check.py (never commit)
 ir-corpus/
 
 # Compiled test executables in the project root (no extension)

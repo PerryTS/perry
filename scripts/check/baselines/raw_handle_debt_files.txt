@@ -15,7 +15,7 @@
 #   2. A listed file must not EXCEED its ceiling.
 #   3. A listed file that reaches ZERO must be DELETED from this list. An entry
 #      that matches nothing FAILS the build -- the same rule as
-#      gc_root_dominance_allowlist.json -- so the list can only shrink and
+#      gc_root_dominance_check.py -- so the list can only shrink and
 #      cleaning a module is permanent.
 #
 # Lower a ceiling whenever you convert a pair; never raise one. If a change
