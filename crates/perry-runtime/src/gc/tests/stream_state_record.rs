@@ -88,6 +88,7 @@ fn stream_record_survives_a_moving_collection() {
     crate::gc::js_gc_write_barriers_emitted(1);
     let _barriers = Barriers;
     let _no_stack = super::support::ConservativeScanDisabledGuard::new();
+    crate::gc::testing::poison();
     let scope = crate::gc::RuntimeHandleScope::new();
     const N: u32 = 16;
 
