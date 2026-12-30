@@ -19,8 +19,8 @@ compared with Node on merged stdout+stderr and exit status after the `unified`
 profile of scripts/test/parity_normalize.py.
 
 In fast mode up to JOINED_CASES cases of node-suite/ share one program, and each runs
-in a process of its own. A case that does not pass there runs again alone, and only that
-verdict counts. `--join-all` joins the other folders too: the other cases in the program
+in a process of its own. A case that does not pass there runs again in its own program, and
+only that verdict counts. `--join-all` joins the other folders too: the other cases in the program
 take a language case off the fast road, so that is for a quick round only. `--alone`
 gives every case its own program; CI and `--update` always run so.
 
@@ -57,7 +57,7 @@ import tempfile
 import threading
 import time
 from collections import defaultdict, deque
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import ExitStack, contextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -82,6 +82,8 @@ TOOLCHAIN_TIMEOUT = 900
 JOINED_CASES = 25
 # The analysis of some joined programs takes minutes, longer than their cases one by one.
 JOINED_COMPILE_TIMEOUT = 60
+# The builds of failed cases kept on disk for their second run, about 10 MB each.
+HELD_BUILDS = 200
 MAX_OUTPUT_LINES = 50000
 
 EXT_ROUTED = re.compile(
@@ -113,12 +115,13 @@ def runs_serially(cid: str, text: str) -> bool:
     return bool(SERIAL_IMPORT.search(text))
 
 
-# In a shared program these would act on another case, or work otherwise than in an entry file.
+# These work otherwise in a file that the entry imports. What a case does to its process is not
+# among them: every case has one of its own.
 OWN_PROGRAM = re.compile(
     r"\brequire\s*[(.]|\bmodule\.exports|\bexports\.|__filename|__dirname|createRequire"
     r"|import\.meta\b(?!\.(?:url|dirname|filename)\b)"
-    r"|worker_threads|child_process|\bcluster\b|\bnew Worker\(|perry/thread"
-    r"|\bargv\b|execPath|execArgv|mainModule|stdin|(?i:webassembly)|\bwasm\b|\bwasi\b"
+    r"|\bnew Worker\(|perry/thread"
+    r"|\bargv\b|execPath|execArgv|mainModule|(?i:webassembly)|\bwasm\b|\bwasi\b"
     r"|uncaughtException|unhandledRejection|rejectionHandled|\beval\s*\(|\bFunction\(|\bimport\(")
 _ANY = r"(?: as \w+\))?"  # The end of `(Math as any)`.
 _MEMBER = r"(?:\.\w+\b|\[[^]\n]+\])"
@@ -165,7 +168,9 @@ def join_cases(root: Path, cases: list[tuple[str, Path]], join_all: bool) -> lis
         if (join_all or cid.startswith("node-suite/")) and (kind := joined_with(root, cid, path)):
             kinds[kind].append((cid, path))
     groups = [kind[i:i + JOINED_CASES] for kind in kinds.values() for i in range(0, len(kind), JOINED_CASES)]
-    return [group for group in groups if len(group) > 1]
+    # The compile of a program with a long file takes longest: nothing should wait for it at the end.
+    return sorted((group for group in groups if len(group) > 1),
+                  key=lambda group: -max(path.stat().st_size for _, path in group))
 
 
 def auto_optimizes(hdr: dict, mode: str) -> bool:
@@ -557,24 +562,31 @@ def compile_joined(ctx: dict, group: list[tuple[str, Path]], work: Path) -> tupl
                         entry, "", parse_headers(""), entry, [], work)
 
 
-def run_joined(ctx: dict, groups: list[list[tuple[str, Path]]], pool: ThreadPoolExecutor):
-    """Yield the verdict of every case in `groups`, each from a process of its own."""
-    waiting, compiling, running = deque(groups), {}, {}
-    while waiting or compiling or running:
+def run_all(ctx: dict, groups: list[list[tuple[str, Path]]], single: deque, pool: ThreadPoolExecutor):
+    """Yield `None, case, verdict` for every case in `groups`, each from a process of its own, and
+    `call, case, result` for every `(call, case, path)` in `single`, which the caller can add to."""
+    waiting, compiling, running, others = deque(groups), {}, {}, {}
+    while waiting or compiling or running or single or others:
         # Bounds the programs kept on disk.
         while waiting and len(compiling) + len(running) < 2 * max(1, ctx["jobs"]):
             group, work = waiting.popleft(), Path(tempfile.mkdtemp(dir=ctx["scratch"]))
             compiling[pool.submit(compile_joined, ctx, group, work)] = group, work
-        for future in wait([*compiling, *running], return_when=FIRST_COMPLETED).done:
+        while single and not waiting and len(compiling) + len(running) + len(others) < 2 * max(1, ctx["jobs"]):
+            call, cid, path = single.popleft()
+            others[pool.submit(call, ctx, cid, path)] = call, cid
+        for future in wait([*compiling, *running, *others], return_when=FIRST_COMPLETED).done:
+            if future in others:
+                yield *others.pop(future), future.result()
+                continue
             if future in running:
                 cid, work = running.pop(future)
-                yield cid, *future.result()
+                yield None, cid, future.result()
             else:
                 group, work = compiling.pop(future)
                 program, status, detail = future.result()
                 for i, (cid, path) in enumerate(group):
                     if program is None:
-                        yield cid, status, f"the joined program: {detail}"
+                        yield None, cid, (status, f"the joined program: {detail}")
                     else:
                         built = Path(tempfile.mkdtemp(dir=work)), path, (program, "", "")
                         running[pool.submit(run_case, {**ctx, "run_env": {"PARITY_CASE": str(i)}},
@@ -878,7 +890,7 @@ def cmd_run(args, root: Path) -> int:
     ctx = {"root": root, "mode": args.mode, "perry": perry, "node": node, "jobs": args.jobs}
     parallel, serial, warm, ports, needed = plan_cases(cases, args.mode)
     # A case of the serial lane shares the machine first. The verdict its snapshot
-    # expects stands; any other one may be a neighbour's doing, so it runs again alone.
+    # expects stands; any other one may be a neighbour's doing, so it runs again later.
     snapshots = {subject: load_snapshot(snapshot_path(root, plat, args.mode, subject))
                  for subject in {subject_of(cid) for cid, _ in cases}}
     expected = {cid: snapshots[subject_of(cid)].get(cid, {}).get("status", "pass")
@@ -892,6 +904,7 @@ def cmd_run(args, root: Path) -> int:
     repeated, held = {}, {}
     # Batches bound the compiled binaries kept on disk while the lane drains.
     batch = 4 * max(1, args.jobs)
+    few = max(1, args.jobs // 3)
     results, done = {}, 0
 
     def record(cid, status, detail):
@@ -903,12 +916,12 @@ def cmd_run(args, root: Path) -> int:
 
     def record_shared(cid, result):
         (status, detail), built = result
-        if status in ("skipped", expected[cid]):
+        if status in ("skipped", "node_fail", expected[cid]):  # Node's failure says nothing of Perry.
             record(cid, status, detail)
         else:
             repeated[cid] = status, detail
         # A failed compile is repeated too: the machine may have run out of memory or time.
-        if cid in repeated and built and built[2][0] and len(held) < batch:
+        if cid in repeated and built and built[2][0] and len(held) < HELD_BUILDS:
             held[cid] = built
         elif built:
             shutil.rmtree(built[0], ignore_errors=True)
@@ -917,13 +930,8 @@ def cmd_run(args, root: Path) -> int:
     try:
         # Leaving the directory removes the builds a failed or interrupted run still holds.
         with scratch_dir() as scratch, \
-                CasePool(max_workers=args.jobs) as pool:
+                CasePool(max_workers=args.jobs) as pool, CasePool(max_workers=few) as quiet:
             ctx["scratch"] = scratch
-            for cid, status, detail in run_joined(ctx, groups, pool):
-                if status == "pass":
-                    record(cid, status, detail)
-                else:
-                    disturbed[cid] = status, detail
             # Concurrent first compiles can rebuild the same feature-stripped runtime.
             # Warm it with a real case before the pool starts, keeping its verdict.
             for cid, path in warm.values():
@@ -931,14 +939,20 @@ def cmd_run(args, root: Path) -> int:
                     record_shared(cid, run_shared(ctx, cid, path))
                 else:
                     record(cid, *run_apart(ctx, cid, path))
-            futures = {pool.submit(run_apart, ctx, cid, path): cid for cid, path in parallel
-                       if cid not in results}
-            for future in as_completed(futures):
-                record(futures[future], *future.result())
-            futures = {pool.submit(run_shared, ctx, cid, path): cid for cid, path in serial
-                       if cid not in results and cid not in repeated}
-            for future in as_completed(futures):
-                record_shared(futures[future], future.result())
+            joined = {cid for group in groups for cid, _ in group}
+            calls = {cid: (run_apart, cid, path) for cid, path in parallel}
+            calls.update((cid, (run_shared, cid, path)) for cid, path in serial)
+            single = deque(call for cid, call in calls.items()
+                           if cid not in joined and cid not in results and cid not in repeated)
+            for call, cid, result in run_all(ctx, groups, single, pool):
+                if call is run_shared:
+                    record_shared(cid, result)
+                elif call or result[0] in ("pass", "node_fail"):
+                    record(cid, *result)
+                else:
+                    disturbed[cid] = result
+                    # First: the case that made its joined program slow to compile is among these.
+                    single.appendleft(calls[cid])
             # Held builds go first, so they and a batch's new ones stay within one batch.
             serial = sorted((c for c in serial if c[0] not in results), key=lambda c: c[0] not in held)
             # A whole batch compiles before any of its cases runs, so a serial
@@ -948,11 +962,18 @@ def cmd_run(args, root: Path) -> int:
                 ahead = {cid: pool.submit(precompile, ctx, cid, path)
                          for cid, path in chunk if cid not in held}
                 wait(ahead.values())
-                for future in ahead.values():
-                    future.result()
+                builds = {cid: held.get(cid) or ahead[cid].result() for cid, _ in chunk}
+                # A few cases leave the machine quiet. One that fails there as it did in the crowd has
+                # its verdict; one that fails in another way runs with nothing beside it.
+                again = {cid: quiet.submit(run_apart, ctx, cid, path, builds[cid], few > 1)
+                         for cid, path in chunk}
+                wait(again.values())
                 for cid, path in chunk:
-                    built = held.get(cid) or ahead[cid].result()
-                    record(cid, *run_case(ctx, cid, path, built))
+                    result = again[cid].result()
+                    if few > 1 and result[0] not in ("node_fail", expected[cid]) and result != repeated[cid]:
+                        result = run_case(ctx, cid, path, builds[cid])
+                    shutil.rmtree(builds[cid][0], ignore_errors=True)
+                    record(cid, *result)
     finally:
         for proc in companions:
             proc.kill()

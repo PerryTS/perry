@@ -744,6 +744,44 @@ class SerialLane(Repo):
         self.assertEqual(sorted(cid for cid, lane in runs if lane == "alone"),
                          ["test_fixed", "test_new"])
 
+    def test_a_case_that_node_fails_is_not_repeated(self):
+        self.case("test_a", "node-signal")
+        code, statuses, runs, _ = self.logged_run()
+        self.assertEqual((code, statuses, runs), (1, {"test_a": "node_fail"}, [("test_a", "shared")]))
+
+    def test_second_runs_share_a_quiet_machine_and_only_an_unsteady_failure_runs_with_nothing_beside(self):
+        names = ["test_fixed", "test_moody", "test_red", "test_wild"]
+        # The second run of each case, by the verdicts of its runs beside others.
+        verdicts = {"test_fixed": ["parity_fail x", "pass "], "test_moody": ["parity_fail x", "parity_fail y"],
+                    "test_red": ["parity_fail x"] * 2, "test_wild": ["crash x", "parity_fail x"]}
+        for name in names:
+            self.case(name, "node-out: hi", "perry-out: hi")
+        lock, live, most, runs, compiles, real = threading.Lock(), [], [0, 0], [], [], parity.compile_case
+
+        def run_case(ctx, cid, path, built=None, keep=False):
+            with lock:
+                live.append(cid)
+                runs.append((cid, keep))
+                second = [c for c, _ in runs].count(cid) > 1
+                most[second] = max(most[second], len(live))
+            time.sleep(0.1)
+            with lock:
+                if not keep:
+                    self.assertEqual(live, [cid])
+                live.remove(cid)
+            return tuple(verdicts[cid].pop(0).split(" ")) if verdicts[cid] else ("pass", "")
+
+        def compile_case(ctx, cid, *rest):
+            compiles.append(cid)
+            return real(ctx, cid, *rest)
+
+        with mock.patch.object(parity, "run_case", run_case), \
+                mock.patch.object(parity, "compile_case", compile_case):
+            code, data = self.run_cli("--unpinned-oracle", "--jobs", "6")
+        self.assertEqual((code, self.statuses(data)), (1, {**dict.fromkeys(names, "pass"), "test_red": "parity_fail"}))
+        self.assertEqual(sorted(cid for cid, keep in runs if not keep), ["test_moody", "test_wild"])
+        self.assertEqual((most[True], sorted(compiles)), (2, names))
+
     def test_the_summary_tells_a_disturbed_case_from_an_improvement(self):
         self.case("test_fixed", "node-out: a", "perry-out: b")
         self.assertEqual(self.run_cli("--unpinned-oracle", "--update")[0], 0)
@@ -760,10 +798,12 @@ class SerialLane(Repo):
         names = [f"test_{n}" for n in range(6)]
         for name in names:
             self.case(name, "node-out: hi", "perry-out: hi")
-        code, statuses, runs, compiles = self.logged_run("--jobs", "1", disturbed=names)
-        self.assertEqual((code, set(statuses.values())), (0, {"pass"}))
-        self.assertEqual(sorted(runs[6:]), [(name, "alone") for name in names])
-        self.assertEqual(len(compiles), 6 + 2)  # One worker holds a batch of four.
+        for bound, again in ((parity.HELD_BUILDS, 0), (4, 2)):
+            with self.subTest(bound), mock.patch.object(parity, "HELD_BUILDS", bound):
+                code, statuses, runs, compiles = self.logged_run("--jobs", "1", disturbed=names)
+                self.assertEqual((code, set(statuses.values())), (0, {"pass"}))
+                self.assertEqual(sorted(runs[6:]), [(name, "alone") for name in names])
+                self.assertEqual(len(compiles), 6 + again)
 
     def test_held_builds_and_new_ones_share_one_batch(self):
         names = [f"test_{n}" for n in range(6)]
@@ -771,15 +811,24 @@ class SerialLane(Repo):
             self.case(name, "node-out: hi", "perry-out: hi")
         scratch, most, real = self.tmp / "scratch", 0, parity.wait
         scratch.mkdir()
+        failed, compile_case = [], parity.compile_case
 
-        def counted(futures):
+        def counted(futures, **kwargs):
             nonlocal most
-            real(futures)
+            done = real(futures, **kwargs)
             most = max(most, len(list(scratch.glob("*/*/case*"))))
+            return done
 
-        # The first cases to finish are held; the others would share a chunk with new builds.
+        # The first two leave no build at first, so the other four are held.
+        def first_fails(ctx, cid, *rest):
+            if cid in names[:2] and cid not in failed:
+                failed.append(cid)
+                return None, "compile_fail", ""
+            return compile_case(ctx, cid, *rest)
+
         with mock.patch.object(parity, "wait", counted), \
-                mock.patch.object(parity, "as_completed", lambda f: sorted(f, key=f.get, reverse=True)), \
+                mock.patch.object(parity, "compile_case", first_fails), \
+                mock.patch.object(parity, "HELD_BUILDS", 4), \
                 mock.patch.object(parity.tempfile, "tempdir", str(scratch)):
             code, _, _, _ = self.logged_run("--jobs", "1", disturbed=names)
         self.assertEqual((code, most), (0, 4))
@@ -889,18 +938,16 @@ class SerialLane(Repo):
         for name in ("test_a", "test_b"):
             write(self.root / "tests/fixtures/programs" / f"{name}.ts",
                   'import "node:timers";\n// node-out: hi\n// perry-out: hi\n')
-        scratch = self.tmp / "scratch"
+        scratch, real = self.tmp / "scratch", parity.wait
         scratch.mkdir()
 
-        def interrupted(futures):
-            if not futures:  # The parallel lane is empty.
-                return []
-            parity.wait(futures)
+        def interrupted(futures, **_):
+            real(futures)
             # Both finished cases still hold a build at this point.
             self.assertEqual(len(list(scratch.glob("*/*/case*"))), 2)
             raise KeyboardInterrupt
 
-        with mock.patch.object(parity, "as_completed", interrupted), \
+        with mock.patch.object(parity, "wait", interrupted), \
                 mock.patch.object(parity.tempfile, "tempdir", str(scratch)), \
                 self.assertRaises(KeyboardInterrupt):
             self.run_cli("--unpinned-oracle")
@@ -993,9 +1040,8 @@ class Joined(Repo):
     def test_the_rule_of_what_needs_its_own_program(self):
         own = [
             'const fs = require("node:fs");', "module.exports = 1;", "console.log(__dirname);",
-            "console.log(import.meta.main);", 'import { fork } from "node:child_process";',
-            'import { Worker } from "node:worker_threads";', "console.log(process.argv);",
-            "process.stdin.resume();", 'process.on("uncaughtException", f);', 'eval("1");',
+            "console.log(import.meta.main);", "fork(process.execPath);",
+            'new Worker("./w.js");', "console.log(process.argv);", 'process.on("uncaughtException", f);', 'eval("1");',
             'new Function("return 1");', 'import("./other.ts");', "server.listen(18993);",
             "// parity-env: A=1", "// parity-argv: x", "// parity-compile-argv: --x", "// parity-skip: why",
             "Array.prototype.map = f;", "(Array.prototype as any)[1] = 2;", "Object.prototype[key] = 1;",
@@ -1008,7 +1054,8 @@ class Joined(Repo):
             "const m: any = Math;", "Object.getPrototypeOf([]).x = 1;", "[].__proto__.x = 1;",
         ]
         shared = [
-            'import fs from "node:fs";', "const o = Object.assign({}, a);", "if (a.prototype.b === c) d();",
+            'import fs from "node:fs";', 'import { fork } from "node:child_process";', 'import cluster from "node:cluster";',
+            'import { isMainThread } from "node:worker_threads";', "process.stdin.resume();", "const o = Object.assign({}, a);", "if (a.prototype.b === c) d();",
             "// Array.prototype.map = f; with require() in a comment", "process.exitCode = 1;", "read(new URL('./a', import.meta.url));",
             "const same = JSON.stringify(a) === b;", "this.console.x = 1;", "Array.prototype.map.call(a, f);",
             "if (globalThis.fetch === f) g();", "console.log((globalThis as any).x);", "const s = String(1);", "class A { x = 1 }",
@@ -1049,6 +1096,58 @@ class Joined(Repo):
         cases = [(f"node-suite/x/{i:02}", self.case(f"node-suite/x/{i:02}")) for i in range(parity.JOINED_CASES + 2)]
         self.assertEqual([len(g) for g in parity.join_cases(self.root, cases, False)], [parity.JOINED_CASES, 2])
         self.assertEqual([len(g) for g in parity.join_cases(self.root, cases[:-1], False)], [parity.JOINED_CASES])
+
+    def test_the_group_with_the_longest_file_starts_first(self):
+        cases = [(f"node-suite/x/{i:02}", self.case(f"node-suite/x/{i:02}", "/" * 9 if i == parity.JOINED_CASES else ""))
+                 for i in range(parity.JOINED_CASES * 2)]
+        self.assertEqual([g[0][0] for g in parity.join_cases(self.root, cases, False)],
+                         [cases[parity.JOINED_CASES][0], cases[0][0]])
+
+    def test_a_single_case_runs_while_a_joined_program_compiles(self):
+        for name, text in (("a", ""), ("b", ""), ("own", "console.log(__dirname);"),
+                           ("served", 'import "node:timers"; console.log(__dirname);')):
+            self.case(f"node-suite/x/{name}", text)
+        ran, real_compile, real_run = {"own": threading.Event(), "served": threading.Event()}, parity.compile_case, \
+            parity.run_case
+
+        def compile_case(ctx, cid, *rest):
+            if cid.endswith("/joined"):
+                for name, event in ran.items():
+                    self.assertTrue(event.wait(10), f"{name} waited for the joined program")
+            return real_compile(ctx, cid, *rest)
+
+        def run_case(ctx, cid, *rest):
+            result = real_run(ctx, cid, *rest)
+            if (name := cid.split("/")[-1]) in ran:
+                ran[name].set()
+            return result
+
+        with mock.patch.object(parity, "compile_case", compile_case), mock.patch.object(parity, "run_case", run_case):
+            code, data = self.run_cli("--unpinned-oracle")
+        self.assertEqual((code, len(self.statuses(data))), (0, 4))
+
+    def test_what_failed_in_a_joined_program_runs_before_the_other_single_cases(self):
+        for name in ("a", "b"):
+            self.case(f"node-suite/x/{name}", "// perry-joined-compile-signal")
+        for i in range(6):
+            self.case(f"node-suite/x/own{i}", "console.log(__dirname);")
+        order, real = [], parity.run_apart
+
+        def run_apart(ctx, cid, *rest):
+            order.append(cid.split("/")[-1])
+            return real(ctx, cid, *rest)
+
+        with mock.patch.object(parity, "run_apart", run_apart):
+            code, _ = self.run_cli("--unpinned-oracle", "--jobs", "1")
+        self.assertEqual((code, len(order)), (0, 8))
+        self.assertLess(max(order.index("a"), order.index("b")), order.index("own3"))
+
+    def test_a_joined_case_that_node_fails_is_not_repeated(self):
+        self.case("node-suite/x/a", "// node-signal")
+        self.case("node-suite/x/b")
+        code, statuses, _, text = self.joined_run()
+        self.assertEqual((code, statuses["node-suite/x/a"]), (1, "node_fail"))
+        self.assertIn("1 joined programs, 0 of them ran again alone", text)
 
     def test_a_joined_failure_runs_again_alone_and_only_that_verdict_counts(self):
         for name, module in (("a", ""), ("b", ""), ("timers", 'import "node:timers";\n')):

@@ -50,8 +50,8 @@ tests/parity/
   [tests/parity/README.md](https://github.com/PerryTS/perry/blob/main/tests/parity/README.md#case-headers).
 - **Listen on port 0.** If a constant must hold a fixed port, put `port` in its name: the runner
   then never runs two such cases together.
-- **If a case depends on time or on the load of the machine**, the runner tries it again alone, and
-  reports that.
+- **If a case depends on time or on the load of the machine**, the runner tries it again on a
+  quiet machine, and reports that.
 
 `tests/fixtures/programs/` holds older programs that need a screen, a device or a terminal. It takes
 no new files. Add a `.ts` file that moves out of it to `tests/parity/compile-smoke.txt`, or it is no
