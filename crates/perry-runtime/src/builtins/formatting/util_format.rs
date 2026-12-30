@@ -142,12 +142,18 @@ unsafe fn date_has_a_user_conversion(date: f64) -> bool {
     {
         return true;
     }
-    // Not only a cached symbol: a class that declares the method makes none.
+    // The layout knows a method that the class declares, the symbol read does not.
     let hint = crate::symbol::well_known_symbol("toPrimitive");
-    is_user_function(crate::symbol::js_object_get_symbol_property(
+    let declared = crate::object::field_get_set::runtime_read_site::layout_data(
         date.get_nanbox_f64(),
-        crate::value::js_nanbox_pointer(hint as i64),
-    ))
+        crate::object::field_get_set::runtime_read_site::Key::Symbol(hint as usize),
+    );
+    is_user_function(declared.unwrap_or_else(|| {
+        crate::symbol::js_object_get_symbol_property(
+            date.get_nanbox_f64(),
+            crate::value::js_nanbox_pointer(hint as i64),
+        )
+    }))
 }
 
 fn inspect_format_arg(val: f64) -> String {
