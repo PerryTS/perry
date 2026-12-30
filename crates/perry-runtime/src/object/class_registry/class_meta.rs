@@ -8,7 +8,7 @@ crate::cteval!(static);
 /// Register a class id so `js_value_typeof` can distinguish class refs
 /// (INT32-tagged with class_id payload) from real int32 numeric values.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_register_class_id(class_id: u32) {
+pub(crate) unsafe extern "C" fn js_register_class_id(class_id: u32) {
     if class_id == 0 {
         return;
     }
@@ -44,7 +44,11 @@ pub static CLASS_LENGTHS: ImageTable<RwLock<Option<PtrHashMap<u32, u32>>>> =
 /// id is a real class", which stays true for an anonymous one; only the null
 /// pointer and the reserved id 0 are rejected.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_register_class_name(class_id: u32, name_ptr: *const u8, name_len: u32) {
+pub(crate) unsafe extern "C" fn js_register_class_name(
+    class_id: u32,
+    name_ptr: *const u8,
+    name_len: u32,
+) {
     if class_id == 0 || name_ptr.is_null() {
         return;
     }
@@ -414,21 +418,29 @@ pub(crate) unsafe fn test_text_encoding_stream_new_with_constructor(
     text_encoding_stream_new_with_constructor(constructor, class_id)
 }
 
+/// # Safety
+/// The runtime of the calling thread must be initialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_text_encoder_stream_new() -> f64 {
     text_encoding_stream_new(b"TextEncoderStream", CLASS_ID_TEXT_ENCODER_STREAM)
 }
 
+/// # Safety
+/// The runtime of the calling thread must be initialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_text_decoder_stream_new() -> f64 {
     text_encoding_stream_new(b"TextDecoderStream", CLASS_ID_TEXT_DECODER_STREAM)
 }
 
+/// # Safety
+/// The runtime of the calling thread must be initialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_compression_stream_new() -> f64 {
     text_encoding_stream_new(b"CompressionStream", CLASS_ID_COMPRESSION_STREAM)
 }
 
+/// # Safety
+/// The runtime of the calling thread must be initialized.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_decompression_stream_new() -> f64 {
     text_encoding_stream_new(b"DecompressionStream", CLASS_ID_DECOMPRESSION_STREAM)

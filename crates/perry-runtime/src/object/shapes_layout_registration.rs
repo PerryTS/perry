@@ -1,6 +1,8 @@
 //! Startup adoption of declared layouts into the existing shape table.
 use super::*;
 use crate::codegen_abi::{LayoutWord, ShapeId};
+use crate::object::shapes::LaneFacts;
+use crate::object::shapes::LayoutFacts;
 
 pub(crate) fn allocate_declared_layout_id(proto_id: u64) -> ShapeId {
     alloc_shape_id(proto_id).unwrap_or_else(|_| shape_id_exhausted_abort())
@@ -16,18 +18,31 @@ pub(crate) fn allocate_declared_layout_for_kind(proto_id: u64, kind: ShapeObject
     .unwrap_or_else(|_| shape_id_exhausted_abort())
 }
 
+/// The facts a declared layout states of itself.
+pub(crate) struct DeclaredFacts {
+    pub(crate) key_count: u32,
+    pub(crate) slot_count: u32,
+    pub(crate) kind: ShapeObjectKind,
+    pub(crate) proto_id: u64,
+    pub(crate) summary: u8,
+    pub(crate) rep: u64,
+    pub(crate) integrity: u16,
+}
+
 pub(crate) unsafe fn install_declared_layout(
     id: ShapeId,
     word: LayoutWord,
     family_desc_index_plus_one: u32,
     list: crate::object::ObjectKeys,
-    key_count: u32,
-    slot_count: u32,
-    kind: ShapeObjectKind,
-    proto_id: u64,
-    summary: u8,
-    rep: u64,
-    integrity: u16,
+    DeclaredFacts {
+        key_count,
+        slot_count,
+        kind,
+        proto_id,
+        summary,
+        rep,
+        integrity,
+    }: DeclaredFacts,
     generation: u64,
 ) {
     let table = &crate::state::state().shapes;
@@ -36,29 +51,35 @@ pub(crate) unsafe fn install_declared_layout(
     let record = declared_record(
         keys as u64,
         keys_node,
-        key_count,
-        slot_count,
-        kind,
-        proto_id,
-        summary,
-        rep,
-        integrity,
+        DeclaredFacts {
+            key_count,
+            slot_count,
+            kind,
+            proto_id,
+            summary,
+            rep,
+            integrity,
+        },
         family_desc_index_plus_one,
         generation,
     );
     let facts = shapes_store::integrity_facts_key(
         shapes_store::facts_key_proto_with_special(
             shapes_store::list_identity(keys_node, keys as u64),
-            key_count,
-            slot_count,
-            generation,
-            kind,
-            0,
-            proto_id,
-            summary,
-            rep,
-            &[],
-            &[],
+            LayoutFacts {
+                logical_key_count: key_count,
+                live_inline_slot_count: slot_count,
+                semantic_generation: generation,
+                object_kind: kind,
+                hole_count: 0,
+                proto_id,
+            },
+            LaneFacts {
+                summary,
+                rep,
+                infos: &[],
+                brands: &[],
+            },
         ),
         integrity,
     );
@@ -77,13 +98,15 @@ pub(crate) unsafe fn install_declared_layout(
 fn declared_record(
     keys: u64,
     keys_node: u32,
-    key_count: u32,
-    slot_count: u32,
-    kind: ShapeObjectKind,
-    proto_id: u64,
-    summary: u8,
-    rep: u64,
-    integrity: u16,
+    DeclaredFacts {
+        key_count,
+        slot_count,
+        kind,
+        proto_id,
+        summary,
+        rep,
+        integrity,
+    }: DeclaredFacts,
     family_desc_index_plus_one: u32,
     generation: u64,
 ) -> ShapeRecord {
@@ -104,6 +127,14 @@ fn declared_record(
 #[cfg(test)]
 thread_local! {
     pub(crate) static DESC_ROW_SABOTAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The counts, prototype and lanes of the row.
+pub(crate) struct DeclaredRow {
+    pub(crate) key_count: u32,
+    pub(crate) slot_count: u32,
+    pub(crate) proto_id: u64,
+    pub(crate) rep: u64,
 }
 
 /// R-STATIC-BAND S4.4 (R-RECORD-IMAGE): [`install_declared_layout`] of a band
@@ -134,10 +165,12 @@ pub(crate) unsafe fn birth_declared_row(
     word: LayoutWord,
     family_desc_index_plus_one: u32,
     list: crate::object::ObjectKeys,
-    key_count: u32,
-    slot_count: u32,
-    proto_id: u64,
-    rep: u64,
+    DeclaredRow {
+        key_count,
+        slot_count,
+        proto_id,
+        rep,
+    }: DeclaredRow,
     row: &crate::codegen_abi::PerryBandDescRowV1,
     image: Option<&perry_abi::shape_record::PerryShapeRecordV1>,
 ) -> bool {
@@ -199,13 +232,15 @@ pub(crate) unsafe fn birth_declared_row(
     let mut record = declared_record(
         keys as u64,
         keys_node,
-        key_count,
-        slot_count,
-        ShapeObjectKind::Ordinary,
-        proto_id,
-        (row.flags & DESC_ROW_SUMMARY_MASK) as u8,
-        rep,
-        0,
+        DeclaredFacts {
+            key_count,
+            slot_count,
+            kind: ShapeObjectKind::Ordinary,
+            proto_id,
+            summary: (row.flags & DESC_ROW_SUMMARY_MASK) as u8,
+            rep,
+            integrity: 0,
+        },
         family_desc_index_plus_one,
         0,
     );
@@ -284,16 +319,18 @@ pub(crate) unsafe fn born_declared_row_differs(word: LayoutWord, facts: u64) -> 
     let fresh = declared_record(
         born.keys,
         born.keys_node(),
-        born.logical_key_count,
-        born.live_inline_slot_count,
-        born.object_kind(),
-        born.proto_id,
-        crate::object::key_attrs::keys_summary(
-            born.keys as usize as *const crate::ArrayHeader,
-            born.logical_key_count,
-        ),
-        born.rep,
-        born.integrity_flags(),
+        DeclaredFacts {
+            key_count: born.logical_key_count,
+            slot_count: born.live_inline_slot_count,
+            kind: born.object_kind(),
+            proto_id: born.proto_id,
+            summary: crate::object::key_attrs::keys_summary(
+                born.keys as usize as *const crate::ArrayHeader,
+                born.logical_key_count,
+            ),
+            rep: born.rep,
+            integrity: born.integrity_flags(),
+        },
         born.family_desc_index_plus_one(),
         born.semantic_generation,
     );
@@ -357,13 +394,15 @@ mod tests {
                     crate::codegen_abi::LayoutWord(word),
                     0,
                     crate::object::ObjectKeys::NONE,
-                    0,
-                    0,
-                    ShapeObjectKind::Ordinary,
-                    PROTO_ID_DEFAULT,
-                    0,
-                    0,
-                    0,
+                    DeclaredFacts {
+                        key_count: 0,
+                        slot_count: 0,
+                        kind: ShapeObjectKind::Ordinary,
+                        proto_id: PROTO_ID_DEFAULT,
+                        summary: 0,
+                        rep: 0,
+                        integrity: 0,
+                    },
                     0,
                 );
             }
@@ -445,13 +484,15 @@ mod tests {
                                 let mut derived = declared_record(
                                     keys,
                                     node,
-                                    count,
-                                    slots,
-                                    ShapeObjectKind::Ordinary,
-                                    proto,
-                                    summary,
-                                    rep,
-                                    0,
+                                    DeclaredFacts {
+                                        key_count: count,
+                                        slot_count: slots,
+                                        kind: ShapeObjectKind::Ordinary,
+                                        proto_id: proto,
+                                        summary,
+                                        rep,
+                                        integrity: 0,
+                                    },
                                     0,
                                     0,
                                 );

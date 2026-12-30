@@ -451,8 +451,8 @@
     },
     {
       "path": "crates/perry-runtime/src/string/raw.rs",
-      "function": "native_string_raw",
-      "body_sha256": "4e94415c237a4fc1eef866e07016d960ef18693508a5086f6fa98814eaa22312",
+      "function": "append",
+      "body_sha256": "f0e3c6c7c7645138b2f31c85821b8e7f16c2714cb37a928ca9a8f031dc8e61bf",
       "claim": "Reviewed 2026-12-02 (introduced by 39dceae3b5): the masked value in append is host_string_intrinsics::to_string's result, js_nanbox_string of js_string_coerce's heap StringHeader, never an inline string; it is rooted across the borrow.",
       "rule": "mask-cast",
       "support_files": [
@@ -472,7 +472,7 @@
     "crates/perry-runtime/src/node_stream_event_emitter.rs": "6681e82ba6225e858622b47559610bffd7f5ee8fbc3ed4bc77f802c4a171b6d5",
     "crates/perry-runtime/src/string/concat.rs": "5901787fbd3b356c8befa7369fcf8be48981e6e517ca02eab231b384f6d8bf02",
     "crates/perry-runtime/src/object/builtin_proto_entries.rs": "39794102e2558bebaf6c2e36829fc6ce36a8cffadc92a39f011da17a447890c5",
-    "crates/perry-runtime/src/object/property_ops/put_value.rs": "f202101bb7131abb2fac55c534a19c46855e6d75fa99c9f3fd50f825e49fea1a",
+    "crates/perry-runtime/src/object/property_ops/put_value.rs": "480a2511b7020b4f1afdc3d56f4ae59e8842af2983c55f759b7c948b2976b177",
     "crates/perry-runtime/src/array/join.rs": "f1a13047a61d16c687ecdecf7359a126b70ac2b0b55e7536d587457e9ce618b6",
     "crates/perry-runtime/src/dgram/listeners.rs": "926230bb1d69e31fb51a579930c99cff2df195814584c8d3f91a6a0b39a67a4a",
     "crates/perry-codegen/src/expr/rest_fields.rs": "24091eaad7503a41772c030590e0db04235be4d99aa7ed73969ad934e0cc067c",

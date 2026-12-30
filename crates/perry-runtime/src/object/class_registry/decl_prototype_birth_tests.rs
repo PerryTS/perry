@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::codegen_abi::{LayoutWord, ShapeId};
+use crate::object::shapes::LayoutFacts;
 
 extern "C" fn entry_a(
     _: *const crate::closure::ClosureHeader,
@@ -408,12 +409,14 @@ fn static_prototype_requires_the_candidate_parent_and_its_canonical_holder() {
     let seed = |id, parent| {
         shapes::shape_descriptor_ensure_with_holes(
             std::ptr::null(),
-            0,
-            3,
-            (1u64 << 63) | u64::from(CHECKED_CHILD),
-            shapes::ShapeObjectKind::Ordinary,
-            0,
-            shapes::PROTO_ID_CLASS | u64::from(parent),
+            LayoutFacts {
+                logical_key_count: 0,
+                live_inline_slot_count: 3,
+                semantic_generation: (1u64 << 63) | u64::from(CHECKED_CHILD),
+                object_kind: shapes::ShapeObjectKind::Ordinary,
+                hole_count: 0,
+                proto_id: shapes::PROTO_ID_CLASS | u64::from(parent),
+            },
             shapes::ReceiverFacts::NONE,
             Some(id),
         )
@@ -452,12 +455,14 @@ fn static_root_parent_uses_the_realm_intrinsic_identity() {
     let requested = ShapeId(shapes::SHAPE_ID_BASE + 1995);
     shapes::shape_descriptor_ensure_with_holes(
         std::ptr::null(),
-        0,
-        3,
-        (1u64 << 63) | u64::from(cid),
-        shapes::ShapeObjectKind::Ordinary,
-        0,
-        shapes::PROTO_ID_DEFAULT,
+        LayoutFacts {
+            logical_key_count: 0,
+            live_inline_slot_count: 3,
+            semantic_generation: (1u64 << 63) | u64::from(cid),
+            object_kind: shapes::ShapeObjectKind::Ordinary,
+            hole_count: 0,
+            proto_id: shapes::PROTO_ID_DEFAULT,
+        },
         shapes::ReceiverFacts::NONE,
         Some(requested),
     )
@@ -594,12 +599,14 @@ fn a_static_request_is_dropped_for_a_body_without_a_lane() {
     let requested = ShapeId(shapes::SHAPE_ID_BASE + 1997);
     shapes::shape_descriptor_ensure_with_holes(
         std::ptr::null(),
-        0,
-        3,
-        (1u64 << 63) | u64::from(cid),
-        shapes::ShapeObjectKind::Ordinary,
-        0,
-        shapes::PROTO_ID_DEFAULT,
+        LayoutFacts {
+            logical_key_count: 0,
+            live_inline_slot_count: 3,
+            semantic_generation: (1u64 << 63) | u64::from(cid),
+            object_kind: shapes::ShapeObjectKind::Ordinary,
+            hole_count: 0,
+            proto_id: shapes::PROTO_ID_DEFAULT,
+        },
         shapes::ReceiverFacts::NONE,
         Some(requested),
     )

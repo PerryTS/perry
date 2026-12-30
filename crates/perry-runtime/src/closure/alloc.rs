@@ -888,7 +888,7 @@ unsafe fn closure_install_fresh_capture_words(
 }
 
 #[inline]
-pub unsafe fn closure_capture_slots_mut(closure: *mut ClosureHeader) -> *mut u64 {
+pub(crate) unsafe fn closure_capture_slots_mut(closure: *mut ClosureHeader) -> *mut u64 {
     (closure as *mut u8).add(std::mem::size_of::<ClosureHeader>()) as *mut u64
 }
 
@@ -898,7 +898,7 @@ unsafe fn closure_capture_slots(closure: *const ClosureHeader) -> *const u64 {
 }
 
 #[inline]
-pub unsafe fn note_closure_capture_slot(
+pub(crate) unsafe fn note_closure_capture_slot(
     closure: *mut ClosureHeader,
     index: usize,
     value_bits: u64,
@@ -916,7 +916,10 @@ pub unsafe fn note_closure_capture_slot(
 }
 
 #[inline]
-pub unsafe fn rebuild_closure_layout_and_barriers(closure: *mut ClosureHeader, slot_count: usize) {
+pub(crate) unsafe fn rebuild_closure_layout_and_barriers(
+    closure: *mut ClosureHeader,
+    slot_count: usize,
+) {
     let slots = closure_capture_slots_mut(closure);
     crate::gc::layout_rebuild_from_slots(closure as *mut u8, slots as *const u64, slot_count);
     for i in 0..slot_count {

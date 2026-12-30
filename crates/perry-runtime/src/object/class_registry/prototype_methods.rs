@@ -30,7 +30,7 @@ pub extern "C" fn js_class_lexical_binding_set(class_ref: f64, value: f64) -> f6
 /// Refs #420 / #618 followup / #9526. Static-field values are stored in
 /// CLASS_DYNAMIC_PROPS keyed by class_id.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_class_register_static_field(
+pub(crate) unsafe extern "C" fn js_class_register_static_field(
     class_id: u32,
     name_ptr: *const u8,
     name_len: usize,
@@ -153,7 +153,7 @@ pub(crate) fn class_prototype_set_bytes(class_id: u32, name: &[u8], value_bits: 
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_register_prototype_method(
+pub(crate) unsafe extern "C" fn js_register_prototype_method(
     class_id: u32,
     name_ptr: *const u8,
     name_len: usize,
@@ -168,7 +168,7 @@ pub unsafe extern "C" fn js_register_prototype_method(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_get_function_prototype_method(
+pub(crate) unsafe extern "C" fn js_get_function_prototype_method(
     func_value: f64,
     name_ptr: *const u8,
     name_len: usize,
@@ -184,7 +184,7 @@ pub unsafe extern "C" fn js_get_function_prototype_method(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_register_function_prototype_method(
+pub(crate) unsafe extern "C" fn js_register_function_prototype_method(
     func_value: f64,
     name_ptr: *const u8,
     name_len: usize,

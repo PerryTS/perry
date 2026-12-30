@@ -55,7 +55,8 @@ pub extern "C" fn js_process_ipc_has_active() -> i32 {
         |run| run(),
     )
 }
-static PROCESS_IPC_SEND_CALL: Hook<fn(f64, f64, f64, f64) -> f64> = Hook::empty();
+type ProcessIpcSendCallFn = fn(f64, f64, f64, f64) -> f64;
+static PROCESS_IPC_SEND_CALL: Hook<ProcessIpcSendCallFn> = Hook::empty();
 pub(crate) fn process_ipc_send_call(message: f64, a2: f64, a3: f64, a4: f64) -> f64 {
     crate::process::worker_restrictions::ensure_worker_operation_allowed("send");
     PROCESS_IPC_SEND_CALL.get().map_or_else(

@@ -1,17 +1,9 @@
 use super::*;
 use crate::feature_hooks::Hook;
+use crate::object::native_call_method::common_methods::CallRoots;
 
-pub(super) type Dispatch = unsafe fn(
-    &crate::gc::RuntimeHandleScope,
-    &crate::gc::RuntimeHandle,
-    &[crate::gc::RuntimeHandle],
-    f64,
-    &str,
-    *const i8,
-    usize,
-    *const f64,
-    usize,
-) -> Option<f64>;
+pub(super) type Dispatch =
+    unsafe fn(CallRoots<'_>, f64, &str, *const i8, usize, *const f64, usize) -> Option<f64>;
 
 /// perry installs string dispatch unless no dynamic receiver can name a string
 /// method (`optimized_libs::features`); without it a `String.prototype`
@@ -26,9 +18,11 @@ pub(crate) fn install() {
 }
 
 pub(super) unsafe fn dispatch_string(
-    root_scope: &crate::gc::RuntimeHandleScope,
-    object_handle: &crate::gc::RuntimeHandle,
-    arg_handles: &[crate::gc::RuntimeHandle],
+    CallRoots {
+        root_scope,
+        object_handle,
+        arg_handles,
+    }: CallRoots<'_>,
     object: f64,
     method_name: &str,
     method_name_ptr: *const i8,
@@ -38,9 +32,11 @@ pub(super) unsafe fn dispatch_string(
 ) -> Option<f64> {
     DISPATCH.get().and_then(|dispatch| {
         dispatch(
-            root_scope,
-            object_handle,
-            arg_handles,
+            CallRoots {
+                root_scope,
+                object_handle,
+                arg_handles,
+            },
             object,
             method_name,
             method_name_ptr,
@@ -52,9 +48,11 @@ pub(super) unsafe fn dispatch_string(
 }
 
 unsafe fn dispatch_installed(
-    root_scope: &crate::gc::RuntimeHandleScope,
-    object_handle: &crate::gc::RuntimeHandle,
-    arg_handles: &[crate::gc::RuntimeHandle],
+    CallRoots {
+        root_scope,
+        object_handle,
+        arg_handles,
+    }: CallRoots<'_>,
     object: f64,
     method_name: &str,
     method_name_ptr: *const i8,

@@ -252,6 +252,15 @@ fn {name}(e: &Expr, out: &mut Vec<u32>) {{
 
 
 def self_test():
+    for code, kept in (
+        ("fn f(S { a }: S) { x }", "{ x }"),
+        ("fn r#gen(S { a }: S) { x }", "{ x }"),
+        ("fn f<T: Fn(u8) -> u8, const N: usize>(\n    S {\n        a,\n    }: S<T>,\n) { x }", "{ x }"),
+        ("fn f(S { a }: S", ""),
+        ("fn f() { x } fn g(", "{ x } fn g("),
+    ):
+        read = blank_param_braces(code)
+        assert len(read) == len(code) and read[read.find("{"):] == kept if kept else "{" not in read, code
     fixture = WALKER.format(name="checks", tail="{}")
     destructured = fixture.replace("fn checks(", "fn checks(S { a }: S, ")
     assert destructured != fixture and list(scan_text(destructured))

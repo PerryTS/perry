@@ -2,10 +2,19 @@ use super::object_proto::*;
 use super::proto_dispatch::*;
 use super::*;
 
+/// The handles that keep the receiver and the arguments of a call.
+pub(super) struct CallRoots<'a> {
+    pub(super) root_scope: &'a crate::gc::RuntimeHandleScope,
+    pub(super) object_handle: &'a crate::gc::RuntimeHandle<'a>,
+    pub(super) arg_handles: &'a [crate::gc::RuntimeHandle<'a>],
+}
+
 pub(super) unsafe fn dispatch_common(
-    root_scope: &crate::gc::RuntimeHandleScope,
-    object_handle: &crate::gc::RuntimeHandle,
-    arg_handles: &[crate::gc::RuntimeHandle],
+    CallRoots {
+        root_scope,
+        object_handle,
+        arg_handles,
+    }: CallRoots<'_>,
     object: f64,
     method_name: &str,
     method_name_ptr: *const i8,

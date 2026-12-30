@@ -54,7 +54,7 @@ pub(super) unsafe fn object_literal_key_to_string(key_value: f64) -> *mut crate:
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_object_literal_to_property_key(key_value: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_object_literal_to_property_key(key_value: f64) -> f64 {
     if crate::symbol::js_is_symbol(key_value) != 0 {
         return key_value;
     }
@@ -73,7 +73,7 @@ pub unsafe extern "C" fn js_object_literal_to_property_key(key_value: f64) -> f6
 /// coerced here, then stored through [`js_object_literal_define`], the
 /// definition path of static keys.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_object_literal_set_computed(
+pub(crate) unsafe extern "C" fn js_object_literal_set_computed(
     obj_value: f64,
     key_value: f64,
     value: f64,
@@ -130,6 +130,9 @@ crate::cteval!(pure);
 /// intercept a write, `[[Set]]` performs exactly this definition and is the
 /// path that teaches the lattice the key-add edge; anything else takes the
 /// general definition.
+///
+/// # Safety
+/// `obj_value`, `key_value` and `value` must be live JavaScript values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_literal_define(
     obj_value: f64,
@@ -157,7 +160,10 @@ pub unsafe extern "C" fn js_object_literal_define(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_object_literal_set_prototype(obj_value: f64, proto_value: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_object_literal_set_prototype(
+    obj_value: f64,
+    proto_value: f64,
+) -> f64 {
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
     let obj = extract_obj_ptr(obj_value);
     if obj.is_null() {

@@ -142,6 +142,7 @@ pub(super) unsafe fn debug_verify(
 mod tests {
     use super::*;
     use crate::gc::{GC_HEADER_SIZE, GcHeader};
+    use crate::object::shapes::LayoutFacts;
 
     #[test]
     fn f64_lanes_are_skipped_and_everything_else_is_traced() {
@@ -244,12 +245,14 @@ mod tests {
             let wrong = crate::object::shapes::publish_shape_result(
                 crate::object::shapes::shape_descriptor_ensure_with_rep(
                     d.keys_view(),
-                    d.logical_key_count,
-                    d.live_inline_slot_count,
-                    d.semantic_generation,
-                    d.object_kind,
-                    d.hole_count,
-                    d.proto_id,
+                    LayoutFacts {
+                        logical_key_count: d.logical_key_count,
+                        live_inline_slot_count: d.live_inline_slot_count,
+                        semantic_generation: d.semantic_generation,
+                        object_kind: d.object_kind,
+                        hole_count: d.hole_count,
+                        proto_id: d.proto_id,
+                    },
                     crate::object::shapes::ReceiverFacts::of_descriptor(&d, d.summary),
                     field_rep::with_slot_rep(d.rep, 1, field_rep::REP_F64),
                     None,

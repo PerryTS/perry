@@ -534,9 +534,9 @@ unsafe fn has_own_of_non_ordinary_kind(
     {
         let present = super::super::has_own_helpers::str_from_string_header(key_str)
             .map(|key| {
-                if super::super::field_get_set::is_internal_runtime_key(key) {
-                    false
-                } else if super::super::class_registry::class_static_key_deleted(class_id, key) {
+                if super::super::field_get_set::is_internal_runtime_key(key)
+                    || super::super::class_registry::class_static_key_deleted(class_id, key)
+                {
                     false
                 } else if matches!(key, "length" | "prototype") {
                     true

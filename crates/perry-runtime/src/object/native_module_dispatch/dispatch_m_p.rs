@@ -614,7 +614,6 @@ pub(crate) unsafe fn nm_dispatch_perf(ctx: &NmCtx, module_name: &str, method_nam
                 arg(0),
                 arg(1),
                 arg(2),
-                arg(3),
                 arg(4),
                 arg(5),
                 arg(6),

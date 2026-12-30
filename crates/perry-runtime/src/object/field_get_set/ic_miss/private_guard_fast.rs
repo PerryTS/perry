@@ -757,8 +757,7 @@ pub extern "C" fn js_private_method_guard(
         brand_owner.get_nanbox_f64(),
         declaring_class_id,
         name,
-        1,
-        0,
+        PrivateOp { kind: 1, op: 0 },
         false,
         0,
     );
@@ -785,7 +784,7 @@ const PRIVATE_CALL_SITE_REST: u64 = 1 << 33;
 /// receiver, with the lexical private-name environment the by-name path
 /// established for it.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_private_method_call(
+pub(crate) unsafe extern "C-unwind" fn js_private_method_call(
     receiver: f64,
     brand_owner: f64,
     declaring_class_id: u32,
@@ -871,9 +870,11 @@ pub unsafe extern "C-unwind" fn js_private_method_call(
         this,
         args_ptr,
         args_len,
-        (facts & 0xFFFF_FFFF) as u32,
-        facts & PRIVATE_CALL_SITE_SYNTHETIC_ARGUMENTS != 0,
-        facts & PRIVATE_CALL_SITE_REST != 0,
+        MethodParams {
+            param_count: (facts & 0xFFFF_FFFF) as u32,
+            has_synthetic_arguments: facts & PRIVATE_CALL_SITE_SYNTHETIC_ARGUMENTS != 0,
+            has_rest: facts & PRIVATE_CALL_SITE_REST != 0,
+        },
         private_brand,
     )
 }
@@ -905,7 +906,18 @@ unsafe fn private_method_call_by_storage_name(
     args_len: usize,
     mark: usize,
 ) -> f64 {
-    private_guard_record_access(declaring_class_id, name, 1, false, false, owner, true, mark);
+    private_guard_record_access(
+        declaring_class_id,
+        name,
+        PrivateAccess {
+            kind: 1,
+            is_static: false,
+            is_write: false,
+        },
+        owner,
+        true,
+        mark,
+    );
     let storage = format!("#<perry:private-member:{declaring_class_id}:{name}>");
     crate::object::js_native_call_method(
         receiver,
@@ -916,6 +928,13 @@ unsafe fn private_method_call_by_storage_name(
     )
 }
 
+/// The access the guard admits.
+pub(crate) struct PrivateAccess {
+    pub(crate) kind: u32,
+    pub(crate) is_static: bool,
+    pub(crate) is_write: bool,
+}
+
 /// Kind/op legality and the hint records that follow a successful brand check
 /// (spec order: the brand first, then the operation against the member kind).
 /// Shared by the fast and general paths of `js_private_guard`.
@@ -923,9 +942,11 @@ unsafe fn private_method_call_by_storage_name(
 fn private_guard_record_access(
     declaring_class_id: u32,
     name: &'static str,
-    kind: u32,
-    is_static: bool,
-    is_write: bool,
+    PrivateAccess {
+        kind,
+        is_static,
+        is_write,
+    }: PrivateAccess,
     access_owner: Option<u64>,
     record_hints: bool,
     mark: usize,

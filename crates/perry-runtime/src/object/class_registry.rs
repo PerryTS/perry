@@ -28,11 +28,10 @@ pub use super::class_handles::{
     js_register_fetch_handle_kind_probe, js_register_handle_method_dispatch,
     js_register_handle_own_property_names_dispatch, js_register_handle_property_dispatch,
     js_register_handle_property_set_dispatch, js_register_handle_prototype_dispatch,
-    js_register_http_client_handle_kind_probe, js_register_http_server_handle_kind_probe,
-    js_register_net_socket_handle_probe, js_register_stream_handle_kind_probe,
-    js_register_stream_handle_probe, js_register_tls_handle_kind_probe, net_socket_handle_probe,
-    stream_expando_set, stream_handle_id, stream_handle_kind_probe, stream_handle_probe,
-    tls_handle_kind_probe,
+    js_register_http_server_handle_kind_probe, js_register_net_socket_handle_probe,
+    js_register_stream_handle_kind_probe, js_register_stream_handle_probe,
+    js_register_tls_handle_kind_probe, net_socket_handle_probe, stream_expando_set,
+    stream_handle_id, stream_handle_kind_probe, stream_handle_probe, tls_handle_kind_probe,
 };
 use super::*;
 
@@ -63,7 +62,7 @@ pub use declarations::{
     js_register_class_declaration,
 };
 mod decl_prototype_birth;
-mod dispatch;
+pub(crate) mod dispatch;
 pub(crate) mod evaluation_heritage;
 pub(crate) mod inherited_evaluation;
 pub(crate) use evaluation_heritage::{
@@ -167,21 +166,24 @@ pub use class_meta::{
 pub use class_meta::{
     CLASS_LENGTHS, CLASS_NAMES, class_length_for_id, class_name_for_id, class_ref_inspect_label,
     class_ref_to_string, class_source_for_id, js_compression_stream_new,
-    js_decompression_stream_new, js_register_class_id, js_register_class_length,
-    js_register_class_name, js_register_class_source, js_register_class_source_static,
-    js_text_decoder_stream_new, js_text_encoder_stream_new,
+    js_decompression_stream_new, js_register_class_length, js_register_class_source,
+    js_register_class_source_static, js_text_decoder_stream_new, js_text_encoder_stream_new,
 };
 pub(crate) use class_meta::{
     identify_global_builtin_constructor, report_dispatch_miss,
     text_encoding_stream_new_with_constructor,
 };
+pub(crate) use class_meta::{js_register_class_id, js_register_class_name};
 // ── prototype_methods.rs ────────────────────────────────────────────────────
 #[cfg(test)]
 pub(crate) use prototype_methods::class_prototype_set;
 pub(crate) use prototype_methods::js_class_object_define_static_private;
-pub use prototype_methods::{
-    js_class_register_static_field, js_get_function_prototype_method,
-    js_register_function_prototype_method, js_register_prototype_method,
+#[cfg(test)]
+pub(crate) use prototype_methods::{
+    js_class_register_static_field, js_register_function_prototype_method,
+};
+pub(crate) use prototype_methods::{
+    js_get_function_prototype_method, js_register_prototype_method,
 };
 
 // ── construct.rs / vm_brand.rs ──────────────────────────────────────────────
@@ -191,11 +193,10 @@ pub(crate) use construct::{
     nm_ctor_repl, nm_ctor_stream, nm_ctor_tls, nm_ctor_tty, nm_ctor_vm, nm_ctor_wasi,
     promise_parent_in_chain, unwrap_bound_construct_chain,
 };
-pub use construct::{
-    js_class_value_super_construct_site, js_ctor_return_override, js_new_function_construct,
-    js_new_function_construct_apply, js_new_function_construct_site,
-    js_new_function_construct_with_new_target, js_new_target_value,
+pub(crate) use construct::{
+    js_class_value_super_construct_site, js_new_function_construct_with_new_target,
 };
+pub use construct::{js_ctor_return_override, js_new_function_construct, js_new_target_value};
 pub use function_prototype::js_function_prototype_value_for_read;
 pub(crate) use function_prototype::{
     function_would_have_own_prototype, ordinary_function_prototype_value_for_read,
@@ -217,6 +218,7 @@ pub(crate) use gc_roots::{
 };
 
 // ── registration.rs ─────────────────────────────────────────────────────────
+pub use registration::is_class_id_registered;
 pub(crate) use registration::{
     class_accessor_function_value, class_accessor_function_value_bytes,
     class_accessor_source_func_ptr, class_own_accessor_ptrs_at, class_own_accessor_ptrs_bytes,
@@ -224,16 +226,15 @@ pub(crate) use registration::{
     class_registered_static_accessor_ptrs, class_registered_static_accessor_ptrs_bytes,
     invalidate_class_string_member_order,
 };
-pub use registration::{
-    is_class_id_registered, js_register_class_method_bind_length, js_register_class_static_getter,
-    js_register_class_static_method_bind_length, js_register_class_static_setter,
-    js_register_class_string_member_order,
-};
 #[cfg(test)]
-pub use registration::{
+pub(crate) use registration::{
     js_register_class_getter, js_register_class_method, js_register_class_method_entry,
     js_register_class_method_with_entry, js_register_class_prototype_shape,
     js_register_class_setter,
+};
+#[cfg(test)]
+pub(crate) use registration::{
+    js_register_class_static_getter, js_register_class_string_member_order,
 };
 
 // ── dispatch.rs ─────────────────────────────────────────────────────────────
@@ -243,6 +244,7 @@ pub(crate) use dispatch::{
 };
 
 // ── parent_static.rs ────────────────────────────────────────────────────────
+pub(crate) use parent_static::js_class_static_method_call;
 pub(crate) use parent_static::{
     call_private_static_method_for_owner, call_registered_static_method,
     class_dynamic_static_accessor_descriptor, class_dynamic_static_accessor_descriptor_bytes,
@@ -262,9 +264,13 @@ pub(crate) use parent_static::{
 };
 pub use parent_static::{
     is_class_object_ptr, is_class_object_value, is_registered_class_prototype_object,
-    js_class_static_method_call, js_get_dynamic_parent_value, js_object_mark_class,
+    js_get_dynamic_parent_value, js_object_mark_class, js_register_class_parent,
+    js_register_class_parent_dynamic,
+};
+#[cfg(test)]
+pub(crate) use parent_static::{
     js_register_class_computed_accessor, js_register_class_computed_method,
-    js_register_class_parent, js_register_class_parent_dynamic, js_register_class_static_method,
+    js_register_class_static_method,
 };
 
 /// `PERRY_GC_CENSUS`: the class metadata family (names, vtables, static

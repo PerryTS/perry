@@ -252,7 +252,7 @@ pub enum RestDispatchKind {
 /// Build a JS array from a slice of NaN-boxed f64 values and return it
 /// NaN-boxed as a pointer. Used by the rest-bundling helper below.
 #[inline(always)]
-pub unsafe fn build_rest_array(values: &[f64], arguments_object: bool) -> f64 {
+pub(crate) unsafe fn build_rest_array(values: &[f64], arguments_object: bool) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let value_handles = scope.root_nanbox_f64_slice(values);
     build_rest_array_rooted(&value_handles, arguments_object)
@@ -262,7 +262,7 @@ pub unsafe fn build_rest_array(values: &[f64], arguments_object: bool) -> f64 {
 /// The array allocation and every push can collect, so the values have to be
 /// read out of the handles anyway — a caller that has them keeps one rooting
 /// pass instead of two.
-pub unsafe fn build_rest_array_rooted(
+pub(crate) unsafe fn build_rest_array_rooted(
     values: &[crate::gc::RuntimeHandle<'_>],
     arguments_object: bool,
 ) -> f64 {
@@ -299,7 +299,7 @@ pub unsafe fn build_rest_array_rooted(
 /// `fixed_arity` 0..=15 have exact arms; wider bodies go through the padded
 /// ladder in `wide_call` (#10420).
 #[inline(never)]
-pub unsafe fn dispatch_rest_bundled(
+pub(crate) unsafe fn dispatch_rest_bundled(
     closure: *const ClosureHeader,
     func_ptr: *const u8,
     this: crate::closure::JsThis,
@@ -502,7 +502,7 @@ pub(super) unsafe fn call_native_args_body(
 /// `undefined`. Symptom: `pgTable("users", {})` returned a malformed table
 /// object, breaking every downstream property read.
 #[inline(never)]
-pub unsafe fn dispatch_with_arity(
+pub(crate) unsafe fn dispatch_with_arity(
     closure: *const ClosureHeader,
     func_ptr: *const u8,
     this: crate::closure::JsThis,

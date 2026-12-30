@@ -1,6 +1,7 @@
 //! Compiled class entry and argument extraction from the current evaluation.
 use super::*;
 use crate::codegen_abi::LayoutWord;
+use crate::object::class_registry::dispatch::MethodParams;
 
 /// Fixed-arity captures occupy their compiled parameter slots. The memo names
 /// a data slot, never an environment: refresh the evaluation after allocation,
@@ -125,9 +126,11 @@ pub(super) unsafe fn call_class_object_constructor_entry(
         inst as i64,
         args_ptr,
         args_len,
-        total_params,
-        false,
-        false,
+        MethodParams {
+            param_count: total_params,
+            has_synthetic_arguments: false,
+            has_rest: false,
+        },
         classobj_value,
     )
 }

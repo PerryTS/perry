@@ -13,9 +13,10 @@ use super::*;
 
 use crate::feature_hooks::Hook;
 
+type NameOfFn = fn(&str, &str, &str, &str, bool, bool) -> Option<String>;
 /// `(locale, type, code, style, dialect names, substitute codes)` to the CLDR
 /// name, `None` when the locale data has none.
-static NAME_OF: Hook<fn(&str, &str, &str, &str, bool, bool) -> Option<String>> = Hook::empty();
+static NAME_OF: Hook<NameOfFn> = Hook::empty();
 
 const KEY_DN_FALLBACK: &str = "__dnFallback";
 const KEY_DN_LANG_DISPLAY: &str = "__dnLanguageDisplay";

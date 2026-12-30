@@ -7,7 +7,8 @@ pub(crate) fn attach_wasi_constructor_prototype(constructor_value: f64) {
         .get()
         .map_or((), |run| run(constructor_value))
 }
-static CALL_IMPORT: Hook<fn(f64, &[u8], &[u64], &[u8]) -> Option<i32>> = Hook::empty();
+type CallImportFn = fn(f64, &[u8], &[u64], &[u8]) -> Option<i32>;
+static CALL_IMPORT: Hook<CallImportFn> = Hook::empty();
 pub(crate) fn call_import(
     callback: f64,
     kinds: &[u8],

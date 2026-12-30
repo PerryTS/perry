@@ -118,7 +118,7 @@ pub(crate) fn invalidate_class_string_member_order_bytes(
 /// accessor. Codegen emits this beside the existing dispatch registration;
 /// computed keys record the same metadata after runtime ToPropertyKey.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_register_class_string_member_order(
+pub(crate) unsafe extern "C" fn js_register_class_string_member_order(
     class_id: i64,
     name_ptr: *const u8,
     name_len: i64,
@@ -150,7 +150,7 @@ static KEEP_REGISTER_CLASS_STRING_MEMBER_ORDER: unsafe extern "C" fn(
 /// Unit tests declare a class's methods one at a time (codegen emits one
 /// constant declaration per class, `declarations.rs`).
 #[cfg(test)]
-pub unsafe extern "C" fn js_register_class_method(
+pub(crate) unsafe extern "C" fn js_register_class_method(
     class_id: i64,
     name_ptr: *const u8,
     name_len: i64,
@@ -173,7 +173,7 @@ pub unsafe extern "C" fn js_register_class_method(
 
 /// [`js_register_class_method`] with the method's closure-convention entry.
 #[cfg(test)]
-pub unsafe extern "C" fn js_register_class_method_with_entry(
+pub(crate) unsafe extern "C" fn js_register_class_method_with_entry(
     class_id: i64,
     name_ptr: *const u8,
     name_len: i64,
@@ -203,7 +203,7 @@ pub unsafe extern "C" fn js_register_class_method_with_entry(
 /// Unit tests set a declared method's closure-convention entry after
 /// declaring it.
 #[cfg(test)]
-pub unsafe extern "C" fn js_register_class_method_entry(
+pub(crate) unsafe extern "C" fn js_register_class_method_entry(
     class_id: i64,
     name_ptr: *const u8,
     name_len: i64,
@@ -548,7 +548,7 @@ pub(crate) fn class_accessor_function_value_bytes(
 /// Unit tests declare a class's accessor halves one at a time (codegen emits
 /// one constant declaration per class, `declarations.rs`).
 #[cfg(test)]
-pub unsafe extern "C" fn js_register_class_getter(
+pub(crate) unsafe extern "C" fn js_register_class_getter(
     class_id: i64,
     name_ptr: *const u8,
     name_len: i64,
@@ -567,7 +567,7 @@ pub unsafe extern "C" fn js_register_class_getter(
 /// The setter half of [`js_register_class_getter`]; `spec_length` is the
 /// setter's spec `.length`.
 #[cfg(test)]
-pub unsafe extern "C" fn js_register_class_setter(
+pub(crate) unsafe extern "C" fn js_register_class_setter(
     class_id: i64,
     name_ptr: *const u8,
     name_len: i64,
@@ -595,7 +595,7 @@ pub unsafe extern "C" fn js_register_class_setter(
 /// consults `CLASS_STATIC_ACCESSORS` (`class_static_accessor_getter_value` /
 /// `class_static_accessor_setter_apply`); this populates it.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_register_class_static_getter(
+pub(crate) unsafe extern "C" fn js_register_class_static_getter(
     class_id: i64,
     name_ptr: *const u8,
     name_len: i64,
@@ -606,7 +606,7 @@ pub unsafe extern "C" fn js_register_class_static_getter(
 
 /// Register a `static set name(v)` accessor. See `js_register_class_static_getter`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_register_class_static_setter(
+pub(crate) unsafe extern "C" fn js_register_class_static_setter(
     class_id: i64,
     name_ptr: *const u8,
     name_len: i64,
@@ -638,7 +638,7 @@ static KEEP_REGISTER_STATIC_SETTER: unsafe extern "C" fn(i64, *const u8, i64, i6
 /// Record the spec `.length` (params before the first default/rest) for a class
 /// method or accessor. Codegen emits one call per method at module init.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_register_class_method_bind_length(
+pub(crate) unsafe extern "C" fn js_register_class_method_bind_length(
     class_id: i64,
     name_ptr: *const u8,
     name_len: i64,
@@ -669,7 +669,7 @@ static KEEP_REGISTER_METHOD_BIND_LENGTH: unsafe extern "C" fn(i64, *const u8, i6
 /// Record the spec `.length` for a STATIC method (params before the first
 /// default/rest). Codegen emits one call per static method at module init.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_register_class_static_method_bind_length(
+pub(crate) unsafe extern "C" fn js_register_class_static_method_bind_length(
     class_id: i64,
     name_ptr: *const u8,
     name_len: i64,
