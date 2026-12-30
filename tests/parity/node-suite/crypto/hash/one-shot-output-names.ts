@@ -22,6 +22,13 @@ for (const outputEncoding of [undefined, null, 5, {}]) show("encoding", () => ha
 for (const outputLength of [undefined, 20, -1, 1.5, null, "5"]) show("length", () => hash("sha1", "a", { outputLength }));
 show("both", () => hash("sha1", "a", { outputEncoding: "nope", outputLength: -1 }));
 
+// A name written in the call is checked like one that is computed.
+show("literal unknown", () => hash("sha1", "a", "nope"));
+show("literal empty", () => hash("sha1", "a", ""));
+show("literal HEX", () => hash("sha1", "a", "HEX"));
+show("literal base64", () => hash("sha1", "a", "base64"));
+show("literal buffer", () => hash("sha1", "a", "buffer"));
+
 // The arguments are checked in order, before the algorithm is looked up.
 show("data", () => hash("sha1", 5, "nope"));
 show("algorithm", () => hash("no such digest", "a", "nope"));

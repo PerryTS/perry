@@ -322,7 +322,8 @@ pub extern "C" fn js_util_format(arr_ptr: *const crate::array::ArrayHeader) -> f
                         // Read again: the options can allocate and collect.
                         out.push_str(&format_jsvalue(arg(arg_idx), 0));
                     } else {
-                        out.push_str(&jsvalue_as_owned_string(val));
+                        // Read again: the question above can run a getter.
+                        out.push_str(&jsvalue_as_owned_string(arg(arg_idx)));
                     }
                 }
                 b'd' => {
