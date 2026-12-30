@@ -14,6 +14,7 @@
 
 use super::*;
 use crate::model::SameCopy;
+use crate::solve::own_read::IdxMode;
 
 impl Model {
     /// FORIN-SAMEKEY `Cons::EnumKeyStore`: on the subject (`from: None`) or
@@ -188,7 +189,17 @@ impl Model {
         }
         let v = self.node_l("forin-copy-read");
         self.forin_copy_read.insert((s, t, c.idx), v);
-        self.idx_load_from(s, c.idx, t, v, c.key.shape, c.key.enumerable, false);
+        self.idx_load_from(
+            s,
+            c.idx,
+            t,
+            v,
+            c.key.shape,
+            IdxMode {
+                enumerable: c.key.enumerable,
+                kept: false,
+            },
+        );
         v
     }
 

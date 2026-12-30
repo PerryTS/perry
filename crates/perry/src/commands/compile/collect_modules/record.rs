@@ -922,6 +922,8 @@ fn settings(config: WalkConfig<'_>) -> Digest {
         native_addon_wasm,
         strict_eval,
         checks_stdlib_uses,
+        permissions,
+        host_package_name,
         strict_unimplemented,
         strict_dynamic_import,
         cjs_require_diagnostics,
@@ -936,7 +938,7 @@ fn settings(config: WalkConfig<'_>) -> Digest {
         cross_module_class_accessors: _,
         export_prunes,
     } = config;
-    let parts: [&dyn Debug; 38] = [
+    let parts: [&dyn Debug; 40] = [
         &project_root,
         &entry_canonical,
         &cache_root,
@@ -967,6 +969,8 @@ fn settings(config: WalkConfig<'_>) -> Digest {
         &native_addon_wasm,
         &strict_eval,
         &checks_stdlib_uses,
+        &permissions,
+        &host_package_name,
         &strict_unimplemented,
         &strict_dynamic_import,
         &cjs_require_diagnostics,
@@ -1211,11 +1215,13 @@ mod tests {
             &dir.join("main.ts"),
             ctx,
             &mut HashSet::new(),
-            OutputFormat::Text,
-            None,
-            &perry_hir::ClassIds::sequential(1),
-            false,
-            &VerboseProgress::new(OutputFormat::Text, 0),
+            super::super::WalkMode {
+                format: OutputFormat::Text,
+                target: None,
+                class_ids: &perry_hir::ClassIds::sequential(1),
+                skip_transforms: false,
+                progress: &VerboseProgress::new(OutputFormat::Text, 0),
+            },
             None,
         )
         .unwrap();

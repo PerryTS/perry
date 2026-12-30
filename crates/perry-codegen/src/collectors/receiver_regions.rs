@@ -473,6 +473,13 @@ pub(crate) struct ReceiverDescriptorTable {
     cold_arm_bypass: Vec<usize>,
 }
 
+/// Where a validated array lives.
+pub(crate) struct ArraySlots {
+    pub(crate) rooted_box_slot: String,
+    pub(crate) base_handle_slot: String,
+    pub(crate) source_root: String,
+}
+
 impl ReceiverDescriptorTable {
     /// Lower the descriptor read at `index_get` by the ordinary route (its
     /// slow arm) until the matching `pop_cold_arm_bypass`.
@@ -624,9 +631,11 @@ impl ReceiverDescriptorTable {
     pub(crate) fn materialize_region_validated_array(
         &mut self,
         receiver: u32,
-        rooted_box_slot: String,
-        base_handle_slot: String,
-        source_root: String,
+        ArraySlots {
+            rooted_box_slot,
+            base_handle_slot,
+            source_root,
+        }: ArraySlots,
         kind: ReceiverArrayValidationKind,
         valid_i1: String,
         enders: &[RegionEnder],
@@ -1196,9 +1205,11 @@ impl ReceiverDescriptorTable {
     pub(crate) fn materialize_cold_arm_array(
         &mut self,
         receiver: u32,
-        rooted_box_slot: String,
-        base_handle_slot: String,
-        source_root: String,
+        ArraySlots {
+            rooted_box_slot,
+            base_handle_slot,
+            source_root,
+        }: ArraySlots,
         kind: ReceiverArrayValidationKind,
         valid_slot: String,
         enders: &[RegionEnder],

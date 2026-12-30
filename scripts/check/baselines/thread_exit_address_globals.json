@@ -2048,6 +2048,14 @@
    "hook_file": "crates/perry-stdlib/src/fetch/lifecycle.rs"
   },
   {
+   "file": "crates/perry-runtime/src/tui/ffi.rs",
+   "names": [
+    "GRID"
+   ],
+   "verdict": "no_heap_address",
+   "why": "The TUI cell grid: width, height and two Vec of tui::cell::Cell, which is a char, two Color enums, a Style, a width and an Option<Arc<str>> of the Rust allocator; no field holds an arena address. (The audit goes by type name, and pheap has a Cell too.)"
+  },
+  {
    "file": "crates/perry-runtime/src/object/global_fetch.rs",
    "names": [
     "GLOBAL_FETCH_WITH_OPTIONS"
@@ -3852,23 +3860,6 @@
    ],
    "verdict": "process_global_allocation",
    "why": "Execution-prefix image capture (Linux x86-64, build knob): points to a Box<Baseline> leaked with Box::into_raw in `begin` and never freed (the cut only clears the pointer); Rust global-allocator memory no thread's arena owns. Baseline holds byte copies of data/bss and the main TLS block, their bounds, and table sizes and counters."
-  },
-  {
-   "file": "crates/perry-runtime/src/tui/ffi.rs",
-   "names": [
-    "GRID"
-   ],
-   "verdict": "no_heap_address",
-   "why": "The TUI cell grid: width, height and two Vec<Cell>, where Cell is a char, two Color enums and a u8 Style; no field holds an address."
-  },
-  {
-   "file": "crates/perry-runtime/src/value/addr_class/image_checks.rs",
-   "names": [
-    "IMAGE",
-    "COUNTERFEIT_DATA"
-   ],
-   "verdict": "no_heap_address",
-   "why": "Test and wasm-image-selftest builds only: immutable string-literal images (GcHeader, StringHeader, eight literal bytes, hash 0) built by the const fn literal_image; scalar headers and bytes in static data, never an arena address."
   },
   {
    "file": "crates/perry-runtime/src/object/global_fetch.rs",

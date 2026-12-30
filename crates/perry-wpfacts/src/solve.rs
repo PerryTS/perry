@@ -36,7 +36,7 @@ pub(crate) use range_inputs::{grow_crange, grow_range, grow_rule_range};
 
 use crate::builtins;
 
-pub(crate) mod call_and_construct;
+mod call_and_construct;
 mod native_value;
 pub(crate) mod own_descs;
 mod reflect_construct;

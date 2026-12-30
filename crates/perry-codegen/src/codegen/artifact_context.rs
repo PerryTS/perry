@@ -68,7 +68,7 @@ pub(super) struct ModuleArtifactsCtx<'a> {
     pub trusted_box_closures: &'a HashMap<u32, super::closure_collect::TrustedBoxClosure>,
     pub versioned_loop_callbacks: &'a HashSet<u32>,
     pub closures: &'a [(perry_hir::types::FuncId, perry_hir::Expr)],
-    pub class_keys_init_data: &'a [(String, String, u32, Vec<u64>, Vec<u64>)],
+    pub class_keys_init_data: &'a [super::static_shape_ids::ClassKeysInit],
     /// Keys global to `(class id, packed GcHeader word)` for inline `new`.
     pub class_header_image_inits: &'a HashMap<String, (u32, u64, u32)>,
     pub imported_class_stubs: &'a [perry_hir::Class],

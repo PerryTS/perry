@@ -8,6 +8,7 @@
 
 use super::*;
 use crate::expr::index_get::arguments_rep;
+use crate::expr::property_get::byte_length::LengthGuardExits;
 
 use anyhow::Result;
 use perry_hir::Expr;
@@ -971,8 +972,10 @@ pub(crate) fn lower_property_site_tail(
             &handle,
             &gc_type,
             &not_forwarded,
-            &load_label,
-            &probe_label,
+            LengthGuardExits {
+                fast_label: &load_label,
+                slow_label: &probe_label,
+            },
             "pget",
             false,
         );

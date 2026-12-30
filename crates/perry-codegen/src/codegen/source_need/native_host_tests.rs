@@ -17,19 +17,16 @@ fn native_browser_keeps_source_observed_through_the_realm() {
         let path = "entry.js";
         let parsed = perry_parser::parse_typescript(source, path).unwrap();
         perry_hir::set_current_module_source(source.to_owned());
-        let lowered = perry_hir::lower_module_full_with_browser_context(
+        let lowered = perry_hir::lower_module_full(
             &parsed,
             path,
             path,
             1,
-            None,
-            None,
-            None,
-            true,
-            false,
-            &[],
-            false,
-            Some(goal),
+            perry_hir::LowerOptions {
+                is_entry_module: true,
+                browser_code_type: Some(goal),
+                ..perry_hir::LowerOptions::default()
+            },
         );
         perry_hir::clear_current_module_source();
         let module = lowered.unwrap().0;

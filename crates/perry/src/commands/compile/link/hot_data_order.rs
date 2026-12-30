@@ -408,7 +408,8 @@ mod tests {
     /// The vectors `scripts/build/hot_data_order.py selftest` checks too.
     #[test]
     fn keys_name_the_symbol_or_digest_an_unnamed_constant() {
-        let cases: &[(&str, &[u8], u64, Vec<Reloc>, Option<&str>)] = &[
+        type Case<'a> = (&'a str, &'a [u8], u64, Vec<Reloc>, Option<&'a str>);
+        let cases: &[Case<'_>] = &[
             (
                 ".rodata._RNvNtNtCsXbwMRDrjNy_13perry_runtime2gc5types18GC_TYPE_INFO",
                 b"",

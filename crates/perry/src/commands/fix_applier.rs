@@ -143,7 +143,6 @@ fn should_apply(fix_confidence: Confidence, min_confidence: Confidence) -> bool 
     match min_confidence {
         Confidence::High => fix_confidence == Confidence::High,
         Confidence::Medium => matches!(fix_confidence, Confidence::High | Confidence::Medium),
-        Confidence::Low => true,
     }
 }
 
@@ -158,7 +157,7 @@ fn apply_edits_to_string(source: &str, edits: &[TextEdit]) -> String {
 
     // Sort edits by start position in reverse order
     let mut sorted_edits: Vec<&TextEdit> = edits.iter().collect();
-    sorted_edits.sort_by(|a, b| b.start.cmp(&a.start));
+    sorted_edits.sort_by_key(|a| std::cmp::Reverse(a.start));
 
     for edit in sorted_edits {
         // SWC BytePos starts at 1, so we need to subtract 1 for 0-indexed string slicing
@@ -298,14 +297,8 @@ mod tests {
     fn test_confidence_filtering() {
         assert!(should_apply(Confidence::High, Confidence::High));
         assert!(!should_apply(Confidence::Medium, Confidence::High));
-        assert!(!should_apply(Confidence::Low, Confidence::High));
 
         assert!(should_apply(Confidence::High, Confidence::Medium));
         assert!(should_apply(Confidence::Medium, Confidence::Medium));
-        assert!(!should_apply(Confidence::Low, Confidence::Medium));
-
-        assert!(should_apply(Confidence::High, Confidence::Low));
-        assert!(should_apply(Confidence::Medium, Confidence::Low));
-        assert!(should_apply(Confidence::Low, Confidence::Low));
     }
 }

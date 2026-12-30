@@ -265,6 +265,11 @@ impl Model {
                     if !self.accessors.contains_key(&(t, key)) {
                         builtins::note_global_holder(self, t);
                     }
+                    if let Some(&tm) = self.literal_accessors.get(&(from, key, setter))
+                        && matches!(self.toks[t as usize], TokKind::Obj(x, _) if x == tm)
+                    {
+                        self.born_accessors.insert((t, key, setter));
+                    }
                     let entry = self.accessors.entry((t, key)).or_default();
                     let list = if setter { &mut entry.1 } else { &mut entry.0 };
                     if list.contains(&f) {

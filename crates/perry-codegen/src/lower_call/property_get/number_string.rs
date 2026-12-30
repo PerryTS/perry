@@ -213,7 +213,7 @@ fn lower_receiver_and_argument<'a>(
     let inert = args
         .iter()
         .all(|a| crate::lower_call::dataview_intrinsic::inert_operand(ctx, a));
-    let check: Option<&mut dyn FnMut(&mut FnCtx<'_>, &str)> =
+    let check: crate::lower_call::OperandCheck<'_> =
         if inert { None } else { Some(&mut nullish_test) };
     crate::lower_call::lower_operands_rooted_checked(ctx, object, args, check)
 }

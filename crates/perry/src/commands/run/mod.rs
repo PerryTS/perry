@@ -35,10 +35,11 @@ pub use metadata::{
     build_device_credentials, find_project_root, read_app_metadata, read_perry_toml_ios,
 };
 pub use remote::{copy_dir_recursive, remote_build_and_launch};
+#[cfg(any(feature = "mobile-cli", feature = "publish-cli"))]
 pub use resign::{
-    create_dev_profile_via_api, read_ios_app_group_from_toml,
-    read_ios_push_notifications_from_toml, resign_for_development, try_sign_existing_dev_profile,
+    create_dev_profile_via_api, read_ios_app_group_from_toml, read_ios_push_notifications_from_toml,
 };
+pub use resign::{resign_for_development, try_sign_existing_dev_profile};
 
 #[derive(Args, Debug)]
 #[command(after_help = "\
@@ -241,6 +242,10 @@ pub fn run(
 
     // Local compile path
     let compile_args = CompileArgs {
+        compiler: Default::default(),
+        checks: Default::default(),
+        speed: Default::default(),
+        native_host: Default::default(),
         define: Vec::new(),
         source_root: None,
         source_root_target: None,
@@ -252,9 +257,7 @@ pub fn run(
             None => PathBuf::from(&app_name),
         }),
         keep_intermediates: false,
-        print_hir: false,
         emit_intents: None,
-        emit_types: None,
         intents_format: Default::default(),
         no_link: false,
         no_codegen: false,
@@ -266,16 +269,6 @@ pub fn run(
         app_bundle_id: Some(bundle_id),
         output_type: "executable".to_string(),
         unloadable_image: false,
-        native_class_id_start: None,
-        native_browser_code_type: None,
-        host_surface: Vec::new(),
-        native_class_id_limit: None,
-        native_class_id_receipt: None,
-        native_dynamic_layouts: false,
-        native_layout_worker_rows: 0,
-        native_layout_worker_families: 0,
-        native_layout_bands: None,
-        native_worker_image: false,
         bundle_extensions: None,
         embed: Vec::new(),
         sea: false,
@@ -292,38 +285,12 @@ pub fn run(
         minimal_stdlib: false,
         no_auto_optimize: false,
         debug_symbols: false,
-        native_debug: false,
-        native_sanitize: None,
         debug: false,
-        report_size: false,
-        record_function_order: false,
-        function_order: None,
-        function_source: None,
         no_cache: false,
         // `perry run` has no `--cache-dir` flag; the resolver still honors
         // `PERRY_CACHE_DIR` / perry.toml `[perry] cacheDir` / package.json
         // `perry.cacheDir`.
         cache_dir: None,
-        fast_math: false,
-        facts: None,
-        facts_budget: None,
-        facts_memory: None,
-        facts_stop_at: None,
-        facts_list_unknown: false,
-        allow_computed_proto_writes: false,
-        allow_computed_builtin_writes: false,
-        fp_contract: None,
-        verify_native_regions: false,
-        disable_buffer_fast_path: false,
-        explain_lowering: false,
-        typed_feedback_profile: None,
-        typed_feedback_sites: None,
-        opt_report: None,
-        emit_attest: false,
-        emit_sandbox: false,
-        lockdown: false,
-        strict_dynamic_import: false,
-        strict_unimplemented: false,
         min_windows_version: "10".to_string(),
         windows_subsystem: "auto".to_string(),
         // Phase 2 v7: harmonyos signing flags. `perry run` is for local
@@ -335,8 +302,6 @@ pub fn run(
         harmonyos_profile: None,
         harmonyos_key_alias: None,
         skip_swift_build: false,
-        trace: None,
-        focus: None,
     };
 
     let result = super::compile::run(compile_args, format, use_color, verbose)?;
@@ -346,7 +311,7 @@ pub fn run(
     if matches!(target.as_deref(), Some("ios") | Some("visionos"))
         && let Some(udid) = device_udid.as_deref()
     {
-        let config = super::publish::load_config();
+        let config = super::saved_config::load_config();
         resign_for_development(&result.output_path, &config, udid, format)?;
     }
 

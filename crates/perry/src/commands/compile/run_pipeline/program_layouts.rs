@@ -151,7 +151,7 @@ pub(super) fn compute(
                 .iter()
                 .map(|(path, m)| (path.to_str().expect("module path"), m)),
             args.output_type == "executable",
-            !args.native_dynamic_layouts,
+            !args.native_host.native_dynamic_layouts,
             &layout_reexports,
             &facts_late,
             &census,

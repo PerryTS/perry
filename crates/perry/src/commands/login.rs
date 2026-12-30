@@ -16,12 +16,8 @@ pub struct LoginArgs {
     pub server: Option<String>,
 }
 
-// #854: deserialized OAuth start response; `ok` is part of the wire shape
-// but the client only consumes `authorize_url`.
-#[allow(dead_code)]
 #[derive(Deserialize)]
 struct StartResponse {
-    ok: bool,
     authorize_url: String,
 }
 
@@ -40,7 +36,7 @@ pub fn run(args: LoginArgs, format: OutputFormat, _use_color: bool) -> Result<()
     let server_url = args.server.as_deref().unwrap_or("https://app.perryts.com");
 
     // Check if already logged in
-    let saved = super::publish::load_config();
+    let saved = super::saved_config::load_config();
     if let Some(ref token) = saved.api_token {
         if let Some(ref username) = saved.github_username {
             if let OutputFormat::Text = format {
@@ -166,10 +162,10 @@ pub fn run(args: LoginArgs, format: OutputFormat, _use_color: bool) -> Result<()
             let tier = poll.tier.unwrap_or_else(|| "free".to_string());
 
             // Save to config
-            let mut config = super::publish::load_config();
+            let mut config = super::saved_config::load_config();
             config.api_token = Some(api_token);
             config.github_username = Some(github_username.clone());
-            super::publish::save_config(&config).ok();
+            super::saved_config::save_config(&config).ok();
 
             if let OutputFormat::Text = format {
                 println!(" {}", style("done").green());

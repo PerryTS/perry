@@ -29,6 +29,7 @@ fn native_instance_own_property_read_write_index_and_method() {
     let dir = tempfile::tempdir().expect("tempdir");
     let stdout = compile_and_run(
         dir.path(),
+        &[],
         r#"
 import { Readable } from "stream";
 
@@ -113,6 +114,7 @@ fn native_instance_own_property_non_stream_modules() {
     let dir = tempfile::tempdir().expect("tempdir");
     let stdout = compile_and_run(
         dir.path(),
+        &[],
         r#"
 // ── Blob (module=blob, class=Blob) ──
 const b: any = new Blob(["hello"]);

@@ -78,9 +78,9 @@ impl Body<'_> {
         let index = self.expr(index, Use::Exact)?;
         let index = self.keep(index, out);
         let length = Typed::int(length, Range::U32);
-        let exact = index.clone().to_double();
+        let exact = index.clone().into_double();
         let whole = Value::Intrinsic(Intrinsic::Trunc, Machine::F64, vec![exact.clone()]);
-        let limit = length.to_double();
+        let limit = length.into_double();
         let is_inside = [
             number::compare(Compare::FLt, exact.clone(), limit.clone()),
             number::compare(Compare::FEq, exact.clone(), whole),
@@ -92,7 +92,7 @@ impl Body<'_> {
         );
         self.require(is_inside, Problem::Index(exact, limit), out);
         Ok(match index.kind {
-            Kind::Float => index.as_kind(Kind::Int(Range::new(-1, number::EXACT))),
+            Kind::Float => index.into_kind(Kind::Int(Range::new(-1, number::EXACT))),
             _ => index.to(Machine::I64),
         })
     }
@@ -110,7 +110,7 @@ impl Body<'_> {
             return value;
         }
         let value = self.keep(value, out);
-        let exact = value.clone().to_double();
+        let exact = value.clone().into_double();
         let and = |a: Value, b: Value| number::binary(Op::And, a, b);
         let test = match (value.kind, limits) {
             (Kind::Int(_) | Kind::Big(_), Some(limits)) => {
@@ -157,7 +157,7 @@ impl Body<'_> {
             Kind::Int(known)
         };
         Typed {
-            value: value.as_kind(kind),
+            value: value.into_kind(kind),
             kind,
         }
     }
@@ -221,7 +221,7 @@ impl Body<'_> {
         let is_zero = number::compare(Compare::Eq, a, Value::Int(Machine::I64, 0));
         let yes = Value::Int(Machine::I1, 1);
         let fits = Value::If(Box::new(is_zero), Box::new(yes), Box::new(is_same));
-        let about = number::binary(Op::FMul, left.to_double(), right.to_double());
+        let about = number::binary(Op::FMul, left.into_double(), right.into_double());
         self.require(fits, Problem::Fits(about, Scalar::U64), out);
         Ok(Some(low))
     }

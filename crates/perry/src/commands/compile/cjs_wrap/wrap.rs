@@ -341,13 +341,12 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_body_offset(
     wrap_commonjs_with_addon_paths(
         source,
         source_path,
-        target,
-        is_entry_module,
-        compile_packages.map(RequirePackages::from),
-        None,
-        None,
-        false,
-        BranchDefines::default(),
+        WrapOptions {
+            target,
+            is_entry_module,
+            compile_packages: compile_packages.map(RequirePackages::from),
+            ..Default::default()
+        },
         &mut Vec::new(),
         None,
     )
@@ -360,27 +359,19 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_body_offset(
 pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     source: &str,
     source_path: &Path,
-    target: Option<&str>,
-    is_entry_module: bool,
-    compile_packages: Option<RequirePackages<'_>>,
-    native_addon_paths: Option<&std::collections::BTreeMap<PathBuf, String>>,
-    demanded_exports: Option<&std::collections::BTreeSet<String>>,
-    closed_program: bool,
-    defines: BranchDefines<'_>,
+    options: WrapOptions<'_>,
     messages: &mut Vec<String>,
     mut computed_require_warnings: Option<&mut Vec<String>>,
 ) -> (String, Option<usize>) {
+    let WrapOptions { closed_program, .. } = options;
     let wrap = |closed_program, messages: &mut Vec<String>, warnings: Option<&mut Vec<String>>| {
         wrap_form(
             source,
             source_path,
-            target,
-            is_entry_module,
-            compile_packages,
-            native_addon_paths,
-            demanded_exports,
-            closed_program,
-            defines,
+            WrapOptions {
+                closed_program,
+                ..options
+            },
             messages,
             warnings,
         )
@@ -481,22 +472,40 @@ fn first_free_import_number(source: &str, names: &[String], count: usize) -> usi
     first
 }
 
+/// How a CommonJS module is wrapped. The default is a library module of an open
+/// program.
+#[derive(Clone, Copy, Default)]
+pub(in crate::commands::compile) struct WrapOptions<'a> {
+    pub(in crate::commands::compile) target: Option<&'a str>,
+    pub(in crate::commands::compile) is_entry_module: bool,
+    pub(in crate::commands::compile) compile_packages: Option<RequirePackages<'a>>,
+    pub(in crate::commands::compile) native_addon_paths:
+        Option<&'a std::collections::BTreeMap<PathBuf, String>>,
+    pub(in crate::commands::compile) demanded_exports:
+        Option<&'a std::collections::BTreeSet<String>>,
+    pub(in crate::commands::compile) closed_program: bool,
+    pub(in crate::commands::compile) defines: BranchDefines<'a>,
+}
+
 /// [`wrap_commonjs_with_addon_paths`] in one form: flat when
 /// `closed_program` and the module is eligible (E1, E2), else the factory.
 /// `None`: the flat form's body collides with its module scope (E3).
 fn wrap_form(
     source: &str,
     source_path: &Path,
-    target: Option<&str>,
-    is_entry_module: bool,
-    compile_packages: Option<RequirePackages<'_>>,
-    native_addon_paths: Option<&std::collections::BTreeMap<PathBuf, String>>,
-    demanded_exports: Option<&std::collections::BTreeSet<String>>,
-    closed_program: bool,
-    defines: BranchDefines<'_>,
+    options: WrapOptions<'_>,
     messages: &mut Vec<String>,
     computed_require_warnings: Option<&mut Vec<String>>,
 ) -> Option<(String, Option<usize>)> {
+    let WrapOptions {
+        target,
+        is_entry_module,
+        compile_packages,
+        native_addon_paths,
+        demanded_exports,
+        closed_program,
+        defines,
+    } = options;
     // Equal-length compiler-owned aliases preserve source offsets and class
     // identities while carrying the original strictness through both wraps.
     let create_require = if super::strictness::has_strict_directive(source, source_path) {
@@ -1096,6 +1105,8 @@ fn wrap_form(
     );
 
     let uses_deferred_helper = std::cell::Cell::new(false);
+    let warns_of_cycle = std::cell::Cell::new(false);
+    let cycle_reads = cycle_warnings::names_read(source, source_path, &cyclic_specs);
     // An UNRESOLVABLE specifier (`require('@opentelemetry/api')` with only
     // Next's vendored copy on disk) leaves its hoisted import binding as the
     // boolean TRUE sentinel at runtime. Node throws MODULE_NOT_FOUND at the
@@ -1163,10 +1174,11 @@ fn wrap_form(
                         // read before they exist (#10178), in the shared helper.
                         let missing = if cyclic_specs.contains(spec) {
                             let names =
-                                cyclic_missing_property_names(source, source_path, spec, target);
+                                cycle_reads.get(spec).cloned().unwrap_or_default();
                             if names.is_empty() {
                                 String::new()
                             } else {
+                                warns_of_cycle.set(true);
                                 format!(
                                     ", {}",
                                     serde_json::to_string(&names)
@@ -1331,15 +1343,8 @@ fn wrap_form(
             required = fallback();
             if (ofDefault) required = required.default;
         }
-        if (missing !== undefined && childBefore && childBefore.loaded === false && required != null && (typeof required === 'object' || typeof required === 'function')) {
-            // #10178: this scan only nominates possible misses. __export helpers
-            // and class statics can already be present on a replacement
-            // module.exports. Check the returned value without invoking the
-            // exported getter.
-            for (let i = 0; i < missing.length; i++) {
-                const property = missing[i];
-                if (!(property in required)) globalThis.process?.emitWarning?.("Accessing non-existent property '" + property + "' of module exports inside circular dependency");
-            }
+        if (missing !== undefined && childBefore && childBefore.loaded === false) {
+            __perry_cjs_warn_missing(required, missing);
         }
         __perry_cjs_link(module, __perry_cjs_c[path]);
         return required;
@@ -1973,10 +1978,10 @@ fn wrap_form(
             continue;
         }
         let path = format!("{:?}", perry_hir::source_remap::baked_path_of(target));
-        // #10178: a cyclic target still initialising reports the properties
-        // the cycle can read before they exist.
+        // #10178: an unfinished target reports the properties the cycle
+        // reads before they exist.
         let names = if cyclic_specs.contains(spec) {
-            cyclic_missing_property_names(source, source_path, spec, target)
+            cycle_reads.get(spec).cloned().unwrap_or_default()
         } else {
             Vec::new()
         };
@@ -1984,8 +1989,9 @@ fn wrap_form(
             if names.is_empty() {
                 String::new()
             } else {
+                warns_of_cycle.set(true);
                 format!(
-                    "if ({record}.loaded === false) {{ const required = {record}.exports; if (required != null && (typeof required === 'object' || typeof required === 'function')) for (const property of {}) if (!(property in required)) globalThis.process?.emitWarning?.(\"Accessing non-existent property '\" + property + \"' of module exports inside circular dependency\"); }} ",
+                    "if ({record}.loaded === false) __perry_cjs_warn_missing({record}.exports, {}); ",
                     serde_json::to_string(&names).expect("property names are JSON encodable")
                 )
             }
@@ -2061,6 +2067,9 @@ function __perry_require_static_{i}() {{
 }}
 "#
         );
+    }
+    if warns_of_cycle.get() {
+        cjs_link_decls.push_str(cycle_warnings::HELPER);
     }
     // Hoisted require helpers capture private factory cells whose entry value
     // is undefined. Lexical TDZ preallocations would block factory outlining.
@@ -2337,76 +2346,6 @@ fn parent_sensitive_require_specs(
         })
         .cloned()
         .collect()
-}
-
-fn cyclic_missing_property_names(
-    source: &str,
-    source_path: &Path,
-    specifier: &str,
-    target_path: &Path,
-) -> Vec<String> {
-    let aliases: Vec<String> = extract_require_aliases_with_ranges(source)
-        .into_iter()
-        .filter(|(_, required, _)| required == specifier)
-        .map(|(alias, _, _)| alias)
-        .collect();
-    if aliases.is_empty() {
-        return Vec::new();
-    }
-    let Ok(target_source) = reads::read_to_string(target_path) else {
-        return Vec::new();
-    };
-    let cycle_at = extract_require_specifiers(&target_source)
-        .into_iter()
-        .filter(|required| {
-            super::super::resolve::resolve_relative_require_path(required, target_path).is_some_and(
-                |resolved| {
-                    resolved.ask_canonicalize().unwrap_or(resolved)
-                        == source_path
-                            .ask_canonicalize()
-                            .unwrap_or_else(|_| source_path.to_path_buf())
-                },
-            )
-        })
-        .filter_map(|required| {
-            let single = format!("require('{required}')");
-            let double = format!("require(\"{required}\")");
-            target_source
-                .find(&single)
-                .or_else(|| target_source.find(&double))
-        })
-        .min()
-        .unwrap_or(target_source.len());
-    let assigned_before = perry_perex::tooling::Regex::new(
-        r#"(?:^|[^A-Za-z0-9_$])(?:exports|module\.exports)\.([A-Za-z_$][A-Za-z0-9_$]*)\s*="#,
-    )
-    .expect("CJS export assignment regex")
-    .captures_iter(&target_source[..cycle_at])
-    .filter_map(|capture| capture.get(1).map(|name| name.as_str().to_string()))
-    .collect::<std::collections::HashSet<_>>();
-    let masked_source = super::detect::strip_comments_and_strings(source);
-    let mut candidate_sites = Vec::new();
-    for alias in aliases {
-        let access = perry_perex::tooling::Regex::new(&format!(
-            r#"(?:^|[^A-Za-z0-9_$]){}\.([A-Za-z_$][A-Za-z0-9_$]*)"#,
-            perry_perex::tooling::escape(&alias)
-        ))
-        .expect("CJS cyclic alias access regex");
-        for capture in access.captures_iter(&masked_source) {
-            if let Some(property) = capture.get(1).map(|name| name.as_str())
-                && !assigned_before.contains(property)
-            {
-                candidate_sites.push((capture.get(0).unwrap().start(), property.to_string()));
-            }
-        }
-    }
-    let offsets: Vec<usize> = candidate_sites.iter().map(|(offset, _)| *offset).collect();
-    let deferred = super::extract_requires::deferred_function_sites(&masked_source, &offsets);
-    let missing: std::collections::BTreeSet<String> = candidate_sites
-        .into_iter()
-        .filter_map(|(offset, property)| (!deferred.contains(&offset)).then_some(property))
-        .collect();
-    missing.into_iter().collect()
 }
 
 fn require_graph_reaches(

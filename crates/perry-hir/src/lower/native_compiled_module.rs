@@ -167,7 +167,7 @@ mod tests {
     use crate::ir::{Module, Stmt};
     fn lowered(source: &str, path: &str) -> Module {
         let ast = perry_parser::parse_typescript(source, path).unwrap();
-        crate::lower_module_full(&ast, "facts", path, 41, None, None, None, false, false)
+        crate::lower_module_full(&ast, "facts", path, 41, crate::LowerOptions::default())
             .unwrap()
             .0
     }

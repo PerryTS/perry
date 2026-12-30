@@ -129,7 +129,8 @@ impl FileState {
     }
 }
 
-type CachedObject = (PathBuf, Vec<String>, Vec<(u32, perry_codegen::BirthShape)>);
+pub(in super::super) type CachedObject =
+    (PathBuf, Vec<String>, Vec<(u32, perry_codegen::BirthShape)>);
 
 impl ObjectCache {
     pub(super) fn told_path_for(&self, key: u64) -> Option<PathBuf> {

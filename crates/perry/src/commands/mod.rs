@@ -7,6 +7,7 @@
 #[cfg(feature = "mobile-cli")]
 pub mod appstore;
 pub mod attest;
+#[cfg(any(feature = "audit-cli", feature = "publish-cli"))]
 pub mod audit;
 pub mod cache;
 mod cargo_paths;
@@ -20,6 +21,7 @@ pub mod explain;
 pub mod fix_applier;
 pub mod fixer;
 pub mod harmonyos_hap;
+pub mod hub_license;
 pub mod i18n;
 pub mod init;
 pub mod install;
@@ -30,6 +32,7 @@ pub mod lower_diagnostic;
 pub mod native;
 pub mod perry_lock;
 pub(crate) mod progress;
+#[cfg(feature = "publish-cli")]
 pub mod publish;
 pub mod run;
 // #506 MVP is macOS-only (sandbox-exec profiles); the seccomp and AppContainer
@@ -38,10 +41,13 @@ pub mod run;
 #[cfg(target_os = "macos")]
 pub mod sandbox_profile;
 pub mod sanitize;
+pub mod saved_config;
+#[cfg(any(feature = "mobile-cli", feature = "publish-cli"))]
 pub mod setup;
 mod sidecar;
 pub mod stdlib_features;
 pub mod stdlib_installs;
+pub mod tarball;
 pub mod target;
 pub mod typecheck;
 pub mod types;

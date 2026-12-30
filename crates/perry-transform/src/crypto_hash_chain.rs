@@ -647,11 +647,7 @@ fn allowed_refs(expr: &Expr, id: LocalId, discarded: bool) -> usize {
     let root_is_id = |recv: &Expr| matches!(peel_updates(recv), Expr::LocalGet(l) if *l == id);
     let chain_args_refs = |mut e: &Expr, n: &mut usize| {
         // Walk the receiver chain down to the root, counting refs in args.
-        loop {
-            let (Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. }) = e
-            else {
-                break;
-            };
+        while let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = e {
             for a in args {
                 *n += allowed_refs(a, id, false);
             }
@@ -992,7 +988,7 @@ impl Rewriter<'_> {
         }
     }
 
-    fn block(&mut self, stmts: &mut Vec<Stmt>) {
+    fn block(&mut self, stmts: &mut [Stmt]) {
         for s in stmts.iter_mut() {
             self.stmt(s);
         }

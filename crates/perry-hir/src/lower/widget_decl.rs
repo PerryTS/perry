@@ -1076,12 +1076,8 @@ fn parse_foreach_node(args: &[ast::ExprOrSpread]) -> Option<WidgetNode> {
         _ => return None,
     };
 
-    let item_param = if let Some(param) = arrow.params.first() {
-        if let ast::Pat::Ident(ident) = param {
-            ident.id.sym.to_string()
-        } else {
-            "item".to_string()
-        }
+    let item_param = if let Some(ast::Pat::Ident(ident)) = arrow.params.first() {
+        ident.id.sym.to_string()
     } else {
         "item".to_string()
     };

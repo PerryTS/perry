@@ -68,6 +68,7 @@
 mod bounded_counter;
 pub(crate) mod numeric_callbacks;
 
+use crate::stmt::loops::counter_bound::CountedLoop;
 use std::collections::{BTreeSet, HashSet};
 
 use anyhow::Result;
@@ -462,6 +463,15 @@ fn produces_number(ctx: &FnCtx<'_>, expr: &Expr, numbers: &BTreeSet<u32>) -> boo
     }
 }
 
+type AdmittedLocals = (
+    Vec<u32>,
+    Vec<u32>,
+    Vec<numeric_callbacks::Plan>,
+    Vec<u32>,
+    Vec<u32>,
+    Vec<u32>,
+);
+
 /// The admitted locals, or `None` when the loop is not this tier's.
 fn match_number_locals(
     ctx: &FnCtx<'_>,
@@ -469,14 +479,7 @@ fn match_number_locals(
     condition: Option<&Expr>,
     update: Option<&Expr>,
     body: &[Stmt],
-) -> Option<(
-    Vec<u32>,
-    Vec<u32>,
-    Vec<numeric_callbacks::Plan>,
-    Vec<u32>,
-    Vec<u32>,
-    Vec<u32>,
-)> {
+) -> Option<AdmittedLocals> {
     if !ctx.pending_labels.is_empty() || ctx.try_depth != 0 || ctx.is_async_fn {
         return None;
     }
@@ -664,11 +667,13 @@ pub(super) fn lower(
     let int_guard = if let Some(plan) = &int_plan {
         let guard = super::loops::emit_guarded_i32_bound(
             ctx,
-            plan.counter,
-            plan.bound,
-            perry_hir::CompareOp::Lt,
-            update,
-            body,
+            CountedLoop {
+                counter_id: plan.counter,
+                bound_id: plan.bound,
+                op: perry_hir::CompareOp::Lt,
+                update,
+                body,
+            },
             "for.number_locals",
             Some(plan.extra_increments),
         )

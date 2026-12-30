@@ -2,6 +2,7 @@
 //! known per-function symbol, with clamp-pattern intrinsification and
 //! rest-parameter bundling.
 
+use crate::expr::record_value::ValueRecord;
 use anyhow::Result;
 use perry_hir::Expr;
 
@@ -98,9 +99,7 @@ fn try_emit_spec_static_call(
                 let Expr::LocalGet(id) = arg else {
                     return None;
                 };
-                let Some(binding) = ctx.spec_ta_bindings.get(id) else {
-                    return None;
-                };
+                let binding = ctx.spec_ta_bindings.get(id)?;
                 if binding.kind != *kind
                     || binding.const_len != *const_len
                     || !ctx.spec_ta_ready.contains(id)
@@ -265,26 +264,28 @@ fn try_emit_spec_static_call(
             None,
             "spec_abi_checked_call",
             &LoweredValue::js_value(result.clone()),
-            None,
-            None,
-            None,
-            false,
-            false,
-            vec![
-                format!("spec_call=checked; symbol={spec_name}; boxed_fallback={fname}"),
-                format!("tuple={}", tuple_note.join(",")),
-                format!("range_checked_slots={range_checked:?}"),
-                format!(
-                    "descriptor_checked_slots={:?}",
-                    plan.guards
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(i, guard)| {
-                            (check_descriptors && guard.is_some()).then_some(i)
-                        })
-                        .collect::<Vec<_>>()
-                ),
-            ],
+            ValueRecord {
+                bounds_state: None,
+                alias_state: None,
+                materialization_reason: None,
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: vec![
+                    format!("spec_call=checked; symbol={spec_name}; boxed_fallback={fname}"),
+                    format!("tuple={}", tuple_note.join(",")),
+                    format!("range_checked_slots={range_checked:?}"),
+                    format!(
+                        "descriptor_checked_slots={:?}",
+                        plan.guards
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, guard)| {
+                                (check_descriptors && guard.is_some()).then_some(i)
+                            })
+                            .collect::<Vec<_>>()
+                    ),
+                ],
+            },
         );
         return Some(result);
     }
@@ -301,15 +302,17 @@ fn try_emit_spec_static_call(
         None,
         "spec_abi_static_call",
         &LoweredValue::js_value(result.clone()),
-        None,
-        None,
-        None,
-        false,
-        false,
-        vec![
-            format!("spec_call=static; symbol={spec_name}"),
-            format!("tuple={}", tuple_note.join(",")),
-        ],
+        ValueRecord {
+            bounds_state: None,
+            alias_state: None,
+            materialization_reason: None,
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![
+                format!("spec_call=static; symbol={spec_name}"),
+                format!("tuple={}", tuple_note.join(",")),
+            ],
+        },
     );
     Some(result)
 }
@@ -856,9 +859,7 @@ fn typed_signature_note(
 ) -> String {
     let first = reps.first().map(|rep| rep.label()).unwrap_or("void");
     let first = if closure_arg { "i64 closure" } else { first };
-    if reps.is_empty() {
-        format!("typed_signature={ret}({first})->{ret}")
-    } else if reps.len() == 1 && !closure_arg {
+    if reps.is_empty() || (reps.len() == 1 && !closure_arg) {
         format!("typed_signature={ret}({first})->{ret}")
     } else {
         format!("typed_signature={ret}({first}, ...)->{ret}")
@@ -1191,15 +1192,17 @@ pub fn try_lower_func_ref_call(
             None,
             "typed_f64_func_ref_call",
             &LoweredValue::f64(result.clone()),
-            None,
-            None,
-            None,
-            false,
-            false,
-            vec![
-                format!("typed_clone={typed_name}; generic_body={generic_body_name}"),
-                typed_signature_note("f64", &reps, false),
-            ],
+            ValueRecord {
+                bounds_state: None,
+                alias_state: None,
+                materialization_reason: None,
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: vec![
+                    format!("typed_clone={typed_name}; generic_body={generic_body_name}"),
+                    typed_signature_note("f64", &reps, false),
+                ],
+            },
         );
         result
     } else if let Some(reps) = typed_i32_call_param_reps {
@@ -1266,16 +1269,18 @@ pub fn try_lower_func_ref_call(
             None,
             "typed_i32_func_ref_call",
             &LoweredValue::js_value(result.clone()),
-            None,
-            None,
-            None,
-            false,
-            false,
-            vec![
-                format!("typed_clone={typed_name}; generic_body={generic_body_name}"),
-                typed_signature_note("i32", &reps, false),
-                "boxed_result_at=direct_call_boundary".to_string(),
-            ],
+            ValueRecord {
+                bounds_state: None,
+                alias_state: None,
+                materialization_reason: None,
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: vec![
+                    format!("typed_clone={typed_name}; generic_body={generic_body_name}"),
+                    typed_signature_note("i32", &reps, false),
+                    "boxed_result_at=direct_call_boundary".to_string(),
+                ],
+            },
         );
         result
     } else if let Some(reps) = typed_string_call_param_reps {
@@ -1344,16 +1349,18 @@ pub fn try_lower_func_ref_call(
             None,
             "typed_string_func_ref_call",
             &LoweredValue::js_value(result.clone()),
-            None,
-            None,
-            None,
-            false,
-            false,
-            vec![
-                format!("typed_clone={typed_name}; generic_body={generic_body_name}"),
-                "typed_signature=string(i64, ...)->string".to_string(),
-                "boxed_result_at=direct_call_boundary".to_string(),
-            ],
+            ValueRecord {
+                bounds_state: None,
+                alias_state: None,
+                materialization_reason: None,
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: vec![
+                    format!("typed_clone={typed_name}; generic_body={generic_body_name}"),
+                    "typed_signature=string(i64, ...)->string".to_string(),
+                    "boxed_result_at=direct_call_boundary".to_string(),
+                ],
+            },
         );
         result
     } else if let Some(typed_i1_param_reps) = typed_i1_call_param_reps {
@@ -1435,16 +1442,18 @@ pub fn try_lower_func_ref_call(
             None,
             "typed_i1_func_ref_call",
             &LoweredValue::js_value(result.clone()),
-            None,
-            None,
-            None,
-            false,
-            false,
-            vec![
-                format!("typed_clone={typed_name}; generic_body={generic_body_name}"),
-                typed_i1_signature_note(&typed_i1_param_reps),
-                "boxed_result_at=direct_call_boundary".to_string(),
-            ],
+            ValueRecord {
+                bounds_state: None,
+                alias_state: None,
+                materialization_reason: None,
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: vec![
+                    format!("typed_clone={typed_name}; generic_body={generic_body_name}"),
+                    typed_i1_signature_note(&typed_i1_param_reps),
+                    "boxed_result_at=direct_call_boundary".to_string(),
+                ],
+            },
         );
         result
     } else {

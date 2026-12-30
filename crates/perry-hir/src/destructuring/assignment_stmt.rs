@@ -1,6 +1,6 @@
 //! Lowering of destructuring assignment statements (e.g. `[a, b] = expr` as a statement).
 
-use super::array_fast::{self, ArraySource};
+use super::array_fast::{self, ArraySource, IteratorLocals};
 use super::pattern_binding::{
     close_on_generator_return, lower_default_named, require_object_coercible,
     runtime_iterator_call, single_name_target,
@@ -31,7 +31,7 @@ enum PreparedTarget {
     },
     Index {
         object: Expr,
-        index: Expr,
+        index: Box<Expr>,
     },
     Array(ast::ArrayPat),
     Object(ast::ObjectPat),
@@ -59,7 +59,7 @@ pub(crate) fn lower_destructuring_assignment_stmt(
         result.extend(lower_array_assignment_from_expr(
             ctx,
             arr_pat,
-            ArraySource::Guarded(plan),
+            ArraySource::Guarded(Box::new(plan)),
         )?);
         return Ok(result);
     }
@@ -108,7 +108,7 @@ pub(crate) fn lower_destructuring_assignment_stmt_from_local(
         ast::AssignTargetPat::Array(arr_pat) => lower_array_assignment_from_expr(
             ctx,
             arr_pat,
-            ArraySource::Iterator(Expr::LocalGet(source_id)),
+            ArraySource::Iterator(Box::new(Expr::LocalGet(source_id))),
         ),
         ast::AssignTargetPat::Object(obj_pat) => {
             let source = Expr::LocalGet(source_id);
@@ -166,7 +166,7 @@ fn lower_array_assignment_from_expr(
             // old `PreparedTarget::Skip` arm silently discarded this entire
             // operation, so `[...this.#x] = []` never performed its required
             // private-brand check.
-            let (prepare, target, _) = prepare_assignment_target(ctx, &rest_pat.arg)?;
+            let (prepare, target) = prepare_assignment_target(ctx, &rest_pat.arg)?;
             body.extend(prepare);
             let (rest_id, rest_name) = fresh_destruct_local(ctx, "destruct_rest", Type::Any);
             let (rest_done_id, rest_done_name) =
@@ -188,9 +188,11 @@ fn lower_array_assignment_from_expr(
                 ctx,
                 rest_id,
                 rest_name,
-                iter_id,
-                next_id,
-                rest_done_id,
+                IteratorLocals {
+                    iter: iter_id,
+                    next: next_id,
+                    done: rest_done_id,
+                },
                 arr_pat.span.lo.0,
             ));
             body.push(Stmt::Expr(Expr::LocalSet(
@@ -596,12 +598,15 @@ fn object_property_get_expr(
     }
 }
 
+/// The initializer of a `target = default` element and its source offset.
+type DefaultValue = (Expr, u32);
+
 fn prepare_target_with_default(
     ctx: &mut LoweringContext,
     pat: &ast::Pat,
-) -> Result<(Vec<Stmt>, PreparedTarget, Option<(Expr, u32)>)> {
+) -> Result<(Vec<Stmt>, PreparedTarget, Option<DefaultValue>)> {
     if let ast::Pat::Assign(assign_pat) = pat {
-        let (prepare, target, _) = prepare_assignment_target(ctx, &assign_pat.left)?;
+        let (prepare, target) = prepare_assignment_target(ctx, &assign_pat.left)?;
         let default_value = lower_default_named(
             ctx,
             &assign_pat.right,
@@ -610,14 +615,14 @@ fn prepare_target_with_default(
         // The default stands at its `target = default` element.
         return Ok((prepare, target, Some((default_value, assign_pat.span.lo.0))));
     }
-    let (prepare, target, default_value) = prepare_assignment_target(ctx, pat)?;
-    Ok((prepare, target, default_value))
+    let (prepare, target) = prepare_assignment_target(ctx, pat)?;
+    Ok((prepare, target, None))
 }
 
 fn prepare_assignment_target(
     ctx: &mut LoweringContext,
     pat: &ast::Pat,
-) -> Result<(Vec<Stmt>, PreparedTarget, Option<(Expr, u32)>)> {
+) -> Result<(Vec<Stmt>, PreparedTarget)> {
     match pat {
         ast::Pat::Ident(ident) => {
             let name = ident.id.sym.to_string();
@@ -627,14 +632,11 @@ fn prepare_assignment_target(
                     name,
                     byte_offset: ident.span.lo.0,
                 },
-                None,
             ))
         }
-        ast::Pat::Array(nested_arr) => {
-            Ok((Vec::new(), PreparedTarget::Array(nested_arr.clone()), None))
-        }
+        ast::Pat::Array(nested_arr) => Ok((Vec::new(), PreparedTarget::Array(nested_arr.clone()))),
         ast::Pat::Object(nested_obj) => {
-            Ok((Vec::new(), PreparedTarget::Object(nested_obj.clone()), None))
+            Ok((Vec::new(), PreparedTarget::Object(nested_obj.clone())))
         }
         ast::Pat::Expr(inner_expr) => match crate::lower::unwrap_transparent(inner_expr) {
             ast::Expr::Ident(ident) => Ok((
@@ -643,7 +645,6 @@ fn prepare_assignment_target(
                     name: ident.sym.to_string(),
                     byte_offset: ident.span.lo.0,
                 },
-                None,
             )),
             ast::Expr::Member(member) => {
                 let mut prepare = Vec::new();
@@ -665,7 +666,6 @@ fn prepare_assignment_target(
                             object: Expr::LocalGet(object_id),
                             property: prop_ident.sym.to_string(),
                         },
-                        None,
                     )),
                     ast::MemberProp::Computed(computed) => {
                         let (key_id, key_name) =
@@ -683,9 +683,8 @@ fn prepare_assignment_target(
                             prepare,
                             PreparedTarget::Index {
                                 object: Expr::LocalGet(object_id),
-                                index: Expr::LocalGet(key_id),
+                                index: Box::new(Expr::LocalGet(key_id)),
                             },
-                            None,
                         ))
                     }
                     // Private-field assignment target, e.g.
@@ -709,7 +708,6 @@ fn prepare_assignment_target(
                                 property,
                                 byte_offset: private.span.lo.0,
                             },
-                            None,
                         ))
                     }
                 }
@@ -718,15 +716,15 @@ fn prepare_assignment_target(
                 "Unsupported expression pattern in destructuring assignment"
             )),
         },
-        ast::Pat::Rest(_) => Ok((Vec::new(), PreparedTarget::Skip, None)),
-        _ => Ok((Vec::new(), PreparedTarget::Skip, None)),
+        ast::Pat::Rest(_) => Ok((Vec::new(), PreparedTarget::Skip)),
+        _ => Ok((Vec::new(), PreparedTarget::Skip)),
     }
 }
 
 fn value_with_default(
     _ctx: &mut LoweringContext,
     value: Expr,
-    default_value: Option<(Expr, u32)>,
+    default_value: Option<DefaultValue>,
 ) -> Result<Expr> {
     let Some((default_value, byte_offset)) = default_value else {
         return Ok(value);
@@ -781,7 +779,7 @@ fn assign_prepared_target(
         })]),
         PreparedTarget::Index { object, index } => Ok(vec![Stmt::Expr(Expr::PutValueSet {
             target: Box::new(object.clone()),
-            key: Box::new(index),
+            key: index,
             value: Box::new(value),
             receiver: Box::new(object),
             strict: ctx.current_strict,
@@ -795,7 +793,7 @@ fn assign_prepared_target(
             setup.extend(lower_array_assignment_from_expr(
                 ctx,
                 &arr,
-                ArraySource::Guarded(plan),
+                ArraySource::Guarded(Box::new(plan)),
             )?);
             Ok(setup)
         }

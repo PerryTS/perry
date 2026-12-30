@@ -633,18 +633,6 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
             ctx.pop_with_env();
             result.extend(body_result?);
         }
-        // Final catch-all: any genuinely unexpected variant (e.g. a future
-        // swc Stmt variant we haven't enumerated) bails instead of silently
-        // dropping the statement. #853: `ast::Stmt` is `#[non_exhaustive]`
-        // upstream — keep the catch-all even though current SWC variants
-        // are covered.
-        #[allow(unreachable_patterns)]
-        other => {
-            return Err(anyhow!(
-                "lower_body_stmt: unhandled statement variant {:?}",
-                std::mem::discriminant(other)
-            ));
-        }
     }
 
     Ok(result)

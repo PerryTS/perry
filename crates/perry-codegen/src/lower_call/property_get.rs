@@ -28,7 +28,9 @@ pub(crate) use dynamic_dispatch::{
     lower_function_spread_call, lower_value_spread_call, method_target_is_cased,
     try_lower_instance_method_spread_call,
 };
-pub(crate) use dynamic_dispatch::{try_lower_proven_method_call, witness_proven_method};
+pub(crate) use dynamic_dispatch::{
+    try_lower_proven_method_call, witness_method_body, witness_proven_method,
+};
 mod fetch_chain;
 mod helpers;
 mod imported_object;
@@ -307,10 +309,12 @@ fn lower_tag_guarded_string_entry(
     let arg_vals = group.reread_all(ctx)?;
     let value = emit_tag_guarded_string_call(
         ctx,
-        object,
-        property,
-        args,
-        call_byte_offset,
+        StringMethodCall {
+            object,
+            property,
+            args,
+            call_byte_offset,
+        },
         &recv,
         &arg_vals,
         patched_before.as_deref(),
@@ -319,13 +323,24 @@ fn lower_tag_guarded_string_entry(
     Ok(value)
 }
 
+/// The call as the program wrote it.
+#[derive(Clone, Copy)]
+pub(crate) struct StringMethodCall<'a> {
+    pub(crate) object: &'a Expr,
+    pub(crate) property: &'a str,
+    pub(crate) args: &'a [Expr],
+    pub(crate) call_byte_offset: u32,
+}
+
 /// The two arms of [`lower_tag_guarded_string_entry`] on evaluated operands.
 pub(crate) fn emit_tag_guarded_string_call(
     ctx: &mut FnCtx<'_>,
-    object: &Expr,
-    property: &str,
-    args: &[Expr],
-    call_byte_offset: u32,
+    StringMethodCall {
+        object,
+        property,
+        args,
+        call_byte_offset,
+    }: StringMethodCall<'_>,
     recv: &str,
     arg_vals: &[String],
     patched_before: Option<&str>,

@@ -18,6 +18,9 @@
 //! consumed in the block that produced them, so there is no raw-pointer
 //! register to root: `call_rooted` has no site here.
 
+use crate::expr::index_get::guarded_array::ArrayReadMode;
+use crate::expr::index_get::runtime_key::CanonicalReadMode;
+use crate::expr::record_value::AccessRecord;
 use anyhow::Result;
 use perry_hir::types::Type as HirType;
 use perry_hir::{BinaryOp, Expr};
@@ -150,8 +153,11 @@ pub(crate) fn numeric_index_has_integer_array_index_proof(ctx: &FnCtx<'_>, index
         Expr::Integer(i) => (0..=i32::MAX as i64).contains(i),
         Expr::Number(n) => n.is_finite() && n.fract() == 0.0 && *n >= 0.0 && *n <= i32::MAX as f64,
         Expr::Binary {
-            op, left, right, ..
-        } if matches!(op, BinaryOp::BitAnd) => bitand_has_nonnegative_i32_mask(left, right),
+            op: BinaryOp::BitAnd,
+            left,
+            right,
+            ..
+        } => bitand_has_nonnegative_i32_mask(left, right),
         Expr::LocalGet(id) => {
             (ctx.integer_locals.contains(id)
                 || matches!(ctx.local_slot_reps.get(id), Some(super::SlotRep::I32)))
@@ -636,9 +642,11 @@ pub(crate) fn lower_numeric_index_get_for_number_context(
             &arr_box,
             &idx_i32,
             "bidx.num",
-            true,
-            true,
-            repair_slot.as_deref(),
+            ArrayReadMode {
+                require_numeric_layout: true,
+                coerce_numeric_fallback: true,
+                receiver_slot: repair_slot.as_deref(),
+            },
         )
         .map(Some);
     }
@@ -652,12 +660,14 @@ pub(crate) fn lower_numeric_index_get_for_number_context(
                 &vals[0],
                 &vals[1],
                 index,
-                true,
-                true,
-                false,
-                repair_slot.as_deref(),
-                proven,
-                super::index_key::split_key_fact(ctx, *element_offset),
+                CanonicalReadMode {
+                    require_numeric_layout: true,
+                    coerce_numeric_fallback: true,
+                    preserve_claimed_receiver_fallback: false,
+                    receiver_slot: repair_slot.as_deref(),
+                    proven,
+                    key: super::index_key::split_key_fact(ctx, *element_offset),
+                },
             )
             .map(Some)
         });
@@ -1202,13 +1212,19 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             None,
                             "TypedArrayGet.slow_path",
                             &slow,
-                            Some(BoundsState::Unknown),
-                            None,
-                            Some(BufferAccessMode::DynamicFallback),
-                            Some(buffer_access_materialization_reason(ctx, object)),
-                            false,
-                            false,
-                            vec!["typed_array_fallback=untracked_or_unproven".to_string()],
+                            AccessRecord {
+                                bounds_state: Some(BoundsState::Unknown),
+                                alias_state: None,
+                                access_mode: Some(BufferAccessMode::DynamicFallback),
+                                materialization_reason: Some(buffer_access_materialization_reason(
+                                    ctx, object,
+                                )),
+                                emitted_inbounds: false,
+                                emitted_noalias: false,
+                                notes: vec![
+                                    "typed_array_fallback=untracked_or_unproven".to_string(),
+                                ],
+                            },
                         );
                         attach_buffer_view_pointer_state_for_expr(ctx, object);
                         Ok(result)
@@ -1265,13 +1281,17 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         None,
                         "TypedArrayGet.slow_path",
                         &slow,
-                        Some(BoundsState::Unknown),
-                        None,
-                        Some(BufferAccessMode::DynamicFallback),
-                        Some(buffer_access_materialization_reason(ctx, object)),
-                        false,
-                        false,
-                        vec!["typed_array_fallback=untracked_or_unproven".to_string()],
+                        AccessRecord {
+                            bounds_state: Some(BoundsState::Unknown),
+                            alias_state: None,
+                            access_mode: Some(BufferAccessMode::DynamicFallback),
+                            materialization_reason: Some(buffer_access_materialization_reason(
+                                ctx, object,
+                            )),
+                            emitted_inbounds: false,
+                            emitted_noalias: false,
+                            notes: vec!["typed_array_fallback=untracked_or_unproven".to_string()],
+                        },
                     );
                     attach_buffer_view_pointer_state_for_expr(ctx, object);
                     Ok(result)
@@ -1384,16 +1404,18 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         Some(*id),
                         "scalar_array_element_load",
                         &lowered_js,
-                        None,
-                        None,
-                        None,
-                        None,
-                        false,
-                        false,
-                        vec![
-                            format!("index={}", k),
-                            format!("raw_f64_element={}", raw_f64_element as u8),
-                        ],
+                        AccessRecord {
+                            bounds_state: None,
+                            alias_state: None,
+                            access_mode: None,
+                            materialization_reason: None,
+                            emitted_inbounds: false,
+                            emitted_noalias: false,
+                            notes: vec![
+                                format!("index={}", k),
+                                format!("raw_f64_element={}", raw_f64_element as u8),
+                            ],
+                        },
                     );
                     if raw_f64_element {
                         let lowered_f64 = LoweredValue::f64(value.clone());
@@ -1402,13 +1424,18 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             Some(*id),
                             "scalar_array_element_load.raw_f64",
                             &lowered_f64,
-                            None,
-                            None,
-                            None,
-                            None,
-                            false,
-                            false,
-                            vec![format!("index={}", k), "raw_f64_element=1".to_string()],
+                            AccessRecord {
+                                bounds_state: None,
+                                alias_state: None,
+                                access_mode: None,
+                                materialization_reason: None,
+                                emitted_inbounds: false,
+                                emitted_noalias: false,
+                                notes: vec![
+                                    format!("index={}", k),
+                                    "raw_f64_element=1".to_string(),
+                                ],
+                            },
                         );
                     }
                     return Ok(value);
@@ -1647,12 +1674,14 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                                 &vals[0],
                                 &vals[1],
                                 index,
-                                false,
-                                false,
-                                true,
-                                repair_slot.as_deref(),
-                                proven,
-                                super::index_key::split_key_fact(ctx, *element_offset),
+                                CanonicalReadMode {
+                                    require_numeric_layout: false,
+                                    coerce_numeric_fallback: false,
+                                    preserve_claimed_receiver_fallback: true,
+                                    receiver_slot: repair_slot.as_deref(),
+                                    proven,
+                                    key: super::index_key::split_key_fact(ctx, *element_offset),
+                                },
                             )
                         })
                     });
@@ -1683,16 +1712,18 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                                         &vals[0],
                                         &key,
                                         index,
-                                        false,
-                                        false,
-                                        false,
-                                        repair_slot.as_deref(),
-                                        proven,
-                                        // The key is already its i32 here
-                                        // (`int32_key::lower`): the split
-                                        // takes it as a native key, so no
-                                        // key-sign fact applies to it.
-                                        None,
+                                        CanonicalReadMode {
+                                            require_numeric_layout: false,
+                                            coerce_numeric_fallback: false,
+                                            preserve_claimed_receiver_fallback: false,
+                                            receiver_slot: repair_slot.as_deref(),
+                                            proven,
+                                            // The key is already its i32 here
+                                            // (`int32_key::lower`): the split
+                                            // takes it as a native key, so no
+                                            // key-sign fact applies to it.
+                                            key: None,
+                                        },
                                     )
                                 })
                             },
@@ -1705,12 +1736,14 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                                 &vals[0],
                                 &vals[1],
                                 index,
-                                false,
-                                false,
-                                false,
-                                repair_slot.as_deref(),
-                                proven,
-                                super::index_key::split_key_fact(ctx, *element_offset),
+                                CanonicalReadMode {
+                                    require_numeric_layout: false,
+                                    coerce_numeric_fallback: false,
+                                    preserve_claimed_receiver_fallback: false,
+                                    receiver_slot: repair_slot.as_deref(),
+                                    proven,
+                                    key: super::index_key::split_key_fact(ctx, *element_offset),
+                                },
                             )
                         })
                     });
@@ -1781,9 +1814,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             &arr_box,
                             &idx_i32,
                             "bidx.num",
-                            true,
-                            false,
-                            repair_slot.as_deref(),
+                            ArrayReadMode {
+                                require_numeric_layout: true,
+                                coerce_numeric_fallback: false,
+                                receiver_slot: repair_slot.as_deref(),
+                            },
                         );
                     }
                     return lower_bounded_array_index_get(ctx, *arr_id, &arr_box, &idx_i32);

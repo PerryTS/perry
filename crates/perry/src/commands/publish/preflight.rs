@@ -60,11 +60,13 @@ pub(super) fn run_security_audit_step(
         match crate::commands::audit::run_audit_check(
             project_dir,
             &verify_url,
-            app_type,
-            &audit_severity,
-            &audit_ignore,
-            &audit_fail_on,
-            false,
+            crate::commands::audit::AuditRules {
+                app_type,
+                severity: &audit_severity,
+                ignore: &audit_ignore,
+                fail_on: &audit_fail_on,
+                deep_scan: false,
+            },
             format,
         ) {
             Ok(_) => {}
@@ -76,6 +78,16 @@ pub(super) fn run_security_audit_step(
     Ok(())
 }
 
+/// What an App Store upload is made from.
+#[derive(Clone, Copy)]
+pub(super) struct AppRelease<'a> {
+    pub(super) icon: Option<&'a str>,
+    pub(super) project_dir: &'a Path,
+    pub(super) version: &'a str,
+    pub(super) build_number: u64,
+    pub(super) apple_certificate_p12_b64: Option<&'a str>,
+}
+
 /// Pre-flight validation for iOS App Store / TestFlight — detect common rejection reasons.
 /// Extracted from `run_async` (line ~1558) so the runner stays under the file-size cap.
 pub(super) fn ios_preflight_validation(
@@ -83,13 +95,16 @@ pub(super) fn ios_preflight_validation(
     provisioning_profile_path: Option<&str>,
     bundle_id: &str,
     apple_team_id: Option<&str>,
-    icon: Option<&str>,
-    project_dir: &Path,
-    version: &str,
-    build_number: u64,
-    apple_certificate_p12_b64: Option<&str>,
+    release: AppRelease<'_>,
     ios_encryption_exempt: Option<bool>,
 ) -> Result<()> {
+    let AppRelease {
+        icon,
+        project_dir,
+        version,
+        build_number,
+        apple_certificate_p12_b64,
+    } = release;
     let distribute = ios_distribute.unwrap_or("");
     if distribute == "appstore" || distribute == "testflight" {
         let mut warnings: Vec<String> = Vec::new();
@@ -287,14 +302,17 @@ pub(super) fn ios_preflight_validation(
 /// Extracted from `run_async` (line ~1757) so the runner stays under the file-size cap.
 pub(super) fn macos_preflight_validation(
     macos_distribute: Option<&str>,
-    icon: Option<&str>,
-    project_dir: &Path,
-    version: &str,
-    build_number: u64,
-    apple_certificate_p12_b64: Option<&str>,
+    release: AppRelease<'_>,
     notarize_cert_b64: Option<&str>,
     macos_encryption_exempt: Option<bool>,
 ) -> Result<()> {
+    let AppRelease {
+        icon,
+        project_dir,
+        version,
+        build_number,
+        apple_certificate_p12_b64,
+    } = release;
     let distribute = macos_distribute.unwrap_or("");
     if matches!(distribute, "appstore" | "both") {
         let mut warnings: Vec<String> = Vec::new();

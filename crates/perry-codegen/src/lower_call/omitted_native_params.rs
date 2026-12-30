@@ -22,6 +22,7 @@
 //! and have no sound empty form, so an omitted one routes through the normal
 //! lowering helper (defined error) rather than fabricating a struct.
 
+use crate::lower_call::extern_func::ArgIndex;
 use crate::lower_call::extern_func::lower_number_array_param;
 use anyhow::Result;
 use perry_api_manifest::NativeAbiType;
@@ -63,8 +64,10 @@ pub(super) fn pad_omitted_native_params(
                 ctx,
                 descriptor,
                 pod,
-                *idx,
-                abi_slot_index,
+                ArgIndex {
+                    js_argument_index: *idx,
+                    abi_slot_index,
+                },
                 &Expr::Undefined,
                 lowered,
                 arg_types,
@@ -73,8 +76,10 @@ pub(super) fn pad_omitted_native_params(
                 ctx,
                 descriptor,
                 pod,
-                *idx,
-                abi_slot_index,
+                ArgIndex {
+                    js_argument_index: *idx,
+                    abi_slot_index,
+                },
                 &Expr::Undefined,
                 lowered,
                 arg_types,

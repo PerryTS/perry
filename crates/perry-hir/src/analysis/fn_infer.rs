@@ -1530,12 +1530,11 @@ fn round(cx: &Ctx<'_>, st: &State, m: &Module) -> State {
                 }
             }
             Expr::Compare {
-                op, left, right, ..
-            } if matches!(
-                op,
-                CompareOp::Lt | CompareOp::Le | CompareOp::Gt | CompareOp::Ge
-            ) =>
-            {
+                op: CompareOp::Lt | CompareOp::Le | CompareOp::Gt | CompareOp::Ge,
+                left,
+                right,
+                ..
+            } => {
                 for (side, other) in [(left, right), (right, left)] {
                     if let Expr::LocalGet(id) = side.as_ref()
                         && is_numeric(&ty_of(other, &env, cx))
@@ -1732,14 +1731,11 @@ fn unit_stats(cx: &Ctx<'_>, st: &State, ui: usize) -> FnStats {
         let operands = match e {
             Expr::Binary { left, right, .. } => Some((left, right)),
             Expr::Compare {
-                op, left, right, ..
-            } if matches!(
-                op,
-                CompareOp::Lt | CompareOp::Le | CompareOp::Gt | CompareOp::Ge
-            ) =>
-            {
-                Some((left, right))
-            }
+                op: CompareOp::Lt | CompareOp::Le | CompareOp::Gt | CompareOp::Ge,
+                left,
+                right,
+                ..
+            } => Some((left, right)),
             _ => None,
         };
         if let Some((l, r)) = operands {

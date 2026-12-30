@@ -11,6 +11,90 @@ use crate::native_value::{
     PodLayoutManifest, PodRecordViewManifest, ScalarConversionRecord,
 };
 
+/// What is recorded of a lowered value.
+pub struct ValueRecord {
+    pub bounds_state: Option<BoundsState>,
+    pub alias_state: Option<AliasState>,
+    pub materialization_reason: Option<MaterializationReason>,
+    pub emitted_inbounds: bool,
+    pub emitted_noalias: bool,
+    pub notes: Vec<String>,
+}
+
+/// `ValueRecord` with an access mode.
+pub struct AccessRecord {
+    pub bounds_state: Option<BoundsState>,
+    pub alias_state: Option<AliasState>,
+    pub access_mode: Option<BufferAccessMode>,
+    pub materialization_reason: Option<MaterializationReason>,
+    pub emitted_inbounds: bool,
+    pub emitted_noalias: bool,
+    pub notes: Vec<String>,
+}
+
+/// `AccessRecord` with a conversion.
+pub struct ConversionRecord {
+    pub bounds_state: Option<BoundsState>,
+    pub alias_state: Option<AliasState>,
+    pub access_mode: Option<BufferAccessMode>,
+    pub materialization_reason: Option<MaterializationReason>,
+    pub scalar_conversion: Option<ScalarConversionRecord>,
+    pub buffer_access: Option<BufferAccessFacts>,
+    pub emitted_inbounds: bool,
+    pub emitted_noalias: bool,
+    pub notes: Vec<String>,
+}
+
+/// `ConversionRecord` with the facts it used and refused.
+pub struct FactsRecord {
+    pub bounds_state: Option<BoundsState>,
+    pub alias_state: Option<AliasState>,
+    pub access_mode: Option<BufferAccessMode>,
+    pub materialization_reason: Option<MaterializationReason>,
+    pub scalar_conversion: Option<ScalarConversionRecord>,
+    pub buffer_access: Option<BufferAccessFacts>,
+    pub extra_consumed_facts: Vec<NativeFactUse>,
+    pub extra_rejected_facts: Vec<NativeFactUse>,
+    pub emitted_inbounds: bool,
+    pub emitted_noalias: bool,
+    pub notes: Vec<String>,
+}
+
+/// What is recorded of a value of a native ABI type.
+pub struct PodLayoutRecord {
+    pub native_abi_type: NativeAbiTypeRecord,
+    pub pod_layout: Option<PodLayoutManifest>,
+    pub access_mode: Option<BufferAccessMode>,
+    pub materialization_reason: Option<MaterializationReason>,
+    pub notes: Vec<String>,
+}
+
+/// `PodLayoutRecord` with the view of a record.
+pub struct PodViewRecord {
+    pub native_abi_type: NativeAbiTypeRecord,
+    pub pod_layout: Option<PodLayoutManifest>,
+    pub pod_record_view: PodRecordViewManifest,
+    pub access_mode: Option<BufferAccessMode>,
+    pub materialization_reason: Option<MaterializationReason>,
+    pub notes: Vec<String>,
+}
+
+/// Everything that may be recorded of a lowered value.
+struct FullValueRecord {
+    bounds_state: Option<BoundsState>,
+    alias_state: Option<AliasState>,
+    access_mode: Option<BufferAccessMode>,
+    materialization_reason: Option<MaterializationReason>,
+    scalar_conversion: Option<ScalarConversionRecord>,
+    buffer_access: Option<BufferAccessFacts>,
+    extra_consumed_facts: Vec<NativeFactUse>,
+    extra_rejected_facts: Vec<NativeFactUse>,
+    native_abi_type: Option<NativeAbiTypeRecord>,
+    emitted_inbounds: bool,
+    emitted_noalias: bool,
+    notes: Vec<String>,
+}
+
 impl<'a> FnCtx<'a> {
     pub fn record_lowered_value(
         &mut self,
@@ -18,25 +102,29 @@ impl<'a> FnCtx<'a> {
         local_id: Option<u32>,
         consumer: impl Into<String>,
         lowered: &LoweredValue,
-        bounds_state: Option<BoundsState>,
-        alias_state: Option<AliasState>,
-        materialization_reason: Option<MaterializationReason>,
-        emitted_inbounds: bool,
-        emitted_noalias: bool,
-        notes: Vec<String>,
+        ValueRecord {
+            bounds_state,
+            alias_state,
+            materialization_reason,
+            emitted_inbounds,
+            emitted_noalias,
+            notes,
+        }: ValueRecord,
     ) {
         self.record_lowered_value_with_access_mode(
             expr_kind,
             local_id,
             consumer,
             lowered,
-            bounds_state,
-            alias_state,
-            None,
-            materialization_reason,
-            emitted_inbounds,
-            emitted_noalias,
-            notes,
+            AccessRecord {
+                bounds_state,
+                alias_state,
+                access_mode: None,
+                materialization_reason,
+                emitted_inbounds,
+                emitted_noalias,
+                notes,
+            },
         );
     }
 
@@ -46,28 +134,32 @@ impl<'a> FnCtx<'a> {
         local_id: Option<u32>,
         consumer: impl Into<String>,
         lowered: &LoweredValue,
-        bounds_state: Option<BoundsState>,
-        alias_state: Option<AliasState>,
-        access_mode: Option<BufferAccessMode>,
-        materialization_reason: Option<MaterializationReason>,
-        emitted_inbounds: bool,
-        emitted_noalias: bool,
-        notes: Vec<String>,
+        AccessRecord {
+            bounds_state,
+            alias_state,
+            access_mode,
+            materialization_reason,
+            emitted_inbounds,
+            emitted_noalias,
+            notes,
+        }: AccessRecord,
     ) {
         self.record_lowered_value_with_access_mode_and_conversion(
             expr_kind,
             local_id,
             consumer,
             lowered,
-            bounds_state,
-            alias_state,
-            access_mode,
-            materialization_reason,
-            None,
-            None,
-            emitted_inbounds,
-            emitted_noalias,
-            notes,
+            ConversionRecord {
+                bounds_state,
+                alias_state,
+                access_mode,
+                materialization_reason,
+                scalar_conversion: None,
+                buffer_access: None,
+                emitted_inbounds,
+                emitted_noalias,
+                notes,
+            },
         );
     }
 
@@ -77,33 +169,37 @@ impl<'a> FnCtx<'a> {
         local_id: Option<u32>,
         consumer: impl Into<String>,
         lowered: &LoweredValue,
-        bounds_state: Option<BoundsState>,
-        alias_state: Option<AliasState>,
-        access_mode: Option<BufferAccessMode>,
-        materialization_reason: Option<MaterializationReason>,
-        scalar_conversion: Option<ScalarConversionRecord>,
-        buffer_access: Option<BufferAccessFacts>,
-        emitted_inbounds: bool,
-        emitted_noalias: bool,
-        notes: Vec<String>,
-    ) {
-        self.record_lowered_value_full(
-            expr_kind,
-            local_id,
-            consumer,
-            lowered,
+        ConversionRecord {
             bounds_state,
             alias_state,
             access_mode,
             materialization_reason,
             scalar_conversion,
             buffer_access,
-            Vec::new(),
-            Vec::new(),
-            None,
             emitted_inbounds,
             emitted_noalias,
             notes,
+        }: ConversionRecord,
+    ) {
+        self.record_lowered_value_full(
+            expr_kind,
+            local_id,
+            consumer,
+            lowered,
+            FullValueRecord {
+                bounds_state,
+                alias_state,
+                access_mode,
+                materialization_reason,
+                scalar_conversion,
+                buffer_access,
+                extra_consumed_facts: Vec::new(),
+                extra_rejected_facts: Vec::new(),
+                native_abi_type: None,
+                emitted_inbounds,
+                emitted_noalias,
+                notes,
+            },
         );
     }
 
@@ -113,23 +209,7 @@ impl<'a> FnCtx<'a> {
         local_id: Option<u32>,
         consumer: impl Into<String>,
         lowered: &LoweredValue,
-        bounds_state: Option<BoundsState>,
-        alias_state: Option<AliasState>,
-        access_mode: Option<BufferAccessMode>,
-        materialization_reason: Option<MaterializationReason>,
-        scalar_conversion: Option<ScalarConversionRecord>,
-        buffer_access: Option<BufferAccessFacts>,
-        extra_consumed_facts: Vec<NativeFactUse>,
-        extra_rejected_facts: Vec<NativeFactUse>,
-        emitted_inbounds: bool,
-        emitted_noalias: bool,
-        notes: Vec<String>,
-    ) {
-        self.record_lowered_value_full(
-            expr_kind,
-            local_id,
-            consumer,
-            lowered,
+        FactsRecord {
             bounds_state,
             alias_state,
             access_mode,
@@ -138,10 +218,30 @@ impl<'a> FnCtx<'a> {
             buffer_access,
             extra_consumed_facts,
             extra_rejected_facts,
-            None,
             emitted_inbounds,
             emitted_noalias,
             notes,
+        }: FactsRecord,
+    ) {
+        self.record_lowered_value_full(
+            expr_kind,
+            local_id,
+            consumer,
+            lowered,
+            FullValueRecord {
+                bounds_state,
+                alias_state,
+                access_mode,
+                materialization_reason,
+                scalar_conversion,
+                buffer_access,
+                extra_consumed_facts,
+                extra_rejected_facts,
+                native_abi_type: None,
+                emitted_inbounds,
+                emitted_noalias,
+                notes,
+            },
         );
     }
 
@@ -158,18 +258,20 @@ impl<'a> FnCtx<'a> {
             None,
             consumer,
             lowered,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            Vec::new(),
-            Vec::new(),
-            Some(native_abi_type),
-            false,
-            false,
-            notes,
+            FullValueRecord {
+                bounds_state: None,
+                alias_state: None,
+                access_mode: None,
+                materialization_reason: None,
+                scalar_conversion: None,
+                buffer_access: None,
+                extra_consumed_facts: Vec::new(),
+                extra_rejected_facts: Vec::new(),
+                native_abi_type: Some(native_abi_type),
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes,
+            },
         );
     }
 
@@ -179,29 +281,33 @@ impl<'a> FnCtx<'a> {
         local_id: Option<u32>,
         consumer: impl Into<String>,
         lowered: &LoweredValue,
-        native_abi_type: NativeAbiTypeRecord,
-        pod_layout: Option<PodLayoutManifest>,
-        access_mode: Option<BufferAccessMode>,
-        materialization_reason: Option<MaterializationReason>,
-        notes: Vec<String>,
+        PodLayoutRecord {
+            native_abi_type,
+            pod_layout,
+            access_mode,
+            materialization_reason,
+            notes,
+        }: PodLayoutRecord,
     ) {
         self.record_lowered_value_full(
             expr_kind,
             local_id,
             consumer,
             lowered,
-            None,
-            None,
-            access_mode,
-            materialization_reason,
-            None,
-            None,
-            Vec::new(),
-            Vec::new(),
-            Some(native_abi_type),
-            false,
-            false,
-            notes,
+            FullValueRecord {
+                bounds_state: None,
+                alias_state: None,
+                access_mode,
+                materialization_reason,
+                scalar_conversion: None,
+                buffer_access: None,
+                extra_consumed_facts: Vec::new(),
+                extra_rejected_facts: Vec::new(),
+                native_abi_type: Some(native_abi_type),
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes,
+            },
         );
         if let Some(layout) = pod_layout
             && let Some(record) = self.native_rep_records.last_mut()
@@ -216,30 +322,34 @@ impl<'a> FnCtx<'a> {
         local_id: Option<u32>,
         consumer: impl Into<String>,
         lowered: &LoweredValue,
-        native_abi_type: NativeAbiTypeRecord,
-        pod_layout: Option<PodLayoutManifest>,
-        pod_record_view: PodRecordViewManifest,
-        access_mode: Option<BufferAccessMode>,
-        materialization_reason: Option<MaterializationReason>,
-        notes: Vec<String>,
+        PodViewRecord {
+            native_abi_type,
+            pod_layout,
+            pod_record_view,
+            access_mode,
+            materialization_reason,
+            notes,
+        }: PodViewRecord,
     ) {
         self.record_lowered_value_full(
             expr_kind,
             local_id,
             consumer,
             lowered,
-            None,
-            None,
-            access_mode,
-            materialization_reason,
-            None,
-            None,
-            Vec::new(),
-            Vec::new(),
-            Some(native_abi_type),
-            false,
-            false,
-            notes,
+            FullValueRecord {
+                bounds_state: None,
+                alias_state: None,
+                access_mode,
+                materialization_reason,
+                scalar_conversion: None,
+                buffer_access: None,
+                extra_consumed_facts: Vec::new(),
+                extra_rejected_facts: Vec::new(),
+                native_abi_type: Some(native_abi_type),
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes,
+            },
         );
         if let Some(record) = self.native_rep_records.last_mut() {
             record.pod_layout = pod_layout;
@@ -253,18 +363,20 @@ impl<'a> FnCtx<'a> {
         local_id: Option<u32>,
         consumer: impl Into<String>,
         lowered: &LoweredValue,
-        bounds_state: Option<BoundsState>,
-        alias_state: Option<AliasState>,
-        access_mode: Option<BufferAccessMode>,
-        materialization_reason: Option<MaterializationReason>,
-        scalar_conversion: Option<ScalarConversionRecord>,
-        buffer_access: Option<BufferAccessFacts>,
-        extra_consumed_facts: Vec<NativeFactUse>,
-        extra_rejected_facts: Vec<NativeFactUse>,
-        native_abi_type: Option<NativeAbiTypeRecord>,
-        emitted_inbounds: bool,
-        emitted_noalias: bool,
-        notes: Vec<String>,
+        FullValueRecord {
+            bounds_state,
+            alias_state,
+            access_mode,
+            materialization_reason,
+            scalar_conversion,
+            buffer_access,
+            extra_consumed_facts,
+            extra_rejected_facts,
+            native_abi_type,
+            emitted_inbounds,
+            emitted_noalias,
+            notes,
+        }: FullValueRecord,
     ) {
         let block_label = self.current_block_label();
         let (mut consumed_facts, mut rejected_facts) =

@@ -2146,6 +2146,7 @@ pub(crate) use stack_frames::{
 
 #[path = "error_subclass_stack.rs"]
 mod subclass_stack;
+pub(crate) use subclass_stack::has_captured_subclass_stack;
 pub use subclass_stack::js_error_subclass_capture_stack;
 #[cfg(feature = "native-host-objects")]
 pub(crate) use {

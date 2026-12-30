@@ -187,24 +187,26 @@ pub(crate) unsafe extern "C" fn js_tls_socket_set_key_cert(handle: i64, value: f
         return undefined();
     }
     let options = ServerOptions::read_context(value);
-    let (server_side, choice) = sockets()
+    let server_side = sockets()
         .lock()
         .unwrap()
         .get(&handle)
-        .map(|socket| (socket.server_side, socket.choice.clone()))
-        .unwrap_or_default();
+        .map(|socket| socket.server_side);
+    let Some(server_side) = server_side else {
+        // A client of an https or http2 server, or a client socket.
+        let socket = perry_runtime::object::handle_receiver_value(handle);
+        perry_ext_net::native_transport::set_key_cert(socket, options)
+            .unwrap_or_else(|error| throw_option_error(error));
+        return undefined();
+    };
     let certificate = options
         .key_cert(server_side)
         .unwrap_or_else(|error| throw_option_error(error));
     let Some(certificate) = certificate else {
         return undefined();
     };
-    // Without a choice the handshake is over: the client keeps what it got.
-    if let Some(choice) = choice {
-        choice
-            .set_context(options)
-            .unwrap_or_else(|error| throw_option_error(error));
-    }
+    turnloop_server::set_key_cert(handle, options)
+        .unwrap_or_else(|error| throw_option_error(error));
     if let Some(socket) = sockets().lock().unwrap().get_mut(&handle) {
         socket.own_certificate = certificate;
     }

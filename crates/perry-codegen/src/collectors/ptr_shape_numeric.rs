@@ -50,6 +50,20 @@ pub(super) enum ParamEnv<'x> {
 
 // ── The per-receiver reachable-store fixpoint ──────────────────────────────
 
+/// The stores, calls and locals a field proof reads.
+pub(super) struct NumericFieldInputs<'a> {
+    pub(super) members: &'a HashSet<u32>,
+    pub(super) this_stores: &'a [ThisStoreRecord<'a>],
+    pub(super) local_stores: &'a [(String, StoreValue<'a>)],
+    pub(super) new_arg_lists: &'a [&'a [Expr]],
+    pub(super) method_calls: Option<&'a HashMap<String, Vec<&'a [Expr]>>>,
+    pub(super) super_call_args: &'a HashMap<String, Vec<&'a [Expr]>>,
+    pub(super) internally_invoked: &'a HashSet<String>,
+    pub(super) not_bigint_locals: &'a HashSet<u32>,
+    pub(super) const_local_inits: &'a HashMap<u32, Option<&'a Expr>>,
+    pub(super) numeric_locals: &'a HashSet<u32>,
+}
+
 /// Greatest-fixpoint proof that every reachable store into a raw-f64-declared
 /// chain field is number-producing. Parameter-mediated stores resolve through
 /// the actual argument expressions at the provenance `new`(s) (constructor)
@@ -62,16 +76,18 @@ pub(super) enum ParamEnv<'x> {
 /// and every parameter stays unproven.
 pub(super) fn prove_numeric_fields(
     chain: &[&Class],
-    members: &HashSet<u32>,
-    this_stores: &[ThisStoreRecord<'_>],
-    local_stores: &[(String, StoreValue<'_>)],
-    new_arg_lists: &[&[Expr]],
-    method_calls: Option<&HashMap<String, Vec<&[Expr]>>>,
-    super_call_args: &HashMap<String, Vec<&[Expr]>>,
-    internally_invoked: &HashSet<String>,
-    not_bigint_locals: &HashSet<u32>,
-    const_local_inits: &HashMap<u32, Option<&Expr>>,
-    numeric_locals: &HashSet<u32>,
+    NumericFieldInputs {
+        members,
+        this_stores,
+        local_stores,
+        new_arg_lists,
+        method_calls,
+        super_call_args,
+        internally_invoked,
+        not_bigint_locals,
+        const_local_inits,
+        numeric_locals,
+    }: NumericFieldInputs<'_>,
 ) -> HashSet<String> {
     // #8619: the class-field numeric proof has no specialized-entry `TaPtr`
     // context, so no view binding is spec-proven here. Passing empty keeps this
@@ -116,13 +132,15 @@ pub(super) fn prove_numeric_fields(
                                 .map(|a| {
                                     expr_numeric_by_construction(
                                         a,
-                                        &ParamEnv::None,
-                                        members,
-                                        &empty_numeric,
-                                        not_bigint_locals,
-                                        const_local_inits,
-                                        numeric_locals,
-                                        &no_ta_views,
+                                        NumericEnv {
+                                            param_env: &ParamEnv::None,
+                                            members,
+                                            numeric_fields: &empty_numeric,
+                                            not_bigint_locals,
+                                            const_local_inits,
+                                            numeric_locals,
+                                            numeric_ta_views: &no_ta_views,
+                                        },
                                         0,
                                     )
                                 })
@@ -143,13 +161,15 @@ pub(super) fn prove_numeric_fields(
                                     .map(|a| {
                                         expr_numeric_by_construction(
                                             a,
-                                            &ParamEnv::Resolved(caller_env),
-                                            members,
-                                            &empty_numeric,
-                                            not_bigint_locals,
-                                            const_local_inits,
-                                            numeric_locals,
-                                            &no_ta_views,
+                                            NumericEnv {
+                                                param_env: &ParamEnv::Resolved(caller_env),
+                                                members,
+                                                numeric_fields: &empty_numeric,
+                                                not_bigint_locals,
+                                                const_local_inits,
+                                                numeric_locals,
+                                                numeric_ta_views: &no_ta_views,
+                                            },
                                             0,
                                         )
                                     })
@@ -218,13 +238,15 @@ pub(super) fn prove_numeric_fields(
             };
             expr_numeric_by_construction(
                 value,
-                &param_env,
-                members,
-                numeric,
-                not_bigint_locals,
-                const_local_inits,
-                numeric_locals,
-                &no_ta_views,
+                NumericEnv {
+                    param_env: &param_env,
+                    members,
+                    numeric_fields: numeric,
+                    not_bigint_locals,
+                    const_local_inits,
+                    numeric_locals,
+                    numeric_ta_views: &no_ta_views,
+                },
                 0,
             )
         };
@@ -243,13 +265,15 @@ pub(super) fn prove_numeric_fields(
                     StoreValue::Update => true,
                     StoreValue::Direct(v) => expr_numeric_by_construction(
                         v,
-                        &ParamEnv::None,
-                        members,
-                        &numeric,
-                        not_bigint_locals,
-                        const_local_inits,
-                        numeric_locals,
-                        &no_ta_views,
+                        NumericEnv {
+                            param_env: &ParamEnv::None,
+                            members,
+                            numeric_fields: &numeric,
+                            not_bigint_locals,
+                            const_local_inits,
+                            numeric_locals,
+                            numeric_ta_views: &no_ta_views,
+                        },
                         0,
                     ),
                 };
@@ -267,6 +291,19 @@ pub(super) fn prove_numeric_fields(
 }
 
 // ── #7770: the per-element-group proof ─────────────────────────────────────
+
+/// The stores, calls and locals of every receiver group.
+pub(super) struct GroupInputs<'r, 'a> {
+    pub(super) groups: &'r HashMap<u32, Vec<u32>>,
+    pub(super) roots: &'r HashMap<u32, u32>,
+    pub(super) field_stores: &'r HashMap<u32, Vec<(String, StoreValue<'a>)>>,
+    pub(super) method_calls: &'r HashMap<u32, HashMap<String, Vec<&'a [Expr]>>>,
+    pub(super) new_args: &'r HashMap<u32, &'a [Expr]>,
+    pub(super) element_pushes: &'r HashMap<u32, Vec<ElementPush<'a>>>,
+    pub(super) not_bigint_locals: &'r HashSet<u32>,
+    pub(super) const_local_inits: &'r HashMap<u32, Option<&'a Expr>>,
+    pub(super) numeric_locals: &'r HashSet<u32>,
+}
 
 /// Discharge the reachable-store proof once per element-shape-proven array.
 ///
@@ -292,15 +329,17 @@ pub(super) fn prove_group_numeric_fields<'a>(
     classes: &HashMap<String, &'a Class>,
     module_dispatch: &ModuleDispatchFacts,
     element_facts: &ElementShapeFacts,
-    groups: &HashMap<u32, Vec<u32>>,
-    roots: &HashMap<u32, u32>,
-    field_stores: &HashMap<u32, Vec<(String, StoreValue<'a>)>>,
-    method_calls: &HashMap<u32, HashMap<String, Vec<&'a [Expr]>>>,
-    new_args: &HashMap<u32, &'a [Expr]>,
-    element_pushes: &HashMap<u32, Vec<ElementPush<'a>>>,
-    not_bigint_locals: &HashSet<u32>,
-    const_local_inits: &HashMap<u32, Option<&'a Expr>>,
-    numeric_locals: &HashSet<u32>,
+    GroupInputs {
+        groups,
+        roots,
+        field_stores,
+        method_calls,
+        new_args,
+        element_pushes,
+        not_bigint_locals,
+        const_local_inits,
+        numeric_locals,
+    }: GroupInputs<'_, 'a>,
 ) -> HashMap<u32, HashSet<String>> {
     let mut out: HashMap<u32, HashSet<String>> = HashMap::new();
     'group: for (&root, members) in groups {
@@ -391,16 +430,18 @@ pub(super) fn prove_group_numeric_fields<'a>(
         let internally_invoked = std::mem::take(&mut analysis.internally_invoked);
         let numeric = prove_numeric_fields(
             &chain,
-            &member_set,
-            &store_records,
-            &merged_stores,
-            &new_lists,
-            Some(&merged_calls),
-            &super_call_args,
-            &internally_invoked,
-            not_bigint_locals,
-            const_local_inits,
-            numeric_locals,
+            NumericFieldInputs {
+                members: &member_set,
+                this_stores: &store_records,
+                local_stores: &merged_stores,
+                new_arg_lists: &new_lists,
+                method_calls: Some(&merged_calls),
+                super_call_args: &super_call_args,
+                internally_invoked: &internally_invoked,
+                not_bigint_locals,
+                const_local_inits,
+                numeric_locals,
+            },
         );
         if !numeric.is_empty() {
             out.insert(root, numeric);
@@ -494,6 +535,28 @@ pub(crate) struct RegionNumberAssumptions<'a> {
     pub(crate) loop_control: &'a [&'a Expr],
 }
 
+/// What makes a local a number before its writes are read.
+#[derive(Clone, Copy)]
+pub(crate) struct ConstructionInputs<'r, 'a> {
+    pub(crate) boxed_vars: &'r HashSet<u32>,
+    pub(crate) module_globals: &'r HashMap<u32, String>,
+    pub(crate) not_bigint_locals: &'r HashSet<u32>,
+    pub(crate) const_local_inits: &'r HashMap<u32, Option<&'a Expr>>,
+    /// #8619: view bindings proven to hold a numeric-kind typed array (spec-ABI
+    /// `TaPtr` params). Empty for the `Ptr<Shape>` type-analysis caller.
+    pub(crate) numeric_ta_views: &'r HashSet<u32>,
+    /// #10777: shape-proven receivers visible to THIS walk, and the property
+    /// names numeric on all of them. Both were hardcoded empty here, so
+    /// `expr_numeric_by_construction`'s `PropertyGet` arm — gated on
+    /// `members.contains(id)` — could never fire for a function-scope walk. An
+    /// accumulator written `h = h + o.a` was therefore never admitted, however
+    /// completely `o`'s shape was proven. Empty for every pre-existing caller.
+    pub(crate) shape_members: &'r HashSet<u32>,
+    pub(crate) shape_numeric_fields: &'r HashSet<String>,
+    /// Bindings with writes outside `stmts`, as in `sole_initializers`.
+    pub(crate) written_elsewhere: &'r HashSet<u32>,
+}
+
 /// Locals whose every write is number-producing by construction — above all
 /// the loop counter (`let i = 0` + `i++`) that feeds a provenance
 /// `new C(i, i + 1)`.
@@ -514,26 +577,7 @@ pub(crate) struct RegionNumberAssumptions<'a> {
 /// stored or observed.
 pub(in crate::collectors) fn collect_numeric_by_construction_locals<'a>(
     stmts: &'a [Stmt],
-    boxed_vars: &HashSet<u32>,
-    module_globals: &HashMap<u32, String>,
-    not_bigint_locals: &HashSet<u32>,
-    const_local_inits: &HashMap<u32, Option<&'a Expr>>,
-    // #8619: view bindings proven to hold a numeric-kind typed array (spec-ABI
-    // `TaPtr` params). Empty for the `Ptr<Shape>` type-analysis caller.
-    numeric_ta_views: &HashSet<u32>,
-    // #10777: shape-proven receivers visible to THIS walk, and the property
-    // names numeric on all of them. Both were hardcoded empty here, so
-    // `expr_numeric_by_construction`'s `PropertyGet` arm — gated on
-    // `members.contains(id)` — could never fire for a function-scope walk. An
-    // accumulator written `h = h + o.a` was therefore never admitted, however
-    // completely `o`'s shape was proven. Empty for every pre-existing caller.
-    shape_members: &HashSet<u32>,
-    shape_numeric_fields: &HashSet<String>,
-    // Bindings with writes outside `stmts`, as in `sole_initializers`.
-    written_elsewhere: &HashSet<u32>,
-) -> HashSet<u32> {
-    collect_numeric_by_construction_locals_in_region(
-        stmts,
+    ConstructionInputs {
         boxed_vars,
         module_globals,
         not_bigint_locals,
@@ -542,28 +586,36 @@ pub(in crate::collectors) fn collect_numeric_by_construction_locals<'a>(
         shape_members,
         shape_numeric_fields,
         written_elsewhere,
+    }: ConstructionInputs<'_, 'a>,
+) -> HashSet<u32> {
+    collect_numeric_by_construction_locals_in_region(
+        stmts,
+        ConstructionInputs {
+            boxed_vars,
+            module_globals,
+            not_bigint_locals,
+            const_local_inits,
+            numeric_ta_views,
+            shape_members,
+            shape_numeric_fields,
+            written_elsewhere,
+        },
         None,
     )
 }
 
 pub(crate) fn collect_numeric_by_construction_locals_in_region<'a>(
     stmts: &'a [Stmt],
-    boxed_vars: &HashSet<u32>,
-    module_globals: &HashMap<u32, String>,
-    not_bigint_locals: &HashSet<u32>,
-    const_local_inits: &HashMap<u32, Option<&'a Expr>>,
-    // #8619: view bindings proven to hold a numeric-kind typed array (spec-ABI
-    // `TaPtr` params). Empty for the `Ptr<Shape>` type-analysis caller.
-    numeric_ta_views: &HashSet<u32>,
-    // #10777: shape-proven receivers visible to THIS walk, and the property
-    // names numeric on all of them. Both were hardcoded empty here, so
-    // `expr_numeric_by_construction`'s `PropertyGet` arm — gated on
-    // `members.contains(id)` — could never fire for a function-scope walk. An
-    // accumulator written `h = h + o.a` was therefore never admitted, however
-    // completely `o`'s shape was proven. Empty for every pre-existing caller.
-    shape_members: &HashSet<u32>,
-    shape_numeric_fields: &HashSet<String>,
-    written_elsewhere: &HashSet<u32>,
+    ConstructionInputs {
+        boxed_vars,
+        module_globals,
+        not_bigint_locals,
+        const_local_inits,
+        numeric_ta_views,
+        shape_members,
+        shape_numeric_fields,
+        written_elsewhere,
+    }: ConstructionInputs<'_, 'a>,
     region: Option<&RegionNumberAssumptions<'a>>,
 ) -> HashSet<u32> {
     // ONE write walker for both fixpoints (`collect_not_bigint_locals` and
@@ -627,13 +679,15 @@ pub(crate) fn collect_numeric_by_construction_locals_in_region<'a>(
                         None => false,
                         Some(e) => expr_numeric_by_construction_with_region(
                             e,
-                            &ParamEnv::None,
-                            &empty_members,
-                            &empty_fields,
-                            not_bigint_locals,
-                            &stable_local_inits,
-                            &numeric,
-                            numeric_ta_views,
+                            NumericEnv {
+                                param_env: &ParamEnv::None,
+                                members: &empty_members,
+                                numeric_fields: &empty_fields,
+                                not_bigint_locals,
+                                const_local_inits: &stable_local_inits,
+                                numeric_locals: &numeric,
+                                numeric_ta_views,
+                            },
                             0,
                             region.map(|r| r.f64_reads),
                         ),
@@ -724,13 +778,15 @@ pub(crate) fn region_store_value_is_number(
 ) -> bool {
     expr_numeric_by_construction_with_region(
         value,
-        &ParamEnv::None,
-        &HashSet::new(),
-        &HashSet::new(),
-        not_bigint_locals,
-        &HashMap::new(),
-        numeric_locals,
-        &HashSet::new(),
+        NumericEnv {
+            param_env: &ParamEnv::None,
+            members: &HashSet::new(),
+            numeric_fields: &HashSet::new(),
+            not_bigint_locals,
+            const_local_inits: &HashMap::new(),
+            numeric_locals,
+            numeric_ta_views: &HashSet::new(),
+        },
         0,
         Some(f64_reads),
     )
@@ -738,29 +794,31 @@ pub(crate) fn region_store_value_is_number(
 
 // ── The expression-level proof ─────────────────────────────────────────────
 
+/// What makes an expression a number.
+#[derive(Clone, Copy)]
+pub(super) struct NumericEnv<'a> {
+    pub(super) param_env: &'a ParamEnv<'a>,
+    pub(super) members: &'a HashSet<u32>,
+    pub(super) numeric_fields: &'a HashSet<String>,
+    pub(super) not_bigint_locals: &'a HashSet<u32>,
+    pub(super) const_local_inits: &'a HashMap<u32, Option<&'a Expr>>,
+    pub(super) numeric_locals: &'a HashSet<u32>,
+    /// #8619: view bindings PROVEN to permanently hold a numeric-kind typed
+    /// array — a spec-ABI `TaPtr` parameter (the entry contract binds the raw
+    /// header of a proven numeric non-view typed array). A read
+    /// `view_id[numeric_index]` is then a Number (in-bounds) or `undefined`
+    /// (OOB) by construction, never a pointer/string, which the Add rule below
+    /// launders into a genuine Number. Empty on every path that is not a
+    /// specialized-entry local proof (the class-field provers, the `Ptr<Shape>`
+    /// pass).
+    pub(super) numeric_ta_views: &'a HashSet<u32>,
+}
+
 /// Number-by-construction: the expression's runtime value is a JS Number for
 /// every input, per spec — never a string/BigInt/bool/undefined/pointer.
 pub(super) fn expr_numeric_by_construction(
     e: &Expr,
-    param_env: &ParamEnv<'_>,
-    members: &HashSet<u32>,
-    numeric_fields: &HashSet<String>,
-    not_bigint_locals: &HashSet<u32>,
-    const_local_inits: &HashMap<u32, Option<&Expr>>,
-    numeric_locals: &HashSet<u32>,
-    // #8619: view bindings PROVEN to permanently hold a numeric-kind typed
-    // array — a spec-ABI `TaPtr` parameter (the entry contract binds the raw
-    // header of a proven numeric non-view typed array). A read
-    // `view_id[numeric_index]` is then a Number (in-bounds) or `undefined`
-    // (OOB) by construction, never a pointer/string, which the Add rule below
-    // launders into a genuine Number. Empty on every path that is not a
-    // specialized-entry local proof (the class-field provers, the `Ptr<Shape>`
-    // pass).
-    numeric_ta_views: &HashSet<u32>,
-    depth: usize,
-) -> bool {
-    expr_numeric_by_construction_with_region(
-        e,
+    NumericEnv {
         param_env,
         members,
         numeric_fields,
@@ -768,6 +826,20 @@ pub(super) fn expr_numeric_by_construction(
         const_local_inits,
         numeric_locals,
         numeric_ta_views,
+    }: NumericEnv<'_>,
+    depth: usize,
+) -> bool {
+    expr_numeric_by_construction_with_region(
+        e,
+        NumericEnv {
+            param_env,
+            members,
+            numeric_fields,
+            not_bigint_locals,
+            const_local_inits,
+            numeric_locals,
+            numeric_ta_views,
+        },
         depth,
         None,
     )
@@ -775,21 +847,15 @@ pub(super) fn expr_numeric_by_construction(
 
 fn expr_numeric_by_construction_with_region(
     e: &Expr,
-    param_env: &ParamEnv<'_>,
-    members: &HashSet<u32>,
-    numeric_fields: &HashSet<String>,
-    not_bigint_locals: &HashSet<u32>,
-    const_local_inits: &HashMap<u32, Option<&Expr>>,
-    numeric_locals: &HashSet<u32>,
-    // #8619: view bindings PROVEN to permanently hold a numeric-kind typed
-    // array — a spec-ABI `TaPtr` parameter (the entry contract binds the raw
-    // header of a proven numeric non-view typed array). A read
-    // `view_id[numeric_index]` is then a Number (in-bounds) or `undefined`
-    // (OOB) by construction, never a pointer/string, which the Add rule below
-    // launders into a genuine Number. Empty on every path that is not a
-    // specialized-entry local proof (the class-field provers, the `Ptr<Shape>`
-    // pass).
-    numeric_ta_views: &HashSet<u32>,
+    NumericEnv {
+        param_env,
+        members,
+        numeric_fields,
+        not_bigint_locals,
+        const_local_inits,
+        numeric_locals,
+        numeric_ta_views,
+    }: NumericEnv<'_>,
     depth: usize,
     region_f64_reads: Option<&HashSet<usize>>,
 ) -> bool {
@@ -805,13 +871,15 @@ fn expr_numeric_by_construction_with_region(
     let rec = |x: &Expr| {
         expr_numeric_by_construction_with_region(
             x,
-            param_env,
-            members,
-            numeric_fields,
-            not_bigint_locals,
-            const_local_inits,
-            numeric_locals,
-            numeric_ta_views,
+            NumericEnv {
+                param_env,
+                members,
+                numeric_fields,
+                not_bigint_locals,
+                const_local_inits,
+                numeric_locals,
+                numeric_ta_views,
+            },
             depth + 1,
             region_f64_reads,
         )
@@ -1022,13 +1090,15 @@ fn expr_numeric_by_construction_with_region(
                                 args.get(pos).map(|a| {
                                     expr_numeric_by_construction_with_region(
                                         a,
-                                        &ParamEnv::None,
-                                        members,
-                                        numeric_fields,
-                                        not_bigint_locals,
-                                        const_local_inits,
-                                        numeric_locals,
-                                        numeric_ta_views,
+                                        NumericEnv {
+                                            param_env: &ParamEnv::None,
+                                            members,
+                                            numeric_fields,
+                                            not_bigint_locals,
+                                            const_local_inits,
+                                            numeric_locals,
+                                            numeric_ta_views,
+                                        },
                                         depth + 1,
                                         region_f64_reads,
                                     )
@@ -1047,13 +1117,15 @@ fn expr_numeric_by_construction_with_region(
                     if let Some(Some(init)) = const_local_inits.get(id) {
                         return expr_numeric_by_construction_with_region(
                             init,
-                            &ParamEnv::None,
-                            members,
-                            numeric_fields,
-                            not_bigint_locals,
-                            const_local_inits,
-                            numeric_locals,
-                            numeric_ta_views,
+                            NumericEnv {
+                                param_env: &ParamEnv::None,
+                                members,
+                                numeric_fields,
+                                not_bigint_locals,
+                                const_local_inits,
+                                numeric_locals,
+                                numeric_ta_views,
+                            },
                             depth + 1,
                             region_f64_reads,
                         );
@@ -1170,14 +1242,16 @@ mod region_number_tests {
         };
         collect_numeric_by_construction_locals_in_region(
             stmts,
-            &boxed,
-            &globals,
-            &empty_ids,
-            &inits,
-            &empty_ids,
-            &empty_ids,
-            &empty_fields,
-            &empty_ids,
+            ConstructionInputs {
+                boxed_vars: &boxed,
+                module_globals: &globals,
+                not_bigint_locals: &empty_ids,
+                const_local_inits: &inits,
+                numeric_ta_views: &empty_ids,
+                shape_members: &empty_ids,
+                shape_numeric_fields: &empty_fields,
+                written_elsewhere: &empty_ids,
+            },
             Some(&region),
         )
     }

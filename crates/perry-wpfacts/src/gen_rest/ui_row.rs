@@ -76,10 +76,8 @@ impl<'a> Gen<'a> {
             },
         };
         for (i, &n) in a.iter().enumerate() {
-            match kinds[i] {
-                Some(kind) => self.ui_arg(fx, kind, n, args.get(i), &why),
-                // Codegen lowers no argument past the row's.
-                None => {}
+            if let Some(kind) = kinds[i] {
+                self.ui_arg(fx, kind, n, args.get(i), &why)
             }
         }
         Some(match row.ret {
@@ -127,7 +125,7 @@ impl<'a> Gen<'a> {
             }
             // The items' ToString is not modeled here: the argument keeps
             // its sink.
-            ArgKind::TextItems => self.to_sink(n, why),
+            ArgKind::TextItems => self.send_to_sink(n, why),
             // An array literal is never made: each element is read as a
             // handle. Any other value is walked by element [[Get]], whose
             // values are read as handles.
@@ -138,7 +136,7 @@ impl<'a> Gen<'a> {
             }
             // The style keys are not modeled here: the argument keeps its
             // sink.
-            ArgKind::Style => self.to_sink(n, why),
+            ArgKind::Style => self.send_to_sink(n, why),
             ArgKind::Held => {
                 let held = self.m.ui_held_node();
                 self.m.edge(n, held);
@@ -175,7 +173,7 @@ impl<'a> Gen<'a> {
                         self.m.edge(ret, held);
                     }
                     // A `then` the runtime calls is not modeled here.
-                    CbResult::Promise => self.to_sink(ret, why),
+                    CbResult::Promise => self.send_to_sink(ret, why),
                 }
             }
             // Codegen reads an object literal's listed keys by their kind

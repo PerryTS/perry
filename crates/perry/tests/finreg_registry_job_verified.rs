@@ -4,7 +4,7 @@
 //! with its own held value, cells unregistered by an earlier callback are not delivered, and the
 //! evacuation verifier finds nothing.
 //!
-//! The seeded schedule (`Verify::Scheduled`) is not used: under it any program whose cleanup
+//! The seeded schedule is not used: under it any program whose cleanup
 //! callbacks run aborts with a stale forwarded pointer in an old object, on main before this rule
 //! too (64f5fd67e9, also with a counting-only callback).
 

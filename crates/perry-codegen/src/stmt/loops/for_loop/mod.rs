@@ -1,6 +1,6 @@
 //! `Stmt::For` lowering: the tier cascade and the generic counted loop.
 
-mod generic;
+pub(crate) mod generic;
 mod ordinary_descriptor;
 mod tiers;
 

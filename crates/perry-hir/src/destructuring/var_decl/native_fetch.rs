@@ -91,27 +91,6 @@ pub(crate) fn register_native_fetch_and_streams(
         }
     }
 
-    // Check if this is assigning the result of a chained native-fluent-chain
-    // constructor call, e.g. `const r1 = new LRUCache(...).set(...)`.
-    if let Some(init_expr) = &decl.init
-        && let ast::Expr::Call(call_expr) = init_expr.as_ref()
-        && let ast::Callee::Expr(callee_expr) = &call_expr.callee
-        && let ast::Expr::Member(member_expr) = callee_expr.as_ref()
-    {
-        {
-            if let Some(module_name) = detect_native_instance_expr(ctx, &member_expr.obj) {
-                let class_name = "";
-                if !class_name.is_empty() {
-                    ctx.register_native_instance(
-                        name.to_string(),
-                        module_name.to_string(),
-                        class_name.to_string(),
-                    );
-                }
-            }
-        }
-    }
-
     // Check if this is assigning from fetch() or await fetch() - register as fetch Response
     if let Some(init_expr) = &decl.init {
         if crate::lower_types::is_node_readable_static_factory_call(ctx, init_expr) {

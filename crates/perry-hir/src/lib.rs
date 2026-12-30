@@ -80,6 +80,7 @@ pub use analysis::{
 pub use audit::{AuditManifest, ModuleAudit, audit_module};
 pub use capability::{
     CapabilityPolicy, CapabilityViolation, audit_capabilities_of_uses, audit_module_capabilities,
+    is_limited,
 };
 pub use class_accessors::{
     ClassAccessorNames, ImportedClassAccessors, ImportedClassFields, install_imported_classes,
@@ -113,11 +114,10 @@ pub use js_transform::{
 };
 pub use lockdown::{LockdownViolation, audit_lockdown_of_uses, audit_module_lockdown};
 pub use lower::{
-    installs_reflect_metadata, lower_module, lower_module_full,
-    lower_module_full_with_browser_context, lower_module_full_with_class_ids,
-    lower_module_full_with_platform_globals, lower_module_with_class_id,
+    LowerOptions, installs_reflect_metadata, lower_module, lower_module_full,
+    lower_module_full_with_class_ids, lower_module_with_class_id,
     lower_module_with_class_id_and_types, lower_module_with_class_id_types_and_seed,
-    lower_module_with_class_id_types_seed_and_entry, prepend_reflect_metadata_install,
+    prepend_reflect_metadata_install,
 };
 pub use module_map::ModuleMap;
 pub use monomorph::{monomorphize_module, monomorphize_modules, monomorphize_program};
@@ -143,6 +143,7 @@ pub mod realm_reach;
 pub mod static_dynamic_code;
 pub mod stdio_reach;
 pub mod stdlib_reach;
+pub mod text_marks;
 
 pub use perry_runtime_manifest::realm as realm_manifest;
 /// Browser compilation reads realm globals through the native host.

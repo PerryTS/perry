@@ -89,6 +89,9 @@ pub(super) struct LinkPlan {
     verify: bool,
 }
 
+/// Names in the inputs all that a product takes of what was read.
+type NameFound<'a, T> = &'a dyn Fn(&mut Inputs, &T);
+
 impl LinkPlan {
     pub(super) fn new(
         ctx: &CompilationContext,
@@ -158,7 +161,7 @@ impl LinkPlan {
         name: &str,
         feed: impl FnOnce(&mut Inputs) -> bool,
         read: impl FnOnce() -> Result<T>,
-        found: Option<&dyn Fn(&mut Inputs, &T)>,
+        found: Option<NameFound<'_, T>>,
         make: impl FnOnce(T) -> Result<Vec<u8>>,
     ) -> Result<Vec<u8>> {
         let Some(slots) = &self.slots else {

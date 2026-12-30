@@ -44,7 +44,7 @@ pub(crate) use helpers::{
 
 // Per-platform per-bundle-id savers.
 
-use super::publish::{is_interactive, load_config, save_config};
+use super::saved_config::{is_interactive, load_config, save_config};
 
 #[derive(Args, Debug)]
 pub struct SetupArgs {

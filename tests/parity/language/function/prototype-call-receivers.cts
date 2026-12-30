@@ -1,0 +1,45 @@
+// Which receivers find a method of a prototype: a subclass, an inheriting
+// object, a Proxy, an own key, a getter, a primitive; one constructor per case.
+const t = f => { try { return String(f()) } catch (e) { return e.constructor.name + ":" + e.message } };
+function A(n) { this.n = n } A.prototype.kplain = function (x) { return this.n + x };
+const a = o => t(() => o.kplain(1)); console.log(a(new A(1)), a(new A(2)));
+function B(n) { this.n = n } B.prototype.ksub = function (x) { return this.n + x };
+class S extends B { constructor() { super(3) } }
+const b = o => t(() => o.ksub(1)); console.log(b(new S), b(new B(4)));
+function C(n) { this.n = n } C.prototype.kinh = function (x) { return this.n + x };
+function F() { C.call(this, 4) } F.prototype = Object.create(C.prototype); F.prototype.z = 1;
+const c = o => t(() => o.kinh(1)); console.log(c(new F), c(new C(5)));
+function D(n) { this.n = n } D.prototype.kcre = function (x) { return this.n + x };
+const d = o => t(() => o.kcre(1)); console.log(d(Object.create(new D(5))), d(new D(6)));
+function E(n) { this.n = n } E.prototype.kprx = function (x) { return this.n + x };
+const seen = []; const px = new Proxy(new E(8), { get(o, k, r) { seen.push(String(k)); return Reflect.get(o, k, r) } });
+const e = o => t(() => o.kprx(1)); console.log(e(px), e(new E(9)), seen.join());
+function G(n) { this.n = n } G.prototype.kown = function (x) { return this.n + x };
+const g1 = new G(1); g1.kown = x => "own" + x; const g = o => t(() => o.kown(1)); console.log(g(g1), g(new G(2)));
+function H(n) { this.n = n } H.prototype.kcomp = function (x) { return this.n + x };
+const h1 = new H(1); for (const k of ["kcomp", "to"]) h1[k] = x => "own" + x;
+const h = o => t(() => o.kcomp(1)); console.log(h(h1), h(new H(2)));
+function I(n) { this.n = n; if (n > 1) this.kctor = x => "ctor" + x } I.prototype.kctor = function (x) { return this.n + x };
+const i = o => t(() => o.kctor(1)); console.log(i(new I(1)), i(new I(2)));
+let reads = 0;
+function J(n) { this.n = n } Object.defineProperty(J.prototype, "kget", { get() { reads++; return function (x) { return this.n + x } } });
+const j = o => t(() => o.kget(1)); console.log(j(new J(1)), j(new J(2)), reads);
+function K(n) { this.n = n } K.prototype.kogt = function (x) { return this.n + x };
+const k1 = new K(1); Object.defineProperty(k1, "kogt", { get() { reads++; return () => "getter" } });
+const k = o => t(() => o.kogt(1)); console.log(k(k1), k(new K(2)), reads);
+function L(n) { this.n = n } L.prototype.kprim = function () { return typeof this };
+Number.prototype.kprim = function () { return typeof this + "N" };
+const l = o => t(() => o.kprim()); console.log(l(new L(1)), l(5));
+function M(n) { this.n = n } M.prototype.krel = function (x) { return this.n + x };
+const m1 = new M(1); Object.setPrototypeOf(m1, { krel: x => "relinked" + x });
+const m = o => t(() => o.krel(1)); console.log(m(m1), m(new M(2)));
+function N(n) { this.n = n } N.prototype.kcallee = function () { return typeof arguments.callee + arguments.length };
+const n = o => t(() => o.kcallee(1, 2)); console.log(n(new N(1)));
+function O(n) { this.n = n } O.prototype.kself = function self(q) { return q ? self(q - 1) + 1 : 0 };
+const o = v => t(() => v.kself(3)); console.log(o(new O(1)));
+function Q(n) { this.n = n } Q.prototype.knt = function (v) { this.v = v; return String(new.target) };
+const q = v => t(() => v.knt(3)); console.log(q(new Q(1)), new (new Q(1).knt)(4).v);
+function R(n) { this.n = n } R.prototype.kctr = function (v) { this.v = v };
+const r = v => t(() => v.kctr(3)); const r1 = new R(1); console.log(r(r1), r1.v, new r1.kctr(4).v, new r1.kctr(4) instanceof r1.kctr);
+function T(n) { this.n = n } T.prototype.kstrict = function () { "use strict"; return this === t1 };
+const t1 = new T(1); const u = v => t(() => v.kstrict()); console.log(u(t1));

@@ -205,6 +205,7 @@ fn sanctioned(p: Protocol) -> bool {
             p,
             Protocol::ToPrimitive
                 | Protocol::ShallowInspect
+                | Protocol::InspectTag
                 | Protocol::Json
                 | Protocol::JsonValue
                 | Protocol::OwnKeys
@@ -2124,6 +2125,8 @@ fn record_array_of(m: &Model, nodes: &[NodeId]) -> Option<TmplId> {
     of
 }
 
+type PutBinding = Box<dyn FnOnce(&mut crate::bindings::ModuleBindings)>;
+
 /// Fill `ModuleBindings::record_array_*` (VR-4b): the bindings, named reads
 /// and births codegen lowers as a record array.
 pub(crate) fn export(g: &Gen<'_>, bindings: &mut [crate::bindings::ModuleBindings]) {
@@ -2161,21 +2164,20 @@ pub(crate) fn export(g: &Gen<'_>, bindings: &mut [crate::bindings::ModuleBinding
         let Some(h) = m.arr_birth_holder.get(a) else {
             continue;
         };
-        let (mi, put): (u32, Box<dyn FnOnce(&mut crate::bindings::ModuleBindings)>) =
-            match h.clone() {
-                ArrBirth::Local(mi, id) => (
-                    mi,
-                    Box::new(move |mb| mb.record_array_birth_locals.push((id, r))),
-                ),
-                ArrBirth::Store(mi, at) => (
-                    mi,
-                    Box::new(move |mb| mb.record_array_birth_stores.push((at, r))),
-                ),
-                ArrBirth::Field(mi, c, k) => (
-                    mi,
-                    Box::new(move |mb| mb.record_array_birth_fields.push((c, k, r))),
-                ),
-            };
+        let (mi, put): (u32, PutBinding) = match h.clone() {
+            ArrBirth::Local(mi, id) => (
+                mi,
+                Box::new(move |mb| mb.record_array_birth_locals.push((id, r))),
+            ),
+            ArrBirth::Store(mi, at) => (
+                mi,
+                Box::new(move |mb| mb.record_array_birth_stores.push((at, r))),
+            ),
+            ArrBirth::Field(mi, c, k) => (
+                mi,
+                Box::new(move |mb| mb.record_array_birth_fields.push((c, k, r))),
+            ),
+        };
         if let Some(mb) = bindings.get_mut(mi as usize) {
             put(mb);
         }

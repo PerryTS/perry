@@ -1,6 +1,9 @@
 //! Class-method and static-method compilation. Split out of
 //! `codegen.rs` (now `codegen/mod.rs`).
 
+use crate::codegen::function::FnTables;
+use crate::codegen::method_trampolines::GuardedReceiver;
+use crate::collectors::hir_facts::RegionFactInputs;
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result, anyhow};
@@ -23,7 +26,7 @@ use super::opts::CrossModuleCtx;
 mod typed;
 
 #[path = "method_static.rs"]
-mod static_method;
+pub(crate) mod static_method;
 use super::typed_abi::{
     TypedFunctionTrampolineKind, TypedReceiverMethodInfo, generic_method_body_name,
     lower_typed_f64_body, lower_typed_f64_receiver_body, lower_typed_i1_body, lower_typed_i32_body,
@@ -126,6 +129,19 @@ fn synthesized_super_parent(ctx: &FnCtx<'_>, class: &perry_hir::Class) -> Option
     effective_parent.map(str::to_string)
 }
 
+/// Which of a method's bodies is compiled.
+pub(crate) struct MethodVariant<'a> {
+    pub(crate) typed_public_trampoline: Option<TypedFunctionTrampolineKind>,
+    pub(crate) force_generic_body: bool,
+    pub(crate) proven_this: Option<crate::collectors::PtrShapeLocal>,
+    pub(crate) nonnegative_index_params: Option<&'a [u32]>,
+    pub(crate) fast_array_handle_clone: bool,
+    pub(crate) ptr_array_cache_clone: bool,
+    pub(crate) guarded_undefined_clone: bool,
+    pub(crate) pshape_arg_clone: bool,
+    pub(crate) generator_owner: bool,
+}
+
 /// Compile a class instance method as a top-level LLVM function with the
 /// signature `perry_method_<class>_<name>(this_box: double, args: double…)
 /// -> double`. The first parameter (`this`) is stored in a slot whose
@@ -135,30 +151,34 @@ pub(super) fn compile_method(
     llmod: &mut LlModule,
     class: &perry_hir::Class,
     method: &Function,
-    func_names: &HashMap<u32, String>,
-    strings: &mut StringPool,
-    classes: &HashMap<String, &perry_hir::Class>,
-    methods: &HashMap<(String, String), String>,
-    module_globals: &HashMap<u32, String>,
-    module_global_types: &HashMap<u32, perry_hir::types::Type>,
-    import_function_prefixes: &HashMap<String, String>,
-    enums: &crate::EnumTable,
-    static_field_globals: &HashMap<(String, String), String>,
-    class_ids: &HashMap<String, u32>,
-    func_signatures: &HashMap<u32, (usize, bool, bool)>,
-    func_synthetic_arguments: &std::collections::HashSet<u32>,
-    module_boxed_vars: &std::collections::HashSet<u32>,
-    closure_rest_params: &HashMap<u32, usize>,
-    cross_module: &CrossModuleCtx,
-    typed_public_trampoline: Option<TypedFunctionTrampolineKind>,
-    force_generic_body: bool,
-    proven_this: Option<crate::collectors::PtrShapeLocal>,
-    nonnegative_index_params: Option<&[u32]>,
-    fast_array_handle_clone: bool,
-    ptr_array_cache_clone: bool,
-    guarded_undefined_clone: bool,
-    pshape_arg_clone: bool,
-    generator_owner: bool,
+    FnTables {
+        func_names,
+        strings,
+        classes,
+        methods,
+        module_globals,
+        module_global_types,
+        import_function_prefixes,
+        enums,
+        static_field_globals,
+        class_ids,
+        func_signatures,
+        func_synthetic_arguments,
+        module_boxed_vars,
+        closure_rest_params,
+        cross_module,
+    }: FnTables<'_>,
+    MethodVariant {
+        typed_public_trampoline,
+        force_generic_body,
+        proven_this,
+        nonnegative_index_params,
+        fast_array_handle_clone,
+        ptr_array_cache_clone,
+        guarded_undefined_clone,
+        pshape_arg_clone,
+        generator_owner,
+    }: MethodVariant<'_>,
     sig: Option<&super::signature_entry::TypedMethod>,
 ) -> Result<()> {
     let public_llvm_name = methods
@@ -273,9 +293,7 @@ pub(super) fn compile_method(
             &family_name,
             guarded_undefined_param.expect("undefined clone parameter"),
         )
-    } else if guarded_undefined_param.is_some() {
-        generic_method_body_name(&family_name)
-    } else if guarded_index_family {
+    } else if guarded_undefined_param.is_some() || guarded_index_family {
         generic_method_body_name(&family_name)
     } else if ptr_array_cache_clone || is_pshape_clone || pshape_arg_clone {
         family_name.clone()
@@ -601,19 +619,21 @@ pub(super) fn compile_method(
     let mut native_facts = crate::collectors::collect_native_region_fact_graph(
         method_body,
         &[],
-        &flat_const_ids,
-        &clamp_fn_ids,
-        &cross_module.clamp3_functions,
-        &method_boxed_vars,
-        module_globals,
-        // #6369: declared types of module-scope bindings this body reads through.
-        &local_types,
-        classes,
-        &cross_module.compile_time_constants,
-        &cross_module.module_dispatch,
-        // #9363: a method body reads the same module-scope views.
-        &cross_module.module_global_proven_types,
-        &facts_int32_lets,
+        RegionFactInputs {
+            flat_const_ids: &flat_const_ids,
+            clamp_fn_ids: &clamp_fn_ids,
+            arg_dependent_clamp_fn_ids: &cross_module.clamp3_functions,
+            boxed_vars: &method_boxed_vars,
+            module_globals,
+            // #6369: declared types of module-scope bindings this body reads through.
+            binding_types: &local_types,
+            classes,
+            compile_time_constants: &cross_module.compile_time_constants,
+            module_dispatch: &cross_module.module_dispatch,
+            // #9363: a method body reads the same module-scope views.
+            module_global_proven_types: &cross_module.module_global_proven_types,
+            proven_int32: &facts_int32_lets,
+        },
     );
     crate::collectors::bigint64_locals::refine(
         &mut native_facts,
@@ -1085,6 +1105,8 @@ pub(super) fn compile_method(
         typed_string_methods: &cross_module.typed_string_methods,
         typed_i1_method_param_reps: &cross_module.typed_i1_method_param_reps,
         typed_f64_closures: &cross_module.typed_f64_closures,
+        env_free_closures: &cross_module.env_free_closures,
+        closure_object_unread: false,
         closure_signatures: &cross_module.closure_signatures,
         typed_i32_closures: &cross_module.typed_i32_closures,
         typed_i1_closures: &cross_module.typed_i1_closures,
@@ -2077,8 +2099,10 @@ pub(super) fn compile_method(
                     wrapper_name,
                     &llvm_name,
                     params,
-                    expected_class_id,
-                    keys_global,
+                    GuardedReceiver {
+                        expected_class_id,
+                        expected_keys_global: keys_global,
+                    },
                     falsy_default,
                 );
             } else {

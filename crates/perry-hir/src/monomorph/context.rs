@@ -85,12 +85,6 @@ pub(crate) struct ClassSpecRequest {
     pub(crate) original_name: String,
     /// Type arguments to substitute
     pub(crate) type_args: Vec<Type>,
-    /// New class name for the specialized version
-    // #854: retained for the class-monomorphization spec record; not yet read
-    // by the (currently func-only) specialization driver. Mirrors the
-    // field-level allow on `FuncSpecRequest::original_name` above.
-    #[allow(dead_code)]
-    pub(crate) new_name: String,
 }
 
 impl MonomorphizationContext {
@@ -160,7 +154,6 @@ impl MonomorphizationContext {
             self.class_work_queue.push_back(ClassSpecRequest {
                 original_name: class_name.to_string(),
                 type_args,
-                new_name: new_name.clone(),
             });
         }
 

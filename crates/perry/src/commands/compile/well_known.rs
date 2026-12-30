@@ -79,11 +79,10 @@ pub struct WellKnownBinding {
     /// gate in `scripts/check/binding_pins.mjs`. `None` for entries exempt
     /// from pinning (`node_builtin`, `alias_of`, and perry-owned
     /// packages).
-    // Provenance metadata parsed from `well_known_bindings.toml` and consulted
-    // by the lock-step review gate + unit tests, not by the compile/link path,
-    // so these carry no reader in the `perry` bins build and would trip
-    // `-D dead-code` without an explicit allow.
-    #[allow(dead_code)]
+    ///
+    /// Only the tests read it: the table is embedded, so a wrong pin fails
+    /// them before it can ship.
+    #[cfg(test)]
     pub upstream: Option<UpstreamPin>,
     /// `true` when this binding ports a Node.js **builtin** module
     /// (`node:zlib`/`net`/`http`/…) rather than a third-party npm
@@ -147,6 +146,7 @@ fn binding_is_faithful(
 /// upstream diff reds the `binding_pins.mjs --check` gate until
 /// `ported_at` advances with the review — an upstream release can never
 /// go silently stale, and a pin bump can never outrun its port.
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpstreamPin {
     /// Pinned upstream npm release (an immutable published version,
@@ -288,47 +288,6 @@ fn parse_well_known_toml(raw: &str) -> Result<BTreeMap<String, WellKnownBinding>
 
         let compat = BindingCompat::from_toml(entry_table.get("compat").and_then(|v| v.as_str()));
 
-        let upstream = match entry_table.get("upstream") {
-            None => None,
-            Some(value) => {
-                let up = value
-                    .as_table()
-                    .ok_or_else(|| format!("[bindings.{}.upstream] is not a table", pkg_name))?;
-                let required = |field: &str| -> Result<String, String> {
-                    up.get(field)
-                        .and_then(|v| v.as_str())
-                        .map(String::from)
-                        .ok_or_else(|| {
-                            format!(
-                                "[bindings.{}.upstream] missing required `{}` field",
-                                pkg_name, field
-                            )
-                        })
-                };
-                let version = required("version")?;
-                let ported_at = required("ported-at")?;
-                // Parse-time lock-step backstop. The authoritative gate is
-                // `scripts/check/binding_pins.mjs --check` (CI); failing here too
-                // means a skewed pin can't even ship inside the binary.
-                if ported_at != version {
-                    return Err(format!(
-                        "[bindings.{}.upstream] lock-step violation: ported-at ({}) \
-                         != version ({}) — re-review the wrapper against the \
-                         upstream diff and advance ported-at with the review",
-                        pkg_name, ported_at, version
-                    ));
-                }
-                Some(UpstreamPin {
-                    version,
-                    sha256: required("sha256")?,
-                    repo: up.get("repo").and_then(|v| v.as_str()).map(String::from),
-                    git_ref: up.get("ref").and_then(|v| v.as_str()).map(String::from),
-                    ported_at,
-                    date: required("date")?,
-                })
-            }
-        };
-
         out.insert(
             pkg_name.clone(),
             WellKnownBinding {
@@ -337,7 +296,8 @@ fn parse_well_known_toml(raw: &str) -> Result<BTreeMap<String, WellKnownBinding>
                 lib,
                 archive,
                 tracking,
-                upstream,
+                #[cfg(test)]
+                upstream: upstream_pin(pkg_name, entry_table)?,
                 node_builtin,
                 alias_of,
                 compat,
@@ -346,6 +306,44 @@ fn parse_well_known_toml(raw: &str) -> Result<BTreeMap<String, WellKnownBinding>
     }
 
     Ok(out)
+}
+
+/// The `[bindings.<name>.upstream]` table of an entry, refused when a field is
+/// missing or the wrapper was not reviewed against the pinned release.
+#[cfg(test)]
+fn upstream_pin(
+    pkg_name: &str,
+    entry_table: &toml::map::Map<String, toml::Value>,
+) -> Result<Option<UpstreamPin>, String> {
+    let Some(value) = entry_table.get("upstream") else {
+        return Ok(None);
+    };
+    let up = value
+        .as_table()
+        .ok_or_else(|| format!("[bindings.{pkg_name}.upstream] is not a table"))?;
+    let optional = |field: &str| up.get(field).and_then(|v| v.as_str()).map(String::from);
+    let required = |field: &str| {
+        optional(field).ok_or_else(|| {
+            format!("[bindings.{pkg_name}.upstream] missing required `{field}` field")
+        })
+    };
+    let version = required("version")?;
+    let ported_at = required("ported-at")?;
+    if ported_at != version {
+        return Err(format!(
+            "[bindings.{pkg_name}.upstream] lock-step violation: ported-at ({ported_at}) \
+             != version ({version}) — re-review the wrapper against the \
+             upstream diff and advance ported-at with the review"
+        ));
+    }
+    Ok(Some(UpstreamPin {
+        version,
+        sha256: required("sha256")?,
+        repo: optional("repo"),
+        git_ref: optional("ref"),
+        ported_at,
+        date: required("date")?,
+    }))
 }
 
 #[cfg(test)]
@@ -770,8 +768,7 @@ mod tests {
 
     /// The lock-step rule enforced at parse time: a pin bump
     /// (`version`) that outruns its review (`ported-at`) must refuse
-    /// to load — the authoritative CI gate is binding_pins.mjs
-    /// --check, but a skewed pin must not even ship inside the binary.
+    /// to load. The gate of CI is `binding_pins.mjs --check`.
     #[test]
     fn upstream_pin_rejects_lock_step_violation() {
         let raw = r#"

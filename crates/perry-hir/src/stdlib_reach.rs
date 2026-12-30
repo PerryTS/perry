@@ -91,9 +91,18 @@ enum Value {
     LoaderMaker,
 }
 
+/// What [`scan`] finds in a module.
+#[derive(Default)]
+pub struct Scanned {
+    pub uses: BTreeSet<StdlibUse>,
+    /// The constant program texts that need no permission, as
+    /// `dynamic_code::constant_source` writes them.
+    pub free_texts: BTreeSet<String>,
+}
+
 /// The uses of `module`. The lines up to `wrapper_lines` are the CommonJS
 /// wrapper's: what they bind is followed, and they use nothing themselves.
-pub fn scan(module: &ast::Module, wrapper_lines: u32) -> BTreeSet<StdlibUse> {
+pub fn scan(module: &ast::Module, wrapper_lines: u32) -> Scanned {
     let mut uses = BTreeSet::new();
     scan_into(module, wrapper_lines, &mut uses);
     let texts = crate::eval_refusal::texts(module);
@@ -104,12 +113,18 @@ pub fn scan(module: &ast::Module, wrapper_lines: u32) -> BTreeSet<StdlibUse> {
             target: Some(Target::Computed),
         });
     }
+    let mut free_texts = BTreeSet::new();
     for source in texts.constant {
         if let Ok(body) = perry_parser::parse_typescript(&source, "<constant text>.cjs") {
-            scan_into(&body, 0, &mut uses);
+            // With the texts inside this one.
+            let mut taken = scan(&body, 0).uses;
+            if crate::capability::needs_none(&taken) {
+                free_texts.insert(source);
+            }
+            uses.append(&mut taken);
         }
     }
-    uses
+    Scanned { uses, free_texts }
 }
 
 fn scan_into(module: &ast::Module, wrapper_lines: u32, uses: &mut BTreeSet<StdlibUse>) {
@@ -723,7 +738,9 @@ impl Uses<'_> {
 
     fn load(&mut self, args: &[ast::ExprOrSpread], span: Span) {
         let name = args.first().filter(|arg| arg.spread.is_none());
-        if name.is_none_or(|name| self.names.text(&name.expr).is_none()) {
+        // The text of a module is in a `data:` address.
+        let runs_text = |name: String| name.trim_start().to_lowercase().starts_with("data:");
+        if name.is_none_or(|name| self.names.text(&name.expr).is_none_or(runs_text)) {
             self.add(COMPUTED, WHOLE, None, span);
         }
         args.visit_with(self);

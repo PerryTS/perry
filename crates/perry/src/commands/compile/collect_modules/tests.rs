@@ -99,14 +99,16 @@ fn collect_entry(root: &std::path::Path, entry: &std::path::Path) -> anyhow::Res
     let progress = VerboseProgress::new(OutputFormat::Text, 0);
 
     collect_modules(
-        &entry.to_path_buf(),
+        entry,
         &mut ctx,
         &mut visited,
-        OutputFormat::Text,
-        None,
-        &class_ids,
-        false,
-        &progress,
+        super::WalkMode {
+            format: OutputFormat::Text,
+            target: None,
+            class_ids: &class_ids,
+            skip_transforms: false,
+            progress: &progress,
+        },
         None,
     )
     .map(|_| ())
@@ -316,11 +318,13 @@ console.log(got);
         &entry,
         &mut ctx,
         &mut visited,
-        OutputFormat::Text,
-        None,
-        &class_ids,
-        false,
-        &progress,
+        super::WalkMode {
+            format: OutputFormat::Text,
+            target: None,
+            class_ids: &class_ids,
+            skip_transforms: false,
+            progress: &progress,
+        },
         None,
     )
     .expect("collect modules");
@@ -366,11 +370,13 @@ void iterator;
         &entry,
         &mut ctx,
         &mut visited,
-        OutputFormat::Text,
-        None,
-        &class_ids,
-        false,
-        &progress,
+        super::WalkMode {
+            format: OutputFormat::Text,
+            target: None,
+            class_ids: &class_ids,
+            skip_transforms: false,
+            progress: &progress,
+        },
         None,
     )
     .expect("collect modules");
@@ -417,11 +423,13 @@ void value;
         &entry,
         &mut ctx,
         &mut visited,
-        OutputFormat::Text,
-        None,
-        &class_ids,
-        false,
-        &progress,
+        super::WalkMode {
+            format: OutputFormat::Text,
+            target: None,
+            class_ids: &class_ids,
+            skip_transforms: false,
+            progress: &progress,
+        },
         None,
     )
     .expect("collect modules");
@@ -519,11 +527,13 @@ console.log(makeValue());
         &entry,
         &mut ctx,
         &mut visited,
-        OutputFormat::Text,
-        None,
-        &class_ids,
-        false,
-        &progress,
+        super::WalkMode {
+            format: OutputFormat::Text,
+            target: None,
+            class_ids: &class_ids,
+            skip_transforms: false,
+            progress: &progress,
+        },
         None,
     )
     .expect("collect modules");
@@ -615,14 +625,16 @@ fn collect_compile_package(
     let progress = VerboseProgress::new(OutputFormat::Text, 0);
 
     collect_modules(
-        &entry.to_path_buf(),
+        entry,
         &mut ctx,
         &mut visited,
-        OutputFormat::Text,
-        None,
-        &class_ids,
-        false,
-        &progress,
+        super::WalkMode {
+            format: OutputFormat::Text,
+            target: None,
+            class_ids: &class_ids,
+            skip_transforms: false,
+            progress: &progress,
+        },
         None,
     )
     .map(|_| ())
@@ -648,14 +660,16 @@ fn collect_with_package_policy(
     let progress = VerboseProgress::new(OutputFormat::Text, 0);
 
     collect_modules(
-        &entry.to_path_buf(),
+        entry,
         &mut ctx,
         &mut visited,
-        OutputFormat::Text,
-        None,
-        &class_ids,
-        false,
-        &progress,
+        super::WalkMode {
+            format: OutputFormat::Text,
+            target: None,
+            class_ids: &class_ids,
+            skip_transforms: false,
+            progress: &progress,
+        },
         None,
     )?;
     Ok(ctx)
@@ -799,11 +813,13 @@ console.log(tone);
         &entry,
         &mut ctx,
         &mut visited,
-        OutputFormat::Text,
-        None,
-        &class_ids,
-        false,
-        &progress,
+        super::WalkMode {
+            format: OutputFormat::Text,
+            target: None,
+            class_ids: &class_ids,
+            skip_transforms: false,
+            progress: &progress,
+        },
         None,
     )
     .expect("collect modules");
@@ -833,11 +849,13 @@ fn assert_dynamic_asset_import(source: &str, filename: &str, bytes: &[u8]) {
         &entry,
         &mut ctx,
         &mut visited,
-        OutputFormat::Text,
-        None,
-        &class_ids,
-        false,
-        &progress,
+        super::WalkMode {
+            format: OutputFormat::Text,
+            target: None,
+            class_ids: &class_ids,
+            skip_transforms: false,
+            progress: &progress,
+        },
         None,
     )
     .expect("collect modules");
@@ -917,14 +935,16 @@ fn missing_relative_reexport_fails_at_collection() {
         let class_ids = perry_hir::ClassIds::sequential(1);
         let progress = VerboseProgress::new(OutputFormat::Json, 0);
         collect_modules(
-            &path.to_path_buf(),
+            path,
             &mut ctx,
             &mut visited,
-            OutputFormat::Json,
-            None,
-            &class_ids,
-            false,
-            &progress,
+            super::WalkMode {
+                format: OutputFormat::Json,
+                target: None,
+                class_ids: &class_ids,
+                skip_transforms: false,
+                progress: &progress,
+            },
             None,
         )
         .map(|_| ())
@@ -975,11 +995,13 @@ fn an_import_of_a_removed_module_says_so() {
             &entry,
             &mut ctx,
             &mut HashSet::new(),
-            OutputFormat::Json,
-            None,
-            &perry_hir::ClassIds::sequential(1),
-            false,
-            &VerboseProgress::new(OutputFormat::Json, 0),
+            super::WalkMode {
+                format: OutputFormat::Json,
+                target: None,
+                class_ids: &perry_hir::ClassIds::sequential(1),
+                skip_transforms: false,
+                progress: &VerboseProgress::new(OutputFormat::Json, 0),
+            },
             None,
         )
         .unwrap_err();
@@ -1017,11 +1039,13 @@ fn an_installed_package_with_the_name_of_a_removed_module_is_compiled() {
         &entry,
         &mut ctx,
         &mut HashSet::new(),
-        OutputFormat::Json,
-        None,
-        &perry_hir::ClassIds::sequential(1),
-        false,
-        &VerboseProgress::new(OutputFormat::Json, 0),
+        super::WalkMode {
+            format: OutputFormat::Json,
+            target: None,
+            class_ids: &perry_hir::ClassIds::sequential(1),
+            skip_transforms: false,
+            progress: &VerboseProgress::new(OutputFormat::Json, 0),
+        },
         None,
     )
     .expect("the installed package answers the import");
@@ -1053,11 +1077,13 @@ export async function load() {
         &entry,
         &mut ctx,
         &mut visited,
-        OutputFormat::Json,
-        None,
-        &class_ids,
-        false,
-        &progress,
+        super::WalkMode {
+            format: OutputFormat::Json,
+            target: None,
+            class_ids: &class_ids,
+            skip_transforms: false,
+            progress: &progress,
+        },
         None,
     )
     .unwrap_err()
@@ -1142,11 +1168,13 @@ console.log(createWrapper({ ok: true }).ok);
         &entry,
         &mut ctx,
         &mut visited,
-        OutputFormat::Text,
-        None,
-        &class_ids,
-        false,
-        &progress,
+        super::WalkMode {
+            format: OutputFormat::Text,
+            target: None,
+            class_ids: &class_ids,
+            skip_transforms: false,
+            progress: &progress,
+        },
         None,
     )
     .expect("collect pure wrapper subpath");
@@ -1433,11 +1461,13 @@ console.log(value);
         &entry,
         &mut ctx,
         &mut visited,
-        OutputFormat::Text,
-        None,
-        &class_ids,
-        false,
-        &progress,
+        super::WalkMode {
+            format: OutputFormat::Text,
+            target: None,
+            class_ids: &class_ids,
+            skip_transforms: false,
+            progress: &progress,
+        },
         None,
     )
     .expect("collect modules");
@@ -1543,14 +1573,16 @@ fn package_aliases_apply_to_every_reexport_form() {
     let class_ids = perry_hir::ClassIds::sequential(1);
     let progress = VerboseProgress::new(OutputFormat::Text, 0);
     collect_modules(
-        &entry.to_path_buf(),
+        &entry,
         &mut ctx,
         &mut visited,
-        OutputFormat::Text,
-        None,
-        &class_ids,
-        false,
-        &progress,
+        super::WalkMode {
+            format: OutputFormat::Text,
+            target: None,
+            class_ids: &class_ids,
+            skip_transforms: false,
+            progress: &progress,
+        },
         None,
     )
     .expect("collect re-exports through aliased packages");
@@ -1640,11 +1672,13 @@ fn package_aliases_preserve_reexport_initialization_order() {
             &entry,
             &mut ctx,
             &mut visited,
-            OutputFormat::Text,
-            None,
-            &class_ids,
-            false,
-            &progress,
+            super::WalkMode {
+                format: OutputFormat::Text,
+                target: None,
+                class_ids: &class_ids,
+                skip_transforms: false,
+                progress: &progress,
+            },
             None,
         )
         .unwrap();
@@ -1712,11 +1746,13 @@ fn package_aliases_keep_first_request_and_erase_type_only_requests() {
         &entry,
         &mut ctx,
         &mut visited,
-        OutputFormat::Text,
-        None,
-        &class_ids,
-        false,
-        &progress,
+        super::WalkMode {
+            format: OutputFormat::Text,
+            target: None,
+            class_ids: &class_ids,
+            skip_transforms: false,
+            progress: &progress,
+        },
         None,
     )
     .unwrap();
@@ -1761,11 +1797,13 @@ fn package_aliases_collect_pruning_case(
         &entry,
         &mut ctx,
         &mut visited,
-        OutputFormat::Text,
-        None,
-        &class_ids,
-        false,
-        &progress,
+        super::WalkMode {
+            format: OutputFormat::Text,
+            target: None,
+            class_ids: &class_ids,
+            skip_transforms: false,
+            progress: &progress,
+        },
         None,
         super::WalkSources::Keep(&mut sources),
     )
@@ -1783,11 +1821,14 @@ fn package_aliases_collect_pruning_case(
             &args.compile,
             &mut ctx,
             &mut visited,
-            &class_ids,
-            false,
-            &progress,
+            super::WalkMode {
+                format: OutputFormat::Text,
+                target: args.compile.target.as_deref(),
+                class_ids: &class_ids,
+                skip_transforms: false,
+                progress: &progress,
+            },
             None,
-            OutputFormat::Text,
             sources,
         )
         .unwrap();

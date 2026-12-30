@@ -457,15 +457,11 @@ fn collect_nested_closure_boxed_vars_in_stmt(stmt: &perry_hir::Stmt, out: &mut H
         Stmt::Expr(e) | Stmt::Throw(e) => {
             collect_nested_closure_boxed_vars_in_expr(e, out);
         }
-        Stmt::Return(opt, _) => {
-            if let Some(e) = opt {
-                collect_nested_closure_boxed_vars_in_expr(e, out);
-            }
+        Stmt::Return(Some(e), _) => {
+            collect_nested_closure_boxed_vars_in_expr(e, out);
         }
-        Stmt::Let { init, .. } => {
-            if let Some(e) = init {
-                collect_nested_closure_boxed_vars_in_expr(e, out);
-            }
+        Stmt::Let { init: Some(e), .. } => {
+            collect_nested_closure_boxed_vars_in_expr(e, out);
         }
         Stmt::If {
             condition,
@@ -883,15 +879,11 @@ fn collect_closure_refs_and_writes_in_stmt(
         Stmt::Expr(e) | Stmt::Throw(e) => {
             collect_closure_refs_and_writes_in_expr(e, refs, writes);
         }
-        Stmt::Return(opt, _) => {
-            if let Some(e) = opt {
-                collect_closure_refs_and_writes_in_expr(e, refs, writes);
-            }
+        Stmt::Return(Some(e), _) => {
+            collect_closure_refs_and_writes_in_expr(e, refs, writes);
         }
-        Stmt::Let { init, .. } => {
-            if let Some(e) = init {
-                collect_closure_refs_and_writes_in_expr(e, refs, writes);
-            }
+        Stmt::Let { init: Some(e), .. } => {
+            collect_closure_refs_and_writes_in_expr(e, refs, writes);
         }
         Stmt::If {
             condition,
@@ -1126,15 +1118,11 @@ fn collect_outer_writes_in_stmt(stmt: &perry_hir::Stmt, out: &mut HashSet<u32>) 
     use perry_hir::Stmt;
     match stmt {
         Stmt::Expr(e) | Stmt::Throw(e) => collect_outer_writes_in_expr(e, out),
-        Stmt::Return(opt, _) => {
-            if let Some(e) = opt {
-                collect_outer_writes_in_expr(e, out);
-            }
+        Stmt::Return(Some(e), _) => {
+            collect_outer_writes_in_expr(e, out);
         }
-        Stmt::Let { init, .. } => {
-            if let Some(e) = init {
-                collect_outer_writes_in_expr(e, out);
-            }
+        Stmt::Let { init: Some(e), .. } => {
+            collect_outer_writes_in_expr(e, out);
         }
         Stmt::If {
             condition,
@@ -1341,15 +1329,11 @@ fn collect_write_ids_in_stmt(stmt: &perry_hir::Stmt, out: &mut HashSet<u32>) {
     use perry_hir::Stmt;
     match stmt {
         Stmt::Expr(e) | Stmt::Throw(e) => collect_write_ids_in_expr(e, out),
-        Stmt::Return(opt, _) => {
-            if let Some(e) = opt {
-                collect_write_ids_in_expr(e, out);
-            }
+        Stmt::Return(Some(e), _) => {
+            collect_write_ids_in_expr(e, out);
         }
-        Stmt::Let { init, .. } => {
-            if let Some(e) = init {
-                collect_write_ids_in_expr(e, out);
-            }
+        Stmt::Let { init: Some(e), .. } => {
+            collect_write_ids_in_expr(e, out);
         }
         Stmt::If {
             condition,

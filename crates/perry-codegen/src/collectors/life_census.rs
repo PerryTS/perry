@@ -141,6 +141,8 @@ impl FateProof for CodegenProof<'_> {
     }
 }
 
+type UseBySite = BTreeMap<(u32, u32), String>;
+
 struct ModuleCensus {
     name: String,
     facts: Arc<ElisionFacts>,
@@ -156,7 +158,7 @@ struct ModuleCensus {
     /// Module function -> its name (the `fate:` negative control).
     names: HashMap<FuncId, String>,
     /// Function -> call site -> what the caller does with the result.
-    uses: Mutex<HashMap<FuncId, BTreeMap<(u32, u32), String>>>,
+    uses: Mutex<HashMap<FuncId, UseBySite>>,
     /// Rows of the module, written when its codegen ends.
     pending: Mutex<Vec<(String, Row)>>,
     seen: Mutex<HashSet<(String, String, String)>>,

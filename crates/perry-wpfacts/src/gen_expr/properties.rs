@@ -5,4 +5,4 @@ mod elements;
 mod keys;
 mod named;
 mod put_value;
-mod stores;
+pub(crate) mod stores;

@@ -13,6 +13,17 @@ pub struct JsImportInfo {
     pub exports: HashMap<String, String>,
 }
 
+/// What the JavaScript imports of a module bind.
+#[derive(Default)]
+pub(crate) struct JsImports {
+    /// The imported modules, by specifier.
+    modules: HashMap<String, JsImportInfo>,
+    /// Imported function -> its module and the name it is exported under.
+    functions: HashMap<String, (String, String)>,
+    /// Local name -> its module and the name it is exported under.
+    names: HashMap<String, (String, String)>,
+}
+
 /// Context for tracking JS values during transformation
 #[derive(Debug, Clone, Default)]
 pub(crate) struct JsValueTracker {
@@ -54,13 +65,8 @@ impl JsValueTracker {
 /// - Transforms new expressions for JS classes
 pub fn transform_js_imports(module: &mut Module) {
     // Collect JS imports and their specifiers
-    let mut js_imports: HashMap<String, JsImportInfo> = HashMap::new();
+    let mut js = JsImports::default();
     let mut next_handle_id: u32 = 50000; // Start with high ID to avoid conflicts
-
-    // Map from local variable name to (module_source, export_name)
-    let mut local_name_to_js: HashMap<String, (String, String)> = HashMap::new();
-    // Map from ExternFuncRef name to (module_source, export_name)
-    let mut extern_func_to_js: HashMap<String, (String, String)> = HashMap::new();
 
     // Track JS value origins
     let mut tracker = JsValueTracker::new();
@@ -77,9 +83,9 @@ pub fn transform_js_imports(module: &mut Module) {
                 match spec {
                     crate::ir::ImportSpecifier::Named { imported, local } => {
                         exports.insert(imported.clone(), local.clone());
-                        extern_func_to_js
+                        js.functions
                             .insert(imported.clone(), (import.source.clone(), imported.clone()));
-                        local_name_to_js
+                        js.names
                             .insert(local.clone(), (import.source.clone(), imported.clone()));
                         // If this looks like a class name (starts with uppercase), mark it
                         if local
@@ -93,11 +99,11 @@ pub fn transform_js_imports(module: &mut Module) {
                     }
                     crate::ir::ImportSpecifier::Default { local } => {
                         exports.insert("default".to_string(), local.clone());
-                        extern_func_to_js.insert(
+                        js.functions.insert(
                             local.clone(),
                             (import.source.clone(), "default".to_string()),
                         );
-                        local_name_to_js.insert(
+                        js.names.insert(
                             local.clone(),
                             (import.source.clone(), "default".to_string()),
                         );
@@ -113,15 +119,15 @@ pub fn transform_js_imports(module: &mut Module) {
                     }
                     crate::ir::ImportSpecifier::Namespace { local } => {
                         exports.insert("*".to_string(), local.clone());
-                        extern_func_to_js
+                        js.functions
                             .insert(local.clone(), (import.source.clone(), "*".to_string()));
-                        local_name_to_js
+                        js.names
                             .insert(local.clone(), (import.source.clone(), "*".to_string()));
                     }
                 }
             }
 
-            js_imports.insert(
+            js.modules.insert(
                 import.source.clone(),
                 JsImportInfo {
                     handle_var_id: next_handle_id,
@@ -133,7 +139,7 @@ pub fn transform_js_imports(module: &mut Module) {
         }
     }
 
-    if js_imports.is_empty() {
+    if js.modules.is_empty() {
         return;
     }
 
@@ -142,126 +148,54 @@ pub fn transform_js_imports(module: &mut Module) {
     // V8 caches loaded modules internally, so this is efficient.
 
     // Transform all statements
-    transform_stmts(
-        &mut module.init,
-        &js_imports,
-        &extern_func_to_js,
-        &local_name_to_js,
-        &mut tracker,
-    );
+    transform_stmts(&mut module.init, &js, &mut tracker);
 
     for func in &mut module.functions {
         let mut func_tracker = tracker.clone();
-        transform_stmts(
-            &mut func.body,
-            &js_imports,
-            &extern_func_to_js,
-            &local_name_to_js,
-            &mut func_tracker,
-        );
+        transform_stmts(&mut func.body, &js, &mut func_tracker);
     }
 
     for class in &mut module.classes {
         for method in &mut class.methods {
             let mut method_tracker = tracker.clone();
-            transform_stmts(
-                &mut method.body,
-                &js_imports,
-                &extern_func_to_js,
-                &local_name_to_js,
-                &mut method_tracker,
-            );
+            transform_stmts(&mut method.body, &js, &mut method_tracker);
         }
         for (_, getter) in &mut class.getters {
             let mut getter_tracker = tracker.clone();
-            transform_stmts(
-                &mut getter.body,
-                &js_imports,
-                &extern_func_to_js,
-                &local_name_to_js,
-                &mut getter_tracker,
-            );
+            transform_stmts(&mut getter.body, &js, &mut getter_tracker);
         }
         for (_, setter) in &mut class.setters {
             let mut setter_tracker = tracker.clone();
-            transform_stmts(
-                &mut setter.body,
-                &js_imports,
-                &extern_func_to_js,
-                &local_name_to_js,
-                &mut setter_tracker,
-            );
+            transform_stmts(&mut setter.body, &js, &mut setter_tracker);
         }
         for method in &mut class.static_methods {
             let mut method_tracker = tracker.clone();
-            transform_stmts(
-                &mut method.body,
-                &js_imports,
-                &extern_func_to_js,
-                &local_name_to_js,
-                &mut method_tracker,
-            );
+            transform_stmts(&mut method.body, &js, &mut method_tracker);
         }
         if let Some(ctor) = &mut class.constructor {
             let mut ctor_tracker = tracker.clone();
-            transform_stmts(
-                &mut ctor.body,
-                &js_imports,
-                &extern_func_to_js,
-                &local_name_to_js,
-                &mut ctor_tracker,
-            );
+            transform_stmts(&mut ctor.body, &js, &mut ctor_tracker);
         }
     }
 }
 
-pub fn transform_stmts(
-    stmts: &mut Vec<Stmt>,
-    js_imports: &HashMap<String, JsImportInfo>,
-    extern_func_to_js: &HashMap<String, (String, String)>,
-    local_name_to_js: &HashMap<String, (String, String)>,
-    tracker: &mut JsValueTracker,
-) {
+pub fn transform_stmts(stmts: &mut [Stmt], js: &JsImports, tracker: &mut JsValueTracker) {
     for stmt in stmts.iter_mut() {
-        transform_stmt(
-            stmt,
-            js_imports,
-            extern_func_to_js,
-            local_name_to_js,
-            tracker,
-        );
+        transform_stmt(stmt, js, tracker);
     }
 }
 
-pub fn transform_stmt(
-    stmt: &mut Stmt,
-    js_imports: &HashMap<String, JsImportInfo>,
-    extern_func_to_js: &HashMap<String, (String, String)>,
-    local_name_to_js: &HashMap<String, (String, String)>,
-    tracker: &mut JsValueTracker,
-) {
+pub fn transform_stmt(stmt: &mut Stmt, js: &JsImports, tracker: &mut JsValueTracker) {
     match stmt {
         Stmt::Expr(expr) => {
-            transform_expr(
-                expr,
-                js_imports,
-                extern_func_to_js,
-                local_name_to_js,
-                tracker,
-            );
+            transform_expr(expr, js, tracker);
         }
         Stmt::Let {
             id,
             init: Some(expr),
             ..
         } => {
-            transform_expr(
-                expr,
-                js_imports,
-                extern_func_to_js,
-                local_name_to_js,
-                tracker,
-            );
+            transform_expr(expr, js, tracker);
             // If the init expression produces a JS value, mark this local as JS
             if is_js_value_expr(expr, tracker) {
                 tracker.mark_js_local(*id);
@@ -269,13 +203,7 @@ pub fn transform_stmt(
         }
         Stmt::Let { init: None, .. } => {}
         Stmt::Return(Some(expr), _) => {
-            transform_expr(
-                expr,
-                js_imports,
-                extern_func_to_js,
-                local_name_to_js,
-                tracker,
-            );
+            transform_expr(expr, js, tracker);
         }
         Stmt::Return(None, _) => {}
         Stmt::If {
@@ -283,61 +211,19 @@ pub fn transform_stmt(
             then_branch,
             else_branch,
         } => {
-            transform_expr(
-                condition,
-                js_imports,
-                extern_func_to_js,
-                local_name_to_js,
-                tracker,
-            );
-            transform_stmts(
-                then_branch,
-                js_imports,
-                extern_func_to_js,
-                local_name_to_js,
-                tracker,
-            );
+            transform_expr(condition, js, tracker);
+            transform_stmts(then_branch, js, tracker);
             if let Some(else_b) = else_branch {
-                transform_stmts(
-                    else_b,
-                    js_imports,
-                    extern_func_to_js,
-                    local_name_to_js,
-                    tracker,
-                );
+                transform_stmts(else_b, js, tracker);
             }
         }
         Stmt::While { condition, body } => {
-            transform_expr(
-                condition,
-                js_imports,
-                extern_func_to_js,
-                local_name_to_js,
-                tracker,
-            );
-            transform_stmts(
-                body,
-                js_imports,
-                extern_func_to_js,
-                local_name_to_js,
-                tracker,
-            );
+            transform_expr(condition, js, tracker);
+            transform_stmts(body, js, tracker);
         }
         Stmt::DoWhile { body, condition } => {
-            transform_stmts(
-                body,
-                js_imports,
-                extern_func_to_js,
-                local_name_to_js,
-                tracker,
-            );
-            transform_expr(
-                condition,
-                js_imports,
-                extern_func_to_js,
-                local_name_to_js,
-                tracker,
-            );
+            transform_stmts(body, js, tracker);
+            transform_expr(condition, js, tracker);
         }
         Stmt::For {
             init,
@@ -346,88 +232,34 @@ pub fn transform_stmt(
             body,
         } => {
             if let Some(init_stmt) = init {
-                transform_stmt(
-                    init_stmt,
-                    js_imports,
-                    extern_func_to_js,
-                    local_name_to_js,
-                    tracker,
-                );
+                transform_stmt(init_stmt, js, tracker);
             }
             if let Some(cond) = condition {
-                transform_expr(
-                    cond,
-                    js_imports,
-                    extern_func_to_js,
-                    local_name_to_js,
-                    tracker,
-                );
+                transform_expr(cond, js, tracker);
             }
             if let Some(upd) = update {
-                transform_expr(
-                    upd,
-                    js_imports,
-                    extern_func_to_js,
-                    local_name_to_js,
-                    tracker,
-                );
+                transform_expr(upd, js, tracker);
             }
-            transform_stmts(
-                body,
-                js_imports,
-                extern_func_to_js,
-                local_name_to_js,
-                tracker,
-            );
+            transform_stmts(body, js, tracker);
         }
         Stmt::Labeled { body, .. } => {
-            transform_stmt(
-                body,
-                js_imports,
-                extern_func_to_js,
-                local_name_to_js,
-                tracker,
-            );
+            transform_stmt(body, js, tracker);
         }
         Stmt::Switch {
             discriminant,
             cases,
             ..
         } => {
-            transform_expr(
-                discriminant,
-                js_imports,
-                extern_func_to_js,
-                local_name_to_js,
-                tracker,
-            );
+            transform_expr(discriminant, js, tracker);
             for case in cases {
                 if let Some(test) = &mut case.test {
-                    transform_expr(
-                        test,
-                        js_imports,
-                        extern_func_to_js,
-                        local_name_to_js,
-                        tracker,
-                    );
+                    transform_expr(test, js, tracker);
                 }
-                transform_stmts(
-                    &mut case.body,
-                    js_imports,
-                    extern_func_to_js,
-                    local_name_to_js,
-                    tracker,
-                );
+                transform_stmts(&mut case.body, js, tracker);
             }
         }
         Stmt::Throw(expr) => {
-            transform_expr(
-                expr,
-                js_imports,
-                extern_func_to_js,
-                local_name_to_js,
-                tracker,
-            );
+            transform_expr(expr, js, tracker);
         }
         Stmt::Try {
             body,
@@ -435,30 +267,12 @@ pub fn transform_stmt(
             finally,
             ..
         } => {
-            transform_stmts(
-                body,
-                js_imports,
-                extern_func_to_js,
-                local_name_to_js,
-                tracker,
-            );
+            transform_stmts(body, js, tracker);
             if let Some(catch_clause) = catch {
-                transform_stmts(
-                    &mut catch_clause.body,
-                    js_imports,
-                    extern_func_to_js,
-                    local_name_to_js,
-                    tracker,
-                );
+                transform_stmts(&mut catch_clause.body, js, tracker);
             }
             if let Some(finally_body) = finally {
-                transform_stmts(
-                    finally_body,
-                    js_imports,
-                    extern_func_to_js,
-                    local_name_to_js,
-                    tracker,
-                );
+                transform_stmts(finally_body, js, tracker);
             }
         }
         Stmt::Break | Stmt::Continue | Stmt::LabeledBreak(_) | Stmt::LabeledContinue(_) => {}
@@ -498,11 +312,7 @@ pub fn is_js_value_expr(expr: &Expr, tracker: &JsValueTracker) -> bool {
 }
 
 /// Check if an expression is a JS object (for method calls)
-pub fn is_js_object_expr(
-    expr: &Expr,
-    tracker: &JsValueTracker,
-    extern_func_to_js: &HashMap<String, (String, String)>,
-) -> bool {
+pub fn is_js_object_expr(expr: &Expr, tracker: &JsValueTracker, js: &JsImports) -> bool {
     match expr {
         // Direct JS interop results
         Expr::JsLoadModule { .. } => true,
@@ -516,9 +326,9 @@ pub fn is_js_object_expr(
         // Local variables that are known to be JS values
         Expr::LocalGet(id) => tracker.is_js_local(*id),
         // ExternFuncRef that references a JS import
-        Expr::ExternFuncRef { name, .. } => extern_func_to_js.contains_key(name),
+        Expr::ExternFuncRef { name, .. } => js.functions.contains_key(name),
         // Property access on JS objects returns JS values
-        Expr::PropertyGet { object, .. } => is_js_object_expr(object, tracker, extern_func_to_js),
+        Expr::PropertyGet { object, .. } => is_js_object_expr(object, tracker, js),
         // Call to require() returns JS value - GlobalGet(0) is typically the require function
         // Pattern: require('module').Something
         Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } => {
@@ -526,9 +336,7 @@ pub fn is_js_object_expr(
                 // require() call - GlobalGet(0) is typically require
                 Expr::GlobalGet(0) => true,
                 // Method call on a JS object returns JS value
-                Expr::PropertyGet { object, .. } => {
-                    is_js_object_expr(object, tracker, extern_func_to_js)
-                }
+                Expr::PropertyGet { object, .. } => is_js_object_expr(object, tracker, js),
                 _ => false,
             }
         }
@@ -536,46 +344,46 @@ pub fn is_js_object_expr(
     }
 }
 
-pub fn transform_expr(
-    expr: &mut Expr,
-    js_imports: &HashMap<String, JsImportInfo>,
-    extern_func_to_js: &HashMap<String, (String, String)>,
-    local_name_to_js: &HashMap<String, (String, String)>,
-    tracker: &mut JsValueTracker,
-) {
+pub fn transform_expr(expr: &mut Expr, js: &JsImports, tracker: &mut JsValueTracker) {
     // Handle different expression types
     match expr {
         // Call expressions - may be method calls on JS objects or direct function calls
         Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {
             // First check if this is a method call on a JS object: obj.method(args)
-            if let Expr::PropertyGet { object, property, .. } = callee.as_mut() {
+            if let Expr::PropertyGet {
+                object, property, ..
+            } = callee.as_mut()
+            {
                 // Transform the object first
-                transform_expr(object.as_mut(), js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(object.as_mut(), js, tracker);
 
                 // Check if the object is a JS value
-                if is_js_object_expr(object, tracker, extern_func_to_js) {
+                if is_js_object_expr(object, tracker, js) {
                     // Transform args, wrapping closures for JS callbacks
-                    let transformed_args: Vec<Expr> = args.iter_mut().map(|arg| {
-                        // For closures passed to JS, mark their parameters as JS values
-                        // BEFORE transforming the closure body
-                        if let Expr::Closure { params, body, .. } = arg {
-                            let param_count = params.len();
-                            // Create a new tracker with the closure params marked as JS values
-                            let mut closure_tracker = tracker.clone();
-                            for param in params.iter() {
-                                closure_tracker.mark_js_local(param.id);
+                    let transformed_args: Vec<Expr> = args
+                        .iter_mut()
+                        .map(|arg| {
+                            // For closures passed to JS, mark their parameters as JS values
+                            // BEFORE transforming the closure body
+                            if let Expr::Closure { params, body, .. } = arg {
+                                let param_count = params.len();
+                                // Create a new tracker with the closure params marked as JS values
+                                let mut closure_tracker = tracker.clone();
+                                for param in params.iter() {
+                                    closure_tracker.mark_js_local(param.id);
+                                }
+                                // Transform the closure body with the updated tracker
+                                transform_stmts(body, js, &mut closure_tracker);
+                                Expr::JsCreateCallback {
+                                    closure: Box::new(std::mem::replace(arg, Expr::Undefined)),
+                                    param_count,
+                                }
+                            } else {
+                                transform_expr(arg, js, tracker);
+                                std::mem::replace(arg, Expr::Undefined)
                             }
-                            // Transform the closure body with the updated tracker
-                            transform_stmts(body, js_imports, extern_func_to_js, local_name_to_js, &mut closure_tracker);
-                            Expr::JsCreateCallback {
-                                closure: Box::new(std::mem::replace(arg, Expr::Undefined)),
-                                param_count,
-                            }
-                        } else {
-                            transform_expr(arg, js_imports, extern_func_to_js, local_name_to_js, tracker);
-                            std::mem::replace(arg, Expr::Undefined)
-                        }
-                    }).collect();
+                        })
+                        .collect();
 
                     // Replace with JsCallMethod
                     let method_name = property.clone();
@@ -591,44 +399,50 @@ pub fn transform_expr(
 
             // Check if this is a call to an imported JS function
             if let Expr::ExternFuncRef { name, .. } = callee.as_ref()
-                && let Some((module_source, export_name)) = extern_func_to_js.get(name)
-                    && let Some(info) = js_imports.get(module_source) {
-                        // Transform args, wrapping closures for JS callbacks
-                        let transformed_args: Vec<Expr> = args.iter_mut().map(|arg| {
-                            // For closures passed to JS, mark their parameters as JS values
-                            // BEFORE transforming the closure body
-                            if let Expr::Closure { params, body, .. } = arg {
-                                let param_count = params.len();
-                                // Create a new tracker with the closure params marked as JS values
-                                let mut closure_tracker = tracker.clone();
-                                for param in params.iter() {
-                                    closure_tracker.mark_js_local(param.id);
-                                }
-                                // Transform the closure body with the updated tracker
-                                transform_stmts(body, js_imports, extern_func_to_js, local_name_to_js, &mut closure_tracker);
-                                Expr::JsCreateCallback {
-                                    closure: Box::new(std::mem::replace(arg, Expr::Undefined)),
-                                    param_count,
-                                }
-                            } else {
-                                transform_expr(arg, js_imports, extern_func_to_js, local_name_to_js, tracker);
-                                std::mem::replace(arg, Expr::Undefined)
+                && let Some((module_source, export_name)) = js.functions.get(name)
+                && let Some(info) = js.modules.get(module_source)
+            {
+                // Transform args, wrapping closures for JS callbacks
+                let transformed_args: Vec<Expr> = args
+                    .iter_mut()
+                    .map(|arg| {
+                        // For closures passed to JS, mark their parameters as JS values
+                        // BEFORE transforming the closure body
+                        if let Expr::Closure { params, body, .. } = arg {
+                            let param_count = params.len();
+                            // Create a new tracker with the closure params marked as JS values
+                            let mut closure_tracker = tracker.clone();
+                            for param in params.iter() {
+                                closure_tracker.mark_js_local(param.id);
                             }
-                        }).collect();
+                            // Transform the closure body with the updated tracker
+                            transform_stmts(body, js, &mut closure_tracker);
+                            Expr::JsCreateCallback {
+                                closure: Box::new(std::mem::replace(arg, Expr::Undefined)),
+                                param_count,
+                            }
+                        } else {
+                            transform_expr(arg, js, tracker);
+                            std::mem::replace(arg, Expr::Undefined)
+                        }
+                    })
+                    .collect();
 
-                        // Replace with JsCallFunction
-                        *expr = Expr::JsCallFunction {
-                            module_handle: Box::new(Expr::JsLoadModule { path: info.path.clone() }),
-                            func_name: export_name.clone(),
-                            args: transformed_args,
-                        };
-                        return;
-                    }
+                // Replace with JsCallFunction
+                *expr = Expr::JsCallFunction {
+                    module_handle: Box::new(Expr::JsLoadModule {
+                        path: info.path.clone(),
+                    }),
+                    func_name: export_name.clone(),
+                    args: transformed_args,
+                };
+                return;
+            }
 
             // Call through a JavaScript function value, e.g. a decorator factory
             // result from `@nestjs/common` (`const dec = Injectable(); dec(target)`).
-            transform_expr(callee, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            if is_js_object_expr(callee, tracker, extern_func_to_js) {
+            transform_expr(callee, js, tracker);
+            if is_js_object_expr(callee, tracker, js) {
                 let transformed_args: Vec<Expr> = args
                     .iter_mut()
                     .map(|arg| {
@@ -638,19 +452,13 @@ pub fn transform_expr(
                             for param in params.iter() {
                                 closure_tracker.mark_js_local(param.id);
                             }
-                            transform_stmts(
-                                body,
-                                js_imports,
-                                extern_func_to_js,
-                                local_name_to_js,
-                                &mut closure_tracker,
-                            );
+                            transform_stmts(body, js, &mut closure_tracker);
                             Expr::JsCreateCallback {
                                 closure: Box::new(std::mem::replace(arg, Expr::Undefined)),
                                 param_count,
                             }
                         } else {
-                            transform_expr(arg, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                            transform_expr(arg, js, tracker);
                             std::mem::replace(arg, Expr::Undefined)
                         }
                     })
@@ -665,56 +473,62 @@ pub fn transform_expr(
 
             // Not a JS import call, transform normally
             for arg in args.iter_mut() {
-                transform_expr(arg, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(arg, js, tracker);
             }
         }
 
         // New expressions - may be for JS classes
-        Expr::New { class_name, args, .. } => {
+        Expr::New {
+            class_name, args, ..
+        } => {
             // Classes with native codegen support should NOT be converted to JsNew
             // even if imported from JS modules - the codegen handles them directly
-            const NATIVE_CODEGEN_CLASSES: &[&str] = &[
-                "Pool", "WebSocket", "WebSocketServer", "URLSearchParams",
-            ];
+            const NATIVE_CODEGEN_CLASSES: &[&str] =
+                &["Pool", "WebSocket", "WebSocketServer", "URLSearchParams"];
             // Check if this is a JS class (but not one handled natively)
-            if !NATIVE_CODEGEN_CLASSES.contains(&class_name.as_str()) && tracker.is_js_class(class_name) {
+            if !NATIVE_CODEGEN_CLASSES.contains(&class_name.as_str())
+                && tracker.is_js_class(class_name)
+            {
                 // Find the module that exports this class
-                if let Some((module_source, export_name)) = local_name_to_js.get(class_name)
-                    && let Some(info) = js_imports.get(module_source) {
-                        // Transform args
-                        for arg in args.iter_mut() {
-                            transform_expr(arg, js_imports, extern_func_to_js, local_name_to_js, tracker);
-                        }
-
-                        // Replace with JsNew
-                        *expr = Expr::JsNew {
-                            module_handle: Box::new(Expr::JsLoadModule { path: info.path.clone() }),
-                            class_name: export_name.clone(),
-                            args: std::mem::take(args),
-                        };
-                        return;
+                if let Some((module_source, export_name)) = js.names.get(class_name)
+                    && let Some(info) = js.modules.get(module_source)
+                {
+                    // Transform args
+                    for arg in args.iter_mut() {
+                        transform_expr(arg, js, tracker);
                     }
+
+                    // Replace with JsNew
+                    *expr = Expr::JsNew {
+                        module_handle: Box::new(Expr::JsLoadModule {
+                            path: info.path.clone(),
+                        }),
+                        class_name: export_name.clone(),
+                        args: std::mem::take(args),
+                    };
+                    return;
+                }
             }
 
             // Not a JS class, transform args normally
             for arg in args.iter_mut() {
-                transform_expr(arg, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(arg, js, tracker);
             }
         }
 
         // Dynamic new expressions - may be for JS classes (e.g., new ObjectId(str))
         Expr::NewDynamic { callee, args, .. } => {
             // Transform the callee first
-            transform_expr(callee, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(callee, js, tracker);
 
             // Transform args
             for arg in args.iter_mut() {
-                transform_expr(arg, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(arg, js, tracker);
             }
 
             // Check if the callee is a JS value (e.g., from JS import)
             // This includes JsGetExport, JsGetProperty, LocalGet of JS locals, etc.
-            if is_js_object_expr(callee, tracker, extern_func_to_js) {
+            if is_js_object_expr(callee, tracker, js) {
                 // Transform to JsNewFromHandle - this lets us call `new` on any JS value
                 let constructor_expr = std::mem::replace(callee.as_mut(), Expr::Undefined);
                 let args_owned = std::mem::take(args);
@@ -726,11 +540,13 @@ pub fn transform_expr(
         }
 
         // Property access - may be on JS objects
-        Expr::PropertyGet { object, property, .. } => {
-            transform_expr(object, js_imports, extern_func_to_js, local_name_to_js, tracker);
+        Expr::PropertyGet {
+            object, property, ..
+        } => {
+            transform_expr(object, js, tracker);
 
             // Check if the object is a JS value
-            if is_js_object_expr(object, tracker, extern_func_to_js) {
+            if is_js_object_expr(object, tracker, js) {
                 let property_name = property.clone();
                 let object_expr = std::mem::replace(object.as_mut(), Expr::Undefined);
                 *expr = Expr::JsGetProperty {
@@ -741,12 +557,17 @@ pub fn transform_expr(
         }
 
         // Property set - may be on JS objects
-        Expr::PropertySet { object, property, value, .. } => {
-            transform_expr(object, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(value, js_imports, extern_func_to_js, local_name_to_js, tracker);
+        Expr::PropertySet {
+            object,
+            property,
+            value,
+            ..
+        } => {
+            transform_expr(object, js, tracker);
+            transform_expr(value, js, tracker);
 
             // Check if the object is a JS value
-            if is_js_object_expr(object, tracker, extern_func_to_js) {
+            if is_js_object_expr(object, tracker, js) {
                 let property_name = property.clone();
                 let object_expr = std::mem::replace(object.as_mut(), Expr::Undefined);
                 let value_expr = std::mem::replace(value.as_mut(), Expr::Undefined);
@@ -760,147 +581,170 @@ pub fn transform_expr(
 
         Expr::ExternFuncRef { name, .. } => {
             // Check if this is a reference to an imported JS value (not a call)
-            if let Some((module_source, export_name)) = extern_func_to_js.get(name.as_str())
-                && let Some(info) = js_imports.get(module_source) {
-                    *expr = Expr::JsGetExport {
-                        module_handle: Box::new(Expr::JsLoadModule { path: info.path.clone() }),
-                        export_name: export_name.clone(),
-                    };
-                }
+            if let Some((module_source, export_name)) = js.functions.get(name.as_str())
+                && let Some(info) = js.modules.get(module_source)
+            {
+                *expr = Expr::JsGetExport {
+                    module_handle: Box::new(Expr::JsLoadModule {
+                        path: info.path.clone(),
+                    }),
+                    export_name: export_name.clone(),
+                };
+            }
         }
 
         // Transform all other expression types recursively
         Expr::Binary { left, right, .. } => {
-            transform_expr(left, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(right, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(left, js, tracker);
+            transform_expr(right, js, tracker);
         }
         Expr::Unary { operand, .. } => {
-            transform_expr(operand, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(operand, js, tracker);
         }
         Expr::Logical { left, right, .. } => {
-            transform_expr(left, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(right, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(left, js, tracker);
+            transform_expr(right, js, tracker);
         }
         Expr::Compare { left, right, .. } => {
-            transform_expr(left, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(right, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(left, js, tracker);
+            transform_expr(right, js, tracker);
         }
         Expr::LocalSet(id, value) => {
-            transform_expr(value, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(value, js, tracker);
             // If the value is a JS value, mark this local as JS
             if is_js_value_expr(value, tracker) {
                 tracker.mark_js_local(*id);
             }
         }
         Expr::GlobalSet(_, value) => {
-            transform_expr(value, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(value, js, tracker);
         }
-        Expr::Conditional { condition, then_expr, else_expr, .. } => {
-            transform_expr(condition, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(then_expr, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(else_expr, js_imports, extern_func_to_js, local_name_to_js, tracker);
+        Expr::Conditional {
+            condition,
+            then_expr,
+            else_expr,
+            ..
+        } => {
+            transform_expr(condition, js, tracker);
+            transform_expr(then_expr, js, tracker);
+            transform_expr(else_expr, js, tracker);
         }
         Expr::Array(elements, _) => {
             for elem in elements {
-                transform_expr(elem, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(elem, js, tracker);
             }
         }
         Expr::ArraySpread(elements) => {
             for elem in elements {
                 match elem {
-                    crate::ir::ArrayElement::Expr(e) => transform_expr(e, js_imports, extern_func_to_js, local_name_to_js, tracker),
-                    crate::ir::ArrayElement::Spread(e) => transform_expr(e, js_imports, extern_func_to_js, local_name_to_js, tracker),
+                    crate::ir::ArrayElement::Expr(e) => transform_expr(e, js, tracker),
+                    crate::ir::ArrayElement::Spread(e) => transform_expr(e, js, tracker),
                     crate::ir::ArrayElement::Hole => {}
                 }
             }
         }
         Expr::Object(properties) => {
             for (_, value) in properties {
-                transform_expr(value, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(value, js, tracker);
             }
         }
         Expr::ObjectSpread { parts } => {
             for value in parts.iter_mut().flatten() {
-                transform_expr(value, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(value, js, tracker);
             }
         }
         Expr::PropertyUpdate { object, .. } => {
-            transform_expr(object, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(object, js, tracker);
         }
-        Expr::IndexGet { object, index , .. } | Expr::RegionOut { object, index, .. } => {
-            transform_expr(object, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(index, js_imports, extern_func_to_js, local_name_to_js, tracker);
+        Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
+            transform_expr(object, js, tracker);
+            transform_expr(index, js, tracker);
         }
-        Expr::IndexSet { object, index, value, .. } => {
-            transform_expr(object, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(index, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(value, js_imports, extern_func_to_js, local_name_to_js, tracker);
+        Expr::IndexSet {
+            object,
+            index,
+            value,
+            ..
+        } => {
+            transform_expr(object, js, tracker);
+            transform_expr(index, js, tracker);
+            transform_expr(value, js, tracker);
         }
         Expr::TypeOf(inner) => {
-            transform_expr(inner, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(inner, js, tracker);
         }
         Expr::InstanceOf {
             expr: inner,
             ty_expr,
             ..
         } => {
-            transform_expr(inner, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(inner, js, tracker);
             if let Some(t) = ty_expr {
-                transform_expr(t, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(t, js, tracker);
             }
         }
         Expr::Await(inner, _) => {
-            transform_expr(inner, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(inner, js, tracker);
         }
         Expr::Closure { body, .. } => {
-            transform_stmts(body, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_stmts(body, js, tracker);
         }
         Expr::Sequence(exprs) => {
             for e in exprs {
-                transform_expr(e, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(e, js, tracker);
             }
         }
         // Native method calls may have expressions in args
         // If the object is a JS value, convert to JsCallMethod for V8 dispatch
-        Expr::NativeMethodCall { object, args, method, module, .. } => {
+        Expr::NativeMethodCall {
+            object,
+            args,
+            method,
+            module,
+            ..
+        } => {
             // Transform children first
             if let Some(obj) = object.as_mut() {
-                transform_expr(obj.as_mut(), js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(obj.as_mut(), js, tracker);
             }
             for arg in args.iter_mut() {
-                transform_expr(arg, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(arg, js, tracker);
             }
 
             // Check if the object is a JS value - if so, dispatch through V8
             if let Some(obj) = object
-                && is_js_object_expr(obj, tracker, extern_func_to_js) {
-                    let method_name = method.clone();
-                    let object_expr = std::mem::replace(obj.as_mut(), Expr::Undefined);
-                    let args_owned: Vec<Expr> = std::mem::take(args);
-                    *expr = Expr::JsCallMethod {
-                        object: Box::new(object_expr),
-                        method_name,
-                        args: args_owned,
-                    };
-                    return;
-                }
+                && is_js_object_expr(obj, tracker, js)
+            {
+                let method_name = method.clone();
+                let object_expr = std::mem::replace(obj.as_mut(), Expr::Undefined);
+                let args_owned: Vec<Expr> = std::mem::take(args);
+                *expr = Expr::JsCallMethod {
+                    object: Box::new(object_expr),
+                    method_name,
+                    args: args_owned,
+                };
+                return;
+            }
 
             // Check if the module itself is a JS import (object: None = static method)
             if object.is_none()
-                && let Some((module_source, export_name)) = extern_func_to_js.get(module.as_str())
-                    && let Some(info) = js_imports.get(module_source) {
-                        let method_name = method.clone();
-                        let module_expr = Expr::JsGetExport {
-                            module_handle: Box::new(Expr::JsLoadModule { path: info.path.clone() }),
-                            export_name: export_name.clone(),
-                        };
-                        let args_owned: Vec<Expr> = std::mem::take(args);
-                        *expr = Expr::JsCallMethod {
-                            object: Box::new(module_expr),
-                            method_name,
-                            args: args_owned,
-                        };
-                    }
+                && let Some((module_source, export_name)) = js.functions.get(module.as_str())
+                && let Some(info) = js.modules.get(module_source)
+            {
+                let method_name = method.clone();
+                let module_expr = Expr::JsGetExport {
+                    module_handle: Box::new(Expr::JsLoadModule {
+                        path: info.path.clone(),
+                    }),
+                    export_name: export_name.clone(),
+                };
+                let args_owned: Vec<Expr> = std::mem::take(args);
+                *expr = Expr::JsCallMethod {
+                    object: Box::new(module_expr),
+                    method_name,
+                    args: args_owned,
+                };
+            }
         }
         Expr::StaticMethodCall {
             class_name, args, ..
@@ -913,7 +757,7 @@ pub fn transform_expr(
             // instead of a raw native function pointer. Without this,
             // `Effect.map((x) => x + 1)` passed the arrow as a number/pointer
             // and Effect's internal `f` ended up "not a function".
-            if extern_func_to_js.contains_key(class_name) {
+            if js.functions.contains_key(class_name) {
                 for arg in args.iter_mut() {
                     if let Expr::Closure { params, body, .. } = arg {
                         let param_count = params.len();
@@ -921,45 +765,33 @@ pub fn transform_expr(
                         for param in params.iter() {
                             closure_tracker.mark_js_local(param.id);
                         }
-                        transform_stmts(
-                            body,
-                            js_imports,
-                            extern_func_to_js,
-                            local_name_to_js,
-                            &mut closure_tracker,
-                        );
+                        transform_stmts(body, js, &mut closure_tracker);
                         let owned = std::mem::replace(arg, Expr::Undefined);
                         *arg = Expr::JsCreateCallback {
                             closure: Box::new(owned),
                             param_count,
                         };
                     } else {
-                        transform_expr(
-                            arg,
-                            js_imports,
-                            extern_func_to_js,
-                            local_name_to_js,
-                            tracker,
-                        );
+                        transform_expr(arg, js, tracker);
                     }
                 }
             } else {
                 for arg in args {
-                    transform_expr(arg, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                    transform_expr(arg, js, tracker);
                 }
             }
         }
         Expr::StaticFieldSet { value, .. } => {
-            transform_expr(value, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(value, js, tracker);
         }
         Expr::SuperCall(args, _) => {
             for arg in args {
-                transform_expr(arg, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(arg, js, tracker);
             }
         }
         Expr::SuperMethodCall { args, .. } => {
             for arg in args {
-                transform_expr(arg, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(arg, js, tracker);
             }
         }
         Expr::ObjectSuperPropertyGet {
@@ -967,13 +799,13 @@ pub fn transform_expr(
             key,
             receiver,
         } => {
-            transform_expr(home, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(key, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(receiver, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(home, js, tracker);
+            transform_expr(key, js, tracker);
+            transform_expr(receiver, js, tracker);
         }
         Expr::SuperPropertySet { key, value, .. } => {
-            transform_expr(key, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(value, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(key, js, tracker);
+            transform_expr(value, js, tracker);
         }
         Expr::ObjectSuperPropertySet {
             home,
@@ -981,64 +813,89 @@ pub fn transform_expr(
             value,
             receiver,
         } => {
-            transform_expr(home, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(key, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(value, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(receiver, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(home, js, tracker);
+            transform_expr(key, js, tracker);
+            transform_expr(value, js, tracker);
+            transform_expr(receiver, js, tracker);
         }
         Expr::ObjectSuperMethodCall {
             home,
             key,
             receiver,
-            args, ..
+            args,
+            ..
         } => {
-            transform_expr(home, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(key, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(receiver, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(home, js, tracker);
+            transform_expr(key, js, tracker);
+            transform_expr(receiver, js, tracker);
             for arg in args {
-                transform_expr(arg, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(arg, js, tracker);
             }
         }
         // Dynamic environment variable access
         Expr::EnvGetDynamic(e) => {
-            transform_expr(e, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(e, js, tracker);
         }
         // File system / path / JSON / Math / Crypto operations
-        Expr::FsReadFileSync(e) | Expr::FsExistsSync(e) | Expr::FsMkdirSync(e) | Expr::FsUnlinkSync(e) => {
-            transform_expr(e, js_imports, extern_func_to_js, local_name_to_js, tracker);
+        Expr::FsReadFileSync(e)
+        | Expr::FsExistsSync(e)
+        | Expr::FsMkdirSync(e)
+        | Expr::FsUnlinkSync(e) => {
+            transform_expr(e, js, tracker);
         }
-        Expr::FsWriteFileSync(a, b) | Expr::FsAppendFileSync(a, b) | Expr::PathMatchesGlob(a, b) | Expr::PathResolveJoin(a, b) | Expr::MathPow(a, b) | Expr::MathImul(a, b) => {
-            transform_expr(a, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(b, js_imports, extern_func_to_js, local_name_to_js, tracker);
+        Expr::FsWriteFileSync(a, b)
+        | Expr::FsAppendFileSync(a, b)
+        | Expr::PathMatchesGlob(a, b)
+        | Expr::PathResolveJoin(a, b)
+        | Expr::MathPow(a, b)
+        | Expr::MathImul(a, b) => {
+            transform_expr(a, js, tracker);
+            transform_expr(b, js, tracker);
         }
-        Expr::PathDirname(e) | Expr::PathBasename(e) | Expr::PathExtname(e) | Expr::PathResolve(e) | Expr::PathIsAbsolute(e) | Expr::PathToNamespacedPath(e) => {
-            transform_expr(e, js_imports, extern_func_to_js, local_name_to_js, tracker);
+        Expr::PathDirname(e)
+        | Expr::PathBasename(e)
+        | Expr::PathExtname(e)
+        | Expr::PathResolve(e)
+        | Expr::PathIsAbsolute(e)
+        | Expr::PathToNamespacedPath(e) => {
+            transform_expr(e, js, tracker);
         }
-        Expr::JsonParse(e) | Expr::JsonStringify(e) | Expr::JsonRawJson(e) | Expr::JsonIsRawJson(e) => {
-            transform_expr(e, js_imports, extern_func_to_js, local_name_to_js, tracker);
+        Expr::JsonParse(e)
+        | Expr::JsonStringify(e)
+        | Expr::JsonRawJson(e)
+        | Expr::JsonIsRawJson(e) => {
+            transform_expr(e, js, tracker);
         }
-        Expr::MathFloor(e) | Expr::MathCeil(e) | Expr::MathRound(e) | Expr::MathTrunc(e) | Expr::MathSign(e) | Expr::MathAbs(e) | Expr::MathSqrt(e) => {
-            transform_expr(e, js_imports, extern_func_to_js, local_name_to_js, tracker);
+        Expr::MathFloor(e)
+        | Expr::MathCeil(e)
+        | Expr::MathRound(e)
+        | Expr::MathTrunc(e)
+        | Expr::MathSign(e)
+        | Expr::MathAbs(e)
+        | Expr::MathSqrt(e) => {
+            transform_expr(e, js, tracker);
         }
         Expr::MathMin(args) | Expr::MathMax(args) => {
             for arg in args {
-                transform_expr(arg, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(arg, js, tracker);
             }
         }
         Expr::PathJoin(args) | Expr::PathWin32Join(args) | Expr::PathWin32 { args, .. } => {
             for arg in args {
-                transform_expr(arg, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(arg, js, tracker);
             }
         }
         Expr::MathMinSpread(e) | Expr::MathMaxSpread(e) => {
-            transform_expr(e, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(e, js, tracker);
         }
         Expr::CryptoRandomBytes(e) | Expr::CryptoSha256(e) | Expr::CryptoMd5(e) => {
-            transform_expr(e, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(e, js, tracker);
         }
         // Array methods
-        Expr::ArrayPush { value, .. } | Expr::ArrayUnshift { value, .. } | Expr::ArrayPushSpread { source: value, .. } => {
-            transform_expr(value, js_imports, extern_func_to_js, local_name_to_js, tracker);
+        Expr::ArrayPush { value, .. }
+        | Expr::ArrayUnshift { value, .. }
+        | Expr::ArrayPushSpread { source: value, .. } => {
+            transform_expr(value, js, tracker);
         }
         Expr::ArrayIndexOf {
             array,
@@ -1050,182 +907,251 @@ pub fn transform_expr(
             value,
             from_index,
         } => {
-            transform_expr(array, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(value, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(array, js, tracker);
+            transform_expr(value, js, tracker);
             if let Some(fi) = from_index {
-                transform_expr(fi, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(fi, js, tracker);
             }
         }
-        Expr::ArraySlice { array, start, end, .. } => {
-            transform_expr(array, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(start, js_imports, extern_func_to_js, local_name_to_js, tracker);
+        Expr::ArraySlice {
+            array, start, end, ..
+        } => {
+            transform_expr(array, js, tracker);
+            transform_expr(start, js, tracker);
             if let Some(e) = end {
-                transform_expr(e, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(e, js, tracker);
             }
         }
-        Expr::ArraySplice { start, delete_count, items, .. } => {
-            transform_expr(start, js_imports, extern_func_to_js, local_name_to_js, tracker);
+        Expr::ArraySplice {
+            start,
+            delete_count,
+            items,
+            ..
+        } => {
+            transform_expr(start, js, tracker);
             if let Some(dc) = delete_count {
-                transform_expr(dc, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(dc, js, tracker);
             }
             for item in items {
-                transform_expr(item, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(item, js, tracker);
             }
         }
-        Expr::ArrayForEach { array, callback } | Expr::ArrayMap { array, callback } | Expr::ArrayFilter { array, callback } => {
-            transform_expr(array, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(callback, js_imports, extern_func_to_js, local_name_to_js, tracker);
+        Expr::ArrayForEach { array, callback }
+        | Expr::ArrayMap { array, callback }
+        | Expr::ArrayFilter { array, callback } => {
+            transform_expr(array, js, tracker);
+            transform_expr(callback, js, tracker);
         }
-        Expr::ArrayReduce { array, callback, initial } | Expr::ArrayReduceRight { array, callback, initial } => {
-            transform_expr(array, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(callback, js_imports, extern_func_to_js, local_name_to_js, tracker);
+        Expr::ArrayReduce {
+            array,
+            callback,
+            initial,
+        }
+        | Expr::ArrayReduceRight {
+            array,
+            callback,
+            initial,
+        } => {
+            transform_expr(array, js, tracker);
+            transform_expr(callback, js, tracker);
             if let Some(init) = initial {
-                transform_expr(init, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(init, js, tracker);
             }
         }
         Expr::ArrayJoin { array, separator } => {
-            transform_expr(array, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(array, js, tracker);
             if let Some(sep) = separator {
-                transform_expr(sep, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(sep, js, tracker);
             }
         }
         Expr::ArrayFlat { array }
         | Expr::ArrayToReversed { array }
         | Expr::ArrayReverseValue { receiver: array } => {
-            transform_expr(array, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(array, js, tracker);
         }
         Expr::ArrayEntries(array) | Expr::ArrayKeys(array) | Expr::ArrayValues(array) => {
-            transform_expr(array, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(array, js, tracker);
         }
         Expr::ArrayToSorted { array, comparator } => {
-            transform_expr(array, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            if let Some(cmp) = comparator { transform_expr(cmp, js_imports, extern_func_to_js, local_name_to_js, tracker); }
+            transform_expr(array, js, tracker);
+            if let Some(cmp) = comparator {
+                transform_expr(cmp, js, tracker);
+            }
         }
-        Expr::ArrayToSpliced { array, start, delete_count, items } => {
-            transform_expr(array, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(start, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(delete_count, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            for item in items { transform_expr(item, js_imports, extern_func_to_js, local_name_to_js, tracker); }
+        Expr::ArrayToSpliced {
+            array,
+            start,
+            delete_count,
+            items,
+        } => {
+            transform_expr(array, js, tracker);
+            transform_expr(start, js, tracker);
+            transform_expr(delete_count, js, tracker);
+            for item in items {
+                transform_expr(item, js, tracker);
+            }
         }
-        Expr::ArrayWith { array, index, value } => {
-            transform_expr(array, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(index, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(value, js_imports, extern_func_to_js, local_name_to_js, tracker);
+        Expr::ArrayWith {
+            array,
+            index,
+            value,
+        } => {
+            transform_expr(array, js, tracker);
+            transform_expr(index, js, tracker);
+            transform_expr(value, js, tracker);
         }
-        Expr::ArrayCopyWithin { target, start, end, .. } => {
-            transform_expr(target, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(start, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            if let Some(e) = end { transform_expr(e, js_imports, extern_func_to_js, local_name_to_js, tracker); }
+        Expr::ArrayCopyWithin {
+            target, start, end, ..
+        } => {
+            transform_expr(target, js, tracker);
+            transform_expr(start, js, tracker);
+            if let Some(e) = end {
+                transform_expr(e, js, tracker);
+            }
         }
-        Expr::ArrayCopyWithinValue { receiver, target, start, end } => {
-            transform_expr(receiver, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(target, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(start, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            if let Some(e) = end { transform_expr(e, js_imports, extern_func_to_js, local_name_to_js, tracker); }
+        Expr::ArrayCopyWithinValue {
+            receiver,
+            target,
+            start,
+            end,
+        } => {
+            transform_expr(receiver, js, tracker);
+            transform_expr(target, js, tracker);
+            transform_expr(start, js, tracker);
+            if let Some(e) = end {
+                transform_expr(e, js, tracker);
+            }
         }
         Expr::StringSplit(a, b) => {
-            transform_expr(a, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(b, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(a, js, tracker);
+            transform_expr(b, js, tracker);
         }
         Expr::StringFromCharCode(code) | Expr::StringFromCharCodeSpread(code) => {
-            transform_expr(code, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(code, js, tracker);
         }
         // Map/Set methods
         Expr::MapSet { map, key, value } => {
-            transform_expr(map, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(key, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(value, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(map, js, tracker);
+            transform_expr(key, js, tracker);
+            transform_expr(value, js, tracker);
         }
         Expr::MapGet { map, key } | Expr::MapHas { map, key } | Expr::MapDelete { map, key } => {
-            transform_expr(map, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(key, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(map, js, tracker);
+            transform_expr(key, js, tracker);
         }
         Expr::MapSize(e) | Expr::MapClear(e) => {
-            transform_expr(e, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(e, js, tracker);
         }
         Expr::SetAdd { value, .. } => {
-            transform_expr(value, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(value, js, tracker);
         }
         Expr::SetHas { set, value } | Expr::SetDelete { set, value } => {
-            transform_expr(set, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(value, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(set, js, tracker);
+            transform_expr(value, js, tracker);
         }
         Expr::SetSize(e) | Expr::SetClear(e) | Expr::SetValues(e) => {
-            transform_expr(e, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(e, js, tracker);
         }
         // Date methods
         Expr::DateNew(args) => {
             for a in args {
-                transform_expr(a, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(a, js, tracker);
             }
         }
-        Expr::DateGetTime(e) | Expr::DateToISOString(e) | Expr::DateGetFullYear(e) |
-        Expr::DateGetMonth(e) | Expr::DateGetDate(e) | Expr::DateGetDay(e) | Expr::DateGetHours(e) |
-        Expr::DateGetMinutes(e) | Expr::DateGetSeconds(e) | Expr::DateGetMilliseconds(e) => {
-            transform_expr(e, js_imports, extern_func_to_js, local_name_to_js, tracker);
+        Expr::DateGetTime(e)
+        | Expr::DateToISOString(e)
+        | Expr::DateGetFullYear(e)
+        | Expr::DateGetMonth(e)
+        | Expr::DateGetDate(e)
+        | Expr::DateGetDay(e)
+        | Expr::DateGetHours(e)
+        | Expr::DateGetMinutes(e)
+        | Expr::DateGetSeconds(e)
+        | Expr::DateGetMilliseconds(e) => {
+            transform_expr(e, js, tracker);
         }
         // RegExp methods
         Expr::StringMatch { string, regex } => {
-            transform_expr(string, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(regex, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(string, js, tracker);
+            transform_expr(regex, js, tracker);
         }
-        Expr::StringReplace { string, pattern, replacement } => {
-            transform_expr(string, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(pattern, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(replacement, js_imports, extern_func_to_js, local_name_to_js, tracker);
+        Expr::StringReplace {
+            string,
+            pattern,
+            replacement,
+        } => {
+            transform_expr(string, js, tracker);
+            transform_expr(pattern, js, tracker);
+            transform_expr(replacement, js, tracker);
         }
         // Object operations
         Expr::ObjectKeys(e) | Expr::ForInKeys(e) => {
-            transform_expr(e, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(e, js, tracker);
         }
         // Parse/coerce functions
         Expr::ParseInt { string, radix } => {
-            transform_expr(string, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(string, js, tracker);
             if let Some(r) = radix {
-                transform_expr(r, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(r, js, tracker);
             }
         }
-        Expr::ParseFloat(e) | Expr::NumberCoerce(e) | Expr::BigIntCoerce(e) | Expr::StringCoerce(e) | Expr::TemplateStringCoerce(e) | Expr::ObjectCoerce(e) | Expr::IsNaN(e) | Expr::IsFinite(e) | Expr::StaticPluginResolve(e) => {
-            transform_expr(e, js_imports, extern_func_to_js, local_name_to_js, tracker);
+        Expr::ParseFloat(e)
+        | Expr::NumberCoerce(e)
+        | Expr::BigIntCoerce(e)
+        | Expr::StringCoerce(e)
+        | Expr::TemplateStringCoerce(e)
+        | Expr::ObjectCoerce(e)
+        | Expr::IsNaN(e)
+        | Expr::IsFinite(e)
+        | Expr::StaticPluginResolve(e) => {
+            transform_expr(e, js, tracker);
         }
         // JS Runtime expressions (already transformed, just recurse into subexpressions)
         Expr::JsLoadModule { .. } => {}
         Expr::JsGetExport { module_handle, .. } => {
-            transform_expr(module_handle, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(module_handle, js, tracker);
         }
-        Expr::JsCallFunction { module_handle, args, .. } => {
-            transform_expr(module_handle, js_imports, extern_func_to_js, local_name_to_js, tracker);
+        Expr::JsCallFunction {
+            module_handle,
+            args,
+            ..
+        } => {
+            transform_expr(module_handle, js, tracker);
             for arg in args {
-                transform_expr(arg, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(arg, js, tracker);
             }
         }
         Expr::JsCallMethod { object, args, .. } => {
-            transform_expr(object, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(object, js, tracker);
             for arg in args {
-                transform_expr(arg, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(arg, js, tracker);
             }
         }
         Expr::JsGetProperty { object, .. } => {
-            transform_expr(object, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(object, js, tracker);
         }
         Expr::JsSetProperty { object, value, .. } => {
-            transform_expr(object, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(value, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(object, js, tracker);
+            transform_expr(value, js, tracker);
         }
-        Expr::JsNew { module_handle, args, .. } => {
-            transform_expr(module_handle, js_imports, extern_func_to_js, local_name_to_js, tracker);
+        Expr::JsNew {
+            module_handle,
+            args,
+            ..
+        } => {
+            transform_expr(module_handle, js, tracker);
             for arg in args {
-                transform_expr(arg, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(arg, js, tracker);
             }
         }
         Expr::JsNewFromHandle { constructor, args } => {
-            transform_expr(constructor, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(constructor, js, tracker);
             for arg in args {
-                transform_expr(arg, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(arg, js, tracker);
             }
         }
         Expr::JsCreateCallback { closure, .. } => {
-            transform_expr(closure, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(closure, js, tracker);
         }
         Expr::ReflectDefineMetadata {
             key,
@@ -1233,11 +1159,11 @@ pub fn transform_expr(
             target,
             property_key,
         } => {
-            transform_expr(key, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(value, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(target, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(key, js, tracker);
+            transform_expr(value, js, tracker);
+            transform_expr(target, js, tracker);
             if let Some(property_key) = property_key {
-                transform_expr(property_key, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(property_key, js, tracker);
             }
         }
         Expr::ReflectGetMetadata {
@@ -1265,10 +1191,10 @@ pub fn transform_expr(
             target,
             property_key,
         } => {
-            transform_expr(key, js_imports, extern_func_to_js, local_name_to_js, tracker);
-            transform_expr(target, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(key, js, tracker);
+            transform_expr(target, js, tracker);
             if let Some(property_key) = property_key {
-                transform_expr(property_key, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(property_key, js, tracker);
             }
         }
         Expr::ReflectGetMetadataKeys {
@@ -1279,24 +1205,12 @@ pub fn transform_expr(
             target,
             property_key,
         } => {
-            transform_expr(target, js_imports, extern_func_to_js, local_name_to_js, tracker);
+            transform_expr(target, js, tracker);
             if let Some(property_key) = property_key {
-                transform_expr(property_key, js_imports, extern_func_to_js, local_name_to_js, tracker);
+                transform_expr(property_key, js, tracker);
             }
         }
-        // Expressions that don't need transformation
-        Expr::Number(_) | Expr::Integer(_) | Expr::BigInt(_) | Expr::String(_) | Expr::Bool(_) |
-        Expr::Null | Expr::Undefined | Expr::This | Expr::LocalGet(_) | Expr::GlobalGet(_) |
-        Expr::FuncRef(_) | Expr::ClassMethodHome { .. }
-        | Expr::ClassRef(_) | Expr::EnumMember { .. } |
-        Expr::RegExp { .. } | Expr::NativeModuleRef(_) | Expr::StaticFieldGet { .. } |
-        Expr::EnvGet(_) | Expr::ProcessUptime | Expr::ProcessMemoryUsage | Expr::ProcessEnv | Expr::MathRandom | Expr::CryptoRandomUUID | Expr::CryptoRandomUUIDv7 | Expr::DateNow |
-        Expr::MapNew | Expr::SetNew | Expr::Update { .. } |
-        Expr::ArrayPop(_) | Expr::ArrayShift(_) |
-        // OS module expressions
-        Expr::OsPlatform | Expr::OsArch | Expr::OsHostname | Expr::OsType | Expr::OsRelease |
-        Expr::OsHomedir | Expr::OsTmpdir | Expr::OsTotalmem | Expr::OsFreemem | Expr::OsCpus |
-        // Additional expressions that don't contain sub-expressions
+        // The rest holds no expression that needs a transformation.
         _ => {}
     }
 }

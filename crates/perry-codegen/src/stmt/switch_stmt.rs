@@ -310,9 +310,7 @@ fn numeric_literal_dispatch_plan(cases: &[perry_hir::SwitchCase]) -> Option<Vec<
         let Some(test) = case.test.as_ref() else {
             continue;
         };
-        let Some(v) = integral_numeric_literal(test) else {
-            return None;
-        };
+        let v = integral_numeric_literal(test)?;
         vals.push((v, i));
     }
     vals.sort_by(|a, b| {

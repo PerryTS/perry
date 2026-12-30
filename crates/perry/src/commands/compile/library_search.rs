@@ -320,35 +320,34 @@ pub(super) fn find_msvc_link_exe(target: Option<&str>) -> Option<PathBuf> {
         PathBuf::from(r"C:\Program Files\Microsoft Visual Studio\Installer\vswhere.exe"),
     ];
     for vswhere in &vswhere_paths {
-        if vswhere.exists() {
-            if let Ok(output) = Command::new(vswhere)
+        if vswhere.exists()
+            && let Ok(output) = Command::new(vswhere)
                 .args(msvc_vswhere_installation_path_args(target_arch))
                 .output()
-            {
-                let install_path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                if !install_path.is_empty() {
-                    // Prefer a linker native to the host, but allow the other
-                    // host binary because Windows can run x64 tools on ARM64.
-                    let msvc_dir = PathBuf::from(&install_path).join(r"VC\Tools\MSVC");
-                    if let Ok(entries) = std::fs::read_dir(&msvc_dir) {
-                        let mut versions: Vec<_> = entries.filter_map(|e| e.ok()).collect();
-                        versions.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
-                        let host_dirs = if cfg!(target_arch = "aarch64") {
-                            ["Hostarm64", "Hostx64"]
-                        } else {
-                            ["Hostx64", "Hostarm64"]
-                        };
-                        for entry in versions {
-                            for host_dir in host_dirs {
-                                let link = entry
-                                    .path()
-                                    .join("bin")
-                                    .join(host_dir)
-                                    .join(target_arch.msvc_dir())
-                                    .join("link.exe");
-                                if link.exists() {
-                                    return Some(link);
-                                }
+        {
+            let install_path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if !install_path.is_empty() {
+                // Prefer a linker native to the host, but allow the other
+                // host binary because Windows can run x64 tools on ARM64.
+                let msvc_dir = PathBuf::from(&install_path).join(r"VC\Tools\MSVC");
+                if let Ok(entries) = std::fs::read_dir(&msvc_dir) {
+                    let mut versions: Vec<_> = entries.filter_map(|e| e.ok()).collect();
+                    versions.sort_by_key(|entry| std::cmp::Reverse(entry.file_name()));
+                    let host_dirs = if cfg!(target_arch = "aarch64") {
+                        ["Hostarm64", "Hostx64"]
+                    } else {
+                        ["Hostx64", "Hostarm64"]
+                    };
+                    for entry in versions {
+                        for host_dir in host_dirs {
+                            let link = entry
+                                .path()
+                                .join("bin")
+                                .join(host_dir)
+                                .join(target_arch.msvc_dir())
+                                .join("link.exe");
+                            if link.exists() {
+                                return Some(link);
                             }
                         }
                     }
@@ -413,14 +412,14 @@ pub(super) fn find_msvc_lib_exe() -> Option<PathBuf> {
             return Some(lib);
         }
     }
-    if let Ok(output) = Command::new("where").arg("lib.exe").output() {
-        if output.status.success() {
-            let s = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if let Some(first) = s.lines().next() {
-                let p = PathBuf::from(first.trim());
-                if p.exists() {
-                    return Some(p);
-                }
+    if let Ok(output) = Command::new("where").arg("lib.exe").output()
+        && output.status.success()
+    {
+        let s = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if let Some(first) = s.lines().next() {
+            let p = PathBuf::from(first.trim());
+            if p.exists() {
+                return Some(p);
             }
         }
     }
@@ -510,18 +509,14 @@ pub(super) fn find_perry_windows_sdk() -> Option<PathBuf> {
         .ok()
         .map(PathBuf::from);
     let default = dirs::data_local_dir().map(|p| p.join("perry").join("windows-sdk"));
-    for candidate in [explicit, default].into_iter().flatten() {
+    [explicit, default].into_iter().flatten().find(|candidate| {
         // Sanity-check: xwin splat populates crt/lib/x86_64 (or crt/lib/x64 with
         // --preserve-ms-arch-notation). If neither exists, the directory isn't a
         // completed xwin output — skip it.
-        if ["x86_64", "x64", "aarch64", "arm64"]
+        ["x86_64", "x64", "aarch64", "arm64"]
             .iter()
             .any(|arch| candidate.join("crt").join("lib").join(arch).exists())
-        {
-            return Some(candidate);
-        }
-    }
-    None
+    })
 }
 
 /// Returns the `/SUBSYSTEM:…` flag for MSVC `link.exe` / `lld-link`.
@@ -665,7 +660,7 @@ pub(super) fn find_msvc_lib_paths(target: Option<&str>) -> Option<String> {
                     let msvc_dir = PathBuf::from(&install_path).join(r"VC\Tools\MSVC");
                     if let Ok(entries) = std::fs::read_dir(&msvc_dir) {
                         let mut versions: Vec<_> = entries.filter_map(|e| e.ok()).collect();
-                        versions.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
+                        versions.sort_by_key(|entry| std::cmp::Reverse(entry.file_name()));
                         if let Some(entry) = versions.first() {
                             let lib_path = entry.path().join("lib").join(target_arch.msvc_dir());
                             if lib_path.exists() {
@@ -710,7 +705,7 @@ pub(super) fn find_msvc_lib_paths(target: Option<&str>) -> Option<String> {
     for sdk_root in &sdk_roots {
         if let Ok(entries) = std::fs::read_dir(sdk_root) {
             let mut versions: Vec<_> = entries.filter_map(|e| e.ok()).collect();
-            versions.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
+            versions.sort_by_key(|entry| std::cmp::Reverse(entry.file_name()));
             if let Some(entry) = versions.first() {
                 let um_path = entry.path().join("um").join(target_arch.msvc_dir());
                 let ucrt_path = entry.path().join("ucrt").join(target_arch.msvc_dir());
@@ -795,14 +790,6 @@ fn read_registry_kits_root_10() -> Option<PathBuf> {
             }
         }
     }
-    None
-}
-
-// #854: cfg-symmetric stub — the Windows build calls this (line ~482); the
-// non-Windows build keeps the same signature so callers compile cross-platform.
-#[allow(dead_code)]
-#[cfg(not(target_os = "windows"))]
-fn read_registry_kits_root_10() -> Option<PathBuf> {
     None
 }
 
@@ -1520,8 +1507,8 @@ pub(super) fn locate_runtime_library(target: Option<&str>) -> Result<LocatedLibr
                 );
             }
         }
-        let extra = if target.is_some() {
-            format!(" (for target {:?})", target.unwrap())
+        let extra = if let Some(target) = target {
+            format!(" (for target {:?})", target)
         } else {
             String::new()
         };

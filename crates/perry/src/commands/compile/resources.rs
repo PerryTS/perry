@@ -406,20 +406,17 @@ fn sanitize_resource_component(raw: &str) -> String {
 mod native_resource_tests {
     use std::fs;
     use std::path::PathBuf;
-    use std::sync::{Mutex, OnceLock};
 
+    #[cfg(unix)]
     use crate::OutputFormat;
 
     use super::super::{
         CompilationContext, NativeBackend, NativeBackendConfig, NativeBackendPackageMetadata,
         NativeLibraryManifest, TargetNativeConfig,
     };
-    use super::{
-        BACKEND_PACKAGE_METADATA_FILE, copy_native_library_resources,
-        stage_native_library_artifacts,
-    };
-
-    static ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    #[cfg(unix)]
+    use super::stage_native_library_artifacts;
+    use super::{BACKEND_PACKAGE_METADATA_FILE, copy_native_library_resources};
 
     #[test]
     fn copies_target_and_backend_resources_into_package_boundaries() {
@@ -531,10 +528,6 @@ mod native_resource_tests {
     fn stages_vulkan_and_d3d12_shader_sources_with_fake_tools() {
         use std::os::unix::fs::PermissionsExt;
 
-        let _guard = ENV_LOCK
-            .get_or_init(|| Mutex::new(()))
-            .lock()
-            .expect("env lock");
         let dir = tempfile::tempdir().unwrap();
         let package_dir = dir.path().join("node_modules/@scope/demo");
         let bundle_dir = dir.path().join("out");

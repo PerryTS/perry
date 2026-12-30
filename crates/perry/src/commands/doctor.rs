@@ -182,14 +182,10 @@ fn find_xwin_sysroot() -> Option<PathBuf> {
         .ok()
         .map(PathBuf::from);
     let default = dirs::data_local_dir().map(|p| p.join("perry").join("windows-sdk"));
-    for candidate in [explicit, default].into_iter().flatten() {
-        if candidate.join("crt").join("lib").join("x86_64").exists()
-            || candidate.join("crt").join("lib").join("x64").exists()
-        {
-            return Some(candidate);
-        }
-    }
-    None
+    [explicit, default].into_iter().flatten().find(|candidate| {
+        let lib = candidate.join("crt").join("lib");
+        lib.join("x86_64").exists() || lib.join("x64").exists()
+    })
 }
 
 #[cfg(target_os = "windows")]
@@ -226,23 +222,22 @@ fn check_system_linker() -> CheckResult {
         let mut linker = PathBuf::from("link.exe");
         let vswhere =
             PathBuf::from(r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe");
-        if vswhere.exists() {
-            if let Ok(output) = Command::new(&vswhere)
+        if vswhere.exists()
+            && let Ok(output) = Command::new(&vswhere)
                 .args(msvc_vswhere_installation_path_args())
                 .output()
-            {
-                let install_path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                if !install_path.is_empty() {
-                    let msvc_dir = PathBuf::from(&install_path).join(r"VC\Tools\MSVC");
-                    if let Ok(entries) = std::fs::read_dir(&msvc_dir) {
-                        let mut versions: Vec<_> = entries.filter_map(|e| e.ok()).collect();
-                        versions.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
-                        for entry in versions {
-                            let link = entry.path().join(r"bin\Hostx64\x64\link.exe");
-                            if link.exists() {
-                                linker = link;
-                                break;
-                            }
+        {
+            let install_path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if !install_path.is_empty() {
+                let msvc_dir = PathBuf::from(&install_path).join(r"VC\Tools\MSVC");
+                if let Ok(entries) = std::fs::read_dir(&msvc_dir) {
+                    let mut versions: Vec<_> = entries.filter_map(|e| e.ok()).collect();
+                    versions.sort_by_key(|entry| std::cmp::Reverse(entry.file_name()));
+                    for entry in versions {
+                        let link = entry.path().join(r"bin\Hostx64\x64\link.exe");
+                        if link.exists() {
+                            linker = link;
+                            break;
                         }
                     }
                 }

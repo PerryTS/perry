@@ -173,6 +173,17 @@ pub(crate) struct LoweredValue {
     pub value: String,
 }
 
+/// What a buffer view is known to be.
+pub(crate) struct BufferViewShape {
+    pub(crate) elem: BufferElem,
+    pub(crate) element_width_bytes: u32,
+    pub(crate) index_unit: BufferIndexUnit,
+    pub(crate) view_byte_offset: Option<i64>,
+    pub(crate) length_offset_from_data: i32,
+    pub(crate) bounds: BoundsState,
+    pub(crate) alias: AliasState,
+}
+
 impl LoweredValue {
     pub(crate) fn new(
         semantic: SemanticKind,
@@ -285,13 +296,15 @@ impl LoweredValue {
     pub(crate) fn buffer_view(
         data_ptr: impl Into<String>,
         length: impl Into<String>,
-        elem: BufferElem,
-        element_width_bytes: u32,
-        index_unit: BufferIndexUnit,
-        view_byte_offset: Option<i64>,
-        length_offset_from_data: i32,
-        bounds: BoundsState,
-        alias: AliasState,
+        BufferViewShape {
+            elem,
+            element_width_bytes,
+            index_unit,
+            view_byte_offset,
+            length_offset_from_data,
+            bounds,
+            alias,
+        }: BufferViewShape,
     ) -> Self {
         let data_ptr = data_ptr.into();
         Self::new(

@@ -1,5 +1,6 @@
 #![cfg(test)]
 
+use super::super::saved_config::{AppleSavedConfig, IosSavedConfig};
 use super::*;
 use credentials::{AppleCredentials, AppleSources};
 use std::fs;
@@ -603,27 +604,12 @@ fn test_config_file_write_and_read() {
     let _ = fs::remove_dir(&dir);
 }
 
-// The trailing `false, None, false, None` on each call is
-// (is_tvos, tvos_distribute, is_watchos, watchos_distribute) — not applicable
-// to the android/ios/macos cases below. tvOS/watchOS have dedicated tests.
-
 #[test]
 fn test_validate_android_playstore_requires_json() {
     let result = validate_credentials_for_distribute(
-        true,
+        "android",
         Some("playstore"),
-        None, // android, no key
-        false,
-        None,
-        None,
-        None,
-        None, // ios not applicable
-        false,
-        None, // macos not applicable
-        false,
-        None, // tvos not applicable
-        false,
-        None, // watchos not applicable
+        &UploadCredentials::default(),
     );
     assert!(result.is_err());
     let msg = result.unwrap_err().to_string();
@@ -634,20 +620,12 @@ fn test_validate_android_playstore_requires_json() {
 #[test]
 fn test_validate_android_playstore_invalid_track() {
     let result = validate_credentials_for_distribute(
-        true,
+        "android",
         Some("playstore:bogus"),
-        Some("{}"),
-        false,
-        None,
-        None,
-        None,
-        None,
-        false,
-        None,
-        false,
-        None,
-        false,
-        None,
+        &UploadCredentials {
+            google_play_json: Some("{}"),
+            ..Default::default()
+        },
     );
     assert!(result.is_err());
     assert!(
@@ -663,20 +641,12 @@ fn test_validate_android_playstore_valid_tracks() {
     for track in ["internal", "alpha", "beta", "production"] {
         let distribute = format!("playstore:{track}");
         let result = validate_credentials_for_distribute(
-            true,
+            "android",
             Some(&distribute),
-            Some("{\"ok\":1}"),
-            false,
-            None,
-            None,
-            None,
-            None,
-            false,
-            None,
-            false,
-            None,
-            false,
-            None,
+            &UploadCredentials {
+                google_play_json: Some("{\"ok\":1}"),
+                ..Default::default()
+            },
         );
         assert!(result.is_ok(), "track={track} should be valid");
     }
@@ -684,22 +654,8 @@ fn test_validate_android_playstore_valid_tracks() {
 
 #[test]
 fn test_validate_ios_appstore_requires_creds() {
-    let result = validate_credentials_for_distribute(
-        false,
-        None,
-        None,
-        true,
-        Some("appstore"),
-        None,
-        None,
-        None, // ios, missing creds
-        false,
-        None,
-        false,
-        None,
-        false,
-        None,
-    );
+    let result =
+        validate_credentials_for_distribute("ios", Some("appstore"), &UploadCredentials::default());
     assert!(result.is_err());
     let msg = result.unwrap_err().to_string();
     assert!(msg.contains("App Store Connect API credentials"), "{msg}");
@@ -709,20 +665,13 @@ fn test_validate_ios_appstore_requires_creds() {
 #[test]
 fn test_validate_ios_testflight_requires_creds() {
     let result = validate_credentials_for_distribute(
-        false,
-        None,
-        None,
-        true,
+        "ios",
         Some("testflight"),
-        Some("kid"),
-        None,
-        Some("key_content"),
-        false,
-        None,
-        false,
-        None,
-        false,
-        None,
+        &UploadCredentials {
+            apple_key_id: Some("kid"),
+            p8_key_content: Some("key_content"),
+            ..Default::default()
+        },
     );
     assert!(result.is_err());
     assert!(result.unwrap_err().to_string().contains("Issuer ID"));
@@ -730,30 +679,16 @@ fn test_validate_ios_testflight_requires_creds() {
 
 #[test]
 fn test_validate_ios_no_distribute_passes() {
-    let result = validate_credentials_for_distribute(
-        false, None, None, true, None, None, None, None, // ios but no distribute set
-        false, None, false, None, false, None,
-    );
+    let result = validate_credentials_for_distribute("ios", None, &UploadCredentials::default());
     assert!(result.is_ok());
 }
 
 #[test]
 fn test_validate_macos_appstore_requires_creds() {
     let result = validate_credentials_for_distribute(
-        false,
-        None,
-        None,
-        false,
-        None,
-        None,
-        None,
-        None,
-        true,
-        Some("appstore"), // macos appstore, no creds
-        false,
-        None,
-        false,
-        None,
+        "macos",
+        Some("appstore"),
+        &UploadCredentials::default(),
     );
     assert!(result.is_err());
     let msg = result.unwrap_err().to_string();
@@ -764,20 +699,9 @@ fn test_validate_macos_appstore_requires_creds() {
 #[test]
 fn test_validate_macos_testflight_requires_creds() {
     let result = validate_credentials_for_distribute(
-        false,
-        None,
-        None,
-        false,
-        None,
-        None,
-        None,
-        None,
-        true,
-        Some("testflight"), // macos testflight, no creds
-        false,
-        None,
-        false,
-        None,
+        "macos",
+        Some("testflight"),
+        &UploadCredentials::default(),
     );
     assert!(result.is_err());
     let msg = result.unwrap_err().to_string();
@@ -787,20 +711,9 @@ fn test_validate_macos_testflight_requires_creds() {
 #[test]
 fn test_validate_macos_notarize_requires_creds() {
     let result = validate_credentials_for_distribute(
-        false,
-        None,
-        None,
-        false,
-        None,
-        None,
-        None,
-        None,
-        true,
-        Some("notarize"), // macos notarize, no creds
-        false,
-        None,
-        false,
-        None,
+        "macos",
+        Some("notarize"),
+        &UploadCredentials::default(),
     );
     assert!(result.is_err());
     let msg = result.unwrap_err().to_string();
@@ -810,20 +723,14 @@ fn test_validate_macos_notarize_requires_creds() {
 #[test]
 fn test_validate_passes_when_all_present() {
     let result = validate_credentials_for_distribute(
-        false,
-        None,
-        None,
-        true,
+        "ios",
         Some("appstore"),
-        Some("kid"),
-        Some("iid"),
-        Some("p8"),
-        false,
-        None,
-        false,
-        None,
-        false,
-        None,
+        &UploadCredentials {
+            apple_key_id: Some("kid"),
+            apple_issuer_id: Some("iid"),
+            p8_key_content: Some("p8"),
+            ..Default::default()
+        },
     );
     assert!(result.is_ok());
 }
@@ -831,20 +738,9 @@ fn test_validate_passes_when_all_present() {
 #[test]
 fn test_validate_tvos_appstore_requires_creds() {
     let result = validate_credentials_for_distribute(
-        false,
-        None,
-        None,
-        false,
-        None,
-        None,
-        None,
-        None,
-        false,
-        None,
-        true,
-        Some("appstore"), // tvos appstore, no creds
-        false,
-        None,
+        "tvos",
+        Some("appstore"),
+        &UploadCredentials::default(),
     );
     assert!(result.is_err());
     let msg = result.unwrap_err().to_string();
@@ -855,20 +751,9 @@ fn test_validate_tvos_appstore_requires_creds() {
 #[test]
 fn test_validate_watchos_appstore_requires_creds() {
     let result = validate_credentials_for_distribute(
-        false,
-        None,
-        None,
-        false,
-        None,
-        None,
-        None,
-        None,
-        false,
-        None,
-        false,
-        None,
-        true,
-        Some("appstore"), // watchos appstore, no creds
+        "watchos",
+        Some("appstore"),
+        &UploadCredentials::default(),
     );
     assert!(result.is_err());
     let msg = result.unwrap_err().to_string();
@@ -879,20 +764,13 @@ fn test_validate_watchos_appstore_requires_creds() {
 #[test]
 fn test_validate_watchos_testflight_missing_issuer() {
     let result = validate_credentials_for_distribute(
-        false,
-        None,
-        None,
-        false,
-        None,
-        Some("kid"),
-        None,
-        Some("p8"),
-        false,
-        None,
-        false,
-        None,
-        true,
-        Some("testflight"), // watchos testflight, issuer missing
+        "watchos",
+        Some("testflight"),
+        &UploadCredentials {
+            apple_key_id: Some("kid"),
+            p8_key_content: Some("p8"),
+            ..Default::default()
+        },
     );
     assert!(result.is_err());
     assert!(result.unwrap_err().to_string().contains("Issuer ID"));
@@ -900,10 +778,8 @@ fn test_validate_watchos_testflight_missing_issuer() {
 
 #[test]
 fn test_validate_watchos_no_distribute_passes() {
-    let result = validate_credentials_for_distribute(
-        false, None, None, false, None, None, None, None, false, None, false, None, true,
-        None, // watchos but no distribute set
-    );
+    let result =
+        validate_credentials_for_distribute("watchos", None, &UploadCredentials::default());
     assert!(result.is_ok());
 }
 
@@ -963,7 +839,6 @@ fn test_resolve_build_march_precedence_and_unset_default() {
     // > nothing (target baseline).
     fn bc(march: Option<&str>, native_tuning: Option<bool>) -> config_types::BuildConfig {
         config_types::BuildConfig {
-            out_dir: None,
             march: march.map(str::to_string),
             native_tuning,
         }

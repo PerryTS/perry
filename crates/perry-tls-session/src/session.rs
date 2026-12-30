@@ -126,6 +126,8 @@ impl Endpoint for rustls::server::UnbufferedServerConnection {
 enum Side {
     Client(Box<rustls::client::UnbufferedClientConnection>),
     Server(Box<rustls::server::UnbufferedServerConnection>),
+    /// A server that still asks the program what to handshake with.
+    Unstarted,
 }
 
 /// One TLS connection's state — client or server — driven by the host.
@@ -168,6 +170,23 @@ impl TlsSession {
         ))
     }
 
+    /// The session of an accepted connection before [`TlsSession::start`].
+    pub fn unstarted() -> Self {
+        Self::with(
+            Side::Unstarted,
+            sni::Capture::default(),
+            Exporter::default(),
+        )
+    }
+
+    /// The handshake of an unstarted session can begin.
+    pub fn start(&mut self, mut config: Arc<rustls::ServerConfig>) -> Result<(), rustls::Error> {
+        self.exporter = Exporter::server(&mut config);
+        let conn = rustls::server::UnbufferedServerConnection::new(config)?;
+        self.side = Side::Server(Box::new(conn));
+        Ok(())
+    }
+
     fn with(side: Side, sni: sni::Capture, exporter: Exporter) -> Self {
         Self {
             side,
@@ -199,6 +218,7 @@ impl TlsSession {
         match &self.side {
             Side::Client(c) => c.alpn_protocol(),
             Side::Server(s) => s.alpn_protocol(),
+            Side::Unstarted => None,
         }
     }
 
@@ -208,6 +228,7 @@ impl TlsSession {
         match &self.side {
             Side::Client(c) => c.peer_certificates(),
             Side::Server(s) => s.peer_certificates(),
+            Side::Unstarted => None,
         }
     }
 
@@ -216,6 +237,7 @@ impl TlsSession {
         match &self.side {
             Side::Client(c) => c.protocol_version(),
             Side::Server(s) => s.protocol_version(),
+            Side::Unstarted => None,
         }
     }
 
@@ -228,6 +250,7 @@ impl TlsSession {
         match &self.side {
             Side::Client(c) => c.negotiated_cipher_suite(),
             Side::Server(s) => s.negotiated_cipher_suite(),
+            Side::Unstarted => None,
         }
     }
 
@@ -242,8 +265,8 @@ impl TlsSession {
         self.exporter.export(suite, length, label, context)
     }
 
-    /// The SNI host name the client sent, normalised as rustls normalises it
-    /// (lower-cased, trailing dot removed; an IP literal is not a name). Always
+    /// The SNI host name the client sent, in its own case (trailing dot
+    /// removed; an IP literal is not a name). Always
     /// `None` on a client session.
     pub fn server_name(&self) -> Option<&str> {
         self.sni.name()
@@ -346,6 +369,7 @@ impl TlsSession {
                     Side::Client(c) => step(c.as_mut(), &mut self.buffers),
                     Side::Server(s) if needs_header(s, &self.buffers.input) => break,
                     Side::Server(s) => step(s.as_mut(), &mut self.buffers),
+                    Side::Unstarted => break,
                 };
                 if self.buffers.failed.is_some() || matches!(action, Action::Blocked) {
                     break;
@@ -357,12 +381,14 @@ impl TlsSession {
             match &mut self.side {
                 Side::Client(c) => drain_alert(c.as_mut(), &mut self.buffers),
                 Side::Server(s) => drain_alert(s.as_mut(), &mut self.buffers),
+                Side::Unstarted => {}
             }
         }
         progress.peer_closed = self.buffers.peer_closed;
         let still = match &self.side {
             Side::Client(c) => c.is_handshaking(),
             Side::Server(s) => s.is_handshaking(),
+            Side::Unstarted => true,
         };
         if self.handshaking && !still && self.buffers.failed.is_none() {
             self.handshaking = false;
@@ -597,7 +623,7 @@ fn flush_scratch(b: &mut Buffers) {
     b.scratch_len = 0;
 }
 
-mod sni;
+pub(crate) mod sni;
 
 #[cfg(test)]
 pub(crate) mod tests;

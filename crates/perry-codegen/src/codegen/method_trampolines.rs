@@ -168,6 +168,12 @@ pub(super) fn emit_public_generic(
     wf.block_mut(0).unwrap().ret(DOUBLE, &value);
 }
 
+/// The class the guard expects of its receiver.
+pub(crate) struct GuardedReceiver<'a> {
+    pub(crate) expected_class_id: u32,
+    pub(crate) expected_keys_global: &'a str,
+}
+
 /// Emit the stable boxed-ABI entry for a method whose selected parameters are
 /// consumed as non-negative signed-i32 array indices by `$idx_u31`.
 ///
@@ -183,8 +189,10 @@ pub(super) fn emit_guarded_nonnegative_index(
     public_name: &str,
     generic_body_name: &str,
     index_param_ids: &[u32],
-    expected_class_id: u32,
-    expected_keys_global: &str,
+    GuardedReceiver {
+        expected_class_id,
+        expected_keys_global,
+    }: GuardedReceiver<'_>,
     falsy_field_default: Option<&super::param_guard::GuardedFalsyFieldDefaultMethodCandidate>,
 ) {
     debug_assert!(!index_param_ids.is_empty());

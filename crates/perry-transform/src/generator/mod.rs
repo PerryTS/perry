@@ -49,10 +49,10 @@ pub(crate) use id_scan::compute_max_func_id;
 pub use id_scan::compute_max_local_id;
 pub(crate) use iter_result_rewrite::rewrite_stmt;
 pub(crate) use linearize::{
-    CatchRoute, DelegationRoute, FinallyRoute, State, StateExit, linearize_body,
+    CatchRoute, DelegationRoute, FinallyRoute, Linearizer, State, StateExit, linearize_body,
 };
 pub(crate) use lower::{
-    restore_in_class_closures, transform_generator_function,
+    OuterScope, restore_in_class_closures, transform_generator_function,
     transform_generator_function_with_extra_captures,
 };
 pub(crate) use per_iteration::{
@@ -187,11 +187,11 @@ fn lower_generators(module: &mut Module) {
                     m,
                     &mut next_local_id,
                     &mut next_func_id,
-                    &[],
-                    &[],
-                    true,
-                    false,
-                    Some(class.name.clone()),
+                    OuterScope {
+                        captures_this: true,
+                        enclosing_class: Some(class.name.clone()),
+                        ..OuterScope::default()
+                    },
                 );
             }
         }
@@ -222,11 +222,11 @@ fn lower_generators(module: &mut Module) {
                         m,
                         &mut next_local_id,
                         &mut next_func_id,
-                        &[],
-                        &[],
-                        true,
-                        false,
-                        Some(class.name.clone()),
+                        OuterScope {
+                            captures_this: true,
+                            enclosing_class: Some(class.name.clone()),
+                            ..OuterScope::default()
+                        },
                     );
                 }
             }
@@ -433,11 +433,13 @@ fn transform_generator_closures_in_stmts(
                         &mut synth,
                         next_local_id,
                         next_func_id,
-                        captures,
-                        mutable_captures,
-                        *captures_this,
-                        false,
-                        enclosing_class.clone(),
+                        OuterScope {
+                            captures,
+                            mutable_captures,
+                            captures_this: *captures_this,
+                            captures_new_target: false,
+                            enclosing_class: enclosing_class.clone(),
+                        },
                     );
                     *body = synth.body;
                     // The closure now returns a {next,return,throw} object
@@ -470,11 +472,7 @@ fn transform_generator_closures_in_stmts(
 pub fn transform_plain_async_closure_body(
     body: Vec<Stmt>,
     params: &[perry_hir::Param],
-    outer_captures: &[LocalId],
-    outer_mutable_captures: &[LocalId],
-    outer_captures_this: bool,
-    outer_captures_new_target: bool,
-    outer_enclosing_class: Option<String>,
+    outer: OuterScope<'_>,
     is_strict: bool,
     next_local_id: &mut LocalId,
     next_func_id: &mut FuncId,
@@ -510,11 +508,7 @@ pub fn transform_plain_async_closure_body(
         &mut synth,
         next_local_id,
         next_func_id,
-        outer_captures,
-        outer_mutable_captures,
-        outer_captures_this,
-        outer_captures_new_target,
-        outer_enclosing_class,
+        outer,
     );
     synth.body
 }

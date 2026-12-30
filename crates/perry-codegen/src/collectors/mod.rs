@@ -29,10 +29,10 @@ pub(crate) mod exact_i32_range;
 #[cfg(test)]
 mod exact_i32_range_source_tests;
 mod flat_const_tables;
-mod hir_facts;
+pub(crate) mod hir_facts;
 mod hoisted_callback_calls;
 mod hot_callees;
-mod i32_locals;
+pub(crate) mod i32_locals;
 mod index_uses;
 mod int_valued_i64_locals;
 mod int_valued_ta_locals;
@@ -59,13 +59,13 @@ mod proven_this;
 #[cfg(test)]
 mod proven_this_routing_tests;
 mod ptr_numarray;
-mod ptr_shape;
+pub(crate) mod ptr_shape;
 mod ptr_shape_callbacks;
 mod ptr_shape_elements;
 mod ptr_shape_report;
 mod ptr_shape_returns;
 mod read_before_write;
-mod receiver_regions;
+pub(crate) mod receiver_regions;
 #[cfg(test)]
 mod receiver_regions_tests;
 mod refs;

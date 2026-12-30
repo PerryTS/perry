@@ -7,6 +7,7 @@
 //! argument (provenance + containment + density gating + the stale-binding
 //! exemption).
 
+use crate::expr::record_value::FactsRecord;
 use anyhow::Result;
 use perry_hir::Expr;
 
@@ -74,26 +75,28 @@ fn lower_num_array_guard_free_get(
         Some(arr_id),
         "ptr_numarray.guard_free_load",
         &lowered,
-        Some(BoundsState::Proven { proof }),
-        None,
-        Some(BufferAccessMode::CheckedNative),
-        None,
-        None,
-        None,
-        vec![raw_f64_layout_fact(
-            Some(arr_id),
-            "consumed",
-            "ptr_numarray_local_proof",
-            None,
-        )],
-        Vec::new(),
-        false,
-        false,
-        vec![
-            "index_range=proven_in_bounds".to_string(),
-            "storage_layout=raw_f64_or_hole_slots".to_string(),
-            "guard=none_static_proof".to_string(),
-        ],
+        FactsRecord {
+            bounds_state: Some(BoundsState::Proven { proof }),
+            alias_state: None,
+            access_mode: Some(BufferAccessMode::CheckedNative),
+            materialization_reason: None,
+            scalar_conversion: None,
+            buffer_access: None,
+            extra_consumed_facts: vec![raw_f64_layout_fact(
+                Some(arr_id),
+                "consumed",
+                "ptr_numarray_local_proof",
+                None,
+            )],
+            extra_rejected_facts: Vec::new(),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![
+                "index_range=proven_in_bounds".to_string(),
+                "storage_layout=raw_f64_or_hole_slots".to_string(),
+                "guard=none_static_proof".to_string(),
+            ],
+        },
     );
     value
 }
@@ -242,26 +245,28 @@ pub(crate) fn try_lower_num_array_guard_free_set(
         Some(*arr_id),
         "ptr_numarray.guard_free_store",
         &stored,
-        Some(BoundsState::Proven { proof }),
-        None,
-        Some(BufferAccessMode::CheckedNative),
-        None,
-        None,
-        None,
-        vec![raw_f64_layout_fact(
-            Some(*arr_id),
-            "consumed",
-            "ptr_numarray_local_proof",
-            None,
-        )],
-        Vec::new(),
-        false,
-        false,
-        vec![
-            "index_range=proven_in_bounds".to_string(),
-            "storage_layout=raw_f64_or_hole_slots".to_string(),
-            "guard=none_static_proof".to_string(),
-        ],
+        FactsRecord {
+            bounds_state: Some(BoundsState::Proven { proof }),
+            alias_state: None,
+            access_mode: Some(BufferAccessMode::CheckedNative),
+            materialization_reason: None,
+            scalar_conversion: None,
+            buffer_access: None,
+            extra_consumed_facts: vec![raw_f64_layout_fact(
+                Some(*arr_id),
+                "consumed",
+                "ptr_numarray_local_proof",
+                None,
+            )],
+            extra_rejected_facts: Vec::new(),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![
+                "index_range=proven_in_bounds".to_string(),
+                "storage_layout=raw_f64_or_hole_slots".to_string(),
+                "guard=none_static_proof".to_string(),
+            ],
+        },
     );
     Ok(Some(val_double))
 }

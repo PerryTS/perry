@@ -10,7 +10,7 @@ mod dispatch;
 mod literals;
 mod nodes;
 mod operators;
-mod properties;
+pub(crate) mod properties;
 mod regions;
 
 pub(crate) use nodes::{UNMODELED_OPERAND, WASM_OPERAND};

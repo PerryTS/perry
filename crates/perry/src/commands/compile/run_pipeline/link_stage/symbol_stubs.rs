@@ -1,21 +1,33 @@
 //! Stubs for symbols no linked object or archive defines (unresolved imports).
 
 use super::super::*;
+use super::{LinkObjects, OptionalLibs, TailContext};
 use object::{Object, ObjectSymbol};
 
 pub(super) fn generate(
-    ctx: &CompilationContext,
+    cx: &TailContext<'_>,
     link_plan: &super::plan::LinkPlan,
-    format: OutputFormat,
-    obj_cleanup_paths: &mut Vec<PathBuf>,
-    obj_fingerprints: &mut Vec<Option<String>>,
-    obj_paths: &mut Vec<PathBuf>,
-    object_output_dir: &PathBuf,
-    optimized_libs: &OptimizedLibs,
-    stdlib_lib_resolved: &Option<PathBuf>,
-    target: &Option<String>,
-    wasm_host_lib_resolved: &Option<PathBuf>,
+    objects: &mut LinkObjects,
+    libs: &OptionalLibs<'_>,
 ) -> Result<std::collections::BTreeSet<String>> {
+    let TailContext {
+        ctx,
+        format,
+        object_output_dir,
+        target,
+        ..
+    } = *cx;
+    let LinkObjects {
+        cleanup_paths: obj_cleanup_paths,
+        fingerprints: obj_fingerprints,
+        paths: obj_paths,
+    } = objects;
+    let OptionalLibs {
+        optimized_libs,
+        stdlib_lib_resolved,
+        wasm_host_lib_resolved,
+    } = *libs;
+
     // The functions a native glibc link may bind lazily (`link::lazy_imports`):
     // shared-library functions the inputs reference strongly, never weakly,
     // and do not define. This scan reads every input symbol anyway.
@@ -314,7 +326,7 @@ struct LazyRefs {
 /// with the name as the object format spells it. A file with a member the
 /// native reader does not parse (LLVM bitcode) goes to `nm` whole, which
 /// reports nothing for a file it cannot read either.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn global_symbols(path: &Path, nm: &str, visit: &mut dyn FnMut(&str, bool)) {
     global_symbols_and_weak(path, nm, &mut |name, defined, weak| {
         if !weak {
@@ -387,22 +399,23 @@ fn nm_symbols(path: &Path, nm: &str, visit: &mut dyn FnMut(&str, bool)) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeSet;
-    use std::process::Command;
-
-    type Symbols = BTreeSet<(String, bool)>;
-
-    fn collect(read: impl FnOnce(&mut dyn FnMut(&str, bool))) -> Symbols {
-        let mut symbols = Symbols::new();
-        read(&mut |name, defined| {
-            symbols.insert((name.trim_start_matches('_').to_string(), defined));
-        });
-        symbols
-    }
 
     #[cfg(unix)]
     #[test]
     fn an_archive_reads_as_nm_lists_it() {
+        use std::collections::BTreeSet;
+        use std::process::Command;
+
+        type Symbols = BTreeSet<(String, bool)>;
+
+        fn collect(read: impl FnOnce(&mut dyn FnMut(&str, bool))) -> Symbols {
+            let mut symbols = Symbols::new();
+            read(&mut |name, defined| {
+                symbols.insert((name.trim_start_matches('_').to_string(), defined));
+            });
+            symbols
+        }
+
         let dir = tempfile::tempdir().unwrap();
         let path = |name: &str| dir.path().join(name);
         let run = |tool: &str, args: &[PathBuf]| {

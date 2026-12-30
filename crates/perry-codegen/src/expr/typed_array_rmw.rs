@@ -28,6 +28,8 @@
 //! performs only the pending set with the already-computed value, so user code
 //! and abrupt completion are never repeated.
 
+use crate::expr::record_value::AccessRecord;
+use crate::expr::typed_element::RmwElement;
 use anyhow::Result;
 use perry_hir::{BinaryOp, Expr, UnaryOp};
 
@@ -144,16 +146,18 @@ fn record_rejection(ctx: &mut FnCtx<'_>, receiver_id: u32, reason: &str) {
         Some(receiver_id),
         "TypedArrayRmw.rejected",
         &rejected,
-        Some(BoundsState::Unknown),
-        None,
-        Some(BufferAccessMode::DynamicFallback),
-        Some(MaterializationReason::RuntimeApi),
-        false,
-        false,
-        vec![
-            "typed_array_rmw=rejected".to_string(),
-            format!("typed_array_rmw_rejection={reason}"),
-        ],
+        AccessRecord {
+            bounds_state: Some(BoundsState::Unknown),
+            alias_state: None,
+            access_mode: Some(BufferAccessMode::DynamicFallback),
+            materialization_reason: Some(MaterializationReason::RuntimeApi),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![
+                "typed_array_rmw=rejected".to_string(),
+                format!("typed_array_rmw_rejection={reason}"),
+            ],
+        },
     );
 }
 
@@ -355,10 +359,12 @@ pub(super) fn try_lower_kind(
             ctx,
             &obj_box,
             &super::typed_element::Lane::Num(idx_box),
-            kind,
-            integer_index,
-            proven,
-            held.as_ref(),
+            RmwElement {
+                kind,
+                integer_index,
+                proven,
+                held: held.as_ref(),
+            },
             &full_l,
             "tael.rmw.load",
         );
@@ -377,10 +383,12 @@ pub(super) fn try_lower_kind(
                 ctx,
                 &obj_box,
                 &super::typed_element::Lane::Num(idx_box),
-                kind,
-                integer_index,
-                proven,
-                held.as_ref(),
+                RmwElement {
+                    kind,
+                    integer_index,
+                    proven,
+                    held: held.as_ref(),
+                },
                 &set_l,
                 "tael.rmw.revalidated",
             )
@@ -666,15 +674,15 @@ pub(super) fn try_lower_guarded_uint32_add(
         Some(candidate.receiver_id),
         "TypedArrayRmw.guarded_direct_uint32_add",
         &lowered,
-        Some(BoundsState::Guarded {
+AccessRecord { bounds_state: Some(BoundsState::Guarded {
             guard_id: "typed_array_rmw_exact_index_and_bounds".to_string(),
         }),
-        None,
-        Some(BufferAccessMode::CheckedNative),
-        None,
-        false,
-        false,
-        vec![
+alias_state: None,
+access_mode: Some(BufferAccessMode::CheckedNative),
+materialization_reason: None,
+emitted_inbounds: false,
+emitted_noalias: false,
+notes: vec![
             "typed_array_rmw=selected".to_string(),
             "typed_array_kind=Uint32Array".to_string(),
             "typed_array_guard=owner_proof_or_pointer+owning_storage+kind+exact_numeric_index+bounds"
@@ -684,7 +692,7 @@ pub(super) fn try_lower_guarded_uint32_add(
             "uint32_conversion_guard=signed_i64_range".to_string(),
             "full_fallback=generic_get+js_add+generic_set".to_string(),
             "post_rhs_fallback=generic_set_without_repeating_rhs".to_string(),
-        ],
+        ] },
     );
     let fallback = LoweredValue::js_value(generic_sum);
     ctx.record_lowered_value_with_access_mode(
@@ -692,16 +700,18 @@ pub(super) fn try_lower_guarded_uint32_add(
         Some(candidate.receiver_id),
         "TypedArrayRmw.explicit_fallback",
         &fallback,
-        Some(BoundsState::Unknown),
-        None,
-        Some(BufferAccessMode::DynamicFallback),
-        Some(MaterializationReason::RuntimeApi),
-        false,
-        false,
-        vec![
-            "typed_array_rmw_fallback=guard_failure".to_string(),
-            "evaluation_order=base,key,get,rhs,add,set".to_string(),
-        ],
+        AccessRecord {
+            bounds_state: Some(BoundsState::Unknown),
+            alias_state: None,
+            access_mode: Some(BufferAccessMode::DynamicFallback),
+            materialization_reason: Some(MaterializationReason::RuntimeApi),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![
+                "typed_array_rmw_fallback=guard_failure".to_string(),
+                "evaluation_order=base,key,get,rhs,add,set".to_string(),
+            ],
+        },
     );
 
     // `fast_sum_end` is deliberately retained as an assertion of CFG shape:

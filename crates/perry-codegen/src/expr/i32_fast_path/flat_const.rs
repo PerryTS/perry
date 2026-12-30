@@ -6,6 +6,7 @@
 //! table has a row proven in `[0, rows)` and a column proven in `[0, cols)`,
 //! so the load needs no bounds test; check mode makes one beside it.
 
+use crate::expr::i32_fast_path::I32LoweringFacts;
 use anyhow::Result;
 use perry_hir::Expr;
 
@@ -80,16 +81,18 @@ fn lower_key(ctx: &mut FnCtx<'_>, key: &Expr, len: usize) -> Result<String> {
     }
     if can_lower_expr_as_i32(
         key,
-        &ctx.i32_counter_slots,
-        ctx.flat_const_arrays,
-        &ctx.array_row_aliases,
-        ctx.integer_locals,
-        &ctx.const_number_locals,
-        ctx.clamp3_functions,
-        ctx.clamp_u8_functions,
-        ctx.integer_returning_functions,
-        ctx.i32_identity_functions,
-        ctx.unsigned_i32_locals,
+        I32LoweringFacts {
+            i32_slots: &ctx.i32_counter_slots,
+            flat_const_arrays: ctx.flat_const_arrays,
+            array_row_aliases: &ctx.array_row_aliases,
+            integer_locals: ctx.integer_locals,
+            const_number_locals: &ctx.const_number_locals,
+            clamp3_fns: ctx.clamp3_functions,
+            clamp_u8_fns: ctx.clamp_u8_functions,
+            integer_returning_fns: ctx.integer_returning_functions,
+            i32_identity_fns: ctx.i32_identity_functions,
+            unsigned_locals: ctx.unsigned_i32_locals,
+        },
     ) {
         return lower_expr_as_i32(ctx, key);
     }

@@ -29,8 +29,9 @@
 
 use super::builtin_proto::{BuiltinProto, pristine, redirect_or_refresh};
 use crate::object_value_doors::object_door;
-use crate::string::StringHeader;
-use crate::value::{JSValue, POINTER_MASK, POINTER_TAG, TAG_UNDEFINED};
+use crate::string::{STRING_FLAG_WTF8_VALIDATED, StringHeader};
+use crate::value::{JSValue, POINTER_MASK, POINTER_TAG, SHORT_STRING_MAX_LEN, TAG_UNDEFINED};
+use std::mem::MaybeUninit;
 
 use crate::regex::hooked::{js_string_match_all_js, js_string_match_js, js_string_search_js};
 use crate::string::{
@@ -112,12 +113,54 @@ unsafe fn read_recv(recv: f64) -> Option<*const StringHeader> {
     None
 }
 
-/// Receiver and operand of a body that only reads both. An inline operand
-/// takes the by-name body, except beside a growing receiver, whose buffer that
-/// body would close.
+/// The header a heap copy of a short ASCII string would have, in the frame of
+/// the call that reads it.
+#[repr(C)]
+struct ShortOperand {
+    header: StringHeader,
+    bytes: [u8; SHORT_STRING_MAX_LEN],
+}
+
+const _: () = assert!(std::mem::offset_of!(ShortOperand, bytes) == size_of::<StringHeader>());
+
+impl ShortOperand {
+    const fn room() -> MaybeUninit<Self> {
+        MaybeUninit::uninit()
+    }
+
+    #[inline(always)]
+    fn fill(room: &mut MaybeUninit<Self>, value: f64) -> Option<*const StringHeader> {
+        let value = JSValue::from_bits(value.to_bits());
+        if !value.is_short_string() {
+            return None;
+        }
+        let mut bytes = [0; SHORT_STRING_MAX_LEN];
+        let len = value.short_string_to_buf(&mut bytes) as u32;
+        // Of another text the header's length and flags are more than its size.
+        if !bytes.is_ascii() {
+            return None;
+        }
+        let header = StringHeader {
+            utf16_len: len,
+            byte_len: len,
+            capacity: len,
+            refcount: 0,
+            flags: STRING_FLAG_WTF8_VALIDATED,
+        };
+        Some((&raw const *room.write(Self { header, bytes })).cast())
+    }
+}
+
+/// Receiver and operand of a body that only reads both. A short operand gets
+/// its header in `room`; one that is not ASCII takes the by-name body, except
+/// beside a growing receiver, whose buffer that body would close.
 #[inline(always)]
-unsafe fn read_pair(recv: f64, other: f64) -> Option<(*const StringHeader, *const StringHeader)> {
-    if let Some(other) = heap_string(other) {
+unsafe fn read_pair(
+    recv: f64,
+    other: f64,
+    room: &mut MaybeUninit<ShortOperand>,
+) -> Option<(*const StringHeader, *const StringHeader)> {
+    if let Some(other) = heap_string(other).or_else(|| ShortOperand::fill(room, other)) {
         return Some((read_recv(recv)?, other));
     }
     if crate::value::is_growing_string_bits(recv.to_bits()) && is_string(other) {
@@ -429,7 +472,8 @@ unsafe fn slice_fast(
 
 #[inline(always)]
 unsafe fn index_of_fast(recv: f64, needle: f64, from: Option<f64>) -> Option<f64> {
-    let (h, n) = read_pair(recv, needle)?;
+    let mut room = ShortOperand::room();
+    let (h, n) = read_pair(recv, needle, &mut room)?;
     Some(f64::from(match from {
         None => js_string_index_of(h, n),
         Some(f) => js_string_index_of_from(h, n, number_index(f)?),
@@ -438,7 +482,8 @@ unsafe fn index_of_fast(recv: f64, needle: f64, from: Option<f64>) -> Option<f64
 
 #[inline(always)]
 unsafe fn last_index_of_fast(recv: f64, needle: f64, pos: Option<f64>) -> Option<f64> {
-    let (h, n) = read_pair(recv, needle)?;
+    let mut room = ShortOperand::room();
+    let (h, n) = read_pair(recv, needle, &mut room)?;
     Some(f64::from(match pos {
         None => js_string_last_index_of(h, n),
         Some(p) => js_string_last_index_of_from(h, n, number_value(p)?, 1),
@@ -447,7 +492,8 @@ unsafe fn last_index_of_fast(recv: f64, needle: f64, pos: Option<f64>) -> Option
 
 #[inline(always)]
 unsafe fn includes_fast(recv: f64, needle: f64, pos: Option<f64>) -> Option<f64> {
-    let (h, n) = read_pair(recv, needle)?;
+    let mut room = ShortOperand::room();
+    let (h, n) = read_pair(recv, needle, &mut room)?;
     let from = match pos {
         None => 0,
         Some(p) => {
@@ -460,7 +506,8 @@ unsafe fn includes_fast(recv: f64, needle: f64, pos: Option<f64>) -> Option<f64>
 
 #[inline(always)]
 unsafe fn starts_ends_fast(recv: f64, other: f64, pos: Option<f64>, ends: bool) -> Option<f64> {
-    let (h, o) = read_pair(recv, other)?;
+    let mut room = ShortOperand::room();
+    let (h, o) = read_pair(recv, other, &mut room)?;
     // An undefined end position is the end of the string.
     let pos = pos.filter(|p| !(ends && p.to_bits() == TAG_UNDEFINED));
     let r = match (pos, ends) {
@@ -595,7 +642,7 @@ string_entries! {
     };
     js_string_m_localeCompare0 / js_string_b_localeCompare0 = b"localeCompare", own, recv() => None;
     js_string_m_localeCompare1 / js_string_b_localeCompare1 = b"localeCompare", own, recv(a) => {
-        read_pair(recv, a).map(|(h, a)| js_string_locale_compare(h, a))
+        read_pair(recv, a, &mut ShortOperand::room()).map(|(h, a)| js_string_locale_compare(h, a))
     };
     js_string_m_normalize0 / js_string_b_normalize0 = b"normalize", own, recv() => {
         Some(boxed(js_string_normalize(fast_recv(recv)?, UNDEFINED)))

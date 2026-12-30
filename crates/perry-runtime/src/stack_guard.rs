@@ -144,6 +144,7 @@ pub(crate) fn publish_stack_limit() {
     }
     let bounds = stack_bounds();
     let range = stack_range_of(bounds);
+    let top = range.1;
     let (limit, relaxed) = bounds.map_or((0, 0), |(low, size)| {
         (low + reserve(size), low + reserve(size) / 2)
     });
@@ -153,7 +154,7 @@ pub(crate) fn publish_stack_limit() {
             relaxed,
             #[cfg(any(test, debug_assertions))]
             low: range.0,
-            top: range.1,
+            top,
         })
     });
     if limit == 0 {

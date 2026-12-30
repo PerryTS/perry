@@ -895,6 +895,7 @@ impl Model {
                     | Protocol::BufferFrom
                     | Protocol::HasInstance
                     | Protocol::ShallowInspect
+                    | Protocol::InspectTag
                     | Protocol::InspectTarget(_)),
                 region,
             } => {
@@ -1280,7 +1281,7 @@ impl Model {
             // body store or definition. ToPropertyKey( p ) (7.1.19) is
             // ToPrimitive( p, string ): its @@toPrimitive / toString /
             // valueOf get traps and calls are the key node's own
-            // `Implicit ToPrimitive` rule (`Gen::to_property_key`,
+            // `Implicit ToPrimitive` rule (`Gen::convert_to_property_key`,
             // `proxy_to_primitive`); its result is a String or Symbol the
             // program's code chose: the store / install under any key, as
             // for an object key of a computed store (`StoreIndexed`).

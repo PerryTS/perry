@@ -2,18 +2,23 @@
 //! companion shared libraries next to the binary.
 
 use super::super::*;
+use super::TailContext;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn stage(
-    args: &CompileArgs,
-    ctx: &CompilationContext,
-    exe_path: &PathBuf,
-    format: OutputFormat,
+    cx: &TailContext<'_>,
+    exe_path: &Path,
     is_android: bool,
     is_harmonyos: bool,
-    project_root: &PathBuf,
-    target: &Option<String>,
+    project_root: &Path,
 ) -> Result<()> {
+    let TailContext {
+        args,
+        ctx,
+        format,
+        target,
+        ..
+    } = *cx;
+
     // HarmonyOS: emit the ArkTS EntryAbility + Index page next to the .so,
     // then bundle everything into a .hap. The ArkTS shim's import name is
     // templated off the actual .so filename so it matches at dlopen time.
@@ -48,7 +53,7 @@ pub(super) fn stage(
                 // — handles the common shape `<root>/src/app.ts` +
                 // `<root>/assets/icon.png` and the simpler in-root case.
                 let assets_dir = {
-                    let mut probe = project_root.clone();
+                    let mut probe = project_root.to_path_buf();
                     let mut found: Option<PathBuf> = None;
                     for _ in 0..4 {
                         let candidate = probe.join("assets");

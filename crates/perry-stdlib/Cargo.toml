@@ -52,7 +52,7 @@ bundled-events = []
 #
 # #5174: `http-client` decomposes into `web-fetch` (the Web Fetch API).
 # Node HTTP is provided only by perry-ext-http.
-turnloop-http-client = ["dep:turnloop-http", "dep:turnloop-tls", "dep:perry-tls-session", "dep:url", "dep:http"]
+turnloop-http-client = ["async-bridge", "dep:turnloop-http", "dep:turnloop-tls", "dep:perry-tls-session", "dep:url", "dep:http"]
 # The global `fetch` runs on the turnloop client engine only (tokio lane G
 # removed its reqwest fallback), so it needs only the promise bridge it settles
 # through (`async-bridge`), not tokio (turnloop P8 lane L). `dep:base64` rides

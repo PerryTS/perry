@@ -165,7 +165,7 @@
       "path": "crates/perry-runtime/src/object/builtin_proto_entries.rs",
       "function": "heap_string",
       "body_sha256": "a8fd69069963b8639646f8746b35e328643436768c35ff45a2060ee30f346b81",
-      "claim": "Returns only an optional heap header. fast_recv explicitly materializes inline receivers; inline operands decline via Option to string_entry/string_by_name, the full native operation.",
+      "claim": "Returns only an optional heap header. fast_recv explicitly materializes inline receivers; read_pair gives an inline ASCII operand a header on the stack for a body that only reads it; other inline operands decline via Option to string_by_name, the full native operation.",
       "rule": "heap-tag-only",
       "support_files": [
         "crates/perry-runtime/src/object/builtin_proto_entries.rs"
@@ -469,9 +469,9 @@
     }
   ],
   "support_files": {
-    "crates/perry-runtime/src/node_stream_event_emitter.rs": "b09ae55847b48095aac88321c0f17103d160b93ec5130508314bee6bae0bc9dc",
+    "crates/perry-runtime/src/node_stream_event_emitter.rs": "b236f9017c232ca4018b6b5ccc1a0c597b5f1fbddb9074cdff66eb2c40929ff3",
     "crates/perry-runtime/src/string/concat.rs": "f70dfe411b277b0ed40daddff06412877a6318a3e44b51ae3148d90395a6c6b6",
-    "crates/perry-runtime/src/object/builtin_proto_entries.rs": "0c355f78fcd60b7c25ccc63b24fca50054f3bd89a227fb85a493d2109dadfbf1",
+    "crates/perry-runtime/src/object/builtin_proto_entries.rs": "0d91548e9b7c777557684b7ec3971fc2b0122f5c11756f3e0de4197ba0dd2931",
     "crates/perry-runtime/src/object/property_ops/put_value.rs": "51e0eec1506e4a76107e9162b4679e2d5a85bc1c8fb1300108fb119759eaf7ac",
     "crates/perry-runtime/src/array/join.rs": "68f958899daa554a42678614fe16b061f61cbac9788d4dff7c8ffe1d75f444bc",
     "crates/perry-runtime/src/dgram/listeners.rs": "926230bb1d69e31fb51a579930c99cff2df195814584c8d3f91a6a0b39a67a4a",

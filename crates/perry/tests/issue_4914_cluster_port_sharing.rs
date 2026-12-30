@@ -49,6 +49,7 @@ fn two_workers_share_one_port() {
     let dir = tempfile::tempdir().expect("tempdir");
     let stdout = compile_and_run(
         dir.path(),
+        &[],
         r#"
 import cluster from "node:cluster";
 import http from "node:http";

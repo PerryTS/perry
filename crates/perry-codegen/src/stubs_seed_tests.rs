@@ -1,4 +1,5 @@
 use super::*;
+use crate::stubs::SeedImage;
 
 #[test]
 fn key_record_names_spell_their_keys() {
@@ -478,11 +479,13 @@ fn a_walked_descriptor_clears_the_band_complete_flag() {
             &plan,
             true,
             Some("x86_64-unknown-linux-gnu"),
-            true,
-            None,
-            rows,
-            Some(false),
-            None,
+            SeedImage {
+                permanent_image: true,
+                layouts: None,
+                desc_rows: rows,
+                seed_image: Some(false),
+                row_colours: None,
+            },
         );
         ll.lines()
             .find(|line| line.starts_with("@perry_program_static_band = "))
@@ -553,11 +556,13 @@ fn the_seed_image_links_each_prefix_once_in_first_use_order() {
         &plan,
         true,
         Some("x86_64-unknown-linux-gnu"),
-        true,
-        None,
-        &[],
-        Some(false),
-        None,
+        SeedImage {
+            permanent_image: true,
+            layouts: None,
+            desc_rows: &[],
+            seed_image: Some(false),
+            row_colours: None,
+        },
     );
     let line = |prefix: &str| {
         ll.lines()
@@ -748,11 +753,13 @@ fn constfn_seed_ir_names_body_info_and_registers_for_every_agent() {
         &plan,
         true,
         None,
-        true,
-        None,
-        &[],
-        Some(true),
-        None,
+        SeedImage {
+            permanent_image: true,
+            layouts: None,
+            desc_rows: &[],
+            seed_image: Some(true),
+            row_colours: None,
+        },
     );
     assert!(
         ll.contains("@perry_static_seed_constfn_0 = private global"),
@@ -882,11 +889,13 @@ fn a_class_content_is_a_record_row_only_where_the_plan_says() {
             &plan,
             true,
             Some("x86_64-unknown-linux-gnu"),
-            true,
-            None,
-            &[],
-            Some(false),
-            None,
+            SeedImage {
+                permanent_image: true,
+                layouts: None,
+                desc_rows: &[],
+                seed_image: Some(false),
+                row_colours: None,
+            },
         )
     };
     let keyed = (0x1000_0042, content(b"u\0v\0", 2));
@@ -973,11 +982,13 @@ fn rows_past_the_band_and_index_key_rows_are_imaged_unbanded() {
         &plan,
         true,
         Some("x86_64-unknown-linux-gnu"),
-        true,
-        None,
-        &[],
-        Some(false),
-        None,
+        SeedImage {
+            permanent_image: true,
+            layouts: None,
+            desc_rows: &[],
+            seed_image: Some(false),
+            row_colours: None,
+        },
     );
     let entries = ll
         .lines()
@@ -1044,11 +1055,13 @@ fn row_colour_masks_hold_only_the_colours_the_link_keeps() {
             &plan,
             true,
             Some("x86_64-unknown-linux-gnu"),
-            true,
-            Some(&layouts),
-            &[],
-            Some(false),
-            row_colours,
+            SeedImage {
+                permanent_image: true,
+                layouts: Some(&layouts),
+                desc_rows: &[],
+                seed_image: Some(false),
+                row_colours,
+            },
         );
         let entries = ll
             .lines()

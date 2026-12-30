@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(Clone)]
 enum LocalWrite {
-    Expr(Expr),
+    Expr(Box<Expr>),
     NonPointer,
 }
 
@@ -498,7 +498,7 @@ fn pointer_locals(
                         writes
                             .entry(*id)
                             .or_default()
-                            .push(LocalWrite::Expr(init.clone()));
+                            .push(LocalWrite::Expr(Box::new(init.clone())));
                         memo.collect_expr_writes(init, writes);
                     } else {
                         writes.entry(*id).or_default().push(LocalWrite::NonPointer);

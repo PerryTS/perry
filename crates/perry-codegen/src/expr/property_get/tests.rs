@@ -933,7 +933,7 @@ fn the_generic_tower_is_one_leaf_call_one_exit_and_a_bounded_number_of_blocks() 
         .map(|l| l.trim_end_matches(':'))
         .filter(|l| l.starts_with("pget.") || l.starts_with("pic."))
         .collect();
-    let mut expected = vec![
+    let mut expected = [
         // the receiver test and the inline probe
         "pget.recv_ok",
         // the tag test's refusal edge joins the collecting exit

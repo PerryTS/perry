@@ -16,7 +16,7 @@ pub(super) fn run(
     ctx: &mut CompilationContext,
     format: OutputFormat,
     parse_cache: &mut Option<&mut ParseCache>,
-    project_root: &PathBuf,
+    project_root: &Path,
     verbose: u8,
 ) -> Result<Collected> {
     let (i18n_config, i18n_translations) =
@@ -69,15 +69,18 @@ pub(super) fn run(
     // The sources this walk prepares feed the second walk
     // (`rerun_collect_with_class_field_types`), which drops them.
     let mut prepared_sources = collect_modules::PreparedSources::default();
+    let walk_mode = collect_modules::WalkMode {
+        format,
+        target: args.target.as_deref(),
+        class_ids: &class_ids,
+        skip_transforms,
+        progress: &progress,
+    };
     collect_modules::collect_modules_with_sources(
         &args.input,
         ctx,
         &mut visited,
-        format,
-        args.target.as_deref(),
-        &class_ids,
-        skip_transforms,
-        &progress,
+        walk_mode,
         parse_cache.as_deref_mut(),
         collect_modules::WalkSources::Keep(&mut prepared_sources),
     )?;
@@ -87,14 +90,10 @@ pub(super) fn run(
         if let Some(ext_dir) = args.bundle_extensions.clone() {
             bundle_extensions_into_ctx(
                 &ext_dir,
-                args,
                 ctx,
                 &mut visited,
-                &class_ids,
-                skip_transforms,
-                &progress,
+                walk_mode,
                 parse_cache.as_deref_mut(),
-                format,
                 &mut prepared_sources,
             )?
         } else {
@@ -109,11 +108,8 @@ pub(super) fn run(
         args,
         ctx,
         &mut visited,
-        &class_ids,
-        skip_transforms,
-        &progress,
+        walk_mode,
         parse_cache.as_deref_mut(),
-        format,
         prepared_sources,
     )?;
 

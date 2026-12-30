@@ -1,6 +1,7 @@
 //! Key definitions and deletions, HARD marks, and bound calls.
 
 use super::*;
+use crate::solve::define::DefineAt;
 
 impl Model {
     pub(in crate::solve) fn apply_define(
@@ -375,7 +376,7 @@ impl Model {
                     self.define_any_on(o, descs, value, site, reason);
                 }
                 for &t in toks {
-                    self.define_all(t, o, descs, value, site, reason, [got, this]);
+                    self.define_all(t, o, descs, value, DefineAt { site, reason }, [got, this]);
                 }
             }
             Cons::DefineDesc {

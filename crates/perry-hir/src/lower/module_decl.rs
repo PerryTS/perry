@@ -657,22 +657,7 @@ pub(crate) fn lower_module_decl(
                             class.to_string(),
                         ));
                     }
-                    // Store parameter defaults for call-site resolution
-                    let defaults: Vec<Option<Expr>> =
-                        func.params.iter().map(|p| p.default.clone()).collect();
-                    let param_ids: Vec<LocalId> = func.params.iter().map(|p| p.id).collect();
-                    let rest_idx = func.params.iter().position(|p| p.is_rest);
-                    let has_synth_args = func
-                        .params
-                        .last()
-                        .is_some_and(|p| p.arguments_object.is_some());
-                    ctx.func_defaults.push((
-                        func.id,
-                        defaults,
-                        param_ids,
-                        rest_idx,
-                        has_synth_args,
-                    ));
+                    ctx.record_func_defaults(func.id, &func.params);
                     push_function_decl_dedup(module, func);
                     // Track in exports
                     module.exports.push(Export::Named {
@@ -1834,22 +1819,7 @@ pub(crate) fn lower_module_decl(
                                     class.to_string(),
                                 ));
                             }
-                            let defaults: Vec<Option<Expr>> =
-                                func.params.iter().map(|p| p.default.clone()).collect();
-                            let param_ids: Vec<LocalId> =
-                                func.params.iter().map(|p| p.id).collect();
-                            let rest_idx = func.params.iter().position(|p| p.is_rest);
-                            let has_synth_args = func
-                                .params
-                                .last()
-                                .is_some_and(|p| p.arguments_object.is_some());
-                            ctx.func_defaults.push((
-                                func.id,
-                                defaults,
-                                param_ids,
-                                rest_idx,
-                                has_synth_args,
-                            ));
+                            ctx.record_func_defaults(func.id, &func.params);
                             push_function_decl_dedup(module, func);
                             // Register under both names: callable locally as
                             // `<ident>` (some modules also `export { foo }`
@@ -1916,21 +1886,7 @@ pub(crate) fn lower_module_decl(
                         // Defaults registration mirrors the `ExportDecl::Fn`
                         // path so call sites that pad missing args still
                         // resolve user-written defaults.
-                        let defaults: Vec<Option<Expr>> =
-                            func.params.iter().map(|p| p.default.clone()).collect();
-                        let param_ids: Vec<LocalId> = func.params.iter().map(|p| p.id).collect();
-                        let rest_idx = func.params.iter().position(|p| p.is_rest);
-                        let has_synth_args = func
-                            .params
-                            .last()
-                            .is_some_and(|p| p.arguments_object.is_some());
-                        ctx.func_defaults.push((
-                            func.id,
-                            defaults,
-                            param_ids,
-                            rest_idx,
-                            has_synth_args,
-                        ));
+                        ctx.record_func_defaults(func.id, &func.params);
                         push_function_decl_dedup(module, func);
                         // Both the named export entry (so the importer's
                         // namespace populator sees `default`) and the

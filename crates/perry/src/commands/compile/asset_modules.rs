@@ -337,11 +337,13 @@ export async function ui() {
             &entry,
             &mut ctx,
             &mut visited,
-            OutputFormat::Json,
-            None,
-            &class_ids,
-            false,
-            &progress,
+            crate::commands::compile::collect_modules::WalkMode {
+                format: OutputFormat::Json,
+                target: None,
+                class_ids: &class_ids,
+                skip_transforms: false,
+                progress: &progress,
+            },
             None,
         )
         .unwrap();

@@ -41,9 +41,11 @@ fn register() {
     register_site(42, "read", "array_element", "array[index]");
 }
 
+type Case<'a> = (&'a str, fn(&mut Profile));
+
 #[test]
 fn exact_freshness_and_duplicate_rejections() {
-    let cases: &[(&str, fn(&mut Profile))] = &[
+    let cases: &[Case<'_>] = &[
         ("schema_mismatch", |p| p.schema_version += 1),
         ("compiler_mismatch", |p| p.compiler.push('x')),
         ("source_hash_mismatch", |p| {

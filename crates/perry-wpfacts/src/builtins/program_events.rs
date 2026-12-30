@@ -47,6 +47,13 @@ fn str_node(m: &mut Model, s: &str) -> NodeId {
     n
 }
 
+/// The arguments of a call an event step makes.
+struct StepArgs {
+    args: Vec<NodeId>,
+    arg_list: ArgList,
+    spread: Vec<NodeId>,
+}
+
 /// `recv[key](...args)`: the program's own method call on `recv` (a
 /// program override or a Proxy trap runs), made by `call`.
 #[track_caller]
@@ -56,11 +63,25 @@ fn step_mcall(
     disc: u32,
     recv: NodeId,
     key: Key,
-    args: Vec<NodeId>,
-    arg_list: ArgList,
-    spread: Vec<NodeId>,
+    StepArgs {
+        args,
+        arg_list,
+        spread,
+    }: StepArgs,
 ) {
-    step_mcall_named(m, call, disc, recv, key, args, arg_list, spread, None);
+    step_mcall_named(
+        m,
+        call,
+        disc,
+        recv,
+        key,
+        StepArgs {
+            args,
+            arg_list,
+            spread,
+        },
+        None,
+    );
 }
 
 /// `step_mcall` of an `emit` whose event is the constant `event` (the
@@ -73,9 +94,11 @@ fn step_mcall_named(
     disc: u32,
     recv: NodeId,
     key: Key,
-    args: Vec<NodeId>,
-    arg_list: ArgList,
-    spread: Vec<NodeId>,
+    StepArgs {
+        args,
+        arg_list,
+        spread,
+    }: StepArgs,
     event: Option<&str>,
 ) {
     let call2 = m.calls.len() as CallId;
@@ -114,9 +137,11 @@ fn step_call(
     disc: u32,
     f: NodeId,
     this: ThisArg,
-    args: Vec<NodeId>,
-    arg_list: ArgList,
-    spread: Vec<NodeId>,
+    StepArgs {
+        args,
+        arg_list,
+        spread,
+    }: StepArgs,
 ) -> NodeId {
     let ret = m.node_l("ee-listener-ret");
     let call2 = m.calls.len() as CallId;
@@ -275,9 +300,11 @@ fn announce_removal(
         disc,
         recv,
         emit,
-        vec![meta, ty, announced],
-        ArgList::Complete,
-        Vec::new(),
+        StepArgs {
+            args: vec![meta, ty, announced],
+            arg_list: ArgList::Complete,
+            spread: Vec::new(),
+        },
         Some("removeListener"),
     );
 }
@@ -384,9 +411,11 @@ pub(super) fn program_events_add(
         1,
         announce,
         emit,
-        vec![meta, ty, listener],
-        ArgList::Complete,
-        Vec::new(),
+        StepArgs {
+            args: vec![meta, ty, listener],
+            arg_list: ArgList::Complete,
+            spread: Vec::new(),
+        },
         Some("newListener"),
     );
     // `existing = events[type]`.
@@ -498,9 +527,11 @@ pub(super) fn program_events_add(
         2,
         list,
         grow,
-        vec![stored],
-        ArgList::Complete,
-        Vec::new(),
+        StepArgs {
+            args: vec![stored],
+            arg_list: ArgList::Complete,
+            spread: Vec::new(),
+        },
     );
     // The leak check: `_getMaxListeners(target)`, then the list's
     // `length` and `warned`, and `existing.warned = true`.
@@ -639,7 +670,18 @@ pub(super) fn program_events_emit(
         let emit = named(m, "emit");
         let mut margs = vec![sym];
         margs.extend(args.iter().copied());
-        step_mcall(m, call, 3, recv, emit, margs, c.arg_list, c.spread.clone());
+        step_mcall(
+            m,
+            call,
+            3,
+            recv,
+            emit,
+            StepArgs {
+                args: margs,
+                arg_list: c.arg_list,
+                spread: c.spread.clone(),
+            },
+        );
     }
     let key = event_key(m, call);
     let (func, list) = handler_parts(m, events, key);
@@ -650,9 +692,11 @@ pub(super) fn program_events_emit(
         4,
         func,
         listener_this.clone(),
-        args.clone(),
-        c.arg_list,
-        c.spread.clone(),
+        StepArgs {
+            args: args.clone(),
+            arg_list: c.arg_list,
+            spread: c.spread.clone(),
+        },
     );
     m.edge(r, results);
     let entries = list_entries(m, list);
@@ -662,9 +706,11 @@ pub(super) fn program_events_emit(
         5,
         entries,
         listener_this,
-        args,
-        c.arg_list,
-        c.spread.clone(),
+        StepArgs {
+            args,
+            arg_list: c.arg_list,
+            spread: c.spread.clone(),
+        },
     );
     m.edge(r, results);
     results
@@ -733,6 +779,33 @@ pub(super) fn program_events_count(m: &mut Model, origin: Tok, call: CallId) {
     let (_, events) = events_of(m, target);
     let key = event_key(m, call);
     handler_parts(m, events, key);
+}
+
+/// `getMaxListeners()`: `target._maxListeners` when it is not `undefined`,
+/// of any type the program stored; else the default, a Number
+/// (`event_emitter_method`).
+pub(super) fn program_events_max(m: &mut Model, origin: Tok, call: CallId) {
+    let target = m.node_l("ee-target");
+    m.add_tok(target, origin);
+    let held = m.node_l("ee-max");
+    let k = named(m, "_maxListeners");
+    m.cons(
+        target,
+        Cons::Load {
+            key: k,
+            dst: held,
+            region: m.thrown,
+        },
+    );
+    let ret = m.calls[call as usize].ret;
+    m.cons(
+        held,
+        Cons::Guard {
+            test: guard::NOT_UNDEF,
+            from: held,
+            dst: ret,
+        },
+    );
 }
 
 /// Rule EE-REMOVE: node's `removeListener(type, listener)` on the program's
@@ -846,9 +919,11 @@ pub(super) fn program_events_remove(
         7,
         list,
         splice,
-        vec![pos, pos],
-        ArgList::Complete,
-        Vec::new(),
+        StepArgs {
+            args: vec![pos, pos],
+            arg_list: ArgList::Complete,
+            spread: Vec::new(),
+        },
     );
     let entries = list_entries(m, list);
     m.cons(
@@ -939,9 +1014,11 @@ pub(super) fn capture_rejections(m: &mut Model, call: CallId, target: NodeId, re
         10,
         recv,
         emit,
-        vec![meta, reason],
-        ArgList::Complete,
-        Vec::new(),
+        StepArgs {
+            args: vec![meta, reason],
+            arg_list: ArgList::Complete,
+            spread: Vec::new(),
+        },
         Some("error"),
     );
     // With a function under `Symbol.for("nodejs.rejection")` node calls it
@@ -956,9 +1033,11 @@ pub(super) fn capture_rejections(m: &mut Model, call: CallId, target: NodeId, re
         11,
         recv,
         rejection,
-        args,
-        c.arg_list,
-        c.spread.clone(),
+        StepArgs {
+            args,
+            arg_list: c.arg_list,
+            spread: c.spread.clone(),
+        },
     );
 }
 
@@ -1079,9 +1158,11 @@ fn once_removal(m: &mut Model, i: u32) -> NodeId {
         1,
         target,
         rl,
-        vec![ty, wn],
-        ArgList::Complete,
-        Vec::new(),
+        StepArgs {
+            args: vec![ty, wn],
+            arg_list: ArgList::Complete,
+            spread: Vec::new(),
+        },
     );
     program_events_remove(m, origin, target, call, key, ty, wn);
     m.calls[call as usize].region
@@ -1104,9 +1185,11 @@ pub(crate) fn once_wrapper_call(m: &mut Model, call: CallId, i: u32) {
         2,
         listener,
         ThisArg::Node(target),
-        c.args.clone(),
-        c.arg_list,
-        c.spread.clone(),
+        StepArgs {
+            args: c.args.clone(),
+            arg_list: c.arg_list,
+            spread: c.spread.clone(),
+        },
     );
     m.edge(r, c.ret);
     m.add_prim(c.ret, prim::UNDEF);
