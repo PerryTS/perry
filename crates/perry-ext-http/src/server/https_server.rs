@@ -148,8 +148,8 @@ pub(super) fn configure(options: f64, set: impl Fn(&str, f64)) -> (HttpsTls, [f6
     // SAFETY: it is a live value.
     let given = unsafe { is_truthy(protocols.get()) }
         .then(|| unsafe { perry_ext_net::parse_alpn(protocols.get()) });
-    let has_callback =
-        crate::client_outgoing::callback_from_bits(callback.get().to_bits() as i64) != 0;
+    // SAFETY: it is a live value.
+    let has_callback = unsafe { perry_ext_net::is_function(callback.get()) };
     if has_callback && given.is_some() {
         perry_ffi::throw_with_code(
             "The ALPNCallback and ALPNProtocols TLS options are mutually exclusive",
@@ -240,7 +240,8 @@ unsafe extern "C" fn handshake_closed(
     this: JsThis,
     had_error: f64,
 ) -> f64 {
-    if had_error.to_bits() == JsValue::TRUE.bits() {
+    let is_told = had_error.to_bits() == JsValue::TRUE.bits();
+    if is_told || !net::handshake_failed(net::state(this.as_f64())) {
         return undefined();
     }
     let scope = TransientRootScope::enter();

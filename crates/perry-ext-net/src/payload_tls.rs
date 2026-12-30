@@ -834,55 +834,29 @@ unsafe extern "C" fn answered(
     context: f64,
 ) -> f64 {
     let scope = TransientRootScope::enter();
-    let context = scope.root_nanbox(context);
     // SAFETY: the closure was allocated with two capture slots.
-    let (owner, again) = unsafe {
-        let owner = perry_ffi::closure_capture_f64(closure, 0);
-        let again = js_is_truthy(perry_ffi::closure_capture_f64(closure, 1)) != 0;
-        let yes = f64::from_bits(JsValue::TRUE.bits());
-        perry_ffi::set_closure_capture_f64(closure.cast_mut(), 1, yes);
-        (scope.root_nanbox(owner), again)
-    };
+    let owner = scope.root_nanbox(unsafe { perry_ffi::closure_capture_f64(closure, 0) });
     let Ok(link) = socket::transport_link(owner.get()) else {
         return p::undefined();
     };
-    if again {
-        let error = crate::answered_twice();
-        socket::destroy(owner.get(), error);
-        return p::undefined();
-    }
-    if !waits(link) {
-        return p::undefined();
-    }
-    // SAFETY: both are live values; no layer is borrowed while they are read.
-    let answer = unsafe {
-        if js_is_truthy(error) != 0 {
-            // Without an alert, as in Node.
-            socket::destroy(owner.get(), error);
-            return p::undefined();
-        }
-        let Some(server) = with_accepted(link, |accepted| accepted.server()) else {
-            return p::undefined();
-        };
-        server.read_answer(context.get())
+    let server = || {
+        waits(link)
+            .then(|| with_accepted(link, |accepted| accepted.server()))
+            .flatten()
     };
-    // A getter of the context can have ended the connection.
-    if !waits(link) {
-        return p::undefined();
-    }
-    match answer {
-        Ok(chosen) => with_accepted(link, |accepted| accepted.answer(chosen)),
-        Err((code, message)) => {
-            let error = scope.root_nanbox(socket::error(code, &message));
-            if code.is_empty() {
-                p::own_set(error.get(), "code", p::undefined());
+    // SAFETY: as above; the arguments are live, and no layer is borrowed.
+    match unsafe { crate::name_answer(closure, error, context, server) } {
+        Ok(chosen) => {
+            with_accepted(link, |accepted| accepted.answer(chosen));
+            if let Some(next) = next_question(link) {
+                follow(owner.get(), link, next, false);
             }
-            socket::destroy(owner.get(), error.get());
-            return p::undefined();
         }
-    };
-    if let Some(next) = next_question(link) {
-        follow(owner.get(), link, next, false);
+        // Without an alert, as in Node.
+        Err(Some(error)) => {
+            socket::destroy(owner.get(), error);
+        }
+        Err(None) => {}
     }
     p::undefined()
 }

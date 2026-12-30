@@ -77,30 +77,13 @@ extern "C" fn answered(
     unsafe {
         let socket = perry_runtime::closure::js_closure_get_capture_f64(closure, 0);
         let socket_id = perry_runtime::value::js_nanbox_get_handle(socket);
-        let again = perry_runtime::closure::js_closure_get_capture_f64(closure, 1);
-        if perry_runtime::value::js_is_truthy(again) != 0 {
-            flow::destroy(socket_id, perry_ext_net::answered_twice());
-            return undefined();
-        }
-        let yes = f64::from_bits(JSValue::bool(true).bits());
-        perry_runtime::closure::js_closure_set_capture_f64(closure.cast_mut(), 1, yes);
-        let Some(server) = turnloop_server::waits(socket_id) else {
-            return undefined();
-        };
-        if perry_runtime::value::js_is_truthy(error) != 0 {
-            flow::destroy(socket_id, error);
-            return undefined();
-        }
-        let read = server.read_answer(context);
-        // A getter of the context can have ended the connection.
-        if turnloop_server::waits(socket_id).is_none() {
-            return undefined();
-        }
-        match read {
+        let waits = || turnloop_server::waits(socket_id);
+        match perry_ext_net::name_answer(closure.cast(), error, context, waits) {
             Ok(chosen) => answer(socket_id, Answer::Context(chosen)),
-            Err((_, message)) => {
-                flow::destroy(socket_id, build_error_object(&message));
+            Err(Some(error)) => {
+                flow::destroy(socket_id, error);
             }
+            Err(None) => {}
         }
         undefined()
     }

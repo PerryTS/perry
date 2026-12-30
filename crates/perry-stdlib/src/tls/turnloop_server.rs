@@ -754,14 +754,21 @@ fn established(socket_id: i64, conn: &mut Conn) {
 fn receive(socket_id: i64, conn: &mut Conn, bytes: &[u8]) {
     if let Some(asking) = &mut conn.asking {
         let asked = asking.receive(bytes);
-        return follow(socket_id, conn, asked);
+        if let Some(question) = follow(socket_id, conn, asked) {
+            push_tls_event(PendingTlsEvent::ServerAsks(
+                conn.server_id,
+                socket_id,
+                question,
+            ));
+        }
+        return;
     }
     conn.session.receive(bytes);
     advance(socket_id, conn);
 }
 
-/// Asks what is left to ask, or starts the handshake.
-fn follow(socket_id: i64, conn: &mut Conn, asked: Asked) {
+/// Starts the handshake, or gives what is left to ask.
+fn follow(socket_id: i64, conn: &mut Conn, asked: Asked) -> Option<Question> {
     match asked {
         Asked::Wait => {}
         Asked::Ask(question) => {
@@ -771,11 +778,7 @@ fn follow(socket_id: i64, conn: &mut Conn, asked: Asked) {
                 conn.accepted.asked(Some(name), asking);
             }
             register_asked(socket_id, conn);
-            push_tls_event(PendingTlsEvent::ServerAsks(
-                conn.server_id,
-                socket_id,
-                question,
-            ));
+            return Some(question);
         }
         Asked::Start(bytes) => {
             if let Some(asking) = conn.asking.take() {
@@ -783,12 +786,14 @@ fn follow(socket_id: i64, conn: &mut Conn, asked: Asked) {
             }
             if let Err(error) = conn.session.start(conn.accepted.config()) {
                 let failure = SocketFailure::Tls(error.to_string(), None);
-                return fail(socket_id, conn, failure);
+                fail(socket_id, conn, failure);
+                return None;
             }
             conn.session.receive(&bytes);
             advance(socket_id, conn);
         }
     }
+    None
 }
 
 /// Registers what the callback has as `this`; the end of the handshake completes
@@ -871,18 +876,19 @@ pub(super) enum Answer {
     Protocol(Option<Vec<u8>>),
 }
 
-/// Without an effect once the client was answered or is gone.
+/// Without an effect once the client was answered or is gone. The next question
+/// is asked before this returns, as in Node: the callback that answered can
+/// throw or destroy the socket right after.
 pub(super) fn answer(socket_id: i64, answer: Answer) {
+    let is_here = enabled();
     on_loop(move || {
-        with_conn(socket_id, |conn| {
+        let question = with_conn(socket_id, |conn| {
             if conn.phase != Phase::Handshaking {
-                return;
+                return None;
             }
-            let Some(asking) = &mut conn.asking else {
-                return;
-            };
+            let asking = conn.asking.as_mut()?;
             match answer {
-                Answer::Context(_) if !asking.owes_name() => return,
+                Answer::Context(_) if !asking.owes_name() => return None,
                 Answer::Context(chosen) => conn.accepted.answer(chosen),
                 Answer::Protocol(chosen) => {
                     if chosen.is_none() {
@@ -892,8 +898,18 @@ pub(super) fn answer(socket_id: i64, answer: Answer) {
                 }
             }
             let asked = asking.next();
-            follow(socket_id, conn, asked);
+            let question = follow(socket_id, conn, asked)?;
+            Some((conn.server_id, question))
         });
+        let Some((server_id, question)) = question.flatten() else {
+            return;
+        };
+        if is_here {
+            // SAFETY: this thread runs the program, and no connection is borrowed.
+            unsafe { super::callbacks::ask(server_id, socket_id, question) };
+        } else {
+            push_tls_event(PendingTlsEvent::ServerAsks(server_id, socket_id, question));
+        }
     });
 }
 

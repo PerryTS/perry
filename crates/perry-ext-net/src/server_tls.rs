@@ -25,7 +25,7 @@ use tickets::Tickets;
 
 mod asking;
 mod tickets;
-pub use asking::{Asked, Asking, Question, Selected, answered_twice, ask_name, ask_protocol};
+pub use asking::{Asked, Asking, Question, Selected, ask_name, ask_protocol, name_answer};
 
 /// An option that cannot be used: Node's `err.code`, empty for none, and a text.
 pub type OptionError = (&'static str, String);
@@ -117,6 +117,15 @@ unsafe fn asks_name(value: f64) -> bool {
     true
 }
 
+/// Whether an `ALPNCallback` counts.
+///
+/// # Safety
+/// `value` is a live JS value.
+pub unsafe fn is_function(value: f64) -> bool {
+    // SAFETY: the caller's contract.
+    unsafe { js_value_typeof_tag(value) == 5 }
+}
+
 /// # Safety
 /// `value` is a live JS value.
 unsafe fn is_truthy(value: f64) -> bool {
@@ -184,7 +193,7 @@ impl ServerOptions {
             accept_unauthorized: is(b"rejectUnauthorized", perry_ffi::JsValue::FALSE),
             // SAFETY: it is read before the next allocation.
             asks_name: unsafe { asks_name(field(b"SNICallback")) },
-            asks_protocol: unsafe { js_value_typeof_tag(field(b"ALPNCallback")) } == 5,
+            asks_protocol: unsafe { is_function(field(b"ALPNCallback")) },
             handshake_timeout: handshake_timeout(field(b"handshakeTimeout")),
             client_cipher_order: unsafe { client_cipher_order(field(b"honorCipherOrder")) }
                 && context.client_cipher_order,

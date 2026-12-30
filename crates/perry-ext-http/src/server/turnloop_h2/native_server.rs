@@ -293,7 +293,8 @@ unsafe extern "C" fn handshake_closed(
     this: JsThis,
     had_error: f64,
 ) -> f64 {
-    if had_error.to_bits() == JsValue::TRUE.bits() {
+    let is_told = had_error.to_bits() == JsValue::TRUE.bits();
+    if is_told || !net::handshake_failed(net::state(this.as_f64())) {
         return undefined();
     }
     let scope = TransientRootScope::enter();

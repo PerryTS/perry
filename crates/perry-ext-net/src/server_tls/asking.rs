@@ -343,8 +343,49 @@ fn refusal(thrown: f64) -> f64 {
     }
 }
 
+/// What `closure`, the function an `SNICallback` answers with, was called with:
+/// the context it chose. Its second capture tells whether it was called before.
+/// `waits` gives the server while the client still waits for the answer. Err is
+/// the error that ends the client, `None` where it does not wait.
+///
+/// # Safety
+/// `closure` has two captures, and all are live JS values.
+pub unsafe fn name_answer(
+    closure: *const perry_ffi::RawClosureHeader,
+    error: f64,
+    context: f64,
+    waits: impl Fn() -> Option<Arc<ServerTls>>,
+) -> Result<Option<Selected>, Option<f64>> {
+    // SAFETY: the caller's contract; the context is read before anything else
+    // allocates.
+    unsafe {
+        let again = is_truthy(perry_ffi::closure_capture_f64(closure, 1));
+        let yes = f64::from_bits(perry_ffi::JsValue::TRUE.bits());
+        perry_ffi::set_closure_capture_f64(closure.cast_mut(), 1, yes);
+        if again {
+            return Err(Some(answered_twice()));
+        }
+        let server = waits().ok_or(None)?;
+        if is_truthy(error) {
+            return Err(Some(error));
+        }
+        let read = server.read_answer(context);
+        // A getter of the context can have ended the connection.
+        waits().ok_or(None)?;
+        read.map_err(|(code, message)| {
+            let scope = perry_ffi::TransientRootScope::enter();
+            let error = scope.root_nanbox(crate::payload_socket::error(code, &message));
+            if code.is_empty() {
+                let undefined = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
+                crate::payload_transport::own_set(error.get(), "code", undefined);
+            }
+            Some(error.get())
+        })
+    }
+}
+
 /// Node's error for a program that answers twice.
-pub fn answered_twice() -> f64 {
+fn answered_twice() -> f64 {
     let error = perry_ffi::error_value_with_code(
         "Callback called multiple times",
         "ERR_MULTIPLE_CALLBACK",
