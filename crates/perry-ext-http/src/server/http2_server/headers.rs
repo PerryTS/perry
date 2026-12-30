@@ -13,6 +13,7 @@ unsafe extern "C-unwind" {
 }
 unsafe extern "C" {
     fn js_dyn_index_get(object: f64, key: f64) -> f64;
+    fn js_object_is_plain_data(value: f64) -> i32;
     fn js_object_keys_value(value: f64) -> *mut ArrayHeader;
     fn js_jsvalue_to_string(value: f64) -> *mut StringHeader;
     fn js_number_coerce(value: f64) -> f64;
@@ -225,20 +226,29 @@ pub(super) fn read(scope: &TransientRootScope, source: f64) -> (Sent, Fields) {
     if source.get().to_bits() == TAG_UNDEFINED {
         return (Sent::Entries(SentEntries(entries)), fields);
     }
-    if each_property(source.get(), |key, value| {
-        let plain = JsValue::from_bits(value.to_bits());
-        let entry = if crate::is_string_value(value) {
-            Value::Text(text(value))
-        } else if plain.is_number() || plain.is_undefined() || plain.is_null() || plain.is_bool() {
-            Value::Number(value)
-        } else {
-            // It lives in the heap, where the entries keep nothing alive.
-            return false;
-        };
-        entries.push((key.clone(), entry));
-        push_field(&mut fields, key, value);
-        true
-    }) {
+    // A getter or a trap must answer once, so only a source without one is read
+    // before it is known whether a copy is due.
+    let quick = unsafe { js_object_is_plain_data(source.get()) } != 0;
+    if quick
+        && each_property(source.get(), |key, value| {
+            let plain = JsValue::from_bits(value.to_bits());
+            let entry = if crate::is_string_value(value) {
+                Value::Text(text(value))
+            } else if plain.is_number()
+                || plain.is_undefined()
+                || plain.is_null()
+                || plain.is_bool()
+            {
+                Value::Number(value)
+            } else {
+                // It lives in the heap, where the entries keep nothing alive.
+                return false;
+            };
+            entries.push((key.clone(), entry));
+            push_field(&mut fields, key, value);
+            true
+        })
+    {
         return (Sent::Entries(SentEntries(entries)), fields);
     }
     let copy = scope.root_nanbox(object_of::<&str>(&[]));

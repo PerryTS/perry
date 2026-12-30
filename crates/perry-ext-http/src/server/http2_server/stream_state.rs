@@ -60,6 +60,19 @@ pub(crate) enum Transport {
     Lost,
 }
 
+/// The trailers of a stream started with `waitForTrailers`; only forward.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Trailers {
+    /// The body ends by itself.
+    None,
+    /// Only the program's `sendTrailers()` ends the body.
+    Awaited,
+    /// `'wantTrailers'` is due, or was emitted.
+    Wanted,
+    /// The transport may end the body.
+    Released,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct StreamState {
     life: Life,
@@ -77,10 +90,7 @@ pub(crate) struct StreamState {
     errored: bool,
     /// Of `session.request()`: the response comes after the request was sent.
     pub(crate) client: bool,
-    /// `waitForTrailers`: only the program's `sendTrailers()` ends the body.
-    pub(crate) awaits_trailers: bool,
-    /// `'wantTrailers'` is due, or was emitted.
-    pub(crate) trailers_ready: bool,
+    pub(crate) trailers: Trailers,
     /// The head waits for what the program sends in this turn.
     pub(crate) head_waits: bool,
     /// Node asks for the trailers before `'finish'` when the last data leaves
@@ -119,8 +129,7 @@ impl StreamState {
             reset_due: false,
             errored: false,
             client: false,
-            awaits_trailers: false,
-            trailers_ready: false,
+            trailers: Trailers::None,
             head_waits: false,
             asks_first: false,
         }
@@ -131,6 +140,11 @@ impl StreamState {
             client: true,
             ..Self::new()
         }
+    }
+
+    /// Nothing but the program's trailers ends the body.
+    pub(crate) fn awaits_trailers(&self) -> bool {
+        matches!(self.trailers, Trailers::Awaited | Trailers::Wanted)
     }
 
     pub(crate) fn life(&self) -> Life {

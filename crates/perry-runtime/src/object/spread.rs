@@ -47,6 +47,13 @@ pub(super) unsafe fn plain_data_key_count(value: f64) -> u32 {
     source_record(value).map_or(0, |(_, _, record)| record.logical_key_count())
 }
 
+/// Whether the shape of `value` proves that reading its own keys runs no code
+/// of the program and that they are all it has ([`source_record`]).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_object_is_plain_data(value: f64) -> i32 {
+    i32::from(source_record(value).is_some())
+}
+
 /// The own key count of `value` when its shape proves every own key an
 /// enumerable string-keyed data property ([`source_record`]: the
 /// CopyDataProperties proof) and its key list in enumeration order (no

@@ -987,7 +987,7 @@ fn finish(handle: i64, response: i64) {
     // The `close()` of a client, or of a stream that nothing else ends, let the
     // body go out first.
     if state_of(handle).is_some_and(|state| {
-        (state.client || state.awaits_trailers) && state.life() == Life::Closed
+        (state.client || state.awaits_trailers()) && state.life() == Life::Closed
     }) {
         let code = get_handle::<Http2StreamHandle>(handle).map_or(0, |stream| stream.rst_code);
         reset(handle, code as u32);
@@ -1018,7 +1018,7 @@ pub(super) fn trailers_later(handle: i64) {
 fn is_unread(handle: i64) -> bool {
     let waits = |state: StreamState| {
         !state.client
-            && !state.awaits_trailers
+            && !state.awaits_trailers()
             && state.life() == Life::Open
             && state.transport() == Transport::Live
     };

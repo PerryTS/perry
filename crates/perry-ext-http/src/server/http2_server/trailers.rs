@@ -4,13 +4,13 @@
 use perry_ffi::{ErrorKind, TransientRootScope, get_handle, get_handle_mut, throw_with_code};
 
 use super::server_stream::{self, state_of, transition};
-use super::stream_state::Life;
+use super::stream_state::{Life, Trailers};
 use super::*;
 use crate::server::turnloop_h2::stream as wire;
 
 /// The end of the body will wait for the trailers.
 pub(super) fn wait(handle: i64) {
-    transition(handle, |state| state.awaits_trailers = true);
+    transition(handle, |state| state.trailers = Trailers::Awaited);
     if let Some((target, id)) = turnloop_target_of_stream(handle) {
         wire::await_trailers(target, id);
     }
@@ -22,7 +22,7 @@ pub(super) fn want(handle: i64, stalled: bool) {
     if !asks_first {
         server_stream::sent(handle);
     }
-    transition(handle, |state| state.trailers_ready = true);
+    transition(handle, |state| state.trailers = Trailers::Wanted);
     if state_of(handle).is_some_and(|state| state.life() == Life::Open) {
         let listens = get_handle::<Http2StreamHandle>(handle)
             .and_then(|stream| stream.listeners.get("wantTrailers"))
@@ -53,7 +53,7 @@ pub(super) fn send(handle: i64, response: i64, headers: Option<f64>) {
             "Trailing headers have already been sent",
             "ERR_HTTP2_TRAILERS_ALREADY_SENT",
         ))
-    } else if !state.trailers_ready {
+    } else if matches!(state.trailers, Trailers::None | Trailers::Awaited) {
         Some((
             "Trailing headers cannot be sent until after the wantTrailers event is emitted",
             "ERR_HTTP2_TRAILERS_NOT_READY",
@@ -86,7 +86,7 @@ pub(super) fn send(handle: i64, response: i64, headers: Option<f64>) {
 /// Send what [`send`] left with the transport.
 pub(super) fn release(handle: i64) {
     let open = state_of(handle).is_some_and(|state| state.life() < Life::Destroyed);
-    transition(handle, |state| state.awaits_trailers = false);
+    transition(handle, |state| state.trailers = Trailers::Released);
     if let Some((target, id)) = turnloop_target_of_stream(handle).filter(|_| open) {
         wire::release_trailers(target, id);
     }
