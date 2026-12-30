@@ -326,7 +326,7 @@ unsafe fn index_grown() -> usize {
 unsafe fn index_migrated() -> usize {
     let old = index_built();
     let (shrunk, _) = young_indexed_keys_array();
-    (*shrunk).length = INDEXED_KEYS - 1;
+    crate::array::array_truncate_length(shrunk, INDEXED_KEYS - 1);
     assert!(
         crate::object::shapes::test_shape_index_migrate_after_delete(
             old,

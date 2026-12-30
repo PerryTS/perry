@@ -318,8 +318,8 @@ fn undeclared_array_enumerates_no_child_slots_which_is_what_the_declaration_buys
              from generated code"
         );
         // Leave no stale-pointer landmine for a later cycle on this thread.
-        (*undeclared).length = 0;
-        (*declared).length = 0;
+        crate::array::array_truncate_length(undeclared, 0);
+        crate::array::array_truncate_length(declared, 0);
     }
 }
 

@@ -39,6 +39,14 @@ fn a_dense_array_of_any_length_is_an_array() {
             array_object_flags_resolved(arr) & crate::gc::OBJ_FLAG_NO_EXTEND,
             0
         );
+        // The two far elements go back to holes with the length; all between
+        // them and the first three still are.
+        for index in [LEN - 1, LEN] {
+            // GC_STORE_AUDIT(POINTER_FREE): `TAG_HOLE` names nothing.
+            array_elements_ptr(arr)
+                .add(index as usize)
+                .write(crate::value::TAG_HOLE);
+        }
         (*arr).length = 3;
     }
 }
