@@ -383,10 +383,22 @@ pub fn finish_end() {
     }
     for i in 0..h.regions.len() {
         let base = h.regions[i].base;
+        let mut hooks = 0;
         for w in 0..PAGES / 64 {
-            unsafe { *Region(base).word(UNSWEPT, w) = !0 };
+            unsafe {
+                *Region(base).word(UNSWEPT, w) = !0;
+                hooks |= *Region(base).word(FINALIZE, w);
+            }
         }
         h.sweep_plain.push(base);
+        // R-HOOKS-FIRST. External bytes come back from hooks alone, and external births
+        // pay byte for byte ([`pay`]). So these pages are on their list from the start:
+        // behind the plain pages of their region, the dead stores would be held for as
+        // long as the whole sweep takes. The region comes back to this list when its
+        // plain pages are done, and is released then if it is empty.
+        if hooks != 0 && h.cm.sab2 & super::cmark::S2_HOOKSLAST == 0 {
+            h.sweep_hooks.push(base);
+        }
     }
     h.names_unjudged = crate::string::open_name_judging();
     h.sweep_owed = 0;

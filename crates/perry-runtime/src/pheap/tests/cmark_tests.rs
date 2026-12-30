@@ -391,9 +391,17 @@ fn a_logged_word_may_name_a_mapping_that_is_gone() {
     assert!(contains(big), "alive until a young collection judges it");
     collect_young(&mut h);
     assert!(!contains(big), "its mapping is gone");
-    assert!(cmark::phase() == cmark::Phase::Marking);
+    // The birth of `big` paid for more words than this heap has, so marking has
+    // terminated (R-PACE-ROOM). The cycle is open all the same and its log with it: the
+    // end reads the dropped word, which names no memory by now.
+    assert!(cmark::marking());
+    let read = heap().cm.logged;
     cmark::run_to_end(0);
     collect_end(&mut h);
+    assert!(
+        heap().cm.logged > read,
+        "SUBJECT: the word was read after the mapping went"
+    );
     sweep::finish(&mut |_| {});
     assert!(kids.iter().all(|&k| is_cell_start(k)));
 }

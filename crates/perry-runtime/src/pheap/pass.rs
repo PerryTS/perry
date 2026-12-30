@@ -556,6 +556,7 @@ pub fn begin_full() {
     assert!(!h.sweeping(), "pheap: a full collection over unswept pages");
     h.read_env();
     h.window_at_full = window;
+    h.survivors_at_full = h.outcome.new_live_bytes;
     super::cmark::close(h);
     h.mode = Mode::Full;
     for s in h.regions.iter() {
@@ -567,6 +568,14 @@ pub fn begin_full() {
                     let pg = Page(r.page_addr(p));
                     for w in 0..pg.geom().bw as usize {
                         unsafe {
+                            // R-STAY-READ: with every mark gone a survivor looks like an
+                            // old cell. Until the pass it has `born` beside its age, and
+                            // no old cell has.
+                            let survivors = *pg.age(w) & !*pg.mark(w);
+                            let born = *pg.born(w) & !*pg.age(w) | survivors;
+                            if *pg.born(w) != born {
+                                *pg.born(w) = born;
+                            }
                             if *pg.mark(w) != 0 {
                                 *pg.mark(w) = 0;
                             }
@@ -726,14 +735,15 @@ pub fn finish_young() {
     h.outcome.new_live_cells = new_live_cells;
     // R-YOUNG-TRACE: the reading of the window that just ended, and the one before it.
     // A collection that keeps its births reads them as a full does: they are in the
-    // window's share, and how many survivors stay again is not to be told from them.
+    // window's share.
     h.young_reads = [new_live_cells + kept.cells, h.young_reads[0]];
     h.note_window_share(h.outcome.allocated_bytes, new_live_bytes + kept.bytes);
     h.outcome.promoted_bytes = h.old_bytes.saturating_sub(h.old_at_begin);
     h.cm.promoted = h.cm.promoted.saturating_add(h.outcome.promoted_bytes);
-    if h.outcome.entry_survivor_bytes != 0 && !keeps {
-        let again = h.outcome.promoted_bytes as f64 / h.outcome.entry_survivor_bytes as f64;
-        h.stay_again = [Some(again.min(1.0)), h.stay_again[0]];
+    // R-STAY-READ: a start promotes its births too; they are in `kept`.
+    let stayed = h.outcome.promoted_bytes.saturating_sub(kept.bytes);
+    if !keeps || h.cm.sab2 & super::cmark::S2_STAYREAD == 0 {
+        h.note_stayed(h.outcome.entry_survivor_bytes, stayed);
     }
     // Nothing goes back to the system here. The collector calls
     // `return_surplus` once the nursery policy has the next window's limit; it
@@ -749,6 +759,7 @@ pub fn finish_young() {
     crate::gc::trigger_watermark::retire_trigger_watermark(); // old bytes moved (promotions)
     h.youngs += 1;
     h.young_bytes = 0;
+    h.free_at_window = h.resident_free() * PAGE;
     h.mode = Mode::Idle;
     if h.poison {
         super::poison::release_oldest();
@@ -763,6 +774,17 @@ impl Heap {
         if window != 0 {
             let share = survived as f64 / window as f64;
             self.stay_new = [Some(share.min(1.0)), self.stay_new[0]];
+        }
+    }
+
+    /// R-STAY-READ: `stayed` of the `survivors` bytes the previous collection left were
+    /// reached by the one that ends now. Every kind of collection says so. While only a
+    /// plain young one did, the readings of a heap's first moments decided for as long as
+    /// fulls came in the place of young collections.
+    pub(super) fn note_stayed(&mut self, survivors: usize, stayed: usize) {
+        if survivors != 0 {
+            let share = stayed as f64 / survivors as f64;
+            self.stay_again = [Some(share.min(1.0)), self.stay_again[0]];
         }
     }
 }
@@ -817,6 +839,14 @@ pub fn finish_full() {
     }
     let (mut old, mut stale) = (0usize, 0u64);
     let mut new = Reached::default();
+    // R-STAY-READ: the bytes of the last survivors that this collection reached.
+    let mut again = 0usize;
+    for &run in &h.young_large {
+        let s = unsafe { *run_state(run) };
+        if s & L_MARK != 0 && s & L_AGE != 0 {
+            again += run_pages(run) * PAGE;
+        }
+    }
     let mut dead_spans: Vec<usize> = Vec::new();
     for si in 0..h.regions.len() {
         let s = h.regions[si];
@@ -838,7 +868,7 @@ pub fn finish_full() {
             match r.kind(p) {
                 K_SMALL => {
                     let pg = Page(r.page_addr(p));
-                    let (mut occupied, mut new_cells) = (0usize, 0usize);
+                    let (mut occupied, mut new_cells, mut stayed) = (0usize, 0usize, 0usize);
                     if h.poison {
                         super::poison::small_page(pg);
                     }
@@ -864,6 +894,7 @@ pub fn finish_full() {
                                 }
                             }
                             if *pg.born(w) != 0 {
+                                stayed += (*pg.born(w) & *pg.age(w) & m).count_ones() as usize;
                                 *pg.born(w) = 0;
                             }
                             if *pg.age(w) != m {
@@ -873,6 +904,7 @@ pub fn finish_full() {
                             new_cells += reached.count_ones() as usize;
                         }
                     }
+                    again += stayed * pg.cell_words() * 8;
                     new.cells += new_cells;
                     new.bytes += new_cells * pg.cell_words() * 8;
                     if occupied == 0 {
@@ -910,6 +942,9 @@ pub fn finish_full() {
     if h.window_at_full != 0 && !h.sabotage_fullread {
         h.young_reads = [new.cells, h.young_reads[0]];
         h.note_window_share(h.window_at_full, new.bytes);
+        if h.cm.sab2 & super::cmark::S2_STAYREAD == 0 {
+            h.note_stayed(h.survivors_at_full, again);
+        }
     }
     // No survivor is left: every reached cell is old.
     // Empty regions are still mapped: the collector calls `release_empty`,

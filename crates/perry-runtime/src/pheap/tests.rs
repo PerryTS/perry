@@ -1910,4 +1910,5 @@ fn the_page_proof_without_a_generation_is_the_same_proof() {
 /// the mass kinds are (words inside the cell, one hop to a storage cell);
 /// reference words are user pointers (`header + 8`), logged through the real
 /// pre-store barrier (`gc::satb_pre_store`).
+mod cmark_cost_tests;
 mod cmark_tests;

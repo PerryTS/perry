@@ -86,6 +86,7 @@ pub enum Phase {
 
 mod check;
 mod lap;
+mod plain;
 mod words;
 pub use check::check_after_trace;
 use check::{closing_holders_report, closing_stack_report, t0_cell, t0_check, t0_copy};
@@ -268,6 +269,10 @@ pub(super) struct Cm {
     /// `PHEAP_YOUNG_LOG`: one line per young collection (the young-size rule's inputs, pages per class).
     pub young_log: bool,
     pub sab: u32,
+    /// The words of [`WORDS2`].
+    pub sab2: u8,
+    /// Slices run in this cycle.
+    pub slices: u64,
     /// `PHEAP_CMARK_OWED` and the root phase the collection is in (an `OW_*` bit).
     pub owed: u16,
     root_bit: u16,
@@ -348,6 +353,8 @@ pub(super) struct Cm {
     pub scanned: usize,
     pub handed: usize,
     pub room: usize,
+    /// [`slice`] does nothing before so many bytes were handed out (R-SLICE-PAGE).
+    next_slice: usize,
     /// External bytes ever born on this thread; at t0, those held.
     ext_born: usize,
     ext_t0: usize,
@@ -415,6 +422,8 @@ impl Cm {
         log: false,
         young_log: false,
         sab: 0,
+        sab2: 0,
+        slices: 0,
         owed: OW_STACK,
         root_bit: OW_LATE,
         late: 0,
@@ -452,6 +461,7 @@ impl Cm {
         scanned: 0,
         handed: 0,
         room: 1,
+        next_slice: 0,
         ext_born: 0,
         ext_t0: 0,
         old_born: 0,
@@ -518,6 +528,8 @@ impl Cm {
             for n in v.split(',') {
                 let word = WORDS.iter().find(|(word, _)| *word == n);
                 self.sab |= word.map_or(0, |(_, bit)| *bit);
+                let word = WORDS2.iter().find(|(word, _)| *word == n);
+                self.sab2 |= word.map_or(0, |(_, bit)| *bit);
             }
         }
         if let Some(n) = word("PHEAP_CMARK_LATE").and_then(|v| v.parse::<usize>().ok()) {
@@ -680,18 +692,6 @@ fn shade_in(cm: &mut Cm, t: Target, validate: bool) -> bool {
 #[inline(never)]
 fn visit_word(cm: &mut Cm, word: u64) {
     visit_word_in(cm, word);
-}
-/// [`visit_word`] for the word loop of a plain slice ([`step`]): no provider and no
-/// sabotage word. The look-up is the filter: a number lies outside the reservation,
-/// a word that is no reference names no cell start. So nothing is tested before it.
-#[inline(always)]
-fn visit_plain(cm: &mut Cm, word: u64) {
-    let header = word_addr(word).wrapping_sub(HEADER);
-    if let Some(t) = target(cm, header, true) {
-        shade_in(cm, t, true);
-    } else if header >= cm.malloc_range.0 && header <= cm.malloc_range.1 && header & 7 == 0 {
-        visit_malloc(cm, header);
-    }
 }
 /// [`visit_word`] expanded in the word loop of any other slice.
 #[inline(always)]
@@ -873,14 +873,14 @@ pub(super) fn step(cm: &mut Cm, budget: usize) -> bool {
     if !cm.malloc_sorted {
         sort_malloc(cm);
     }
-    if cm.sab == 0 && !cm.ids_on && !cm.exact() {
-        step_in::<true>(cm, budget)
+    if plain::is_plain(cm) {
+        plain::step_plain(cm, budget)
     } else {
-        step_in::<false>(cm, budget)
+        step_in(cm, budget)
     }
 }
-#[inline(always)]
-fn step_in<const PLAIN: bool>(cm: &mut Cm, mut budget: usize) -> bool {
+#[inline(never)]
+fn step_in(cm: &mut Cm, mut budget: usize) -> bool {
     loop {
         if cm.cur == cm.cur_end {
             if !cm.inbox.is_empty() {
@@ -895,13 +895,11 @@ fn step_in<const PLAIN: bool>(cm: &mut Cm, mut budget: usize) -> bool {
             let header = pushed_header(entry);
             budget = budget.saturating_sub(1);
             cm.scanned += HEADER;
-            if !PLAIN && cm.check >= 2 {
+            if cm.check >= 2 {
                 cm.scanned_cells.push(header);
             }
             unsafe { follow_row(cm, header) };
-            if (PLAIN || !cm.exact())
-                && unsafe { crate::weakref::is_weak_holder_header(header as *mut _) }
-            {
+            if !cm.exact() && unsafe { crate::weakref::is_weak_holder_header(header as *mut _) } {
                 cm.weak.push(header);
                 continue;
             }
@@ -925,9 +923,7 @@ fn step_in<const PLAIN: bool>(cm: &mut Cm, mut budget: usize) -> bool {
         budget -= words;
         for at in (from..to).step_by(8) {
             let w = load_word(at);
-            if PLAIN {
-                visit_plain(cm, w);
-            } else if may_name(w) || cm.ids_on {
+            if may_name(w) || cm.ids_on {
                 visit_word_in(cm, w);
             }
         }
@@ -988,9 +984,24 @@ fn try_finish(h: &mut Heap) -> bool {
 /// the room is handed out, and that is the most a cycle adds to the heap. The
 /// rate is fixed at t0: a slice follows from the births that asked for it, times
 /// that rate, whatever was handed out before.
-#[inline(never)]
+///
+/// R-SLICE-PAGE: it is asked once per page handed out, the unit the heap hands memory
+/// out in, and not once per run: in a page with gaps a run is a cell or two, and each
+/// would pay for a slice's entry. The marker is behind by less than a page's share.
+#[inline(always)]
 pub(super) fn slice(h: &mut Heap, bytes: usize) {
     h.cm.handed += bytes;
+    if h.cm.handed < h.cm.next_slice {
+        return;
+    }
+    paced_slice(h);
+}
+#[inline(never)]
+fn paced_slice(h: &mut Heap) {
+    h.cm.slices += 1;
+    if h.cm.sab2 & S2_RUNSLICES == 0 {
+        h.cm.next_slice = h.cm.handed + PAGE;
+    }
     if h.cm.late != 0 {
         return;
     }
@@ -1091,6 +1102,11 @@ pub fn request_start() -> bool {
 /// Is the word `sab` (a `SAB_*` bit) on? For the places outside the heap.
 pub fn sabotaged(sab: u32) -> bool {
     BUILT && heap().cm.sab & sab != 0
+}
+
+/// [`sabotaged`] for the words of [`WORDS2`].
+pub fn sabotaged2(bit: u8) -> bool {
+    heap().cm.sab2 & bit != 0
 }
 
 /// Bytes handed out on this thread so far, heap and external.
@@ -1243,6 +1259,7 @@ pub(super) fn at_begin_young(h: &mut Heap) {
         h.cm.closing_refused,
         h.cm.row_roots,
     ) = (0, 0, 0, 0);
+    (h.cm.next_slice, h.cm.slices) = (0, 0);
     h.cm.root_bit = OW_LATE;
     drop(h.cm.inbox.take());
     h.cm.starting = true;
@@ -1882,10 +1899,15 @@ pub fn end_by_row_in_tests() {
 pub fn configure(on: bool, check: u8, sab: u32) {
     let h = heap();
     h.read_env();
-    h.cm.sab = 0;
+    (h.cm.sab, h.cm.sab2) = (0, 0);
     h.cm.read_env();
     (h.cm.on, h.cm.check, h.cm.sab) = (on, check, h.cm.sab | sab);
     h.cm.end_in_tests = false;
+}
+/// Unit tests: these words of [`WORDS2`], set directly.
+#[cfg(test)]
+pub fn sabotage2_in_tests(bits: u8) {
+    heap().cm.sab2 = bits;
 }
 /// Unit tests: the young cells the last end scanned, weak holders aside.
 #[cfg(test)]
@@ -1909,6 +1931,12 @@ pub fn test_stress_full_now(on: bool) {
     h.stress_every_alloc = on;
     let every = super::STRESS_FULL_EVERY;
     h.youngs += (every - 1).wrapping_sub(h.youngs + h.fulls) % every;
+}
+#[cfg(test)]
+impl Cm {
+    pub fn t0_old_bytes_in_tests(&self) -> usize {
+        self.t0_old_bytes
+    }
 }
 #[cfg(test)]
 pub fn step_words(k: usize) -> bool {

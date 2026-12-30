@@ -291,12 +291,32 @@ pub(in crate::gc) fn promotions_make_start_due() -> bool {
     cycle_start_due_with(old_reclaim_in_use_bytes(), expected, baseline())
 }
 
-/// cmark: the band a cycle that starts now is measured in: that of the bytes it
-/// starts on. The band of the baseline would be a few pages beside them where one
-/// young collection promoted many times what the last cycle kept, and the whole
-/// heap would be marked by the next births.
+/// cmark: the band a cycle that starts now is measured in.
+///
+/// R-ROOM-BAND: that of the baseline, the one its start is judged by
+/// ([`cycle_start_due`]), as long as the reading is inside it. The bytes held then are
+/// the baseline and the garbage since; a room measured in them grows with the garbage,
+/// and three of them no longer fit into the band.
+/// Past it, that of the bytes the cycle starts on: the baseline's would be a few pages
+/// beside them where one young collection promoted many times what the last cycle kept,
+/// and the whole heap would be marked by the next births.
 pub(crate) fn cmark_band() -> usize {
-    old_reclaim_open_bytes(old_reclaim_in_use_bytes())
+    use crate::pheap::cmark::{S2_BANDOFALL, sabotaged2};
+    let in_use = old_reclaim_in_use_bytes();
+    let baseline = GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(TriggerInput::get);
+    if old_reclaim_pressure_due_inner(in_use, baseline) || sabotaged2(S2_BANDOFALL) {
+        old_reclaim_open_bytes(in_use)
+    } else {
+        old_reclaim_open_bytes(baseline)
+    }
+}
+
+/// R-DUE-WINDOW: would `again` more old bytes, what the survivors held now are expected
+/// to leave, make an old reclaim due? The next collection is that full then, whatever is
+/// born until it runs. A question only: nothing is priced.
+pub(crate) fn survivors_alone_make_full_due(again: usize) -> bool {
+    let baseline = GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(TriggerInput::get);
+    old_reclaim_pressure_due_inner(old_reclaim_in_use_bytes().saturating_add(again), baseline)
 }
 
 /// The sweep after a marking cycle released `bytes` external bytes of a dead

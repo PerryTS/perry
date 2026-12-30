@@ -19,6 +19,19 @@ pub(super) unsafe fn log_stamped_shape_keys_marking(id: u32) {
     }
 }
 
+/// R-ROW-ONCE, in one read: does the object at `user` name a row that was given to the
+/// marker in this cycle and carries every note [`cmark_row_words`] makes for an old cell?
+///
+/// # Safety
+/// `user` is a live object that is not forwarded.
+#[inline(always)]
+pub(crate) unsafe fn cmark_row_given(user: usize) -> bool {
+    const NOTES: u8 =
+        RECORD_FLAG_CARRIED_SEEN | RECORD_FLAG_OLD_CARRIER | RECORD_FLAG_OLD_CARRIER_SEEN;
+    object_shape_record(user as *const crate::object::ObjectHeader)
+        .is_some_and(|record| (*record.0.as_ptr()).flags() & NOTES == NOTES)
+}
+
 /// cmark: the row the live cell at `user` names, for the marker: the edges
 /// and the notes `gc::layout_slot_visit` emits for that cell in a full trace.
 /// Rows are no roots; a row with a carrier note is reported by

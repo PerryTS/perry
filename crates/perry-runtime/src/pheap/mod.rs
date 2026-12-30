@@ -215,6 +215,10 @@ struct Heap {
     stay_new: [Option<f64>; 2],
     stay_again: [Option<f64>; 2],
     window_at_full: usize,
+    /// Bytes of the last survivors when the full now running began, and what of them it reached.
+    survivors_at_full: usize,
+    /// Bytes of the resident free pages when the open window began ([`due_window_bound`]).
+    free_at_window: usize,
     /// `PHEAP_SABOTAGE` words of R-ONE-TRACE: `stay` (every young byte is expected to stay),
     /// `fullread` (a full collection records no reading), `heldbound` (the young window is not
     /// bounded by the data held), `committed` (the committed-bytes trigger stays on).
@@ -424,11 +428,9 @@ pub fn young_window_bytes() -> Option<usize> {
                 return Some(window);
             }
             let ceiling = crate::gc::gc_trigger_absolute_ceiling_bytes();
-            Some(
-                window
-                    .min(held_bound_bytes(held, ceiling))
-                    .max(region::REGION),
-            )
+            let bound = held_bound_bytes(held, ceiling);
+            let bound = due_window_bound(h).map_or(bound, |free| free.min(bound));
+            Some(window.min(bound).max(region::REGION))
         }
         YoungRule::Inherited => None,
         YoungRule::Regions(n) => Some(n * region::REGION),
@@ -441,6 +443,20 @@ pub fn young_window_bytes() -> Option<usize> {
 /// also what a wrong [`trace3_window_bytes`] guess can cost: one such window of garbage.
 pub fn held_bound_bytes(held: usize, ceiling: usize) -> usize {
     held.max(ceiling.saturating_sub(held))
+}
+
+/// R-DUE-WINDOW: the free memory the heap held when this window began, where the survivors
+/// of the last collection alone make the next one a full. A window is sized by the young
+/// collection at its end; that full comes whatever the window holds, and until it runs
+/// what died old is held beside it. So such a window takes no new memory.
+fn due_window_bound(h: &Heap) -> Option<usize> {
+    let survivors = h.outcome.new_live_bytes;
+    // In an open cycle the full is under way, and ends by its own pace.
+    if survivors == 0 || h.cm.phase != cmark::Phase::Idle || cmark::sabotaged2(cmark::S2_DUEHELD) {
+        return None;
+    }
+    let again = survivors as f64 * smaller_reading(h.stay_again).unwrap_or(1.0);
+    crate::gc::survivors_alone_make_full_due(again as usize).then_some(h.free_at_window)
 }
 
 /// Does this heap's own rule size the young window and leave no part to the
@@ -615,6 +631,8 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     stay_new: [None; 2],
     stay_again: [None; 2],
     window_at_full: 0,
+    survivors_at_full: 0,
+    free_at_window: 0,
     sabotage_stay: false,
     sabotage_fullread: false,
     sabotage_heldbound: false,

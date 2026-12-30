@@ -106,3 +106,26 @@ pub const WORDS: [(&str, u32); 33] = [
     ("nobirthsweep", SAB_NOBIRTHSWEEP),
     ("leadall", SAB_LEADALL),
 ];
+
+/// More words, in a byte of their own (`Cm::sab2`). None of them turns the plain word loop off.
+///
+/// `runslices`: a slice at every run (R-SLICE-PAGE taken away).
+pub const S2_RUNSLICES: u8 = 1;
+/// `hookslast`: a region's pages with hooks are swept after its others (R-HOOKS-FIRST).
+pub const S2_HOOKSLAST: u8 = 2;
+/// `bandofall`: the room is measured in the band of all bytes held (R-ROOM-BAND).
+pub const S2_BANDOFALL: u8 = 4;
+/// `dueheld`: a window before a full that is due already may double the heap (R-DUE-WINDOW).
+pub const S2_DUEHELD: u8 = 8;
+/// `plainrows`: the plain word loop takes every shape row for given.
+pub const S2_PLAINROWS: u8 = 16;
+/// `stayread`: a full and a start tell nothing of the survivors before them (R-STAY-READ).
+pub const S2_STAYREAD: u8 = 32;
+pub const WORDS2: [(&str, u8); 6] = [
+    ("runslices", S2_RUNSLICES),
+    ("hookslast", S2_HOOKSLAST),
+    ("bandofall", S2_BANDOFALL),
+    ("dueheld", S2_DUEHELD),
+    ("plainrows", S2_PLAINROWS),
+    ("stayread", S2_STAYREAD),
+];
