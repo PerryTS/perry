@@ -104,7 +104,7 @@ fn foreign_precise_visitors_do_not_mark_or_pin_parent_callbacks() {
         let worker_agent = crate::agent::enter_worker_agent();
         assert_ne!(worker_agent, parent_agent);
         let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let valid = build_valid_pointer_set();
+        let valid = ValidPointerSet::new();
         // Linux has a process-wide region descriptor that proves another
         // live heap owns the callback. Other platforms have only this
         // thread's page map, so a foreign arena cell must fail closed through
@@ -169,7 +169,7 @@ fn local_births_after_census_are_still_precise_roots() {
     let _guard = GcTestIsolationGuard::new();
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let snapshot = build_valid_pointer_set();
+    let snapshot = ValidPointerSet::new();
     let arena = young_leaf();
     let malloc = unsafe { malloc_string(b"born after the census") };
     for addr in [arena, malloc] {
@@ -217,7 +217,7 @@ fn release_admission_reads_no_malloc_state() {
         // proof from the lazy state of a thread that never validates.
         deactivate_malloc_registry_for_tests();
         let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let snapshot = build_valid_pointer_set();
+        let snapshot = ValidPointerSet::new();
         // Many live malloc residents: a search over them would be the cost.
         let residents: Vec<usize> = (0..4096)
             .map(|i| unsafe { malloc_string(format!("resident {i}").as_bytes()) })

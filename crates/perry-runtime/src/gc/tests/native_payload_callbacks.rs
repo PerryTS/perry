@@ -164,7 +164,7 @@ fn t2_cell_ref_keeps_owner_and_callback_through_full_gc() {
     // bytes after a sweep would otherwise let a missing mark look green.
     clear_marks();
     clear_mark_seeds();
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     mark_mutable_registered_roots(&valid_ptrs);
     drain_incremental_mark_barrier_seeds(&valid_ptrs);
     assert_ne!(
@@ -662,7 +662,7 @@ fn callback_cell_slot_marks_its_array_without_another_edge() {
     );
     clear_marks();
     clear_mark_seeds();
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     mark_mutable_registered_roots(&valid_ptrs);
     // A held word names a cell only inside a collection; this walk is none.
     mark_precise_root(PreciseRoot::JSValue(value.get_nanbox_u64()), &valid_ptrs);

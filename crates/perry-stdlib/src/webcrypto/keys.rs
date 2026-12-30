@@ -149,7 +149,7 @@ fn generate_web_rsa_key(
 /// `extractable` and `keyUsages` are preserved on the returned
 /// CryptoKey metadata and enforced by later WebCrypto operations.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_webcrypto_generate_key(
+pub(crate) unsafe extern "C" fn js_webcrypto_generate_key(
     algo_bits: f64,
     extractable_bits: f64,
     usages_bits: f64,

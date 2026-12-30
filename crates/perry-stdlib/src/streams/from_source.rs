@@ -19,27 +19,27 @@ use super::{
 // these track `fetch.rs`, which moved from `http-client` to `web-fetch`.)
 #[cfg(feature = "web-fetch")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_readable_stream_from_blob(blob_id: f64) -> f64 {
+pub extern "C" fn js_readable_stream_from_blob(blob_id: f64) -> f64 {
     let bytes = crate::fetch::blob_bytes_clone(blob_id as usize).unwrap_or_default();
     alloc_readable_from_bytes(bytes).value()
 }
 
 #[cfg(not(feature = "web-fetch"))]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_readable_stream_from_blob(_blob_id: f64) -> f64 {
-    alloc_readable_from_bytes(Vec::new()).value()
+pub extern "C" fn js_readable_stream_from_blob(_blob_id: f64) -> f64 {
+    unsafe { alloc_readable_from_bytes(Vec::new()).value() }
 }
 
 #[cfg(feature = "web-fetch")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_readable_stream_from_response(resp_id: f64) -> f64 {
+pub extern "C" fn js_readable_stream_from_response(resp_id: f64) -> f64 {
     crate::fetch::response_body_stream(resp_id as usize)
 }
 
 #[cfg(not(feature = "web-fetch"))]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_readable_stream_from_response(_resp_id: f64) -> f64 {
-    alloc_readable_from_bytes(Vec::new()).value()
+pub extern "C" fn js_readable_stream_from_response(_resp_id: f64) -> f64 {
+    unsafe { alloc_readable_from_bytes(Vec::new()).value() }
 }
 
 fn is_object(value: f64) -> bool {
@@ -89,7 +89,7 @@ pub(super) fn captured(closure: *const ClosureHeader, index: u32) -> f64 {
 /// asks the iterator for one item and waits for it, and a cancel calls its
 /// `return()`. `next` is looked up once.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_readable_stream_from_iterable(value: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_readable_stream_from_iterable(value: f64) -> f64 {
     ensure_gc_registered();
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);
@@ -273,7 +273,7 @@ extern "C" fn from_iterable_returned(
 /// `bundled-streams` is linked; absent that, the runtime thunk returns the
 /// rendered HTML node directly (degraded but usable).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_jsx_render_stream_from_value(html_value: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_jsx_render_stream_from_value(html_value: f64) -> f64 {
     ensure_gc_registered();
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let html = scope.root_nanbox_f64(html_value);

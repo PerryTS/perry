@@ -3,7 +3,7 @@
 
 use super::conn::{self, H2Conn, Timer};
 use super::target::Target;
-use crate::server::http2_session_settings::Http2SettingsState;
+use crate::server::http2_server::turnloop_listen::H2Target;
 use perry_ext_net::native_transport::{self as net, RootedSocket};
 use perry_ffi::native_payload::{self as np, PayloadFamily};
 use perry_ffi::turnloop_net as tl;
@@ -215,7 +215,11 @@ unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner
             "close",
             f64::from_bits(JsValue::from_object_ptr(on_close.get() as *mut u8).bits()),
         );
-        crate::server::server::emit_to_listeners(server_handle, "connection", &[socket.value()]);
+        crate::server::http_server::emit_to_listeners(
+            server_handle,
+            "connection",
+            &[socket.value()],
+        );
         if !secure {
             // Node sends the session's first SETTINGS from a scheduled write, after
             // every 'connection' listener has run: a listener that destroys the
@@ -261,7 +265,7 @@ unsafe extern "C" fn handshake_error(
     let server = unsafe { perry_ffi::closure_capture_f64(closure, 0) } as i64;
     if net::handshake_failed(net::state(socket.get())) {
         let args = [error.get(), socket.get()];
-        crate::server::server::emit_to_listeners(server, "tlsClientError", &args);
+        crate::server::http_server::emit_to_listeners(server, "tlsClientError", &args);
     }
     undefined()
 }
@@ -375,24 +379,21 @@ fn undefined() -> f64 {
     f64::from_bits(JsValue::UNDEFINED.bits())
 }
 
+/// `options` are the bind flags of `target`, with what the cluster adds.
 pub(crate) fn listen(
     server_handle: i64,
-    path: Option<&str>,
-    host: Option<&str>,
-    port: u16,
-    backlog: u32,
-    tls: Option<std::sync::Arc<perry_ext_net::ServerTls>>,
-    _allow_http1: bool,
-    _settings: Http2SettingsState,
+    target: &H2Target,
     options: tl::BindOptions,
+    tls: Option<std::sync::Arc<perry_ext_net::ServerTls>>,
     no_delay: bool,
 ) -> Result<(u16, String), tl::NetError> {
     static REGISTERED: std::sync::Once = std::sync::Once::new();
     REGISTERED.call_once(|| assert!(tl::register_link_sink(LINK_SUBSYSTEM, sink)));
     let scope = TransientRootScope::enter();
-    let existing =
-        crate::server::server::with_base_server(server_handle, |server| server.transport_listener)
-            .ok_or_else(|| tl::error_from_os(None, "listen"))?;
+    let existing = crate::server::http_server::with_base_server(server_handle, |server| {
+        server.transport_listener
+    })
+    .ok_or_else(|| tl::error_from_os(None, "listen"))?;
     let listener = scope.root_nanbox(if net::server_link(existing).is_ok() {
         existing
     } else {
@@ -412,26 +413,26 @@ pub(crate) fn listen(
             f64::from_bits(JsValue::from_object_ptr(callback.get() as *mut u8).bits()),
         )
     });
-    crate::server::server::with_base_server_mut(server_handle, |server| {
+    crate::server::http_server::with_base_server_mut(server_handle, |server| {
         server.transport_listener = listener.get()
     });
-    if let Some(path) = path {
-        net::listen_pipe(listener.get(), path, backlog, tls)?;
+    if let Some(path) = &target.path {
+        net::listen_pipe(listener.get(), path, target.backlog, tls)?;
         return Ok((0, path.to_string()));
     }
     let bind = |host| {
         net::listen_tcp(
             listener.get(),
             host,
-            port,
-            backlog,
+            target.port,
+            target.backlog,
             options,
             no_delay,
             tls.clone(),
         )
     };
     // Node's default is every address, or every IPv4 one where IPv6 is missing.
-    let bound = match host {
+    let bound = match target.host.as_deref() {
         Some(host) => bind(host),
         None => bind("::").or_else(|error| match error.code.as_str() {
             "EAFNOSUPPORT" | "EADDRNOTAVAIL" | "EINVAL" => bind("0.0.0.0"),
@@ -444,6 +445,7 @@ pub(crate) fn listen(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::server::http2_session_settings::Http2SettingsState;
 
     #[test]
     fn the_session_of_a_refused_client_is_dropped() {

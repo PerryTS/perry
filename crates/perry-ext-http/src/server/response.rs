@@ -2200,7 +2200,7 @@ pub(crate) fn _force_link_helpers(v: f64) -> bool {
 }
 
 #[path = "response_turnloop.rs"]
-mod turnloop_shape;
+pub(crate) mod turnloop_shape;
 pub(crate) use turnloop_shape::{
     ResponseRoute, alloc_h2_writer, alloc_http1_server_response_for_turnloop,
     alloc_server_response_for_turnloop, exchange_response, limit_exchange, req_handle_of,

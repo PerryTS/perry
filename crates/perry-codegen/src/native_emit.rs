@@ -1437,18 +1437,6 @@ mod tests {
         object.windows(needle.len()).any(|window| window == needle)
     }
 
-    fn assert_compact_gc_map(object: &[u8], label: &str) {
-        let section_name = compact_gc_map_section_name();
-        assert!(
-            object_contains(object, section_name),
-            "{label} object has no compact GC-map section"
-        );
-        assert!(
-            object_contains(object, compact_gc_records_section_name()),
-            "{label} compact GC-map section has no records payload"
-        );
-    }
-
     fn assert_no_compact_gc_map(object: &[u8], label: &str) {
         assert!(
             !object_contains(object, compact_gc_map_section_name()),

@@ -1376,6 +1376,9 @@ extern "C" fn run_finalization_cleanup_job(
         if callback_ptr < 0x1000 || !crate::closure::is_closure_ptr(callback_ptr) {
             continue;
         }
+        // The job can be drained while the scope of the timer or immediate that
+        // collected is still open; a cleanup callback runs in none (ids 0/0).
+        crate::async_hook_slots::enter_id_zero(undefined);
         let returned = crate::exception::trap(|| {
             crate::promise::host_calls::call1(
                 callback_ptr as *const crate::closure::ClosureHeader,
@@ -1383,6 +1386,7 @@ extern "C" fn run_finalization_cleanup_job(
                 held.get_nanbox_f64(),
             )
         });
+        crate::async_hook_slots::unwind_execution_scope();
         drop(held);
         drop(cell_scope);
         if returned.is_none() {

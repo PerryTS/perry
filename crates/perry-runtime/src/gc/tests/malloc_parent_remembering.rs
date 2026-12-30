@@ -54,7 +54,7 @@ fn assert_capture_names_a_live_object(closure: *const crate::closure::ClosureHea
     let bits = crate::closure::js_closure_get_capture_bits(closure, index);
     let child = (bits & POINTER_MASK) as usize;
     assert!(
-        build_valid_pointer_set().contains(&child),
+        heap_objects().contains(&child),
         "capture {index} of the malloc parent names {child:#x}, which is no live object \
          after a minor that did not trace the parent: its young edge was never remembered"
     );

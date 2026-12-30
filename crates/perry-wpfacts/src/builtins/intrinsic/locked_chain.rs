@@ -25,6 +25,12 @@ pub(crate) fn object_proto_lacks(name: &str) -> bool {
     members::member(members::Family::Object, name).is_none()
 }
 
+/// Is a builtin object of kind `what` born with a null [[Prototype]] (a
+/// match's `groups`, a null-prototype realm record)?
+pub(crate) fn born_without_proto(what: &str) -> bool {
+    members::bobj_family(what) == Family::Box && members::box_chain(what) == members::BoxChain::Null
+}
+
 /// OHOP: `%Object.prototype%`'s intrinsic description holds `name` as a
 /// method (`hasOwnProperty`, `toString`, ...; `constructor` and the
 /// `__proto__` accessor are none): `derive::object_proto_member`.

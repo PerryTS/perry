@@ -303,9 +303,3 @@ pub(crate) fn close(ctx: &mut FnCtx<'_>) {
         ctx.func.reg_counter().clear_guard_memo_slots();
     }
 }
-
-#[cfg(all(test, feature = "llvm-inprocess"))]
-mod tests {
-    use super::*;
-    use crate::types::{I64, VOID};
-}

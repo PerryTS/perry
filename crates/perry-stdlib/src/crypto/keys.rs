@@ -17,7 +17,7 @@ fn new_secret_key(bytes: Zeroizing<Vec<u8>>) -> *mut ObjectHeader {
 /// `Buffer.from(string, encoding)`. It applies to a string key only, and a
 /// value that is no string, or an empty one, means utf8.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_crypto_create_secret_key(
+pub(crate) unsafe extern "C-unwind" fn js_crypto_create_secret_key(
     key: f64,
     encoding: f64,
 ) -> *mut ObjectHeader {
@@ -44,7 +44,7 @@ pub unsafe extern "C-unwind" fn js_crypto_create_secret_key(
 /// Node reports secret keys in bytes; AES requires 128/192/256-bit lengths
 /// while HMAC accepts bit lengths and truncates to whole bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_generate_key_sync(
+pub(crate) unsafe extern "C" fn js_crypto_generate_key_sync(
     alg_ptr: i64,
     options_bits: f64,
 ) -> *mut ObjectHeader {
@@ -125,7 +125,7 @@ pub(super) unsafe fn schedule_node_style_callback3(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_generate_key_async(
+pub(crate) unsafe extern "C" fn js_crypto_generate_key_async(
     alg_ptr: i64,
     options_bits: f64,
     callback_bits: f64,
@@ -146,7 +146,7 @@ pub unsafe extern "C" fn js_crypto_generate_key_async(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_crypto_generate_key_pair_async(
+pub(crate) unsafe extern "C-unwind" fn js_crypto_generate_key_pair_async(
     key_type: f64,
     options_bits: f64,
     callback_bits: f64,

@@ -5,6 +5,7 @@
 use gtk4::Label;
 use gtk4::pango;
 use gtk4::prelude::*;
+use perry_ui::style::TextRun;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -44,18 +45,14 @@ pub fn create() -> i64 {
     handle
 }
 
-pub fn append(
-    handle: i64,
-    text_ptr: *const u8,
-    bold: i64,
-    italic: i64,
-    underline: i64,
-    font_size: f64,
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
-) {
+pub fn append(handle: i64, text_ptr: *const u8, run: TextRun) {
+    let TextRun {
+        bold,
+        italic,
+        underline,
+        font_size,
+        color,
+    } = run;
     let chunk = unsafe { str_from_header(text_ptr) };
     if chunk.is_empty() {
         return;
@@ -94,20 +91,20 @@ pub fn append(
         // expects. Without the upcast the build fails with E0308
         // mismatched-types (introduced in PR #716, surfaced when the
         // release-packages workflow built perry-ui-gtk4 cross-arch).
-        if bold != 0 {
+        if bold {
             push(pango::AttrInt::new_weight(pango::Weight::Bold).upcast());
         }
-        if italic != 0 {
+        if italic {
             push(pango::AttrInt::new_style(pango::Style::Italic).upcast());
         }
-        if underline != 0 {
+        if underline {
             push(pango::AttrInt::new_underline(pango::Underline::Single).upcast());
         }
         if font_size > 0.0 {
             push(pango::AttrSize::new((font_size * pango::SCALE as f64) as i32).upcast());
         }
-        if a > 0.0 {
-            push(super::text::foreground([r, g, b, a]).upcast());
+        if color[3] > 0.0 {
+            push(super::text::foreground(color).upcast());
         }
 
         label.set_text(&buf.text);

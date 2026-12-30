@@ -544,13 +544,6 @@ impl ArenaBlock {
         self.object_starts.starts_ptr()
     }
 
-    /// The exact object-start words (without the remembered set).
-    #[cfg(test)]
-    #[inline]
-    pub(crate) fn object_start_words(&self) -> &[u64] {
-        self.object_starts.starts()
-    }
-
     /// May the bump allocator use this block? Never a tombstone, and never a
     /// dedicated large extent: its one cell owns the block, and a reset or a
     /// switch that treated it as an ordinary block would rewind its offset or

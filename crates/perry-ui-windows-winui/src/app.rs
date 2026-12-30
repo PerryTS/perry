@@ -53,10 +53,10 @@ thread_local! {
 pub(crate) fn scan_winui_app_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     for slot in [&ON_ACTIVATE, &ON_TERMINATE] {
         slot.with(|slot| {
-            if let Some(callback) = slot.borrow_mut().as_mut() {
-                if *callback != 0 {
-                    visitor.visit_usize_slot(callback);
-                }
+            if let Some(callback) = slot.borrow_mut().as_mut()
+                && *callback != 0
+            {
+                visitor.visit_usize_slot(callback);
             }
         });
     }

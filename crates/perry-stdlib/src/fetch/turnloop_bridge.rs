@@ -152,7 +152,7 @@ fn stream_done(ctx: usize, outcome: Outcome) {
     match outcome {
         // A streaming sink's `on_done` carries an empty body; every byte
         // already went through `stream_chunk`.
-        Outcome::Ok(_) => super::with_stream(ctx, |state| state.finish()),
+        Outcome::Ok { .. } => super::with_stream(ctx, |state| state.finish()),
         Outcome::Err(error) => super::with_stream(ctx, |state| {
             // The surface's two message prefixes: a failure before the head is
             // a connection error, one after it a stream error.
@@ -315,7 +315,7 @@ fn response_settle(stream: crate::streams::RsRef, outcome: Outcome) {
                 let failure = failure_for(error);
                 queue_deferred_resolution(promise as usize, false, move || failure.into_js_bits());
             }
-            Outcome::Ok(_) => unreachable!("success requires a final head"),
+            Outcome::Ok { .. } => unreachable!("success requires a final head"),
         }
         unsafe {
             crate::streams::js_readable_stream_controller_close(stream.controller_value());
@@ -324,7 +324,7 @@ fn response_settle(stream: crate::streams::RsRef, outcome: Outcome) {
     }
     unsafe {
         match outcome {
-            Outcome::Ok(_) => {
+            Outcome::Ok { .. } => {
                 crate::streams::js_readable_stream_controller_close(stream.controller_value());
             }
             Outcome::Err(error) => {

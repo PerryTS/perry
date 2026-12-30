@@ -236,7 +236,7 @@ fn late_scope_drop_resolves_os_tls_without_retaining_its_address() {
 #[test]
 fn native_argument_cells_are_marked_and_rewritten_in_place() {
     let nursery = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let valid = build_valid_pointer_set();
+    let valid = ValidPointerSet::new();
     let cell = std::cell::UnsafeCell::new(f64::from_bits(POINTER_TAG | nursery as u64));
     let before = RuntimeHandleScope::active_len_for_tests();
     let scope = RuntimeHandleScope::new();

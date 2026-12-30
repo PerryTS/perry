@@ -55,19 +55,20 @@ pub use event_pump::{
     record_tls_client_handle,
 };
 pub use module_api::{
-    js_tls_check_server_identity, js_tls_convert_alpn_protocols, js_tls_create_secure_context,
-    js_tls_get_ca_certificates, js_tls_get_ciphers, js_tls_native_dispatch,
-    js_tls_root_certificates, js_tls_secure_context_constructor,
-    js_tls_set_default_ca_certificates,
+    js_tls_check_server_identity, js_tls_create_secure_context, js_tls_get_ca_certificates,
+    js_tls_get_ciphers, js_tls_native_dispatch, js_tls_root_certificates,
+    js_tls_secure_context_constructor, js_tls_set_default_ca_certificates,
+};
+pub(crate) use socket_api::{
+    js_tls_socket_export_keying_material, js_tls_socket_get_peer_certificate,
+    js_tls_socket_set_key_cert, js_tls_socket_set_max_send_fragment,
 };
 pub use socket_api::{
-    js_tls_socket_export_keying_material, js_tls_socket_get_certificate, js_tls_socket_get_cipher,
-    js_tls_socket_get_ephemeral_key_info, js_tls_socket_get_finished,
-    js_tls_socket_get_peer_certificate, js_tls_socket_get_peer_finished,
+    js_tls_socket_get_certificate, js_tls_socket_get_cipher, js_tls_socket_get_ephemeral_key_info,
+    js_tls_socket_get_finished, js_tls_socket_get_peer_finished,
     js_tls_socket_get_peer_x509_certificate, js_tls_socket_get_protocol, js_tls_socket_get_session,
     js_tls_socket_get_shared_sigalgs, js_tls_socket_get_x509_certificate,
-    js_tls_socket_is_session_reused, js_tls_socket_set_key_cert,
-    js_tls_socket_set_max_send_fragment,
+    js_tls_socket_is_session_reused,
 };
 
 /// The native record behind the handle of every TLS server and socket of this
@@ -134,10 +135,6 @@ struct TlsSocketState {
     /// liveness meaning: set once the handshake completes, cleared only when
     /// the record is removed at `'close'`.
     live_transport: bool,
-    #[allow(dead_code)] // captured socket local address for future localAddress exposure
-    local_addr: Option<SocketAddr>,
-    #[allow(dead_code)] // captured socket peer address for future remoteAddress exposure
-    peer_addr: Option<SocketAddr>,
     authorized: bool,
     server_side: bool,
     max_send_fragment: usize,
@@ -269,8 +266,6 @@ fn type_name(value: f64) -> &'static str {
         "string"
     } else if jsv.is_number() {
         "number"
-    } else if jsv.is_pointer() {
-        "object"
     } else {
         "object"
     }
@@ -806,8 +801,6 @@ unsafe fn failed_server_socket(server_handle: i64, servername: Option<String>) -
         TlsSocketState {
             owner: current_agent(),
             live_transport: false,
-            local_addr: None,
-            peer_addr: None,
             authorized: false,
             server_side: true,
             max_send_fragment: 16 * 1024,
@@ -885,7 +878,7 @@ extern "C" fn tls_sni_completion(
 /// ALPN mismatch, and 3 for an SNI callback error. On success `chosen` owns a
 /// reference to what the callbacks chose, or stays null without a server.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_client_preflight(
+pub(crate) unsafe extern "C" fn js_tls_client_preflight(
     port: f64,
     servername_ptr: *const u8,
     servername_len: usize,
@@ -1029,7 +1022,7 @@ unsafe fn build_error_object_with_code(message: &str, code: Option<&str>) -> f64
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_create_server(options_bits: i64, listener_bits: i64) -> i64 {
+pub(crate) unsafe extern "C" fn js_tls_create_server(options_bits: i64, listener_bits: i64) -> i64 {
     crate::common::async_bridge::ensure_pump_registered();
     ensure_tls_gc_scanner_registered();
     let _ = socket_api::shared_signature_algorithms();
@@ -1101,7 +1094,10 @@ pub unsafe extern "C" fn js_tls_create_server(options_bits: i64, listener_bits: 
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_tlssocket_constructor(socket_bits: i64, options_bits: i64) -> i64 {
+pub(crate) unsafe extern "C" fn js_tls_tlssocket_constructor(
+    socket_bits: i64,
+    options_bits: i64,
+) -> i64 {
     let socket = f64_from_raw_bits(socket_bits);
     let options = f64_from_raw_bits(options_bits);
     if !js_is_undefined_or_null(options) {
@@ -1117,8 +1113,6 @@ pub unsafe extern "C" fn js_tls_tlssocket_constructor(socket_bits: i64, options_
         TlsSocketState {
             owner: current_agent(),
             live_transport: false,
-            local_addr: None,
-            peer_addr: None,
             authorized: false,
             server_side: false,
             max_send_fragment: 16 * 1024,
@@ -1144,7 +1138,7 @@ pub unsafe extern "C" fn js_tls_tlssocket_constructor(socket_bits: i64, options_
 
 /// `server.listen(...)`; `args` is the raw array of its arguments.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_server_listen(handle: i64, args: i64) -> i64 {
+pub(crate) unsafe extern "C" fn js_tls_server_listen(handle: i64, args: i64) -> i64 {
     let args = args as *const perry_runtime::ArrayHeader;
     let count = if args.is_null() { 0 } else { (*args).length };
     let args: perry_runtime::gc::HeldValues = (0..count)
@@ -1203,7 +1197,7 @@ unsafe fn listen_server(handle: i64, args: &[f64]) {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_server_close(handle: i64, callback_bits: i64) -> i64 {
+pub(crate) unsafe extern "C" fn js_tls_server_close(handle: i64, callback_bits: i64) -> i64 {
     let cb = pointer_addr(f64_from_raw_bits(callback_bits)).unwrap_or(0) as i64;
     if cb != 0 {
         register_listener(handle, "close".into(), cb, true, false);
@@ -1231,33 +1225,35 @@ pub unsafe extern "C" fn js_tls_server_close(handle: i64, callback_bits: i64) ->
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_server_address(handle: i64) -> *mut StringHeader {
-    let json = match servers().lock().unwrap().get(&handle) {
-        Some(TlsServerState {
-            listening: true,
-            bound_path: Some(path),
-            ..
-        }) => serde_json::json!(path).to_string(),
-        Some(server) if server.listening => {
-            let family = if server.bound_host.contains(':') {
-                "IPv6"
-            } else {
-                "IPv4"
-            };
-            format!(
-                "{{\"port\":{},\"address\":\"{}\",\"family\":\"{}\"}}",
-                server.bound_port,
-                json_escape(&server.bound_host),
-                family
-            )
-        }
-        _ => "null".to_string(),
-    };
-    string_header_from_string(&json)
+pub extern "C" fn js_tls_server_address(handle: i64) -> *mut StringHeader {
+    unsafe {
+        let json = match servers().lock().unwrap().get(&handle) {
+            Some(TlsServerState {
+                listening: true,
+                bound_path: Some(path),
+                ..
+            }) => serde_json::json!(path).to_string(),
+            Some(server) if server.listening => {
+                let family = if server.bound_host.contains(':') {
+                    "IPv6"
+                } else {
+                    "IPv4"
+                };
+                format!(
+                    "{{\"port\":{},\"address\":\"{}\",\"family\":\"{}\"}}",
+                    server.bound_port,
+                    json_escape(&server.bound_host),
+                    family
+                )
+            }
+            _ => "null".to_string(),
+        };
+        string_header_from_string(&json)
+    }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_server_set_secure_context(handle: i64, options_bits: i64) {
+pub(crate) unsafe extern "C" fn js_tls_server_set_secure_context(handle: i64, options_bits: i64) {
     let options = f64_from_raw_bits(options_bits);
     let js = JSValue::from_bits(options.to_bits());
     if js.is_null()
@@ -1281,7 +1277,7 @@ fn server_tls(handle: i64) -> Option<Arc<ServerTls>> {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_server_add_context(
+pub(crate) unsafe extern "C" fn js_tls_server_add_context(
     handle: i64,
     hostname: f64,
     context: f64,
@@ -1296,12 +1292,12 @@ pub unsafe extern "C" fn js_tls_server_add_context(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_server_get_ticket_keys(handle: i64) -> f64 {
+pub extern "C" fn js_tls_server_get_ticket_keys(handle: i64) -> f64 {
     server_tls(handle).map_or_else(undefined, |tls| tls.ticket_keys_value())
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_server_set_ticket_keys(handle: i64, value_bits: i64) {
+pub(crate) unsafe extern "C" fn js_tls_server_set_ticket_keys(handle: i64, value_bits: i64) {
     if let Some(tls) = server_tls(handle) {
         tls.set_ticket_keys_value(f64_from_raw_bits(value_bits));
     }

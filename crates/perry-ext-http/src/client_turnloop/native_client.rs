@@ -670,7 +670,7 @@ unsafe fn fail_request_on(owner: f64, error: Option<f64>) {
     let owner = scope.root_nanbox(owner);
     let error = error.map(|error| scope.root_nanbox(error));
     if crate::agent::pool::request_on(owner.get()) != 0 {
-        unsafe { crate::js_http_process_pending() };
+        crate::js_http_process_pending();
     }
     let request = crate::agent::pool::request_on(owner.get());
     if request == 0 {

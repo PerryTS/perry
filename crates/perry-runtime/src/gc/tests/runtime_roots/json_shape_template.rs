@@ -282,7 +282,7 @@ fn stringify_shape_cache_keys_array_is_marked_and_rewritten() {
 
     // MARK. The cache is a root, so a live cache entry must survive a cycle
     // that has no other reference to the keys array.
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     crate::json::scan_parse_roots_mut(&mut RuntimeRootVisitor::for_mark(&valid_ptrs));
     assert_marked_user_ptr(keys_arr as usize, "shape-cache keys array");
 
@@ -308,7 +308,7 @@ fn stringify_open_objects_are_marked_and_rewritten() {
     assert!(crate::arena::pointer_in_nursery(open));
     crate::json::STRINGIFY_STACK.with(|stack| stack.borrow_mut().push(open));
 
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     crate::json::scan_parse_roots_mut(&mut RuntimeRootVisitor::for_mark(&valid_ptrs));
     assert_marked_user_ptr(open, "open object");
 

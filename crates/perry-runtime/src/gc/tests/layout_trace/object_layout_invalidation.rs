@@ -24,7 +24,7 @@ fn test_layout_scan_trace_counts_raw_numeric_object_fields() {
     // Charter step 5: the raw-numeric fields are the shape's `F64` lanes.
     unsafe { restamp_with_rep(obj, f64_lanes(0..2)) };
 
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     assert!(try_mark_value(
         POINTER_TAG | (obj as u64 & POINTER_MASK),
         &valid_ptrs
@@ -75,7 +75,7 @@ fn test_layout_scan_trace_counts_mixed_raw_numeric_object_fields() {
     // Charter step 5: slot 0 is the shape's `F64` lane, slot 1 stays `Any`.
     unsafe { restamp_with_rep(obj, f64_lanes([0])) };
 
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     assert!(try_mark_value(
         POINTER_TAG | (obj as u64 & POINTER_MASK),
         &valid_ptrs
@@ -173,7 +173,7 @@ fn test_heap_child_iterator_all_f64_lane_object_yields_no_child_slots() {
 
     assert_eq!(test_heap_child_slot_count(obj as *mut u8), 0);
 
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     let mut worklist = Vec::new();
     test_reset_trace_slot_reads();
     unsafe {

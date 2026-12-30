@@ -480,7 +480,7 @@ fn shape_table_rederivation_rejects_a_suppressed_logging_site() {
         let _sabotage = crate::object::shapes::TestShapeYoungLogSuppression::new();
         crate::object::shapes::shape_descriptor_ensure(keys, 0, 0).expect("shape");
     }
-    let valid = build_valid_pointer_set();
+    let valid = ValidPointerSet::new();
     let mut visitor = RuntimeRootVisitor::for_mark_scoped(&valid, true);
     let rejected = crate::test_support::child_unwind(std::panic::AssertUnwindSafe(|| {
         crate::object::shapes::scan_shape_table_rekey_mut(&mut visitor);
@@ -502,7 +502,7 @@ fn full_shape_walk_rejects_a_suppressed_logging_site() {
         let _negative = crate::object::shapes::TestShapeYoungLogSuppression::new();
         crate::object::shapes::shape_descriptor_ensure(keys, 0, 0).expect("shape");
     }
-    let valid = build_valid_pointer_set();
+    let valid = ValidPointerSet::new();
     let mut visitor = RuntimeRootVisitor::for_mark_scoped(&valid, false);
     let rejected = crate::test_support::child_unwind(std::panic::AssertUnwindSafe(|| {
         crate::object::shapes::scan_shape_table_rekey_mut(&mut visitor);
@@ -536,7 +536,7 @@ fn promoted_shape_entry_leaves_young_log_and_remains_in_major_walk() {
     );
     assert_eq!(walk("shapes.families+indices").kept, 0);
 
-    let valid = build_valid_pointer_set();
+    let valid = ValidPointerSet::new();
     let mut visitor = RuntimeRootVisitor::for_mark(&valid);
     crate::object::shapes::scan_shape_table_rekey_mut(&mut visitor);
     let row = walk("shapes.families+indices");

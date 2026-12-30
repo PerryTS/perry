@@ -508,7 +508,18 @@ impl<'a> Gen<'a> {
                 // The literal is the call's before its callee resolves it:
                 // a callee node that already holds the callee (the program's
                 // `require` from `createRequire`) runs the call at `cons`.
-                let (call, ret) = self.new_call(ThisArg::Undef, args, spread);
+                // Rule R-STATIC-CALLEE: `A.fn(...)` with `fn` a declared
+                // static field is a call through the property reference
+                // `A.fn`, whose base is `this` (ECMA-262 13.3.6.1
+                // EvaluateCall step 1.b); the HIR spells the callee as a
+                // static field read, and codegen binds the class.
+                let this = match callee {
+                    Expr::StaticFieldGet { class_name, .. } if !self.m.static_callee_sabotage => {
+                        ThisArg::Node(self.class_value(fx.module, class_name))
+                    }
+                    _ => ThisArg::Undef,
+                };
+                let (call, ret) = self.new_call(this, args, spread);
                 if foreign {
                     self.m.foreign_calls.insert(call);
                     // What foreign code returns is its ⊤: it may be a

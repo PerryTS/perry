@@ -46,6 +46,10 @@ pub fn set_context_menu(_widget: i64, _menu: i64) {}
 
 /// `buildMenuWithBuilder:` of the application delegate. UIKit asks no view controller for the
 /// main menu, and only iOS has one.
+///
+/// # Safety
+/// `builder` is the live `UIMenuBuilder` that UIKit passed to the application delegate, and
+/// the caller is on the main thread.
 pub unsafe fn build_menubar_for_builder(builder: *mut AnyObject) {
     #[link(name = "UIKit", kind = "framework")]
     unsafe extern "C" {
@@ -60,6 +64,10 @@ pub unsafe fn build_menubar_for_builder(builder: *mut AnyObject) {
 }
 
 /// `perryMenuAction:` of the root controller.
+///
+/// # Safety
+/// `sender` is the live `UICommand` that UIKit passed to the action, and the caller is on the
+/// main thread.
 pub unsafe fn dispatch_menu_action(sender: *mut AnyObject) {
     let property: Option<Retained<AnyObject>> = msg_send![sender, propertyList];
     let Some(property) = property.and_then(|property| property.downcast::<NSString>().ok()) else {

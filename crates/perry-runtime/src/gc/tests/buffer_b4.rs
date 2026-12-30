@@ -19,7 +19,7 @@ fn collect_between_allocation_and_copy(source: f64) {
     // deterministically without dereferencing reclaimed memory.
     clear_marks();
     clear_mark_seeds();
-    let valid = build_valid_pointer_set();
+    let valid = ValidPointerSet::new();
     mark_mutable_registered_roots(&valid);
     let owner = JSValue::from_bits(source.to_bits()).as_pointer::<u8>() as usize;
     assert_marked_user_ptr(owner, "copy source before destination collection");

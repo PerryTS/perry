@@ -49,6 +49,9 @@ pub fn dispatch(url: &str, source: Source) {
 }
 
 /// [`dispatch`] an `NSURL`, if it is one and has an absolute string.
+///
+/// # Safety
+/// `url` is null or a live `NSURL`, and the caller is on the main thread.
 pub unsafe fn dispatch_nsurl(url: *const AnyObject, source: Source) {
     if url.is_null() {
         return;

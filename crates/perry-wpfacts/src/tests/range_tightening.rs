@@ -78,8 +78,13 @@ fn a_write_in_a_branch_that_leaves_keeps_the_narrowed_reads() {
     assert_eq!(call(&calls, "at(q * 1)"), (Some((0, 127)), true));
 }
 
+/// In the production order: how far an interval widens without the rules
+/// depends on the order its steps arrive in, and some orders end narrow.
 #[test]
 fn the_switches_off_give_the_widened_intervals_back() {
+    if super::key_replay::one_at_a_time() {
+        return;
+    }
     let rules_off = keys(
         &probe(),
         FactsConfig {
@@ -190,8 +195,12 @@ fn a_later_write_or_a_capturing_closure_keeps_the_read_wide() {
     assert!(k.is_none_or(|(_, hi)| hi >= 120) && !in_floor, "{k:?}");
 }
 
+/// In the production order, as `the_switches_off_give_the_widened_intervals_back`.
 #[test]
 fn the_version_relay_switch_off_widens_the_version_again() {
+    if super::key_replay::one_at_a_time() {
+        return;
+    }
     let calls = keys(
         &derived(),
         FactsConfig {

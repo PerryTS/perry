@@ -42,7 +42,7 @@ fn large_array_live_prefix_is_enumerated_and_marked() {
         }
         assert!(found, "the last live element must be enumerated");
 
-        let valid_ptrs = build_valid_pointer_set();
+        let valid_ptrs = ValidPointerSet::new();
         let mut worklist = Vec::new();
         unsafe {
             trace_array(arr.cast(), &valid_ptrs, &mut worklist);

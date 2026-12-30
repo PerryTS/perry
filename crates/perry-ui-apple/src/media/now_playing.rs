@@ -67,16 +67,18 @@ fn now_playing_bridge_available() -> bool {
     .is_some_and(|function| unsafe { function() != 0 })
 }
 
-pub(super) fn publish(
-    handle: i64,
-    title: &str,
-    artist: &str,
-    album: &str,
-    artwork: &str,
-    state: MediaState,
-    elapsed_time: f64,
-    duration: f64,
-) -> bool {
+/// What the lock screen shows of one player.
+pub(super) struct NowPlaying<'a> {
+    pub title: &'a str,
+    pub artist: &'a str,
+    pub album: &'a str,
+    pub artwork: &'a str,
+    pub state: MediaState,
+    pub elapsed_time: f64,
+    pub duration: f64,
+}
+
+pub(super) fn publish(handle: i64, now: &NowPlaying) -> bool {
     if !now_playing_bridge_available() {
         return false;
     }
@@ -87,17 +89,17 @@ pub(super) fn publish(
     unsafe {
         function(
             handle,
-            title.as_ptr(),
-            title.len() as i32,
-            artist.as_ptr(),
-            artist.len() as i32,
-            album.as_ptr(),
-            album.len() as i32,
-            artwork.as_ptr(),
-            artwork.len() as i32,
-            state_code(state),
-            elapsed_time,
-            duration,
+            now.title.as_ptr(),
+            now.title.len() as i32,
+            now.artist.as_ptr(),
+            now.artist.len() as i32,
+            now.album.as_ptr(),
+            now.album.len() as i32,
+            now.artwork.as_ptr(),
+            now.artwork.len() as i32,
+            state_code(now.state),
+            now.elapsed_time,
+            now.duration,
         );
     }
     true

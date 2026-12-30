@@ -20,11 +20,9 @@ use std::collections::HashMap;
 #[derive(Clone)]
 struct ImageEntry {
     url: String,
-    alt: String,
 }
 
 struct GalleryEntry {
-    handle: i64,
     images: Vec<ImageEntry>,
     index: i64,
 }
@@ -46,7 +44,6 @@ pub fn create(on_index_change: f64) -> i64 {
         g.borrow_mut().insert(
             handle,
             GalleryEntry {
-                handle,
                 images: Vec::new(),
                 index: 0,
             },
@@ -75,12 +72,11 @@ fn refresh_image(handle: i64) {
     }
 }
 
-pub fn add_image(handle: i64, url_ptr: *const u8, alt_ptr: *const u8) {
+pub fn add_image(handle: i64, url_ptr: *const u8, _alt_ptr: *const u8) {
     let url = unsafe { str_from_header(url_ptr) };
-    let alt = unsafe { str_from_header(alt_ptr) };
     GALLERIES.with(|g| {
         if let Some(gal) = g.borrow_mut().get_mut(&handle) {
-            gal.images.push(ImageEntry { url, alt });
+            gal.images.push(ImageEntry { url });
         }
     });
     refresh_image(handle);

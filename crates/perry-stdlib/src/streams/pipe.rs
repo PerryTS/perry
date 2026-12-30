@@ -995,7 +995,7 @@ impl HeldPipe<'_> {
 /// Acquire both locks before starting the pump. A buffered chunk enters
 /// the writer queue in this turn, even if the sink is still starting.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_readable_stream_pipe_to(
+pub(crate) unsafe extern "C" fn js_readable_stream_pipe_to(
     readable_handle: f64,
     writable_handle: f64,
     options: f64,

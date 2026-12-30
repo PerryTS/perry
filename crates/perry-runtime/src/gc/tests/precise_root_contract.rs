@@ -13,7 +13,7 @@ fn numeric_address_bits_are_not_precise_roots() {
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let target = young_leaf();
-    let valid = build_valid_pointer_set();
+    let valid = ValidPointerSet::new();
     for kind in [
         MutableRootSlotKind::GlobalRoot,
         MutableRootSlotKind::NativeStack,
@@ -110,7 +110,7 @@ fn mistyped_nonpointer_sabotage_fails_the_liveness_witness() {
 fn immortal_leaf_header_is_authoritative_without_a_census_entry() {
     let _guard = GcTestIsolationGuard::new();
     let symbol = crate::symbol::well_known_symbol("iterator") as usize;
-    let valid = build_valid_pointer_set();
+    let valid = ValidPointerSet::new();
     assert!(
         !valid.contains(&symbol),
         "the witness must be outside the census"
@@ -130,7 +130,7 @@ fn immortal_leaf_header_is_authoritative_without_a_census_entry() {
 #[test]
 fn empty_pointer_payloads_are_not_root_edges() {
     let _guard = GcTestIsolationGuard::new();
-    let valid = build_valid_pointer_set();
+    let valid = ValidPointerSet::new();
     assert!(!mark_precise_root(PreciseRoot::GcPointer(0), &valid));
     for tag in [POINTER_TAG, STRING_TAG, BIGINT_TAG] {
         assert_eq!(decode_nanboxed_root_word(tag), None);

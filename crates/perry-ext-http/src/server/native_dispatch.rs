@@ -184,7 +184,7 @@ pub unsafe extern "C" fn js_ext_http_native_dispatch(
                 return super::https_server::tls_method(arg(0), method, arg(1), arg(2));
             }
             ("http" | "https", "#Server.prototype") => {
-                super::server::object::install_prototype(arg(0), module == "https");
+                super::http_server::object::install_prototype(arg(0), module == "https");
                 return arg(0);
             }
             ("http", "#Agent.prototype") => {
@@ -200,7 +200,7 @@ pub unsafe extern "C" fn js_ext_http_native_dispatch(
                 return arg(0);
             }
             ("http" | "https", "#Server.call") => {
-                return super::server::object::call_server(
+                return super::http_server::object::call_server(
                     arg(0),
                     arg(1),
                     arg(2),

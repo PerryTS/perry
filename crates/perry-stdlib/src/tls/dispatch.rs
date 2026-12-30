@@ -147,6 +147,8 @@ unsafe fn callback_bits(args: &[f64], idx: usize) -> i64 {
         .unwrap_or(TAG_UNDEFINED_BITS as i64)
 }
 
+/// # Safety
+/// `args` holds live values of the calling agent.
 pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f64 {
     if method == "getConnections" {
         let connections = |server: &super::TlsServerState| server.active_connections;
@@ -296,18 +298,18 @@ unsafe fn dispatch_ext_net_client_socket(handle: i64, method: &str, args: &[f64]
     }
     match method {
         "write" if !args.is_empty() => {
-            js_net_socket_write(handle, args[0].to_bits() as i64);
+            crate::common::wrapper_imports::js_net_socket_write(handle, args[0].to_bits() as i64);
             return Some(undefined());
         }
         "end" => {
-            js_net_socket_end(
+            crate::common::wrapper_imports::js_net_socket_end(
                 handle,
                 args.first().copied().unwrap_or(undefined()).to_bits() as i64,
             );
             return Some(undefined());
         }
         "destroy" => {
-            js_net_socket_destroy(handle);
+            crate::common::wrapper_imports::js_net_socket_destroy(handle);
             return Some(undefined());
         }
         // Client socket events are dispatched by the ext-net payload's
@@ -318,151 +320,154 @@ unsafe fn dispatch_ext_net_client_socket(handle: i64, method: &str, args: &[f64]
     None
 }
 
-pub unsafe fn dispatch_tls_property(handle: i64, property: &str) -> Option<f64> {
-    if is_tls_server_handle(handle) {
-        match property {
-            "listening" => {
-                let value = servers()
-                    .lock()
-                    .unwrap()
-                    .get(&handle)
-                    .map(|s| s.listening)
-                    .unwrap_or(false);
-                return Some(f64::from_bits(JSValue::bool(value).bits()));
-            }
-            "allowHalfOpen" => {
-                let value = servers()
-                    .lock()
-                    .unwrap()
-                    .get(&handle)
-                    .map(|s| s.allow_half_open)
-                    .unwrap_or(false);
-                return Some(f64::from_bits(JSValue::bool(value).bits()));
-            }
-            "pauseOnConnect" => {
-                let value = servers()
-                    .lock()
-                    .unwrap()
-                    .get(&handle)
-                    .map(|s| s.pause_on_connect)
-                    .unwrap_or(false);
-                return Some(f64::from_bits(JSValue::bool(value).bits()));
-            }
-            _ => {}
-        }
-        if let Some(method) = tls_server_method_name_static(property) {
-            return Some(bind_static_handle_method(handle, method));
-        }
-    }
-    if is_tls_socket_handle(handle) {
-        match property {
-            "encrypted" => return Some(f64::from_bits(JSValue::bool(true).bits())),
-            "authorized" => {
-                let authorized = perry_runtime::tls::tls_client_metadata(handle)
-                    .map(|metadata| metadata.authorized)
-                    .or_else(|| sockets().lock().unwrap().get(&handle).map(|s| s.authorized))
-                    .unwrap_or(false);
-                return Some(f64::from_bits(JSValue::bool(authorized).bits()));
-            }
-            "authorizationError" => {
-                return Some(
-                    perry_runtime::tls::tls_client_metadata(handle)
-                        .and_then(|metadata| metadata.authorization_error)
-                        .or_else(|| {
-                            sockets()
-                                .lock()
-                                .unwrap()
-                                .get(&handle)
-                                .and_then(|socket| socket.authorization_error.clone())
-                        })
-                        .map(|error| nanbox_str(&error))
-                        .unwrap_or_else(|| f64::from_bits(perry_runtime::JSValue::null().bits())),
-                );
-            }
-            "servername" => {
-                return Some(
-                    perry_runtime::tls::tls_client_metadata(handle)
-                        .and_then(|metadata| metadata.servername)
-                        .or_else(|| {
-                            sockets()
-                                .lock()
-                                .unwrap()
-                                .get(&handle)
-                                .and_then(|socket| socket.servername.clone())
-                        })
-                        .map(|servername| nanbox_str(&servername))
-                        .unwrap_or_else(|| f64::from_bits(perry_runtime::JSValue::null().bits())),
-                );
-            }
-            "alpnProtocol" => {
-                if let Some(metadata) = perry_runtime::tls::tls_client_metadata(handle) {
-                    return Some(
-                        metadata
-                            .alpn_protocol
-                            .map(|protocol| nanbox_str(&protocol))
-                            .unwrap_or_else(|| {
-                                if metadata.connected {
-                                    f64::from_bits(JSValue::bool(false).bits())
-                                } else {
-                                    f64::from_bits(JSValue::null().bits())
-                                }
-                            }),
-                    );
-                }
-                let socket = sockets()
-                    .lock()
-                    .unwrap()
-                    .get(&handle)
-                    .map(|socket| (socket.alpn_protocol.clone(), socket.locally_constructed));
-                return Some(match socket {
-                    Some((Some(protocol), _)) => nanbox_str(&protocol),
-                    Some((None, false)) => f64::from_bits(JSValue::bool(false).bits()),
-                    _ => f64::from_bits(JSValue::null().bits()),
-                });
-            }
-            "allowHalfOpen" => {
-                let value = sockets()
-                    .lock()
-                    .unwrap()
-                    .get(&handle)
-                    .map(|s| s.allow_half_open)
-                    .unwrap_or(false);
-                return Some(f64::from_bits(JSValue::bool(value).bits()));
-            }
-            _ if let Some(value) = flow::property(handle, property) => return Some(value),
-            "server" => {
-                return Some(
-                    sockets()
+pub fn dispatch_tls_property(handle: i64, property: &str) -> Option<f64> {
+    unsafe {
+        if is_tls_server_handle(handle) {
+            match property {
+                "listening" => {
+                    let value = servers()
                         .lock()
                         .unwrap()
                         .get(&handle)
-                        .and_then(|socket| socket.server_handle)
-                        .map(nanbox_handle)
-                        .unwrap_or_else(undefined),
-                );
-            }
-            _ => {}
-        }
-        let method = if perry_runtime::tls::is_tls_client_handle(handle) {
-            tls_socket_introspection_method_name_static(property)
-        } else {
-            sockets().lock().unwrap().get(&handle).and_then(|socket| {
-                if socket.server_side || socket.locally_constructed {
-                    tls_socket_server_method_name_static(property)
-                } else {
-                    tls_socket_introspection_method_name_static(property)
+                        .map(|s| s.listening)
+                        .unwrap_or(false);
+                    return Some(f64::from_bits(JSValue::bool(value).bits()));
                 }
-            })
-        };
-        if let Some(method) = method {
-            return Some(bind_static_handle_method(handle, method));
+                "allowHalfOpen" => {
+                    let value = servers()
+                        .lock()
+                        .unwrap()
+                        .get(&handle)
+                        .map(|s| s.allow_half_open)
+                        .unwrap_or(false);
+                    return Some(f64::from_bits(JSValue::bool(value).bits()));
+                }
+                "pauseOnConnect" => {
+                    let value = servers()
+                        .lock()
+                        .unwrap()
+                        .get(&handle)
+                        .map(|s| s.pause_on_connect)
+                        .unwrap_or(false);
+                    return Some(f64::from_bits(JSValue::bool(value).bits()));
+                }
+                _ => {}
+            }
+            if let Some(method) = tls_server_method_name_static(property) {
+                return Some(bind_static_handle_method(handle, method));
+            }
         }
+        if is_tls_socket_handle(handle) {
+            match property {
+                "encrypted" => return Some(f64::from_bits(JSValue::bool(true).bits())),
+                "authorized" => {
+                    let authorized = perry_runtime::tls::tls_client_metadata(handle)
+                        .map(|metadata| metadata.authorized)
+                        .or_else(|| sockets().lock().unwrap().get(&handle).map(|s| s.authorized))
+                        .unwrap_or(false);
+                    return Some(f64::from_bits(JSValue::bool(authorized).bits()));
+                }
+                "authorizationError" => {
+                    return Some(
+                        perry_runtime::tls::tls_client_metadata(handle)
+                            .and_then(|metadata| metadata.authorization_error)
+                            .or_else(|| {
+                                sockets()
+                                    .lock()
+                                    .unwrap()
+                                    .get(&handle)
+                                    .and_then(|socket| socket.authorization_error.clone())
+                            })
+                            .map(|error| nanbox_str(&error))
+                            .unwrap_or_else(|| {
+                                f64::from_bits(perry_runtime::JSValue::null().bits())
+                            }),
+                    );
+                }
+                "servername" => {
+                    return Some(
+                        perry_runtime::tls::tls_client_metadata(handle)
+                            .and_then(|metadata| metadata.servername)
+                            .or_else(|| {
+                                sockets()
+                                    .lock()
+                                    .unwrap()
+                                    .get(&handle)
+                                    .and_then(|socket| socket.servername.clone())
+                            })
+                            .map(|servername| nanbox_str(&servername))
+                            .unwrap_or_else(|| {
+                                f64::from_bits(perry_runtime::JSValue::null().bits())
+                            }),
+                    );
+                }
+                "alpnProtocol" => {
+                    if let Some(metadata) = perry_runtime::tls::tls_client_metadata(handle) {
+                        return Some(
+                            metadata
+                                .alpn_protocol
+                                .map(|protocol| nanbox_str(&protocol))
+                                .unwrap_or_else(|| {
+                                    if metadata.connected {
+                                        f64::from_bits(JSValue::bool(false).bits())
+                                    } else {
+                                        f64::from_bits(JSValue::null().bits())
+                                    }
+                                }),
+                        );
+                    }
+                    let socket =
+                        sockets().lock().unwrap().get(&handle).map(|socket| {
+                            (socket.alpn_protocol.clone(), socket.locally_constructed)
+                        });
+                    return Some(match socket {
+                        Some((Some(protocol), _)) => nanbox_str(&protocol),
+                        Some((None, false)) => f64::from_bits(JSValue::bool(false).bits()),
+                        _ => f64::from_bits(JSValue::null().bits()),
+                    });
+                }
+                "allowHalfOpen" => {
+                    let value = sockets()
+                        .lock()
+                        .unwrap()
+                        .get(&handle)
+                        .map(|s| s.allow_half_open)
+                        .unwrap_or(false);
+                    return Some(f64::from_bits(JSValue::bool(value).bits()));
+                }
+                _ if let Some(value) = flow::property(handle, property) => return Some(value),
+                "server" => {
+                    return Some(
+                        sockets()
+                            .lock()
+                            .unwrap()
+                            .get(&handle)
+                            .and_then(|socket| socket.server_handle)
+                            .map(nanbox_handle)
+                            .unwrap_or_else(undefined),
+                    );
+                }
+                _ => {}
+            }
+            let method = if perry_runtime::tls::is_tls_client_handle(handle) {
+                tls_socket_introspection_method_name_static(property)
+            } else {
+                sockets().lock().unwrap().get(&handle).and_then(|socket| {
+                    if socket.server_side || socket.locally_constructed {
+                        tls_socket_server_method_name_static(property)
+                    } else {
+                        tls_socket_introspection_method_name_static(property)
+                    }
+                })
+            };
+            if let Some(method) = method {
+                return Some(bind_static_handle_method(handle, method));
+            }
+        }
+        // A closed socket still tells how it ended.
+        flow::property(handle, property)
     }
-    // A closed socket still tells how it ended.
-    flow::property(handle, property)
 }
-
-use crate::common::wrapper_imports::*;
 
 #[cfg(test)]
 mod static_method_name_tests {

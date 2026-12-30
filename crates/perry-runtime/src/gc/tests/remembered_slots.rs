@@ -525,23 +525,6 @@ fn a_finalization_records_target_and_token_never_take_a_bit() {
     assert_eq!(bits, vec![(0, false), (1, false), (2, true)]);
 }
 
-/// Every live block of `arena`: (owns a remembered bitmap, metadata bytes,
-/// object-start words).
-fn arena_meta(arena: &crate::arena::Arena) -> Vec<(bool, usize, usize)> {
-    arena
-        .blocks
-        .iter()
-        .filter(|block| !block.data.is_null() && block.size != 0)
-        .map(|block| {
-            (
-                block.object_starts.has_remembered(),
-                block.object_starts.bytes(),
-                block.object_start_words().len(),
-            )
-        })
-        .collect()
-}
-
 /// The forward verifier reads old page cells: a young child stored without a
 /// barrier is a missing edge, the same store with one is not.
 #[test]

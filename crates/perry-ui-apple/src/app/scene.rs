@@ -40,6 +40,9 @@ pub fn window() -> Option<Retained<UIWindow>> {
 }
 
 /// Create the window of `scene`, show the root widget in it and start the pump.
+///
+/// # Safety
+/// `scene` is a live `UIWindowScene`, and the caller is on the main thread.
 pub unsafe fn connect_scene(scene: *mut AnyObject) {
     // Create UIWindow attached to the scene (UIWindowScene)
     let window_cls = AnyClass::get(c"UIWindow").unwrap();

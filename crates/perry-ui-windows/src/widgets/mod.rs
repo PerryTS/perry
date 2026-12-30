@@ -45,6 +45,7 @@ use crate::wide::{to_wide, window_text};
 use perry_ui::ControlSize;
 use perry_ui::color;
 use perry_ui::geisterhand::{self, Event, Widget};
+use perry_ui::style::{Border, Gradient, Shadow};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -612,7 +613,7 @@ pub fn clear_children(handle: i64) {
         let mut widgets = w.borrow_mut();
         let idx = (handle - 1) as usize;
         if idx < widgets.len() {
-            widgets[idx].children.drain(..).collect()
+            std::mem::take(&mut widgets[idx].children)
         } else {
             Vec::new()
         }
@@ -883,9 +884,8 @@ pub fn handle_scroll(_wparam: WPARAM, lparam: LPARAM) {
                 None
             }
         });
-        match kind {
-            Some(WidgetKind::Slider) => slider::handle_scroll(handle),
-            _ => {}
+        if let Some(WidgetKind::Slider) = kind {
+            slider::handle_scroll(handle)
         }
     }
 }
@@ -960,10 +960,9 @@ pub fn set_corner_radius(handle: i64, radius: f64) {
 }
 
 /// Stored shadow params per widget handle — applied later by a custom paint
-/// pass once one lands. Shape: `(handle, (r, g, b, a, blur, offset_x, offset_y))`.
+/// pass once one lands.
 /// See `set_shadow` for the rationale.
-static SHADOW_PARAMS: std::sync::Mutex<Vec<(i64, (f64, f64, f64, f64, f64, f64, f64))>> =
-    std::sync::Mutex::new(Vec::new());
+static SHADOW_PARAMS: std::sync::Mutex<Vec<(i64, Shadow)>> = std::sync::Mutex::new(Vec::new());
 
 /// Set drop shadow on a widget (issue #185 Phase B / #210 closure).
 ///
@@ -982,22 +981,12 @@ static SHADOW_PARAMS: std::sync::Mutex<Vec<(i64, (f64, f64, f64, f64, f64, f64, 
 /// Gaussian + GPU-accelerated rendering (`IDCompositionVisual` +
 /// `DropShadowEffect`) is a separate follow-up; the API contract is
 /// the same so a future swap-in is non-breaking.
-pub fn set_shadow(
-    handle: i64,
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
-    blur: f64,
-    offset_x: f64,
-    offset_y: f64,
-) {
+pub fn set_shadow(handle: i64, shadow: Shadow) {
     if let Ok(mut shadows) = SHADOW_PARAMS.lock() {
-        let entry = (r, g, b, a, blur, offset_x, offset_y);
         if let Some(slot) = shadows.iter_mut().find(|e| e.0 == handle) {
-            slot.1 = entry;
+            slot.1 = shadow;
         } else {
-            shadows.push((handle, entry));
+            shadows.push((handle, shadow));
         }
     }
 
@@ -1007,7 +996,7 @@ pub fn set_shadow(
 /// Read back the stored shadow params for a widget. Returns `None` if no
 /// shadow has been set. The paint pass calls this; it's also a useful
 /// introspection hook for tests.
-pub fn get_shadow(handle: i64) -> Option<(f64, f64, f64, f64, f64, f64, f64)> {
+pub fn get_shadow(handle: i64) -> Option<Shadow> {
     SHADOW_PARAMS
         .lock()
         .ok()
@@ -1160,7 +1149,7 @@ unsafe fn paint_shadow_for_child(
     parent_hwnd: HWND,
     parent_dc: HDC,
     child_handle: i64,
-    shadow: (f64, f64, f64, f64, f64, f64, f64),
+    shadow: Shadow,
 ) {
     use windows::Win32::Graphics::Gdi::{
         AC_SRC_ALPHA, AC_SRC_OVER, AlphaBlend, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
@@ -1168,7 +1157,12 @@ unsafe fn paint_shadow_for_child(
         ScreenToClient, SelectObject,
     };
 
-    let (r, g, b, a, blur, ox, oy) = shadow;
+    let Shadow {
+        color: [r, g, b, a],
+        blur,
+        offset_x: ox,
+        offset_y: oy,
+    } = shadow;
 
     let alpha_base = a.clamp(0.0, 1.0);
     if alpha_base <= 0.0 {
@@ -1205,7 +1199,7 @@ unsafe fn paint_shadow_for_child(
 
     // Clamp to bounded ranges so a malicious / buggy caller can't request
     // a 10000×10000 alloca-equivalent.
-    let blur_px = blur.round().max(0.0).min(64.0) as i32;
+    let blur_px = blur.round().clamp(0.0, 64.0) as i32;
     let ox_px = ox.round().clamp(-256.0, 256.0) as i32;
     let oy_px = oy.round().clamp(-256.0, 256.0) as i32;
 
@@ -1401,11 +1395,10 @@ pub fn get_opacity(handle: i64) -> Option<f64> {
         .and_then(|s| s.iter().find(|e| e.0 == handle).map(|e| e.1))
 }
 
-/// Joint per-handle border state — `(color_rgba, width)`. Set by
+/// Joint per-handle border state. Set by
 /// either `set_border_color` or `set_border_width`; consumed jointly
 /// by the eventual paint pass.
-static BORDER_STATE: std::sync::Mutex<Vec<(i64, (Option<(f64, f64, f64, f64)>, Option<f64>))>> =
-    std::sync::Mutex::new(Vec::new());
+static BORDER_STATE: std::sync::Mutex<Vec<(i64, Border)>> = std::sync::Mutex::new(Vec::new());
 
 /// Set border color (issue #185 Phase B / #210 closure).
 ///
@@ -1418,11 +1411,11 @@ static BORDER_STATE: std::sync::Mutex<Vec<(i64, (Option<(f64, f64, f64, f64)>, O
 /// after a single setter call.
 pub fn set_border_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     if let Ok(mut state) = BORDER_STATE.lock() {
-        let color = (r, g, b, a);
+        let color = Some([r, g, b, a]);
         if let Some(slot) = state.iter_mut().find(|e| e.0 == handle) {
-            slot.1.0 = Some(color);
+            slot.1.color = color;
         } else {
-            state.push((handle, (Some(color), None)));
+            state.push((handle, Border { color, width: None }));
         }
     }
 
@@ -1434,9 +1427,15 @@ pub fn set_border_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
 pub fn set_border_width(handle: i64, width: f64) {
     if let Ok(mut state) = BORDER_STATE.lock() {
         if let Some(slot) = state.iter_mut().find(|e| e.0 == handle) {
-            slot.1.1 = Some(width);
+            slot.1.width = Some(width);
         } else {
-            state.push((handle, (None, Some(width))));
+            state.push((
+                handle,
+                Border {
+                    color: None,
+                    width: Some(width),
+                },
+            ));
         }
     }
 
@@ -1445,7 +1444,7 @@ pub fn set_border_width(handle: i64, width: f64) {
 
 /// Read the stored border state. Returns `None` if neither setter has
 /// been called for this handle. Used by the eventual paint pass.
-pub fn get_border(handle: i64) -> Option<(Option<(f64, f64, f64, f64)>, Option<f64>)> {
+pub fn get_border(handle: i64) -> Option<Border> {
     BORDER_STATE
         .lock()
         .ok()
@@ -1552,8 +1551,8 @@ unsafe extern "system" fn border_subclass_proc(
 
     if msg == WM_PAINT {
         let handle = refdata as i64;
-        if let Some((color, width)) = get_border(handle) {
-            let (r, g, b, _a) = color.unwrap_or((0.0, 0.0, 0.0, 1.0));
+        if let Some(Border { color, width }) = get_border(handle) {
+            let [r, g, b, _a] = color.unwrap_or([0.0, 0.0, 0.0, 1.0]);
             let w = width.unwrap_or(1.0).round().max(0.0) as i32;
             if w > 0 {
                 let cr = color::colorref([r, g, b, 1.0]);
@@ -1684,7 +1683,7 @@ pub fn set_hwnd_bg_color(hwnd: HWND, color: u32) {
     unsafe {
         // Store color+1 so we can distinguish "not set" (0) from black (0x000000).
         let prop_name: Vec<u16> = to_wide("PerryBgColor");
-        SetPropW(
+        let _ = SetPropW(
             hwnd,
             windows::core::PCWSTR(prop_name.as_ptr()),
             Some(HANDLE((color as usize + 1) as *mut _)),
@@ -1792,22 +1791,16 @@ pub fn paint_gradient(hwnd: HWND, hdc: HDC, rect: &RECT) -> bool {
 /// Set the background gradient of a widget.
 /// Stores gradient info in GRADIENT_MAP for WM_ERASEBKGND painting via GradientFill.
 /// Also stores c1 as a solid fallback for ancestor color inheritance.
-pub fn set_background_gradient(
-    handle: i64,
-    r1: f64,
-    g1: f64,
-    b1: f64,
-    a1: f64,
-    r2: f64,
-    g2: f64,
-    b2: f64,
-    _a2: f64,
-    _direction: f64,
-) {
+pub fn set_background_gradient(handle: i64, gradient: Gradient) {
+    let Gradient {
+        from: [r1, g1, b1, a1],
+        to: [r2, g2, b2, _],
+        direction,
+    } = gradient;
     let c1 = color::colorref([r1, g1, b1, 1.0]);
     let c2 = color::colorref([r2, g2, b2, 1.0]);
     // Below 0.5 the gradient runs top to bottom, otherwise left to right.
-    let vertical = _direction < 0.5;
+    let vertical = direction < 0.5;
 
     // Store gradient info in GRADIENT_MAP keyed by HWND
     if let Some(hwnd) = get_hwnd_safe(handle) {
@@ -1823,12 +1816,12 @@ pub fn set_background_gradient(
         unsafe {
             let prop_c1: Vec<u16> = to_wide("PerryGradC1");
             let prop_c2: Vec<u16> = to_wide("PerryGradC2");
-            SetPropW(
+            let _ = SetPropW(
                 hwnd,
                 windows::core::PCWSTR(prop_c1.as_ptr()),
                 Some(HANDLE((c1 as usize + 1) as *mut _)),
             );
-            SetPropW(
+            let _ = SetPropW(
                 hwnd,
                 windows::core::PCWSTR(prop_c2.as_ptr()),
                 Some(HANDLE((c2 as usize + 1) as *mut _)),

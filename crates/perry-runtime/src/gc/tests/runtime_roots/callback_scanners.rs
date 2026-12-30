@@ -1027,7 +1027,7 @@ fn test_ui_text_keyed_foreach_registry_roots_both_closures_and_unregister_drops_
 #[test]
 fn test_promise_iter_result_raw_f64_slot_is_not_scanned_as_root() {
     let nursery_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
 
     let raw_pointer_like = f64::from_bits(POINTER_TAG | (nursery_user as u64 & POINTER_MASK));
     crate::promise::js_iter_result_set_f64(raw_pointer_like, 0);

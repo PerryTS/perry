@@ -12,7 +12,7 @@ fn test_transient_runtime_handle_slots_mark_and_rewrite() {
     let raw_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
     let raw_string_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_STRING);
     let heap_word_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
 
     let scope = RuntimeHandleScope::new();
     let nanbox_f64 = scope.root_nanbox_f64(f64::from_bits(ptr_bits(nanbox_f64_user as usize)));
@@ -71,7 +71,7 @@ fn test_transient_runtime_handle_scope_drop_removes_roots() {
 
     let user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
     let header = unsafe { header_from_user_ptr(user) };
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
 
     {
         let scope = RuntimeHandleScope::new();

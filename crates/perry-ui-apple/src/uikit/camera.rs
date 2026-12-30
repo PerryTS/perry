@@ -31,8 +31,8 @@ unsafe extern "C" {
     fn CVPixelBufferGetHeight(pixelBuffer: CVPixelBufferRef) -> usize;
     fn CVPixelBufferGetBytesPerRow(pixelBuffer: CVPixelBufferRef) -> usize;
     fn CMSampleBufferGetImageBuffer(sbuf: *mut c_void) -> CVPixelBufferRef;
-    fn CFRetain(cf: *mut c_void) -> *mut c_void;
-    fn CFRelease(cf: *mut c_void);
+    fn CFRetain(cf: *const c_void) -> *const c_void;
+    fn CFRelease(cf: *const c_void);
 }
 
 // =============================================================================
@@ -73,7 +73,7 @@ unsafe extern "C" fn did_output_sample_buffer(
         return;
     }
     // Retain the new buffer and swap with the old one
-    let new_buf = CFRetain(sample_buffer);
+    let new_buf = CFRetain(sample_buffer).cast_mut();
     let old_buf = LATEST_BUFFER.swap(new_buf, Ordering::Release);
     if !old_buf.is_null() {
         CFRelease(old_buf);
@@ -286,7 +286,7 @@ pub fn start(_handle: i64) {
             let permission_block = block2::RcBlock::new(|_granted: objc2::runtime::Bool| {
                 // Permission result handled on next start() call
             });
-            let _: () = msg_send![device_cls, requestAccessForMediaType: &*media_type completionHandler: &*permission_block];
+            let _: () = msg_send![device_cls, requestAccessForMediaType: &*media_type, completionHandler: &*permission_block];
             crate::ws_log!("[camera] requesting camera permission");
             return;
         }
@@ -312,7 +312,7 @@ pub fn start(_handle: i64) {
         let input_cls = AnyClass::get(c"AVCaptureDeviceInput").unwrap();
         let mut error: *mut AnyObject = std::ptr::null_mut();
         let input: *mut AnyObject =
-            msg_send![input_cls, deviceInputWithDevice: device error: &mut error];
+            msg_send![input_cls, deviceInputWithDevice: device, error: &mut error];
         if input.is_null() || !error.is_null() {
             crate::ws_log!("[camera] failed to create device input");
             return;
@@ -356,7 +356,7 @@ pub fn start(_handle: i64) {
         }
         let queue = dispatch_queue_create(queue_label.as_ptr(), std::ptr::null());
 
-        let _: () = msg_send![&*output, setSampleBufferDelegate: &*delegate queue: queue];
+        let _: () = msg_send![&*output, setSampleBufferDelegate: &*delegate, queue: queue];
 
         let can_add_output: bool = msg_send![&*session, canAddOutput: &*output];
         if !can_add_output {

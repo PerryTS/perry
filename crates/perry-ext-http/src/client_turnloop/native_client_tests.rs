@@ -50,9 +50,7 @@ fn drive_until(mut done: impl FnMut() -> bool) {
     while !done() {
         assert!(Instant::now() < until, "native HTTP client stalled");
         perry_runtime::event_pump::js_loop_turn_bounded(2);
-        unsafe {
-            crate::js_http_process_pending();
-        }
+        crate::js_http_process_pending();
         perry_runtime::promise::js_promise_run_microtasks();
     }
 }
@@ -442,9 +440,7 @@ fn a_parked_socket_expires_on_its_unreferenced_deadline() {
                 "the deadline of a parked socket must expire"
             );
             perry_runtime::event_pump::js_loop_turn_bounded(2);
-            unsafe {
-                crate::js_http_process_pending();
-            }
+            crate::js_http_process_pending();
         }
         assert_eq!(crate::js_ext_http_client_inflight(), 0);
         assert_eq!(

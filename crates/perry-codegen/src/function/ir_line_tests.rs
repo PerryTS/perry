@@ -121,7 +121,8 @@ fn the_root_directives_name_slot_and_pointer() {
 #[test]
 fn a_label_and_its_uses_are_one_name() {
     let body = parse("a:\n  br i1 %c, label %a, label %eh.cont1\neh.cont1:\n");
-    let (a, cont) = (body.find("%a").unwrap(), body.find("%eh.cont1").unwrap());
+    let a = body.find("%a").unwrap();
+    assert!(body.find("%eh.cont1").is_some());
     assert_eq!(
         body.lines()[0].op,
         Op::Label {

@@ -105,14 +105,16 @@ pub(super) fn try_listen_on_turnloop(
         server_handle,
         host,
         bind_port,
-        511,
-        None,
-        perry_ffi::turnloop_net::BindOptions {
-            reuse_port,
-            ipv6_only,
+        crate::server::turnloop_serve::ListenOptions {
+            backlog: 511,
+            tls: None,
+            bind: perry_ffi::turnloop_net::BindOptions {
+                reuse_port,
+                ipv6_only,
+            },
+            no_delay,
+            idle_close_ms,
         },
-        no_delay,
-        idle_close_ms,
     ) {
         Ok((id, bound_port, _bound_host)) => {
             crate::server::cluster_bind::notify_listening(host, bound_port);
@@ -193,7 +195,7 @@ pub(crate) fn idle_close(timeout: f64, buffer: f64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::listen_plan;
-    use crate::server::server::HttpServer;
+    use crate::server::http_server::HttpServer;
     use perry_ffi::{drop_handle, get_handle, register_handle};
 
     /// `http.Server.listen()` must reach the agent's turnloop loop on whichever

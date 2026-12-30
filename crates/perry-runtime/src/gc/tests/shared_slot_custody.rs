@@ -59,7 +59,7 @@ fn full_mark_does_not_remember_one_shared_keys_word_for_every_carrier() {
             .unwrap();
         let mut shared_words = 0;
         let mut sticky = StickyRememberedSet::default();
-        let valid = build_valid_pointer_set();
+        let valid = ValidPointerSet::new();
         let mut worklist = Vec::new();
         for header in headers {
             visit_gc_rewrite_slots::<{ cfg!(test) }>(header, |slot| {
@@ -171,7 +171,7 @@ fn old_same_shape_graph_survives_copying_minors_and_full_cycles_without_external
                     >= *restore + full_trace.phase_us["remembered_set_clear"],
                 "reclaim must include clear and restore, even on the synchronous full path"
             );
-            let valid = build_valid_pointer_set();
+            let valid = heap_objects();
             let descriptor = shapes::test_descriptor_for_retained_word(LayoutWord(id))
                 .expect("live shape after full");
             assert!(

@@ -22,6 +22,8 @@ fn conn() -> Conn {
         seq: 0,
         requests: 0,
         idle_close_ms: 0,
+        idle_heard: false,
+        idle_replaced: false,
         keep_alive_timeout_ms: 5_000.0,
         max_requests: 0.0,
         at_limit: false,
@@ -154,7 +156,7 @@ fn an_upgrade_or_connect_waits_for_its_end() {
 /// whole body, which may not pass `maxRequestBodySize`.
 #[test]
 fn a_bun_server_dispatches_a_complete_body_within_its_limit() {
-    let mut server = crate::server::server::HttpServer::with_handler(0);
+    let mut server = crate::server::http_server::HttpServer::with_handler(0);
     server.bun_body_limit = Some(5);
     let server = perry_ffi::register_handle(server);
     let bun = || Conn {
@@ -243,7 +245,7 @@ fn an_http2_server_keeps_the_limits_of_its_http1_connections() {
         handler: 0,
         tls_config: None,
         plaintext: false,
-        base: crate::server::server::HttpServer::with_handler(0),
+        base: crate::server::http_server::HttpServer::with_handler(0),
         settings: Default::default(),
         allow_http1: true,
         resets: Default::default(),

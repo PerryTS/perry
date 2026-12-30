@@ -25,12 +25,10 @@ use std::ffi::c_void;
 
 use crate::common::async_bridge;
 
-// `Promise` crosses this boundary by pointer only: both sides are this workspace's
-// Rust and never read its fields through the declaration.
-#[allow(improper_ctypes)]
+// `Promise` reaches Rust-only types, so its pointer crosses untyped.
 unsafe extern "C" {
     fn js_native_async_completion_new(flags: u32) -> *mut c_void;
-    fn js_native_async_completion_promise(token: *mut c_void) -> *mut perry_runtime::Promise;
+    fn js_native_async_completion_promise(token: *mut c_void) -> *mut c_void;
     fn js_native_async_completion_resolve_bits(token: *mut c_void, bits: u64) -> i32;
     fn js_native_async_completion_reject_bits(token: *mut c_void, bits: u64) -> i32;
     fn js_native_async_completion_reject_string(
@@ -44,14 +42,8 @@ unsafe extern "C" {
         handle_bits: u64,
         cleanup_flags: u32,
     ) -> i32;
-    fn js_native_async_completion_resolve_promise_bits(
-        promise: *mut perry_runtime::Promise,
-        bits: u64,
-    ) -> i32;
-    fn js_native_async_completion_reject_promise_bits(
-        promise: *mut perry_runtime::Promise,
-        bits: u64,
-    ) -> i32;
+    fn js_native_async_completion_resolve_promise_bits(promise: *mut c_void, bits: u64) -> i32;
+    fn js_native_async_completion_reject_promise_bits(promise: *mut c_void, bits: u64) -> i32;
 }
 
 /// `perry_ffi_promise_new()` — allocate a fresh Promise.
@@ -76,7 +68,7 @@ unsafe extern "C" {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_promise_new() -> *mut perry_runtime::Promise {
     async_bridge::ensure_pump_registered();
-    unsafe { js_native_async_completion_promise(js_native_async_completion_new(0)) }
+    unsafe { js_native_async_completion_promise(js_native_async_completion_new(0)).cast() }
 }
 
 /// `perry_ffi_promise_resolve_bits(promise, bits)` — resolve the
@@ -91,7 +83,7 @@ pub extern "C" fn perry_ffi_promise_new() -> *mut perry_runtime::Promise {
 pub extern "C" fn perry_ffi_promise_resolve_bits(promise: *mut perry_runtime::Promise, bits: u64) {
     async_bridge::ensure_pump_registered();
     unsafe {
-        let _ = js_native_async_completion_resolve_promise_bits(promise, bits);
+        let _ = js_native_async_completion_resolve_promise_bits(promise.cast(), bits);
     }
 }
 
@@ -101,7 +93,7 @@ pub extern "C" fn perry_ffi_promise_resolve_bits(promise: *mut perry_runtime::Pr
 pub extern "C" fn perry_ffi_promise_reject_bits(promise: *mut perry_runtime::Promise, bits: u64) {
     async_bridge::ensure_pump_registered();
     unsafe {
-        let _ = js_native_async_completion_reject_promise_bits(promise, bits);
+        let _ = js_native_async_completion_reject_promise_bits(promise.cast(), bits);
     }
 }
 
@@ -118,7 +110,7 @@ pub extern "C" fn perry_ffi_native_async_new(flags: u32) -> *mut c_void {
 pub extern "C" fn perry_ffi_native_async_promise(
     token: *mut c_void,
 ) -> *mut perry_runtime::Promise {
-    unsafe { js_native_async_completion_promise(token) }
+    unsafe { js_native_async_completion_promise(token).cast() }
 }
 
 /// Resolve a native async completion token with encoded JSValue bits.

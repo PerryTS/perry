@@ -279,7 +279,7 @@ fn test_gc_pinned_flag() {
 }
 
 #[test]
-fn test_build_valid_pointer_set() {
+fn the_collector_accepts_allocated_objects() {
     // Allocate some objects
     let ptr1 = gc_malloc(32, GC_TYPE_STRING);
     let ptr2 = gc_malloc(64, GC_TYPE_CLOSURE);
@@ -287,17 +287,12 @@ fn test_build_valid_pointer_set() {
         init_test_closure(ptr2);
     }
 
-    let valid_set = build_valid_pointer_set();
-
-    // Our malloc objects should be in the valid set
-    assert!(
-        valid_set.contains(&(ptr1 as usize)),
-        "ptr1 should be in valid set"
-    );
-    assert!(
-        valid_set.contains(&(ptr2 as usize)),
-        "ptr2 should be in valid set"
-    );
+    // A traced edge asks the classifier; the heap itself must hold the object.
+    let (edges, heap) = (ValidPointerSet::new(), heap_objects());
+    for ptr in [ptr1 as usize, ptr2 as usize] {
+        assert!(edges.contains(&ptr), "a traced edge must accept {ptr:#x}");
+        assert!(heap.contains(&ptr), "the heap must hold {ptr:#x}");
+    }
 }
 
 #[test]
