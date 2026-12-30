@@ -158,6 +158,7 @@ impl Model {
             Cons::SpreadForeign { tm, dst } => {
                 format!("SpreadForeign tm={tm} dst={:?}", dst)
             }
+            Cons::StrEqual { strs, dst } => format!("StrEqual {strs} {dst}"),
             Cons::TypeIs { mask, unknown, dst } => {
                 format!("TypeIs mask={mask:#x} unknown={unknown} dst={:?}", dst)
             }

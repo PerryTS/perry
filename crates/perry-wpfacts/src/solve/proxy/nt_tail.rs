@@ -647,6 +647,7 @@ impl Model {
  | Cons::EventsPart { .. }
  | Cons::SpreadForeign { .. }
             | Cons::TypeIs { .. }
+            | Cons::StrEqual { .. }
             | Cons::Falsy { .. }
             | Cons::Objects { .. }
             | Cons::TypeofObject { .. }

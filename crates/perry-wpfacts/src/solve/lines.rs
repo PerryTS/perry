@@ -109,6 +109,7 @@ impl Model {
                 d,
                 ..
             } => format!("restspread {n} src={src} joined={joined} foreign={foreign} d={d}"),
+            Cons::StrEqual { strs, dst } => format!("strequal {n} {strs} {dst}"),
             Cons::TypeIs { mask, unknown, dst } => {
                 let known = if *unknown { "" } else { " known" };
                 format!("typeis {n} {mask:#x} {dst}{known}")

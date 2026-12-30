@@ -1952,6 +1952,7 @@ mod lazy_dst;
 mod ledg1;
 mod ledg2;
 mod ledg3;
+mod lit_eq;
 mod lit_fact;
 mod local_versions;
 mod match_indices;

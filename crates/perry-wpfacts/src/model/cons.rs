@@ -830,6 +830,12 @@ pub enum Cons {
         unknown: bool,
         dst: NodeId,
     },
+    /// Rule R-LIT-EQ: a local `x` where `x === s` held for one of the
+    /// String literals `strs` (`||`, the clauses of a `switch`): `dst` gains
+    /// the literals a value of `x` may be, and nothing else. ECMA-262
+    /// 7.2.14 IsStrictlyEqual: values of two types are never equal, Strings
+    /// are equal only with the same code units. ⊤ may be each of them.
+    StrEqual { strs: StrSet, dst: NodeId },
     /// A failed `x instanceof ArrayBuffer` (`shared`: `SharedArrayBuffer`)
     /// of the intrinsic binding: the values but the built-in buffer objects
     /// of that kind flow into `dst`. The compiled program answers the bare
@@ -1909,6 +1915,7 @@ impl Cons {
                 | Cons::EventsPart { .. }
                 | Cons::SpreadForeign { .. }
                 | Cons::TypeIs { .. }
+                | Cons::StrEqual { .. }
                 | Cons::NotUndefined { .. }
                 | Cons::PrimEqual { .. }
                 | Cons::PrimNoneOf { .. }
@@ -2020,6 +2027,7 @@ impl Cons {
                 | Cons::EventsPart { .. }
                 | Cons::SpreadForeign { .. }
                 | Cons::TypeIs { .. }
+                | Cons::StrEqual { .. }
                 | Cons::NotUndefined { .. }
                 | Cons::Falsy { .. }
         )
@@ -2091,6 +2099,7 @@ impl Cons {
             Cons::SpreadForeign { .. } => "spreadforeign",
             Cons::RestSpread { .. } => "restspread",
             Cons::TypeIs { .. } => "typeis",
+            Cons::StrEqual { .. } => "strequal",
             Cons::NotBuffer { .. } => "notbuffer",
             Cons::CallableValues { .. } => "callablevalues",
             Cons::StackOverride { .. } => "stackoverride",
@@ -2248,6 +2257,7 @@ impl Cons {
             | Cons::EventsPart { .. }
             | Cons::SpreadForeign { .. }
             | Cons::TypeIs { .. }
+            | Cons::StrEqual { .. }
             | Cons::Falsy { .. }
             | Cons::Objects { .. }
             | Cons::TypeofObject { .. }

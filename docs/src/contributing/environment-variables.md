@@ -273,6 +273,7 @@ row: the test that reads one says what it does.
 | `PERRY_FACTS_LEN_U32` | `0` | Knows that an array length is below 2^32. |
 | `PERRY_FACTS_LITACCKEY` | `0` | Knows a computed getter name in an object literal. |
 | `PERRY_FACTS_LITPOS` | `0` | Knows each element of an array literal by its place. |
+| `PERRY_FACTS_LIT_EQ` | `0` | Uses `x === "text"` to know that `x` is that string. |
 | `PERRY_FACTS_LOADREGION` | `0` | Knows where an error thrown by a getter goes. |
 | `PERRY_FACTS_MAP_VALUES` | `0` | Keeps the values of a `Map` apart from its keys. |
 | `PERRY_FACTS_NAMED_LENGTHS` | `0` | Knows an array length kept in a variable. |

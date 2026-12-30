@@ -187,6 +187,7 @@ pub(crate) fn solve(m: &mut Model, copies: &crate::copies::Copies) {
                     | Cons::EventsPart { dst, .. }
                     | Cons::SpreadForeign { dst, .. }
                     | Cons::TypeIs { dst, .. }
+                    | Cons::StrEqual { dst, .. }
                     | Cons::NotUndefined { dst }
                     | Cons::Falsy { dst }
                     | Cons::Objects { dst }

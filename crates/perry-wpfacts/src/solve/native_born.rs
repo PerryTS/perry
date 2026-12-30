@@ -323,6 +323,7 @@ impl Model {
             | Cons::TypeofValue { .. }
             | Cons::TypeofObject { .. }
             | Cons::TypeIs { .. }
+            | Cons::StrEqual { .. }
             | Cons::Objects { .. }
             | Cons::PrimEqual { .. }
             | Cons::PrimNoneOf { .. }
