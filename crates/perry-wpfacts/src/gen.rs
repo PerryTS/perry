@@ -645,8 +645,9 @@ pub struct Gen<'a> {
     /// `params_inner`).
     pub(crate) default_args: FxHashMap<(u32, u32), NodeId>,
     /// Rule PARAM-ENTRY: a parameter the body writes, by (module, local):
-    /// its argument node, what the calls pass (`register_fn`); the body's
-    /// reads before its first write see it (`narrow_enter`).
+    /// its argument node, what the calls pass (`register_fn`; for a rest
+    /// parameter the node of the array a call makes); the body's reads
+    /// before its first write see it (`narrow_enter`).
     pub(crate) entry_args: FxHashMap<(u32, u32), NodeId>,
     /// The constant first argument of the call `call_expr` is lowering,
     /// taken by `call_with` (`Model::call_lit`).
@@ -1580,6 +1581,11 @@ impl<'a> Gen<'a> {
                     false => n,
                 };
                 self.m.add_tok(made, at);
+                // Rule PARAM-ENTRY for a rest parameter: until the body's
+                // first write it is the object the call made (10.2.11).
+                if made != n && entry.contains(&p.id) {
+                    self.entry_args.insert((mi, p.id), made);
+                }
                 let fa = self.m.field_any(at);
                 if let Some(ao) = &p.arguments_object {
                     arguments = Some((made, ao.strict));

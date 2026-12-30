@@ -1,0 +1,1 @@
+Program facts: a rest parameter the body reassigns is known to be the array of the call's arguments until its first write (code that reuses its rest parameter keeps more proven calls, and large programs solve with less work).

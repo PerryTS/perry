@@ -1152,8 +1152,11 @@ fn arg_alias_on() -> bool {
 }
 
 /// Rule PARAM-ENTRY: the parameters of a body that get an entry version
-/// (`Gen::narrow_enter`): plain ones (no default, not rest, not
-/// `arguments`) the body writes, in its `scope_locals`. None when a sloppy
+/// (`Gen::narrow_enter`): the ones with no default (the rest parameter
+/// too, bound to its fresh Array by 8.6.3 BindingRestElement before the
+/// body runs; not `arguments`) the body writes, in its `scope_locals`. The
+/// version of a rest parameter holds the array itself: what is stored into
+/// the array before the read is seen there. None when a sloppy
 /// mapped `arguments` aliases the parameters (ECMA-262 10.4.4.7: a write of
 /// `arguments[i]` writes the parameter at no write of it in the text).
 /// None for a parameter that an initializer of the list assigns (it is
@@ -1173,7 +1176,7 @@ pub(crate) fn entry_params(
     }
     let plain: crate::pts::FxHashSet<u32> = params
         .iter()
-        .filter(|p| p.default.is_none() && !p.is_rest && p.arguments_object.is_none())
+        .filter(|p| p.default.is_none() && p.arguments_object.is_none())
         .map(|p| p.id)
         .collect();
     if plain.is_empty() {
