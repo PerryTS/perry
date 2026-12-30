@@ -667,17 +667,6 @@ pub(super) fn collect_minor_trace(trigger_kind: GcTriggerKind) -> GcCycleTrace {
     .expect("test requested GC trace capture")
 }
 
-pub(super) fn assert_copied_minor_trace(
-    trace: &GcCycleTrace,
-    eligible: bool,
-    fallback_reason: CopiedMinorFallbackReason,
-    malloc_sweep_due: bool,
-) {
-    assert_eq!(trace.copying_nursery.eligible, eligible);
-    assert_eq!(trace.copying_nursery.fallback_reason, fallback_reason);
-    assert_eq!(trace.copying_nursery.malloc_sweep_due, malloc_sweep_due);
-}
-
 /// The minor request was answered by a young collection, not by a full.
 #[track_caller]
 pub(crate) fn assert_young_collection(trace: &GcCycleTrace) {
@@ -817,51 +806,10 @@ impl Drop for TemporaryCopyOnlyRootScanner {
     }
 }
 
-/// Placement changes can make a subject fit inside the current block. Start it
-/// at a nearly full block so its first allocation must reach the slow
-/// allocation path (and its trigger check), independently of its footprint.
-pub(super) fn prime_current_block_near_full() {
-    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    for _ in 0..100_000 {
-        let _ = young_leaf();
-        let state = crate::arena::js_inline_arena_state();
-        let remaining = unsafe { (*state).size.saturating_sub((*state).offset) };
-        if remaining < 256 {
-            return;
-        }
-    }
-    panic!("fixture could not position the current block near its end");
-}
-
 pub(super) fn young_leaf() -> usize {
     let id = YOUNG_LEAF_COUNTER.fetch_add(1, Ordering::Relaxed);
     let bytes = format!("young_leaf_{id:x}");
     crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32) as usize
-}
-
-/// A large container is born young (young large storage). A fixture whose
-/// subject is an OLD large parent promotes it first: one minor with the cell
-/// as a global root flips it old at its unchanged address, as a surviving
-/// program object is. Call it before allocating young cells the fixture
-/// keeps unrooted.
-pub(super) unsafe fn promote_young_large<T>(p: *mut T) -> *mut T {
-    let addr = p as usize;
-    assert!(
-        crate::arena::is_large_storage(addr) && crate::arena::pointer_in_nursery(addr),
-        "fixture: a young large cell"
-    );
-    let mut slot = Box::new(ptr_bits(addr));
-    let root: *mut u64 = &mut *slot;
-    register_global_root(root);
-    let _ = collect_minor_trace(GcTriggerKind::Direct);
-    GLOBAL_ROOTS.with(|roots| roots.borrow_mut().retain(|&r| r != root));
-    assert_eq!(
-        (*slot & POINTER_MASK) as usize,
-        addr,
-        "promoted at its address"
-    );
-    assert!(crate::arena::pointer_in_old_gen(addr));
-    p
 }
 
 pub(super) fn ptr_bits(addr: usize) -> u64 {
@@ -905,11 +853,6 @@ pub(super) fn remembered_coverage_pages() -> Vec<usize> {
 
 pub(super) fn remembered_coverage_page_count() -> usize {
     remembered_coverage_pages().len()
-}
-
-/// Drop the recorded slots of one page (a fixture premise: nothing covers it).
-pub(super) fn clear_recorded_slots_on_page(page: usize) {
-    crate::arena::remembered_range_clear(page << 12, crate::arena::GENERATION_PAGE_SIZE);
 }
 
 pub(super) extern "C" fn test_no_capture_singleton_func(
@@ -1124,16 +1067,6 @@ pub(super) unsafe fn init_test_symbol(ptr: *mut u8) {
 
 pub(super) unsafe fn alloc_nursery_test_symbol() -> usize {
     let ptr = crate::arena::arena_alloc_gc(
-        std::mem::size_of::<crate::symbol::SymbolHeader>(),
-        std::mem::align_of::<crate::symbol::SymbolHeader>(),
-        GC_TYPE_SYMBOL,
-    );
-    init_test_symbol(ptr);
-    ptr as usize
-}
-
-pub(super) unsafe fn alloc_old_test_symbol() -> usize {
-    let ptr = crate::arena::arena_alloc_gc_old(
         std::mem::size_of::<crate::symbol::SymbolHeader>(),
         std::mem::align_of::<crate::symbol::SymbolHeader>(),
         GC_TYPE_SYMBOL,

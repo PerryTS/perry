@@ -106,7 +106,7 @@ fn test_bound_this_capture_is_traced_after_method_bind_7154() {
     // through that edge, and the slot has to be rewritten to its new address.
     js_shadow_slot_set(1, crate::value::TAG_UNDEFINED);
     js_shadow_slot_set(2, crate::value::TAG_UNDEFINED);
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    collect_minor_trace(GcTriggerKind::Direct);
 
     let moved_closure =
         (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::closure::ClosureHeader;
@@ -188,7 +188,7 @@ fn test_weakmap_overwrite_value_is_traced_7154() {
     // subject, so the liveness gate below cannot be satisfied (or dissatisfied)
     // by the very edge under test.
     js_shadow_slot_set(2, ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    collect_minor_trace(GcTriggerKind::Direct);
 
     let after = crate::weakref::js_weakmap_get(live(0), live(1));
     let recovered = (after.to_bits() & POINTER_MASK) as usize;
@@ -319,7 +319,7 @@ fn test_ffi_index_field_set_widens_field_count_7164() {
     // survive a copying minor, and the slot must be rewritten to the
     // relocated address (not left pointing at reclaimed from-space memory).
     js_shadow_slot_set(0, ptr_bits(obj as usize));
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    collect_minor_trace(GcTriggerKind::Direct);
 
     let obj_after = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::object::ObjectHeader;
     let stored = crate::object::js_object_get_field(obj_after, 0);

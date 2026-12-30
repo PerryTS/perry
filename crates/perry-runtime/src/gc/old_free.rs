@@ -268,12 +268,6 @@ thread_local! {
     pub(crate) static FORGOTTEN_UNCOUNTED_SABOTAGED: Cell<bool> = const { Cell::new(false) };
 }
 
-/// The forgotten term of [`old_free_heap_bytes`].
-#[cfg(test)]
-pub(crate) fn old_free_forgotten_bytes() -> usize {
-    OLD_FREE_FORGOTTEN_BYTES.with(TriggerInput::get)
-}
-
 /// Hot-cache slot claimed by `OLD_FREE_FORGOTTEN_BYTES` (see
 /// [`old_free_bytes_slot_index`]).
 #[cfg(test)]
@@ -453,26 +447,8 @@ pub(crate) fn old_free_filter_range(base: usize, size: usize) {
 }
 
 #[cfg(test)]
-pub(super) fn old_free_push_for_test(user_ptr: usize, total_size: usize) {
-    let _heap_change = crate::gc::heap_generation::HeapChange::begin(
-        crate::gc::heap_generation::HeapChangeKind::Sweep,
-    );
-    if old_free_push(user_ptr, total_size, false) {
-        // A hole listed outside a rebuild must still be unlinked when its
-        // block is recycled.
-        crate::arena::old_arena_note_listed_hole_for_test(user_ptr - GC_HEADER_SIZE);
-    }
-}
-
-#[cfg(test)]
 pub(super) fn old_free_reset_for_test() {
     old_free_clear();
-}
-
-/// The open promotion extent `[cursor, end)`.
-#[cfg(test)]
-pub(super) fn promotion_extent_for_test() -> (usize, usize) {
-    PROMOTION_EXTENT.with(Cell::get)
 }
 
 /// Every listed hole's user pointer, chain by chain (each chain head first),
@@ -491,9 +467,4 @@ pub(super) fn old_free_listed_for_test() -> Vec<(usize, usize)> {
         });
     });
     out
-}
-
-#[cfg(test)]
-pub(super) fn old_free_entry_count() -> usize {
-    old_free_listed_for_test().len()
 }

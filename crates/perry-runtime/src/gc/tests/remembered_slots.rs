@@ -356,35 +356,6 @@ fn array_growth_moves_the_recorded_slots_with_the_bytes() {
     let (kept, recorded) = growth_moves_recorded_slots(None);
     assert!(recorded && kept);
 }
-/// (b) An in-place move inside one old array (unshift, splice): the bits move
-/// with the elements.
-fn in_place_move_moves_recorded_slots(producer: Option<u16>) -> (bool, bool) {
-    isolated_minor_fixture(move || unsafe {
-        // A sabotage loses the edge on purpose: its loss is the subject.
-        let _verify_off = producer.map(|_| crate::gc::verify::PostCollectionVerifyOff::new());
-        let (arr, elements) = alloc_old_test_array(4);
-        let child = young_leaf();
-        let expected = string_bytes(child);
-        *elements = string_bits(child);
-        js_write_barrier_slot(ptr_bits(arr as usize), elements as u64, string_bits(child));
-        std::ptr::copy(elements, elements.add(1), 3);
-        {
-            let _sabotage = producer.map(sabotage::Guard::arm);
-            assert!(crate::gc::relocate_moved_old_object_remembered_slots(
-                arr as usize,
-                elements as usize,
-                elements.add(1) as usize,
-                3 * 8,
-            ));
-        }
-        *elements = 7f64.to_bits();
-        let slot = elements.add(1);
-        let recorded = crate::arena::remembered_slot_is_set(slot as usize);
-        let _ = gc_collect_minor();
-        (kept_by_minor(slot, string_bits(child), &expected), recorded)
-    })
-    .expect("in-place move fixture must not panic")
-}
 
 /// (b) A young parent promoted by the minor while its child stays young: the
 /// collector records the promoted copy's slot, and the next minor keeps the
@@ -439,44 +410,6 @@ fn promoted_parent_keeps_its_young_child(
 fn a_promoted_parent_records_its_young_childs_slot() {
     let (kept, recorded) = promoted_parent_keeps_its_young_child(None).expect("no panic");
     assert!(recorded && kept);
-}
-
-/// An old parent holding a recorded young child dies: the sweep retires it
-/// (`retire_dead_old_arena_header`, the one place a dead old arena object
-/// becomes a hole, called by both the per-object sweep and the batched full
-/// sweep `PendingOldUnregister::defer`). Returns whether its slot is still
-/// recorded afterwards, then runs a minor. A bit left on the hole names a word
-/// nothing rewrites any more: once the child is freed, a later minor follows
-/// it into reused nursery memory (gcstress `atoms` -> `bursts`).
-fn retired_old_parent_slot(producer: Option<u16>) -> std::thread::Result<bool> {
-    std::thread::spawn(move || {
-        let _guard = CopyingNurseryTestGuard::new(2);
-        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _scan = ConservativeScanDisabledGuard::new();
-        let _roots = ShadowAndGlobalRootResetGuard;
-        let (parent, fields) = unsafe { alloc_old_test_object(1) };
-        let child = young_leaf();
-        unsafe { *fields = ptr_bits(child) };
-        js_write_barrier_slot(ptr_bits(parent as usize), fields as u64, ptr_bits(child));
-        assert!(
-            crate::arena::remembered_slot_is_set(fields as usize),
-            "fixture: the barrier records the old slot"
-        );
-        let header = (parent as usize - GC_HEADER_SIZE) as *mut GcHeader;
-        let recorded = {
-            let _sabotage = producer.map(sabotage::Guard::arm);
-            unsafe {
-                crate::gc::oldgen::retire_dead_old_arena_header(header, (*header).size as usize)
-            };
-            crate::arena::remembered_slot_is_set(fields as usize)
-        };
-        // The post-collection check (here called directly: a minor could
-        // tenure the child and drop the stale bit itself) refuses a bit on
-        // the hole.
-        crate::gc::verify::verify_remembered_set_after_collection(false);
-        recorded
-    })
-    .join()
 }
 
 /// (e) Slot level: the young collection that scans a remembered WeakRef or

@@ -369,6 +369,7 @@ pub(super) struct BlockPersistTraceStats {
     pub(super) marked_objects: usize,
 }
 
+#[cfg(any(test, perry_diagnostics))]
 #[derive(Clone, Copy, Default)]
 pub(super) struct EvacuationTraceStats {
     // Compatibility fields: historically these were the moved counts.
@@ -386,6 +387,7 @@ pub(super) struct EvacuationTraceStats {
     pub(super) retained_forwarded_stub_bytes: usize,
 }
 
+#[cfg(any(test, perry_diagnostics))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Default)]
 pub(super) enum CopiedMinorFallbackReason {
     #[default]
@@ -393,8 +395,8 @@ pub(super) enum CopiedMinorFallbackReason {
     NotAttempted,
 }
 
+#[cfg(any(test, perry_diagnostics))]
 impl CopiedMinorFallbackReason {
-    #[cfg(any(perry_diagnostics, test))]
     #[inline]
     pub(super) const fn as_str(self) -> &'static str {
         match self {
@@ -404,6 +406,7 @@ impl CopiedMinorFallbackReason {
     }
 }
 
+#[cfg(any(test, perry_diagnostics))]
 #[derive(Clone, Copy, Default)]
 pub(super) struct CopyingNurseryTraceStats {
     pub(super) eligible: bool,
@@ -508,6 +511,7 @@ pub(super) struct ShadowRootTraceStats {
     pub(super) slots_scanned: usize,
     pub(super) nonzero_slots: usize,
     pub(super) pointer_roots: usize,
+    #[cfg(any(test, perry_diagnostics))]
     pub(super) rewritten_slots: usize,
 }
 
@@ -530,6 +534,7 @@ pub(super) struct RootSourceSlotTraceStats {
     pub(super) slots_scanned: usize,
     pub(super) nonzero_slots: usize,
     pub(super) pointer_roots: usize,
+    #[cfg(any(test, perry_diagnostics))]
     pub(super) rewritten_slots: usize,
 }
 
@@ -813,6 +818,7 @@ pub(super) struct BarrierTraceCounters {
     /// #7187 Phase B: dirty-page mark attempts short-circuited by the
     /// "already dirty" page cache. Counted INSIDE `dirty_page_mark_attempts`,
     /// so `attempts - cache_hits` is what still reaches the modbuf.
+    #[cfg(any(test, perry_diagnostics))]
     pub(super) dirty_page_cache_hits: u64,
     pub(super) new_dirty_pages: u64,
     pub(super) conservative_parent_span_marks: u64,
@@ -831,6 +837,7 @@ impl BarrierTraceCounters {
             remembered_set_insert_attempts: 0,
             new_inserts: 0,
             dirty_page_mark_attempts: 0,
+            #[cfg(any(test, perry_diagnostics))]
             dirty_page_cache_hits: 0,
             new_dirty_pages: 0,
             conservative_parent_span_marks: 0,
@@ -985,8 +992,11 @@ pub(super) struct GcCycleTrace {
     pub(super) shadow_roots: ShadowRootTraceStats,
     pub(super) root_sources: RootSourcesTraceStats,
     pub(super) layout_scans: LayoutScanTraceStats,
+    #[cfg(any(test, perry_diagnostics))]
     pub(super) evacuation_policy: EvacuationPolicyDecision,
+    #[cfg(any(test, perry_diagnostics))]
     pub(super) evacuation: EvacuationTraceStats,
+    #[cfg(any(test, perry_diagnostics))]
     pub(super) copying_nursery: CopyingNurseryTraceStats,
     pub(super) block_persist: BlockPersistTraceStats,
     pub(super) sweep: SweepTraceStats,
@@ -1047,8 +1057,11 @@ impl GcCycleTrace {
             shadow_roots: ShadowRootTraceStats::default(),
             root_sources: RootSourcesTraceStats::default(),
             layout_scans: LayoutScanTraceStats::default(),
+            #[cfg(any(test, perry_diagnostics))]
             evacuation_policy: EvacuationPolicyDecision::default(),
+            #[cfg(any(test, perry_diagnostics))]
             evacuation: EvacuationTraceStats::default(),
+            #[cfg(any(test, perry_diagnostics))]
             copying_nursery: CopyingNurseryTraceStats {
                 fallback_reason: CopiedMinorFallbackReason::NotAttempted,
                 ..CopyingNurseryTraceStats::default()
@@ -1576,11 +1589,6 @@ fn set_test_last_gc_trace_json(event: serde_json::Value) {
     TEST_LAST_GC_TRACE_JSON.with(|slot| {
         *slot.borrow_mut() = Some(event);
     });
-}
-
-#[cfg(test)]
-pub(super) fn take_test_last_gc_trace_json() -> Option<serde_json::Value> {
-    TEST_LAST_GC_TRACE_JSON.with(|slot| slot.borrow_mut().take())
 }
 
 #[inline]

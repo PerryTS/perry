@@ -89,7 +89,7 @@ fn record_array_head_and_buffer_move_together_in_a_minor() {
     }
     let before = head();
     let buffer_before = unsafe { (*before).elems };
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    collect_minor_trace(GcTriggerKind::Direct);
     let after = head();
     assert!(
         crate::gc::kept_in_place(after, before),
@@ -143,7 +143,7 @@ fn record_array_old_head_growing_into_a_young_buffer_is_remembered() {
     for _ in 0..64 {
         young_leaf();
     }
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    collect_minor_trace(GcTriggerKind::Direct);
     let buffer = unsafe { (*header).elems } as usize;
     assert!(
         crate::gc::kept_in_place(buffer, young_buffer),

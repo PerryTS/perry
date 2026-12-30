@@ -6,7 +6,6 @@
 
 use super::super::*;
 use super::support::*;
-use crate::gc::mark::remembered_mark_sabotage;
 
 fn run_isolated(test: fn()) {
     std::thread::spawn(move || {
@@ -20,15 +19,6 @@ fn run_isolated(test: fn()) {
     })
     .join()
     .expect("full-mark-remembered test thread must not panic");
-}
-
-fn synchronous_full() -> GcCycleTrace {
-    gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot {
-        kind: GcTriggerKind::OldGenBytes,
-        steps_before: Some(GcStepSnapshot::current()),
-    })
-    .trace
-    .expect("full GC trace requested")
 }
 
 /// A rooted old parent with one field. The root cell is leaked so its address
@@ -48,36 +38,6 @@ fn raw_store(parent: usize, fields: *mut u64, child_bits: u64) {
     }
 }
 
-/// The young child is reachable only through an old parent, stored without a
-/// barrier: the mark fold is the only thing that can remember it.
-fn plant_unbarriered_young_edge() -> (usize, *mut u64, usize) {
-    let (parent, fields) = rooted_old_parent();
-    let child = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-    assert!(crate::arena::pointer_in_nursery(child));
-    raw_store(parent, fields, ptr_bits(child));
-    assert_eq!(
-        remembered_set_size(),
-        0,
-        "premise: no barrier recorded the edge"
-    );
-    (parent, fields, child)
-}
-
-/// A malloc-registry child of an old parent, stored without a barrier and
-/// with an empty young generation: the fold must keep malloc edges too.
-fn plant_unbarriered_malloc_edge() -> usize {
-    activate_malloc_registry_for_tests();
-    let (parent, fields) = rooted_old_parent();
-    let symbol = alloc_tracked_test_symbol() as usize;
-    assert!(malloc_user_ptr_tracked(symbol as *mut u8));
-    raw_store(parent, fields, ptr_bits(symbol));
-    assert_eq!(
-        remembered_set_size(),
-        0,
-        "premise: no barrier recorded the edge"
-    );
-    parent
-}
 fn step_to(state: &mut GcCycleState, target: GcCyclePhase) {
     for _ in 0..100_000 {
         if state.phase() == target {

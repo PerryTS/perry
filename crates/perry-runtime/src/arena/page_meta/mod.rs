@@ -634,33 +634,6 @@ pub(crate) fn materialize_promoted_page_runs_for_object(header: usize, total_siz
     materialize_promoted_page_runs(first..=last);
 }
 
-/// Expand every pending run. Test builds only: the sweep expands a page only where it
-/// reshapes one ([`materialize_promoted_page_runs_for_object`]).
-#[cfg(test)]
-pub(crate) fn materialize_all_promoted_page_runs() {
-    if !OLD_GEN_PAGE_PROMOTED_RUNS_NONEMPTY.with(Cell::get) {
-        return;
-    }
-    let pending: Vec<(usize, PromotedPageRun)> =
-        OLD_GEN_PAGE_PROMOTED_RUNS.with(|runs| runs.borrow_mut().drain().collect());
-    OLD_GEN_PAGE_PROMOTED_RUNS_NONEMPTY.with(|flag| flag.set(false));
-    for (page, run) in pending {
-        expand_promoted_run(page, run);
-    }
-}
-
-/// Pending runs, for tests that must prove the subject actually ran.
-#[cfg(test)]
-pub(crate) fn pending_promoted_page_runs() -> usize {
-    OLD_GEN_PAGE_PROMOTED_RUNS.with(|runs| runs.borrow().len())
-}
-
-/// Is `page`'s object list still DESCRIBED by a pending run? Tests only.
-#[cfg(test)]
-pub(crate) fn promoted_page_run_pending(page: usize) -> bool {
-    OLD_GEN_PAGE_PROMOTED_RUNS.with(|runs| runs.borrow().contains_key(&page))
-}
-
 pub(crate) fn unregister_block_generation(base: usize, size: usize) {
     if base == 0 || size == 0 {
         return;
@@ -1234,13 +1207,6 @@ fn flush_deferred_old_page_registrations_batch() {
     });
 }
 
-/// Entries awaiting a flush. Tests only — the buffer is an implementation
-/// detail everywhere else.
-#[cfg(test)]
-pub(crate) fn deferred_old_page_registrations_len() -> usize {
-    DEFERRED_OLD_PAGE_REGISTRATIONS.with(|buf| buf.borrow().len())
-}
-
 pub(crate) fn unregister_old_object_pages(header_addr: usize, total_size: usize) {
     if header_addr == 0 || total_size == 0 {
         return;
@@ -1487,80 +1453,9 @@ pub(crate) fn old_page_meta_snapshot() -> Vec<OldPageMeta> {
     })
 }
 
-#[cfg(test)]
-pub(crate) fn old_arena_walk_objects_on_pages(
-    pages: &crate::fast_hash::PtrHashSet<usize>,
-    mut callback: impl FnMut(*mut u8),
-) -> usize {
-    let headers = old_arena_headers_on_pages(pages);
-    let count = headers.len();
-    for header_addr in headers {
-        callback(header_addr as *mut u8);
-    }
-    count
-}
-
-/// Snapshot the unique owners on these pages before any visitor mutates the
-/// heap. Collectors may use its length to bound their own coverage bookkeeping.
-#[cfg(test)]
-pub(crate) fn old_arena_headers_on_pages(
-    pages: &crate::fast_hash::PtrHashSet<usize>,
-) -> Vec<usize> {
-    if pages.is_empty() {
-        return Vec::new();
-    }
-
-    // #7624 READER: promotions land in old-gen mid-cycle (a copying minor's
-    // root scan runs before the remembered-set walk), so this cannot rely on
-    // the cycle-start flush alone.
-    flush_deferred_old_page_registrations();
-    // RUN READER: a promoted page's list is built on demand.
-    materialize_promoted_page_runs(pages.iter().copied());
-
-    // The index contains an object once on EVERY page its body overlaps.
-    // Visit selected pages in address order: if a header starts on or before
-    // the preceding selected page, this object was already emitted there.
-    // This removes the per-object exact set and its rehashes. The page index
-    // remains the single authority, including for objects spanning clean gaps.
-    let mut ordered_pages: Vec<_> = pages.iter().copied().collect();
-    ordered_pages.sort_unstable();
-    let mut headers = Vec::new();
-    OLD_GEN_PAGE_OBJECTS.with(|index| {
-        let index = index.borrow();
-        let mut previous_page = None;
-        for page in ordered_pages {
-            if let Some(page_headers) = index.get(&page) {
-                for header_addr in page_headers.iter(page) {
-                    if previous_page
-                        .is_none_or(|previous| generation_page_for_addr(header_addr) > previous)
-                    {
-                        headers.push(header_addr);
-                    }
-                }
-            }
-            previous_page = Some(page);
-        }
-    });
-
-    headers
-}
-
 #[path = "dirty.rs"]
 mod dirty;
 pub(crate) use dirty::page_meta_census;
-
-#[cfg(test)]
-pub(crate) fn old_arena_page_index_clear_for_tests() {
-    // #7624: DISCARD rather than flush — a caller asking for an empty index
-    // would get a repopulated one if the pending burst were folded in first.
-    DEFERRED_OLD_PAGE_REGISTRATIONS.with(|buf| buf.borrow_mut().clear());
-    OLD_GEN_PAGE_OBJECTS.with(|index| index.borrow_mut().clear());
-    // DISCARD pending runs for the same reason the deferral buffer is
-    // discarded: a caller asking for an empty index must not get a
-    // repopulated one at the next read.
-    OLD_GEN_PAGE_PROMOTED_RUNS.with(|runs| runs.borrow_mut().clear());
-    OLD_GEN_PAGE_PROMOTED_RUNS_NONEMPTY.with(|flag| flag.set(false));
-}
 
 #[cfg(test)]
 pub(crate) fn old_page_meta_for_tests(page: usize) -> Option<OldPageMeta> {

@@ -369,28 +369,6 @@ pub(crate) fn channel_key(name: f64) -> Option<DiagChannelKey> {
     None
 }
 
-#[cfg(test)]
-pub(crate) fn test_seed_diag_symbol_key(bits: u64) {
-    DIAG_CHANNEL_BY_KEY.with(|map| {
-        let mut map = map.borrow_mut();
-        map.clear();
-        map.insert(DiagChannelKey::Symbol(bits), 1);
-    });
-}
-
-#[cfg(test)]
-pub(crate) fn test_diag_symbol_keys() -> Vec<u64> {
-    DIAG_CHANNEL_BY_KEY.with(|map| {
-        map.borrow()
-            .keys()
-            .filter_map(|key| match key {
-                DiagChannelKey::Symbol(bits) => Some(*bits),
-                DiagChannelKey::String(_) => None,
-            })
-            .collect()
-    })
-}
-
 /// True when `value` is a JS Symbol. `channel(symbol)` accepts symbols, but
 /// `tracingChannel(nameOrChannels)` rejects them (#3084) — Node's validator
 /// only allows a string name or a channel-object map there.

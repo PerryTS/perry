@@ -197,7 +197,7 @@ fn json_construction_retaining_one_child_does_not_retain_its_batch() {
         );
         let root = scope.root_nanbox_u64(child.bits());
         // No root for the parent array or any sibling.
-        let trace = collect_minor_trace(GcTriggerKind::Direct);
+        collect_minor_trace(GcTriggerKind::Direct);
         assert!(
             crate::gc::kept_in_place(root.get_nanbox_u64(), child.bits()),
             "the retained child is reached"

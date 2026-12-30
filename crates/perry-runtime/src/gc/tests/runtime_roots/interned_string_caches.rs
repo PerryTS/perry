@@ -26,7 +26,6 @@
 //! reach from a `.ts` gap test.
 
 use super::*;
-use crate::StringHeader;
 
 /// Empties both caches on entry and on exit, so a test starts from cells it
 /// populated itself and a later test on this thread does not inherit a cell

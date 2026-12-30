@@ -51,7 +51,7 @@ fn holey_numeric_array_keeps_holes_fact_across_layout_operations() {
         assert_eq!(*slots.add(2), 42.5f64.to_bits());
     }
     js_shadow_slot_set(0, ptr_bits(arr as usize));
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    collect_minor_trace(GcTriggerKind::Direct);
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::array::ArrayHeader;
     assert!(
         crate::gc::kept_in_place(moved, arr),

@@ -92,38 +92,15 @@ pub extern "C" fn js_cjs_install(cache: f64, main: f64) -> f64 {
 }
 
 /// GC root scanner for [`CJS_MAIN_MODULE`]: a raw heap pointer cached outside
-/// any shadow frame, so a moving collection must mark and rewrite it like any
-/// other mutable root. Registered in `gc::gc_init` beside
+/// any shadow frame, so a collection must mark it like any other mutable
+/// root. Registered in `gc::gc_init` beside
 /// `scan_module_path_roots_mut`.
 pub fn scan_cjs_main_module_root_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     CJS_MAIN_MODULE.with(|slot| {
         if let Some(bits) = slot.borrow_mut().as_mut() {
-            let rewritten = visitor.visit_nanbox_u64_slot(bits);
-            // #10735: `visit_nanbox_u64_slot` returns true only when it
-            // actually rewrote the slot (the cached object moved this
-            // cycle). A diagnostic-only counter distinguishing "the
-            // placeholder happened never to move" from "it moved and the
-            // cache followed it" -- the load-bearing question for this
-            // holder's identity guarantee, not visible from the generic
-            // per-cycle counters.
-            if rewritten && crate::gc::diagnostic_hooks::enabled() {
-                CJS_MAIN_MODULE_REWRITES.with(|c| c.set(c.get() + 1));
-                eprintln!(
-                    "[cjs-main-module] rewritten: new_bits={:#018x} total_rewrites={}",
-                    *bits,
-                    CJS_MAIN_MODULE_REWRITES.with(std::cell::Cell::get)
-                );
-            }
+            visitor.visit_nanbox_u64_slot(bits);
         }
     });
-}
-
-crate::perry_thread_local! {
-    /// Diagnostic-only (`PERRY_GC_DIAG=1`) count of how many times
-    /// [`scan_cjs_main_module_root_mut`] actually rewrote the cached
-    /// placeholder's bits (i.e. the object moved while cached). Never
-    /// read for behaviour.
-    static CJS_MAIN_MODULE_REWRITES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -158,16 +135,10 @@ mod cjs_main_module_tests {
 
 /// Test-only accessors used from `gc::tests::cjs_main_module` (a sibling
 /// module tree that cannot see `cjs_main_module_tests`'s items, and needs
-/// its own file to reach the `CopyingNurseryTestGuard` apparatus a real
-/// forced-evacuation witness test requires -- see that file for why).
+/// its own file to reach `CopyingNurseryTestGuard` -- see that file for why).
 #[cfg(test)]
 pub(crate) fn test_cjs_main_module_bits() -> Option<u64> {
     CJS_MAIN_MODULE.with(|s| *s.borrow())
-}
-
-#[cfg(test)]
-pub(crate) fn test_cjs_main_module_rewrite_count() -> u64 {
-    CJS_MAIN_MODULE_REWRITES.with(std::cell::Cell::get)
 }
 
 fn null() -> f64 {

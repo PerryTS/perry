@@ -49,7 +49,7 @@ fn native_process_fixture() {
     input.read_to_end(&mut tail).unwrap();
     assert_eq!(tail, b"exit");
     // An LSP server exits 0 after `exit`; a passing libtest process would
-    // exit `TEST_PASSED`.
+    // exit 50 (`TR_OK`).
     std::process::exit(0);
 }
 

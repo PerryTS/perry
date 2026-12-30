@@ -5,8 +5,7 @@
 //! where the caller's buffer says it was.
 //!
 //! Each case arms the named collection point after the birth, then checks the
-//! constructor received the post-collection address. The sabotage run turns
-//! the entry's root view back into the raw buffer: it must be wrong.
+//! constructor received the argument and that the collection reached it.
 
 use super::*;
 use crate::gc::RuntimeHandleScope;
@@ -46,7 +45,7 @@ fn heap_string(bytes: &[u8]) -> f64 {
 
 /// `construct(args)` with a collection point armed at `site`: the bits the
 /// constructor got for its first argument, and that argument's bits after.
-fn run(site: &'static str, sabotage: bool, construct: impl Fn(&[f64])) -> (Vec<u64>, u64) {
+fn run(site: &'static str, construct: impl Fn(&[f64])) -> (Vec<u64>, u64) {
     let _gc = moving_gc();
     // No handle of this test holds the string: during the call the argument
     // buffer is its only name, so whatever root the construct path makes for
@@ -56,11 +55,7 @@ fn run(site: &'static str, sabotage: bool, construct: impl Fn(&[f64])) -> (Vec<u
     let args = [f64::from_bits(before), 7.0];
     let _ = seen();
     crate::gc::arm_collection_point(site);
-    {
-        #[cfg(target_arch = "wasm32")]
-        let _raw = sabotage.then(crate::gc::RawArgsSabotage::on);
-        construct(&args);
-    }
+    construct(&args);
     let after = before;
     assert!(
         crate::gc::kept_in_place(after, before),
@@ -70,7 +65,7 @@ fn run(site: &'static str, sabotage: bool, construct: impl Fn(&[f64])) -> (Vec<u
 }
 
 fn check(site: &'static str, construct: impl Fn(&[f64])) {
-    let (got, now) = run(site, false, &construct);
+    let (got, now) = run(site, &construct);
     assert_eq!(got, vec![now, 7.0f64.to_bits()], "{site}");
 }
 

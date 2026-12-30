@@ -54,24 +54,24 @@ pub(crate) fn old_sweep_protection_mode() -> FromSpaceProtection {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, perry_gc_instruments))]
 thread_local! {
     static MODE_OVERRIDE: std::cell::Cell<Option<FromSpaceProtection>> =
         const { std::cell::Cell::new(None) };
 }
 
 /// RAII test override for the mode, thread-local like the from-space one.
-#[cfg(test)]
+#[cfg(all(test, perry_gc_instruments))]
 pub(crate) struct OldSweepProtectionGuard(Option<FromSpaceProtection>);
 
-#[cfg(test)]
+#[cfg(all(test, perry_gc_instruments))]
 impl OldSweepProtectionGuard {
     pub(crate) fn set(mode: FromSpaceProtection) -> Self {
         Self(MODE_OVERRIDE.with(|cell| cell.replace(Some(mode))))
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, perry_gc_instruments))]
 impl Drop for OldSweepProtectionGuard {
     fn drop(&mut self) {
         MODE_OVERRIDE.with(|cell| cell.set(self.0));
@@ -309,7 +309,7 @@ fn registers(_ctx: *mut libc::c_void) -> Vec<(&'static str, usize)> {
 }
 
 /// `(objects retired, bytes protected)` since process start.
-#[cfg(test)]
+#[cfg(all(test, perry_gc_instruments))]
 pub(crate) fn old_sweep_quarantine_stats() -> (u64, u64) {
     (
         SPANS_RETIRED.load(Ordering::Relaxed),
@@ -330,6 +330,38 @@ mod tests {
             sweep_seq: 1,
             budgeted: false,
         }
+    }
+
+    #[test]
+    fn protection_knob_parses_off_poison_and_protect() {
+        // OFF is the default and every unrecognised spelling: a typo must not
+        // silently enable an instrument that never reuses swept memory.
+        for raw in [
+            None,
+            Some("0"),
+            Some("off"),
+            Some("false"),
+            Some("yes"),
+            Some(""),
+        ] {
+            assert_eq!(
+                parse_protection_mode(raw),
+                FromSpaceProtection::Off,
+                "{raw:?} must leave the protection off"
+            );
+        }
+        for raw in ["1", "on", "true"] {
+            assert_eq!(
+                parse_protection_mode(Some(raw)),
+                FromSpaceProtection::ProtectPages,
+                "{raw} must select mprotect + poison"
+            );
+        }
+        assert_eq!(
+            parse_protection_mode(Some("poison")),
+            FromSpaceProtection::PoisonOnly,
+            "`poison` must select the no-mprotect fallback"
+        );
     }
 
     #[cfg(target_pointer_width = "64")]
@@ -366,6 +398,7 @@ pub(crate) enum FromSpaceProtection {
     /// Knob unset or explicitly off — the ordinary reset path runs.
     Off,
     /// Poison the retired bytes, do not change page protection.
+    #[cfg(any(test, perry_gc_instruments))]
     PoisonOnly,
     /// Poison, then `mprotect(PROT_NONE)` the page-aligned interior.
     ProtectPages,
@@ -374,6 +407,7 @@ pub(crate) enum FromSpaceProtection {
 /// Pure knob parse, so the mapping is testable without mutating process
 /// environment (the live reader caches in a `OnceLock`, as every other GC knob
 /// does, and a cached knob cannot be re-read by a later test).
+#[cfg(any(test, perry_gc_instruments))]
 pub(crate) fn parse_protection_mode(raw: Option<&str>) -> FromSpaceProtection {
     match raw {
         Some("1") | Some("on") | Some("true") => FromSpaceProtection::ProtectPages,

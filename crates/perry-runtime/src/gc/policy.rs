@@ -25,12 +25,7 @@ pub use budgeted::{
     js_gc_step_work_units,
 };
 #[cfg(test)]
-pub(in crate::gc) use budgeted::{
-    budgeted_test, test_assist_step, test_automatic_work_units_ceiling, test_charge_pacer,
-    test_full_reading_parts, test_mature_reading, test_open_escalated_full, test_open_full_assists,
-    test_open_full_goal, test_open_full_pacer, test_open_full_remaining,
-    test_open_old_full_at_safepoint, test_set_full_bytes_per_work_unit,
-};
+pub(in crate::gc) use budgeted::{budgeted_test, test_open_escalated_full};
 pub(crate) use budgeted::{
     gc_boundary_safepoint_poll, gc_budgeted_cycle_active, gc_runtime_safepoint_poll,
     open_full_assist_quantum,
@@ -66,8 +61,8 @@ mod knobs;
 pub(crate) use knobs::moving_loop_polls_enabled_from_env;
 #[cfg(test)]
 pub(in crate::gc) use knobs::{
-    LegacyGcPacingGuard, MovingLoopPollsGuard, TestGcTraceCaptureGuard,
-    force_alloc_point_minor_pacing, force_legacy_gc_pacing, force_moving_gc_pacing,
+    LegacyGcPacingGuard, TestGcTraceCaptureGuard, force_alloc_point_minor_pacing,
+    force_legacy_gc_pacing, force_moving_gc_pacing,
 };
 pub(crate) use knobs::{
     gc_incremental_enabled, gc_moving_loop_polls_enabled, gc_moving_safepoint_enabled,
@@ -188,9 +183,7 @@ pub(in crate::gc) use safepoint::{
     GC_MOVING_DEFER_SLACK_BYTES, contract_scan_heal_guard, moving_defer_within_slack,
 };
 #[cfg(test)]
-pub(in crate::gc) use safepoint::{
-    SafepointOnlyContract, safepoint_only_contract_from_value, test_safepoint_moving_minor_with,
-};
+pub(in crate::gc) use safepoint::{SafepointOnlyContract, safepoint_only_contract_from_value};
 pub(crate) use safepoint::{
     arm_precise_safepoint, compiled_allocation_point, evaluate_at_external_birth,
     external_birth_point, foreign_release_point_is_free, gc_safepoint_moving_minor,
@@ -1100,19 +1093,6 @@ fn open_cycle_assist() {
     let _ =
         gc_mutator_assist_step_work_units_inner_with_progress(units, GcProgressKind::MutatorAssist);
     probe.end(units, super::diag_sites::ChargeKind::Assist);
-}
-
-/// R-ASSIST-QUANTUM: the nursery bump crossed the open full's quantum
-/// (`open_full_assist_quantum`) with room left in its block. The allocation
-/// pays the full as `gc_check_trigger` pays it at a block refill: the limit
-/// ask, then one slice of at most the ceiling `C`. Nothing else
-/// (no minor, no trigger evaluation): the block still has room.
-#[cold]
-#[inline(never)]
-pub(crate) fn gc_assist_quantum_trip() {
-    if gc_budgeted_full_cycle_active() && allocation_point_may_collect() {
-        open_cycle_assist();
-    }
 }
 
 /// Debt-proportional assist pacing (#6180 Stage 2, measured 2026-07-10).

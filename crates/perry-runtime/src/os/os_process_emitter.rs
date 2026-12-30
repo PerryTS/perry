@@ -784,19 +784,6 @@ pub(crate) fn test_seed_process_event_listener_root(
     });
 }
 
-#[cfg(test)]
-pub(crate) fn test_process_event_listener_root_snapshot() -> usize {
-    PROCESS_EMITTER.with(|emitter| {
-        emitter
-            .borrow()
-            .events
-            .get("__test__")
-            .and_then(|listeners| listeners.first())
-            .map(|listener| listener.callback as usize)
-            .unwrap_or(0)
-    })
-}
-
 pub(crate) fn has_uncaught_capture() -> bool {
     PROCESS_EMITTER.with(|emitter| !emitter.borrow().capture.is_null())
 }

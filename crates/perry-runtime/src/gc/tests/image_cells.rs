@@ -1639,16 +1639,5 @@ fn a_heal_into_an_image_holder_survives_every_collector() {
 // A worker never reaches a program cell
 // ---------------------------------------------------------------------------
 
-/// Does `bits` (a tagged pointer or a raw word) name a program cell address?
-fn names_program_image(bits: u64) -> bool {
-    let addr = if bits >> 48 == 0 {
-        bits
-    } else {
-        bits & POINTER_MASK
-    } as usize;
-    let (start, end) = crate::value::addr_class::program_image::bounds();
-    addr >= start && addr < end
-}
-
 #[path = "image_cells_program.rs"]
 mod program_cells;

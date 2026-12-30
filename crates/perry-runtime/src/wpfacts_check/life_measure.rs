@@ -949,11 +949,11 @@ pub extern "C" fn perry_life_loop(id: i64, fp: usize) {
 /// frame, so the frame pointer alone cannot tell these apart).
 #[unsafe(no_mangle)]
 #[inline(never)]
-pub extern "C" fn perry_life_catch(depth: i64, fp: usize) {
+pub extern "C" fn perry_life_catch(depth: i64, _fp: usize) {
     let loops = (depth as u64 >> 32) as usize;
     let depth = (depth as u64 & 0xFFFF_FFFF) as usize;
     if super::life_regions::on() {
-        super::life_regions::catch(depth, loops, fp);
+        super::life_regions::catch(depth, loops);
     }
     while table(|t| t.measure.acts.len() > depth) == Some(true) {
         let _ = table(|t| late(t, 2));

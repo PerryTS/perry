@@ -143,6 +143,7 @@ fn the_word_check_refuses_a_short_or_undefined_filled_object() {
 }
 
 /// An object with the fewest inline slots there are, all holes.
+#[cfg(debug_assertions)]
 unsafe fn short_object() -> *mut ObjectHeader {
     let obj = crate::object::js_object_alloc(0, 0);
     let fields = crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj)) as *mut u64;

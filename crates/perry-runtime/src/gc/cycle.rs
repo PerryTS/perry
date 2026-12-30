@@ -856,11 +856,6 @@ impl GcCycleState {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn full_mark_remembered_for_tests(&self) -> Option<&StickyRememberedSet> {
-        self.live_old_to_young_sticky.as_ref()
-    }
-
     pub(super) fn phase(&self) -> GcCyclePhase {
         self.phase
     }
@@ -1592,6 +1587,7 @@ impl GcCycleState {
             self.counts.rem_slots = young.remset_len as u64;
         }
 
+        #[cfg(any(test, perry_diagnostics))]
         if self.minor.is_some() {
             if let Some(trace) = self.trace.as_mut().filter(|_| DIAGNOSTICS) {
                 trace.evacuation.retained_forwarded_stub_objects =

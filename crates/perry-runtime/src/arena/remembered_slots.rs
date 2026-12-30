@@ -423,6 +423,7 @@ pub(crate) fn remembered_slot_record(slot: usize) -> bool {
 }
 
 /// Is `slot` recorded? (Verifier and tests.)
+#[cfg(any(test, debug_assertions))]
 pub(crate) fn remembered_slot_is_set(slot: usize) -> bool {
     remembered_bits_for_old(slot).is_some_and(|bits| unsafe { bits.test(slot) })
 }
@@ -654,10 +655,6 @@ pub(crate) mod sabotage {
     pub(crate) const PROMOTE: u16 = 8;
     /// The clear of a dead old object's bits (`gc::oldgen::retire_dead_old_arena_header`).
     pub(crate) const DEATH: u16 = 16;
-    /// Not a bit producer: the copying minor's remembered walk drains its
-    /// grey list after every slot instead of once after the walk
-    /// (R-WALK-ONE-DRAIN, `gc::copying::run_copied_minor_attempt`).
-    pub(crate) const WALK_DRAIN: u16 = 32;
     /// Not a bit producer: a birth that cannot collect takes new memory even
     /// when a collection may be owed (`arena::allocators::no_collect_declines`).
     pub(crate) const NO_COLLECT_DECLINES: u16 = 64;

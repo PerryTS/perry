@@ -55,7 +55,7 @@ fn shift_queue_old_destination_remembers_young_edges_across_growth_and_refill() 
     let arr = unsafe { age_young_large(array::js_array_alloc(capacity)) };
     js_shadow_slot_set(0, ptr_bits(arr as usize));
     let mut current = arr;
-    for cycle in 0..3 {
+    for _ in 0..3 {
         for _ in 0..capacity {
             let child = young_leaf();
             current = array::js_array_push_f64(current, f64::from_bits(ptr_bits(child)));

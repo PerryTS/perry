@@ -227,12 +227,12 @@ fn loaded_sections_named(wanted: &'static [u8]) -> Result<Vec<&'static [u8]>, St
     }
     unsafe extern "C" {
         fn dl_iterate_phdr(
-            callback: unsafe extern "C" fn(*mut DlPhdrInfo, usize, *mut c_void) -> i32,
+            callback: unsafe extern "C" fn(*mut c_void, usize, *mut c_void) -> i32,
             data: *mut c_void,
         ) -> i32;
     }
-    unsafe extern "C" fn collect(info: *mut DlPhdrInfo, _size: usize, data: *mut c_void) -> i32 {
-        let Some(info) = info.as_ref() else {
+    unsafe extern "C" fn collect(info: *mut c_void, _size: usize, data: *mut c_void) -> i32 {
+        let Some(info) = info.cast::<DlPhdrInfo>().as_ref() else {
             return 0;
         };
         let image_name = if info.dlpi_name.is_null() {

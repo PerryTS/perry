@@ -502,9 +502,6 @@ thread_local! {
     /// promotion age. This is thread-local for the same reason as the adaptive
     /// state: runtime tests share one process and may run on different threads.
     static TENURING_SURVIVALS_TEST_OVERRIDE: Cell<Option<u8>> = const { Cell::new(None) };
-    /// Scoped occupancy-ceiling override, the test form of
-    /// `PERRY_GC_TENURING_SURVIVALS_MAX`.
-    static OCCUPANCY_MAX_TEST_OVERRIDE: Cell<Option<u8>> = const { Cell::new(None) };
 }
 
 /// Pin the promotion age for a threshold-sensitive test on this thread.
@@ -536,10 +533,6 @@ impl Drop for TenuringSurvivalsTestGuard {
 /// occupancy rule only: the survival-rate lock, the sweep seed and the unlock
 /// step are unaffected.
 fn occupancy_max_survivals() -> u8 {
-    #[cfg(test)]
-    if let Some(forced) = OCCUPANCY_MAX_TEST_OVERRIDE.with(Cell::get) {
-        return forced;
-    }
     use std::sync::OnceLock;
     static CEILING: OnceLock<u8> = OnceLock::new();
     *crate::once_init::get_or_init(&CEILING, || {
@@ -563,25 +556,6 @@ fn occupancy_max_survivals() -> u8 {
 #[inline]
 fn clamped_occupancy_max(max: u8) -> u8 {
     max.clamp(OCCUPANCY_MIN_SURVIVALS, GC_TENURING_SURVIVALS_MAX)
-}
-
-/// Set the occupancy ceiling for a test on this thread (the test form of
-/// `PERRY_GC_TENURING_SURVIVALS_MAX`, same clamp). Restores on drop.
-#[cfg(test)]
-pub(super) fn set_occupancy_max_for_test(max: u8) -> OccupancyMaxTestGuard {
-    OccupancyMaxTestGuard(
-        OCCUPANCY_MAX_TEST_OVERRIDE.with(|cell| cell.replace(Some(clamped_occupancy_max(max)))),
-    )
-}
-
-#[cfg(test)]
-pub(super) struct OccupancyMaxTestGuard(Option<u8>);
-
-#[cfg(test)]
-impl Drop for OccupancyMaxTestGuard {
-    fn drop(&mut self) {
-        OCCUPANCY_MAX_TEST_OVERRIDE.with(|cell| cell.set(self.0));
-    }
 }
 
 /// The effective scavenge nursery cap: the configured base

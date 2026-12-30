@@ -8,7 +8,6 @@
 //! runs a copying minor on every invocation — and asserts the loop observes
 //! the relocated receiver and still assembles the correct result.
 
-use super::super::super::*;
 use super::super::support::*;
 
 extern "C" fn collect_then_double(

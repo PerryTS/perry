@@ -1,4 +1,3 @@
-mod adaptive_tenuring;
 mod all_pointer_elements_7469;
 mod constructor_identity;
 mod deferred_finalize_7635;
@@ -12,8 +11,6 @@ mod regexp_matcher_edge;
 mod shift_queue;
 mod splice_unshift;
 mod survival_and_malloc;
-mod verify_malloc_borrow;
-mod verify_parent_context;
 mod weak_holder_registry;
 mod weak_semantics;
 mod weakmap_index;
@@ -43,18 +40,6 @@ static TEST_NO_CAPTURE_SINGLETON_INFO: crate::closure::JsFunctionInfo =
 /// parent promotes it with `promote_young_large`.
 const OLD_BORN_ELEMENTS: u32 =
     (crate::gc::LARGE_POINTER_BEARING_OBJECT_THRESHOLD_BYTES / 8) as u32 + 64;
-
-fn deactivate_malloc_registry_for_tests() {
-    MALLOC_STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        s.set.clear();
-        s.registry_state = MallocRegistryState::Inactive;
-    });
-}
-
-fn malloc_registry_active_for_tests() -> bool {
-    MALLOC_STATE.with(|s| s.borrow().malloc_registry_available())
-}
 
 #[derive(Default)]
 struct TestFfiMutableRootSlots {
@@ -833,7 +818,6 @@ fn large_object_array_literal_direct_store_keeps_young_child_alive_and_excludes_
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let arr = unsafe { age_young_large(crate::array::js_array_alloc_literal(OLD_BORN_ELEMENTS)) };
     let child = young_leaf();
-    let child_total = unsafe { (*header_from_user_ptr(child as *const u8)).size as usize };
     let parent_total = unsafe { (*header_from_user_ptr(arr as *const u8)).size as usize };
 
     assert!(crate::arena::pointer_in_old_gen(arr as usize));
@@ -873,7 +857,6 @@ fn large_object_inline_push_store_keeps_young_child_alive_and_excludes_parent() 
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let arr = unsafe { age_young_large(crate::array::js_array_alloc(OLD_BORN_ELEMENTS)) };
     let child = young_leaf();
-    let child_total = unsafe { (*header_from_user_ptr(child as *const u8)).size as usize };
     let parent_total = unsafe { (*header_from_user_ptr(arr as *const u8)).size as usize };
 
     assert!(crate::arena::pointer_in_old_gen(arr as usize));
@@ -922,7 +905,6 @@ fn large_object_clone_direct_copy_keeps_young_child_alive_and_is_promoted_in_pla
     let _guard = CopyingNurseryTestGuard::new(1);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let child = young_leaf();
-    let child_total = unsafe { (*header_from_user_ptr(child as *const u8)).size as usize };
     let src = crate::object::js_object_alloc(0, 1);
     crate::object::js_object_set_field(src, 0, crate::value::JSValue::from_bits(ptr_bits(child)));
 
@@ -991,7 +973,6 @@ fn malloc_backed_large_closure_capture_in_old_container_survives_copied_minor() 
     let _guard = CopyingNurseryTestGuard::new(1);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let child = young_leaf();
-    let child_total = unsafe { (*header_from_user_ptr(child as *const u8)).size as usize };
     let max_managed_captures = (LARGE_OBJECT_THRESHOLD_BYTES
         - GC_HEADER_SIZE
         - std::mem::size_of::<crate::closure::ClosureHeader>())

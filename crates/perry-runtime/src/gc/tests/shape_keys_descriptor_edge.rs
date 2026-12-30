@@ -326,7 +326,7 @@ fn a_keys_array_whose_last_carrier_died_is_still_reclaimed() {
     // yes once the asker roots it).
     js_shadow_slot_set(0, crate::value::TAG_UNDEFINED);
     js_shadow_slot_set(1, ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    collect_minor_trace(GcTriggerKind::Direct);
 
     assert!(
         shapes::shape_is_retired(shape_id),
@@ -688,7 +688,7 @@ fn canonical_prefix_and_full_list_survive_element_rewrites() {
     let first_before = full
         .with_const_ptr(|a| crate::array::js_array_get(a, 0))
         .bits();
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    collect_minor_trace(GcTriggerKind::Direct);
     let first_after = full
         .with_const_ptr(|a| crate::array::js_array_get(a, 0))
         .bits();

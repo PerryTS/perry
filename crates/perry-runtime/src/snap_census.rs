@@ -429,17 +429,6 @@ pub(crate) fn census_live(header: *const u8, obj_type: u8, size: usize) {
     let _ = (header, obj_type, size);
 }
 
-/// An arena bump handed out `[ptr, ptr + size)`.
-#[inline(always)]
-pub(crate) fn birth(ptr: *mut u8, size: usize) {
-    #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
-    if runner::on() {
-        runner::birth(ptr as usize, size);
-    }
-    #[cfg(not(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")))]
-    let _ = (ptr, size);
-}
-
 /// A born object was cut to `new_total` bytes in place (its tail became a
 /// dead header): the census records the new size. Empty in default archives.
 #[inline(always)]

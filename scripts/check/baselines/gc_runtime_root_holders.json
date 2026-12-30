@@ -368,28 +368,28 @@
         },
         "sources": {
           "crates/perry-runtime/src/gc/census.rs": "53d969e7ede4f54bfcac659694058af722c51b623eddf1313e24d85ac96c6140",
-          "crates/perry-runtime/src/gc/cycle.rs": "1435e8407c2d7f3c8fbee222aeb054d018484b7d5af8d50876afaa65cc3f5bcb",
-          "crates/perry-runtime/src/gc/barrier/mod.rs": "bb0d4446cac3efae22d984bf70eb56cfbe1556d5bab07a566333b97cb481e261",
+          "crates/perry-runtime/src/gc/cycle.rs": "e270f39ef686695eb3471873d78c9c1e7da924a0e53f1b54a57e12186a1be9a3",
+          "crates/perry-runtime/src/gc/barrier/mod.rs": "cde3d622e6e922e0d422b52ed133f0dfa2b25526ad8c7a1fc9439b2b53d1a74b",
           "crates/perry-runtime/src/arena/inline.rs": "66e71db0dd43b383ac46e964c7b663e7290c16ee95be83ff6216ce9c9e729a5b",
-          "crates/perry-runtime/src/gc/mod.rs": "3e08e7c6162de0be2b59ee95c04a810889bdcf4f590d5f1161a189b5f52580c6",
-          "crates/perry-runtime/src/gc/policy.rs": "da49ed681b07ea38cb72f9f69f433c1e41f2979903424b3f0e4171bbefba2ef8",
+          "crates/perry-runtime/src/gc/mod.rs": "62db0e32e915c555e9efe9929c97ac794d5fd9b3c9493ddde39dee7d98cf2974",
+          "crates/perry-runtime/src/gc/policy.rs": "23925716c2c918e9b44580153a258e33db636d60b0eab7eec34d0c25a577fb59",
           "crates/perry-runtime/src/gc/progress.rs": "86bc0c34efbf65208602437f2a327a2f8355b1de9c14c03897dd57cf44395354",
-          "crates/perry-runtime/src/gc/allocation_pacing.rs": "794a59c6c233cfcefa0316c3b330365ad902695f3543b143be7d6ae633a49651",
+          "crates/perry-runtime/src/gc/allocation_pacing.rs": "6f75a962ee695fc8fb9c21eb8449d731db1fb68620971d134b50e04a4339848d",
           "crates/perry-runtime/src/gc/ephemeron.rs": "dc79262faad8ad0ab3932ee9ba4664ebfe04103ad8d1df367ad2470c4cbde96f",
           "crates/perry-runtime/src/gc/cycle/weak_ephemerons.rs": "3e745077d48847cee3a8ae8cb362408dcf1597b29667ab465ed6f353a631e364",
           "crates/perry-runtime/src/gc/verify_honest.rs": "114284196edefe0a5ff627faa61bb269f4e430b16dc38d6951062abc524b0ddd",
-          "crates/perry-runtime/src/gc/policy/budgeted.rs": "3564b385bb75c9f86903bfe14a46b3d19ad70a95bc590694d9a0201fd179022b",
-          "crates/perry-runtime/src/gc/policy/due_trigger.rs": "05308eadb9be6e067c552f129d83487e1316e9f429e24a3da54c408b5140a123",
-          "crates/perry-runtime/src/gc/policy/external_side.rs": "784d0f573bae36304f655819f1ec28b985c7492309795efb8bb8dc163a20134a",
-          "crates/perry-runtime/src/gc/policy/knobs.rs": "8cede2af42671cf307dcad4561c3424e1428b42346803ee1424b78702029a2ee",
+          "crates/perry-runtime/src/gc/policy/budgeted.rs": "41dd927b16c79ad5feb15514dc9561841f355261cbd8e4c97e8cfda8ab930eb1",
+          "crates/perry-runtime/src/gc/policy/due_trigger.rs": "41700752ecf3d7f119af66ca428b16d9571990d91e35cf2829d951b3d5a0740f",
+          "crates/perry-runtime/src/gc/policy/external_side.rs": "526f2f74b943b8847a43cd949fb1d86d2e86650e009464fa12d1085235909eb2",
+          "crates/perry-runtime/src/gc/policy/knobs.rs": "bfc8333d3978952aa3c13dbd9c2c6814895529550a33d5f8e1718277577e3997",
           "crates/perry-runtime/src/gc/policy/major_pacing.rs": "93a6f82cee5b0cd5110a7b5c3fa8adf39d3c0aefdfa148dc88c4cd635b4da989",
           "crates/perry-runtime/src/gc/policy/malloc_trigger.rs": "79ee99449f943d4772a6de0d2ef32f52a6d09cb75b75f34d70dac5a3389329c6",
           "crates/perry-runtime/src/gc/policy/manual_collect.rs": "616396a027d5dd3561f317b0a887ea40cf97bc128e93646995ef755cb10efb58",
           "crates/perry-runtime/src/gc/policy/nursery_cap.rs": "1a8675ed1b246d2c0d789b09b91a056b0d3a744df7dc9e597694a2fae16114d3",
-          "crates/perry-runtime/src/gc/policy/old_reclaim.rs": "ba2627258b87f66cd1d9c07ea41a7276094151d8e13076cdc02983f1ed0f7727",
+          "crates/perry-runtime/src/gc/policy/old_reclaim.rs": "9bc2ff2c1f6be4cf69974a3e3993e9ba7ec976a7eb536c9407962e30e2578c62",
           "crates/perry-runtime/src/gc/policy/parse_pressure.rs": "72fa375ca3d3ce63f013fa2398e4ab9953abaaddd4688de067492baef86c2f65",
           "crates/perry-runtime/src/gc/policy/rebaseline.rs": "b48043a7d9ba93ac0ca17dc83444356a2bd8f8810d456e03c182c739ddadfdff",
-          "crates/perry-runtime/src/gc/policy/safepoint.rs": "c00259aa6521823aa76c952912528948db617e3b0b4ddd3bb042004ffd511dec",
+          "crates/perry-runtime/src/gc/policy/safepoint.rs": "f113f33d3c14a02645325d537e82612dd71a946e3aa11548c097a333eee38f2b",
           "crates/perry-runtime/src/gc/policy/suppress.rs": "65fb7adcb021411e4fdcf8c4c3bf041d538c525ca58871d49aaf1d22b17f0aaf"
         }
       }
@@ -1585,7 +1585,7 @@
         "crates/perry-runtime/src/string/intern.rs": "42cd61c909b014033b993d846de30e1713d7e6fca0b0be5c166105a680595a62",
         "crates/perry-runtime/src/gc/heap_generation.rs": "2bd196f702290bba0db7400650d53ec09594c8c26c3ecbe925757b42172a6534",
         "crates/perry-runtime/src/string/concat.rs": "f70dfe411b277b0ed40daddff06412877a6318a3e44b51ae3148d90395a6c6b6",
-        "crates/perry-runtime/src/gc/malloc.rs": "0f8dff6b0a340fbe3e67cc06ecbcbde331d601f7a642fbac05f865f385e7d7b7"
+        "crates/perry-runtime/src/gc/malloc.rs": "d673e63e61df72eddcec23d332a2b798b5eab02c8bbf33eb642bbbe4eab651bb"
       }
     },
     {
@@ -2175,13 +2175,13 @@
           "function": "gc_drain_active_budgeted_cycle"
         },
         "sources": {
-          "crates/perry-runtime/src/gc/barrier/satb.rs": "9be247601bc527f58c2c1aa4e208c8cfb8ddcd8dca80ed46af0158b5d058c448",
-          "crates/perry-runtime/src/gc/barrier/mod.rs": "bb0d4446cac3efae22d984bf70eb56cfbe1556d5bab07a566333b97cb481e261",
-          "crates/perry-runtime/src/gc/policy/budgeted.rs": "3564b385bb75c9f86903bfe14a46b3d19ad70a95bc590694d9a0201fd179022b",
-          "crates/perry-runtime/src/gc/mod.rs": "3e08e7c6162de0be2b59ee95c04a810889bdcf4f590d5f1161a189b5f52580c6",
+          "crates/perry-runtime/src/gc/barrier/satb.rs": "4e2163b9ca1a440bad21a9e9138330598f7133de3a97367dd57d018afade5016",
+          "crates/perry-runtime/src/gc/barrier/mod.rs": "cde3d622e6e922e0d422b52ed133f0dfa2b25526ad8c7a1fc9439b2b53d1a74b",
+          "crates/perry-runtime/src/gc/policy/budgeted.rs": "41dd927b16c79ad5feb15514dc9561841f355261cbd8e4c97e8cfda8ab930eb1",
+          "crates/perry-runtime/src/gc/mod.rs": "62db0e32e915c555e9efe9929c97ac794d5fd9b3c9493ddde39dee7d98cf2974",
           "crates/perry-runtime/src/gc/minor_in_cycle.rs": "d40fc4168936cd630ca0048e090451277908d1a6ded22d9238d849b717684eb5",
-          "crates/perry-runtime/src/gc/pheap_cycle.rs": "870d237138ad03fc9205082a2309a84c36e820d114236a3f67156f1b9dfeddbe",
-          "crates/perry-runtime/src/pheap/cmark.rs": "af05c5172773d3761a3707809a86a30777e07d0783fbf11300c4c9a654d70f67"
+          "crates/perry-runtime/src/gc/pheap_cycle.rs": "6e08101ac818af966479259f2e9f3529ac3cf63e6fae0fa6329d929a6d4aa871",
+          "crates/perry-runtime/src/pheap/cmark.rs": "48aae8cec0062fd618be1df0a9fe23c12c429e8e8cda377300ef6989cd945530"
         }
       }
     },
@@ -2262,6 +2262,18 @@
       "name": "PROCESS_DIR",
       "verdict": "not_a_gc_pointer",
       "why": "Directory generation and owned filesystem path."
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/policy.rs",
+      "name": "GC_UNSWEPT_POST_BYTES",
+      "verdict": "not_a_gc_pointer",
+      "why": "A byte count: what the last cycle left unswept. Never an address."
+    },
+    {
+      "file": "crates/perry-runtime/src/alloc_census.rs",
+      "name": "CREDIT",
+      "verdict": "not_a_gc_pointer",
+      "why": "Bytes left before the next allocation sample (i64). Never an address."
     },
     {
       "file": "crates/perry-runtime/src/alloc_census.rs",

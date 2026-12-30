@@ -1,5 +1,5 @@
 use super::super::allocation_pacing::{
-    burst_boundary, due, finish_full, note_allocation, test_burst_debt, test_debt,
+    burst_boundary, due, finish_full, note_allocation, test_debt,
 };
 use super::super::*;
 use super::support::*;
@@ -296,12 +296,22 @@ fn a_burst_boundary_arms_the_poll_only_where_loops_poll() {
     }
 }
 
+/// `bytes` born in the page heap, uncharged until a sample. Not a buffer: above
+/// `BYTES_INLINE_MAX` its bytes are a native backing, charged at its birth.
+fn bear(bytes: usize) {
+    std::hint::black_box(crate::arena::arena_alloc_gc_old(
+        bytes,
+        8,
+        crate::gc::GC_TYPE_STRING,
+    ));
+}
+
 /// 2 MiB born since the last sample, more than one batch of debt.
-fn owe_an_unsampled_batch() -> usize {
+fn owe_an_unsampled_batch() {
     super::super::allocation_pacing::checkpoint();
-    let published = test_debt().0;
-    std::hint::black_box(crate::buffer::buffer_alloc(2 << 20));
-    published
+    bear(2 << 20);
+    let left = super::super::allocation_pacing::test_unpublished();
+    assert!(left >= 2 << 20, "only {left} bytes wait for a sample");
 }
 
 /// The question off a boundary samples once a batch may be owed, and not
@@ -310,13 +320,40 @@ fn owe_an_unsampled_batch() -> usize {
 fn an_unsampled_batch_is_published_by_the_question() {
     let _guard = CopyingNurseryTestGuard::new(0);
     crate::pheap::test_verify_pacing(false);
-    let before = owe_an_unsampled_batch();
+    owe_an_unsampled_batch();
     assert!(!super::super::allocation_pacing::due(0, false));
-    assert!(test_debt().0 >= before + (2 << 20));
+    // Read without a sample: the question itself published the batch.
+    assert_eq!(super::super::allocation_pacing::test_unpublished(), 0);
     let before = test_debt().0;
-    std::hint::black_box(crate::buffer::buffer_alloc(8 << 10));
+    bear(8 << 10);
     assert!(!super::super::allocation_pacing::due(0, false));
+    let left = super::super::allocation_pacing::test_unpublished();
+    assert!(
+        (8 << 10..1 << 20).contains(&left),
+        "{left} bytes unpublished"
+    );
     assert!(test_debt().0 >= before + (8 << 10));
+}
+
+/// External bytes publish debt between the questions and leave the unsampled
+/// births out. What they leave out stays below one batch however often it
+/// happens, and the births do get charged.
+#[test]
+fn external_debt_does_not_hide_births_without_bound() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    super::super::allocation_pacing::checkpoint();
+    let first = crate::arena::allocation_totals().0;
+    let mut most = 0;
+    for _ in 0..64 {
+        bear(100 << 10);
+        super::super::allocation_pacing::note_allocation(1 << 20, false);
+        super::super::allocation_pacing::due(0, false);
+        let left = super::super::allocation_pacing::test_unpublished();
+        assert!(left < 1 << 20, "{left} bytes are missing from the debt");
+        most = most.max(left);
+    }
+    assert!(crate::arena::allocation_totals().0 - first >= 6 << 20);
+    assert!(most > 0, "no question left a birth out: nothing was tested");
 }
 
 /// Sabotage: a bound that reads no birth leaves out a sample that publishes.

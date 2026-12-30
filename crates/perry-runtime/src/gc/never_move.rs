@@ -129,9 +129,6 @@ pub(crate) mod sabotage {
         SKIP_RETIRE_PIN.with(Cell::get)
     }
 
-    pub(crate) fn evacuation_ignores_never_move() -> bool {
-        EVACUATE_NEVER_MOVE.with(Cell::get)
-    }
     pub(crate) fn aging_ignores_never_move() -> bool {
         AGE_NEVER_MOVE.with(Cell::get)
     }

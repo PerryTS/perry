@@ -881,15 +881,6 @@ pub(crate) fn test_seed_parse_roots(value: f64, key_ptr: *const StringHeader) {
 }
 
 #[cfg(test)]
-pub(crate) fn test_seed_parse_key_ring(key_ptr: *const StringHeader) {
-    PARSE_KEY_RING.with(|ring| {
-        let mut ring = ring.borrow_mut();
-        ring.fill(std::ptr::null());
-        ring[0] = key_ptr;
-    });
-}
-
-#[cfg(test)]
 pub(crate) fn test_parse_key_ring_snapshot() -> Vec<usize> {
     PARSE_KEY_RING.with(|ring| {
         ring.borrow()
@@ -940,20 +931,6 @@ pub(crate) fn test_clear_parse_roots() {
     // behind by an earlier test on this thread would hand the next test's
     // collector a pointer into an arena that no longer exists.
     clear_shape_cache();
-}
-
-#[cfg(test)]
-pub(crate) fn test_parse_roots_snapshot() -> (u64, usize) {
-    let value_bits =
-        PARSE_ROOTS.with(|r| r.borrow().first().copied().map(f64::to_bits).unwrap_or(0));
-    let key_ptr = PARSE_KEY_CACHE.with(|c| {
-        c.borrow()
-            .get(b"test".as_slice())
-            .copied()
-            .map(|ptr| ptr as usize)
-            .unwrap_or(0)
-    });
-    (value_bits, key_ptr)
 }
 
 // ─── Zero-copy string access + tag/pointer helpers ───────────────────────────

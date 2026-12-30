@@ -51,14 +51,6 @@ fn end_old() {
     remembered_set_clear();
 }
 
-fn sweep_step(sweep: &mut IncrementalSweepState) -> bool {
-    let _heap_change = crate::gc::heap_generation::HeapChange::begin(
-        crate::gc::heap_generation::HeapChangeKind::Sweep,
-    );
-    sweep.step(1)
-}
-
-#[cfg(perry_gc_instruments)]
 #[test]
 fn the_sweep_quarantine_poisons_a_swept_old_object_and_never_lists_its_hole() {
     let _isolation = begin_old();

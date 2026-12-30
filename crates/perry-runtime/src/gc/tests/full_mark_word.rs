@@ -3,7 +3,6 @@
 
 use super::super::*;
 use super::support::*;
-use crate::gc::mark::full_mark_decode_sabotage;
 use crate::value::{TAG_NULL, TAG_UNDEFINED};
 use std::cell::Cell;
 use std::ffi::c_void;
@@ -148,30 +147,6 @@ fn assert_coverage(sticky: &StickyRememberedSet, expect_missing: bool) {
     }
 }
 
-fn rejected_raw(classifier: bool, sabotage: bool) {
-    isolated(move || unsafe {
-        let (young, fields) = alloc_nursery_test_object(2);
-        *fields = 0;
-        *fields.add(1) = 0;
-        let raw = fields.add(1) as u64;
-        js_shadow_slot_set(1, ptr_bits(young as usize));
-        let (parent, slot) = old_parent(raw);
-        let valid = valid_set(classifier);
-        assert!(
-            !valid.contains(&(raw as usize)),
-            "the raw word is not an object start"
-        );
-        assert_eq!(decode_heap_addr(raw), raw as usize);
-        assert!(barrier::remembered_child_needs_tracking(raw as usize));
-        let _sabotage = full_mark_decode_sabotage::Guard::new(sabotage, false);
-        assert_coverage(&fold(parent, &valid), sabotage);
-        assert_eq!(
-            slot.read(),
-            raw,
-            "full marking never rewrites the rejected word"
-        );
-    });
-}
 #[test]
 fn scalar_null_old_and_longlived_words_do_not_fabricate_tracking() {
     isolated(|| unsafe {
@@ -236,41 +211,7 @@ impl Drop for ObserverScope {
         OBSERVER_CHILD.with(|child| child.set(0));
     }
 }
-fn changing_observer_parent(sabotage: bool, malloc: bool) {
-    isolated(move || unsafe {
-        let child = young_leaf();
-        let (parent, slot) = if malloc {
-            malloc_parent(ptr_bits(7))
-        } else {
-            old_parent(ptr_bits(7))
-        };
-        OBSERVER_SLOT.with(|value| value.set(slot.slot));
-        OBSERVER_CHILD.with(|value| value.set(string_bits(child)));
-        OBSERVER_HITS.with(|value| value.set(0));
-        crate::gc::full_trace::perry_ffi_gc_register_pool_handle_trace(observer_phase, observer);
-        let _scope = ObserverScope;
-        crate::gc::full_trace::begin_full_trace();
-        assert!(crate::gc::full_trace::handle_trace_active());
-        let valid = valid_set(false);
-        let _sabotage = sabotage.then(full_mark_decode_sabotage::ObserverGuard::arm);
-        let sticky = fold(parent, &valid);
-        assert_eq!(
-            OBSERVER_HITS.with(Cell::get),
-            1,
-            "observer subject must execute in both arms"
-        );
-        assert_eq!(slot.read(), string_bits(child));
-        assert_ne!(
-            crate::gc::mark_state::flags(header_from_user_ptr(child as *const u8)) & GC_FLAG_MARKED,
-            0
-        );
-        assert_coverage(&sticky, sabotage);
-    });
-}
 
-fn changing_observer(sabotage: bool) {
-    changing_observer_parent(sabotage, false);
-}
 #[test]
 fn a_foreign_handle_cannot_be_declared_shared_key_metadata() {
     isolated(|| unsafe {
@@ -286,14 +227,6 @@ fn a_foreign_handle_cannot_be_declared_shared_key_metadata() {
             "the shared-storage declaration must reject a handle word"
         );
     });
-}
-
-extern "C" fn passive_observer(
-    _bits: u64,
-    _mark: extern "C" fn(u64, *mut c_void),
-    _ctx: *mut c_void,
-) -> bool {
-    false
 }
 
 /// One real full with the pool observer installed and `parent` as the only

@@ -69,7 +69,7 @@ fn an_old_stamp_keeps_its_young_keys_alive_through_a_copying_minor() {
         js_shadow_slot_set(0, ptr_bits(old as usize));
         js_shadow_slot_set(1, ptr_bits(crate::object::js_object_alloc(0, 0) as usize));
     }
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    collect_minor_trace(GcTriggerKind::Direct);
     let old = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::object::ObjectHeader;
     let after = unsafe { shapes::object_shape_descriptor(old) }
         .expect("the live carrier retains its shape");

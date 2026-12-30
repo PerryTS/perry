@@ -78,7 +78,7 @@ fn stationary_backing_rewrites_young_keys_through_remembered_slots() {
     // A cell is old after two young collections.
     for _ in 0..2 {
         assert!(crate::arena::pointer_in_nursery(before as usize));
-        let trace = collect_minor_trace(GcTriggerKind::Direct);
+        collect_minor_trace(GcTriggerKind::Direct);
         root.with_const_ptr(|p: *const crate::ArrayHeader| unsafe {
             assert_eq!(p as usize, keys.addr());
             let word = crate::array::js_array_get(p, 0);
@@ -111,7 +111,7 @@ fn published_key_is_old_after_two_minors_without_pinning_liveness() {
     let root = scope.root_raw_mut_ptr(keys.as_ptr());
     let before = crate::array::js_array_get(keys.as_ptr(), 0).as_string_ptr();
     assert!(crate::arena::pointer_in_nursery(before as usize));
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    collect_minor_trace(GcTriggerKind::Direct);
     // A cell is old once it has survived two young collections.
     assert!(!crate::arena::pointer_in_old_gen(before as usize));
     collect_minor_trace(GcTriggerKind::Direct);

@@ -231,7 +231,7 @@ fn map_store_non_copying_minor_reclaims_dead_active_block_map() {
             let force_marks_before = crate::gc::block_persist_force_mark_count();
 
             let before = test_thread_map_side_deallocation_snapshot();
-            let trace = if budgeted {
+            if budgeted {
                 let mut state = test_start_budgeted_minor_fallback_state_with_trace(
                     GcTriggerKind::ArenaBytes,
                     GcProgressKind::NormalIncremental,
@@ -239,15 +239,11 @@ fn map_store_non_copying_minor_reclaims_dead_active_block_map() {
                 while state.phase() != GcCyclePhase::Complete {
                     state.step(GcWorkBudget::bounded(1));
                 }
-                state
-                    .take_outcome()
-                    .expect("cycle should complete")
-                    .trace
-                    .expect("test requested GC trace capture")
+                state.take_outcome().expect("cycle should complete");
             } else {
                 let _copy_only = TemporaryCopyOnlyRootScanner::rust_bits(&[]);
-                collect_minor_trace(GcTriggerKind::Direct)
-            };
+                collect_minor_trace(GcTriggerKind::Direct);
+            }
             assert_eq!(
                 crate::gc::block_persist_force_mark_count(),
                 force_marks_before,
@@ -339,15 +335,6 @@ fn map_index_external_bytes_balance_after_growth_clear_delete_and_collection() {
         .join()
         .unwrap();
     }
-}
-
-/// Fill a Map with `n` numeric entries, `key -> key * 2`.
-fn filled_map(n: usize) -> *mut MapHeader {
-    let map = js_map_alloc(8);
-    for i in 0..n {
-        js_map_set(map, i as f64, (i * 2) as f64);
-    }
-    map
 }
 
 /// The public Map owns the collecting store, and the store owns its values.

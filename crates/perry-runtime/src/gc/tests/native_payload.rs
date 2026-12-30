@@ -165,7 +165,7 @@ fn native_payload_cell_survives_a_moving_collection() {
     let value = native_payload::alloc(&FAMILY, Probe { value: 9 }, 0, &[]);
     js_shadow_slot_set(0, value.to_bits());
     let before = value.to_bits() & POINTER_MASK;
-    let trace = collect_minor_trace(GcTriggerKind::MallocCount);
+    collect_minor_trace(GcTriggerKind::MallocCount);
     let moved = f64::from_bits(js_shadow_slot_get(0));
     assert!(
         crate::gc::kept_in_place(moved.to_bits() & POINTER_MASK, before),

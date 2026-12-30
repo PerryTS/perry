@@ -4,8 +4,6 @@ use crate::closure::js_closure_alloc;
 /// The singleton-cache keys: each seed and its snapshot below name the same info.
 static TEST_NO_CAPTURE_SINGLETON_INFO: crate::closure::JsFunctionInfo =
     crate::closure::JsFunctionInfo::of(test_no_capture_singleton_func as crate::fn_info!(@ty 0));
-static TEST_CAPTURED_SINGLETON_INFO: crate::closure::JsFunctionInfo =
-    crate::closure::JsFunctionInfo::of(test_captured_singleton_func as crate::fn_info!(@ty 0));
 
 #[test]
 fn test_map_set_foreach_runtime_handles_survive_callback_copied_minor_gc() {

@@ -139,12 +139,6 @@ const CLASSIFIED: &[(&str, &str, usize, &str)] = &[
         "BufferHeader",
     ),
     (
-        "buffer/store.rs",
-        "(*(addr as *mut BufferHeader)).capacity = cap;",
-        1,
-        "BufferHeader",
-    ),
-    (
         "buffer/store/layout.rs",
         "(*ptr).capacity = capacity;",
         1,

@@ -283,26 +283,6 @@ pub(crate) fn no_quantum() {
     }
 }
 
-/// The limit a slow entry's trip is judged against for R-ASSIST-QUANTUM
-/// (`allocators::quantum_tripped`): the inline limit, or while the sampler
-/// caps the quantum's own point (none: `usize::MAX`, never a trip).
-#[inline(always)]
-pub(crate) fn quantum_trip_limit(data: usize, limit: usize) -> usize {
-    if !caps() {
-        return limit;
-    }
-    QUANTUM_POINT.with(|c| match c.get() {
-        (d, p) if d == data && p != 0 => p,
-        _ => usize::MAX,
-    })
-}
-
-/// The quantum tripped: the refresh after its assist starts a new point.
-#[inline(always)]
-pub(crate) fn quantum_trip_taken() {
-    no_quantum();
-}
-
 fn sample(total: usize, obj_type: u8, inline_trip: bool) {
     let mut pcs = [0usize; crate::error::MAX_CAPTURED_FRAMES];
     let n = crate::error::capture_ips(&mut pcs);

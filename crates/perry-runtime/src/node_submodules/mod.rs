@@ -1155,22 +1155,6 @@ pub(crate) fn test_seed_node_submodule_roots(
     ANY_SINGLETON_ALLOCATED.store(1, Ordering::Release);
 }
 
-#[cfg(test)]
-pub(crate) fn test_node_submodule_roots() -> (usize, usize, usize, u64) {
-    let closure = export_singleton(0, 0).map_or(0, |ptr| ptr as usize);
-    let namespace = with_submod_slots(|slots| slots.map_or(0, |s| s[0].namespace as usize));
-    let diag =
-        DIAG_NOOP_CLOSURE.with(|slot| slot.borrow().as_ref().map(|ptr| *ptr as usize).unwrap_or(0));
-    let pending = DIAG_PENDING_UNCAUGHT.with(|pending| {
-        pending
-            .borrow_mut()
-            .pop()
-            .map(|(value, _)| value.value().to_bits())
-            .unwrap_or(0)
-    });
-    (closure, namespace, diag, pending)
-}
-
 // ----- FFI entry points -----
 //
 // `submod_key_ptr` / `name_ptr` are `*const u8` pointers + lengths

@@ -615,6 +615,7 @@ pub fn arena_in_use_bytes() -> usize {
 #[derive(Clone, Copy, Default)]
 pub(crate) struct ArenaRegionTelemetry {
     pub(crate) in_use_bytes: usize,
+    #[cfg(any(test, perry_diagnostics))]
     pub(crate) reserved_bytes: usize,
     pub(crate) block_count: usize,
 }
@@ -670,6 +671,7 @@ impl ArenaResetStats {
 fn arena_region_telemetry(arena: &Arena) -> ArenaRegionTelemetry {
     ArenaRegionTelemetry {
         in_use_bytes: arena.blocks.iter().map(|b| b.offset).sum(),
+        #[cfg(any(test, perry_diagnostics))]
         reserved_bytes: arena.blocks.iter().map(|b| b.size).sum(),
         block_count: arena.blocks.iter().filter(|b| !b.data.is_null()).count(),
     }
@@ -1243,41 +1245,4 @@ pub(crate) fn old_arena_walk_all_headers_listing_holes(
             block.old_free_holes = listed;
         }
     });
-}
-
-/// #11505 (tests): mark the old block holding `addr` as holding a listed hole,
-/// for a hole listed outside a rebuild.
-#[cfg(test)]
-pub(crate) fn old_arena_note_listed_hole_for_test(addr: usize) {
-    OLD_ARENA.with(|arena| {
-        let arena = unsafe { &mut *arena.get() };
-        let block = arena
-            .blocks
-            .iter_mut()
-            .find(|block| {
-                let base = block.data as usize;
-                !block.data.is_null() && addr >= base && addr < base + block.size
-            })
-            .expect("a listed hole must lie in an old block");
-        block.old_free_holes = true;
-    });
-}
-
-/// #11505 (tests): the old block holding `addr`, as its GLOBAL block index and
-/// its `old_free_holes` bit.
-#[cfg(test)]
-pub(crate) fn old_arena_block_for_test(addr: usize) -> Option<(usize, bool)> {
-    let old_block_start = longlived_end();
-    OLD_ARENA.with(|arena| {
-        let arena = unsafe { &*arena.get() };
-        arena
-            .blocks
-            .iter()
-            .enumerate()
-            .find(|(_, block)| {
-                let base = block.data as usize;
-                !block.data.is_null() && addr >= base && addr < base + block.size
-            })
-            .map(|(i, block)| (old_block_start + i, block.old_free_holes))
-    })
 }

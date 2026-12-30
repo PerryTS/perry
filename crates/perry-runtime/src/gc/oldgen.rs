@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(any(test, perry_diagnostics))]
 #[derive(Clone, Copy, Default)]
 pub(super) struct EvacuationPolicySnapshot {
     pub(super) tenured_still_in_nursery_bytes: usize,
@@ -30,6 +31,7 @@ pub(super) struct EvacuationPolicySnapshot {
     pub(super) pre_evac_pause_us: u64,
 }
 
+#[cfg(any(test, perry_diagnostics))]
 impl EvacuationPolicySnapshot {
     #[inline]
     pub(super) fn candidate_ratio_pct(self) -> u64 {
@@ -49,6 +51,7 @@ impl EvacuationPolicySnapshot {
     }
 }
 
+#[cfg(any(test, perry_diagnostics))]
 #[derive(Clone, Copy)]
 pub(super) struct EvacuationPolicyDecision {
     pub(super) allowed: bool,
@@ -59,6 +62,7 @@ pub(super) struct EvacuationPolicyDecision {
     pub(super) snapshot: EvacuationPolicySnapshot,
 }
 
+#[cfg(any(test, perry_diagnostics))]
 impl Default for EvacuationPolicyDecision {
     fn default() -> Self {
         Self {
@@ -328,26 +332,12 @@ pub(super) fn clear_dead_old_bits(dead: &[(usize, usize)]) {
     crate::arena::remembered_runs_clear(dead);
 }
 
-#[cfg(test)]
+#[cfg(all(test, perry_gc_instruments))]
 pub(super) fn sweep_with_age_bump_and_old_reclaim(
     do_age_bump: bool,
     reclaim_dead_old_blocks: bool,
 ) -> SweepTraceStats {
     sweep_with_age_bump_and_old_reclaim_targets(do_age_bump, reclaim_dead_old_blocks, None, true)
-}
-
-#[cfg(test)]
-pub(super) fn sweep_with_age_bump_and_targeted_old_reclaim_and_malloc(
-    do_age_bump: bool,
-    selected_old_blocks: &crate::fast_hash::PtrHashSet<usize>,
-    sweep_malloc: bool,
-) -> SweepTraceStats {
-    sweep_with_age_bump_and_old_reclaim_targets(
-        do_age_bump,
-        false,
-        Some(selected_old_blocks),
-        sweep_malloc,
-    )
 }
 
 #[cfg(test)]

@@ -173,27 +173,6 @@ impl Drop for LegacyGcPacingGuard {
     }
 }
 
-/// Pin moving-loop polls ON for the duration of the returned guard, so a test
-/// can drive `js_gc_loop_safepoint` without depending on the process-wide
-/// default (which the `OnceLock` fixes from the environment once per test
-/// binary — exactly the ambient dependency #7728's own regression hid behind).
-#[cfg(test)]
-pub(in crate::gc) struct MovingLoopPollsGuard(Option<bool>);
-
-#[cfg(test)]
-impl MovingLoopPollsGuard {
-    pub(in crate::gc) fn on() -> Self {
-        Self(GC_MOVING_LOOP_POLLS_TEST_OVERRIDE.with(|cell| cell.replace(Some(true))))
-    }
-}
-
-#[cfg(test)]
-impl Drop for MovingLoopPollsGuard {
-    fn drop(&mut self) {
-        GC_MOVING_LOOP_POLLS_TEST_OVERRIDE.with(|cell| cell.set(self.0));
-    }
-}
-
 /// Pin legacy GC pacing (moving-loop polls OFF) for the duration of the returned
 /// guard. See [`LegacyGcPacingGuard`] and [`gc_moving_loop_polls_enabled`].
 #[cfg(test)]

@@ -484,11 +484,12 @@ fn published_family_allocates_linear_element_slots() {
         const F: usize = 4;
         const N: usize = 128;
         let scope = crate::gc::RuntimeHandleScope::new();
+        let mut held = crate::gc::RootedSlice::new();
         for family in 0..F {
             let names: Vec<String> = (0..N).map(|i| format!("family_{family}_key_{i}")).collect();
             let names: Vec<&str> = names.iter().map(String::as_str).collect();
             let list = canonicalize(&proof, raw_list(&names), N as u32);
-            scope.root_raw_mut_ptr(list.as_ptr());
+            held.push(scope.root_raw_mut_ptr(list.as_ptr()));
             assert_eq!(list.len(), N as u32);
         }
         let slots = with_table_or(0, |t| t.allocated_slots);

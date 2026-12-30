@@ -6,14 +6,14 @@
       "crates/perry-runtime/src/buffer/adopted_backing_tests.rs": "fcce268d1147205e8e1aaede100ffa4766e34ea9fad27e9480f47c1444e3d4f4",
       "crates/perry-runtime/src/buffer/store_tests.rs": "10d016b4ac252fb17dcb08323643f56a72306e6313585f47d64cd8ca57bc4330",
       "crates/perry-runtime/src/gc/tests/buffer_bytes.rs": "02cb71cceeb8a9ce58b08d1b1e4e0fc13b637a3b8b5ef1cfe98474e3f1e18d7e",
-      "crates/perry-runtime/src/test_support.rs": "00409767932029c11730440bb8f72ed169ae08cb52a12d7ab17b1e4555b13552"
+      "crates/perry-runtime/src/test_support.rs": "5819a667759b9eba0ca3b4389892003bc21d922cd8ff31ef5d6075ecc2e34705"
     }
   },
   "crates/perry-runtime/src/loop_interrupt.rs::PERRY_LOOP_INTERRUPT_ARMED": {
     "claim": "Exported compiled-poll ABI counts cross-worker requests; its exact before/after witness runs in an isolated child process. Re-audited 2026-11-03 (RELPREP) against #13866: the diff adds exit_current_worker and two child-thread tests; the ARMED counter and its isolated-child witness are untouched. Re-audited 2026-11-15 against f639f62213 (#13836) and e03e52175e: test_support.rs no longer re-execs the test binary; isolated_process_guard/isolated_test now assert (current_test_name) that the test already owns its process, which the workspace's panic-abort-tests gives every libtest case (.cargo/config.toml). Every exact-count reader still takes that guard, so the witness is still alone in its process. loop_interrupt.rs changed only in a test (js_throw -> test_throw, 8a909d2d97); the ARMED counter and its before/after witness are untouched. Re-audited 2026-12-02 against 8a909d2d97/e03e52175e..405195eb01: loop_interrupt.rs and test_support.rs change only by 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)). Re-audited 2026-12-29 against #18828: test_support.rs changed only for the tests on Windows; the asserted static and its readers are unchanged.",
     "source_sha256": {
       "crates/perry-runtime/src/loop_interrupt.rs": "0696c930bf725497c03a7934376c60e9d761af8e4f5699be17278d1064f995da",
-      "crates/perry-runtime/src/test_support.rs": "00409767932029c11730440bb8f72ed169ae08cb52a12d7ab17b1e4555b13552"
+      "crates/perry-runtime/src/test_support.rs": "5819a667759b9eba0ca3b4389892003bc21d922cd8ff31ef5d6075ecc2e34705"
     }
   },
   "crates/perry-runtime/src/object/class_family_birth.rs::LAYOUT": {
@@ -40,7 +40,7 @@
     "claim": "Exported monotonic ABI latch is intentionally process-wide; the fixture forcing it runs in an isolated child process. Rechecked the current interned_key_abi_tests fixture: isolated_process_guard still re-execs the assertion in a fresh process; prototype modifications only set the monotonic flag. Re-pinned 2026-11-03 (RPX): the only change to own_override.rs since the previous pin is an #[optimize(size)] attribute on a cold helper; the latch is still only set, never reset. Re-audited 2026-11-15 against f639f62213 (#13836) and e03e52175e: test_support.rs no longer re-execs the test binary; isolated_process_guard/isolated_test now assert (current_test_name) that the test already owns its process, which the workspace's panic-abort-tests gives every libtest case (.cargo/config.toml). Every exact-count reader still takes that guard, so the witness is still alone in its process. own_override.rs (f933fcff0d #13956 and later) adds more sites that store(1); nothing in the workspace stores 0, swaps or decrements the latch, and the new builtin_proto_entries_tests reader only asserts it is non-zero, which a sibling test cannot undo. Re-audited 2026-12-02 against 05a954ca5f/e03e52175e..405195eb01: own_override.rs and test_support.rs change only by 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)). Re-audited 2026-12-10 against 6a178083e1..0589e2dd27 (#16305): own_override.rs changes only by threading a callee_text parameter through own_user_method_value, resolve_own_user_method and call_own_user_method (the not-a-function TypeError prints the site's callee text) and one `None` argument at the push call. The latch is untouched: its three sites still only load it or store(1) (own_override.rs lines 92, 200, 893), and the only other readers in the workspace (builtin_proto_entries.rs, builtin_proto_entries_tests.rs and the codegen guard's monotonic load) never write it. test_support.rs is unchanged. Re-audited 2026-12-29 against #18828: test_support.rs changed only for the tests on Windows; the asserted static and its readers are unchanged.",
     "source_sha256": {
       "crates/perry-runtime/src/object/own_override.rs": "c797a9e197d38f51c84cd09d3a8e86467e263e575dfc2d3df97c8cfe5323e000",
-      "crates/perry-runtime/src/test_support.rs": "00409767932029c11730440bb8f72ed169ae08cb52a12d7ab17b1e4555b13552"
+      "crates/perry-runtime/src/test_support.rs": "5819a667759b9eba0ca3b4389892003bc21d922cd8ff31ef5d6075ecc2e34705"
     }
   },
   "crates/perry-runtime/src/tls_os_pool/tests.rs::DROPS": {
@@ -131,31 +131,31 @@
   "crates/perry-runtime/src/wpfacts_check/life_measure.rs::K": {
     "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. A fn-local OnceLock<bool> env switch (life_measure.rs has no test module); the hits are local constants named K in object/canonical_keys_tests.rs and gc/tests/young_log_tests.rs. Re-audited 2026-11-16 against f30c7abe28 (#14760): the diff counts a headerless POINTER_TAG payload in the local stats instead of reading a header; the K and R switches are untouched. Re-audited 2026-11-25 against 1fd72aecda: the only change is a u64 cast in perry_life_depth; K is untouched. Re-audited 2026-12-02 against 1fd72aecda..405195eb01: dfd02f1943 renames a sample field gen to r#gen, plus 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)); K is untouched.",
     "source_sha256": {
-      "crates/perry-runtime/src/wpfacts_check/life_measure.rs": "31b1c32432881592a57fdc858001827e06270b18b2f06c4d139b186555b55fbc"
+      "crates/perry-runtime/src/wpfacts_check/life_measure.rs": "d76a590422591fd9dd67cd5758d19308eb106e09c22ebfc8fc34c46cf977e450"
     }
   },
   "crates/perry-runtime/src/wpfacts_check/life_measure.rs::R": {
     "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. A fn-local OnceLock<bool> env switch in rate_one (life_measure.rs has no test module); the hits are the letter R in assertion messages of object/class_birth_rep_tests.rs and object/region_numeric_read_tests.rs. Re-audited 2026-11-16 against f30c7abe28 (#14760): the diff counts a headerless POINTER_TAG payload in the local stats instead of reading a header; the K and R switches are untouched. Re-audited 2026-11-25 against 1fd72aecda: the only change is a u64 cast in perry_life_depth; R is untouched. Re-audited 2026-12-02 against 1fd72aecda..405195eb01: dfd02f1943 renames a sample field gen to r#gen, plus 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)); R is untouched.",
     "source_sha256": {
-      "crates/perry-runtime/src/wpfacts_check/life_measure.rs": "31b1c32432881592a57fdc858001827e06270b18b2f06c4d139b186555b55fbc"
+      "crates/perry-runtime/src/wpfacts_check/life_measure.rs": "d76a590422591fd9dd67cd5758d19308eb106e09c22ebfc8fc34c46cf977e450"
     }
   },
   "crates/perry-runtime/src/wpfacts_check/life_regions.rs::F": {
     "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. A fn-local OnceLock<bool> env switch in shift_fixed (life_regions.rs has no test module); the hits are the class name F in assertion messages and a local constant F in object/canonical_keys_tests.rs.",
     "source_sha256": {
-      "crates/perry-runtime/src/wpfacts_check/life_regions.rs": "68a6a5a8a691eae93a4e4e59d03018e8e1951f3d73ed5389f6779aee665fae1d"
+      "crates/perry-runtime/src/wpfacts_check/life_regions.rs": "4b358b18abf8fbb2db9c744961d42647d1adea0d893f0cbf01597270aca1ca0b"
     }
   },
   "crates/perry-runtime/src/wpfacts_check/life_regions.rs::ON": {
     "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. A private 0/1/2 env-read cache (life_regions.rs has no test module), asserted by no test; the hits are the word \"ON\" inside assertion messages in error_stack_frames.rs and probe_dispatch_tests.rs.",
     "source_sha256": {
-      "crates/perry-runtime/src/wpfacts_check/life_regions.rs": "68a6a5a8a691eae93a4e4e59d03018e8e1951f3d73ed5389f6779aee665fae1d"
+      "crates/perry-runtime/src/wpfacts_check/life_regions.rs": "4b358b18abf8fbb2db9c744961d42647d1adea0d893f0cbf01597270aca1ca0b"
     }
   },
   "crates/perry-runtime/src/wpfacts_check/life_regions.rs::R": {
     "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. Two fn-local OnceLock<bool> env switches named R (life_regions.rs has no test module); the hits are the letter R in assertion messages of object/class_birth_rep_tests.rs and object/region_numeric_read_tests.rs.",
     "source_sha256": {
-      "crates/perry-runtime/src/wpfacts_check/life_regions.rs": "68a6a5a8a691eae93a4e4e59d03018e8e1951f3d73ed5389f6779aee665fae1d"
+      "crates/perry-runtime/src/wpfacts_check/life_regions.rs": "4b358b18abf8fbb2db9c744961d42647d1adea0d893f0cbf01597270aca1ca0b"
     }
   },
   "crates/perry-runtime/src/object/deferred_namespace_tests.rs::TARGET": {
@@ -290,7 +290,7 @@
   "crates/perry-runtime/src/gc/instruments.rs::EPOCH": {
     "claim": "Reviewed 2026-12-02: a lexical name collision, not a reader. This EPOCH is a fn-local OnceLock<Instant> clock origin, set once and only read; the asserted EPOCH is the thread_local! Cell<u64> in gc/external.rs (c9a964acf6), a different static. Re-audited 2026-12-09 against 884839c8a5..3d1660ffd7: new max-duration counters (DRAIN_STEP_MAX_US, START_MINOR_MAX_US, SNAPSHOT_MAX_US) and a wider note_budgeted_step_duration signature; the fn-local EPOCH OnceLock<Instant> is untouched, and the asserted EPOCH is still the thread_local Cell in gc/external.rs. Re-audited 2026-12-29 at 8d79e9d380 (#18826): the change adds a cfg(perry_gc_instruments) attribute elsewhere in the file; the fn-local EPOCH is untouched.",
     "source_sha256": {
-      "crates/perry-runtime/src/gc/instruments.rs": "9d1e956cda108fcea1783b621fe8a542494f88b1cd52db01259cd684c50d60c3"
+      "crates/perry-runtime/src/gc/instruments.rs": "7bdfb1b8cd44b43e919baa05be17c02230ad5dd57989e697ffe6f00a70ddd71e"
     }
   },
   "crates/perry-runtime/src/source_read_log.rs::LOG": {
@@ -354,7 +354,7 @@
     "claim": "A test-module AtomicUsize bumped only by count_disposal, the disposer program_properties_leave_the_stack_slots_intact registers; that test is its only user, stores 0 at the top of each pass and asserts 2 after dispose. The other asserted RAN is an AtomicBool in timer/tests_inline.rs. Under panic-abort-tests (.cargo/config.toml) each test runs in its own process. Re-audited 2026-12-28: one class id read outside the test module now decodes the holder id of a class prototype object; no static, RAN and its readers are unchanged.",
     "source_sha256": {
       "crates/perry-runtime/src/disposable.rs": "025f66f69fbc1c4d0e9bddb0eb06457d4f9b4df0f22b5e6149db94bcf1b20f3f",
-      "crates/perry-runtime/src/timer/tests_inline.rs": "5ca5a3137a1621bb644ed9efbde1b3e2da56131d884a56f00c085050eb402b0c"
+      "crates/perry-runtime/src/timer/tests_inline.rs": "6bd413840f0a12c75acbc9ba8dbc506dacd6493a14bcf5c52d98e6c9b9df65b0"
     }
   },
   "crates/perry-runtime/src/object/host_realm_drop_tests.rs::IMAGE": {
@@ -401,7 +401,7 @@
   "crates/perry-runtime/src/contracts.rs::CLAIMS": {
     "claim": "The contract inventory is initialized once. No test asserts on this private table.",
     "source_sha256": {
-      "crates/perry-runtime/src/contracts.rs": "8665f65a1cb3667678041199ecb3ca78662b4c169148863b3b3b518517625ff2"
+      "crates/perry-runtime/src/contracts.rs": "010552fe965c45fc9e264ef3896557adea8bfec0bf53beefd2486983c4c327b9"
     }
   },
   "crates/perry-runtime/src/cteval_gate.rs::DECLARED": {
@@ -437,7 +437,7 @@
   "crates/perry-runtime/src/pheap/mod.rs::OFF": {
     "claim": "A lexical name collision, not a reader: a fn-local OnceLock of the PHEAP_NO_YOUNG switch; the hits are the word OFF in assertion messages. Re-audited for the page heap: OFF is still the fn-local switch.",
     "source_sha256": {
-      "crates/perry-runtime/src/pheap/mod.rs": "98c20cdba585af7c3ed0275b8fb9465aac0a11c3ef71a32d5328213c5a4e8642"
+      "crates/perry-runtime/src/pheap/mod.rs": "04f8b691f7cbfe1d5ab90d0865b9af8c26d2e23d73c97cac92c11d09026b8454"
     }
   },
   "crates/perry-runtime/src/gc/tests/scan_service.rs::DROPS": {

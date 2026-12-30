@@ -12,9 +12,7 @@ pub(crate) use leaf_objects::sabotage as leaf_object_sabotage;
 #[path = "mark/mark_slots.rs"]
 mod mark_slots;
 #[cfg(test)]
-pub(crate) use mark_slots::{
-    full_mark_decode_sabotage, mark_hoist_sabotage, remembered_mark_sabotage,
-};
+pub(crate) use mark_slots::{mark_hoist_sabotage, remembered_mark_sabotage};
 pub(super) use mark_slots::{
     trace_heap_rewrite_slots, trace_heap_rewrite_slots_in, trace_heap_rewrite_slots_keeping,
     trace_heap_rewrite_slots_remembering,

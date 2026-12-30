@@ -389,7 +389,7 @@ fn typed_filter_keeps_bigint_elements_across_collecting_callbacks() {
     register_runtime_handle_root_scanner_for_tests();
     let scope = RuntimeHandleScope::new();
     let source = ta::typed_array_alloc(ta::KIND_BIGINT64, 32);
-    scope.root_raw_mut_ptr(source);
+    let _root = scope.root_raw_mut_ptr(source);
     for i in 0..32 {
         ta::set_bigint_lane_bits(source, i, 37 + i as u64);
     }

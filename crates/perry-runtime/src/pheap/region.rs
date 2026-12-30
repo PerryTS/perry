@@ -148,14 +148,16 @@ impl Region {
             p = upto;
         }
     }
-    /// The lowest free page at or after page `from`.
+    /// The lowest page at or after page `from` that is free (`FREE_PAGE`) or
+    /// is not.
     #[inline]
-    fn free_page_from(self, from: usize) -> Option<usize> {
+    fn page_from<const FREE_PAGE: bool>(self, from: usize) -> Option<usize> {
         let mut mask = !0u64 << (from & 63);
         for w in from >> 6..PAGES / 64 {
-            let free = unsafe { *self.word(FREE, w) } & mask;
-            if free != 0 {
-                return Some(w * 64 + free.trailing_zeros() as usize);
+            let free = unsafe { *self.word(FREE, w) };
+            let found = mask & if FREE_PAGE { free } else { !free };
+            if found != 0 {
+                return Some(w * 64 + found.trailing_zeros() as usize);
             }
             mask = !0;
         }
@@ -163,6 +165,18 @@ impl Region {
     }
     /// The lowest page at or after `from` that starts `n` free pages.
     fn free_run_from(self, from: usize, n: usize) -> Option<usize> {
+        if n > 64 {
+            // From one maximal run to the next: each page is read once.
+            let mut p = from;
+            loop {
+                p = self.page_from::<true>(p)?;
+                let end = self.page_from::<false>(p).unwrap_or(PAGES);
+                if end - p >= n {
+                    return Some(p);
+                }
+                p = end;
+            }
+        }
         let word = |w: usize| match w < PAGES / 64 {
             true => unsafe { *self.word(FREE, w) },
             false => 0,
@@ -176,19 +190,15 @@ impl Region {
             }
             // Bit i stays set while the pages `i..i + have` are all free.
             let mut run = (word(w + 1) as u128) << 64 | starts as u128;
-            let (mut have, part) = (1, n.min(64));
-            while have < part {
-                let step = have.min(part - have);
+            let mut have = 1;
+            while have < n {
+                let step = have.min(n - have);
                 run &= run >> step;
                 have += step;
             }
             starts &= run as u64;
-            while starts != 0 {
-                let p = w * 64 + starts.trailing_zeros() as usize;
-                if n <= 64 || (p + 64..p + n).all(|q| q < PAGES && self.test(FREE, q)) {
-                    return Some(p);
-                }
-                starts &= starts - 1;
+            if starts != 0 {
+                return Some(w * 64 + starts.trailing_zeros() as usize);
             }
         }
         None
@@ -292,8 +302,48 @@ impl Heap {
         let r = self.insert_span(base, 1);
         unsafe { *r.count(C_FREE) = (PAGES - 1) as u32 };
         r.set_free(1, PAGES - 1, true);
-        self.pool_hint = self.pool_hint.min(base + PAGE);
+        self.pages_freed(base + PAGE);
         r
+    }
+
+    /// Pages from `a` on (all in one region) became free: they are in the free
+    /// row already. The run of free pages they now belong to may start below
+    /// `a`, but not below its region.
+    #[inline]
+    fn pages_freed(&mut self, a: usize) {
+        self.pool_hint = self.pool_hint.min(a);
+        self.freed_from = self.freed_from.min(Region::of(a).0);
+    }
+
+    /// No run of `n` free pages starts below this address: the bound of `n`
+    /// itself, or the one of the pages freed since the last search.
+    pub fn run_bound(&self, n: usize) -> usize {
+        self.run_starts
+            .get(n)
+            .map_or(0, |s| (*s).min(self.freed_from))
+    }
+
+    /// Where the search for `n` free pages starts. A run of `n` pages starts
+    /// with a run of every shorter length, so every shorter bound holds too.
+    #[inline]
+    fn run_search_start(&mut self, n: usize) -> usize {
+        if self.freed_from != usize::MAX {
+            self.lower_run_starts();
+        }
+        let start = self.run_starts[1..=n].iter().fold(0, |a, s| a.max(*s));
+        start.max(self.pool_hint)
+    }
+
+    /// The pages freed since the last search may start a run of any length.
+    #[inline(never)]
+    fn lower_run_starts(&mut self) {
+        self.run_starts.resize(PAGES, 0);
+        if !self.sabotage_runstart {
+            for s in &mut self.run_starts {
+                *s = (*s).min(self.freed_from);
+            }
+        }
+        self.freed_from = usize::MAX;
     }
 
     /// Lowest free page of the mapped regions, claimed as a small page.
@@ -309,7 +359,7 @@ impl Heap {
                 } else {
                     1
                 };
-                if let Some(p) = r.free_page_from(from) {
+                if let Some(p) = r.page_from::<true>(from) {
                     r.set_kind(p, K_SMALL);
                     r.set_free(p, 1, false);
                     unsafe {
@@ -393,7 +443,7 @@ impl Heap {
             *r.count(C_FREE) += 1;
             *r.count(C_SMALL) -= 1;
         }
-        self.pool_hint = self.pool_hint.min(a);
+        self.pages_freed(a);
     }
 
     fn claim_run(r: Region, p: usize, n: usize) -> usize {
@@ -413,8 +463,12 @@ impl Heap {
     }
 
     /// `n` consecutive pages for a large run: first fit over the free runs of
-    /// the mapped regions in address order (from `pool_hint` on), else a new
-    /// region, else (more than 511 pages) a mapping of its own.
+    /// the mapped regions in address order, else a new region, else (more than
+    /// 511 pages) a mapping of its own.
+    ///
+    /// The search starts where the last one for `n` pages ended, unless pages
+    /// were freed below that since. Only a collection frees pages, so between
+    /// two collections all births of one length pass over the heap once.
     pub fn take_run(&mut self, n: usize) -> usize {
         if n > PAGES - 1 {
             let k = (n + 1).div_ceil(PAGES);
@@ -423,47 +477,42 @@ impl Heap {
             return Self::claim_run(r, 1, PAGES - 1);
         }
         self.pool_taken += n;
-        // No page below `pool_hint` is free, so none starts a run.
-        let hint = self.pool_hint;
-        let from = |r: Region| {
-            if hint > r.0 {
-                Region::page_index(hint)
-            } else {
-                1
-            }
-        };
-        let mut lowest = None;
-        for i in self.regions.partition_point(|s| s.base + REGION <= hint)..self.regions.len() {
+        let start = self.run_search_start(n);
+        for i in self.regions.partition_point(|s| s.base + REGION <= start)..self.regions.len() {
             let s = self.regions[i];
             let r = Region(s.base);
-            if s.n != 1 || r.free() == 0 {
+            if s.n != 1 || r.free() < n {
                 continue;
             }
-            if lowest.is_none() {
-                lowest = r.free_page_from(from(r)).map(|p| r.page_addr(p));
-            }
-            if r.free() < n {
-                continue;
-            }
-            if let Some(p) = r.free_run_from(from(r), n) {
+            let from = if start > r.0 {
+                Region::page_index(start)
+            } else {
+                1
+            };
+            if let Some(p) = r.free_run_from(from, n) {
                 let run = Self::claim_run(r, p, n);
                 if self.sabotage_freerow {
                     r.set_free(p, n, true);
                 }
-                self.pool_hint = match lowest {
-                    Some(a) if a < run => a,
-                    _ => run + n * PAGE,
-                };
+                self.run_taken(run, n);
                 return run;
             }
         }
-        self.pool_hint = lowest.unwrap_or(usize::MAX);
+        self.run_starts[n] = usize::MAX;
         let r = self.add_region();
+        self.run_search_start(n);
         let run = Self::claim_run(r, 1, n);
+        self.run_taken(run, n);
+        run
+    }
+
+    /// `n` pages at `run`, the lowest run of that length, are free no more.
+    #[inline]
+    fn run_taken(&mut self, run: usize, n: usize) {
+        self.run_starts[n] = run + n * PAGE;
         if self.pool_hint == run {
             self.pool_hint = run + n * PAGE;
         }
-        run
     }
 
     /// Return the pages of the large run that starts at page `run`.
@@ -499,7 +548,7 @@ impl Heap {
             *r.count(C_FREE) += n as u32;
             *r.count(C_LARGE) -= n as u32;
         }
-        self.pool_hint = self.pool_hint.min(run);
+        self.pages_freed(run);
     }
 
     /// After a young collection, the pages of a wholly free region go

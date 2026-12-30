@@ -68,7 +68,7 @@ fn numbers_to_tagged_during_incremental_mark() {
         "the full cycle must complete"
     );
     let before = gc_collection_count();
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    collect_minor_trace(GcTriggerKind::Direct);
     assert!(gc_collection_count() > before);
     let bits = crate::array::js_array_get_f64(array, 1).to_bits();
     assert!(
@@ -121,7 +121,7 @@ fn numbers_to_tagged_through_forwarded_array() {
     crate::array::js_array_set_f64(target, 1, f64::from_bits(string_bits(child)));
     js_shadow_slot_set(0, ptr_bits(stub as usize));
     let before = gc_collection_count();
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    collect_minor_trace(GcTriggerKind::Direct);
     assert!(gc_collection_count() > before);
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::array::ArrayHeader;
     let bits = crate::array::js_array_get_f64(moved, 1).to_bits();
@@ -187,7 +187,7 @@ fn kind_transition_after_rhs_allocation_collection() {
             GC_LAYOUT_UNKNOWN
         );
     }
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    collect_minor_trace(GcTriggerKind::Direct);
     let final_array = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::array::ArrayHeader;
     let stored = (crate::array::js_array_get_f64(final_array, 1).to_bits() & POINTER_MASK) as usize;
     unsafe {

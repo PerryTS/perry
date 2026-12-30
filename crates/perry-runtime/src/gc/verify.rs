@@ -667,33 +667,6 @@ pub(super) fn verify_array_pointer_slots_enumerated() -> ArraySlotEnumerationSta
     stats
 }
 
-/// `PERRY_GC_VERIFY_MARK` report form. Non-fatal, like its two siblings: the
-/// point is to name the array, the element and the child at the cycle the
-/// invariant breaks, instead of leaving a garbage-header abort hundreds of
-/// collections downstream.
-#[cfg(test)]
-pub(super) fn verify_array_pointer_slots_enumerated_report(phase: &str) {
-    let stats = verify_array_pointer_slots_enumerated();
-    match stats.first {
-        Some(missing) => eprintln!(
-            "[gc-array-slots:{}] UNENUMERATED slots={} arrays={} pointer_slots={} | first array=0x{:x} index={} length={} reserved=0x{:x} child=0x{:x}",
-            phase,
-            stats.unenumerated_slots,
-            stats.checked_arrays,
-            stats.checked_pointer_slots,
-            missing.array,
-            missing.index,
-            missing.length,
-            missing.reserved,
-            missing.child,
-        ),
-        None => eprintln!(
-            "[gc-array-slots:{}] OK arrays={} pointer_slots={}",
-            phase, stats.checked_arrays, stats.checked_pointer_slots,
-        ),
-    }
-}
-
 /// An image cell's own slots after a full mark: every collectable child is
 /// marked (the image root pass made it a root). Only parent-owned slots, as
 /// the old→young gate checks: the shape record's keys word the layout also

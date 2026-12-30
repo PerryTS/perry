@@ -565,41 +565,11 @@ pub(crate) fn parse_schedule_alloc_kb(raw: Option<&str>) -> usize {
 
 /// Bytes of new nursery material required between poll-arm candidates.
 pub(crate) fn schedule_poll_stride_bytes() -> usize {
-    #[cfg(test)]
-    if let Some(stride) = SCHEDULE_STRIDE_OVERRIDE.with(std::cell::Cell::get) {
-        return stride;
-    }
     use std::sync::OnceLock;
     static CACHED: OnceLock<usize> = OnceLock::new();
     *crate::once_init::get_or_init(&CACHED, || {
         parse_schedule_alloc_kb(std::env::var("PERRY_GC_SCHEDULE_ALLOC_KB").ok().as_deref())
     })
-}
-
-#[cfg(test)]
-thread_local! {
-    /// Test-only stride override, thread-local for the same reason
-    /// `SCHEDULE_OVERRIDE` is.
-    static SCHEDULE_STRIDE_OVERRIDE: std::cell::Cell<Option<usize>> =
-        const { std::cell::Cell::new(None) };
-}
-
-/// RAII test override for the pacing stride.
-#[cfg(test)]
-pub(crate) struct ScheduleStrideGuard(Option<usize>);
-
-#[cfg(test)]
-impl ScheduleStrideGuard {
-    pub(crate) fn set(stride_bytes: usize) -> Self {
-        Self(SCHEDULE_STRIDE_OVERRIDE.with(|cell| cell.replace(Some(stride_bytes))))
-    }
-}
-
-#[cfg(test)]
-impl Drop for ScheduleStrideGuard {
-    fn drop(&mut self) {
-        SCHEDULE_STRIDE_OVERRIDE.with(|cell| cell.set(self.0));
-    }
 }
 
 crate::perry_thread_local! {
@@ -645,11 +615,6 @@ pub(crate) fn note_schedule_poll_paced() {
 /// from a safepoint count that looks lower than it "should" be.
 pub fn schedule_polls_paced() -> u64 {
     SCHEDULE_POLLS_PACED.load(Ordering::Relaxed)
-}
-
-#[cfg(test)]
-pub(crate) fn reset_schedule_pacing_for_test() {
-    SCHEDULE_NEXT_CANDIDATE_BYTES.with(|cell| cell.set(0));
 }
 
 // ---------------------------------------------------------------------------

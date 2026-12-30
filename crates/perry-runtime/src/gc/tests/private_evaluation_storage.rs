@@ -143,7 +143,7 @@ fn evaluation_holder_survives_full(suppress: bool) -> bool {
         // deliberately roots every candidate. Promote the class while it is
         // explicitly rooted so the negative control isolates the full edge.
         let _ = collect_minor_trace(GcTriggerKind::Direct);
-        let trace = collect_minor_trace(GcTriggerKind::Direct);
+        collect_minor_trace(GcTriggerKind::Direct);
         let class = (js_shadow_slot_get(1) & POINTER_MASK) as usize;
         assert_eq!(
             cell_generation(class),

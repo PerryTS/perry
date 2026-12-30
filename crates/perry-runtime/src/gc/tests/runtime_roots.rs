@@ -70,6 +70,7 @@ mod perex_work_policy;
 mod prototype_addr_cache;
 mod regexp_birth_shape;
 mod regexp_last_index;
+mod scanner_families;
 mod segment_record_keys;
 mod side_table_scanners;
 mod sort_collection;
@@ -97,13 +98,6 @@ fn handle_string_value(handle: &RuntimeHandle<'_>) -> f64 {
     handle.with_const_ptr(|p: *const crate::string::StringHeader| {
         crate::value::js_nanbox_string(p as i64)
     })
-}
-
-/// `f` must panic with a message containing `expected` (observed from a
-/// child process: every test build is `panic = "abort"`).
-#[track_caller]
-fn assert_panics_with(expected: &str, f: impl FnOnce()) {
-    crate::test_support::expect_child_panic(expected, f);
 }
 
 pub(super) fn force_next_general_arena_alloc_slow() {

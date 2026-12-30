@@ -1014,7 +1014,7 @@ fn a_resolved_source_leaves_the_output_home_of_its_entry_call() {
 
 #[test]
 fn a_catch_empties_the_payload_homes_its_body_entered() {
-    let clears = |wrap: bool| {
+    let homes = |wrap: bool| {
         let mut body = stack_record_body(true, false);
         body.pop();
         if wrap {
@@ -1031,21 +1031,46 @@ fn a_catch_empties_the_payload_homes_its_body_entered() {
         }
         body.push(Stmt::Return(Some(Expr::Undefined), 0));
         let ll = ir_body(body);
-        let mut homes = 0;
-        for function in ll.split("\ndefine ") {
-            let Some(at) = function.find("@js_catch_enter()") else {
-                continue;
-            };
-            let start = function[..at].rfind("\n\n").unwrap();
-            homes += function[start..at]
-                .lines()
-                .filter(|l| l.trim().starts_with(absent_store("").trim()))
-                .count();
-        }
-        homes
+        let functions = ll.split("\ndefine ").skip(1);
+        functions
+            .filter(|function| function.contains(" @js_array_record_stack_enter("))
+            .map(|function| {
+                let home = |line: &str| line.rsplit(", ptr ").next().unwrap().trim().to_string();
+                // The source is written to the home right before the entry call.
+                let mut entered = std::collections::BTreeSet::new();
+                for (at, _) in function.match_indices(" @js_array_record_stack_enter(") {
+                    let store = function[..at]
+                        .lines()
+                        .rfind(|l| l.trim().starts_with("store volatile double "));
+                    entered.insert(home(store.expect("the store of the source")));
+                }
+                // The outer handler is the first one of the function's text.
+                let at = function.find("@js_catch_enter()").expect("a handler");
+                let start = function[..at].rfind("\n\n").unwrap();
+                let cleared: std::collections::BTreeSet<_> = function[start..at]
+                    .lines()
+                    .filter(|l| l.trim().starts_with(absent_store("").trim()))
+                    .map(home)
+                    .collect();
+                (entered, cleared, function.to_string())
+            })
+            .collect::<Vec<_>>()
     };
-    assert_eq!(clears(false), 0);
-    assert_eq!(clears(true), 1, "a throw skips the record's own release");
+    for wrap in [false, true] {
+        let functions = homes(wrap);
+        assert!(!functions.is_empty());
+        for (entered, cleared, function) in functions {
+            assert!(!entered.is_empty(), "{function}");
+            if wrap {
+                assert_eq!(
+                    cleared, entered,
+                    "a throw skips the record's own release:\n{function}"
+                );
+            } else {
+                assert!(cleared.is_empty(), "the record is still open:\n{function}");
+            }
+        }
+    }
 }
 
 #[test]

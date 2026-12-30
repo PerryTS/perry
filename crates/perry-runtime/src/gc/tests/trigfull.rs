@@ -5,28 +5,9 @@
 use super::super::*;
 use super::support::*;
 
-mod refill;
-
-fn budgeted_phase() -> u32 {
-    let mut out = JsGcStepResult::default();
-    js_gc_step_status(&mut out);
-    out.phase
-}
-
 fn budgeted_step() {
     let mut out = JsGcStepResult::default();
     js_gc_step_work_units(1, &mut out);
-}
-
-fn trace_snapshot() -> GcTriggerSnapshot {
-    GcTriggerSnapshot {
-        kind: GcTriggerKind::Manual,
-        steps_before: Some(GcStepSnapshot::current()),
-    }
-}
-
-fn minors_in_cycle() -> u64 {
-    super::super::minor_in_cycle::MINORS_IN_CYCLE.with(std::cell::Cell::get)
 }
 
 /// An old reclaim that is owed (`pending`), or due because the old bytes grew

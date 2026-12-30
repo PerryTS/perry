@@ -361,20 +361,6 @@ pub(super) fn test_set_running_jobs(frames: &[(*mut Promise, ClosurePtr, f64, *m
     });
 }
 
-#[cfg(test)]
-pub(super) fn test_running_job(index: usize) -> Option<(usize, usize, u64, usize)> {
-    RUNNING_JOBS.with(|jobs| {
-        jobs.borrow().get(index).map(|j| {
-            (
-                j.promise as usize,
-                j.callback as usize,
-                j.value.to_bits(),
-                j.next as usize,
-            )
-        })
-    })
-}
-
 /// Whether this thread is already executing a microtask pump, including its
 /// rejection and timer phases. Used by the event-path profiler.
 #[inline(always)]
