@@ -90,6 +90,46 @@ pub(crate) unsafe fn array_truncate_length(arr: *mut ArrayHeader, new_length: u3
     super::ek_lower_prefix(arr, new_length);
 }
 
+/// Append to a queue of the runtime, whose front [`shift_dense`] takes.
+///
+/// A queue that never empties walks through its allocation. An ordinary push
+/// then replaces the array and leaves a forwarding stub, and a collection that
+/// cannot move objects keeps each stub with the arena block around it. Here the
+/// live elements move back to the front once at least as many slots are free
+/// there, which costs no more than the shifts that freed them.
+pub(crate) fn js_array_queue_push(arr: *mut ArrayHeader, value: f64) -> *mut ArrayHeader {
+    if let Some(queue) = super::push_pop::direct_plain_push_receiver(arr) {
+        // SAFETY: a live, unforwarded plain array.
+        unsafe { reclaim_front(queue) };
+    }
+    super::js_array_push_f64(arr, value)
+}
+
+/// # Safety
+/// `arr` is a live, forwarding-resolved plain array. Cannot collect.
+unsafe fn reclaim_front(arr: *mut ArrayHeader) {
+    let length = (*arr).length as usize;
+    let front = array_front_offset(arr) - super::named_props::key_attrs_reserve(arr);
+    let flags = super::header::array_object_flags_resolved(arr);
+    let fixed =
+        crate::gc::OBJ_FLAG_FROZEN | crate::gc::OBJ_FLAG_SEALED | crate::gc::OBJ_FLAG_NO_EXTEND;
+    if length < (*arr).capacity as usize || front < length.max(1) || flags & fixed != 0 {
+        return;
+    }
+    let from = array_elements_ptr(arr);
+    let to = from.sub(front);
+    crate::gc::satb_log_range(from as *const u64, length);
+    // GC_STORE_AUDIT(BARRIERED): the dense-move finisher below translates the
+    // dirty pages of the elements. `front >= length`: the ranges are disjoint.
+    std::ptr::copy_nonoverlapping(from, to, length);
+    for i in 0..length {
+        // GC_STORE_AUDIT(POINTER_FREE): the vacated slots are slack now.
+        from.add(i).write(crate::value::TAG_HOLE);
+    }
+    (*arr).capacity += front as u32;
+    super::header_gc_slots::finish_array_dense_move_layout(arr, from, to, length, to, 0);
+}
+
 /// Remove one ordinary dense slot without relocating any surviving element.
 /// Receiver/property checks happen before entry and nothing here can collect.
 pub(crate) unsafe fn shift_dense(arr: *mut ArrayHeader) -> f64 {
