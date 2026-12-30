@@ -1,0 +1,12 @@
+wide.png 200 {"name":"wide.png","info":["webp",240,16,3,true],"stored":["webp",240,16,"upright"]}
+phone.jpg 200 {"name":"phone.jpg","info":["webp",160,240,3,true],"stored":["webp",160,240,"upright"]}
+small.jpg 200 {"name":"small.jpg","info":["webp",30,20,3,true],"stored":["webp",30,20,"upright"]}
+broken.jpg 422 Error: string
+jpeg quality Error Expected integer between 1 and 100 for quality but received 0 of type number
+webp quality Error Expected integer between 1 and 100 for quality but received 101 of type number
+avif quality Error Expected integer between 1 and 100 for quality but received high of type string
+bytes only true
+alpha in a jpeg jpeg 3 false
+gray webp 3 false 4 true
+gray avif 3 false 4 true
+with an object, inside a function true webp 4 true

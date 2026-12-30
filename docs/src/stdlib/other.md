@@ -52,6 +52,9 @@ keep and return their settings; Perry has no operation cache and works on each i
 `metadata()` tells about the input: `format`, `mediaType`, `size` (of a buffer), `width`, `height`, `space`,
 `channels`, `depth`, `hasAlpha`, `orientation` (EXIF), `autoOrient` and, for GIF and animated WebP, `pages`.
 
+`jpeg`, `webp` and `avif` take `quality`, and `toBuffer({ resolveWithObject: true })` gives `{ data, info }`.
+**WebP output is always lossless**, so its `quality` does not make a file smaller; use `jpeg` or `avif` for that.
+
 `resize` takes all options of the package. The crop strategies `entropy` and `attention` throw, and so does
 a `background` as `rgb(…)` or by a colour name outside the 16 basic ones; write those as `#rrggbb` or `{ r, g, b, alpha }`. Steps run in the order
 of the calls, where the package turns an image first and merges two `resize` calls: call `rotate()` before `resize()`.

@@ -89,7 +89,7 @@ pub(crate) fn declare_third_party(module: &mut LlModule) {
     module.declare_function("js_sharp_quality", I64, &[I64, DOUBLE]);
     module.declare_function("js_sharp_resize", I64, &[I64, DOUBLE, DOUBLE, DOUBLE]);
     module.declare_function("js_sharp_rotate", I64, &[I64, DOUBLE]);
-    module.declare_function("js_sharp_to_buffer", I64, &[I64]);
+    module.declare_function("js_sharp_to_buffer", I64, &[I64, DOUBLE]);
     module.declare_function("js_sharp_to_file", I64, &[I64, I64]);
     module.declare_function("js_sharp_to_format", I64, &[I64, I64]);
 

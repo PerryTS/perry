@@ -14,15 +14,16 @@
 
 use image::{DynamicImage, GenericImageView, ImageFormat};
 use perry_ffi::{
-    ArrayHeader, BufferHeader, Handle, JsPromise, JsString, JsValue, Promise, StringHeader,
-    TransientRootScope, alloc_buffer, alloc_string, get_handle, js_array_get, js_array_length,
-    pool, read_buffer_bytes, read_bytes, read_string, register_handle,
+    ArrayHeader, BufferHeader, Handle, JsString, JsValue, Promise, StringHeader,
+    TransientRootScope, alloc_string, get_handle, js_array_get, js_array_length, read_buffer_bytes,
+    read_bytes, read_string, register_handle,
 };
 use std::io::Cursor;
 
 mod dispatch;
 mod exports;
 mod metadata;
+mod output;
 mod resize;
 #[cfg(test)]
 mod test_async_shims;
@@ -121,6 +122,9 @@ unsafe fn decode_image_from_value(input_bits: i64) -> Option<DynamicImage> {
 }
 
 pub use metadata::{InputFacts, js_sharp_metadata};
+pub use output::{
+    js_sharp_avif, js_sharp_jpeg, js_sharp_to_buffer, js_sharp_to_file, js_sharp_webp,
+};
 pub use resize::js_sharp_resize;
 
 pub struct SharpHandle {
@@ -600,47 +604,11 @@ pub unsafe extern "C" fn js_sharp_composite(handle: Handle, layers: f64) -> Hand
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn js_sharp_jpeg(handle: Handle, quality: f64) -> Handle {
-    if let Some(sharp) = get_handle::<SharpHandle>(handle) {
-        return register_handle(SharpHandle {
-            format: ImageFormat::Jpeg,
-            quality: if quality > 0.0 { quality as u8 } else { 80 },
-            ..sharp.with_image(sharp.image.clone())
-        });
-    }
-    -1
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_png(handle: Handle) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         return register_handle(SharpHandle {
             format: ImageFormat::Png,
             quality: sharp.quality,
-            ..sharp.with_image(sharp.image.clone())
-        });
-    }
-    -1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_sharp_webp(handle: Handle, quality: f64) -> Handle {
-    if let Some(sharp) = get_handle::<SharpHandle>(handle) {
-        return register_handle(SharpHandle {
-            format: ImageFormat::WebP,
-            quality: if quality > 0.0 { quality as u8 } else { 80 },
-            ..sharp.with_image(sharp.image.clone())
-        });
-    }
-    -1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_sharp_avif(handle: Handle, quality: f64) -> Handle {
-    if let Some(sharp) = get_handle::<SharpHandle>(handle) {
-        return register_handle(SharpHandle {
-            format: ImageFormat::Avif,
-            quality: if quality > 0.0 { quality as u8 } else { 50 },
             ..sharp.with_image(sharp.image.clone())
         });
     }
@@ -671,101 +639,6 @@ fn encode_to_vec(
         }
     }
     Ok(buf.into_inner())
-}
-
-/// # Safety
-/// `path_ptr` must be null or a Perry-runtime `StringHeader`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_sharp_to_file(
-    handle: Handle,
-    path_ptr: *const StringHeader,
-) -> *mut Promise {
-    unsafe {
-        let promise = JsPromise::new();
-        let raw = promise.as_raw();
-
-        let path = match read_str(path_ptr) {
-            Some(p) => p,
-            None => {
-                promise.reject_string("Invalid path");
-                return raw;
-            }
-        };
-
-        pool::run(move || {
-            if let Some(sharp) = get_handle::<SharpHandle>(handle) {
-                // Output format follows the path extension (sharp behavior),
-                // falling back to the pipeline's selected format. Encoding through
-                // `encode_to_vec` honours quality (JPEG/AVIF) and supports AVIF
-                // output, which `image::save` would do at default quality only.
-                let out_format = ImageFormat::from_path(&path).unwrap_or(sharp.format);
-                match encode_to_vec(&sharp.image, out_format, sharp.quality).and_then(|bytes| {
-                    std::fs::write(&path, &bytes)
-                        .map(|_| bytes)
-                        .map_err(Into::into)
-                }) {
-                    Ok(bytes) => {
-                        // sharp's toFile resolves an `info` object, not a string:
-                        // `{ format, width, height, channels, size }`.
-                        let (width, height) = sharp.image.dimensions();
-                        // Report the ENCODED output's channel count by re-reading
-                        // the saved file (e.g. an RGBA source saved as JPEG is
-                        // 3-channel on disk), falling back to the in-memory count.
-                        // (AVIF re-read fails — no decoder — so it uses the fallback.)
-                        let channels = image::open(&path)
-                            .map(|saved| saved.color().channel_count())
-                            .unwrap_or_else(|_| sharp.image.color().channel_count());
-                        let format = fmt_name(out_format).to_string();
-                        let size = bytes.len() as u64;
-                        promise.resolve_with(move || {
-                            let record_roots = perry_ffi::TransientRootScope::enter();
-                            let obj = perry_ffi::runtime_layouts::RECORD_F30_0
-                                .rooted_record(&record_roots);
-                            obj.set(0, JsValue::from_string_ptr(alloc_string(&format).as_raw()));
-                            obj.set(1, JsValue::from_number(width as f64));
-                            obj.set(2, JsValue::from_number(height as f64));
-                            obj.set(3, JsValue::from_number(channels as f64));
-                            obj.set(4, JsValue::from_number(size as f64));
-                            JsValue::from_object_ptr(obj.get() as *mut perry_ffi::ObjectHeader)
-                        });
-                    }
-                    Err(e) => promise.reject_string(&format!("Failed to save image: {}", e)),
-                }
-            } else {
-                promise.reject_string("Invalid sharp handle");
-            }
-        });
-        raw
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_sharp_to_buffer(handle: Handle) -> *mut Promise {
-    let promise = JsPromise::new();
-    let raw = promise.as_raw();
-
-    pool::run(move || {
-        if let Some(sharp) = get_handle::<SharpHandle>(handle) {
-            match encode_to_vec(&sharp.image, sharp.format, sharp.quality) {
-                Ok(bytes) => {
-                    // Resolve with a REAL Node `Buffer` of the encoded image
-                    // bytes. The Buffer must be allocated on the MAIN thread —
-                    // the runtime arena is thread-local, so allocating it here
-                    // on the blocking-pool thread would dangle once this thread
-                    // idles (#1824). `resolve_with` defers construction to the
-                    // resolution pump on the main thread.
-                    promise.resolve_with(move || {
-                        let buf = alloc_buffer(&bytes);
-                        JsValue::from_object_ptr(buf)
-                    });
-                }
-                Err(e) => promise.reject_string(&format!("Failed to encode image: {}", e)),
-            }
-        } else {
-            promise.reject_string("Invalid sharp handle");
-        }
-    });
-    raw
 }
 
 #[unsafe(no_mangle)]
@@ -887,10 +760,15 @@ mod tests {
     }
 
     #[test]
-    fn jpeg_sets_format_and_quality() {
-        let h = make_handle(10, 10);
-        let h2 = js_sharp_jpeg(h, 95.0);
-        assert!(get_handle::<SharpHandle>(h2).map(|s| s.quality).unwrap() == 95);
+    fn jpeg_reads_the_quality_of_its_options() {
+        perry_ffi::initialize_runtime_fixture();
+        let quality = |options: JsValue| {
+            let h = js_sharp_jpeg(make_handle(10, 10), f64::from_bits(options.bits()));
+            get_handle::<SharpHandle>(h).map(|s| s.quality)
+        };
+        let options = unsafe { object(&[("quality", JsValue::from_int32(95))]) };
+        assert_eq!(quality(options), Some(95));
+        assert_eq!(quality(JsValue::UNDEFINED), Some(80));
     }
 
     #[test]
