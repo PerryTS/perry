@@ -734,6 +734,8 @@ extern "C" fn process_warning_callback(
     if !hint.is_empty() {
         let _ = writeln!(stderr, "{hint}");
     }
+    // The listeners can write to stderr themselves.
+    drop(stderr);
 
     crate::os_hook_slots::emit_process_event("warning", &[warning_handle.get_nanbox_f64()]);
     f64::from_bits(crate::value::TAG_UNDEFINED)

@@ -181,17 +181,14 @@ fn set_field(obj: *mut crate::object::ObjectHeader, name: &str, value: f64) {
 /// Shared body: resolve the closure's captured `SYMS` index, marshal, call.
 unsafe fn invoke_from_closure(closure: *const ClosureHeader, js_args: &[f64]) -> f64 {
     let sym_index = crate::closure::js_closure_get_capture_bits(closure, 0) as usize;
-    let sym = {
-        let syms = SYMS.lock().unwrap();
-        match syms.get(sym_index) {
-            Some(&s) => s,
-            None => {
-                crate::fs::validate::throw_error_with_code(
-                    "bun:ffi: internal error: unknown symbol stub",
-                    "ERR_INVALID_STATE",
-                );
-            }
-        }
+    // The throw abandons this frame without dropping a guard, so the lock ends
+    // before it.
+    let sym = SYMS.lock().unwrap().get(sym_index).copied();
+    let Some(sym) = sym else {
+        crate::fs::validate::throw_error_with_code(
+            "bun:ffi: internal error: unknown symbol stub",
+            "ERR_INVALID_STATE",
+        );
     };
     if let Some(lib) = sym.lib
         && let Some(path) = lib_is_closed(lib)
@@ -1358,6 +1355,26 @@ mod tests {
     // remaining constants the tests need directly.
     use super::super::types::{T_CSTRING, T_F64, T_FUNCTION, T_I32, T_PTR, T_U64};
     use super::*;
+
+    /// A throw does not run the drops of the frame it leaves, so a lock held
+    /// at the throw stays locked, and every later call of a symbol waits for it.
+    #[test]
+    fn the_throw_for_an_unknown_symbol_leaves_the_table_unlocked() {
+        crate::gc::gc_init();
+        let stub = crate::closure::js_closure_alloc(
+            crate::fn_info!(sym_thunk_0, 0; with_declared(0), with_length(0)),
+            1,
+        );
+        crate::closure::js_closure_set_capture_bits(stub, 0, 0xffff_ffff);
+        let thrown = crate::exception::catch_thrown(|| unsafe { invoke_from_closure(stub, &[]) });
+        assert!(thrown.is_err(), "premise: the call threw");
+        // Another test may hold the lock for a moment.
+        let free = (0..400).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            SYMS.try_lock().is_ok()
+        });
+        assert!(free, "the table is still locked");
+    }
 
     #[test]
     fn accepts_a_valid_scalar_signature() {
