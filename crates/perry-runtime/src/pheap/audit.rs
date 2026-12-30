@@ -348,6 +348,8 @@ struct Hit {
     pcs: [usize; FRAMES],
     /// Who else holds the cell (`held`).
     note: u8,
+    /// Words of the block that somebody reads in place (`held`).
+    read: u32,
 }
 
 /// In a mapping of its own: the audit's state is not part of what it reads.
@@ -736,6 +738,7 @@ fn run(label: &str) {
                     serial: 0,
                     pcs: [0; FRAMES],
                     note: 0,
+                    read: 0,
                 };
                 add(st, &mut n, hit);
             }
@@ -771,6 +774,7 @@ fn run(label: &str) {
                             serial: block.serial,
                             pcs: block.pcs,
                             note: 0,
+                            read: 0,
                         };
                         add(st, &mut n, hit);
                     }

@@ -449,19 +449,19 @@
   "crates/perry-runtime/src/pheap/audit.rs::FIRST": {
     "claim": "A lexical name collision, not a reader: the head of the audit allocator's block list, in builds with the feature pheap-audit only. No assertion reads it; the hits are other items and strings of that name.",
     "source_sha256": {
-      "crates/perry-runtime/src/pheap/audit.rs": "5739bee919d8a7d72851cf01332a76ed84d8e8b858ee11436ac32f83f9fe404d"
+      "crates/perry-runtime/src/pheap/audit.rs": "332ddf1d934f416e8f012322e7e5104c340a6fb5f5abd2b6bf4ebb92f2aa45d5"
     }
   },
   "crates/perry-runtime/src/pheap/audit.rs::IMAGE": {
     "claim": "A lexical name collision, not a reader: the load address of the program image, for report lines, in builds with the feature pheap-audit only. No assertion reads it; the hits are other items and strings of that name.",
     "source_sha256": {
-      "crates/perry-runtime/src/pheap/audit.rs": "5739bee919d8a7d72851cf01332a76ed84d8e8b858ee11436ac32f83f9fe404d"
+      "crates/perry-runtime/src/pheap/audit.rs": "332ddf1d934f416e8f012322e7e5104c340a6fb5f5abd2b6bf4ebb92f2aa45d5"
     }
   },
   "crates/perry-runtime/src/pheap/audit.rs::STATE": {
     "claim": "A lexical name collision, not a reader: the address of the audit's own mapping, in builds with the feature pheap-audit only. No assertion reads it; the hits are other items and strings of that name.",
     "source_sha256": {
-      "crates/perry-runtime/src/pheap/audit.rs": "5739bee919d8a7d72851cf01332a76ed84d8e8b858ee11436ac32f83f9fe404d"
+      "crates/perry-runtime/src/pheap/audit.rs": "332ddf1d934f416e8f012322e7e5104c340a6fb5f5abd2b6bf4ebb92f2aa45d5"
     }
   }
 }

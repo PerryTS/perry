@@ -599,6 +599,7 @@ impl<'scope> RuntimeHandle<'scope> {
 /// `test_force_scan`.
 #[cfg(any(test, feature = "gc-test-hooks", feature = "pheap-audit"))]
 pub(super) mod live_words {
+    #[cfg(any(test, feature = "gc-test-hooks"))]
     use super::RuntimeRootVisitor;
     use std::cell::RefCell;
 
@@ -623,11 +624,12 @@ pub(super) mod live_words {
 
     /// The words of the live handles, for `pheap::audit::held`.
     #[cfg(feature = "pheap-audit")]
-    pub(in crate::gc::roots::runtime_handles) fn each(f: &mut dyn FnMut(u64)) {
+    pub(in crate::gc::roots::runtime_handles) fn each(f: &mut dyn FnMut(u64)) -> usize {
         for index in 0..WORDS.borrow().len() {
             let word = WORDS.borrow()[index];
             f(word);
         }
+        WORDS.borrow().as_ptr() as usize
     }
 
     #[cfg(any(test, feature = "gc-test-hooks"))]

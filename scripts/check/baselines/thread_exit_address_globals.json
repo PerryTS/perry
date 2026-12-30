@@ -4240,6 +4240,22 @@
    "why": "The load address of the program image from dladdr, subtracted from return addresses in report lines."
   },
   {
+   "file": "crates/perry-runtime/src/pheap/audit_held.rs",
+   "names": [
+    "MEMORY"
+   ],
+   "verdict": "process_global_allocation",
+   "why": "The held mode's own anonymous mapping, made once and never unmapped (feature pheap-audit). The cell addresses in it are gathered again at each audit, under the audit lock, and not read after it."
+  },
+  {
+   "file": "crates/perry-runtime/src/pheap/audit_held.rs",
+   "names": [
+    "ENTRIES"
+   ],
+   "verdict": "no_heap_address",
+   "why": "A count of the entries of program code (feature pheap-audit)."
+  },
+  {
    "file": "crates/perry-runtime/src/node_api_host/loader.rs",
    "names": [
     "SELF_REGISTERED"

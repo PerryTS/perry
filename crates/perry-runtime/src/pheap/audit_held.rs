@@ -25,9 +25,15 @@
 //! values they ask about: `pruned`.
 //!
 //! WHO ELSE HOLDS THE CELL. `held=<n>`: so many of the block's words name a
-//! cell that a live handle holds (`HeldValues`, `PinnedValues`, `RootedSlice`,
-//! every `RuntimeHandle`, the handle stack). A block all of whose words are held is safe while those
-//! handles live. `onstack=<n>`: a word of the stack or a register names the
+//! cell that the handle scanner reads (`HeldValues`, `RootedSlice`, the handle
+//! stack) or that a live `RuntimeHandle` names while the stack does too
+//! (`PinnedValues`, a handle in a local). A block all of whose words are held
+//! is safe while those handles live. `loose=<n>`: a live `RuntimeHandle` names
+//! the cell but no word of the stack does, so the handle itself lies in memory
+//! nobody reads: it holds nothing. `read=<n>`: so many other words of the block
+//! are read in place, so its container is known and the words listed here are
+//! left over from elements that were moved out, or weak. With `read=0` no
+//! reader knows the block. `onstack=<n>`: a word of the stack or a register names the
 //! cell; the collector reads it too, but nothing promises that it stays there.
 //!
 //! WHO OWNS THE BLOCK. `from=`: which roots reach it through Rust blocks: the
@@ -53,12 +59,17 @@ const MAX_BLOCKS: usize = 1 << 21;
 const MAX_FOUND: usize = 1 << 16;
 const FIRST_AUDITS: u32 = 2;
 const MAX_AUDITS: u32 = 4000;
+/// Words of one block that are looked at.
+const WORDS_PER_BLOCK: usize = 256;
+/// Audits that look at one kind of place that was never the worst answer.
+const MAX_LOOKS: u32 = 64;
 
 /// Bits of `Hit::note`.
 const HELD_CELL: u8 = 1;
 const ON_STACK: u8 = 2;
 const COPIED: u8 = 4;
 const PRUNED: u8 = 8;
+const LOOSE: u8 = 16;
 
 const FROM_STATIC: u8 = 1;
 const FROM_CELL: u8 = 2;
@@ -103,6 +114,7 @@ struct Memory {
     copied: List<usize, MAX_VALUES>,
     pruned: List<usize, MAX_VALUES>,
     held: List<usize, MAX_VALUES>,
+    handles: List<usize, MAX_VALUES>,
     stack: List<usize, MAX_VALUES>,
     /// Words of cells that point outside the page heap.
     outside: List<usize, MAX_VALUES>,
@@ -110,6 +122,8 @@ struct Memory {
     queue: [u32; MAX_BLOCKS],
     found: [Hit; MAX_FOUND],
     n_found: usize,
+    /// The block of the list of live handles, which only this build has.
+    own: usize,
     keys: [(u64, u32); KEYS],
     calls: [(u64, u32); KEYS],
     audits: u32,
@@ -135,9 +149,9 @@ pub(super) fn on() -> bool {
     mode() == 4
 }
 
-/// The state's memory. Exclusive while `Audit` is entered.
-#[allow(clippy::mut_from_ref)]
-fn memory(_audit: &Audit) -> &mut Memory {
+/// The state's memory. Exclusive while `Audit` is entered; [`slot`] writes to
+/// it while [`gather`] runs, so nobody holds a reference to it across that.
+fn memory(_audit: &Audit) -> *mut Memory {
     let mut at = MEMORY.load(Relaxed);
     if at == 0 {
         let p = unsafe {
@@ -156,14 +170,8 @@ fn memory(_audit: &Audit) -> &mut Memory {
         at = p as usize;
         MEMORY.store(at, Relaxed);
     }
-    // SAFETY: all-zero bytes are a valid `Memory`; the caller holds `Audit`.
-    unsafe { &mut *(at as *mut Memory) }
-}
-
-/// The memory while this thread gathers; it holds `Audit` then.
-fn gathering() -> &'static mut Memory {
-    // SAFETY: `GATHER` is set only between two lines of `audit`.
-    unsafe { &mut *(MEMORY.load(Relaxed) as *mut Memory) }
+    // All-zero bytes are a valid `Memory`.
+    at as *mut Memory
 }
 
 /// The cell a word names in the most direct way.
@@ -204,7 +212,9 @@ pub fn slot(address: usize, word: u64) {
 
 #[inline(never)]
 fn slot_slow(address: usize, word: u64) {
-    let memory = gathering();
+    // SAFETY: `GATHER` is set only while this thread runs `gather`, which holds
+    // `Audit` and no reference to the memory while a scanner runs.
+    let memory = unsafe { &mut *(MEMORY.load(Relaxed) as *mut Memory) };
     if GATHER.get() == 2 {
         list_cells(&mut memory.held, word);
     }
@@ -269,7 +279,9 @@ pub(super) fn entered(label: &str) {
     {
         let audit = Audit::enter();
         audit.state();
-        let memory = memory(&audit);
+        let shared = memory(&audit);
+        // SAFETY: `Audit` is entered; the reference ends before `audit_now`.
+        let memory = unsafe { &mut *shared };
         let mut key = 1;
         for &pc in &call[..KEY_FRAMES] {
             key = mix(key, pc as u64);
@@ -290,24 +302,30 @@ pub(super) fn entered(label: &str) {
             return;
         }
         memory.audits += 1;
-        scan::from_entry(|| audit_now(memory, label, &call));
+        scan::from_entry(|| audit_now(shared, label, &call));
     }
 }
 
 /// Everything that is read outside the block list's lock: scanners and the
 /// walk over the cells allocate.
-fn gather(memory: &mut Memory) {
+fn gather(shared: *mut Memory) {
+    // SAFETY: `Audit` is entered. The reference ends before the scanners run.
+    let memory = unsafe { &mut *shared };
     memory.slots.n = 0;
     memory.copied.n = 0;
     memory.pruned.n = 0;
     memory.held.n = 0;
+    memory.handles.n = 0;
     memory.stack.n = 0;
     memory.outside.n = 0;
     memory.n_found = 0;
     GATHER.set(1);
     crate::gc::audit_visit_roots();
     GATHER.set(0);
-    crate::gc::audit_visit_live_handles(&mut |word| list_cells(&mut memory.held, word));
+    // SAFETY: as above; no scanner runs any more.
+    let memory = unsafe { &mut *shared };
+    memory.own =
+        crate::gc::audit_visit_live_handles(&mut |word| list_cells(&mut memory.handles, word));
     if scan::scanning() {
         scan::for_each_word(&mut |word, _| list_cells(&mut memory.stack, word));
     }
@@ -336,11 +354,14 @@ fn gather(memory: &mut Memory) {
     memory.slots.sort();
     memory.copied.sort();
     memory.held.sort();
+    memory.handles.sort();
     memory.stack.sort();
 }
 
-fn audit_now(memory: &mut Memory, label: &str, call: &[usize; CALL_FRAMES]) {
-    gather(memory);
+fn audit_now(shared: *mut Memory, label: &str, call: &[usize; CALL_FRAMES]) {
+    gather(shared);
+    // SAFETY: `Audit` is entered and nothing else gathers.
+    let memory = unsafe { &mut *shared };
     {
         let _locked = Locked::new();
         let mut b = FIRST.load(Relaxed) as *mut Block;
@@ -372,16 +393,30 @@ fn find(memory: &mut Memory, block: &Block, base: usize, call: &[usize; CALL_FRA
         hi: base + block.size,
     };
     let start = memory.n_found;
+    let mut read = 0;
+    if base == memory.own {
+        return;
+    }
+    // A block of this kind was shown at this call as used and unheld: nothing
+    // more to say. One that was only held or unused may still turn worse.
+    let kind = place_key(&block.pcs, call);
+    if count(&memory.keys, kind ^ SAID) >= 2 || count(&memory.keys, kind ^ LOOKED) >= MAX_LOOKS {
+        return;
+    }
     span.words(&mut |at, word| {
         let Some((cell, form)) = cell_named(word) else {
             return;
         };
-        if memory.n_found - start >= PER_BLOCK as usize {
+        if memory.n_found - start >= WORDS_PER_BLOCK {
+            return;
+        }
+        if memory.slots.has(at) {
+            read += 1;
             return;
         }
         let header = cell.header as usize;
         let flags = unsafe { (*(header as *const crate::gc::GcHeader)).gc_flags };
-        if flags & crate::gc::GC_FLAG_PINNED != 0 || memory.slots.has(at) {
+        if flags & crate::gc::GC_FLAG_PINNED != 0 {
             return;
         }
         let mut note = 0;
@@ -394,16 +429,12 @@ fn find(memory: &mut Memory, block: &Block, base: usize, call: &[usize; CALL_FRA
                 note |= bit;
             }
         }
-        // The kind of place this is. Known already: nothing more to say.
-        let mut key = 7 | (note as u64 & HELD_CELL as u64) << 8;
-        for &pc in &block.pcs {
-            key = mix(key, pc as u64);
-        }
-        for &pc in &call[..4] {
-            key = mix(key, pc as u64);
-        }
-        if bump(&mut memory.keys, key) > 2 {
-            return;
+        if memory.handles.has(header) {
+            note |= if note & ON_STACK != 0 {
+                HELD_CELL
+            } else {
+                LOOSE
+            };
         }
         if memory.n_found == MAX_FOUND {
             memory.lost += 1;
@@ -423,9 +454,39 @@ fn find(memory: &mut Memory, block: &Block, base: usize, call: &[usize; CALL_FRA
             serial: block.serial,
             pcs: block.pcs,
             note,
+            read: 0,
         };
         memory.n_found += 1;
     });
+    for hit in &mut memory.found[start..memory.n_found] {
+        hit.read = read;
+    }
+}
+
+const SAID: u64 = 0x5555_0000;
+const LOOKED: u64 = 0x3333_0000;
+
+/// The kind of place: who made the block, and the inner frames of the call.
+fn place_key(pcs: &[usize; FRAMES], call: &[usize; CALL_FRAMES]) -> u64 {
+    let mut key = 7;
+    for &pc in pcs.iter().chain(&call[..4]) {
+        key = mix(key, pc as u64);
+    }
+    key
+}
+
+/// The count of `key`, unchanged.
+fn count(keys: &[(u64, u32); KEYS], key: u64) -> u32 {
+    let key = key | 1;
+    let mut i = key as usize >> 8 & (KEYS - 1);
+    for _ in 0..KEYS {
+        match keys[i].0 {
+            0 => return 0,
+            k if k == key => return keys[i].1,
+            _ => i = (i + 1) & (KEYS - 1),
+        }
+    }
+    0
 }
 
 /// Which roots reach which block.
@@ -618,10 +679,14 @@ fn report_all(memory: &mut Memory, label: &str, call: &[usize; CALL_FRAMES], fra
     while i < memory.n_found {
         let base = memory.found[i].base;
         let mut end = i;
-        let mut counts = [0u32; 4];
+        let mut counts = [0u32; 5];
         // The word that says most: in the used part, held by nobody else.
         let mut best = i;
-        let rank = |h: &Hit| (h.owners & LIVE != 0, h.note & HELD_CELL == 0);
+        let rank = |h: &Hit| {
+            let used = h.owners & (LIVE | HELD | REF) != 0;
+            let unheld = h.note & HELD_CELL == 0;
+            (used && unheld, h.owners & LIVE != 0, unheld)
+        };
         while end < memory.n_found && memory.found[end].base == base {
             let cell = memory.found[end].cell;
             if memory.pruned.has(cell) {
@@ -636,6 +701,7 @@ fn report_all(memory: &mut Memory, label: &str, call: &[usize; CALL_FRAMES], fra
             }
             end += 1;
         }
+        let words = end - i;
         let known = memory.blocks.of[..memory.blocks.n]
             .binary_search_by_key(&base, |k| k.base)
             .map(|k| memory.blocks.of[k])
@@ -645,17 +711,28 @@ fn report_all(memory: &mut Memory, label: &str, call: &[usize; CALL_FRAMES], fra
                 from: 0,
                 at: 0,
             });
+        i = end;
+        // Used and held by nobody is the worst answer; `HELD` alone says that
+        // the block's length is not known, so it counts as used.
+        let hit = memory.found[best];
+        let used = hit.owners & (LIVE | HELD | REF) != 0;
+        let worst = used && hit.note & HELD_CELL == 0;
+        let kind = place_key(&hit.pcs, call);
+        bump(&mut memory.keys, kind ^ LOOKED);
+        let said = if worst { SAID } else { !SAID };
+        if bump(&mut memory.keys, kind ^ said) > 2 {
+            continue;
+        }
         print(
-            &memory.found[best],
+            &hit,
             &known,
-            end - i,
+            words,
             counts,
             label,
             call,
             frames.code(known.at),
         );
         memory.places += 1;
-        i = end;
     }
 }
 
@@ -663,7 +740,7 @@ fn print(
     hit: &Hit,
     known: &Known,
     words: usize,
-    counts: [u32; 4],
+    counts: [u32; 5],
     label: &str,
     call: &[usize; CALL_FRAMES],
     frame: usize,
@@ -681,7 +758,7 @@ fn print(
     }
     let _ = write!(
         line,
-        " verdict={}{}{}{} words={words} held={} onstack={} copied={} pruned={} size={} off={} \
+        " verdict={}{}{}{} words={words} held={} onstack={} copied={} pruned={} loose={} read={} size={} off={} \
          word={:x} form={} type={} bytes={} serial={}",
         if hit.owners & LIVE != 0 { "live+" } else { "" },
         if hit.owners & STALE != 0 {
@@ -695,6 +772,8 @@ fn print(
         counts[1],
         counts[2],
         counts[3],
+        counts[4],
+        hit.read,
         hit.size,
         hit.at - hit.base,
         hit.word,
@@ -731,9 +810,11 @@ fn check() {
     let seen = {
         let audit = Audit::enter();
         audit.state();
-        let memory = memory(&audit);
+        let shared = memory(&audit);
         scan::from_entry(|| {
-            gather(memory);
+            gather(shared);
+            // SAFETY: `Audit` is entered and nothing else gathers.
+            let memory = unsafe { &mut *shared };
             let _locked = Locked::new();
             [plain.as_ptr(), held.as_ptr(), beside.as_ptr()].map(|p| {
                 memory.n_found = 0;
@@ -766,7 +847,8 @@ pub(super) fn end() {
         return;
     }
     let audit = Audit::enter();
-    let memory = memory(&audit);
+    // SAFETY: `Audit` is entered and nothing gathers.
+    let memory = unsafe { &*memory(&audit) };
     let mut line = Line::new();
     let _ = write!(
         line,

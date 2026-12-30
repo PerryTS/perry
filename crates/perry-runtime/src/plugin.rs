@@ -792,6 +792,8 @@ pub extern "C" fn perry_plugin_load(path_val: f64) -> i64 {
         // Release lock before calling activate (plugin code may call register_*)
         drop(reg);
 
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::held::entering();
         let activate_fn: extern "C" fn(i64) -> i64 = std::mem::transmute(activate_ptr);
         let result = activate_fn(api_handle);
 
@@ -847,6 +849,8 @@ pub extern "C" fn perry_plugin_unload(plugin_id_val: i64) {
         // still unloads cleanly (the registry teardown already cleared
         // its hooks/tools/services/routes/events).
         if let Some(deactivate_ptr) = lookup_symbol(handle as RawLibHandle, "plugin_deactivate") {
+            #[cfg(feature = "pheap-audit")]
+            crate::pheap::audit::held::entering();
             let deactivate_fn: extern "C" fn() = std::mem::transmute(deactivate_ptr);
             deactivate_fn();
         }

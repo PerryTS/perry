@@ -6,7 +6,7 @@
   pheap_audit_report.py --held <binary> <output>...  one row per place of PHEAP_AUDIT=held
   pheap_audit_report.py --merge-held <tsv>...        its places grouped by who made the list
 
-The binary must keep its symbols (PERRY_DEBUG_SYMBOLS=1).
+The binary must keep its symbols (PERRY_KEEP_SYMBOLS=1).
 
 RULE for the collector's own blocks: the owner of a block is the first function
 in its allocation chain outside the allocator and the standard containers. A
@@ -18,6 +18,7 @@ import collections
 import glob
 import re
 import shutil
+import struct
 import subprocess
 import sys
 
@@ -27,7 +28,7 @@ LIBRARY = re.compile(
 )
 PLAIN = re.compile(r"^(__rust_|__rdl_|__rg_|_?_?malloc|calloc|realloc|backtrace|\?\?)")
 COLLECTOR = re.compile(r"^<?perry_runtime::(gc|pheap)::")
-ENTRY = re.compile(r"accessor_receiver_disarmed|body_call::|closure::dispatch::|js_closure_call|js_native_call_value")
+ENTRY = re.compile(r"^entering$|accessor_receiver_disarmed|body_call::|closure::dispatch::|js_closure_call|js_native_call_value")
 HOLDER = re.compile(r"runtime_handles|RootedSlice|HeldValues|PinnedValue|RuntimeHandle")
 
 
@@ -38,13 +39,33 @@ def symbolizer():
     sys.exit("no llvm-symbolizer")
 
 
+def link_base(binary):
+    """What the runtime took off an address of a binary linked at a fixed place."""
+    with open(binary, "rb") as f:
+        head = f.read(64)
+        if head[16] != 2:
+            return 0
+        table, size, count = struct.unpack_from("<Q", head, 32)[0], *struct.unpack_from("<HH", head, 54)
+        f.seek(table)
+        loads = [struct.unpack_from("<IIQQ", f.read(size)) for _ in range(count)]
+    return min(at for kind, _, _, at in loads if kind == 1) & ~0xFFF
+
+
+def place_of(path):
+    """`file:line`; `<library>` for the standard library, a dependency and the audit itself."""
+    if re.search(r"/rustc/|/rustlib/|/\.cargo/|^/?library/|pheap/audit", path):
+        return "<library>"
+    return re.sub(r":\d+$", "", re.sub(r"^.*/(crates|src)/", "", path))
+
+
 def symbols(binary, addresses):
     """address -> [functions, innermost inlined one first]"""
     addresses = sorted(addresses)
     if not addresses:
         return {}
     # A return address lies after its call.
-    text = "".join(f"0x{max(a - 1, 0):x}\n" for a in addresses)
+    base = link_base(binary)
+    text = "".join(f"0x{max(base + a - 1, 0):x}\n" for a in addresses)
     out = subprocess.run(
         [symbolizer(), f"--obj={binary}", "--demangle", "--functions=linkage", "--output-style=LLVM"],
         input=text, capture_output=True, text=True, errors="replace").stdout
@@ -52,7 +73,7 @@ def symbols(binary, addresses):
     for address, block in zip(addresses, out.split("\n\n")):
         lines = [line for line in block.split("\n") if line]
         table[address] = [
-            (re.sub(r"::h[0-9a-f]{16}$", "", f), re.sub(r":\d+$", "", re.sub(r"^.*/(crates|src)/", "", p)))
+            (re.sub(r"::h[0-9a-f]{16}$", "", f), place_of(p))
             for f, p in zip(lines[::2], lines[1::2])]
     return table
 
@@ -62,7 +83,7 @@ def chain(field, table):
 
 
 def outside_library(frames):
-    return [f for f in frames if not LIBRARY.match(f[0]) and not PLAIN.match(f[0])]
+    return [f for f in frames if f[1] != "<library>" and not LIBRARY.match(f[0]) and not PLAIN.match(f[0])]
 
 
 def short(frame):
@@ -102,7 +123,7 @@ def rows(binary, files):
 
 
 def held_rows(binary, files):
-    """class, verdict, words, held, on stack, copied, pruned, type, form, owner chain, frame, call chain.
+    """class, verdict, words, held, on stack, copied, pruned, type, form, owner chain, frame, call chain, loose, read.
     class: table (a static or thread-local leads to it), cell, list (only a frame does), orphan."""
     places, addresses = [], set()
     for path in files:
@@ -124,7 +145,7 @@ def held_rows(binary, files):
         yield "\t".join([
             kind, place["verdict"].rstrip("+") or "-", place["words"], place["held"], place["onstack"], place["copied"],
             place["pruned"], place["type"], place["form"], " < ".join(short(f) for f in site[:4]),
-            short(frame[-1]) if frame else "-", " < ".join(short(f) for f in call[:9])])
+            short(frame[-1]) if frame else "-", " < ".join(short(f) for f in call[:9]), place.get("loose", "0"), place.get("read", "-")])
 
 
 def merge_held(files):
@@ -139,22 +160,24 @@ def merge_held(files):
             group[1][cells[1]] += 1
             # Every word of the block is held, copied by a scanner or known to a prune.
             group[2] += all(max(int(cells[i]) for i in (3, 5, 6)) < int(n) for n in [cells[2]])
+            group[1]["naked"] += int(cells[2]) > max(int(cells[i]) for i in (3, 4, 5, 6))
+            group[1]["loose"] += cells[12:13] > ["0"]
             group[3][cells[7]] += 1
             group[4][cells[11].split(" < ")[0] + " | in " + cells[10]] += 1
     for (kind, owner), (programs, verdicts, bare, types, calls) in sorted(groups.items(), key=lambda g: (g[0][0], -g[1][2])):
         print("\t".join([
-            kind, str(len(programs)), f"{bare}/{sum(verdicts.values())}", " ".join(f"{v}:{c}" for v, c in verdicts.most_common(3)),
+            kind, str(len(programs)), f"{bare}/{sum(types.values())}", " ".join(f"{v}:{c}" for v, c in verdicts.most_common(5) if c),
             " ".join(f"{t}:{c}" for t, c in types.most_common(3)), owner, sorted(programs)[0],
             " ;; ".join(c for c, _ in calls.most_common(3))]))
 
 
 def data_symbols(binary):
     out = subprocess.run(["nm", "-nC", binary], capture_output=True, text=True, errors="replace").stdout
-    found = []
+    found, base = [], link_base(binary)
     for line in out.split("\n"):
         parts = line.split(" ", 2)
         if len(parts) == 3 and parts[1] in "bBdD" and parts[0]:
-            found.append((int(parts[0], 16), parts[2]))
+            found.append((int(parts[0], 16) - base, parts[2]))
     return found
 
 
