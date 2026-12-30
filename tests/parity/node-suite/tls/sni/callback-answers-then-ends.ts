@@ -31,26 +31,21 @@ const servers: [string, () => any][] = [
 ];
 for (const [label, create] of servers) {
   const server = create();
-  let open = false;
   server.on("tlsClientError", (error: any) => log.push(`refused ${error?.message}`));
-  server.on("secureConnection", (socket: any) => {
-    open = true;
-    socket.on("error", () => {});
-  });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   for (const maxVersion of ["TLSv1.2", "TLSv1.3"] as const) {
     for (const servername of Object.keys(cases)) {
       const client = tls.connect({
         host: "127.0.0.1", port: server.address().port, servername, maxVersion,
         rejectUnauthorized: false, ALPNProtocols: ["http/1.1"],
-      });
+      }, () => (open = true));
       client.on("error", () => {});
+      let open = false;
       let ended = false;
       client.on("close", () => (ended = true));
       while (!open && !ended) await new Promise((done) => setTimeout(done, 5));
-      await new Promise((done) => setTimeout(done, 20));
-      if (open) log.push("open");
-      open = false;
+      await new Promise((done) => setTimeout(done, 50));
+      if (!ended) log.push("open");
       client.destroy();
       console.log(label, maxVersion, servername, log.splice(0).join(", "));
     }
