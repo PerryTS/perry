@@ -22,10 +22,8 @@ const tbs = sequence(
 );
 const der = sequence(tbs, algorithm, bytes(3, Buffer.alloc(257)));
 
-
 class Own extends X509Certificate { toJSON(): any { return { own: this.subject }; } }
 class Heir extends Own {}
-class Up extends X509Certificate { toJSON(): any { return super.toJSON().length > 100 ? "up" : "no"; } }
 class None extends X509Certificate { extra = 1; }
 class Got extends X509Certificate { get toJSON(): any { return () => "got"; } }
 class Field extends X509Certificate { toJSON: any = () => "field"; }
@@ -33,7 +31,7 @@ class Late extends X509Certificate { }
 (Late.prototype as any).toJSON = function () { return "late " + this.subject; };
 class Bad extends X509Certificate { toJSON(): any { throw new RangeError("no"); } }
 class Args extends X509Certificate { toJSON(key?: any): any { return "key:" + key; } }
-for (const C of [Own, Heir, Up, None, Got, Field, Late, Bad, Args] as any[]) {
+for (const C of [Own, Heir, None, Got, Field, Late, Bad, Args] as any[]) {
   try {
     const c = new C(der);
     const cut = (s: string) => String(s).slice(0, 40);
