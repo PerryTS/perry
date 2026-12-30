@@ -177,6 +177,12 @@ pub const ATOM_KIND_REGISTERED_SYMBOL: u8 = 3;
 pub const fn runtime_symbol_atom_hash(n: u32) -> u64 {
     0x9e37_79b9_7f4a_7c15u64.wrapping_mul(n as u64 + 0x100)
 }
+/// The runtime's number of the symbol `EventEmitter.init` keeps
+/// `captureRejections` under.
+pub const RUNTIME_SYMBOL_K_CAPTURE: u32 = 0;
+/// The runtime's number of the symbol `EventEmitter.init` keeps its
+/// `_events` mode under.
+pub const RUNTIME_SYMBOL_SHAPE_MODE: u32 = 14;
 /// `StaticAtom.kind`: a module-local symbol (a top-level `const k =
 /// Symbol(desc)` of the program) as a key of a carried prototype layout;
 /// `string` is null, `hash` the compiler's hash of the binding (a key index

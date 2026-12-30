@@ -463,7 +463,7 @@ pub(super) fn leading_position(bytes: &[u8]) -> Option<u32> {
     match bytes {
         b"_events" => Some(0),
         b"_eventsCount" => Some(1),
-        b"_maxListeners" => Some(2),
+        b"_maxListeners" => Some(3),
         _ => None,
     }
 }
