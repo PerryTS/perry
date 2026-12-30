@@ -2435,6 +2435,16 @@ name = "perry-dispatch"
 version = "0.6.0"
 
 [[package]]
+name = "perry-ext-argon2"
+version = "0.6.0"
+dependencies = [
+ "argon2",
+ "getrandom 0.4.4",
+ "perry-codec",
+ "perry-ffi",
+]
+
+[[package]]
 name = "perry-ext-bcrypt"
 version = "0.6.0"
 dependencies = [
@@ -2651,6 +2661,8 @@ version = "0.6.0"
 dependencies = [
  "perry-abi",
  "perry-dispatch",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2687,6 +2699,7 @@ dependencies = [
  "p521",
  "pbkdf2",
  "perry-codec",
+ "perry-ext-argon2",
  "perry-ext-bcrypt",
  "perry-ext-net",
  "perry-ffi",

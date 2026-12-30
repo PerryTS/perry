@@ -59,7 +59,7 @@ fn check_perry_version() -> CheckResult {
     CheckResult {
         name: "perry version".to_string(),
         status: CheckStatus::Ok,
-        details: Some(env!("CARGO_PKG_VERSION").to_string()),
+        details: Some(crate::update_checker::current_version().to_string()),
     }
 }
 

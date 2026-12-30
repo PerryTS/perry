@@ -270,7 +270,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           node npm/perry/test/detect.test.cjs
-          sh -n packaging/install.sh
+          python3 tests/tooling/infrastructure/test_install_script.py
 
       - name: Typed native results
         if: ${{ !cancelled() }}

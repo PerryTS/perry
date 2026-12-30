@@ -32,7 +32,7 @@ pub fn run(
         return set_mode(raw);
     }
 
-    let current = env!("CARGO_PKG_VERSION");
+    let current = update_checker::current_version();
 
     let status = if !args.force && !update_checker::is_cache_stale() {
         update_checker::check_cached_status()

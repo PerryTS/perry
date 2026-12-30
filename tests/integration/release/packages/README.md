@@ -2,7 +2,7 @@
 
 Fixtures for tier 3 of `scripts/release/release_sweep.sh` — verify that real npm
 packages compile + run under Perry and produce byte-identical output to
-Node. This is the load-bearing tier for the 0.6.0 bump: parity
+Node. This is the load-bearing tier for a release: parity
 microbenchmarks already pass, but real-package fixtures keep catching
 bugs the gap suite misses (see #585 / #588 / #589).
 
@@ -55,7 +55,7 @@ tests/integration/release/packages/
 
 ## Backends
 
-Per the 0.6.0 plan, fixtures use mock/embedded backends — no Docker. For
+Fixtures use mock/embedded backends — no Docker. For
 package categories that need a real backend, the convention is:
 
 - **Filesystem-backed** (sqlite for drizzle, etc.): include the dep in

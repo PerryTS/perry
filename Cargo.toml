@@ -416,8 +416,7 @@ codegen-units = 1
 codegen-units = 1
 
 [workspace.package]
-# A new major or minor also goes into the `version` of our own path dependencies
-# (below, and perry-intl-data in crates/perry-runtime); cargo refuses the build otherwise.
+# The one place that holds the version. Change it with scripts/release/set_version.sh.
 version = "0.6.0"
 edition = "2024"
 license = "MIT"
@@ -615,7 +614,7 @@ perry-transform = { path = "crates/perry-transform" }
 perry-codegen = { path = "crates/perry-codegen" }
 perry-dispatch = { path = "crates/perry-dispatch" }
 perry-runtime-manifest = { path = "crates/perry-runtime-manifest" }
-perry-abi = { path = "crates/perry-abi", version = "0.6.0" }
+perry-abi = { path = "crates/perry-abi" }
 # Math.* as Node computes it; perry-runtime adds the C math names (`c-abi`).
 perry-math = { path = "crates/perry-math" }
 perry-x509 = { path = "crates/perry-x509" }
@@ -634,8 +633,8 @@ perry-component-io = { path = "crates/perry-component-io" }
 # still builds perry-runtime as a *selected* package, so its own `default`
 # applies — tests and the shipped prebuilt keep every engine. This mirrors why
 # `wasm-host` must stay out of `default`, generalized to all heavy features.
-perry-runtime = { path = "crates/perry-runtime", version = "0.6.0", default-features = false }
-perry-ffi = { path = "crates/perry-ffi", version = "0.6.0" }
+perry-runtime = { path = "crates/perry-runtime", default-features = false }
+perry-ffi = { path = "crates/perry-ffi" }
 # turnloop P11: the one copy of P6's outbound TLS
 # client session — no socket, no loop, no I/O — shared by perry-stdlib's fetch
 # and SMTP engines (which drive it from a completion sink) and by
@@ -653,7 +652,7 @@ perry-http-client = { path = "crates/perry-http-client" }
 # framework server). See its lib.rs header for why the core moved down into a
 # crate instead of those bindings taking an edge to perry-ext-http.
 perry-http-server = { path = "crates/perry-http-server" }
-perry-native-registration = { path = "crates/perry-native-registration", version = "0.6.0" }
+perry-native-registration = { path = "crates/perry-native-registration" }
 perry-ext-argon2 = { path = "crates/perry-ext-argon2" }
 perry-ext-bcrypt = { path = "crates/perry-ext-bcrypt" }
 perry-perex = { path = "crates/perry-perex" }
