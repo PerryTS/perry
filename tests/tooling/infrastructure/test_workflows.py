@@ -181,6 +181,30 @@ done
                     sidecar = work / "target/release" / f"libperry_runtime{suffix}.a.gc-effects"
                     self.assertEqual(sidecar.read_text().strip(), source)
 
+    def test_eh_transport_needs_every_worker_throw_on_the_walker(self):
+        step = next(step for step in jobs_of("compiler-runtime.yml")["eh-transport"]["steps"]
+                    if step.get("name") == "Throws on perry/thread workers")
+        checks = step["run"][step["run"].index("stats=$("):]
+        stub = """
+            set -euo pipefail
+            tallies=("$@")
+            /tmp/eh_threads() {
+              case "$PERRY_EH_WALKER" in
+                stats) echo "${tallies[0]}" >&2 ;;
+                diff) echo "${tallies[1]}" >&2 ;;
+              esac
+            }
+        """
+        for fast, verified in ((220, 220), (20, 220), (220, 20), (None, 220), (220, None)):
+            with self.subTest(fast=fast, verified=verified):
+                result = subprocess.run(
+                    ["bash", "-c", stub + checks, "bash",
+                     "" if fast is None else f"perry: eh-walker: fast={fast} fallback=0",
+                     "" if verified is None else f"perry: eh-walker diff: verified={verified} declined=0"],
+                    capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, fast == verified == 220, result.stdout + result.stderr)
+                self.assertNotIn("integer expression", result.stderr)
+
     def test_test262_runs_whenever_its_build_exists(self):
         self.assertEqual(jobs_of("test.yml")["test262"]["if"],
                          "${{ !cancelled() && needs.plan.result == 'success' && needs.gap-suite-build.result == 'success'"
