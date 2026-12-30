@@ -370,7 +370,7 @@
           "crates/perry-runtime/src/gc/census.rs": "53d969e7ede4f54bfcac659694058af722c51b623eddf1313e24d85ac96c6140",
           "crates/perry-runtime/src/gc/cycle.rs": "1435e8407c2d7f3c8fbee222aeb054d018484b7d5af8d50876afaa65cc3f5bcb",
           "crates/perry-runtime/src/gc/barrier/mod.rs": "bb0d4446cac3efae22d984bf70eb56cfbe1556d5bab07a566333b97cb481e261",
-          "crates/perry-runtime/src/arena/inline.rs": "66e71db0dd43b383ac46e964c7b663e7290c16ee95be83ff6216ce9c9e729a5b",
+          "crates/perry-runtime/src/arena/inline.rs": "00f87dacb0d1e319ff576834852a877bc299fa0ecb12d92acddd5a30efff2185",
           "crates/perry-runtime/src/gc/mod.rs": "3e08e7c6162de0be2b59ee95c04a810889bdcf4f590d5f1161a189b5f52580c6",
           "crates/perry-runtime/src/gc/policy.rs": "da49ed681b07ea38cb72f9f69f433c1e41f2979903424b3f0e4171bbefba2ef8",
           "crates/perry-runtime/src/gc/progress.rs": "86bc0c34efbf65208602437f2a327a2f8355b1de9c14c03897dd57cf44395354",

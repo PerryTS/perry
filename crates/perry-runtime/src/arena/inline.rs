@@ -133,6 +133,7 @@ extern "C" fn js_inline_arena_slow_alloc_from(
         if crate::pheap::next_run_of_page(id) {
             let raw = crate::pheap::alloc_small(id as u8, false);
             super::alloc_sample::inline_birth(raw, size);
+            crate::snap_census::birth(raw, (size + 7) & !7);
             return raw;
         }
     }
@@ -158,6 +159,7 @@ fn js_inline_arena_slow_alloc_body(
         super::allocators::paged_raw(size)
     };
     super::alloc_sample::inline_birth(raw, size);
+    crate::snap_census::birth(raw, (size + 7) & !7);
     raw
 }
 
@@ -168,6 +170,11 @@ fn js_inline_arena_slow_alloc_body(
 /// (`allocators::small_collecting`).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_pheap_refill(state: *mut InlineArenaState) {
+    // The startup census logs each birth with its size, which this entry does
+    // not know: the state stays closed and the runtime birth logs it.
+    if crate::snap_census::logs_births() {
+        return;
+    }
     if let Some(id) = crate::pheap::state_index(state as *const u8) {
         if !crate::pheap::next_run_of_page(id) && crate::gc::birth_trigger_quiet() {
             crate::pheap::refill_quiet(id);
@@ -249,9 +256,6 @@ pub(crate) fn allocation_limit(data: *mut u8, offset: usize, bump_end: usize) ->
     // The shared inline state never bumps (limit 0 for ever);
     // generated code bumps the page heap's class states instead.
     if crate::pheap::ALL_CELLS_PAGED {
-        return 0;
-    }
-    if crate::snap_census::inline_bump_closed() {
         return 0;
     }
     // GCCONC slice 3: while a cycle marks, the first time the inline bump
