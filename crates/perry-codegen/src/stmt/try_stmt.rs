@@ -307,6 +307,7 @@ pub(crate) fn lower_try(
     let counted = registered;
     ctx.try_depth += usize::from(counted);
     ctx.func.push_eh_scope_entry(scope);
+    let homes_before = ctx.func.record_payload_homes.len();
     lower_stmts(ctx, body)?;
     ctx.func.pop_eh_scope();
     ctx.try_depth -= usize::from(counted);
@@ -319,6 +320,15 @@ pub(crate) fn lower_try(
     ctx.current_block = catch_idx;
     if ctx.target_triple.starts_with("wasm32") {
         pin_locals_in_memory(ctx, body, catch, finally);
+    }
+    // A throw left the record loops of this body without their release. The
+    // cleanup handler of a loop is not such an exit: its record was entered
+    // before its `try`, and it still reads the payload to close it.
+    let mut left = ctx.func.record_payload_homes[homes_before..].to_vec();
+    left.sort_unstable();
+    left.dedup();
+    for home in &left {
+        crate::array_record_stack::clear_home(ctx, home);
     }
     let outlined = catch
         .zip(finally)

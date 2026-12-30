@@ -244,6 +244,10 @@ pub struct LlFunction {
     /// function-wide, then appends `"  %r<N> = alloca <ty>"` to this list.
     /// `to_ir()` prepends the list to entry-block instructions in order.
     entry_allocas: Vec<String>,
+    /// Iterator record payload homes lowered so far, in order. A `catch` of
+    /// this function clears the ones its own `try` body entered: a throw
+    /// skips the record's release (`stmt::try_stmt::lower_try`).
+    pub(crate) record_payload_homes: Vec<String>,
     /// The function's one buffer of staged `double` values (register, the
     /// largest count requested). See [`LlFunction::acquire_staging_values`].
     staging_values: Option<(String, usize)>,
@@ -468,6 +472,7 @@ impl LlFunction {
             reg_counter: Rc::new(RegCounter::new()),
             fp_flags,
             entry_allocas: Vec::new(),
+            record_payload_homes: Vec::new(),
             staging_values: None,
             staging_values_held: false,
             entry_post_init_setup: Vec::new(),

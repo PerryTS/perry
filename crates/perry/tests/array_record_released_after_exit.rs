@@ -27,12 +27,17 @@ declare function gc(): void;
 
 const box: { [k: string]: any[] | undefined } = {};
 const probes: { [k: string]: WeakRef<any[]> } = {};
-for (const kind of ["normal", "break", "throw", "labeled"]) {
-  const source: any[] = [];
-  for (let i = 0; i < 2000; i++) source.push({ i, kind });
-  box[kind] = source;
-  probes[kind] = new WeakRef(source);
+// In a function of its own: the program's top-level frame lives as long as the
+// event loop, and the stack scan keeps what a block of it held last.
+function fill() {
+  for (const kind of ["normal", "break", "throw", "labeled"]) {
+    const source: any[] = [];
+    for (let i = 0; i < 2000; i++) source.push({ i, kind });
+    box[kind] = source;
+    probes[kind] = new WeakRef(source);
+  }
 }
+fill();
 
 function take(kind: string): any[] {
   const source = box[kind]!;
