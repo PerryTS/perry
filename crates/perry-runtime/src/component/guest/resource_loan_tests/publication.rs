@@ -26,6 +26,7 @@ extern "C-unwind" fn canonical_loan_promise_init(
     if mode == 1.0 {
         method(value.get_nanbox_f64(), b"dispose");
     }
+    // Refused in the hook, owed to the next precise safepoint.
     crate::gc::gc_collect_minor();
     if mode == 0.0 {
         crate::exception::test_throw(value.get_nanbox_f64());
@@ -89,6 +90,7 @@ fn throwing_promise_init_preserves_staged_owners_original_error_and_runtime_cust
             0
         );
     }
+    crate::gc::gc_safepoint_moving_minor();
     assert_ne!(old_error, error.get_nanbox_f64().to_bits());
     assert_eq!(
         child.error().unwrap().to_bits(),
@@ -133,6 +135,7 @@ fn disposal_in_promise_init_prevents_partial_transfer_and_deferral_publication()
     }
     assert!(child.error().is_some());
     assert!(!child.import_is_deferred());
+    crate::gc::gc_safepoint_moving_minor();
     assert_ne!(before, child.get(a).to_bits());
     assert_eq!(get(data(child.get(a)), STATE), OWNED);
     assert_eq!(get(data(child.get(b)), STATE), DISPOSED);
@@ -171,6 +174,7 @@ fn successful_begin_commits_owned_and_borrowed_arguments_after_collecting_init_h
     }
     assert!(child.error().is_none());
     assert!(child.import_is_deferred());
+    crate::gc::gc_safepoint_moving_minor();
     assert_ne!(before, child.get(b).to_bits());
     assert_eq!(get(data(child.get(a)), STATE), TRANSFERRED);
     let borrowed = scope.root_nanbox_f64(child.get(b));

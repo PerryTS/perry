@@ -954,6 +954,12 @@ fn with_hook_callbacks(
         return;
     }
     let callbacks = enabled_callbacks(is_promise);
+    if callbacks
+        .iter()
+        .all(|callbacks| callbacks.for_phase(phase).is_null())
+    {
+        return;
+    }
     HOOK_CALLBACK_DEPTH.with(|depth| depth.set(depth.get() + 1));
 
     // Hook membership is snapshotted once per lifecycle phase: disabling a
@@ -961,34 +967,28 @@ fn with_hook_callbacks(
     // in progress, and enabling one must not add it. Re-entrant lifecycle
     // delivery is nevertheless required: an async operation started by an
     // init/destroy callback is a new phase with a fresh membership snapshot.
-    // A process-wide "inside a hook" guard used to suppress those nested
-    // phases entirely.
     //
-    // The callback pointers in this snapshot still have to remain moving-GC
-    // roots. A callback can allocate arbitrary JS objects; without the handles
-    // the first hook could evacuate the remaining hooks while their copied raw
-    // pointers stayed stale in this Rust Vec.
+    // The snapshot is rooted for a host heap: the window holds back only
+    // Perry's own collector.
     let scope = crate::gc::RuntimeHandleScope::new();
     let rooted: Vec<_> = callbacks
         .iter()
-        .map(|callbacks| scope.root_raw_const_ptr(callbacks.for_phase(phase)))
+        .map(|callbacks| callbacks.for_phase(phase))
+        .filter(|callback| !callback.is_null())
+        .map(|callback| scope.root_raw_const_ptr(callback))
         .collect();
-    let mut thrown = None;
-    for callback in rooted {
-        let outcome = callback.with_const_ptr::<ClosureHeader, _>(|callback| {
-            if !callback.is_null() {
-                return crate::exception::catch_thrown(|| {
-                    f(callback);
-                    f64::from_bits(crate::value::TAG_UNDEFINED)
-                });
+    crate::gc::HookWindow::run(
+        || {
+            for callback in &rooted {
+                callback.with_const_ptr(&mut f);
             }
-            Ok(f64::from_bits(crate::value::TAG_UNDEFINED))
-        });
-        if let Err(error) = outcome {
-            thrown = Some(error.root(&scope));
-            break;
-        }
-    }
+        },
+        leave_hook_callbacks,
+    );
+}
+
+/// Apply the enables and disables the outermost phase held back.
+fn leave_hook_callbacks() {
     let outermost = HOOK_CALLBACK_DEPTH.with(|depth| {
         let next = depth.get().saturating_sub(1);
         depth.set(next);
@@ -1003,9 +1003,6 @@ fn with_hook_callbacks(
                 retire_hook(index);
             }
         }
-    }
-    if let Some(error) = thrown {
-        crate::exception::rethrow_caught(error.caught());
     }
 }
 
@@ -1205,8 +1202,6 @@ fn before_with_kind(async_id: u64, trigger_async_id: u64, is_promise: bool, reso
     }
     push_execution_scope(async_id, resource);
     CURRENT_TRIGGER_ID.with(|c| c.set(trigger_async_id));
-    // The public id is fixed now: a hook may collect, and the id it reports
-    // must not be re-derived from the token afterwards.
     let public = async_id_to_js_number(async_id);
     with_hook_callbacks(HookPhase::Before, is_promise, |callback| {
         js_closure_call1(callback, crate::closure::plain_call_receiver(), public);
@@ -1780,13 +1775,17 @@ fn callback_name(callback: f64) -> Option<String> {
     let own_name = if crate::proxy_hooks::proxy_is_proxy(callback) != 0 {
         received_property(callback, "name")
     } else {
-        let callback = crate::fs::extract_closure_ptr(callback);
-        if callback.is_null() {
+        let closure = crate::fs::extract_closure_ptr(callback);
+        if closure.is_null() {
             return None;
         }
-        let own_name = crate::closure::closure_get_dynamic_prop(callback as usize, "name");
+        // An own `name` can be an accessor.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let callback = scope.root_nanbox_f64(callback);
+        let own_name = crate::closure::closure_get_dynamic_prop(closure as usize, "name");
         if !JSValue::from_bits(own_name.to_bits()).is_any_string() {
-            return unsafe { crate::builtins::registered_name_for_closure(callback) }
+            let closure = crate::fs::extract_closure_ptr(callback.get_nanbox_f64());
+            return unsafe { crate::builtins::registered_name_for_closure(closure) }
                 .filter(|name| !name.is_empty());
         }
         own_name
@@ -1805,6 +1804,7 @@ pub extern "C" fn js_async_resource_static_bind_value(
     validate_bind_callback(callback_value);
     let scope = crate::gc::RuntimeHandleScope::new();
     let callback_handle = scope.root_nanbox_f64(callback_value);
+    let this_arg_handle = scope.root_nanbox_f64(this_arg);
     let type_value = if JSValue::from_bits(type_value.to_bits()).is_undefined() {
         let inferred = callback_name(callback_handle.get_nanbox_f64());
         let default_type = inferred.as_deref().unwrap_or("bound-anonymous-fn");
@@ -1815,7 +1815,6 @@ pub extern "C" fn js_async_resource_static_bind_value(
         type_value
     };
     let type_handle = scope.root_nanbox_f64(type_value);
-    let this_arg_handle = scope.root_nanbox_f64(this_arg);
     let resource = js_async_resource_new(type_handle.get_nanbox_f64(), TAG_UNDEFINED_F64);
     let handle = crate::value::js_nanbox_get_pointer(resource);
     let bound = js_async_resource_bind(

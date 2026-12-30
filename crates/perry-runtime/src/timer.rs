@@ -517,14 +517,11 @@ fn next_timer_id() -> i64 {
 fn call_timer_callback_entry(
     scope: &crate::gc::RuntimeHandleScope,
     id: i64,
-    callback: i64,
-    args: &[f64],
+    callback: &crate::gc::RuntimeHandle<'_>,
+    args: &[crate::gc::RuntimeHandle<'_>],
     js_handle: &crate::gc::RuntimeHandle<'_>,
     job_receiver: bool,
 ) {
-    let callback_handle =
-        scope.root_raw_const_ptr(callback as *const crate::closure::ClosureHeader);
-    let arg_handles = scope.root_nanbox_f64_slice(args);
     let receiver = {
         let handle = js_handle.get_nanbox_f64();
         if job_receiver {
@@ -535,11 +532,10 @@ fn call_timer_callback_entry(
     };
     let this_handle = scope.root_nanbox_f64(receiver);
     crate::exception::with_uncaught_trap(|| {
-        let a = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&arg_handles);
-        let cb = callback_handle.get_raw_const_ptr::<crate::closure::ClosureHeader>();
+        let a = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(args);
         unsafe {
             crate::closure::js_closure_call_array(
-                cb as i64,
+                crate::value::js_nanbox_get_pointer(callback.get_nanbox_f64()),
                 crate::closure::JsThis::from_f64(this_handle.get_nanbox_f64()),
                 a.as_ptr(),
                 a.len() as i64,

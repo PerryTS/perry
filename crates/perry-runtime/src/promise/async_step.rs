@@ -185,8 +185,8 @@ pub extern "C" fn js_promise_resolved(value: f64) -> *mut Promise {
         let promise = js_promise_new();
         // When lifecycle hooks are active, go through the real resolve path so
         // `settled`/`before`/`after` fire (instead of poking the state field).
-        // A `settled` hook can collect, so the promise is reread after it.
         if crate::v8::promise_hooks_active() || crate::async_hook_slots::promise_hooks_active() {
+            // Resolving can allocate: the promise is reread after it.
             let scope = crate::gc::RuntimeHandleScope::new();
             let promise = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(promise as i64));
             js_promise_resolve(
@@ -577,6 +577,22 @@ pub extern "C" fn js_async_step_chain(value: f64, step_closure: ClosurePtr) -> *
         }
     };
     let value = adapt_foreign_promise_value(value);
+    let primitive = is_definitely_primitive(value);
+    // Whether a promise has a `then` of its own can take a getter: asked before
+    // any address below is read.
+    let (awaits_plain_promise, value) = if primitive {
+        (false, value)
+    } else {
+        let value = step_scope.root_nanbox_f64(value);
+        value.across_nanbox(|| {
+            let value = value.get_nanbox_f64();
+            js_value_is_promise(value) != 0
+                && super::then::promise_inherited_user_then(
+                    (value.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize,
+                )
+                .is_none()
+        })
+    };
     let step_closure = rooted_step();
 
     // Reuse predicate. `next` reuse is sound only when AsyncStepChain
@@ -595,8 +611,7 @@ pub extern "C" fn js_async_step_chain(value: f64, step_closure: ClosurePtr) -> *
     let trap_next = trap.trap_next;
 
     let async_hooks_active = crate::async_hook_slots::promise_hooks_active();
-    let (next, queued_value, is_error, direct_trigger_async_id) = if is_definitely_primitive(value)
-    {
+    let (next, queued_value, is_error, direct_trigger_async_id) = if primitive {
         // Primitive value: enqueue Task::AsyncStep directly.
         bump(&MT_FAST_PATH_HIT);
         // The optimized path skips the `PromiseResolve(%Promise%, value)`
@@ -629,13 +644,7 @@ pub extern "C" fn js_async_step_chain(value: f64, step_closure: ClosurePtr) -> *
             false,
             awaited_async_id,
         )
-    } else if js_value_is_promise(value) != 0
-        && super::then::promise_inherited_user_then(
-            (value.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize,
-        )
-        .is_none()
-        && !promise_reads_own_constructor(value)
-    {
+    } else if awaits_plain_promise && !promise_reads_own_constructor(value) {
         let inner = crate::value::js_nanbox_get_pointer(value) as *mut Promise;
         if !inner.is_null() {
             let inner_state = unsafe { (*inner).state };
@@ -1720,12 +1729,26 @@ fn array_from_async_finish(closure: *const crate::closure::ClosureHeader) {
 }
 
 fn array_from_async_await_value(closure: *const crate::closure::ClosureHeader, value: f64) {
-    let value_closure = crate::closure::closure_capture_ref(closure, AFA_VALUE_CLOSURE)
-        as *const crate::closure::ClosureHeader;
-    let reject = crate::closure::closure_capture_ref(closure, AFA_REJECT_CLOSURE)
-        as *const crate::closure::ClosureHeader;
+    // PromiseResolve can run a getter of `value`.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let state = scope.root_raw_const_ptr(closure);
     let promise = js_promise_resolved(value);
-    js_promise_then(promise, value_closure, reject);
+    state.with_const_ptr(|state| {
+        then_with_captured(promise, state, AFA_VALUE_CLOSURE, AFA_REJECT_CLOSURE)
+    });
+}
+
+/// `promise.then(on_fulfilled, on_rejected)` with two closures `state` captures.
+fn then_with_captured(
+    promise: *mut Promise,
+    state: *const crate::closure::ClosureHeader,
+    on_fulfilled: u32,
+    on_rejected: u32,
+) {
+    let captured = |index| {
+        crate::closure::closure_capture_ref(state, index) as *const crate::closure::ClosureHeader
+    };
+    js_promise_then(promise, captured(on_fulfilled), captured(on_rejected));
 }
 
 extern "C" fn array_from_async_value_step(
@@ -1749,20 +1772,29 @@ fn array_from_async_map_or_push(closure: *const crate::closure::ClosureHeader, v
     }
 
     let index = crate::closure::js_closure_get_capture_f64(closure, AFA_INDEX);
-    let this_arg = crate::closure::js_closure_get_capture_f64(closure, AFA_THIS_ARG);
+    // The map function is user code.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let state = scope.root_raw_const_ptr(closure);
+    let map_fn = scope.root_nanbox_f64(map_fn);
+    let this_arg = scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(
+        closure,
+        AFA_THIS_ARG,
+    ));
     let args = [value, index];
     let args_arr = crate::array::js_array_from_f64(args.as_ptr(), args.len() as u32);
     let mapped_promise = super::combinators::promise_try_this(
-        map_fn,
-        crate::closure::JsThis::from_f64(this_arg),
+        map_fn.get_nanbox_f64(),
+        crate::closure::JsThis::from_f64(this_arg.get_nanbox_f64()),
         args_arr,
     );
-
-    let mapped_closure = crate::closure::closure_capture_ref(closure, AFA_MAPPED_CLOSURE)
-        as *const crate::closure::ClosureHeader;
-    let abrupt = crate::closure::closure_capture_ref(closure, AFA_ABRUPT_CLOSURE)
-        as *const crate::closure::ClosureHeader;
-    js_promise_then(mapped_promise, mapped_closure, abrupt);
+    state.with_const_ptr(|state| {
+        then_with_captured(
+            mapped_promise,
+            state,
+            AFA_MAPPED_CLOSURE,
+            AFA_ABRUPT_CLOSURE,
+        )
+    });
 }
 
 extern "C" fn array_from_async_mapped_step(

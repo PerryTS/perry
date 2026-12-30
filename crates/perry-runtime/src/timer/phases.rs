@@ -255,6 +255,8 @@ fn run_callback_entry(entry: Entry) {
         scope.root_raw_mut_ptr(state);
     }
     let js_handle = scope.root_nanbox_f64(js_handle);
+    let callback = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(callback));
+    let args = scope.root_nanbox_f64_slice(&args);
     let context_roots = crate::async_context::root_snapshot(&scope, &context);
     crate::async_context::refresh_snapshot_from_roots(&mut context, &context_roots);
     let previous = crate::async_context::enter_context(&context);
@@ -267,7 +269,7 @@ fn run_callback_entry(entry: Entry) {
     );
 
     enter_timer_callback_dispatch();
-    call_timer_callback_entry(&scope, id, callback, &args, &js_handle, job_receiver);
+    call_timer_callback_entry(&scope, id, &callback, &args, &js_handle, job_receiver);
     // Node runs a microtask checkpoint after EACH macrotask callback, so a
     // `queueMicrotask`/`Promise.then` queued inside this callback runs before
     // the next timer fires.

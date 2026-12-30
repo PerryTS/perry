@@ -301,6 +301,9 @@ fn gc_safepoint_moving_minor_collect(due: impl FnOnce() -> Option<BudgetedGcTrig
     // mirror would leave the back-edge poll armed forever.
     set_safepoint_pending(false);
     let _declared = DeclaredSafepointGuard::enter();
+    if super::hook_window::run_request_owed_to_safepoint() {
+        return true;
+    }
     // The trigger ladder coalesces the two young resources into the existing
     // precise handoff. Only small occupancy/capacity selects small copying,
     // unless a young large container is alive: its edges need the trace.

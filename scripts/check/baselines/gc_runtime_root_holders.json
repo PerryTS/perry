@@ -336,8 +336,8 @@
           "crates/perry-runtime/src/gc/barrier/mod.rs": "4b34ec76d808559a7ba624a925568d7f642eccb7c7d3b8522de5215fa81e9854",
           "crates/perry-runtime/src/arena/inline.rs": "b4e410b2361b98926740747fd9dfd0cada7d91d87ec7856faa6f3f766dfca1dd",
           "crates/perry-runtime/src/gc/mod.rs": "d728083153d86b5435ba8696c783d74e7a53831809aa913d8392ea5427c89627",
-          "crates/perry-runtime/src/gc/policy.rs": "3a6679e9d25fd35667f802b68eaba148c2ac761c8aec942c425484ab8362692e",
-          "crates/perry-runtime/src/gc/progress.rs": "59fa687d08fe32cc9fa679d9f6d18dad2205aa7f8fa2b625000402dc560bc73b",
+          "crates/perry-runtime/src/gc/policy.rs": "d549770d08beace2adff4c70036bc1678a32e013fd2dfbf742a039c7ee0efa4c",
+          "crates/perry-runtime/src/gc/progress.rs": "2b2e6a4bfe9f62cdf62c1cde37f1eecf07a2c37df78a497b860bc548bc84601b",
           "crates/perry-runtime/src/gc/allocation_pacing.rs": "4d6538570c1e673c9940125b740aebf3595a5a95c091b42f8bcd9635bf2356e3",
           "crates/perry-runtime/src/gc/ephemeron.rs": "d5d03ea5cd13daed9a67ac1eacdab8bfec79eba2e6a46b167c882bc1d41c849f",
           "crates/perry-runtime/src/gc/cycle/weak_ephemerons.rs": "3e745077d48847cee3a8ae8cb362408dcf1597b29667ab465ed6f353a631e364",
@@ -355,7 +355,7 @@
           "crates/perry-runtime/src/gc/policy/parse_pressure.rs": "e892781a3a3aeb2622d7f5a5b35747fd2fae1534b4dcd087c2b15719592db5c3",
           "crates/perry-runtime/src/gc/policy/promotion_handoff.rs": "717a097c737b562f6edbbb1655377f092089ab3c345ba8b0e7378b5fcea4bf90",
           "crates/perry-runtime/src/gc/policy/rebaseline.rs": "0b63756a567c1cdec3cad2a397bf9f18327576090e9b0be7ce8ec8d2282ccf88",
-          "crates/perry-runtime/src/gc/policy/safepoint.rs": "bd6cc5cf9ab3adeb9374cb2df1684f397b1780c3276a8c0977642868ad4a4240",
+          "crates/perry-runtime/src/gc/policy/safepoint.rs": "4342355eb879a68e2b8b863449adfbb374866849c62a585f7f8f54cc5855a9be",
           "crates/perry-runtime/src/gc/policy/suppress.rs": "65fb7adcb021411e4fdcf8c4c3bf041d538c525ca58871d49aaf1d22b17f0aaf"
         }
       }

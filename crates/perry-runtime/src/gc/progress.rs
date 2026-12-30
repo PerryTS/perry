@@ -274,7 +274,7 @@ pub(super) fn gc_last_pause_us() -> u64 {
 
 /// Total collections so far on this thread. `js_gc_module_idle_hint` compares
 /// this before/after a trigger check to report whether a collection ran.
-pub(super) fn gc_total_collection_count() -> u64 {
+pub(crate) fn gc_total_collection_count() -> u64 {
     GC_STATS.with(|stats| stats.borrow().collection_count)
 }
 
