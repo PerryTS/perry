@@ -50,8 +50,10 @@ pub(crate) use key_object::{is_key, key_as_text};
 mod primitive_format;
 pub(crate) use primitive_format::format as format_primitives;
 mod settings;
+use settings::past_depth;
+mod sorting;
 pub(crate) use settings::{
-    Getters, InspectSettings, InspectSettingsGuard, break_length_option, inspect_settings,
+    Getters, InspectSettings, InspectSettingsGuard, Sorted, break_length_option, inspect_settings,
     is_compact_true, max_array_length_option, retire_inspect_settings,
 };
 mod strip_vt;
@@ -295,7 +297,7 @@ fn format_function_for_console(
     if let Err(back_edge) = circular::enter(closure_ptr as usize) {
         return back_edge;
     }
-    if depth > inspect_settings().depth {
+    if past_depth(depth) {
         return circular::finish(special("[Function]"));
     }
     let mut parts: Vec<String> = Vec::with_capacity(user_keys.len());
@@ -403,10 +405,11 @@ fn function_props_body(base: String, parts: Vec<String>, depth: usize) -> String
 /// Node's `reduceToSingleString` for an object, a function, a Map or a Set at
 /// nesting `depth`. `brace_len` is Node's `braces[0].length` beyond `base`: 1
 /// for a separate `{`, 2 for an object whose prefix shares it (`Object [X] {`).
-fn props_body(base: String, parts: Vec<String>, depth: usize, brace_len: usize) -> String {
+fn props_body(base: String, mut parts: Vec<String>, depth: usize, brace_len: usize) -> String {
     if parts.is_empty() {
         return base;
     }
+    sorting::sort_entries(&mut parts);
     let settings = inspect_settings();
     let start = if settings.is_compact_true {
         0
@@ -459,7 +462,7 @@ fn format_function_show_hidden(
     if let Err(back_edge) = circular::enter(addr) {
         return back_edge;
     }
-    if depth > inspect_settings().depth {
+    if past_depth(depth) {
         return circular::finish(special("[Function]"));
     }
     let kind = function_kind_name(closure_ptr);
@@ -843,11 +846,19 @@ unsafe fn format_array_value(
     if let Err(back_edge) = circular::enter(ptr as usize) {
         return back_edge;
     }
-    if depth > inspect_settings().depth {
-        return circular::finish(special("[Array]"));
-    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let arr = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(ptr as i64));
+    if past_depth(depth) {
+        let is_empty = (*ptr).length == 0
+            && !inspect_settings().show_hidden
+            && array_extra_names(ptr).is_empty()
+            && !boxed_primitives::has_shown_symbol(&arr);
+        return circular::finish(if is_empty {
+            "[]".to_string()
+        } else {
+            special("[Array]")
+        });
+    }
     let mut parts = value_repr::array_entries(&arr, depth, |elem| {
         let numeric = value_repr::entry_is_numeric(elem);
         let rendered = if json || crate::validators::is_string(elem) {
@@ -858,11 +869,18 @@ unsafe fn format_array_value(
         value_repr::ArrayEntry::new(rendered, numeric)
     });
     let elements = parts.len();
+    let mut extra = Vec::new();
     if inspect_settings().show_hidden {
         let length = (*value_repr::rooted_array(&arr)).length as usize;
-        parts.push(value_repr::hidden_length_entry(length));
+        extra.push(value_repr::hidden_length_entry(length).text);
     }
-    parts.extend(array_extra_entries(&arr, depth));
+    extra.extend(array_extra_entries(&arr, depth));
+    sorting::sort_entries(&mut extra);
+    parts.extend(
+        extra
+            .into_iter()
+            .map(|text| value_repr::ArrayEntry::new(text, false)),
+    );
     // As Node, which aligns the columns by the value at each entry's index,
     // also where the entry is a key.
     let live = value_repr::rooted_array(&arr);
@@ -913,7 +931,7 @@ unsafe fn format_object_without_hook(
     if let Err(back_edge) = circular::enter(obj_ptr as usize) {
         return back_edge;
     }
-    if depth > inspect_settings().depth
+    if past_depth(depth)
         && let Some(text) = boxed_primitives::boxed_primitive_past_depth(obj_ptr)
     {
         return circular::finish(text);
@@ -1300,7 +1318,7 @@ unsafe fn namespace_entries(ns: &crate::gc::RuntimeHandle<'_>, depth: usize) -> 
         crate::value::js_nanbox_get_pointer(names.get_nanbox_f64())
             as *const crate::array::ArrayHeader
     };
-    let mut named = Vec::new();
+    let mut parts = Vec::new();
     for i in 0..crate::array::js_array_length(names_ptr()) {
         let scope = crate::gc::RuntimeHandleScope::new();
         let key = scope.root_nanbox_f64(crate::array::js_array_get_f64(names_ptr(), i));
@@ -1320,12 +1338,8 @@ unsafe fn namespace_entries(ns: &crate::gc::RuntimeHandle<'_>, depth: usize) -> 
             format_jsvalue_for_json(f64::from_bits(value.bits()), depth + 1)
         };
         let line = property_entry(&name, is_enumerable, &value);
-        named.push((name, line));
+        parts.push(line);
     }
-    if inspect_settings().sorted {
-        crate::cold_sort::sort_by(&mut named, |(left, _), (right, _)| left.cmp(right));
-    }
-    let mut parts: Vec<String> = named.into_iter().map(|(_, line)| line).collect();
     parts.extend(symbol_entries(ns, depth));
     parts
 }
@@ -1383,7 +1397,7 @@ unsafe fn format_object_as_json(
     mut obj_ptr: *const crate::object::ObjectHeader,
     depth: usize,
 ) -> String {
-    let past_depth = depth > inspect_settings().depth;
+    let past_depth = past_depth(depth);
     if depth > 10 && !past_depth {
         return "{...}".to_string();
     }
@@ -1684,10 +1698,6 @@ unsafe fn format_object_as_json(
         string_parts.push((key_str, rendered));
     }
 
-    if inspect_settings().sorted {
-        crate::cold_sort::sort_by(&mut string_parts, |(left, _), (right, _)| left.cmp(right));
-    }
-
     let proto_parts = if show_hidden && has_class_name {
         let own: Vec<&str> = string_parts.iter().map(|(key, _)| key.as_str()).collect();
         class_prototype_accessor_parts(&obj, &own, depth)
@@ -1843,10 +1853,7 @@ unsafe fn symbol_key_label(sym_addr: usize) -> String {
 /// An array's own non-index properties as Node prints them after the
 /// elements: named keys in insertion order, then symbol keys; non-enumerable
 /// ones only under `showHidden`, in brackets.
-unsafe fn array_extra_entries(
-    arr: &crate::gc::RuntimeHandle<'_>,
-    depth: usize,
-) -> Vec<value_repr::ArrayEntry> {
+unsafe fn array_extra_entries(arr: &crate::gc::RuntimeHandle<'_>, depth: usize) -> Vec<String> {
     let addr = || crate::value::js_nanbox_get_pointer(arr.get_nanbox_f64()) as usize;
     let mut out = Vec::new();
     for (key, is_enumerable) in array_extra_names(addr() as *const _) {
@@ -1864,9 +1871,7 @@ unsafe fn array_extra_entries(
         out.push(property_entry(&key, is_enumerable, &value_str));
     }
     out.extend(symbol_entries(arr, depth));
-    out.into_iter()
-        .map(|text| value_repr::ArrayEntry::new(text, false))
-        .collect()
+    out
 }
 
 /// The named keys [`array_extra_entries`] prints, with their enumerability.

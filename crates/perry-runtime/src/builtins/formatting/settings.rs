@@ -54,16 +54,39 @@ impl Getters {
     }
 }
 
+/// The `sorted` option: the order of an object's entries.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Sorted {
+    No,
+    /// That of the entries' text, as `Array.prototype.sort` compares it.
+    ByText,
+    /// That of the program's comparison function, which the options hold.
+    ByFunction,
+}
+
+impl Sorted {
+    pub(crate) fn from_option(value: f64) -> Self {
+        if crate::value::js_is_truthy(value) == 0 {
+            Self::No
+        } else if value.to_bits() == crate::value::TAG_TRUE {
+            Self::ByText
+        } else {
+            Self::ByFunction
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct InspectSettings {
-    /// The depth past which a container shows as `[Object]` / `[Array]`.
-    pub(crate) depth: usize,
+    /// The depth past which a container shows as `[Object]` / `[Array]`:
+    /// [`past_depth`]. Below 0 that is the value inspected itself.
+    pub(crate) depth: isize,
     pub(crate) show_hidden: bool,
     pub(crate) show_proxy: bool,
     /// Whether an object's `[util.inspect.custom]` method formats it.
     pub(crate) custom_inspect: bool,
     pub(crate) getters: Getters,
-    pub(crate) sorted: bool,
+    pub(crate) sorted: Sorted,
     pub(crate) compact: bool,
     /// `compact: true`, not the default of 3: the width of a line is that of
     /// the entries alone.
@@ -83,7 +106,7 @@ impl InspectSettings {
         show_proxy: false,
         custom_inspect: true,
         getters: Getters::None,
-        sorted: false,
+        sorted: Sorted::No,
         compact: true,
         is_compact_true: false,
         max_array_length: None,
@@ -106,6 +129,11 @@ pub(crate) fn inspect_settings() -> InspectSettings {
             .copied()
             .unwrap_or(InspectSettings::DEFAULT)
     })
+}
+
+/// Whether a container inside `depth` others is only named.
+pub(super) fn past_depth(depth: usize) -> bool {
+    depth as isize > inspect_settings().depth
 }
 
 /// How many items of an Array, a typed array, a Map or a Set are shown: a

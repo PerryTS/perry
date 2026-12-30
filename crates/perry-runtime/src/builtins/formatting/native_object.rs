@@ -2,6 +2,7 @@
 //! `Blob`, `Headers`, `ReadableStream`). Their state lives in the provider, so
 //! the provider names the object and lists its fields; the layout is here.
 
+use super::settings::user_options;
 use super::{
     InspectCustomHook, InspectSettings, InspectSettingsGuard, closure_ptr, format_jsvalue_for_json,
     inherited_inspect_custom_closure, inspect_settings, layout_object_parts,
@@ -20,7 +21,7 @@ pub struct NativeInspect {
     /// with a fresh depth, so the limit never hides it.
     pub past_depth: Option<&'static str>,
     /// Passes each field and its value to the callback, in print order. The
-    /// callback runs user code and collects, so no raw value is held over it.
+    /// callback allocates, so no raw value is held over it.
     pub fields: NativeInspectFields,
 }
 
@@ -67,10 +68,11 @@ pub(super) fn run_own_hook(handle: f64, this: Option<f64>, depth: usize) -> Opti
         Some(
             run_inspect_custom_hook(hook, this, &mut object, depth).unwrap_or_else(|| {
                 // The hook returned its context: show the object without it.
-                let _plain = InspectSettingsGuard::new(InspectSettings {
+                let settings = InspectSettings {
                     custom_inspect: false,
                     ..inspect_settings()
-                });
+                };
+                let _plain = InspectSettingsGuard::with_options(settings, user_options());
                 format_native_object(object, depth).unwrap_or_default()
             }),
         )
@@ -83,11 +85,12 @@ pub(super) fn format_native_object(value: f64, depth: usize) -> Option<String> {
         return Some(text);
     }
     // An object holds its native state, or a subclass its handle, in a private
-    // element: an object without one is no provider's.
+    // element, or has the class of a stream's reader or transform: any other
+    // object is no provider's.
     if crate::native_payload::any_object(value).is_some_and(|object| {
         // SAFETY: a live ordinary object.
         let summary = unsafe { crate::object::key_attrs::object_summary(object) };
-        summary & crate::object::key_attrs::SUMMARY_PRIVATE == 0
+        summary & crate::object::key_attrs::SUMMARY_PRIVATE == 0 && !has_stream_class(object)
     }) {
         return None;
     }
@@ -96,11 +99,29 @@ pub(super) fn format_native_object(value: f64, depth: usize) -> Option<String> {
     Some(format_described(value, depth, native))
 }
 
+/// Whether the object is a reader or a transform that perry-stdlib names by
+/// its class id alone.
+fn has_stream_class(object: *const crate::object::ObjectHeader) -> bool {
+    use crate::native_class_ids::{WEB_RS_BYOB_READER, WEB_RS_DEFAULT_READER};
+    use crate::object;
+    // SAFETY: a live ordinary object.
+    let class_id = object::member_class_id(unsafe { (*object).class_id });
+    matches!(
+        class_id,
+        WEB_RS_DEFAULT_READER
+            | WEB_RS_BYOB_READER
+            | object::CLASS_ID_COMPRESSION_STREAM
+            | object::CLASS_ID_DECOMPRESSION_STREAM
+            | object::CLASS_ID_TEXT_ENCODER_STREAM
+            | object::CLASS_ID_TEXT_DECODER_STREAM
+    )
+}
+
 /// The text of `value` with the name and the fields of `native`.
 pub(super) fn format_described(value: f64, depth: usize, native: NativeInspect) -> String {
     let name = native.name;
     let settings = inspect_settings();
-    let past_limit = depth > settings.depth;
+    let past_limit = super::past_depth(depth);
     if !settings.custom_inspect {
         return if past_limit {
             super::special(format!("[{name}]"))
@@ -118,22 +139,53 @@ pub(super) fn format_described(value: f64, depth: usize, native: NativeInspect) 
         None => 0,
     };
 
-    let mut entries: Vec<(String, String)> = Vec::new();
-    (native.fields)(value, &mut |key, field| {
-        let text = format_jsvalue_for_json(field, depth + 1);
-        let line = format!("{}: {text}", styled_property_key(key));
-        entries.push((key.to_string(), line));
+    // A heap object can hold itself in a field that the program defined.
+    let kind = crate::value::JSValue::from_bits(value.to_bits());
+    let is_heap_object = kind.is_reference() && !kind.is_handle();
+    if is_heap_object
+        && let Err(back_edge) =
+            super::circular::enter(crate::value::js_nanbox_get_pointer(value) as usize)
+    {
+        return back_edge;
+    }
+    let text = format_fields(value, depth, native);
+    if is_heap_object {
+        super::circular::finish(text)
+    } else {
+        text
+    }
+}
+
+/// The name and the fields of `native`. Node reads them all before it prints
+/// the first one, whose hook can change the others.
+fn format_fields(value: f64, depth: usize, native: NativeInspect) -> String {
+    let name = native.name;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let fields = crate::array::js_array_alloc(8);
+    let fields = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(fields as i64));
+    let mut keys: Vec<String> = Vec::new();
+    (native.fields)(value.get_nanbox_f64(), &mut |key, field| {
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let array = super::value_repr::rooted_array(&fields).cast_mut();
+        let array = crate::array::js_array_push_f64(array, field);
+        fields.set_nanbox_f64(crate::value::js_nanbox_pointer(array as i64));
+        keys.push(key.to_string());
     });
-    if entries.is_empty() {
+    if keys.is_empty() {
         return format!("{name} {{}}");
     }
-    if settings.sorted {
-        crate::cold_sort::sort_by(&mut entries, |(_, left), (_, right)| left.cmp(right));
-    } else {
-        crate::cold_sort::sort_by_key(&mut entries, |(key, _)| {
-            crate::object::canonical_array_index(key).map_or(u64::MAX, u64::from)
-        });
+    let mut entries: Vec<(String, String)> = Vec::new();
+    for (index, key) in keys.into_iter().enumerate() {
+        let fields = super::value_repr::rooted_array(&fields);
+        let field = crate::array::js_array_get_f64(fields, index as u32);
+        let text = format_jsvalue_for_json(field, depth + 1);
+        let line = format!("{}: {text}", styled_property_key(&key));
+        entries.push((key, line));
     }
+    crate::cold_sort::sort_by_key(&mut entries, |(key, _)| {
+        crate::object::canonical_array_index(key).map_or(u64::MAX, u64::from)
+    });
     let parts: Vec<String> = entries.into_iter().map(|(_, line)| line).collect();
     // Node measures the fields as a plain object and puts the name before it.
     format!("{name} {}", layout_object_parts(parts, None, None, 0))
@@ -178,6 +230,23 @@ mod tests {
     }
 
     #[test]
+    fn a_field_that_holds_its_object_is_a_back_edge() {
+        let _live = crate::gc::GcSuppressScope::new();
+        let object = crate::object::js_object_alloc(0, 0);
+        let object = crate::value::js_nanbox_pointer(object as i64);
+        let native = NativeInspect {
+            name: "Thing",
+            past_depth: Some("undefined"),
+            fields: |value, emit| emit("self", value),
+        };
+        let _run = super::super::circular::InspectRun::begin(object);
+        assert_eq!(
+            format_described(object, 0, native),
+            "<ref *1> Thing { self: [Circular *1] }"
+        );
+    }
+
+    #[test]
     fn a_provider_names_the_object_and_the_layout_orders_its_fields() {
         INSPECT_FETCH_OBJECT.set(describe_thing);
         let default = InspectSettings::DEFAULT;
@@ -195,7 +264,7 @@ mod tests {
         assert_eq!(text(2.0, 0, shallow), full);
 
         let sorted = InspectSettings {
-            sorted: true,
+            sorted: super::super::Sorted::ByText,
             ..default
         };
         assert_eq!(

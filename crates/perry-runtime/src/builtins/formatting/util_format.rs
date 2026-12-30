@@ -427,8 +427,8 @@ pub extern "C" fn js_util_format_with_options(
             .unwrap_or(true);
     let getters = unsafe { crate::builtins::console::decode_dir_option(options, "getters") }
         .map_or(Getters::None, Getters::from_option);
-    let sorted = unsafe { crate::builtins::console::decode_dir_bool_option(options, "sorted") }
-        .unwrap_or(false);
+    let sorted = unsafe { crate::builtins::console::decode_dir_option(options, "sorted") }
+        .map_or(Sorted::No, Sorted::from_option);
     let compact = inspect_bool_option(options, default_options, "compact").unwrap_or(true);
     let colors = unsafe { crate::builtins::console::decode_dir_bool_option(options, "colors") }
         .unwrap_or(false);
@@ -445,6 +445,7 @@ pub extern "C" fn js_util_format_with_options(
         compact,
         is_compact_true: super::settings::is_compact_true(&[options, default_options]),
     };
+    let options = super::sorting::options_to_keep(sorted, options);
     let _settings = InspectSettingsGuard::with_options(settings, options);
     args.with_const_ptr(js_util_format)
 }
@@ -478,7 +479,11 @@ pub extern "C" fn js_util_inspect(value: f64, options: f64) -> f64 {
             crate::builtins::console::decode_dir_option(default_options, "getters")
         })
         .map_or(Getters::None, Getters::from_option);
-    let sorted = inspect_bool_option(options, default_options, "sorted").unwrap_or(false);
+    let sorted = unsafe { crate::builtins::console::decode_dir_option(options, "sorted") }
+        .or_else(|| unsafe {
+            crate::builtins::console::decode_dir_option(default_options, "sorted")
+        })
+        .map_or(Sorted::No, Sorted::from_option);
     let compact = inspect_bool_option(options, default_options, "compact").unwrap_or(true);
     let colors = inspect_bool_option(options, default_options, "colors").unwrap_or(false);
     let settings = InspectSettings {
@@ -495,6 +500,7 @@ pub extern "C" fn js_util_inspect(value: f64, options: f64) -> f64 {
         compact,
         is_compact_true: super::settings::is_compact_true(&[options, default_options]),
     };
+    let options = super::sorting::options_to_keep(sorted, options);
     let _settings = InspectSettingsGuard::with_options(settings, options);
     let value = value.get_nanbox_f64();
     let out = if crate::validators::is_string(value) {
