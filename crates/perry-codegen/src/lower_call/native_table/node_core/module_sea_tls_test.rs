@@ -318,7 +318,7 @@ pub(crate) const NODE_CORE_MODULE_SEA_TLS_TEST_ROWS: &[NativeModSig] = &[
         method: "SecureContext",
         class_filter: None,
         runtime: "js_tls_secure_context_new",
-        args: &[NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64, NA_F64],
         ret: NR_F64,
     },
     // ========== Node test runner ==========

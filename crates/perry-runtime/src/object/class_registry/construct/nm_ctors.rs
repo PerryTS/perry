@@ -112,9 +112,13 @@ pub(crate) unsafe fn nm_ctor_tls(
     args_len: usize,
 ) -> Option<f64> {
     if method == "SecureContext" {
-        return Some(crate::tls::js_tls_secure_context_new(nm_ctor_arg(
-            args_ptr, args_len, 0,
-        )));
+        let arg = |index| nm_ctor_arg(args_ptr, args_len, index);
+        return Some(crate::tls::js_tls_secure_context_new(
+            arg(0),
+            arg(1),
+            arg(2),
+            arg(3),
+        ));
     }
     crate::tls::construct_registered_tls_class(method, args_ptr, args_len)
 }
