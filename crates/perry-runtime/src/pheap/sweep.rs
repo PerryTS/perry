@@ -33,7 +33,7 @@ impl Heap {
     /// Pages of the last cycle are still unswept.
     #[inline(always)]
     pub fn sweeping(&self) -> bool {
-        !self.sweep_plain.is_empty() || !self.sweep_hooks.is_empty()
+        self.names_unjudged || !self.sweep_plain.is_empty() || !self.sweep_hooks.is_empty()
     }
     /// The bit of a large run's state byte this collection marks in.
     #[inline(always)]
@@ -136,10 +136,56 @@ fn next(base: usize, hooks: bool) -> Option<usize> {
     None
 }
 
+/// THE NAME TABLE IS JUDGED BEFORE THE FIRST PAGE IS SWEPT. The atom table
+/// (`string/intern.rs`) names its cells weakly, and the end of a cycle leaves it
+/// alone: judging it costs its size, not the program's garbage.
+///
+/// THE INVARIANT: while `names_unjudged`, no unswept page is swept and no old
+/// cell is freed, so every address in the table is a cell with its text and its
+/// rows intact, and [`dead_in_unswept`] answers for it. While it is judged the
+/// table shows its look-ups no slots, as during marking, so each takes the
+/// out-of-line probe, and that one passes over a dead name: a name whose cell
+/// will be freed is never handed out, and a new atom of the same text may stand
+/// beside it. Once the last slot is judged the table names live cells only, and
+/// the first page may go. A malloc cell is no name (atoms are born in the page
+/// heap or in the image), so the malloc sweep in the pause frees none.
+///
+/// Whoever sweeps pays, a page of words of the table for each page he asks for.
+/// True: judged.
+fn names(h: &mut Heap, pages: usize) -> bool {
+    if h.names_unjudged {
+        h.names_unjudged = !crate::string::judge_names(pages.saturating_mul(PAGE / 8));
+    }
+    !h.names_unjudged
+}
+
+/// Is the cell at `header` dead by the cycle that ended and not swept yet? For
+/// an address that was a cell when the cycle ended, before a page is swept.
+pub fn dead_in_unswept(header: usize) -> bool {
+    if !super::contains(header) {
+        return false;
+    }
+    let large = header & (PAGE - 1) == LARGE_HDR;
+    let at = if large { header - LARGE_HDR } else { header };
+    let (r, p) = (Region::of(at), Region::page_index(at));
+    if unsafe { *r.word(UNSWEPT, p >> 6) } & (1u64 << (p & 63)) == 0 {
+        return false;
+    }
+    if large {
+        return dead_unswept(unsafe { *run_state(at) });
+    }
+    let pg = Page::of(header);
+    let i = pg.slot_of(header);
+    pg.live_at_end(i >> 6) & (1u64 << (i & 63)) == 0
+}
+
 /// Sweep up to `n` pages or runs; a region that is done is released if it is
 /// empty, at most one per page swept. `hook`: finalize hooks may run here.
 fn pages(h: &mut Heap, mut n: usize, mut hook: Option<Hook<'_>>) {
     let hooks = hook.is_some();
+    if n == 0 || !names(h, n) {
+        return;
+    }
     while n != 0 {
         let list = if hooks {
             &mut h.sweep_hooks
@@ -238,6 +284,8 @@ pub fn pending() -> bool {
 /// (what they own is given back by that walk).
 pub fn forget_pending() {
     let h = heap();
+    h.names_unjudged = false;
+    crate::string::forget_name_judging();
     h.sweep_hooks.append(&mut h.sweep_plain);
     for base in std::mem::take(&mut h.sweep_hooks) {
         if h.regions.binary_search_by_key(&base, |s| s.base).is_ok() {
@@ -278,6 +326,7 @@ pub fn finish_end() {
         }
         h.sweep_plain.push(base);
     }
+    h.names_unjudged = crate::string::open_name_judging();
     h.sweep_owed = 0;
     let old = h.cm.live_bytes;
     (h.old_bytes, h.old_after_full) = (old, old);
@@ -302,6 +351,7 @@ pub fn before_young(hook: Hook<'_>) {
     if h.cm.sab & super::cmark::SAB_NOYOUNGPAGES != 0 {
         return;
     }
+    names(h, usize::MAX);
     // A mixed page never has an open run: the end closed them all.
     for run in h.young_large.clone() {
         large(h, run, None);

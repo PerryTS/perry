@@ -64,12 +64,23 @@ pub(crate) struct AtomTable {
     seen: *const [AtomEntry],
     /// This agent's full cycle is marking ([`hide_weak_names`]).
     hidden: bool,
+    /// The sweep after a marking cycle is judging the names
+    /// (`pheap::sweep::names`). Look-ups see no slots until it is done.
+    judging: Option<Box<Judging>>,
     len: usize,
     /// What the keyed probe reads through the agent's directory
     /// (`shapes::agent_atoms`). Heap-held, so the address the directory names
     /// is fixed from the table's birth ([`AtomTable::born`]), before the table
     /// is moved into its thread-local.
     probe: Box<ProbeView>,
+}
+
+/// A table that is being judged: the slots before `next` are, and their live
+/// entries are placed in `kept`, which has the table's capacity.
+struct Judging {
+    next: usize,
+    kept: Vec<AtomEntry>,
+    dead: usize,
 }
 
 /// `seen`'s buffer and `seen.len() - 1`: null and 0 when it has no slots.
@@ -138,6 +149,7 @@ impl AtomTable {
             slots: AtomSlots::Heap(Vec::new()),
             seen: &[],
             hidden: false,
+            judging: None,
             len: 0,
             probe: Box::new(ProbeView {
                 slots: std::ptr::null(),
@@ -280,7 +292,7 @@ impl AtomTable {
             if entry.string_ptr == 0 {
                 return Err(i);
             }
-            if entry.hash == hash {
+            if entry.hash == hash && !(self.judging.is_some() && Self::dead(entry.string_ptr)) {
                 let existing = entry.string_ptr as *const StringHeader;
                 if entry.string_ptr == from {
                     return Ok(existing);
@@ -308,8 +320,7 @@ impl AtomTable {
             self.insert(hash, atom);
         } else {
             // GC_STORE_AUDIT(ROOT): Same weak metadata custody as static seeding's ordinary insert: the caller supplies an immutable non-moving agent atom; no GC allocation occurs between probing and installing it.
-            self.slots[vacant] = AtomEntry::new(hash, atom);
-            self.len += 1;
+            self.fill(vacant, AtomEntry::new(hash, atom));
         }
     }
 
@@ -319,8 +330,84 @@ impl AtomTable {
         if (self.len + 1) * 2 > self.slots.len() {
             self.resize((self.slots.len() * 2).max(256));
         }
-        self.place(AtomEntry::new(hash, atom));
+        let entry = AtomEntry::new(hash, atom);
+        let vacant = Self::vacant(&self.slots, hash);
+        self.fill(vacant, entry);
+    }
+
+    /// The new `entry` takes the vacant slot `i`. Behind the judge it goes into
+    /// `kept` too: the judge does not come back.
+    fn fill(&mut self, i: usize, entry: AtomEntry) {
+        self.slots[i] = entry;
         self.len += 1;
+        if let Some(judging) = self.judging.as_deref_mut()
+            && i < judging.next
+        {
+            let i = Self::vacant(&judging.kept, entry.hash);
+            judging.kept[i] = entry;
+        }
+    }
+
+    /// The vacant slot that ends the probe of `hash` in `slots`.
+    fn vacant(slots: &[AtomEntry], hash: u64) -> usize {
+        let mask = slots.len() - 1;
+        let mut i = Self::home(hash, mask);
+        while slots[i].string_ptr != 0 {
+            i = (i + 1) & mask;
+        }
+        i
+    }
+
+    /// The entry of the tabled string at `address`, to be replaced: one table.
+    fn entry_of(&mut self, address: usize) -> Option<&mut AtomEntry> {
+        self.judge(usize::MAX);
+        self.slots.iter_mut().find(|e| e.string_ptr == address)
+    }
+
+    /// Only while the table is judged (`pheap::sweep::names`, the invariant).
+    fn dead(address: usize) -> bool {
+        use crate::pheap::{cmark, sweep};
+        sweep::dead_in_unswept(address - crate::gc::GC_HEADER_SIZE)
+            && !cmark::sabotaged(cmark::SAB_DEADNAMES)
+    }
+
+    /// Judge up to `n` more slots. True when none is left: the live entries are
+    /// the table then, in the storage it has.
+    fn judge(&mut self, n: usize) -> bool {
+        let capacity = self.slots.len();
+        let Some(judging) = self.judging.as_deref_mut() else {
+            return true;
+        };
+        if judging.next == 0 {
+            judging.kept = vec![AtomEntry::default(); capacity];
+        }
+        let end = judging.next.saturating_add(n).min(capacity);
+        for &entry in &self.slots[judging.next..end] {
+            if entry.string_ptr == 0 {
+                continue;
+            }
+            if Self::dead(entry.string_ptr) {
+                judging.dead += 1;
+            } else {
+                let i = Self::vacant(&judging.kept, entry.hash);
+                judging.kept[i] = entry;
+            }
+        }
+        judging.next = end;
+        if end != capacity {
+            return false;
+        }
+        if let Some(judging) = self.judging.take()
+            && judging.dead != 0
+        {
+            self.len -= judging.dead;
+            match &mut self.slots {
+                AtomSlots::Heap(slots) => *slots = judging.kept,
+                AtomSlots::Image(slots) => slots.copy_from_slice(&judging.kept),
+            }
+        }
+        self.sync_probe();
+        true
     }
 
     #[cfg(feature = "external-gc")]
@@ -343,6 +430,7 @@ impl AtomTable {
     }
 
     fn resize(&mut self, cap: usize) {
+        self.judge(usize::MAX);
         // A filled table, not a zeroed allocation: freed tables of earlier
         // growth are reused already mapped (a zeroed allocation took fresh
         // pages on every growth: +70 faults on fastify_inject).
@@ -401,11 +489,7 @@ impl AtomTable {
     }
 
     fn place(&mut self, entry: AtomEntry) {
-        let mask = self.slots.len() - 1;
-        let mut i = Self::home(entry.hash, mask);
-        while self.slots[i].string_ptr != 0 {
-            i = (i + 1) & mask;
-        }
+        let i = Self::vacant(&self.slots, entry.hash);
         self.slots[i] = entry;
     }
 
@@ -415,7 +499,7 @@ impl AtomTable {
         // Derived from the buffer, not from `&self.slots`: the next insert
         // writes a slot in place, which ends any borrow of the slice.
         let seen: *const [AtomEntry] = match &mut self.slots {
-            _ if self.hidden => &[],
+            _ if self.hidden || self.judging.is_some() => &[],
             AtomSlots::Heap(v) => std::ptr::slice_from_raw_parts(v.as_mut_ptr(), v.len()),
             AtomSlots::Image(s) => &raw const **s,
         };
@@ -1311,11 +1395,7 @@ pub(crate) unsafe fn property_atom(key: *const StringHeader) -> *const StringHea
                 if (*existing).flags & PROPERTY_ATOM != 0 {
                     return existing;
                 }
-                if let Some(entry) = table
-                    .slots
-                    .iter_mut()
-                    .find(|e| e.string_ptr == existing as usize)
-                {
+                if let Some(entry) = table.entry_of(existing as usize) {
                     // GC_STORE_AUDIT(ROOT): Weak metadata custody, not a strong root: ATOMS stores canonical PROPERTY_ATOM key as weak metadata, not a retention edge. gc/mod.rs1028 registers metadata-only address repair; dead_owner.rs249/274 prunes dead owners. Agent TLS bounds lifetime.
                     entry.set_atom(key);
                     return key;
@@ -1408,10 +1488,7 @@ unsafe fn mint_property_atom(
     let _ = ATOMS.try_with(|t| {
         let table = &mut *t.get();
         if let Some(existing) = table.lookup(bytes, hash)
-            && let Some(entry) = table
-                .slots
-                .iter_mut()
-                .find(|entry| entry.string_ptr == existing as usize)
+            && let Some(entry) = table.entry_of(existing as usize)
         {
             // GC_STORE_AUDIT(ROOT): Weak metadata custody, not a strong root: Fresh atom replaces equivalent plain-string entry in agent-local weak ATOMS. Repair occurs only after trace and dead entries are pruned before sweep (intern.rs893-920, gc/mod.rs1028, dead_owner.rs249/274).
             entry.set_atom(atom);
@@ -1493,11 +1570,7 @@ pub unsafe extern "C" fn js_string_register_property_atom(key: *const StringHead
                 }
                 // Legacy layout seeding precedes pools and makes plain pinned
                 // strings. They are not table keys: adopt the image atom here.
-                if let Some(entry) = table
-                    .slots
-                    .iter_mut()
-                    .find(|entry| entry.string_ptr == existing as usize)
-                {
+                if let Some(entry) = table.entry_of(existing as usize) {
                     // GC_STORE_AUDIT(ROOT): Weak metadata custody, not a strong root: Program-name seeding adopts immutable image atom only when existing canonical entry is not already a live data atom. Agent-local weak ATOMS participates in metadata repair and pre-sweep pruning, not marking.
                     entry.set_atom(key);
                     return;
@@ -1510,8 +1583,7 @@ pub unsafe extern "C" fn js_string_register_property_atom(key: *const StringHead
         // Growth invalidates the slot and uses the ordinary insertion path.
         if vacant != usize::MAX && (table.len + 1) * 2 <= table.slots.len() {
             // GC_STORE_AUDIT(ROOT): Same weak metadata custody as the ordinary insert: key is an immutable image atom; no GC allocation occurs between the probe and installing it.
-            table.slots[vacant] = AtomEntry::new(hash, key);
-            table.len += 1;
+            table.fill(vacant, AtomEntry::new(hash, key));
             return;
         }
         table.insert(hash, key);
@@ -1565,6 +1637,43 @@ pub(crate) fn reset_native_program_atom_directory() {
         table.seed_program_names();
     });
     crate::object::layout_probe::reset_native_atom_colours();
+}
+
+/// The end of a marking cycle: the table is judged before a page is swept
+/// (`pheap::sweep::names`). False: there is nothing to judge.
+pub(crate) fn open_name_judging() -> bool {
+    ATOMS
+        .try_with(|t| {
+            // SAFETY: the agent's own table; no lookup is running in a collection.
+            let table = unsafe { &mut *t.get() };
+            if table.len == 0 {
+                return false;
+            }
+            table.judging = Some(Box::new(Judging {
+                next: 0,
+                kept: Vec::new(),
+                dead: 0,
+            }));
+            table.sync_probe();
+            true
+        })
+        .unwrap_or(false)
+}
+/// Judge up to `n` slots. True when the table names live cells only.
+pub(crate) fn judge_names(n: usize) -> bool {
+    // SAFETY: the agent's own table; an allocation runs inside no look-up.
+    ATOMS
+        .try_with(|t| unsafe { (*t.get()).judge(n) })
+        .unwrap_or(true)
+}
+/// The heap goes away with its thread, and nothing asks for a name again.
+pub(crate) fn forget_name_judging() {
+    let _ = ATOMS.try_with(|t| {
+        // SAFETY: as above.
+        let table = unsafe { &mut *t.get() };
+        table.judging = None;
+        table.sync_probe();
+    });
 }
 
 pub(crate) fn prune_property_atoms(is_dead: &dyn Fn(usize) -> bool) {

@@ -386,7 +386,7 @@
           "crates/perry-runtime/src/gc/policy/malloc_trigger.rs": "79ee99449f943d4772a6de0d2ef32f52a6d09cb75b75f34d70dac5a3389329c6",
           "crates/perry-runtime/src/gc/policy/manual_collect.rs": "616396a027d5dd3561f317b0a887ea40cf97bc128e93646995ef755cb10efb58",
           "crates/perry-runtime/src/gc/policy/nursery_cap.rs": "1a8675ed1b246d2c0d789b09b91a056b0d3a744df7dc9e597694a2fae16114d3",
-          "crates/perry-runtime/src/gc/policy/old_reclaim.rs": "2cb8f902dbc46512e482ec2c9b66893d9e588fade4e651553ab587fd4cefe319",
+          "crates/perry-runtime/src/gc/policy/old_reclaim.rs": "b22529f4bc5e250708c83bb6c1445db722735864fe2051efb7fab970c4404ee7",
           "crates/perry-runtime/src/gc/policy/parse_pressure.rs": "72fa375ca3d3ce63f013fa2398e4ab9953abaaddd4688de067492baef86c2f65",
           "crates/perry-runtime/src/gc/policy/rebaseline.rs": "b48043a7d9ba93ac0ca17dc83444356a2bd8f8810d456e03c182c739ddadfdff",
           "crates/perry-runtime/src/gc/policy/safepoint.rs": "f113f33d3c14a02645325d537e82612dd71a946e3aa11548c097a333eee38f2b",
@@ -1580,9 +1580,9 @@
       "file": "crates/perry-runtime/src/string/intern.rs",
       "name": "INTERN_TABLE",
       "verdict": "weak_heap_change_cache",
-      "why": "HeapChange invalidates the weak string cache before collection or string realloc and publish_intern_entry refuses new entries while the change is open. PrefixPages growth rehashes existing live entries by the new width. Both ordinary intern and concat lookups use intern_slot. SATB transitions clear weak names, and atom hits pass through the same publication guard.",
+      "why": "HeapChange invalidates the weak string cache before collection or string realloc and publish_intern_entry refuses new entries while the change is open. PrefixPages growth rehashes existing live entries by the new width. Both ordinary intern and concat lookups use intern_slot. SATB transitions clear weak names, and atom hits pass through the same publication guard. While the sweep after a marking cycle judges the atom table, an atom look-up passes over the names of dead cells, so none is published here.",
       "sources": {
-        "crates/perry-runtime/src/string/intern.rs": "42cd61c909b014033b993d846de30e1713d7e6fca0b0be5c166105a680595a62",
+        "crates/perry-runtime/src/string/intern.rs": "dc8d64d9e6c5263dcc915fd5f134ce4d2db8c0a61831cad1084211e23a8b5e1b",
         "crates/perry-runtime/src/gc/heap_generation.rs": "2bd196f702290bba0db7400650d53ec09594c8c26c3ecbe925757b42172a6534",
         "crates/perry-runtime/src/string/concat.rs": "f70dfe411b277b0ed40daddff06412877a6318a3e44b51ae3148d90395a6c6b6",
         "crates/perry-runtime/src/gc/malloc.rs": "d673e63e61df72eddcec23d332a2b798b5eab02c8bbf33eb642bbbe4eab651bb"

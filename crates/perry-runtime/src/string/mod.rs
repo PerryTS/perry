@@ -1332,8 +1332,9 @@ pub(crate) use intern::{
     short_key_atom_indexed,
 };
 pub(crate) use intern::{
-    is_program_atom, is_property_atom, property_atom, property_atom_from_value, property_atom_hash,
-    prune_property_atoms, scan_property_atoms,
+    forget_name_judging, is_program_atom, is_property_atom, judge_names, open_name_judging,
+    property_atom, property_atom_from_value, property_atom_hash, prune_property_atoms,
+    scan_property_atoms,
 };
 #[cfg(feature = "external-gc")]
 pub(crate) use intern::{

@@ -115,7 +115,7 @@ fn raw_birth(slot: u32, id: u32) {
 
 #[test]
 fn nocopies_retires_the_row_of_a_spread_copy() {
-    bites("nocopies", cmark::SAB_NOCOPIES, |sab| {
+    let kept: fn(u32) -> bool = |sab| {
         let _fixture = fixture();
         let id = dying_keyed_row();
         start(sab);
@@ -126,7 +126,10 @@ fn nocopies_retires_the_row_of_a_spread_copy() {
         js_shadow_slot_set(B, UNDEFINED);
         swept();
         kept
-    });
+    };
+    // The first round keeps the row with the word on too: it proves nothing.
+    let _ = kept(cmark::SAB_NOCOPIES);
+    bites("nocopies", cmark::SAB_NOCOPIES, kept);
 }
 
 #[test]

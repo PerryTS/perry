@@ -137,3 +137,39 @@ fn code_without_write_barriers_drops_an_open_cycle() {
     assert_eq!(cmark::stats().0, cycles, "the cycle was dropped, not used");
     assert!(cmark::phase() == cmark::Phase::Idle);
 }
+
+/// R-START-AHEAD: the survivors of the last young collection take the old bytes
+/// past the band. The collection that promotes them is the start of the cycle:
+/// no second one runs over an empty window.
+#[test]
+fn nostartahead_takes_a_second_young_collection() {
+    let youngs = |sab: u32| {
+        let _guards = fixture();
+        cmark::configure(true, 0, sab);
+        cmark::end_by_row_in_tests();
+        for slot in [0, 1] {
+            let cell = crate::object::js_object_alloc(0, 4);
+            js_shadow_slot_set(slot, ptr_bits(cell as usize));
+        }
+        assert_eq!(young().0, 1, "both survive");
+        assert!(crate::pheap::survivor_bytes() != 0);
+        while policy::cmark_old_bytes() < policy::old_reclaim_open_bytes(0) {
+            unsafe { alloc_old_test_object(1 << 14) };
+        }
+        // The largest growth that is not due yet: the survivors make it due.
+        let old = policy::cmark_old_bytes();
+        let due =
+            |grown: usize| cmark::start_due(grown, policy::old_reclaim_open_bytes(old - grown));
+        let (mut low, mut high) = (0, old);
+        while high - low > 1 {
+            let middle = (low + high) / 2;
+            *(if due(middle) { &mut high } else { &mut low }) = middle;
+        }
+        assert!(low != 0 && !due(low) && due(high));
+        policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(old - low));
+        young();
+        cmark::phase() == cmark::Phase::Marking
+    };
+    assert!(youngs(0), "the promoting collection starts the cycle");
+    assert!(!youngs(cmark::SAB_NOSTARTAHEAD), "the word changes nothing");
+}

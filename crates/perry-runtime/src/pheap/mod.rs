@@ -227,6 +227,8 @@ struct Heap {
     /// Bases of the regions with unswept pages, and of those left with only
     /// pages whose dead cells owe a finalize hook (`sweep.rs`).
     sweep_plain: Vec<usize>,
+    /// The name table still holds names of dead cells ([`sweep::names`]).
+    names_unjudged: bool,
     sweep_hooks: Vec<usize>,
     /// External bytes born since the last step that could pay for them
     /// ([`sweep::pay`]), and the bytes the sweep gave back in that step.
@@ -591,6 +593,7 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     zombies: Vec::new(),
     judge: false,
     sweep_plain: Vec::new(),
+    names_unjudged: false,
     sweep_hooks: Vec::new(),
     sweep_owed: 0,
     sweep_given: 0,
@@ -1457,6 +1460,8 @@ pub fn thread_exit() {
     h.mode = Mode::Idle;
     h.judge = false;
     (h.sweep_plain, h.sweep_hooks) = (Vec::new(), Vec::new());
+    h.names_unjudged = false;
+    crate::string::forget_name_judging();
     cmark::thread_exit(h);
     h.pool_hint = 0;
     (h.run_starts, h.freed_from) = (Vec::new(), 0);

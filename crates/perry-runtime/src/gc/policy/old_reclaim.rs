@@ -263,6 +263,9 @@ pub(super) fn cycle_start_due(old_in_use: usize, baseline: usize) -> bool {
 /// would take a second young collection over an empty window, which traces every
 /// survivor again.
 pub(in crate::gc) fn promotions_make_start_due() -> bool {
+    if crate::pheap::cmark::sabotaged(crate::pheap::cmark::SAB_NOSTARTAHEAD) {
+        return false;
+    }
     let grown = old_reclaim_in_use_bytes().saturating_add(crate::pheap::survivor_bytes());
     cycle_start_due(
         grown,

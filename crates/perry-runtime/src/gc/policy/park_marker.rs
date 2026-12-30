@@ -41,7 +41,7 @@ pub(in crate::gc) fn open(kind: GcTriggerKind) -> bool {
     {
         return false;
     }
-    let _reentry = OldReclaimReentryGuard::enter();
+    let reentry = OldReclaimReentryGuard::enter();
     GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
     GC_TRIGGER_BUMPED.with(|c| c.set(false));
     super::diagnostic_hooks::site_set_full_site("park_marker_start");
@@ -52,6 +52,8 @@ pub(in crate::gc) fn open(kind: GcTriggerKind) -> bool {
         )
     })
     .emit_after_current();
+    // Not under the guard: `may_run` reads it as a reclaim in progress.
+    drop(reentry);
     owes_work()
 }
 

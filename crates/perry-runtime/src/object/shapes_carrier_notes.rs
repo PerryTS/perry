@@ -93,6 +93,7 @@ pub(crate) unsafe fn note_cache_carrier(descriptor: Option<ShapeDescriptor>) {
 /// rotation. Budgeted full cycles clear it without retiring because their
 /// sliced trace is not a complete carrier census.
 pub(crate) fn rotate_old_carrier_epoch_after_full_trace() {
+    let keep = crate::pheap::cmark::sabotaged(crate::pheap::cmark::SAB_OLDROWNOTE);
     crate::state::state()
         .shapes
         .slab()
@@ -102,7 +103,8 @@ pub(crate) fn rotate_old_carrier_epoch_after_full_trace() {
                 let seen = (*record).has(RECORD_FLAG_OLD_CARRIER_SEEN);
                 (*record).set(RECORD_FLAG_OLD_CARRIER, seen);
                 (*record).set(RECORD_FLAG_OLD_CARRIER_SEEN, false);
-                (*record).set(RECORD_FLAG_CARRIED_SEEN, false);
+                let carried = keep && (*record).has(RECORD_FLAG_CARRIED_SEEN);
+                (*record).set(RECORD_FLAG_CARRIED_SEEN, carried);
                 (*record).set(RECORD_FLAG_BIRTH_OWNER, false);
             }
         });

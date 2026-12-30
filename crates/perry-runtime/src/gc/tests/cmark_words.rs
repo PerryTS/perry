@@ -283,3 +283,67 @@ fn noyoungpages_frees_a_cell_promoted_before_the_sweep() {
         alive(young)
     });
 }
+
+/// Two cycles: the row of a live object gives its words to the marker in each.
+#[test]
+fn oldrownote_loses_the_prototype_in_the_second_cycle() {
+    bites("oldrownote", cmark::SAB_OLDROWNOTE, |sab| {
+        let _fixture = fixture();
+        let prototype = object_of_an_unnamed_prototype();
+        for _ in 0..2 {
+            start(0, sab);
+            end();
+            crate::gc::pheap_cycle::finish_pending_sweep();
+        }
+        alive(prototype)
+    });
+}
+
+/// R-LEAF-IN-CYCLE: two young WeakMaps of one shape. The row of the second is
+/// carried already when the start meets it, so only its being a weak holder gets
+/// it to the end, which drops the entry whose key is dead.
+#[test]
+fn noleafholder_leaves_a_weak_word_onto_a_swept_cell() {
+    bites("noleafholder", cmark::SAB_NOLEAFHOLDER, |sab| {
+        let _fixture = fixture();
+        let mut maps = [std::ptr::null_mut(); 2];
+        for (slot, map) in [A, KEEP].into_iter().zip(&mut maps) {
+            let target = old_bits();
+            *map = crate::weakref::js_weakmap_new();
+            js_shadow_slot_set(slot, ptr_bits(*map as usize));
+            crate::weakref::js_weakmap_set(
+                f64::from_bits(js_shadow_slot_get(slot)),
+                f64::from_bits(target),
+                1.0,
+            );
+        }
+        start(0, sab);
+        end();
+        crate::gc::pheap_cycle::finish_pending_sweep();
+        maps.iter()
+            .all(|&map| crate::weakref::test_support::raw_entry_keys(map).is_empty())
+    });
+}
+
+/// A name whose atom died in the cycle: between the end and the sweep of its
+/// page a look-up answers "absent", and the name gets a new atom that lives.
+#[test]
+fn deadnames_hands_out_a_name_the_sweep_frees() {
+    bites("deadnames", cmark::SAB_DEADNAMES, |sab| {
+        let _fixture = fixture();
+        // SAFETY: atoms of this heap; nothing collects between the calls.
+        let atom = |name: &[u8]| unsafe { crate::string::property_atom_from_bytes(name) } as u64;
+        let name = &b"cmark_dead_name_of_no_shape"[..];
+        let dead = atom(name);
+        assert!(is_old(dead) && atom(name) == dead);
+        start(0, sab);
+        cmark::run_to_end(0);
+        // The program's own request: it leaves the sweep to the births.
+        let _ = gc_collect_old_reclaim(GcTriggerSnapshot::capture(GcTriggerKind::OldGenBytes));
+        assert!(crate::pheap::sweep::pending(), "nothing is swept yet");
+        let again = atom(name);
+        js_shadow_slot_set(A, crate::value::STRING_TAG | again);
+        crate::gc::pheap_cycle::finish_pending_sweep();
+        alive(again) && atom(name) == again
+    });
+}

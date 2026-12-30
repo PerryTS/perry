@@ -65,7 +65,9 @@ pub(super) unsafe fn owes_no_scan(
         lanes &= lanes - 1;
     }
     if facts.marker_open()
-        && (!record.carried_in_full_trace() || crate::weakref::is_weak_holder_header(header))
+        && (!record.carried_in_full_trace()
+            || crate::weakref::is_weak_holder_header(header)
+                && !crate::pheap::cmark::sabotaged(crate::pheap::cmark::SAB_NOLEAFHOLDER))
     {
         return false;
     }
