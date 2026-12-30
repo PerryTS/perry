@@ -24,7 +24,7 @@ impl<'a> Gen<'a> {
     /// `valueOf` of an object key is program code.
     pub(crate) fn super_key(&mut self, fx: &Fx, key: &Expr) -> Key {
         let kn = self.expr(fx, key);
-        self.to_property_key(kn);
+        self.convert_to_property_key(kn);
         self.key_of(fx.module, key)
     }
 

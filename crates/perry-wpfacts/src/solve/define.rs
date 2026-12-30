@@ -15,6 +15,13 @@ struct MapKeys {
     numeric: bool,
 }
 
+/// The site of a define, and why it is one.
+#[derive(Clone, Copy)]
+pub(super) struct DefineAt {
+    pub(super) site: SiteId,
+    pub(super) reason: u32,
+}
+
 impl Model {
     /// dst ⊇ the value of `key` read on `t` (getters run with `this` = `t`).
     fn tok_load(&mut self, t: Tok, key: Key) -> NodeId {
@@ -954,8 +961,7 @@ impl Model {
     }
 
     /// E5 exact key set: the keys a define's key node `k` may be, when it
-    /// holds only String constants, finitely many (`Node::strs`, exact:
-    /// `STRS_K` is unbounded). ToPropertyKey of a String is that String
+    /// holds only String constants, finitely many (`Node::strs`, exact). ToPropertyKey of a String is that String
     /// (ECMA-262 7.1.19), so the define names one of them (20.1.2.4 step 2).
     /// `navigator` keeps the computed path (its reads take the define field,
     /// `global_def_nav_read`); any other node: `None`, a computed key. The
@@ -971,7 +977,7 @@ impl Model {
     }
 
     /// The keys key node `k` may be when it holds only String constants,
-    /// finitely many (`Node::strs`, exact: `STRS_K` is unbounded); else `None`.
+    /// finitely many (`Node::strs`, exact); else `None`.
     pub(super) fn const_str_keys(&mut self, k: NodeId) -> Option<Vec<Atom>> {
         let kn = &self.nodes[k as usize];
         if !kn.pts.is_empty() || kn.prim != prim::STR {
@@ -1291,8 +1297,7 @@ impl Model {
         o: NodeId,
         descs: NodeId,
         value: NodeId,
-        site: SiteId,
-        reason: u32,
+        DefineAt { site, reason }: DefineAt,
         [got, this]: [NodeId; 2],
     ) {
         // Rule U8-OWN: each own computed key of the map defines that key of

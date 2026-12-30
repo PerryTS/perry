@@ -3,8 +3,17 @@
 //! runtime glue, CommonJS factory slots).
 
 use crate::r#gen::{Fx, Gen, StepSlot};
+use crate::gen_expr::properties::stores::StoreOwner;
 use crate::model::*;
 use perry_hir::Expr;
+
+/// A property descriptor object as generation sees it.
+pub(crate) struct Descriptor {
+    pub(crate) desc: NodeId,
+    pub(crate) r: u32,
+    pub(crate) accessor: bool,
+    pub(crate) own: [Option<NodeId>; 2],
+}
 
 impl<'a> Gen<'a> {
     /// A plain-async step's iter-result slot as written with `done`
@@ -55,10 +64,12 @@ impl<'a> Gen<'a> {
         fx: &Fx,
         o: NodeId,
         key: Option<String>,
-        desc: NodeId,
-        r: u32,
-        accessor: bool,
-        own: [Option<NodeId>; 2],
+        Descriptor {
+            desc,
+            r,
+            accessor,
+            own,
+        }: Descriptor,
         kn: Option<(NodeId, bool)>,
         hidden: bool,
     ) {
@@ -199,10 +210,12 @@ impl<'a> Gen<'a> {
         fx: &Fx,
         o: NodeId,
         kn: NodeId,
-        desc: NodeId,
-        r: u32,
-        accessor: bool,
-        own: [Option<NodeId>; 2],
+        Descriptor {
+            desc,
+            r,
+            accessor,
+            own,
+        }: Descriptor,
     ) {
         self.m.for_in_defines.insert(fx.f);
         let [v, dget, dset, en] = self.descriptor_fields(desc);
@@ -702,8 +715,10 @@ impl<'a> Gen<'a> {
                         Key::Named(pa),
                         stand_in,
                         "runtime parent link".into(),
-                        None,
-                        false,
+                        StoreOwner {
+                            owner: None,
+                            birth: false,
+                        },
                     );
                 }
                 self.prim_node(prim::UNDEF)
@@ -713,7 +728,7 @@ impl<'a> Gen<'a> {
                 let r = self.region();
                 self.m.edge(self.m.lazy_raise, r);
                 // A path an instance knows is as good as a literal.
-                let known = match source_args.first().map(|x| self.const_eval(fx.module, x)) {
+                let known = match source_args.first().map(|x| self.const_eval(x)) {
                     Some(Some(crate::gen_const::Const::Str(s))) => Some(Expr::String(s)),
                     _ => None,
                 };
@@ -752,7 +767,7 @@ impl<'a> Gen<'a> {
             _ => {
                 let why = format!("argument of runtime glue {method}");
                 for n in object.into_iter().chain(args) {
-                    self.to_sink(n, &why);
+                    self.send_to_sink(n, &why);
                 }
                 self.m.top_val(&format!("result of runtime glue {method}"))
             }

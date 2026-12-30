@@ -306,12 +306,10 @@ impl<K: Stored + Ord, V: Stored> Stored for BTreeMap<K, V> {
 }
 
 macro_rules! tuples {
-    ($(($($name:ident),*))*) => {$(
-        #[allow(non_snake_case, unused_variables)]
+    ($(($($name:ident $at:tt),*))*) => {$(
         impl<$($name: Stored),*> Stored for ($($name,)*) {
             fn put(&self, out: &mut Vec<u8>) {
-                let ($($name,)*) = self;
-                $($name.put(out);)*
+                $(self.$at.put(out);)*
             }
             fn take(from: &mut &[u8]) -> Option<Self> {
                 Some(($($name::take(from)?,)*))
@@ -319,7 +317,14 @@ macro_rules! tuples {
         }
     )*};
 }
-tuples! { () (A, B) (A, B, C) (A, B, C, D) }
+tuples! { (A 0, B 1) (A 0, B 1, C 2) (A 0, B 1, C 2, D 3) }
+
+impl Stored for () {
+    fn put(&self, _: &mut Vec<u8>) {}
+    fn take(_: &mut &[u8]) -> Option<Self> {
+        Some(())
+    }
+}
 
 impl Stored for [u64; 4] {
     fn put(&self, out: &mut Vec<u8>) {

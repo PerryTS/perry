@@ -111,13 +111,13 @@ fn candidates(params: &[Param], body: &[Stmt], suspends: bool) -> Vec<u32> {
     }
     let mut ids: Vec<(u32, u32)> = Vec::new();
     let mut add = |e: &Expr| {
-        if let Expr::LocalGet(id) = e {
-            if let Some(i) = params.iter().position(|p| p.id == *id) {
-                let p = &params[i];
-                let plain = p.default.is_none() && !p.is_rest && p.decorators.is_empty();
-                if plain && !ids.contains(&(i as u32, *id)) {
-                    ids.push((i as u32, *id));
-                }
+        if let Expr::LocalGet(id) = e
+            && let Some(i) = params.iter().position(|p| p.id == *id)
+        {
+            let p = &params[i];
+            let plain = p.default.is_none() && !p.is_rest && p.decorators.is_empty();
+            if plain && !ids.contains(&(i as u32, *id)) {
+                ids.push((i as u32, *id));
             }
         }
     };

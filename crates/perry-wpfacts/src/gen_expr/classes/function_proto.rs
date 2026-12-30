@@ -1,6 +1,7 @@
 //! A function's `prototype` object and its methods.
 
 use crate::r#gen::{Fx, Gen};
+use crate::gen_expr::properties::stores::StoreOwner;
 use crate::model::*;
 use perry_hir::Expr;
 
@@ -13,7 +14,17 @@ impl<'a> Gen<'a> {
                 let f = self.expr(fx, func);
                 let p = self.expr(fx, proto);
                 let a = self.m.atom("prototype");
-                self.store(fx, f, Key::Named(a), p, "fn.prototype=".into(), None, false);
+                self.store(
+                    fx,
+                    f,
+                    Key::Named(a),
+                    p,
+                    "fn.prototype=".into(),
+                    StoreOwner {
+                        owner: None,
+                        birth: false,
+                    },
+                );
                 // An assignment evaluates to its right-hand side.
                 p
             }
@@ -30,7 +41,7 @@ impl<'a> Gen<'a> {
                         let f = g.m.field(p, a);
                         g.m.edge(v, f);
                     }
-                    None => g.to_sink(v, "method registered on an unresolved class"),
+                    None => g.send_to_sink(v, "method registered on an unresolved class"),
                 };
                 #[cfg(test)]
                 self.packet_class_effect(
@@ -62,8 +73,10 @@ impl<'a> Gen<'a> {
                     Key::Named(a),
                     v,
                     "fn.prototype.m=".into(),
-                    None,
-                    false,
+                    StoreOwner {
+                        owner: None,
+                        birth: false,
+                    },
                 );
                 v
             }

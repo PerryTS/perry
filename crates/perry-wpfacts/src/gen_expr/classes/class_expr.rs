@@ -1,6 +1,7 @@
 //! A class expression's evaluation (rule C: one class object per evaluation).
 
 use crate::r#gen::{Fx, Gen};
+use crate::gen_expr::properties::stores::StoreOwner;
 use crate::model::*;
 use perry_hir::Expr;
 
@@ -146,7 +147,17 @@ impl<'a> Gen<'a> {
                     // the binding: the binding holds the cell (DECISIONS 50).
                     let l = self.local(mi, *id);
                     if self.cell_locals.contains(&(mi, *id)) {
-                        self.store(fx, l, Key::any(), cv, "owner[0]=".into(), None, false);
+                        self.store(
+                            fx,
+                            l,
+                            Key::any(),
+                            cv,
+                            "owner[0]=".into(),
+                            StoreOwner {
+                                owner: None,
+                                birth: false,
+                            },
+                        );
                     } else {
                         self.m.edge(cv, l);
                         // The store happens before the statics run, so a
@@ -165,8 +176,10 @@ impl<'a> Gen<'a> {
                         Key::Named(a),
                         vn,
                         format!("static.{name}"),
-                        None,
-                        false,
+                        StoreOwner {
+                            owner: None,
+                            birth: false,
+                        },
                     );
                 }
                 // ComputedPropertyName of each field (ECMA-262 15.7.10
@@ -174,11 +187,21 @@ impl<'a> Gen<'a> {
                 // definition.
                 for (_, v) in computed_keys {
                     let k = self.expr(fx, v);
-                    self.to_property_key(k);
+                    self.convert_to_property_key(k);
                 }
                 for (_, v) in computed_statics {
                     let vn = self.expr(fx, v);
-                    self.store(fx, cv, Key::any(), vn, "static[k]".into(), None, false);
+                    self.store(
+                        fx,
+                        cv,
+                        Key::any(),
+                        vn,
+                        "static[k]".into(),
+                        StoreOwner {
+                            owner: None,
+                            birth: false,
+                        },
+                    );
                 }
                 // Each static block runs at this evaluation with `this` the
                 // evaluated class object: codegen calls the template's block

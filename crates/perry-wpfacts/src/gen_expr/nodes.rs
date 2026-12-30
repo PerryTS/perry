@@ -34,7 +34,7 @@ impl<'a> Gen<'a> {
         self.m.cons(n, Cons::InterpRuns { reason: r });
     }
 
-    pub(crate) fn to_sink(&mut self, v: NodeId, why: &str) {
+    pub(crate) fn send_to_sink(&mut self, v: NodeId, why: &str) {
         let r = self.m.reason(why);
         self.m.sink_node(v, r);
     }
@@ -117,7 +117,7 @@ impl<'a> Gen<'a> {
         perry_hir::walker::walk_expr_children(e, &mut |c| kids.push(c));
         for c in kids {
             let v = self.expr(fx, c);
-            self.to_sink(v, &why);
+            self.send_to_sink(v, &why);
         }
         self.m
             .top_val(&format!("result of unmodeled HIR construct {name}"))
@@ -138,7 +138,7 @@ impl<'a> Gen<'a> {
         perry_hir::walker::walk_expr_children(e, &mut |c| kids.push(c));
         for c in kids {
             let v = self.expr(fx, c);
-            self.to_sink(v, WASM_OPERAND);
+            self.send_to_sink(v, WASM_OPERAND);
         }
         self.m.top_val("result of a WebAssembly construct")
     }

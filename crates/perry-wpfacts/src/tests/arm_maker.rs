@@ -152,8 +152,15 @@ const CLASSES: &str = "class Aa { q = 1; }
      class Cc { o = 0; p = 0; q = null; }
 ";
 
+/// Name, source, and per read: the class it holds when run (or ""), the classes it must not hold.
+type Attack = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str, &'static str)],
+);
+
 /// (name, source, [(read, the class it holds when run or "", classes it must not hold)])
-const ATTACKS: &[(&str, &str, &[(&str, &str, &str)])] = &[
+const ATTACKS: &[Attack] = &[
     (
         "arms",
         r#"function mk_arms(c: any): any {

@@ -2,6 +2,7 @@
 //! the inert bodies' detach and wake.
 
 use super::*;
+use crate::solve::copy::Scalars;
 
 /// Work between two checks of the time budget (beside every 1024 pops).
 const BUDGET_WORK_STEP: u64 = 1 << 22;
@@ -509,7 +510,18 @@ impl Model {
                         !a.foreign_edges.is_empty() && a.foreign_edges.contains(&(n, s))
                     }))
                 .then_some(&sdelta[..]);
-                if self.try_copy_delivery(n, s, i as u32, &delta, sprim, sstrs, sd, ssyms) {
+                if self.try_copy_delivery(
+                    n,
+                    s,
+                    i as u32,
+                    &delta,
+                    Scalars {
+                        prim: sprim,
+                        strs: sstrs,
+                        sdelta: sd,
+                        syms: ssyms,
+                    },
+                ) {
                     self.charge_work(1 + delivery_overhead);
                     if let Some(p) = self.prof.as_mut() {
                         p.step[1] += 1 + delivery_overhead;
@@ -569,7 +581,17 @@ impl Model {
                     let by_size = self.copy_edge_sabotage == crate::model::CopyEdgeSabotage::Size;
                     let whole = all && (id == held || by_size);
                     self.left_out = false;
-                    let extra = self.copy_to(n, s, toks, sprim, sstrs, sd, ssyms);
+                    let extra = self.copy_to(
+                        n,
+                        s,
+                        toks,
+                        Scalars {
+                            prim: sprim,
+                            strs: sstrs,
+                            sdelta: sd,
+                            syms: ssyms,
+                        },
+                    );
                     // A value set apart was left out, as its arrival does.
                     self.left_out |= sent != visits;
                     if let Some(id) = id {
