@@ -20,7 +20,7 @@
 
 use super::classes::PAGE;
 use super::large::{
-    L_AGE, L_FINALIZE, L_MARK, L_PINNED, LARGE_HDR, dead_unswept, run_pages, run_state,
+    L_AGE, L_FINALIZE, L_FMARK, L_MARK, L_PINNED, LARGE_HDR, dead_unswept, run_pages, run_state,
 };
 use super::page::{F_QUEUED, Page};
 use super::region::{FINALIZE, K_LHEAD, K_SMALL, PAGES, Region, SURVIVOR, TOUCHED, UNSWEPT};
