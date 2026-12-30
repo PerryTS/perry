@@ -155,6 +155,7 @@ pub(super) unsafe fn create_cipher_handle(
     if !iv_ok || tag_missing || !tag_ok || key.len() != kind.key_len {
         drop((key, iv));
         if !iv_ok {
+            drop(alg_bytes);
             perry_runtime::fs::validate::throw_type_error_with_code(
                 "Invalid initialization vector",
                 "ERR_CRYPTO_INVALID_IV",
@@ -166,11 +167,13 @@ pub(super) unsafe fn create_cipher_handle(
                 "authTagLength required for {}",
                 String::from_utf8_lossy(&alg_bytes)
             );
-            drop(alg_bytes);
-            perry_runtime::fs::validate::throw_type_error_with_code(
-                &message,
+            let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
+            drop((message, alg_bytes));
+            perry_runtime::node_submodules::register_error_code_pub(
+                msg,
                 "ERR_CRYPTO_INVALID_AUTH_TAG",
             );
+            perry_runtime::exception::throw_core(perry_runtime::error::CoreError::type_error(msg));
         }
         drop(alg_bytes);
         if !tag_ok {
