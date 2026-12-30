@@ -129,6 +129,9 @@ use nursery_cap::{scavenge_nursery_cap_dueness_bytes, young_scavenge_cap_probe};
 
 mod old_reclaim;
 pub(in crate::gc) mod park_marker;
+pub(crate) use old_reclaim::cmark_external_bytes;
+#[cfg(test)]
+pub(crate) use old_reclaim::cmark_old_bytes;
 pub use old_reclaim::js_gc_old_reclaim_valve_test_override;
 pub(in crate::gc) use old_reclaim::{
     GC_OLD_GEN_RECLAIM_GROWTH_BYTES, GC_OLD_GEN_RECLAIM_THRESHOLD_BYTES,
@@ -137,7 +140,6 @@ pub(in crate::gc) use old_reclaim::{
     old_reclaim_pressure_due, promotions_make_start_due, survivors_make_full_due,
 };
 use old_reclaim::{OldReclaimReentryGuard, old_reclaim_at_allocation_point};
-pub(crate) use old_reclaim::{cmark_external_bytes, cmark_old_bytes};
 pub(in crate::gc) use old_reclaim::{note_cycle_swept, note_swept_external};
 #[cfg(test)]
 pub(in crate::gc) use old_reclaim::{

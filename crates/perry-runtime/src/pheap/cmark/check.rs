@@ -95,7 +95,7 @@ pub(super) fn t0_copy(h: &mut Heap) {
     }
     h.cm.t0_young = young;
     h.cm.t0_promoted = promoted;
-    h.cm.t0_origin = super::scan::origin_rsp();
+    h.cm.t0_origin = super::super::scan::origin_rsp();
     h.cm.t0_weak.clear();
     h.cm.t0_cells = cells;
     h.cm.t0_words = words;
@@ -659,12 +659,12 @@ pub fn check_after_trace() {
     let missed: Vec<usize> = unmarked
         .iter()
         .copied()
-        .filter(|&c| super::test_mark(c as *mut u8))
+        .filter(|&c| super::super::test_mark(c as *mut u8))
         .collect();
     let mut floating = 0u64;
     walk(h, &mut |_, fm, at| {
         bits(fm, &mut |b| {
-            floating += !super::test_mark(at(b) as *mut u8) as u64
+            floating += !super::super::test_mark(at(b) as *mut u8) as u64
         });
     });
     h.cm.floating = floating;
@@ -704,7 +704,7 @@ pub fn check_after_trace() {
             if by_type[type_of(c) as usize] != 1 {
                 continue;
             }
-            let words = super::cell_of(c).map_or(0, |x| x.bytes / 8);
+            let words = super::super::cell_of(c).map_or(0, |x| x.bytes / 8);
             let mut line = format!(
                 "[cmark-check] old cell {c:#x} (type {}, {} words, header {:#018x}) is reached by the exact trace and has no fmark; path:",
                 type_of(c),

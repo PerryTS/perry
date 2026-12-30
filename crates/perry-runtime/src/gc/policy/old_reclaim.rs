@@ -236,6 +236,7 @@ pub(in crate::gc) fn survivors_make_full_due() -> bool {
 }
 
 /// cmark: the reading of the old-reclaim trigger, external bytes included.
+#[cfg(test)]
 pub(crate) fn cmark_old_bytes() -> usize {
     old_reclaim_in_use_bytes()
 }

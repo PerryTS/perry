@@ -270,7 +270,7 @@ mod heap_snapshot;
 mod heap_stats;
 mod pheap_cycle;
 pub(crate) use pheap_cycle::{cmark_log_flush, cmark_log_open};
-pub(crate) use policy::{cmark_external_bytes, cmark_old_bytes};
+pub(crate) use policy::cmark_external_bytes;
 mod noroots;
 pub(crate) use noroots::image_has_root_records;
 #[cfg(perry_gc_instruments)]
