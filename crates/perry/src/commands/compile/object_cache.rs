@@ -636,6 +636,10 @@ fn compute_object_cache_key_with_env(
         &opts.app_metadata.native_provider_installs.join("|"),
     );
     h.field(
+        "text_rule",
+        opts.app_metadata.text_rule.as_deref().unwrap_or(""),
+    );
+    h.field(
         "imported_const_owners",
         &format!("{:?}", opts.app_metadata.imported_const_owners),
     );

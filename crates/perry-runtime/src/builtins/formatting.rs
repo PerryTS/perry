@@ -58,6 +58,7 @@ pub(crate) use settings::{
     is_compact_true, max_array_length_option, retire_inspect_settings,
 };
 mod strip_vt;
+mod tag;
 mod url_search_params;
 pub(crate) use url_search_params::custom_inspect_params;
 mod util_format;
@@ -1504,6 +1505,32 @@ unsafe fn format_object_as_json(
             None => None,
         }
     };
+    // Node's own names of those classes hold their tag.
+    let is_named_by_node = class_name_ref.is_some_and(|name| name.contains('['));
+    let tag = if error_headline.is_none() && boxed_base.is_none() && !is_named_by_node {
+        tag::shown_tag(&mut obj_ptr)
+    } else {
+        None
+    };
+    if tag.as_deref() == Some("TextEncoder")
+        && depth as i128 <= inspect_settings().depth as i128
+        && tag::is_own_class(&mut obj_ptr, "TextEncoder")
+    {
+        // Its own inspection function shows a plain object.
+        let encoding = property_entry("encoding", true, &styled("'utf-8'", "string"));
+        return match inspect_settings().compact {
+            true => format!("{{ {encoding} }}"),
+            false => format!("{{\n  {encoding}\n}}"),
+        };
+    }
+    let name_prefix = match tag {
+        Some(tag) if class_name_ref.is_none() && is_null_proto => {
+            Some(format!("[Object: null prototype] [{tag}]"))
+        }
+        Some(tag) if class_name_ref.is_none() && tag::is_own_class(&mut obj_ptr, &tag) => Some(tag),
+        Some(tag) => Some(tag::prefix(class_name_ref.unwrap_or("Object"), &tag)),
+        None => name_prefix,
+    };
     let empty_object = || {
         if let Some(headline) = error_headline.as_deref() {
             return headline.to_string();
@@ -1655,9 +1682,9 @@ unsafe fn format_object_as_json(
                 circular::finish_without_reference();
             }
             return special(match (class_name_ref, name_prefix.as_deref()) {
-                (Some(name), _) => format!("[{name}]"),
-                (None, Some(null_prototype)) => null_prototype.to_string(),
-                (None, None) => "[Object]".to_string(),
+                (Some(name), _) if error_headline.is_some() => format!("[{name}]"),
+                (None, Some(null_prototype)) if is_null_proto => null_prototype.to_string(),
+                (_, name) => format!("[{}]", name.unwrap_or("Object")),
             });
         }
     }

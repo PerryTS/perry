@@ -107,11 +107,7 @@ pub(crate) fn constant_source(args: &[ast::ExprOrSpread], eval: bool) -> Option<
     Some(if eval {
         parts.first().cloned().unwrap_or_default()
     } else {
-        let (body, params) = parts
-            .split_last()
-            .map(|(b, p)| (b.as_str(), p.join(",")))
-            .unwrap_or(("", String::new()));
-        format!("(function({params}){{\n{body}\n}})")
+        perry_abi::function_source(&parts)
     })
 }
 

@@ -1,7 +1,8 @@
 //! Rule R2: the solver's formatter protocol reads a console argument only
 //! as deep as perry-runtime's formatter does (builtins/formatting.rs: an
 //! ordinary object past the inspect depth limit prints `[Object]` with no
-//! read and no `[util.inspect.custom]` lookup; default limit 2,
+//! read but its `@@toStringTag` and no `[util.inspect.custom]` lookup;
+//! default limit 2,
 //! `console.dir(x, { depth })` the options' depth; a native Error's own
 //! values and a function's own values are read with no limit check, the
 //! function's at depth 1). `Deep`'s hook hands the `s` its receiver
@@ -174,4 +175,24 @@ fn control_a_hook_at_depth_four_does_not_run() {
 fn control_a_hook_nobody_prints_does_not_run() {
     let pf = facts_of("const d = new Deep();");
     assert!(proven(&pf, "size"), "{}", pf.dump_text());
+}
+
+/// The formatter reads `@@toStringTag` of an object it prints and of one it
+/// only names past the limit: an inherited getter runs.
+#[test]
+fn console_log_runs_a_to_string_tag_getter() {
+    for shown in ["new Tagged()", "{ a: { b: { c: new Tagged() } } }"] {
+        let pf = facts_of(&format!(
+            r#"
+            class Tagged {{
+                h: any = s;
+                get [Symbol.toStringTag]() {{ external(this.h); return "tag"; }}
+            }}
+            class Child extends Tagged {{}}
+            console.log({});
+            "#,
+            shown.replace("Tagged", "Child")
+        ));
+        assert!(!proven(&pf, "size"), "{shown}: {}", pf.dump_text());
+    }
 }

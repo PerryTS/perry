@@ -386,6 +386,7 @@ pub mod temporal;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub mod text;
+mod text_rule;
 pub mod timer;
 /// #7469: one `_tlv_get_addr` for the whole allocation hot path.
 #[doc(hidden)]
