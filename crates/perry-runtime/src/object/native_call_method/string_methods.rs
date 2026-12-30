@@ -560,8 +560,8 @@ unsafe fn dispatch_installed(
                     // `Construct(%Collator%, «locales, options»)` would, each option
                     // read once, BEFORE either string address is taken: the reads
                     // run user code (#12539). The comparison gets the resolved
-                    // `numeric` flag and reads no JS value.
-                    let numeric = if arg_at(1).is_some() || arg_at(2).is_some() {
+                    // configuration and reads no JS value.
+                    let config = if arg_at(1).is_some() || arg_at(2).is_some() {
                         let undef = f64::from_bits(JSValue::undefined().bits());
                         let loc = arg_at(1).unwrap_or(undef);
                         let opts = arg_at(2).unwrap_or(undef);
@@ -572,9 +572,9 @@ unsafe fn dispatch_installed(
                     let s = receiver_string();
                     let other = other_h.get_raw_const_ptr::<crate::StringHeader>();
                     // Returns a plain f64 (-1/0/1) — NOT NaN-tagged.
-                    return Some(match numeric {
-                        Some(numeric) => {
-                            crate::string::js_string_locale_compare_resolved(s, other, numeric)
+                    return Some(match config {
+                        Some(config) => {
+                            crate::string::js_string_locale_compare_resolved(s, other, config)
                         }
                         None => crate::string::js_string_locale_compare(s, other),
                     });

@@ -915,34 +915,22 @@ fn locale_compare_default(a_str: Wtf8Str<'_>, b_str: Wtf8Str<'_>) -> f64 {
 /// `String.prototype.localeCompare(other)` — returns a negative number, zero,
 /// or a positive number.
 ///
-/// **What this guarantees, and what it deliberately does not.** Perry ships no
-/// collation table — no DUCET or CLDR root weights — and no locale tailoring:
-/// the `locales` argument is accepted and ignored. The ordering is
-/// *approximate by design*, not an unimplemented path. See #10094, which records the
-/// decision not to link ICU data (~27 MB) for this. What it does guarantee:
+/// The root collation (CLDR, as ICU orders it), from the `string-collation`
+/// install. The compiler selects it for a program that names `localeCompare`;
+/// one that reaches the method by a name it cannot see gets the order below,
+/// without tables:
 ///
 /// 1. **Canonical equivalence.** Decomposed and precomposed spellings of the
 ///    same text compare equal — a mandatory part of the `localeCompare`
 ///    contract (see [`locale_compare_canonical`]).
 /// 2. **Primary: case-insensitive code point order**, with ASCII punctuation
-///    and symbols before digits and letters, including contextual final sigma.
+///    and symbols before digits and letters, including contextual final sigma:
+///    accented letters come after `z`.
 /// 3. **Tertiary: case.** Strings that differ only in case order lowercase
 ///    first, matching the default Unicode tertiary weight (`'a' < 'A'`).
 ///
-/// Because the primary key is the code point rather than a collation weight,
-/// the result differs from Node/ICU wherever root collation reorders the code
-/// point space: accented letters sort after the whole unaccented alphabet
-/// instead of beside their base letter (`ä` is U+00E4, above `z` at U+007A),
-/// and non-ASCII symbols and emoji sort after letters instead of before them. So
-/// `"ä".localeCompare("😀")` is negative here and positive in Node. Note that
-/// the "correct" answer is locale-dependent even with a table — German sorts
-/// `ä` with `a`, Swedish after `z` — which is part of why one untailored table
-/// was not judged worth its bytes.
-///
-/// The relation is nonetheless a strict weak ordering (in fact a total order
-/// on distinct canonical forms), so `Array.prototype.sort` results are
-/// well-defined; `locale_compare_is_a_strict_weak_ordering` proves it over a
-/// mixed-script corpus.
+/// It is a strict weak ordering (`locale_compare_is_a_strict_weak_ordering`),
+/// so `Array.prototype.sort` results are well-defined either way.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_string_locale_compare(a: *const StringHeader, b: *const StringHeader) -> f64 {
     let a_valid = is_valid_string_ptr(a);
@@ -959,9 +947,8 @@ pub extern "C" fn js_string_locale_compare(a: *const StringHeader, b: *const Str
     // SAFETY: both pointers were just validated; the borrows do not outlive
     // the comparison, which allocates only its own scratch buffers.
     let (a, b) = unsafe { (Wtf8Str::from_header(a), Wtf8Str::from_header(b)) };
-    #[cfg(feature = "intl-collation")]
-    {
-        return crate::intl::locale_compare_with_config(0, a.bytes(), b.bytes());
+    if let Some(order) = crate::intl::collate(0, a.bytes(), b.bytes()) {
+        return f64::from(order as i8);
     }
     locale_compare_canonical(a, b, locale_compare_default)
 }
@@ -1036,8 +1023,8 @@ fn locale_compare_numeric(a: Wtf8Str<'_>, b: Wtf8Str<'_>) -> f64 {
 }
 
 /// `String.prototype.localeCompare(other, locales, options)` after the Collator
-/// arguments were resolved by `js_string_resolve_collator_args`: `numeric` is
-/// that call's result (1 = `{ numeric: true }`, natural sort). `locales` and
+/// arguments were resolved by `js_string_resolve_collator_args`: `config` is
+/// that call's result. `locales` and
 /// `options` are NOT passed: they were read before the caller took `a` and `b`,
 /// and this function reads no JS value, so nothing can collect while it holds
 /// the two string addresses (#12539).
@@ -1045,15 +1032,18 @@ fn locale_compare_numeric(a: Wtf8Str<'_>, b: Wtf8Str<'_>) -> f64 {
 pub extern "C" fn js_string_locale_compare_resolved(
     a: *const StringHeader,
     b: *const StringHeader,
-    numeric: i32,
+    config: i32,
 ) -> f64 {
-    #[cfg(feature = "intl-collation")]
     if is_valid_string_ptr(a) && is_valid_string_ptr(b) {
-        // `numeric` is the interned Collator configuration id here.
+        // SAFETY: both pointers were just validated; nothing allocates in the
+        // heap while the borrows live.
         let (a, b) = unsafe { (Wtf8Str::from_header(a), Wtf8Str::from_header(b)) };
-        return crate::intl::locale_compare_with_config(numeric, a.bytes(), b.bytes());
+        if let Some(order) = crate::intl::collate(config, a.bytes(), b.bytes()) {
+            return f64::from(order as i8);
+        }
     }
-    if numeric == 0 || !is_valid_string_ptr(a) || !is_valid_string_ptr(b) {
+    // Without the tables only `numeric` counts, the lowest bit.
+    if config & 1 == 0 || !is_valid_string_ptr(a) || !is_valid_string_ptr(b) {
         // Invalid operands take the validity edge-cases of the default path.
         return js_string_locale_compare(a, b);
     }

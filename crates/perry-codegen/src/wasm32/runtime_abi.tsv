@@ -3761,6 +3761,7 @@ js_runtime_install_promise_api	void
 js_runtime_install_proxy	void	
 js_runtime_install_regex_engine	void	
 js_runtime_install_regex_unicode	void	
+js_runtime_install_string_collation	void	
 js_runtime_install_string_dispatch	void	
 js_runtime_install_string_normalize	void	
 js_runtime_install_temporal	void	

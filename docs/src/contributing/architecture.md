@@ -75,8 +75,9 @@ its README has the versions and how to regenerate it.
 |---|---|---|
 | `intl-datetime` | Date ranges, date styles, day periods | if it uses `Intl.DateTimeFormat` |
 | `intl-display-names` | Names of languages, regions, scripts and currencies; the percent patterns of `Intl.NumberFormat` | if it contains the name `DisplayNames` |
-| `intl-collation` | Sorting rules of each language | only in a runtime you build with it |
+| `intl-collation` | Sorting rules of each language | if it contains the name `localeCompare` or `Collator` |
 | `intl-full-data` | All of formatting, and word segmentation by dictionary | only in a runtime you build with it |
 
 A program that reaches `DisplayNames` only through dynamic code does not get the names: `of` then
-returns its `fallback`.
+returns its `fallback`. One that reaches `localeCompare` that way compares by an approximate order
+of letters.

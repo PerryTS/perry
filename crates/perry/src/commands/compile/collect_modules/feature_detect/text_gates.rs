@@ -70,11 +70,18 @@ pub(super) fn debug_hir_uses_string_normalization(hir_debug: &str) -> bool {
     // `localeCompare` has several static/dynamic HIR spellings. A bare match
     // deliberately over-includes the tables for a same-named user identifier;
     // feature detection permits size-only false positives, not false negatives.
-    // Intl.Collator uses the same normalization tables for canonical
-    // equivalence and locale-primary weights.
-    hir_debug.contains("property: \"normalize\"")
-        || hir_debug.contains("localeCompare")
-        || hir_debug.contains("property: \"Collator\"")
+    // The order without the collation tables uses the same normalization
+    // tables for canonical equivalence and base letters.
+    hir_debug.contains("property: \"normalize\"") || debug_hir_uses_collation(hir_debug)
+}
+
+/// `perry-runtime/intl-collation` gate, the sorting rules of the languages:
+/// `localeCompare` as above, and the quoted name `Collator` anywhere, so a
+/// computed key (`Intl[k]`) or a destructured binding selects it too.
+pub(super) fn debug_hir_uses_collation(hir_debug: &str) -> bool {
+    hir_debug.contains("localeCompare")
+        || hir_debug.contains("\"Collator\"")
+        || hir_debug.contains("Intl.Collator")
 }
 
 /// `perry-runtime/url-engine` gate. Despite the name it is not only the host

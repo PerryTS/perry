@@ -1,4 +1,6 @@
 use super::*;
+use crate::feature_hooks::Hook;
+use std::cmp::Ordering;
 
 #[derive(Clone)]
 pub(crate) struct CollatorCompareOptions {
@@ -11,7 +13,7 @@ pub(crate) struct CollatorCompareOptions {
     pub(crate) ignore_punctuation: bool,
 }
 
-fn compare_digit_runs(left: &str, right: &str) -> std::cmp::Ordering {
+fn compare_digit_runs(left: &str, right: &str) -> Ordering {
     let (left, right) = (left.as_bytes(), right.as_bytes());
     let (mut li, mut ri) = (0usize, 0usize);
     while li < left.len() && ri < right.len() {
@@ -29,12 +31,12 @@ fn compare_digit_runs(left: &str, right: &str) -> std::cmp::Ordering {
                 .find(|&i| right[i] != b'0')
                 .unwrap_or(right_end);
             let length_order = (left_end - left_significant).cmp(&(right_end - right_significant));
-            if length_order != std::cmp::Ordering::Equal {
+            if length_order != Ordering::Equal {
                 return length_order;
             }
             let value_order =
                 left[left_significant..left_end].cmp(&right[right_significant..right_end]);
-            if value_order != std::cmp::Ordering::Equal {
+            if value_order != Ordering::Equal {
                 return value_order;
             }
             li = left_end;
@@ -53,7 +55,7 @@ fn compare_digit_runs(left: &str, right: &str) -> std::cmp::Ordering {
             .next()
             .expect("right key is not exhausted");
         let order = left_char.cmp(&right_char);
-        if order != std::cmp::Ordering::Equal {
+        if order != Ordering::Equal {
             return order;
         }
         li += left_char.len_utf8();
@@ -62,7 +64,7 @@ fn compare_digit_runs(left: &str, right: &str) -> std::cmp::Ordering {
     (left.len() - li).cmp(&(right.len() - ri))
 }
 
-fn compare_collation_keys(left: &str, right: &str, numeric: bool) -> std::cmp::Ordering {
+fn compare_collation_keys(left: &str, right: &str, numeric: bool) -> Ordering {
     if numeric {
         compare_digit_runs(left, right)
     } else {
@@ -70,9 +72,9 @@ fn compare_collation_keys(left: &str, right: &str, numeric: bool) -> std::cmp::O
     }
 }
 
-fn case_first_order(left: &str, right: &str, case_first: &str) -> std::cmp::Ordering {
+fn case_first_order(left: &str, right: &str, case_first: &str) -> Ordering {
     if !matches!(case_first, "upper" | "lower") {
-        return std::cmp::Ordering::Equal;
+        return Ordering::Equal;
     }
     for (left, right) in left.chars().zip(right.chars()) {
         if left == right || left.to_lowercase().to_string() != right.to_lowercase().to_string() {
@@ -83,91 +85,145 @@ fn case_first_order(left: &str, right: &str, case_first: &str) -> std::cmp::Orde
         if left_upper != right_upper {
             let upper_first = case_first == "upper";
             return if left_upper == upper_first {
-                std::cmp::Ordering::Less
+                Ordering::Less
             } else {
-                std::cmp::Ordering::Greater
+                Ordering::Greater
             };
         }
     }
-    std::cmp::Ordering::Equal
+    Ordering::Equal
 }
 
-/// With `intl-collation`, Intl.Collator / localeCompare order strings with the
-/// real CLDR collation algorithm (ICU4X: UCA root plus the locale tailorings),
-/// configured exactly as V8 configures ICU for ECMA-402.
-#[cfg(feature = "intl-collation")]
-pub(super) fn collator_compare_order(
-    options: &CollatorCompareOptions,
-    left: &str,
-    right: &str,
-) -> std::cmp::Ordering {
-    icu::with_collator(options, |collator| collator.compare(left, right))
+/// The CLDR collation algorithm (ICU4X: UCA root plus the locale tailorings),
+/// configured as V8 configures ICU for ECMA-402. Filled by the
+/// `string-collation` install, which the compiler selects for a program that
+/// names `localeCompare` or `Collator`; the data is about 1 MB.
+static COLLATE: Hook<fn(i32, &[u8], &[u8]) -> Ordering> = Hook::empty();
+
+/// Order two WTF-8 payloads by the packed configuration `id`
+/// ([`super::config::pack`]), 0 being the default collator. `None` without
+/// the `string-collation` install.
+#[inline]
+pub(crate) fn collate(id: i32, left: &[u8], right: &[u8]) -> Option<Ordering> {
+    COLLATE.get().map(|f| f(id, left, right))
 }
 
-#[cfg(feature = "intl-collation")]
-pub(crate) fn locale_compare_order(
-    options: &CollatorCompareOptions,
-    left: &[u8],
-    right: &[u8],
-) -> std::cmp::Ordering {
-    icu::with_collator(options, |collator| icu::compare_wtf8(collator, left, right))
+/// The tables' answer, whatever is installed.
+#[cfg(all(test, feature = "intl-collation"))]
+pub(super) fn with_tables(options: &CollatorCompareOptions, left: &[u8], right: &[u8]) -> Ordering {
+    icu::with_tables(options, left, right)
 }
 
-/// `(caseFirst, ignorePunctuation)` defaults of `base`'s search collation.
+/// The `string-collation` install.
 #[cfg(feature = "intl-collation")]
-pub(super) fn search_tailoring_defaults(base: &str) -> (&'static str, bool) {
-    icu::search_tailoring_defaults(base)
+pub(crate) fn install_collation() {
+    COLLATE.set(icu::collate);
 }
 
 #[cfg(feature = "intl-collation")]
 mod icu {
     use super::super::search_collation::{SEARCH, SearchCollationProvider};
+    use super::super::{ascii_order, config};
     use super::CollatorCompareOptions;
     use icu_collator::options::{AlternateHandling, CaseLevel, CollatorOptions, Strength};
     use icu_collator::{Collator, CollatorBorrowed, CollatorPreferences};
+    use std::cell::RefCell;
+    use std::cmp::Ordering;
+    use std::rc::Rc;
 
     /// A collator over compiled data, or one that owns payloads from the
     /// search-collation provider (`usage: "search"`).
-    enum PreparedCollator {
+    enum IcuCollator {
         Compiled(CollatorBorrowed<'static>),
         Search(Collator),
     }
 
-    impl PreparedCollator {
-        fn with<R>(&self, f: impl FnOnce(&CollatorBorrowed<'_>) -> R) -> R {
-            match self {
-                PreparedCollator::Compiled(c) => f(c),
-                PreparedCollator::Search(c) => f(&c.as_borrowed()),
-            }
+    struct Prepared {
+        id: i32,
+        /// Two ASCII strings compare with [`ascii_order::compare`].
+        ascii: bool,
+        collator: IcuCollator,
+    }
+
+    /// A program with more configurations than this builds their collators again.
+    const MOST: usize = 16;
+
+    crate::perry_thread_local! {
+        static PREPARED: RefCell<Vec<Rc<Prepared>>> = const { RefCell::new(Vec::new()) };
+    }
+
+    fn prepared(id: i32) -> Rc<Prepared> {
+        if let Some(found) = PREPARED.with(|all| all.borrow().iter().find(|p| p.id == id).cloned())
+        {
+            return found;
         }
+        let options = config::unpack(id);
+        let made = Rc::new(Prepared {
+            id,
+            ascii: ascii_order::applies(&options),
+            collator: build(&options),
+        });
+        PREPARED.with(|all| {
+            let mut all = all.borrow_mut();
+            if all.len() >= MOST {
+                all.remove(0);
+            }
+            all.push(made.clone());
+        });
+        made
+    }
+
+    pub(super) fn collate(id: i32, left: &[u8], right: &[u8]) -> Ordering {
+        if left == right {
+            return Ordering::Equal;
+        }
+        if id == 0
+            && let Some(order) = ascii_order::compare(left, right)
+        {
+            return order;
+        }
+        let prepared = prepared(id);
+        if prepared.ascii
+            && let Some(order) = ascii_order::compare(left, right)
+        {
+            return order;
+        }
+        by_tables(&prepared.collator, left, right)
+    }
+
+    fn by_tables(collator: &IcuCollator, left: &[u8], right: &[u8]) -> Ordering {
+        match collator {
+            IcuCollator::Compiled(c) => compare_wtf8(c, left, right),
+            IcuCollator::Search(c) => compare_wtf8(&c.as_borrowed(), left, right),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_tables(o: &CollatorCompareOptions, left: &[u8], right: &[u8]) -> Ordering {
+        by_tables(&prepared(config::pack(o)).collator, left, right)
     }
 
     /// The ICU locale for a resolved ECMA-402 collator: the resolved base
     /// locale with its `co`/`kn`/`kf` keywords spelled from the resolved
     /// options (usage "search" selects the `search` collation, as in V8).
     fn icu_locale_tag(o: &CollatorCompareOptions) -> String {
-        let base = o.locale.split("-u-").next().unwrap_or("en-US");
-        let mut tag = format!("{base}-u");
+        let mut tag = format!("{}-u", o.locale);
         let collation = if o.usage == "search" {
             SEARCH
         } else {
             o.collation.as_str()
         };
-        if collation != "default" && !collation.is_empty() {
+        if collation != "default" {
             tag.push_str("-co-");
             tag.push_str(collation);
         }
         tag.push_str(if o.numeric { "-kn-true" } else { "-kn-false" });
-        match o.case_first.as_str() {
-            "upper" => tag.push_str("-kf-upper"),
-            "lower" => tag.push_str("-kf-lower"),
-            // "false": the locale's own default (off except e.g. Danish).
-            _ => {}
-        }
+        tag.push_str("-kf-");
+        tag.push_str(&o.case_first);
         tag
     }
 
-    fn build(o: &CollatorCompareOptions) -> PreparedCollator {
+    fn build(o: &CollatorCompareOptions) -> IcuCollator {
         let tag = icu_locale_tag(o);
         let locale = icu_locale_core::Locale::try_from_str(&tag)
             .or_else(|_| icu_locale_core::Locale::try_from_str("und"))
@@ -184,53 +240,24 @@ mod icu {
             }
             _ => options.strength = Some(Strength::Tertiary),
         }
-        if o.ignore_punctuation {
-            options.alternate_handling = Some(AlternateHandling::Shifted);
-        }
+        options.alternate_handling = Some(if o.ignore_punctuation {
+            AlternateHandling::Shifted
+        } else {
+            AlternateHandling::NonIgnorable
+        });
         if o.usage == "search" {
             // ICU's search collation of the nearest locale that has one, else
             // the root search collation (never the standard tailoring).
             if let Ok(collator) =
                 Collator::try_new_unstable(&SearchCollationProvider, prefs, options)
             {
-                return PreparedCollator::Search(collator);
+                return IcuCollator::Search(collator);
             }
         }
-        PreparedCollator::Compiled(
+        IcuCollator::Compiled(
             Collator::try_new(prefs, options)
                 .or_else(|_| Collator::try_new(CollatorPreferences::default(), options))
                 .expect("root collation data is compiled in"),
-        )
-    }
-
-    /// The `caseFirst` / alternate-shifted defaults of the search collation
-    /// `base` resolves to. V8 reports (and compares with) the ICU collator's
-    /// own attributes when no option is given, and that collator is built
-    /// from the search tailoring, not the standard one (Danish standard is
-    /// upper-first and Thai standard ignores punctuation; their search
-    /// collations do neither).
-    pub(super) fn search_tailoring_defaults(base: &str) -> (&'static str, bool) {
-        use icu_collator::preferences::CollationCaseFirst;
-        let base = base.split("-u-").next().unwrap_or("und");
-        let locale = icu_locale_core::Locale::try_from_str(&format!("{base}-u-co-{SEARCH}"))
-            .or_else(|_| icu_locale_core::Locale::try_from_str("und-u-co-search"))
-            .expect("und-u-co-search is a valid locale");
-        let Ok(collator) = Collator::try_new_unstable(
-            &SearchCollationProvider,
-            CollatorPreferences::from(&locale),
-            CollatorOptions::default(),
-        ) else {
-            return ("false", false);
-        };
-        let resolved = collator.as_borrowed().resolved_options();
-        let case_first = match resolved.case_first {
-            CollationCaseFirst::Upper => "upper",
-            CollationCaseFirst::Lower => "lower",
-            _ => "false",
-        };
-        (
-            case_first,
-            matches!(resolved.alternate_handling, AlternateHandling::Shifted),
         )
     }
 
@@ -249,11 +276,7 @@ mod icu {
     /// occur in either string are renamed, in order, onto the private-use
     /// planes 15 and 16, which Unicode's stability policy keeps implicit. Ones
     /// below U+D800 already sort below every target and stay as they are.
-    pub(super) fn compare_wtf8(
-        collator: &CollatorBorrowed<'_>,
-        left: &[u8],
-        right: &[u8],
-    ) -> std::cmp::Ordering {
+    fn compare_wtf8(collator: &CollatorBorrowed<'_>, left: &[u8], right: &[u8]) -> Ordering {
         if !has_lone_surrogate(left) && !has_lone_surrogate(right) {
             return collator.compare_utf8(left, right);
         }
@@ -277,8 +300,8 @@ mod icu {
             Some(c) => {
                 let mut buf = [0u8; 4];
                 let s: &str = c.encode_utf8(&mut buf);
-                collator.compare(s, low) != std::cmp::Ordering::Less
-                    && collator.compare(s, high) != std::cmp::Ordering::Greater
+                collator.compare(s, low) != Ordering::Less
+                    && collator.compare(s, high) != Ordering::Greater
             }
         });
         const PLANE: usize = 0xFFFE; // U+xFFFE and U+xFFFF are not private use.
@@ -305,55 +328,30 @@ mod icu {
 
     /// A WTF-8 lone surrogate is ED A0..BF xx; well-formed UTF-8 has ED 80..9F.
     fn has_lone_surrogate(bytes: &[u8]) -> bool {
-        bytes
-            .windows(2)
-            .any(|w| w[0] == 0xED && (0xA0..=0xBF).contains(&w[1]))
+        bytes.contains(&0xED)
+            && bytes
+                .windows(2)
+                .any(|w| w[0] == 0xED && (0xA0..=0xBF).contains(&w[1]))
     }
 
     fn is_noncharacter(cp: u32) -> bool {
         (0xFDD0..=0xFDEF).contains(&cp) || cp & 0xFFFE == 0xFFFE
     }
-
-    pub(super) fn with_collator<R>(
-        o: &CollatorCompareOptions,
-        f: impl FnOnce(&CollatorBorrowed<'_>) -> R,
-    ) -> R {
-        build(o).with(f)
-    }
 }
 
-#[cfg(not(feature = "intl-collation"))]
-pub(super) fn collator_compare_order(
+/// The order without the `string-collation` install: letters by their base
+/// letter, then accents, then case. No rules of any language.
+pub(super) fn approximate_order(
     options: &CollatorCompareOptions,
     left: &str,
     right: &str,
-) -> std::cmp::Ordering {
-    let swedish = options.locale == "sv" || options.locale.starts_with("sv-");
-    let phonebook = options.collation == "phonebk"
-        || (options.usage == "search"
-            && (options.locale == "de" || options.locale.starts_with("de-")));
-    let primary_left = if swedish {
-        swedish_collation_key(left)
-            .into_iter()
-            .filter_map(char::from_u32)
-            .collect()
-    } else if phonebook {
-        german_phonebook_key(left)
-    } else {
-        base_collation_key(left, false)
-    };
-    let primary_right = if swedish {
-        swedish_collation_key(right)
-            .into_iter()
-            .filter_map(char::from_u32)
-            .collect()
-    } else if phonebook {
-        german_phonebook_key(right)
-    } else {
-        base_collation_key(right, false)
-    };
-    let primary = compare_collation_keys(&primary_left, &primary_right, options.numeric);
-    if primary != std::cmp::Ordering::Equal || options.sensitivity == "base" {
+) -> Ordering {
+    let primary = compare_collation_keys(
+        &base_collation_key(left, false),
+        &base_collation_key(right, false),
+        options.numeric,
+    );
+    if primary != Ordering::Equal || options.sensitivity == "base" {
         return primary;
     }
     let normalized_left = collation_normalize(left);
@@ -366,7 +364,7 @@ pub(super) fn collator_compare_order(
         );
     }
     let case_order = case_first_order(&normalized_left, &normalized_right, &options.case_first);
-    if case_order != std::cmp::Ordering::Equal {
+    if case_order != Ordering::Equal {
         return case_order;
     }
     if options.sensitivity == "case" {
@@ -383,6 +381,10 @@ pub(super) fn collator_compare_order(
 #[cfg(all(test, feature = "intl-collation"))]
 mod icu_order_tests {
     use super::*;
+
+    fn collator_compare_order(o: &CollatorCompareOptions, a: &str, b: &str) -> Ordering {
+        with_tables(o, a.as_bytes(), b.as_bytes())
+    }
 
     fn options(locale: &str, sensitivity: &str, numeric: bool) -> CollatorCompareOptions {
         CollatorCompareOptions {
@@ -470,19 +472,10 @@ mod icu_order_tests {
             ["n", "ñ", "o"]
         );
         let base = options("en", "base", false);
-        assert_eq!(
-            collator_compare_order(&base, "a", "A"),
-            std::cmp::Ordering::Equal
-        );
-        assert_eq!(
-            collator_compare_order(&base, "a", "á"),
-            std::cmp::Ordering::Equal
-        );
+        assert_eq!(collator_compare_order(&base, "a", "A"), Ordering::Equal);
+        assert_eq!(collator_compare_order(&base, "a", "á"), Ordering::Equal);
         let accent = options("en", "accent", false);
-        assert_eq!(
-            collator_compare_order(&accent, "a", "á"),
-            std::cmp::Ordering::Less
-        );
+        assert_eq!(collator_compare_order(&accent, "a", "á"), Ordering::Less);
         let mut phonebook = options("de", "variant", false);
         phonebook.collation = "phonebk".to_string();
         assert_eq!(
@@ -504,10 +497,10 @@ mod icu_order_tests {
     fn search_collations_match_icu() {
         use std::cmp::Ordering::*;
         // de search: ä/ö/ü are secondary variants of ae/oe/ue.
-        let de = search("de-DE", "variant");
+        let de = search("de", "variant");
         assert_eq!(collator_compare_order(&de, "ä", "ae"), Greater);
         assert_eq!(
-            collator_compare_order(&search("de-DE", "base"), "ä", "ae"),
+            collator_compare_order(&search("de", "base"), "ä", "ae"),
             Equal
         );
         assert_eq!(
@@ -521,12 +514,12 @@ mod icu_order_tests {
         assert_eq!(collator_compare_order(&phonebook, "ä", "ae"), Greater);
         // The standard German collation is unchanged.
         assert_eq!(
-            collator_compare_order(&options("de-DE", "variant", false), "ä", "ae"),
+            collator_compare_order(&options("de", "variant", false), "ä", "ae"),
             Less
         );
 
         // da search: Danish letters after z, but no caseFirst=upper.
-        let da = search("da-DK", "variant");
+        let da = search("da", "variant");
         assert_eq!(collator_compare_order(&da, "a", "A"), Less);
         assert_eq!(
             sorted(&da, &["File1.ts", "file1.ts", "ZETA", "zeta"]),
@@ -539,24 +532,24 @@ mod icu_order_tests {
 
         // No search tailoring: the root search collation.
         assert_eq!(
-            sorted(&search("cs-CZ", "variant"), &["i", "h", "cz", "ch"]),
+            sorted(&search("cs", "variant"), &["i", "h", "cz", "ch"]),
             ["ch", "cz", "h", "i"]
         );
         assert_eq!(
-            sorted(&search("lt-LT", "base"), &["y", "j", "i"]),
+            sorted(&search("lt", "base"), &["y", "j", "i"]),
             ["i", "j", "y"]
         );
         assert_eq!(
-            sorted(&search("hu-HU", "variant"), &["œuf", "ö", "o"]),
+            sorted(&search("hu", "variant"), &["œuf", "ö", "o"]),
             ["o", "ö", "œuf"]
         );
-        let et = search("et-EE", "variant");
+        let et = search("et", "variant");
         assert_eq!(sorted(&et, &["z", "v", "ä", "b"]), ["ä", "b", "v", "z"]);
         assert_eq!(collator_compare_order(&et, "ä", "ae"), Less);
-        let th = search("th-TH", "variant");
+        let th = search("th", "variant");
         assert_eq!(collator_compare_order(&th, "a-b", "ab"), Less);
         assert_eq!(sorted(&th, &["x9", "_x"]), ["_x", "x9"]);
-        let ja = search("ja-JP", "variant");
+        let ja = search("ja", "variant");
         assert_eq!(collator_compare_order(&ja, "ｱ", "ア"), Greater);
         assert_eq!(collator_compare_order(&ja, "あ", "ア"), Less);
         for zh in [search("zh-CN", "variant"), search("zh-TW", "variant"), {
@@ -567,21 +560,5 @@ mod icu_order_tests {
             assert_eq!(collator_compare_order(&zh, "a", "á"), Less);
             assert_eq!(collator_compare_order(&zh, "e", "é"), Less);
         }
-    }
-
-    /// The search tailorings set neither caseFirst nor alternate=shifted, so a
-    /// Danish or Thai search collator resolves `caseFirst: "false"` and
-    /// `ignorePunctuation: false` (the standard ones: "upper" / true).
-    #[test]
-    fn search_collation_defaults_come_from_the_search_tailoring() {
-        for base in ["da", "th", "de", "en-US", "zh-TW", "mt"] {
-            assert_eq!(search_tailoring_defaults(base), ("false", false), "{base}");
-        }
-        assert!(super::super::default_ignore_punctuation("th-TH", "sort"));
-        assert!(!super::super::default_ignore_punctuation("th-TH", "search"));
-        assert_eq!(
-            crate::intl::collator_locale::default_case_first("da"),
-            "upper"
-        );
     }
 }

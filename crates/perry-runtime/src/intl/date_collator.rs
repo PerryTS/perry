@@ -11,8 +11,12 @@ use crate::value::{JSValue, js_nanbox_pointer};
 mod compare;
 #[cfg(feature = "intl-collation")]
 mod search_collation;
-pub(crate) use compare::CollatorCompareOptions;
-use compare::collator_compare_order;
+#[cfg(feature = "intl-collation")]
+pub(crate) use compare::install_collation;
+pub(crate) use compare::{CollatorCompareOptions, collate};
+#[cfg(feature = "intl-collation")]
+mod ascii_order;
+pub(crate) mod config;
 mod icu;
 use icu::{
     dtf_locale, icu_component_parts, icu_components, icu_numeric_time_parts,
@@ -1806,22 +1810,6 @@ pub(crate) fn date_time_format_resolved_options_object(obj: *const ObjectHeader)
     js_nanbox_pointer(out as i64)
 }
 
-pub(crate) fn swedish_collation_key(s: &str) -> Vec<u32> {
-    s.chars()
-        .flat_map(|ch| {
-            let lower = ch.to_lowercase().next().unwrap_or(ch);
-            let rank = match lower {
-                'a'..='z' => lower as u32,
-                '\u{00e5}' => ('z' as u32) + 1,
-                '\u{00e4}' => ('z' as u32) + 2,
-                '\u{00f6}' => ('z' as u32) + 3,
-                other => other as u32,
-            };
-            [rank]
-        })
-        .collect()
-}
-
 /// Normalize to NFD so canonically-equivalent strings (e.g. `"ö"` precomposed
 /// vs. `"ö"` decomposed) collate equal — the ECMA-402 requirement that
 /// `Collator.compare` treats canonical equivalents as 0 (canonically-equivalent
@@ -1837,14 +1825,6 @@ fn locale_base_name(locale: &str) -> String {
         .join("-")
 }
 
-fn supports_collation(locale: &str, collation: &str) -> bool {
-    #[cfg(feature = "intl-collation")]
-    return super::collator_locale::supports(locale, collation);
-    #[cfg(not(feature = "intl-collation"))]
-    return collation == "eor"
-        || (collation == "phonebk" && (locale == "de" || locale.starts_with("de-")));
-}
-
 /// Resolve Collator's relevant Unicode extension keys. Unsupported/irrelevant
 /// keys and attributes are removed from the resolved locale; an explicit
 /// supported option overrides the extension, while an unsupported option does
@@ -1857,15 +1837,15 @@ pub(crate) fn resolve_collator_locale(
     usage: &str,
 ) -> (String, String, bool, String) {
     let base = locale_base_name(requested);
-    // ICU's collation data locale (`en-GB` → `en`), as V8 reports it.
-    #[cfg(feature = "intl-collation")]
-    let base = super::collator_locale::data_locale(&base);
-    let ext_collation =
-        unicode_extension_keyword(requested, "co").filter(|value| supports_collation(&base, value));
+    let ext_collation = unicode_extension_keyword(requested, "co")
+        .filter(|value| super::collator_locale::supports(&base, value));
+    // A search collator has the search collation and reports "default"; only a
+    // keyword of the requested tag stays in its locale.
+    let search = usage == "search";
     let effective_collation = collation_option
-        .filter(|value| supports_collation(&base, value))
+        .filter(|value| super::collator_locale::supports(&base, value))
         .or_else(|| ext_collation.clone())
-        .unwrap_or_else(|| default_collation(&base).to_string());
+        .unwrap_or_else(|| super::collator_locale::default_type(&base).to_string());
 
     let ext_numeric =
         unicode_extension_keyword(requested, "kn").and_then(|value| match value.as_str() {
@@ -1879,13 +1859,21 @@ pub(crate) fn resolve_collator_locale(
     let effective_case_first = case_first_option
         .clone()
         .or_else(|| ext_case_first.clone())
-        .unwrap_or_else(|| default_case_first(&base, usage).to_string());
+        .unwrap_or_else(|| {
+            // The search tailorings set no `caseFirst`.
+            if search {
+                "false"
+            } else {
+                super::collator_locale::default_case_first(&base)
+            }
+            .to_string()
+        });
 
     let mut keywords: Vec<(&str, String)> = Vec::new();
     // V8 (ICU data) also reports a supported `collation` *option* as a `co`
     // keyword (`{collation: "phonebk"}` → `de-u-co-phonebk`).
-    let option_collation = cfg!(feature = "intl-collation")
-        && effective_collation != default_collation(&base)
+    let option_collation = !search
+        && effective_collation != super::collator_locale::default_type(&base)
         && effective_collation != "default";
     if ext_collation.as_deref() == Some(effective_collation.as_str()) || option_collation {
         keywords.push(("co", effective_collation.clone()));
@@ -1915,128 +1903,20 @@ pub(crate) fn resolve_collator_locale(
     };
     (
         resolved_locale,
-        effective_collation,
+        if search {
+            "default".to_string()
+        } else {
+            effective_collation
+        },
         effective_numeric,
         effective_case_first,
     )
 }
 
-/// The tailoring's default collation type (`zh` → `pinyin`) with ICU data.
-fn default_collation(base: &str) -> &'static str {
-    #[cfg(feature = "intl-collation")]
-    return super::collator_locale::default_type(base);
-    #[cfg(not(feature = "intl-collation"))]
-    {
-        let _ = base;
-        "default"
-    }
-}
-
-/// The collator's own `caseFirst` default: the standard tailoring's for
-/// `usage: "sort"`, the search tailoring's for `usage: "search"`.
-fn default_case_first(base: &str, usage: &str) -> &'static str {
-    #[cfg(feature = "intl-collation")]
-    return if usage == "search" {
-        compare::search_tailoring_defaults(base).0
-    } else {
-        super::collator_locale::default_case_first(base)
-    };
-    #[cfg(not(feature = "intl-collation"))]
-    {
-        let _ = (base, usage);
-        "false"
-    }
-}
-
 /// The collator's own `ignorePunctuation` default (alternate = shifted): only
 /// the Thai standard tailoring sets it; no search tailoring does.
 pub(crate) fn default_ignore_punctuation(locale: &str, usage: &str) -> bool {
-    if usage == "search" {
-        #[cfg(feature = "intl-collation")]
-        return compare::search_tailoring_defaults(&locale_base_name(locale)).1;
-        #[cfg(not(feature = "intl-collation"))]
-        return false;
-    }
-    locale == "th" || locale.starts_with("th-")
-}
-
-fn german_phonebook_key(s: &str) -> String {
-    let mut out = String::new();
-    for ch in collation_normalize(s).chars() {
-        match ch.to_lowercase().next().unwrap_or(ch) {
-            'ä' => out.push_str("ae"),
-            'ö' => out.push_str("oe"),
-            'ü' => out.push_str("ue"),
-            'ß' => out.push_str("ss"),
-            other => out.push_str(&base_collation_key(&other.to_string(), false)),
-        }
-    }
-    out
-}
-
-/// `GetOption(options, key, "string", allowed, undefined)` for a Collator string
-/// option: only `undefined` selects the default (absent); every other value —
-/// `null` included — is coerced via `ToString` and rejected with a RangeError
-/// when it is not in `allowed`.
-fn collator_enum_option(options: f64, key: &str, allowed: &[&str]) {
-    if let Some(value) = get_option_string(options, key)
-        && !allowed.contains(&value.as_str())
-    {
-        throw_range_error(&format!(
-            "Value {value} out of range for Intl.Collator options property {key}"
-        ));
-    }
-}
-
-/// `InitializeCollator` option reads for `String.prototype.localeCompare`, run
-/// for their observable throwing side effects; Perry's collation is otherwise
-/// locale-neutral, so only the resolved `numeric` flag is returned (the other
-/// values are discarded). `CoerceOptionsToObject` returns an empty bag for `undefined` and
-/// otherwise `ToObject`s the argument — which wraps primitives (numbers, strings,
-/// booleans, bigints) rather than throwing, and only rejects `null`. Each
-/// `GetOption` then runs in spec order so the first invalid option is the one
-/// that throws; a primitive/array/function argument simply has no matching own
-/// properties, so every read is absent and nothing throws.
-pub(super) fn resolve_collator_options(options: &crate::gc::RuntimeHandle<'_>) -> bool {
-    // Every GetOption can run a getter that moves the options object: re-read
-    // the rooted value for each read.
-    let options = &options;
-    let js = JSValue::from_bits((options.get_nanbox_f64()).to_bits());
-    if js.is_undefined() {
-        return false;
-    }
-    // CoerceOptionsToObject delegates to ToObject, which throws only for `null`
-    // (`undefined` handled above). A wrapped primitive exposes no option props,
-    // so `get_option_*` reads below return `undefined` and never throw.
-    if js.is_null() {
-        throw_type_error("Cannot convert undefined or null to object");
-    }
-    collator_enum_option(options.get_nanbox_f64(), "usage", &["sort", "search"]);
-    collator_enum_option(
-        options.get_nanbox_f64(),
-        "localeMatcher",
-        &["lookup", "best fit"],
-    );
-    // `collation` (string, no enum), `numeric` / `ignorePunctuation` (boolean via
-    // ToBoolean) never throw for an in-range value; read them so the GetOption
-    // getter sequence still matches, but coerce a Symbol `collation` per ToString.
-    let _ = get_option_string(options.get_nanbox_f64(), "collation");
-    // GetOption(options, "numeric", boolean): read once here and handed back, so
-    // the comparison never re-reads the getter.
-    let numeric =
-        crate::value::js_is_truthy(get_option_value(options.get_nanbox_f64(), "numeric")) != 0;
-    collator_enum_option(
-        options.get_nanbox_f64(),
-        "caseFirst",
-        &["upper", "lower", "false"],
-    );
-    collator_enum_option(
-        options.get_nanbox_f64(),
-        "sensitivity",
-        &["base", "accent", "case", "variant"],
-    );
-    let _ = get_option_value(options.get_nanbox_f64(), "ignorePunctuation");
-    numeric
+    usage != "search" && (locale == "th" || locale.starts_with("th-"))
 }
 
 pub(crate) extern "C" fn collator_bound_compare_thunk(
@@ -2084,62 +1964,27 @@ fn is_punctuation(c: char) -> bool {
             | '\u{3000}'..='\u{303F}')
 }
 
-#[cfg(feature = "intl-collation")]
-mod config;
-#[cfg(feature = "intl-collation")]
-pub(crate) use config::{locale_compare_with_config, pack_locale_compare_config};
-
 pub(crate) fn collator_compare_object(obj: *const ObjectHeader, left: f64, right: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let obj = scope.root_raw_const_ptr(obj);
     let left = scope.root_nanbox_f64(left);
     let right = scope.root_nanbox_f64(right);
-
-    // Snapshot every immutable collator slot before ToString can invoke user
-    // code and move the instance. Re-read the rooted object for every access.
-    let options = CollatorCompareOptions {
-        locale: get_string_field_from_raw_handle(&obj, KEY_LOCALE)
-            .unwrap_or_else(|| "en-US".to_string()),
-        usage: get_string_field_from_raw_handle(&obj, KEY_COL_USAGE)
-            .unwrap_or_else(|| "sort".to_string()),
-        collation: get_string_field_from_raw_handle(&obj, KEY_COL_COLLATION)
-            .unwrap_or_else(|| "default".to_string()),
-        sensitivity: get_string_field_from_raw_handle(&obj, KEY_COL_SENSITIVITY)
-            .unwrap_or_else(|| "variant".to_string()),
-        numeric: get_field_from_raw_handle(&obj, KEY_COL_NUMERIC).to_bits()
-            == crate::value::TAG_TRUE,
-        case_first: get_string_field_from_raw_handle(&obj, KEY_COL_CASE_FIRST)
-            .unwrap_or_else(|| "false".to_string()),
-        ignore_punctuation: get_field_from_raw_handle(&obj, KEY_COL_IGNORE_PUNCT).to_bits()
-            == crate::value::TAG_TRUE,
-    };
-    // ICU compares the UTF-16 strings, lone surrogates included, so the
-    // WTF-8 payloads go to the collator as they are (a lossy `String` would
-    // turn every lone surrogate into U+FFFD).
-    #[cfg(feature = "intl-collation")]
-    {
-        let l = value_to_wtf8(left.get_nanbox_f64());
-        let r = value_to_wtf8(right.get_nanbox_f64());
-        return match compare::locale_compare_order(&options, &l, &r) {
-            std::cmp::Ordering::Less => -1.0,
-            std::cmp::Ordering::Equal => 0.0,
-            std::cmp::Ordering::Greater => 1.0,
+    // The slot is read before ToString can run user code and move the instance.
+    let id = get_number_field(obj, KEY_COL_CONFIG).unwrap_or(0.0) as i32;
+    let left = value_to_wtf8(left.get_nanbox_f64());
+    let right = value_to_wtf8(right.get_nanbox_f64());
+    let order = collate(id, &left, &right).unwrap_or_else(|| {
+        let options = config::unpack(id);
+        let text = |bytes: &[u8]| {
+            let text = String::from_utf8_lossy(bytes);
+            if options.ignore_punctuation {
+                strip_ignorable_punctuation(&text)
+            } else {
+                text.into_owned()
+            }
         };
-    }
-    let (mut l, mut r) = (
-        value_to_string(left.get_nanbox_f64()),
-        value_to_string(right.get_nanbox_f64()),
-    );
-    // ICU collation handles ignorePunctuation itself (alternate = shifted).
-    if options.ignore_punctuation && !cfg!(feature = "intl-collation") {
-        l = strip_ignorable_punctuation(&l);
-        r = strip_ignorable_punctuation(&r);
-    }
-    match collator_compare_order(&options, &l, &r) {
-        std::cmp::Ordering::Less => -1.0,
-        std::cmp::Ordering::Equal => 0.0,
-        std::cmp::Ordering::Greater => 1.0,
-    }
+        compare::approximate_order(&options, &text(&left), &text(&right))
+    });
+    f64::from(order as i8)
 }
 
 pub(crate) extern "C" fn collator_resolved_options_thunk(
@@ -2270,7 +2115,7 @@ mod collator_compare_tests {
         for (a, b, expected) in cases {
             for (config, want) in configs.iter().zip(expected) {
                 assert_eq!(
-                    compare::locale_compare_order(config, &wtf8(a), &wtf8(b)),
+                    compare::with_tables(config, &wtf8(a), &wtf8(b)),
                     *want,
                     "{a:x?} vs {b:x?} ({} {} {})",
                     config.locale,
@@ -2278,7 +2123,7 @@ mod collator_compare_tests {
                     config.sensitivity
                 );
                 assert_eq!(
-                    compare::locale_compare_order(config, &wtf8(b), &wtf8(a)),
+                    compare::with_tables(config, &wtf8(b), &wtf8(a)),
                     want.reverse(),
                     "{b:x?} vs {a:x?}"
                 );
@@ -2301,15 +2146,15 @@ mod collator_compare_tests {
     #[test]
     fn numeric_option_compares_digit_runs_by_value() {
         assert_eq!(
-            collator_compare_order(&options(false, "false"), "10", "9"),
+            compare::approximate_order(&options(false, "false"), "10", "9"),
             std::cmp::Ordering::Less
         );
         assert_eq!(
-            collator_compare_order(&options(true, "false"), "10", "9"),
+            compare::approximate_order(&options(true, "false"), "10", "9"),
             std::cmp::Ordering::Greater
         );
         assert_eq!(
-            collator_compare_order(&options(true, "false"), "2", "02"),
+            compare::approximate_order(&options(true, "false"), "2", "02"),
             std::cmp::Ordering::Equal
         );
     }
@@ -2317,11 +2162,11 @@ mod collator_compare_tests {
     #[test]
     fn case_first_option_changes_case_tie_breaking() {
         assert_eq!(
-            collator_compare_order(&options(false, "upper"), "A", "a"),
+            compare::approximate_order(&options(false, "upper"), "A", "a"),
             std::cmp::Ordering::Less
         );
         assert_eq!(
-            collator_compare_order(&options(false, "lower"), "A", "a"),
+            compare::approximate_order(&options(false, "lower"), "A", "a"),
             std::cmp::Ordering::Greater
         );
     }

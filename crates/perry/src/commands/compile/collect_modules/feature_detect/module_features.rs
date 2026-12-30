@@ -42,6 +42,7 @@ module_features! {
     uses_bigint,
     uses_bun_file_capability,
     uses_child_process,
+    uses_collation,
     uses_collections,
     uses_object_statics,
     uses_computed_member_keys,

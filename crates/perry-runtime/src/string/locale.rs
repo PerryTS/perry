@@ -294,11 +294,10 @@ pub extern "C" fn js_string_to_locale_upper_case(
 /// Resolve the `locales` / `options` arguments of `String.prototype.localeCompare`
 /// exactly as `Construct(%Collator%, « locales, options »)` would (ECMA-402
 /// §22.1.3.10): CanonicalizeLocaleList, then every InitializeCollator GetOption
-/// read, each option read exactly once and in spec order. Returns 1 when the
-/// resolved collation is numeric (`options.numeric`), else 0; the comparison
-/// itself ([`super::js_string_locale_compare_resolved`]) takes that flag and
-/// reads no JS value, so no user code runs while it holds the two strings.
-/// Ordering stays locale-neutral otherwise (full ICU deferred, #5906).
+/// read, each option read exactly once and in spec order (#5906). Returns the
+/// packed configuration, 0 for the default collator; the comparison itself
+/// ([`super::js_string_locale_compare_resolved`]) takes it and reads no JS
+/// value, so no user code runs while it holds the two strings.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_string_resolve_collator_args(locales: f64, options: f64) -> i32 {
     crate::intl::resolve_locale_compare(locales, options)
