@@ -631,7 +631,16 @@ pub(super) fn flush_deferred_gc_request() {
         let _ = take_deferred_gc_request();
         return;
     }
-    match take_deferred_gc_request() {
+    let request = take_deferred_gc_request();
+    if crate::pheap::scan::compiled_points_only() && !matches!(request, DeferredGcRequest::None) {
+        // The lock is closed by a runtime function (R-COMPILED-POINT).
+        if matches!(request, DeferredGcRequest::Collect(_)) {
+            GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
+        }
+        arm_precise_safepoint();
+        return;
+    }
+    match request {
         DeferredGcRequest::None => {}
         DeferredGcRequest::CheckTrigger => gc_check_trigger(),
         DeferredGcRequest::DirectMinor => {
@@ -778,8 +787,38 @@ fn gc_check_trigger_evaluate() -> bool {
     if !allocation_point_may_collect() {
         return false;
     }
-    gc_check_trigger_ladder(scheduled_at_allocation_point());
+    if crate::pheap::scan::compiled_points_only() {
+        owe_to_compiled_code();
+    } else {
+        gc_check_trigger_ladder(scheduled_at_allocation_point());
+    }
     true
+}
+
+/// R-COMPILED-POINT: where the scan cannot read a runtime function's locals
+/// (wasm), no collection starts inside an allocation, whatever is due: a
+/// helper may hold the only reference to a cell there. What is due is owed to
+/// the next point in compiled code, which has stored what it holds: a loop
+/// poll, the refill of its own allocation window
+/// ([`compiled_allocation_point`]) or the entry of a function that calls the
+/// runtime (`stack_stores/entry_poll.rs` in the compiler). No slack ends the
+/// wait: every loop, recursion and callback passes such a point.
+#[inline(never)]
+fn owe_to_compiled_code() {
+    let (due, _, watermark) = gc_budgeted_due_trigger_probe();
+    match due {
+        None => {
+            if !super::schedule::gc_schedule_enabled() {
+                super::trigger_watermark::publish_trigger_watermark(watermark);
+            }
+        }
+        Some(due) => {
+            if matches!(due, BudgetedGcTrigger::OldReclaim) {
+                GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
+            }
+            arm_precise_safepoint();
+        }
+    }
 }
 
 /// Scan targets: the seeded schedule (`gc::schedule`) considers every evaluated
@@ -958,10 +997,7 @@ fn gc_check_trigger_ladder(scheduled: bool) {
             // an explicit PERRY_GC_HEAP_LIMIT "a trigger is due" and "the
             // deferral is allowed" became exact complements and this branch was
             // dead — see `GC_MOVING_DEFER_SLACK_BYTES`.
-            if gc_moving_loop_polls_enabled()
-                && !crate::pheap::scan::any_point()
-                && !crate::pheap::stress_at_births()
-            {
+            if gc_moving_loop_polls_enabled() && !crate::pheap::scan::any_point() {
                 let arena_total = crate::arena::arena_total_bytes();
                 let already_deferred = GC_SAFEPOINT_PENDING.with(Cell::get);
                 let deferred_at =

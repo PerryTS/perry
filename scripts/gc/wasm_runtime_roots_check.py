@@ -37,8 +37,8 @@ A function that runs only its own generic F is judged at each call by what is
 handed over there. What a function does on its way to a throw is not counted
 for its callers. A call counts as collecting where nothing of the kind is found.
 Not seen: a hook another crate fills with a type that is also taken here, and
-what a `Drop` or the initialiser of a thread-local runs. `--alloc` adds the
-collections inside an allocation (they keep new cells, `noroots::seed_births`).
+what a `Drop` or the initialiser of a thread-local runs. `--alloc` counts an
+allocation as collecting; on wasm none is (R-COMPILED-POINT, `gc::policy::owe_to_compiled_code`).
 
 `--against main.mir --against-src DIR` prints only the rows the other tree does
 not have, matched by function path (closure numbers left out), type, callee and
@@ -59,8 +59,8 @@ POLLS = re.compile(
     r"js_gc_(collect|safepoint|loop_safepoint|memory_pressure)$|manual_gc_collect_now$|gc_safepoint_moving_minor"
     r"|gc_runtime_safepoint|gc_boundary_safepoint_poll$|js_native_call_value$|js_closure_call"
 )
-# The collector entered from an allocation: what is due there waits for a poll (rule NP-6), and what runs
-# there all the same (the valves, an emergency) keeps every new cell (`noroots::seed_births`).
+# The collector entered from an allocation. There it only notes what is due, for the next point in compiled code
+# (R-COMPILED-POINT, `gc::policy::owe_to_compiled_code`).
 COLLECTOR = re.compile(r"^(gc_check_trigger\w*|gc_try_emergency_reclaim)$")
 # Function pointers that run no compiled code by their contract: the marker's visitors of native handles, and the
 # host's wake callback (called from any thread).

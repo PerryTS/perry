@@ -553,11 +553,20 @@ pub(super) fn serve_owed_at_allocation_point(evaluated: bool) {
 /// releases run for code that reaches no microtask boundary. Compiled code a
 /// runtime function called back (an array callback) is the case a compiled
 /// loop poll served before scan targets had none.
+///
+/// Where the scan cannot read the runtime's frames (wasm), this is a point
+/// where what is due runs (`gc::policy::owe_to_compiled_code`), as at a loop
+/// poll: the caller has stored what it holds, and a runtime function further
+/// up has let compiled code run.
 /// Precise targets: nothing; their compiled poll serves the request.
 #[inline(always)]
 pub(crate) fn compiled_allocation_point() {
-    if GC_SAFEPOINT_PENDING.with(Cell::get) && crate::pheap::scan::any_point() {
-        serve_foreign_at_compiled_allocation();
+    if GC_SAFEPOINT_PENDING.with(Cell::get) {
+        if crate::pheap::scan::any_point() {
+            serve_foreign_at_compiled_allocation();
+        } else if crate::pheap::scan::compiled_points_only() {
+            js_gc_loop_safepoint();
+        }
     }
 }
 

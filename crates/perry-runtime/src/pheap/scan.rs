@@ -39,8 +39,8 @@
 //! RULE NP-6 (a target whose frames the scan does not read whole). wasm keeps
 //! locals and operands outside the linear memory. The scan there reads what
 //! compiled code stored to its linear-memory frame; a runtime frame names its
-//! values through handle scopes. A collection may therefore start only at a
-//! precise point, not wherever the program stands ([`any_point`]).
+//! values through handle scopes. A collection may therefore start only in
+//! compiled code, not wherever the program stands ([`compiled_points_only`]).
 
 use core::cell::{Cell as Tls, UnsafeCell};
 
@@ -417,6 +417,14 @@ pub fn scanning() -> bool {
 #[inline]
 pub fn any_point() -> bool {
     crate::gc::conservative_scan_is_effective() && scanning()
+}
+
+/// Must every collection start in compiled code (R-COMPILED-POINT,
+/// `gc::policy::owe_to_compiled_code`)? In scan mode, on a target whose scan
+/// cannot read a runtime function's locals: wasm.
+#[inline]
+pub fn compiled_points_only() -> bool {
+    !crate::gc::conservative_scan_is_effective() && scanning()
 }
 
 /// Is the first stack scan of a collection left to `gc::noroots::after_trace`?

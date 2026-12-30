@@ -9,9 +9,15 @@ declare double @llvm.sqrt.f64(double)\n";
 
 /// `body` behind the declarations, with the pass applied.
 fn stored(body: &str) -> String {
+    after(body, |module| {
+        apply(module);
+    })
+}
+
+fn after(body: &str, pass: impl Fn(&Module<'_>)) -> String {
     let context = Context::create();
     let module = parse_ir_text(&context, &format!("{HEAD}{body}"), "stack_stores").unwrap();
-    apply(&module);
+    pass(&module);
     module.verify().unwrap();
     module.print_to_string().to_string()
 }
@@ -163,4 +169,62 @@ fn the_stores_survive_the_optimizer() {
     assert_eq!(stores(&optimized(&ir)).len(), 1);
     let plain = optimized(&ir.replace("store volatile", "store"));
     assert!(!plain.contains("store "), "{plain}");
+}
+
+/// What a function calls decides whether it starts with the poll.
+#[test]
+fn a_function_that_calls_the_runtime_polls_at_its_entry() {
+    let ir = |call: &str| {
+        let body = format!(
+            "declare void @js_use(i64)\n\
+             declare void @perry_fn_m__g(i64)\n\
+             declare ptr @js_inline_arena_slow_alloc(ptr, i32, i32)\n\
+             define void @__perry_wabi.js_use.0(i64 %v) {{\n\
+             call void @js_use(i64 %v)\n\
+             ret void\n}}\n\
+             define ptr @__perry_wabi.js_inline_arena_slow_alloc.1(ptr %s) {{\n\
+             %p = call ptr @js_inline_arena_slow_alloc(ptr %s, i32 8, i32 8)\n\
+             ret ptr %p\n}}\n\
+             define i64 @f(i64 %v, ptr %fp) {{\n\
+             %a = alloca i64\n\
+             store i64 %v, ptr %a\n\
+             {call}\n\
+             %w = load i64, ptr %a\n\
+             %x = add i64 %w, %v\n\
+             ret i64 %x\n}}"
+        );
+        after(&body, |module| {
+            poll_at_entries(module);
+            apply(module);
+        })
+    };
+    for call in [
+        "call void @js_use(i64 %v)",
+        "call void @__perry_wabi.js_use.0(i64 %v)",
+        "call void %fp(i64 %v)",
+    ] {
+        let ir = ir(call);
+        let polls = ir.matches("call void @js_gc_loop_safepoint()").count();
+        assert_eq!(polls, 1, "{ir}");
+        let f = &ir[ir.find("define i64 @f(").unwrap()..];
+        let at = |what: &str| f.find(what).unwrap_or_else(|| panic!("{what}: {f}"));
+        // The frame slot stays in the entry block, before the test of the word.
+        let test = at("load volatile i32, ptr @PERRY_GC_POLL_ARMED");
+        assert!(at("%a = alloca i64") < test, "{f}");
+        // Only a due collection takes the call, and the parameter is stored for it.
+        assert!(test < at("gcpoll.due:"), "{f}");
+        assert!(
+            at("store volatile i64 %v") < at("@js_gc_loop_safepoint()"),
+            "{f}"
+        );
+    }
+    // Controls: compiled code, its refill, a leaf.
+    for call in [
+        "call void @perry_fn_m__g(i64 %v)",
+        "call ptr @__perry_wabi.js_inline_arena_slow_alloc.1(ptr %fp)",
+        "call void @js_use(i64 %v) \"gc-leaf-function\"",
+    ] {
+        let ir = ir(call);
+        assert!(!ir.contains("js_gc_loop_safepoint"), "{ir}");
+    }
 }

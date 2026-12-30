@@ -557,44 +557,38 @@ fn a_rate_one_schedule_collects_at_every_allocation_slow_path_on_scan_targets() 
     assert_eq!(collections_of(1.0), 4);
 }
 
-/// A target whose scan does not see runtime frames (wasm: rule NP-6): what is
-/// due at an allocation waits for the precise safepoint, and a collection that
-/// runs inside an allocation all the same keeps every new cell once.
-// The seeded schedule is an instrument; a release test binary has none.
-#[cfg(perry_gc_instruments)]
+/// R-COMPILED-POINT: where the scan cannot read the runtime's frames (wasm) an
+/// allocation never collects, however much is owed; a refill of compiled code
+/// starts what is due. The control: the same allocations collect where the
+/// scan reads every frame.
 #[test]
-fn a_scan_without_runtime_frames_defers_and_keeps_births() {
+fn a_scan_without_runtime_frames_collects_in_compiled_code_only() {
     let _guard = GcTestIsolationGuard::new();
     crate::pheap::scan::test_force_scan();
-    let collections_at_an_allocation = || {
-        let _schedule = schedule::ScheduleGuard::set(7, schedule::rate_threshold(1.0));
-        let before = progress::gc_total_collection_count();
-        gc_check_trigger();
-        progress::gc_total_collection_count() - before
+    let text = b"a cell only a runtime local holds, forty bytes";
+    let make = || crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32) as usize;
+    let collections = progress::gc_total_collection_count;
+    let allocate = || {
+        let before = collections();
+        for _ in 0..8 {
+            test_owe_full_to_safepoint();
+            test_allocation_slow_path();
+        }
+        collections() - before
     };
-    assert_eq!(collections_at_an_allocation(), 1);
-    let _wasm = crate::gc::roots::ConservativeScanEffectiveTestGuard::set(false);
-    assert!(!crate::pheap::scan::any_point());
-    assert_eq!(collections_at_an_allocation(), 0);
+    assert!(allocate() > 0);
 
+    let _wasm = crate::gc::roots::ConservativeScanEffectiveTestGuard::set(false);
+    assert!(crate::pheap::scan::compiled_points_only());
     let before =
         crate::pheap::scan::set_sabotage(crate::pheap::scan::NOSTACK | crate::pheap::scan::NOREGS);
-    let text = b"a cell only a runtime local holds, forty bytes";
-    let cell = crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32) as usize;
-    let inside_an_allocation = || {
-        let _scan =
-            ManualGcScanGuard::force_full_scan(ConservativeScanSite::NurseryChurnSlackValve);
-        gc_collect_minor();
-    };
-    inside_an_allocation();
+    let cell = make();
+    assert_eq!(allocate(), 0);
+    assert!(!gc_try_emergency_reclaim());
     assert!(crate::pheap::is_cell_start(cell));
-    inside_an_allocation();
+    assert!(test_safepoint_owed());
+    test_compiled_allocation_slow_path();
     assert!(!crate::pheap::is_cell_start(cell));
-
-    // An emergency full right behind another collection keeps the survivor too.
-    let cell = crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32) as usize;
-    inside_an_allocation();
-    assert!(gc_try_emergency_reclaim());
-    assert!(crate::pheap::is_cell_start(cell));
+    assert!(!test_safepoint_owed());
     crate::pheap::scan::set_sabotage(before);
 }

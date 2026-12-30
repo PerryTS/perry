@@ -30,6 +30,7 @@
 //! the last value of a slot nor what an earlier frame left there keeps an
 //! object. Frames left by a throw or a tail call are below the stack pointer,
 //! where the scan does not read. Values: `plan.rs` says which goes where.
+//! Where a collection starts: `entry_poll.rs`, only in compiled code.
 
 use inkwell::module::Module;
 use inkwell::values::AsValueRef;
@@ -42,12 +43,27 @@ use llvm_sys::{
 };
 use std::collections::HashMap;
 
+mod entry_poll;
 mod plan;
 
 const LEAF: &str = "gc-leaf-function";
 
 /// This many cleared slots in a row are one `memset`.
 const FILL_FROM: usize = 4;
+
+/// Gives every function of `module` that calls the runtime its entry poll. The
+/// poll is one more call the stores have to serve: before [`apply`].
+pub(super) fn poll_at_entries(module: &Module<'_>) {
+    for function in module.get_functions() {
+        let function = function.as_value_ref();
+        // SAFETY: `module` is live, and only blocks of `function` are added.
+        unsafe {
+            if LLVMCountBasicBlocks(function) != 0 {
+                entry_poll::insert(module.as_mut_ptr(), function);
+            }
+        }
+    }
+}
 
 /// Adds the stores to every function of `module`; returns how many functions
 /// got an area.
@@ -93,17 +109,20 @@ unsafe fn insts_of(block: LLVMBasicBlockRef) -> Vec<LLVMValueRef> {
     all
 }
 
+unsafe fn name_of(function: LLVMValueRef) -> String {
+    unsafe {
+        let mut len = 0;
+        let name = LLVMGetValueName2(function, &mut len);
+        let bytes = std::slice::from_raw_parts(name.cast::<u8>(), len);
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+}
+
 /// The name of the function `call` calls directly.
 unsafe fn callee_name(call: LLVMValueRef) -> Option<String> {
     unsafe {
         let callee = LLVMIsAFunction(LLVMGetCalledValue(call));
-        if callee.is_null() {
-            return None;
-        }
-        let mut len = 0;
-        let name = LLVMGetValueName2(callee, &mut len);
-        let bytes = std::slice::from_raw_parts(name.cast::<u8>(), len);
-        Some(String::from_utf8_lossy(bytes).into_owned())
+        (!callee.is_null()).then(|| name_of(callee))
     }
 }
 

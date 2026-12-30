@@ -126,14 +126,6 @@ fn young() {
     crate::gc::gc_collect_minor();
 }
 
-/// What the slack valves run: a young collection inside an allocation.
-fn young_inside_an_allocation() {
-    let _scan = crate::gc::ManualGcScanGuard::force_full_scan(
-        crate::gc::ConservativeScanSite::NurseryChurnSlackValve,
-    );
-    crate::gc::gc_collect_minor();
-}
-
 /// Red under `PHEAP_SABOTAGE=nostack`.
 fn a_cell_only_the_stack_names_is_kept() {
     for collect in [full, young] {
@@ -145,15 +137,23 @@ fn a_cell_only_the_stack_names_is_kept() {
     }
 }
 
-/// A runtime frame's locals are out of the scan's sight: a collection inside
-/// an allocation keeps every new cell, and the next one may free it.
-fn births_survive_a_collection_inside_an_allocation() {
+/// A runtime frame's locals are out of the scan's sight: whatever this function
+/// allocates, no collection starts (R-COMPILED-POINT); the first one starts at
+/// a point of compiled code, here its refill.
+fn an_allocation_only_owes_a_collection() {
     assert!(!scan::any_point());
     without_stack(|| {
         let cell = string(3);
-        young_inside_an_allocation();
+        let before = heap().youngs + heap().fulls;
+        // Far past every trigger, in one runtime function.
+        let text = vec![b'x'; 4000];
+        for _ in 0..50_000 {
+            black_box(crate::string::js_string_from_bytes(text.as_ptr(), 4000));
+        }
+        assert_eq!(heap().youngs + heap().fulls, before);
         assert!(is_cell_start(cell));
-        young_inside_an_allocation();
+        crate::gc::compiled_allocation_point();
+        assert!(heap().youngs + heap().fulls > before);
         assert!(!is_cell_start(cell));
     });
 }
@@ -211,8 +211,8 @@ pub fn run_all() {
             a_cell_only_the_stack_names_is_kept,
         ),
         (
-            "births_survive_a_collection_inside_an_allocation",
-            births_survive_a_collection_inside_an_allocation,
+            "an_allocation_only_owes_a_collection",
+            an_allocation_only_owes_a_collection,
         ),
         (
             "handles_and_remembered_stores",

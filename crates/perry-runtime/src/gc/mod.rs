@@ -761,7 +761,8 @@ pub(crate) fn gc_try_emergency_reclaim() -> bool {
     thread_local! {
         static IN_EMERGENCY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
-    if IN_EMERGENCY.with(|c| c.get()) {
+    // Nothing may collect inside an allocation there (R-COMPILED-POINT).
+    if IN_EMERGENCY.with(|c| c.get()) || crate::pheap::scan::compiled_points_only() {
         return false;
     }
     // Holder publication uses the existing no-move scope while its raw

@@ -1524,7 +1524,6 @@ fn the_stress_words_are_known() {
     let of = |named: &str| scan::known_words("PHEAP_STRESS", named, &STRESS_WORDS);
     assert_eq!(of("everyalloc"), ["everyalloc"]);
     assert_eq!(of("everyslow,everyalloc"), ["everyslow", "everyalloc"]);
-    assert_eq!(of("everyalloc,atbirth"), ["everyalloc", "atbirth"]);
     assert!(of("").is_empty());
 }
 

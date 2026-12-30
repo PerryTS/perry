@@ -365,6 +365,7 @@ pub(super) fn optimize_and_emit(
     }
     // Behind the optimizer, before the last check of the module.
     if scan_roots && crate::codegen::helpers::linear_memory_stack(effective_target) {
+        super::stack_stores::poll_at_entries(module);
         super::stack_stores::apply(module);
     }
     if scan_roots {
