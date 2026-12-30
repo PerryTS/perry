@@ -240,39 +240,56 @@ fn stored_once_type(
         .filter(|ty| !mutable || !matches!(ty, Type::String | Type::BigInt))
 }
 
-/// The file-level variables that the closure given to a perry/thread primitive
-/// may not read (`lower_call::hazardous_module_global_ids`), for the driver,
-/// which can name the source line.
-pub fn thread_refused_variables(hir: &HirModule) -> std::collections::HashSet<u32> {
-    let mut lets = Vec::new();
-    collect_init_lets(&hir.init, &mut lets);
+/// The file-level variables, declared by `lets`, whose slot a thread may load:
+/// declared once, stored once, and never an object. The driver's refusal and the
+/// generated guards both come from here.
+fn thread_readable_variables(
+    hir: &HirModule,
+    lets: &[&perry_hir::Stmt],
+    shared_array_buffer_is_intrinsic: bool,
+) -> std::collections::HashSet<u32> {
     let reassigned = crate::collectors::reassigned_locals_in_module(hir);
     let stored_once = stored_once(hir);
-    let mut allowed = HashMap::new();
+    let mut readable = HashMap::new();
     for stmt in lets {
         if let perry_hir::Stmt::Let {
             id, init, mutable, ..
         } = stmt
         {
             let ty = match init {
-                Some(init) if !reassigned.contains(id) => module_global_runtime_type(init, true),
-                None => stored_once
-                    .get(id)
-                    .and_then(|init| stored_once_type(init, *mutable, true)),
+                Some(init) if !reassigned.contains(id) => {
+                    module_global_runtime_type(init, shared_array_buffer_is_intrinsic)
+                }
+                None => stored_once.get(id).and_then(|init| {
+                    stored_once_type(init, *mutable, shared_array_buffer_is_intrinsic)
+                }),
                 Some(_) => None,
             };
             let plain =
                 ty.is_some_and(|ty| crate::lower_call::is_thread_transferable_global_type(&ty));
-            allowed
+            readable
                 .entry(*id)
-                .and_modify(|allowed| *allowed = false)
+                .and_modify(|readable| *readable = false)
                 .or_insert(plain);
         }
     }
-    allowed
-        .into_iter()
-        .filter(|(id, allowed)| !allowed && !hir.classic_for_lexical_bindings.contains(id))
-        .map(|(id, _)| id)
+    readable.retain(|_, readable| *readable);
+    readable.into_keys().collect()
+}
+
+/// The file-level variables that the closure given to a perry/thread primitive
+/// may not read (`lower_call::hazardous_module_global_ids`), for the driver,
+/// which can name the source line.
+pub fn thread_refused_variables(hir: &HirModule) -> std::collections::HashSet<u32> {
+    let mut lets = Vec::new();
+    collect_init_lets(&hir.init, &mut lets);
+    let readable = thread_readable_variables(hir, &lets, true);
+    lets.into_iter()
+        .filter_map(|stmt| match stmt {
+            perry_hir::Stmt::Let { id, .. } => Some(*id),
+            _ => None,
+        })
+        .filter(|id| !readable.contains(id) && !hir.classic_for_lexical_bindings.contains(id))
         .collect()
 }
 
@@ -575,7 +592,8 @@ pub(crate) fn emit_module_globals(
     });
     let reassigned = crate::collectors::reassigned_locals_in_module(hir);
     let stored_once = stored_once(hir);
-    let mut thread_readable_globals = std::collections::HashSet::new();
+    let thread_readable_globals =
+        thread_readable_variables(hir, &init_lets, shared_array_buffer_is_intrinsic);
     let append_exports = crate::collectors::exported_append_targets(hir);
     #[cfg(test)]
     let admit_reassigned =
@@ -619,13 +637,6 @@ pub(crate) fn emit_module_globals(
             let stored_type = stored.and_then(|init| {
                 stored_once_type(init, *mutable, shared_array_buffer_is_intrinsic)
             });
-            if module_global_proven_types
-                .get(id)
-                .or(stored_type.as_ref())
-                .is_some_and(crate::lower_call::is_thread_transferable_global_type)
-            {
-                thread_readable_globals.insert(*id);
-            }
             if hir.async_init_function.is_some()
                 || outlined_entry_globals.contains(id)
                 || (referenced_from_fn.contains(id)

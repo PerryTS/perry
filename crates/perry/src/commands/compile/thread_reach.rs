@@ -187,16 +187,21 @@ pub(super) fn check(ctx: &CompilationContext, wasm: bool) -> Result<()> {
 impl<'a> Facts<'a> {
     fn of(module: &'a Module) -> Self {
         let mut bindings: HashMap<LocalId, Binding> = HashMap::new();
-        file_level_lets(&module.init, &mut |id, name, init, declared| {
+        // A `const` without an initializer: top-level await moved its value into
+        // a store of the module's async body, and that store decides. A `var`
+        // without one may stay unset.
+        let mut moved = HashSet::new();
+        file_level_lets(&module.init, &mut |id, name, init, declared, mutable| {
+            if init.is_none() && !mutable {
+                moved.insert(id);
+            }
             let heap = init.is_some_and(is_heap_value);
             bindings
                 .entry(id)
                 .and_modify(|b| b.heap &= heap)
                 .or_insert(Binding {
                     name: name.to_string(),
-                    // Top-level await moved the declarator into a store of the
-                    // module's async body, which the loop below sees.
-                    heap: heap || init.is_none() && module.async_init_function.is_some(),
+                    heap,
                     declared,
                 });
         });
@@ -207,7 +212,7 @@ impl<'a> Facts<'a> {
                 _ => return,
             };
             if let Some(binding) = bindings.get_mut(id) {
-                binding.heap &= heap;
+                binding.heap = heap && (binding.heap || moved.remove(id));
             }
         });
         let mut numbers = HashSet::new();
@@ -269,8 +274,9 @@ impl<'a> Facts<'a> {
     }
 }
 
-/// Called with the id, name, initial value and source offset of a binding.
-type OnLet<'a> = dyn FnMut(LocalId, &str, Option<&Expr>, u32) + 'a;
+/// Called with the id, name, initial value and source offset of a binding, and
+/// whether it can be assigned.
+type OnLet<'a> = dyn FnMut(LocalId, &str, Option<&Expr>, u32, bool) + 'a;
 
 /// The bindings codegen gives a process-wide slot: top-level statements and the
 /// `try` scaffolding of a destructuring declaration.
@@ -282,8 +288,9 @@ fn file_level_lets(stmts: &[Stmt], f: &mut OnLet) {
                 name,
                 init,
                 byte_offset,
+                mutable,
                 ..
-            } => f(*id, name, init.as_ref(), *byte_offset),
+            } => f(*id, name, init.as_ref(), *byte_offset, *mutable),
             Stmt::Try {
                 body,
                 catch,

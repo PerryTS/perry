@@ -400,12 +400,29 @@ run(async () => (await spawn(() => all() + late)) + ' ' + (await spawn(() => any
             "main 3",
         ],
     );
+    runs(
+        "await null;
+var unset: any; var sometimes: any;
+if (process.argv.length > 90) sometimes = { n: 1 };
+function get() { return String(unset) + (sometimes === undefined ? 10 : sometimes.n); }
+run(() => spawn(() => get()), () => unset);",
+        None,
+        &["resolved undefined10"],
+    );
     refused(
         "await null;
 const list: any[] = [];
 await spawn(() => list.push(1));",
         None,
         &["`list`"],
+    );
+    refused(
+        "await null;
+const list: any[] = [];
+function add() { return list.push(1); }
+await spawn(() => add());",
+        None,
+        &["function `add` uses file-level variable `list`"],
     );
     runs(
         "await null;
