@@ -184,6 +184,8 @@ pub(crate) struct Conn {
     peer_address: String,
     peer_port: u16,
     decoder: http1::Decoder,
+    /// The server's `maxHeaderSize` as the connection started.
+    max_header_size: usize,
     input: Vec<u8>,
     /// The socket's read is stopped because `input` is full. It restarts once
     /// the decoder has taken enough of it.
@@ -500,6 +502,7 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
         .map(|endpoint| endpoint.port)
         .unwrap_or(0);
     let next_check = Instant::now() + limits::refresh_receipt_limits(server.address());
+    let max_header_size = limits::max_header_size(server.address());
     let secure = net::tls_installed(socket.value());
     let scope = TransientRootScope::enter();
     let parser = scope.root_nanbox(unsafe {
@@ -510,7 +513,8 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
                 server,
                 peer_address,
                 peer_port,
-                decoder: request_decoder(),
+                decoder: request_decoder(max_header_size),
+                max_header_size,
                 input: Vec::with_capacity(8 * 1024),
                 input_stopped: false,
                 building: None,
@@ -735,7 +739,7 @@ fn decode_step(c: &mut Conn) -> Step {
                 if !hostless {
                     return Step::Failed(e);
                 }
-                c.decoder = request_decoder();
+                c.decoder = request_decoder(c.max_header_size);
                 match c.decoder.receive(&c.input) {
                     Ok(step) => step,
                     Err(_) => return Step::Failed(e),
@@ -752,6 +756,12 @@ fn decode_step(c: &mut Conn) -> Step {
                 );
                 if hostless {
                     head.headers.remove(0);
+                }
+                if counted_bytes(&head) >= c.max_header_size {
+                    return Step::Failed(turnloop_http::Error::new(
+                        "HPE_HEADER_OVERFLOW",
+                        "head size limit",
+                    ));
                 }
                 let mut building = building_from(head);
                 building.body_limit = body_limit(c.server);
@@ -900,8 +910,26 @@ fn takes_over(c: &Conn, building: &Building) -> bool {
         || building.upgrade && has_listener(server, "upgrade")
 }
 
-fn request_decoder() -> http1::Decoder {
-    http1::Decoder::new(http1::Mode::Request, Default::default())
+/// The decoder's own limits count every byte of a line or a head, so they
+/// leave room for what [`counted_bytes`] does not count. They end a head that
+/// grows past `max_header_size` before it is whole. The line limit also holds
+/// for the size line of a chunk, which a small `max_header_size` does not limit.
+fn request_decoder(max_header_size: usize) -> http1::Decoder {
+    let limits = http1::Limits {
+        head_bytes: max_header_size.saturating_add(16 * 1024),
+        line_bytes: max_header_size
+            .max(limits::MAX_HEADER_SIZE)
+            .saturating_add(64),
+        ..Default::default()
+    };
+    http1::Decoder::new(http1::Mode::Request, limits)
+}
+
+/// The bytes node counts against `maxHeaderSize`: the target and every field's
+/// name and value, without the method, the version and what separates them.
+fn counted_bytes(head: &http1::Head) -> usize {
+    let field = |h: &http1::Header| h.name.len() + h.value.len();
+    head.target.len() + head.headers.iter().map(field).sum::<usize>()
 }
 
 /// Make up the `Host` the decoder insists on, as the first field, for a head

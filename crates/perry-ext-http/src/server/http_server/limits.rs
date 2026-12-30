@@ -130,6 +130,23 @@ pub(crate) fn start_checking(server: f64) {
     });
 }
 
+/// `http.maxHeaderSize`.
+pub(crate) const MAX_HEADER_SIZE: usize = 16 * 1024;
+
+/// The `maxHeaderSize` of a connection that starts now (node's
+/// `connectionListenerInternal`): zero and what is no number are the default.
+pub(crate) fn max_header_size(server: i64) -> usize {
+    if object::state(server).is_none() {
+        return MAX_HEADER_SIZE;
+    }
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(object::value(server));
+    match read(&owner, "maxHeaderSize").to_number() as usize {
+        0 => MAX_HEADER_SIZE,
+        size => size,
+    }
+}
+
 /// Copy `requestTimeout` and `headersTimeout` to the native state, which the
 /// receipt deadline reads (node's `checkConnections`). Returns the time to the
 /// next check.
