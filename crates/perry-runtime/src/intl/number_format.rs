@@ -7,6 +7,8 @@ use crate::closure::ClosureHeader;
 use crate::object::{ObjectHeader, js_object_alloc};
 use crate::string::js_string_from_bytes;
 use crate::value::{JSValue, js_nanbox_pointer};
+use std::cell::OnceCell;
+use std::rc::Rc;
 
 #[derive(Clone)]
 pub(crate) struct NfResolved {
@@ -37,47 +39,106 @@ pub(crate) struct NfResolved {
     pub(crate) rounding_mode: String,
     pub(crate) rounding_priority: String,
     pub(crate) trailing_zero: String,
+    /// What the values above lead to. Every value is final before the first
+    /// number is formatted.
+    pub(crate) found: Found,
 }
 
-pub(crate) fn nf_load(obj: *const ObjectHeader) -> NfResolved {
-    let num = |key: &str, default: f64| get_number_field(obj, key).unwrap_or(default);
+/// Locale data of a [`NfResolved`], each looked up for the first number.
+#[derive(Clone, Default)]
+pub(crate) struct Found {
+    separators: OnceCell<(char, char)>,
+    grouping: OnceCell<DecimalGrouping>,
+    signs: OnceCell<(String, String)>,
+    /// The `decimal` formatter that writes the digits of an amount.
+    #[cfg(feature = "intl-display-names")]
+    decimal: OnceCell<Box<NfResolved>>,
+    #[cfg(feature = "intl-display-names")]
+    currency: OnceCell<Option<super::currency_data::CurrencyPattern>>,
+}
+
+impl NfResolved {
+    fn separators(&self) -> (char, char) {
+        *self
+            .found
+            .separators
+            .get_or_init(|| locale_separators(&self.locale, &self.numbering_system))
+    }
+
+    fn grouping(&self) -> DecimalGrouping {
+        *self
+            .found
+            .grouping
+            .get_or_init(|| locale_grouping(&self.locale))
+    }
+
+    fn signs(&self) -> &(String, String) {
+        self.found
+            .signs
+            .get_or_init(|| locale_signs(&self.locale, &self.numbering_system))
+    }
+}
+
+crate::perry_thread_local! {
+    static KEPT: kept::Table<NfResolved> = const { kept::Table::new() };
+    /// The formatters of `toLocaleString` with a tag and no options.
+    static BY_TAG: kept::ByTag<Rc<NfResolved>> = const { kept::ByTag::new() };
+}
+
+/// The resolved values of the NumberFormat whose slots `obj` holds.
+fn nf_kept(obj: *const ObjectHeader) -> Rc<NfResolved> {
+    KEPT.with(|kept| kept.of(obj, nf_load))
+}
+
+fn nf_load(slots: &crate::gc::RuntimeHandle<'_>) -> NfResolved {
+    let get_string_field = |slots, key: &str| get_string_field_from_raw_handle(slots, key);
+    let num = |key: &str, default: f64| {
+        let value = JSValue::from_bits(get_field_from_raw_handle(slots, key).to_bits());
+        if value.is_undefined() || value.is_null() {
+            default
+        } else {
+            value.to_number()
+        }
+    };
     NfResolved {
-        locale: get_string_field(obj, KEY_LOCALE).unwrap_or_else(|| "en-US".to_string()),
-        numbering_system: get_string_field(obj, KEY_NF_NUMBERING)
+        locale: get_string_field(slots, KEY_LOCALE).unwrap_or_else(|| "en-US".to_string()),
+        numbering_system: get_string_field(slots, KEY_NF_NUMBERING)
             .unwrap_or_else(|| "latn".to_string()),
-        style: get_string_field(obj, KEY_STYLE).unwrap_or_else(|| "decimal".to_string()),
-        currency: get_string_field(obj, KEY_CURRENCY),
-        currency_display: get_string_field(obj, KEY_NF_CURRENCY_DISPLAY)
+        style: get_string_field(slots, KEY_STYLE).unwrap_or_else(|| "decimal".to_string()),
+        currency: get_string_field(slots, KEY_CURRENCY),
+        currency_display: get_string_field(slots, KEY_NF_CURRENCY_DISPLAY)
             .unwrap_or_else(|| "symbol".to_string()),
-        currency_sign: get_string_field(obj, KEY_NF_CURRENCY_SIGN)
+        currency_sign: get_string_field(slots, KEY_NF_CURRENCY_SIGN)
             .unwrap_or_else(|| "standard".to_string()),
-        unit: get_string_field(obj, KEY_NF_UNIT),
-        unit_display: get_string_field(obj, KEY_NF_UNIT_DISPLAY)
+        unit: get_string_field(slots, KEY_NF_UNIT),
+        unit_display: get_string_field(slots, KEY_NF_UNIT_DISPLAY)
             .unwrap_or_else(|| "short".to_string()),
-        notation: get_string_field(obj, KEY_NF_NOTATION).unwrap_or_else(|| "standard".to_string()),
-        compact_display: get_string_field(obj, KEY_NF_COMPACT_DISPLAY)
+        notation: get_string_field(slots, KEY_NF_NOTATION)
+            .unwrap_or_else(|| "standard".to_string()),
+        compact_display: get_string_field(slots, KEY_NF_COMPACT_DISPLAY)
             .unwrap_or_else(|| "short".to_string()),
-        sign_display: get_string_field(obj, KEY_NF_SIGN_DISPLAY)
+        sign_display: get_string_field(slots, KEY_NF_SIGN_DISPLAY)
             .unwrap_or_else(|| "auto".to_string()),
-        use_grouping: get_string_field(obj, KEY_NF_USE_GROUPING)
+        use_grouping: get_string_field(slots, KEY_NF_USE_GROUPING)
             .unwrap_or_else(|| "auto".to_string()),
         min_int: num(KEY_NF_MIN_INT, 1.0) as u32,
         use_sig: matches!(
-            get_string_field(obj, KEY_NF_USE_SIG).as_deref(),
+            get_string_field(slots, KEY_NF_USE_SIG).as_deref(),
             Some("significant") | Some("both")
         ),
-        compact_both: get_string_field(obj, KEY_NF_USE_SIG).as_deref() == Some("both"),
+        compact_both: get_string_field(slots, KEY_NF_USE_SIG).as_deref() == Some("both"),
         min_sig: num(KEY_NF_MIN_SIG, 1.0) as u32,
         max_sig: num(KEY_NF_MAX_SIG, 21.0) as u32,
         min_frac: num(KEY_NF_MIN_FRAC, 0.0) as u32,
         max_frac: num(KEY_MAX_FRACTION_DIGITS, 3.0) as u32,
         rounding_increment: num(KEY_NF_ROUNDING_INCREMENT, 1.0),
-        rounding_mode: get_string_field(obj, KEY_NF_ROUNDING_MODE)
+        rounding_mode: get_string_field(slots, KEY_NF_ROUNDING_MODE)
             .unwrap_or_else(|| "halfExpand".to_string()),
-        rounding_priority: get_string_field(obj, KEY_NF_ROUNDING_PRIORITY)
+        rounding_priority: get_string_field(slots, KEY_NF_ROUNDING_PRIORITY)
             .unwrap_or_else(|| "auto".to_string()),
-        trailing_zero: get_string_field(obj, KEY_NF_TRAILING_ZERO)
+        trailing_zero: get_string_field(slots, KEY_NF_TRAILING_ZERO)
             .unwrap_or_else(|| "auto".to_string()),
+        found: Found::default(),
     }
 }
 
@@ -109,6 +170,7 @@ pub(crate) fn nf_resolved_default(locale: &str) -> NfResolved {
         rounding_mode: "halfExpand".to_string(),
         rounding_priority: "auto".to_string(),
         trailing_zero: "auto".to_string(),
+        found: Found::default(),
     }
 }
 
@@ -666,7 +728,7 @@ pub(crate) fn push_sign(
     if !show {
         return;
     }
-    let (minus, plus) = locale_signs(&r.locale, &r.numbering_system);
+    let (minus, plus) = r.signs();
     let (ty, sign) = if negative {
         ("minusSign", minus)
     } else {
@@ -700,12 +762,8 @@ fn locale_signs(locale: &str, numbering_system: &str) -> (String, String) {
 
 /// Build the typed `formatToParts` segment list for a NumberFormat instance.
 /// `format()` is defined as the concatenation of these segments' values.
-pub(crate) fn number_instance_parts(
-    obj: *const ObjectHeader,
-    value: f64,
-) -> Vec<(&'static str, String)> {
-    let r = nf_load(obj);
-    number_parts_from_resolved(&r, value)
+fn number_instance_parts(r: &NfResolved, value: f64) -> Vec<(&'static str, String)> {
+    number_parts_from_resolved(r, value)
 }
 
 /// Rewrite the ASCII (`latn`) digit glyphs in the numeric segments of a typed
@@ -713,6 +771,9 @@ pub(crate) fn number_instance_parts(
 /// types are touched — separators, signs, currency/unit/compact literals keep
 /// their locale glyphs. A `latn` (or unknown) system is a no-op.
 pub(crate) fn transliterate_parts_digits(parts: &mut [(&'static str, String)], system: &str) {
+    if system == "latn" {
+        return;
+    }
     let Some(digits) = numbering_system_digits(system) else {
         return;
     };
@@ -769,8 +830,8 @@ fn number_parts_builtin(r: &NfResolved, value: f64) -> Vec<(&'static str, String
     }
 
     // #7429: CLDR separators for the resolved locale, not a de-vs-rest guess.
-    let (group_sep, decimal_sep) = locale_separators(&r.locale, &r.numbering_system);
-    let grouping_sizes = locale_grouping(&r.locale);
+    let (group_sep, decimal_sep) = r.separators();
+    let grouping_sizes = r.grouping();
 
     let mut parts: Vec<(&'static str, String)> = Vec::new();
     let is_zero = value == 0.0;
@@ -971,12 +1032,27 @@ fn cldr_currency_parts(r: &NfResolved, value: f64) -> Option<Vec<(&'static str, 
     {
         return None;
     }
-    let decimal = NfResolved {
-        style: "decimal".to_string(),
-        ..r.clone()
-    };
-    let mut number = number_parts_builtin(&decimal, value);
-    if let Some((group, decimal)) = super::currency_data::monetary_separators(&r.locale, code) {
+    let pattern = r
+        .found
+        .currency
+        .get_or_init(|| {
+            super::currency_data::currency_pattern(
+                &r.locale,
+                code,
+                &r.currency_display,
+                r.currency_sign == "accounting",
+            )
+        })
+        .as_ref()?;
+    let decimal = r.found.decimal.get_or_init(|| {
+        Box::new(NfResolved {
+            style: "decimal".to_string(),
+            found: Found::default(),
+            ..r.clone()
+        })
+    });
+    let mut number = number_parts_builtin(decimal, value);
+    if let Some((group, decimal)) = pattern.separators {
         for (kind, text) in &mut number {
             match *kind {
                 "group" => *text = group.to_string(),
@@ -991,14 +1067,7 @@ fn cldr_currency_parts(r: &NfResolved, value: f64) -> Option<Vec<(&'static str, 
         .take_while(|(kind, _)| matches!(*kind, "minusSign" | "plusSign" | "literal"))
         .count();
     let sign: Vec<_> = number.drain(..signs).collect();
-    super::currency_data::pattern_parts(
-        &r.locale,
-        code,
-        &r.currency_display,
-        r.currency_sign == "accounting",
-        sign,
-        number,
-    )
+    pattern.parts(sign, number)
 }
 
 /// Round `(int, frac)` for compact notation. The default compact path resolves
@@ -1283,8 +1352,8 @@ pub(crate) fn currency_instance_parts(r: &NfResolved, value: f64) -> Vec<(&'stat
     parts
 }
 
-pub(crate) fn format_number_instance(obj: *const ObjectHeader, value: f64) -> String {
-    number_instance_parts(obj, value)
+fn format_number_instance(r: &NfResolved, value: f64) -> String {
+    number_instance_parts(r, value)
         .iter()
         .map(|(_, v)| v.as_str())
         .collect()
@@ -1315,8 +1384,8 @@ fn bigint_number_parts_exact(
     abs_digits: &str,
 ) -> Vec<(&'static str, String)> {
     // #7429: CLDR separators for the resolved locale, not a de-vs-rest guess.
-    let (group_sep, decimal_sep) = locale_separators(&r.locale, &r.numbering_system);
-    let grouping_sizes = locale_grouping(&r.locale);
+    let (group_sep, decimal_sep) = r.separators();
+    let grouping_sizes = r.grouping();
     set_round_ctx(&r.rounding_mode, negative);
 
     let mut parts: Vec<(&'static str, String)> = Vec::new();
@@ -1364,21 +1433,38 @@ fn bigint_number_parts_exact(
 /// than a second formatting implementation. A bad locale tag / option value
 /// therefore throws the same `RangeError` the constructor would.
 ///
-/// There is no formatter cache: every call builds one instance, exactly as the
-/// spec describes. The zero-argument call never reaches here — codegen folds it
-/// to the inline default-locale grouping helper — so the construction cost is
-/// paid only by calls that actually asked for a locale or options.
+/// A call with a tag and no options runs no code of the program, so it takes
+/// the formatter of an earlier call with that tag. Options are read again in
+/// each call: reading them can run a getter. The zero-argument call never
+/// reaches here (codegen folds it to the inline default-locale grouping
+/// helper).
 pub(crate) fn number_to_locale_string(value: f64, locales: f64, options: f64) -> *mut StringHeader {
-    let nf_obj_value = make_instance(std::ptr::null(), KIND_NUMBER, locales, options);
-    let nf_obj = slot_holder(
-        object_ptr_from_value(nf_obj_value).expect("make_instance returns a valid object"),
-    );
-    let out = format_number_instance(nf_obj, nf_coerce_number(value));
+    let value = nf_coerce_number(value);
+    let out = format_number_instance(&nf_for_call(locales, options), value);
     js_string_from_bytes(out.as_ptr(), out.len() as u32)
 }
 
+/// The formatter of a `toLocaleString(locales, options)` call.
+fn nf_for_call(locales: f64, options: f64) -> Rc<NfResolved> {
+    let build = || {
+        let instance = make_instance(std::ptr::null(), KIND_NUMBER, locales, options);
+        nf_kept(slot_holder(
+            object_ptr_from_value(instance).expect("make_instance returns a valid object"),
+        ))
+    };
+    if JSValue::from_bits(options.to_bits()).is_undefined()
+        && let Some(tag) = string_from_string_value(locales)
+    {
+        return BY_TAG.with(|kept| kept.of(KIND_NUMBER, &tag, build));
+    }
+    build()
+}
+
 pub(crate) fn bigint_to_locale_string(value: f64, locales: f64, options: f64) -> *mut StringHeader {
-    let ptr = JSValue::from_bits(value.to_bits()).as_bigint_ptr();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let [value, locales, options] =
+        [value, locales, options].map(|value| scope.root_nanbox_f64(value));
+    let ptr = JSValue::from_bits(value.get_nanbox_f64().to_bits()).as_bigint_ptr();
     let negative = crate::bigint_hooks::js_bigint_is_negative(ptr) != 0;
     let digits_ptr = crate::bigint_hooks::js_bigint_to_string(ptr);
     // Copy into an owned `String` right away — `digits_ptr` is GC-managed and
@@ -1386,11 +1472,7 @@ pub(crate) fn bigint_to_locale_string(value: f64, locales: f64, options: f64) ->
     let digits = unsafe { string_header_as_str(digits_ptr) };
     let abs_digits = digits.strip_prefix('-').unwrap_or(digits).to_string();
 
-    let nf_obj_value = make_instance(std::ptr::null(), KIND_NUMBER, locales, options);
-    let nf_obj = slot_holder(
-        object_ptr_from_value(nf_obj_value).expect("make_instance returns a valid object"),
-    );
-    let r = nf_load(nf_obj);
+    let r = nf_for_call(locales.get_nanbox_f64(), options.get_nanbox_f64());
 
     #[cfg(feature = "intl-full-data")]
     let out: String = if r.style == "decimal" && r.notation == "standard" {
@@ -1407,7 +1489,7 @@ pub(crate) fn bigint_to_locale_string(value: f64, locales: f64, options: f64) ->
             .map(|(_, v)| v.as_str())
             .collect()
     } else {
-        format_number_instance(nf_obj, nf_coerce_number(value))
+        format_number_instance(&r, nf_coerce_number(value.get_nanbox_f64()))
     };
     #[cfg(not(feature = "intl-full-data"))]
     let out = if r.style == "decimal" && r.notation == "standard" {
@@ -1415,7 +1497,7 @@ pub(crate) fn bigint_to_locale_string(value: f64, locales: f64, options: f64) ->
         transliterate_parts_digits(&mut parts, &r.numbering_system);
         parts.iter().map(|(_, v)| v.as_str()).collect()
     } else {
-        format_number_instance(nf_obj, nf_coerce_number(value))
+        format_number_instance(&r, nf_coerce_number(value.get_nanbox_f64()))
     };
     js_string_from_bytes(out.as_ptr(), out.len() as u32)
 }
@@ -1461,6 +1543,15 @@ pub(crate) fn intl_object_from_value(
     // carries the real instance under `%Intl%.[[FallbackSymbol]]`. A `Get` of
     // that symbol also fires a Proxy `get` trap (so `resolvedOptions.call(proxy)`
     // observes the symbol read, per intl-legacy-constructed-symbol-on-unwrap).
+    if crate::proxy_hooks::proxy_is_proxy(value) == 0
+        && let Some(obj) = object_ptr_from_value(value).map(slot_holder)
+    {
+        let kind = f64::from_bits(get_slot(obj, KEY_KIND).bits());
+        let expected = |kind: &[u8]| kind == expected_kind.as_bytes();
+        if crate::string::with_string_value_bytes(kind, expected) == Some(true) {
+            return obj;
+        }
+    }
     let unwrapped = unwrap_legacy_constructed(value);
     let receiver = unwrapped.unwrap_or(value);
     let Some(obj) = object_ptr_from_value(receiver) else {
@@ -1469,8 +1560,7 @@ pub(crate) fn intl_object_from_value(
         ));
     };
     let obj = slot_holder(obj);
-    let kind = get_string_field(obj, KEY_KIND);
-    if kind.as_deref() != Some(expected_kind) {
+    if get_string_field(obj, KEY_KIND).as_deref() != Some(expected_kind) {
         throw_type_error(&format!(
             "Intl.{expected_kind}.prototype.{method} called on incompatible receiver"
         ));
@@ -1519,7 +1609,7 @@ pub(crate) extern "C" fn number_format_format_getter_thunk(
     this: crate::closure::JsThis,
 ) -> f64 {
     let obj = this_intl_object(this, "format", KIND_NUMBER);
-    get_field(obj, KEY_NF_BOUND_FORMAT)
+    f64::from_bits(get_slot(obj, KEY_NF_BOUND_FORMAT).bits())
 }
 
 pub(crate) extern "C" fn number_format_bound_format_thunk(
@@ -1543,8 +1633,9 @@ pub(crate) fn nf_coerce_number(value: f64) -> f64 {
 }
 
 pub(crate) fn number_format_format_object(obj: *const ObjectHeader, value: f64) -> f64 {
+    let r = nf_kept(obj);
     let number = nf_coerce_number(value);
-    string_value(&format_number_instance(obj, number))
+    string_value(&format_number_instance(&r, number))
 }
 
 pub(crate) extern "C" fn number_format_resolved_options_thunk(
@@ -1560,9 +1651,9 @@ pub(crate) extern "C" fn number_format_to_parts_thunk(
     this: crate::closure::JsThis,
     value: f64,
 ) -> f64 {
-    let obj = this_intl_object(this, "formatToParts", KIND_NUMBER);
+    let r = nf_kept(this_intl_object(this, "formatToParts", KIND_NUMBER));
     let number = nf_coerce_number(value);
-    parts_to_js_array(&number_instance_parts(obj, number))
+    parts_to_js_array(&number_instance_parts(&r, number))
 }
 
 /// Coerce a `formatRange`/`formatRangeToParts` endpoint to its `f64`
@@ -1602,8 +1693,8 @@ pub(crate) fn number_format_range_value(
     start: f64,
     end: f64,
 ) -> f64 {
+    let r = nf_kept(obj);
     let (x, y) = number_range_endpoints(method, start, end);
-    let r = nf_load(obj);
     #[cfg(feature = "intl-full-data")]
     {
         let text: String = super::number_pattern::range_parts(&r, x, y)
@@ -1638,8 +1729,8 @@ pub(crate) fn number_format_range_parts_value(
     start: f64,
     end: f64,
 ) -> f64 {
+    let r = nf_kept(obj);
     let (x, y) = number_range_endpoints(method, start, end);
-    let r = nf_load(obj);
     #[cfg(feature = "intl-full-data")]
     return super::date_collator::range_parts_to_js_array(&super::number_pattern::range_parts(
         &r, x, y,
@@ -1684,7 +1775,7 @@ pub(crate) extern "C" fn number_format_range_to_parts_thunk(
 }
 
 pub(crate) fn number_format_resolved_options_object(obj: *const ObjectHeader) -> f64 {
-    let r = nf_load(obj);
+    let r = nf_kept(obj);
     let out = js_object_alloc(0, 16);
     set_field(out, "locale", string_value(&r.locale));
     set_field(out, "numberingSystem", string_value(&r.numbering_system));

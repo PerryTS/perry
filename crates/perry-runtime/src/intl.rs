@@ -41,6 +41,7 @@ use date_time_locale::resolve_date_time_locale;
 mod date_names;
 #[cfg(feature = "intl-datetime")]
 pub(crate) mod icu_dtf;
+mod kept;
 #[cfg(feature = "intl-namespace")]
 pub(crate) mod number_symbols;
 #[cfg(feature = "intl-full-data")]
@@ -58,8 +59,9 @@ use method_install::{
 mod rooted_fields;
 use rooted_fields::{
     define_builtin_field, get_field, get_field_from_raw_handle, get_field_from_value_handle,
-    get_number_field, get_option_value, get_string_field, get_string_field_from_raw_handle,
-    set_builtin_attrs, set_field, set_internal_field, set_internal_field_from_raw_handle,
+    get_number_field, get_option_value, get_slot, get_string_field,
+    get_string_field_from_raw_handle, set_builtin_attrs, set_field, set_internal_field,
+    set_internal_field_from_raw_handle,
 };
 mod slot_record;
 use slot_record::{attach_slot_record, slot_holder, slot_record};
@@ -164,6 +166,8 @@ const KEY_SECOND: &str = "__intlDtSecond";
 const KEY_FRACTIONAL: &str = "__intlDtFractional";
 const KEY_TIME_ZONE_NAME: &str = "__intlDtTimeZoneName";
 const KEY_TIME_STYLE: &str = "__intlDtTimeStyle";
+/// The number of a finished NumberFormat or DateTimeFormat (see [`kept`]).
+const KEY_KEPT: &str = "__intlKept";
 const KEY_DT_IS_DEFAULT: &str = "__intlDtIsDefault";
 const KEY_GRANULARITY: &str = "__intlGranularity";
 const KEY_TYPE: &str = "__intlType";
@@ -383,12 +387,23 @@ pub(crate) fn resolve_locale_compare(locales: f64, options: f64) -> i32 {
     {
         return 0;
     }
+    crate::perry_thread_local! {
+        static BY_TAG: kept::ByTag<i32> = const { kept::ByTag::new() };
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
-    let locale = locale_or_default(locales, KIND_COLLATOR);
-    date_collator::config::pack(&initialize_collator_options(&locale, || {
-        options.get_nanbox_f64()
-    }))
+    let resolve = || {
+        let locale = locale_or_default(locales, KIND_COLLATOR);
+        date_collator::config::pack(&initialize_collator_options(&locale, || {
+            options.get_nanbox_f64()
+        }))
+    };
+    if JSValue::from_bits(options.get_nanbox_f64().to_bits()).is_undefined()
+        && let Some(tag) = string_from_string_value(locales)
+    {
+        return BY_TAG.with(|kept| kept.of(KIND_COLLATOR, &tag, resolve));
+    }
+    resolve()
 }
 
 /// `? CanonicalizeLocaleList(locales)` as a list of canonical tags, for the
@@ -772,8 +787,17 @@ fn locales_from_value(locales: f64) -> Vec<String> {
 
 /// ResolveLocale's locale for the `kind` service: CanonicalizeLocaleList then
 /// the LookupMatcher (see [`resolve_locale`]).
-fn locale_or_default(locales: f64, kind: &str) -> String {
-    resolve_locale::resolve_locale(&locales_from_value(locales), kind)
+fn locale_or_default(locales: f64, kind: &'static str) -> String {
+    crate::perry_thread_local! {
+        static BY_TAG: kept::ByTag<std::rc::Rc<str>> = const { kept::ByTag::new() };
+    }
+    let resolve = || resolve_locale::resolve_locale(&locales_from_value(locales), kind);
+    match string_from_string_value(locales) {
+        Some(tag) => BY_TAG
+            .with(|kept| kept.of(kind, &tag, || resolve().into()))
+            .to_string(),
+        None => resolve(),
+    }
 }
 
 /// Look up a Unicode (`-u-`) extension keyword's value in a BCP-47 tag. Returns
@@ -979,7 +1003,12 @@ fn dt_component_option_from_handle(
 /// IANA zone identifiers pass; the malformed names ECMA-402 rejects
 /// (`"MEZ"`, `"invalid"`, `"Europe/İstanbul"`, …) do not. Returns the (best
 /// effort, un-recased) canonical identifier, or `None` to signal `RangeError`.
-fn make_instance(closure: *const ClosureHeader, kind: &str, locales: f64, options: f64) -> f64 {
+fn make_instance(
+    closure: *const ClosureHeader,
+    kind: &'static str,
+    locales: f64,
+    options: f64,
+) -> f64 {
     make_instance_this(
         closure,
         closure::JsThis::UNDEFINED,
@@ -998,7 +1027,7 @@ fn make_instance_this(
     closure: *const ClosureHeader,
     this: closure::JsThis,
     new_target: f64,
-    kind: &str,
+    kind: &'static str,
     locales: f64,
     options: f64,
 ) -> f64 {
@@ -1534,6 +1563,10 @@ fn make_instance_this(
             obj_handle.with_mut_ptr(|obj| display_names::configure(obj, opts.get_nanbox_f64()))
         }
         _ => {}
+    }
+
+    if matches!(kind, KIND_NUMBER | KIND_DATE_TIME) {
+        kept::number(&slots);
     }
 
     let proto = closure_handle.with_const_ptr(|closure| {

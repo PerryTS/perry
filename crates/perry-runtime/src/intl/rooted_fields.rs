@@ -9,6 +9,13 @@ pub(super) fn get_field(value: *const ObjectHeader, key: &str) -> f64 {
     })
 }
 
+/// The slot `key` of a record whose slots are all own data: no key string is
+/// built and nothing is collected.
+pub(super) fn get_slot(record: *const ObjectHeader, key: &str) -> JSValue {
+    // SAFETY: `slot_holder` gave a live object, and nothing here collects.
+    unsafe { crate::object::js_object_record_get_by_bytes(record, key.as_ptr(), key.len()) }
+}
+
 pub(super) fn get_field_from_raw_handle(value: &crate::gc::RuntimeHandle<'_>, key: &str) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let key = scope.root_string_ptr(js_string_from_bytes(key.as_ptr(), key.len() as u32));
