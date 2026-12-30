@@ -126,6 +126,11 @@ struct Heap {
     mode: Mode,
     /// No page below this address is free.
     pool_hint: usize,
+    /// By `n`: no run of `n` free pages started below this address at the last
+    /// search for a run ([`Heap::take_run`]; empty before the first one).
+    run_starts: Vec<usize>,
+    /// The lowest region in which pages became free since that search.
+    freed_from: usize,
     young_bytes: usize,
     /// Every byte handed out to an allocation state or as a large run, never
     /// taken back by a collection, and the share of large objects
@@ -172,6 +177,9 @@ struct Heap {
     /// (`PHEAP_VERIFY` must report it). `unsampled`: the pacer's bound reads no bytes handed out.
     sabotage_freerow: bool,
     sabotage_unsampled: bool,
+    /// `PHEAP_SABOTAGE=runstart`: the search for a run does not go back to the
+    /// pages freed since the last one (`PHEAP_VERIFY` must report it).
+    sabotage_runstart: bool,
     /// `PHEAP_SABOTAGE=edge`: a young collection's mark stops at a survivor
     /// as if it were old (the cell is neither marked nor scanned). Read only
     /// where a survivor is promoted, never on the path of another edge.
@@ -515,6 +523,8 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     remset: Vec::new(),
     mode: Mode::Idle,
     pool_hint: 0,
+    run_starts: Vec::new(),
+    freed_from: 0,
     young_bytes: 0,
     born: 0,
     born_large: 0,
@@ -540,6 +550,7 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     sabotage_dirty: false,
     sabotage_freerow: false,
     sabotage_unsampled: false,
+    sabotage_runstart: false,
     sabotage_edge: false,
     madvise_calls: 0,
     madvise_bytes: 0,
@@ -622,6 +633,7 @@ impl Heap {
             self.sabotage_dirty |= sabotage.contains(&"dirtybit");
             self.sabotage_freerow |= sabotage.contains(&"freerow");
             self.sabotage_unsampled |= sabotage.contains(&"unsampled");
+            self.sabotage_runstart |= sabotage.contains(&"runstart");
             self.sabotage_stay |= sabotage.contains(&"stay");
             self.sabotage_fullread |= sabotage.contains(&"fullread");
             self.sabotage_heldbound |= sabotage.contains(&"heldbound");
@@ -1407,6 +1419,7 @@ pub fn thread_exit() {
     h.remset = Vec::new();
     h.mode = Mode::Idle;
     h.pool_hint = 0;
+    (h.run_starts, h.freed_from) = (Vec::new(), 0);
     h.young_bytes = 0;
     h.young_reads = [0; 2];
     (h.stay_new, h.stay_again) = ([None; 2], [None; 2]);

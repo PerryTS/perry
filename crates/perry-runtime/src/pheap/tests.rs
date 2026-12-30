@@ -1724,6 +1724,55 @@ fn the_verifier_reports_a_taken_page_in_the_free_row() {
     verify(When::Mutator, None);
 }
 
+/// A run of `n` pages from the heap itself, old and marked.
+fn old_run(n: usize) -> usize {
+    let run = heap().take_run(n);
+    unsafe {
+        *(run as *mut u32) = n as u32;
+        *run_state(run) = L_MARK | L_AGE;
+    }
+    run
+}
+
+/// Births that fit no hole pass over the holes once, not once each; a hole
+/// that fits is found again when it is freed.
+#[test]
+fn a_run_search_goes_on_where_the_last_one_ended() {
+    let h = heap();
+    let runs: Vec<usize> = (0..3 * PAGES).map(|_| old_run(2)).collect();
+    for run in runs.iter().step_by(2) {
+        h.free_run(*run, 2);
+    }
+    let first = old_run(4);
+    assert!(first > *runs.last().unwrap(), "a hole of 2 pages held 4");
+    assert_eq!(h.run_bound(4), first + 4 * PAGE);
+    assert_eq!(old_run(4), first + 4 * PAGE);
+    assert_eq!(old_run(2), runs[0], "the holes are still there for 2");
+    verify(When::Mutator, None);
+    // Page run 1 joins the hole at run 2: four pages, below every bound.
+    h.free_run(runs[1], 2);
+    verify(When::Mutator, None);
+    assert_eq!(old_run(4), runs[1]);
+    assert_eq!(old_run(4), first + 8 * PAGE);
+    verify(When::Mutator, None);
+    thread_exit();
+}
+
+/// A search that does not go back to freed pages is an error of the verifier.
+#[test]
+#[should_panic(expected = "lie below a search start")]
+fn the_verifier_reports_a_search_that_skips_freed_pages() {
+    let h = heap();
+    let run = old_run(3);
+    old_run(3);
+    h.free_run(run, 3);
+    verify(When::Mutator, None);
+    h.sabotage_runstart = true;
+    old_run(3);
+    h.sabotage_runstart = false;
+    verify(When::Mutator, None);
+}
+
 /// The geometry alone tells a cell slot from the rest of a mapping, as
 /// `slot_at` does.
 #[test]

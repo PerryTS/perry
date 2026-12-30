@@ -245,6 +245,14 @@ pub(super) fn structural(when: When) {
                         "(e) free page {p} of {:#x} lies below the pool hint",
                         s.base
                     );
+                    if s.n == 1 && r.kind(p - 1) != K_FREE {
+                        let n = (p..PAGES).take_while(|q| r.kind(*q) == K_FREE).count();
+                        check!(
+                            (1..=n).all(|n| r.page_addr(p) >= h.run_bound(n)),
+                            "(e) {n} free pages at {p} of {:#x} lie below a search start",
+                            s.base
+                        );
+                    }
                     check!(
                         !r.test(TOUCHED, p) && !r.test(SURVIVOR, p) && !r.test(FINALIZE, p),
                         "(e) free page {p} of {:#x} has a bit",
