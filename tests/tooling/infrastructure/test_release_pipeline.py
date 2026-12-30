@@ -208,11 +208,11 @@ where.exe() { :; }
                     root = Path(tmp)
                     (root / 'Cargo.toml').write_text('[workspace.package]\nversion = "1.2.3"\n')
                     output = root / 'output'
-                    result = shell('date() { echo 20261023; }\n' + source, cwd=root, env={
+                    result = shell('date() { echo 20261023; }\ngh() { echo v1.2.2; }\n' + source, cwd=root, env={
                         'EVENT': event, 'NIGHTLY': nightly, 'RELEASE_TAG': release_tag,
                         'CUT_RELEASE': '', 'EXISTING_TAG': '', 'CANDIDATE_SHA': sha,
                         'ASSETS_FROM_RUN': '', 'PUBLISH_NPM': '',
-                        'SHA': sha, 'REF': 'refs/heads/main', 'REF_NAME': 'main',
+                        'REPO': 'PerryTS/perry', 'SHA': sha, 'REF': 'refs/heads/main', 'REF_NAME': 'main',
                         'RUN_NUMBER': '433', 'RUN_ATTEMPT': '1', 'GITHUB_OUTPUT': str(output),
                     })
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -229,6 +229,31 @@ where.exe() { :; }
                            if s.get('name') == f'Sign authenticated CLI update manifest ({name})')
             self.assertEqual(signing['env']['RELEASE_VERSION'], '${{ needs.preflight.outputs.version }}')
             self.assertIn('--release-version ' + argument, signing['run'])
+
+    def test_a_nightly_must_be_ahead_of_the_last_stable_release(self):
+        source = step('preflight', 'Resolve run mode')
+        for version, accepted in [('0.6.0', True), ('0.5.1666', True), ('0.5.1665', False),
+                                  ('0.5.999', False), ('0.5.1663', False)]:
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / 'Cargo.toml').write_text(f'[workspace.package]\nversion = "{version}"\n')
+                result = shell('gh() { echo v0.5.1665; }\n' + source, cwd=root, env={
+                    'EVENT': 'schedule', 'NIGHTLY': 'true', 'RELEASE_TAG': '', 'CUT_RELEASE': '',
+                    'EXISTING_TAG': '', 'CANDIDATE_SHA': SHA, 'ASSETS_FROM_RUN': '', 'PUBLISH_NPM': '',
+                    'REPO': 'PerryTS/perry', 'SHA': SHA, 'REF': 'refs/heads/main', 'REF_NAME': 'main',
+                    'RUN_NUMBER': '1', 'RUN_ATTEMPT': '1', 'GITHUB_OUTPUT': str(root / 'output')})
+                self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
+                self.assertEqual('set_version.sh' in result.stdout, not accepted)
+
+    def test_set_version_refuses_what_is_not_greater(self):
+        manifest = (ROOT / 'Cargo.toml').read_text()
+        current = re.search(r'(?ms)^\[workspace\.package\].*?^version = "([^"]+)"', manifest)[1]
+        for args in [(), (current,), ('0.0.1',), ('99.0',), ('99.0.0-rc.1',), ('99.0.0', '--force')]:
+            with self.subTest(args=args):
+                result = shell('scripts/release/set_version.sh "$@"', *args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(current, result.stderr)
+        self.assertEqual((ROOT / 'Cargo.toml').read_text(), manifest)
 
     def test_asset_recovery_preflight_requires_a_completed_tag_run(self):
         source = step('preflight', 'Resolve run mode')

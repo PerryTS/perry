@@ -711,6 +711,11 @@ fn compute_object_cache_key_with_env(
             "0"
         },
     );
+    // Moves the populator ahead of the module's dependencies and body.
+    h.field(
+        "import_call_target",
+        if opts.is_import_call_target { "1" } else { "0" },
+    );
     h.field(
         "cjs_ns",
         if opts.namespace_adopts_cjs_exports {

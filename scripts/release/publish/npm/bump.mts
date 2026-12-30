@@ -1,17 +1,11 @@
 /**
- * @file Perry version source. Replaces a manifest-edit bump step (which edits a
- *   CHANGELOG.md section + version field) with Perry's STOP-conditions check:
- *   the workspace version in Cargo.toml MUST agree with CLAUDE.md's Current
- *   Version line, the vX.Y.Z tag MUST NOT already exist, and the version MUST
- *   have release-note entries — its own archive `changelog/vX.Y.Z/` when the
- *   fold already landed on the release branch, or the pending queue
- *   `changelog.d/` when it has not. These are the same gates
- *   release-packages.yml's preflight enforces — surfaced here so a local
- *   `publish:release` fails in seconds instead of after 40 min of CI builds.
- *
- *   Perry froze CHANGELOG.md at v0.5.1264; the bump never edits it. The bump
- *   commit (Cargo.toml + CLAUDE.md version line + changelog.d fragment) is
- *   landed on main by the existing flow before `publish:release` runs.
+ * @file Perry version source and the STOP conditions before a release: the
+ *   vX.Y.Z tag MUST NOT already exist, and the version MUST have release-note
+ *   entries — its own archive `changelog/vX.Y.Z/` when the fold already landed
+ *   on the release branch, or the pending queue `changelog.d/` when it has not.
+ *   These are the same gates release-packages.yml's preflight enforces —
+ *   surfaced here so a local `publish:release` fails in seconds instead of
+ *   after 40 min of CI builds. scripts/release/set_version.sh changes the version.
  */
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
@@ -95,7 +89,7 @@ export async function checkVersionGate(cwd: string = rootPath): Promise<VersionG
   try {
     if (await tagExists(version, cwd)) {
       reasons.push(
-        `tag v${version} already exists — the version in Cargo.toml was already released. Land a version bump.`,
+        `tag v${version} already exists — the version in Cargo.toml was already released. Run scripts/release/set_version.sh.`,
       )
     }
   } catch (err) {

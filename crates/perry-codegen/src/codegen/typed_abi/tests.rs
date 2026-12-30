@@ -284,7 +284,7 @@ fn typed_number_remainder_keeps_integer_check_and_ieee_fallback() {
     .unwrap();
     let ir = block.to_ir();
     assert!(
-        ir.contains("call double @perry_checked_number_remainder(double %arg10, double %capture)"),
+        ir.contains("call double @perry_checked_number_remainder(double %arg0, double %capture)"),
         "{ir}"
     );
     assert!(

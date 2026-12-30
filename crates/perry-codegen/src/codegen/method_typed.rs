@@ -4,6 +4,7 @@
 //! gate; `use super::*` keeps the parent's private helpers reachable.
 
 use super::*;
+use crate::codegen::param_registers::{boxed_params, param_register};
 
 /// Compile the internal typed-f64 clone for a conservatively eligible instance
 /// method. The public/generic method body keeps the usual
@@ -33,11 +34,10 @@ pub(in crate::codegen) fn compile_typed_f64_method(
             method.name
         )
     })?;
-    let params: Vec<(LlvmType, String)> = method
-        .params
+    let params: Vec<(LlvmType, String)> = param_reps
         .iter()
-        .zip(param_reps.iter())
-        .map(|(p, rep)| (rep.llvm_ty(), format!("%arg{}", p.id)))
+        .enumerate()
+        .map(|(i, rep)| (rep.llvm_ty(), param_register(i)))
         .collect();
     let lf = llmod.define_function(&llvm_name, DOUBLE, params);
     lf.linkage = "internal".to_string();
@@ -79,9 +79,7 @@ pub(in crate::codegen) fn compile_typed_f64_receiver_method(
     let llvm_name = typed_f64_receiver_method_name(&generic_name);
     let mut params: Vec<(LlvmType, String)> = Vec::with_capacity(method.params.len() + 1);
     params.push((I64, "%this_obj".to_string()));
-    for p in &method.params {
-        params.push((DOUBLE, format!("%arg{}", p.id)));
-    }
+    params.extend(boxed_params(method.params.len()));
     let lf = llmod.define_function(&llvm_name, DOUBLE, params);
     lf.linkage = "internal".to_string();
     lf.force_inline = true;
@@ -124,11 +122,10 @@ pub(in crate::codegen) fn compile_typed_i1_method(
             method.name
         )
     })?;
-    let params: Vec<(LlvmType, String)> = method
-        .params
+    let params: Vec<(LlvmType, String)> = param_reps
         .iter()
-        .zip(param_reps.iter())
-        .map(|(p, rep)| (rep.llvm_ty(), format!("%arg{}", p.id)))
+        .enumerate()
+        .map(|(i, rep)| (rep.llvm_ty(), param_register(i)))
         .collect();
     let lf = llmod.define_function(&llvm_name, I1, params);
     lf.linkage = "internal".to_string();
@@ -172,11 +169,10 @@ pub(in crate::codegen) fn compile_typed_i32_method(
             method.name
         )
     })?;
-    let params: Vec<(LlvmType, String)> = method
-        .params
+    let params: Vec<(LlvmType, String)> = param_reps
         .iter()
-        .zip(param_reps.iter())
-        .map(|(p, rep)| (rep.llvm_ty(), format!("%arg{}", p.id)))
+        .enumerate()
+        .map(|(i, rep)| (rep.llvm_ty(), param_register(i)))
         .collect();
     let lf = llmod.define_function(&llvm_name, I32, params);
     lf.linkage = "internal".to_string();
@@ -220,11 +216,10 @@ pub(in crate::codegen) fn compile_typed_string_method(
             method.name
         )
     })?;
-    let params: Vec<(LlvmType, String)> = method
-        .params
+    let params: Vec<(LlvmType, String)> = param_reps
         .iter()
-        .zip(param_reps.iter())
-        .map(|(p, rep)| (rep.llvm_ty(), format!("%arg{}", p.id)))
+        .enumerate()
+        .map(|(i, rep)| (rep.llvm_ty(), param_register(i)))
         .collect();
     let lf = llmod.define_function(&llvm_name, I64, params);
     lf.linkage = "internal".to_string();

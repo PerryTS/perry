@@ -317,11 +317,16 @@ pub(super) fn compile_module_entry(
         // tail of `main` (when `cross_module.namespace_entries` is
         // non-empty) is what makes the entry observable through the
         // dynamic-import namespace; the stub does no work.
+        // The target of an `import()` defines its `__ns_populate` with the
+        // body and builds the namespace ahead of the dependencies.
         if !entry_in_init && !browser_eval {
-            for stub_name in [
-                format!("{module_prefix}__init"),
-                format!("{module_prefix}__ns_populate"),
-            ] {
+            let mut stubs = vec![format!("{module_prefix}__init")];
+            if ns_populate::before_evaluation(cross_module) {
+                ns_populate::declare_guard(llmod, module_prefix);
+            } else {
+                stubs.push(format!("{module_prefix}__ns_populate"));
+            }
+            for stub_name in stubs {
                 let stub = llmod.define_function(&stub_name, VOID, vec![]);
                 let _ = stub.create_block("entry");
                 stub.block_mut(0).unwrap().ret_void();
@@ -1039,6 +1044,10 @@ pub(super) fn compile_module_entry(
                     format!("ptrtoint (ptr @__perry_prepare_literals_{} to i64)", prefix);
                 blk.call_void("js_run_module_init_catching", &[(I64, &prepare_addr)]);
             }
+            if !entry_in_init && ns_populate::before_evaluation(cross_module) {
+                let build = ns_populate::builder(hir, cross_module, module_prefix);
+                blk.call_void(&build.expect("a namespace built ahead has a builder"), &[]);
+            }
             // Image run: the baseline is taken after the runtime prelude and the
             // eager literal pools (strings, function info, ordinary-object shape
             // registrations), right before the first module body, so none of
@@ -1299,7 +1308,7 @@ pub(super) fn compile_module_entry(
             import_function_node_submodule: &cross_module.import_function_node_submodule,
             namespace_node_submodules: &cross_module.namespace_node_submodules,
             namespace_v8_specifiers: &cross_module.namespace_v8_specifiers,
-            closure_captures: HashMap::new(),
+            closure_captures: Default::default(),
             current_closure_ptr: None,
             current_closure_slot: None,
             step_cells: None,
@@ -1339,7 +1348,7 @@ pub(super) fn compile_module_entry(
             non_escaping_import: None,
             closure_rest_params,
             local_closure_func_ids: HashMap::new(),
-            guard_free_closure_bindings: std::collections::HashSet::new(),
+            immutable_closure_bindings: None,
             local_closure_param_counts: HashMap::new(),
             resolved_plain_callback_targets: HashMap::new(),
             entry_callee_slots: HashMap::new(),
@@ -1704,7 +1713,19 @@ pub(super) fn compile_module_entry(
             // enumerates it (trails' activesupport does this through
             // `include()`). Populating at the tail left that read seeing the
             // global's initial NaN-boxed `undefined`.
+            let built_ahead = ns_populate::before_evaluation(cross_module);
+            if built_ahead {
+                ns_populate::define(
+                    &mut ctx,
+                    hir,
+                    cross_module,
+                    namespace_key_globals,
+                    module_prefix,
+                    permanent_image,
+                );
+            }
             let self_namespace_populated = cross_module.namespace_self_import
+                && !built_ahead
                 && (!cross_module.namespace_entries.is_empty()
                     || cross_module.is_dynamic_import_target)
                 && !ctx.block().is_terminated();
@@ -1741,6 +1762,7 @@ pub(super) fn compile_module_entry(
             // → an empty NaN-boxed object → stored into `@__perry_ns_<prefix>`,
             // satisfying the consumer-side extern reference.
             if !self_namespace_populated
+                && !built_ahead
                 && (!cross_module.namespace_entries.is_empty()
                     || cross_module.is_dynamic_import_target)
                 && !ctx.block().is_terminated()

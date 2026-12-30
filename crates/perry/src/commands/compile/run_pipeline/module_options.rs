@@ -33,6 +33,7 @@ pub(super) struct ModuleOptionsEnv<'a> {
     pub(super) deferred_readiness: &'a HashMap<PathBuf, Vec<String>>,
     pub(super) disable_buffer_fast_path: bool,
     pub(super) dyn_target_paths: &'a HashSet<PathBuf>,
+    pub(super) import_call_paths: &'a HashSet<PathBuf>,
     pub(super) entry_path: &'a PathBuf,
     pub(super) exported_classes: &'a BTreeMap<(String, String), &'a perry_hir::Class>,
     pub(super) exported_enums: &'a BTreeMap<(String, String), Vec<(String, perry_hir::EnumValue)>>,

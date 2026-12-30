@@ -132,7 +132,7 @@ fn const_literal_length_local_routes_float64array_helper_to_raw_specialized_entr
     let specialized = function_ir_section(&ir, symbol);
 
     assert!(
-        specialized.contains("i32 %arg101"),
+        specialized.contains("i32 %arg1"),
         "the proven integer local must cross the specialized ABI as raw i32:\n{specialized}"
     );
     assert!(

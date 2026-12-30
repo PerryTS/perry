@@ -605,6 +605,7 @@ fn compile_target(
 
     let dynamic_imports::DynamicImportTables {
         namespaces,
+        import_call_paths,
         per_module_dyn_import_targets,
         program_may_register_loader_hooks,
     } = dynamic_imports::build(
@@ -823,6 +824,7 @@ fn compile_target(
         deferred_readiness: &deferred_readiness,
         disable_buffer_fast_path,
         dyn_target_paths: &namespaces.dyn_target_paths,
+        import_call_paths: &import_call_paths,
         entry_path: &entry_path,
         exported_classes: &exported_classes,
         exported_enums: &exported_enums,

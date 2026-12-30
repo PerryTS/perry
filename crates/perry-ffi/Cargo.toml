@@ -30,9 +30,8 @@ perry-abi.workspace = true
 # features = ["runtime-link"] }`). Without that propagation, those
 # tests fail to link with `undefined symbol: js_string_from_bytes`
 # because the symbol perry-ffi's `alloc_string` calls lives in
-# perry-runtime. The optional + path-only workspace dep means
-# `cargo publish` will still error against the missing crates.io
-# entry — see `scripts/release/publish_perry_ffi.sh` for the maintainer
+# perry-runtime. Cargo wants a version beside
+# the path of each dependency to publish this crate — see `scripts/release/publish_perry_ffi.sh` for the maintainer
 # workflow (publish perry-native-registration and perry-runtime before perry-ffi).
 perry-runtime = { workspace = true, optional = true }
 

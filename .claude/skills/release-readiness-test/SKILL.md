@@ -2,7 +2,7 @@
 name: release-readiness-test
 description: Run the full release sweep on this host (macOS / Linux / Windows), aggregate the report, triage failures, draft GitHub issues for new bugs, summarize for the human. Use BEFORE /release to verify Perry is ready to ship. Takes 30–90 min; pass tier=N to run a single tier.
 disable-model-invocation: true
-argument-hint: [optional: tier=N to run a single tier, "quick" for fast subset, "gate" to enforce --gate-0.6.0]
+argument-hint: [optional: tier=N to run a single tier, "quick" for fast subset, "gate" to enforce --gate]
 allowed-tools: Bash, Read, Grep, Glob
 ---
 
@@ -84,7 +84,7 @@ log to surface tier transitions.
 Argument handling — translate from `$ARGUMENTS`:
 - `tier=N` or `tier=N,M` → pass as `--tier=N` / `--tier=N,M`
 - `quick` → add `--quick`
-- `gate` → add `--gate-0.6.0` (and figure out the right
+- `gate` → add `--gate` (and figure out the right
   `--allow-skip=<ids>` after the sweep based on host)
 
 While the sweep runs, you may set up a Monitor on `/tmp/release-sweep.log`
@@ -235,7 +235,7 @@ structure:
 - ... (if any)
 
 ### Suggested gate command
-./scripts/release/release_sweep.sh --gate-0.6.0 --allow-skip=<ids>
+./scripts/release/release_sweep.sh --gate --allow-skip=<ids>
   (because tier <id> is intentionally not reachable on this host)
 
 ### Recommended next moves

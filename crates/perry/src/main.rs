@@ -38,7 +38,7 @@ use std::io::IsTerminal;
 #[command(name = "perry")]
 #[command(
     author,
-    version,
+    version = update_checker::current_version(),
     about = "Perry compiles TypeScript to native programs"
 )]
 #[command(propagate_version = true)]

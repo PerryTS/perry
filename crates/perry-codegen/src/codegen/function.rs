@@ -2,6 +2,7 @@
 //! `codegen/mod.rs`). Behavior is unchanged — this only contains
 //! `compile_function`.
 
+use crate::codegen::param_registers::{boxed_params, param_register};
 use crate::collectors::hir_facts::TypeFactInputs;
 use std::collections::{HashMap, HashSet};
 
@@ -44,11 +45,7 @@ fn emit_public_arena_threaded_wrapper(
     public_name: &str,
     body_name: &str,
 ) {
-    let params: Vec<(LlvmType, String)> = f
-        .params
-        .iter()
-        .map(|p| (DOUBLE, format!("%arg{}", p.id)))
-        .collect();
+    let params: Vec<(LlvmType, String)> = boxed_params(f.params.len()).collect();
     let mut call_args: Vec<(LlvmType, String)> = params.clone();
     let direct_tls = crate::expr::agent_ptr::executable_tls(&llmod.target_triple);
     let wrapper = llmod.define_function(public_name, DOUBLE, params);
@@ -88,11 +85,10 @@ pub(super) fn compile_typed_f64_function(
     let llvm_name = typed_f64_function_name(&generic_name);
     let param_reps = typed_param_reps_for_params(&f.params)
         .ok_or_else(|| anyhow!("typed-f64 function '{}' has unsupported parameter", f.name))?;
-    let params: Vec<(LlvmType, String)> = f
-        .params
+    let params: Vec<(LlvmType, String)> = param_reps
         .iter()
-        .zip(param_reps.iter())
-        .map(|(p, rep)| (rep.llvm_ty(), format!("%arg{}", p.id)))
+        .enumerate()
+        .map(|(i, rep)| (rep.llvm_ty(), param_register(i)))
         .collect();
     let lf = llmod.define_function(&llvm_name, DOUBLE, params);
     lf.linkage = "internal".to_string();
@@ -124,11 +120,10 @@ pub(super) fn compile_typed_i32_function(
     let llvm_name = typed_i32_function_name(&generic_name);
     let param_reps = typed_param_reps_for_params(&f.params)
         .ok_or_else(|| anyhow!("typed-i32 function '{}' has unsupported parameter", f.name))?;
-    let params: Vec<(LlvmType, String)> = f
-        .params
+    let params: Vec<(LlvmType, String)> = param_reps
         .iter()
-        .zip(param_reps.iter())
-        .map(|(p, rep)| (rep.llvm_ty(), format!("%arg{}", p.id)))
+        .enumerate()
+        .map(|(i, rep)| (rep.llvm_ty(), param_register(i)))
         .collect();
     let lf = llmod.define_function(&llvm_name, I32, params);
     lf.linkage = "internal".to_string();
@@ -161,11 +156,10 @@ pub(super) fn compile_typed_i1_function(
     let llvm_name = typed_i1_function_name(&generic_name);
     let param_reps = typed_param_reps_for_params(&f.params)
         .ok_or_else(|| anyhow!("typed-i1 function '{}' has unsupported parameter", f.name))?;
-    let params: Vec<(LlvmType, String)> = f
-        .params
+    let params: Vec<(LlvmType, String)> = param_reps
         .iter()
-        .zip(param_reps.iter())
-        .map(|(p, rep)| (rep.llvm_ty(), format!("%arg{}", p.id)))
+        .enumerate()
+        .map(|(i, rep)| (rep.llvm_ty(), param_register(i)))
         .collect();
     let lf = llmod.define_function(&llvm_name, I1, params);
     lf.linkage = "internal".to_string();
@@ -201,11 +195,10 @@ pub(super) fn compile_typed_string_function(
             f.name
         )
     })?;
-    let params: Vec<(LlvmType, String)> = f
-        .params
+    let params: Vec<(LlvmType, String)> = param_reps
         .iter()
-        .zip(param_reps.iter())
-        .map(|(p, rep)| (rep.llvm_ty(), format!("%arg{}", p.id)))
+        .enumerate()
+        .map(|(i, rep)| (rep.llvm_ty(), param_register(i)))
         .collect();
     let lf = llmod.define_function(&llvm_name, I64, params);
     lf.linkage = "internal".to_string();
@@ -312,12 +305,8 @@ fn emit_public_typed_function_trampoline(
         TypedFunctionTrampolineKind::StringRef => typed_param_reps_for_params(&f.params)
             .unwrap_or_else(|| vec![TypedParamRep::StringRef; f.params.len()]),
     };
-    let params: Vec<(LlvmType, String)> = f
-        .params
-        .iter()
-        .map(|p| (DOUBLE, format!("%arg{}", p.id)))
-        .collect();
-    let arg_names: Vec<String> = f.params.iter().map(|p| format!("%arg{}", p.id)).collect();
+    let params: Vec<(LlvmType, String)> = boxed_params(f.params.len()).collect();
+    let arg_names: Vec<String> = (0..f.params.len()).map(param_register).collect();
     let wf = llmod.define_function(public_name, DOUBLE, params);
     let _ = wf.create_block("entry");
 
@@ -480,18 +469,10 @@ fn emit_public_forwarder(
     public_name: &str,
     generic_body_name: &str,
 ) {
-    let params: Vec<(LlvmType, String)> = f
-        .params
-        .iter()
-        .map(|p| (DOUBLE, format!("%arg{}", p.id)))
-        .collect();
+    let params: Vec<(LlvmType, String)> = boxed_params(f.params.len()).collect();
     let wf = llmod.define_function(public_name, DOUBLE, params);
     let _ = wf.create_block("entry");
-    let args: Vec<(LlvmType, String)> = f
-        .params
-        .iter()
-        .map(|p| (DOUBLE, format!("%arg{}", p.id)))
-        .collect();
+    let args: Vec<(LlvmType, String)> = boxed_params(f.params.len()).collect();
     let call_args: Vec<(LlvmType, &str)> = args.iter().map(|(ty, a)| (*ty, a.as_str())).collect();
     let blk = wf.block_mut(0).unwrap();
     let value = blk.call(DOUBLE, generic_body_name, &call_args);
@@ -509,12 +490,8 @@ fn emit_public_spec_function_trampoline(
     generic_body_name: &str,
     plan: &SpecFnPlan,
 ) {
-    let params: Vec<(LlvmType, String)> = f
-        .params
-        .iter()
-        .map(|p| (DOUBLE, format!("%arg{}", p.id)))
-        .collect();
-    let arg_names: Vec<String> = f.params.iter().map(|p| format!("%arg{}", p.id)).collect();
+    let params: Vec<(LlvmType, String)> = boxed_params(f.params.len()).collect();
+    let arg_names: Vec<String> = (0..f.params.len()).map(param_register).collect();
     let spec_name = spec_function_name(public_name, &plan.reps);
     // A small specialized clone flattens into its callers before statepoint
     // rewriting, guard included, the way a method's guarded trampoline does
@@ -806,8 +783,8 @@ pub(super) fn compile_function(
     };
 
     // Phase A assumes all user-function params are `double`. Parameter
-    // registers are named `%arg{LocalId}` so the body can store them into
-    // alloca slots keyed by the same HIR LocalId. Specialized entries
+    // registers are named by position (`param_registers`); the body stores
+    // them into alloca slots keyed by the parameter's HIR LocalId. Specialized entries
     // (representation-selection Phase 2) instead type each parameter register
     // by its rep — raw i32, raw f64, or raw typed-array header pointer (i64).
     let mut params: Vec<(LlvmType, String)> = match spec_entry {
@@ -820,25 +797,23 @@ pub(super) fn compile_function(
             .params
             .iter()
             .zip(sig.params.iter().zip(reps))
-            .map(|(p, (rep, spec))| {
+            .enumerate()
+            .map(|(i, (_, (rep, spec)))| {
                 let ty = match spec {
                     crate::collectors::SpecParamRep::IntOrUndefined { .. } => I64,
                     _ => super::signature_entry::sig_llvm_ty(*rep),
                 };
-                (ty, format!("%arg{}", p.id))
+                (ty, param_register(i))
             })
             .collect(),
         Some(plan) => f
             .params
             .iter()
             .zip(plan.reps.iter())
-            .map(|(p, rep)| (spec_rep_llvm_ty(*rep), format!("%arg{}", p.id)))
+            .enumerate()
+            .map(|(i, (_, rep))| (spec_rep_llvm_ty(*rep), param_register(i)))
             .collect(),
-        None => f
-            .params
-            .iter()
-            .map(|p| (DOUBLE, format!("%arg{}", p.id)))
-            .collect(),
+        None => boxed_params(f.params.len()).collect(),
     };
     if arena_threaded {
         params.push((PTR, "%perry_arena_state".to_string()));
@@ -1000,7 +975,7 @@ pub(super) fn compile_function(
         let blk = lf.block_mut(0).unwrap();
         let mut map = HashMap::new();
         for (idx, p) in f.params.iter().enumerate() {
-            let mut arg_name = format!("%arg{}", p.id);
+            let mut arg_name = param_register(idx);
             // P2: an I32 register the body writes binds as today's double.
             if spec_entry
                 .and_then(|plan| plan.signature.as_ref())
@@ -1612,7 +1587,7 @@ pub(super) fn compile_function(
         import_function_node_submodule: &cross_module.import_function_node_submodule,
         namespace_node_submodules: &cross_module.namespace_node_submodules,
         namespace_v8_specifiers: &cross_module.namespace_v8_specifiers,
-        closure_captures: HashMap::new(),
+        closure_captures: Default::default(),
         current_closure_ptr: None,
         current_closure_slot: None,
         step_cells: None,
@@ -1648,7 +1623,7 @@ pub(super) fn compile_function(
         non_escaping_import: None,
         closure_rest_params,
         local_closure_func_ids: HashMap::new(),
-        guard_free_closure_bindings: std::collections::HashSet::new(),
+        immutable_closure_bindings: None,
         local_closure_param_counts: HashMap::new(),
         resolved_plain_callback_targets: HashMap::new(),
         entry_callee_slots: HashMap::new(),

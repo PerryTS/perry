@@ -196,6 +196,29 @@ fn the_map_follows_the_group_statements() {
     assert_eq!(map.members(10), &[10, 12]);
 }
 
+/// A closure's capture map answers for every binding of a captured group,
+/// named by its body or not, and for nothing else of the scope.
+#[test]
+fn a_capture_map_answers_for_every_member_of_a_captured_group() {
+    let mut module = module_with(wide_body(3));
+    group_scope_boxes(&mut module);
+    let boxed = crate::codegen::boxed_locals::collect_module_boxed_vars(&module);
+    let map = ScopeMap::build(&module, &boxed, &Default::default());
+    let layout = map.collapse_captures(vec![5, 12, 7]);
+    assert_eq!(layout, vec![5, 10, 7]);
+    let captures = super::captures::CaptureMap::new(&layout, &map);
+    for (id, index) in [(5, 0), (10, 1), (11, 1), (12, 1), (7, 2)] {
+        assert_eq!(captures.get(&id), Some(&index), "binding {id}");
+    }
+    assert!(!captures.contains_key(&9) && !captures.contains_key(&13));
+    let ids: std::collections::BTreeSet<u32> = captures.binding_ids().collect();
+    assert_eq!(ids, [5, 7, 10, 11, 12].into());
+    // The group is not captured: none of its members is.
+    let captures = super::captures::CaptureMap::new(&[5], &map);
+    assert!(captures.get(&10).is_none() && captures.get(&11).is_none());
+    assert!(super::captures::CaptureMap::default().is_empty());
+}
+
 /// R-INT-CELL: the int word cannot hold the `undefined` a parameter's default
 /// is tested against, so a defaulted parameter keeps its NaN-boxed slot.
 #[test]

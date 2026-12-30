@@ -5,7 +5,7 @@
 # subdirectory and runs its fixture.sh. The harness emits a flat JSON
 # summary that sweep_tier_run_summary parses for the tier result.
 #
-# This is the load-bearing "real npm packages" gate for the 0.6.0 bump.
+# This is the load-bearing "real npm packages" gate for a release.
 # Per the user's preference, fixtures use mock/embedded backends (sqlite
 # for drizzle, redis-server / MinIO binaries for backends, no Docker).
 # Fixtures whose backend isn't reachable are expected to SKIP cleanly,

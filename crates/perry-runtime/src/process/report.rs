@@ -481,7 +481,7 @@ fn process_report_component_versions() -> f64 {
     );
     obj.set(
         3,
-        JSValue::from_bits((module_string_value("0.4.71")).to_bits()),
+        JSValue::from_bits((module_string_value(perry_abi::node_release::PERRY_VERSION)).to_bits()),
     );
     module_object_value(obj.finish())
 }
@@ -531,7 +531,7 @@ pub(crate) fn process_report_json_string(trigger: &str, filename: Option<&str>) 
                 "node": perry_abi::node_release::NODE_SEMVER,
                 "v8": perry_abi::node_release::V8_VERSION,
                 "uv": perry_abi::node_release::UV_VERSION,
-                "perry": "0.4.71"
+                "perry": perry_abi::node_release::PERRY_VERSION
             },
             "release": {
                 "name": "node",

@@ -148,10 +148,10 @@ fn factory_metadata_mutation_cannot_change_its_private_type_and_writes_decode_re
 /// reads the test's frame, which may not hold a word that names the payload.
 #[inline(never)]
 fn write_payload(
-    component: &RuntimeHandle<'_>,
-    writer: &RuntimeHandle<'_>,
-    weak: &RuntimeHandle<'_>,
-    written: &RuntimeHandle<'_>,
+    component: &crate::gc::RuntimeHandle<'_>,
+    writer: &crate::gc::RuntimeHandle<'_>,
+    weak: &crate::gc::RuntimeHandle<'_>,
+    written: &crate::gc::RuntimeHandle<'_>,
 ) {
     let temporary = RuntimeHandleScope::new();
     let owner = temporary.root_nanbox_f64(resource::wrap(
@@ -171,7 +171,7 @@ fn write_payload(
 
 /// Out of the test's frame for the same reason as [`write_payload`].
 #[inline(never)]
-fn is_collected(weak: &RuntimeHandle<'_>) -> bool {
+fn is_collected(weak: &crate::gc::RuntimeHandle<'_>) -> bool {
     JSValue::from_bits(crate::weakref::js_weakref_deref(weak.get_nanbox_f64()).to_bits())
         .is_undefined()
 }

@@ -3,6 +3,7 @@
 //! Split out of `typed_abi.rs` to keep that file under the 2000-line cap.
 //! Pure mechanical move — every item below is a verbatim copy.
 
+use crate::codegen::param_registers::param_register;
 use std::collections::HashMap;
 
 use perry_hir::types::Type;
@@ -14,6 +15,15 @@ use super::{
     typed_param_rep_for_type,
 };
 
+/// The register that holds local `id`: a parameter, a seed or a local the
+/// clone lowered before. A clone has no other locals.
+fn register_of(locals: &HashMap<u32, String>, id: u32) -> anyhow::Result<String> {
+    locals
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("typed clone reads local {id}, which it does not define"))
+}
+
 fn lower_typed_f64_expr_with_env(
     blk: &mut crate::block::LlBlock,
     expr: &Expr,
@@ -24,10 +34,7 @@ fn lower_typed_f64_expr_with_env(
         Expr::Number(n) => Ok(crate::nanbox::double_literal(*n)),
         Expr::Integer(n) => Ok(format!("{}.0", *n)),
         Expr::LocalGet(id) => {
-            let value = locals
-                .get(id)
-                .cloned()
-                .unwrap_or_else(|| format!("%arg{id}"));
+            let value = register_of(locals, *id)?;
             if matches!(reps.get(id), Some(TypedParamRep::I32)) {
                 Ok(blk.sitofp(crate::types::I32, &value, crate::types::DOUBLE))
             } else {
@@ -81,10 +88,7 @@ fn lower_typed_i32_expr_with_env(
 ) -> anyhow::Result<String> {
     match expr {
         Expr::Integer(n) if integer_literal_fits_i32(*n) => Ok(n.to_string()),
-        Expr::LocalGet(id) => Ok(locals
-            .get(id)
-            .cloned()
-            .unwrap_or_else(|| format!("%arg{id}"))),
+        Expr::LocalGet(id) => register_of(locals, *id),
         Expr::Unary {
             op: UnaryOp::BitNot,
             operand,
@@ -126,10 +130,7 @@ fn lower_typed_i1_expr_with_env(
 ) -> anyhow::Result<String> {
     match expr {
         Expr::Bool(value) => Ok(value.to_string()),
-        Expr::LocalGet(id) => Ok(locals
-            .get(id)
-            .cloned()
-            .unwrap_or_else(|| format!("%arg{id}"))),
+        Expr::LocalGet(id) => register_of(locals, *id),
         Expr::Unary {
             op: UnaryOp::Not,
             operand,
@@ -211,10 +212,7 @@ fn lower_typed_string_expr_with_env(
     locals: &HashMap<u32, String>,
 ) -> anyhow::Result<String> {
     match expr {
-        Expr::LocalGet(id) => Ok(locals
-            .get(id)
-            .cloned()
-            .unwrap_or_else(|| format!("%arg{id}"))),
+        Expr::LocalGet(id) => register_of(locals, *id),
         _ => anyhow::bail!(
             "typed-string clone cannot lower expression kind {}",
             crate::expr::variant_name(expr)
@@ -238,8 +236,8 @@ pub(crate) fn lower_typed_f64_body_with_seed_locals_and_reps(
     mut locals: HashMap<u32, String>,
     mut reps: HashMap<u32, TypedParamRep>,
 ) -> anyhow::Result<String> {
-    for param in params {
-        locals.insert(param.id, format!("%arg{}", param.id));
+    for (position, param) in params.iter().enumerate() {
+        locals.insert(param.id, param_register(position));
         if let Some(rep) = typed_param_rep_for_type(&param.ty) {
             reps.insert(param.id, rep);
         }
@@ -302,8 +300,8 @@ pub(crate) fn lower_typed_i32_body_with_seed_locals(
     body: &[Stmt],
     mut locals: HashMap<u32, String>,
 ) -> anyhow::Result<String> {
-    for param in params {
-        locals.insert(param.id, format!("%arg{}", param.id));
+    for (position, param) in params.iter().enumerate() {
+        locals.insert(param.id, param_register(position));
     }
     let Some((last, prefix)) = body.split_last() else {
         anyhow::bail!("typed-i32 clone cannot lower empty body");
@@ -335,8 +333,8 @@ pub(crate) fn lower_typed_string_body_with_seed_locals(
     body: &[Stmt],
     mut locals: HashMap<u32, String>,
 ) -> anyhow::Result<String> {
-    for param in params {
-        locals.insert(param.id, format!("%arg{}", param.id));
+    for (position, param) in params.iter().enumerate() {
+        locals.insert(param.id, param_register(position));
     }
     let Some((last, prefix)) = body.split_last() else {
         anyhow::bail!("typed-string clone cannot lower empty body");
@@ -401,10 +399,7 @@ fn lower_typed_f64_receiver_expr_with_env(
     match expr {
         Expr::Number(n) => Ok(crate::nanbox::double_literal(*n)),
         Expr::Integer(n) => Ok(format!("{}.0", *n)),
-        Expr::LocalGet(id) => Ok(locals
-            .get(id)
-            .cloned()
-            .unwrap_or_else(|| format!("%arg{id}"))),
+        Expr::LocalGet(id) => register_of(locals, *id),
         Expr::PropertyGet {
             object, property, ..
         } if matches!(object.as_ref(), Expr::This) => {
@@ -473,8 +468,8 @@ pub(crate) fn lower_typed_f64_receiver_body(
     header_skip: u64,
 ) -> anyhow::Result<String> {
     let mut locals = HashMap::new();
-    for param in params {
-        locals.insert(param.id, format!("%arg{}", param.id));
+    for (position, param) in params.iter().enumerate() {
+        locals.insert(param.id, param_register(position));
     }
     let Some((last, prefix)) = body.split_last() else {
         anyhow::bail!("typed-f64 receiver clone cannot lower empty body");
@@ -515,8 +510,8 @@ pub(crate) fn lower_typed_i1_body_with_seed_locals(
     mut locals: HashMap<u32, String>,
     mut reps: HashMap<u32, TypedParamRep>,
 ) -> anyhow::Result<String> {
-    for param in params {
-        locals.insert(param.id, format!("%arg{}", param.id));
+    for (position, param) in params.iter().enumerate() {
+        locals.insert(param.id, param_register(position));
         if let Some(rep) = typed_param_rep_for_type(&param.ty) {
             reps.insert(param.id, rep);
         }

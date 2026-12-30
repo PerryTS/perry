@@ -637,6 +637,11 @@ pub struct CompileOptions {
     /// Without this, side-effect-only dynamic-import targets fail at
     /// link with `Undefined symbols: ___perry_ns_<prefix>`.
     pub is_dynamic_import_target: bool,
+    /// An `import()` in the program can name this ES module. The call can run
+    /// while the module or one of its dependencies evaluates, so the
+    /// namespace is built before both: it exists from linking (ECMA-262
+    /// GetModuleNamespace) and its entries read the bindings live.
+    pub is_import_call_target: bool,
     /// This module is CommonJS compiled for `--platform bun`: its namespace
     /// also carries every own enumerable key of the evaluated
     /// `module.exports` (Bun interop), built by `js_create_cjs_namespace`.
@@ -1689,6 +1694,8 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// `@__perry_ns_<prefix>` + populator even when `namespace_entries`
     /// is empty (side-effect-only modules with no `export`s).
     pub is_dynamic_import_target: bool,
+    /// See `CompileOptions::is_import_call_target`.
+    pub is_import_call_target: bool,
     /// This module is CommonJS compiled for `--platform bun`: its namespace
     /// also carries every own enumerable key of the evaluated
     /// `module.exports` (Bun interop), built by `js_create_cjs_namespace`.

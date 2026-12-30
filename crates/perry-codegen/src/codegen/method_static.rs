@@ -25,6 +25,7 @@ pub(crate) struct StaticMethodTables<'a> {
     pub(crate) closure_rest_params: &'a HashMap<u32, usize>,
     pub(crate) cross_module: &'a CrossModuleCtx<'a>,
 }
+use crate::codegen::param_registers::{boxed_params, param_register};
 
 /// Compile a static class method as a top-level LLVM function with
 /// no `this` parameter. Mostly identical to `compile_function` but
@@ -62,11 +63,7 @@ pub(in crate::codegen) fn compile_static_method(
     } else {
         llvm_name
     };
-    let mut params: Vec<(LlvmType, String)> = f
-        .params
-        .iter()
-        .map(|p| (DOUBLE, format!("%arg{}", p.id)))
-        .collect();
+    let mut params: Vec<(LlvmType, String)> = boxed_params(f.params.len()).collect();
 
     if generator_owner {
         params.insert(0, (I64, "%generator_owner".into()));
@@ -171,8 +168,8 @@ pub(in crate::codegen) fn compile_static_method(
             );
         }
         let mut map = HashMap::new();
-        for p in &f.params {
-            let arg_name = format!("%arg{}", p.id);
+        for (position, p) in f.params.iter().enumerate() {
+            let arg_name = param_register(position);
             let slot = crate::codegen::arguments::store_param_slot(
                 blk,
                 p,
@@ -379,7 +376,7 @@ pub(in crate::codegen) fn compile_static_method(
         import_function_node_submodule: &cross_module.import_function_node_submodule,
         namespace_node_submodules: &cross_module.namespace_node_submodules,
         namespace_v8_specifiers: &cross_module.namespace_v8_specifiers,
-        closure_captures: HashMap::new(),
+        closure_captures: Default::default(),
         current_closure_ptr: generator_owner.then(|| "%generator_owner".into()),
         current_closure_slot,
         step_cells: None,
@@ -415,7 +412,7 @@ pub(in crate::codegen) fn compile_static_method(
         non_escaping_import: None,
         closure_rest_params,
         local_closure_func_ids: HashMap::new(),
-        guard_free_closure_bindings: std::collections::HashSet::new(),
+        immutable_closure_bindings: None,
         local_closure_param_counts: HashMap::new(),
         resolved_plain_callback_targets: HashMap::new(),
         entry_callee_slots: HashMap::new(),
