@@ -10,6 +10,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
 use super::super::LinkCacheStats;
+use super::super::gc_effects_sidecar::known_archive_key;
 use super::LinkInputs;
 
 const LINK_CACHE_MANIFEST_VERSION: u32 = 1;
@@ -148,6 +149,7 @@ struct LinkFingerprintContext<'a> {
     lib_dirs: Vec<SearchDir>,
     framework_dirs: Vec<SearchDir>,
     msvc_lib_dirs: Vec<SearchDir>,
+    keeps_debug_data: bool,
 }
 
 pub(in crate::commands::compile) fn write_link_cache_manifest(
@@ -189,6 +191,7 @@ pub(super) fn prepare_link_cache_status(
     obj_paths: &[PathBuf],
     obj_fingerprints: &[Option<String>],
     exe_path: &Path,
+    keeps_debug_data: bool,
 ) -> LinkCacheStatus {
     if perry_codegen::fallback_diag::enabled()
         || std::env::var("PERRY_NO_LINK_CACHE").ok().as_deref() == Some("1")
@@ -202,6 +205,7 @@ pub(super) fn prepare_link_cache_status(
         obj_paths,
         obj_fingerprints,
         exe_path,
+        keeps_debug_data,
     ) else {
         return LinkCacheStatus::linked(None);
     };
@@ -239,11 +243,12 @@ fn compute_link_cache_state(
     obj_paths: &[PathBuf],
     obj_fingerprints: &[Option<String>],
     exe_path: &Path,
+    keeps_debug_data: bool,
 ) -> Option<LinkCacheState> {
     let cwd = command_cwd(cmd);
     let output_identity = absolute_output_identity_from(exe_path, &cwd);
     let mut hasher = Sha256::new();
-    feed_hash_field(&mut hasher, "schema", "perry-link-cache-v4");
+    feed_hash_field(&mut hasher, "schema", "perry-link-cache-v5");
     feed_hash_field(&mut hasher, "target", target.unwrap_or("native"));
     feed_hash_field(&mut hasher, "output", &output_identity);
 
@@ -252,7 +257,7 @@ fn compute_link_cache_state(
     if let Some(id) = super::super::object_cache::linker_build_id() {
         feed_hash_field(&mut hasher, "perry-build-id", &id);
     } else if let Ok(exe) = std::env::current_exe() {
-        feed_file_fingerprint_from(&mut hasher, "perry", &exe, &cwd)?;
+        feed_file_fingerprint_from(&mut hasher, "perry", &exe, &cwd, true)?;
     }
 
     // An object is its place on the line and its content. Its path is not an
@@ -284,6 +289,7 @@ fn compute_link_cache_state(
         lib_dirs: library_path_search_dirs(cmd, &cwd),
         framework_dirs: default_framework_search_dirs(cmd, &cwd),
         msvc_lib_dirs: msvc_lib_search_dirs(cmd, &cwd),
+        keeps_debug_data,
     };
     feed_command_args(&mut hasher, cmd, &mut ctx)?;
     let stats = ctx.stats;
@@ -329,7 +335,7 @@ fn feed_effective_env(hasher: &mut Sha256, cmd: &Command) {
 fn feed_program_fingerprint(hasher: &mut Sha256, cmd: &Command, cwd: &Path) -> Option<()> {
     feed_hash_field(hasher, "program", &cmd.get_program().to_string_lossy());
     if let Some(program_path) = resolve_program(cmd.get_program(), cmd, cwd) {
-        feed_file_fingerprint_from(hasher, "program-file", &program_path, cwd)?;
+        feed_file_fingerprint_from(hasher, "program-file", &program_path, cwd, true)?;
     }
     Some(())
 }
@@ -746,7 +752,7 @@ fn feed_external_file_fingerprint_from(
     path: &Path,
     ctx: &mut LinkFingerprintContext<'_>,
 ) -> Option<()> {
-    feed_file_fingerprint_from(hasher, role, path, &ctx.cwd)?;
+    feed_file_fingerprint_from(hasher, role, path, &ctx.cwd, ctx.keeps_debug_data)?;
     ctx.stats.external_inputs_hashed += 1;
     Some(())
 }
@@ -756,9 +762,10 @@ fn feed_file_fingerprint_from(
     role: &str,
     path: &Path,
     cwd: &Path,
+    keeps_debug_data: bool,
 ) -> Option<()> {
     let identity = absolute_path_identity_from(path, cwd);
-    let digest = input_file_digest(path)?;
+    let digest = input_file_digest(path, keeps_debug_data)?;
     feed_hash_field(hasher, role, &identity);
     feed_hash_field(hasher, "file-content", &digest);
     Some(())
@@ -795,13 +802,19 @@ impl<T: Clone> ByStamp<T> {
 
 /// The content digest of a file the link reads and no build step writes while
 /// the compiler runs (an archive), read once per process: again only when its
-/// size or modification time changed.
-pub(in crate::commands::compile) fn input_file_digest(path: &Path) -> Option<String> {
+/// size or modification time changed. An archive whose debug data does not reach
+/// the output (`keeps_debug_data` is false) goes by its effects-table key, which
+/// leaves out the contents of debug sections.
+pub(in crate::commands::compile) fn input_file_digest(
+    path: &Path,
+    keeps_debug_data: bool,
+) -> Option<String> {
     static KNOWN: ByStamp<String> = ByStamp::new();
-    let archive = path
-        .extension()
-        .is_some_and(|ext| ext == "a" || ext == "lib");
-    let stamp = archive.then(|| file_stamp(path)).flatten();
+    if !keeps_debug_data && is_archive(path) {
+        let key = known_archive_key(path).ok()?;
+        return Some(format!("{}:linked:{}", key.size, key.sha256));
+    }
+    let stamp = is_archive(path).then(|| file_stamp(path)).flatten();
     if let Some(digest) = stamp.and_then(|stamp| KNOWN.get(path, stamp)) {
         return Some(digest);
     }
@@ -811,6 +824,11 @@ pub(in crate::commands::compile) fn input_file_digest(path: &Path) -> Option<Str
         KNOWN.put(path, stamp, digest.clone());
     }
     Some(digest)
+}
+
+pub(in crate::commands::compile) fn is_archive(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext == "a" || ext == "lib")
 }
 
 fn hash_file_with_size(path: &Path) -> std::io::Result<(String, u64)> {
@@ -953,8 +971,15 @@ mod tests {
         obj_paths: &[PathBuf],
         obj_fingerprints: &[Option<String>],
     ) {
-        let first =
-            prepare_link_cache_status(project, None, cmd, obj_paths, obj_fingerprints, output);
+        let first = prepare_link_cache_status(
+            project,
+            None,
+            cmd,
+            obj_paths,
+            obj_fingerprints,
+            output,
+            false,
+        );
         assert!(first.stats().linked);
         write_link_cache_manifest(&first, output);
     }
@@ -965,7 +990,7 @@ mod tests {
         output: &Path,
         obj_paths: &[PathBuf],
     ) -> LinkCacheStats {
-        let status = prepare_link_cache_status(project, None, cmd, obj_paths, &[], output);
+        let status = prepare_link_cache_status(project, None, cmd, obj_paths, &[], output, false);
         assert!(status.stats().skipped);
         assert!(!status.stats().linked);
         status.stats()
@@ -977,7 +1002,7 @@ mod tests {
         output: &Path,
         obj_paths: &[PathBuf],
     ) -> LinkCacheStats {
-        let status = prepare_link_cache_status(project, None, cmd, obj_paths, &[], output);
+        let status = prepare_link_cache_status(project, None, cmd, obj_paths, &[], output, false);
         assert!(status.stats().linked);
         assert!(!status.stats().skipped);
         status.stats()
@@ -990,8 +1015,15 @@ mod tests {
         obj_paths: &[PathBuf],
         obj_fingerprints: &[Option<String>],
     ) -> LinkCacheStats {
-        let status =
-            prepare_link_cache_status(project, None, cmd, obj_paths, obj_fingerprints, output);
+        let status = prepare_link_cache_status(
+            project,
+            None,
+            cmd,
+            obj_paths,
+            obj_fingerprints,
+            output,
+            false,
+        );
         assert!(status.stats().skipped);
         assert!(!status.stats().linked);
         status.stats()
@@ -1004,8 +1036,15 @@ mod tests {
         obj_paths: &[PathBuf],
         obj_fingerprints: &[Option<String>],
     ) -> LinkCacheStats {
-        let status =
-            prepare_link_cache_status(project, None, cmd, obj_paths, obj_fingerprints, output);
+        let status = prepare_link_cache_status(
+            project,
+            None,
+            cmd,
+            obj_paths,
+            obj_fingerprints,
+            output,
+            false,
+        );
         assert!(status.stats().linked);
         assert!(!status.stats().skipped);
         status.stats()
@@ -1199,6 +1238,7 @@ mod tests {
             std::slice::from_ref(&input),
             &[],
             &output,
+            false,
         );
         assert!(first.stats().linked);
         fs::write(&output, b"binary-v1").unwrap();
