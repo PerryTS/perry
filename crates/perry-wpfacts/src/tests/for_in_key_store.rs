@@ -400,3 +400,74 @@ fn for_in_error_subject_copy_reads_enumerable_keys() {
         "an Error subject copied its chain's members: {r:?}"
     );
 }
+
+/// The rules on one for-in key are each their own (ECMA-262 13.15.2,
+/// 20.1.2.4): each object has the key, with that key's value alone.
+fn both_hold(body: &str, subject: &str) {
+    let pf = facts(&format!(
+        "class R {{ v: any; constructor(v: any) {{ this.v = v; }} }}
+         class S {{ v: any; constructor(v: any) {{ this.v = v; }} }}
+         class K {{ x = 1; }}
+         class L {{ y = 1; }}
+         function id(v: any): any {{ return v; }}
+         const a: any = {{}};
+         const b: any = {{}};
+         function put(o: any) {{ for (const k in o) {{ {body} }} }}
+         put({subject});
+         console.log(new R(a.p).v, new S(b.p).v);"
+    ));
+    for class in ["R", "S"] {
+        let k = field(tmpl(&pf, class), "v").kind.clone();
+        assert!(
+            k.top || k.objs.iter().any(|o| o.ends_with(":K")),
+            "{body}: {class} lost the stored value: {k:?}"
+        );
+        assert!(
+            k.top || !k.objs.iter().any(|o| o.ends_with(":L")),
+            "{body}: {class} took another key's value: {k:?}"
+        );
+    }
+}
+
+const TWO_KEYS: &str = "{ p: new K(), q: new L() }";
+
+#[test]
+fn for_in_key_rules_expression() {
+    both_hold("a[k] = b[k] = id(o[k]);", TWO_KEYS);
+    both_hold("b[k] = a[k] = id(o[k]);", TWO_KEYS);
+}
+
+#[test]
+fn for_in_key_rules_statements() {
+    both_hold("const v = o[k]; a[k] = v; b[k] = v;", TWO_KEYS);
+}
+
+/// The same over a run shared by several key sets, each key a named store.
+#[test]
+fn for_in_key_rules_shared_run() {
+    both_hold(
+        "a[k] = b[k] = o[k];",
+        "process.argv.length > 1 ? { p: new K() } : { p: new K(), r: 1 }",
+    );
+}
+
+/// One getter defined under the loop's key on two objects (ECMA-262
+/// 20.1.2.4): each object's own accessor gives the value.
+#[test]
+fn for_in_key_rules_accessor() {
+    both_hold(
+        "Object.defineProperty(a, k, { get }); Object.defineProperty(b, k, { get });",
+        "{ p: 1 }); function get() { return new K(); } id(0",
+    );
+}
+
+/// A data define, then an accessor define of the same key on one object
+/// (ECMA-262 10.1.6.3 step 6): the later one is applied too.
+#[test]
+fn for_in_key_rules_define_order() {
+    both_hold(
+        "Object.defineProperty(a, k, { value: 1, configurable: true });
+         Object.defineProperty(a, k, { get, configurable: true }); b[k] = get();",
+        "{ p: 1 }); function get() { return new K(); } id(0",
+    );
+}

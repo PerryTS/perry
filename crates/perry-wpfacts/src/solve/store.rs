@@ -4,8 +4,8 @@ impl Model {
     /// A keyed rule on key node `n` (FVA 4.3b) applies once per operand:
     /// `Some(Some(k))` for a for-in run's one key, `Some(None)` for any
     /// other key, `None` when it already applied.
-    pub(super) fn keyed_once(&mut self, n: NodeId, x: NodeId, kind: u8) -> Option<Option<Atom>> {
-        if !self.keyed_done.insert((n, x, kind)) {
+    pub(super) fn keyed_once(&mut self, n: NodeId, rule: KeyedRule) -> Option<Option<Atom>> {
+        if !self.keyed_done.insert((n, rule)) {
             return None;
         }
         Some(self.key_nodes.get(&n).copied())
@@ -38,17 +38,16 @@ impl Model {
     pub(in crate::solve) fn keyed_names(
         &mut self,
         n: NodeId,
-        x: NodeId,
-        kind: u8,
+        rule: KeyedRule,
     ) -> Vec<Option<Atom>> {
         if let Some(&a) = self.key_nodes.get(&n) {
-            return match self.keyed_done.insert((n, x, kind)) {
+            return match self.keyed_done.insert((n, rule)) {
                 true => vec![Some(a)],
                 false => vec![],
             };
         }
         if let Some(a) = self.num_literal_name(n) {
-            return match self.define_keyed.insert((n, x, a, kind)) {
+            return match self.define_keyed.insert((n, rule, a)) {
                 true => vec![Some(a)],
                 false => vec![],
             };
@@ -64,10 +63,10 @@ impl Model {
         match named {
             Some(ks) => ks
                 .into_iter()
-                .filter(|&a| self.define_keyed.insert((n, x, a, kind)))
+                .filter(|&a| self.define_keyed.insert((n, rule, a)))
                 .map(Some)
                 .collect(),
-            None => match self.keyed_done.insert((n, x, kind)) {
+            None => match self.keyed_done.insert((n, rule)) {
                 true => vec![None],
                 false => vec![],
             },
@@ -122,17 +121,17 @@ impl Model {
             // grows past Symbols takes the rules below as well (their own
             // done-tags). `PERRY_FACTS_DELSYM=0`: off.
             None if del_sym_walk_on() && kn.pts.is_empty() && kn.prim == prim::SYMBOL => {
-                if self.keyed_done.insert((n, o, 6)) {
+                if self.keyed_done.insert((n, KeyedRule::DeleteSym(o))) {
                     self.cons(o, Cons::DeleteSym { reason });
                 }
             }
             None if enum_subject => {
-                if self.keyed_done.insert((n, o, 5)) {
+                if self.keyed_done.insert((n, KeyedRule::DeleteEnum(o))) {
                     self.cons(o, Cons::DeleteEnum { reason });
                 }
             }
             None => {
-                if self.keyed_done.insert((n, o, 4)) {
+                if self.keyed_done.insert((n, KeyedRule::DeleteAny(o))) {
                     self.cons(
                         o,
                         Cons::Hard {
