@@ -1,4 +1,3 @@
-use super::super::heap_budget::gc_trigger_headroom_floor_bytes;
 use super::super::*;
 use super::support::*;
 

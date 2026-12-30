@@ -387,6 +387,7 @@ pub(super) struct EvacuationTraceStats {
     pub(super) retained_forwarded_stub_bytes: usize,
 }
 
+#[cfg(any(test, perry_diagnostics))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Default)]
 pub(super) enum CopiedMinorFallbackReason {
     #[default]
@@ -394,8 +395,8 @@ pub(super) enum CopiedMinorFallbackReason {
     NotAttempted,
 }
 
+#[cfg(any(test, perry_diagnostics))]
 impl CopiedMinorFallbackReason {
-    #[cfg(any(perry_diagnostics, test))]
     #[inline]
     pub(super) const fn as_str(self) -> &'static str {
         match self {

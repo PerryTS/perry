@@ -3,7 +3,6 @@
 
 use super::super::*;
 use super::support::*;
-use crate::gc::mark::full_mark_decode_sabotage;
 use crate::value::{TAG_NULL, TAG_UNDEFINED};
 use std::cell::Cell;
 use std::ffi::c_void;

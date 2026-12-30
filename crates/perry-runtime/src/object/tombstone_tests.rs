@@ -461,13 +461,11 @@ fn an_old_receiver_keeps_its_overflow_at_every_page_offset() {
                 "premise, {at}"
             );
             assert!(
-                unsafe {
-                    crate::value::addr_class::try_read_gc_header(obj as usize)
-                        .unwrap()
-                        .gc_flags
-                        & crate::pheap::REMEMBERED
-                        != 0
-                },
+                crate::value::addr_class::try_read_gc_header(obj as usize)
+                    .unwrap()
+                    .gc_flags
+                    & crate::pheap::REMEMBERED
+                    != 0,
                 "the young metadata edge is not remembered, {at}"
             );
             let _ = crate::gc::gc_collect_minor();

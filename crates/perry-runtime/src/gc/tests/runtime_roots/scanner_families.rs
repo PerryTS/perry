@@ -3,6 +3,7 @@
 //! skips one slot is named by that slot.
 
 use super::super::super::*;
+use super::super::support::{test_captured_singleton_func, test_no_capture_singleton_func};
 
 static NO_CAPTURE_INFO: crate::closure::JsFunctionInfo =
     crate::closure::JsFunctionInfo::of(test_no_capture_singleton_func as crate::fn_info!(@ty 0));

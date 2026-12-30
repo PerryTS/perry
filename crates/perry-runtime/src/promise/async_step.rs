@@ -1890,29 +1890,6 @@ extern "C" fn array_from_async_rethrow(
     0.0
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    crate::perry_thread_local! {}
-
-    impl Drop for TrapGuard {
-        fn drop(&mut self) {
-            unsafe {
-                for (source, first_word) in self.forwarded_sources {
-                    // GC_STORE_AUDIT(POINTER_FREE): test restores Promise state
-                    // or a native closure function word, never a GC edge.
-                    source.cast::<usize>().write(first_word);
-                    let header = source.sub(crate::gc::GC_HEADER_SIZE) as *mut crate::gc::GcHeader;
-                    (*header).gc_flags &= !crate::gc::GC_FLAG_FORWARDED;
-                }
-            }
-            INLINE_TRAP.with(|slot| slot.set(self.original_trap));
-            RELOCATION_CASE.with(|case| case.set([0; 7]));
-        }
-    }
-}
-
 // Exact current runtime endpoints and their real allocation capture layouts.
 #[cfg(feature = "native-host-jobs")]
 pub(crate) fn native_promise_internal_shape(code: *const u8, captures: u32) -> bool {

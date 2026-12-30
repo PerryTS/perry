@@ -132,48 +132,45 @@ fn a_weakref_to_a_large_cell_that_dies_in_a_young_collection_is_cleared_by_it() 
 /// `(weakref cleared by the collection, X's address handed out again, the
 /// map has no entry for the object now at X's address)`.
 fn reused_address(root_x: bool) -> (bool, bool, bool) {
-    unsafe {
-        let map = crate::weakref::js_weakmap_new();
-        js_shadow_slot_set(1, ptr_bits(map as usize));
-        let sibling = crate::object::js_object_alloc(0, 0) as usize;
-        js_shadow_slot_set(2, ptr_bits(sibling));
-        let x = crate::object::js_object_alloc(0, 0) as usize;
-        js_shadow_slot_set(3, if root_x { ptr_bits(x) } else { 0 });
-        let holder =
-            crate::weakref::test_support::weakref_without_realm(f64::from_bits(ptr_bits(x)));
-        js_shadow_slot_set(0, ptr_bits(holder as usize));
-        crate::weakref::js_weakmap_set(
-            f64::from_bits(js_shadow_slot_get(1)),
-            f64::from_bits(ptr_bits(x)),
-            7.0,
-        );
-        young_collection();
-        let holder = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-        let cleared = field0(holder) == crate::value::TAG_UNDEFINED;
-        crate::pheap::set_gaps_first(true);
-        let mut reused = false;
-        for _ in 0..200_000 {
-            if crate::object::js_object_alloc(0, 0) as usize == x {
-                reused = true;
-                break;
-            }
+    let map = crate::weakref::js_weakmap_new();
+    js_shadow_slot_set(1, ptr_bits(map as usize));
+    let sibling = crate::object::js_object_alloc(0, 0) as usize;
+    js_shadow_slot_set(2, ptr_bits(sibling));
+    let x = crate::object::js_object_alloc(0, 0) as usize;
+    js_shadow_slot_set(3, if root_x { ptr_bits(x) } else { 0 });
+    let holder = crate::weakref::test_support::weakref_without_realm(f64::from_bits(ptr_bits(x)));
+    js_shadow_slot_set(0, ptr_bits(holder as usize));
+    crate::weakref::js_weakmap_set(
+        f64::from_bits(js_shadow_slot_get(1)),
+        f64::from_bits(ptr_bits(x)),
+        7.0,
+    );
+    young_collection();
+    let holder = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
+    let cleared = field0(holder) == crate::value::TAG_UNDEFINED;
+    crate::pheap::set_gaps_first(true);
+    let mut reused = false;
+    for _ in 0..200_000 {
+        if crate::object::js_object_alloc(0, 0) as usize == x {
+            reused = true;
+            break;
         }
-        crate::pheap::set_gaps_first(false);
-        if reused {
-            assert_eq!(
-                field0(holder),
-                crate::value::TAG_UNDEFINED,
-                "the WeakRef must not name the new object at the dead target's address"
-            );
-        }
-        let has = crate::weakref::js_weakmap_has(
-            f64::from_bits(js_shadow_slot_get(1)),
-            f64::from_bits(ptr_bits(x)),
-        )
-        .to_bits()
-            == crate::value::TAG_TRUE;
-        (cleared, reused, !has)
     }
+    crate::pheap::set_gaps_first(false);
+    if reused {
+        assert_eq!(
+            field0(holder),
+            crate::value::TAG_UNDEFINED,
+            "the WeakRef must not name the new object at the dead target's address"
+        );
+    }
+    let has = crate::weakref::js_weakmap_has(
+        f64::from_bits(js_shadow_slot_get(1)),
+        f64::from_bits(ptr_bits(x)),
+    )
+    .to_bits()
+        == crate::value::TAG_TRUE;
+    (cleared, reused, !has)
 }
 
 #[test]

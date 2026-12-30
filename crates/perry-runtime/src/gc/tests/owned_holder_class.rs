@@ -1,5 +1,4 @@
 //! O1 separates collecting nonmoving holders from ordinary movable backing.
-use super::super::*;
 use super::support::*;
 
 #[test]

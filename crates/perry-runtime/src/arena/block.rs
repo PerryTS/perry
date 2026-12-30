@@ -627,7 +627,6 @@ impl ArenaBlock {
         let ptr = unsafe { self.data.add(aligned_offset) };
         let next = bumped.checked_add(pad - 1)? & !(pad - 1);
         self.offset = next;
-        crate::snap_census::birth(ptr, size);
         Some(ptr)
     }
 
@@ -656,7 +655,6 @@ impl ArenaBlock {
             return None;
         }
         self.offset = size.checked_add(7)? & !7;
-        crate::snap_census::birth(self.data, size);
         Some(self.data)
     }
 

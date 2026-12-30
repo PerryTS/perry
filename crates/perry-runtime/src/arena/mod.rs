@@ -149,8 +149,6 @@ pub use walk::{
 };
 #[cfg(test)]
 pub(crate) use walk::{YOUNG_CLEAN_END_SABOTAGED, young_judged_for_tests};
-#[cfg(test)]
-pub(crate) use walk::{old_arena_block_for_test, old_arena_note_listed_hole_for_test};
 
 // reset.rs
 pub(crate) use reset::{
