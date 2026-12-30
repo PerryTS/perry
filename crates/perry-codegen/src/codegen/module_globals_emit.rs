@@ -195,6 +195,58 @@ fn collect_init_lets<'a>(stmts: &'a [perry_hir::Stmt], out: &mut Vec<&'a perry_h
     }
 }
 
+/// The declarations of the module that can get a slot of it, in program order.
+pub(crate) fn slot_declarations(hir: &HirModule) -> Vec<&perry_hir::Stmt> {
+    // #10575: a CommonJS module's real top level is the `__perry_cjs_factory`
+    // function body, not `hir.init`. When that body was outlined (see
+    // `entry_outline::outline_cjs_factory_module`), its cross-chunk `var`s
+    // need exactly the same global promotion `hir.init`'s cross-chunk `let`s
+    // get. Empty when nothing was outlined from a function body, so this is a
+    // no-op for every module that isn't a large CJS bundle.
+    let outlined = super::entry_outline::logical_outlined_function_stmts(hir);
+    let mut lets = Vec::new();
+    for stmt in super::entry_outline::logical_entry_stmts(hir)
+        .into_iter()
+        .chain(outlined)
+    {
+        collect_init_lets(std::slice::from_ref(stmt), &mut lets);
+    }
+    lets
+}
+
+/// The variable the module itself means by each name of `declarations`: what an
+/// export of that name exports. A `try` or the head of a `for` can declare the
+/// same name for itself, before or after the module does. The module has at most
+/// one `let` or `const` of a name (`Module::module_lexical_ids`), and next to it
+/// no `var`; a `var` or a binding lowering makes is the one not lexical.
+pub(crate) fn module_bindings<'a>(
+    hir: &HirModule,
+    declarations: &[&'a perry_hir::Stmt],
+) -> HashMap<&'a str, u32> {
+    let mut bindings: HashMap<&str, (u8, u32)> = HashMap::new();
+    for declaration in declarations {
+        let perry_hir::Stmt::Let {
+            id, name, lexical, ..
+        } = declaration
+        else {
+            continue;
+        };
+        let rank = match (hir.module_lexical_ids.contains(id), lexical) {
+            (true, _) => 0,
+            (false, false) => 1,
+            (false, true) => 2,
+        };
+        let binding = bindings.entry(name).or_insert((rank, *id));
+        if rank < binding.0 {
+            *binding = (rank, *id);
+        }
+    }
+    bindings
+        .into_iter()
+        .map(|(name, (_, id))| (name, id))
+        .collect()
+}
+
 /// The value of each file-level binding of a module with top-level await that is
 /// stored once. The declarator of such a module is a store in its async body
 /// (`perry_transform::async_module`), so the binding itself has no initializer.
@@ -564,19 +616,9 @@ pub(crate) fn emit_module_globals(
             _ => None,
         })
         .collect();
-    let logical_entry = super::entry_outline::logical_entry_stmts(hir);
-    // #10575: a CommonJS module's real top level is the `__perry_cjs_factory`
-    // function body, not `hir.init`. When that body was outlined (see
-    // `entry_outline::outline_cjs_factory_module`), its cross-chunk `var`s
-    // need exactly the same global promotion `hir.init`'s cross-chunk `let`s
-    // get. Empty when nothing was outlined from a function body, so this is a
-    // no-op for every module that isn't a large CJS bundle.
-    let logical_outlined_functions = super::entry_outline::logical_outlined_function_stmts(hir);
     let outlined_entry_globals = super::entry_outline::outlined_entry_global_let_ids(hir);
-    let mut init_lets: Vec<&perry_hir::Stmt> = Vec::new();
-    for stmt in logical_entry.into_iter().chain(logical_outlined_functions) {
-        collect_init_lets(std::slice::from_ref(stmt), &mut init_lets);
-    }
+    let init_lets = slot_declarations(hir);
+    let bindings = module_bindings(hir, &init_lets);
     // `Expr::New { class_name }` does not retain whether an unqualified name
     // came from the intrinsic or a same-named runtime binding. Mirror HIR's
     // `shadows_unqualified_global` categories here, plus the module-level HIR
@@ -657,7 +699,8 @@ pub(crate) fn emit_module_globals(
                 }
                 // Use external linkage for exported vars so other
                 // modules can reference them. Internal for the rest.
-                let is_exported = exported_var_names.contains(name);
+                let is_exported =
+                    exported_var_names.contains(name) && bindings.get(name.as_str()) == Some(id);
                 let global_name = format!("perry_global_{}__{}", module_prefix, id);
                 // Use the compile-time constant value if one was registered
                 // (e.g., __platform__, __plugins__). Otherwise default to 0.0.
@@ -1057,5 +1100,60 @@ mod tests {
             &[],
             &[],
         ));
+    }
+
+    /// The getter of an export reads the module's variable, whichever block
+    /// declares the same name for itself.
+    #[test]
+    fn an_export_reads_the_variable_of_the_module() {
+        let outer = "export const v = [1, 2, 3]; export let n = 1; n += 1; export var w = [4];";
+        let inner = "try { const v = [9]; let n = 5; n += 1; let w = [8, 8]; console.log(v, n, w); } catch {}\n\
+                     for (let v = 0, n = 2; v < n; v++) console.log(v);";
+        for source in [format!("{inner}\n{outer}"), format!("{outer}\n{inner}")] {
+            let ast = perry_parser::parse_typescript(&source, "exporter.ts").unwrap();
+            let hir = perry_hir::lower_module(&ast, "exporter.ts", "exporter.ts").unwrap();
+            let declarations = slot_declarations(&hir);
+            let bindings = module_bindings(&hir, &declarations);
+            let ir = crate::compile_module(
+                &hir,
+                crate::CompileOptions {
+                    emit_ir_only: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let ir = String::from_utf8(ir).unwrap();
+            for (name, elements) in [("v", Some(3)), ("n", None), ("w", Some(1))] {
+                let same_name: Vec<_> = declarations
+                    .iter()
+                    .filter_map(|s| match s {
+                        Stmt::Let {
+                            id, name: n, init, ..
+                        } if n == name => Some((*id, init)),
+                        _ => None,
+                    })
+                    .collect();
+                assert!(same_name.len() > 1, "{name}: {same_name:?}");
+                let id = bindings[name];
+                if let Some(elements) = elements {
+                    assert!(
+                        same_name.iter().any(|(other, init)| *other == id
+                            && matches!(init, Some(Expr::Array(items, _)) if items.len() == elements)),
+                        "{name} is {id} of {same_name:?}"
+                    );
+                }
+                let getter = crate::symbol_names::function("exporter_ts", name);
+                let body = ir
+                    .split("\ndefine ")
+                    .find(|f| f.contains(&format!("@{getter}(")))
+                    .unwrap_or_else(|| panic!("no getter {getter}"));
+                let body = body.split("\n}").next().unwrap();
+                let reads = |c: &str| body.contains(&format!("@perry_global_exporter_ts__{id}{c}"));
+                assert!(
+                    [",", "\n", " "].into_iter().any(reads),
+                    "{getter} does not read {id}:\n{body}"
+                );
+            }
+        }
     }
 }
