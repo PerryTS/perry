@@ -625,6 +625,10 @@ unsafe fn open_addon(
         .iter()
         .find(|own| own.library == handle)
         .map(|own| own.descriptor);
+    if known_descriptor.is_some() && matches!(registered, Ok(None)) {
+        // The reference of the first open keeps the library for good.
+        close_library(handle);
+    }
     drop(known);
     let entries = (|| {
         let legacy = registered?.or(known_descriptor);

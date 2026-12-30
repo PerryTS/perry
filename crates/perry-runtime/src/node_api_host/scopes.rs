@@ -34,10 +34,12 @@ fn release_on_owner(env: NapiEnv, reference: NapiRef, release: Release) -> NapiS
         reference: reference as usize,
         release,
     });
+    crate::event_pump::js_notify_main_thread();
     NapiStatus::Ok
 }
 
-/// What was left for an environment that lived at the address of this new one.
+/// Drop what is queued for `env`: when it ends, and again when a new one takes
+/// its address, as an addon thread may release after the end.
 pub(super) fn forget_foreign_releases(env: NapiEnv) {
     foreign_releases().retain(|entry| entry.env != env as usize);
 }

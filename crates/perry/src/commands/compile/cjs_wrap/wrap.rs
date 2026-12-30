@@ -82,6 +82,8 @@ fn resolved_native_addon(
 /// is the addon itself. The import of the package stays in the wrapper: it is
 /// what makes the collector check the approval and ship the file.
 fn required_package_addon(specifier: &str, source_path: &Path) -> Option<PathBuf> {
+    // `None` also when the original is approved: the entry of `@parcel/watcher`
+    // is JavaScript, never the addon itself.
     if is_watcher_facade(specifier, None)
         || perry_hir::is_node_builtin_module(specifier.strip_prefix("node:").unwrap_or(specifier))
         || perry_hir::is_bare_prefix_only_builtin(specifier)
