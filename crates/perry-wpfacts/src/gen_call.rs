@@ -1346,6 +1346,9 @@ impl<'a> Gen<'a> {
                 }
                 for (i, which) in [(2usize, 0u8), (3, 1)] {
                     if let Some(f) = arg(i) {
+                        if let Some(tm) = birth_tm {
+                            self.m.literal_accessors.insert((f, a, which == 1), tm);
+                        }
                         self.m.cons(
                             f,
                             Cons::Accessor {

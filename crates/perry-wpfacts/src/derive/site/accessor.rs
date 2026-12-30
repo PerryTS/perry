@@ -23,13 +23,31 @@ pub(in crate::derive) enum AccOne {
     Absent,
 }
 
+/// Holder `p` has its getter (its setter if `setter`) of `a` whenever a walk
+/// can pass `p`: a class body or an object literal defined it with the object
+/// (`Model::born_accessors`), or the private window of a constructor function
+/// did (`Model::filled_accessors`). One a later `Object.defineProperty` installs is
+/// absent until that call has run: a read before it goes on up the chain
+/// (10.1.8.1 step 2) and a store makes an own data property (10.1.9.2 step 2).
+/// Negative control (`PERRY_FACTS_SABOTAGE=accborn`): every one counts.
+fn accessor_present(m: &Model, p: Tok, a: Atom, setter: bool) -> bool {
+    if crate::provenance::env("PERRY_FACTS_SABOTAGE").as_deref() == Some("accborn") {
+        return true;
+    }
+    m.born_accessors.contains(&(p, a, setter))
+        || matches!(m.toks[p as usize], TokKind::Proto(tm)
+            if m.filled_accessors.contains(&(tm, a, setter)))
+}
+
 /// ACCSITE1 P2: the OrdinaryGet / OrdinarySet walk (ECMA-262 10.1.8.1,
 /// 10.1.9.2) of named key `a` from receiver `t`, when it ends at one
 /// accessor property. `t` must not own the key in any form (no field node
 /// with values, no computed store, no own accessor); each prototype on the
 /// way neither holds the key as data nor may gain it (computed store,
 /// writer escape, hard operation), and the chain cannot end at `null` before the
-/// holder. Every holder found names the same getter and setter lists.
+/// holder. Every holder found names the same getter and setter lists, and
+/// has the half the walk ends at before the walk can run
+/// (`accessor_present`).
 pub(in crate::derive) fn accessor_one(
     m: &Model,
     t: Tok,
@@ -97,6 +115,10 @@ pub(in crate::derive) fn accessor_one(
                 Some(acc) => {
                     if holds(p) {
                         return Err("data and accessor definitions of the key".into());
+                    }
+                    // A store that finds no setter ends at the getter's half.
+                    if !accessor_present(m, p, a, set && !acc.1.is_empty()) {
+                        return Err("the accessor may not be defined yet".into());
                     }
                     match found {
                         None => found = Some(acc),

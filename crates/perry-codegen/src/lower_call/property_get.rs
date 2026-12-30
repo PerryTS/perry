@@ -28,7 +28,9 @@ pub(crate) use dynamic_dispatch::{
     lower_function_spread_call, lower_value_spread_call, method_target_is_cased,
     try_lower_instance_method_spread_call,
 };
-pub(crate) use dynamic_dispatch::{try_lower_proven_method_call, witness_proven_method};
+pub(crate) use dynamic_dispatch::{
+    try_lower_proven_method_call, witness_method_body, witness_proven_method,
+};
 mod fetch_chain;
 mod helpers;
 mod imported_object;

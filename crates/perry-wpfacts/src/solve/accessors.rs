@@ -682,6 +682,7 @@ impl Model {
             let n = self.field_r(holder, key);
             self.enum_key_mark(n, holder, key);
         }
+        self.born_accessors.insert((holder, key, setter));
         let halves = self.accessors.entry((holder, key)).or_default();
         let side = if setter { &mut halves.1 } else { &mut halves.0 };
         if !side.contains(&f) {
@@ -743,6 +744,7 @@ impl Model {
     /// reached the holder hold it (`lookups_get`), as for one the solve
     /// installs (`accessor_installed`).
     pub(crate) fn declared_accessor(&mut self, holder: Tok, key: Atom, f: Tok, setter: bool) {
+        self.born_accessors.insert((holder, key, setter));
         let visits = self.visits_of_key(holder, key);
         self.lookups_get(&visits, key, f, setter);
     }

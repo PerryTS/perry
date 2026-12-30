@@ -101,32 +101,46 @@ pub(crate) fn namespace_callee(
     if dropped {
         return no("a source left a value out");
     }
+    match namespace_member_written(m, ns, &member) {
+        None => Some(IntrinsicCallee::Exact(name)),
+        Some(why) => no(why),
+    }
+}
+
+/// The member half of [`namespace_callee`]: why `ns.<member>` may not be the
+/// realm's function when the program reads it.
+pub(super) fn namespace_member_written(
+    m: &Model,
+    ns: crate::model::BuiltinNs,
+    member: &str,
+) -> Option<&'static str> {
+    let ns_tok = m.tok_index.get(&TokKind::Builtin(ns)).copied();
     // CLOSED-WORLD PREMISE: unknown code that holds the realm is the
     // runtime's natives, which replace no namespace member (R-GLOBAL step 3);
     // an unseen module may.
     // Interpreted code that may run replaces no member (R-INTERP-NS, owner
     // 2026-12-13: the runtime refuses it) but `console`'s (`console.log = f`,
     // CWN Q2): no solve sees that write.
-    if m.interp_reachable() && interp_patchable_host(ns, &member) {
-        return no("interpreted code may replace the member");
+    if m.interp_reachable() && interp_patchable_host(ns, member) {
+        return Some("interpreted code may replace the member");
     }
     if m.realm_held && m.unseen_module_runs {
-        return no("an unseen module holds the realm and may replace the member");
+        return Some("an unseen module holds the realm and may replace the member");
     }
-    if !crate::builtins::members::ns_declares(ns, &member) {
-        return no("not a member the realm declares on the namespace");
+    if !crate::builtins::members::ns_declares(ns, member) {
+        return Some("not a member the realm declares on the namespace");
     }
-    let a = m.atom_index.get(&member).copied();
+    let a = m.atom_index.get(member).copied();
     let written = |t: Tok| {
         m.native_writes.contains_key(&(t, None))
             || a.is_some_and(|a| m.native_writes.contains_key(&(t, Some(a))))
     };
     if written(TOP) {
-        return no("a write on an unknown receiver may reach the member");
+        return Some("a write on an unknown receiver may reach the member");
     }
     if let Some(t) = ns_tok {
         if written(t) {
-            return no("a write on the namespace may reach the member");
+            return Some("a write on the namespace may reach the member");
         }
         let empty = |n: Option<&NodeId>| {
             n.is_none_or(|&n| {
@@ -135,23 +149,23 @@ pub(crate) fn namespace_callee(
             })
         };
         if !empty(a.and_then(|a| m.fields.get(&(t, a)))) || !empty(m.field_any.get(&t)) {
-            return no("a store on the namespace may reach the member");
+            return Some("a store on the namespace may reach the member");
         }
     }
     // The member may be inherited (`TypeError.apply`): a constructor of the
     // chain that holds the key first answers the read (10.1.8.1).
     if a.is_some_and(|a| !crate::builtins::ns_chain_unstored(m, ns, a)) {
-        return no("a store on the namespace's chain may reach the member");
+        return Some("a store on the namespace's chain may reach the member");
     }
     for &(t, k) in m.native_writes.keys() {
         if t == TOP || !crate::builtins::global_object(m, t) {
             continue;
         }
         if k.is_none_or(|k| crate::builtins::ns_by_name(&m.atoms[k as usize]) == Some(ns)) {
-            return no("the global binding of the namespace may be replaced");
+            return Some("the global binding of the namespace may be replaced");
         }
     }
-    Some(IntrinsicCallee::Exact(name))
+    None
 }
 
 /// [`Verdict::NsExport`]: every receiver is a module namespace token of

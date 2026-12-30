@@ -2306,6 +2306,23 @@ pub struct Model {
     /// with the globals read in their window, as `settled_proto`.
     pub settled_static: FxHashMap<(TmplId, Atom), SettledWin>,
     pub settled_proto: FxHashMap<(TmplId, Atom), SettledWin>,
+    /// Rule R-PROTO-FILLED: the private windows of the program's constructor
+    /// functions (`gen::proto_filled`), and what they leave on the prototype
+    /// objects (`derive::proto_filled`, after the solve; nothing in the solve
+    /// reads them): keys, and accessor halves (setter?).
+    pub proto_windows: Vec<crate::r#gen::proto_filled::ProtoWindow>,
+    pub filled_keys: crate::pts::FxHashSet<(TmplId, Atom)>,
+    pub filled_accessors: crate::pts::FxHashSet<(TmplId, Atom, bool)>,
+    /// The functions no object is born with the prototype object of: a literal
+    /// took its place in the private window.
+    pub dead_protos: crate::pts::FxHashSet<TmplId>,
+    /// The accessor halves (holder, key, setter?) an object has before any
+    /// code can reach it: a class body's (15.7.14) and an object literal's
+    /// (13.2.5.5). `derive::accessor_one` asks for them; the solve does not.
+    pub born_accessors: crate::pts::FxHashSet<(Tok, Atom, bool)>,
+    /// A literal's accessor function at its install, with the literal's
+    /// template (`js_object_define_accessor` on the object it makes).
+    pub literal_accessors: FxHashMap<(NodeId, Atom, bool), TmplId>,
     /// RPG1b: the functions whose body runs at most once per evaluation of
     /// module `.0`, and only while it evaluates (`gen/once.rs`); `.1`: once
     /// with reload (the runtime's path registry may evaluate the module
