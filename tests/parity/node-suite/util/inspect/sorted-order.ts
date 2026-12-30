@@ -62,3 +62,8 @@ console.log(inspect({ a: replacesDefault, b: { x: 1, y: 2 }, c: 1 }), inspect({ 
 
 inspect.defaultOptions.sorted = true;
 console.log(inspect({ b: 1, a: 2 }));
+
+// An option getter that replaces the function of the defaults comes too late.
+inspect.defaultOptions.sorted = backwards;
+const late: any = { get breakLength() { return (inspect.defaultOptions.sorted = false), 80; } };
+console.log(inspect({ a: 1, b: 2 }, late), inspect({ b: 1, a: 2 }));
