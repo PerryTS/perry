@@ -22,8 +22,14 @@ const served = (servername: string) => new Promise<string>((done) => {
   });
 });
 console.log(await served("first.test"));
-try { second.context.contextId = first.context.contextId; } catch {}
-try { Object.defineProperty(second.context, "contextId", { value: first.context.contextId }); } catch {}
-try { delete second.context.contextId; } catch {}
-console.log(await served("second.test"), await served("first.test"));
+const id = { value: first.context.contextId };
+const changes = [
+  () => { second.context.contextId = id.value; },
+  () => Object.defineProperty(second.context, "contextId", id),
+  () => delete second.context.contextId,
+];
+for (const change of changes) {
+  try { change(); } catch {}
+  console.log(await served("second.test"), await served("first.test"));
+}
 server.close();
