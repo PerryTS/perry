@@ -1,4 +1,5 @@
 // sizes: 500 5000
+// operation: one date parsed, moved and written
 import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc.js";
 const N = Number(process.argv[2] ?? 1);

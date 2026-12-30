@@ -285,7 +285,7 @@ pub(super) fn cp_run_to_completion(mut command: Command, options: &CpRunOptions)
             let program = command.get_program().to_string_lossy();
             crate::agent_state::spawn::refuse_unclaimed_self(&program)
         })
-        .and_then(|()| command.spawn());
+        .and_then(|()| super::default_signals::spawn(&mut command));
     #[cfg(windows)]
     let launch = {
         let mut stdio = options.stdio[..3].to_vec();

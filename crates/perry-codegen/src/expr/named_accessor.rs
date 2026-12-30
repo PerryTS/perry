@@ -207,12 +207,8 @@ pub(super) fn emit(
     let (generic_body, chain) =
         crate::codegen::static_prototype::accessor_chain(ctx, &class, property, value.is_some())
             .expect("accessor holder candidate");
-    let slot = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
-    let global = format!(
-        "perry_accessor_candidate_{}__{slot}",
-        ctx.strings.module_prefix()
-    );
+    let slot = ctx.next_site();
+    let global = ctx.site_global("perry_accessor_candidate_", slot);
     let words: Vec<_> = chain
         .iter()
         .enumerate()

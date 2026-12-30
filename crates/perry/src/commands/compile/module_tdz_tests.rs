@@ -19,7 +19,7 @@ fn relaxed(program: &[(&str, &str, Option<&[&str]>)]) -> HashMap<String, (bool, 
             targets.map(|t| t.iter().map(PathBuf::from).collect::<Vec<_>>()),
         );
     }
-    relax(&mut modules, &edges);
+    relax(&Default::default(), &mut modules, &edges);
     let check = perry_hir::tdz_check::TDZ_CHECK;
     modules
         .iter()

@@ -568,13 +568,10 @@ pub(crate) fn lower_member_tail(
         }
         if let ast::Expr::Ident(obj_ident) = recv {
             let name = obj_ident.sym.as_ref();
-            let is_global_function_value = match &object_expr {
-                Expr::GlobalGet(0) => true,
-                Expr::PropertyGet {
-                    object, property, ..
-                } => matches!(object.as_ref(), Expr::GlobalGet(0)) && property == name,
-                _ => false,
-            };
+            // A receiver that lowered to the function's value is read: its
+            // `length` is configurable (20.2.4.1), so the program may have
+            // redefined or deleted it.
+            let is_global_function_value = matches!(&object_expr, Expr::GlobalGet(0));
             if let Some(len) = crate::analysis::builtin_global_function_length(name)
                 && !ctx.shadows_unqualified_global(name)
                 && is_global_function_value

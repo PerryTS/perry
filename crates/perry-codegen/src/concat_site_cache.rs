@@ -148,12 +148,7 @@ fn right_operand_proven_small(ctx: &FnCtx<'_>, right: &Expr) -> bool {
 }
 
 fn concat_site_global_name(ctx: &FnCtx<'_>, site_id: u32) -> String {
-    let prefix = ctx.strings.module_prefix();
-    if prefix.is_empty() {
-        format!("perry_concat_site_{site_id}")
-    } else {
-        format!("perry_concat_site_{prefix}__{site_id}")
-    }
+    ctx.site_global("perry_concat_site_", site_id)
 }
 
 /// If `left` is a string literal and `right` is proven small, emit the
@@ -176,8 +171,7 @@ pub(crate) fn try_lower_concat_site_cached(
         return Ok(None);
     }
 
-    let site_id = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
+    let site_id = ctx.next_site();
     let table_name = concat_site_global_name(ctx, site_id);
     // Both cached strings and their root registration belong to one agent.
     // A process-global hit can otherwise reuse a retired worker's heap, and

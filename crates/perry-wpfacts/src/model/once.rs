@@ -1,24 +1,24 @@
 //! Once-only sets of the solve in less than one full key per member: the
 //! solve files millions of members, and most of a member repeats another's.
 
-use super::{Atom, CallId, NodeId, Tok};
+use super::{CallId, Key, NodeId, Tok};
 use crate::pts::{FxHashMap, FxHashSet};
 use std::collections::hash_map::Entry;
 
-/// (a, b, c, atom): the members of one (a, b, c) differ in the atom, and
+/// (a, b, c, key): the members of one (a, b, c) differ in the key, and
 /// there are several, so each triple is kept once and numbered.
 #[derive(Default)]
-pub struct AtomsDone {
+pub struct KeysDone {
     group: FxHashMap<(u32, u32, u32), u32>,
-    done: FxHashSet<(u32, Atom)>,
+    done: FxHashSet<(u32, Key)>,
 }
 
-impl AtomsDone {
+impl KeysDone {
     /// Adds the member; false when it is there already.
-    pub fn insert(&mut self, (a, b, c, atom): (u32, u32, u32, Atom)) -> bool {
+    pub fn insert(&mut self, (a, b, c, key): (u32, u32, u32, Key)) -> bool {
         let next = self.group.len() as u32;
         let g = *self.group.entry((a, b, c)).or_insert(next);
-        self.done.insert((g, atom))
+        self.done.insert((g, key))
     }
 }
 
@@ -79,9 +79,14 @@ mod tests {
     }
 
     #[test]
-    fn atoms_done_answers_as_a_set_of_whole_members() {
-        let (mut done, mut whole) = (AtomsDone::default(), FxHashSet::default());
-        for m in members() {
+    fn keys_done_answers_as_a_set_of_whole_members() {
+        let (mut done, mut whole) = (KeysDone::default(), FxHashSet::default());
+        for (a, b, c, d) in members() {
+            let key = match d & 1 {
+                0 => Key::Named(d >> 1),
+                _ => Key::Any(d >> 1),
+            };
+            let m = (a, b, c, key);
             assert_eq!(done.insert(m), whole.insert(m), "{m:?}");
         }
         assert_eq!(done.done.len(), whole.len());

@@ -8,7 +8,7 @@
 //! CLI update manifest can never pass as a target manifest or the reverse.
 
 use anyhow::{Context, Result, bail};
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, VerifyingKey};
 use perry_codec::base64::Engine as _;
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -122,7 +122,7 @@ pub fn verify_cli_manifest(
     let public_key = decode_public_key(key_b64)?;
     let signature = decode_signature(&manifest.signature)?;
     public_key
-        .verify(&cli_manifest_signing_payload(manifest)?, &signature)
+        .verify_strict(&cli_manifest_signing_payload(manifest)?, &signature)
         .context("CLI update manifest signature verification failed")
 }
 
@@ -225,7 +225,7 @@ pub fn verify_target_manifest(
     let public_key = decode_public_key(key_b64)?;
     let signature = decode_signature(&manifest.signature)?;
     public_key
-        .verify(&target_manifest_signing_payload(manifest)?, &signature)
+        .verify_strict(&target_manifest_signing_payload(manifest)?, &signature)
         .context("target package manifest signature verification failed")
 }
 
@@ -292,6 +292,14 @@ mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
 
+    /// The neutral point as the key and as R.
+    fn low_order_key_and_signature() -> (String, String) {
+        let mut bytes = [0; 64];
+        bytes[0] = 1;
+        let base64 = perry_codec::base64::engine::general_purpose::STANDARD;
+        (base64.encode(&bytes[..32]), base64.encode(bytes))
+    }
+
     fn signed() -> (CliUpdateManifest, String) {
         let signing = SigningKey::from_bytes(&[7; 32]);
         let public = perry_codec::base64::engine::general_purpose::STANDARD
@@ -341,6 +349,17 @@ mod tests {
             verify_cli_manifest(&m, &m.platform, "10.0.0", &keys).is_err(),
             "downgrade is replay"
         );
+    }
+    #[test]
+    fn a_key_of_low_order_signs_no_manifest() {
+        let (mut m, _) = signed();
+        let (public, signature) = low_order_key_and_signature();
+        m.signature = signature.clone();
+        let keys = [("release-2026", public.as_str())];
+        assert!(verify_cli_manifest(&m, &m.platform, "1.0.0", &keys).is_err());
+        let (mut m, _) = signed_target();
+        m.signature = signature;
+        assert!(verify_target_manifest(&m, "wasm32-wasip1", "0.5.1700", &keys).is_err());
     }
     #[test]
     fn rejects_invalid_manifest_fields_and_keys() {

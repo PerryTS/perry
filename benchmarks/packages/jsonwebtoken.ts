@@ -1,4 +1,5 @@
 // sizes: 200 1200
+// operation: one token signed and verified
 import jwt from "jsonwebtoken";
 const N = Number(process.argv[2] ?? 1);
 let sum = 0;

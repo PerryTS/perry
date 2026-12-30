@@ -478,11 +478,14 @@ pub use iterator_record_cleanup::{js_array_record_abrupt, js_array_record_finish
 pub use iterator_step::{
     js_array_record_close, js_array_record_close_absent, js_array_record_enter,
     js_array_record_enter_counted, js_array_record_literal, js_array_record_literal_needs_iterator,
-    js_array_record_needs_iterator, js_array_record_stack_enter, js_iterator_next_method,
-    js_iterator_step, js_iterator_step_rest_to_array,
+    js_array_record_needs_iterator, js_array_record_stack_enter, js_array_walk_is_born,
+    js_iterator_next_method, js_iterator_step, js_iterator_step_rest_to_array,
 };
 
-pub(crate) use iterator_method::array_shape_iterator;
+pub(crate) use iterator_method::{
+    array_iteration_unwritten, array_shape_iterator, note_array_iteration_write,
+};
+pub(crate) use iterator_step::array_record_needs_iterator;
 #[cfg(test)]
 pub(crate) use iterator_step::js_array_record_iterator_at;
 #[cfg(test)]

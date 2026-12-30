@@ -15,7 +15,7 @@ pub extern "C" fn js_fs_to_unix_timestamp(time_value: f64) -> f64 {
         let number = js_value.as_number();
         if number.is_finite() {
             if number < 0.0 {
-                return crate::clock::wall_millis() / 1000.0;
+                return crate::clock::real_wall_millis() / 1000.0;
             }
             return number;
         }

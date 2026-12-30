@@ -52,6 +52,18 @@ pub fn program_providers<'a>(
     modules: impl IntoIterator<Item = &'a Module>,
     inputs: &ProviderInputs<'_>,
 ) -> ProviderSet {
+    join_providers(modules.into_iter().map(module_providers), inputs)
+}
+
+/// What one module adds to [`program_providers`]: it follows from the module
+/// alone, so the driver may ask for its modules in parallel.
+pub struct ModuleProviders(Walk);
+
+/// [`program_providers`] of the modules `found` is of, in any order.
+pub fn join_providers(
+    found: impl IntoIterator<Item = ModuleProviders>,
+    inputs: &ProviderInputs<'_>,
+) -> ProviderSet {
     let mut walk = Walk::default();
     for hook in inputs.entry_install_hooks {
         add_symbol(&mut walk.set, hook);
@@ -59,61 +71,10 @@ pub fn program_providers<'a>(
     if inputs.uses_crypto_builtins {
         walk.set.insert(CRYPTO);
     }
-    for module in modules {
-        walk.native_imports.clear();
-        for import in &module.imports {
-            if import.is_native {
-                walk.native_modules.insert(import.source.clone());
-                // A wrapper-served module the program imports is linked by
-                // the import-driven flip already; naming its binding keeps the
-                // set a superset of what that module's hand-lowered arms emit
-                // (`early_branches` `server.close`, the net socket ABI arms).
-                let bare = import
-                    .source
-                    .strip_prefix("node:")
-                    .unwrap_or(&import.source);
-                if let Some(key) = crate::ext_registry::wrapper_binding(bare) {
-                    walk.set.insert(OwnerKind::WellKnown(key));
-                }
-            }
-            for spec in &import.specifiers {
-                let local = match spec {
-                    perry_hir::ImportSpecifier::Named { imported, local } => {
-                        // An aliased built-in import (`import { WebSocket as
-                        // W }`) reaches the constructor arm under its original
-                        // name (`imported_class_original_names` in `lower_new`).
-                        hand_lowered(&mut walk.set, Surface::Global(imported));
-                        local
-                    }
-                    perry_hir::ImportSpecifier::Default { local }
-                    | perry_hir::ImportSpecifier::Namespace { local } => local,
-                };
-                if import.is_native {
-                    walk.native_imports
-                        .insert(local.clone(), import.source.clone());
-                }
-            }
-        }
-        // `export * as ns from "net"` materializes the namespace
-        // (`codegen/native_namespace_exports.rs`, dynamic-import entries).
-        for export in &module.exports {
-            if let perry_hir::Export::NamespaceReExport { source, .. } = export
-                && perry_hir::is_native_module_specifier(source)
-            {
-                walk.native_modules.insert(source.clone());
-                walk.materialized.insert(source.clone());
-            }
-        }
-        // A stream subclass's super() emits a stdlib call even when all
-        // uses of the instance are dynamic and there is no direct new.
-        if module
-            .classes
-            .iter()
-            .any(|class| class.web_stream_base().is_some())
-        {
-            walk.set.insert(STREAMS);
-        }
-        for_each_expr(module, &mut |expr| walk.visit(expr));
+    for ModuleProviders(of) in found {
+        walk.set.extend(of.set);
+        walk.native_modules.extend(of.native_modules);
+        walk.materialized.extend(of.materialized);
     }
     let Walk {
         mut set,
@@ -136,6 +97,64 @@ pub fn program_providers<'a>(
         hand_lowered(&mut set, Surface::Module(bare));
     }
     set
+}
+
+pub fn module_providers(module: &Module) -> ModuleProviders {
+    let mut walk = Walk::default();
+    for import in &module.imports {
+        if import.is_native {
+            walk.native_modules.insert(import.source.clone());
+            // A wrapper-served module the program imports is linked by
+            // the import-driven flip already; naming its binding keeps the
+            // set a superset of what that module's hand-lowered arms emit
+            // (`early_branches` `server.close`, the net socket ABI arms).
+            let bare = import
+                .source
+                .strip_prefix("node:")
+                .unwrap_or(&import.source);
+            if let Some(key) = crate::ext_registry::wrapper_binding(bare) {
+                walk.set.insert(OwnerKind::WellKnown(key));
+            }
+        }
+        for spec in &import.specifiers {
+            let local = match spec {
+                perry_hir::ImportSpecifier::Named { imported, local } => {
+                    // An aliased built-in import (`import { WebSocket as
+                    // W }`) reaches the constructor arm under its original
+                    // name (`imported_class_original_names` in `lower_new`).
+                    hand_lowered(&mut walk.set, Surface::Global(imported));
+                    local
+                }
+                perry_hir::ImportSpecifier::Default { local }
+                | perry_hir::ImportSpecifier::Namespace { local } => local,
+            };
+            if import.is_native {
+                walk.native_imports
+                    .insert(local.clone(), import.source.clone());
+            }
+        }
+    }
+    // `export * as ns from "net"` materializes the namespace
+    // (`codegen/native_namespace_exports.rs`, dynamic-import entries).
+    for export in &module.exports {
+        if let perry_hir::Export::NamespaceReExport { source, .. } = export
+            && perry_hir::is_native_module_specifier(source)
+        {
+            walk.native_modules.insert(source.clone());
+            walk.materialized.insert(source.clone());
+        }
+    }
+    // A stream subclass's super() emits a stdlib call even when all
+    // uses of the instance are dynamic and there is no direct new.
+    if module
+        .classes
+        .iter()
+        .any(|class| class.web_stream_base().is_some())
+    {
+        walk.set.insert(STREAMS);
+    }
+    for_each_expr(module, &mut |expr| walk.visit(expr));
+    ModuleProviders(walk)
 }
 
 #[derive(Default)]
@@ -386,6 +405,50 @@ fn hand_lowered_owner(surface: &Surface<'_>) -> Option<OwnerKind> {
 mod tests {
     use super::*;
     use perry_hir::Stmt;
+
+    #[test]
+    fn modules_join_in_any_order_and_keep_their_imports_apart() {
+        let read = |name: &str| {
+            Stmt::Expr(Expr::ExternFuncRef {
+                name: name.into(),
+                param_types: Vec::new(),
+                return_type: perry_hir::types::Type::Any,
+            })
+        };
+        let mut importer = Module::new("a.ts");
+        importer.imports.push(perry_hir::Import {
+            source: "net".into(),
+            specifiers: vec![perry_hir::ImportSpecifier::Default { local: "x".into() }],
+            is_native: true,
+            module_kind: perry_hir::ModuleKind::NativeCompiled,
+            resolved_path: None,
+            type_only: false,
+            runtime_erased: false,
+            is_dynamic: false,
+            is_deferred: false,
+            is_dynamic_target: false,
+            is_deferred_require: false,
+            is_adopted_require: false,
+        });
+        importer.init = vec![read("x")];
+        // The same name, not imported here.
+        let mut other = Module::new("b.ts");
+        other.init = vec![read("x")];
+        let modules = [importer, other];
+        let found = || modules.iter().map(module_providers);
+        assert_eq!(found().next().unwrap().0.materialized.len(), 1);
+        assert!(found().next_back().unwrap().0.materialized.is_empty());
+        let routing = NativeRouting::new([]);
+        let inputs = ProviderInputs {
+            routing: &routing,
+            entry_install_hooks: &[],
+            uses_crypto_builtins: true,
+        };
+        let joined = join_providers(found(), &inputs);
+        assert_eq!(joined, join_providers(found().rev(), &inputs));
+        assert_eq!(joined, program_providers(&modules, &inputs));
+        assert!(joined.contains(&CRYPTO));
+    }
 
     fn providers_of(exprs: Vec<Expr>) -> ProviderSet {
         let mut module = Module::new("providers_probe.ts");

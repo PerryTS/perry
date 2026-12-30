@@ -11,17 +11,17 @@ fn named_key(name: &[u8]) -> *const crate::string::StringHeader {
 }
 
 fn invalid_arg_type(name: &str, expected: &str, value: f64) -> ! {
-    let received = crate::fs::validate::describe_received(value);
-    let message =
-        format!("The \"{name}\" argument must be of type {expected}. Received {received}");
-    crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
+    crate::fs::validate::throw_received_type_error(
+        &format!("The \"{name}\" argument must be of type {expected}. Received "),
+        value,
+    )
 }
 
 fn invalid_super_prototype(value: f64) -> ! {
-    let received = crate::fs::validate::describe_received(value);
-    let message =
-        format!("The \"superCtor.prototype\" property must be of type object. Received {received}");
-    crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
+    crate::fs::validate::throw_received_type_error(
+        "The \"superCtor.prototype\" property must be of type object. Received ",
+        value,
+    )
 }
 
 fn is_nullish(value: f64) -> bool {

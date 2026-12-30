@@ -46,7 +46,7 @@ fn throw_bigint_range_error(message: &str) -> ! {
 
 /// Throw a `SyntaxError` with the given message. Never returns.
 #[cold]
-fn throw_bigint_syntax_error(message: &str) -> ! {
+fn throw_bigint_syntax_error(message: &[u8]) -> ! {
     let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
     crate::exception::throw_core(crate::error::CoreError::syntax_error(msg))
 }

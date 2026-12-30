@@ -115,9 +115,10 @@ pub(super) fn compilation_gc_effects(
     }
 }
 
-/// [`archive_key`], from an earlier build of this process while the archive has
-/// the same size and modification time.
-fn known_archive_key(path: &Path) -> Result<ArchiveKey> {
+/// [`archive_key`], read once per process while the archive has the same size and
+/// modification time. The link cache and the build cache name an archive by it
+/// too, so that a compile hashes each one once.
+pub(super) fn known_archive_key(path: &Path) -> Result<ArchiveKey> {
     static KNOWN: ByStamp<ArchiveKey> = ByStamp::new();
     let stamp = file_stamp(path);
     if let Some(key) = stamp.and_then(|stamp| KNOWN.get(path, stamp)) {
@@ -130,7 +131,21 @@ fn known_archive_key(path: &Path) -> Result<ArchiveKey> {
         }
         return Ok(key);
     }
-    let key = archive_key(path)?;
+    let text = super::kept_digests::kept(path, "digest", || {
+        archive_key(path).map(|key| format!("{} {} {}", key.size, key.sha256, key.name))
+    })?;
+    let kept = || {
+        let mut fields = text.splitn(3, ' ');
+        Some(ArchiveKey {
+            size: fields.next()?.parse().ok()?,
+            sha256: fields.next()?.to_string(),
+            name: fields.next()?.to_string(),
+        })
+    };
+    let key = match kept() {
+        Some(key) => key,
+        None => archive_key(path)?,
+    };
     if let Some(stamp) = stamp {
         KNOWN.put(path, stamp, key.clone());
     }

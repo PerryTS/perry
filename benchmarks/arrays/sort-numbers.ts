@@ -1,4 +1,5 @@
 // sizes: 500 3000
+// operation: one array of 1000 numbers sorted
 const N = Number(process.argv[2] ?? 1);
 let seed = 1;
 const base: number[] = [];

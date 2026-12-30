@@ -144,7 +144,7 @@ pub(crate) fn received_type_error(prefix: &str, value: f64) -> crate::error::Cor
     message.with_mut_ptr(crate::error::CoreError::type_error)
 }
 
-pub(crate) fn throw_received_type_error(prefix: &str, value: f64) -> ! {
+pub fn throw_received_type_error(prefix: &str, value: f64) -> ! {
     crate::exception::throw_core(received_type_error(prefix, value))
 }
 

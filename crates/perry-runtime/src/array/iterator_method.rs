@@ -1,6 +1,24 @@
 //! Array GetMethod from the same receiver/property shapes used by entry.
 use crate::object::ObjectHeader;
+use crate::registry_latch::RegistryLatch;
 use crate::value::{TAG_UNDEFINED, js_nanbox_get_pointer};
+
+/// Armed by the first write of the program that could change what iterating an
+/// ordinary array reads: `Array.prototype[Symbol.iterator]`, or `next` and
+/// `return` on the chain of `%ArrayIteratorPrototype%`. Process-wide, armed
+/// before the write lands (`builtin_proto::note_sealed_write`), never disarmed.
+static ARRAY_ITERATION_WRITTEN: RegistryLatch = RegistryLatch::new();
+
+pub(crate) fn note_array_iteration_write() {
+    ARRAY_ITERATION_WRITTEN.arm();
+}
+
+/// Are the three members the built-in ones, because no write ever reached one?
+/// `false` proves nothing.
+#[inline(always)]
+pub(crate) fn array_iteration_unwritten() -> bool {
+    !ARRAY_ITERATION_WRITTEN.is_armed()
+}
 
 /// A resolved property value or getter is consumed before the next reentry.
 /// No owner pointer or slot index survives a user call.
@@ -103,6 +121,9 @@ pub(crate) unsafe fn array_iterator_method(
         return IteratorMethod::Generic;
     }
     let own = super::array_property_bag_resolved(array);
+    if own.is_null() && array_iteration_unwritten() {
+        return IteratorMethod::Intrinsic;
+    }
     let slot = crate::object::runtime_layouts::ARRAY_PROTOTYPE_ITERATOR_SLOT;
     if !own.is_null() {
         let value = iterator_slot_value(own, slot);

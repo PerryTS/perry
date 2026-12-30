@@ -543,8 +543,9 @@ pub(crate) fn try_lower_proven_has_own_call(
         return Ok(None);
     }
     crate::facts_consumed::used();
-    if !pure_member_path(ctx, object) {
-        crate::expr::lower_expr(ctx, object)?;
+    if crate::verify_facts::enabled() || !pure_member_path(ctx, object) {
+        let function = crate::expr::lower_expr(ctx, object)?;
+        crate::verify_facts::builtin_method(ctx, &function, property);
     }
     let mut roots = crate::rooting::open_rooted_group(args.len());
     let mut idxs = Vec::with_capacity(args.len());
@@ -611,6 +612,7 @@ pub(crate) fn try_lower_proven_blob_method(
     }
     crate::facts_consumed::used();
     let receiver = super::lower_expr(ctx, object)?;
+    crate::verify_facts::builtin_method(ctx, &receiver, property);
     let value = ctx.block().call(result, body, &[(DOUBLE, &receiver)]);
     Ok(Some(if result == I64 {
         super::nanbox_pointer_inline(ctx.block(), &value)

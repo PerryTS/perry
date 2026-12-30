@@ -1,4 +1,5 @@
 // sizes: 1000 8000
+// operation: filter, map and reduce over 1000 objects
 const N = Number(process.argv[2] ?? 1);
 interface Item { id: number; price: number; tag: string }
 const items: Item[] = [];

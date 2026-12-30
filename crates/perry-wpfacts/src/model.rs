@@ -902,8 +902,13 @@ pub enum ArgumentPosition {
 pub enum ArgList {
     /// All actual positions in order. Only this form proves an end.
     Complete,
-    /// Spread operands or a positional projection, e.g. Function.apply.
+    /// Spread operands or a positional projection.
     Projected,
+    /// `args`, then the elements of the one `spread` node in index order:
+    /// CreateListFromArrayLike (ECMA-262 7.3.19) of `Function.prototype.apply`
+    /// (20.2.3.1) and of `Reflect.apply` / `Reflect.construct` (28.1.1,
+    /// 28.1.2), read by index (`Model::builtin_arg_at`).
+    Listed,
     /// A model describes some operands without specifying the whole list.
     Unstated,
 }
@@ -913,6 +918,8 @@ impl ArgList {
     /// leave the tail open, even when there is no explicit spread node.
     pub(crate) fn prepend(self, prefix: Self) -> Self {
         match (prefix, self) {
+            // The invocation arguments follow the list's elements.
+            (Self::Listed, Self::Complete) => Self::Projected,
             (Self::Complete, list) | (list, Self::Complete) => list,
             (Self::Unstated, _) | (_, Self::Unstated) => Self::Unstated,
             _ => Self::Projected,
@@ -929,6 +936,7 @@ pub struct CallSite {
     /// Spread argument arrays: their elements may land in any parameter.
     pub spread: Vec<NodeId>,
     /// Rule SPREAD-POS: the positional reads of the call's one last spread.
+    /// A builtin model reads them through `Model::builtin_arg_at`.
     pub spread_pos: Option<SpreadPosArgs>,
     /// No spread precedes `args[0]`: it is the call's first argument
     /// (`f(x, ...s)`). False where generation did not see the argument
@@ -1114,7 +1122,7 @@ pub use records::{
     Protocol, RunOwn, RunOwnSabotage, StoreName, StoreRelay, StoreSite, WK_HAS_INSTANCE,
     WK_TO_PRIMITIVE, WK_TO_STRING_TAG, WorkProfile,
 };
-pub(crate) use records::{OBJECT_TAG_KEYS, OBJKEY_PROBE};
+pub(crate) use records::{OBJECT_TAG_KEYS, OBJKEY_PROBE, OWN_TO_STRING_PROBE};
 mod cons;
 mod filed;
 mod id_set;
@@ -1793,6 +1801,11 @@ pub struct Model {
     pub(crate) objkey_watch: crate::pts::FxHashMap<Tok, Vec<(NodeId, Tok)>>,
     pub(crate) objkey_node: crate::pts::FxHashMap<NodeId, NodeId>,
     pub(crate) objkey_done: crate::pts::FxHashSet<(NodeId, Tok)>,
+    /// Rule R-DEFKEY-CONV (`Model::converted_define_key`): per key node of a
+    /// computed define, the node of its converted key; the (converted key,
+    /// resolve or reject function) pairs whose text it holds.
+    pub(crate) define_key_node: crate::pts::FxHashMap<NodeId, NodeId>,
+    pub(crate) define_key_texts: crate::pts::FxHashSet<(NodeId, Tok)>,
     pub(crate) regexp_pending: crate::pts::FxHashMap<Tok, Vec<(Tok, NodeId)>>,
     pub(crate) regexp_pending_recs: crate::pts::FxHashSet<Tok>,
     /// Rule M8: each regex literal template whose `source` is its pattern
@@ -1944,6 +1957,10 @@ pub struct Model {
     /// Wrong-fact control of rule R-KEY-CONCAT (`PERRY_FACTS_SABOTAGE=keyconcat`,
     /// verify-facts must stop): a key sum names only the key `"wrong-key"`.
     pub key_concat_sabotage: bool,
+    /// Controls of rule R-SUM-CONST-PART: `PERRY_FACTS_SABOTAGE=sumconst`
+    /// is the solver without the rule, `sumconst-drop` a wrong fact
+    /// (verify-facts must stop): the pair of constants names nothing.
+    pub sum_const_sabotage: Option<&'static str>,
     /// Negative control of rule SYMFOR-CALL (`PERRY_FACTS_SABOTAGE=symfor`):
     /// a call of the native `Symbol.for` returns any String, `undefined` or a
     /// Symbol of unknown identity, as every Symbol static did before.
@@ -2094,9 +2111,16 @@ pub struct Model {
     /// that may be a Number beside String constants reads under the site's
     /// shape (rule MIXED-KEY off).
     pub mixed_key_sabotage: bool,
+    /// Negative controls of rule R-KEY-UNION: 1
+    /// (`PERRY_FACTS_SABOTAGE=keyunion-each`): one key per solver entry; 2
+    /// (`keyunion-drop`): the union lacks its last entry.
+    pub key_union_sabotage: u8,
     /// Negative control (`PERRY_FACTS_SABOTAGE=keyobject`): an object key
     /// is the general key (rule R-KEY-OBJECT off).
     pub key_object_sabotage: bool,
+    /// Negative controls of rules R-DEFKEY-CONV and R-ANNEXB-CALLABLE
+    /// (`FactsConfig::sabotage` = `defkey-..`; 0: none).
+    pub define_key_sabotage: u8,
     /// Negative control (`PERRY_FACTS_SABOTAGE=accbfn`): `__defineGetter__`
     /// on a builtin function under a computed key installs an any-key
     /// accessor (rule ACC-KEY-BFN off).
@@ -3468,6 +3492,9 @@ pub struct Model {
     /// A call with spread arguments -> the call a builtin model reads
     /// (`Model::builtin_args_view`); a view maps to itself.
     pub spread_view: FxHashMap<CallId, CallId>,
+    /// `Model::builtin_arg_at`: the node of one argument position of a call
+    /// with a spread, by the call as it was made (not its view).
+    pub spread_arg_nodes: crate::pts::FxHashMap<(CallId, u32), NodeId>,
     pub spread_view_source: FxHashMap<CallId, CallId>,
     pub argument_projections: FxHashMap<(CallId, ArgumentPosition), NodeId>,
     pub argument_guards: std::collections::BTreeMap<(CallId, ArgumentPosition), Option<Vec<usize>>>,
@@ -3725,24 +3752,23 @@ pub struct Model {
     pub descs_done: crate::pts::FxHashSet<(Tok, Atom)>,
     /// The value, getter and setter nodes of (object, key).
     pub descs_read: crate::pts::FxHashMap<(Tok, Atom), [NodeId; 3]>,
-    /// FORIN1: (key node, stored value, constant) of a for-in keyed store
-    /// made per String constant of its key (`Cons::StoreKeyed`).
-    pub keyed_named: crate::pts::FxHashSet<(NodeId, NodeId, Atom)>,
+    /// FORIN1: (key node, rule, constant) of a for-in keyed store made per
+    /// String constant of its key (`Cons::StoreKeyed`).
+    pub keyed_named: crate::pts::FxHashSet<(NodeId, KeyedRule, Atom)>,
     /// FORIN1: (call, body token) -> (the shared run's call, its key node).
     pub for_in_named_call: crate::pts::FxHashMap<(CallId, Tok), (CallId, NodeId)>,
     /// (object node, body token, call) whose `ForInKeys` is attached.
     pub for_in_on: crate::pts::FxHashSet<(NodeId, Tok, CallId)>,
-    /// (key node, operand, kind) a keyed rule (`DefineKeyed`, `StoreKeyed`,
-    /// `AccessorKeyed`) has applied once.
-    pub keyed_done: crate::pts::FxHashSet<(NodeId, NodeId, u8)>,
+    /// (key node, rule) a keyed rule (`DefineKeyed`, `StoreKeyed`,
+    /// `AccessorKeyed`, `DeleteKeyed`) has applied once.
+    pub keyed_done: crate::pts::FxHashSet<(NodeId, KeyedRule)>,
     /// DEL-KEY: (key node, receiver node, constant) of a computed-key delete
     /// made by name per String constant of its key (`Cons::DeleteKeyed`).
     pub delete_keyed: crate::pts::FxHashSet<(NodeId, NodeId, Atom)>,
-    /// DEF-KEY: (key node, receiver or accessor node, constant, kind: 0 the
-    /// define, 2 / 3 the getter / setter install) of a computed-key define
-    /// made by name per String constant of its key (`Cons::DefineKeyed`,
+    /// DEF-KEY: (key node, rule, constant) of a computed-key define made by
+    /// name per String constant of its key (`Cons::DefineKeyed`,
     /// `Cons::AccessorKeyed`).
-    pub define_keyed: crate::pts::FxHashSet<(NodeId, NodeId, Atom, u8)>,
+    pub define_keyed: crate::pts::FxHashSet<(NodeId, KeyedRule, Atom)>,
     /// (key node, receiver node, value node, store site, index) a
     /// `StoreIndexed` store has been added for: `true` the index store,
     /// `false` the computed-key one. A shared body's replay has its own key
@@ -3759,13 +3785,14 @@ pub struct Model {
     /// (key node, receiver node, value node, store site, atom) a
     /// `StoreIndexed` named store has been added for, by a string constant
     /// of the key (`Node::strs`).
-    pub str_store_done: crate::pts::FxHashSet<(NodeId, NodeId, NodeId, SiteId, Atom)>,
-    /// (key node, holder, destination, entry) a rule-M3 `IdxKey` read has
-    /// been made for: one per string constant or known prefix of the key.
-    pub idx_atom_done: once::AtomsDone,
-    /// (key node, holder, call, entry) a rule-M3-CALL `IdxKeyCall` lookup
-    /// has been made for: one per string constant or known prefix of the key.
-    pub idx_call_atom_done: crate::pts::FxHashSet<(NodeId, Tok, CallId, Atom)>,
+    pub str_store_done: crate::pts::FxHashSet<(NodeId, NodeId, NodeId, SiteId, Key)>,
+    /// (key node, holder, destination, key) a rule-M3 `IdxKey` read has
+    /// been made for: one per string constant of the key and one per union
+    /// of its solver entries (`solve::strs::EntryKeys`).
+    pub idx_atom_done: once::KeysDone,
+    /// (key node, holder, call, key) a rule-M3-CALL `IdxKeyCall` lookup
+    /// has been made for, as `idx_atom_done`.
+    pub idx_call_atom_done: crate::pts::FxHashSet<(NodeId, Tok, CallId, Key)>,
     /// The interned string-constant sets (`StrSet`) and their index.
     pub str_sets: Vec<Box<[Atom]>>,
     pub str_set_index: crate::solve::strs::StrSetIndex,
@@ -3774,6 +3801,9 @@ pub struct Model {
     pub(crate) str_set_class: Vec<u8>,
     /// What the `+` rules made of large sets (`strs::SumMemo`).
     pub(crate) sum_memo: crate::solve::strs::SumMemo,
+    /// Per string set (`STRS_RUN` off) used as a computed key: the keys its
+    /// entries name (`Model::strs_keys`). A set never changes.
+    pub(crate) strs_keys: crate::pts::FxHashMap<StrSet, crate::solve::strs::EntryKeysRef>,
     /// One source node per string literal atom (`Gen::str_literal`).
     pub str_literals: crate::pts::FxHashMap<Atom, NodeId>,
     /// For-in bodies that define a property under their key.

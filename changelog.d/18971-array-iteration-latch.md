@@ -1,0 +1,1 @@
+Iterating an array checks one latch, armed by any write that can reach array iteration, instead of proving three built-in members for each array: `const [a, b] = pair` takes 74 % fewer instructions, a loop over `Object.entries` 53 % fewer.

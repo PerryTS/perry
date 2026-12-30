@@ -1,4 +1,5 @@
 // sizes: 200 1200
+// operation: one queue of 1000 numbers filled and emptied
 // A FIFO queue: push at the end, shift at the front.
 const N = Number(process.argv[2] ?? 1);
 let sum = 0;

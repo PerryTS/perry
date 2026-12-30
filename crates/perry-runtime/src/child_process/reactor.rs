@@ -297,7 +297,7 @@ fn cp_init_async_resources(
     crate::async_hook_slots::AsyncResourceIds,
     [crate::async_hook_slots::AsyncResourceIds; 3],
 ) {
-    // An `init` hook is user code and can collect: the pipe objects are
+    // Each `init_resource` can allocate and collect: the pipe objects are
     // rooted across each resource's init and read back for the next one.
     let scope = crate::gc::RuntimeHandleScope::new();
     let stdio = [stdin_obj, Some(stdout_obj), Some(stderr_obj)]
@@ -1252,7 +1252,7 @@ pub extern "C" fn js_child_process_spawn_streams(cmd_ptr: i64, args: f64, option
             let launch = crate::agent_state::spawn::refuse_unclaimed_self(
                 &command.get_program().to_string_lossy(),
             )
-            .and_then(|()| command.spawn());
+            .and_then(|()| super::default_signals::spawn(&mut command));
             #[cfg(windows)]
             let launch = super::windows_child::spawn(
                 &mut command,

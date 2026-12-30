@@ -106,11 +106,12 @@ pub(super) fn fix_imported_enums(
             module_enums.insert(path.clone(), imported_enums_for_module);
         }
     }
-    for (path, imported_enums_for_module) in &module_enums {
-        if let Some(hir_module) = ctx.native_modules.get_mut(path) {
-            perry_hir::fix_imported_enums(hir_module, imported_enums_for_module);
-        }
-    }
+    ctx.module_pool
+        .edit(&mut ctx.native_modules, |path, module| {
+            if let Some(imported_enums) = module_enums.get(path) {
+                perry_hir::fix_imported_enums(module, imported_enums);
+            }
+        });
     // #10421: an `E.Function` read reaches the `Function` constructor
     // unless `E` is an enum, and `globalThis[k]` unless `k` is a symbol; the
     // pre-scan deferred the imported ones.
@@ -320,9 +321,10 @@ pub(super) fn resolve_imported_type_aliases(ctx: &mut CompilationContext) {
         }
     }
 
-    for (path, table) in &tables {
-        if let Some(hir_module) = ctx.native_modules.get_mut(path) {
-            perry_hir::resolve_type_aliases_in_module(hir_module, table);
-        }
-    }
+    ctx.module_pool
+        .edit(&mut ctx.native_modules, |path, module| {
+            if let Some(table) = tables.get(path) {
+                perry_hir::resolve_type_aliases_in_module(module, table);
+            }
+        });
 }

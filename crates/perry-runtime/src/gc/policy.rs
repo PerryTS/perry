@@ -221,6 +221,11 @@ pub(crate) use safepoint::{
 #[cfg(feature = "external-gc")]
 pub(in crate::gc) use safepoint::host_precise_safepoint_allowed;
 
+mod hook_window;
+pub(crate) use hook_window::HookWindow;
+#[cfg(feature = "external-gc")]
+pub(in crate::gc) use hook_window::run_request_owed_to_safepoint;
+
 mod suppress;
 #[cfg(test)]
 pub(crate) use suppress::window_exit_probe;
@@ -676,7 +681,11 @@ pub(super) fn flush_deferred_gc_request() {
         let _ = take_deferred_gc_request();
         return;
     }
-    match take_deferred_gc_request() {
+    run_gc_request(take_deferred_gc_request());
+}
+
+fn run_gc_request(request: DeferredGcRequest) {
+    match request {
         DeferredGcRequest::None => {}
         DeferredGcRequest::CheckTrigger => gc_check_trigger(),
         DeferredGcRequest::DirectMinor => {

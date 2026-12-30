@@ -1,0 +1,1 @@
+`perry compile` no longer aborts now and then at its very end with "memory allocation of 48 bytes failed": it waits for the threads that generate code, and its allocator works until the process is gone.

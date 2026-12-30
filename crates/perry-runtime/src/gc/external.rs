@@ -209,10 +209,12 @@ pub(super) fn host_precise_safepoint() -> bool {
     if !super::policy::host_precise_safepoint_allowed() {
         return false;
     }
+    let collected = super::policy::run_request_owed_to_safepoint();
     // Native drops the host finalizer deferred run here, outside every
     // no-collect region. With external bytes installed, service() below
-    // clears the pending word the finalizer armed; a remainder keeps it armed.
-    if crate::native_handle::drain_deferred_releases()
+    // clears the pending word the finalizer or a hook window armed; a
+    // remainder keeps it armed.
+    if (crate::native_handle::drain_deferred_releases() || collected)
         && !crate::native_handle::deferred_releases_pending()
         && !external_bytes::is_installed()
     {

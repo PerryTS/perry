@@ -66,6 +66,7 @@ pub(crate) fn try_lower_certified_map(
     debug_assert!(flags & SITE_MAP != 0 && ctx.wpfacts.native_member_calls.contains(byte_offset));
     let operands: Vec<_> = std::iter::once(object.as_ref()).chain(args).collect();
     rooting::with_operands_rooted(ctx, &operands, |ctx, vals| {
+        crate::verify_facts::builtin_method(ctx, &vals[0], property);
         let blk = ctx.block();
         let map = unbox_to_i64(blk, &vals[0]);
         // `SITE_MAP`: every receiver value is a realm-born Map.

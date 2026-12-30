@@ -1,4 +1,5 @@
 // sizes: 500 5000
+// operation: one date parsed, moved and written
 import { parseISO, addDays, addMonths, format } from "date-fns";
 const N = Number(process.argv[2] ?? 1);
 let sum = 0;

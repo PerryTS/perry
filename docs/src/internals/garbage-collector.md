@@ -28,6 +28,11 @@ New objects enter nursery blocks of one aligned region (2 MiB on Linux, 1 MiB el
 3. **Full mark-sweep.** Traces both generations. Reached through major pacing, critical memory
    pressure, `gc()`, or `PERRY_GEN_GC=0`.
 
+**No collection runs inside a lifecycle hook** (`async_hooks.createHook`, `v8.promiseHooks`). The
+runtime emits a hook from the middle of its own work, so the hook runs in a `HookWindow`
+(`gc/policy/hook_window.rs`). A request made inside it, `gc()` included, is owed to the next precise
+safepoint. What one hook call allocates therefore stays until that call returns.
+
 ## Aging and promotion {#aging-promotion-and-where-an-object-is-born}
 
 The copying minor stores an exact age in the header. How many survivals promote an object is

@@ -1,4 +1,5 @@
 // sizes: 32 512
+// operation: 1 MB of a file copied with streams
 import { createReadStream, createWriteStream, appendFileSync, writeFileSync, statSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 const N = Number(process.argv[2] ?? 1);

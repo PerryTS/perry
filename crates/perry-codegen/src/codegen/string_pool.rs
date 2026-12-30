@@ -145,8 +145,7 @@ pub(crate) fn class_keys_cell_in<'a>(ir: &'a str, global: &str) -> Option<&'a st
 
 mod image_handles;
 use image_handles::{
-    add_mutable_string_handle, emit_prepare_agent_strings, emit_runtime_boxed_image_handle,
-    target_uses_runtime_boxed_images,
+    emit_prepare_agent_strings, emit_runtime_boxed_image_handle, target_uses_runtime_boxed_images,
 };
 #[cfg(test)]
 #[path = "string_pool/image_handles_tests.rs"]
@@ -353,7 +352,10 @@ pub(super) fn emit_string_pool(
         }
         if let Some(literal) = &image {
             if runtime_boxed_images {
-                add_mutable_string_handle(llmod, entry, agent_strings_tls);
+                // One word for every agent, so no thread-local slot: the
+                // literal lies in the image. The first agent that prepares
+                // the pool stores it (`emit_prepare_agent_strings`).
+                llmod.add_internal_global(&entry.handle_global, DOUBLE, "0.0");
                 continue;
             }
             let init = format!(
@@ -618,6 +620,7 @@ pub(super) fn emit_string_pool(
         module_prefix,
         true,
         agent_strings_tls,
+        runtime_boxed_images,
         &string_chunks,
     );
 
