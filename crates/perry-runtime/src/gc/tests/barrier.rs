@@ -5,30 +5,6 @@ use crate::closure::js_closure_alloc;
 
 mod incremental_barrier;
 
-unsafe fn field_index_not_on_last_page(fields: *mut u64, field_count: u32) -> usize {
-    assert!(field_count > 1);
-    let last_page =
-        crate::arena::generation_page_for_addr(fields.add(field_count as usize - 1) as usize);
-    for i in 0..field_count as usize {
-        if crate::arena::generation_page_for_addr(fields.add(i) as usize) != last_page {
-            return i;
-        }
-    }
-    panic!("test object did not span multiple field pages");
-}
-
-unsafe fn field_indices_on_distinct_pages(fields: *mut u64, field_count: u32) -> (usize, usize) {
-    assert!(field_count > 1);
-    let first = field_index_not_on_last_page(fields, field_count);
-    let first_page = crate::arena::generation_page_for_addr(fields.add(first) as usize);
-    for i in 0..field_count as usize {
-        if crate::arena::generation_page_for_addr(fields.add(i) as usize) != first_page {
-            return (first, i);
-        }
-    }
-    panic!("test object did not span two field pages");
-}
-
 fn remembered_maintenance_entry_count() -> usize {
     let external_dirty =
         EXTERNAL_DIRTY_SLOT_PAGES.with(|s| s.borrow().values().map(Vec::len).sum::<usize>());

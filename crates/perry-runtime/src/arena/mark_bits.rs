@@ -203,14 +203,6 @@ impl MarkBits {
         *(self.extent as *const u64).add(FACTS_WORD) & FACT_PER_OBJECT_SWEEP != 0
     }
 
-    /// Number of marked objects (tests).
-    #[cfg(test)]
-    pub(crate) unsafe fn count(self) -> usize {
-        (0..DATA_WORDS)
-            .map(|w| (*self.data_words().add(w)).count_ones() as usize)
-            .sum()
-    }
-
     #[cfg(test)]
     #[inline(always)]
     fn index(self, header: usize) -> (*mut u64, u64) {

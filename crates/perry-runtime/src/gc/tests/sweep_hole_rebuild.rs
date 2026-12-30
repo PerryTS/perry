@@ -31,7 +31,6 @@ struct Planted {
     /// Every planted user pointer except the hole, rooted.
     _roots: Vec<Box<u64>>,
     hole_user: usize,
-    hole_size: usize,
 }
 
 /// Allocate 4.5 blocks of 64-byte old strings, root all of them, and turn one
@@ -74,7 +73,6 @@ unsafe fn plant() -> Planted {
     Planted {
         _roots: roots,
         hole_user,
-        hole_size,
     }
 }
 

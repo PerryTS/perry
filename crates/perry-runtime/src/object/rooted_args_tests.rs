@@ -284,9 +284,9 @@ fn a_throw_out_of_a_body_drops_its_roots() {
 #[test]
 fn the_view_indexes_its_own_roots() {
     let scope = RuntimeHandleScope::new();
-    scope.root_nanbox_f64(99.0);
+    let _before = scope.root_nanbox_f64(99.0);
     let args = scope.root_args(&[1.0, 2.0, 3.0]);
-    scope.root_nanbox_f64(98.0);
+    let _after = scope.root_nanbox_f64(98.0);
     assert_eq!((args.len(), args.get(2), args.get(3)), (3, Some(3.0), None));
     assert_eq!(args.at(3).to_bits(), crate::value::TAG_UNDEFINED);
     assert_eq!(args.tail(1).to_vec(), [2.0, 3.0]);
