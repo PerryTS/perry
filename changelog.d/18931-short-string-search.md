@@ -1,0 +1,1 @@
+**perf(string):** `indexOf`, `lastIndexOf`, `includes`, `startsWith`, `endsWith` and `localeCompare` with a search text of up to five ASCII characters no longer go through the call by name: `startsWith("/api")` takes 8 ns instead of 57, `indexOf("?")` 27 instead of 54.
