@@ -1790,7 +1790,7 @@ impl KeyOptions {
         {
             return Err(INVALID_SALT_LEN);
         }
-        let most = longest_salt(alg, key).ok_or(key_material::TOO_LARGE_FOR_KEY)?;
+        let most = longest_salt(alg, key).ok_or(super::key_material::TOO_LARGE_FOR_KEY)?;
         let length = match self.salt_len {
             None | Some(SALT_LEN_AUTO | SALT_LEN_MAX) => most,
             Some(SALT_LEN_DIGEST) => alg.output_len(),
@@ -1798,7 +1798,7 @@ impl KeyOptions {
             Some(length) => length as usize,
         };
         if length > most {
-            return Err(key_material::TOO_LARGE_FOR_KEY);
+            return Err(super::key_material::TOO_LARGE_FOR_KEY);
         }
         Ok(length)
     }
