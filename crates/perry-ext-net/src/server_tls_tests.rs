@@ -824,8 +824,15 @@ fn a_key_cert_and_a_named_context_follow_the_version_and_not_the_ciphers() {
 
         let accepted = tls.accepted();
         accepted.asked(Some("localhost"), &asking);
+        // `ALPNCallback` calls `setKeyCert`: before the answer in TLS 1.3 only.
+        let answer = || accepted.answer(Some(tls.selected(1, || options(&[])).unwrap()));
+        if !asking.tls13() {
+            answer();
+        }
         accepted.set_key_cert(api()).unwrap();
-        accepted.answer(Some(tls.selected(1, || options(&[])).unwrap()));
+        if asking.tls13() {
+            answer();
+        }
         let connection = (accepted.config(), accepted.clone());
         handshake(connection, &client, "localhost").unwrap();
         assert_eq!(accepted.certificate(), der(served));
