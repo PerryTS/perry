@@ -1571,23 +1571,25 @@ pub fn compile_units_to_object(units: &[String], target_triple: Option<&str>) ->
             .collect();
         let next = std::sync::atomic::AtomicUsize::new(0);
         let store = crate::unit_cache::current();
-        std::thread::scope(|scope| {
+        crate::workers::scope(|threads| {
             for _ in 0..jobs {
-                scope.spawn(|| {
-                    let _store = crate::unit_cache::enter(store.clone());
-                    loop {
-                        let i = next.fetch_add(1, Ordering::Relaxed);
-                        if i >= units.len() {
-                            break;
+                threads
+                    .spawn(std::thread::Builder::new(), || {
+                        let _store = crate::unit_cache::enter(store.clone());
+                        loop {
+                            let i = next.fetch_add(1, Ordering::Relaxed);
+                            if i >= units.len() {
+                                break;
+                            }
+                            let out = compile_ll_to_object_with_native_roots(
+                                &units[i],
+                                target_triple,
+                                native_roots,
+                            );
+                            *slots[i].lock().expect("codegen-unit slot poisoned") = Some(out);
                         }
-                        let out = compile_ll_to_object_with_native_roots(
-                            &units[i],
-                            target_triple,
-                            native_roots,
-                        );
-                        *slots[i].lock().expect("codegen-unit slot poisoned") = Some(out);
-                    }
-                });
+                    })
+                    .expect("spawn unit worker");
             }
         });
         for (i, slot) in slots.into_iter().enumerate() {
@@ -1624,26 +1626,28 @@ pub(crate) fn compile_streamed_units_to_object(
     let receiver = std::sync::Arc::new(std::sync::Mutex::new(receiver));
     let (results, completed) = std::sync::mpsc::channel();
     let store = crate::unit_cache::current();
-    std::thread::scope(|scope| {
+    crate::workers::scope(|threads| {
         for _ in 0..jobs {
             let receiver = std::sync::Arc::clone(&receiver);
             let results = results.clone();
             let store = store.clone();
-            scope.spawn(move || {
-                let _store = crate::unit_cache::enter(store);
-                loop {
-                    let Ok((index, text)) =
-                        receiver.lock().expect("text unit queue poisoned").recv()
-                    else {
-                        break;
-                    };
-                    let result =
-                        compile_owned_ll_with_native_roots(text, target_triple, native_roots);
-                    if results.send((index, result)).is_err() {
-                        break;
+            threads
+                .spawn(std::thread::Builder::new(), move || {
+                    let _store = crate::unit_cache::enter(store);
+                    loop {
+                        let Ok((index, text)) =
+                            receiver.lock().expect("text unit queue poisoned").recv()
+                        else {
+                            break;
+                        };
+                        let result =
+                            compile_owned_ll_with_native_roots(text, target_triple, native_roots);
+                        if results.send((index, result)).is_err() {
+                            break;
+                        }
                     }
-                }
-            });
+                })
+                .expect("spawn unit worker");
         }
         // Workers own the receiving end. If they unwind, a producer blocked
         // on the bounded queue wakes instead of retaining its own receiver.

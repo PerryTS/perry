@@ -63,14 +63,14 @@ pub(crate) fn collect_modules_with_sources(
     };
     let prefetch = SourcePrefetch::default();
     let stack_bytes = crate::compiler_stack_bytes();
-    std::thread::scope(|scope| {
+    perry_codegen::workers::scope(|threads| {
         for index in 0..workers {
             // A worker that fails to start only means less look-ahead: the
             // walk prepares any module no worker has.
-            let _ = std::thread::Builder::new()
+            let thread = std::thread::Builder::new()
                 .name(format!("perry-source-prep-{index}"))
-                .stack_size(stack_bytes)
-                .spawn_scoped(scope, || prefetch.work(&settings));
+                .stack_size(stack_bytes);
+            let _ = threads.spawn(thread, || prefetch.work(&settings));
         }
         let result = walk_modules(
             entry_path,
