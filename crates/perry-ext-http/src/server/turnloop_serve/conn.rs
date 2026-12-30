@@ -53,7 +53,9 @@ mod body_delivery;
 mod writes;
 use body_delivery::{INCOMING_KEY, release_input, set_reading, settle_input, settle_turn};
 pub(crate) use body_delivery::{flush_bodies, flush_body_of, resume_body};
-use writes::{call_on_next_tick, write_raw, write_raw_notified, write_two, write_two_notified};
+use writes::{
+    call_on_next_tick, end_of_body, write_raw, write_raw_notified, write_two, write_two_notified,
+};
 
 #[cfg(test)]
 #[path = "body_feed_tests.rs"]
@@ -1697,10 +1699,12 @@ pub(crate) fn send_body_notified(
 }
 
 /// A streaming `res.end()`: close the body framing and finish the exchange.
-/// The callback contract is that of [`send_response_notified`].
+/// The callback contract is that of [`send_response_notified`]. `last` is the
+/// last chunk of a chunked body, sent in one write with the end marker.
 pub(crate) fn finish_body_notified(
     conn_id: &RootedSocket,
     seq: u64,
+    last: &[u8],
     trailers: &[(String, String)],
     notify: Option<&mut dyn FnMut() -> f64>,
 ) -> bool {
@@ -1709,19 +1713,7 @@ pub(crate) fn finish_body_notified(
             return None;
         }
         let active = c.active.as_mut().expect("an active request");
-        // An unsent head goes out in front of the terminator.
-        let mut out = std::mem::take(&mut active.pending_head);
-        if let Some(encoder) = active.encoder.as_mut() {
-            let headers: Vec<http1::Header> = trailers
-                .iter()
-                .map(|(name, value)| http1::Header {
-                    name: name.clone(),
-                    value: latin1::encode_field(value),
-                })
-                .collect();
-            let _ = encoder.finish(&headers, &mut out);
-        }
-        Some((out, active.framing))
+        Some((end_of_body(active, last, trailers), active.framing))
     });
     let Some(Some((out, framing))) = framed else {
         return false;
