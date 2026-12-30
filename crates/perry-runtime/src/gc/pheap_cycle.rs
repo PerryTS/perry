@@ -376,17 +376,16 @@ pub(super) fn young_roots(valid_ptrs: &super::mark::ValidPointerSet) {
     let mut reached: Vec<*mut GcHeader> = Vec::new();
     // Read once for every remembered parent (see `mark::TraceFacts`).
     let facts = super::mark::TraceFacts::read();
-    crate::pheap::for_each_remembered(&mut |parent, lo, hi| unsafe {
-        if skip_all || (skip_large && lo != 0) {
+    crate::pheap::for_each_remembered(&mut |parent, due| unsafe {
+        if skip_all || (skip_large && due.lo != 0) {
             return;
         }
         let header = parent as *mut GcHeader;
-        // The mark loop reads the slots in `[lo, hi)` only (a large run: one
-        // range of dirty pages per call) and lists the parent itself; where
-        // it does not answer for the slots, the second walk does, over the
-        // same range.
-        if !super::mark::trace_remembered_parent(&facts, header, valid_ptrs, &mut reached, lo, hi) {
-            keep_young_children(header, lo, hi);
+        // The mark loop reads the slots `due` names only (a large run: those
+        // of one page per call) and lists the parent itself; where it does
+        // not answer for the slots, the second walk does, over the same ones.
+        if !super::mark::trace_remembered_parent(&facts, header, valid_ptrs, &mut reached, due) {
+            due.for_each_range(&mut |lo, hi| keep_young_children(header, lo, hi));
         }
     });
     for header in reached {

@@ -56,7 +56,7 @@
     "crates/perry-runtime/src/arena/region.rs": "c9a30fd64bde7eada90df893f8db12ad439f7b8700887a530e810c067ad577cd",
     "crates/perry-runtime/src/arena/block.rs": "149d644aad0669e81f3ec6665775e5cf66a1435782a3fe3501c662327484daf4",
     "crates/perry-runtime/src/arena/young_large.rs": "1033a7fb59282adebbccce524b038d191565d29b7fb3b7adc445879db2278753",
-    "crates/perry-runtime/src/pheap/mod.rs": "50685b338bbbda0aa857713955d6f585353b2cd094df118e5e8a30befe4d0fa3"
+    "crates/perry-runtime/src/pheap/mod.rs": "a17641de0dcc39e9cf2744a3de4c9de91df55a56e7481558d26aea66ddeb4f95"
    }
   },
   {

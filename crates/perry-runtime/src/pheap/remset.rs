@@ -3,14 +3,21 @@
 //!
 //! One list entry per parent (deduplicated by the `REMEMBERED` header flag);
 //! a remembered small cell is rescanned whole. A large run also keeps one
-//! dirty bit per page of the run, in the run itself (`large::dirty_words`),
-//! so a young collection rescans only the pages that took a store, whatever
-//! the size of the run. A reference slot of a large cell that lies outside
-//! its run (a shape record's word) has no page: it is rescanned whenever the
-//! parent is listed.
+//! bit per 8-byte slot, in the run itself (`large::slot_words`), so a young
+//! collection reads only the slots that took a store, whatever the size of
+//! the run. One dirty bit per page (`large::dirty_words`) says which pages
+//! have a slot bit set: the collection finds them without passing over the
+//! others. A reference slot of a large cell that lies outside its run (a shape
+//! record's word) has no bit: it is rescanned whenever the parent is listed.
+//!
+//! THE INVARIANT of the bits: in a listed run a slot word of a clean page is
+//! zero. The first listing of a run zeroes all its slot words, once in the
+//! run's life; whoever clears a dirty bit zeroes the page's words with it. So
+//! a store sets its bit with one OR, and only a word that was zero asks for
+//! the dirty bit.
 
 use super::classes::PAGE;
-use super::large::{dirty_words, run_pages};
+use super::large::{LARGE_HDR, SLOT_WORDS, dirty_words, run_pages, slot_words, slots_started};
 use super::{
     GC_FLAG_ARENA, GC_FLAG_TENURED, REMEMBERED, flags_of, heap, is_young_cell, large_run_of,
 };
@@ -28,21 +35,99 @@ pub(super) fn is_dirty(run: usize, page: usize) -> bool {
     unsafe { *words.add(page / 64) >> (page % 64) & 1 != 0 }
 }
 
+/// The slot word that holds the bit of the 8 bytes at `run + at`, and the bit.
+/// A slot belongs to the 8 bytes its address lies in (wasm32 has 4-byte ones).
+#[inline(always)]
+fn slot_bit(run: usize, at: usize) -> (*mut u64, u64) {
+    (slot_words(run).wrapping_add(at / 512), 1 << (at / 8 % 64))
+}
+
+/// Is `slot`, in page `page` of `run`, due for the next young collection?
+#[inline]
+pub(super) fn is_due(run: usize, page: usize, slot: usize) -> bool {
+    let (word, bit) = slot_bit(run, slot - run);
+    is_dirty(run, page) && unsafe { *word } & bit != 0
+}
+
 /// Does the next young collection read `slot` of the old cell or malloc
 /// object `parent`? (`PHEAP_VERIFY`)
 pub fn reads_slot(parent: *mut u8, slot: usize) -> bool {
     let listed = unsafe { *flags_of(parent) } & REMEMBERED != 0;
     listed
         && large_run_of(parent)
-            .and_then(|run| dirty_page(run, slot).map(|page| is_dirty(run, page)))
+            .and_then(|run| dirty_page(run, slot).map(|page| is_due(run, page, slot)))
             .unwrap_or(true)
+}
+
+/// The bits `bits` of one slot word, the one of the slot at `run + at`, are
+/// due. The run is listed or about to be, and its slot words are started.
+#[inline(always)]
+unsafe fn mark_due(run: usize, at: usize, bits: u64) {
+    unsafe {
+        let word = slot_bit(run, at).0;
+        let was = *word;
+        *word = was | bits;
+        if was == 0 {
+            mark_dirty(run, at / PAGE);
+        }
+    }
+}
+
+#[inline(never)]
+unsafe fn mark_dirty(run: usize, page: usize) {
+    unsafe { *dirty_words(run).0.add(page / 64) |= 1 << (page % 64) };
+}
+
+/// `slot` of the listed large run `run` is due; a slot outside the run has no
+/// bit.
+#[inline(always)]
+unsafe fn mark_slot(run: usize, slot: usize) {
+    let at = slot.wrapping_sub(run);
+    if at < run_pages(run) * PAGE {
+        unsafe { mark_due(run, at, slot_bit(run, at).1) };
+    }
+}
+
+/// [`mark_slot`] under a `PHEAP_SABOTAGE` word of the record.
+#[cold]
+#[inline(never)]
+unsafe fn mark_slot_sabotaged(run: usize, slot: usize) {
+    let (h, Some(page)) = (heap(), dirty_page(run, slot)) else {
+        return;
+    };
+    if h.sabotage_dirty {
+        return;
+    }
+    unsafe {
+        mark_dirty(run, page);
+        if h.sabotage_pageslots {
+            slot_words(run)
+                .add(page * SLOT_WORDS)
+                .write_bytes(0xff, SLOT_WORDS);
+        }
+    }
+}
+
+/// The slot words of `run` hold a value from here on.
+#[inline]
+unsafe fn start_slots(run: usize) {
+    unsafe {
+        if *slots_started(run) == 0 {
+            *slots_started(run) = 1;
+            slot_words(run).write_bytes(0, run_pages(run) * SLOT_WORDS);
+        }
+    }
 }
 
 fn list(parent: *mut u8, slot: usize) {
     if let Some(run) = large_run_of(parent) {
-        if let Some(page) = dirty_page(run, slot).filter(|_| !heap().sabotage_dirty) {
-            let (words, _) = dirty_words(run);
-            unsafe { *words.add(page / 64) |= 1u64 << (page % 64) };
+        unsafe {
+            start_slots(run);
+            if heap().sabotage_record {
+                mark_slot_sabotaged(run, slot);
+            } else {
+                mark_slot(run, slot);
+            }
         }
     }
     unsafe {
@@ -51,6 +136,56 @@ fn list(parent: *mut u8, slot: usize) {
             *f |= REMEMBERED;
             heap().remset.push(parent as usize);
         }
+    }
+}
+
+/// Does the list entry of the page-heap cell with header `parent` and header
+/// flags `flags` cover every slot of it? True for a listed small cell.
+#[inline(always)]
+pub fn listed_whole(parent: usize, flags: u8) -> bool {
+    flags & REMEMBERED != 0 && parent % PAGE != LARGE_HDR
+}
+
+/// [`remember`] for the store barrier: `parent` is the header of an old cell
+/// of this thread's page heap, `flags` its header flags, and the cell is not
+/// [`listed_whole`].
+#[inline(always)]
+pub fn remember_old(parent: usize, flags: u8, slot: usize) {
+    if flags & REMEMBERED == 0 || heap().sabotage_record {
+        return list(parent as *mut u8, slot);
+    }
+    unsafe { mark_slot(parent - LARGE_HDR, slot) };
+}
+
+/// [`remember`] for each of the `count` slots from `slots` up in the old large
+/// cell `parent` whose word `due` answers for: one write per slot word.
+pub fn remember_range(parent: *mut u8, slots: usize, count: usize, due: impl Fn(u64) -> bool) {
+    let child = |i: usize| due(unsafe { *((slots + i * 8) as *const u64) });
+    let run = large_run_of(parent).filter(|&run| {
+        let inside = slots >= run && slots + count * 8 <= run + run_pages(run) * PAGE;
+        inside && !heap().sabotage_record
+    });
+    let Some(run) = run else {
+        for i in (0..count).filter(|&i| child(i)) {
+            remember(parent, slots + i * 8);
+        }
+        return;
+    };
+    let mut i = 0;
+    while i < count {
+        let at = slots + i * 8 - run;
+        let first = at / 8 % 64;
+        let n = (64 - first).min(count - i);
+        let bits = (0..n).fold(0u64, |bits, k| bits | (child(i + k) as u64) << (first + k));
+        if bits != 0 {
+            // Lists the run, and starts its slot words, with the first one.
+            remember(
+                parent,
+                slots + (i + bits.trailing_zeros() as usize - first) * 8,
+            );
+            unsafe { mark_due(run, at, bits) };
+        }
+        i += n;
     }
 }
 
@@ -64,7 +199,7 @@ pub fn remember(parent: *mut u8, slot: usize) {
 }
 
 /// A store into `parent` whose slot is not known (the
-/// opaque barrier names the parent only). A large run gets every page dirty.
+/// opaque barrier names the parent only). Every slot of a large run is due.
 pub fn remember_all(parent: *mut u8) {
     if unsafe { *flags_of(parent) } & (GC_FLAG_TENURED | GC_FLAG_ARENA) == GC_FLAG_ARENA {
         return;
@@ -72,10 +207,12 @@ pub fn remember_all(parent: *mut u8) {
     if let Some(run) = large_run_of(parent) {
         let (words, count) = dirty_words(run);
         let n = run_pages(run);
+        unsafe { start_slots(run) };
         for w in 0..count {
             let bits = (n - w * 64).min(64);
             unsafe { *words.add(w) = u64::MAX >> (64 - bits) };
         }
+        unsafe { slot_words(run).write_bytes(0xff, n * SLOT_WORDS) };
     }
     list(parent, parent as usize);
 }
@@ -95,60 +232,124 @@ pub fn remset_keep(parent: *mut u8, slot: usize) {
     list(parent, slot);
 }
 
-/// The ranges of dirty pages of `run`, ascending, as addresses; clears the
-/// bits. Work: one word per 64 pages of the run plus one step per range.
-fn take_dirty_ranges(run: usize, ranges: &mut Vec<(usize, usize)>) {
-    let (words, count) = dirty_words(run);
-    let n = run_pages(run);
-    let word = |i: usize| unsafe { *words.add(i / 64) };
-    let mut i = 0;
-    while i < n {
-        let rest = word(i) >> (i % 64);
-        if rest == 0 {
-            i = (i / 64 + 1) * 64;
-            continue;
-        }
-        i += rest.trailing_zeros() as usize;
-        let start = i;
-        loop {
-            // The set bits from `i` up: at most to the end of the word.
-            let ones = (!(word(i) >> (i % 64))).trailing_zeros() as usize;
-            i += ones;
-            if ones == 0 || i % 64 != 0 || i >= n {
-                break;
+/// The slots of a remembered parent that a young collection reads: those with
+/// an address in `[lo, hi)`; where that is one page of a large run, only the
+/// ones that took a store.
+#[derive(Clone, Copy)]
+pub struct DueSlots {
+    pub lo: usize,
+    pub hi: usize,
+    bits: Option<[u64; SLOT_WORDS]>,
+}
+
+impl DueSlots {
+    /// Every slot of the parent.
+    pub const ALL: Self = Self::span(0, usize::MAX);
+
+    /// Every slot in `[lo, hi)`.
+    pub const fn span(lo: usize, hi: usize) -> Self {
+        Self { lo, hi, bits: None }
+    }
+
+    /// Is the slot at `at` one of them?
+    #[inline]
+    pub fn holds(&self, at: usize) -> bool {
+        let set = |bits: &[u64; SLOT_WORDS]| bits[at % PAGE / 512] >> (at / 8 % 64) & 1 != 0;
+        self.lo <= at && at < self.hi && self.bits.as_ref().is_none_or(set)
+    }
+
+    /// Call `f(i)`, ascending, for each of the `count` slots `first + i * 8`
+    /// that is due. All of them lie in `[lo, hi)`. The work is the due slots
+    /// and the slot words they lie in.
+    #[inline(always)]
+    pub fn for_each_in(&self, first: usize, count: usize, mut f: impl FnMut(usize)) {
+        let Some(bits) = &self.bits else {
+            return (0..count).for_each(f);
+        };
+        let from = first % PAGE / 8;
+        let end = from + count;
+        for w in from / 64..end.div_ceil(64) {
+            let mut word = bits[w];
+            if w == from / 64 {
+                word &= !0 << (from % 64);
+            }
+            if end < (w + 1) * 64 {
+                word &= !(!0 << (end % 64));
+            }
+            while word != 0 {
+                f(w * 64 + word.trailing_zeros() as usize - from);
+                word &= word - 1;
             }
         }
-        ranges.push((run + start * PAGE, run + i * PAGE));
     }
-    for w in 0..count {
-        unsafe { *words.add(w) = 0 };
+
+    /// Call `f(lo, hi)` for every maximal range of them, ascending.
+    pub fn for_each_range(&self, f: &mut dyn FnMut(usize, usize)) {
+        if self.bits.is_none() {
+            return f(self.lo, self.hi);
+        }
+        let mut open: Option<(usize, usize)> = None;
+        self.for_each_in(self.lo, PAGE / 8, |i| {
+            let at = self.lo + i * 8;
+            match &mut open {
+                Some((_, end)) if *end == at => *end = at + 8,
+                _ => {
+                    if let Some((lo, hi)) = open.replace((at, at + 8)) {
+                        f(lo, hi);
+                    }
+                }
+            }
+        });
+        if let Some((lo, hi)) = open {
+            f(lo, hi);
+        }
     }
 }
 
-/// Take every remembered parent off the list and call `f(parent, lo, hi)`
-/// for it: scan the reference slots with an address in `[lo, hi)` and call
-/// [`remset_keep`] for those that hold a cell which stays young. A small
-/// cell or malloc object gets one call for the whole object. A large run
-/// gets one call per range of dirty pages, between one call for the slots
-/// below the run and one for the slots above it (slots that are not in the
-/// run have no dirty bit).
-pub fn for_each_remembered(f: &mut dyn FnMut(*mut u8, usize, usize)) {
+/// End the due slots of `run`: call `f` with those of each dirty page,
+/// ascending. Work: one word per 64 pages of the run and the slot words of
+/// each dirty page. A page is clean before `f` gets its slots, so what `f`
+/// lists again in it ([`remset_keep`]) stays for the next collection.
+fn take_due(run: usize, f: &mut dyn FnMut(&DueSlots)) {
+    let (words, count) = dirty_words(run);
+    for w in 0..count {
+        let mut pages = unsafe { std::mem::take(&mut *words.add(w)) };
+        while pages != 0 {
+            let page = w * 64 + pages.trailing_zeros() as usize;
+            pages &= pages - 1;
+            let slots = unsafe { slot_words(run).add(page * SLOT_WORDS) };
+            let slots = slots as *mut [u64; SLOT_WORDS];
+            let lo = run + page * PAGE;
+            f(&DueSlots {
+                lo,
+                hi: lo + PAGE,
+                bits: Some(unsafe { std::mem::take(&mut *slots) }),
+            });
+        }
+    }
+}
+
+/// Take every remembered parent off the list and call `f(parent, due)` for
+/// it: scan the reference slots `due` names and call [`remset_keep`] for those
+/// that hold a cell which stays young. A small cell or malloc object gets one
+/// call for the whole object. A large run gets one call per page with a due
+/// slot, between one call for the slots below the run and one for the slots
+/// above it (slots that are not in the run have no bit).
+pub fn for_each_remembered(f: &mut dyn FnMut(*mut u8, &DueSlots)) {
     let parents = std::mem::take(&mut heap().remset);
-    let mut ranges: Vec<(usize, usize)> = Vec::new();
     for p in parents {
         let parent = p as *mut u8;
         unsafe { *flags_of(parent) &= !REMEMBERED };
         let Some(run) = large_run_of(parent) else {
-            f(parent, 0, usize::MAX);
+            f(parent, &DueSlots::ALL);
             continue;
         };
-        ranges.clear();
-        take_dirty_ranges(run, &mut ranges);
-        f(parent, 0, run);
-        for &(lo, hi) in &ranges {
-            f(parent, lo, hi);
-        }
-        f(parent, run + run_pages(run) * PAGE, usize::MAX);
+        f(parent, &DueSlots::span(0, run));
+        take_due(run, &mut |due| f(parent, due));
+        f(
+            parent,
+            &DueSlots::span(run + run_pages(run) * PAGE, usize::MAX),
+        );
     }
 }
 
@@ -187,16 +388,13 @@ pub(crate) fn listed_parents() -> Vec<usize> {
 
 /// Forget every remembered parent (a full collection leaves no young cell).
 /// A dirty bit is set only with its run on the list (`list`), so the listed
-/// runs are all that hold one.
+/// runs are all that hold one, and all that hold a slot bit.
 pub(super) fn clear_all() {
     for p in std::mem::take(&mut heap().remset) {
         let parent = p as *mut u8;
         unsafe { *flags_of(parent) &= !REMEMBERED };
         if let Some(run) = large_run_of(parent) {
-            let (words, count) = dirty_words(run);
-            for w in 0..count {
-                unsafe { *words.add(w) = 0 };
-            }
+            take_due(run, &mut |_| ());
         }
     }
 }

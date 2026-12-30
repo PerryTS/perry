@@ -997,7 +997,7 @@ fn trace_one_worklist_header<const DIAGNOSTICS: bool, const REMEMBER: bool>(
                 header,
                 valid_ptrs,
                 worklist,
-                (0, usize::MAX),
+                &crate::pheap::DueSlots::ALL,
             ) {
                 super::pheap_cycle::keep_young_children(header, 0, usize::MAX);
             }
@@ -1023,7 +1023,7 @@ pub(super) unsafe fn forwarded_user(header: *mut GcHeader) -> Option<usize> {
 /// keep their rules): every unmarked child is marked and pushed. A stub's
 /// one edge is its target.
 ///
-/// A reference slot with an address in `[lo, hi)` that holds a cell which
+/// Only the reference slots `due` names are read; one that holds a cell which
 /// stays young lists the parent again, in the same walk. False: the walk did
 /// not answer that (a stub, a weak holder, ephemeron storage, an active
 /// handle observer) and the caller asks `pheap_cycle::keep_young_children`.
@@ -1032,8 +1032,7 @@ pub(super) unsafe fn trace_remembered_parent(
     header: *mut GcHeader,
     valid_ptrs: &ValidPointerSet,
     worklist: &mut Vec<*mut GcHeader>,
-    lo: usize,
-    hi: usize,
+    due: &crate::pheap::DueSlots,
 ) -> bool {
     if let Some(new_user) = forwarded_user(header) {
         if new_user >= 0x1000 && valid_ptrs.contains(&new_user) {
@@ -1045,7 +1044,7 @@ pub(super) unsafe fn trace_remembered_parent(
         }
         return false;
     }
-    trace_heap_rewrite_slots_keeping::<false>(facts, header, valid_ptrs, worklist, (lo, hi))
+    trace_heap_rewrite_slots_keeping::<false>(facts, header, valid_ptrs, worklist, due)
 }
 
 /// Trace from marked objects: follow references iteratively using a worklist.

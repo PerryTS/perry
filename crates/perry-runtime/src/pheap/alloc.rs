@@ -194,8 +194,8 @@ fn fresh_page(a: usize, class: u8, finalize: bool) -> Page {
 }
 
 /// The next page for state `id`: a free page of the mapped regions, then a
-/// partial page of the class, then a page of a new region (`gaps_first`
-/// swaps the first two).
+/// partial page of the class, then a page of a new region. `gaps_first`
+/// (`Heap::order_pages`: the free pages do not hold the window) swaps the first two.
 fn pick_page(h: &mut Heap, id: usize) -> Page {
     let (class, finalize) = ((id % SMALL_CLASSES) as u8, id >= SMALL_CLASSES);
     // THE BIRTH RULE (1): while a collection runs a birth takes a page that

@@ -576,6 +576,38 @@ impl Heap {
         }
     }
 
+    /// R-GAPS-NEED: which pages the births of the next window take first
+    /// (`alloc::pick_page`), decided once after each collection.
+    ///
+    /// A survivor pins its page until the page is empty again, and a promoted
+    /// one pins it until the next full collection. On free pages a window
+    /// scatters its few survivors over all pages of their class; those pages
+    /// leave the pool, and the next window maps new ones for the classes that
+    /// have no gaps. So as long as the window (`window_reach`) does not fit into
+    /// the free pages that are resident, its births fill the gaps of used pages
+    /// first. When it fits, free pages cost no memory and are taken first: a
+    /// birth into a page with one gap costs a page visit of its own.
+    /// None: no window is known and memory is owed, so gaps first.
+    pub fn order_pages(&mut self, limit_bytes: Option<usize>) {
+        #[cfg(test)]
+        if let Some(on) = self.gaps_forced {
+            self.gaps_first = on;
+            return;
+        }
+        self.gaps_first = !self.sabotage_freefirst
+            && limit_bytes.is_none_or(|limit| self.resident_free() < self.window_reach(limit));
+    }
+
+    /// Free pages the system still backs: those of the regions that were not returned.
+    pub fn resident_free(&self) -> usize {
+        let regions = self.regions.iter().filter(|s| s.n == 1);
+        regions
+            .map(|s| Region(s.base))
+            .filter(|r| unsafe { *r.count(C_RETURNED) } == 0)
+            .map(Region::free)
+            .sum()
+    }
+
     /// The free pages, counted from the lowest, that the next window may take:
     /// its nursery limit in pages, or what the window that just ended took
     /// from the pool if that was more.

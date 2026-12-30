@@ -200,7 +200,8 @@ fn a_weak_slot_of_a_dead_array_that_grew_is_cleared() {
 /// A tenured WeakRef whose slot names a younger array (its array grew after
 /// the WeakRef was made): the minor does not scan the holder. The young array
 /// grows again and one minor runs. Returns what the slot
-/// holds and whether the stub's address is still a cell of the heap.
+/// holds and whether the stub is still a cell of the heap. (The page of a freed
+/// stub may hold other cells: the space its address lies in says nothing.)
 fn tenured_weakref(lives: bool, twin: bool) -> (Seen, bool) {
     std::thread::spawn(move || unsafe {
         let _guard = CopyingNurseryTestGuard::new(4);
@@ -219,9 +220,10 @@ fn tenured_weakref(lives: bool, twin: bool) -> (Seen, bool) {
         crate::weakref::test_support::set_weakref_target(holder as *mut _, ptr_bits(source));
         let grown = crate::array::js_array_grow(source as *mut _, 2 * LARGE_CAPACITY) as usize;
         js_shadow_slot_set(1, if lives { ptr_bits(grown) } else { 0 });
+        let is_a_cell = || crate::pheap::is_cell_start(source - GC_HEADER_SIZE);
+        assert!(is_a_cell(), "premise: the stub is a cell");
         let _ = collect_minor_trace(GcTriggerKind::Direct);
-        let stub_is_a_cell =
-            crate::arena::classify_heap_space(source) != crate::arena::HeapSpace::Unknown;
+        let stub_is_a_cell = is_a_cell();
         let grown = (js_shadow_slot_get(1) & POINTER_MASK) as usize;
         (seen(Holder::Ref, source, grown, &[]), stub_is_a_cell)
     })
