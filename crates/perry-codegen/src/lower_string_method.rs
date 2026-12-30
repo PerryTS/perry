@@ -1167,12 +1167,10 @@ fn lower_string_method_dispatch(
             // `(locales, options)` are resolved exactly as `Construct(%Collator%,
             // «locales, options»)` would — CanonicalizeLocaleList then every
             // InitializeCollator GetOption read, each option read ONCE — for the
-            // throwing side effects and the resolved `numeric` flag (#2781,
-            // #5906). Collation ordering otherwise stays locale-neutral (full
-            // ICU deferred). The comparison takes that flag and reads no JS
-            // value, so nothing runs user code once the string addresses are
-            // taken below (#12539).
-            let numeric = if args.len() >= 2 {
+            // throwing side effects and the packed configuration (#2781, #5906).
+            // The comparison takes that and reads no JS value, so nothing runs
+            // user code once the string addresses are taken below (#12539).
+            let config = if args.len() >= 2 {
                 let loc = arg_group.reread(ctx, 1)?;
                 let opts = if args.len() >= 3 {
                     arg_group.reread(ctx, 2)?
@@ -1193,11 +1191,11 @@ fn lower_string_method_dispatch(
             let other_handle = arg_group.reread_emitted(ctx, other);
             let blk = ctx.block();
             // Returns a plain f64 (-1/0/1) — NOT NaN-tagged.
-            let result = if let Some(numeric) = numeric {
+            let result = if let Some(config) = config {
                 Ok(blk.call(
                     DOUBLE,
                     "js_string_locale_compare_resolved",
-                    &[(I64, &recv_handle), (I64, &other_handle), (I32, &numeric)],
+                    &[(I64, &recv_handle), (I64, &other_handle), (I32, &config)],
                 ))
             } else {
                 Ok(blk.call(

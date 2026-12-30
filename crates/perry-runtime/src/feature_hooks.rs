@@ -231,6 +231,8 @@ pub extern "C" fn js_runtime_install_compiled() {
     #[cfg(feature = "url-engine")]
     js_runtime_install_url_engine();
     js_runtime_install_string_normalize();
+    #[cfg(feature = "intl-collation")]
+    js_runtime_install_intl_collation();
     js_runtime_install_intl_segmenter();
     js_runtime_install_intl_locale();
     js_runtime_install_turnloop();
@@ -455,6 +457,14 @@ pub extern "C" fn js_runtime_install_url_engine() {
 pub extern "C" fn js_runtime_install_string_normalize() {
     perry_install_once!({
         crate::string::normalize_hooked::install();
+    });
+}
+
+#[cfg(feature = "intl-collation")]
+#[unsafe(no_mangle)]
+pub extern "C" fn js_runtime_install_intl_collation() {
+    perry_install_once!({
+        crate::intl::install_collation();
     });
 }
 

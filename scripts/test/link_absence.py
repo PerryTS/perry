@@ -71,6 +71,7 @@ NEGATIVES = {
     "dyn_eval_without_intl_display_names": ["intl_display_names"],
     "without_node_api_host": ["node_api_host"],
     "without_normalize": ["string_normalize"],
+    "without_collation": ["intl_collation"],
     "without_diagnostics": ["diagnostics", "gc_diagnostics"],
     "without_dyn_eval": ["dyn_eval"],
     "dyn_eval_without_intl": ["intl_namespace", "temporal", "diagnostics", "proc_ipc", "mod_node_test", "mod_http2_constants"],

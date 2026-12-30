@@ -410,6 +410,10 @@ pub(crate) fn auto_optimized_cross_features(
     if ctx.uses_string_normalize {
         cross_features.push("perry-runtime/string-normalize".to_string());
     }
+    // As for `Intl.DisplayNames` below, dynamic code does not select the tables.
+    if ctx.uses_collation {
+        cross_features.push("perry-runtime/intl-collation".to_string());
+    }
     if ctx.uses_intl_segmenter {
         cross_features.push("perry-runtime/intl-segmenter".to_string());
     }

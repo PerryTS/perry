@@ -75,7 +75,6 @@ mod number_format_options;
 mod numbering_system;
 use numbering_system::{is_well_formed_numbering_system, resolve_numbering_system};
 mod canon_aliases;
-#[cfg(feature = "intl-collation")]
 mod collator_locale;
 mod numeric_text;
 pub(crate) mod segmenter;
@@ -106,9 +105,10 @@ mod static_rows;
 use canon_aliases::canonicalize_unicode_extension_types;
 
 #[cfg(feature = "intl-collation")]
-pub(crate) use date_collator::locale_compare_with_config;
+pub(crate) use date_collator::install_collation;
 pub(crate) use date_collator::{
-    TemporalLocaleCtx, resolve_collator_locale, temporal_locale_string, temporal_locale_string_at,
+    TemporalLocaleCtx, collate, resolve_collator_locale, temporal_locale_string,
+    temporal_locale_string_at,
 };
 pub(crate) use list_relative_plural::{
     canonicalize_calendar_id, canonicalize_offset_time_zone, is_valid_offset_time_zone,
@@ -205,6 +205,8 @@ const KEY_NF_TRAILING_ZERO: &str = "__intlNfTrailingZero";
 const KEY_NF_BOUND_FORMAT: &str = "__intlNfBoundFormat";
 const KEY_DTF_BOUND_FORMAT: &str = "__intlDtfBoundFormat";
 const KEY_COL_BOUND_COMPARE: &str = "__intlColBoundCompare";
+/// The packed configuration the comparison takes (`date_collator::config`).
+const KEY_COL_CONFIG: &str = "__intlColConfig";
 const KEY_COL_USAGE: &str = "__intlColUsage";
 const KEY_COL_SENSITIVITY: &str = "__intlColSensitivity";
 const KEY_COL_IGNORE_PUNCT: &str = "__intlColIgnorePunct";
@@ -255,7 +257,6 @@ fn value_to_string(value: f64) -> String {
 }
 
 /// ToString, keeping the WTF-8 payload (lone surrogates included).
-#[cfg(feature = "intl-collation")]
 fn value_to_wtf8(value: f64) -> Vec<u8> {
     let ptr = js_jsvalue_to_string(value);
     if ptr.is_null() {
@@ -310,15 +311,6 @@ fn get_option_string(options: f64, key: &str) -> Option<String> {
     coerce_option_string(get_option_value(options, key))
 }
 
-/// Resolve the `locales` / `options` arguments of `String.prototype.localeCompare`
-/// exactly as `Construct(%Collator%, « locales, options »)` would (ECMA-402
-/// §22.1.3.10 step 4). Perry's collation ordering stays locale-neutral (full ICU
-/// deferred), so `localeCompare` never actually builds a Collator — but the spec
-/// still requires the *observable* `CanonicalizeLocaleList(locales)` followed by
-/// `InitializeCollator`'s `CoerceOptionsToObject` + `GetOption` reads, each
-/// option read exactly once (test262 `localeCompare/throws-same-exceptions-as-
-/// Collator`, #5906). Returns the resolved `numeric` option (ToBoolean), so the
-/// comparison never reads `options` a second time (#12539).
 /// InitializeCollator's option reads (after the locale list): `? ToObject(options)`
 /// (null -> TypeError) then GetOption in this exact order: usage, localeMatcher,
 /// collation, numeric, caseFirst, sensitivity, ignorePunctuation
@@ -367,10 +359,11 @@ fn initialize_collator_options(
         &["base", "accent", "case", "variant"],
         "variant",
     );
-    let ignore_punct = get_bool_option(current_options(), "ignorePunctuation")
-        .unwrap_or_else(|| date_collator::default_ignore_punctuation(locale, &usage));
+    let ignore_punct = get_bool_option(current_options(), "ignorePunctuation");
     let (resolved_locale, collation, numeric, case_first) =
         resolve_collator_locale(locale, collation_opt, numeric_opt, case_first_opt, &usage);
+    let ignore_punct = ignore_punct
+        .unwrap_or_else(|| date_collator::default_ignore_punctuation(locale, &usage, &collation));
     date_collator::CollatorCompareOptions {
         locale: resolved_locale,
         usage,
@@ -382,10 +375,10 @@ fn initialize_collator_options(
     }
 }
 
-#[cfg(feature = "intl-collation")]
+/// The packed configuration of the Collator that `localeCompare` constructs
+/// with `locales` and `options` (ECMA-402 §22.1.3.10 step 4), for the
+/// comparison to read no JS value: 0 is the default collator.
 pub(crate) fn resolve_locale_compare(locales: f64, options: f64) -> i32 {
-    // With real collation, localeCompare builds the Collator the spec names and
-    // compares with its resolved configuration. 0 = the default collator.
     if JSValue::from_bits(locales.to_bits()).is_undefined()
         && JSValue::from_bits(options.to_bits()).is_undefined()
     {
@@ -394,25 +387,9 @@ pub(crate) fn resolve_locale_compare(locales: f64, options: f64) -> i32 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
     let locale = locale_or_default(locales, KIND_COLLATOR);
-    let config = initialize_collator_options(&locale, || options.get_nanbox_f64());
-    date_collator::pack_locale_compare_config(&config)
-}
-
-#[cfg(not(feature = "intl-collation"))]
-pub(crate) fn resolve_locale_compare(locales: f64, options: f64) -> i32 {
-    resolve_locale_compare_numeric(locales, options) as i32
-}
-
-#[cfg(not(feature = "intl-collation"))]
-fn resolve_locale_compare_numeric(locales: f64, options: f64) -> bool {
-    // `options` is rooted across every read: CanonicalizeLocaleList and each
-    // GetOption below can run user code and move the options object.
-    let scope = gc::RuntimeHandleScope::new();
-    let options = scope.root_nanbox_f64(options);
-    // requestedLocales = ? CanonicalizeLocaleList(locales), for its TypeError /
-    // RangeError side effects (undefined yields an empty list and never throws).
-    let _ = locales_from_value(locales);
-    date_collator::resolve_collator_options(&options)
+    date_collator::config::pack(&initialize_collator_options(&locale, || {
+        options.get_nanbox_f64()
+    }))
 }
 
 /// `? CanonicalizeLocaleList(locales)` as a list of canonical tags, for the
@@ -1349,6 +1326,12 @@ fn make_instance_this(
             }
         }
         KIND_COLLATOR => {
+            let resolved = initialize_collator_options(&locale, || opts.get_nanbox_f64());
+            set_internal_field_from_raw_handle(
+                &slots,
+                KEY_COL_CONFIG,
+                f64::from(date_collator::config::pack(&resolved)),
+            );
             let date_collator::CollatorCompareOptions {
                 locale: resolved_locale,
                 usage,
@@ -1357,7 +1340,7 @@ fn make_instance_this(
                 numeric,
                 case_first,
                 ignore_punctuation: ignore_punct,
-            } = initialize_collator_options(&locale, || opts.get_nanbox_f64());
+            } = resolved;
             set_internal_field_from_raw_handle(&slots, KEY_LOCALE, string_value(&resolved_locale));
             set_internal_field_from_raw_handle(&slots, KEY_COL_USAGE, string_value(&usage));
             set_internal_field_from_raw_handle(

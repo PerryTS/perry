@@ -3735,6 +3735,7 @@ js_runtime_install_global_url	void
 js_runtime_install_global_webcrypto	void	
 js_runtime_install_global_webfetch	void	
 js_runtime_install_global_websocket	void	
+js_runtime_install_intl_collation	void	
 js_runtime_install_intl_datetime	void	
 js_runtime_install_intl_display_names	void	
 js_runtime_install_intl_locale	void	
