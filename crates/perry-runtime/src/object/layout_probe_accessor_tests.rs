@@ -98,7 +98,11 @@ fn a_returned_capture_getter_reads_as_its_binding() {
         let (plain, ph) = atom("lane_d_plain");
         define_getter(object, plain, getter(None, 12.0f64.to_bits()));
         assert_eq!(perry_probe_get(dir, biased, plain, ph).to_bits(), TAG_HOLE);
-        assert!(probe_accessor_word(object, plain, ph).is_some_and(|acc| acc.get != 0));
+        assert!(
+            found_pair(object, plain, ph)
+                .and_then(|pair| crate::object::accessor_pair::pair_of_value(pair))
+                .is_some_and(|acc| acc.get != 0)
+        );
 
         // A pair without a getter reads `undefined`.
         let (setonly, sh) = atom("lane_d_setonly");
@@ -138,7 +142,9 @@ fn an_overflow_accessor_is_answered_and_walked() {
         assert_eq!(perry_probe_get(dir, biased, bound, bh), 21.0);
         assert_eq!(perry_probe_get(dir, biased, called, ch).to_bits(), TAG_HOLE);
         // The decline edge's walk finds the overflow pair.
-        let acc = probe_accessor_word(object, called, ch).expect("overflow accessor walked");
+        let acc = found_pair(object, called, ch)
+            .and_then(|pair| crate::object::accessor_pair::pair_of_value(pair))
+            .expect("overflow accessor walked");
         assert!(acc.get != 0);
         // The slow read decodes the getter half of the walked slot word only:
         // the same getter as the whole pair, nothing of the setter half.
@@ -149,7 +155,7 @@ fn an_overflow_accessor_is_answered_and_walked() {
             getter(None, 23.0f64.to_bits()),
             getter(None, 24.0f64.to_bits()),
         );
-        let slot = probe_accessor_slot(object, paired, ph).expect("overflow slot walked");
+        let slot = found_pair(object, paired, ph).expect("overflow slot walked");
         let acc = crate::object::accessor_pair::pair_of_value(slot).expect("a pair");
         assert!(acc.get != 0 && acc.set != 0, "the pair holds both halves");
         let half = crate::object::accessor_pair::getter_half_of_value(slot);

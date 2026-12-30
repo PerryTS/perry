@@ -1,0 +1,1 @@
+`new tls.SecureContext(secureProtocol, secureOptions, minVersion, maxVersion)` takes Node's arguments, version and protocol errors have Node's text for values of any type, and `tls.connect`, `net.connect` and `net.createConnection` have the length 0.

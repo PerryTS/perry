@@ -126,7 +126,7 @@ pub(crate) unsafe fn store_own_derived(
 }
 
 #[inline(always)]
-pub(super) unsafe fn exotic_get<const ABSENT: bool, const BAG: bool>(
+pub(super) unsafe fn exotic_get<const BAG: bool>(
     dir: *const u8,
     obj: *const ObjectHeader,
     key_bits: u64,
@@ -168,13 +168,13 @@ pub(super) unsafe fn exotic_get<const ABSENT: bool, const BAG: bool>(
             // family record is its whole own shape, its identity the next
             // hop ([`family_get`]).
             if crate::closure::shape::closure_on_compiled_family(c) {
-                if let Some(v) = family_get::<ABSENT>(dir, c, key_bits, hash) {
+                if let Some(v) = family_get(dir, c, key_bits, hash) {
                     return v;
                 }
             } else if crate::closure::shape::closure_on_bound_family(c) {
                 // A bound function on its family word: the same record,
                 // its `length` in its captures ([`bound_family_get`]).
-                if let Some(v) = bound_family_get::<ABSENT>(dir, c, key_bits, hash) {
+                if let Some(v) = bound_family_get(dir, c, key_bits, hash) {
                     return v;
                 }
             }
@@ -185,7 +185,7 @@ pub(super) unsafe fn exotic_get<const ABSENT: bool, const BAG: bool>(
             if plain && named.is_null() {
                 // A plain function without a store: its own keys are its
                 // family record's ([`bagless_function_get`]).
-                return bagless_function_get::<ABSENT>(dir, c, key_bits, hash);
+                return bagless_function_get(dir, c, key_bits, hash);
             }
             // A plain or bound function's [[Prototype]] is its shape's
             // identity (`%Function.prototype%` until a link moves it).
@@ -210,7 +210,7 @@ pub(super) unsafe fn exotic_get<const ABSENT: bool, const BAG: bool>(
         }
         _ => return hole(),
     };
-    exotic_rest::<ABSENT, BAG>(dir, obj, named, proto, function, key_bits, hash)
+    exotic_rest::<BAG>(dir, obj, named, proto, function, key_bits, hash)
 }
 
 /// A bag-less plain function's read: its family record is its first and
@@ -218,7 +218,7 @@ pub(super) unsafe fn exotic_get<const ABSENT: bool, const BAG: bool>(
 /// ([`family_own`]: a miss for any key but `length`, `name` and `prototype`
 /// is one hash test), then the chain from that prototype.
 #[inline(never)]
-unsafe fn bagless_function_get<const ABSENT: bool>(
+unsafe fn bagless_function_get(
     dir: *const u8,
     c: *const crate::closure::ClosureHeader,
     key_bits: u64,
@@ -233,7 +233,7 @@ unsafe fn bagless_function_get<const ABSENT: bool>(
     } else {
         crate::object::shapes::shape_proto_id((*c).shape_id)
     };
-    exotic_rest::<ABSENT, false>(
+    exotic_rest::<false>(
         dir,
         c.cast(),
         std::ptr::null(),
@@ -273,7 +273,7 @@ pub(super) unsafe fn named_own(
 /// [[Prototype]] identity `proto` and whether it is a plain `function` with
 /// a bag: the bag's key (`BAG`), the function's intrinsic keys, the chain.
 #[inline(always)]
-unsafe fn exotic_rest<const ABSENT: bool, const BAG: bool>(
+unsafe fn exotic_rest<const BAG: bool>(
     dir: *const u8,
     obj: *const ObjectHeader,
     named: *const ObjectHeader,
@@ -312,7 +312,7 @@ unsafe fn exotic_rest<const ABSENT: bool, const BAG: bool>(
         }
     }
     let Some(p) = intrinsic_prototype(dir, serial) else {
-        return unborn::read::<ABSENT>(dir, serial, key_bits, hash);
+        return unborn::read(dir, serial, key_bits, hash);
     };
     if serial == crate::closure::shape::INTRINSIC_SERIAL_ARRAY_PROTOTYPE {
         // `p` is `%Array.prototype%`'s holder; `%Array.prototype%` itself
@@ -337,11 +337,11 @@ unsafe fn exotic_rest<const ABSENT: bool, const BAG: bool>(
         }
         // `%Array.prototype%`'s [[Prototype]] is `%Object.prototype%`.
         return match object_prototype(dir) {
-            Some(op) => exotic_chain::<ABSENT>(dir, op, key_bits, hash),
+            Some(op) => exotic_chain(dir, op, key_bits, hash),
             None => hole(),
         };
     }
-    exotic_chain::<ABSENT>(dir, p, key_bits, hash)
+    exotic_chain(dir, p, key_bits, hash)
 }
 
 /// Is `c` a bound function on a described Function shape (its own keys are
@@ -408,13 +408,8 @@ unsafe fn dictionary_function_reads_through(
 /// [`chain_from`] from an exotic receiver's builtin prototype `next`: there
 /// is no ordinary object to resume a complete walk from.
 #[inline(never)]
-unsafe fn exotic_chain<const ABSENT: bool>(
-    dir: *const u8,
-    next: *const ObjectHeader,
-    key_bits: u64,
-    hash: u64,
-) -> f64 {
-    chain_from::<ABSENT>(dir, std::ptr::null(), next, key_bits, hash)
+unsafe fn exotic_chain(dir: *const u8, next: *const ObjectHeader, key_bits: u64, hash: u64) -> f64 {
+    chain_from(dir, std::ptr::null(), next, key_bits, hash)
 }
 
 /// A plain function's own intrinsic keys, which its layout lists before its
@@ -498,7 +493,7 @@ unsafe fn own_family_closure_on_word(
 /// image string, a `prototype` not made yet, a prototype the realm has not
 /// named. The caller applies the verify hook, as for every exotic read.
 #[inline(always)]
-pub(super) unsafe fn family_get<const ABSENT: bool>(
+pub(super) unsafe fn family_get(
     dir: *const u8,
     c: *const crate::closure::ClosureHeader,
     key_bits: u64,
@@ -510,8 +505,8 @@ pub(super) unsafe fn family_get<const ABSENT: bool>(
         // Not named yet: no read here can continue on it (the complete
         // read answers).
         Err(true) => match intrinsic_prototype(dir, (*r).proto_id) {
-            Some(p) => exotic_chain::<ABSENT>(dir, p, key_bits, hash),
-            None => unborn::read::<ABSENT>(dir, (*r).proto_id, key_bits, hash),
+            Some(p) => exotic_chain(dir, p, key_bits, hash),
+            None => unborn::read(dir, (*r).proto_id, key_bits, hash),
         },
         Err(false) => return None,
     };
@@ -528,7 +523,7 @@ pub(super) unsafe fn family_get<const ABSENT: bool>(
 /// read's layout.
 #[cold]
 #[inline(never)]
-unsafe fn bound_family_get<const ABSENT: bool>(
+unsafe fn bound_family_get(
     dir: *const u8,
     c: *const crate::closure::ClosureHeader,
     key_bits: u64,
@@ -544,8 +539,8 @@ unsafe fn bound_family_get<const ABSENT: bool>(
         }
         Ok(_) => hole(),
         Err(true) => match intrinsic_prototype(dir, (*r).proto_id) {
-            Some(p) => exotic_chain::<ABSENT>(dir, p, key_bits, hash),
-            None => unborn::read::<ABSENT>(dir, (*r).proto_id, key_bits, hash),
+            Some(p) => exotic_chain(dir, p, key_bits, hash),
+            None => unborn::read(dir, (*r).proto_id, key_bits, hash),
         },
         Err(false) => return None,
     };
@@ -884,7 +879,7 @@ pub(super) unsafe fn builtin_next(
 /// `obj` is a live heap payload above the handle floor whose bag missed.
 #[cold]
 #[inline(never)]
-pub(super) unsafe fn builtin_get_past_store<const ABSENT: bool>(
+pub(super) unsafe fn builtin_get_past_store(
     dir: *const u8,
     obj: *const ObjectHeader,
     key_bits: u64,
@@ -893,18 +888,14 @@ pub(super) unsafe fn builtin_get_past_store<const ABSENT: bool>(
     let v = match builtin_store_closure(obj) {
         Some(c) if !builtin_prototype_undecided(c, hash) => {
             match builtin_next(dir, c, key_bits, hash) {
-                Some(unborn::Past::At(p)) => exotic_chain::<ABSENT>(dir, p, key_bits, hash),
-                Some(unborn::Past::End) => super::inherited::chain_absent::<ABSENT>(),
+                Some(unborn::Past::At(p)) => exotic_chain(dir, p, key_bits, hash),
+                Some(unborn::Past::End) => super::inherited::chain_absent(),
                 None => hole(),
             }
         }
-        _ => exotic_get::<ABSENT, false>(dir, obj, key_bits, hash),
+        _ => exotic_get::<false>(dir, obj, key_bits, hash),
     };
-    if ABSENT {
-        super::verify::answer(obj as usize, key_bits, v)
-    } else {
-        v
-    }
+    super::verify::answer(obj as usize, key_bits, v)
 }
 
 /// `c`, a class function object (its info is the class constructor info),
@@ -1147,7 +1138,7 @@ pub(super) unsafe fn family_own_presence(
 /// `c` is a live, bagless compiled-body closure cell, not forwarded;
 /// `dir` is this agent's shape directory.
 #[inline(never)]
-pub(super) unsafe fn family_leaf_get<const ABSENT: bool>(
+pub(super) unsafe fn family_leaf_get(
     dir: *const u8,
     c: *const crate::closure::ClosureHeader,
     key_bits: u64,
@@ -1158,20 +1149,18 @@ pub(super) unsafe fn family_leaf_get<const ABSENT: bool>(
     // named, not derived yet, declined or unkeyed leaves the read to the
     // continuation.
     if r.is_null() {
-        return super::array_named_get_past_bag::<ABSENT>(dir, c.cast(), key_bits, hash);
+        return super::array_named_get_past_bag(dir, c.cast(), key_bits, hash);
     }
     let probe = (*r).probe;
     if probe & (PROBE_READY | PROBE_ATOMS | PROBE_DECLINE) != PROBE_READY | PROBE_ATOMS
         || (*r).logical_key_count == 0
     {
-        return super::array_named_get_past_bag::<ABSENT>(dir, c.cast(), key_bits, hash);
+        return super::array_named_get_past_bag(dir, c.cast(), key_bits, hash);
     }
     match family_list_position(r, probe, key_bits, hash) {
-        Some(crate::closure::shape::FAMILY_PROTOTYPE_POS) => {
-            family_prototype_get::<ABSENT>(c, key_bits)
-        }
-        Some(pos) => family_info_get::<ABSENT>(c, key_bits, pos),
-        None => family_chain_get::<ABSENT>(dir, r, c, key_bits, hash),
+        Some(crate::closure::shape::FAMILY_PROTOTYPE_POS) => family_prototype_get(c, key_bits),
+        Some(pos) => family_info_get(c, key_bits, pos),
+        None => family_chain_get(dir, r, c, key_bits, hash),
     }
 }
 
@@ -1179,33 +1168,18 @@ pub(super) unsafe fn family_leaf_get<const ABSENT: bool>(
 /// site's slow operation makes it). Out of line, so the leaf keeps no
 /// frame: every arm of the leaf is a tail call.
 #[inline(never)]
-unsafe fn family_prototype_get<const ABSENT: bool>(
-    c: *const crate::closure::ClosureHeader,
-    key_bits: u64,
-) -> f64 {
+unsafe fn family_prototype_get(c: *const crate::closure::ClosureHeader, key_bits: u64) -> f64 {
     let v = crate::closure::props::prototype_slot_value(c as usize).unwrap_or_else(hole);
-    if ABSENT {
-        verify::answer(c as usize, key_bits, v)
-    } else {
-        v
-    }
+    verify::answer(c as usize, key_bits, v)
 }
 
 /// [`family_leaf_get`]'s `length` or `name` (position `pos`): the info's
 /// value ([`compiled_family_value`]).
 #[cold]
 #[inline(never)]
-unsafe fn family_info_get<const ABSENT: bool>(
-    c: *const crate::closure::ClosureHeader,
-    key_bits: u64,
-    pos: u32,
-) -> f64 {
+unsafe fn family_info_get(c: *const crate::closure::ClosureHeader, key_bits: u64, pos: u32) -> f64 {
     let v = compiled_family_value(c, pos);
-    if ABSENT {
-        verify::answer(c as usize, key_bits, v)
-    } else {
-        v
-    }
+    verify::answer(c as usize, key_bits, v)
 }
 
 /// [`family_leaf_get`] for a key family record `r` does not list: the read
@@ -1213,7 +1187,7 @@ unsafe fn family_info_get<const ABSENT: bool>(
 /// yet ([`unborn::read`]), as [`family_get`]'s.
 #[cold]
 #[inline(never)]
-unsafe fn family_chain_get<const ABSENT: bool>(
+unsafe fn family_chain_get(
     dir: *const u8,
     r: *mut ShapeRecord,
     c: *const crate::closure::ClosureHeader,
@@ -1221,14 +1195,10 @@ unsafe fn family_chain_get<const ABSENT: bool>(
     hash: u64,
 ) -> f64 {
     let v = match intrinsic_prototype(dir, (*r).proto_id) {
-        Some(p) => exotic_chain::<ABSENT>(dir, p, key_bits, hash),
-        None => unborn::read::<ABSENT>(dir, (*r).proto_id, key_bits, hash),
+        Some(p) => exotic_chain(dir, p, key_bits, hash),
+        None => unborn::read(dir, (*r).proto_id, key_bits, hash),
     };
-    if ABSENT {
-        verify::answer(c as usize, key_bits, v)
-    } else {
-        v
-    }
+    verify::answer(c as usize, key_bits, v)
 }
 
 /// The position of own key `key_bits` (hash `hash`) in family record `r`
@@ -1416,7 +1386,7 @@ unsafe fn intrinsic_prototype(dir: *const u8, serial: u64) -> Option<*const Obje
 /// The record's probe word is not derived yet, or declines.
 #[cold]
 #[inline(never)]
-pub(super) unsafe fn probe_get_underived<const ABSENT: bool>(
+pub(super) unsafe fn probe_get_underived(
     dir: *const u8,
     obj: *const ObjectHeader,
     word: LayoutWord,
@@ -1432,24 +1402,20 @@ pub(super) unsafe fn probe_get_underived<const ABSENT: bool>(
         return hole();
     }
     let v = match own_position(r, key_bits, hash) {
-        Ok(pos) => own_value::<ABSENT>(dir, obj, r, pos, key_bits, hash),
+        Ok(pos) => own_value(dir, obj, r, pos, key_bits, hash),
         Err(proven) => {
             let probe = if proven { (*r).probe } else { 0 };
-            probe_get_absent::<ABSENT>(dir, obj, word, r, probe, key_bits, hash)
+            probe_get_absent(dir, obj, word, r, probe, key_bits, hash)
         }
     };
-    if ABSENT {
-        verify::answer(obj as usize, key_bits, v)
-    } else {
-        v
-    }
+    verify::answer(obj as usize, key_bits, v)
 }
 
 /// The receiver's layout does not hold the key: its overflow, then its
 /// prototype chain. `probe` is the receiver's probe word when its list
 /// proved the key absent (`PROBE_ATOMS`), else 0.
 #[inline(always)]
-unsafe fn probe_get_absent<const ABSENT: bool>(
+unsafe fn probe_get_absent(
     dir: *const u8,
     obj: *const ObjectHeader,
     word: LayoutWord,
@@ -1461,17 +1427,17 @@ unsafe fn probe_get_absent<const ABSENT: bool>(
     // Every outcome is a tail call or a constant, so the caller's hit path
     // keeps its frameless form.
     if word.0 & crate::object::overflow::SHADOW_BIT != 0 {
-        return overflow_then_inherited::<ABSENT>(dir, obj, r, probe, key_bits, hash);
+        return overflow_then_inherited(dir, obj, r, probe, key_bits, hash);
     }
     if probe & PROBE_ATOMS == 0 {
         return hole();
     }
-    inherited_get::<ABSENT>(dir, obj, r, key_bits, hash)
+    inherited_get(dir, obj, r, key_bits, hash)
 }
 
 /// [`probe_get_absent`] for a receiver with an overflow.
 #[inline(never)]
-pub(super) unsafe fn overflow_then_inherited<const ABSENT: bool>(
+pub(super) unsafe fn overflow_then_inherited(
     dir: *const u8,
     obj: *const ObjectHeader,
     r: *mut ShapeRecord,
@@ -1482,7 +1448,7 @@ pub(super) unsafe fn overflow_then_inherited<const ABSENT: bool>(
     match overflow_get(obj, key_bits, hash) {
         Some(v) => v,
         None if probe & PROBE_ATOMS == 0 => hole(),
-        None => inherited_get::<ABSENT>(dir, obj, r, key_bits, hash),
+        None => inherited_get(dir, obj, r, key_bits, hash),
     }
 }
 

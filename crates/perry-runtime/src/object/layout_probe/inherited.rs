@@ -249,26 +249,26 @@ pub(super) unsafe fn record_held_link(cur: *const ObjectHeader) -> u64 {
 }
 
 /// The first prototype of `obj` that holds `key_bits`, if every object
-/// before it proves the key absent, and that holder's data value; with
-/// `ABSENT`, `undefined` when the whole chain proves the key absent.
+/// before it proves the key absent, and that holder's data value;
+/// `undefined` when the whole chain proves the key absent.
 ///
 /// `obj`'s own list and overflow have proved the key absent; the chain is
 /// read by [`chain_from`].
 #[inline(never)]
-pub(super) unsafe fn inherited_get<const ABSENT: bool>(
+pub(super) unsafe fn inherited_get(
     dir: *const u8,
     obj: *const ObjectHeader,
     r: *mut ShapeRecord,
     key_bits: u64,
     hash: u64,
 ) -> f64 {
-    ordinary_chain::<ABSENT>(dir, obj, r, key_bits, hash)
+    ordinary_chain(dir, obj, r, key_bits, hash)
 }
 
 /// The body of [`inherited_get`], inlined into [`own_miss`] so the probe's
 /// own miss reaches the chain in the same frameless leaf.
 #[inline(always)]
-unsafe fn ordinary_chain<const ABSENT: bool>(
+unsafe fn ordinary_chain(
     dir: *const u8,
     obj: *const ObjectHeader,
     r: *mut ShapeRecord,
@@ -278,22 +278,20 @@ unsafe fn ordinary_chain<const ABSENT: bool>(
     // `cur` is an object the walk may continue from (`walks_from`): the
     // receiver is checked here, each prototype before it becomes `cur`.
     if !(*r).kind_is(super::super::ShapeObjectKind::Ordinary) {
-        return inherited_walk::<ABSENT>(dir, obj, r, key_bits, hash);
+        return inherited_walk(dir, obj, r, key_bits, hash);
     }
     match link_of_in::<false>(dir, obj, r) {
-        Some(Next::Object(next)) => chain_from::<ABSENT>(dir, obj, next, key_bits, hash),
-        Some(Next::End) => chain_absent::<ABSENT>(),
-        Some(Next::Unknown) => {
-            super::own_store::past_object_default::<ABSENT>(dir, obj, r, key_bits, hash)
-        }
-        None => chain_called::<ABSENT>(dir, obj, r, key_bits, hash),
+        Some(Next::Object(next)) => chain_from(dir, obj, next, key_bits, hash),
+        Some(Next::End) => chain_absent(),
+        Some(Next::Unknown) => super::own_store::past_object_default(dir, obj, r, key_bits, hash),
+        None => chain_called(dir, obj, r, key_bits, hash),
     }
 }
 
 /// [`ordinary_chain`] for a receiver whose link calls out ([`link_called`]):
 /// its own frame, so the leaf's other arms keep none.
 #[inline(never)]
-unsafe fn chain_called<const ABSENT: bool>(
+unsafe fn chain_called(
     dir: *const u8,
     obj: *const ObjectHeader,
     r: *const ShapeRecord,
@@ -301,8 +299,8 @@ unsafe fn chain_called<const ABSENT: bool>(
     hash: u64,
 ) -> f64 {
     match link_called(dir, obj, (*r).proto_id) {
-        Next::Object(next) => chain_from::<ABSENT>(dir, obj, next, key_bits, hash),
-        Next::End => chain_absent::<ABSENT>(),
+        Next::Object(next) => chain_from(dir, obj, next, key_bits, hash),
+        Next::End => chain_absent(),
         Next::Unknown => hole(),
     }
 }
@@ -325,7 +323,7 @@ unsafe fn chain_called<const ABSENT: bool>(
 /// at that hop, which answers it with the same rules; with no `cur` it
 /// declines.
 #[inline(always)]
-pub(super) unsafe fn chain_from<const ABSENT: bool>(
+pub(super) unsafe fn chain_from(
     dir: *const u8,
     cur: *const ObjectHeader,
     next: *const ObjectHeader,
@@ -336,16 +334,16 @@ pub(super) unsafe fn chain_from<const ABSENT: bool>(
     // it does not settle continues in the hop loop at the hop it names.
     let desc = super::chain_glue::desc_of(next);
     if !desc.is_null() {
-        return super::chain_glue::read::<ABSENT>(dir, cur, next, desc, key_bits, hash);
+        return super::chain_glue::read(dir, cur, next, desc, key_bits, hash);
     }
-    chain_loop::<ABSENT>(dir, cur, next, key_bits, hash)
+    chain_loop(dir, cur, next, key_bits, hash)
 }
 
 /// The hop loop of [`chain_from`] from hop `next`, the link of `cur` (a null
 /// `cur` declines where the complete walk would run). Out of line, so the
 /// desc read's leaf frame carries none of it.
 #[inline(never)]
-pub(super) unsafe fn chain_loop<const ABSENT: bool>(
+pub(super) unsafe fn chain_loop(
     dir: *const u8,
     mut cur: *const ObjectHeader,
     mut next: *const ObjectHeader,
@@ -358,7 +356,7 @@ pub(super) unsafe fn chain_loop<const ABSENT: bool>(
         if cur.is_null() {
             hole()
         } else {
-            inherited_walk_at::<ABSENT>(dir, next, key_bits, hash)
+            inherited_walk_at(dir, next, key_bits, hash)
         }
     };
     for _ in 0..MAX_HOPS {
@@ -408,11 +406,9 @@ pub(super) unsafe fn chain_loop<const ABSENT: bool>(
                 cur = next;
                 next = p;
             }
-            Next::End => return chain_absent::<ABSENT>(),
+            Next::End => return chain_absent(),
             Next::Unknown => {
-                return super::own_store::past_object_default::<ABSENT>(
-                    dir, next, rn, key_bits, hash,
-                );
+                return super::own_store::past_object_default(dir, next, rn, key_bits, hash);
             }
         }
     }
@@ -421,12 +417,8 @@ pub(super) unsafe fn chain_loop<const ABSENT: bool>(
 
 /// The chain proved the key absent.
 #[inline(always)]
-pub(super) fn chain_absent<const ABSENT: bool>() -> f64 {
-    if ABSENT {
-        f64::from_bits(crate::value::TAG_UNDEFINED)
-    } else {
-        hole()
-    }
+pub(super) fn chain_absent() -> f64 {
+    f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
 /// Position of `key_bits` in record `r`'s derived list (`pw` its ready probe
@@ -496,14 +488,14 @@ pub(super) unsafe fn list_position(
 /// [`own_miss`] for a caller that no longer holds the receiver's record
 /// (the site memo's misses): the record is read again from the object.
 #[inline(never)]
-pub(super) unsafe fn absent_from<const ABSENT: bool>(
+pub(super) unsafe fn absent_from(
     dir: *const u8,
     obj: *const ObjectHeader,
     key_bits: u64,
     hash: u64,
 ) -> f64 {
     let r = record_of(dir, LayoutWord((*obj).parent_class_id));
-    own_miss::<ABSENT>(dir, obj, key_bits, hash, r)
+    own_miss(dir, obj, key_bits, hash, r)
 }
 
 /// The probe's proven own miss (`obj`'s list, record `r`, proved the key
@@ -511,7 +503,7 @@ pub(super) unsafe fn absent_from<const ABSENT: bool>(
 /// passes the record it proved the miss on, so nothing is derived twice, and
 /// the ordinary chain's desc answers keep to caller-saved registers.
 #[inline(never)]
-pub(super) unsafe fn own_miss<const ABSENT: bool>(
+pub(super) unsafe fn own_miss(
     dir: *const u8,
     obj: *const ObjectHeader,
     key_bits: u64,
@@ -520,27 +512,27 @@ pub(super) unsafe fn own_miss<const ABSENT: bool>(
 ) -> f64 {
     let probe = (*r).probe;
     if (*obj).parent_class_id & crate::object::overflow::SHADOW_BIT != 0 {
-        return overflow_then_inherited::<ABSENT>(dir, obj, r, probe, key_bits, hash);
+        return overflow_then_inherited(dir, obj, r, probe, key_bits, hash);
     }
     // A list with a key no compare can match (`PROBE_ATOMS` clear) proves
     // nothing by a miss.
     if probe & PROBE_ATOMS == 0 {
         return hole();
     }
-    ordinary_chain::<ABSENT>(dir, obj, r, key_bits, hash)
+    ordinary_chain(dir, obj, r, key_bits, hash)
 }
 
 /// The complete prototype walk of [`inherited_get`].
 #[inline(never)]
-pub(super) unsafe fn inherited_walk<const ABSENT: bool>(
+pub(super) unsafe fn inherited_walk(
     dir: *const u8,
     obj: *const ObjectHeader,
     r: *mut ShapeRecord,
     key_bits: u64,
     hash: u64,
 ) -> f64 {
-    match walk_step::<ABSENT>(dir, obj, r, key_bits, hash) {
-        Ok(next) => inherited_walk_at::<ABSENT>(dir, next, key_bits, hash),
+    match walk_step(dir, obj, r, key_bits, hash) {
+        Ok(next) => inherited_walk_at(dir, next, key_bits, hash),
         Err(v) => v,
     }
 }
@@ -548,20 +540,13 @@ pub(super) unsafe fn inherited_walk<const ABSENT: bool>(
 /// The next hop of the complete walk from `cur` (record `rc`), or the walk's
 /// answer when it ends at `cur`.
 #[inline(always)]
-pub(super) unsafe fn walk_step<const ABSENT: bool>(
+pub(super) unsafe fn walk_step(
     dir: *const u8,
     cur: *const ObjectHeader,
     rc: *const ShapeRecord,
     key_bits: u64,
     hash: u64,
 ) -> Result<*const ObjectHeader, f64> {
-    let absent = || {
-        if ABSENT {
-            f64::from_bits(crate::value::TAG_UNDEFINED)
-        } else {
-            hole()
-        }
-    };
     if !walks_from(cur, rc) {
         // A1_UNPROVEN: record-first: probe receiver before its record (kind-A/B question for S0f).
         // A runtime-born record (unmarked, its keys all in its list and
@@ -573,14 +558,14 @@ pub(super) unsafe fn walk_step<const ABSENT: bool>(
                     == 0)
             && matches!(prototype_of(dir, cur, rc), Next::End)
         {
-            return Err(absent());
+            return Err(chain_absent());
         }
         return Err(hole());
     }
     match prototype_of(dir, cur, rc) {
         Next::Object(p) => Ok(p),
-        Next::End => Err(absent()),
-        Next::Unknown => Err(super::own_store::past_object_default::<ABSENT>(
+        Next::End => Err(chain_absent()),
+        Next::Unknown => Err(super::own_store::past_object_default(
             dir, cur, rc, key_bits, hash,
         )),
     }
@@ -590,7 +575,7 @@ pub(super) unsafe fn walk_step<const ABSENT: bool>(
 /// already reached, so its link is not derived again (the fast chain hands
 /// over the hop it could not answer).
 #[inline(never)]
-pub(super) unsafe fn inherited_walk_at<const ABSENT: bool>(
+pub(super) unsafe fn inherited_walk_at(
     dir: *const u8,
     mut next: *const ObjectHeader,
     key_bits: u64,
@@ -632,7 +617,7 @@ pub(super) unsafe fn inherited_walk_at<const ABSENT: bool>(
             kind if listed(next, kind) => {}
             _ => return hole(),
         }
-        next = match walk_step::<ABSENT>(dir, next, rn, key_bits, hash) {
+        next = match walk_step(dir, next, rn, key_bits, hash) {
             Ok(p) => p,
             Err(v) => return v,
         };

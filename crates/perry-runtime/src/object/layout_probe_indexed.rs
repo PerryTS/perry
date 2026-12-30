@@ -4,7 +4,7 @@ use super::*;
 use crate::codegen_abi::LayoutWord;
 
 #[inline(always)]
-pub(super) unsafe fn get<const ABSENT: bool, const SITE: bool, const LAZY_HASH: bool>(
+pub(super) unsafe fn get<const SITE: bool, const LAZY_HASH: bool>(
     dir: *const u8,
     obj: *const ObjectHeader,
     r: *const ShapeRecord,
@@ -17,9 +17,9 @@ pub(super) unsafe fn get<const ABSENT: bool, const SITE: bool, const LAZY_HASH: 
     let pos = *KeyIndex::buckets(table).add(b);
     if pos == u32::MAX {
         return if SITE {
-            site_memo::miss_absent::<ABSENT, LAZY_HASH>(dir, obj, key_bits, hash, memo)
+            site_memo::miss_absent::<LAZY_HASH>(dir, obj, key_bits, hash, memo)
         } else {
-            own_miss::<ABSENT>(
+            own_miss(
                 dir,
                 obj,
                 key_bits,
@@ -35,11 +35,11 @@ pub(super) unsafe fn get<const ABSENT: bool, const SITE: bool, const LAZY_HASH: 
         // lookup continues this index, as `continued` does.
         if KeyIndex::word(table, pos & POS_BITS) != site_key_hash::<LAZY_HASH>(key_bits, hash) {
             if SITE {
-                return site_memo::collision::<ABSENT, LAZY_HASH>(dir, obj, key_bits, hash, memo);
+                return site_memo::collision::<LAZY_HASH>(dir, obj, key_bits, hash, memo);
             }
-            return continued::<ABSENT, SITE, LAZY_HASH>(dir, obj, key_bits, hash, memo);
+            return continued::<SITE, LAZY_HASH>(dir, obj, key_bits, hash, memo);
         }
-        return unloaded::underived::<ABSENT, LAZY_HASH>(dir, obj, key_bits, hash);
+        return unloaded::underived::<LAZY_HASH>(dir, obj, key_bits, hash);
     }
     // Select the key storage before retaining its slot index. This keeps
     // the list header arithmetic from extending the index's live range.
@@ -55,9 +55,9 @@ pub(super) unsafe fn get<const ABSENT: bool, const SITE: bool, const LAZY_HASH: 
         // own key in a later bucket. An unanswered proof still continues
         // this same index; the first bucket is not treated as own absence.
         if SITE {
-            return site_memo::collision::<ABSENT, LAZY_HASH>(dir, obj, key_bits, hash, memo);
+            return site_memo::collision::<LAZY_HASH>(dir, obj, key_bits, hash, memo);
         }
-        return continued::<ABSENT, SITE, LAZY_HASH>(dir, obj, key_bits, hash, memo);
+        return continued::<SITE, LAZY_HASH>(dir, obj, key_bits, hash, memo);
     }
     // This existing shape fact proves a public accessor at a named storage
     // slot (inline, or spilled): the pair is one load, and the shape answers what needs no user code.
@@ -67,11 +67,11 @@ pub(super) unsafe fn get<const ABSENT: bool, const SITE: bool, const LAZY_HASH: 
     if load == NO_LOAD && pos & ACCESSOR_ENTRY != 0 {
         return accessor_answer_slot(obj, KeyIndex::word(table, i));
     }
-    unloaded::finish::<ABSENT, SITE, LAZY_HASH>(dir, obj, key_bits, hash, i, load, memo)
+    unloaded::finish::<SITE, LAZY_HASH>(dir, obj, key_bits, hash, i, load, memo)
 }
 
 #[inline(never)]
-pub(super) unsafe fn continued<const ABSENT: bool, const SITE: bool, const LAZY_HASH: bool>(
+pub(super) unsafe fn continued<const SITE: bool, const LAZY_HASH: bool>(
     dir: *const u8,
     obj: *const ObjectHeader,
     key_bits: u64,
@@ -91,9 +91,9 @@ pub(super) unsafe fn continued<const ABSENT: bool, const SITE: bool, const LAZY_
         let pos = *slots.add(b);
         if pos == u32::MAX {
             return if SITE {
-                site_memo::miss_absent::<ABSENT, LAZY_HASH>(dir, obj, key_bits, hash, memo)
+                site_memo::miss_absent::<LAZY_HASH>(dir, obj, key_bits, hash, memo)
             } else {
-                own_miss::<ABSENT>(
+                own_miss(
                     dir,
                     obj,
                     key_bits,
@@ -108,7 +108,7 @@ pub(super) unsafe fn continued<const ABSENT: bool, const SITE: bool, const LAZY_
                 b = (b + 1) & mask;
                 continue;
             }
-            return unloaded::underived::<ABSENT, LAZY_HASH>(dir, obj, key_bits, hash);
+            return unloaded::underived::<LAZY_HASH>(dir, obj, key_bits, hash);
         }
         let w = if pos & ALIAS_ENTRY != 0 {
             KeyIndex::word(table, i)
@@ -124,7 +124,7 @@ pub(super) unsafe fn continued<const ABSENT: bool, const SITE: bool, const LAZY_
         }
         b = (b + 1) & mask;
     };
-    unloaded::finish::<ABSENT, SITE, LAZY_HASH>(dir, obj, key_bits, hash, pos, load, memo)
+    unloaded::finish::<SITE, LAZY_HASH>(dir, obj, key_bits, hash, pos, load, memo)
 }
 
 #[cfg(test)]

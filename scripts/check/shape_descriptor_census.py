@@ -359,7 +359,7 @@ DISPATCH_CHECKS = (
      r"let\s+word\s*=\s*\(\*obj\)\.parent_class_id;\s*let\s+r\s*=\s*record_of\(dir,\s*LayoutWord\(word\)\);",
      "read probe resolves the receiver's current layout word"),
     ("crates/perry-runtime/src/object/layout_probe.rs", "probe_get_at",
-     r"if\s+r\.is_null\(\)\s*\{(?:\s*//[^\n]*)*\s*return\s+bag_first_get::<ABSENT>\(\s*dir,\s*obj,\s*key_bits,\s*site_key_hash::<LAZY_HASH>\(key_bits,\s*hash\),\s*\);",
+     r"if\s+r\.is_null\(\)\s*\{(?:\s*//[^\n]*)*\s*return\s+bag_first_get\(\s*dir,\s*obj,\s*key_bits,\s*site_key_hash::<LAZY_HASH>\(key_bits,\s*hash\),\s*\);",
      "nonordinary read routes to the bag-first own-key path"),
     # The bag-first arm answers only from the bag's OWN descriptor record;
     # every decline goes on to the checked array path.
@@ -367,8 +367,15 @@ DISPATCH_CHECKS = (
      r"let\s+word\s*=\s*\(\*bag\)\.parent_class_id;[\s\S]*?let\s+r\s*=\s*record_of\(dir,\s*LayoutWord\(word\)\);\s*if\s+r\.is_null\(\)\s*\{\s*return\s+Err\(false\);",
      "bag-first read resolves the bag's own layout record"),
     ("crates/perry-runtime/src/object/layout_probe.rs", "bag_first_get_bagged",
-     r"Err\(true\)\s*=>\s*own_store::builtin_get_past_store::<ABSENT>\(dir,\s*obj,\s*key_bits,\s*hash\),\s*Err\(false\)\s*=>\s*array_named_get::<ABSENT>\(dir,\s*obj,\s*key_bits,\s*hash\),",
+     r"Err\(true\)\s*=>\s*own_store::builtin_get_past_store\(dir,\s*obj,\s*key_bits,\s*hash\),\s*Err\(false\)\s*=>\s*array_named_get\(dir,\s*obj,\s*key_bits,\s*hash\),",
      "a bag decline routes to the checked array path"),
+    # A global binding's own front: one lookup by the receiver's own record.
+    ("crates/perry-runtime/src/object/layout_probe/binding.rs", "listed_binding",
+     r"\A\s*let\s+word\s*=\s*\(\*obj\)\.parent_class_id;\s*let\s+r\s*=\s*record_of\(dir,\s*LayoutWord\(word\)\);\s*if\s+r\.is_null\(\)",
+     "binding read resolves the receiver's current layout word"),
+    ("crates/perry-runtime/src/object/layout_probe/binding.rs", "listed_binding",
+     r"match\s+own_entry_load\(r,\s*key_bits,\s*hash\)\s*\{",
+     "binding read takes its slot from the receiver's descriptor entry"),
     ("crates/perry-runtime/src/object/layout_probe.rs", "set_front",
      r"let\s+word\s*=\s*\(\*obj\)\.parent_class_id;\s*let\s+r\s*=\s*record_of\(dir,\s*LayoutWord\(word\)\);\s*if\s+r\.is_null\(\)\s*\|\|\s*!\(\*r\)\.kind_is\(super::ShapeObjectKind::Ordinary\)\s*\{\s*return\s+Stored\(0\);",
      "store probe rejects a missing or nonordinary receiver record"),
@@ -431,16 +438,29 @@ def assert_layout_dispatch_authority(sources: dict[str, str]) -> None:
     probe = sources["crates/perry-runtime/src/object/layout_probe.rs"]
     body = blank_rust_comments_and_literals(function_body(probe, "probe_get"))
     if not re.fullmatch(
-        r"\s*probe_get_at::<ABSENT,\s*false,\s*false>\(dir,\s*obj_biased,\s*key_bits,\s*hash,\s*std::ptr::null\(\)\)\s*", body
+        r"\s*probe_get_at::<false,\s*false>\(dir,\s*obj_biased,\s*key_bits,\s*hash,\s*std::ptr::null\(\)\)\s*", body
     ):
         raise CensusError("probe_get bypasses the stateless receiver-layout authority")
-    for name, absence in (("perry_probe_get", "true"), ("perry_probe_get_binding", "false")):
-        body = blank_rust_comments_and_literals(function_body(probe, name))
+    walk = r"probe_get\(dir,\s*obj_biased,\s*key_bits,\s*hash\)"
+    for path, name, rest in (
+        ("crates/perry-runtime/src/object/layout_probe.rs", "perry_probe_get", walk),
+        # The binding answers from the receiver's own record, else by the walk
+        # of every read, whose `undefined` counts only for a property that is there.
+        ("crates/perry-runtime/src/object/layout_probe/binding.rs", "perry_probe_get_binding",
+         r"let\s+obj\s*=\s*\(obj_biased\s+as\s+usize\)\.wrapping_add\(perry_abi::RECEIVER_HANDLE_FLOOR\);\s*"
+         r"if\s+let\s+Some\(v\)\s*=\s*listed_binding\(dir,\s*obj\s+as\s+\*const\s+ObjectHeader,\s*key_bits,\s*hash\)\s*"
+         r"\{\s*return\s+v;\s*\}\s*"
+         r"let\s+v\s*=\s*verify::unheld\(obj,\s*key_bits,\s*\|\|\s*" + walk + r"\);\s*"
+         r"if\s+v\.to_bits\(\)\s*==\s*crate::value::TAG_UNDEFINED\s*"
+         r"&&\s*probe_has\(POINTER_TAG\s*\|\s*obj\s+as\s+u64,\s*key_bits,\s*false\)\s*!=\s*1\s*"
+         r"\{\s*return\s+hole\(\);\s*\}\s*v"),
+    ):
+        body = blank_rust_comments_and_literals(function_body(sources[path], name))
         if not re.fullmatch(
             # An instrumented build (`perry_gc_instruments`) first names a global key.
             r"\s*(?:#\[cfg\(perry_gc_instruments\)\]\s*let\s+mut\s+scratch\s*=\s*\[0;[^\]]*\];\s*"
             r"#\[cfg\(perry_gc_instruments\)\]\s*let\s+_gkey\s*=[^;]*;\s*)?"
-            r"probe_get::<" + absence + r">\(dir,\s*obj_biased,\s*key_bits,\s*hash\)\s*", body
+            + rest + r"\s*", body
         ):
             raise CensusError(name + " bypasses the receiver-layout authority")
     for path, name, calls in (
@@ -468,8 +488,9 @@ def run_layout_dispatch_sabotage(sources, expect_rejected) -> None:
             raise CensusError("layout dispatch sabotage fixture missing: " + label)
         broken[path] = broken[path].replace(body, changed, 1)
         expect_rejected(label, lambda: assert_layout_dispatch_authority(broken))
-    path = "crates/perry-runtime/src/object/layout_probe.rs"
-    for name in ("perry_probe_get", "perry_probe_get_binding", "probe_get"):
+    probe = "crates/perry-runtime/src/object/layout_probe.rs"
+    binding = "crates/perry-runtime/src/object/layout_probe/binding.rs"
+    for path, name in ((probe, "perry_probe_get"), (binding, "perry_probe_get_binding"), (probe, "probe_get")):
         broken = dict(sources)
         body = function_body(broken[path], name)
         broken[path] = broken[path].replace(body, "if false { " + body + "; } 0.0", 1)

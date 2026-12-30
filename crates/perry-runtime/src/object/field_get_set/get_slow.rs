@@ -11,15 +11,14 @@
 //! shape/slot storage and revalidate it before calling a live getter.
 use crate::object::ObjectHeader;
 
-/// `[[Get]]` through the accessor `acc` that the layout walk found for a key
-/// of `obj` (on `obj` or on its chain), with `obj` as `this`. `None` for a
+/// `[[Get]]` through the accessor `acc` that the lookup found
+/// (`layout_probe::lookup`), with `this` as the receiver. `None` for a
 /// static class accessor, which the complete read calls.
 #[inline]
 pub(crate) unsafe fn call_getter(
-    obj: *const ObjectHeader,
+    this: f64,
     acc: crate::object::accessor_pair::Accessor,
 ) -> Option<f64> {
-    let this = crate::value::js_nanbox_pointer(obj as i64);
     if acc.raw_get != 0 {
         let f = crate::closure::body_call::js_method_body_fn!(acc.raw_get as *const u8;);
         return Some(f(this));
@@ -59,15 +58,10 @@ pub(crate) unsafe fn call_getter(
 }
 
 /// The read of `key` on the POINTER-tagged receiver whose payload is
-/// `obj_handle`, after the probe declined it.
-///
-/// A site key is a property atom, which carries its hash: when the
-/// receiver's layout, or the layout of the first prototype that holds the
-/// key (every object before it proving the key absent, its overflow
-/// included), says the key is an accessor, the getter is called at once. The
-/// walk reads what the probe reads (layout facts, the holder's accessor
-/// slot: one load where the key index names it, `ACCESSOR_ENTRY`). Every
-/// other key takes the complete read.
+/// `obj_handle`, after the probe declined it: the lookup
+/// (`layout_probe::lookup::get`), which calls the getter it finds; what it
+/// does not decide (an exotic receiver, a key with no atom) takes the
+/// complete read.
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_object_get_field_slow(
     obj_handle: i64,
@@ -82,6 +76,25 @@ pub extern "C-unwind" fn js_object_get_field_slow(
         return super::ic_miss::get_field_miss(obj, key);
     }
     unsafe {
+        use crate::object::layout_probe::{self, lookup};
+        if layout_probe::verify::on() {
+            layout_probe::verify::check(obj_handle as usize, crate::value::STRING_TAG | key as u64);
+        }
+        // A site key is a property atom, which carries its hash.
+        let k = if crate::string::is_property_atom(key) {
+            Some(lookup::Key::of_atom(key))
+        } else {
+            lookup::Key::of_value(crate::value::STRING_TAG | key as u64)
+        };
+        if let Some(k) = k {
+            let this = crate::value::js_nanbox_pointer(obj as i64);
+            if let Some(value) = lookup::get(obj, k, this) {
+                return value;
+            }
+        }
+        if layout_probe::diag_enabled() {
+            layout_probe::diag_explain(obj_handle, key);
+        }
         // A typed array that owns no property: its metadata, `buffer` and
         // `BYTES_PER_ELEMENT` from structure (`typedarray_named`).
         let key_bytes =
@@ -92,46 +105,8 @@ pub extern "C-unwind" fn js_object_get_field_slow(
         ) {
             return value;
         }
-        let key_bits = crate::value::STRING_TAG | key as u64;
-        let verify = crate::object::layout_probe::verify::on();
-        if verify {
-            crate::object::layout_probe::verify::check(obj_handle as usize, key_bits);
-        }
-        let atom = crate::string::is_property_atom(key);
-        let slot = if atom {
-            crate::object::layout_probe::probe_accessor_slot(
-                obj,
-                key_bits,
-                crate::string::property_atom_hash(key),
-            )
-        } else {
-            None
-        };
-        if let Some(slot) = slot {
-            // A read calls the getter half only: decode just that half.
-            let acc = crate::object::accessor_pair::getter_half_of_value(slot);
-            if verify {
-                crate::object::layout_probe::verify::accessor(obj as usize, key_bits, &acc);
-            }
-            if crate::object::layout_probe::diag_enabled() {
-                crate::object::layout_probe::diag_accessor(key);
-            }
-            if let Some(value) = call_getter(obj, acc) {
-                return value;
-            }
-        } else if crate::object::layout_probe::diag_enabled() {
-            crate::object::layout_probe::diag_explain(obj_handle, key);
-        }
         if let Some(value) = crate::object::overflow::site_miss_own_get(obj, key) {
             return f64::from_bits(value.bits());
-        }
-        if !atom {
-            // A key that is no property atom: the walk asks its atom.
-            if let Some(acc) = crate::object::layout_probe::probe_accessor(obj, key)
-                && let Some(value) = call_getter(obj, acc)
-            {
-                return value;
-            }
         }
     }
     super::ic_miss::get_field_miss(obj, key)
@@ -267,10 +242,16 @@ pub unsafe extern "C-unwind" fn js_object_get_keyed_slow(
         key.to_bits(),
     );
     let recv = super::runtime_read_site::object_receiver(obj_box);
-    if let Some(recv) = recv
-        && let Some(value) = crate::object::overflow::own_get_key(recv, key.to_bits())
-    {
-        return f64::from_bits(value.bits());
+    if let Some(recv) = recv {
+        use crate::object::layout_probe::lookup;
+        if let Some(k) = lookup::Key::of_named(key.to_bits())
+            && let Some(value) = lookup::get(recv, k, obj_box)
+        {
+            return value;
+        }
+        if let Some(value) = crate::object::overflow::own_get_key(recv, key.to_bits()) {
+            return f64::from_bits(value.bits());
+        }
     }
     match recv {
         Some(recv) if dynamic == 0 => {
@@ -322,7 +303,9 @@ pub unsafe extern "C-unwind" fn js_object_get_field_site_slow(
                     if layout_probe::verify::on() {
                         layout_probe::verify::accessor(obj as usize, key_bits, &acc);
                     }
-                    if let Some(value) = call_getter(obj, acc) {
+                    if let Some(value) =
+                        call_getter(crate::value::js_nanbox_pointer(obj as i64), acc)
+                    {
                         return value;
                     }
                 }

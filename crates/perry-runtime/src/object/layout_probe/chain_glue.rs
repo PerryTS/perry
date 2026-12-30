@@ -617,21 +617,22 @@ unsafe fn pair_bits(
     accessor_slot_bits(h, r, loc)
 }
 
-/// Re-enter after migration with a fresh lookup. Err identifies the first
-/// hop still needing the ordinary walk, including a possibly empty slot.
+/// The lookup's first prototype hop (`lookup::find`): what the desc of
+/// `next` says about the key on the whole chain from `next`. Err names the
+/// first hop still needing the ordinary walk, a possibly empty slot included.
 #[inline(always)]
-pub(super) unsafe fn inherited_pair(
+pub(super) unsafe fn inherited_own(
     dir: *const u8,
     next: *const ObjectHeader,
     key_bits: u64,
     hash: u64,
-) -> Result<Option<u64>, *const ObjectHeader> {
+) -> Result<lookup::Own, *const ObjectHeader> {
     let d = desc_of(next);
     if d.is_null() {
         return Err(next);
     }
     match ChainDesc::lookup(d, key_bits, hash) {
-        Found::Miss(b) if b.is_null() => Ok(None),
+        Found::Miss(b) if b.is_null() => Ok(lookup::Own::Absent),
         Found::Miss(b) => Err(obj_of(b)),
         Found::Text(_) => Err(next),
         Found::Hit(e) => {
@@ -641,12 +642,15 @@ pub(super) unsafe fn inherited_pair(
                 return Err(h);
             }
             if (*e).act == act::ACCESSOR {
-                return Ok(pair_bits(h, r, (*e).loc, (*e).load));
+                return pair_bits(h, r, (*e).loc, (*e).load)
+                    .map(lookup::Own::Pair)
+                    .ok_or(h);
             }
-            if hit_value(h, r, (*e).loc, (*e).load).to_bits() == TAG_HOLE {
+            let v = hit_value(h, r, (*e).loc, (*e).load).to_bits();
+            if v == TAG_HOLE {
                 return Err(h);
             }
-            Ok(None)
+            Ok(lookup::Own::Value(v))
         }
     }
 }
@@ -889,7 +893,7 @@ pub(crate) unsafe fn holder_store_answer(
 /// `cur` for the first hop (its decline is the loop's own), so no chain
 /// reads slower than the loop.
 #[inline(always)]
-pub(super) unsafe fn read<const ABSENT: bool>(
+pub(super) unsafe fn read(
     dir: *const u8,
     cur: *const ObjectHeader,
     next: *const ObjectHeader,
@@ -898,8 +902,8 @@ pub(super) unsafe fn read<const ABSENT: bool>(
     hash: u64,
 ) -> f64 {
     match ChainDesc::lookup_first(d, key_bits, hash) {
-        Some(f) => answer::<ABSENT>(dir, cur, next, d, f, key_bits, hash),
-        None => read_rest::<ABSENT>(dir, cur, next, d, key_bits, hash),
+        Some(f) => answer(dir, cur, next, d, f, key_bits, hash),
+        None => read_rest(dir, cur, next, d, key_bits, hash),
     }
 }
 
@@ -907,7 +911,7 @@ pub(super) unsafe fn read<const ABSENT: bool>(
 /// same answer. Out of line, so the leaf saves no registers for the probe.
 #[cold]
 #[inline(never)]
-unsafe fn read_rest<const ABSENT: bool>(
+unsafe fn read_rest(
     dir: *const u8,
     cur: *const ObjectHeader,
     next: *const ObjectHeader,
@@ -916,12 +920,12 @@ unsafe fn read_rest<const ABSENT: bool>(
     hash: u64,
 ) -> f64 {
     let f = ChainDesc::lookup_rest(d, key_bits, hash);
-    answer::<ABSENT>(dir, cur, next, d, f, key_bits, hash)
+    answer(dir, cur, next, d, f, key_bits, hash)
 }
 
 /// [`read`]'s answer to the desc's lookup `f`.
 #[inline(always)]
-unsafe fn answer<const ABSENT: bool>(
+unsafe fn answer(
     dir: *const u8,
     cur: *const ObjectHeader,
     next: *const ObjectHeader,
@@ -931,39 +935,138 @@ unsafe fn answer<const ABSENT: bool>(
     hash: u64,
 ) -> f64 {
     match f {
-        Found::Hit(e) => {
-            // The entry names the holder's inline slot (the desc is rebuilt
-            // at every publication of the holder's layout), so a data hit
-            // reads it without the holder's record. A hit on the first hop
-            // reads `next` itself, the object the desc was reached from.
-            let load = (*e).load;
-            if load & SPILL_LOAD == 0 {
-                let holder = (*e).holder;
-                let h = if holder == (*d).node {
-                    next
-                } else {
-                    obj_of(holder)
-                };
-                let v = *((h as *const u8)
-                    .add(std::mem::size_of::<ObjectHeader>() + load as usize * 8)
-                    as *const f64);
-                if v.to_bits() != TAG_HOLE {
-                    return v;
-                }
-            }
-            read_hit_rest::<ABSENT>(dir, cur, (*d).node, e, key_bits, hash)
-        }
-        Found::Text(_) => read_at::<ABSENT>(dir, cur, (*d).node, (*d).node, key_bits, hash),
-        Found::Miss(b) if b.is_null() => inherited::chain_absent::<ABSENT>(),
-        Found::Miss(b) => read_at::<ABSENT>(dir, cur, (*d).node, b, key_bits, hash),
+        Found::Hit(e) => match inline_hit(next, d, e) {
+            Some(v) => v,
+            None => read_hit_rest(dir, cur, (*d).node, e, key_bits, hash),
+        },
+        Found::Text(_) => read_at(dir, cur, (*d).node, (*d).node, key_bits, hash),
+        Found::Miss(b) if b.is_null() => inherited::chain_absent(),
+        Found::Miss(b) => read_at(dir, cur, (*d).node, b, key_bits, hash),
     }
+}
+
+/// The data value of the desc's hit `e` when the holder's inline slot has it.
+/// The entry names that slot (the desc is rebuilt at every publication of the
+/// holder's layout), so it is read without the holder's record. A hit on the
+/// first hop reads `next` itself, the object the desc was reached from.
+#[inline(always)]
+unsafe fn inline_hit(
+    next: *const ObjectHeader,
+    d: *const ChainDesc,
+    e: *const cd::ChainEntry,
+) -> Option<f64> {
+    let load = (*e).load;
+    if load & SPILL_LOAD != 0 {
+        return None;
+    }
+    let holder = (*e).holder;
+    let h = if holder == (*d).node {
+        next
+    } else {
+        obj_of(holder)
+    };
+    let v = *((h as *const u8).add(std::mem::size_of::<ObjectHeader>() + load as usize * 8)
+        as *const f64);
+    (v.to_bits() != TAG_HOLE).then_some(v)
+}
+
+/// [`read`] from the object `next` for a reader that takes only a property
+/// that is found: an absent key is the hole, never `undefined`. A slot's
+/// value and an accessor's answer are tails, as in [`read`].
+#[inline(always)]
+pub(super) unsafe fn read_found(
+    dir: *const u8,
+    next: *const ObjectHeader,
+    d: *const ChainDesc,
+    key_bits: u64,
+    hash: u64,
+) -> f64 {
+    match ChainDesc::lookup_first(d, key_bits, hash) {
+        Some(f) => answer_found(dir, next, d, f, key_bits, hash),
+        None => read_found_rest(dir, next, d, key_bits, hash),
+    }
+}
+
+/// [`read_found`] past the desc's first bucket, as [`read_rest`].
+#[cold]
+#[inline(never)]
+unsafe fn read_found_rest(
+    dir: *const u8,
+    next: *const ObjectHeader,
+    d: *const ChainDesc,
+    key_bits: u64,
+    hash: u64,
+) -> f64 {
+    let f = ChainDesc::lookup_rest(d, key_bits, hash);
+    answer_found(dir, next, d, f, key_bits, hash)
+}
+
+/// [`read_found`]'s answer to the desc's lookup `f`.
+#[inline(always)]
+unsafe fn answer_found(
+    dir: *const u8,
+    next: *const ObjectHeader,
+    d: *const ChainDesc,
+    f: Found,
+    key_bits: u64,
+    hash: u64,
+) -> f64 {
+    match f {
+        Found::Hit(e) => match inline_hit(next, d, e) {
+            Some(v) => v,
+            None if (*e).act == act::ACCESSOR => {
+                read_hit_rest(dir, std::ptr::null(), (*d).node, e, key_bits, hash)
+            }
+            None => read_found_hit(dir, (*d).node, e, key_bits, hash),
+        },
+        Found::Miss(b) if b.is_null() => hole(),
+        Found::Text(_) | Found::Miss(_) => read_found_at(dir, next, key_bits, hash),
+    }
+}
+
+/// [`read_found`]'s data hit that no inline slot answered: a spilled value, or
+/// a hole, past which the walk goes on and can prove the key absent.
+#[inline(never)]
+unsafe fn read_found_hit(
+    dir: *const u8,
+    node: *mut ChainNode,
+    e: *const cd::ChainEntry,
+    key_bits: u64,
+    hash: u64,
+) -> f64 {
+    found_or_hole(read_hit_rest(
+        dir,
+        std::ptr::null(),
+        node,
+        e,
+        key_bits,
+        hash,
+    ))
+}
+
+/// [`read_found`] where the desc does not settle the key: the whole walk.
+#[cold]
+#[inline(never)]
+unsafe fn read_found_at(
+    dir: *const u8,
+    next: *const ObjectHeader,
+    key_bits: u64,
+    hash: u64,
+) -> f64 {
+    found_or_hole(inherited::chain_from(
+        dir,
+        std::ptr::null(),
+        next,
+        key_bits,
+        hash,
+    ))
 }
 
 /// [`read`]'s hit that no inline slot answered: a position the record reads
 /// without an inline load (`NO_LOAD`, or a spilled key's `SPILL_LOAD`), an
 /// accessor, or a hole (the walk continues at the holder).
 #[inline(never)]
-unsafe fn read_hit_rest<const ABSENT: bool>(
+unsafe fn read_hit_rest(
     dir: *const u8,
     cur: *const ObjectHeader,
     node: *mut ChainNode,
@@ -985,7 +1088,7 @@ unsafe fn read_hit_rest<const ABSENT: bool>(
             return v;
         }
     }
-    read_at::<ABSENT>(dir, cur, node, holder, key_bits, hash)
+    read_at(dir, cur, node, holder, key_bits, hash)
 }
 
 /// [`read`]'s continuation in the hop loop at `hop`, the hop the desc did
@@ -993,7 +1096,7 @@ unsafe fn read_hit_rest<const ABSENT: bool>(
 /// Out of line, so the desc answers carry none of its arguments.
 #[cold]
 #[inline(never)]
-unsafe fn read_at<const ABSENT: bool>(
+unsafe fn read_at(
     dir: *const u8,
     cur: *const ObjectHeader,
     node: *mut ChainNode,
@@ -1002,7 +1105,7 @@ unsafe fn read_at<const ABSENT: bool>(
     hash: u64,
 ) -> f64 {
     let c = if hop == node { cur } else { obj_of(node) };
-    inherited::chain_loop::<ABSENT>(dir, c, obj_of(hop), key_bits, hash)
+    inherited::chain_loop(dir, c, obj_of(hop), key_bits, hash)
 }
 
 /// The `in` leaf: `obj` is a prototype hop of the receiver and `d` its

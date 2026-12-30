@@ -4,7 +4,7 @@
 use super::{CHECKS, describe, report::Witness};
 
 /// `family` a namespace's holder family: `<namespace>.<member>` is the
-/// realm's own function, and so is `value` unless it is `undefined`.
+/// realm's own, a function or not, and so is `value` unless it is `undefined`.
 /// `family` negative: `value` is a receiver and `value.<member>` a function
 /// the runtime provides.
 ///
@@ -34,14 +34,16 @@ pub unsafe extern "C-unwind" fn perry_verify_facts_builtin_member(
             let _no_move = crate::gc::GcSuppressScope::new();
             // SAFETY: a live receiver value and a static name.
             let now = unsafe { crate::object::method_call::spec_get_value(value, member) };
-            (!is_runtime_method(value, member, now))
-                .then_some("the receiver's member is not the runtime's function")
+            (!is_runtime_method(value, member, now)).then_some((
+                "the receiver's member is not the runtime's function",
+                value.to_bits(),
+            ))
         }
     };
-    if let Some(why) = missed {
+    if let Some((why, observed)) = missed {
         Witness::raw(site, site_len)
-            .receiver(value.to_bits())
-            .fail_static(format!("{why}: {}", describe(value.to_bits())))
+            .receiver(observed)
+            .fail_static(format!("{why}: {}", describe(observed)))
     }
 }
 
