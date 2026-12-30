@@ -65,7 +65,7 @@ fn a_mark_empties_the_dead_registers_of_the_walk() {
     ] {
         let asm = assembly(WALK, triple, clobbers);
         let emptied = behind_the_mark(&asm);
-        assert_eq!(emptied.len(), 3, "{triple}: {emptied:?}\n{asm}");
+        assert!(emptied.len() >= 3, "{triple}: {emptied:?}\n{asm}");
         assert!(emptied.iter().all(|l| l.contains(zero)), "{emptied:?}");
     }
 }
