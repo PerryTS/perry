@@ -264,6 +264,14 @@ impl GcEffects {
         }
     }
 
+    /// The runtime symbols the table proves cannot reach the collector.
+    fn leaf_symbols(&self) -> impl Iterator<Item = &str> {
+        self.rows
+            .keys()
+            .map(String::as_str)
+            .filter(|name| self.external_callee_cannot_collect(name))
+    }
+
     /// The number of symbols the table proves anything about (diagnostics).
     pub fn proven_rows(&self) -> usize {
         self.rows
@@ -727,7 +735,14 @@ pub(crate) fn transitive_leaf_functions(
     gc: &GcEffects,
     functions: &[&LlFunction],
 ) -> HashSet<String> {
-    leaf_closure(gc, functions, None)
+    let mut leaves = leaf_closure(gc, functions, None);
+    // Where an allocation does not collect, `inprocess::stack_stores` reads the
+    // mark at every call, the calls of the runtime included.
+    if crate::codegen::helpers::scan_roots() && !crate::codegen::helpers::any_allocation_collects()
+    {
+        leaves.extend(gc.leaf_symbols().map(str::to_owned));
+    }
+    leaves
 }
 
 /// The module-defined functions that, apart from their stack-limit checks,
