@@ -382,7 +382,7 @@ pub(super) fn young_roots(valid_ptrs: &super::mark::ValidPointerSet) {
         }
         let header = parent as *mut GcHeader;
         // The mark loop reads the slots in `[lo, hi)` only (a large run: one
-        // range of dirty pages per call) and lists the parent itself; where
+        // range of due slots per call) and lists the parent itself; where
         // it does not answer for the slots, the second walk does, over the
         // same range.
         if !super::mark::trace_remembered_parent(&facts, header, valid_ptrs, &mut reached, lo, hi) {

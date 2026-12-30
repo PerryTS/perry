@@ -256,7 +256,7 @@ impl Model {
         } as usize;
         let (extent, counted) = if total > MAX_SMALL_BYTES {
             let mut n = (16 + total).div_ceil(PAGE);
-            if n > 64 && 16 + total + n.div_ceil(64) * 8 > n * PAGE {
+            while total > large::room(n) {
                 n += 1;
             }
             (n * PAGE - 16, n * PAGE)
@@ -813,9 +813,8 @@ fn promotion_repairs_parents_of_young_children() {
 }
 
 #[test]
-fn large_parents_are_rescanned_by_dirty_page() {
+fn large_parents_are_rescanned_by_due_slot() {
     let big = born_old(10 * PAGE - 16, false);
-    let run = big - 16;
     let mut h = host(&[big]);
     let (c0, c3) = (young(64, false), young(64, false));
     store(big, 5, c0);
@@ -828,8 +827,12 @@ fn large_parents_are_rescanned_by_dirty_page() {
         assert_eq!(
             h.ranges,
             vec![
-                (big, run, run + PAGE),
-                (big, run + 3 * PAGE, run + 4 * PAGE)
+                (big, slot(big, 5), slot(big, 6)),
+                (
+                    big,
+                    slot(big, 3 * PAGE / 8 + 1),
+                    slot(big, 3 * PAGE / 8 + 3)
+                )
             ]
         );
         assert_eq!(
@@ -849,13 +852,7 @@ fn large_parents_are_rescanned_by_dirty_page() {
     store(huge, far, c);
     h.ranges.clear();
     collect_young(&mut h);
-    let page = slot(huge, far) & !(PAGE - 1);
-    assert!(
-        h.ranges
-            .iter()
-            .any(|&(p, lo, hi)| p == huge && lo <= page && page < hi)
-    );
-    assert_eq!(h.ranges, vec![(huge, page, page + PAGE)]);
+    assert_eq!(h.ranges, vec![(huge, slot(huge, far), slot(huge, far + 1))]);
     assert_eq!(
         (
             generation_of(c),
@@ -995,8 +992,72 @@ fn a_run_that_grows_with_dirty_pages_keeps_its_children() {
     }
 }
 
-/// The dirty bits of a run lie outside its cell, for every size around the
-/// two forms (`large::dirty_words`).
+/// The slots `h` was asked for in cell `c` since the last call.
+fn slots_scanned(h: &mut TestHost, c: usize) -> Vec<usize> {
+    std::mem::take(&mut h.ranges)
+        .into_iter()
+        .filter(|&(p, ..)| p == c)
+        .flat_map(|(_, lo, hi)| (lo..hi).step_by(8).map(move |a| (a - slot(c, 0)) / 8))
+        .collect()
+}
+
+/// The slots at the ends of the words and of the pages of slot bits, one slot
+/// alone, neighbours, and a range over a page's end: exactly those are read,
+/// again while their children stay young, and the page starts anew after that.
+#[test]
+fn exactly_the_stored_slots_of_a_large_run_are_read() {
+    for total in [PAGE - 512, 3 * PAGE, 65 * PAGE, 2 * REGION] {
+        let big = born_old(total, false);
+        let mut h = host(&[big]);
+        let n = slots(total);
+        let page_end = first_slot(big, 1).min(n) - 1;
+        let mut at = vec![0, 1, 60, 61, 62, 63, 64, page_end, n - 1];
+        if n > page_end + 2 {
+            at.extend([page_end + 1, page_end + 2]);
+        }
+        at.sort_unstable();
+        at.dedup();
+        for &i in &at {
+            store(big, i, young(64, false));
+        }
+        for _ in 0..2 {
+            check_now(&mut h);
+            collect_young(&mut h);
+            assert_eq!(slots_scanned(&mut h, big), at, "{total}");
+        }
+        assert_eq!(remset_len(), 0);
+        // The pages' old slot bits are gone: a new store is alone.
+        store(big, 62, young(64, false));
+        collect_young(&mut h);
+        assert_eq!(slots_scanned(&mut h, big), [62], "{total}");
+        // A full collection ends the bits too.
+        collect_full(&mut h);
+        store(big, 3, young(64, false));
+        collect_young(&mut h);
+        assert_eq!(slots_scanned(&mut h, big), [3], "{total}");
+        thread_exit();
+    }
+}
+
+/// `PHEAP_SABOTAGE=pageslots`: one store makes the slots of its page due.
+#[test]
+fn the_page_sabotage_reads_every_slot_of_the_page() {
+    let big = born_old(3 * PAGE, false);
+    let mut h = host(&[big]);
+    set_sabotage_slots(false, true);
+    store(big, first_slot(big, 1) + 7, young(64, false));
+    collect_young(&mut h);
+    set_sabotage_slots(false, false);
+    let first = first_slot(big, 1);
+    assert_eq!(
+        slots_scanned(&mut h, big),
+        (first..first + PAGE / 8).collect::<Vec<_>>()
+    );
+    thread_exit();
+}
+
+/// The dirty bits and slot bits of a run lie outside its cell and apart, for
+/// every size around the two forms (`large::dirty_words`).
 #[test]
 fn dirty_bits_never_overlap_the_cell() {
     for pages in [1, 2, 63, 64, 65, 127, 128, 129, 1024, 1025] {
@@ -1008,6 +1069,12 @@ fn dirty_bits_never_overlap_the_cell() {
             let (lo, n) = (words as usize, large::run_pages(run));
             assert!(count * 64 >= n && lo + count * 8 <= run + n * PAGE);
             assert!(lo + count * 8 <= c && lo >= run + 8 || lo >= c + total);
+            let (first, end) = (
+                large::slot_words(run, 0) as usize,
+                large::slot_words(run, n) as usize,
+            );
+            assert!(first >= c + total && end - first == n * PAGE / 64);
+            assert!(end <= run + n * PAGE && (lo < first || lo >= end));
             unsafe { std::ptr::write_bytes(slot(c, 0) as *mut u8, 0xff, total - 16) };
             for p in 0..n {
                 assert!(!remset::is_dirty(run, p), "{total}: page {p}");
@@ -1017,6 +1084,8 @@ fn dirty_bits_never_overlap_the_cell() {
                 assert!(remset::is_dirty(run, p), "{total}: page {p}");
             }
             assert_eq!(read(c, slots(total) - 1), usize::MAX);
+            let last = slot(c, slots(total) - 1);
+            assert!(reads_slot(c as *mut u8, last), "{total}: last slot");
             unsafe { std::ptr::write_bytes(slot(c, 0) as *mut u8, 0, total - 16) };
         }
     }
@@ -1026,7 +1095,20 @@ fn dirty_bits_never_overlap_the_cell() {
 /// A store that lists the run and leaves its page clean is an error of the
 /// verifier, whatever other pages are dirty.
 #[test]
-#[should_panic(expected = "is not dirty")]
+#[should_panic(expected = "is not due")]
+fn the_verifier_reports_a_young_child_in_a_slot_without_a_bit() {
+    let big = born_old(3 * REGION, false);
+    let mut h = host(&[big]);
+    let c = young(64, false);
+    store(big, first_slot(big, 5), c);
+    set_sabotage_slots(true, false);
+    store(big, first_slot(big, 5) + 1, c);
+    set_sabotage_slots(false, false);
+    verify(When::Mutator, Some(&mut h));
+}
+
+#[test]
+#[should_panic(expected = "is not due")]
 fn the_verifier_reports_a_young_child_in_a_clean_page() {
     let big = born_old(3 * REGION, false);
     let mut h = host(&[big]);
@@ -1092,12 +1174,12 @@ fn finalize_hooks_run_once_for_dead_cells() {
 #[test]
 fn large_runs_return_their_pages() {
     let mut h = host(&[]);
-    let a = young(10 * PAGE - 16, false);
-    let b = young(100 * PAGE - 16, false);
+    let a = young(large::room(10), false);
+    let b = young(large::room(100), false);
     let c = young(600 * PAGE, false);
     assert_eq!(committed_bytes(), REGION + 2 * REGION);
-    // A run above 64 pages has room for its dirty bits behind the cell.
-    for (x, pages) in [(a, 10), (b, 101), (c, 601)] {
+    // A run has room for its slot bits and dirty bits behind the cell.
+    for (x, pages) in [(a, 10), (b, 100), (c, 610)] {
         let cell = cell_of(x + pages * PAGE - 17).unwrap();
         assert_eq!(
             (
@@ -1114,15 +1196,15 @@ fn large_runs_return_their_pages() {
     h.roots = vec![b];
     collect_young(&mut h);
     assert_eq!(committed_bytes(), REGION);
-    let d = young(8 * PAGE - 16, false);
+    let d = young(large::room(8), false);
     assert_eq!(d, a);
-    let e = young(3 * PAGE - 16, false);
+    let e = young(large::room(3), false);
     assert!(e > b && cell_of(a + 9 * PAGE).is_none());
     // A second collection: the kept run is old, with TENURED.
     collect_young(&mut h);
     assert_eq!(
         (generation_of(b), is_old(b as *mut u8), old_bytes()),
-        (Some(Gen::Old), true, 101 * PAGE)
+        (Some(Gen::Old), true, 100 * PAGE)
     );
     h.roots.clear();
     collect_young(&mut h);

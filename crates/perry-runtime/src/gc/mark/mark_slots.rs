@@ -38,7 +38,7 @@ const WHOLE: (usize, usize) = (0, usize::MAX);
 /// over every slot (`pheap_cycle::keep_young_children`).
 ///
 /// Only the slots in `keep` are read at all: a remembered large run is
-/// walked one range of dirty pages at a time (`pheap::for_each_remembered`),
+/// walked one range of due slots at a time (`pheap::for_each_remembered`),
 /// and the work of each walk is the slots of that range, not of the run.
 pub(in crate::gc) unsafe fn trace_heap_rewrite_slots_keeping<const DIAGNOSTICS: bool>(
     facts: &TraceFacts,

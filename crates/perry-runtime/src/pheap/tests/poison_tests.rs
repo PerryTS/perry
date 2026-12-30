@@ -45,7 +45,7 @@ fn a_page_or_run_without_a_reached_cell_is_quarantined() {
     let mut h = host(&[keep]);
     let small = young(200, false);
     let fin = young(72, true);
-    let run = young(10 * PAGE - 16, false);
+    let run = young(super::super::large::room(10), false);
     let own = young(600 * PAGE, false);
     let mapped = committed_bytes();
     collect_young(&mut h);
@@ -70,7 +70,7 @@ fn a_page_or_run_without_a_reached_cell_is_quarantined() {
         (HEADER, WORD, mapped)
     );
     // Nothing comes back: a new run does not take the freed one's pages.
-    let again = young(8 * PAGE - 16, false);
+    let again = young(super::super::large::room(8), false);
     assert!(again != run && kind(again) != K_QUAR);
     collect_young(&mut h);
     collect_full(&mut h);

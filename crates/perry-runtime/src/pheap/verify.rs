@@ -377,14 +377,14 @@ fn edges(when: When, host: &mut dyn Host) {
                 remembered,
                 "(d) old cell {c:#x}, slot {slot:#x}, names young {v:#x} and is not remembered"
             );
-            // Per page: a young child in a clean page of an old run is one
-            // the next young collection does not reach.
+            // Per slot: a young child in a slot of an old run that is not
+            // due is one the next young collection does not reach.
             if let Some((run, page)) =
                 run.and_then(|run| super::remset::dirty_page(run, slot).map(|page| (run, page)))
             {
                 check!(
-                    super::remset::is_dirty(run, page),
-                    "(d) large cell {c:#x}: page {page} of slot {slot:#x} is not dirty"
+                    super::remset::is_due(run, page, slot),
+                    "(d) large cell {c:#x}: slot {slot:#x} in page {page} is not due"
                 );
             }
         });

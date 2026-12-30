@@ -118,7 +118,7 @@ pub(super) unsafe fn discover(header: *mut GcHeader) {
         EPHEMERON_SEEDS.with(|seeds| {
             let table = (header as *mut u8).add(GC_HEADER_SIZE).cast();
             let mut seeds = seeds.borrow_mut();
-            // A remembered large table is met once per range of dirty pages.
+            // A remembered large table is met once per range of due slots.
             if seeds.last() != Some(&table) {
                 seeds.push(table);
             }
