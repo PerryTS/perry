@@ -463,7 +463,7 @@ fn prototype_chain_has(
         let through_proxy = crate::proxy_hooks::proxy_is_proxy(current) != 0;
         if through_proxy {
             proxies += 1;
-            if proxies >= MAX_PROXIES {
+            if proxies > MAX_PROXIES {
                 let message = "Maximum call stack size exceeded";
                 let message =
                     crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
