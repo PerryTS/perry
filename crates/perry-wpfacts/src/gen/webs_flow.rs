@@ -241,9 +241,9 @@ impl Builder {
         }
     }
 
-    pub(super) fn phi(&mut self, l: Local, b: Blk) -> ValId {
+    pub(super) fn phi(&mut self, l: Local) -> ValId {
         self.stats.phis += 1;
-        let p = self.val(l, Val::Phi(b));
+        let p = self.val(l, Val::Phi);
         self.ssa.phi_ops.insert(p, Vec::new());
         p
     }
@@ -292,7 +292,7 @@ impl Builder {
                     continue;
                 }
                 let v = if !sealed {
-                    let p = self.phi(l, at);
+                    let p = self.phi(l);
                     self.blocks[at as usize].incomplete.push((l, p));
                     p
                 } else if live.is_empty() {
@@ -316,7 +316,7 @@ impl Builder {
                         }
                     }
                 } else {
-                    let p = self.phi(l, at);
+                    let p = self.phi(l);
                     // Written before the operands: breaks cycles.
                     self.cur_defs.insert((at, l), p);
                     self.phi_operands(l, p, at);
@@ -396,7 +396,7 @@ impl Builder {
         if !self.tracked.contains(&l) {
             return;
         }
-        let v = self.val(l, Val::Def(site));
+        let v = self.val(l, Val::Def);
         self.ssa.defs.push((site, l, v));
         self.cur_defs.insert((self.cur, l), v);
         self.after_def();
@@ -426,9 +426,9 @@ impl Builder {
             return;
         }
         self.stats.weak_lets += 1;
-        let d = self.val(l, Val::Def(site));
+        let d = self.val(l, Val::Def);
         self.ssa.defs.push((site, l, d));
-        let m = self.phi(l, self.cur);
+        let m = self.phi(l);
         self.ssa.phi_ops.insert(m, vec![prior, d]);
         self.union(m, prior);
         self.union(m, d);

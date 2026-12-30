@@ -2,7 +2,8 @@
 //! value lattice beside `prim`. A string literal is a source node holding
 //! its one atom (`Gen::str_literal`); copy edges and the filters that pass a
 //! string join sets; every other string birth is any string (`STRS_TOP`),
-//! the default of `add_prim`. A set past `STRS_K` atoms is any string.
+//! the default of `add_prim`. Constant sets
+//! are exact, whatever their size: interned sets keep the join cheap.
 use crate::model::*;
 use crate::pts::{FxHashMap, mix};
 use std::collections::{BTreeMap, BTreeSet};
@@ -124,6 +125,10 @@ struct SumRight {
     gated: bool,
 }
 
+type PartsAround = (Vec<Part>, Vec<Part>, Arc<[Part]>);
+
+type SumOf = (SumRight, (StrSet, bool));
+
 /// Results of the `+` rules over large operand sets. The copies of one
 /// sum in a context-sensitive function see the same sets one after the
 /// other, and each result is a function of the key alone: atoms and
@@ -132,9 +137,9 @@ struct SumRight {
 pub struct SumMemo {
     /// `Model::excl_parts`: per set, the parts of the other values before
     /// and after the set's own, and the result.
-    parts: FxHashMap<StrSet, Vec<(Vec<Part>, Vec<Part>, Arc<[Part]>)>>,
+    parts: FxHashMap<StrSet, Vec<PartsAround>>,
     /// `Model::plus_strs_m3`: per pair of sets.
-    sums: FxHashMap<(StrSet, StrSet), Vec<(SumRight, (StrSet, bool))>>,
+    sums: FxHashMap<(StrSet, StrSet), Vec<SumOf>>,
 }
 
 /// The products of one sum past the product limit, by head (`None`: no known
@@ -447,21 +452,16 @@ impl StrSetIndex {
 pub(crate) const NUMBER_KEY_NAMES: [&str; 3] = ["NaN", "Infinity", "-Infinity"];
 
 impl Model {
-    /// The interned set of `atoms` (sorted, distinct; `STRS_TOP` past
-    /// `STRS_K`).
+    /// The interned set of `atoms` (sorted, distinct).
     pub(crate) fn str_set(&mut self, atoms: &[Atom]) -> StrSet {
         let hash = atoms.iter().fold(0u64, |h, &a| h.wrapping_add(mix(a)));
         self.str_set_hashed(atoms, hash)
     }
 
     /// `str_set` of `atoms` whose content hash (`StrSetIndex`) is `hash`.
-    #[allow(clippy::absurd_extreme_comparisons)]
     fn str_set_hashed(&mut self, atoms: &[Atom], hash: u64) -> StrSet {
         if atoms.is_empty() {
             return STRS_NONE;
-        }
-        if atoms.len() > STRS_K {
-            return STRS_TOP;
         }
         let sets = &self.str_sets;
         if let Some(s) = self
@@ -547,8 +547,6 @@ impl Model {
     }
 
     /// The join (union) of two sets.
-    // See `str_set`: the `STRS_K` comparison is always false while the cap is off.
-    #[allow(clippy::absurd_extreme_comparisons)]
     /// The result carries `STRS_RUN` when either side does.
     ///
     /// P-PROTOKEY excludes a class's own prototype for an unknown birth.
@@ -620,17 +618,6 @@ impl Model {
                 (None, None) => unreachable!(),
             };
             v.push(next);
-            if v.len() > STRS_K {
-                // Past the bound: any String, a reflective key's entry kept.
-                return if self.strs_reflective(a) || self.strs_reflective(b) {
-                    self.reflective_key_strs()
-                } else if self.strs_can_spell(a, "prototype") || self.strs_can_spell(b, "prototype")
-                {
-                    STRS_ALL
-                } else {
-                    STRS_TOP
-                };
-            }
         }
         let s = self.str_set_hashed(&v, hash);
         if s >= STRS_SET0 { s | run } else { s }

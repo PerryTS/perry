@@ -611,7 +611,7 @@ impl Model {
         cret: NodeId,
     ) {
         let c = call as usize;
-        for (k, run) in lives.chunks_exact(2).enumerate() {
+        for (k, run) in lives.as_chunks::<2>().0.iter().enumerate() {
             let (live, part) = (run[0], run[1]);
             let i = self.funcs[f as usize].ret_own[k].0;
             let foreign = self.funcs[f as usize].foreign_params;
@@ -695,7 +695,7 @@ impl Model {
             return;
         };
         if self.bound_synth.contains(&call) {
-            self.into_merged(call, b, 0);
+            self.join_merged(call, b, 0);
             return;
         }
         let c = self.calls[call as usize].clone();
@@ -794,7 +794,7 @@ impl Model {
 
     /// A solver-made call `call` through bound value `b`: its arguments
     /// join the merged call's, its result is the merged call's.
-    fn into_merged(&mut self, call: CallId, b: u32, k: u8) {
+    fn join_merged(&mut self, call: CallId, b: u32, k: u8) {
         let m = self.bound_merged(b, k);
         if m == call {
             return;
@@ -868,8 +868,8 @@ impl Model {
             let p = self.node_l("spread-view-arg");
             self.edge(elems, p);
             let hi = (i + 1).min(c.args.len());
-            for j in fixed.min(hi)..hi {
-                self.edge(c.args[j], p);
+            for &arg in &c.args[fixed.min(hi)..hi] {
+                self.edge(arg, p);
             }
             args.push(p);
         }
@@ -1266,10 +1266,10 @@ impl Model {
         // through the module object): it compiles source text its methods
         // run, so interpreted code runs where this construct runs (DECISIONS
         // 225/235), as at a call of one (`builtins::ns_method_inner`).
-        if let TokKind::BuiltinFn(Native::Member { identity, .. }) = self.toks[t as usize] {
-            if builtins::vm_native(identity) {
-                builtins::set_dyn_eval(self, "E14 node:vm");
-            }
+        if let TokKind::BuiltinFn(Native::Member { identity, .. }) = self.toks[t as usize]
+            && builtins::vm_native(identity)
+        {
+            builtins::set_dyn_eval(self, "E14 node:vm");
         }
         match self.toks[t as usize].clone() {
             // Rule R-FAM: `new` of a family summary is `new` of each member.
@@ -1464,7 +1464,7 @@ impl Model {
             TokKind::Bound(b) => {
                 self.zs_call_args(call);
                 if self.bound_synth.contains(&call) {
-                    self.into_merged(call, b, 1);
+                    self.join_merged(call, b, 1);
                     return;
                 }
                 let (target, _bthis, bargs, _) = self.bound[b as usize].clone();
@@ -1601,7 +1601,7 @@ impl Model {
                 // target may hold bound values again, so it joins `b`'s one
                 // merged construct instead of nesting (as `Cons::New` does).
                 if self.bound_synth.contains(&call) {
-                    self.into_merged(call, b, 2);
+                    self.join_merged(call, b, 2);
                     return;
                 }
                 let (target, _bthis, bargs, _) = self.bound[b as usize].clone();

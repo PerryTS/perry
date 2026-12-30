@@ -5,6 +5,27 @@ use crate::r#gen::{Fx, Gen};
 use crate::model::*;
 use perry_hir::Expr;
 
+/// Whose store it is: the template its constructor builds, and a birth's own.
+pub(crate) struct StoreOwner {
+    pub(crate) owner: Option<TmplId>,
+    pub(crate) birth: bool,
+}
+
+/// The operands of a store.
+pub(super) struct StoreParts {
+    pub(super) recv: NodeId,
+    pub(super) key: Key,
+    pub(super) src: NodeId,
+    pub(super) desc: String,
+}
+
+/// What the construction phase knows of a store.
+pub(super) struct PhasedOwner {
+    pub(super) owner: Option<TmplId>,
+    pub(super) key_value: Option<NodeId>,
+    pub(super) run_own: RunOwn,
+}
+
 impl<'a> Gen<'a> {
     /// Is this store a construction-phase writer of the current ctor?
     pub(crate) fn phase_owner(&self, fx: &Fx, e: &Expr, object: &Expr) -> Option<TmplId> {
@@ -28,8 +49,7 @@ impl<'a> Gen<'a> {
         key: Key,
         src: NodeId,
         desc: String,
-        owner: Option<TmplId>,
-        birth: bool,
+        StoreOwner { owner, birth }: StoreOwner,
     ) -> SiteId {
         let site = self.store_site(fx.module, fx.f, desc, owner, birth);
         self.m.cons(
@@ -54,13 +74,17 @@ impl<'a> Gen<'a> {
         fx: &Fx,
         e: &Expr,
         object: &Expr,
-        recv: NodeId,
-        key: Key,
-        src: NodeId,
-        desc: String,
-        owner: Option<TmplId>,
-        key_value: Option<NodeId>,
-        run_own: RunOwn,
+        StoreParts {
+            recv,
+            key,
+            src,
+            desc,
+        }: StoreParts,
+        PhasedOwner {
+            owner,
+            key_value,
+            run_own,
+        }: PhasedOwner,
     ) -> SiteId {
         let site = self.store_site(fx.module, fx.f, desc, owner, false);
         // The key node is on the site before its constraint exists: the

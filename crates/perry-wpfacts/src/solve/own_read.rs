@@ -18,6 +18,13 @@ use crate::model::{
     EnumFiled, IDX_OWN_ANY, IDX_OWN_GATE, IDX_OWN_KEY, IDX_OWN_NUM, IDX_OWN_PRIM, IDX_OWN_STR,
 };
 
+/// Which keys an indexed read takes.
+#[derive(Clone, Copy)]
+pub(super) struct IdxMode {
+    pub(super) enumerable: bool,
+    pub(super) kept: bool,
+}
+
 impl Model {
     /// Concrete object tokens and function values
     /// use key ranges. A function value (program function, bound function,
@@ -88,7 +95,7 @@ impl Model {
         enumerable: bool,
         kept: bool,
     ) {
-        self.idx_load_from(t, idx, t, dst, shape, enumerable, kept)
+        self.idx_load_from(t, idx, t, dst, shape, IdxMode { enumerable, kept })
     }
 
     /// `idx_load_tok` with receiver `origin` (rule PXRECV: a Proxy's
@@ -101,8 +108,7 @@ impl Model {
         t: Tok,
         dst: NodeId,
         shape: KeyShapeId,
-        enumerable: bool,
-        kept: bool,
+        IdxMode { enumerable, kept }: IdxMode,
     ) {
         if enumerable
             && t != TOP
@@ -365,7 +371,17 @@ impl Model {
                     dst,
                     shape,
                     kept,
-                } => self.idx_load_from(origin, idx, t, dst, shape, true, kept),
+                } => self.idx_load_from(
+                    origin,
+                    idx,
+                    t,
+                    dst,
+                    shape,
+                    IdxMode {
+                        enumerable: true,
+                        kept,
+                    },
+                ),
                 EnumFiled::Chain { of, key, dst } => self.enum_chain_lost(of, t, key, dst),
                 EnumFiled::Key { key, dst } => self.load_from(t, t, key, dst),
             }
@@ -450,7 +466,17 @@ impl Model {
                 kept,
             } => {
                 if star {
-                    self.idx_load_from(origin, idx, t, dst, shape, false, kept);
+                    self.idx_load_from(
+                        origin,
+                        idx,
+                        t,
+                        dst,
+                        shape,
+                        IdxMode {
+                            enumerable: false,
+                            kept,
+                        },
+                    );
                 } else if num {
                     let f = self.num_fields(t);
                     self.edge(f, dst);
@@ -498,7 +524,17 @@ impl Model {
                     dst,
                     shape,
                     kept,
-                } => self.idx_load_from(origin, idx, t, dst, shape, false, kept),
+                } => self.idx_load_from(
+                    origin,
+                    idx,
+                    t,
+                    dst,
+                    shape,
+                    IdxMode {
+                        enumerable: false,
+                        kept,
+                    },
+                ),
                 EnumFiled::Chain { of, key, dst } => self.load_from(of, t, key, dst),
                 EnumFiled::Key { key, dst } => self.load_from(t, t, key, dst),
             }
@@ -692,10 +728,10 @@ impl Model {
                     "top".to_string()
                 } else if covered {
                     "exact".to_string()
-                } else if from.is_none() {
-                    "uncovered-subject".to_string()
+                } else if let Some(from) = from {
+                    format!("uncovered-link from={}", self.tok_name(from))
                 } else {
-                    format!("uncovered-link from={}", self.tok_name(from.unwrap()))
+                    "uncovered-subject".to_string()
                 };
                 eprintln!(
                     "perry: wpfacts enumdiag site={site} reason={r} depth={} tok={}",

@@ -36,7 +36,7 @@ impl<'a> Gen<'a> {
         };
         let o = self.expr(fx, recv);
         let i = self.expr(fx, key);
-        self.to_property_key(i);
+        self.convert_to_property_key(i);
         // The first argument's constant key, as a member call's
         // (`call_expr`: a tag a host relation maps, `createElement('p')`).
         let lit = match items.first() {

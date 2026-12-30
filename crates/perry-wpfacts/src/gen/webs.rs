@@ -114,7 +114,7 @@ impl ModuleElig {
         }
     }
 
-    #[allow(dead_code)] // the tests; P2 diagnostics
+    #[cfg(test)]
     pub(crate) fn exclusion(&self, id: Local) -> Option<Excl> {
         self.excluded.get(&id).copied()
     }
@@ -362,11 +362,12 @@ impl EligWalk {
             | Expr::SetAdd {
                 set_id: array_id, ..
             } => self.occur(b, *array_id),
-            Expr::WithSet { fallback, .. } => {
-                if let WithSetFallback::Local(id) = fallback {
-                    self.occur(b, *id);
-                    self.exclude(*id, Excl::With);
-                }
+            Expr::WithSet {
+                fallback: WithSetFallback::Local(id),
+                ..
+            } => {
+                self.occur(b, *id);
+                self.exclude(*id, Excl::With);
             }
             Expr::WithGet { fallback, .. } => {
                 let mut ids = Vec::new();
@@ -572,17 +573,16 @@ pub(crate) enum Role {
 
 /// An SSA value of one tracked local.
 #[derive(Clone, Debug)]
-#[allow(dead_code)]
 pub(crate) enum Val {
     /// The slot before any store of this activation (not a parameter).
     Entry,
     /// What a read in unreachable code sees (no def reaches it).
     Dead,
     /// The value stored at a def site.
-    Def(Site),
+    Def,
     /// A join at a block (or the merge of a weak `Let`); operands in
     /// `Ssa::phi_ops`.
-    Phi(Blk),
+    Phi,
 }
 
 /// The SSA graph of the tracked locals (the P5 refinement reads it as is).

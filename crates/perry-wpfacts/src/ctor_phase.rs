@@ -377,12 +377,14 @@ pub fn analyze_in_present_ms(
     let ss = (!setters.is_empty()).then_some(setters);
     let mut ph = analyze_body_i(
         shapes,
-        &fields,
-        methods.clone(),
-        params,
-        body,
-        order.clone(),
-        true,
+        CtorBody {
+            fields: &fields,
+            methods: methods.clone(),
+            params,
+            body,
+            order: order.clone(),
+            class_ctor: true,
+        },
         present,
         callees,
         false,
@@ -394,12 +396,14 @@ pub fn analyze_in_present_ms(
     let none = BTreeMap::new();
     let inert = analyze_body_i(
         shapes,
-        &fields,
-        methods.clone(),
-        params,
-        body,
-        order.clone(),
-        true,
+        CtorBody {
+            fields: &fields,
+            methods: methods.clone(),
+            params,
+            body,
+            order: order.clone(),
+            class_ctor: true,
+        },
         present,
         &none,
         true,
@@ -414,7 +418,20 @@ pub fn analyze_in_present_ms(
         .map(|&(init, named)| (init, named.filter(|_| init.is_some())))
         .collect();
     ph.stored = analyze_body_i(
-        shapes, &valued, methods, params, body, order, true, present, callees, false, ss, pairs,
+        shapes,
+        CtorBody {
+            fields: &valued,
+            methods,
+            params,
+            body,
+            order,
+            class_ctor: true,
+        },
+        present,
+        callees,
+        false,
+        ss,
+        pairs,
     )
     .definite;
     ph.stored.retain(|k| !ph.out_of_order.contains(k));
@@ -446,12 +463,14 @@ pub fn analyze_closure(params: &[perry_hir::Param], body: &[Stmt], pairs: bool) 
     let none = BTreeMap::new();
     let ph = analyze_body(
         &shapes,
-        &[],
-        BTreeSet::new(),
-        params,
-        body,
-        None,
-        false,
+        CtorBody {
+            fields: &[],
+            methods: BTreeSet::new(),
+            params,
+            body,
+            order: None,
+            class_ctor: false,
+        },
         &BTreeSet::new(),
         &none,
         pairs,
@@ -467,44 +486,50 @@ pub fn analyze_closure(params: &[perry_hir::Param], body: &[Stmt], pairs: bool) 
         .collect();
     analyze_body(
         &shapes,
-        &[],
-        BTreeSet::new(),
-        params,
-        body,
-        Some(order),
-        false,
+        CtorBody {
+            fields: &[],
+            methods: BTreeSet::new(),
+            params,
+            body,
+            order: Some(order),
+            class_ctor: false,
+        },
         &BTreeSet::new(),
         &none,
         pairs,
     )
 }
 
-fn analyze_body<'a>(
-    shapes: &'a BTreeMap<String, Vec<String>>,
-    fields: &[(&Option<Expr>, Option<&str>)],
+/// The constructor under analysis.
+struct CtorBody<'a> {
+    fields: &'a [(&'a Option<Expr>, Option<&'a str>)],
     methods: BTreeSet<String>,
-    params: &[perry_hir::Param],
-    body: &[Stmt],
+    params: &'a [perry_hir::Param],
+    body: &'a [Stmt],
     order: Option<BTreeMap<String, usize>>,
     class_ctor: bool,
+}
+
+fn analyze_body<'a>(
+    shapes: &'a BTreeMap<String, Vec<String>>,
+    ctor: CtorBody<'_>,
     present: &'a BTreeSet<String>,
     callees: &'a BTreeMap<String, &'a perry_hir::Function>,
     pairs: bool,
 ) -> CtorPhase {
-    analyze_body_i(
-        shapes, fields, methods, params, body, order, class_ctor, present, callees, false, None,
-        pairs,
-    )
+    analyze_body_i(shapes, ctor, present, callees, false, None, pairs)
 }
 
 fn analyze_body_i<'a>(
     shapes: &'a BTreeMap<String, Vec<String>>,
-    fields: &[(&Option<Expr>, Option<&str>)],
-    methods: BTreeSet<String>,
-    params: &[perry_hir::Param],
-    body: &[Stmt],
-    order: Option<BTreeMap<String, usize>>,
-    class_ctor: bool,
+    CtorBody {
+        fields,
+        methods,
+        params,
+        body,
+        order,
+        class_ctor,
+    }: CtorBody<'_>,
     present: &'a BTreeSet<String>,
     callees: &'a BTreeMap<String, &'a perry_hir::Function>,
     inert: bool,

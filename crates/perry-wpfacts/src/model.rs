@@ -1027,7 +1027,7 @@ pub enum Key {
 
 /// The string constants a node holds (`Node::strs`): `STRS_NONE`,
 /// `STRS_TOP`, `STRS_ALL` or `STRS_SET0 + i` for the interned atom set
-/// `Model::str_sets[i]` (sorted, at most `STRS_K` atoms).
+/// `Model::str_sets[i]` (sorted).
 pub type StrSet = u32;
 pub const STRS_NONE: StrSet = 0;
 pub const STRS_TOP: StrSet = 1;
@@ -1048,10 +1048,6 @@ pub fn strs_unrestricted(s: StrSet) -> bool {
 /// on with it, and none and any string never carry it.
 /// `Model::str_atoms` reads the atoms without it.
 pub const STRS_RUN: StrSet = 1 << 31;
-/// Past this many constants a node holds any string. Constant sets are
-/// exact (tsc-src holds ~200 option names in one key): interned sets keep
-/// the join cheap, priced on tsc-src and three.js (SEED2).
-pub const STRS_K: usize = usize::MAX;
 
 /// An interned key shape (`Model::key_shapes`); 0: any string.
 pub type KeyShapeId = u32;
@@ -1136,6 +1132,25 @@ pub use node_vec::NodeVec;
 pub use succ_list::SuccList;
 pub mod range;
 pub use range::{Iv, RangeOp, Rg};
+
+#[cfg(test)]
+type ModelHook = Option<Box<dyn FnOnce(&mut Model)>>;
+
+pub type SiteTmplKey = (CallId, &'static str, bool, Option<(&'static str, usize)>);
+
+pub type SolverCallKey = (CallId, u8, u32, u32, u32, u32, ArgList, bool);
+
+pub type ChainCallKey = (
+    CallId,
+    &'static std::panic::Location<'static>,
+    u32,
+    u32,
+    u32,
+    ArgList,
+    bool,
+    bool,
+    NodeId,
+);
 
 #[derive(Default)]
 pub struct Model {
@@ -2672,7 +2687,7 @@ pub struct Model {
     /// Test only: runs once after the solve's first instance fill, in the
     /// place of a fill that activates a body.
     #[cfg(test)]
-    pub after_fill: Option<Box<dyn FnOnce(&mut Model)>>,
+    pub after_fill: ModelHook,
     /// Scratch of `add_tokens`: the members new to the node, in arrival
     /// order, and their lookup set once the list is long.
     pub(crate) fresh: Vec<Tok>,
@@ -3160,7 +3175,7 @@ pub struct Model {
     /// `what` and whether the birth is plain (`TmplKind::Arr::plain`): a
     /// plain birth never shares its template with a runtime-born one at the
     /// same site (REVIEW-p4l1 R1).
-    pub site_tmpls: FxHashMap<(CallId, &'static str, bool, Option<(&'static str, usize)>), Tok>,
+    pub site_tmpls: FxHashMap<SiteTmplKey, Tok>,
     /// Generation-time birth templates (literals, arrays, builtin objects)
     /// -> the function whose body makes them.
     pub tmpl_fn: FxHashMap<TmplId, FnIdx>,
@@ -3483,8 +3498,7 @@ pub struct Model {
     /// (root, maker, aux, aux2, args, spreads, list, under chain) → the one call that maker
     /// makes for every call of that root, and the node its callee
     /// constraint sits on (`Model::solver_call_keyed`).
-    pub solver_keyed:
-        FxHashMap<(CallId, u8, u32, u32, u32, u32, ArgList, bool), (CallId, Option<NodeId>)>,
+    pub solver_keyed: FxHashMap<SolverCallKey, (CallId, Option<NodeId>)>,
     /// One call of each declared accessor on a receiver under a property key.
     pub recv_calls: FxHashMap<(Tok, Atom, &'static str), CallId>,
     /// (chain root, code position, discriminator, argument count, spread
@@ -3492,20 +3506,7 @@ pub struct Model {
     /// they run under that root (`Model::chain_call`).
     /// The value: (the call, its own target node, which every run's
     /// callee node flows into and the callee constraint sits on).
-    pub chain_calls: FxHashMap<
-        (
-            CallId,
-            &'static std::panic::Location<'static>,
-            u32,
-            u32,
-            u32,
-            ArgList,
-            bool,
-            bool,
-            NodeId,
-        ),
-        (CallId, NodeId),
-    >,
+    pub chain_calls: FxHashMap<ChainCallKey, (CallId, NodeId)>,
     /// A call -> the root-level native-made call it descends from (the call
     /// a native made while it ran for a call that is not itself under such
     /// a root): the chain root of `chain_calls`' keys.

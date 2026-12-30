@@ -624,7 +624,7 @@ pub struct Node {
     pub dprim: u16,
     /// The string constants the node may hold (`StrSet`): `STRS_NONE`
     /// without a string, `STRS_TOP` or `STRS_ALL` for any string, else an interned set of
-    /// at most `STRS_K` atoms (`Model::str_sets`). Nonzero exactly when
+    /// atoms (`Model::str_sets`). Nonzero exactly when
     /// `prim` has `prim::STR`. It only grows. `STRS_RUN` marks a set that
     /// may hold a String a rule made.
     pub strs: StrSet,
@@ -963,6 +963,8 @@ pub struct StoreName {
     pub home: FxHashMap<NodeId, u32>,
 }
 
+pub type CountKeys = Box<[(u8, TmplId, Atom)]>;
+
 /// Node `x` is stored into each object of `covered`, and every receiver node
 /// of `users` holds all of them.
 pub struct StoreRelay {
@@ -972,7 +974,7 @@ pub struct StoreRelay {
     pub covered: Vec<Tok>,
     /// The store applications the relay's store into an object counted
     /// (kind, template, key).
-    pub counts: FxHashMap<Tok, Box<[(u8, TmplId, Atom)]>>,
+    pub counts: FxHashMap<Tok, CountKeys>,
 }
 
 /// Rule KEY-REPLAY: the key objects of a key node's whole set (`len`

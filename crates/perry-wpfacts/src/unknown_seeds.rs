@@ -209,6 +209,13 @@ impl Seeds {
     }
 }
 
+/// What made a seed, and where.
+pub(crate) struct SeedCause {
+    pub(crate) rule: Option<(NodeId, Cons)>,
+    pub(crate) pos: (u32, u32),
+    pub(crate) at: Loc,
+}
+
 impl Model {
     fn seeds(&self) -> Option<&Seeds> {
         self.stop_top.as_ref().and_then(|s| s.seeds.as_deref())
@@ -367,9 +374,7 @@ impl Model {
         seed: bool,
         named: Option<(NodeId, Loc)>,
         why: &str,
-        rule: Option<(NodeId, Cons)>,
-        pos: (u32, u32),
-        at: Loc,
+        SeedCause { rule, pos, at }: SeedCause,
     ) {
         let Some(s) = self.seeds() else {
             return;

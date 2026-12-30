@@ -57,7 +57,27 @@ pub(in crate::builtins) fn cb_call_in(
     arg_list: ArgList,
     region: NodeId,
 ) -> NodeId {
-    cb_call_spread_in(m, by, cb, this, args, arg_list, vec![], region, None)
+    cb_call_spread_in(
+        m,
+        by,
+        cb,
+        CbArgs {
+            this,
+            args,
+            arg_list,
+            spread: vec![],
+        },
+        region,
+        None,
+    )
+}
+
+/// What a builtin passes to its callback.
+pub(crate) struct CbArgs {
+    pub(crate) this: ThisArg,
+    pub(crate) args: Vec<NodeId>,
+    pub(crate) arg_list: ArgList,
+    pub(crate) spread: Vec<NodeId>,
 }
 
 /// `cb_call_in` that also forwards spread arguments (`spread`: arrays whose
@@ -68,10 +88,12 @@ pub(in crate::builtins) fn cb_call_spread_in(
     m: &mut Model,
     by: CallId,
     cb: NodeId,
-    this: ThisArg,
-    args: Vec<NodeId>,
-    arg_list: ArgList,
-    spread: Vec<NodeId>,
+    CbArgs {
+        this,
+        args,
+        arg_list,
+        spread,
+    }: CbArgs,
     region: NodeId,
     first_literal: Option<Atom>,
 ) -> NodeId {
@@ -81,10 +103,12 @@ pub(in crate::builtins) fn cb_call_spread_in(
         m,
         by,
         cb,
-        this,
-        args,
-        arg_list,
-        spread,
+        CbArgs {
+            this,
+            args,
+            arg_list,
+            spread,
+        },
         region,
         first_literal,
         ret,
@@ -114,7 +138,20 @@ pub(in crate::builtins) fn cb_call_read(
         }
         false => NO_NODE,
     };
-    cb_call_into(m, by, cb, this, args, arg_list, vec![], region, None, ret);
+    cb_call_into(
+        m,
+        by,
+        cb,
+        CbArgs {
+            this,
+            args,
+            arg_list,
+            spread: vec![],
+        },
+        region,
+        None,
+        ret,
+    );
     ret
 }
 
@@ -133,10 +170,12 @@ pub(in crate::builtins) fn cb_run_in(
         m,
         by,
         cb,
-        this,
-        args,
-        arg_list,
-        vec![],
+        CbArgs {
+            this,
+            args,
+            arg_list,
+            spread: vec![],
+        },
         region,
         None,
         NO_NODE,
@@ -150,10 +189,12 @@ fn cb_call_into(
     m: &mut Model,
     by: CallId,
     cb: NodeId,
-    this: ThisArg,
-    args: Vec<NodeId>,
-    arg_list: ArgList,
-    spread: Vec<NodeId>,
+    CbArgs {
+        this,
+        args,
+        arg_list,
+        spread,
+    }: CbArgs,
     region: NodeId,
     first_literal: Option<Atom>,
     ret: NodeId,

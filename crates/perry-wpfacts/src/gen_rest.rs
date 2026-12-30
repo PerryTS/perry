@@ -11,6 +11,7 @@
 //! - everything else fails closed (operands escape, result ⊤).
 
 use crate::r#gen::{Fx, Gen, variant_name};
+use crate::gen_expr::properties::stores::StoreOwner;
 use crate::model::*;
 use perry_hir::{Expr, Stmt};
 
@@ -39,15 +40,13 @@ fn kids(e: &Expr) -> Vec<&Expr> {
     v
 }
 
+type NewCallee<'e> = (&'e str, &'e [Expr], Option<usize>, Option<usize>);
+
 impl<'a> Gen<'a> {
     /// An accessor descriptor literal (`accessor_descriptor`): its class, its
     /// constructor arguments, and which of them its own `get` and `set` are
     /// (a literal shape's constructor stores parameter i under its key).
-    fn accessor_literal<'e>(
-        &self,
-        mi: u32,
-        d: &'e Expr,
-    ) -> Option<(&'e str, &'e [Expr], Option<usize>, Option<usize>)> {
+    fn accessor_literal<'e>(&self, mi: u32, d: &'e Expr) -> Option<NewCallee<'e>> {
         let Expr::New {
             class_name, args, ..
         } = d
@@ -310,7 +309,7 @@ impl<'a> Gen<'a> {
                         }
                         None => {
                             for v in a {
-                                self.to_sink(v, "argument of native module array.push");
+                                self.send_to_sink(v, "argument of native module array.push");
                             }
                         }
                     }
@@ -434,7 +433,7 @@ impl<'a> Gen<'a> {
                     }
                     let why = format!("argument of native module {module}.{method}");
                     for n in o.into_iter().chain(a.iter().copied()) {
-                        self.to_sink(n, &why);
+                        self.send_to_sink(n, &why);
                     }
                     self.native_success_result(module, object.is_some(), method, args, &a)
                 }
@@ -494,7 +493,17 @@ impl<'a> Gen<'a> {
                     let k = self.super_key(fx, key);
                     let r = self.expr(fx, receiver);
                     let v = self.expr(fx, value);
-                    self.store(fx, r, k, v, "super.x=".into(), None, false);
+                    self.store(
+                        fx,
+                        r,
+                        k,
+                        v,
+                        "super.x=".into(),
+                        StoreOwner {
+                            owner: None,
+                            birth: false,
+                        },
+                    );
                     let homes = self.expr(fx, home);
                     self.super_access(homes, r, k, ChainAct::Store(v, self.region()));
                     v
@@ -748,7 +757,7 @@ impl<'a> Gen<'a> {
                         .m
                         .reason("process event handler (called by the runtime)");
                     self.m.family_reach.top_call_reasons.insert(r);
-                    self.to_sink(h, "process event handler (called by the runtime)");
+                    self.send_to_sink(h, "process event handler (called by the runtime)");
                 }
                 match e {
                     // perry-runtime os/os_process_emitter.rs

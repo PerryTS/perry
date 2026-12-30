@@ -336,6 +336,8 @@ impl RunVal {
 /// Rule PXGET: the key shape of a trap call for an access under any key.
 pub const TRAP_ANY: u32 = u32::MAX;
 
+pub(crate) type SinksOf = (Rc<Summary>, Rc<Vec<SinkCall>>, Rc<Vec<u8>>);
+
 #[derive(Default)]
 pub struct SumState {
     /// Summaries exist: bindings run directly instead of being queued.
@@ -481,7 +483,7 @@ pub struct SumState {
     pub sink_calls: FxHashMap<CallId, u32>,
     /// `sink_calls` and `free_births` of each summary, with the summary
     /// they were read from.
-    pub(crate) sink_of: FxHashMap<FnIdx, (Rc<Summary>, Rc<Vec<SinkCall>>, Rc<Vec<u8>>)>,
+    pub(crate) sink_of: FxHashMap<FnIdx, SinksOf>,
 }
 
 /// One `sink_calls` entry: the call's index in `Summary::calls`, whether

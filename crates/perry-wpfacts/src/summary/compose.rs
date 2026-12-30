@@ -208,12 +208,14 @@ pub(super) fn compose(
                         &mut s,
                         *ci,
                         &sg,
-                        &obs_of(g, m),
-                        &caps,
-                        rest_store,
-                        rest_len,
-                        elem,
-                        &slot_keys,
+                        CalleeShape {
+                            gobs: &obs_of(g, m),
+                            caps: &caps,
+                            rest_store,
+                            rest_len,
+                            elem,
+                            slot_keys: &slot_keys,
+                        },
                         (&own, foreign, sabotage),
                         at,
                         spread_pos.as_ref(),
@@ -245,6 +247,16 @@ pub(super) struct SpreadPos {
     rest: Option<(Option<SiteId>, i32)>,
 }
 
+/// What the call binds of the callee's summary.
+pub(super) struct CalleeShape<'a> {
+    pub(super) gobs: &'a [NodeId],
+    pub(super) caps: &'a [Option<NodeId>],
+    pub(super) rest_store: Option<(SiteId, usize)>,
+    pub(super) rest_len: (i64, i64),
+    pub(super) elem: Key,
+    pub(super) slot_keys: &'a [Key],
+}
+
 /// Copy `g`'s summary into `s` over fresh slots and wire call `ci`'s
 /// operands to it the way a binding would: arguments into the parameters
 /// (and into `g`'s observation parameters `gobs`), missing ones undefined,
@@ -260,12 +272,14 @@ pub(super) fn expand(
     s: &mut Summary,
     ci: usize,
     g: &Summary,
-    gobs: &[NodeId],
-    caps: &[Option<NodeId>],
-    rest_store: Option<(SiteId, usize)>,
-    rest_len: (i64, i64),
-    elem: Key,
-    slot_keys: &[Key],
+    CalleeShape {
+        gobs,
+        caps,
+        rest_store,
+        rest_len,
+        elem,
+        slot_keys,
+    }: CalleeShape<'_>,
     own: (&[(u32, NodeId, NodeId)], bool, bool),
     at: Option<(u32, u32)>,
     spread_pos: Option<&SpreadPos>,
@@ -509,7 +523,7 @@ pub(super) fn expand(
     }
     let r = tr(g.ret);
     let (own, foreign, sabotage) = own;
-    for (&(i, ..), run) in own.iter().zip(g.own.chunks_exact(2)) {
+    for (&(i, ..), run) in own.iter().zip(g.own.as_chunks::<2>().0) {
         let (i, live, part) = (i as usize, tr(run[0]), tr(run[1]));
         let cap = caps.get(i).copied().flatten();
         let to = call

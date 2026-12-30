@@ -192,7 +192,7 @@ impl<'a> Gen<'a> {
             Expr::Yield { value, .. } => {
                 if let Some(v) = value {
                     let vn = self.expr(fx, v);
-                    self.to_sink(vn, "untransformed yield");
+                    self.send_to_sink(vn, "untransformed yield");
                 }
                 self.m.top_val("untransformed yield result")
             }
