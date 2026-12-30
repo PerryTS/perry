@@ -553,6 +553,10 @@ pub(in crate::builtins) fn function_method(
                 // `apply` a made `apply` makes one spread longer than its maker,
                 // a new arity under the same root and key (`solver_call_keyed`),
                 // without end (`Function.prototype.apply.bind(forEach)`).
+                //
+                // One plain argArray is read by index (`ArgList::Listed`);
+                // a caller's spread leaves the positions open.
+                let listed = c.spread.is_empty();
                 let spread = match (&c.spread[..], c.arg(1)) {
                     ([], None) => vec![],
                     ([], Some(&a)) => vec![a],
@@ -566,7 +570,11 @@ pub(in crate::builtins) fn function_method(
                     }
                 };
                 CallSite {
-                    arg_list: crate::model::ArgList::Projected,
+                    arg_list: if listed {
+                        crate::model::ArgList::Listed
+                    } else {
+                        crate::model::ArgList::Projected
+                    },
                     ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,

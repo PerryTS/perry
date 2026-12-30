@@ -902,8 +902,13 @@ pub enum ArgumentPosition {
 pub enum ArgList {
     /// All actual positions in order. Only this form proves an end.
     Complete,
-    /// Spread operands or a positional projection, e.g. Function.apply.
+    /// Spread operands or a positional projection.
     Projected,
+    /// `args`, then the elements of the one `spread` node in index order:
+    /// CreateListFromArrayLike (ECMA-262 7.3.19) of `Function.prototype.apply`
+    /// (20.2.3.1) and of `Reflect.apply` / `Reflect.construct` (28.1.1,
+    /// 28.1.2), read by index (`Model::builtin_arg_at`).
+    Listed,
     /// A model describes some operands without specifying the whole list.
     Unstated,
 }
@@ -913,6 +918,8 @@ impl ArgList {
     /// leave the tail open, even when there is no explicit spread node.
     pub(crate) fn prepend(self, prefix: Self) -> Self {
         match (prefix, self) {
+            // The invocation arguments follow the list's elements.
+            (Self::Listed, Self::Complete) => Self::Projected,
             (Self::Complete, list) | (list, Self::Complete) => list,
             (Self::Unstated, _) | (_, Self::Unstated) => Self::Unstated,
             _ => Self::Projected,
@@ -929,6 +936,7 @@ pub struct CallSite {
     /// Spread argument arrays: their elements may land in any parameter.
     pub spread: Vec<NodeId>,
     /// Rule SPREAD-POS: the positional reads of the call's one last spread.
+    /// A builtin model reads them through `Model::builtin_arg_at`.
     pub spread_pos: Option<SpreadPosArgs>,
     /// No spread precedes `args[0]`: it is the call's first argument
     /// (`f(x, ...s)`). False where generation did not see the argument
@@ -3476,6 +3484,9 @@ pub struct Model {
     /// A call with spread arguments -> the call a builtin model reads
     /// (`Model::builtin_args_view`); a view maps to itself.
     pub spread_view: FxHashMap<CallId, CallId>,
+    /// `Model::builtin_arg_at`: the node of one argument position of a call
+    /// with a spread, by the call as it was made (not its view).
+    pub spread_arg_nodes: crate::pts::FxHashMap<(CallId, u32), NodeId>,
     pub spread_view_source: FxHashMap<CallId, CallId>,
     pub argument_projections: FxHashMap<(CallId, ArgumentPosition), NodeId>,
     pub argument_guards: std::collections::BTreeMap<(CallId, ArgumentPosition), Option<Vec<usize>>>,
