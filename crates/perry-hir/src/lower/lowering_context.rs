@@ -132,6 +132,37 @@ pub(crate) struct MixinFn {
     pub(crate) class_ast: Box<swc_ecma_ast::Class>,
 }
 
+/// Members of an enum with their values.
+pub(crate) type EnumMembers = Vec<(String, EnumValue)>;
+
+/// What a call site needs to pad the arguments of a known function.
+/// Missing fixed parameters are padded with `undefined`; the callee body
+/// applies the default expressions.
+pub(crate) struct FuncDefaults {
+    pub(crate) func: FuncId,
+    pub(crate) defaults: Vec<Option<Expr>>,
+    /// Position of `...rest`. Padding stops before it: the runtime bundles the
+    /// trailing arguments and a missing one is an empty array.
+    pub(crate) rest_idx: Option<usize>,
+    /// `append_synthetic_arguments_param` inserted the trailing rest param for
+    /// a body that reads `arguments`. Such a call is not padded: codegen sizes
+    /// the runtime `arguments` array by `args.len()` (#1069).
+    pub(crate) has_synthetic_arguments: bool,
+}
+
+/// One evaluation of a class expression that reads locals of its function.
+pub(crate) struct ClassExprCaptures {
+    /// Local that holds the class object of this evaluation.
+    pub(crate) owner: LocalId,
+    pub(crate) captured: Vec<LocalId>,
+    /// The class whose members read the captures.
+    pub(crate) template: String,
+    /// The same class when it keeps its captures in the class environment, so
+    /// the refresh rewrites that too.
+    pub(crate) env_class: Option<String>,
+    pub(crate) byte_offset: u32,
+}
+
 pub struct LoweringContext {
     /// Labels and source spans of the for-of loops currently being lowered.
     pub iterator_loop_labels: Vec<(u32, String)>,
@@ -148,11 +179,6 @@ pub struct LoweringContext {
     /// Bindings lowered out of a multi-declarator classic `for` head and into
     /// its loop-scoped prelude. Copied to `Module` for capture analysis.
     pub(crate) classic_for_lexical_bindings: HashSet<LocalId>,
-    /// Counter for generating unique global IDs
-    // #854: initialized in `new` but not yet read by the lowerer (globals are
-    // allocated through a different path today). Kept for the ID-counter set.
-    #[allow(dead_code)]
-    pub(crate) next_global_id: GlobalId,
     /// Counter for generating unique function IDs
     pub(crate) next_func_id: FuncId,
     /// The program's class numbering, for this module's classes
@@ -183,23 +209,8 @@ pub struct LoweringContext {
     pub(crate) globals: Vec<(String, GlobalId, Type)>,
     /// Functions: name -> id
     pub(crate) functions: Vec<(String, FuncId)>,
-    /// Function parameter defaults: func_id -> (defaults, param_local_ids)
-    /// Per-function param-default info used by the call-site padding pass:
-    /// `(func_id, [Option<default> per param], [LocalId per param], Option<rest_param_index>, has_synthetic_arguments)`.
-    /// The rest-param index (if any) is the position of `...rest`; the padding
-    /// loop must stop before it because rest params get bundled at runtime
-    /// from trailing positional args, not filled with `undefined`. Missing
-    /// fixed params are padded with `undefined`; the callee body applies
-    /// default expressions inside the function boundary.
-    /// `has_synthetic_arguments` is true when the trailing rest param was
-    /// inserted by `append_synthetic_arguments_param` because the body
-    /// references the magic `arguments` identifier — in that case the call
-    /// site must NOT pad missing fixed-param slots with `undefined`, because
-    /// the codegen synth-args bundle path uses `args.len()` to size the
-    /// runtime `arguments` array. Padding inflates `arguments.length` to
-    /// the declared fixed-param count regardless of how many args the
-    /// caller actually passed (issue #1069).
-    pub(crate) func_defaults: Vec<(FuncId, Vec<Option<Expr>>, Vec<LocalId>, Option<usize>, bool)>,
+    /// Parameter defaults for the call-site padding pass.
+    pub(crate) func_defaults: Vec<FuncDefaults>,
     /// Classes: name -> id
     pub(crate) classes: Vec<(String, ClassId)>,
     /// Static members of classes: class_name -> (static_field_names, static_method_names)
@@ -257,7 +268,7 @@ pub struct LoweringContext {
     pub(crate) imported_class_accessors: Option<crate::ImportedClassAccessors>,
     pub(crate) asked_classes: crate::class_accessors::AskedClasses,
     /// Enums: name -> (id, members with values)
-    pub(crate) enums: Vec<(String, EnumId, Vec<(String, EnumValue)>)>,
+    pub(crate) enums: Vec<(String, EnumId, EnumMembers)>,
     /// Enums declared inside a FUNCTION BODY, awaiting attachment to the
     /// module. `lower_body_stmt` has no `&mut Module`, but codegen resolves
     /// `Expr::EnumMember` against `Module::enums` — so body-local enums are
@@ -486,11 +497,6 @@ pub struct LoweringContext {
     /// → final width. Consumed by `lower_object`'s empty-literal branch to
     /// set `Class::alloc_width_hint` on the per-site anon-shape class.
     pub(crate) empty_site_width_hints: std::collections::HashMap<u32, u32>,
-    /// Variables that hold closures or other values needing cross-module export globals
-    /// (arrow functions, object literals, call expressions, arrays, new expressions)
-    // #854: initialized in `new` but not yet read on this lowering path.
-    #[allow(dead_code)]
-    pub(crate) exportable_object_vars: HashSet<String>,
     /// Functions created during expression lowering (e.g., object literal methods)
     /// These are flushed to the module after the enclosing statement is lowered.
     pub(crate) pending_functions: Vec<Function>,
@@ -1128,12 +1134,6 @@ pub struct LoweringContext {
     /// and imports from other files (`pre_scan_class_decl_names`). A native
     /// parent with one of these names is evaluated (`native_parent_is_displaced`).
     pub(crate) program_class_names: std::collections::HashSet<String>,
-    /// Counter for generating anon-class names (`__AnonShape_N`).
-    // #854: initialized in `new` but unread — anon-shape classes are now named
-    // by content-addressed FNV hash (see `synthesize_anon_shape_class`), not by
-    // this counter. Kept for the struct's field set.
-    #[allow(dead_code)]
-    pub(crate) next_anon_shape_id: u32,
     /// Phase 4.1: method return types registry keyed by (class_name,
     /// method_name). Populated as methods are lowered so call-site inference
     /// (`infer_call_return_type`'s Member arm) can resolve `obj.method()` to
@@ -1178,8 +1178,7 @@ pub struct LoweringContext {
     pub(crate) pending_class_static_this: Option<LocalId>,
     /// #6604/#6654: capturing class EXPRESSIONS lowered while the CURRENT
     /// function body is being lowered —
-    /// `(per_evaluation_owner_local, captured_outer_ids)`,
-    /// pushed by `lower_class_expr` (skipped at module top, where
+    /// Pushed by `lower_class_expr` (skipped at module top, where
     /// `filter_module_level_captures` already strips module-level ids). The
     /// #6037/#6052 end-of-body capture-refresh machinery scans `ast::Decl::Class`
     /// DECLARATION statements; this list adds capturing class expressions such as
@@ -1191,10 +1190,7 @@ pub struct LoweringContext {
     /// every other body-lowering path must truncate back to its entry mark so
     /// entries (whose ids are only meaningful in THEIR OWN function scope)
     /// never leak into an enclosing body's refresh statements.
-    /// The third element is the template class whose members read the
-    /// captures; the fourth names it again when it keeps its captures in
-    /// the class environment, so the refresh rewrites that too.
-    pub(crate) body_class_expr_captures: Vec<(LocalId, Vec<LocalId>, String, Option<String>, u32)>,
+    pub(crate) body_class_expr_captures: Vec<ClassExprCaptures>,
     /// Issue #740: `let_name → class_name` for `let/const/var <name> = <ClassRef>`
     /// initializers. Lets `Expr::New { class_name }` (where `class_name` is
     /// the source-level identifier of an alias binding) resolve to the
@@ -1273,7 +1269,7 @@ pub struct LoweringContext {
     /// Issue #444: true when this module is the user-supplied entry file.
     /// Drives `import.meta.main` — Node 24+ / Bun semantics where the entry
     /// module reports `true` and every imported module reports `false`. Set
-    /// by `lower_module_with_class_id_types_seed_and_entry`; default false.
+    /// by `lower_module_full`; default false.
     pub(crate) is_entry_module: bool,
     /// Names installed on globalThis by the selected platform before module
     /// initialization, plus names the source declares ambiently

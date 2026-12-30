@@ -150,6 +150,7 @@ pub(crate) use bigint_promise::{
     number_parse_int_thunk, promise_static_function_spec,
 };
 pub use bigint_promise::{js_bigint_as_int_n_call, js_bigint_as_uint_n_call};
+pub(crate) use builtin_thunks::function_from_value;
 pub use builtin_thunks::js_function_ctor_from_strings;
 pub(crate) use builtin_thunks::{
     ARRAY_CONSTRUCTOR_INFO, global_this_array_thunk, global_this_error_prepare_stack_trace_thunk,
@@ -165,6 +166,7 @@ pub(crate) use ctor_thunks::{
 #[cfg(test)]
 pub(crate) use fetch_globals::collect_before_global_this_alloc_for_test;
 pub(crate) use fetch_globals::forget_module_top_this;
+pub(crate) use fetch_globals::is_global_eval;
 #[cfg(feature = "temporal")]
 pub(crate) use fetch_globals::temporal_subclass_super;
 #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]

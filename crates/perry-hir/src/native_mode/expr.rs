@@ -267,7 +267,7 @@ impl<'a> Body<'a> {
             Kind::Int(range) if range.is_in(Range::EXACT) => whole,
             _ => {
                 self.whole.insert(id, whole.clone());
-                Typed::float(whole.to_double())
+                Typed::float(whole.into_double())
             }
         };
         self.set(id, number, false, out)?;
@@ -313,7 +313,7 @@ impl<'a> Body<'a> {
         {
             self.facts.insert(id, range);
         }
-        out.push(ir::Stmt::Set(self.slot(id), value.as_kind(kind)));
+        out.push(ir::Stmt::Set(self.slot(id), value.into_kind(kind)));
         self.read(id)
     }
 
@@ -777,8 +777,8 @@ impl<'a> Body<'a> {
                 Ok(Typed {
                     value: Value::If(
                         Box::new(test),
-                        Box::new(yes.as_kind(kind)),
-                        Box::new(no.as_kind(kind)),
+                        Box::new(yes.into_kind(kind)),
+                        Box::new(no.into_kind(kind)),
                     ),
                     kind,
                 })
@@ -806,7 +806,7 @@ impl<'a> Body<'a> {
             Expr::BooleanCoerce(_) => Ok(Typed::bool(self.condition(expr)?)),
             Expr::NumberCoerce(value) => {
                 let value = self.expr(value, Use::Exact)?;
-                self.to_number(value)
+                self.convert_to_number(value)
             }
             Expr::BigIntCoerce(value) => {
                 let value = self.expr(value, Use::NoZeroSign)?;
@@ -815,7 +815,7 @@ impl<'a> Body<'a> {
                     (Kind::Bool, _) => Ok(Typed::big(value.value, Range::new(0, 1))),
                     (Kind::Big(_), _) => Ok(value),
                     (Kind::Float, Use::Trusted(range)) => {
-                        Ok(Typed::big(value.as_kind(Kind::Big(range)), range))
+                        Ok(Typed::big(value.into_kind(Kind::Big(range)), range))
                     }
                     (Kind::Float, _) => lower_bail!(
                         self.span(),
@@ -831,14 +831,14 @@ impl<'a> Body<'a> {
         }
     }
 
-    fn to_number(&mut self, value: Typed) -> Result<Typed> {
+    fn convert_to_number(&mut self, value: Typed) -> Result<Typed> {
         match value.kind {
             Kind::Bool => Ok(Typed::int(value.value, Range::new(0, 1))),
             Kind::Big(range) if range.is_in(Range::EXACT) => Ok(Typed::int(value.value, range)),
             Kind::Big(range) if !range.fits_64() => self.too_wide(),
             Kind::Big(_) => match value.constant() {
                 Some(value) => Ok(Typed::float(Value::Float(value as f64))),
-                None => Ok(Typed::float(value.to_double())),
+                None => Ok(Typed::float(value.into_double())),
             },
             Kind::Object(_) | Kind::Memory(_) => {
                 lower_bail!(self.span(), "an object is not a number")
@@ -890,7 +890,10 @@ impl<'a> Body<'a> {
         self.join_facts(&skipped);
         let kind = self.join_kinds(&value, &other)?;
         let test = Box::new(value.clone().truth());
-        let (value, other) = (Box::new(value.as_kind(kind)), Box::new(other.as_kind(kind)));
+        let (value, other) = (
+            Box::new(value.into_kind(kind)),
+            Box::new(other.into_kind(kind)),
+        );
         let value = match op {
             LogicalOp::And => Value::If(test, other, value),
             _ => Value::If(test, value, other),
@@ -907,7 +910,7 @@ impl<'a> Body<'a> {
             }
             UnaryOp::Pos if !is_big => {
                 let value = self.expr(operand, usage)?;
-                self.to_number(value)
+                self.convert_to_number(value)
             }
             UnaryOp::Neg if !is_big => {
                 let value = self.number(operand, usage.operand())?;
@@ -1160,7 +1163,7 @@ impl<'a> Body<'a> {
                 } else {
                     Intrinsic::Trunc
                 };
-                float_call(round, vec![number::divide(left, right).to_double()])
+                float_call(round, vec![number::divide(left, right).into_double()])
             }
         };
         Ok(Self::after(before, value))
@@ -1188,16 +1191,16 @@ impl<'a> Body<'a> {
             let value = self.number(value, usage.operand())?;
             return Ok(match value.kind {
                 Kind::Int(_) => value,
-                _ => float_call(round, vec![value.to_double()]),
+                _ => float_call(round, vec![value.into_double()]),
             });
         }
         match expr {
             Expr::MathSqrt(value) => {
                 let value = self.number(value, Use::Exact)?;
-                Ok(float_call(Intrinsic::Sqrt, vec![value.to_double()]))
+                Ok(float_call(Intrinsic::Sqrt, vec![value.into_double()]))
             }
             Expr::MathFround(value) => {
-                let value = self.number(value, Use::Exact)?.to_double();
+                let value = self.number(value, Use::Exact)?.into_double();
                 let narrow = Value::Cast(Cast::FpTrunc, Machine::F32, Box::new(value));
                 Ok(Typed::float(Value::Cast(
                     Cast::FpExt,
@@ -1222,7 +1225,7 @@ impl<'a> Body<'a> {
             Expr::MathAbs(value) => {
                 let value = self.number(value, Use::NoZeroSign)?;
                 let Kind::Int(range) = value.kind else {
-                    return Ok(float_call(Intrinsic::Abs, vec![value.to_double()]));
+                    return Ok(float_call(Intrinsic::Abs, vec![value.into_double()]));
                 };
                 if range.lo >= 0 {
                     return Ok(value);
@@ -1291,7 +1294,7 @@ impl<'a> Body<'a> {
                     } else {
                         Intrinsic::Minimum
                     };
-                    float_call(op, vec![result.to_double(), value.to_double()])
+                    float_call(op, vec![result.into_double(), value.into_double()])
                 }
             };
         }

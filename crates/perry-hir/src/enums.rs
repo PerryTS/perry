@@ -42,7 +42,7 @@ pub fn fix_imported_enums(
 }
 
 pub(crate) fn fix_imported_enums_in_stmts(
-    stmts: &mut Vec<Stmt>,
+    stmts: &mut [Stmt],
     enums: &BTreeMap<String, Vec<(String, EnumValue)>>,
 ) {
     for stmt in stmts.iter_mut() {

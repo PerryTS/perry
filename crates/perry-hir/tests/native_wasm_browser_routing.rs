@@ -9,11 +9,7 @@ fn lower(body: &str) -> Module {
         "wasm_browser",
         "wasm-browser.ts",
         41,
-        None,
-        None,
-        None,
-        false,
-        false,
+        perry_hir::LowerOptions::default(),
     )
     .unwrap()
     .0

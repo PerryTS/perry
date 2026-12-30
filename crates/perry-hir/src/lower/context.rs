@@ -1445,21 +1445,17 @@ impl LoweringContext {
             .map(|(name, _)| name.as_str())
     }
 
-    pub(crate) fn lookup_func_defaults(
-        &self,
-        func_id: FuncId,
-    ) -> Option<(&[Option<Expr>], &[LocalId], Option<usize>, bool)> {
-        self.func_defaults
-            .iter()
-            .find(|(id, _, _, _, _)| *id == func_id)
-            .map(|(_, defaults, param_ids, rest_idx, has_synth_args)| {
-                (
-                    defaults.as_slice(),
-                    param_ids.as_slice(),
-                    *rest_idx,
-                    *has_synth_args,
-                )
-            })
+    pub(crate) fn record_func_defaults(&mut self, func: FuncId, params: &[Param]) {
+        self.func_defaults.push(FuncDefaults {
+            func,
+            defaults: params.iter().map(|p| p.default.clone()).collect(),
+            rest_idx: params.iter().position(|p| p.is_rest),
+            has_synthetic_arguments: params.last().is_some_and(|p| p.arguments_object.is_some()),
+        });
+    }
+
+    pub(crate) fn lookup_func_defaults(&self, func_id: FuncId) -> Option<&FuncDefaults> {
+        self.func_defaults.iter().find(|f| f.func == func_id)
     }
 
     /// True when `name` reads the global `WebSocket` (Perry's native client,

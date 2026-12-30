@@ -110,8 +110,15 @@ fn ambient_var_is_not_a_script_global_var() {
     // The driver installs the source; its `globalThis` mention is what arms
     // the Script global-var reflection.
     crate::ir::set_current_module_source(source.to_string());
-    let lowered = super::lower_module_with_class_id_types_seed_and_entry(
-        &module, "t", "t.ts", 1, None, None, None, true,
+    let lowered = super::lower_module_full(
+        &module,
+        "t",
+        "t.ts",
+        1,
+        crate::LowerOptions {
+            is_entry_module: true,
+            ..crate::LowerOptions::default()
+        },
     );
     crate::ir::clear_current_module_source();
     let (hir, _) = lowered.expect("source lowers");

@@ -20,7 +20,10 @@ fn returned(module: &Module) -> &Expr {
     }
 }
 
-const ALIASES: [(&str, &str, fn(&Expr) -> bool); 4] = [
+/// The builtin, a use of its alias, and the check of the lowered use.
+type AliasCase = (&'static str, &'static str, fn(&Expr) -> bool);
+
+const ALIASES: [AliasCase; 4] = [
     ("Object.keys", "alias(p)", |e| {
         matches!(e, Expr::ObjectKeys(_))
     }),

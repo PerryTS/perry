@@ -237,7 +237,7 @@ impl Typed {
         resize(self.value, ty, is_negative)
     }
 
-    pub(super) fn to_double(self) -> Value {
+    pub(super) fn into_double(self) -> Value {
         let constant = self.constant();
         match (self.kind, self.value) {
             (Kind::Int(_), Value::Int(..)) => Value::Float(constant.unwrap_or(0) as f64),
@@ -254,11 +254,11 @@ impl Typed {
     }
 
     /// The value in a variable of this kind, trusted to fit.
-    pub(super) fn as_kind(self, kind: Kind) -> Value {
+    pub(super) fn into_kind(self, kind: Kind) -> Value {
         match kind {
             Kind::Memory(ty) if ty.machine() == Machine::Array && self.is_null() => Value::NoArray,
             Kind::Bool | Kind::Object(_) | Kind::Memory(_) => self.value,
-            Kind::Float => self.to_double(),
+            Kind::Float => self.into_double(),
             Kind::Int(range) | Kind::Big(range) if self.kind == Kind::Float => {
                 let cast = if range.lo < 0 {
                     Cast::FpToSi
@@ -275,10 +275,10 @@ impl Typed {
     pub(super) fn trusted(self, ty: Scalar) -> Value {
         match ty {
             Scalar::Bool => self.value,
-            _ if ty.is_reference() => self.as_kind(Kind::of(ty)),
-            Scalar::F64 => self.to_double(),
-            Scalar::F32 => Value::Cast(Cast::FpTrunc, Machine::F32, Box::new(self.to_double())),
-            _ => resize(self.as_kind(Kind::of(ty)), ty.machine(), ty.is_signed()),
+            _ if ty.is_reference() => self.into_kind(Kind::of(ty)),
+            Scalar::F64 => self.into_double(),
+            Scalar::F32 => Value::Cast(Cast::FpTrunc, Machine::F32, Box::new(self.into_double())),
+            _ => resize(self.into_kind(Kind::of(ty)), ty.machine(), ty.is_signed()),
         }
     }
 
@@ -435,7 +435,7 @@ pub(super) fn arithmetic(op: Op, left: Typed, right: Typed, zero_sign: bool) -> 
             return Typed::int(exact_integer(op, left, right, exact), exact);
         }
     }
-    let (a, b) = (left.to_double(), right.to_double());
+    let (a, b) = (left.into_double(), right.into_double());
     if let (Value::Float(a), Value::Float(b)) = (&a, &b) {
         return Typed::number(match op {
             Op::Add => a + b,
@@ -501,7 +501,7 @@ pub(super) fn step(value: Typed, by: i128) -> Typed {
 
 pub(super) fn divide(left: Typed, right: Typed) -> Typed {
     let can_be_zero_by_zero = left.can_be_zero() && right.can_be_zero();
-    let (mut a, b) = (left.to_double(), right.to_double());
+    let (mut a, b) = (left.into_double(), right.into_double());
     if let (Value::Float(a), Value::Float(b)) = (&a, &b) {
         return Typed::number(a / b);
     }
@@ -614,12 +614,12 @@ pub(super) fn remainder(left: Typed, right: Typed, zero_sign: bool) -> Typed {
                 return Typed::float(Value::Select(
                     Box::new(is_zero),
                     Box::new(Value::Float(f64::NAN)),
-                    Box::new(result.to_double()),
+                    Box::new(result.into_double()),
                 ));
             }
         }
     }
-    let (a, b) = (left.to_double(), right.to_double());
+    let (a, b) = (left.into_double(), right.into_double());
     if let (Value::Float(a), Value::Float(b)) = (&a, &b) {
         return Typed::number(a % b);
     }
@@ -631,7 +631,7 @@ pub(super) fn negate(value: Typed, zero_sign: bool) -> Typed {
         Kind::Int(range) if !zero_sign || !range.has(0) => {
             arithmetic(Op::Sub, Typed::whole(0), value, false)
         }
-        _ => match value.to_double() {
+        _ => match value.into_double() {
             Value::Float(value) => Typed::number(-value),
             value => Typed::float(binary(Op::FMul, value, Value::Float(-1.0))),
         },
@@ -769,7 +769,7 @@ pub(super) fn unrounded(op: Op, left: Typed, right: Typed) -> Option<Typed> {
 /// difference.
 pub(super) fn sides(left: Typed, right: Typed) -> (Typed, Typed) {
     let round = |value: Typed| match value.kind {
-        Kind::Int(range) if !range.is_in(Range::EXACT) => Typed::float(value.to_double()),
+        Kind::Int(range) if !range.is_in(Range::EXACT) => Typed::float(value.into_double()),
         _ => value,
     };
     if let (Kind::Int(a), Kind::Int(b)) = (left.kind, right.kind) {
@@ -798,7 +798,7 @@ pub(super) fn ordered(order: Order, left: Typed, right: Typed) -> Value {
             Order::Gt => Compare::FGt,
             Order::Ge => Compare::FGe,
         };
-        return compare(op, left.to_double(), right.to_double());
+        return compare(op, left.into_double(), right.into_double());
     };
     let op = match (order, range.lo >= 0) {
         (Order::Eq, _) => Compare::Eq,

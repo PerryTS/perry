@@ -257,7 +257,6 @@ pub(super) fn try_object_statics(
                         // empty case through the runtime helper (which
                         // validates the target).
                         if !props.is_empty() {
-                            let target = target;
                             let mut exprs: Vec<Expr> = Vec::with_capacity(props.len() + 1);
                             for (key_name, desc_expr) in props {
                                 exprs.push(Expr::ObjectDefineProperty(

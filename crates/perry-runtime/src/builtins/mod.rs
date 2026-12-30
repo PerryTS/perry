@@ -196,7 +196,7 @@ pub use formatting::{
 #[cfg(test)]
 pub(crate) use formatting::test_boxed_primitive_allocation_count;
 pub(crate) use formatting::{
-    Getters, INT_EXACT_FASTPATH_LIMIT, InspectSettings, InspectSettingsGuard,
+    Getters, INT_EXACT_FASTPATH_LIMIT, InspectSettings, InspectSettingsGuard, Sorted,
     boxed_primitive_json_value, boxed_primitive_payload, boxed_primitive_to_string_tag,
     boxed_string_wrapper_utf16_len, format_finite_number_js, format_jsvalue, format_view,
     is_array_hole, is_key, is_negative_zero, jsvalue_string_content, key_as_text,

@@ -847,10 +847,9 @@ fn collect_module_one(
         .unwrap_or(solid_module.as_ref().unwrap_or(ast_module));
     perry_hir::eval_refusal::scan(dynamic_ast, &source_file_path, wrapper_lines);
     if ctx.config.checks_stdlib_uses && !is_compiler_helper(&canonical, ctx.config.cache_dir) {
-        ctx.out.stdlib_uses.insert(
-            canonical.clone(),
-            perry_hir::stdlib_reach::scan(dynamic_ast, wrapper_lines),
-        );
+        let scanned = perry_hir::stdlib_reach::scan(dynamic_ast, wrapper_lines);
+        ctx.out.stdlib_uses.insert(canonical.clone(), scanned.uses);
+        ctx.out.free_texts.extend(scanned.free_texts);
     }
     let reach = perry_hir::realm_reach::scan(dynamic_ast, perry_codegen::realm_manifest::REALM);
     if reach.names.contains("node:events")
@@ -943,23 +942,32 @@ fn collect_module_one(
         Some(ctx.config.cross_module_class_accessors)
     };
     let given = ctx.class_ids.given();
+    let source_module = solid_module.as_ref().unwrap_or(ast_module);
+    let (policy, host) = (ctx.config.permissions, ctx.config.host_package_name);
+    // On the module whose constant texts are written out: a mark would hide them.
+    let marked = (!policy.is_empty()
+        && !perry_hir::is_limited(&canonical.to_string_lossy(), policy, host))
+    .then(|| perry_hir::text_marks::mark(dynamic_ast))
+    .flatten();
     let lower_result = perry_hir::lower_module_full_with_class_ids(
-        solid_module.as_ref().unwrap_or(ast_module),
+        marked.as_ref().unwrap_or(source_module),
         &module_name,
         &source_file_path,
         &ctx.class_ids,
-        resolved_types,
-        imported_class_fields,
-        imported_class_accessors,
-        is_entry_module,
-        is_external_module,
-        if ctx.config.bun_platform {
-            &["Bun"]
-        } else {
-            &[]
+        perry_hir::LowerOptions {
+            resolved_types,
+            imported_class_fields,
+            imported_class_accessors,
+            is_entry_module,
+            is_external_module,
+            platform_globals: if ctx.config.bun_platform {
+                &["Bun"]
+            } else {
+                &[]
+            },
+            assign_class_fields,
+            browser_code_type: ctx.config.native_browser_code_type,
         },
-        assign_class_fields,
-        ctx.config.native_browser_code_type,
     );
     progress.heartbeat(ProgressSnapshot {
         stage: "lower",

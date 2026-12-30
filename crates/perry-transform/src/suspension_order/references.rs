@@ -471,7 +471,7 @@ pub(super) struct Hoist<'a> {
 }
 
 impl Hoist<'_> {
-    fn to_temp(&mut self, expr: &mut Expr) {
+    fn hoist_to_temp(&mut self, expr: &mut Expr) {
         let first_temp = *self.next_id;
         (self.full)(expr, self.next_id, self.hoisted);
         // A temp of the hoist itself is already written once, in order.
@@ -500,7 +500,7 @@ impl Hoist<'_> {
             Expr::PrivateGuard { object, .. } => self.part(object),
             Expr::LocalGet(id) if !NAMES.with(|n| n.borrow().reassigned.contains(id)) => {}
             _ if super::is_fixed(expr) || is_static_path(expr) => {}
-            _ => self.to_temp(expr),
+            _ => self.hoist_to_temp(expr),
         }
     }
 
@@ -509,7 +509,7 @@ impl Hoist<'_> {
         match expr {
             Expr::LocalGet(_) => self.part(expr),
             _ if super::is_fixed(expr) => {}
-            _ => self.to_temp(expr),
+            _ => self.hoist_to_temp(expr),
         }
     }
 
@@ -565,7 +565,7 @@ impl Hoist<'_> {
             _ => return false,
         };
         let mut method = callee.as_ref().clone();
-        self.to_temp(&mut method);
+        self.hoist_to_temp(&mut method);
         let values = match call {
             Expr::Call { callee, args, .. } => {
                 **callee = method.clone();
@@ -573,7 +573,7 @@ impl Hoist<'_> {
                     if !matches!(arg, Expr::Undefined | Expr::Null | Expr::Bool(_))
                         && !matches!(arg, Expr::Number(_) | Expr::Integer(_) | Expr::String(_))
                     {
-                        self.to_temp(arg);
+                        self.hoist_to_temp(arg);
                     }
                 }
                 Expr::Array(args.clone(), None)
@@ -585,7 +585,7 @@ impl Hoist<'_> {
                     CallArg::Spread(value) => ArrayElement::Spread(value),
                 });
                 let mut values = Expr::ArraySpread(elements.collect());
-                self.to_temp(&mut values);
+                self.hoist_to_temp(&mut values);
                 args.push(CallArg::Spread(values.clone()));
                 values
             }
@@ -677,7 +677,7 @@ impl Hoist<'_> {
         if !args.iter().any(self.suspends) || !assigned_import(&callee) {
             return;
         }
-        self.to_temp(&mut callee);
+        self.hoist_to_temp(&mut callee);
         *expr = match std::mem::replace(expr, Expr::Undefined) {
             Expr::New {
                 class_name,
@@ -753,7 +753,7 @@ impl Hoist<'_> {
                 // The receiver repeats the target; it is not evaluated again.
                 let same = same_expr_structure(target, receiver);
                 if (self.suspends)(target) {
-                    self.to_temp(target);
+                    self.hoist_to_temp(target);
                 }
                 self.target(target, Some(key), value);
                 if same {
@@ -815,7 +815,7 @@ impl Hoist<'_> {
                 Some(Expr::PropertyGet { .. } | Expr::ExternFuncRef { .. })
                     if values.last().is_some_and(assigned_import) =>
                 {
-                    self.to_temp(callee)
+                    self.hoist_to_temp(callee)
                 }
                 _ => {}
             },

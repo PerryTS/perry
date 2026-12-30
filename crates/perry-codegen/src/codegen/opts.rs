@@ -71,6 +71,10 @@ pub struct AppMetadata {
     /// `createRequire` — already reach the provider's export dispatcher.
     /// (#10428, #10429)
     pub native_provider_installs: Vec<String>,
+    /// `perry.permissions` limits a linked package: the program texts that may
+    /// become code from anywhere, separated by NUL. The entry gives them to the
+    /// runtime (`perry-runtime/src/text_rule.rs`). `None` emits nothing.
+    pub text_rule: Option<String>,
     /// The modules whose `const`s this module reads as literals
     /// (R-IMPORT-CONST), each as its symbol prefix and the name of one such
     /// binding. The module's start checks that they have finished.
@@ -94,6 +98,7 @@ impl Default for AppMetadata {
             module_source_path: None,
             entry_declared_esm: None,
             native_provider_installs: Vec::new(),
+            text_rule: None,
             imported_const_owners: Vec::new(),
             may_take_uncaught: false,
         }

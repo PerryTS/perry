@@ -4,7 +4,6 @@ use super::*;
 
 /// The copy of `e` with a hole (counted in `n`) at each sub-expression, for the
 /// variants of this group; any other variant goes on to the next group.
-#[allow(clippy::clone_on_copy)]
 pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
     match e {
         Expr::ProcessArgv => Expr::ProcessArgv,
@@ -38,7 +37,7 @@ pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
         Expr::ProcessThreadCpuUsage(a0) => Expr::ProcessThreadCpuUsage(Shallow::shallow(a0, n)),
         Expr::ProcessAvailableMemory => Expr::ProcessAvailableMemory,
         Expr::ProcessConstrainedMemory => Expr::ProcessConstrainedMemory,
-        Expr::ProcessPosixCredential(a0) => Expr::ProcessPosixCredential(a0.clone()),
+        Expr::ProcessPosixCredential(a0) => Expr::ProcessPosixCredential(*a0),
         Expr::ProcessEmitWarning(a0) => Expr::ProcessEmitWarning(Shallow::shallow(a0, n)),
         Expr::ProcessCpuUsage(a0) => Expr::ProcessCpuUsage(Shallow::shallow(a0, n)),
         Expr::ProcessResourceUsage => Expr::ProcessResourceUsage,
@@ -57,7 +56,7 @@ pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
             event: Shallow::shallow(event, n),
             handler: Shallow::shallow(handler, n),
         },
-        Expr::ProcessStdinLifecycle(a0) => Expr::ProcessStdinLifecycle(a0.clone()),
+        Expr::ProcessStdinLifecycle(a0) => Expr::ProcessStdinLifecycle(*a0),
         Expr::ProcessStdoutOn { event, handler } => Expr::ProcessStdoutOn {
             event: Shallow::shallow(event, n),
             handler: Shallow::shallow(handler, n),
@@ -106,7 +105,7 @@ pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
         }
         Expr::PathWin32Join(a0) => Expr::PathWin32Join(Shallow::shallow(a0, n)),
         Expr::PathWin32 { method, args } => Expr::PathWin32 {
-            method: method.clone(),
+            method: *method,
             args: Shallow::shallow(args, n),
         },
         Expr::WeakRefNew(a0) => Expr::WeakRefNew(Shallow::shallow(a0, n)),
@@ -315,13 +314,13 @@ pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
             i1_controls,
         } => Expr::LinkGeneratorPrototype {
             obj: Shallow::shallow(obj, n),
-            is_async: is_async.clone(),
-            fixed_state: fixed_state.clone(),
+            is_async: *is_async,
+            fixed_state: *fixed_state,
             i32_controls: i32_controls.clone(),
             i1_controls: i1_controls.clone(),
         },
         Expr::QueueMicrotask(a0) => Expr::QueueMicrotask(Shallow::shallow(a0, n)),
-        Expr::IterResultSet(a0, a1) => Expr::IterResultSet(Shallow::shallow(a0, n), a1.clone()),
+        Expr::IterResultSet(a0, a1) => Expr::IterResultSet(Shallow::shallow(a0, n), *a1),
         Expr::IterResultGetValue => Expr::IterResultGetValue,
         Expr::IterResultGetDone => Expr::IterResultGetDone,
         Expr::AsyncStepChain {
@@ -370,7 +369,7 @@ pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
         } => Expr::AsyncGenResume {
             step_closure: Shallow::shallow(step_closure, n),
             value: Shallow::shallow(value, n),
-            is_error: is_error.clone(),
+            is_error: *is_error,
         },
         Expr::CryptoRandomBytes(a0) => Expr::CryptoRandomBytes(Shallow::shallow(a0, n)),
         Expr::CryptoRandomUUID => Expr::CryptoRandomUUID,
@@ -645,7 +644,7 @@ pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
             element_offset: *element_offset,
         },
         Expr::TypedArrayNew { kind, arg } => Expr::TypedArrayNew {
-            kind: kind.clone(),
+            kind: *kind,
             arg: Shallow::shallow(arg, n),
         },
         Expr::NativeArenaAlloc(a0) => Expr::NativeArenaAlloc(Shallow::shallow(a0, n)),
@@ -656,7 +655,7 @@ pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
             length,
         } => Expr::NativeArenaView {
             owner: Shallow::shallow(owner, n),
-            kind: kind.clone(),
+            kind: *kind,
             byte_offset: Shallow::shallow(byte_offset, n),
             length: Shallow::shallow(length, n),
         },

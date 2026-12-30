@@ -4299,6 +4299,8 @@ js_text_encoder_encode_into_llvm	i64	f64,f64
 js_text_encoder_encode_llvm	i64	f64
 js_text_encoder_new	i64	
 js_text_encoder_stream_new	f64	
+js_text_mark	f64	f64,f64
+js_text_rule_install	void	ptr,usize
 js_this_coerce_sloppy	f64	f64
 js_thread_agent_slot	void	ptr,i32u,i32s
 js_thread_agent_slots	void	i64,i64
@@ -4646,7 +4648,7 @@ js_util_get_system_error_message	f64	f64
 js_util_get_system_error_name	f64	f64
 js_util_inherits	f64	f64,f64
 js_util_inspect	f64	f64,f64
-js_util_is_deep_strict_equal	f64	f64,f64
+js_util_is_deep_strict_equal	f64	f64,f64,f64
 js_util_mime_params_new	f64	
 js_util_mime_type_new	f64	f64
 js_util_parse_args	f64	f64

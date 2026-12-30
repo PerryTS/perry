@@ -8,9 +8,9 @@
 //! parent for `format_jsvalue` and the circular-reference bookkeeping via
 //! `super::`.
 
-use super::colors::{special, styled, uncoloured};
+use super::colors::{special, styled};
+use super::format_jsvalue;
 use super::value_repr::more_items_label;
-use super::{InspectSettings, format_jsvalue, inspect_settings};
 use crate::string::StringHeader;
 
 /// Format a single Map key/value or Set element the way Node's `util.inspect`
@@ -25,28 +25,19 @@ fn format_member(value: f64, depth: usize) -> String {
     }
 }
 
-/// Wrap `parts` as `TypeName(count) { ... }`, breaking onto multiple lines
-/// the same way the array/object formatters do (Node uses one line until the
-/// content is long or the entry count is high).
-fn wrap(label: &str, count: usize, parts: &[String]) -> String {
-    if count == 0 {
-        return format!("{}(0) {{}}", label);
-    }
-    let inner = parts.join(", ");
-    let settings = inspect_settings();
-    let fits = settings.break_length == InspectSettings::ONE_LINE
-        || (count <= 6 && uncoloured(&inner).len() + label.len() + 8 <= settings.break_length - 4);
-    let use_multiline = !settings.compact || !fits;
-    if !use_multiline {
-        format!("{}({}) {{ {} }}", label, count, inner)
+/// Whether the Map or Set at `container` has an own property that prints: any
+/// under `showHidden`.
+unsafe fn has_shown_key(container: *const u8) -> bool {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let container = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(container as i64));
+    let names = if super::inspect_settings().show_hidden {
+        let names = crate::object::js_object_get_own_property_names(container.get_nanbox_f64());
+        crate::value::js_nanbox_get_pointer(names) as *const crate::array::ArrayHeader
     } else {
-        let body = parts
-            .iter()
-            .map(|p| format!("  {}", p))
-            .collect::<Vec<_>>()
-            .join(",\n");
-        format!("{}({}) {{\n{}\n}}", label, count, body)
-    }
+        crate::object::js_object_keys_value(container.get_nanbox_f64()).cast_const()
+    };
+    crate::array::js_array_length(names) > 0
+        || super::boxed_primitives::has_shown_symbol(&container)
 }
 
 /// Render a `Map` as `Map(size) { key => value, ... }`.
@@ -57,12 +48,15 @@ pub(super) unsafe fn format_map(map: *const crate::map::MapHeader, depth: usize)
     if map.is_null() {
         return "Map(0) {}".to_string();
     }
-    if depth > inspect_settings().depth {
-        return special("[Map]");
-    }
     let size = (*map).size as usize;
     if size == 0 || (*map).entries.is_null() {
+        if super::past_depth(depth) && has_shown_key(map.cast()) {
+            return special("[Map]");
+        }
         return "Map(0) {}".to_string();
+    }
+    if super::past_depth(depth) {
+        return special("[Map]");
     }
     // #9415: `size` is the LIVE count, but the raw entry indices run `0..used`
     // — a tombstoned `delete` writes `MAP_HOLE_KEY_BITS` (`TAG_HOLE`) over the
@@ -86,7 +80,7 @@ pub(super) unsafe fn format_map(map: *const crate::map::MapHeader, depth: usize)
             })
         })
     };
-    let shown = size.min(inspect_settings().max_array_length.unwrap_or(size));
+    let (shown, rest) = super::settings::shown_items(size);
     let mut parts: Vec<String> = Vec::with_capacity(shown);
     let mut i = 0;
     while parts.len() < shown
@@ -98,12 +92,13 @@ pub(super) unsafe fn format_map(map: *const crate::map::MapHeader, depth: usize)
         }
         let entry_scope = crate::gc::RuntimeHandleScope::new();
         let value = entry_scope.root_nanbox_f64(value);
-        let key = format_member(key, depth);
-        let value = format_member(value.get_nanbox_f64(), depth);
-        parts.push(format!("{key} => {value}"));
+        let mut entry = format_member(key, depth);
+        entry.push_str(" => ");
+        entry.push_str(&format_member(value.get_nanbox_f64(), depth));
+        parts.push(entry);
     }
-    parts.extend(more_items_label(size - shown));
-    wrap("Map", size, &parts)
+    parts.extend(more_items_label(rest));
+    super::props_body(format!("Map({size})"), parts, depth, 2)
 }
 
 /// Render a `Set` as `Set(size) { value, ... }`.
@@ -114,12 +109,15 @@ pub(super) unsafe fn format_set(set: *const crate::set::SetHeader, depth: usize)
     if set.is_null() {
         return "Set(0) {}".to_string();
     }
-    if depth > inspect_settings().depth {
-        return special("[Set]");
-    }
     let size = (*set).size as usize;
     if size == 0 || (*set).elements.is_null() {
+        if super::past_depth(depth) && has_shown_key(set.cast()) {
+            return special("[Set]");
+        }
         return "Set(0) {}".to_string();
+    }
+    if super::past_depth(depth) {
+        return special("[Set]");
     }
     // #9415: same tombstone bound as `format_map` above — `new Set([1,2,3])`
     // after `delete 1` printed `Set(2) { NaN, 2 }`, both rendering the hole and
@@ -131,7 +129,7 @@ pub(super) unsafe fn format_set(set: *const crate::set::SetHeader, depth: usize)
             (i < crate::set::set_used_entries(set) as usize).then(|| *(*set).elements.add(i))
         })
     };
-    let shown = size.min(inspect_settings().max_array_length.unwrap_or(size));
+    let (shown, rest) = super::settings::shown_items(size);
     let mut parts: Vec<String> = Vec::with_capacity(shown);
     let mut i = 0;
     while parts.len() < shown
@@ -143,8 +141,8 @@ pub(super) unsafe fn format_set(set: *const crate::set::SetHeader, depth: usize)
         }
         parts.push(format_member(value, depth));
     }
-    parts.extend(more_items_label(size - shown));
-    wrap("Set", size, &parts)
+    parts.extend(more_items_label(rest));
+    super::props_body(format!("Set({size})"), parts, depth, 2)
 }
 
 /// `format_map` wrapped in the parent's circular-reference bookkeeping so a
@@ -270,11 +268,16 @@ mod tests {
     #[test]
     fn deep_nesting_collapses_to_type_label() {
         unsafe {
-            let m = crate::map::js_map_alloc(0);
-            // Past the inspect depth limit, Node prints `[Map]` / `[Set]`.
-            assert_eq!(format_map(m as *const crate::map::MapHeader, 99), "[Map]");
-            let s = crate::set::js_set_alloc(0);
-            assert_eq!(format_set(s as *const crate::set::SetHeader, 99), "[Set]");
+            // Past the inspect depth limit, Node prints `[Map]` / `[Set]`, but
+            // an empty one as at any depth.
+            let m = crate::map::js_map_alloc(1);
+            assert_eq!(format_map(m, 99), "Map(0) {}");
+            let m = crate::map::js_map_set(m, 1.0, 2.0);
+            assert_eq!(format_map(m, 99), "[Map]");
+            let s = crate::set::js_set_alloc(1);
+            assert_eq!(format_set(s, 99), "Set(0) {}");
+            let s = crate::set::js_set_add(s, 1.0);
+            assert_eq!(format_set(s, 99), "[Set]");
         }
     }
 }

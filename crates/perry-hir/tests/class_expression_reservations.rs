@@ -3,7 +3,7 @@
 //! ClassTail).
 use perry_diagnostics::SourceCache;
 use perry_hir::ClassFieldOrigin::{self, ConstructorStore, Definition};
-use perry_hir::lower::lower_module_full_with_platform_globals;
+use perry_hir::lower::lower_module_full;
 use perry_parser::parse_typescript_with_cache;
 
 type Fields = Vec<(String, ClassFieldOrigin)>;
@@ -13,18 +13,16 @@ type Fields = Vec<(String, ClassFieldOrigin)>;
 fn classes(src: &str, assign: bool) -> Vec<(String, Fields)> {
     let mut cache = SourceCache::new();
     let parsed = parse_typescript_with_cache(src, "test.ts", &mut cache).unwrap();
-    let (module, _) = lower_module_full_with_platform_globals(
+    let (module, _) = lower_module_full(
         &parsed.module,
         "test",
         "test.ts",
         1,
-        None,
-        None,
-        None,
-        true,
-        false,
-        &[],
-        assign,
+        perry_hir::LowerOptions {
+            is_entry_module: true,
+            assign_class_fields: assign,
+            ..perry_hir::LowerOptions::default()
+        },
     )
     .unwrap();
     let own = |c: &perry_hir::Class| {

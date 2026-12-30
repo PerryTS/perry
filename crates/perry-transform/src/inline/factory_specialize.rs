@@ -18,6 +18,20 @@ struct CurriedFactoryTarget {
     inner_param_ids: Vec<LocalId>,
 }
 
+/// One walk over a module: what it looks up and the class clones it makes.
+struct Specializer<'a> {
+    factory_targets: &'a HashMap<FuncId, FactoryTarget>,
+    curried_factory_targets: &'a HashMap<FuncId, CurriedFactoryTarget>,
+    classes: &'a [Class],
+    new_classes: Vec<Class>,
+    /// Makes the name of a clone unique within the module.
+    next_class_counter: usize,
+    next_local_id: &'a mut LocalId,
+    class_ids: &'a perry_hir::ModuleClassIds,
+    /// Names the body being visited, for the names of its clones.
+    seed: String,
+}
+
 pub(super) fn specialize_captured_class_factories(
     module: &mut Module,
     class_ids: &perry_hir::ModuleClassIds,
@@ -254,113 +268,31 @@ pub(super) fn specialize_captured_class_factories(
     // bodies. Each gets a separate visit. Per-call class clones append to
     // `new_classes` and flush at the end. `next_class_counter` makes the
     // synthesized name unique within this module.
-    let mut new_classes: Vec<Class> = Vec::new();
-    let mut next_class_counter: usize = 0;
 
     // Helper: visit a slice of stmts and rewrite eligible Lets in place.
-    fn visit_stmts(
-        stmts: &mut [Stmt],
-        factory_targets: &HashMap<FuncId, FactoryTarget>,
-        curried_factory_targets: &HashMap<FuncId, CurriedFactoryTarget>,
-        classes: &[Class],
-        new_classes: &mut Vec<Class>,
-        next_class_counter: &mut usize,
-        next_local_id: &mut LocalId,
-        class_ids: &perry_hir::ModuleClassIds,
-        base_class_counter_seed: &str,
-    ) {
+    fn visit_stmts(stmts: &mut [Stmt], pass: &mut Specializer<'_>) {
         for stmt in stmts.iter_mut() {
             match stmt {
                 Stmt::Let { init: Some(e), .. } => {
-                    rewrite_call_init(
-                        e,
-                        factory_targets,
-                        curried_factory_targets,
-                        classes,
-                        new_classes,
-                        next_class_counter,
-                        next_local_id,
-                        class_ids,
-                        base_class_counter_seed,
-                    );
+                    rewrite_call_init(e, pass);
                 }
                 Stmt::Expr(e) | Stmt::Return(Some(e), _) | Stmt::Throw(e) => {
-                    rewrite_call_init(
-                        e,
-                        factory_targets,
-                        curried_factory_targets,
-                        classes,
-                        new_classes,
-                        next_class_counter,
-                        next_local_id,
-                        class_ids,
-                        base_class_counter_seed,
-                    );
+                    rewrite_call_init(e, pass);
                 }
                 Stmt::If {
                     condition,
                     then_branch,
                     else_branch,
                 } => {
-                    rewrite_call_init(
-                        condition,
-                        factory_targets,
-                        curried_factory_targets,
-                        classes,
-                        new_classes,
-                        next_class_counter,
-                        next_local_id,
-                        class_ids,
-                        base_class_counter_seed,
-                    );
-                    visit_stmts(
-                        then_branch,
-                        factory_targets,
-                        curried_factory_targets,
-                        classes,
-                        new_classes,
-                        next_class_counter,
-                        next_local_id,
-                        class_ids,
-                        base_class_counter_seed,
-                    );
+                    rewrite_call_init(condition, pass);
+                    visit_stmts(then_branch, pass);
                     if let Some(eb) = else_branch {
-                        visit_stmts(
-                            eb,
-                            factory_targets,
-                            curried_factory_targets,
-                            classes,
-                            new_classes,
-                            next_class_counter,
-                            next_local_id,
-                            class_ids,
-                            base_class_counter_seed,
-                        );
+                        visit_stmts(eb, pass);
                     }
                 }
                 Stmt::While { condition, body } | Stmt::DoWhile { body, condition } => {
-                    rewrite_call_init(
-                        condition,
-                        factory_targets,
-                        curried_factory_targets,
-                        classes,
-                        new_classes,
-                        next_class_counter,
-                        next_local_id,
-                        class_ids,
-                        base_class_counter_seed,
-                    );
-                    visit_stmts(
-                        body,
-                        factory_targets,
-                        curried_factory_targets,
-                        classes,
-                        new_classes,
-                        next_class_counter,
-                        next_local_id,
-                        class_ids,
-                        base_class_counter_seed,
-                    );
+                    rewrite_call_init(condition, pass);
+                    visit_stmts(body, pass);
                 }
                 Stmt::For {
                     init,
@@ -370,58 +302,18 @@ pub(super) fn specialize_captured_class_factories(
                 } => {
                     if let Some(init_stmt) = init {
                         let mut tmp = vec![*init_stmt.clone()];
-                        visit_stmts(
-                            &mut tmp,
-                            factory_targets,
-                            curried_factory_targets,
-                            classes,
-                            new_classes,
-                            next_class_counter,
-                            next_local_id,
-                            class_ids,
-                            base_class_counter_seed,
-                        );
+                        visit_stmts(&mut tmp, pass);
                         if tmp.len() == 1 {
                             **init_stmt = tmp.remove(0);
                         }
                     }
                     if let Some(c) = condition {
-                        rewrite_call_init(
-                            c,
-                            factory_targets,
-                            curried_factory_targets,
-                            classes,
-                            new_classes,
-                            next_class_counter,
-                            next_local_id,
-                            class_ids,
-                            base_class_counter_seed,
-                        );
+                        rewrite_call_init(c, pass);
                     }
                     if let Some(u) = update {
-                        rewrite_call_init(
-                            u,
-                            factory_targets,
-                            curried_factory_targets,
-                            classes,
-                            new_classes,
-                            next_class_counter,
-                            next_local_id,
-                            class_ids,
-                            base_class_counter_seed,
-                        );
+                        rewrite_call_init(u, pass);
                     }
-                    visit_stmts(
-                        body,
-                        factory_targets,
-                        curried_factory_targets,
-                        classes,
-                        new_classes,
-                        next_class_counter,
-                        next_local_id,
-                        class_ids,
-                        base_class_counter_seed,
-                    );
+                    visit_stmts(body, pass);
                 }
                 Stmt::Try {
                     body,
@@ -429,42 +321,12 @@ pub(super) fn specialize_captured_class_factories(
                     finally,
                     ..
                 } => {
-                    visit_stmts(
-                        body,
-                        factory_targets,
-                        curried_factory_targets,
-                        classes,
-                        new_classes,
-                        next_class_counter,
-                        next_local_id,
-                        class_ids,
-                        base_class_counter_seed,
-                    );
+                    visit_stmts(body, pass);
                     if let Some(c) = catch {
-                        visit_stmts(
-                            &mut c.body,
-                            factory_targets,
-                            curried_factory_targets,
-                            classes,
-                            new_classes,
-                            next_class_counter,
-                            next_local_id,
-                            class_ids,
-                            base_class_counter_seed,
-                        );
+                        visit_stmts(&mut c.body, pass);
                     }
                     if let Some(fin) = finally {
-                        visit_stmts(
-                            fin,
-                            factory_targets,
-                            curried_factory_targets,
-                            classes,
-                            new_classes,
-                            next_class_counter,
-                            next_local_id,
-                            class_ids,
-                            base_class_counter_seed,
-                        );
+                        visit_stmts(fin, pass);
                     }
                 }
                 Stmt::Switch {
@@ -472,57 +334,17 @@ pub(super) fn specialize_captured_class_factories(
                     cases,
                     ..
                 } => {
-                    rewrite_call_init(
-                        discriminant,
-                        factory_targets,
-                        curried_factory_targets,
-                        classes,
-                        new_classes,
-                        next_class_counter,
-                        next_local_id,
-                        class_ids,
-                        base_class_counter_seed,
-                    );
+                    rewrite_call_init(discriminant, pass);
                     for case in cases {
                         if let Some(t) = &mut case.test {
-                            rewrite_call_init(
-                                t,
-                                factory_targets,
-                                curried_factory_targets,
-                                classes,
-                                new_classes,
-                                next_class_counter,
-                                next_local_id,
-                                class_ids,
-                                base_class_counter_seed,
-                            );
+                            rewrite_call_init(t, pass);
                         }
-                        visit_stmts(
-                            &mut case.body,
-                            factory_targets,
-                            curried_factory_targets,
-                            classes,
-                            new_classes,
-                            next_class_counter,
-                            next_local_id,
-                            class_ids,
-                            base_class_counter_seed,
-                        );
+                        visit_stmts(&mut case.body, pass);
                     }
                 }
                 Stmt::Labeled { body, .. } => {
                     let mut tmp = vec![*body.clone()];
-                    visit_stmts(
-                        &mut tmp,
-                        factory_targets,
-                        curried_factory_targets,
-                        classes,
-                        new_classes,
-                        next_class_counter,
-                        next_local_id,
-                        class_ids,
-                        base_class_counter_seed,
-                    );
+                    visit_stmts(&mut tmp, pass);
                     if tmp.len() == 1 {
                         **body = tmp.remove(0);
                     }
@@ -536,17 +358,7 @@ pub(super) fn specialize_captured_class_factories(
     // ClassRef of a freshly-specialized clone of the target class. Also
     // recurses into sub-expressions so nested factory calls inside e.g.
     // an Array literal still get specialized.
-    fn rewrite_call_init(
-        expr: &mut Expr,
-        factory_targets: &HashMap<FuncId, FactoryTarget>,
-        curried_factory_targets: &HashMap<FuncId, CurriedFactoryTarget>,
-        classes: &[Class],
-        new_classes: &mut Vec<Class>,
-        next_class_counter: &mut usize,
-        next_local_id: &mut LocalId,
-        class_ids: &perry_hir::ModuleClassIds,
-        base_class_counter_seed: &str,
-    ) {
+    fn rewrite_call_init(expr: &mut Expr, pass: &mut Specializer<'_>) {
         // First, recurse so deeply-nested calls are rewritten bottom-up. We
         // use a manual walker so the recursion only descends into bits we
         // care about (Call args, conditional branches, ...). This is also
@@ -554,69 +366,19 @@ pub(super) fn specialize_captured_class_factories(
         // a Call we don't want to recurse into a second time.
         match expr {
             Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {
-                rewrite_call_init(
-                    callee,
-                    factory_targets,
-                    curried_factory_targets,
-                    classes,
-                    new_classes,
-                    next_class_counter,
-                    next_local_id,
-                    class_ids,
-                    base_class_counter_seed,
-                );
+                rewrite_call_init(callee, pass);
                 for a in args.iter_mut() {
-                    rewrite_call_init(
-                        a,
-                        factory_targets,
-                        curried_factory_targets,
-                        classes,
-                        new_classes,
-                        next_class_counter,
-                        next_local_id,
-                        class_ids,
-                        base_class_counter_seed,
-                    );
+                    rewrite_call_init(a, pass);
                 }
             }
             Expr::Binary { left, right, .. }
             | Expr::Logical { left, right, .. }
             | Expr::Compare { left, right, .. } => {
-                rewrite_call_init(
-                    left,
-                    factory_targets,
-                    curried_factory_targets,
-                    classes,
-                    new_classes,
-                    next_class_counter,
-                    next_local_id,
-                    class_ids,
-                    base_class_counter_seed,
-                );
-                rewrite_call_init(
-                    right,
-                    factory_targets,
-                    curried_factory_targets,
-                    classes,
-                    new_classes,
-                    next_class_counter,
-                    next_local_id,
-                    class_ids,
-                    base_class_counter_seed,
-                );
+                rewrite_call_init(left, pass);
+                rewrite_call_init(right, pass);
             }
             Expr::Unary { operand, .. } => {
-                rewrite_call_init(
-                    operand,
-                    factory_targets,
-                    curried_factory_targets,
-                    classes,
-                    new_classes,
-                    next_class_counter,
-                    next_local_id,
-                    class_ids,
-                    base_class_counter_seed,
-                );
+                rewrite_call_init(operand, pass);
             }
             Expr::Conditional {
                 condition,
@@ -624,147 +386,37 @@ pub(super) fn specialize_captured_class_factories(
                 else_expr,
                 ..
             } => {
-                rewrite_call_init(
-                    condition,
-                    factory_targets,
-                    curried_factory_targets,
-                    classes,
-                    new_classes,
-                    next_class_counter,
-                    next_local_id,
-                    class_ids,
-                    base_class_counter_seed,
-                );
-                rewrite_call_init(
-                    then_expr,
-                    factory_targets,
-                    curried_factory_targets,
-                    classes,
-                    new_classes,
-                    next_class_counter,
-                    next_local_id,
-                    class_ids,
-                    base_class_counter_seed,
-                );
-                rewrite_call_init(
-                    else_expr,
-                    factory_targets,
-                    curried_factory_targets,
-                    classes,
-                    new_classes,
-                    next_class_counter,
-                    next_local_id,
-                    class_ids,
-                    base_class_counter_seed,
-                );
+                rewrite_call_init(condition, pass);
+                rewrite_call_init(then_expr, pass);
+                rewrite_call_init(else_expr, pass);
             }
             Expr::Array(elems, _) => {
                 for e in elems.iter_mut() {
-                    rewrite_call_init(
-                        e,
-                        factory_targets,
-                        curried_factory_targets,
-                        classes,
-                        new_classes,
-                        next_class_counter,
-                        next_local_id,
-                        class_ids,
-                        base_class_counter_seed,
-                    );
+                    rewrite_call_init(e, pass);
                 }
             }
             Expr::RegisterClassParentDynamic { parent_expr, .. } => {
-                rewrite_call_init(
-                    parent_expr,
-                    factory_targets,
-                    curried_factory_targets,
-                    classes,
-                    new_classes,
-                    next_class_counter,
-                    next_local_id,
-                    class_ids,
-                    base_class_counter_seed,
-                );
+                rewrite_call_init(parent_expr, pass);
             }
             Expr::RegisterClassStaticSymbol {
                 key_expr,
                 value_expr,
                 ..
             } => {
-                rewrite_call_init(
-                    key_expr,
-                    factory_targets,
-                    curried_factory_targets,
-                    classes,
-                    new_classes,
-                    next_class_counter,
-                    next_local_id,
-                    class_ids,
-                    base_class_counter_seed,
-                );
-                rewrite_call_init(
-                    value_expr,
-                    factory_targets,
-                    curried_factory_targets,
-                    classes,
-                    new_classes,
-                    next_class_counter,
-                    next_local_id,
-                    class_ids,
-                    base_class_counter_seed,
-                );
+                rewrite_call_init(key_expr, pass);
+                rewrite_call_init(value_expr, pass);
             }
             Expr::New { args, .. } => {
                 for a in args.iter_mut() {
-                    rewrite_call_init(
-                        a,
-                        factory_targets,
-                        curried_factory_targets,
-                        classes,
-                        new_classes,
-                        next_class_counter,
-                        next_local_id,
-                        class_ids,
-                        base_class_counter_seed,
-                    );
+                    rewrite_call_init(a, pass);
                 }
             }
             Expr::PropertyGet { object, .. } => {
-                rewrite_call_init(
-                    object,
-                    factory_targets,
-                    curried_factory_targets,
-                    classes,
-                    new_classes,
-                    next_class_counter,
-                    next_local_id,
-                    class_ids,
-                    base_class_counter_seed,
-                );
+                rewrite_call_init(object, pass);
             }
             Expr::PropertySet { object, value, .. } => {
-                rewrite_call_init(
-                    object,
-                    factory_targets,
-                    curried_factory_targets,
-                    classes,
-                    new_classes,
-                    next_class_counter,
-                    next_local_id,
-                    class_ids,
-                    base_class_counter_seed,
-                );
-                rewrite_call_init(
-                    value,
-                    factory_targets,
-                    curried_factory_targets,
-                    classes,
-                    new_classes,
-                    next_class_counter,
-                    next_local_id,
-                    class_ids,
-                    base_class_counter_seed,
-                );
+                rewrite_call_init(object, pass);
+                rewrite_call_init(value, pass);
             }
             _ => {}
         }
@@ -794,24 +446,14 @@ pub(super) fn specialize_captured_class_factories(
             _ => return,
         };
         if let Some((fn_id, outer_args, inner_args)) = curried_call
-            && let Some(target) = curried_factory_targets.get(&fn_id)
+            && let Some(target) = pass.curried_factory_targets.get(&fn_id)
         {
             let mut param_ids = target.outer_param_ids.clone();
             param_ids.extend(target.inner_param_ids.iter().copied());
             let mut call_args = outer_args;
             call_args.extend(inner_args);
-            if rewrite_to_specialized_class(
-                expr,
-                &target.target_name,
-                &param_ids,
-                &call_args,
-                classes,
-                new_classes,
-                next_class_counter,
-                next_local_id,
-                class_ids,
-                base_class_counter_seed,
-            ) {
+            if rewrite_to_specialized_class(expr, &target.target_name, &param_ids, &call_args, pass)
+            {
                 return;
             }
         }
@@ -829,7 +471,7 @@ pub(super) fn specialize_captured_class_factories(
         let Some((fn_id, call_args)) = direct_call else {
             return;
         };
-        let Some(target) = factory_targets.get(&fn_id) else {
+        let Some(target) = pass.factory_targets.get(&fn_id) else {
             return;
         };
         rewrite_to_specialized_class(
@@ -837,12 +479,7 @@ pub(super) fn specialize_captured_class_factories(
             &target.target_name,
             &target.param_ids,
             &call_args,
-            classes,
-            new_classes,
-            next_class_counter,
-            next_local_id,
-            class_ids,
-            base_class_counter_seed,
+            pass,
         );
     }
 
@@ -851,14 +488,9 @@ pub(super) fn specialize_captured_class_factories(
         target_name: &str,
         param_ids: &[LocalId],
         args: &[Expr],
-        classes: &[Class],
-        new_classes: &mut Vec<Class>,
-        next_class_counter: &mut usize,
-        next_local_id: &mut LocalId,
-        class_ids: &perry_hir::ModuleClassIds,
-        base_class_counter_seed: &str,
+        pass: &mut Specializer<'_>,
     ) -> bool {
-        let Some(class) = classes.iter().find(|c| c.name == target_name) else {
+        let Some(class) = pass.classes.iter().find(|c| c.name == target_name) else {
             return false;
         };
         // Snapshot the args, padding with Undefined if the call passes
@@ -917,9 +549,9 @@ pub(super) fn specialize_captured_class_factories(
         // Clone and specialize the class.
         let cloned_name = format!(
             "{}__inline_{}_{}",
-            target_name, base_class_counter_seed, *next_class_counter
+            target_name, pass.seed, pass.next_class_counter
         );
-        *next_class_counter += 1;
+        pass.next_class_counter += 1;
         let mut cloned = class.clone();
         cloned.name = cloned_name.clone();
         // When the parent arg specializes to a runtime value rather than a
@@ -932,15 +564,16 @@ pub(super) fn specialize_captured_class_factories(
         // Re-emit the dynamic registration at the call site instead (#6356).
         let mut dynamic_parent_expr: Option<Expr> = None;
         if let Some(extends_expr) = cloned.extends_expr.as_mut() {
-            substitute_locals(extends_expr, &param_subst, next_local_id);
+            substitute_locals(extends_expr, &param_subst, pass.next_local_id);
             if let Expr::ClassRef(parent_name) = extends_expr.as_ref() {
                 cloned.extends_name = Some(parent_name.clone());
-                cloned.extends = classes
+                cloned.extends = pass
+                    .classes
                     .iter()
                     .find(|c| &c.name == parent_name)
                     .map(|c| c.id)
                     .or_else(|| {
-                        new_classes
+                        pass.new_classes
                             .iter()
                             .find(|c| &c.name == parent_name)
                             .map(|c| c.id)
@@ -972,7 +605,7 @@ pub(super) fn specialize_captured_class_factories(
             // Drop the capture ctor params.
             ctor.params.retain(|p| !cap_param_ids.contains(&p.id));
             // Substitute remaining body refs to those param ids.
-            substitute_locals_in_stmts(&mut ctor.body, &subst, next_local_id);
+            substitute_locals_in_stmts(&mut ctor.body, &subst, pass.next_local_id);
             // Drop ctor body statements that were the synthesized
             // assignment `this.__perry_cap_<outer> = LocalGet(...)`. After
             // substitution above those LocalGets are gone, so the assign
@@ -989,21 +622,21 @@ pub(super) fn specialize_captured_class_factories(
             // Substitute remaining field inits / key exprs.
             for field in cloned.fields.iter_mut() {
                 if let Some(init) = field.init.as_mut() {
-                    substitute_locals(init, &subst, next_local_id);
+                    substitute_locals(init, &subst, pass.next_local_id);
                 }
                 if let Some(key) = field.key_expr.as_mut() {
-                    substitute_locals(key, &subst, next_local_id);
+                    substitute_locals(key, &subst, pass.next_local_id);
                 }
             }
             // Substitute in methods/getters/setters.
             for m in cloned.methods.iter_mut() {
-                substitute_locals_in_stmts(&mut m.body, &subst, next_local_id);
+                substitute_locals_in_stmts(&mut m.body, &subst, pass.next_local_id);
             }
             for (_, g) in cloned.getters.iter_mut() {
-                substitute_locals_in_stmts(&mut g.body, &subst, next_local_id);
+                substitute_locals_in_stmts(&mut g.body, &subst, pass.next_local_id);
             }
             for (_, s) in cloned.setters.iter_mut() {
-                substitute_locals_in_stmts(&mut s.body, &subst, next_local_id);
+                substitute_locals_in_stmts(&mut s.body, &subst, pass.next_local_id);
             }
         }
         // Avoid `aliases` pointing at the original class — the clone is a
@@ -1038,8 +671,8 @@ pub(super) fn specialize_captured_class_factories(
         // lowered modules; a module-local maximum cannot establish ownership. Later
         // clones referencing this one as a static parent (see the `extends`
         // lookup above) read the id assigned here, so assign before pushing.
-        cloned.id = class_ids.fresh(&cloned.name);
-        new_classes.push(cloned);
+        cloned.id = pass.class_ids.fresh(&cloned.name);
+        pass.new_classes.push(cloned);
         // Replace the Call with `ClassRef(cloned_name)`. The Let's init is
         // now a plain ClassRef — the regular inliner won't touch it and
         // subsequent `new <X>()` sites will see it as an alias for the
@@ -1066,17 +699,18 @@ pub(super) fn specialize_captured_class_factories(
     let mut frame_ids = perry_hir::lexical_frames::FrameIds::new(module);
     let next_local_id = frame_ids.local_ids();
     let classes_snapshot = module.classes.clone();
-    visit_stmts(
-        &mut module.init,
-        &factory_targets,
-        &curried_factory_targets,
-        &classes_snapshot,
-        &mut new_classes,
-        &mut next_class_counter,
+    let mut pass = Specializer {
+        factory_targets: &factory_targets,
+        curried_factory_targets: &curried_factory_targets,
+        classes: &classes_snapshot,
+        new_classes: Vec::new(),
+        next_class_counter: 0,
         next_local_id,
         class_ids,
-        "init",
-    );
+        seed: String::new(),
+    };
+    pass.seed = "init".to_string();
+    visit_stmts(&mut module.init, &mut pass);
     // Dynamic parent registration with a now-static class result: after
     // `rewrite_call_init` replaces `RegisterClassParentDynamic {
     // parent_expr: Call(...) }` with `parent_expr: ClassRef(<inline>)`,
@@ -1101,7 +735,8 @@ pub(super) fn specialize_captured_class_factories(
             && let Some(child) = module.classes.iter_mut().find(|c| &c.name == class_name)
         {
             child.extends_name = Some(parent_name.clone());
-            if let Some(parent_cls) = new_classes
+            if let Some(parent_cls) = pass
+                .new_classes
                 .iter()
                 .find(|c| &c.name == parent_name)
                 .map(|c| c.id)
@@ -1118,75 +753,31 @@ pub(super) fn specialize_captured_class_factories(
     }
     // Visit function bodies.
     for (fi, func) in module.functions.iter_mut().enumerate() {
-        visit_stmts(
-            &mut func.body,
-            &factory_targets,
-            &curried_factory_targets,
-            &classes_snapshot,
-            &mut new_classes,
-            &mut next_class_counter,
-            next_local_id,
-            class_ids,
-            &format!("fn{}", fi),
-        );
+        pass.seed = format!("fn{}", fi);
+        visit_stmts(&mut func.body, &mut pass);
     }
     // Visit class ctor / method / getter / setter bodies.
     for (ci, class) in module.classes.iter_mut().enumerate() {
         if let Some(ctor) = class.constructor.as_mut() {
-            visit_stmts(
-                &mut ctor.body,
-                &factory_targets,
-                &curried_factory_targets,
-                &classes_snapshot,
-                &mut new_classes,
-                &mut next_class_counter,
-                next_local_id,
-                class_ids,
-                &format!("c{}ctor", ci),
-            );
+            pass.seed = format!("c{}ctor", ci);
+            visit_stmts(&mut ctor.body, &mut pass);
         }
         for (mi, m) in class.methods.iter_mut().enumerate() {
-            visit_stmts(
-                &mut m.body,
-                &factory_targets,
-                &curried_factory_targets,
-                &classes_snapshot,
-                &mut new_classes,
-                &mut next_class_counter,
-                next_local_id,
-                class_ids,
-                &format!("c{}m{}", ci, mi),
-            );
+            pass.seed = format!("c{}m{}", ci, mi);
+            visit_stmts(&mut m.body, &mut pass);
         }
         for (gi, (_, g)) in class.getters.iter_mut().enumerate() {
-            visit_stmts(
-                &mut g.body,
-                &factory_targets,
-                &curried_factory_targets,
-                &classes_snapshot,
-                &mut new_classes,
-                &mut next_class_counter,
-                next_local_id,
-                class_ids,
-                &format!("c{}g{}", ci, gi),
-            );
+            pass.seed = format!("c{}g{}", ci, gi);
+            visit_stmts(&mut g.body, &mut pass);
         }
         for (si, (_, s)) in class.setters.iter_mut().enumerate() {
-            visit_stmts(
-                &mut s.body,
-                &factory_targets,
-                &curried_factory_targets,
-                &classes_snapshot,
-                &mut new_classes,
-                &mut next_class_counter,
-                next_local_id,
-                class_ids,
-                &format!("c{}s{}", ci, si),
-            );
+            pass.seed = format!("c{}s{}", ci, si);
+            visit_stmts(&mut s.body, &mut pass);
         }
     }
     // Each class name has its own emitted methods and constructors.
     // Continue the allocator used for private parent/key expression temps.
+    let mut new_classes = pass.new_classes;
     for class in &mut new_classes {
         perry_hir::lexical_frames::class(class, &mut frame_ids).metadata(module);
     }
