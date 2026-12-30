@@ -19,6 +19,8 @@ pub(super) unsafe fn to_json(value: f64) -> ToJson<f64> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(value);
     let is_view = super::replacer::is_buffer_family(ptr);
+    // Its payload is no address that a heap pointer can be built from.
+    let is_id = is_native_id(value);
     // A verdict that no walk takes would answer for a later occurrence of the
     // value. The bytes of a view without properties of its own have their own
     // writer, and a callable proxy has no JSON text.
@@ -32,7 +34,7 @@ pub(super) unsafe fn to_json(value: f64) -> ToJson<f64> {
             TO_JSON_RESOLVED_FOR.with(|c| c.set(live));
         }
     };
-    let looked_up = if is_view {
+    let looked_up = if is_view || is_id {
         super::stringify::call_to_json(value)
     } else {
         object_get_to_json(ptr)
@@ -49,7 +51,11 @@ pub(super) unsafe fn to_json(value: f64) -> ToJson<f64> {
         }
         ToJson::Absent(live) => {
             hand_over(live as usize);
-            ToJson::Absent(f64::from_bits(make_pointer_bits(live)))
+            ToJson::Absent(if is_id {
+                value
+            } else {
+                f64::from_bits(make_pointer_bits(live))
+            })
         }
     }
 }
@@ -159,8 +165,54 @@ pub(super) unsafe fn try_stringify_view(
     true
 }
 
+/// A native id, which has no heap layout to probe. A Proxy is a heap cell.
+#[inline]
+pub(super) fn is_native_id(value: f64) -> bool {
+    crate::value::JSValue::from_bits(value.to_bits()).is_handle()
+}
+
+/// The `toJSON` that the class of a native id gives it. The ordinary read of an
+/// id finds a native method before one that a subclass overrides it with.
+/// `None` for any other value, and for an id with an own `toJSON` or no class.
+pub(super) unsafe fn subclass_to_json(
+    value: f64,
+    key: *const crate::string::StringHeader,
+) -> Option<f64> {
+    if !is_native_id(value) {
+        return None;
+    }
+    let id = (value.to_bits() & POINTER_MASK) as usize;
+    if crate::object::handle_expando::handle_expando_has(id as i64, "toJSON") {
+        return None;
+    }
+    let prototype = crate::object::prototype_chain::object_static_prototype(id)?;
+    if !JSValue::from_bits(prototype).is_pointer() {
+        return None;
+    }
+    let key = f64::from_bits(crate::value::nanbox_string_key(key).to_bits());
+    let method = crate::proxy::js_reflect_get(f64::from_bits(prototype), key, value);
+    (!JSValue::from_bits(method.to_bits()).is_undefined()).then_some(method)
+}
+
+/// Write what the `toJSON` of the native id `value` returns. `false` when it has
+/// none or it has run: the caller writes `null`.
+unsafe fn stringify_native_id(value: f64, buf: &mut String, indent: &str, depth: usize) -> bool {
+    let id = (value.to_bits() & POINTER_MASK) as usize;
+    let resolved = TO_JSON_RESOLVED_FOR.with(|c| c.replace(0)) == id;
+    let suppressed = SUPPRESS_NEXT_TO_JSON.with(|c| c.replace(false));
+    if resolved || suppressed {
+        return false;
+    }
+    let ToJson::Called(result) = super::stringify::call_to_json(value) else {
+        return false;
+    };
+    emit_prepared(result, buf, indent, depth, Replacer::None);
+    true
+}
+
 /// Dispatch a proxy before the native-handle rejection in the ordinary walks.
-/// `prepared` means toJSON and the function replacer have already run.
+/// `prepared` means toJSON and the function replacer have already run; every
+/// caller with a replacer has run them.
 pub(super) unsafe fn try_stringify(
     value: f64,
     buf: &mut String,
@@ -170,7 +222,7 @@ pub(super) unsafe fn try_stringify(
     prepared: bool,
 ) -> bool {
     if crate::proxy_hooks::proxy_is_proxy(value) == 0 {
-        return false;
+        return !prepared && is_native_id(value) && stringify_native_id(value, buf, indent, depth);
     }
     stringify_members(
         value,

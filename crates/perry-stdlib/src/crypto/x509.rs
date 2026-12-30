@@ -351,12 +351,6 @@ fn x509_throw_certificate_arg(value: f64) -> ! {
     )
 }
 
-fn x509_name_der(name: &x509_cert::name::Name) -> Option<Vec<u8>> {
-    use x509_cert::der::Encode;
-
-    name.to_der().ok()
-}
-
 /// The encoded TBSCertificate of `der`, which is what the issuer signed.
 fn x509_signed_part(mut der: &[u8]) -> Option<&[u8]> {
     let mut fields = super::unsupported_key::next(&mut der)?.content;
@@ -378,22 +372,12 @@ fn x509_is_signed_by(cert: &perry_x509::RawCertificate, der: &[u8], key: RsaPubl
     verify_rsa_data(alg, key, signed, &signature)
 }
 
-fn x509_check_issued_value(
-    cert: &perry_x509::RawCertificate,
-    der: &[u8],
-    issuer: &perry_x509::RawCertificate,
-) -> bool {
-    let Some(issuer_name) = x509_name_der(cert.tbs_certificate().issuer()) else {
+fn x509_check_issued_value(cert: &[u8], issuer: &[u8]) -> bool {
+    let read = perry_x509::Certificate::from_der;
+    let (Some(cert), Some(issuer)) = (read(cert), read(issuer)) else {
         return false;
     };
-    let Some(subject_name) = x509_name_der(issuer.tbs_certificate().subject()) else {
-        return false;
-    };
-    if issuer_name != subject_name {
-        return false;
-    }
-
-    x509_rsa_public_key(issuer).is_some_and(|(_, key)| x509_is_signed_by(cert, der, key))
+    perry_x509::check_issued(&cert, &issuer)
 }
 
 fn x509_string_f64(s: &str) -> f64 {
@@ -802,8 +786,8 @@ pub unsafe fn dispatch_x509_method(handle: i64, method: &str, args: &[f64]) -> f
             let Some(other_handle) = x509_handle_arg(value) else {
                 x509_throw_certificate_arg(value);
             };
-            let Some(other_cert) =
-                get_handle_mut::<X509Handle>(other_handle).map(|other| other.cert.clone())
+            let Some(other) =
+                get_handle_mut::<X509Handle>(other_handle).map(|other| other.der.clone())
             else {
                 x509_throw_certificate_arg(value);
             };
@@ -811,7 +795,7 @@ pub unsafe fn dispatch_x509_method(handle: i64, method: &str, args: &[f64]) -> f
             let Some(h) = get_handle_mut::<X509Handle>(handle) else {
                 return nanbox_undefined();
             };
-            js_bool(x509_check_issued_value(&h.cert, &h.der, &other_cert))
+            js_bool(x509_check_issued_value(&h.der, &other))
         }
         _ => nanbox_undefined(),
     }
