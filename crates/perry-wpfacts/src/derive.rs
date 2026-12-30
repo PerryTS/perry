@@ -15,6 +15,7 @@ mod lookup;
 mod member_ops;
 pub(crate) mod native_calls;
 mod native_member;
+mod proto_filled;
 mod pure_read;
 mod site;
 mod store;
@@ -37,11 +38,12 @@ pub(crate) use element::element_facts;
 pub(crate) use element::receiver_set;
 pub use element::{ElementFacts, ElementKey, ElementOp, ReceiverValue};
 pub(crate) use lookup::lookup;
-use lookup::{lookup_holders, present_from_start, window_own};
+use lookup::{lookup_holders, present_from_start, store_creates, window_own};
 pub(crate) use member_ops::member_op_facts;
 pub use native_calls::IntrinsicCallee;
 use native_member::host_member;
 pub(crate) use native_member::native_member;
+use proto_filled::settle_windows;
 use pure_read::pure_read;
 use site::{
     AccOne, accessor_one, accessor_verdict, indexed_length, may_own_data_key, nullish_arms,
@@ -63,6 +65,7 @@ pub(crate) fn derive(
     laps: &mut crate::laps::Laps,
 ) -> (Vec<TemplateFacts>, Vec<SiteFacts>) {
     let m = &mut g.m;
+    settle_windows(m);
     // A program-wide kill only for what the compiled program itself does:
     // an accessor it installs on `Object.prototype` (E23, any key). Dynamic
     // code is not a kill (decision 150): its data flow is ⊤, and what it can

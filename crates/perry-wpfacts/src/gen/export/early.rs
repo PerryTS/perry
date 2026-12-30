@@ -29,6 +29,14 @@ impl<'a> Gen<'a> {
     /// program's modules: no edge. The compile driver's import graph
     /// (`import_cycles.rs`, `Target`) draws the same edges.
     pub(super) fn exports_may_run_early(&self) -> Vec<bool> {
+        (self.modules_on_cycle().into_iter().zip(&self.modules))
+            .map(|(on_cycle, (_, module))| on_cycle && !module.is_commonjs_wrap())
+            .collect()
+    }
+
+    /// Per module: whether it lies on a cycle of the module graph (edges as in
+    /// `exports_may_run_early`).
+    pub(in crate::r#gen) fn modules_on_cycle(&self) -> Vec<bool> {
         let n = self.modules.len();
         let unknown = n;
         let mut succ: Vec<Vec<usize>> = vec![Vec::new(); n + 1];
@@ -71,10 +79,9 @@ impl<'a> Gen<'a> {
                 }
             }
         }
-        let on_cycle = on_cycle(&succ);
-        (0..n)
-            .map(|mi| on_cycle[mi] && !self.modules[mi].1.is_commonjs_wrap())
-            .collect()
+        let mut out = on_cycle(&succ);
+        out.truncate(n);
+        out
     }
 
     /// R-NS-VAR-EARLY: the export node `en` of module `mi`'s binding

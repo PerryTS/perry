@@ -538,7 +538,7 @@ pub(crate) fn note_tested(ctx: &mut FnCtx<'_>, object: &Expr) {
     }
 }
 
-fn tested_in_block(ctx: &FnCtx<'_>, object: &Expr) -> bool {
+pub(crate) fn tested_in_block(ctx: &FnCtx<'_>, object: &Expr) -> bool {
     stable_binding(ctx, object).is_some_and(|b| {
         ctx.wpfacts_tested
             .iter()
@@ -563,7 +563,7 @@ pub(crate) fn proves_number(ctx: &FnCtx<'_>, expr: &Expr) -> bool {
 /// The receiver is not a heap object: a scalar-replaced local, or `this` of
 /// a constructor inlined into one. Its reads take the scalar slot route in
 /// `property_get`, not [`try_lower_get`], so the proof does not select them.
-fn scalar_receiver(ctx: &FnCtx<'_>, object: &Expr) -> bool {
+pub(crate) fn scalar_receiver(ctx: &FnCtx<'_>, object: &Expr) -> bool {
     match object {
         Expr::LocalGet(id) => ctx.scalar_replaced.contains_key(id),
         Expr::This => !ctx.scalar_ctor_target.is_empty(),

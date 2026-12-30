@@ -1754,6 +1754,38 @@ fn elision_for(
             e.dedup();
         }
     }
+    // R-PROTO-CALL: the calls that run one function expression stored on a
+    // prototype object. Every record at the offset must name the same body, one
+    // of this module.
+    if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
+        let mut refused: std::collections::BTreeSet<(u32, String)> = Default::default();
+        for s in pf
+            .sites
+            .iter()
+            .filter(|s| s.module as usize == module && s.is_call)
+        {
+            let at = (s.byte_offset, s.key.clone());
+            if refused.contains(&at) {
+                continue;
+            }
+            let body = s
+                .proto_body
+                .as_ref()
+                .and_then(|b| bodies(std::slice::from_ref(b)).pop());
+            let nullable = s.receiver_prims != 0;
+            let rows = out.proto_calls.rows_mut();
+            match (body, rows.get_mut(&at)) {
+                (Some(b), None) => {
+                    rows.insert(at, (b, nullable));
+                }
+                (Some(b), Some((have, n))) if *have == b => *n |= nullable,
+                _ => {
+                    rows.remove(&at);
+                    refused.insert(at);
+                }
+            }
+        }
+    }
     // The method calls closed over declared methods; a record proving less
     // leaves its offset out.
     if let Some(module) = pf.module_paths.iter().position(|p| p == path) {

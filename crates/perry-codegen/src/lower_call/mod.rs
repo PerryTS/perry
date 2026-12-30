@@ -93,6 +93,9 @@ pub(crate) mod imported_call;
 pub(crate) mod index_split;
 #[cfg(test)]
 mod pipeline_call_tests;
+mod proto_call;
+#[cfg(test)]
+mod proto_call_tests;
 pub(crate) mod proven_call;
 #[cfg(test)]
 mod proven_call_tests;
@@ -920,6 +923,14 @@ fn lower_call_ordinary(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Res
     }
     // ONCHANGE2: a call the facts prove runs one class method body calls it.
     if let Some(value) = property_get::try_lower_proven_method_call(ctx, callee, args)? {
+        return Ok(value);
+    }
+    // R-PROTO-CALL: one that runs one function expression stored on a
+    // prototype calls that body.
+    if let Some(value) =
+        index_split::with_call_site(callee, || proto_call::try_lower(ctx, callee, args))?
+    {
+        crate::codegen::facts_rep::witness_number_call(ctx, callee, &value);
         return Ok(value);
     }
     // The call's site offset, for every route that consults the call-site

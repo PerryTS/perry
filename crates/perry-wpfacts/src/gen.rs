@@ -30,6 +30,7 @@ pub(crate) mod trip_bound;
 pub(crate) use own_guard::Region;
 mod primitives;
 mod private_methods;
+pub(crate) mod proto_filled;
 mod proto_first;
 mod shared_closures;
 mod view;
