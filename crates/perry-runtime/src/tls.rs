@@ -1205,6 +1205,7 @@ pub extern "C" fn js_tls_secure_context_new(options: f64) -> f64 {
     let versions = context_options::narrowed_versions(options.get_nanbox_f64(), versions);
     // They stand in for Node's native context, so the program does not see them.
     let hidden = crate::object::PropertyAttrs::new(true, false, true);
+    let fixed = crate::object::PropertyAttrs::new(false, false, false);
     let fields = context_options::SECURE_CONTEXT_FIELDS
         .into_iter()
         .chain(context_options::SETTLED_FIELDS);
@@ -1217,8 +1218,10 @@ pub extern "C" fn js_tls_secure_context_new(options: f64) -> f64 {
         };
         if let Some(value) = value.filter(|it| it.to_bits() != TAG_UNDEFINED) {
             unsafe { set_rooted_object_field(&context, name, value) };
+            // A server keeps what it built of a context under this number.
+            let attrs = if name == CONTEXT_ID { fixed } else { hidden };
             context.with_mut_ptr(|context: *mut ObjectHeader| {
-                crate::object::set_property_attrs(context as usize, name.to_owned(), hidden)
+                crate::object::set_property_attrs(context as usize, name.to_owned(), attrs)
             });
         }
     }
