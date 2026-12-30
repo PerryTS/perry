@@ -22,6 +22,10 @@ const LADDER: &str = "perry_runtime::closure::dispatch::calln::";
 /// The point its functions run first.
 const POINT: &str = "perry_runtime::gc::policy::safepoint::serve_foreign_at_value_call";
 
+/// The start-up entry compiled programs call by this name: an archive that
+/// defines it holds the runtime, and then the functions above must be there.
+const RUNTIME_ENTRY: &str = "js_gc_init";
+
 /// The functions named `name`: a missing one is an error, never "no births".
 fn nodes_of(g: &Graph, name: &str) -> Result<Vec<usize>> {
     let found: Vec<usize> = (0..g.nodes.len())
@@ -44,12 +48,9 @@ fn named(spelling: &str, name: &str) -> bool {
 }
 
 pub(crate) fn mark(g: &Graph, res: &mut Classification) -> Result<()> {
-    // Archives without the runtime (the analyzer's fixtures) make no cell.
-    let runtime = |i| {
-        g.spellings(i)
-            .iter()
-            .any(|s: &&str| s.starts_with("perry_runtime::"))
-    };
+    // Archives without the runtime (the analyzer's fixtures, some of which hold
+    // a function or two named like the runtime's) make no cell.
+    let runtime = |i| g.spellings(i).iter().any(|s| *s == RUNTIME_ENTRY);
     if !(0..g.nodes.len()).any(runtime) {
         return Ok(());
     }
