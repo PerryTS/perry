@@ -36,6 +36,8 @@ pub mod builtin_records;
 pub mod facts;
 pub mod layouts;
 pub mod shape_record;
+pub mod snap_image;
+pub mod snap_image_read;
 pub mod source_path;
 pub mod spread_table;
 pub use layouts::*;

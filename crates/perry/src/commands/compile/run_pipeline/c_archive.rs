@@ -104,9 +104,11 @@ mod tests {
     use super::*;
     use object::read::archive::{ArchiveFile, ArchiveKind};
 
+    type ArchiveContents = (ArchiveKind, Vec<(String, Vec<u8>, u64)>, Vec<(String, u64)>);
+
     /// The members of an archive and the names in its list, each with the
     /// place of the member it is in.
-    fn read(bytes: &[u8]) -> (ArchiveKind, Vec<(String, Vec<u8>, u64)>, Vec<(String, u64)>) {
+    fn read(bytes: &[u8]) -> ArchiveContents {
         let file = ArchiveFile::parse(bytes).expect("an archive");
         let members = file.members().map(|member| {
             let member = member.expect("a member");

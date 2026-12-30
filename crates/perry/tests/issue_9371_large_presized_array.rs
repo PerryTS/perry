@@ -125,7 +125,7 @@ console.log(huge.length, huge[0], huge[1] === undefined, huge[16], huge[10000000
         );
         assert_eq!(String::from_utf8_lossy(&run.stdout), expected);
         if moving_gc {
-            gc_verify::assert_output_verified(&run, "moving gc");
+            gc_verify::assert_verified(&String::from_utf8_lossy(&run.stderr), "moving gc");
         }
     }
 }

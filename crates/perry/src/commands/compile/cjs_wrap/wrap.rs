@@ -341,13 +341,12 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_body_offset(
     wrap_commonjs_with_addon_paths(
         source,
         source_path,
-        target,
-        is_entry_module,
-        compile_packages.map(RequirePackages::from),
-        None,
-        None,
-        false,
-        BranchDefines::default(),
+        WrapOptions {
+            target,
+            is_entry_module,
+            compile_packages: compile_packages.map(RequirePackages::from),
+            ..Default::default()
+        },
         &mut Vec::new(),
         None,
     )
@@ -360,27 +359,19 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_body_offset(
 pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     source: &str,
     source_path: &Path,
-    target: Option<&str>,
-    is_entry_module: bool,
-    compile_packages: Option<RequirePackages<'_>>,
-    native_addon_paths: Option<&std::collections::BTreeMap<PathBuf, String>>,
-    demanded_exports: Option<&std::collections::BTreeSet<String>>,
-    closed_program: bool,
-    defines: BranchDefines<'_>,
+    options: WrapOptions<'_>,
     messages: &mut Vec<String>,
     mut computed_require_warnings: Option<&mut Vec<String>>,
 ) -> (String, Option<usize>) {
+    let WrapOptions { closed_program, .. } = options;
     let wrap = |closed_program, messages: &mut Vec<String>, warnings: Option<&mut Vec<String>>| {
         wrap_form(
             source,
             source_path,
-            target,
-            is_entry_module,
-            compile_packages,
-            native_addon_paths,
-            demanded_exports,
-            closed_program,
-            defines,
+            WrapOptions {
+                closed_program,
+                ..options
+            },
             messages,
             warnings,
         )
@@ -481,22 +472,40 @@ fn first_free_import_number(source: &str, names: &[String], count: usize) -> usi
     first
 }
 
+/// How a CommonJS module is wrapped. The default is a library module of an open
+/// program.
+#[derive(Clone, Copy, Default)]
+pub(in crate::commands::compile) struct WrapOptions<'a> {
+    pub(in crate::commands::compile) target: Option<&'a str>,
+    pub(in crate::commands::compile) is_entry_module: bool,
+    pub(in crate::commands::compile) compile_packages: Option<RequirePackages<'a>>,
+    pub(in crate::commands::compile) native_addon_paths:
+        Option<&'a std::collections::BTreeMap<PathBuf, String>>,
+    pub(in crate::commands::compile) demanded_exports:
+        Option<&'a std::collections::BTreeSet<String>>,
+    pub(in crate::commands::compile) closed_program: bool,
+    pub(in crate::commands::compile) defines: BranchDefines<'a>,
+}
+
 /// [`wrap_commonjs_with_addon_paths`] in one form: flat when
 /// `closed_program` and the module is eligible (E1, E2), else the factory.
 /// `None`: the flat form's body collides with its module scope (E3).
 fn wrap_form(
     source: &str,
     source_path: &Path,
-    target: Option<&str>,
-    is_entry_module: bool,
-    compile_packages: Option<RequirePackages<'_>>,
-    native_addon_paths: Option<&std::collections::BTreeMap<PathBuf, String>>,
-    demanded_exports: Option<&std::collections::BTreeSet<String>>,
-    closed_program: bool,
-    defines: BranchDefines<'_>,
+    options: WrapOptions<'_>,
     messages: &mut Vec<String>,
     computed_require_warnings: Option<&mut Vec<String>>,
 ) -> Option<(String, Option<usize>)> {
+    let WrapOptions {
+        target,
+        is_entry_module,
+        compile_packages,
+        native_addon_paths,
+        demanded_exports,
+        closed_program,
+        defines,
+    } = options;
     // Equal-length compiler-owned aliases preserve source offsets and class
     // identities while carrying the original strictness through both wraps.
     let create_require = if super::strictness::has_strict_directive(source, source_path) {

@@ -87,7 +87,8 @@ fn the_same_program_takes_the_same_facts_over() {
 fn every_change_of_an_input_analyses_again() {
     let dir = tempfile::tempdir().unwrap();
     Build::new().run(dir.path());
-    let changes: [(&str, fn(&mut Build)); 9] = [
+    type Change = (&'static str, fn(&mut Build));
+    let changes: [Change; 9] = [
         ("one line", |b| {
             b.files[0].1 = MAIN.replace("new Box(2)", "new Box(3)")
         }),

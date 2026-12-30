@@ -1,10 +1,12 @@
 #[path = "support/program.rs"]
 mod program;
-use program::compile_and_run_in_tempdir;
+use program::compile_and_run;
 
 #[test]
 fn typed_base_array_call_observes_instance_prototype_change() {
-    let stdout = compile_and_run_in_tempdir(
+    let stdout = compile_and_run(
+        tempfile::tempdir().expect("tempdir").path(),
+        &["--no-cache"],
         r#"
 class Base {
   scale: number;

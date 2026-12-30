@@ -48,6 +48,9 @@ pub(super) enum Space {
     Type,
 }
 
+/// Name -> the modules, and the specifier there.
+type Augmentations<'a> = HashMap<&'a str, Vec<(usize, &'a str)>>;
+
 /// The exports of every module of the graph. It lives as long as the module
 /// map is unedited.
 pub(super) struct ExportTable<'a> {
@@ -58,7 +61,7 @@ pub(super) struct ExportTable<'a> {
     answers: KeptAnswers<(usize, &'a str, Space), Availability<'a>>,
     /// Name -> the modules (and the specifier there) whose module
     /// augmentations declare it.
-    augmentations: Option<Rc<HashMap<&'a str, Vec<(usize, &'a str)>>>>,
+    augmentations: Option<Rc<Augmentations<'a>>>,
 }
 
 struct Node<'a> {

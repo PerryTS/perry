@@ -29,10 +29,11 @@ use anyhow::Result;
 use crate::OutputFormat;
 
 use super::audit_manifest::write_audit_manifest_logging_failures;
-use super::collect_modules::{PreparedSources, WalkSources, collect_modules_with_sources};
+use super::collect_modules::{
+    PreparedSources, WalkMode, WalkSources, collect_modules_with_sources,
+};
 use super::resolve::discover_extension_entries;
 use super::resources::find_project_root_for_resources;
-use crate::commands::progress::VerboseProgress;
 
 use super::{CompilationContext, CompileArgs, ParseCache};
 
@@ -121,16 +122,13 @@ pub(super) fn maybe_init_type_checker(
 /// IDs in the final binary.
 pub(super) fn bundle_extensions_into_ctx(
     ext_dir: &Path,
-    args: &CompileArgs,
     ctx: &mut CompilationContext,
     visited: &mut HashSet<PathBuf>,
-    class_ids: &perry_hir::ClassIds,
-    skip_transforms: bool,
-    progress: &VerboseProgress,
+    mode: WalkMode<'_>,
     mut parse_cache: Option<&mut ParseCache>,
-    format: OutputFormat,
     prepared_sources: &mut PreparedSources,
 ) -> Result<Vec<(PathBuf, String)>> {
+    let format = mode.format;
     let ext_entries = discover_extension_entries(ext_dir)?;
     match format {
         OutputFormat::Text => println!("Bundling {} extension(s)...", ext_entries.len()),
@@ -148,11 +146,7 @@ pub(super) fn bundle_extensions_into_ctx(
             entry_path,
             ctx,
             visited,
-            format,
-            args.target.as_deref(),
-            class_ids,
-            skip_transforms,
-            progress,
+            mode,
             parse_cache.as_deref_mut(),
             WalkSources::Keep(prepared_sources),
         )?;
@@ -220,11 +214,8 @@ pub(super) fn rerun_collect_with_class_field_types(
     args: &CompileArgs,
     ctx: &mut CompilationContext,
     visited: &mut HashSet<PathBuf>,
-    class_ids: &perry_hir::ClassIds,
-    skip_transforms: bool,
-    progress: &VerboseProgress,
+    mode: WalkMode<'_>,
     mut parse_cache: Option<&mut ParseCache>,
-    format: OutputFormat,
     mut prepared_sources: PreparedSources,
 ) -> Result<()> {
     // An open addon is a dynamic-code site with global reach: lower every
@@ -375,20 +366,20 @@ pub(super) fn rerun_collect_with_class_field_types(
     ctx.uses_worker_threads = false;
     ctx.worker_url_entries.clear();
     visited.clear();
-    ctx.class_ids = match class_ids.plan(super::class_numbering::forced_band()?) {
+    ctx.class_ids = match mode.class_ids.plan(super::class_numbering::forced_band()?) {
         Some(named) => named,
         None => super::class_numbering::sequential(args),
     };
-    let class_ids = &ctx.class_ids.clone();
+    let class_ids = ctx.class_ids.clone();
+    let mode = WalkMode {
+        class_ids: &class_ids,
+        ..mode
+    };
     collect_modules_with_sources(
         &args.input,
         ctx,
         visited,
-        format,
-        args.target.as_deref(),
-        class_ids,
-        skip_transforms,
-        progress,
+        mode,
         parse_cache.as_deref_mut(),
         WalkSources::Reuse(&mut prepared_sources),
     )?;
@@ -399,11 +390,7 @@ pub(super) fn rerun_collect_with_class_field_types(
                 entry_path,
                 ctx,
                 visited,
-                format,
-                args.target.as_deref(),
-                class_ids,
-                skip_transforms,
-                progress,
+                mode,
                 parse_cache.as_deref_mut(),
                 WalkSources::Reuse(&mut prepared_sources),
             )?;

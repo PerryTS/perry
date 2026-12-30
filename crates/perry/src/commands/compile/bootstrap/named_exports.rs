@@ -363,9 +363,11 @@ pub(super) fn opaque_cjs_demand(ctx: &CompilationContext) -> BTreeMap<PathBuf, B
     demand
 }
 
-/// Every value-bearing static named import between compiled modules, sorted:
 /// `(importer, specifier, resolved target, imported name, local name)`.
-fn static_named_edges(ctx: &CompilationContext) -> Vec<(PathBuf, String, String, String, String)> {
+type NamedEdge = (PathBuf, String, String, String, String);
+
+/// Every value-bearing static named import between compiled modules, sorted.
+fn static_named_edges(ctx: &CompilationContext) -> Vec<NamedEdge> {
     let mut edges = Vec::new();
     let mut value_refs: HashMap<PathBuf, HashSet<String>> = HashMap::new();
     for (importer, module) in &ctx.native_modules {
@@ -413,7 +415,7 @@ fn static_named_edges(ctx: &CompilationContext) -> Vec<(PathBuf, String, String,
 /// checks too), a JavaScript importer's in `Space::Link`. Same tuple shape as
 /// `static_named_edges`. A CommonJS-wrapped importer is skipped: its imports
 /// are the wrap's `require` calls, looked up when they run.
-fn link_edges(ctx: &CompilationContext) -> Vec<((PathBuf, String, String, String, String), Space)> {
+fn link_edges(ctx: &CompilationContext) -> Vec<(NamedEdge, Space)> {
     let mut edges = Vec::new();
     for (importer, module) in &ctx.native_modules {
         if module.is_commonjs_wrap() {

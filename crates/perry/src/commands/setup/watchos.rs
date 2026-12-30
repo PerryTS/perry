@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use console::style;
 use dialoguer::{Confirm, Input};
 
-use super::super::publish::{AppleSavedConfig, PerryConfig, config_path};
+use super::super::saved_config::{AppleSavedConfig, PerryConfig, config_path};
 
 use super::*;
 
@@ -67,7 +67,6 @@ pub fn watchos_wizard(saved: &mut PerryConfig) -> Result<()> {
         } else {
             Some(team_id)
         },
-        ..existing_apple
     });
 
     // --- Step 2: Bundle ID ---

@@ -6,7 +6,7 @@ use console::style;
 use perry_http_client::{Client, Form, Request};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::OutputFormat;
 
@@ -103,20 +103,31 @@ pub struct VerifyStep {
     pub error: Option<String>,
 }
 
+/// A binary and how the verify service has to run it.
+pub struct VerifyRequest<'a> {
+    pub binary_path: &'a std::path::Path,
+    pub target: &'a str,
+    pub app_type: &'a str,
+    pub auth: &'a str,
+}
+
 /// Core verify logic — reusable from publish.rs
 ///
 /// Synchronous: submit, then sleep-and-poll. There was never anything to
 /// overlap with, so it blocks the calling thread rather than a runtime's.
 pub fn run_verify_check(
-    binary_path: &PathBuf,
+    request: VerifyRequest<'_>,
     verify_url: &str,
-    target: &str,
-    app_type: &str,
-    auth: &str,
     poll_interval: u64,
     timeout: u64,
     format: OutputFormat,
 ) -> Result<VerifyStatusResponse> {
+    let VerifyRequest {
+        binary_path,
+        target,
+        app_type,
+        auth,
+    } = request;
     if !binary_path.exists() {
         bail!("Binary not found: {}", binary_path.display());
     }
@@ -288,8 +299,10 @@ fn display_verify_results(status: &VerifyStatusResponse) {
 /// #504 — local attestation verification. Reads `<binary>.attest.json`,
 /// recomputes SHA-256 of the binary on disk, reports a single ok or
 /// mismatch line + exit code. No network, no consent prompt.
-fn run_local_attest_verify(binary: &PathBuf, format: OutputFormat) -> Result<()> {
-    let canonical = binary.canonicalize().unwrap_or_else(|_| binary.clone());
+fn run_local_attest_verify(binary: &Path, format: OutputFormat) -> Result<()> {
+    let canonical = binary
+        .canonicalize()
+        .unwrap_or_else(|_| binary.to_path_buf());
     let manifest = super::attest::verify_against_sidecar(&canonical)?;
     match format {
         OutputFormat::Text => {
@@ -330,7 +343,7 @@ pub fn run(args: VerifyArgs, format: OutputFormat, _use_color: bool) -> Result<(
         return run_local_attest_verify(&args.binary, format);
     }
 
-    if !crate::commands::publish::check_beta_consent("verify") {
+    if !crate::commands::saved_config::check_beta_consent("verify") {
         bail!("Aborted.");
     }
 
@@ -347,21 +360,25 @@ pub fn run(args: VerifyArgs, format: OutputFormat, _use_color: bool) -> Result<(
             super::audit::run_audit_check(
                 &path,
                 &args.verify_url,
-                &args.app_type,
-                "all",
-                "",
-                "D",
-                false,
+                crate::commands::audit::AuditRules {
+                    app_type: &args.app_type,
+                    severity: "all",
+                    ignore: "",
+                    fail_on: "D",
+                    deep_scan: false,
+                },
                 format,
             )?;
         }
 
         let result = run_verify_check(
-            &args.binary,
+            VerifyRequest {
+                binary_path: &args.binary,
+                target: &args.target,
+                app_type: &args.app_type,
+                auth: &args.auth,
+            },
             &args.verify_url,
-            &args.target,
-            &args.app_type,
-            &args.auth,
             args.poll_interval,
             args.timeout,
             format,
@@ -394,7 +411,7 @@ pub fn run(args: VerifyArgs, format: OutputFormat, _use_color: bool) -> Result<(
     })();
 
     if let Err(ref e) = result {
-        crate::commands::publish::report_beta_error(
+        crate::commands::saved_config::report_beta_error(
             "verify",
             &format!("{e:#}"),
             Some(&target_hint),

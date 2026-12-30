@@ -27,6 +27,7 @@ fn the_unresolved_namespace_stub_answers_as_an_empty_object() {
     let dir = tempfile::tempdir().expect("tempdir");
     let stdout = compile_and_run(
         dir.path(),
+        &[],
         r#"
 import * as crypto from "node:crypto";
 const c: any = crypto.createHash("sha256").constructor;

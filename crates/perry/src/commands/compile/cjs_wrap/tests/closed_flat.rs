@@ -8,13 +8,10 @@ fn wrap(source: &str, path: &Path, closed_program: bool) -> String {
     wrap_commonjs_with_addon_paths(
         source,
         path,
-        None,
-        false,
-        None,
-        None,
-        None,
-        closed_program,
-        Default::default(),
+        crate::commands::compile::cjs_wrap::WrapOptions {
+            closed_program,
+            ..Default::default()
+        },
         &mut Vec::new(),
         None,
     )

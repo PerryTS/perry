@@ -20,11 +20,13 @@ fn declared(files: &[(&str, &str)]) -> Vec<String> {
         &entry,
         &mut ctx,
         &mut HashSet::new(),
-        OutputFormat::Text,
-        None,
-        &perry_hir::ClassIds::sequential(1),
-        false,
-        &VerboseProgress::new(OutputFormat::Text, 0),
+        super::WalkMode {
+            format: OutputFormat::Text,
+            target: None,
+            class_ids: &perry_hir::ClassIds::sequential(1),
+            skip_transforms: false,
+            progress: &VerboseProgress::new(OutputFormat::Text, 0),
+        },
         None,
     )
     .expect("collect modules");

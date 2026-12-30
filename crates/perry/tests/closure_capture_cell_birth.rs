@@ -401,7 +401,7 @@ fn run(bin: &Path, dir: &Path, env: &[(&str, &str)]) -> String {
     let out = cmd.output().expect("run compiled fixture");
     assert_success(&format!("compiled fixture {env:?}"), &out);
     if verified {
-        gc_verify::assert_output_verified(&out, &format!("{env:?}"));
+        gc_verify::assert_verified(&String::from_utf8_lossy(&out.stderr), &format!("{env:?}"));
     }
     String::from_utf8(out.stdout).expect("utf-8")
 }

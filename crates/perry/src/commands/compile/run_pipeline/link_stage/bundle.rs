@@ -2,30 +2,51 @@
 //! app bundles, or the resource copy and success report for a bare executable.
 
 use super::super::*;
+use super::TailContext;
+
+/// The link that a bundle follows.
+pub(super) struct BundleLink<'a> {
+    pub(super) cache_status: &'a super::super::super::link::LinkCacheStatus,
+    pub(super) macos_layout: &'a Option<super::super::super::bundle_macos::MacosBundleLayout>,
+    pub(super) object_bytes_materialized: usize,
+    pub(super) object_cache_paths_reused: usize,
+    pub(super) object_cache_paths_stored: usize,
+    pub(super) object_temp_writes: usize,
+}
 
 pub(super) fn finish(
-    args: &CompileArgs,
+    cx: &TailContext<'_>,
     build_cache_stats: &BuildCacheStats,
-    ctx: &CompilationContext,
+    link: BundleLink<'_>,
     exe_path: &PathBuf,
-    format: OutputFormat,
-    i18n_config: &Option<perry_transform::i18n::I18nConfig>,
-    i18n_table: &Option<perry_transform::i18n::I18nStringTable>,
-    is_harmonyos: bool,
-    is_ios: bool,
-    is_tvos: bool,
-    is_visionos: bool,
-    is_watchos: bool,
-    link_cache_status: &super::super::super::link::LinkCacheStatus,
-    macos_bundle_layout: &Option<super::super::super::bundle_macos::MacosBundleLayout>,
-    object_bytes_materialized: usize,
-    object_cache: &ObjectCache,
-    object_cache_paths_reused: usize,
-    object_cache_paths_stored: usize,
-    object_temp_writes: usize,
+    i18n: BundleI18n<'_>,
     stem: &str,
-    target: &Option<String>,
 ) -> Result<(Option<String>, Option<PathBuf>)> {
+    let TailContext {
+        args,
+        ctx,
+        format,
+        object_cache,
+        target,
+        ..
+    } = *cx;
+    let BundleLink {
+        cache_status: link_cache_status,
+        macos_layout: macos_bundle_layout,
+        object_bytes_materialized,
+        object_cache_paths_reused,
+        object_cache_paths_stored,
+        object_temp_writes,
+    } = link;
+    let LinkPlatform {
+        is_harmonyos,
+        is_ios,
+        is_tvos,
+        is_visionos,
+        is_watchos,
+        ..
+    } = LinkPlatform::of(target.as_deref());
+
     // Track Apple bundle info for CompileResult
     let mut result_bundle_id: Option<String> = None;
     let mut result_app_dir: Option<PathBuf> = None;
@@ -41,45 +62,28 @@ pub(super) fn finish(
     );
     let macos_bundle_layout = if library { &None } else { macos_bundle_layout };
 
+    let bundle = AppBundle {
+        exe_path,
+        stem,
+        target: target.as_deref(),
+        input: &args.input,
+        app_bundle_id: args.app_bundle_id.as_deref(),
+        ctx,
+        i18n,
+        format,
+    };
+
     // For iOS targets, create a .app bundle
     if is_ios {
-        let (app_dir, bundle_id) = build_ios_app_bundle(
-            &args.input,
-            args.app_bundle_id.as_deref(),
-            ctx,
-            exe_path,
-            stem,
-            target.as_deref(),
-            i18n_table.as_ref(),
-            i18n_config.as_ref(),
-            format,
-        )?;
+        let (app_dir, bundle_id) = build_ios_app_bundle(&bundle)?;
         result_bundle_id = Some(bundle_id);
         result_app_dir = Some(app_dir);
     } else if is_visionos {
-        let (app_dir, bundle_id) = bundle_for_visionos(
-            exe_path,
-            stem,
-            target.as_deref(),
-            &args.input,
-            ctx,
-            i18n_table.as_ref(),
-            i18n_config.as_ref(),
-            format,
-        )?;
+        let (app_dir, bundle_id) = bundle_for_visionos(&bundle)?;
         result_bundle_id = Some(bundle_id);
         result_app_dir = Some(app_dir);
     } else if is_watchos {
-        let (app_dir, bundle_id) = bundle_for_watchos(
-            exe_path,
-            stem,
-            target.as_deref(),
-            &args.input,
-            ctx,
-            i18n_table.as_ref(),
-            i18n_config.as_ref(),
-            format,
-        )?;
+        let (app_dir, bundle_id) = bundle_for_watchos(&bundle)?;
         result_bundle_id = Some(bundle_id);
         result_app_dir = Some(app_dir);
     } else if is_tvos {
@@ -91,16 +95,7 @@ pub(super) fn finish(
         if *exe_path != layout.executable {
             post_link::emit_sandbox_sidecar(ctx, exe_path, format);
         }
-        let (app_dir, bundle_id) = bundle_macos::bundle_for_macos(
-            layout,
-            exe_path,
-            &args.input,
-            ctx,
-            target.as_deref(),
-            i18n_table.as_ref(),
-            i18n_config.as_ref(),
-            format,
-        )?;
+        let (app_dir, bundle_id) = bundle_macos::bundle_for_macos(layout, &bundle)?;
         result_bundle_id = Some(bundle_id);
         result_app_dir = Some(app_dir);
     } else {

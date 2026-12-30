@@ -112,7 +112,7 @@ pub fn read_perry_toml_ios(project_root: &Path) -> Option<toml::Value> {
 /// Build signing credentials for physical iOS device builds.
 /// Priority: perry.toml [ios] → ~/.perry/config.toml → Keychain auto-detect
 pub fn build_device_credentials(
-    config: &super::super::publish::PerryConfig,
+    config: &super::super::saved_config::PerryConfig,
     bundle_id: &str,
     ios_toml: Option<&toml::Value>,
 ) -> Result<serde_json::Value> {

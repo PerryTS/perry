@@ -1,7 +1,6 @@
 // Calls every function of `calc.ts`. The structs, constants and functions
 // are written by hand from `calc.h`.
 // usage: caller one|threads <rounds> <adds>
-#![allow(non_snake_case)]
 
 use std::mem::{offset_of, size_of};
 use std::sync::Mutex;

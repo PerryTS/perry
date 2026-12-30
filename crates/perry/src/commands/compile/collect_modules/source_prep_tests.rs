@@ -111,11 +111,13 @@ fn render(root: &Path, workers: usize) -> String {
         &entry,
         &mut ctx,
         &mut visited,
-        OutputFormat::Text,
-        None,
-        &class_ids,
-        false,
-        &progress,
+        super::WalkMode {
+            format: OutputFormat::Text,
+            target: None,
+            class_ids: &class_ids,
+            skip_transforms: false,
+            progress: &progress,
+        },
         None,
     )
     .expect("fixture collects");
@@ -192,11 +194,13 @@ fn collect_twice(root: &Path, workers: usize, reuse: bool) -> (Vec<String>, usiz
             &entry,
             ctx,
             visited,
-            OutputFormat::Text,
-            None,
-            class_ids,
-            false,
-            &progress,
+            super::WalkMode {
+                format: OutputFormat::Text,
+                target: None,
+                class_ids,
+                skip_transforms: false,
+                progress: &progress,
+            },
             None,
             sources,
         )
@@ -411,11 +415,13 @@ fn commonjs_worker_entries_survive_preparation_and_reuse() {
         &root.join("main.js"),
         &mut ctx,
         &mut HashSet::new(),
-        OutputFormat::Text,
-        None,
-        &perry_hir::ClassIds::sequential(1),
-        false,
-        &VerboseProgress::new(OutputFormat::Text, 0),
+        super::WalkMode {
+            format: OutputFormat::Text,
+            target: None,
+            class_ids: &perry_hir::ClassIds::sequential(1),
+            skip_transforms: false,
+            progress: &VerboseProgress::new(OutputFormat::Text, 0),
+        },
         None,
     )
     .unwrap();
@@ -464,11 +470,13 @@ fn named_ids(root: &Path) -> std::collections::BTreeMap<(String, String), u32> {
             &entry,
             ctx,
             &mut visited,
-            OutputFormat::Text,
-            None,
-            class_ids,
-            false,
-            &progress,
+            super::WalkMode {
+                format: OutputFormat::Text,
+                target: None,
+                class_ids,
+                skip_transforms: false,
+                progress: &progress,
+            },
             None,
         )
         .expect("program collects");

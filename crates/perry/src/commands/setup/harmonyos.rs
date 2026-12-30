@@ -4,7 +4,7 @@ use dialoguer::{Confirm, Input, Password, Select};
 use std::path::PathBuf;
 use std::process::Command;
 
-use super::super::publish::{HarmonyosSavedConfig, PerryConfig, config_path};
+use super::super::saved_config::{HarmonyosSavedConfig, PerryConfig, config_path};
 
 pub fn harmonyos_wizard(saved: &mut PerryConfig) -> Result<()> {
     println!("  {}", style("HarmonyOS Setup").bold());

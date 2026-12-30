@@ -30,7 +30,9 @@
 //! the binary hasn't been swapped post-build. CI publication +
 //! determinism work can build on top.
 
-use anyhow::{Context, Result, bail};
+#[cfg(any(feature = "audit-cli", test))]
+use anyhow::bail;
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::Read;
@@ -141,6 +143,7 @@ pub fn write_attestation(
 /// values recorded in `<binary>.attest.json`. Returns the loaded
 /// manifest on success; bails with an actionable diagnostic on
 /// mismatch or missing sidecar.
+#[cfg(any(feature = "audit-cli", test))]
 pub fn verify_against_sidecar(binary_path: &Path) -> Result<AttestationManifest> {
     let sidecar = super::sidecar::path_for_binary(binary_path, "attest.json");
     if !sidecar.exists() {

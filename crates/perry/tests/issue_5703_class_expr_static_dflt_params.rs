@@ -21,15 +21,16 @@
 
 #[path = "support/program.rs"]
 mod program;
-use program::compile_and_run_no_cache;
+use program::compile_and_run;
 
 /// Scalar default param on a class-expression static method, called with no
 /// args. Pre-fix this printed `0` (uninitialized register), then `9`.
 #[test]
 fn class_expr_static_scalar_default_param() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 var C = class {
   static m(x = 5) { return x; }
@@ -50,8 +51,9 @@ console.log(C.m(9));
 #[test]
 fn class_expr_static_destructuring_default_param() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 var C = class {
   static m([x, y] = [3, 4]) { return x + y; }
@@ -76,8 +78,9 @@ console.log(C.m([1, 2]));
 #[test]
 fn class_expr_static_leading_param_with_arguments() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 var C = class {
   static method(x, _ = 0) {
@@ -103,8 +106,9 @@ C.method(7, 8, 9);
 #[test]
 fn class_expr_static_arguments_only_unregressed() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 var C = class {
   static pipe() { return arguments.length; }
@@ -125,8 +129,9 @@ console.log(C.pipe(1, 2, 3));
 #[test]
 fn class_expr_static_async_gen_destructuring_default() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 var C = class {
   static async *agen([a, b] = [10, 20]) {
@@ -157,8 +162,9 @@ var C = class {
 #[test]
 fn class_expr_static_setter_default_param_scope() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 var x = "outside";
 var probeParams: any, probeBody: any;

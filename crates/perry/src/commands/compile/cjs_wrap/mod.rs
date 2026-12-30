@@ -107,7 +107,7 @@ pub(super) use wrap::static_edge_target;
 pub(super) use wrap::wrap_commonjs;
 #[cfg(test)]
 use wrap::wrap_commonjs_for_target;
-pub(super) use wrap::wrap_commonjs_with_addon_paths;
+pub(super) use wrap::{WrapOptions, wrap_commonjs_with_addon_paths};
 
 /// The name an internal analysis parses a module's source under: `<stem>.cjs`
 /// (a CommonJS script), `<stem>.cts` / `<stem>.tsx` when the module is

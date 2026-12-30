@@ -18,7 +18,7 @@
 
 #[path = "support/program.rs"]
 mod program;
-use program::compile_and_run_no_cache;
+use program::compile_and_run;
 
 /// The #806 fixture shape: a top-level (capture-free, ctor-free) class
 /// extending a capturing mixin class. The default derived ctor must
@@ -38,8 +38,9 @@ use program::compile_and_run_no_cache;
 #[test]
 fn default_derived_forwards_through_capturing_mixin() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let out = compile_and_run_no_cache(
+    let out = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 class Logged {
   log: string;
@@ -75,8 +76,9 @@ console.log("super-args.log:", new WrappedLogged("alpha").log);
 #[test]
 fn ctor_free_subclass_of_capturing_parent_in_scope() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let out = compile_and_run_no_cache(
+    let out = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 function make(env: string): string {
   class P {
@@ -100,8 +102,9 @@ console.log(make("E"));
 #[test]
 fn two_hop_walk_multiple_user_args() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let out = compile_and_run_no_cache(
+    let out = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 function build(tag: string): string {
   class Base {
@@ -128,8 +131,9 @@ console.log(build("T"));
 #[test]
 fn two_hop_dynamic_construct_forwards_args_and_orders_fields() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let out = compile_and_run_no_cache(
+    let out = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 function make(tag: string) {
   class Base {
@@ -164,8 +168,9 @@ console.log(value.leaf);
 #[test]
 fn capturing_subclass_still_forwards_via_synthesized_ctor() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let out = compile_and_run_no_cache(
+    let out = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r##"
 function factory(kind: string): string {
   class Type {
@@ -210,8 +215,9 @@ console.log(factory("K"));
 #[test]
 fn walk_into_rest_param_capturing_ctor() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let out = compile_and_run_no_cache(
+    let out = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 function collect(prefix: string): string {
   class Sink {

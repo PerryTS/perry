@@ -1,4 +1,11 @@
-use super::*;
+//! The project archive that the build hub gets.
+
+use anyhow::{Context, Result};
+use flate2::Compression;
+use flate2::write::GzEncoder;
+use std::fs;
+use std::path::{Path, PathBuf};
+use walkdir::WalkDir;
 
 /// Should this file be excluded from the tarball?
 pub(super) fn should_exclude_file(path: &Path) -> bool {

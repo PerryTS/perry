@@ -125,6 +125,7 @@ fn aliased_url_constructs_and_reads_properties() {
     let dir = tempfile::tempdir().expect("tempdir");
     let stdout = compile_and_run(
         dir.path(),
+        &[],
         r#"
 import { URL as U } from "url";
 const u = new U("http://example.com/path?q=1");
@@ -142,6 +143,7 @@ fn aliased_net_socket_keeps_native_methods() {
     let dir = tempfile::tempdir().expect("tempdir");
     let stdout = compile_and_run(
         dir.path(),
+        &[],
         r#"
 import { Socket as Sk } from "net";
 const s: any = new Sk();
@@ -163,6 +165,7 @@ fn aliased_matches_unaliased_for_native_class() {
     let dir = tempfile::tempdir().expect("tempdir");
     let aliased = compile_and_run(
         dir.path(),
+        &[],
         r#"
 import { Socket as Sk } from "net";
 const s: any = new Sk();
@@ -172,6 +175,7 @@ console.log(typeof s.connect, typeof s.write, typeof s.end);
     let dir2 = tempfile::tempdir().expect("tempdir");
     let unaliased = compile_and_run(
         dir2.path(),
+        &[],
         r#"
 import { Socket } from "net";
 const s: any = new Socket();
@@ -195,6 +199,7 @@ fn aliased_async_local_storage_run_getstore_round_trip() {
     let dir = tempfile::tempdir().expect("tempdir");
     let stdout = compile_and_run(
         dir.path(),
+        &[],
         r#"
 import { AsyncLocalStorage as xQ5 } from "async_hooks";
 const als: any = new xQ5();
@@ -228,6 +233,7 @@ fn aliased_async_local_storage_matches_unaliased() {
     let dir = tempfile::tempdir().expect("tempdir");
     let aliased = compile_and_run(
         dir.path(),
+        &[],
         &prog(
             "import { AsyncLocalStorage as Q9 } from \"node:async_hooks\";",
             "Q9",
@@ -236,6 +242,7 @@ fn aliased_async_local_storage_matches_unaliased() {
     let dir2 = tempfile::tempdir().expect("tempdir");
     let unaliased = compile_and_run(
         dir2.path(),
+        &[],
         &prog(
             "import { AsyncLocalStorage } from \"node:async_hooks\";",
             "AsyncLocalStorage",
@@ -258,6 +265,7 @@ fn aliased_user_class_import_is_not_treated_as_native() {
     .expect("write dep");
     let stdout = compile_and_run(
         dir.path(),
+        &[],
         r#"
 import { Foo as Baz, bar as qux } from "./dep";
 const f = new Baz();

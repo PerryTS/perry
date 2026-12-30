@@ -147,7 +147,8 @@ fn global_backed_roots_survive_evacuation_when_rematerialized() {
         ("PERRY_GC_VERIFY_EVACUATION", "1"),
         ("PERRY_GC_DIAG", "1"),
     ];
-    let mut arms: Vec<(String, Vec<(&str, &str)>, bool)> = vec![
+    type Arm<'a> = (String, Vec<(&'a str, &'a str)>, bool);
+    let mut arms: Vec<Arm<'_>> = vec![
         ("default".into(), vec![], false),
         ("forced-evacuation".into(), forced.to_vec(), true),
     ];
