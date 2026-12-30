@@ -34,6 +34,8 @@ mod message_port;
 mod native_dispatch;
 pub(crate) use native_dispatch::dispatch as dispatch_worker_threads_callable;
 #[cfg(test)]
+mod message_port_listener_option_tests;
+#[cfg(test)]
 mod message_port_receiver_tests;
 #[cfg(test)]
 mod receive_tests;
