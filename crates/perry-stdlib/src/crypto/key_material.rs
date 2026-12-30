@@ -101,7 +101,8 @@ impl PrivateKeyMaterial {
                 .sign(alg, data, options.ieee_p1363)
                 .ok_or(UNSUPPORTED_OPERATION),
             Self::Rsa(key) if options.rsa_pss => {
-                sign_rsa_pss_data(alg, key, data, options.salt_len(alg)).ok_or(TOO_LARGE_FOR_KEY)
+                let salt_len = options.signed_salt_len(alg, &key)?;
+                sign_rsa_pss_data(alg, key, data, salt_len).ok_or(TOO_LARGE_FOR_KEY)
             }
             Self::Rsa(key) => sign_rsa_data(alg, key, data).ok_or(DIGEST_TOO_BIG),
             key => Err(no_prehash(key.signs())),
@@ -169,13 +170,18 @@ impl PublicKeyMaterial {
     ) -> Result<bool, KeyRefusal> {
         match self {
             Self::Ec(key) => Ok(key.verify(alg, data, signature, options.ieee_p1363)),
-            Self::Rsa(key) if options.rsa_pss => Ok(RsaPssSignature::from_bytes_with_max_len(
-                signature,
-                RSA_MAX_SIGNATURE_LEN,
-            )
-            .is_ok_and(|signature| {
-                verify_rsa_pss_data(alg, key, data, &signature, options.salt_len(alg))
-            })),
+            Self::Rsa(key) if options.rsa_pss => {
+                let salt_len = options.verified_salt_len(alg, &key)?;
+                if salt_len > longest_salt(alg, &key) {
+                    return Ok(false);
+                }
+                Ok(
+                    RsaPssSignature::from_bytes_with_max_len(signature, RSA_MAX_SIGNATURE_LEN)
+                        .is_ok_and(|signature| {
+                            verify_rsa_pss_data(alg, key, data, &signature, salt_len)
+                        }),
+                )
+            }
             Self::Rsa(key) => Ok(RsaPkcs1v15Signature::from_bytes_with_max_len(
                 signature,
                 RSA_MAX_SIGNATURE_LEN,

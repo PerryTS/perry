@@ -57,6 +57,8 @@ attempt("bad key and unknown encoding", () => api.createSign("sha256").sign("no 
 for (const key of [secret, publicKey]) attempt("createSecretKey", () => api.createSecretKey(key));
 for (const encoding of ["buffer", "hex", "x"]) {
   attempt(`createSecretKey ${encoding}`, () => {
-    return api.createSecretKey("61", encoding).export().toString("hex").length;
+    const key = api.createSecretKey("61", encoding);
+    console.log(key.export().toString("hex"));
+    return key;
   });
 }

@@ -359,9 +359,14 @@ pub unsafe fn dispatch_sign(handle: i64, method: &str, args: &[f64]) -> f64 {
             let signature = key.sign_digest(h.alg, &h.data.lock().unwrap(), &options);
             match signature {
                 Ok(signature) => {
-                    let encoding = ecdh_output_encoding(output_encoding.get_nanbox_f64())
-                        .unwrap_or_else(|error| error.throw());
-                    signature_output(&signature, encoding)
+                    match ecdh_output_encoding(output_encoding.get_nanbox_f64()) {
+                        Ok(encoding) => signature_output(&signature, encoding),
+                        Err(error) => {
+                            // A throw runs no destructor.
+                            drop(signature);
+                            error.throw()
+                        }
+                    }
                 }
                 Err(refusal) => throw_key_refusal(refusal),
             }

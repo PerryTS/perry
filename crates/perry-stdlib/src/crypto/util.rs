@@ -1725,12 +1725,29 @@ pub(super) fn check_sign_key(key: f64) {
     }
 }
 
+/// OpenSSL's `RSA_PSS_SALTLEN_*`.
+const SALT_LEN_DIGEST: i32 = -1;
+const SALT_LEN_AUTO: i32 = -2;
+const SALT_LEN_MAX: i32 = -3;
+const SALT_LEN_AUTO_DIGEST_MAX: i32 = -4;
+const INVALID_SALT_LEN: KeyRefusal = (
+    "error:1C800070:Provider routines::invalid salt length",
+    "ERR_OSSL_INVALID_SALT_LENGTH",
+);
+
+/// The bytes of salt that a PSS signature of `key` has room for. `None` when
+/// the digest alone does not fit.
+pub(super) fn longest_salt(alg: RsaDigestKind, key: &impl PublicKeyParts) -> Option<usize> {
+    let encoded = (key.n().bits() as usize - 1).div_ceil(8);
+    encoded.checked_sub(alg.output_len() + 2)
+}
+
 /// The signature options of a key argument. They are read before the key, so
 /// that a getter that throws leaves no key text behind.
 pub(super) struct KeyOptions {
     pub(super) ieee_p1363: bool,
     pub(super) rsa_pss: bool,
-    salt_len: Option<usize>,
+    salt_len: Option<i32>,
 }
 
 impl KeyOptions {
@@ -1743,9 +1760,7 @@ impl KeyOptions {
         };
         Self {
             rsa_pss: number(b"padding", "options.padding") == Some(6.0),
-            salt_len: number(b"saltLength", "options.saltLength")
-                .filter(|&length| length > 0.0)
-                .map(|length| length as usize),
+            salt_len: number(b"saltLength", "options.saltLength").map(|length| length as i32),
             ieee_p1363: {
                 let encoding = f64::from_bits(option(b"dsaEncoding").bits());
                 match name_bytes(encoding).as_deref() {
@@ -1762,8 +1777,45 @@ impl KeyOptions {
         }
     }
 
-    pub(super) fn salt_len(&self, alg: RsaDigestKind) -> usize {
-        self.salt_len.unwrap_or_else(|| alg.output_len())
+    /// The bytes of salt of a new PSS signature. OpenSSL makes them as many as
+    /// fit unless `saltLength` says otherwise.
+    pub(super) fn signed_salt_len(
+        &self,
+        alg: RsaDigestKind,
+        key: &RsaPrivateKey,
+    ) -> Result<usize, KeyRefusal> {
+        if self
+            .salt_len
+            .is_some_and(|length| length < SALT_LEN_AUTO_DIGEST_MAX)
+        {
+            return Err(INVALID_SALT_LEN);
+        }
+        let most = longest_salt(alg, key).ok_or(key_material::TOO_LARGE_FOR_KEY)?;
+        let length = match self.salt_len {
+            None | Some(SALT_LEN_AUTO | SALT_LEN_MAX) => most,
+            Some(SALT_LEN_DIGEST) => alg.output_len(),
+            Some(SALT_LEN_AUTO_DIGEST_MAX) => most.min(alg.output_len()),
+            Some(length) => length as usize,
+        };
+        if length > most {
+            return Err(key_material::TOO_LARGE_FOR_KEY);
+        }
+        Ok(length)
+    }
+
+    /// The bytes of salt that a PSS signature must have, or `None` for any
+    /// number: the signature shows its own.
+    pub(super) fn verified_salt_len(
+        &self,
+        alg: RsaDigestKind,
+        key: &RsaPublicKey,
+    ) -> Result<Option<usize>, KeyRefusal> {
+        Ok(match self.salt_len {
+            None | Some(SALT_LEN_AUTO | SALT_LEN_AUTO_DIGEST_MAX) => None,
+            Some(SALT_LEN_DIGEST) => Some(alg.output_len()),
+            Some(SALT_LEN_MAX) => longest_salt(alg, key),
+            Some(length) => Some(usize::try_from(length).map_err(|_| INVALID_SALT_LEN)?),
+        })
     }
 }
 
@@ -1818,20 +1870,22 @@ pub(super) fn verify_rsa_pss_data(
     public_key: RsaPublicKey,
     data: &[u8],
     signature: &RsaPssSignature,
-    salt_len: usize,
+    salt_len: Option<usize>,
 ) -> bool {
     fn verify<D>(
         public_key: RsaPublicKey,
         data: &[u8],
         signature: &RsaPssSignature,
-        salt_len: usize,
+        salt_len: Option<usize>,
     ) -> bool
     where
         D: rsa::sha2::Digest + rsa::sha2::digest::FixedOutputReset,
     {
-        RsaPssVerifyingKey::<D>::new_with_salt_len(public_key, salt_len)
-            .verify(data, signature)
-            .is_ok()
+        let key = match salt_len {
+            Some(length) => RsaPssVerifyingKey::<D>::new_with_salt_len(public_key, length),
+            None => RsaPssVerifyingKey::<D>::new_with_auto_salt_len(public_key),
+        };
+        key.verify(data, signature).is_ok()
     }
     with_digest!(alg, D => verify::<D>(public_key, data, signature, salt_len))
 }
