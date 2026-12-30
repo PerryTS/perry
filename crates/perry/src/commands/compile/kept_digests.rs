@@ -35,7 +35,7 @@ const SETTLED: Duration = Duration::from_secs(5);
 
 /// Which file is at a path, and when it last changed, in nanoseconds.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct FileId {
+pub(super) struct FileId {
     device: u64,
     inode: u64,
     size: u64,
@@ -58,15 +58,19 @@ pub(super) fn kept<E>(
     question: &str,
     read: impl FnOnce() -> Result<String, E>,
 ) -> Result<String, E> {
-    let unused = super::debug_facts_budget::no_cache() || super::dev_session::verify_requested();
-    let store = (!unused)
-        .then(super::compressed_libs::cache_root)
-        .and_then(Result::ok)
-        .map(|root| root.join("archive-digests"));
-    match store {
+    match store_root().map(|root| root.join("archive-digests")) {
         Some(store) => kept_in(&store, SystemTime::now(), path, question, read),
         None => read(),
     }
+}
+
+/// The folder of what is kept about archives; `None` when this run keeps and
+/// takes nothing.
+pub(super) fn store_root() -> Option<PathBuf> {
+    let unused = super::debug_facts_budget::no_cache() || super::dev_session::verify_requested();
+    (!unused)
+        .then(super::compressed_libs::cache_root)
+        .and_then(Result::ok)
 }
 
 fn kept_in<E>(
@@ -106,7 +110,7 @@ fn kept_in<E>(
 }
 
 /// Was the last change long enough before `now` that a later one shows?
-fn is_settled(file: &FileId, now: SystemTime) -> bool {
+pub(super) fn is_settled(file: &FileId, now: SystemTime) -> bool {
     let nanos = |time: Duration| time.as_nanos() as i128;
     now.duration_since(UNIX_EPOCH)
         .is_ok_and(|now| file.modified.max(file.changed) + nanos(SETTLED) < nanos(now))
@@ -134,14 +138,14 @@ fn save(store: &Path, answers: &[Answer]) {
     let _ = super::cache_files::write_atomic(store, format!("{}\n{body}", digest_of(&body)));
 }
 
-fn digest_of(body: &str) -> String {
+pub(super) fn digest_of(body: &str) -> String {
     perry_codec::hex::encode(Sha256::digest(body))
 }
 
 /// `None` where the inode or the change time cannot be relied on: a network,
 /// FUSE or FAT volume makes them up, and Windows has no change time to ask for.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn file_id(path: &Path) -> Option<FileId> {
+pub(super) fn file_id(path: &Path) -> Option<FileId> {
     use std::os::unix::fs::MetadataExt;
     let file = std::fs::File::open(path).ok()?;
     if !keeps_change_times(&file) {
@@ -159,7 +163,7 @@ fn file_id(path: &Path) -> Option<FileId> {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn file_id(_: &Path) -> Option<FileId> {
+pub(super) fn file_id(_: &Path) -> Option<FileId> {
     None
 }
 
