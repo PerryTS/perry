@@ -358,7 +358,8 @@ pub(crate) fn handshaking(link: OwnerLink) -> bool {
 pub(crate) fn hang_up(owner: f64) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
-    socket::destroy(owner.get(), hung_up());
+    let error = hung_up();
+    socket::destroy(owner.get(), error);
 }
 
 /// Not rooted.
@@ -743,7 +744,8 @@ fn asks(state: f64, link: OwnerLink, field: &str, name: Option<&str>) -> f64 {
     let scope = TransientRootScope::enter();
     let state = scope.root_nanbox(state);
     if let Some(name) = name {
-        p::record_set(state.get(), "servername", events::string(name));
+        let servername = events::string(name);
+        p::record_set(state.get(), "servername", servername);
         note_hello(link, Some(name));
     }
     let callback = scope.root_nanbox(p::record_get(state.get(), field));
@@ -845,7 +847,8 @@ unsafe extern "C" fn answered(
         return p::undefined();
     };
     if again {
-        socket::destroy(owner.get(), crate::answered_twice());
+        let error = crate::answered_twice();
+        socket::destroy(owner.get(), error);
         return p::undefined();
     }
     if !waits(link) {
@@ -870,11 +873,11 @@ unsafe extern "C" fn answered(
     match answer {
         Ok(chosen) => with_accepted(link, |accepted| accepted.answer(chosen)),
         Err((code, message)) => {
-            let error = socket::error(code, &message);
+            let error = scope.root_nanbox(socket::error(code, &message));
             if code.is_empty() {
-                p::own_set(error, "code", p::undefined());
+                p::own_set(error.get(), "code", p::undefined());
             }
-            socket::destroy(owner.get(), error);
+            socket::destroy(owner.get(), error.get());
             return p::undefined();
         }
     };

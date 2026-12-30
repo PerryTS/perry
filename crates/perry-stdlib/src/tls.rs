@@ -731,12 +731,16 @@ fn validate_alpn_protocols(value: f64) -> Option<Vec<Vec<u8>>> {
     }
 }
 
-unsafe fn validate_server_options(options: f64) -> (f64, bool, bool, Option<Vec<Vec<u8>>>) {
+/// The options, `allowHalfOpen`, `pauseOnConnect`, the protocols, and the
+/// `SNICallback` and the `ALPNCallback`. No value is rooted.
+unsafe fn validate_server_options(
+    options: f64,
+) -> (f64, bool, bool, Option<Vec<Vec<u8>>>, [f64; 2]) {
     if js_is_undefined_or_null(options) {
-        return (options, false, false, None);
+        return (options, false, false, None, [undefined(); 2]);
     }
     if is_closure_value(options) {
-        return (undefined(), false, false, None);
+        return (undefined(), false, false, None, [undefined(); 2]);
     }
     if pointer_addr(options).is_none() || is_array_value(options) {
         throw_type_error(
@@ -750,8 +754,8 @@ unsafe fn validate_server_options(options: f64) -> (f64, bool, bool, Option<Vec<
 
     let scope = perry_ffi::TransientRootScope::enter();
     let options = scope.root_nanbox(options);
-    let sni_callback = object_field(options.get(), "SNICallback");
-    if !js_is_undefined_or_null(sni_callback) && !is_closure_value(sni_callback) {
+    let sni_callback = scope.root_nanbox(object_field(options.get(), "SNICallback"));
+    if !js_is_undefined_or_null(sni_callback.get()) && !is_closure_value(sni_callback.get()) {
         throw_type_error(
             "The \"options.SNICallback\" property must be of type function",
             "ERR_INVALID_ARG_TYPE",
@@ -759,9 +763,8 @@ unsafe fn validate_server_options(options: f64) -> (f64, bool, bool, Option<Vec<
     }
     let alpn_callback = scope.root_nanbox(object_field(options.get(), "ALPNCallback"));
     let alpn_value = object_field(options.get(), "ALPNProtocols");
-    let alpn_callback = alpn_callback.get();
-    if !js_is_undefined_or_null(alpn_callback) {
-        if !is_closure_value(alpn_callback) {
+    if !js_is_undefined_or_null(alpn_callback.get()) {
+        if !is_closure_value(alpn_callback.get()) {
             throw_type_error(
                 "The \"options.ALPNCallback\" property must be of type function",
                 "ERR_INVALID_ARG_TYPE",
@@ -780,7 +783,14 @@ unsafe fn validate_server_options(options: f64) -> (f64, bool, bool, Option<Vec<
         perry_runtime::value::js_is_truthy(object_field(options.get(), "allowHalfOpen")) != 0;
     let pause_on_connect =
         perry_runtime::value::js_is_truthy(object_field(options.get(), "pauseOnConnect")) != 0;
-    (options.get(), allow_half_open, pause_on_connect, protocols)
+    let callbacks = [sni_callback.get(), alpn_callback.get()];
+    (
+        options.get(),
+        allow_half_open,
+        pause_on_connect,
+        protocols,
+        callbacks,
+    )
 }
 
 /// The socket of a client that has no secure connection.
@@ -843,18 +853,17 @@ pub(crate) unsafe extern "C" fn js_tls_create_server(options_bits: i64, listener
     }
     let scope = perry_ffi::TransientRootScope::enter();
     let listener_value = scope.root_nanbox(listener_value);
-    let (options, allow_half_open, pause_on_connect, protocols) =
+    let (options, allow_half_open, pause_on_connect, protocols, callbacks) =
         validate_server_options(original_options);
     let options = scope.root_nanbox(options);
+    let [sni_callback, alpn_callback] =
+        callbacks.map(|it| scope.root_addr(pointer_addr(it).unwrap_or(0) as i64));
     let given = ServerOptions::read(options.get());
-    let callback = |name| {
-        let value = object_field(options.get(), name);
-        scope.root_addr(pointer_addr(value).unwrap_or(0) as i64)
-    };
-    let sni_callback = callback("SNICallback");
-    let alpn_callback = callback("ALPNCallback");
     let tls = ServerTls::new(ServerOptions {
         alpn: protocols.unwrap_or_default(),
+        // A getter can give another value to each read.
+        asks_name: sni_callback.get() != 0,
+        asks_protocol: alpn_callback.get() != 0,
         ..given
     })
     .unwrap_or_else(|error| throw_option_error(error));
