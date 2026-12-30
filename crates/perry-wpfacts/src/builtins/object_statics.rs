@@ -398,9 +398,9 @@ fn define_value_call(m: &mut Model, call: CallId, o: NodeId, k: NodeId, desc: No
     }
 }
 
-/// A call of one of the eight statics as a value: true when modelled. A
-/// call with a spread argument keeps the unknown-code model (its argument
-/// positions are not nodes of the call).
+/// A call of one of the eight statics as a value: true when modelled. Every
+/// way of calling one reads its arguments by position
+/// (`Model::builtin_arg_at`).
 pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId) -> bool {
     let ret = m.calls[call as usize].ret;
     match (ns, name) {
