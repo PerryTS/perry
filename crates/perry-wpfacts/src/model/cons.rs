@@ -1629,12 +1629,15 @@ pub enum Cons {
     ObjTagProbe { t: Tok, key: u8 },
     /// Rule M6: the node is the receiver, search string or replacement of
     /// `String.prototype.replace` (22.1.3.19): `dst` holds a String, the
-    /// one result of constants (`Model::replace_strs`).
+    /// one result of constants (`Model::replace_strs`). `direct`: the method
+    /// runs on a primitive String the receiver node holds, not on what
+    /// ToString makes of another receiver (`Model::this_converted`).
     StrReplace {
         dst: NodeId,
         recv: NodeId,
         search: NodeId,
         repl: NodeId,
+        direct: bool,
     },
     /// Rule R-SPLIT-CONST: the node is the receiver or the separator
     /// (`NO_NODE`: absent) of `String.prototype.split` (22.1.3.23): `dst`,

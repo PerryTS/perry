@@ -1843,6 +1843,9 @@ pub struct Model {
     /// of a String is any one-unit String, a `replace` is exact for one
     /// constant per operand only (rule R-STR-FINITE off).
     pub str_finite_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE`): `replrecv` reads the
+    /// `this` node of a converted receiver in `replace` (REPLACE-RECV).
+    pub(crate) replace_sabotage: Option<&'static str>,
     /// Negative control (`PERRY_FACTS_SABOTAGE=splitconst`): rule
     /// R-SPLIT-CONST leaves out the last piece.
     pub(crate) split_const_sabotage: bool,

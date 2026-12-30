@@ -118,8 +118,9 @@ impl Model {
                 recv,
                 search,
                 repl,
+                direct,
             } => {
-                if let Some(s) = self.replace_strs(recv, search, repl) {
+                if let Some(s) = self.replace_strs(recv, search, repl, direct) {
                     let s = self.generated_strs(s);
                     self.add_s(dst, &[], prim::STR, s);
                 }

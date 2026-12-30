@@ -1,0 +1,1 @@
+A direct `s.replace(a, b)` reads the strings its receiver may hold and nothing else: objects and other values beside them, which find no `String.prototype.replace`, no longer make the result any string. An object whose own lookup ends at the built-in method is still a receiver of its own.
