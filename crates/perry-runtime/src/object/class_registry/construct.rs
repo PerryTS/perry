@@ -129,6 +129,9 @@ pub(super) unsafe fn construct_function_impl(
     ) {
         return value;
     }
+    if let Some(result) = class_direct::construct(func_value, args_ptr, args_len, site) {
+        return result;
+    }
     // #10507: an ordinary compiled function is none of the exotic callees
     // below — a fact of its body, read once from its info. Decided first: a
     // builtin constructor is no compiled body (`FN_COMPILED_BODY` is codegen's)
@@ -165,6 +168,7 @@ pub(super) unsafe fn construct_function_impl(
     // its class: decided first, one closure probe, before the exotic arms.
     if let Some(class_cid) = constructor_class_ref_id(func_value) {
         let entry = site::resolved_site_constructor(site, u64::MAX - 1, class_cid);
+        class_direct::admit(site, class_cid, entry);
         return construct_registered_class_ref_entry(
             class_cid, class_cid, func_value, args_ptr, args_len, entry,
         );
@@ -807,6 +811,7 @@ fn new_target_class_id(new_target: f64) -> Option<u32> {
 
 include!("construct/class_return.rs");
 include!("construct/class_object.rs");
+mod class_direct;
 mod site;
 pub(crate) use site::js_class_value_super_construct_site;
 include!("construct/promise_subclass.rs");
@@ -897,39 +902,48 @@ unsafe fn construct_registered_class_ref_entry(
             )
         });
     }
-    let inst: *mut ObjectHeader = inst_handle.get_raw_mut_ptr();
-    let new_target = new_target_root.get_nanbox_f64();
-    let prev_new_target = crate::object::js_new_target_get();
-    let prev_new_target_handle = scope.root_new_target_save(prev_new_target);
+    run_class_constructor(&scope, &new_target_root, &inst_handle, |inst| {
+        // Nothing between here and the replay can collect.
+        let replay_args = args.to_vec();
+        super::super::class_constructors::construct_registered_class_resolved(
+            target_cid,
+            inst,
+            replay_args.as_ptr(),
+            replay_args.len(),
+            entry,
+        )
+    })
+}
+
+/// Run the constructor `body` on `instance` with both new.target cells set to
+/// `new_target`, and answer the object that `new` gives.
+#[inline(always)]
+unsafe fn run_class_constructor(
+    scope: &crate::gc::RuntimeHandleScope,
+    new_target: &crate::gc::RuntimeHandle<'_>,
+    instance: &crate::gc::RuntimeHandle<'_>,
+    body: impl FnOnce(*mut ObjectHeader) -> f64,
+) -> f64 {
+    let new_target = new_target.get_nanbox_f64();
+    let old_target = scope.root_new_target_save(crate::object::js_new_target_get());
     crate::object::js_new_target_set(new_target);
-    let prev_current_new_target =
-        CURRENT_NEW_TARGET.with(|value| value.replace(new_target.to_bits()));
-    let prev_current_new_target_handle = scope.root_nanbox_u64(prev_current_new_target);
-    // Nothing between here and the replay can collect.
-    let replay_args = args.to_vec();
-    let ctor_result = super::super::class_constructors::construct_registered_class_resolved(
-        target_cid,
-        inst,
-        replay_args.as_ptr(),
-        replay_args.len(),
-        entry,
-    );
-    let inst: *mut ObjectHeader = inst_handle.get_raw_mut_ptr();
-    CURRENT_NEW_TARGET.with(|value| value.set(prev_current_new_target_handle.get_nanbox_u64()));
-    crate::object::js_new_target_set(prev_new_target_handle.get_nanbox_f64());
-    // A replayed standalone constructor can bind a replacement `this` from
-    // its dynamic super-constructor. Preserve that result across the runtime
-    // ClassRef construction boundary instead of publishing the provisional
-    // allocation whose fields the constructor stopped updating (#9503).
-    let current_inst = crate::value::js_nanbox_pointer(inst as i64);
-    if ctor_result.to_bits() != current_inst.to_bits()
-        && constructor_return_overrides_this(ctor_result)
-    {
-        return ctor_result;
+    let old_current =
+        scope.root_nanbox_u64(CURRENT_NEW_TARGET.with(|value| value.replace(new_target.to_bits())));
+    let result = body(instance.get_raw_mut_ptr());
+    CURRENT_NEW_TARGET.with(|value| value.set(old_current.get_nanbox_u64()));
+    crate::object::js_new_target_set(old_target.get_nanbox_f64());
+    // A constructor can bind a replacement `this` from its dynamic
+    // super-constructor. Preserve that result instead of publishing the
+    // provisional allocation whose fields the constructor stopped updating
+    // (#9503). Every derived constructor reaches its actual superclass through
+    // super; native state belongs to that call, never to definition-time ancestry.
+    let this = instance.with_mut_ptr::<ObjectHeader, _>(|instance| {
+        crate::value::js_nanbox_pointer(instance as i64)
+    });
+    if result.to_bits() != this.to_bits() && constructor_return_overrides_this(result) {
+        return result;
     }
-    // Every derived constructor reaches its actual superclass through super;
-    // native state belongs to that call, never to definition-time ancestry.
-    current_inst
+    this
 }
 
 /// `GetPrototypeFromConstructor(newTarget)` restricted to the "use it only when
