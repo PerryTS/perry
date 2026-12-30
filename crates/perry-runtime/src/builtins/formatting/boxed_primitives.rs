@@ -11,29 +11,91 @@ const CLASS_ID_BOXED_BOOLEAN: u32 = 0xFFFF_00D2;
 const CLASS_ID_BOXED_BIGINT: u32 = 0xFFFF_00D3;
 const CLASS_ID_BOXED_SYMBOL: u32 = 0xFFFF_00D4;
 
+/// What Node prints beside the type of a wrapper: the class it is an instance
+/// of, `None` without a prototype, and its `Symbol.toStringTag`.
+struct WrapperName {
+    primitive: &'static str,
+    constructor: Option<String>,
+    tag: Option<String>,
+}
+
+impl WrapperName {
+    /// A tag getter can run and move the object.
+    unsafe fn read(obj_ptr: &mut *const crate::object::ObjectHeader) -> Option<Self> {
+        boxed_primitive_payload_for_object(*obj_ptr)?;
+        let primitive = std::str::from_utf8(boxed_constructor_name((**obj_ptr).class_id)?).ok()?;
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let object = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(*obj_ptr as i64));
+        let constructor = if crate::object::shapes::cell_prototype_is_null(*obj_ptr as usize) {
+            None
+        } else {
+            let prototype = crate::object::js_object_get_prototype_of(object.get_nanbox_f64());
+            let name = if is_intrinsic_prototype(prototype, primitive) {
+                None
+            } else {
+                crate::object::property_ops::put_value::inherited_constructor_name(prototype)
+            };
+            Some(name.unwrap_or_else(|| primitive.to_string()))
+        };
+        *obj_ptr = crate::value::js_nanbox_get_pointer(object.get_nanbox_f64()) as *const _;
+        let tag = super::tag::shown_tag(obj_ptr).filter(|tag| constructor.as_ref() != Some(tag));
+        Some(WrapperName {
+            primitive,
+            constructor,
+            tag,
+        })
+    }
+
+    fn base(&self, text: &str) -> String {
+        let class = match self.constructor.as_deref() {
+            None => " (null prototype)".to_string(),
+            Some(name) if name == self.primitive => String::new(),
+            Some(name) => format!(" ({name})"),
+        };
+        let tag = self.tag.as_ref().map(|tag| format!(" [{tag}]"));
+        let tag = tag.unwrap_or_default();
+        format!("[{}{class}: {text}]{tag}", self.primitive)
+    }
+
+    fn past_depth(&self) -> String {
+        match (self.constructor.as_deref(), self.tag.as_deref()) {
+            (None, None) => format!("[{}: null prototype]", self.primitive),
+            (None, Some(tag)) => format!("[{}: null prototype] [{tag}]", self.primitive),
+            (Some(name), None) => format!("[{name}]"),
+            (Some(name), Some(tag)) => format!("[{}]", super::tag::prefix(name, tag)),
+        }
+    }
+}
+
+/// Whether `prototype` is the realm's own prototype of the wrapper `primitive`:
+/// Node names a `String`, `Number` or `Boolean` by the realm, whatever the
+/// prototype's `constructor` is now.
+fn is_intrinsic_prototype(prototype: f64, primitive: &str) -> bool {
+    crate::object::BuiltinConstructorIdentity::for_name(primitive).is_some_and(|identity| {
+        let intrinsic = crate::array::intrinsic_prototype_addr_if_bound(identity);
+        intrinsic != 0 && crate::value::js_nanbox_get_pointer(prototype) as usize == intrinsic
+    })
+}
+
+/// `util.inspect`'s text of a wrapper without its own keys.
 pub(super) unsafe fn boxed_primitive_base_for_object(
-    obj_ptr: *const crate::object::ObjectHeader,
+    obj_ptr: &mut *const crate::object::ObjectHeader,
 ) -> Option<String> {
+    let name = WrapperName::read(obj_ptr)?;
+    Some(name.base(&boxed_primitive_text(*obj_ptr)?))
+}
+
+unsafe fn boxed_primitive_text(obj_ptr: *const crate::object::ObjectHeader) -> Option<String> {
     let (class_id, payload) = boxed_primitive_payload_for_object(obj_ptr)?;
     match class_id {
         CLASS_ID_BOXED_STRING => {
             let s = super::jsvalue_string_wtf8(payload).unwrap_or_default();
-            Some(format!(
-                "[String: {}]",
-                super::array_layout::quote_inspect_wtf8(&s)
-            ))
+            Some(super::array_layout::quote_inspect_wtf8(&s))
         }
-        CLASS_ID_BOXED_NUMBER => Some(format!("[Number: {}]", format_util_number(payload))),
+        CLASS_ID_BOXED_NUMBER => Some(format_util_number(payload)),
         CLASS_ID_BOXED_BOOLEAN => {
             let value = crate::value::JSValue::from_bits(payload.to_bits());
-            Some(format!(
-                "[Boolean: {}]",
-                if value.is_bool() && value.as_bool() {
-                    "true"
-                } else {
-                    "false"
-                }
-            ))
+            Some((value.is_bool() && value.as_bool()).to_string())
         }
         CLASS_ID_BOXED_SYMBOL | CLASS_ID_BOXED_BIGINT => {
             // The caller holds `obj_ptr` raw, and rendering can allocate.
@@ -42,12 +104,7 @@ pub(super) unsafe fn boxed_primitive_base_for_object(
                 colors: false,
                 ..inspect_settings()
             });
-            let name = if class_id == CLASS_ID_BOXED_SYMBOL {
-                "Symbol"
-            } else {
-                "BigInt"
-            };
-            Some(format!("[{name}: {}]", super::format_jsvalue(payload, 1)))
+            Some(super::format_jsvalue(payload, 1))
         }
         _ => None,
     }
@@ -55,7 +112,7 @@ pub(super) unsafe fn boxed_primitive_base_for_object(
 
 /// `base`, the text of a wrapper, in the colour of the primitive it holds.
 pub(super) fn styled_base(base: &str) -> String {
-    let flavour = match base.split([':', ']']).next() {
+    let flavour = match base.split([':', ']', ' ']).next() {
         Some("[String") => "string",
         Some("[Number") => "number",
         Some("[Boolean") => "boolean",
@@ -79,11 +136,12 @@ pub(super) unsafe fn has_shown_symbol(object: &crate::gc::RuntimeHandle<'_>) -> 
 }
 
 /// A wrapper past the depth limit: its base when it has no own key to hide,
-/// else its type alone.
+/// else its class alone.
 pub(super) unsafe fn boxed_primitive_past_depth(
-    obj_ptr: *const crate::object::ObjectHeader,
+    mut obj_ptr: *const crate::object::ObjectHeader,
 ) -> Option<String> {
-    let base = boxed_primitive_base_for_object(obj_ptr)?;
+    let name = WrapperName::read(&mut obj_ptr)?;
+    let base = name.base(&boxed_primitive_text(obj_ptr)?);
     let chars = boxed_string_char_index_count(obj_ptr);
     let show_hidden = inspect_settings().show_hidden;
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -93,8 +151,7 @@ pub(super) unsafe fn boxed_primitive_past_depth(
     let has_key = crate::array::js_array_length(keys) as usize > chars.unwrap_or(0)
         || (show_hidden && chars.is_some());
     if has_key || has_shown_symbol(&object) {
-        let (name, _) = base.split_once(':')?;
-        return Some(special(format!("{name}]")));
+        return Some(special(name.past_depth()));
     }
     Some(styled_base(&base))
 }

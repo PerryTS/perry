@@ -1019,11 +1019,10 @@ fn validate_console_constructor_options(options: f64) {
     if !JSValue::from_bits(inspect_options.to_bits()).is_undefined()
         && !is_plain_object(inspect_options)
     {
-        let message = format!(
-            "The \"options.inspectOptions\" property must be of type object. Received {}",
-            crate::fs::validate::describe_received(inspect_options)
+        crate::fs::validate::throw_received_type_error(
+            "The \"options.inspectOptions\" property must be of type object. Received ",
+            inspect_options,
         );
-        crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
     }
 
     let color_mode = object_property(options.get_nanbox_f64(), b"colorMode");

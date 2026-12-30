@@ -240,7 +240,14 @@ pub(super) fn lower_crypto_passthrough(
             if args.len() < 2 {
                 return None;
             }
-            if !matches!(args.get(2), None | Some(Expr::String(_))) {
+            let same_as_digest = match args.get(2) {
+                None => true,
+                Some(Expr::String(name)) => {
+                    matches!(name.as_str(), "hex" | "base64" | "base64url" | "buffer")
+                }
+                Some(_) => false,
+            };
+            if !same_as_digest {
                 return Some(Expr::Call {
                     byte_end: 0,
                     callee: Box::new(Expr::PropertyGet {

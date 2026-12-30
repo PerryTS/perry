@@ -502,7 +502,7 @@ pub extern "C" fn js_buffer_from_args(value: f64, second: f64, length: f64) -> *
         && super::js_buffer_is_encoding(second.get_nanbox_f64()) == 0
         && crate::value::js_is_truthy(second.get_nanbox_f64()) != 0
     {
-        crate::object::throw_unknown_encoding(second.get_nanbox_f64());
+        crate::validators::throw_unknown_encoding(second.get_nanbox_f64());
     }
     let encoding = js_encoding_tag_from_value(second.get_nanbox_f64());
     js_buffer_from_value(value.get_nanbox_u64() as i64, encoding)
@@ -1263,12 +1263,17 @@ pub extern "C" fn js_buffer_alloc_unsafe_slow(size: f64) -> *mut BufferHeader {
 }
 
 pub(super) fn throw_buffer_concat_invalid_arg_type(index: usize, element: f64) -> ! {
-    let message = format!(
-        "The \"list[{index}]\" argument must be an instance of Buffer or Uint8Array. Received {}",
-        crate::fs::validate::describe_received(element)
+    let mut message = format!(
+        "The \"list[{index}]\" argument must be an instance of Buffer or Uint8Array. Received "
+    )
+    .into_bytes();
+    let received = crate::validators::received::describe_received_js(element);
+    crate::string::with_string_value_bytes(
+        f64::from_bits(crate::JSValue::string_ptr(received).bits()),
+        |text| message.extend_from_slice(text),
     );
     crate::exception::throw_core(crate::error::CoreError::type_error_with_own_code(
-        message.as_bytes(),
+        &message,
         b"ERR_INVALID_ARG_TYPE",
     ))
 }

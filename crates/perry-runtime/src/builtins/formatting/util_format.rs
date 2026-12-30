@@ -43,8 +43,7 @@ use super::*;
 /// own `toString`, or one declared on a user class's prototype. Arrays, Maps
 /// and Sets carry no reachable `toString` in this model and always inspect.
 ///
-/// Deliberately NOT included, each a separate pre-existing divergence: a Date
-/// (node inspects to the ISO form, perry keeps the `toString` calendar form),
+/// Deliberately NOT included, each a separate pre-existing divergence:
 /// an Error (node's `%s` prints the stack) and a class ref (#9468 /
 /// `value/to_string.rs:1042`). Those are not `GC_TYPE_OBJECT` and keep the
 /// `String()` route.
@@ -76,7 +75,7 @@ unsafe fn util_format_s_inspects(val: f64) -> bool {
     match header.obj_type {
         crate::gc_array_type_pat!() | crate::gc::GC_TYPE_MAP | crate::gc::GC_TYPE_SET => true,
         crate::gc_object_type_pat!() => !object_has_a_user_to_string(val),
-        _ => false,
+        _ => crate::date::is_date_cell_addr(addr) && !date_has_a_user_conversion(val),
     }
 }
 
@@ -118,6 +117,43 @@ unsafe fn object_has_a_user_to_string(val: f64) -> bool {
     // A primitive wrapper finds its own built-in, such as `String.prototype.toString`.
     !(crate::object::builtin_proto::is_builtin_method(method)
         && super::boxed_primitives::boxed_primitive_payload(receiver.get_nanbox_f64()).is_some())
+}
+
+/// Whether the program gave `date`, or a class it is an instance of, its own
+/// `toString` or `[Symbol.toPrimitive]`.
+unsafe fn date_has_a_user_conversion(date: f64) -> bool {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let date = scope.root_nanbox_f64(date);
+    let is_user_function = |method: f64| {
+        !crate::closure::extract_closure_ptr(method).is_null()
+            && !crate::builtin_write_guard::is_builtin_function(method)
+    };
+    let name = crate::string::js_string_from_bytes(b"toString".as_ptr(), 8);
+    let name = f64::from_bits(crate::value::JSValue::string_ptr(name).bits());
+    if crate::value::js_is_truthy(crate::object::js_object_has_own(
+        date.get_nanbox_f64(),
+        name,
+    )) != 0
+        || is_user_function(crate::value::js_get_property(
+            date.get_nanbox_f64(),
+            b"toString".as_ptr() as i64,
+            8,
+        ))
+    {
+        return true;
+    }
+    // The layout knows a method that the class declares, the symbol read does not.
+    let hint = crate::symbol::well_known_symbol("toPrimitive");
+    let declared = crate::object::field_get_set::runtime_read_site::layout_data(
+        date.get_nanbox_f64(),
+        crate::object::field_get_set::runtime_read_site::Key::Symbol(hint as usize),
+    );
+    is_user_function(declared.unwrap_or_else(|| {
+        crate::symbol::js_object_get_symbol_property(
+            date.get_nanbox_f64(),
+            crate::value::js_nanbox_pointer(hint as i64),
+        )
+    }))
 }
 
 fn inspect_format_arg(val: f64) -> String {
@@ -292,7 +328,8 @@ pub extern "C" fn js_util_format(arr_ptr: *const crate::array::ArrayHeader) -> f
                         // Read again: the options can allocate and collect.
                         out.push_str(&format_jsvalue(arg(arg_idx), 0));
                     } else {
-                        out.push_str(&jsvalue_as_owned_string(val));
+                        // Read again: the question above can run a getter.
+                        out.push_str(&jsvalue_as_owned_string(arg(arg_idx)));
                     }
                 }
                 b'd' => {

@@ -1429,7 +1429,7 @@ unsafe fn format_object_as_json(
         return body;
     }
 
-    let boxed_base = boxed_primitives::boxed_primitive_base_for_object(obj_ptr);
+    let boxed_base = boxed_primitives::boxed_primitive_base_for_object(&mut obj_ptr);
     // A boxed `String` exposes its characters as integer-index own properties
     // (`"0".."len-1"`). Node folds those into the `[String: '…']` base and never
     // lists them in the `{ … }` body — only extra own keys appear. Skip them.
