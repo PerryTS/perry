@@ -312,6 +312,9 @@ pub(super) fn try_emit_data_view_accessor(
         None
     };
     let (recv, lowered, group) = super::lower_operands_rooted_checked(ctx, object, args, check)?;
+    if crate::builtin_proto::native_member_proven(ctx, callee) {
+        crate::verify_facts::builtin_method(ctx, &recv, property);
+    }
     let little_index = if is_set { 2 } else { 1 };
     let result = match inline {
         Some((width, admission)) => {

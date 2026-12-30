@@ -627,6 +627,16 @@
                 }
                 return lower_expr(ctx, &args[0]);
             }
+            // The callee of a proven call of a built-in namespace member, in a
+            // facts-verification build (perry-hir `namespace_pairs`).
+            "builtinMemberProven" => {
+                let [value, Expr::String(ns), Expr::String(member)] = args else {
+                    anyhow::bail!("{method} takes a value and two names");
+                };
+                let value = lower_expr(ctx, value)?;
+                crate::verify_facts::builtin_member(ctx, &value, ns, member);
+                return Ok(value);
+            }
             // The admission of a for-of over a source annotated as a numeric
             // typed array (`for_of_guard::source_for_of`).
             "typedArrayForOfAdmits" => {
