@@ -265,7 +265,7 @@ fn a_parked_heap_is_re_armed_by_elapsed_idle_alone() {
 
     // Past the rate floor (10 s) but short of the re-arm (15 s), so the ONLY
     // thing that can hold the reducer here is the new gate.
-    assert!(IDLE_RECLAIM_REARM_MS > IDLE_RECLAIM_MIN_INTERVAL_MS);
+    const { assert!(IDLE_RECLAIM_REARM_MS > IDLE_RECLAIM_MIN_INTERVAL_MS) };
     set_test_now_ms(Some(IDLE_RECLAIM_QUIET_MS + IDLE_RECLAIM_REARM_MS - 1));
     assert!(parks(idle_reclaim_park_hook(1000)));
     assert_eq!(
@@ -590,7 +590,7 @@ fn idle_reclaim_backs_off_after_an_unproductive_full() {
         2,
         "still unproductive: the shift grows"
     );
-    assert!(IDLE_RECLAIM_MAX_BACKOFF_SHIFT >= 2);
+    const { assert!(IDLE_RECLAIM_MAX_BACKOFF_SHIFT >= 2) };
 }
 
 #[test]

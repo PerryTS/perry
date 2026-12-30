@@ -271,7 +271,7 @@ fn t4_t5_throw_identity_first_throw_wins_and_c_returns() {
                 f64::from_bits(TAG_UNDEFINED),
                 &[err_value]
             ),
-            Err(())
+            Err(crate::native_payload::CallRefused)
         );
         assert_eq!(
             np::call_from_native(
@@ -280,7 +280,7 @@ fn t4_t5_throw_identity_first_throw_wins_and_c_returns() {
                 f64::from_bits(TAG_UNDEFINED),
                 &[87.0]
             ),
-            Err(())
+            Err(crate::native_payload::CallRefused)
         );
         true // C regained control, including after the second callback.
     });
@@ -328,7 +328,7 @@ fn t4_native_validation_parks_typeerror_without_a_throw() {
     );
     assert_eq!(
         np::set_pending_exception(value.get_nanbox_f64(), 99.0),
-        Err(())
+        Err(crate::native_payload::CallRefused)
     );
     assert_eq!(thrown(guard.finish()).to_bits(), error_bits.to_bits());
 }
@@ -494,7 +494,7 @@ extern "C" fn nested(_: *const crate::closure::ClosureHeader, this: crate::closu
         let cb = closure(crate::fn_info!(throws, 1));
         assert_eq!(
             unsafe { np::call_from_native(value, cb, f64::from_bits(TAG_UNDEFINED), &[43.0]) },
-            Err(())
+            Err(crate::native_payload::CallRefused)
         );
         // Planted conversion throw inside the span: finish is skipped.
         if np::callback_sabotage("conversion") {
@@ -735,7 +735,7 @@ fn native_call_callback_throw_keeps_the_roots_of_live_frames() {
             let handles = crate::gc::runtime_handle_stack_len();
             assert_eq!(
                 np::call_from_link(link, throws.get_nanbox_f64(), &[43.0]),
-                Err(())
+                Err(crate::native_payload::CallRefused)
             );
             assert_eq!(crate::gc::runtime_handle_stack_len(), handles);
             assert!(
@@ -778,7 +778,7 @@ fn native_call_cached_new_target_moves_before_later_throw() {
             gc_register_mutable_root_scanner(crate::object::scan_dispatch_binding_roots_mut);
             assert_eq!(
                 np::call_from_link(link, throws.get_nanbox_f64(), &[]),
-                Err(())
+                Err(crate::native_payload::CallRefused)
             );
             let moved = crate::value::js_nanbox_pointer(
                 target.get_raw_mut_ptr::<crate::object::ObjectHeader>() as i64,

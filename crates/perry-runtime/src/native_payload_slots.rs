@@ -1,6 +1,7 @@
 //! Traced callback-array access on the stable payload cell.
 
 use super::*;
+use crate::native_payload::CallRefused;
 
 /// Only callback families pay for this traced extension. The legacy/N header
 /// and its layout remain unchanged; CALLBACK_STORAGE proves the allocation.
@@ -60,11 +61,11 @@ pub unsafe fn callback_from_link(link: OwnerLink, index: u32) -> f64 {
 /// # Safety
 /// `link` names a live cell, owned by its C resource.
 #[inline]
-pub unsafe fn call_callback(link: OwnerLink, index: u32, args: &[f64]) -> Result<f64, ()> {
-    link_owner(link).ok_or(())?;
+pub unsafe fn call_callback(link: OwnerLink, index: u32, args: &[f64]) -> Result<f64, CallRefused> {
+    link_owner(link).ok_or(CallRefused)?;
     let cell = link.0 as *mut NativeHandleHeader;
     if (*cell).flags & PENDING != 0 && !pending_sabotage() {
-        return Err(());
+        return Err(CallRefused);
     }
     let callee = callback_slot(cell, index);
     if (*cell).flags & PENDING_SLOT == 0 {

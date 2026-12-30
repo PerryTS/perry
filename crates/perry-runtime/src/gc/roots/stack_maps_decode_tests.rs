@@ -41,14 +41,13 @@ mod tests {
         }
     }
 
+    type DerivedRecord = (u32, Vec<(u16, i32)>, Vec<(u32, u16, i32)>, bool);
+
     /// Build one compact blob, mirroring `perry-codegen/src/gc_map.rs` (v4).
     /// `records` is `(instruction_offset, roots, derived, repeat)` — roots as
     /// `(dwarf_reg, offset)`, derived as `(base_index, dwarf_reg, offset)`;
     /// empty lists with `repeat` set encode the repeat flag.
-    fn one_map_with_derived(
-        function: u64,
-        records: &[(u32, Vec<(u16, i32)>, Vec<(u32, u16, i32)>, bool)],
-    ) -> &'static [u8] {
+    fn one_map_with_derived(function: u64, records: &[DerivedRecord]) -> &'static [u8] {
         let mut offsets = Vec::new();
         let mut stream = Vec::new();
         for (instruction_offset, roots, derived, repeat) in records {
@@ -84,9 +83,11 @@ mod tests {
         super::super::lazy::test_section_at(0, &[(function, 32, offsets, stream)])
     }
 
+    type RootRecord = (u32, Vec<(u16, i32)>, bool);
+
     /// The v3-shaped builder every existing test uses: roots only.
-    fn one_map(function: u64, records: &[(u32, Vec<(u16, i32)>, bool)]) -> &'static [u8] {
-        let with_derived: Vec<(u32, Vec<(u16, i32)>, Vec<(u32, u16, i32)>, bool)> = records
+    fn one_map(function: u64, records: &[RootRecord]) -> &'static [u8] {
+        let with_derived: Vec<DerivedRecord> = records
             .iter()
             .map(|(off, roots, repeat)| (*off, roots.clone(), Vec::new(), *repeat))
             .collect();

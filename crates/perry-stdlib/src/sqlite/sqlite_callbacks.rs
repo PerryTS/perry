@@ -226,7 +226,7 @@ pub(crate) unsafe extern "C" fn node_sqlite_scalar_trampoline(
     };
     match result {
         Ok(Ok(value)) => node_sqlite_result_value(ctx, value),
-        Ok(Err(())) => result_error_pending(ctx),
+        Ok(Err(_)) => result_error_pending(ctx),
         Err(error) => {
             target.park(error);
             result_error_pending(ctx);
@@ -372,7 +372,7 @@ unsafe fn agg_slot(ctx: *mut ffi::sqlite3_context, target: Target) -> Result<u32
     }
     let start = target.callback(AGG_START);
     let initial = if closure_ptr_from_value(start).is_some() {
-        native_payload::call_from_link(target.link, start, &[])?
+        native_payload::call_from_link(target.link, start, &[]).map_err(|_| ())?
     } else {
         start
     };
@@ -429,7 +429,7 @@ unsafe fn aggregate_apply(
     });
     match result {
         Ok(Ok(next)) => agg_set(target, slot, next),
-        Ok(Err(())) => result_error_pending(ctx),
+        Ok(Err(_)) => result_error_pending(ctx),
         Err(error) => {
             target.park(error);
             result_error_pending(ctx);
@@ -477,7 +477,7 @@ unsafe fn aggregate_emit(ctx: *mut ffi::sqlite3_context, finalize: bool) {
     };
     match value {
         Ok(value) => node_sqlite_result_value(ctx, value),
-        Err(()) => result_error_pending(ctx),
+        Err(_) => result_error_pending(ctx),
     }
     if finalize {
         agg_release(ctx, target, slot);
@@ -526,7 +526,7 @@ pub(crate) unsafe extern "C" fn node_sqlite_changeset_filter(
         &[table.get_nanbox_f64()],
     ) {
         Ok(result) => (perry_runtime::value::js_is_truthy(result) != 0) as c_int,
-        Err(()) => 0,
+        Err(_) => 0,
     }
 }
 

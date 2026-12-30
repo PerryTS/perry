@@ -1801,11 +1801,7 @@ pub(super) fn seed_promote_lock_from_sweep(eden_live_bytes: usize, eden_dead_byt
     // refusal reason is the number a future tuning decision needs.
     if crate::gc::diagnostic_hooks::enabled() {
         let classified = eden_live_bytes.saturating_add(eden_dead_bytes);
-        let pct = if classified == 0 {
-            0
-        } else {
-            eden_live_bytes * 100 / classified
-        };
+        let pct = (eden_live_bytes * 100).checked_div(classified).unwrap_or(0);
         eprintln!(
             "[gc-tenuring] sweep-seed eden_live_bytes={eden_live_bytes} eden_dead_bytes={eden_dead_bytes} live_pct={pct} desired={desired} seeds={seeds} already_locked={already_locked}"
         );
