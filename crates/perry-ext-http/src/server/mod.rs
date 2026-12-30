@@ -859,7 +859,7 @@ mod tests {
             route: None,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
-            is_check_continue: false,
+            expect: crate::server::http_server::Expect::Nothing,
         });
         let _ = perry_runtime::gc::gc_collect_minor();
         let exchange = http_server::take_server_pending(handle()).expect("decoded exchange");
@@ -996,7 +996,7 @@ mod tests {
             route: None,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
-            is_check_continue: false,
+            expect: crate::server::http_server::Expect::Nothing,
         });
         http.in_flight
             .push(http_server::InFlightRequest::parked_for_test(
