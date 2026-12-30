@@ -2402,19 +2402,19 @@ checksum = "965c576ef49116ad307fdb91221c55457fd67754b911f9ad130b3317c4d6c3d2"
 
 [[package]]
 name = "perry-abi"
-version = "0.5.1663"
+version = "0.6.0"
 
 [[package]]
 name = "perry-api-manifest"
-version = "0.5.1663"
+version = "0.6.0"
 
 [[package]]
 name = "perry-codec"
-version = "0.5.1663"
+version = "0.6.0"
 
 [[package]]
 name = "perry-component-io"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "futures-channel",
  "futures-util",
@@ -2424,7 +2424,7 @@ dependencies = [
 
 [[package]]
 name = "perry-diagnostics"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2432,11 +2432,11 @@ dependencies = [
 
 [[package]]
 name = "perry-dispatch"
-version = "0.5.1663"
+version = "0.6.0"
 
 [[package]]
 name = "perry-ext-bcrypt"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "bcrypt",
  "perry-ffi",
@@ -2444,7 +2444,7 @@ dependencies = [
 
 [[package]]
 name = "perry-ext-http"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "bytes",
  "http",
@@ -2464,7 +2464,7 @@ dependencies = [
 
 [[package]]
 name = "perry-ext-net"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "libc",
  "p12",
@@ -2482,7 +2482,7 @@ dependencies = [
 
 [[package]]
 name = "perry-ext-ws"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "perry-ext-net",
  "perry-ffi",
@@ -2496,7 +2496,7 @@ dependencies = [
 
 [[package]]
 name = "perry-ext-zlib"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "adler2",
  "brotli",
@@ -2519,7 +2519,7 @@ dependencies = [
 
 [[package]]
 name = "perry-http-server"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "http",
  "perry-ffi",
@@ -2528,18 +2528,18 @@ dependencies = [
 
 [[package]]
 name = "perry-intl-data"
-version = "0.5.1663"
+version = "0.6.0"
 
 [[package]]
 name = "perry-math"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "perry-native-registration"
-version = "0.5.1663"
+version = "0.6.0"
 
 [[package]]
 name = "perry-next-runtime-provider"
@@ -2560,7 +2560,7 @@ dependencies = [
 
 [[package]]
 name = "perry-parser"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "perry-diagnostics",
@@ -2575,7 +2575,7 @@ dependencies = [
 
 [[package]]
 name = "perry-runtime"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "ahash",
  "cc",
@@ -2647,7 +2647,7 @@ dependencies = [
 
 [[package]]
 name = "perry-runtime-manifest"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "perry-abi",
  "perry-dispatch",
@@ -2655,7 +2655,7 @@ dependencies = [
 
 [[package]]
 name = "perry-stdlib"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -2721,7 +2721,7 @@ dependencies = [
 
 [[package]]
 name = "perry-tls-session"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "p256",
  "p384",
@@ -2736,7 +2736,7 @@ dependencies = [
 
 [[package]]
 name = "perry-updater"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "ed25519-dalek",
  "perry-codec",
@@ -2748,7 +2748,7 @@ dependencies = [
 
 [[package]]
 name = "perry-x509"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "x509-cert",
 ]

@@ -4725,7 +4725,7 @@ checksum = "965c576ef49116ad307fdb91221c55457fd67754b911f9ad130b3317c4d6c3d2"
 
 [[package]]
 name = "perry"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "brotli",
@@ -4788,11 +4788,11 @@ dependencies = [
 
 [[package]]
 name = "perry-abi"
-version = "0.5.1663"
+version = "0.6.0"
 
 [[package]]
 name = "perry-api-manifest"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "perry-dispatch",
  "serde",
@@ -4800,7 +4800,7 @@ dependencies = [
 
 [[package]]
 name = "perry-audio-miniaudio"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "cc",
  "libc",
@@ -4809,14 +4809,14 @@ dependencies = [
 
 [[package]]
 name = "perry-codec"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "base64 0.23.1",
 ]
 
 [[package]]
 name = "perry-codegen"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -4845,7 +4845,7 @@ dependencies = [
 
 [[package]]
 name = "perry-codegen-arkts"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "perry-hir",
@@ -4853,7 +4853,7 @@ dependencies = [
 
 [[package]]
 name = "perry-codegen-wasm"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "perry-codec",
@@ -4866,7 +4866,7 @@ dependencies = [
 
 [[package]]
 name = "perry-codegen-widget"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "perry-hir",
@@ -4875,7 +4875,7 @@ dependencies = [
 
 [[package]]
 name = "perry-component-host"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "cap-fs-ext 4.0.3",
@@ -4907,7 +4907,7 @@ dependencies = [
 
 [[package]]
 name = "perry-component-io"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "futures-channel",
  "futures-lite",
@@ -4918,7 +4918,7 @@ dependencies = [
 
 [[package]]
 name = "perry-container-compose"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "async-lock",
  "async-trait",
@@ -4942,7 +4942,7 @@ dependencies = [
 
 [[package]]
 name = "perry-diagnostics"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4950,7 +4950,7 @@ dependencies = [
 
 [[package]]
 name = "perry-dispatch"
-version = "0.5.1663"
+version = "0.6.0"
 
 [[package]]
 name = "perry-doc-fixture-my-bindings"
@@ -4961,7 +4961,7 @@ dependencies = [
 
 [[package]]
 name = "perry-doc-tests"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4976,7 +4976,7 @@ dependencies = [
 
 [[package]]
 name = "perry-ext-argon2"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "argon2",
  "getrandom 0.4.4",
@@ -4986,7 +4986,7 @@ dependencies = [
 
 [[package]]
 name = "perry-ext-bcrypt"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "bcrypt",
  "perry-ffi",
@@ -4994,7 +4994,7 @@ dependencies = [
 
 [[package]]
 name = "perry-ext-better-sqlite3"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "perry-ffi",
  "rusqlite",
@@ -5002,7 +5002,7 @@ dependencies = [
 
 [[package]]
 name = "perry-ext-bun"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "perry-ffi",
@@ -5022,7 +5022,7 @@ dependencies = [
 
 [[package]]
 name = "perry-ext-http"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "bytes",
  "http",
@@ -5043,7 +5043,7 @@ dependencies = [
 
 [[package]]
 name = "perry-ext-net"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "libc",
  "p12",
@@ -5062,7 +5062,7 @@ dependencies = [
 
 [[package]]
 name = "perry-ext-parcel-watcher"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "notify",
  "perry-ffi",
@@ -5074,7 +5074,7 @@ dependencies = [
 
 [[package]]
 name = "perry-ext-sharp"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "fast_image_resize",
  "image",
@@ -5085,7 +5085,7 @@ dependencies = [
 
 [[package]]
 name = "perry-ext-ws"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "perry-ext-net",
  "perry-ffi",
@@ -5100,7 +5100,7 @@ dependencies = [
 
 [[package]]
 name = "perry-ext-zlib"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "adler2",
  "brotli",
@@ -5125,7 +5125,7 @@ dependencies = [
 
 [[package]]
 name = "perry-gc-effects"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5148,7 +5148,7 @@ dependencies = [
 
 [[package]]
 name = "perry-hir"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "perry-abi",
@@ -5171,7 +5171,7 @@ dependencies = [
 
 [[package]]
 name = "perry-http-client"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "perry-codec",
  "perry-tls-session",
@@ -5184,7 +5184,7 @@ dependencies = [
 
 [[package]]
 name = "perry-http-server"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "http",
  "perry-ffi",
@@ -5193,7 +5193,7 @@ dependencies = [
 
 [[package]]
 name = "perry-intl-data"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "icu_collator",
  "icu_collections",
@@ -5204,18 +5204,18 @@ dependencies = [
 
 [[package]]
 name = "perry-math"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "libm 0.2.16 (registry+https://github.com/rust-lang/crates.io-index)",
 ]
 
 [[package]]
 name = "perry-native-registration"
-version = "0.5.1663"
+version = "0.6.0"
 
 [[package]]
 name = "perry-parser"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "perry-diagnostics",
@@ -5230,7 +5230,7 @@ dependencies = [
 
 [[package]]
 name = "perry-perex"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "perex",
  "regex",
@@ -5238,14 +5238,14 @@ dependencies = [
 
 [[package]]
 name = "perry-realm-table"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "perry-runtime-manifest",
 ]
 
 [[package]]
 name = "perry-runtime"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "ahash",
  "cc",
@@ -5325,7 +5325,7 @@ dependencies = [
 
 [[package]]
 name = "perry-runtime-manifest"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "perry-abi",
  "perry-dispatch",
@@ -5335,7 +5335,7 @@ dependencies = [
 
 [[package]]
 name = "perry-runtime-static"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "perry-ext-http",
  "perry-ext-net",
@@ -5349,7 +5349,7 @@ dependencies = [
 
 [[package]]
 name = "perry-stdlib"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -5422,7 +5422,7 @@ dependencies = [
 
 [[package]]
 name = "perry-stdlib-static"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "perry-ext-bcrypt",
  "perry-ext-http",
@@ -5434,7 +5434,7 @@ dependencies = [
 
 [[package]]
 name = "perry-tls-session"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "p256",
  "p384",
@@ -5449,14 +5449,14 @@ dependencies = [
 
 [[package]]
 name = "perry-transform"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "perry-hir",
 ]
 
 [[package]]
 name = "perry-ui"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "dirs",
  "libc",
@@ -5469,7 +5469,7 @@ dependencies = [
 
 [[package]]
 name = "perry-ui-android"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "jni",
  "libc",
@@ -5483,7 +5483,7 @@ dependencies = [
 
 [[package]]
 name = "perry-ui-apple"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "block2",
  "libc",
@@ -5498,7 +5498,7 @@ dependencies = [
 
 [[package]]
 name = "perry-ui-geisterhand"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "rand 0.10.5",
  "serde",
@@ -5508,7 +5508,7 @@ dependencies = [
 
 [[package]]
 name = "perry-ui-gtk4"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "async-channel",
  "async-executor",
@@ -5530,7 +5530,7 @@ dependencies = [
 
 [[package]]
 name = "perry-ui-ios"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "block2",
  "libc",
@@ -5546,7 +5546,7 @@ dependencies = [
 
 [[package]]
 name = "perry-ui-macos"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "block2",
  "libc",
@@ -5570,7 +5570,7 @@ dependencies = [
 
 [[package]]
 name = "perry-ui-tvos"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "block2",
  "libc",
@@ -5585,7 +5585,7 @@ dependencies = [
 
 [[package]]
 name = "perry-ui-visionos"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "block2",
  "libc",
@@ -5600,7 +5600,7 @@ dependencies = [
 
 [[package]]
 name = "perry-ui-watchos"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "block2",
  "libc",
@@ -5613,7 +5613,7 @@ dependencies = [
 
 [[package]]
 name = "perry-ui-windows"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "libc",
  "perry-audio-miniaudio",
@@ -5630,7 +5630,7 @@ dependencies = [
 
 [[package]]
 name = "perry-ui-windows-winui"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "libc",
  "perry-ffi",
@@ -5643,7 +5643,7 @@ dependencies = [
 
 [[package]]
 name = "perry-updater"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "ed25519-dalek",
  "perry-codec",
@@ -5656,7 +5656,7 @@ dependencies = [
 
 [[package]]
 name = "perry-wasi"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "bitflags 2.13.2",
@@ -5686,7 +5686,7 @@ dependencies = [
 
 [[package]]
 name = "perry-wasm-host"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "cap-std 3.4.6",
  "perry-abi",
@@ -5703,7 +5703,7 @@ dependencies = [
 
 [[package]]
 name = "perry-wasm-host-native"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "perry-abi",
  "wasmi 1.1.0",
@@ -5714,7 +5714,7 @@ dependencies = [
 
 [[package]]
 name = "perry-wit"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "heck",
@@ -5729,7 +5729,7 @@ dependencies = [
 
 [[package]]
 name = "perry-wpfacts"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "perry-abi",
  "perry-api-manifest",
@@ -5744,7 +5744,7 @@ dependencies = [
 
 [[package]]
 name = "perry-x509"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "x509-cert",
 ]

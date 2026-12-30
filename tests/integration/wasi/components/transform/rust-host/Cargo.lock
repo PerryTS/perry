@@ -985,11 +985,11 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "perry-abi"
-version = "0.5.1663"
+version = "0.6.0"
 
 [[package]]
 name = "perry-component-io"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "futures-channel",
  "futures-util",
@@ -1009,7 +1009,7 @@ dependencies = [
 
 [[package]]
 name = "perry-wasi"
-version = "0.5.1663"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "bitflags",
