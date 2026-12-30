@@ -128,6 +128,11 @@ pub fn new_socket(family: IpAddressFamily, udp: bool) -> SocketResult<Socket> {
     if matches!(family, IpAddressFamily::Ipv6) {
         socket.set_only_v6(true)?;
     }
+    // Darwin refuses a datagram larger than the send buffer, 9216 bytes by default.
+    #[cfg(target_vendor = "apple")]
+    if udp {
+        socket.set_send_buffer_size(usize::from(u16::MAX))?;
+    }
     Ok(socket)
 }
 #[cfg(unix)]
