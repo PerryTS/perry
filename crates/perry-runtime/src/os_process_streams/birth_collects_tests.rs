@@ -11,6 +11,8 @@ fn birth_with_collections(stream: extern "C" fn() -> f64) {
         .stack_size(16 << 20)
         .spawn(move || {
             crate::gc::gc_init();
+            // Only a thread that scans its stack collects inside an allocation.
+            crate::pheap::scan::test_force_scan();
             let before = test_every_birth_collects(true);
             let born = stream();
             let after = test_every_birth_collects(false);
