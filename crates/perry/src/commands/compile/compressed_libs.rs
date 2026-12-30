@@ -107,9 +107,10 @@ pub(super) fn decompressed_archive(compressed: &Path, lib_name: &str) -> Result<
     }
 }
 
-/// Root directory for decompressed archives. Honors `PERRY_LIB_CACHE_DIR`,
+/// Root directory for decompressed archives, and for what reading archives found
+/// ([`super::kept_digests`]). Honors `PERRY_LIB_CACHE_DIR`,
 /// otherwise the platform cache dir, otherwise the system temp dir.
-fn cache_root() -> Result<PathBuf> {
+pub(super) fn cache_root() -> Result<PathBuf> {
     if let Ok(dir) = std::env::var("PERRY_LIB_CACHE_DIR")
         && !dir.is_empty()
     {

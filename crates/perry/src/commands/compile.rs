@@ -71,6 +71,7 @@ mod incr_verify;
 mod init_order;
 mod kept_answers;
 mod kept_build;
+mod kept_digests;
 mod layout_bands;
 mod library_search;
 mod link;

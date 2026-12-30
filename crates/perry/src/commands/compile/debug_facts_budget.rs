@@ -40,6 +40,10 @@ static DEV: AtomicBool = AtomicBool::new(false);
 /// `--no-cache`: the memory is neither read nor written.
 static NO_CACHE: AtomicBool = AtomicBool::new(false);
 
+pub(super) fn no_cache() -> bool {
+    NO_CACHE.load(Ordering::Relaxed)
+}
+
 /// Every build of this process is one of `perry dev`.
 pub(crate) fn use_dev_budget() {
     DEV.store(true, Ordering::Relaxed);

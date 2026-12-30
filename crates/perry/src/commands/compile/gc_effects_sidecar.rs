@@ -24,7 +24,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use perry_codegen::GcEffects;
 use perry_gc_effects::sidecar::{
     ArchiveKey, Mismatch, Sidecar, archive_key, combination_name, sidecar_path,
@@ -131,7 +131,16 @@ pub(super) fn known_archive_key(path: &Path) -> Result<ArchiveKey> {
         }
         return Ok(key);
     }
-    let key = archive_key(path)?;
+    let text = super::kept_digests::kept(path, "digest", || {
+        archive_key(path).map(|key| format!("{} {} {}", key.size, key.sha256, key.name))
+    })?;
+    let mut fields = text.splitn(3, ' ');
+    let mut field = || fields.next().context("a kept archive digest lacks a field");
+    let key = ArchiveKey {
+        size: field()?.parse()?,
+        sha256: field()?.to_string(),
+        name: field()?.to_string(),
+    };
     if let Some(stamp) = stamp {
         KNOWN.put(path, stamp, key.clone());
     }
