@@ -7802,8 +7802,8 @@ fn abrupt_captured_local_assignment_does_not_emit_orphan_write_barrier() {
         throwing_body.contains("\n  unreachable"),
         "fixture should terminate the assignment before its store:\n{throwing_body}"
     );
-    // #11450: the store after the throw is lowered into a predecessor-less
-    // block (dead code), so whatever it emits must be well-formed IR rather
+    // #11450: the store after the throw is lowered into blocks that no path
+    // from the entry reaches, so whatever it emits must be well-formed IR rather
     // than a barrier naming registers dropped from the terminated block.
     let function_start = ir[..throw]
         .rfind("\ndefine ")
@@ -7901,8 +7901,8 @@ fn abrupt_constructor_argument_stops_anonymous_object_construction() {
         "the dynamic Worker fallback must terminate the path:\n{after_throw}"
     );
     // #11450: the later field, allocation and constructor diamond are lowered
-    // into a predecessor-less block after the throw. They are dead, and the
-    // module must verify: none of them may name a register dropped from the
+    // into blocks after the throw that no path from the entry reaches. The
+    // module must still verify: none of them may name a register dropped from the
     // terminated block.
     dead_continuation::assert_code_after_abrupt_operand_is_dead(body);
     perry_codegen::testing::verify_ir(&ir, "abrupt_anonymous_object_constructor_arg")
