@@ -577,9 +577,16 @@ pub fn begin_full() {
 /// A page that stays in use: back to the start for the next refill, and into
 /// its class's list of partial pages if it has a free cell.
 pub(super) fn keep_page(h: &mut Heap, pg: Page, occupied: usize) {
-    pg.set_scan(0);
+    keep_page_from(h, pg, occupied, 0);
+}
+
+/// [`keep_page`] with the cursor at `from`: every cell born in the window that is
+/// open lies below it.
+pub(super) fn keep_page_from(h: &mut Heap, pg: Page, occupied: usize, from: usize) {
+    pg.set_scan(from);
+    let room = occupied < pg.nslots() && (from == 0 || pg.next_run(from).is_some());
     // With PHEAP_POISON no page is refilled.
-    if occupied < pg.nslots() && pg.flags() & F_QUEUED == 0 && !h.poison {
+    if room && pg.flags() & F_QUEUED == 0 && !h.poison {
         pg.set_flags(pg.flags() | F_QUEUED);
         h.queues[pg.state_id()].push(pg.0);
     }

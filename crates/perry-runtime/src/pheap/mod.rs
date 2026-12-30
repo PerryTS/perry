@@ -193,6 +193,9 @@ struct Heap {
     /// `PHEAP_SABOTAGE=runstart`: the search for a run does not go back to the
     /// pages freed since the last one (`PHEAP_VERIFY` must report it).
     sabotage_runstart: bool,
+    /// `PHEAP_SABOTAGE=sweepcursor`: the sweep takes the cursor of a page with cells of
+    /// the open window back to its start (`PHEAP_VERIFY` must report it).
+    sabotage_sweepcursor: bool,
     /// `PHEAP_SABOTAGE=freefirst`: births take free pages first, whatever the pool holds
     /// (the control of R-GAPS-NEED, [`Heap::order_pages`]).
     sabotage_freefirst: bool,
@@ -593,6 +596,7 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     sabotage_freerow: false,
     sabotage_unsampled: false,
     sabotage_runstart: false,
+    sabotage_sweepcursor: false,
     sabotage_freefirst: false,
     sabotage_edge: false,
     madvise_calls: 0,
@@ -697,6 +701,7 @@ impl Heap {
             self.sabotage_freerow |= sabotage.contains(&"freerow");
             self.sabotage_unsampled |= sabotage.contains(&"unsampled");
             self.sabotage_runstart |= sabotage.contains(&"runstart");
+            self.sabotage_sweepcursor |= sabotage.contains(&"sweepcursor");
             self.sabotage_freefirst |= sabotage.contains(&"freefirst");
             self.sabotage_stay |= sabotage.contains(&"stay");
             self.sabotage_fullread |= sabotage.contains(&"fullread");

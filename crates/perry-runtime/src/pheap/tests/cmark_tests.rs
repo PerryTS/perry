@@ -220,6 +220,8 @@ fn large_hooks_are_in_the_row_and_debts_are_paid_by_the_word() {
     cmark::configure(true, 0, 0);
     cmark::end_by_row_in_tests();
     let mut h = CmHost::default();
+    // It keeps the region mapped, whose rows are read at the end.
+    h.roots.push(born_old(TOTAL, false));
     let run = born_old(3 * PAGE, true);
     let owes = |cell: usize| Region::of(cell).test(FINALIZE, Region::page_index(cell));
     assert!(owes(run) && !owes(born_old(3 * PAGE, false)));
@@ -236,6 +238,54 @@ fn large_hooks_are_in_the_row_and_debts_are_paid_by_the_word() {
     assert_eq!(heap().sweep_owed, 0);
     sweep::finish(&mut |_| {});
     assert!(!is_cell_start(run) && !owes(run));
+}
+
+/// A cycle ends, and its sweep frees old cells of a page the open window has births
+/// on. Returns such a birth and the cells handed out after the sweep.
+fn births_over_a_swept_page_of_the_window(sabotage: bool) -> (usize, Vec<usize>) {
+    set_verify(false);
+    set_gaps_first(Some(true));
+    cmark::configure(true, 0, 0);
+    cmark::end_by_row_in_tests();
+    let mut h = CmHost::default();
+    let ((p, _), (dead, _)) = (family(), family());
+    h.roots.push(p);
+    assert!(cmark::request_start());
+    collect_young(&mut h);
+    let y = super::young(TOTAL, false);
+    h.roots.push(y);
+    assert!([p, dead].iter().all(|c| c / PAGE == y / PAGE), "one page");
+    cmark::run_to_end(0);
+    collect_end(&mut h);
+    heap().sabotage_sweepcursor = sabotage;
+    sweep::finish(&mut |_| {});
+    heap().sabotage_sweepcursor = false;
+    assert!(is_cell_start(y) && !is_cell_start(dead));
+    set_gaps_first(None);
+    if sabotage {
+        verify(When::Mutator, None);
+    }
+    (
+        y,
+        (0..PAGE / TOTAL)
+            .map(|_| super::young(TOTAL, false))
+            .collect(),
+    )
+}
+
+/// R-SWEEP-CURSOR: a birth of the open window has no mark and no age yet. The page's
+/// cursor is what keeps the next runs off it, so the sweep leaves it in its place.
+#[test]
+fn the_sweep_hands_out_no_cell_of_the_open_window() {
+    let (y, births) = births_over_a_swept_page_of_the_window(false);
+    assert!(!births.contains(&y));
+    verify(When::Mutator, None);
+    thread_exit();
+}
+#[test]
+#[should_panic(expected = "a cell of the open window lies past the cursor")]
+fn the_verifier_reports_a_cursor_before_a_cell_of_the_open_window() {
+    births_over_a_swept_page_of_the_window(true);
 }
 
 /// An old array with young children on many separate pages: the ending
@@ -303,10 +353,11 @@ fn a_logged_word_may_name_a_mapping_that_is_gone() {
     let mut h = CmHost::default();
     let (p, kids) = family();
     h.roots.push(p);
-    let big = super::young(2 * REGION, false);
-    init(kids[0], 1, big);
     assert!(cmark::request_start());
     collect_young(&mut h);
+    // Born after t0: what the start reaches is old, and stays to the end.
+    let big = super::young(2 * REGION, false);
+    put(kids[0], 1, big);
     put(kids[0], 1, 0);
     assert!(contains(big), "alive until a young collection judges it");
     collect_young(&mut h);

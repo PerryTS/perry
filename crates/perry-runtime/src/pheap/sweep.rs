@@ -65,6 +65,7 @@ fn small(h: &mut Heap, r: Region, p: usize, hook: Option<Hook<'_>>) {
     }
     pg.set_flags(pg.flags() & !F_QUEUED);
     let (mut occupied, mut young, mut dead) = (0usize, 0u64, 0usize);
+    let mut born = 0u64;
     for w in 0..pg.geom().bw as usize {
         let live = pg.live_at_end(w);
         pg.fmark(w).store(0, Relaxed);
@@ -74,6 +75,7 @@ fn small(h: &mut Heap, r: Region, p: usize, hook: Option<Hook<'_>>) {
             *pg.mark(w) &= live;
             *pg.age(w) &= live;
             *pg.born(w) &= !old;
+            born |= *pg.born(w);
             young |= (*pg.age(w) | *pg.born(w)) & !old;
             occupied += (*pg.mark(w) | *pg.age(w) | *pg.born(w)).count_ones() as usize;
         }
@@ -85,9 +87,18 @@ fn small(h: &mut Heap, r: Region, p: usize, hook: Option<Hook<'_>>) {
     }
     if occupied == 0 {
         h.free_page(pg.0);
-    } else {
-        super::pass::keep_page(h, pg, occupied);
+        return;
     }
+    // R-SWEEP-CURSOR. The window goes on over this page. `Page::next_run` passes over
+    // old cells and survivors only; the cells born in the window lie below the cursor,
+    // and that alone keeps them. So the cursor stays where it is, and the slots freed
+    // below it are offered after the young collection that ends the window.
+    let from = if born != 0 && !h.sabotage_sweepcursor {
+        pg.scan()
+    } else {
+        0
+    };
+    super::pass::keep_page_from(h, pg, occupied, from);
 }
 
 /// A large run: false when it is dead and owes a hook that cannot run here.

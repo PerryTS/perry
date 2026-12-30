@@ -64,30 +64,36 @@ fn bites(word: &str, sab: u32, right: fn(u32) -> bool) {
     assert!(!right(sab), "{word}: the fixture does not depend on it");
 }
 
-/// A young WeakMap's only key is an old object that is dead at t0. The sweep
-/// frees the key before the map's own collection, so the end drops the entry. (A
-/// WeakRef proves nothing here: its registry names it to every collection.)
+/// A WeakMap grows in the cycle: its new table is young and has the old one's keys,
+/// one of them an old object that is dead at t0. The sweep frees that key before the
+/// table's own collection, so the end drops the entry. (A key that is set in the
+/// cycle is a strong argument of the call and lives. A WeakRef proves nothing here:
+/// its registry names it to every collection.)
 #[test]
 fn noyoungholders_leaves_a_weak_word_onto_a_swept_cell() {
     bites("noyoungholders", cmark::SAB_NOYOUNGHOLDERS, |sab| {
         let _fixture = fixture();
         let target = old_bits();
-        // Born in the cycle: the start makes old whatever it reaches.
-        start(sab);
         let map = crate::weakref::js_weakmap_new();
         js_shadow_slot_set(A, ptr_bits(map as usize));
-        crate::weakref::js_weakmap_set(
-            f64::from_bits(js_shadow_slot_get(A)),
-            f64::from_bits(target),
-            1.0,
-        );
+        let set = |key: u64| {
+            let map = f64::from_bits(js_shadow_slot_get(A));
+            crate::weakref::js_weakmap_set(map, f64::from_bits(key), 1.0);
+        };
         // SAFETY: a live WeakMap that was written to.
-        let table = unsafe { crate::weakref::storage::owned_storage(map) };
+        let table = || unsafe { crate::weakref::storage::owned_storage(map) };
+        set(target);
+        start(sab);
+        let first = table();
+        while table() == first {
+            set(young(1));
+        }
+        let table = table();
         end();
         assert!(!is_old(ptr_bits(table as usize)), "the holder is young");
         swept();
         assert!(!alive(target), "the target is dead");
-        crate::weakref::test_support::raw_entry_keys(map).is_empty()
+        !crate::weakref::test_support::raw_entry_keys(map).contains(&target)
     });
 }
 
