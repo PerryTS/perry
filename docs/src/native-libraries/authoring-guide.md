@@ -207,12 +207,13 @@ fn scan(visitor: &mut GcRootVisitor<'_>) {
 }
 
 fn ensure_scanner() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| gc_register_mutable_root_scanner(scan));
+    gc_register_mutable_root_scanner(scan);
 }
 ```
 
-Call `ensure_scanner()` before you store the first callback. To call one, use
+Call `ensure_scanner()` before you store a callback, every time: each JavaScript thread (the main
+one, a `Worker`, `perry/thread`) has a heap and a list of scanners of its own, and a second call on
+the same thread does nothing. To call a callback, use
 `JsClosure::from_raw(pointer).call1(argument)`.
 
 ## Phones and other Apple systems

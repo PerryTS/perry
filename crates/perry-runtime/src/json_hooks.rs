@@ -95,8 +95,19 @@ pub(crate) fn install() {
     NOTE_CARRIERS.set(crate::json::note_parse_shape_cache_carriers);
     AFTER_COLD_READ.set(crate::json::traversal_feedback::after_cold_read);
 }
-pub(crate) fn register_roots() {
-    // Scanner registration is per thread and this runs from every installer: register each scanner once.
+static REGISTER_ROOTS: Hook<fn()> = Hook::empty();
+pub(crate) fn register_installed_roots() {
+    if let Some(register) = REGISTER_ROOTS.peek() {
+        register();
+    }
+}
+/// The caches these scanners cover exist once per thread, so the slot is for
+/// `gc_init` of every later thread and the call for this one.
+pub(crate) fn install_roots() {
+    REGISTER_ROOTS.set(register_roots);
+    register_roots();
+}
+fn register_roots() {
     crate::gc::gc_register_mutable_root_scanner_named_once(
         "json_parse_mutable_root_scanner",
         crate::gc::json_parse_mutable_root_scanner,
