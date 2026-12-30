@@ -860,36 +860,6 @@ fn push_value(stream: f64, chunk: f64, encoding: i32) -> Option<f64> {
     Some(append_readable_output_chunk(stream, chunk))
 }
 
-fn append_readable_output_chunk(stream: f64, chunk: f64) -> f64 {
-    let added = if readable_object_mode(stream) {
-        1.0
-    } else {
-        readable_chunk_len(stream, chunk) as f64
-    };
-    let prev = get_hidden_value(stream, hidden_buffered_key()).unwrap_or(0.0);
-    let total = prev + added;
-    set_hidden_value(stream, StateData::ReadableBuffered, total);
-    if added > 0.0 {
-        push_readable_buffered_chunk(stream, chunk);
-        mark_readable_live_push(stream);
-        schedule_readable_event(stream);
-        if readable_is_flowing(stream)
-            && !should_defer_initial_data_emit(stream)
-            && !read_is_sync(stream)
-            && pending_readable_chunk_count(stream) == 0
-        {
-            consume_readable_buffered_front_on_live_emit(stream, chunk);
-            emit_readable_data(stream, chunk);
-        } else {
-            buffer_pending_readable_chunk(stream, chunk);
-            if readable_is_flowing(stream) && !should_defer_initial_data_emit(stream) {
-                read_more::schedule_flow(stream);
-            }
-        }
-    }
-    total
-}
-
 fn decode_readable_chunk_for_encoding(stream: f64, chunk: f64) -> Option<f64> {
     let Some(encoding) = readable_encoding_tag(stream) else {
         return Some(chunk);
@@ -2280,6 +2250,8 @@ use pipeline::*;
 mod readwrite;
 pub use readwrite::*;
 
+mod chunk_lists;
+use chunk_lists::*;
 mod compose;
 pub(crate) mod eos;
 mod live_pipeline;

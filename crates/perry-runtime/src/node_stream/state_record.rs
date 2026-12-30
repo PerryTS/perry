@@ -69,6 +69,8 @@ stream_slots! {
     SourceReturn,
     /// The record of the last iterator that read the source.
     SourceRead,
+    /// `true` once an iterator takes the buffer of the stream with `read()`.
+    LoopReadsBuffer,
     /// `true` once a call of an iterator of the stream was queued behind another.
     IteratorCallsQueued,
     ReadableError,
@@ -175,10 +177,21 @@ stream_slots! {
     ReadableSideDestroyError,
 }
 
+/// The live ordinary object `value` names: `object_receiver` for a boxed value,
+/// whose tag alone proves the header.
+#[inline(always)]
+fn boxed_object(value: f64) -> Option<*mut ObjectHeader> {
+    let bits = value.to_bits();
+    let header = crate::value::addr_class::pointer_value_header(bits)?;
+    (crate::gc_type_is_object!(header.obj_type)
+        && header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0)
+        .then_some((bits & crate::value::POINTER_MASK) as *mut ObjectHeader)
+}
+
 /// `stream`'s record, when it has one. Never allocates.
 #[inline]
 fn record_of(stream: f64) -> Option<*mut ArrayHeader> {
-    let obj = crate::object::field_get_set::runtime_read_site::object_receiver(stream)?;
+    let obj = boxed_object(stream)?;
     // SAFETY: a live ordinary object (checked above).
     unsafe { record_of_object(obj) }
 }
@@ -324,7 +337,7 @@ fn state_data_object(stream: f64, readable: bool) -> Option<*mut ObjectHeader> {
     ) -> Option<f64> {
         unsafe { side.read_own(object) }
     }
-    let object = crate::object::field_get_set::runtime_read_site::object_receiver(stream)?;
+    let object = boxed_object(stream)?;
     // A stream born on its instance layout holds the state at a fixed slot.
     // SAFETY: a live ordinary object (checked above).
     if let Some(slot) =
@@ -339,16 +352,14 @@ fn state_data_object(stream: f64, readable: bool) -> Option<*mut ObjectHeader> {
         if bits == crate::value::TAG_HOLE {
             return None;
         }
-        return crate::object::field_get_set::runtime_read_site::object_receiver(f64::from_bits(
-            bits,
-        ));
+        return boxed_object(f64::from_bits(bits));
     }
     let value = if readable {
         own(object, crate::runtime_state_key!(b"_readableState"))
     } else {
         own(object, crate::runtime_state_key!(b"_writableState"))
     }?;
-    crate::object::field_get_set::runtime_read_site::object_receiver(value)
+    boxed_object(value)
 }
 
 /// The value in `slot`, `None` when absent (`undefined`) or when `stream`
@@ -410,15 +421,41 @@ fn state_data_get(state: *mut ObjectHeader, data: StateData) -> f64 {
     unsafe { data.field().read_object(state) }
 }
 
+/// `_readableState.sync` is what node's prototype has, not what a program set:
+/// nobody added a key to the state object or wrote to its prototype.
+pub(super) fn state_has_no_sync(stream: f64) -> bool {
+    state_data_object(stream, true).is_some_and(super::state_view::is_sealed_readable_state)
+}
+
 /// Store the public datum `data`: an ordinary Set on the published state
 /// object, else its record word.
 pub(crate) fn write_state_data(stream: f64, data: StateData, value: f64) {
     if let Some(state) = state_data_object(stream, data.readable()) {
+        if super::state_view::write_birth_data(state, data, value) {
+            return;
+        }
         data.field().write_value(box_pointer(state.cast()), value);
         return;
     }
     write_record(stream, data.record_index(), value);
 }
+
+/// `true`, `false`, `null` and `undefined`, which are most of what is stored.
+#[inline(always)]
+fn is_flag_value(value: f64) -> bool {
+    matches!(
+        value.to_bits(),
+        TAG_TRUE | TAG_FALSE | TAG_NULL | TAG_UNDEFINED
+    )
+}
+
+/// What a record's header can claim about its slots that a stored flag would
+/// make false. [`allocate_record`] claims nothing, so every slot is traced.
+const NOTED_LAYOUT: u16 = crate::gc::GC_LAYOUT_STATE_MASK
+    | crate::gc::GC_LAYOUT_ALL_POINTERS
+    | crate::gc::GC_ARRAY_ELEMENT_SHAPE
+    | crate::gc::GC_ARRAY_RAW_F64_LAYOUT
+    | crate::gc::GC_ARRAY_RAW_F64_HOLES;
 
 #[inline(never)]
 fn store(record: *mut ArrayHeader, slot: usize, value: f64) {
@@ -435,6 +472,14 @@ fn store(record: *mut ArrayHeader, slot: usize, value: f64) {
     // between record_of/ensure_record and the live header flag read.
     unsafe {
         let flags = (*crate::gc::header_from_trusted_user_ptr(record.cast()))._reserved;
+        if is_flag_value(value) && flags & NOTED_LAYOUT == 0 {
+            let word = crate::array::array_elements_ptr(record).add(slot);
+            crate::gc::satb_pre_store(word as *const u64);
+            // GC_STORE_AUDIT(POINTER_FREE): a flag is no heap edge, and the
+            // record's layout claims nothing about its slots.
+            *word = value.to_bits();
+            return;
+        }
         crate::array::store_array_slot_resolved(record, slot, value, flags);
     };
 }
@@ -1010,6 +1055,7 @@ fn allocate_record(stream: f64, initial: &'static [u64; STREAM_RECORD_SLOT_COUNT
         let elements = crate::array::array_elements_ptr(record);
         // GC_STORE_AUDIT(POINTER_FREE): undefined, booleans, null and zero only.
         std::ptr::copy_nonoverlapping(initial.as_ptr(), elements, STREAM_RECORD_SLOT_COUNT);
+        crate::gc::layout_mark_unknown(record.cast());
     }
     if alias {
         store(

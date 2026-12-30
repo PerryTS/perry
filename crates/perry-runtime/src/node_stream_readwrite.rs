@@ -343,6 +343,9 @@ pub(super) fn should_defer_initial_data_emit(stream: f64) -> bool {
 }
 
 fn readable_state_sync_cleared(stream: f64) -> bool {
+    if super::state_record::state_has_no_sync(stream) {
+        return false;
+    }
     let Some(obj) = object_ptr_from_value(stream) else {
         return false;
     };
@@ -382,7 +385,7 @@ pub(super) fn buffer_pending_readable_chunk(stream: f64, chunk: f64) {
     let chunk = scope.root_nanbox_f64(chunk);
     let pending = ensure_hidden_array(stream.get_nanbox_f64(), hidden_readable_pending_key());
     let arr = raw_ptr_from_value(pending) as *mut crate::array::ArrayHeader;
-    let arr = crate::array::js_array_push_f64(arr, chunk.get_nanbox_f64());
+    let arr = crate::array::js_array_queue_push(arr, chunk.get_nanbox_f64());
     set_hidden_value(
         stream.get_nanbox_f64(),
         hidden_readable_pending_key(),
@@ -977,7 +980,8 @@ pub(super) fn schedule_readable_from_drain(stream: f64) {
 
 pub(super) fn schedule_readable_end(stream: f64) {
     // Behind the chunk that a loop just took.
-    let next_tick = super::async_iterator::loop_reads(stream);
+    let next_tick = super::async_iterator::loop_reads(stream)
+        || has_truthy_hidden(stream, Slot::LoopReadsBuffer);
     schedule_readable_end_with(stream, next_tick);
 }
 
@@ -1102,19 +1106,6 @@ fn emit_readable_end(stream: f64, explicit_zero_read: bool) {
     }
 }
 
-pub(super) fn push_readable_buffered_chunk(stream: f64, chunk: f64) {
-    let existing = readable_hidden_chunks(stream).unwrap_or_else(|| {
-        let arr = crate::array::js_array_alloc(0);
-        box_pointer(arr as *const u8)
-    });
-    if !is_array_like_value(existing) {
-        return;
-    }
-    let arr = raw_ptr_from_value(existing) as *mut crate::array::ArrayHeader;
-    let arr = crate::array::js_array_push_f64(arr, chunk);
-    set_hidden_value(stream, hidden_chunks_key(), box_pointer(arr as *const u8));
-}
-
 pub(super) fn unshift_readable_buffered_chunk(stream: f64, chunk: f64) {
     let existing = readable_hidden_chunks(stream).unwrap_or_else(|| {
         let arr = crate::array::js_array_alloc(0);
@@ -1136,24 +1127,6 @@ pub(super) fn unshift_pending_readable_chunk(stream: f64, chunk: f64) {
         stream,
         hidden_readable_pending_key(),
         box_pointer(arr as *const u8),
-    );
-}
-
-pub(super) fn clear_readable_buffer(stream: f64) {
-    set_hidden_value(
-        stream,
-        hidden_chunks_key(),
-        box_pointer(crate::array::js_array_alloc(0) as *const u8),
-    );
-    set_hidden_value(stream, hidden_buffered_key(), 0.0);
-    set_hidden_value(stream, StateData::ReadableBuffered, 0.0);
-}
-
-pub(super) fn clear_pending_readable_chunks(stream: f64) {
-    set_hidden_value(
-        stream,
-        hidden_readable_pending_key(),
-        box_pointer(crate::array::js_array_alloc(0) as *const u8),
     );
 }
 
@@ -1536,9 +1509,9 @@ pub(super) fn buffer_writable_write(stream: f64, chunk: f64, enc: f64, len: f64,
     let buffered = buffered_writable_writes(stream.get_nanbox_f64())
         .unwrap_or_else(|| box_pointer(crate::array::js_array_alloc(0) as *const u8));
     let mut arr = raw_ptr_from_value(buffered) as *mut crate::array::ArrayHeader;
-    // `js_array_push_f64` roots its receiver and the value before it can grow.
+    // The push roots its receiver and the value before it can grow.
     for value in &record {
-        arr = crate::array::js_array_push_f64(arr, value.get_nanbox_f64());
+        arr = crate::array::js_array_queue_push(arr, value.get_nanbox_f64());
     }
     set_hidden_value(
         stream.get_nanbox_f64(),
