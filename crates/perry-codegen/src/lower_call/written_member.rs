@@ -5,6 +5,7 @@
 //! in a sequence (`written_node_member_callee`), a global's is a read of its
 //! name (`patched_builtin_call::live_namespace`, `js_global_get_or_throw_unresolved`).
 
+use crate::lower_call::console_promise::SplitCallTail;
 use anyhow::Result;
 use perry_hir::Expr;
 
@@ -208,8 +209,10 @@ pub(super) fn try_lower_written_member_call(
                 args,
                 offset,
                 &[],
-                None,
-                None,
+                SplitCallTail {
+                    optional: None,
+                    continuation: None,
+                },
             )
             .map(Some)
         }

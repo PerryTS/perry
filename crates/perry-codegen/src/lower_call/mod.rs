@@ -52,7 +52,7 @@ mod closure_analysis;
 /// the array path; function-value wrappers keep every declared param.
 #[cfg(test)]
 mod closure_call_arity_tests;
-mod console_promise;
+pub(crate) mod console_promise;
 pub(crate) mod field_read_call;
 pub(crate) mod member_call;
 #[cfg(test)]
@@ -359,6 +359,9 @@ pub(crate) fn lower_operands_rooted<'a>(
     lower_operands_rooted_checked(ctx, first, args, None)
 }
 
+/// Runs on the value of the leading operand before the first argument is evaluated.
+pub(crate) type OperandCheck<'a> = Option<&'a mut dyn FnMut(&mut FnCtx<'_>, &str)>;
+
 /// [`lower_operands_rooted`] with `check` run on the leading operand's value
 /// after it is evaluated and before the first argument is: a receiver whose
 /// member read throws (ToObject of `null`/`undefined`, ECMA-262 13.3.6.1
@@ -368,7 +371,7 @@ pub(crate) fn lower_operands_rooted_checked<'a>(
     ctx: &mut FnCtx<'_>,
     first: &'a Expr,
     args: &'a [Expr],
-    check: Option<&mut dyn FnMut(&mut FnCtx<'_>, &str)>,
+    check: OperandCheck<'_>,
 ) -> Result<(String, Vec<String>, crate::rooting::RootedGroup<'a>)> {
     let mut group = crate::rooting::open_rooted_group(1 + args.len());
     let collects = crate::rooting::any_operand_may_collect(ctx, args.iter());

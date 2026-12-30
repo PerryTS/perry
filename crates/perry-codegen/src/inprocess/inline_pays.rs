@@ -154,20 +154,17 @@ impl Shape {
         }
         loop {
             let mut grew = false;
-            for i in 0..n {
-                if !cold.contains(&i)
-                    && !succ[i].is_empty()
-                    && succ[i].iter().all(|s| cold.contains(s))
-                {
+            for (i, next) in succ.iter().enumerate() {
+                if !cold.contains(&i) && !next.is_empty() && next.iter().all(|s| cold.contains(s)) {
                     cold.insert(i);
                     grew = true;
                 }
             }
             // Entered only from cold blocks.
-            for s in 0..n {
+            for (s, before) in preds.iter().enumerate() {
                 if !cold.contains(&s)
-                    && !preds[s].is_empty()
-                    && preds[s].iter().all(|p| cold.contains(p))
+                    && !before.is_empty()
+                    && before.iter().all(|p| cold.contains(p))
                 {
                     cold.insert(s);
                     grew = true;

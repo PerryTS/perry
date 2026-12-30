@@ -280,6 +280,9 @@ enum Resolved {
 
 mod declared;
 
+/// Export name to the module and function that answer it.
+type ExportFns = FxHashMap<String, Option<(usize, u32)>>;
+
 struct Build<'a> {
     modules: &'a [(String, &'a Module)],
     /// Per module: import/re-export specifier -> the linked module's index.
@@ -304,7 +307,7 @@ struct Build<'a> {
     /// Per module: export name -> what [`Build::export_function`] answers an
     /// importer. The answer rests on declarations only, which are all in place
     /// before the first question.
-    export_fns: RefCell<Vec<FxHashMap<String, Option<(usize, u32)>>>>,
+    export_fns: RefCell<Vec<ExportFns>>,
     class_names: Vec<FxHashMap<&'a str, u32>>,
     global_names: Vec<FxHashMap<&'a str, u32>>,
     global_ids: Vec<FxHashSet<u32>>,

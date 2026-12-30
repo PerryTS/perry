@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::native_value::{BoundedBufferIndex, BoundsProof, BoundsState};
+use crate::stmt::loops::for_loop::generic::ForParts;
 
 /// For-loop lowering: classic init / cond / body / update / exit CFG.
 ///
@@ -390,7 +391,18 @@ fn lower_for_in_region(
             // The split copy: the region is registered while it lowers.
             if region.is_some_and(|t| super::region_loop::is_registered(ctx, t)) {
                 if let Some((id, guard)) = &prepared_counter {
-                    i32_counter::lower_proven(ctx, *id, guard, &[], init, condition, update, body)
+                    i32_counter::lower_proven(
+                        ctx,
+                        *id,
+                        guard,
+                        &[],
+                        ForParts {
+                            init,
+                            condition,
+                            update,
+                            body,
+                        },
+                    )
                 } else if i32_counter::lower(ctx, init, condition, update, body)? {
                     Ok(())
                 } else {
@@ -437,10 +449,12 @@ pub(in crate::stmt) fn lower_for_after_init_with_i32_bound(
 ) -> Result<()> {
     lower_for_after_init_impl(
         ctx,
-        init,
-        condition,
-        update,
-        body,
+        ForParts {
+            init,
+            condition,
+            update,
+            body,
+        },
         label_prefix,
         precomputed_i32_bound,
         true,

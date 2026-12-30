@@ -1610,6 +1610,7 @@ fn typed_feedback_guards_computed_numeric_array_index_hot_path() {
 #[test]
 fn profile_replay_selects_numeric_read_with_guard_fallback_and_deterministic_ir() {
     use perry_codegen::typed_feedback_profile::{ModuleIdentity, Profile, Session};
+    type Case<'a> = (&'a str, fn(&mut Profile));
     let _lock = env_lock();
     let _feedback = EnvVarGuard::set("PERRY_TYPED_FEEDBACK", None);
     let _trace = EnvVarGuard::set("PERRY_TYPED_FEEDBACK_TRACE", None);
@@ -1692,7 +1693,7 @@ fn profile_replay_selects_numeric_read_with_guard_fallback_and_deterministic_ir(
     );
     assert_eq!(decisions, replay2.finish(None).unwrap());
     // Every well-formed mismatch must leave lowering byte-for-byte identical.
-    let cases: &[(&str, fn(&mut Profile))] = &[
+    let cases: &[Case<'_>] = &[
         ("source_hash_mismatch", |p| {
             p.modules[0].identity.source_hash.push('x')
         }),

@@ -53,6 +53,7 @@
 //! holds no call. So the order does not depend on what the runtime's effects
 //! table says about a note or a barrier.
 
+use crate::expr::write_barrier::SlotUpkeep;
 use anyhow::Result;
 
 use crate::types::{DOUBLE, I1, I8, I16, I32, I64};
@@ -209,6 +210,16 @@ fn number_arm_diag(ctx: &FnCtx<'_>, block_prefix: &str, tested: bool) {
     }
 }
 
+/// The lowered operands of a number store.
+#[derive(Clone, Copy)]
+pub(crate) struct NumberStore<'a> {
+    pub(crate) arr_handle: &'a str,
+    pub(crate) element_addr: &'a str,
+    pub(crate) idx_i32: &'a str,
+    pub(crate) old_bits: &'a str,
+    pub(crate) val_double: &'a str,
+}
+
 /// The number-over-number arm of a guarded store (module docs), emitted in
 /// the block that holds the admitted slot: `old_bits` is the word the probe
 /// loaded from `element_addr`, a slot of the live array `arr_handle` below
@@ -217,11 +228,13 @@ fn number_arm_diag(ctx: &FnCtx<'_>, block_prefix: &str, tested: bool) {
 /// pair, with nothing written.
 fn number_arm(
     ctx: &mut FnCtx<'_>,
-    arr_handle: &str,
-    element_addr: &str,
-    idx_i32: &str,
-    old_bits: &str,
-    val_double: &str,
+    NumberStore {
+        arr_handle,
+        element_addr,
+        idx_i32,
+        old_bits,
+        val_double,
+    }: NumberStore<'_>,
     block_prefix: &str,
     merge_label: &str,
 ) -> String {
@@ -274,6 +287,15 @@ fn number_arm(
     number_end
 }
 
+/// What the store has to keep up to date.
+#[derive(Clone, Copy)]
+pub(crate) struct InboundsStoreMode {
+    pub(crate) layout_note_needed: bool,
+    pub(crate) write_barrier_needed: bool,
+    pub(crate) value_is_numeric: bool,
+    pub(crate) append_grow: AppendGrow,
+}
+
 /// Emit the guarded diamond. `fallback` emits the original slow arm (the
 /// runtime call plus whatever bookkeeping it owns) into the block that is
 /// current when it runs.
@@ -286,10 +308,12 @@ pub(super) fn emit_guarded_inbounds_array_store(
     idx_i32: &str,
     val_double: &str,
     block_prefix: &str,
-    layout_note_needed: bool,
-    write_barrier_needed: bool,
-    value_is_numeric: bool,
-    append_grow: AppendGrow,
+    InboundsStoreMode {
+        layout_note_needed,
+        write_barrier_needed,
+        value_is_numeric,
+        append_grow,
+    }: InboundsStoreMode,
     fallback: impl FnOnce(&mut FnCtx<'_>) -> Result<String>,
 ) -> Result<String> {
     emit_guarded_inbounds_array_store_keyed(
@@ -298,10 +322,12 @@ pub(super) fn emit_guarded_inbounds_array_store(
         StoreIndex::I32(idx_i32),
         val_double,
         block_prefix,
-        layout_note_needed,
-        write_barrier_needed,
-        value_is_numeric,
-        append_grow,
+        InboundsStoreMode {
+            layout_note_needed,
+            write_barrier_needed,
+            value_is_numeric,
+            append_grow,
+        },
         fallback,
     )
 }
@@ -375,13 +401,12 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
     index: StoreIndex<'_>,
     val_double: &str,
     block_prefix: &str,
-    layout_note_needed: bool,
-    write_barrier_needed: bool,
-    // The value is statically a Number: the store gets the
-    // number-over-number arm (module docs). The general arm settles the kind
-    // before the store for every value (`emit_array_store_kind_value`).
-    value_is_numeric: bool,
-    append_grow: AppendGrow,
+    InboundsStoreMode {
+        layout_note_needed,
+        write_barrier_needed,
+        value_is_numeric,
+        append_grow,
+    }: InboundsStoreMode,
     fallback: impl FnOnce(&mut FnCtx<'_>) -> Result<String>,
 ) -> Result<String> {
     // An operand may have emitted a throw + unreachable. LlBlock drops
@@ -630,11 +655,13 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
     let number_end = if value_is_numeric && number_arm_enabled() {
         Some(number_arm(
             ctx,
-            &live_handle,
-            &element_addr,
-            idx_i32,
-            &old_bits,
-            val_double,
+            NumberStore {
+                arr_handle: &live_handle,
+                element_addr: &element_addr,
+                idx_i32,
+                old_bits: &old_bits,
+                val_double,
+            },
             block_prefix,
             &merge_label,
         ))
@@ -793,12 +820,14 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
                 blk,
                 &element_ptr,
                 stored,
-                &arr_handle,
-                idx_i32,
-                false,
-                &arr_handle,
-                &element_addr,
-                false,
+                SlotUpkeep {
+                    layout_parent_bits: &arr_handle,
+                    slot_index: idx_i32,
+                    layout_note_needed: false,
+                    barrier_parent_bits: &arr_handle,
+                    slot_addr: &element_addr,
+                    write_barrier_needed: false,
+                },
             );
             let was_hole = blk.icmp_eq(I64, &old_bits, crate::nanbox::TAG_HOLE_I64);
             blk.cond_br(&was_hole, &add_label, &stored_label);

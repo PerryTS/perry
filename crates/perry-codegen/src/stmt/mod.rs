@@ -4,6 +4,7 @@
 //! for a recursive fibonacci function plus `console.log(fibonacci(N))` at
 //! top level. Loops and Date.now land in Phase 2.1.
 
+use crate::expr::record_value::ValueRecord;
 use anyhow::{Result, anyhow, bail};
 use perry_hir::Stmt;
 
@@ -122,12 +123,14 @@ pub(crate) fn record_boxed_slot_js_value_bits(
         Some(local_id),
         consumer,
         &lowered,
-        None,
-        None,
-        None,
-        false,
-        false,
-        vec!["raw_box_pointer_carried_as_i64".to_string()],
+        ValueRecord {
+            bounds_state: None,
+            alias_state: None,
+            materialization_reason: None,
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec!["raw_box_pointer_carried_as_i64".to_string()],
+        },
     );
 }
 

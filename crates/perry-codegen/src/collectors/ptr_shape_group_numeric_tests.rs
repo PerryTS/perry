@@ -8,6 +8,8 @@
 
 use super::*;
 use crate::collectors::PtrShapeLocal;
+use crate::collectors::ptr_shape::ShapeInputs;
+use crate::collectors::ptr_shape::numeric::ConstructionInputs;
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, ClassField, CompareOp, Function, Module, Param, UpdateOp};
 
@@ -310,13 +312,15 @@ fn promote_with_element_fields_and_numeric_params(
     );
     let proof = collect_shape_proven_ptr_locals_and_element_fields(
         stmts,
-        &HashSet::new(),
-        &HashMap::new(),
-        classes,
-        &facts,
-        &HashSet::new(),
-        &els,
-        numeric_param_seeds,
+        ShapeInputs {
+            boxed_vars: &HashSet::new(),
+            module_globals: &HashMap::new(),
+            classes,
+            module_dispatch: &facts,
+            not_bigint_locals: &HashSet::new(),
+            element_facts: &els,
+            numeric_param_seeds,
+        },
     );
     (proof.exact, proof.element_fields)
 }
@@ -825,14 +829,16 @@ fn group_claim_dies_with_the_group() {
 fn numeric_locals_of(stmts: &[Stmt]) -> HashSet<u32> {
     numeric::collect_numeric_by_construction_locals(
         stmts,
-        &HashSet::new(),
-        &HashMap::new(),
-        &HashSet::new(),
-        &HashMap::new(),
-        &HashSet::new(),
-        &HashSet::new(),
-        &HashSet::new(),
-        &HashSet::new(),
+        ConstructionInputs {
+            boxed_vars: &HashSet::new(),
+            module_globals: &HashMap::new(),
+            not_bigint_locals: &HashSet::new(),
+            const_local_inits: &HashMap::new(),
+            numeric_ta_views: &HashSet::new(),
+            shape_members: &HashSet::new(),
+            shape_numeric_fields: &HashSet::new(),
+            written_elsewhere: &HashSet::new(),
+        },
     )
 }
 
@@ -1006,14 +1012,16 @@ fn non_numeric_writes_and_bindings_are_excluded() {
     assert!(
         !numeric::collect_numeric_by_construction_locals(
             &boxed_local,
-            &boxed,
-            &HashMap::new(),
-            &HashSet::new(),
-            &HashMap::new(),
-            &HashSet::new(),
-            &HashSet::new(),
-            &HashSet::new(),
-            &HashSet::new(),
+            ConstructionInputs {
+                boxed_vars: &boxed,
+                module_globals: &HashMap::new(),
+                not_bigint_locals: &HashSet::new(),
+                const_local_inits: &HashMap::new(),
+                numeric_ta_views: &HashSet::new(),
+                shape_members: &HashSet::new(),
+                shape_numeric_fields: &HashSet::new(),
+                written_elsewhere: &HashSet::new()
+            },
         )
         .contains(&7),
         "a boxed local's write set is not this region's to enumerate"
@@ -1046,26 +1054,30 @@ fn update_value_resolves_via_not_bigint() {
     let not_bigint: HashSet<u32> = [20u32].into_iter().collect();
     let with_fact = numeric::collect_numeric_by_construction_locals(
         &store_update_arg(21),
-        &HashSet::new(),
-        &HashMap::new(),
-        &not_bigint,
-        &HashMap::new(),
-        &HashSet::new(),
-        &HashSet::new(),
-        &HashSet::new(),
-        &HashSet::new(),
+        ConstructionInputs {
+            boxed_vars: &HashSet::new(),
+            module_globals: &HashMap::new(),
+            not_bigint_locals: &not_bigint,
+            const_local_inits: &HashMap::new(),
+            numeric_ta_views: &HashSet::new(),
+            shape_members: &HashSet::new(),
+            shape_numeric_fields: &HashSet::new(),
+            written_elsewhere: &HashSet::new(),
+        },
     );
     assert!(with_fact.contains(&21));
     let without_fact = numeric::collect_numeric_by_construction_locals(
         &store_update_arg(22),
-        &HashSet::new(),
-        &HashMap::new(),
-        &HashSet::new(),
-        &HashMap::new(),
-        &HashSet::new(),
-        &HashSet::new(),
-        &HashSet::new(),
-        &HashSet::new(),
+        ConstructionInputs {
+            boxed_vars: &HashSet::new(),
+            module_globals: &HashMap::new(),
+            not_bigint_locals: &HashSet::new(),
+            const_local_inits: &HashMap::new(),
+            numeric_ta_views: &HashSet::new(),
+            shape_members: &HashSet::new(),
+            shape_numeric_fields: &HashSet::new(),
+            written_elsewhere: &HashSet::new(),
+        },
     );
     assert!(
         !without_fact.contains(&22),

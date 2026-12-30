@@ -309,10 +309,12 @@ fn lower_tag_guarded_string_entry(
     let arg_vals = group.reread_all(ctx)?;
     let value = emit_tag_guarded_string_call(
         ctx,
-        object,
-        property,
-        args,
-        call_byte_offset,
+        StringMethodCall {
+            object,
+            property,
+            args,
+            call_byte_offset,
+        },
         &recv,
         &arg_vals,
         patched_before.as_deref(),
@@ -321,13 +323,24 @@ fn lower_tag_guarded_string_entry(
     Ok(value)
 }
 
+/// The call as the program wrote it.
+#[derive(Clone, Copy)]
+pub(crate) struct StringMethodCall<'a> {
+    pub(crate) object: &'a Expr,
+    pub(crate) property: &'a str,
+    pub(crate) args: &'a [Expr],
+    pub(crate) call_byte_offset: u32,
+}
+
 /// The two arms of [`lower_tag_guarded_string_entry`] on evaluated operands.
 pub(crate) fn emit_tag_guarded_string_call(
     ctx: &mut FnCtx<'_>,
-    object: &Expr,
-    property: &str,
-    args: &[Expr],
-    call_byte_offset: u32,
+    StringMethodCall {
+        object,
+        property,
+        args,
+        call_byte_offset,
+    }: StringMethodCall<'_>,
     recv: &str,
     arg_vals: &[String],
     patched_before: Option<&str>,

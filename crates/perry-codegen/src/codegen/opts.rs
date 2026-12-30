@@ -229,6 +229,16 @@ impl ExportReceiver {
     }
 }
 
+/// Translations, key count, locale count, locale codes, default locale, currencies.
+pub type I18nTable = (
+    Vec<String>,
+    usize,
+    usize,
+    Vec<String>,
+    usize,
+    Vec<(String, String)>,
+);
+
 /// Options controlling code generation for a single module.
 #[derive(Debug, Clone, Default)]
 pub struct CompileOptions {
@@ -521,16 +531,7 @@ pub struct CompileOptions {
     /// in the `compile_module` rayon worker is a cheap reference bump
     /// instead of duplicating the (potentially large) `Vec<String>` of
     /// every translated string.
-    pub i18n_table: Option<
-        std::sync::Arc<(
-            Vec<String>,
-            usize,
-            usize,
-            Vec<String>,
-            usize,
-            Vec<(String, String)>,
-        )>,
-    >,
+    pub i18n_table: Option<std::sync::Arc<I18nTable>>,
 
     /// When true, emit LLVM `reassoc` per-instruction fast-math flags on
     /// every f64 op. Off by default — Perry produces bit-exact output

@@ -11,6 +11,7 @@
 //! the calls they replace decide, and the slow arm is the ordinary lowering
 //! on the evaluated operands, so a wrong annotation changes no answer.
 
+use crate::lower_call::property_get::StringMethodCall;
 use anyhow::Result;
 use perry_hir::Expr;
 
@@ -216,7 +217,16 @@ fn try_range(
     } else {
         let enclosing = ctx.strings.replace_pending_callee_text(callee_text.clone());
         let value = crate::lower_call::property_get::emit_tag_guarded_string_call(
-            ctx, object, property, args, 0, &recv, &values, pre_read,
+            ctx,
+            StringMethodCall {
+                object,
+                property,
+                args,
+                call_byte_offset: 0,
+            },
+            &recv,
+            &values,
+            pre_read,
         );
         ctx.strings.replace_pending_callee_text(enclosing);
         value?

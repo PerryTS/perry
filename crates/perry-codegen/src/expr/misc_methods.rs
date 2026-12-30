@@ -4,6 +4,7 @@
 //! Pure mechanical move — match arm bodies are verbatim copies, called from
 //! `lower_expr`'s outer dispatch.
 
+use crate::expr::record_value::ValueRecord;
 use anyhow::Result;
 use perry_hir::{Expr, UnaryOp};
 
@@ -954,12 +955,14 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     None,
                     "compiler_private_async_iter_result_set_i1",
                     &raw,
-                    None,
-                    None,
-                    None,
-                    false,
-                    false,
-                    vec!["slot_kind=raw_i1_proven".to_string()],
+                    ValueRecord {
+                        bounds_state: None,
+                        alias_state: None,
+                        materialization_reason: None,
+                        emitted_inbounds: false,
+                        emitted_noalias: false,
+                        notes: vec!["slot_kind=raw_i1_proven".to_string()],
+                    },
                 );
                 Ok(result)
             } else if let Some(raw) = lower_iter_result_i32_payload(ctx, value)? {
@@ -973,12 +976,14 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     None,
                     "compiler_private_async_iter_result_set_i32",
                     &raw,
-                    None,
-                    None,
-                    None,
-                    false,
-                    false,
-                    vec!["slot_kind=raw_i32_proven".to_string()],
+                    ValueRecord {
+                        bounds_state: None,
+                        alias_state: None,
+                        materialization_reason: None,
+                        emitted_inbounds: false,
+                        emitted_noalias: false,
+                        notes: vec!["slot_kind=raw_i32_proven".to_string()],
+                    },
                 );
                 Ok(result)
             } else if expr_produces_canonical_raw_f64(ctx, value) {
@@ -998,12 +1003,14 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     None,
                     "compiler_private_async_iter_result_set_f64",
                     &raw,
-                    None,
-                    None,
-                    None,
-                    false,
-                    false,
-                    vec!["slot_kind=raw_f64_proven".to_string()],
+                    ValueRecord {
+                        bounds_state: None,
+                        alias_state: None,
+                        materialization_reason: None,
+                        emitted_inbounds: false,
+                        emitted_noalias: false,
+                        notes: vec!["slot_kind=raw_f64_proven".to_string()],
+                    },
                 );
                 Ok(result)
             } else {

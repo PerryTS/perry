@@ -4,6 +4,7 @@
 //! Pure mechanical move — match arm bodies are verbatim copies, called from
 //! `lower_expr`'s outer dispatch.
 
+use crate::expr::record_value::ValueRecord;
 use anyhow::Result;
 use perry_hir::{Expr, UnaryOp};
 
@@ -96,12 +97,14 @@ pub(crate) fn lower_bitnot_value(
         None,
         "ordinary_expr_value.bitnot_i32",
         &lowered,
-        None,
-        None,
-        None,
-        false,
-        false,
-        Vec::new(),
+        ValueRecord {
+            bounds_state: None,
+            alias_state: None,
+            materialization_reason: None,
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: Vec::new(),
+        },
     );
     Ok(Some(lowered))
 }

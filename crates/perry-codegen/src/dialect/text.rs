@@ -247,7 +247,7 @@ pub(super) fn split_top_level(s: &str) -> Vec<String> {
             }
             ',' if depth == 0 => {
                 out.push(cur.trim().to_string());
-                cur = String::new();
+                cur.clear();
             }
             _ => cur.push(c),
         }

@@ -44,6 +44,7 @@
 //! Under-approximation is free everywhere: an unjudged/unproven site simply
 //! keeps today's boxed call path.
 
+use crate::collectors::integer_locals::IntegerInputs;
 use std::collections::{HashMap, HashSet};
 
 use perry_hir::{Expr, Module, Param, Stmt};
@@ -1212,22 +1213,22 @@ fn body_integer_locals(
     written_elsewhere: &HashSet<u32>,
 ) -> HashSet<u32> {
     let binding_types = HashMap::new();
-    let numeric_locals = super::collect_numeric_typed_locals(stmts, params, &binding_types);
     let empty = HashSet::new();
     super::integer_locals::collect_integer_locals_with_seeds(
         stmts,
-        &empty,
-        &empty,
-        &empty,
-        &numeric_locals,
-        &empty,
-        &super::not_bigint_locals::NotBigIntFacts::collect(
-            stmts,
-            params,
-            &binding_types,
+        IntegerInputs {
+            flat_const_ids: &empty,
+            clamp_fn_ids: &empty,
+            arg_dependent_clamp_fn_ids: &empty,
+            seed_locals: &empty,
+            not_bigint: &super::not_bigint_locals::NotBigIntFacts::collect(
+                stmts,
+                params,
+                &binding_types,
+                written_elsewhere,
+            ),
             written_elsewhere,
-        ),
-        written_elsewhere,
+        },
     )
 }
 
@@ -1317,10 +1318,8 @@ fn judge_stmt(
         Stmt::Expr(e) | Stmt::Throw(e) => {
             judge_expr(e, env, number_arrays, integer_locals, ready, out)
         }
-        Stmt::Return(opt, _) => {
-            if let Some(e) = opt {
-                judge_expr(e, env, number_arrays, integer_locals, ready, out);
-            }
+        Stmt::Return(Some(e), _) => {
+            judge_expr(e, env, number_arrays, integer_locals, ready, out);
         }
         Stmt::If {
             condition,

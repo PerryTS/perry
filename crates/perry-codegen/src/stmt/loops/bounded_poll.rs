@@ -176,9 +176,9 @@ fn revoke(ctx: &mut FnCtx<'_>, p: &Poll) {
         label: done,
         meta: None,
     });
-    for idx in p.check + 1..p.end {
+    for (idx, block) in blocks.iter_mut().enumerate().take(p.end).skip(p.check + 1) {
         if idx != p.done {
-            let insts = blocks[idx].insts_mut();
+            let insts = block.insts_mut();
             insts.clear();
             insts.push(LlInst::Unreachable);
         }

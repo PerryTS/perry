@@ -4,14 +4,26 @@ use super::*;
 use crate::loop_purity::body_needs_asm_barrier;
 use crate::lower_conditional::lower_test;
 use crate::native_value::{BoundedBufferIndex, BoundsProof, BoundsState, LengthSource};
+use crate::stmt::loops::counter_bound::CountedLoop;
 use crate::types::{DOUBLE, I1, I32};
+
+/// The parts of a `for` statement.
+#[derive(Clone, Copy)]
+pub(crate) struct ForParts<'a> {
+    pub(crate) init: Option<&'a Stmt>,
+    pub(crate) condition: Option<&'a perry_hir::Expr>,
+    pub(crate) update: Option<&'a perry_hir::Expr>,
+    pub(crate) body: &'a [Stmt],
+}
 
 pub(in crate::stmt::loops) fn lower_for_after_init_impl(
     ctx: &mut FnCtx<'_>,
-    init: Option<&Stmt>,
-    condition: Option<&perry_hir::Expr>,
-    update: Option<&perry_hir::Expr>,
-    body: &[Stmt],
+    ForParts {
+        init,
+        condition,
+        update,
+        body,
+    }: ForParts<'_>,
     label_prefix: &str,
     precomputed_i32_bound: Option<(u32, String)>,
     try_dynamic_bound: bool,
@@ -341,11 +353,13 @@ pub(in crate::stmt::loops) fn lower_for_after_init_impl(
             .and_then(|(counter_id, bound_id, op)| {
                 emit_guarded_i32_bound_with_start(
                     ctx,
-                    counter_id,
-                    bound_id,
-                    op,
-                    update,
-                    body,
+                    CountedLoop {
+                        counter_id,
+                        bound_id,
+                        op,
+                        update,
+                        body,
+                    },
                     label_prefix,
                     None,
                     entry_literal_counter(ctx, init, counter_id),

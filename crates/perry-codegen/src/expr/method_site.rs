@@ -147,8 +147,10 @@ pub(crate) fn emit_keyed_method_site(
         recv_box,
         lowered_args,
         &[],
-        &slow_l,
-        &merge_l,
+        CallExits {
+            decline_l: &slow_l,
+            merge_l: &merge_l,
+        },
         &mut results,
     );
     ctx.current_block = slow_idx;
@@ -286,6 +288,13 @@ pub(crate) fn emit_site_key(ctx: &mut FnCtx<'_>, property: &str) -> (String, Str
     (dir, key_bits, hash)
 }
 
+/// Where the call goes on.
+#[derive(Clone, Copy)]
+pub(crate) struct CallExits<'a> {
+    pub(crate) decline_l: &'a str,
+    pub(crate) merge_l: &'a str,
+}
+
 /// Call the function value `value_bits` (`i64`) with `recv_box` as `this`
 /// when it is a live closure that takes `this` as its parameter: a
 /// compile-time candidate body (a static lane's body) directly, any other
@@ -298,8 +307,7 @@ pub(crate) fn emit_function_value_call(
     recv_box: &str,
     lowered_args: &[String],
     lanes: &[crate::codegen::static_constfn::StaticMethodLane],
-    decline_l: &str,
-    merge_l: &str,
+    CallExits { decline_l, merge_l }: CallExits<'_>,
     results: &mut Vec<(String, String)>,
 ) {
     use crate::expr::receiver_range::{RECEIVER_BIAS, RECEIVER_SPAN, emit_field_ptr, emit_handle};
@@ -792,8 +800,10 @@ pub(crate) fn emit_method_site(
             recv_box,
             lowered_args,
             lanes,
-            &slow_l,
-            &merge_l,
+            CallExits {
+                decline_l: &slow_l,
+                merge_l: &merge_l,
+            },
             &mut results,
         );
     }
@@ -978,8 +988,10 @@ pub(crate) fn emit_method_site(
         recv_box,
         lowered_args,
         lanes,
-        &slow_l,
-        &merge_l,
+        CallExits {
+            decline_l: &slow_l,
+            merge_l: &merge_l,
+        },
         &mut results,
     );
 
@@ -1336,6 +1348,13 @@ fn emit_by_name_test(blk: &mut crate::block::LlBlock, bits: &str) -> String {
     )
 }
 
+/// The identities of the site.
+#[derive(Clone, Copy)]
+pub(crate) struct MethodSiteIds<'a> {
+    pub(crate) feedback_site: &'a str,
+    pub(crate) method_id: &'a str,
+}
+
 /// The call half of a split site: `value` is [`SiteLookup::value`] re-read
 /// from its root below the arguments, `recv_box` likewise. A plain function
 /// value is called with the receiver as `this` (a compile-time candidate body
@@ -1348,8 +1367,10 @@ pub(crate) fn emit_method_site_call(
     recv_box: &str,
     value: &str,
     lowered_args: &[String],
-    feedback_site: &str,
-    method_id: &str,
+    MethodSiteIds {
+        feedback_site,
+        method_id,
+    }: MethodSiteIds<'_>,
     args_buffer: impl FnOnce(&mut FnCtx<'_>) -> (String, String),
 ) -> String {
     if is_function_member_key(&lookup.property) {
@@ -1367,8 +1388,10 @@ pub(crate) fn emit_method_site_call(
         recv_box,
         lowered_args,
         &lookup.lanes,
-        &named_l,
-        &merge_l,
+        CallExits {
+            decline_l: &named_l,
+            merge_l: &merge_l,
+        },
         &mut results,
     );
     // Not a plain function value: one runtime call dispatches by name or

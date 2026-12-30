@@ -1,3 +1,5 @@
+use crate::expr::record_value::AccessRecord;
+use crate::expr::record_value::ValueRecord;
 use anyhow::Result;
 
 use perry_hir::{Expr, types::Type};
@@ -93,17 +95,19 @@ pub(crate) fn copy_pod_local(
         Some(destination_id),
         "pod_record_value_copy",
         &lowered,
-        None,
-        None,
-        None,
-        false,
-        false,
-        vec![
-            format!("layout_id={}", source.layout.layout_id),
-            format!("source_local={source_id}"),
-            "assignment_semantics=copy".to_string(),
-            "source_representation=native_or_materialized".to_string(),
-        ],
+        ValueRecord {
+            bounds_state: None,
+            alias_state: None,
+            materialization_reason: None,
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![
+                format!("layout_id={}", source.layout.layout_id),
+                format!("source_local={source_id}"),
+                "assignment_semantics=copy".to_string(),
+                "source_representation=native_or_materialized".to_string(),
+            ],
+        },
     );
     if let Some(record) = ctx.native_rep_records.last_mut() {
         record.pod_layout = Some(source.layout.clone());
@@ -279,13 +283,15 @@ pub(crate) fn materialize_pod_value_copy(ctx: &mut FnCtx<'_>, local_id: u32) -> 
         Some(local_id),
         "pod_record_materialized_value_copy",
         &lowered,
-        None,
-        None,
-        Some(BufferAccessMode::DynamicFallback),
-        Some(MaterializationReason::PodMaterialization),
-        false,
-        false,
-        vec!["value_semantics=copy_at_managed_boundary".to_string()],
+        AccessRecord {
+            bounds_state: None,
+            alias_state: None,
+            access_mode: Some(BufferAccessMode::DynamicFallback),
+            materialization_reason: Some(MaterializationReason::PodMaterialization),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec!["value_semantics=copy_at_managed_boundary".to_string()],
+        },
     );
     Ok(cloned)
 }
@@ -576,15 +582,17 @@ pub(crate) fn load_pod_field_native(
         Some(local_id),
         consumer,
         &lowered,
-        None,
-        None,
-        None,
-        false,
-        false,
-        vec![
-            format!("field={}", field.name),
-            format!("offset={}", field.offset),
-        ],
+        ValueRecord {
+            bounds_state: None,
+            alias_state: None,
+            materialization_reason: None,
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![
+                format!("field={}", field.name),
+                format!("offset={}", field.offset),
+            ],
+        },
     );
     lowered
 }
@@ -607,15 +615,17 @@ pub(crate) fn store_pod_field_native(
         Some(local_id),
         "pod_record_field_store",
         lowered,
-        None,
-        None,
-        None,
-        false,
-        false,
-        vec![
-            format!("field={}", field.name),
-            format!("offset={}", field.offset),
-        ],
+        ValueRecord {
+            bounds_state: None,
+            alias_state: None,
+            materialization_reason: None,
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![
+                format!("field={}", field.name),
+                format!("offset={}", field.offset),
+            ],
+        },
     );
 }
 
@@ -703,13 +713,15 @@ fn materialize_pod_parts(
         Some(local_id),
         "pod_record_materialize_object",
         &materialized,
-        None,
-        None,
-        Some(BufferAccessMode::DynamicFallback),
-        Some(reason),
-        false,
-        false,
-        vec![format!("layout_id={}", layout.layout_id)],
+        AccessRecord {
+            bounds_state: None,
+            alias_state: None,
+            access_mode: Some(BufferAccessMode::DynamicFallback),
+            materialization_reason: Some(reason),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![format!("layout_id={}", layout.layout_id)],
+        },
     );
     let create_end = ctx.current_block_label();
     ctx.block().br(&merge_label);
@@ -890,13 +902,15 @@ fn record_pod_dynamic_fallback(
         local_id,
         consumer,
         &lowered,
-        None,
-        None,
-        Some(BufferAccessMode::DynamicFallback),
-        Some(reason),
-        false,
-        false,
-        notes,
+        AccessRecord {
+            bounds_state: None,
+            alias_state: None,
+            access_mode: Some(BufferAccessMode::DynamicFallback),
+            materialization_reason: Some(reason),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes,
+        },
     );
     if let Some(record) = ctx.native_rep_records.last_mut() {
         record.native_value_state = NativeValueState::DynamicFallback;

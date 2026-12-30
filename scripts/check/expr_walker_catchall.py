@@ -31,6 +31,7 @@ Usage:
 import collections, pathlib, re, subprocess, sys, tempfile
 
 from baseline_path import path_at
+from rust_params import blank_param_braces
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 BASELINE = "scripts/check/baselines/expr_walker_catchall_baseline.txt"
@@ -102,7 +103,7 @@ def body_end(s, b):
 
 def scan_text(text, module=None):
     """Yield (fn_name, line) for each catch-all walker in one file's text."""
-    s = strip(text)
+    s = blank_param_braces(strip(text))
     for test_mod in TEST_MOD.finditer(s):
         end = body_end(s, test_mod.end() - 1)
         s = s[: test_mod.start()] + re.sub(r"[^\n]", " ", s[test_mod.start(): end + 1]) + s[end + 1:]
@@ -252,6 +253,8 @@ fn {name}(e: &Expr, out: &mut Vec<u32>) {{
 
 def self_test():
     fixture = WALKER.format(name="checks", tail="{}")
+    destructured = fixture.replace("fn checks(", "fn checks(S { a }: S, ")
+    assert destructured != fixture and list(scan_text(destructured))
     sibling = fixture.replace("checks(", "crate::other::checks(").replace("fn crate::other::", "fn ")
     assert not list(scan_text(sibling, "crate::here::"))
     assert list(scan_text(sibling, "crate::other::"))

@@ -4,6 +4,27 @@
 //! gate; `use super::*` keeps the parent's private helpers reachable.
 
 use super::*;
+use crate::collectors::hir_facts::RegionFactInputs;
+
+/// The module tables a static method body reads.
+pub(crate) struct StaticMethodTables<'a> {
+    pub(crate) func_names: &'a HashMap<u32, String>,
+    pub(crate) strings: &'a mut StringPool,
+    pub(crate) classes: &'a HashMap<String, &'a perry_hir::Class>,
+    pub(crate) methods: &'a HashMap<(String, String), String>,
+    pub(crate) module_globals: &'a HashMap<u32, String>,
+    pub(crate) module_global_types: &'a HashMap<u32, perry_hir::types::Type>,
+    pub(crate) import_function_prefixes: &'a HashMap<String, String>,
+    pub(crate) enums: &'a crate::EnumTable,
+    pub(crate) static_field_globals: &'a HashMap<(String, String), String>,
+    pub(crate) class_ids: &'a HashMap<String, u32>,
+    pub(crate) func_signatures: &'a HashMap<u32, (usize, bool, bool)>,
+    pub(crate) func_synthetic_arguments: &'a std::collections::HashSet<u32>,
+    pub(crate) module_prefix: &'a str,
+    pub(crate) module_boxed_vars: &'a std::collections::HashSet<u32>,
+    pub(crate) closure_rest_params: &'a HashMap<u32, usize>,
+    pub(crate) cross_module: &'a CrossModuleCtx<'a>,
+}
 
 /// Compile a static class method as a top-level LLVM function with
 /// no `this` parameter. Mostly identical to `compile_function` but
@@ -13,22 +34,24 @@ pub(in crate::codegen) fn compile_static_method(
     llmod: &mut LlModule,
     class: &perry_hir::Class,
     f: &Function,
-    func_names: &HashMap<u32, String>,
-    strings: &mut StringPool,
-    classes: &HashMap<String, &perry_hir::Class>,
-    methods: &HashMap<(String, String), String>,
-    module_globals: &HashMap<u32, String>,
-    module_global_types: &HashMap<u32, perry_hir::types::Type>,
-    import_function_prefixes: &HashMap<String, String>,
-    enums: &crate::EnumTable,
-    static_field_globals: &HashMap<(String, String), String>,
-    class_ids: &HashMap<String, u32>,
-    func_signatures: &HashMap<u32, (usize, bool, bool)>,
-    func_synthetic_arguments: &std::collections::HashSet<u32>,
-    module_prefix: &str,
-    module_boxed_vars: &std::collections::HashSet<u32>,
-    closure_rest_params: &HashMap<u32, usize>,
-    cross_module: &CrossModuleCtx,
+    StaticMethodTables {
+        func_names,
+        strings,
+        classes,
+        methods,
+        module_globals,
+        module_global_types,
+        import_function_prefixes,
+        enums,
+        static_field_globals,
+        class_ids,
+        func_signatures,
+        func_synthetic_arguments,
+        module_prefix,
+        module_boxed_vars,
+        closure_rest_params,
+        cross_module,
+    }: StaticMethodTables<'_>,
     generator_owner: bool,
 ) -> Result<()> {
     let llvm_name = scoped_static_method_name(module_prefix, class.id, &class.name, &f.name);
@@ -213,19 +236,21 @@ pub(in crate::codegen) fn compile_static_method(
     let native_facts = crate::collectors::collect_native_region_fact_graph(
         &f.body,
         &[],
-        &flat_const_ids,
-        &clamp_fn_ids,
-        &cross_module.clamp3_functions,
-        &static_boxed_vars,
-        module_globals,
-        // #6369: declared types of module-scope bindings this body reads through.
-        &local_types,
-        classes,
-        &cross_module.compile_time_constants,
-        &cross_module.module_dispatch,
-        // #9363: a method body reads the same module-scope views.
-        &cross_module.module_global_proven_types,
-        crate::codegen::facts_int32_locals::none(),
+        RegionFactInputs {
+            flat_const_ids: &flat_const_ids,
+            clamp_fn_ids: &clamp_fn_ids,
+            arg_dependent_clamp_fn_ids: &cross_module.clamp3_functions,
+            boxed_vars: &static_boxed_vars,
+            module_globals,
+            // #6369: declared types of module-scope bindings this body reads through.
+            binding_types: &local_types,
+            classes,
+            compile_time_constants: &cross_module.compile_time_constants,
+            module_dispatch: &cross_module.module_dispatch,
+            // #9363: a method body reads the same module-scope views.
+            module_global_proven_types: &cross_module.module_global_proven_types,
+            proven_int32: crate::codegen::facts_int32_locals::none(),
+        },
     );
     crate::codegen::helpers::drop_number_local_root_slots(
         &mut shadow_slot_map,

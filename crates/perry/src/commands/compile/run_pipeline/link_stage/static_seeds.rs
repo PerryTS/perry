@@ -88,14 +88,16 @@ pub(super) fn write_object(
                     &program_static_seeds,
                     program_layout_ordinals,
                     target.as_deref(),
-                    perry_codegen::CompileOptions::image_is_permanent(
-                        &args.output_type,
-                        args.unloadable_image,
-                    ),
-                    program_layouts,
-                    desc_rows,
-                    image,
-                    row_colours.as_ref(),
+                    perry_codegen::stubs::SeedObject {
+                        permanent_image: perry_codegen::CompileOptions::image_is_permanent(
+                            &args.output_type,
+                            args.unloadable_image,
+                        ),
+                        layouts: program_layouts,
+                        desc_rows,
+                        seed_image: image,
+                        row_colours: row_colours.as_ref(),
+                    },
                 )
             },
         )?;

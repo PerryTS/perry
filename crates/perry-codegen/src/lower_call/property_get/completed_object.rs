@@ -1,5 +1,6 @@
 //! A compiler-nominated completed literal layout and declared own callee.
 //! No site state: the complete layout word and the live value prove the call.
+use crate::expr::method_site::MethodSiteIds;
 use crate::expr::receiver_range::{emit_field_ptr, emit_fused_receiver_test, emit_handle};
 use crate::expr::{FnCtx, lower_expr};
 use crate::rooting::{Repr, any_operand_may_collect, open_rooted_group};
@@ -206,8 +207,10 @@ pub(crate) fn try_lower(
         &recv,
         &value,
         &lowered,
-        "0",
-        &method_id,
+        MethodSiteIds {
+            feedback_site: "0",
+            method_id: &method_id,
+        },
         |ctx| {
             if lowered.is_empty() {
                 return ("null".into(), "0".into());

@@ -205,9 +205,8 @@ pub(crate) fn try_lower(
 
             ctx.current_block = cold_idx;
             // Mode 0: the original key, the exact property-key read.
-            let got = super::guarded_array::emit_read_cold(
-                ctx, &arr, "0", &boxed, "0", false, false, None,
-            );
+            let got =
+                super::guarded_array::emit_read_cold(ctx, &arr, "0", &boxed, "0", false, None);
             let miss = {
                 let blk = ctx.block();
                 let got_bits = blk.bitcast_double_to_i64(&got);

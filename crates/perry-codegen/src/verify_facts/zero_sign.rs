@@ -121,10 +121,13 @@ pub(crate) fn witness(ctx: &mut FnCtx<'_>, e: &Expr) {
     }
 }
 
+/// Offset, operation and nesting of a claim.
+type ZeroKey = (u32, u8, u8);
+
 /// The key of a `+`, `-` or `*` site (wpfacts `zero_absorbs::key`, the same
 /// computation): its byte offset, the operator (`+` 0, `-` 1, `*` 2) and the
 /// directly left-nested `Binary`s that start at the same offset.
-fn absorb_key(e: &Expr) -> Option<(u32, u8, u8)> {
+fn absorb_key(e: &Expr) -> Option<ZeroKey> {
     let Expr::Binary {
         op, byte_offset, ..
     } = e
@@ -157,9 +160,11 @@ fn absorb_key(e: &Expr) -> Option<(u32, u8, u8)> {
     Some((*byte_offset, code, nest))
 }
 
+type Absorbs = std::collections::BTreeMap<(String, ZeroKey), bool>;
+
 /// Accounting: every absorb claim of the program's modules, by
 /// `(module, key)`, and whether a check was emitted for it.
-static ABSORBS: std::sync::Mutex<std::collections::BTreeMap<(String, (u32, u8, u8)), bool>> =
+static ABSORBS: std::sync::Mutex<Absorbs> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// Check mode, at the start of a module: register its absorb claims
@@ -191,7 +196,7 @@ pub(crate) fn absorb(ctx: &mut FnCtx<'_>, e: &Expr, l: &str, r: &str) {
 std::thread_local! {
     /// The flagged `+`/`-`/`*` sites being lowered (`enter`), innermost
     /// last: their operand expressions' addresses, key and side mask.
-    static PENDING: std::cell::RefCell<Vec<(usize, usize, (u32, u8, u8), u8)>> =
+    static PENDING: std::cell::RefCell<Vec<(usize, usize, ZeroKey, u8)>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -271,7 +276,7 @@ pub(crate) fn absorb_int(ctx: &mut FnCtx<'_>, e: &Expr, ty: LlvmType, l: &str, r
 
 /// The test of a flagged site `key` (`absorb`): each operand of `mask`
 /// whose double is zero is taken as `-0`, the operation must not give `-0`.
-fn emit_absorb(ctx: &mut FnCtx<'_>, key: (u32, u8, u8), mask: u8, l: &str, r: &str) {
+fn emit_absorb(ctx: &mut FnCtx<'_>, key: ZeroKey, mask: u8, l: &str, r: &str) {
     const NEG_ZERO: &str = "0x8000000000000000";
     let blk = ctx.block();
     let mut zeroed = |v: &str, on: bool| {

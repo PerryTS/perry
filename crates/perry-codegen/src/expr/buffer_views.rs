@@ -1,9 +1,10 @@
+use crate::native_value::rep::BufferViewShape;
 use perry_hir::{Expr, walker::walk_expr_children};
 
 use super::FnCtx;
 use crate::native_value::{
-    AliasState, BoundsState, BufferElem, BufferIndexUnit, BufferViewPointerState, BufferViewSlot,
-    LoweredValue, MaterializationReason, NativeOwnedViewFact,
+    AliasState, BufferIndexUnit, BufferViewPointerState, BufferViewSlot, LoweredValue,
+    MaterializationReason, NativeOwnedViewFact,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -65,17 +66,7 @@ pub(crate) fn record_native_arena_owner_assignment(ctx: &mut FnCtx<'_>, id: u32,
 pub(crate) fn buffer_view_lowered_value(
     data_ptr: &str,
     length: &str,
-    elem: BufferElem,
-    element_width_bytes: u32,
-    index_unit: BufferIndexUnit,
-    view_byte_offset: Option<i64>,
-    length_offset_from_data: i32,
-    bounds: BoundsState,
-    alias: AliasState,
-) -> LoweredValue {
-    LoweredValue::buffer_view(
-        data_ptr,
-        length,
+    BufferViewShape {
         elem,
         element_width_bytes,
         index_unit,
@@ -83,6 +74,20 @@ pub(crate) fn buffer_view_lowered_value(
         length_offset_from_data,
         bounds,
         alias,
+    }: BufferViewShape,
+) -> LoweredValue {
+    LoweredValue::buffer_view(
+        data_ptr,
+        length,
+        BufferViewShape {
+            elem,
+            element_width_bytes,
+            index_unit,
+            view_byte_offset,
+            length_offset_from_data,
+            bounds,
+            alias,
+        },
     )
 }
 
