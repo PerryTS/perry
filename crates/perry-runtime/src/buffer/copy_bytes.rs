@@ -10,12 +10,13 @@ fn optional_index(value: f64, name: &str) -> Option<usize> {
         return None;
     }
     if !crate::fs::validate::is_numeric(js_value) {
-        let message = format!(
-            "The \"{}\" argument must be of type number. Received {}",
-            name,
-            crate::fs::validate::describe_received(value)
+        crate::fs::validate::throw_received_type_error(
+            &format!(
+                "The \"{}\" argument must be of type number. Received ",
+                name
+            ),
+            value,
         );
-        crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
     }
     let number = js_value.as_number();
     if !number.is_finite() || number.fract() != 0.0 {
@@ -38,11 +39,10 @@ fn optional_index(value: f64, name: &str) -> Option<usize> {
 }
 
 fn throw_invalid_view(value: f64) -> ! {
-    let message = format!(
-        "The \"view\" argument must be an instance of TypedArray. Received {}",
-        crate::fs::validate::describe_received(value)
+    crate::fs::validate::throw_received_type_error(
+        "The \"view\" argument must be an instance of TypedArray. Received ",
+        value,
     );
-    crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
 }
 
 fn copy_element_range(

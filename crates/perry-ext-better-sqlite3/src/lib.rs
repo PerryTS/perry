@@ -45,6 +45,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 unsafe extern "C" {
     fn js_object_define_property(object: f64, key: f64, descriptor: f64) -> f64;
     fn js_symbol_well_known_iterator() -> f64;
+    /// A library was loaded that can write the environment itself.
+    fn js_process_note_foreign_code();
     fn js_util_types_is_array_buffer_view(value: f64) -> f64;
     fn js_value_typeof_tag(value: f64) -> u32;
 }

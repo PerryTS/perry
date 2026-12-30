@@ -18,9 +18,13 @@ use crate::types::{DOUBLE, I32};
 /// `array_record_enter` with `clean_headed_arr_ptr` returning the head itself
 /// and `packed_f64_loop_admits_live_array` accepting it. Anything else asks the
 /// runtime, which also answers every case the inline test does not decide.
-pub(super) fn lower(ctx: &mut FnCtx<'_>, value: &str) -> (String, String) {
+/// When unknown code may hold the array of local `source`, the inline test
+/// also admits no own property beyond its elements.
+pub(super) fn lower(ctx: &mut FnCtx<'_>, value: &str, source: u32) -> (String, String) {
     use crate::types::{I1, I16, I64, PTR};
-    let writable = crate::expr::array_iteration_facts(&ctx.wpfacts).to_string();
+    crate::expr::array_iteration::check_walk(ctx, value, Some(source));
+    let asks = crate::expr::array_iteration::walk_asks(&ctx.wpfacts, Some(source));
+    let writable = crate::expr::array_iteration::walk_facts(&ctx.wpfacts, Some(source)).to_string();
     let call = |ctx: &mut FnCtx<'_>| {
         let slot = ctx.func.alloca_entry(DOUBLE);
         let verdict = ctx.block().call(
@@ -91,7 +95,13 @@ pub(super) fn lower(ctx: &mut FnCtx<'_>, value: &str) -> (String, String) {
             &perry_abi::PACKED_F64_LOOP_MAX_CAPACITY.to_string(),
         );
         let sized = blk.and(I1, &fits, &bounded);
-        let admitted = blk.and(I1, &default_chain, &sized);
+        let mut admitted = blk.and(I1, &default_chain, &sized);
+        // `default_chain` is the prototype's half of the question.
+        if asks {
+            let named = crate::expr::array_proto_guard::emit_array_has_named_layout(blk, &handle);
+            let no_own = blk.xor(I1, &named, "true");
+            admitted = blk.and(I1, &admitted, &no_own);
+        }
         blk.cond_br(&admitted, &inline_label, &runtime_label);
     }
 

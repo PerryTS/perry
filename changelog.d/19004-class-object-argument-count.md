@@ -1,0 +1,1 @@
+A class that is declared in a block or function and has no constructor passes every argument on to its parent, also a trailing `undefined` and those after the eighth: `class Q extends Array {} class R extends Q {}` gives `new R(3, undefined).length` 2.

@@ -27,7 +27,7 @@ unsafe fn fixture() -> (f64, f64, f64) {
     let next_slots =
         crate::array::array_elements_ptr(next_shape.keys() as *const crate::array::ArrayHeader);
     assert_eq!(
-        crate::array::js_array_record_needs_iterator(array),
+        crate::array::array_record_needs_iterator(array),
         0,
         "entry fixture must be eligible: proto={:x} addr={addr:x} entries={entries:?} next_builtin={} next_key={:x} atom_key={:x} next_info={:?}",
         obj as usize,
@@ -71,7 +71,7 @@ fn array_record_shape_carrier_survives_growth_and_rejects_wrong_body() {
         .unwrap();
         super::super::shapes::learn_object_constfn_lanes(bag, |_, bits| bits == wrong.to_bits());
         let fresh = js_nanbox_pointer(crate::array::js_array_alloc(0) as i64);
-        assert_eq!(crate::array::js_array_record_needs_iterator(fresh), 1);
+        assert_eq!(crate::array::array_record_needs_iterator(fresh), 1);
         crate::object::own_override::as_builtin_definition(|| {
             crate::symbol::js_object_set_symbol_property(proto, sym, original)
         });
@@ -96,6 +96,7 @@ fn array_record_absent_close_proof_revokes() {
         let key = crate::string::intern_ascii_literal(b"return");
         super::super::js_object_set_field_by_name(fake, key, 1.0);
         chain_to(fake, shared);
+        crate::array::note_array_iteration_write();
         ARRAY_ITERATOR_PROTOTYPE_PTR.store(fake as i64, Ordering::Release);
         assert!(!array_record_close_is_absent());
         build_iterator_prototypes();
@@ -113,7 +114,7 @@ fn array_record_alias_guard_reads_the_live_shape() {
         crate::object::own_override::as_builtin_definition(|| {
             crate::symbol::js_object_set_symbol_property(js_nanbox_pointer(grown as i64), sym, 33.0)
         });
-        assert_eq!(crate::array::js_array_record_needs_iterator(array), 1);
+        assert_eq!(crate::array::array_record_needs_iterator(array), 1);
     }
 }
 
@@ -129,7 +130,7 @@ fn array_record_other_members_keep_the_array_representation() {
         crate::object::own_override::as_builtin_definition(|| {
             crate::symbol::js_object_set_symbol_property(array, symbol, 99.0)
         });
-        assert_eq!(crate::array::js_array_record_needs_iterator(array), 0);
+        assert_eq!(crate::array::array_record_needs_iterator(array), 0);
     }
 }
 
@@ -145,7 +146,7 @@ fn array_record_own_shape_guard() {
                 f64::from_bits(crate::value::TAG_UNDEFINED),
             )
         });
-        assert_eq!(crate::array::js_array_record_needs_iterator(array), 1);
+        assert_eq!(crate::array::array_record_needs_iterator(array), 1);
     }
 }
 
@@ -162,7 +163,7 @@ fn array_record_prototype_member_guard() {
                 f64::from_bits(crate::value::TAG_UNDEFINED),
             )
         });
-        assert_eq!(crate::array::js_array_record_needs_iterator(array), 1);
+        assert_eq!(crate::array::array_record_needs_iterator(array), 1);
         crate::object::own_override::as_builtin_definition(|| {
             crate::symbol::js_object_set_symbol_property(proto, sym, original)
         });
@@ -185,7 +186,7 @@ fn array_record_next_accessor_shape_guard() {
                 f64::from_bits(crate::value::TAG_UNDEFINED),
             )
         });
-        assert_eq!(crate::array::js_array_record_needs_iterator(array), 1);
+        assert_eq!(crate::array::array_record_needs_iterator(array), 1);
     }
 }
 
@@ -209,7 +210,7 @@ fn array_record_next_constfn_body_guard() {
                 .constfn_info(0)
                 .is_some()
         );
-        assert_eq!(crate::array::js_array_record_needs_iterator(array), 1);
+        assert_eq!(crate::array::array_record_needs_iterator(array), 1);
     }
 }
 
@@ -222,7 +223,7 @@ fn array_record_next_shape_guard() {
         crate::object::own_override::as_builtin_definition(|| {
             super::super::js_object_set_field(proto, 0, JSValue::undefined())
         });
-        assert_eq!(crate::array::js_array_record_needs_iterator(array), 1);
+        assert_eq!(crate::array::array_record_needs_iterator(array), 1);
     }
 }
 
@@ -245,7 +246,7 @@ fn array_record_rejects_other_brands_and_custom_prototype() {
     unsafe {
         let _stable = crate::gc::GcSuppressScope::new();
         let (array, _, _) = fixture();
-        assert_eq!(crate::array::js_array_record_needs_iterator(42.0), 1);
+        assert_eq!(crate::array::array_record_needs_iterator(42.0), 1);
         let text = crate::string::js_string_from_bytes(b"[1]".as_ptr(), 3);
         let lazy = crate::json_tape::with_built_tape(b"[1]", |tape| {
             crate::json_tape::alloc_lazy_array(tape, 0, 1, text)
@@ -256,7 +257,7 @@ fn array_record_rejects_other_brands_and_custom_prototype() {
         // the intrinsic one, so the counted record admits it unforced.
         crate::object::prototype_chain::test_swap_array_static_proto_recorded(false);
         assert_eq!(
-            crate::array::js_array_record_needs_iterator(js_nanbox_pointer(lazy as i64)),
+            crate::array::array_record_needs_iterator(js_nanbox_pointer(lazy as i64)),
             0,
             "a lazy array takes the counted record; its read policy materializes"
         );
@@ -265,11 +266,11 @@ fn array_record_rejects_other_brands_and_custom_prototype() {
             "eligibility must not materialize another representation"
         );
         let obj = js_nanbox_pointer(js_object_alloc(0, 0) as i64);
-        assert_eq!(crate::array::js_array_record_needs_iterator(obj), 1);
+        assert_eq!(crate::array::array_record_needs_iterator(obj), 1);
         crate::object::own_override::as_builtin_definition(|| {
             crate::object::js_object_set_prototype_of(array, obj)
         });
-        assert_eq!(crate::array::js_array_record_needs_iterator(array), 1);
+        assert_eq!(crate::array::array_record_needs_iterator(array), 1);
     }
 }
 
@@ -348,9 +349,10 @@ fn array_record_next_member_identity_guard() {
                 .constfn_info(0)
                 .is_some()
         );
+        crate::array::note_array_iteration_write();
         ARRAY_ITERATOR_PROTOTYPE_PTR.store(proto as i64, Ordering::Release);
         assert!(!array_record_next_is_builtin());
-        assert_eq!(crate::array::js_array_record_needs_iterator(array), 1);
+        assert_eq!(crate::array::array_record_needs_iterator(array), 1);
     }
 }
 
@@ -394,7 +396,7 @@ fn array_record_prototype_symbol_identity_guard() {
             original.to_bits(),
             "the unrelated member must carry the genuine values body"
         );
-        assert_eq!(crate::array::js_array_record_needs_iterator(array), 1);
+        assert_eq!(crate::array::array_record_needs_iterator(array), 1);
         crate::object::own_override::as_builtin_definition(|| {
             crate::symbol::js_object_set_symbol_property(proto, sym, original)
         });
@@ -404,7 +406,7 @@ fn array_record_prototype_symbol_identity_guard() {
             }),
             1
         );
-        assert_eq!(crate::array::js_array_record_needs_iterator(array), 0);
+        assert_eq!(crate::array::array_record_needs_iterator(array), 0);
     }
 }
 
@@ -474,7 +476,7 @@ fn array_record_image_next_key_survives_intern_collision() {
         .bits();
         assert_eq!(old_key, image_key);
         assert_eq!(new_key, image_key);
-        assert_eq!(crate::array::js_array_record_needs_iterator(array), 0);
+        assert_eq!(crate::array::array_record_needs_iterator(array), 0);
     }
 }
 
@@ -485,7 +487,7 @@ fn array_record_bootstrap_entry_has_current_shape_facts() {
         // without relearning facts after setup. It catches a vacuous fast path.
         let _ = crate::object::builtin_prototype_value("Array");
         let a = js_nanbox_pointer(crate::array::js_array_alloc(0) as i64);
-        assert_eq!(crate::array::js_array_record_needs_iterator(a), 0);
+        assert_eq!(crate::array::array_record_needs_iterator(a), 0);
         assert_eq!(crate::array::js_array_record_literal_needs_iterator(1), 0);
     }
 }
@@ -504,11 +506,11 @@ fn array_record_entry_repairs_only_its_private_source() {
         );
         assert_eq!(crate::value::js_nanbox_get_pointer(record), live as i64);
         assert_ne!(record.to_bits(), alias.to_bits());
-        assert_eq!(crate::array::js_array_record_needs_iterator(record), 0);
+        assert_eq!(crate::array::array_record_needs_iterator(record), 0);
         crate::object::own_override::as_builtin_definition(|| {
             crate::symbol::js_object_set_symbol_property(record, symbol, 33.0)
         });
-        assert_eq!(crate::array::js_array_record_needs_iterator(record), 1);
+        assert_eq!(crate::array::array_record_needs_iterator(record), 1);
         assert_eq!(crate::array::js_array_record_enter(42.0, &mut record, 1), 1);
         assert_eq!(record, 42.0);
     }
@@ -722,7 +724,7 @@ fn array_record_slot_semantics_after_iteration_member_store() {
             crate::symbol::js_object_set_symbol_property(proto, sym, wrong)
         });
         assert_eq!(
-            crate::array::js_array_record_needs_iterator(array),
+            crate::array::array_record_needs_iterator(array),
             1,
             "a store over the @@iterator lane moves the bag's ShapeId"
         );
@@ -749,7 +751,7 @@ fn array_record_slot_semantics_after_next_store() {
             super::super::js_object_set_field(proto, 0, super::super::js_object_get_field(other, 0))
         });
         assert_eq!(
-            crate::array::js_array_record_needs_iterator(array),
+            crate::array::array_record_needs_iterator(array),
             1,
             "a store over the next lane moves the owner's ShapeId"
         );
@@ -779,7 +781,7 @@ fn array_record_slot_semantics_after_next_accessor() {
             )
         });
         assert_eq!(
-            crate::array::js_array_record_needs_iterator(array),
+            crate::array::array_record_needs_iterator(array),
             1,
             "an accessor next moves the owner's ShapeId"
         );
@@ -804,7 +806,7 @@ fn array_record_slot_semantics_after_iteration_member_delete() {
             super::super::shaped_symbols::delete(addr, symbol)
         });
         assert_eq!(
-            crate::array::js_array_record_needs_iterator(array),
+            crate::array::array_record_needs_iterator(array),
             1,
             "deleting @@iterator moves the bag's ShapeId"
         );
@@ -828,7 +830,7 @@ fn array_record_dictionary_next_keeps_generic_iteration() {
         let next = ARRAY_ITERATOR_PROTOTYPE_PTR.load(Ordering::Acquire) as *mut ObjectHeader;
         assert!(super::super::overflow::establish_order(next));
         assert_eq!(
-            crate::array::js_array_record_needs_iterator(array),
+            crate::array::array_record_needs_iterator(array),
             0,
             "overflow storage does not change the actual builtin next"
         );
@@ -836,12 +838,12 @@ fn array_record_dictionary_next_keeps_generic_iteration() {
         crate::object::own_override::as_builtin_definition(|| {
             super::super::js_object_set_field(next, 0, JSValue::number(3.0))
         });
-        assert_eq!(crate::array::js_array_record_needs_iterator(array), 1);
+        assert_eq!(crate::array::array_record_needs_iterator(array), 1);
         crate::object::own_override::as_builtin_definition(|| {
             super::super::js_object_set_field(next, 0, original)
         });
         assert_eq!(
-            crate::array::js_array_record_needs_iterator(array),
+            crate::array::array_record_needs_iterator(array),
             0,
             "restoring next restores intrinsic iteration"
         );
@@ -899,7 +901,7 @@ fn array_record_slot_restoration_rechecks_iterator_and_next_without_a_site_word(
             )
         });
         for _ in 0..2 {
-            assert_eq!(crate::array::js_array_record_needs_iterator(array), 1);
+            assert_eq!(crate::array::array_record_needs_iterator(array), 1);
         }
         crate::object::own_override::as_builtin_definition(|| {
             crate::symbol::js_object_set_symbol_property(proto, sym, original)
@@ -909,13 +911,13 @@ fn array_record_slot_restoration_rechecks_iterator_and_next_without_a_site_word(
         ) as usize)
         .unwrap();
         super::super::shapes::learn_object_constfn_lanes(bag, |_, bits| bits == original.to_bits());
-        assert_eq!(crate::array::js_array_record_needs_iterator(array), 0);
+        assert_eq!(crate::array::array_record_needs_iterator(array), 0);
         let other = MAP_ITERATOR_PROTOTYPE_PTR.load(Ordering::Acquire) as *const ObjectHeader;
         crate::object::own_override::as_builtin_definition(|| {
             super::super::js_object_set_field(next, 0, super::super::js_object_get_field(other, 0))
         });
         for _ in 0..2 {
-            assert_eq!(crate::array::js_array_record_needs_iterator(array), 1);
+            assert_eq!(crate::array::array_record_needs_iterator(array), 1);
         }
         crate::object::own_override::as_builtin_definition(|| {
             super::super::js_object_set_field(next, 0, original_next)
@@ -923,6 +925,6 @@ fn array_record_slot_restoration_rechecks_iterator_and_next_without_a_site_word(
         super::super::shapes::learn_object_constfn_lanes(next, |_, bits| {
             bits == original_next.bits()
         });
-        assert_eq!(crate::array::js_array_record_needs_iterator(array), 0);
+        assert_eq!(crate::array::array_record_needs_iterator(array), 0);
     }
 }

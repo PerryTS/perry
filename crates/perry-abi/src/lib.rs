@@ -1391,6 +1391,11 @@ pub const ITERATOR_KIND_VALUES: i32 = 0;
 pub const ITERATOR_KIND_KEYS: i32 = 1;
 pub const ITERATOR_KIND_ENTRIES: i32 = 2;
 
+/// Beside the array-iteration facts (bits 0..2) a walk's entry is handed:
+/// unknown code may hold the array, so the array itself must show that it has
+/// no own `@@iterator` and its birth prototype.
+pub const ITERATION_ARRAY_MAY_BE_HELD: u32 = 8;
+
 /// Operand bits of `js_array_record_stack_enter`: ask for the packed-f64
 /// admission of an array, or for the kind of a built-in iterator.
 pub const RECORD_ENTER_COUNTED: u32 = 1;

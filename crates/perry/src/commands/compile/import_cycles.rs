@@ -53,8 +53,7 @@ struct Edges {
 
 impl ImportGraph {
     pub(super) fn collect(ctx: &CompilationContext) -> Self {
-        let mut graph = Self::default();
-        for (path, module) in &ctx.native_modules {
+        let modules = ctx.module_pool.read(&ctx.native_modules, |path, module| {
             let mut edges = Edges::default();
             for import in &module.imports {
                 match import_target(ctx, import) {
@@ -87,12 +86,14 @@ impl ImportGraph {
             }
             // The support module's loader serves the wrapped modules'
             // `require`, and is theirs (`loader_sites`).
-            if ctx.cjs_support_path.as_ref() != Some(path) {
+            if ctx.cjs_support_path.as_deref() != Some(path) {
                 edges.loader = super::loader_sites::visible_loader(module);
             }
-            graph.modules.insert(path.clone(), edges);
+            (path.to_path_buf(), edges)
+        });
+        Self {
+            modules: modules.into_iter().collect(),
         }
-        graph
     }
 
     /// The modules that show a loader, and which.

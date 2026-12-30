@@ -970,7 +970,7 @@ fn a_walked_source_crosses_its_entry_call_in_a_home_that_is_emptied() {
     ]);
     let call = "call i32 @js_array_record_needs_iterator(double ";
     let at = ll.find(call).expect("the entry call");
-    let value = ll[at + call.len()..].split(')').next().unwrap();
+    let value = ll[at + call.len()..].split(',').next().unwrap();
     let published = format!("store volatile double {value}, ptr ");
     let home_at = ll[..at].rfind(&published).expect("the source's home") + published.len();
     let home = ll[home_at..].lines().next().unwrap().to_string();

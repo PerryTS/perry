@@ -117,10 +117,12 @@ pub(crate) enum Txt {
 type Part = Result<Txt, (u128, Txt)>;
 
 /// The inputs of one `Model::m3_products` beside the two sets: may the
-/// right operand be any other text, and its parts with their `gated`.
+/// right operand be any other text, its parts with their `gated`, and may
+/// two constants give their concatenation (rule R-SUM-CONST-PART).
 #[derive(PartialEq, Eq)]
 struct SumRight {
     open: bool,
+    exact: bool,
     parts: Option<Arc<[Part]>>,
     gated: bool,
 }
@@ -450,6 +452,27 @@ impl StrSetIndex {
 /// (`solve_fixpoint`), so a key that names one is a spelled name, as the
 /// keys a program writes are (`Model::spelled_atoms`).
 pub(crate) const NUMBER_KEY_NAMES: [&str; 3] = ["NaN", "Infinity", "-Infinity"];
+
+/// Rule R-KEY-UNION: the keys the entries of one string set name. A computed
+/// key is one of the set's Strings (ECMA-262 7.1.19: a String key is itself),
+/// so a read, store or call under it is one under each of `keys`, all with
+/// one destination or value.
+///
+/// A constant is its own name. The solver entries (`p*`, `*s`, `X s`, `*c*`)
+/// are one shape, which admits a name when one of them does: what the
+/// operation does under the union is what it does under every entry, since
+/// each lookup asks a shape only which names it may spell
+/// (`Model::key_may_name`, `shapes_meet`). An operation that keeps no names
+/// apart for one entry covers there what the others name too.
+#[derive(Default)]
+pub(crate) struct EntryKeys {
+    /// The constants, then the union of the solver entries.
+    pub(crate) keys: Vec<Key>,
+    /// An entry may spell any key.
+    pub(crate) any: bool,
+}
+
+pub(crate) type EntryKeysRef = Arc<EntryKeys>;
 
 impl Model {
     /// The interned set of `atoms` (sorted, distinct).
@@ -1318,7 +1341,7 @@ impl Model {
     /// names and the elements, never every member of the chain. A reader
     /// that has no numeric part of its own (`define_shaped_key`) checks
     /// the Number bits itself.
-    pub(crate) fn key_entry_shapes(&mut self, n: NodeId) -> Option<Vec<(Atom, KeyShapeId)>> {
+    pub(crate) fn key_entry_shapes(&mut self, n: NodeId) -> Option<EntryKeysRef> {
         let node = &self.nodes[n as usize];
         let mut named = prim::STR | prim::BOOL | prim::NULL | prim::UNDEF;
         if !self.mixed_key_sabotage {
@@ -1335,21 +1358,45 @@ impl Model {
         if node.prim & prim::STR == 0 || node.prim & !named != 0 || objs || node.strs < STRS_SET0 {
             return None;
         }
+        let strs = node.strs;
+        Some(self.strs_keys(strs)).filter(|k| !k.any)
+    }
+
+    /// The keys the entries of string set `strs` name (`EntryKeys`), built
+    /// once per set.
+    pub(crate) fn strs_keys(&mut self, strs: StrSet) -> EntryKeysRef {
+        let id = strs & !STRS_RUN;
+        if let Some(keys) = self.strs_keys.get(&id) {
+            return keys.clone();
+        }
+        let mut out = EntryKeys::default();
+        let mut shapes = Vec::new();
         // R-SUBSTR-SPAN: a key names each member itself (listed).
-        let atoms = self.flat_atoms(node.strs);
-        let mut out = Vec::with_capacity(atoms.len());
-        for a in atoms {
+        for a in self.flat_atoms(id) {
             // Rule NUM-CONST-KEY: a program constant names itself (7.1.19),
             // also one that spells a Number key ("1", "1e1"), for which
             // `key_shape` keeps no shape (`may_be_numeric`): only a solver
             // spelling (`atom_is_mark`) is read by its shape, and one with
             // no shape is any key.
+            if !self.atom_is_mark(a) {
+                out.keys.push(Key::Named(a));
+                continue;
+            }
             match self.entry_key_shape(a) {
-                0 if self.atom_is_mark(a) => return None,
-                s => out.push((a, s)),
+                0 => out.any = true,
+                s => shapes.push(s),
             }
         }
-        Some(out)
+        self.charge_step(shapes.len() as u64);
+        if self.key_union_sabotage == 1 {
+            out.keys.extend(shapes.drain(..).map(Key::Any));
+        } else if self.key_union_sabotage == 2 && shapes.len() > 1 {
+            shapes.pop();
+        }
+        out.keys.extend(self.union_shapes(shapes).map(Key::Any));
+        let out = EntryKeysRef::new(out);
+        self.strs_keys.insert(id, out.clone());
+        out
     }
 
     /// Rule STORE-ENTRY (with M3, K7, EXCL-KEY, M4; ECMA-262 7.1.19: a
@@ -1426,34 +1473,13 @@ impl Model {
                 return None;
             }
             let atoms = self.str_atoms(x.strs);
-            let literal_atom = |a: &Atom| {
-                self.str_literals.contains_key(a)
-                    || NAMED_TEXTS.contains(&self.atoms[*a as usize].as_str())
-            };
-            let literal = |t: &str| {
-                self.atom_index
-                    .get(t)
-                    .is_some_and(|a| self.str_literals.contains_key(a))
-                    || NAMED_TEXTS.contains(&t)
-            };
-            // R-SUBSTR-SPAN: a span holds two members or more; each member
-            // is tested as its atom was (the first that is no literal
-            // ends the test), and listed once.
+            // R-SUBSTR-SPAN: a member is listed once.
             let spans: Vec<_> = if class & SET_SPAN != 0 {
                 atoms.iter().filter_map(|&a| self.atom_span(a)).collect()
             } else {
                 Vec::new()
             };
-            if bounded
-                && x.strs & STRS_RUN != 0
-                && (atoms.len() > 1 || !spans.is_empty())
-                && !(atoms
-                    .iter()
-                    .all(|a| self.atom_span(*a).is_some() || literal_atom(a))
-                    && spans
-                        .iter()
-                        .all(|sp| sp.windows().all(|(f, t)| literal(self.span_text(sp, f, t)))))
-            {
+            if bounded && self.run_texts(x.strs) {
                 return None;
             }
             if spans.is_empty() {
@@ -1489,6 +1515,44 @@ impl Model {
             }
         }
         Some(out)
+    }
+
+    /// Rule M5b's bound: a rule made `set` (`STRS_RUN`), and it holds
+    /// several constants of which one is neither a program literal's text
+    /// nor one of the four names. A sum that takes its own results as an
+    /// operand meets such a set after two rounds at most (its first text
+    /// and the longer one), so it composes none of them again.
+    fn run_texts(&self, set: StrSet) -> bool {
+        if set < STRS_SET0 || set & STRS_RUN == 0 {
+            return false;
+        }
+        let literal = |t: &str| {
+            self.atom_index
+                .get(t)
+                .is_some_and(|a| self.str_literals.contains_key(a))
+                || NAMED_TEXTS.contains(&t)
+        };
+        let (mut texts, mut literals) = (0usize, true);
+        for &a in self.str_atoms(set) {
+            if let Some(sp) = self.atom_span(a) {
+                // R-SUBSTR-SPAN: two members or more, each tested as an
+                // atom of its own.
+                texts += 2;
+                literals = literals
+                    && sp
+                        .windows()
+                        .all(|(f, t)| literal(self.span_text(&sp, f, t)));
+            } else if !self.atom_is_mark(a) {
+                texts += 1;
+                literals = literals
+                    && (self.str_literals.contains_key(&a)
+                        || NAMED_TEXTS.contains(&self.atoms[a as usize].as_str()));
+            }
+            if texts > 1 && !literals {
+                return true;
+            }
+        }
+        false
     }
 
     /// The String constants of `texts` as one set (`None`: one is a
@@ -1637,7 +1701,7 @@ impl Model {
         {
             return (s, false);
         }
-        let m3 = self.plus_strs_m3(l, r);
+        let m3 = self.plus_strs_m3(l, r, nested);
         if m3.0 != STRS_TOP {
             return m3;
         }
@@ -1841,7 +1905,7 @@ impl Model {
     /// The probes of `t` for ToString, or (`for_key`, rule R-KEY-OBJECT)
     /// the three [[Get]]s ToPropertyKey makes (`OBJKEY_PROBE` in the
     /// probe's position).
-    fn objtag_probe_of(&mut self, t: Tok, for_key: bool) {
+    pub(super) fn objtag_probe_of(&mut self, t: Tok, for_key: bool) {
         let fresh = match for_key {
             true => self.objkey_probed.insert(t),
             false => self.objtag_probed.insert(t),
@@ -1849,9 +1913,11 @@ impl Model {
         if !fresh {
             return;
         }
+        let func = matches!(self.toks[t as usize], TokKind::Func(..));
         let recv = self.node_l("objtag-recv");
         for (i, k) in OBJECT_TAG_KEYS.into_iter().enumerate() {
-            if for_key && k == "valueOf" {
+            // A function's text reads no @@toStringTag (R-DEFKEY-CONV).
+            if for_key && (k == "valueOf" || func && k == crate::model::WK_TO_STRING_TAG) {
                 continue;
             }
             let i = match for_key {
@@ -1860,6 +1926,15 @@ impl Model {
             };
             let key = Key::Named(self.atom(k));
             let dst = self.node_l("objtag-read");
+            if for_key && func && k == "toString" {
+                let own = self.node_l("objkey-own-tostring");
+                let key = crate::model::OBJKEY_PROBE | crate::model::OWN_TO_STRING_PROBE;
+                self.cons(own, Cons::ObjTagProbe { t, key });
+                let a = self.atom(k);
+                for f in [self.field_r(t, a), self.field_any(t)] {
+                    self.edge(f, own);
+                }
+            }
             self.cons(dst, Cons::ObjTagProbe { t, key: i as u8 });
             self.cons(
                 recv,
@@ -2145,7 +2220,7 @@ impl Model {
         n
     }
 
-    fn plus_strs_m3(&mut self, l: NodeId, r: NodeId) -> (StrSet, bool) {
+    fn plus_strs_m3(&mut self, l: NodeId, r: NodeId, nested: [bool; 2]) -> (StrSet, bool) {
         let (ln, rn) = (&self.nodes[l as usize], &self.nodes[r as usize]);
         let (lp, lt, ls) = (ln.prim, !ln.pts.is_empty(), ln.strs);
         let (rp, rt, rs) = (rn.prim, !rn.pts.is_empty(), rn.strs);
@@ -2164,6 +2239,11 @@ impl Model {
         }
         // May the right operand be a text its set does not name?
         let open = rp & !prim::STR != 0 || rt || rs == STRS_TOP || rs < STRS_SET0;
+        // Rule R-SUM-CONST-PART's bound, rule M5b's as in PLUS-NAMED: a
+        // direct child sum's texts descend one expression tree, any other
+        // operand may be on a path back from this sum.
+        let exact = (nested[0] || !self.run_texts(ls))
+            && (nested[1] || rp & prim::STR == 0 || !self.run_texts(rs));
         let (rs, ls) = (self.flat_strs(rs), self.flat_strs(ls));
         // Rule PREFIX-AND-FREE, ECMA-262 13.15.3: ToString(r) as
         // concatenation parts (`excl_parts`; `None` when one may be any
@@ -2177,6 +2257,7 @@ impl Model {
         let atoms = self.str_atoms(ls).len() + self.str_atoms(rs).len();
         let right = SumRight {
             open,
+            exact: exact && self.sum_const_sabotage != Some("sumconst"),
             parts: rparts,
             gated: rgated,
         };
@@ -2339,7 +2420,14 @@ impl Model {
             // `c X s` per exclusion entry, each keeping what that part
             // excludes. A prefix entry `c t` or `c` would lose it (`'' +
             // '.'` is `.`, and `. + r` must still exclude what r excludes).
-            // Both read back as exclusion entries (`atom_excl` folds `c`
+            // Rule R-SUM-CONST-PART, 13.15.3 step 1.d: `c` and a constant
+            // part `t` give `c t` alone (the entry `c X t` reads back with
+            // `c` folded into its head, so a text around the seam, the dot
+            // of `name + '.' + path`, is lost). Only while neither operand
+            // holds this sum's own results (`SumRight::exact`): those keep
+            // the entry, so no constant grows. A `c t` that is a solver
+            // spelling keeps the entry too (`str_const_atom`).
+            // Both entries read back as exclusion entries (`atom_excl` folds `c`
             // into the head) and keep `c` as their prefix (`atom_prefix`:
             // a key that begins with `c` names only the keys of glob `c*`,
             // `entry_key_shape`); with `c` empty `X t`. On the left they are
@@ -2349,6 +2437,16 @@ impl Model {
             if let (false, Some(ps)) = (trunc, rparts) {
                 gated |= rgated;
                 for &b in ps {
+                    let ctext = self.txt(c);
+                    if let (true, false, Ok(t)) = (right.exact, ctext.is_empty(), b) {
+                        let k = format!("{ctext}{}", self.txt(t));
+                        if let Some(at) = self.str_const_atom(&k) {
+                            if self.sum_const_sabotage != Some("sumconst-drop") {
+                                out.push(at);
+                            }
+                            continue;
+                        }
+                    }
                     let ctext = self.txt(c);
                     let (k, empty) = match b {
                         Ok(t) if !ctext.is_empty() => (pfx_excl_key(ctext, !0, self.txt(t)), false),

@@ -170,7 +170,7 @@ pub extern "C" fn js_child_process_spawn_background(
             }
         }
 
-        match command.spawn() {
+        match super::default_signals::spawn(&mut command) {
             Ok(child) => {
                 let pid = child.id() as f64;
                 let handle_id = NEXT_HANDLE_ID.fetch_add(1, Ordering::SeqCst);
@@ -232,7 +232,7 @@ pub fn spawn_detached_command(cmd: &str, args: &[&str], cwd: Option<&str>) -> Op
         command.creation_flags(0x00000008 | 0x00000200);
     }
 
-    match command.spawn() {
+    match super::default_signals::spawn(&mut command) {
         Ok(child) => {
             let pid = child.id();
             // Drop the Child handle without wait() — the OS reaps it.

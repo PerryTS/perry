@@ -745,7 +745,7 @@ impl<'s> InitIteration<'s> {
         let source = scope.root_nanbox_f64(value);
         let method = scope.root_nanbox_f64(method);
         // The array proof can materialize an intrinsic, which allocates.
-        if unsafe { crate::array::js_array_record_needs_iterator(value) } == 0 {
+        if unsafe { crate::array::array_record_needs_iterator(value) } == 0 {
             return Some(Self {
                 source,
                 next: None,

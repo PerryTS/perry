@@ -234,10 +234,14 @@ pub(super) unsafe fn with_hash_update_bytes<R>(
         })
         .expect("a string has bytes")
     } else {
-        perry_runtime::buffer::bytes::no_gc(|scope| {
-            perry_runtime::buffer::bytes::bytes(data, scope).map(consume)
+        use perry_runtime::buffer::bytes::{NotBytes, bytes, no_gc};
+        no_gc(|scope| match bytes(data, scope) {
+            Ok(bytes) => Ok(consume(bytes)),
+            // A view that lost its memory has no bytes to add.
+            Err(NotBytes::Detached) => Ok(consume(&[])),
+            Err(_) => Err(()),
         })
-        .unwrap_or_else(|_| super::util::throw_not_bytes(data, "data"))
+        .unwrap_or_else(|()| super::util::throw_not_bytes(data, "data"))
     }
 }
 

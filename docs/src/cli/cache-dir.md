@@ -35,5 +35,9 @@ cache.
   nothing that the analysis reads has changed. If you change code, Perry analyses the program again.
 - The store of LLVM and analysis results holds at most 2 GiB for each target.
   `PERRY_UNIT_CACHE_MAX_MB` changes that.
+- Perry keeps the digests of its own runtime libraries, and the names that a link needs from them,
+  for all projects in the user's cache folder (`PERRY_LIB_CACHE_DIR` changes that). It reads a
+  library again when the file has changed in any way, and always with `--no-cache`. `perry cache
+  clean` does not delete them.
 - The directory also has `audit.json`, the list of [functions that each package
   calls](security.md#sbom), and `assets.json`, the list of [embedded files](embedding.md).

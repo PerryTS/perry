@@ -732,6 +732,7 @@ pub(crate) unsafe fn dlopen_value(path_arg: f64, table_arg: f64) -> f64 {
         );
     };
 
+    crate::process::note_foreign_code();
     let handle = match open_library(Some(&path)) {
         Ok(h) => h,
         Err(msg) => throw_dlopen_failed(&path, &msg),
@@ -1094,6 +1095,7 @@ pub(crate) unsafe fn node_dlopen_value(path_arg: f64, definitions_arg: f64) -> f
             "ERR_INVALID_ARG_TYPE",
         );
     };
+    crate::process::note_foreign_code();
     let handle = match open_library(path.as_deref()) {
         Ok(handle) => handle,
         Err(message) => throw_dlopen_failed(label, &message),

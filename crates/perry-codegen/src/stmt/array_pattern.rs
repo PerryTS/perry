@@ -366,7 +366,9 @@ pub(super) fn try_lower(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) -> Result<Option<us
         pulls.filter_map(|(i, pull)| Some((i, pull, pull.read?)))
     };
     let positions: Vec<usize> = reads().map(|(i, ..)| i).collect();
+    let asks = crate::expr::array_iteration::walk_asks(&ctx.wpfacts, Some(p.source));
     let proven = crate::expr::index_get::proven_array::in_floor_rep(ctx, &Expr::LocalGet(p.source))
+        .filter(|_| !asks)
         .filter(|rep| rep.floor as usize >= p.pulls.len());
     let numbers = proven.is_some_and(|rep| rep.elem != crate::codegen::FactsElemRep::Boxed);
     let tests_defaults = !numbers && p.pulls.iter().any(runs_code);
@@ -406,9 +408,14 @@ pub(super) fn try_lower(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) -> Result<Option<us
         (entry_label, words, read_idx)
     });
     let mut elements: Vec<String> = match (proven, &unread) {
-        (None, Some(unread)) => {
-            crate::expr::emit_dense_prefix_elements(ctx, &source, p.pulls.len(), &positions, unread)
-        }
+        (None, Some(unread)) => crate::expr::emit_dense_prefix_elements(
+            ctx,
+            &source,
+            asks,
+            p.pulls.len(),
+            &positions,
+            unread,
+        ),
         (Some(rep), _) => positions
             .iter()
             .map(|at| {

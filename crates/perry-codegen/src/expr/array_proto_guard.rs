@@ -131,6 +131,20 @@ pub(crate) fn emit_array_has_named_layout(blk: &mut LlBlock, arr_addr: &str) -> 
     blk.icmp_ne(crate::types::I64, &named, "0")
 }
 
+/// Emit the i1 "the live `GC_TYPE_ARRAY` head at the i64 `arr_addr` finds the
+/// `@@iterator` of its birth prototype": it owns no property beyond its
+/// elements and nothing replaced its prototype.
+pub(crate) fn emit_array_iterates_as_born(blk: &mut LlBlock, arr_addr: &str) -> String {
+    let reserved_addr = blk.sub(crate::types::I64, arr_addr, "6");
+    let reserved_ptr = blk.inttoptr(crate::types::I64, &reserved_addr);
+    let reserved = blk.load(I16, &reserved_ptr);
+    let custom = blk.and(I16, &reserved, GC_ARRAY_CUSTOM_PROTO_I16);
+    let birth_proto = blk.icmp_eq(I16, &custom, "0");
+    let named = emit_array_has_named_layout(blk, arr_addr);
+    let no_own = blk.xor(I1, &named, "true");
+    blk.and(I1, &birth_proto, &no_own)
+}
+
 /// `PERRY_ARRAY_METHOD_TIERS=0` (`off`, `false`) keeps the by-name Array
 /// method tiers that run the builtin without resolving the method on the
 /// receiver, as before this switch existed:

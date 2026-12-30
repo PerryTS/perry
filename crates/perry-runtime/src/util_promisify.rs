@@ -82,11 +82,10 @@ fn validate_original_function(fn_value: f64) {
     if is_callable_closure(fn_value) {
         return;
     }
-    let message = format!(
-        "The \"original\" argument must be of type function. Received {}",
-        crate::fs::validate::describe_received(fn_value)
+    crate::fs::validate::throw_received_type_error(
+        "The \"original\" argument must be of type function. Received ",
+        fn_value,
     );
-    crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
 }
 
 fn throw_plain_type_error(message: &str) -> ! {

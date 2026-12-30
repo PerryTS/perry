@@ -797,23 +797,6 @@ pub(in crate::builtins) fn ns_method_inner(
             }
             ret_prim(m, call, prim::BOOL);
         }
-        // Only a call with a spread argument (`object_statics::value_call`
-        // models every other). Neither reads the this value (ECMA-262
-        // 20.1.2.2, 20.1.2.23, 28.1.13): it is given to no one.
-        (BuiltinNs::Object, "create") => unknown_method_at(
-            m,
-            call,
-            "argument of builtin Object.create",
-            Some(0),
-            Recv::Ignored,
-        ),
-        (BuiltinNs::Object | BuiltinNs::Reflect, "setPrototypeOf") => unknown_method_at(
-            m,
-            call,
-            &format!("argument of builtin {ns:?}.setPrototypeOf"),
-            Some(1),
-            Recv::Ignored,
-        ),
         (BuiltinNs::Object, "getPrototypeOf") | (BuiltinNs::Reflect, "getPrototypeOf") => {
             if let Some(o) = arg(m, call, 0) {
                 let ret = m.calls[call as usize].ret;

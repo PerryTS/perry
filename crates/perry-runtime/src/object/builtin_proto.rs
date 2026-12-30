@@ -879,6 +879,10 @@ unsafe fn note_sealed_write(
             note_namespace_image(obj, meta, mutation);
         }
     }
+    // The unit tests write the members as definitions.
+    if (!definition || cfg!(test)) && reaches_array_iteration(family, mutation) {
+        crate::array::note_array_iteration_write();
+    }
     // The realm families; a host family (`Buffer`) is sealed as a runtime
     // prototype (`seal_built_host_intrinsic`).
     if family < BuiltinProto::REALM_INTRINSICS {
@@ -914,6 +918,30 @@ unsafe fn note_sealed_write(
             _ => None,
         };
         super::builtin_namespace::note_write(obj as *mut ObjectHeader, family, field, site);
+    }
+}
+
+/// Can `mutation` of the prototype of `family` change what iterating an array
+/// reads? Any write of `%Object.prototype%`, `%IteratorPrototype%` and
+/// `%ArrayIteratorPrototype%` counts; of `%Array.prototype%` only one that
+/// can reach `[Symbol.iterator]`, so a polyfill does not.
+unsafe fn reaches_array_iteration(family: usize, mutation: Mutation<'_>) -> bool {
+    if family != BuiltinProto::Array as usize {
+        return family == BuiltinProto::Object as usize
+            || family == ITERATOR_FAMILY
+            || family == ARRAY_ITERATOR_FAMILY;
+    }
+    match mutation {
+        Mutation::Replace(slot) => {
+            slot == super::runtime_layouts::ARRAY_PROTOTYPE_ITERATOR_SLOT as usize
+        }
+        Mutation::Delete(key) | Mutation::Redefine(key) => key_text(key).starts_with("[Symbol("),
+        Mutation::Relink => true,
+        // An added key is not `[Symbol.iterator]`, which the image has; the
+        // rest report a change whose own funnel already named it.
+        Mutation::Add(_) | Mutation::Restructure | Mutation::Stamp(_) | Mutation::Publication => {
+            false
+        }
     }
 }
 

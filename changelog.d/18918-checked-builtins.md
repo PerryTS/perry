@@ -1,0 +1,1 @@
+- Checked mode (`PERRY_VERIFY_FACTS=1`) now also checks direct calls of built-in functions, and the `length` of global functions is read instead of assumed.

@@ -825,6 +825,10 @@ pub(super) fn compile_module_entry(
             if !crate::expr::proto_key_guard::allowed() {
                 blk.call_void("js_proto_key_guard_arm", &[]);
             }
+            // The native libraries linked in can write the environment.
+            if !cross_module.ffi_signatures.is_empty() {
+                blk.call_void("js_process_note_foreign_code", &[]);
+            }
             if crate::function::program_growing_strings_off() {
                 blk.call_void("js_growing_strings_off", &[]);
             }

@@ -183,10 +183,12 @@ fn cp_exec_launch(
     let kinds = [CpStdio::Pipe, CpStdio::Pipe, CpStdio::Pipe];
     let launch = cp_apply_live_stdio(&mut command, &kinds)
         .map_err(|error| (error, Vec::new()))
-        .and_then(|pipes| match command.spawn() {
-            Ok(child) => Ok((child, pipes)),
-            Err(error) => Err((error, pipes)),
-        });
+        .and_then(
+            |pipes| match super::super::default_signals::spawn(&mut command) {
+                Ok(child) => Ok((child, pipes)),
+                Err(error) => Err((error, pipes)),
+            },
+        );
     match launch {
         Ok((child, parents)) => {
             let sockets = cp_attach_pipe_sockets(&scope, cp.get_nanbox_f64(), &kinds, parents);
@@ -286,7 +288,7 @@ fn cp_exec_launch(
     #[cfg(not(windows))]
     let launch =
         crate::agent_state::spawn::refuse_unclaimed_self(&command.get_program().to_string_lossy())
-            .and_then(|()| command.spawn());
+            .and_then(|()| super::super::default_signals::spawn(&mut command));
     #[cfg(windows)]
     let launch = super::super::windows_child::spawn(
         &mut command,

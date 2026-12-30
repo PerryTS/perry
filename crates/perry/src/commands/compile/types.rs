@@ -593,6 +593,8 @@ pub struct CompilationContext {
     pub(crate) macro_import_stack: Vec<PathBuf>,
     /// Native TypeScript modules to compile
     pub native_modules: perry_hir::ModuleMap,
+    /// The worker threads the passes over `native_modules` run on.
+    pub(crate) module_pool: super::module_pool::ModulePool,
     /// Files that start with `"use native"`, for `native_files`.
     pub(crate) native_files: super::native_files::NativeFiles,
     pub(crate) reexport_pruner: super::collect_modules::reexport_prune::ReexportPruner,
@@ -1514,6 +1516,7 @@ impl CompilationContext {
     pub fn new(project_root: PathBuf) -> Self {
         Self {
             native_modules: Default::default(),
+            module_pool: Default::default(),
             native_files: Default::default(),
             has_build_time_execution: false,
             analysis_out_of_memory: false,

@@ -346,11 +346,10 @@ fn uv_internal() -> &'static [(i32, &'static str, &'static str)] {
 }
 
 fn throw_invalid_err_type(value: f64) -> ! {
-    let message = format!(
-        "The \"err\" argument must be of type number. Received {}",
-        crate::fs::validate::describe_received(value)
-    );
-    crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
+    crate::fs::validate::throw_received_type_error(
+        "The \"err\" argument must be of type number. Received ",
+        value,
+    )
 }
 
 fn throw_err_out_of_range(n: f64) -> ! {

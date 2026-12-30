@@ -12,6 +12,7 @@ mod accessor_lookup;
 mod accessors;
 mod copy;
 mod define;
+mod define_key;
 mod forin_copy;
 pub(crate) mod idx_self;
 mod index_copy;

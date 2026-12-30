@@ -2,7 +2,8 @@
 """Delete the variants in target/perry-dev that the newest builds did not use.
 
     scripts/build/dev_prune.py          # before a build: keeps what the last three used
-    scripts/build/dev_prune.py clean    # after a build: keeps what that one used
+    scripts/build/dev_prune.py clean    # after a build: keeps what that one used,
+                                        # without the incremental cache
 
 A crate built with other features, dependencies or flags is another unit, and Cargo never
 deletes the old one. It does touch the fingerprint of every unit that a build uses
@@ -139,7 +140,10 @@ def prune(root, clean=False, now=None):
             for name in (".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"):
                 held.enter_context(lock(out / name))
         except OSError:
-            print("dev_prune: another build uses target/perry-dev; nothing deleted", file=sys.stderr)
+            message = "dev_prune: another build uses target/perry-dev; nothing deleted"
+            if clean:
+                sys.exit(message)
+            print(message, file=sys.stderr)
             return None, 0
         starts = [float(line) for line in log.read_text().split()] if log.exists() else []
         if clean:
@@ -154,9 +158,8 @@ def prune(root, clean=False, now=None):
         old = old_variants(out, oldest)
         if clean:
             old += [path for path in real_dirs(root) if path.name == "target-instr"]
-            if (out / ".no-incremental").exists():
-                old = [path for path in old if path.parent.name != "incremental"]
-                old += [path for path in real_dirs(out) if path.name == "incremental"]
+            old = [path for path in old if path.parent.name != "incremental"]
+            old += [path for path in real_dirs(out) if path.name == "incremental"]
         if not old and not trash.exists():
             return None, 0
         trash.mkdir(exist_ok=True)

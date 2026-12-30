@@ -296,6 +296,8 @@ pub(crate) unsafe extern "C" fn js_bun_sqlite_database_load_extension(
 /// `sqlite3_load_extension`, throwing node's `ERR_LOAD_SQLITE_EXTENSION`.
 pub(crate) unsafe fn sqlite_load_extension_or_throw(db: *mut ffi::sqlite3, path: &CStr) {
     let mut error_message = std::ptr::null_mut();
+    // The library can write the environment itself.
+    perry_runtime::process::js_process_note_foreign_code();
     let rc = ffi::sqlite3_load_extension(db, path.as_ptr(), std::ptr::null(), &mut error_message);
     if rc == ffi::SQLITE_OK {
         return;

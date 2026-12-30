@@ -6,7 +6,7 @@
 
 use super::gc_scan::{TimerRootScanState, consume_timer_root_work};
 use super::ref_states::ScheduledTimerId;
-use super::{CallbackTimerKind, call_timer_callback, next_timer_id, record_timer_ref_state};
+use super::{CallbackTimerKind, call_mock_timer_callback, next_timer_id, record_timer_ref_state};
 use std::cell::RefCell;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -14,10 +14,12 @@ pub const MOCK_TIMERS_API_DATE: u32 = 1 << 0;
 pub const MOCK_TIMERS_API_SET_TIMEOUT: u32 = 1 << 1;
 pub const MOCK_TIMERS_API_SET_INTERVAL: u32 = 1 << 2;
 pub const MOCK_TIMERS_API_SET_IMMEDIATE: u32 = 1 << 3;
+pub const MOCK_TIMERS_API_ABORT_SIGNAL_TIMEOUT: u32 = 1 << 4;
 pub const MOCK_TIMERS_ALL_APIS: u32 = MOCK_TIMERS_API_DATE
     | MOCK_TIMERS_API_SET_TIMEOUT
     | MOCK_TIMERS_API_SET_INTERVAL
-    | MOCK_TIMERS_API_SET_IMMEDIATE;
+    | MOCK_TIMERS_API_SET_IMMEDIATE
+    | MOCK_TIMERS_API_ABORT_SIGNAL_TIMEOUT;
 
 struct MockCallbackTimer {
     id: i64,
@@ -170,6 +172,21 @@ pub(super) fn schedule_mock_callback_timer(
         CallbackTimerKind::Timeout => MOCK_TIMERS_API_SET_TIMEOUT,
         CallbackTimerKind::Immediate => MOCK_TIMERS_API_SET_IMMEDIATE,
     };
+    schedule_mock_callback(api, callback, delay, args, kind)
+}
+
+pub(super) fn schedule_mock_abort_timeout(callback: i64, delay: u64) -> Option<i64> {
+    let api = MOCK_TIMERS_API_ABORT_SIGNAL_TIMEOUT;
+    schedule_mock_callback(api, callback, delay, Vec::new(), CallbackTimerKind::Timeout)
+}
+
+fn schedule_mock_callback(
+    api: u32,
+    callback: i64,
+    delay: u64,
+    args: Vec<f64>,
+    kind: CallbackTimerKind,
+) -> Option<i64> {
     let now_ms = mocked_now_ms(api)?;
     let scope = crate::gc::RuntimeHandleScope::new();
     let callback_handle =
@@ -274,7 +291,6 @@ pub(super) fn mock_timers_advance_to(target_ms: f64) {
                 let timer = &mut state.intervals[idx];
                 timer.next_ms = due_ms + timer.interval_ms.max(1) as f64;
                 Some((
-                    timer.id,
                     timer.callback,
                     timer.args.clone(),
                     timer.context.clone(),
@@ -291,7 +307,6 @@ pub(super) fn mock_timers_advance_to(target_ms: f64) {
                 // other timers while it is still dispatching.
                 let timer = state.callbacks.remove(idx);
                 Some((
-                    timer.id,
                     timer.callback,
                     timer.args,
                     timer.context,
@@ -299,10 +314,10 @@ pub(super) fn mock_timers_advance_to(target_ms: f64) {
                 ))
             }
         });
-        let Some((id, callback, args, context, _pin)) = action else {
+        let Some((callback, args, context, _pin)) = action else {
             return;
         };
-        call_timer_callback(id, callback, &args, &context);
+        call_mock_timer_callback(callback, &args, &context);
         // `_pin` (the one-shot case's `ScheduledTimerId`, moved out of the
         // popped queue entry above) stays alive across that call and only
         // retires the id here, after the callback has returned.

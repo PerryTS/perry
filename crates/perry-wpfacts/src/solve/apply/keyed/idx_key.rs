@@ -59,11 +59,7 @@ impl Model {
                 if index_needs_general_key(toks, prim) {
                     match self.key_entry_shapes(n) {
                         Some(entries) => {
-                            for (a, s) in entries {
-                                let key = match self.atom_is_mark(a) {
-                                    true => Key::Any(s),
-                                    false => Key::Named(a),
-                                };
+                            for &key in &entries.keys {
                                 self.with_b(|m| builtins::prim_load(m, recv, key, dst));
                             }
                         }
@@ -167,17 +163,16 @@ impl Model {
                 }
                 match named.then(|| self.key_entry_shapes(n)).flatten() {
                     Some(entries) => {
-                        for (a, s) in entries {
-                            if self.idx_atom_done.insert((n, obj, dst, a)) {
-                                let key = match self.atom_is_mark(a) {
-                                    true => Key::Any(s),
+                        for &entry in &entries.keys {
+                            if self.idx_atom_done.insert((n, obj, dst, entry)) {
+                                let key = match entry {
                                     // Rule NUM-CONST-KEY: on an array-like
                                     // receiver (an Array 10.4.2, arguments,
                                     // a typed array 10.4.5, a builtin with
                                     // internal entries) a constant that
                                     // spells a Number key reads as that
                                     // Number does: the element read.
-                                    false
+                                    Key::Named(a)
                                         if self.is_array_like(obj)
                                             && crate::solve::numeric_key(
                                                 &self.atoms[a as usize],
@@ -187,7 +182,7 @@ impl Model {
                                     }
                                     // An ordinary object's "1" is its named
                                     // property "1" (10.1.8.1 OrdinaryGet).
-                                    false => Key::Named(a),
+                                    _ => entry,
                                 };
                                 self.load_from(origin, obj, key, dst);
                                 // P-PROTOKEY: a reflective own name of a
@@ -202,7 +197,7 @@ impl Model {
                                     && self.key_may_name_str(key, "prototype")
                                 {
                                     let a = self.atom("prototype");
-                                    if self.idx_atom_done.insert((n, obj, dst, a)) {
+                                    if self.idx_atom_done.insert((n, obj, dst, Key::Named(a))) {
                                         self.load_from(origin, obj, Key::Named(a), dst);
                                     }
                                 }
@@ -217,7 +212,7 @@ impl Model {
                         if let Some(atoms) = sym_ids {
                             // Rule SYM-ID: each known Symbol's named read.
                             for a in atoms {
-                                if self.idx_atom_done.insert((n, obj, dst, a)) {
+                                if self.idx_atom_done.insert((n, obj, dst, Key::Named(a))) {
                                     self.load_from(origin, obj, Key::Named(a), dst);
                                 }
                             }
@@ -262,7 +257,7 @@ impl Model {
                             && self.strs_can_spell(self.nodes[n as usize].strs, "prototype")
                         {
                             let a = self.atom("prototype");
-                            if self.idx_atom_done.insert((n, obj, dst, a)) {
+                            if self.idx_atom_done.insert((n, obj, dst, Key::Named(a))) {
                                 self.load_from(origin, obj, Key::Named(a), dst);
                             }
                         }
@@ -486,7 +481,7 @@ impl Model {
                             TOP => self.with_native(call, |m, call| {
                                 builtins::prim_method(m, recv_prim, Key::Named(a), call)
                             }),
-                            _ if self.idx_atom_done.insert((n, obj, call, a)) => {
+                            _ if self.idx_atom_done.insert((n, obj, call, Key::Named(a))) => {
                                 self.method_on(obj, Key::Named(a), call)
                             }
                             _ => {}
@@ -522,18 +517,17 @@ impl Model {
                 };
                 match entries {
                     Some(entries) => {
-                        for (a, s) in entries {
-                            let key = match self.atom_is_mark(a) {
-                                true => Key::Any(s),
-                                false
+                        for &entry in &entries.keys {
+                            let key = match entry {
+                                Key::Named(a)
                                     if self.is_array_like(obj)
                                         && crate::solve::numeric_key(&self.atoms[a as usize]) =>
                                 {
                                     Key::Any(shape)
                                 }
-                                false => Key::Named(a),
+                                _ => entry,
                             };
-                            if self.idx_call_atom_done.insert((n, obj, call, a)) {
+                            if self.idx_call_atom_done.insert((n, obj, call, entry)) {
                                 self.method_on(obj, key, call);
                             }
                         }

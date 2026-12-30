@@ -1,0 +1,1 @@
+A read of `process.env.X` keeps its string until the environment changes, for about 89 % fewer instructions per read. Loading native code at run time (an addon, a plugin, `bun:ffi`, a SQLite extension) ends this for the program, because such code can write the environment itself.
