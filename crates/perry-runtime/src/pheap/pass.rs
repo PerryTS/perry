@@ -179,6 +179,13 @@ impl EdgeFacts {
         }
     }
 
+    /// The marker is given the shape row of `header`, a cell that will not be
+    /// scanned (`gc::mark::leaf_objects`).
+    #[cold]
+    pub unsafe fn give_row(&self, header: usize) {
+        super::cmark::follow_row(&mut (*self.heap).cm, header);
+    }
+
     /// Does this young collection start a marking cycle or run inside one? The
     /// cells it scans then owe the marker what `cmark::young_scanned` hands over.
     #[inline(always)]

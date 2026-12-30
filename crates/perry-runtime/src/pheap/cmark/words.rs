@@ -62,10 +62,14 @@ pub const SAB_OLDROWNOTE: u32 = 1 << 26;
 pub const SAB_NOLEAFHOLDER: u32 = 1 << 27;
 /// `nostartahead`: the start is asked for after the young collection only.
 pub const SAB_NOSTARTAHEAD: u32 = 1 << 28;
+/// `fullroom`: a cycle takes as many births as there are old bytes.
+pub const SAB_FULLROOM: u32 = 1 << 29;
+/// `nobirthsweep`: a large birth takes new pages beside the unswept ones.
+pub const SAB_NOBIRTHSWEEP: u32 = 1 << 30;
 
 /// The marker's `PHEAP_SABOTAGE` words. `scan::SABOTAGE_WORDS` lists them too:
 /// a word that is not there ends the process.
-pub const WORDS: [(&str, u32); 30] = [
+pub const WORDS: [(&str, u32); 32] = [
     ("nostart", SAB_NOSTART),
     ("noyoungsnap", SAB_NOYOUNGSNAP),
     ("nobornmark", SAB_NOBORNMARK),
@@ -96,4 +100,6 @@ pub const WORDS: [(&str, u32); 30] = [
     ("oldrownote", SAB_OLDROWNOTE),
     ("noleafholder", SAB_NOLEAFHOLDER),
     ("nostartahead", SAB_NOSTARTAHEAD),
+    ("fullroom", SAB_FULLROOM),
+    ("nobirthsweep", SAB_NOBIRTHSWEEP),
 ];

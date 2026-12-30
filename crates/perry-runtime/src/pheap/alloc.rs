@@ -304,7 +304,7 @@ fn refill_slow(id: usize) {
                 *st = EMPTY;
             }
             if h.sweeping() && h.mode == super::Mode::Idle {
-                super::sweep::on_refill(h);
+                super::sweep::on_birth(h, 1);
             }
             let pg = pick_page(h, id);
             // An empty run at the page start: nothing to record, nothing to bump.

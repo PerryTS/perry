@@ -12,11 +12,13 @@
 //!   as at any old cell. A dead one named by a stale stack word is a leaf;
 //! - no cycle starts (`cmark::request_start`), so `fmark` has one meaning.
 //!
-//! Who sweeps: a refill that needs a page sweeps one page first, so at least
-//! as many pages are swept as handed out. Pages whose dead cells owe a finalize
-//! hook are swept at the end of a young collection, where hooks run today, as
-//! many as that collection passed itself. A full collection sweeps the rest
-//! before it begins.
+//! Who sweeps: a birth that needs pages sweeps `sweep_rate` pages for each of
+//! them first, so the sweep is over when as many bytes were handed out as the
+//! cycle had room for ([`finish_end`]). Pages whose dead cells owe a finalize
+//! hook are swept where hooks run: at a point that may collect ([`pay`], what
+//! large and external births owe) and at the end of a young collection, as many
+//! as that collection passed itself. A full collection sweeps the rest before it
+//! begins.
 
 use super::classes::PAGE;
 use super::large::{
@@ -220,10 +222,12 @@ fn pages(h: &mut Heap, mut n: usize, mut hook: Option<Hook<'_>>) {
     }
 }
 
-/// A refill needs a page.
+/// A birth needs `n` pages. The pages with hooks wait for a point where hooks
+/// run: a large birth owes for them ([`owe`]), a refill leads to a young
+/// collection ([`after_young`]).
 #[inline(never)]
-pub(super) fn on_refill(h: &mut Heap) {
-    pages(h, 1, None);
+pub(super) fn on_birth(h: &mut Heap, n: usize) {
+    pages(h, n * h.sweep_rate, None);
 }
 
 /// The end of a young collection: as many pages with hooks as it passed.
@@ -236,7 +240,8 @@ pub fn after_young(hook: Hook<'_>) {
     }
 }
 
-/// External bytes were born over an unswept heap: they are owed to the sweep.
+/// External bytes or a large cell were born over an unswept heap: their bytes are
+/// owed to the sweep.
 /// Not swept here: a birth runs inside the code that fills the new cell, and a
 /// hook must not.
 pub(super) fn owe(h: &mut Heap, bytes: usize) {
@@ -249,14 +254,18 @@ pub fn gave_back(bytes: usize) {
 }
 
 /// R-CYCLE-BAND: births pay for the sweep byte for byte. Sweep until as many
-/// bytes came back as external births owe, or nothing is left. Hooks may run.
+/// bytes came back as they owe, or as many pages were swept as they are worth at
+/// the rate of the sweep, or nothing is left: a step follows from the births
+/// that owe it, not from the heap. Hooks may run.
 pub fn pay(hook: Hook<'_>) {
     let h = heap();
     if h.cm.sab & super::cmark::SAB_NOPAY != 0 {
         return;
     }
     h.sweep_given = 0;
-    while h.sweeping() && h.sweep_given < h.sweep_owed {
+    let mut steps = h.sweep_owed.div_ceil(PAGE).saturating_mul(h.sweep_rate);
+    while steps != 0 && h.sweeping() && h.sweep_given < h.sweep_owed {
+        steps -= 1;
         pages(h, 1, None);
         pages(h, 1, Some(&mut *hook));
     }
@@ -328,6 +337,8 @@ pub fn finish_end() {
     }
     h.names_unjudged = crate::string::open_name_judging();
     h.sweep_owed = 0;
+    // All of it within the room of the marking (`cmark::cycle_room`).
+    h.sweep_rate = h.committed.div_ceil(h.cm.room.max(PAGE)).max(1);
     let old = h.cm.live_bytes;
     (h.old_bytes, h.old_after_full) = (old, old);
     h.large_after_full = h.cm.live_large;

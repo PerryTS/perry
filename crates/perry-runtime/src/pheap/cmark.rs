@@ -324,10 +324,11 @@ pub(super) struct Cm {
     ids: Vec<u64>,
     /// A provider was registered at t0.
     ids_on: bool,
-    /// Bytes of old cells scanned and bytes handed out by refills since t0
-    /// (the slice rule: scanned >= handed at every refill).
+    /// Bytes of old cells scanned and bytes handed out since t0, and the bytes
+    /// that may be handed out until everything is scanned ([`slice`]).
     pub scanned: usize,
     pub handed: usize,
+    pub room: usize,
     /// External bytes ever born on this thread; at t0, those held.
     ext_born: usize,
     ext_t0: usize,
@@ -429,6 +430,7 @@ impl Cm {
         ids_on: false,
         scanned: 0,
         handed: 0,
+        room: 1,
         ext_born: 0,
         ext_t0: 0,
         old_born: 0,
@@ -832,18 +834,54 @@ pub(super) fn step(cm: &mut Cm, mut budget: usize) -> bool {
             cm.cur = header + HEADER;
             cm.cur_end = extent(cm, header).max(cm.cur);
             cm.cells += 1;
-        }
-        while cm.cur < cm.cur_end {
-            if budget == 0 {
-                return false;
+            if holds_no_reference(cm, header) {
+                // Read, for the pace: these bytes are among the old bytes of t0.
+                cm.scanned += cm.cur_end - cm.cur;
+                cm.cur = cm.cur_end;
+                continue;
             }
-            let w = load_word(cm.cur);
-            cm.cur += 8;
-            cm.scanned += 8;
-            budget -= 1;
-            visit_word(cm, w);
+        }
+        let words = ((cm.cur_end - cm.cur) / 8).min(budget);
+        let (from, to) = (cm.cur, cm.cur + words * 8);
+        cm.cur = to;
+        cm.scanned += words * 8;
+        budget -= words;
+        for at in (from..to).step_by(8) {
+            let w = load_word(at);
+            if may_name(w) || cm.ids_on {
+                visit_word(cm, w);
+            }
+        }
+        if cm.cur != cm.cur_end {
+            return false;
         }
     }
+}
+
+/// Does no word of `header` name a cell, by its type (strings, numbers' stores)
+/// or by the layout its header states, the exact trace's own test? A layout that
+/// says so now and did not at t0 changed by stores and removals, and each logged
+/// the word it took away. A forwarded cell names its successor. With a provider
+/// registered every word is read: its handles are no references of a layout.
+fn holds_no_reference(cm: &Cm, header: usize) -> bool {
+    if cm.ids_on {
+        return false;
+    }
+    // SAFETY: a popped cell, as in `cell_end`.
+    unsafe {
+        let cell = &(*(header as *const crate::gc::GcHeader));
+        crate::gc::gc_object_yields_no_child_slots(cell)
+            || cell.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
+                && crate::gc::gc_type_info(cell.obj_type).is_some_and(|info| info.pointer_free)
+    }
+}
+
+/// Can `word` name a cell? The test [`visit_word`] makes first, for the loop:
+/// most words are numbers.
+#[inline(always)]
+fn may_name(word: u64) -> bool {
+    let a = word_addr(word);
+    a & 7 == 0 && a >= PAGE
 }
 
 /// The termination test, on the program thread: flush the local
@@ -865,21 +903,21 @@ fn try_finish(h: &mut Heap) -> bool {
 /// THE PROGRAM-THREAD DRIVER: `bytes` were handed out, by a refill, a large
 /// birth or outside the heap ([`external_born`]).
 ///
-/// R-PACE-ONE, the invariant: when it returns, the marker has scanned at least
-/// as many bytes of old cells since t0 as were handed out since t0, or it is
-/// done. So a slice scans at most the bytes handed out since the last one, one
-/// cell header over: its length follows from the births that asked for it and
-/// from nothing else, the size of the heap least of all. The `L` old bytes of t0
-/// are marked by the time `L` bytes are handed out, so what a cycle can add to
-/// the heap before it ends is at most `L`; [`start_due`] starts it early enough
-/// that the expected growth in that time ends inside the band.
+/// R-PACE-ROOM, the invariant: when it returns, the marker has scanned at least
+/// the share of the old bytes of t0 that the bytes handed out since t0 are of
+/// the cycle's room ([`cycle_room`]), or it is done. So all is marked by the time
+/// the room is handed out, and that is the most a cycle adds to the heap. The
+/// rate is fixed at t0: a slice follows from the births that asked for it, times
+/// that rate, whatever was handed out before.
 #[inline(never)]
 pub(super) fn slice(h: &mut Heap, bytes: usize) {
     h.cm.handed += bytes;
     if h.cm.late != 0 {
         return;
     }
-    let owed = h.cm.handed.saturating_sub(h.cm.scanned).div_ceil(8);
+    let to_scan = h.cm.t0_old_bytes.max(h.cm.room) as u128;
+    let share = (h.cm.handed as u128 * to_scan / h.cm.room as u128) as usize;
+    let owed = share.saturating_sub(h.cm.scanned).div_ceil(8);
     if owed == 0 {
         return;
     }
@@ -1000,31 +1038,45 @@ pub fn take_growth() -> (usize, usize) {
     growth.unwrap_or((0, 0))
 }
 
-/// What the reading grows by while the marker scans the old bytes, one per byte
-/// handed out: it has grown by `grown` since the baseline, while `out` bytes were
-/// handed out, so by `old * grown / out`.
+/// The bytes the program may be handed while the marker scans `old` bytes: a
+/// third of the band, and no more than `old` (the marker is never slower than the
+/// births).
+///
+/// Why a third. A cell that dies during a cycle is garbage the cycle does not
+/// see: it is still held when the next one starts, and counts as growth there.
+/// So in a program whose births all count, three stretches of births share one
+/// band: those of the last marking, those of the sweep after it, those of the
+/// marking now. Each of them can be the longest, so each has the same room, and
+/// the third ends where the band does. The sweep keeps to it too
+/// (`sweep::finish_end`).
+fn cycle_room(old: usize, band: usize) -> usize {
+    old.min(band / 3).max(1)
+}
+
+/// What the reading grows by until a cycle started now is marked: it has grown by
+/// `grown` since the baseline, while `out` bytes were handed out, so by
+/// `room * grown / out`.
 fn meanwhile(h: &Heap, grown: usize) -> usize {
     let out = handed_out(h).saturating_sub(h.cm.out_base).max(1);
-    (h.old_bytes as u128 * grown as u128 / out as u128) as usize
+    (cycle_room(h.old_bytes, crate::gc::cmark_band()) as u128 * grown as u128 / out as u128)
+        as usize
 }
 
 /// R-CYCLE-BAND: one band from the baseline to the END of a cycle. Start when
 /// [`meanwhile`] takes what is left of the band. A young collection that promotes
 /// many bytes can jump over that point, so the question is asked before it runs
-/// (`gc::policy::promotions_make_start_due`).
+/// (`gc::policy::promotions_make_start_due`). A cycle that is due still waits for
+/// the sweep of the last one ([`request_start`]); the caller sees to that.
 pub fn start_due(grown: usize, band: usize) -> bool {
     if !on() || grown == 0 {
         return false;
     }
     let h = heap();
-    if h.cm.phase != Phase::Idle || h.sweeping() {
-        return false;
-    }
-    grown.saturating_add(meanwhile(h, grown)) >= band
+    h.cm.phase == Phase::Idle && grown.saturating_add(meanwhile(h, grown)) >= band
 }
 
 /// A cycle is open and owes the reclaim of the old bytes, however far they grow:
-/// its slices keep up with the births (R-PACE-ONE), and finishing it at once would
+/// its slices end it within its room (R-PACE-ROOM), and finishing it at once would
 /// put the rest of the heap into one stop. Once marking has terminated the reclaim runs when it is asked for: it is the
 /// cycle's end.
 pub fn is_the_old_reclaim() -> bool {
@@ -1120,6 +1172,10 @@ pub(super) fn at_finish_young(h: &mut Heap) {
     h.cm.late_left = h.cm.late;
     h.cm.phase = Phase::Marking;
     h.cm.t0_old_bytes = h.old_bytes;
+    h.cm.room = cycle_room(h.old_bytes, crate::gc::cmark_band());
+    if h.cm.sab & SAB_FULLROOM != 0 {
+        h.cm.room = h.old_bytes.max(1);
+    }
     h.cm.old_born = 0;
     h.cm.ext_t0 = crate::gc::cmark_external_bytes();
     h.cm.out_t0 = handed_out(h);
@@ -1162,7 +1218,7 @@ pub fn start_edge(header: usize, root: bool) {
 ///
 /// # Safety
 /// `header` is an allocated cell of this heap.
-unsafe fn follow_row(cm: &mut Cm, header: usize) {
+pub(super) unsafe fn follow_row(cm: &mut Cm, header: usize) {
     let ty = type_of(header);
     if cm.sab & SAB_NOROWS != 0
         || !(crate::gc_type_is_object!(ty) || ty == crate::gc::GC_TYPE_OBJECT_META)
@@ -1674,7 +1730,7 @@ pub(super) fn ended(h: &mut Heap) {
     h.cm.cycles += 1;
     if h.cm.log {
         eprintln!(
-            "[cmark-end] cycle={} live_bytes={} malloc_rows={malloc_rows} malloc_cells={} marker_cells={} logged={} log_cells={} weak_holders={} end_cells={} end_young_cells={} regions={} handed={} slice_max_us={}",
+            "[cmark-end] cycle={} live_bytes={} malloc_rows={malloc_rows} malloc_cells={} marker_cells={} logged={} log_cells={} weak_holders={} end_cells={} end_young_cells={} regions={} handed={} room={} t0_old={} slice_max_us={}",
             h.cm.cycles,
             h.cm.live_bytes,
             h.cm.malloc_cells,
@@ -1686,6 +1742,8 @@ pub(super) fn ended(h: &mut Heap) {
             h.cm.end_young_cells,
             h.regions.len(),
             h.cm.handed,
+            h.cm.room,
+            h.cm.t0_old_bytes,
             h.cm.slice_max_us
         );
     }

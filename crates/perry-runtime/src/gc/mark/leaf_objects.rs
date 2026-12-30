@@ -11,7 +11,9 @@ use crate::object::shapes;
 /// say nothing about its own marks. A young collection that starts a cycle or runs
 /// inside one (R-LEAF-IN-CYCLE) hands the marker two things of a cell it scans
 /// (`cmark::young_scanned`): the words of its shape row, given already when the
-/// row is carried, and the cell itself when it is a weak holder.
+/// row is carried and else given here, and the cell itself when it is a weak
+/// holder, which is queued. The row must not wait for a first carrier to be
+/// scanned: the elements of an array are all marked before one of them is.
 ///
 /// The scan of an object follows these edges and makes these notes
 /// (`visit_object_layout_slots`):
@@ -64,12 +66,15 @@ pub(super) unsafe fn owes_no_scan(
         }
         lanes &= lanes - 1;
     }
-    if facts.marker_open()
-        && (!record.carried_in_full_trace()
-            || crate::weakref::is_weak_holder_header(header)
-                && !crate::pheap::cmark::sabotaged(crate::pheap::cmark::SAB_NOLEAFHOLDER))
-    {
-        return false;
+    if facts.marker_open() {
+        if crate::weakref::is_weak_holder_header(header)
+            && !crate::pheap::cmark::sabotaged(crate::pheap::cmark::SAB_NOLEAFHOLDER)
+        {
+            return false;
+        }
+        if !record.carried_in_full_trace() {
+            facts.give_row(header as usize);
+        }
     }
     shape_discharged(facts, record, stays_young)
 }

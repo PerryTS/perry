@@ -266,11 +266,26 @@ pub(in crate::gc) fn promotions_make_start_due() -> bool {
     if crate::pheap::cmark::sabotaged(crate::pheap::cmark::SAB_NOSTARTAHEAD) {
         return false;
     }
-    let grown = old_reclaim_in_use_bytes().saturating_add(crate::pheap::survivor_bytes());
-    cycle_start_due(
-        grown,
-        GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(TriggerInput::get),
-    )
+    let reading = || old_reclaim_in_use_bytes().saturating_add(crate::pheap::survivor_bytes());
+    let baseline = || GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(TriggerInput::get);
+    // The last cycle's sweep is finished here, where the start would finish it
+    // after a second young collection, and before the new cycle is priced.
+    if crate::pheap::sweep::pending() {
+        let grown = reading().saturating_sub(baseline());
+        if !crate::pheap::cmark::start_due(grown, old_reclaim_open_bytes(baseline())) {
+            return false;
+        }
+        super::super::pheap_cycle::finish_pending_sweep();
+    }
+    cycle_start_due(reading(), baseline())
+}
+
+/// cmark: the band a cycle that starts now is measured in: that of the bytes it
+/// starts on. The band of the baseline would be a few pages beside them where one
+/// young collection promoted many times what the last cycle kept, and the whole
+/// heap would be marked by the next births.
+pub(crate) fn cmark_band() -> usize {
+    old_reclaim_open_bytes(old_reclaim_in_use_bytes())
 }
 
 /// The sweep after a marking cycle released `bytes` external bytes of a dead

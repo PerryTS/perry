@@ -230,9 +230,11 @@ struct Heap {
     /// The name table still holds names of dead cells ([`sweep::names`]).
     names_unjudged: bool,
     sweep_hooks: Vec<usize>,
-    /// External bytes born since the last step that could pay for them
+    /// External and large bytes born since the last step that could pay for them
     /// ([`sweep::pay`]), and the bytes the sweep gave back in that step.
     sweep_owed: usize,
+    /// Pages swept per page born ([`sweep::finish_end`]).
+    sweep_rate: usize,
     sweep_given: usize,
     poison_stats: [u64; 6],
     /// Bytes `PHEAP_POISON` made inaccessible (whole OS pages).
@@ -596,6 +598,7 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     names_unjudged: false,
     sweep_hooks: Vec::new(),
     sweep_owed: 0,
+    sweep_rate: 1,
     sweep_given: 0,
     poison_stats: [0; 6],
     poison_protected: 0,

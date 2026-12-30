@@ -129,7 +129,6 @@ use nursery_cap::{scavenge_nursery_cap_dueness_bytes, young_scavenge_cap_probe};
 
 mod old_reclaim;
 pub(in crate::gc) mod park_marker;
-pub(crate) use old_reclaim::cmark_external_bytes;
 #[cfg(test)]
 pub(crate) use old_reclaim::cmark_old_bytes;
 pub use old_reclaim::js_gc_old_reclaim_valve_test_override;
@@ -140,6 +139,7 @@ pub(in crate::gc) use old_reclaim::{
     old_reclaim_pressure_due, promotions_make_start_due, survivors_make_full_due,
 };
 use old_reclaim::{OldReclaimReentryGuard, old_reclaim_at_allocation_point};
+pub(crate) use old_reclaim::{cmark_band, cmark_external_bytes};
 pub(in crate::gc) use old_reclaim::{note_cycle_swept, note_swept_external};
 #[cfg(test)]
 pub(in crate::gc) use old_reclaim::{
@@ -779,6 +779,8 @@ fn gc_check_trigger_evaluate() -> bool {
     if !allocation_point_may_collect() {
         return false;
     }
+    // A program that grows by large births alone may reach no other point.
+    super::pheap_cycle::pay_sweep_debt();
     gc_check_trigger_ladder(scheduled_at_allocation_point());
     true
 }

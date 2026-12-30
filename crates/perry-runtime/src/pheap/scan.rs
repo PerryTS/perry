@@ -324,6 +324,8 @@ pub const SABOTAGE_WORDS: [&str; 55] = [
     "oldrownote",
     "noleafholder",
     "nostartahead",
+    "fullroom",
+    "nobirthsweep",
     "runstart",
 ];
 

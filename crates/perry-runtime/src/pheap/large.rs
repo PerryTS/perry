@@ -58,6 +58,11 @@ pub fn alloc_large(total: usize, old: bool, finalize: bool) -> *mut u8 {
     while n > 64 && LARGE_HDR + total + n.div_ceil(64) * 8 > n * PAGE {
         n += 1;
     }
+    if h.sweeping() && h.mode == super::Mode::Idle && h.cm.sab & super::cmark::SAB_NOBIRTHSWEEP == 0
+    {
+        super::sweep::on_birth(h, n);
+        super::sweep::owe(h, n * PAGE);
+    }
     let run = h.take_run(n);
     let mut s = L_BORN;
     // THE BIRTH RULE: a run born while a collection runs is kept by its pass.
@@ -96,7 +101,7 @@ pub fn alloc_large(total: usize, old: bool, finalize: bool) -> *mut u8 {
     if old {
         super::cmark::born_large(h, run);
     }
-    // Old or young: a birth pays for the marker (R-PACE-ONE).
+    // Old or young: a birth pays for the marker (R-PACE-ROOM).
     if h.cm.phase == super::cmark::Phase::Marking && h.mode == super::Mode::Idle {
         super::cmark::slice(h, n * PAGE);
     }

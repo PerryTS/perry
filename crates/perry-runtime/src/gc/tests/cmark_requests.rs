@@ -173,3 +173,69 @@ fn nostartahead_takes_a_second_young_collection() {
     assert!(youngs(0), "the promoting collection starts the cycle");
     assert!(!youngs(cmark::SAB_NOSTARTAHEAD), "the word changes nothing");
 }
+
+/// A chain of large old objects of `bytes` bytes in all, `keep`: behind the
+/// rooted one.
+fn large_old(bytes: usize, keep: bool) {
+    let from = policy::cmark_old_bytes();
+    let mut next = 0;
+    while policy::cmark_old_bytes() - from < bytes {
+        let old = unsafe { alloc_old_test_object(1 << 14).0 };
+        crate::object::js_object_set_field(old, 0, crate::JSValue::from_bits(next));
+        next = ptr_bits(old as usize);
+    }
+    if keep {
+        let root = (js_shadow_slot_get(KEEP) & POINTER_MASK) as *mut crate::ObjectHeader;
+        crate::object::js_object_set_field(root, 0, crate::JSValue::from_bits(next));
+    }
+}
+
+/// R-PACE-ROOM: a third of the band is handed out and all is marked, however many
+/// old bytes there are. External births, which are the growth itself.
+#[test]
+fn fullroom_leaves_the_cycle_open_past_its_room() {
+    let within = |sab: u32| {
+        let _guards = fixture();
+        cmark::configure(true, 0, sab);
+        cmark::end_by_row_in_tests();
+        let band = policy::old_reclaim_open_bytes(0);
+        large_old(band, true);
+        policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(0));
+        let room = policy::cmark_band() / 3;
+        assert_eq!(old_reclaim(), (1, 0));
+        let (mut born, step) = (0, 1 << 12);
+        while cmark::phase() == cmark::Phase::Marking {
+            gc_note_external_side_alloc(step);
+            born += step;
+        }
+        assert_eq!(old_reclaim(), (0, 1));
+        gc_note_external_side_free(born);
+        super::super::pheap_cycle::finish_pending_sweep();
+        born <= room + step
+    };
+    assert!(within(0), "marked within its room");
+    assert!(!within(cmark::SAB_FULLROOM), "the word changes nothing");
+}
+
+/// Large births over an unswept heap take the pages of the dead, not new ones.
+#[test]
+fn nobirthsweep_grows_the_heap_beside_its_dead() {
+    let reused = |sab: u32| {
+        let _guards = fixture();
+        cmark::configure(true, 0, sab);
+        cmark::end_by_row_in_tests();
+        const BYTES: usize = 24 << 20;
+        large_old(BYTES, false);
+        assert_eq!(old_reclaim(), (1, 0));
+        cmark::run_to_end(0);
+        assert_eq!(old_reclaim(), (0, 1));
+        assert!(crate::pheap::sweep::pending());
+        let committed = crate::pheap::committed_bytes();
+        large_old(BYTES / 2, false);
+        let grown = crate::pheap::committed_bytes().saturating_sub(committed);
+        super::super::pheap_cycle::finish_pending_sweep();
+        grown < BYTES / 4
+    };
+    assert!(reused(0), "the dead runs are swept first");
+    assert!(!reused(cmark::SAB_NOBIRTHSWEEP), "the word changes nothing");
+}
