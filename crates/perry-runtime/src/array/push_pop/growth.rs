@@ -82,7 +82,7 @@ pub(in crate::array) enum GrowthStubSource {
 pub(in crate::array) fn growth_stub_source(user_addr: usize) -> GrowthStubSource {
     if crate::value::addr_class::program_image::contains(user_addr) {
         GrowthStubSource::Image
-    } else if crate::arena::classify_heap_space_in_range(user_addr).is_some() {
+    } else if crate::arena::classify_cell_base(user_addr).is_some() {
         // The page proof `try_read_tracked_gc_header` admits arena storage by.
         GrowthStubSource::Collected
     } else {

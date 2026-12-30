@@ -435,6 +435,12 @@ pub(super) fn mark_image_roots(valid_ptrs: &ValidPointerSet, minor_only: bool) -
 /// Every image cell, remembered or not, for the verifiers: a verifier must
 /// not trust the set it checks.
 pub(super) fn for_each_image_cell(mut visit: impl FnMut(*mut GcHeader)) {
+    // A wasm program without objects stores nothing into the image, does not
+    // mark it and has no walk for its cells (`gc::object_support`).
+    #[cfg(target_family = "wasm")]
+    if super::object_support::IMAGE_MARK.get().is_none() {
+        return;
+    }
     if agent_uses_image() {
         crate::value::addr_class::realm::for_each_cell(&mut visit);
         crate::value::addr_class::program_image::for_each_cell(&mut visit);

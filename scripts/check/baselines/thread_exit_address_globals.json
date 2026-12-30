@@ -56,7 +56,7 @@
     "crates/perry-runtime/src/arena/region.rs": "c9a30fd64bde7eada90df893f8db12ad439f7b8700887a530e810c067ad577cd",
     "crates/perry-runtime/src/arena/block.rs": "149d644aad0669e81f3ec6665775e5cf66a1435782a3fe3501c662327484daf4",
     "crates/perry-runtime/src/arena/young_large.rs": "1033a7fb59282adebbccce524b038d191565d29b7fb3b7adc445879db2278753",
-    "crates/perry-runtime/src/pheap/mod.rs": "a17641de0dcc39e9cf2744a3de4c9de91df55a56e7481558d26aea66ddeb4f95"
+    "crates/perry-runtime/src/pheap/mod.rs": "3f3c634d5919c9ccb3e99d6670608f2a50aea8c30fa5075f539fe4d2c611bec4"
    }
   },
   {
@@ -3439,14 +3439,6 @@
    ],
    "verdict": "no_heap_address",
    "why": "Linker-retention sentinel only: family is SENTINEL_FAMILY; proto is LAYOUT_PROTO_OBJECT (null), and keys/index/methods are null. Every pointer field remains null for process lifetime. bounds() observes only its image address; first_birth() rejects SENTINEL_FAMILY before identity reservation or registration. Neither the sentinel nor its zero identity cell can acquire a thread-arena address, so thread exit leaves no dangling pointer."
-  },
-  {
-   "file": "crates/perry-runtime/src/gc/roots/shadow_stack.rs",
-   "names": [
-    "PERRY_SHADOW_STATE"
-   ],
-   "verdict": "main_thread_only",
-   "why": "The shadow-stack state of a single-threaded wasm module: the static is declared only under cfg(all(target_family = \"wasm\", not(target_feature = \"atomics\"))), where the module cannot start a second thread, so its one writer is the main thread and thread exit is process exit. Every other target keeps the per-thread SHADOW thread_local."
   },
   {
    "file": "crates/perry-runtime/src/value/addr_class/realm.rs",

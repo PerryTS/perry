@@ -1,6 +1,7 @@
 //! Runtime handle scopes on wasm32, which cannot scan its stack: every handle
 //! is a slot of the thread's handle stack.
 
+use super::super::held_list::HeldList;
 use super::*;
 
 /// Scoped owner for transient runtime handles.
@@ -422,19 +423,30 @@ impl<'scope> RuntimeHandle<'scope> {
     }
 }
 
-/// What `hold_buffer` and `root_cells` answer. The scope itself owns the
-/// roots here.
+/// What `hold_buffer` and `root_cells` answer. The cells of `root_cells` are
+/// handles of the scope, which owns those roots.
 #[must_use = "the buffer is named until this guard is dropped"]
-pub struct HeldBuffer<'scope>(PhantomData<&'scope RuntimeHandleScope>);
+pub struct HeldBuffer<'scope> {
+    _lent: Option<HeldList>,
+    _scope: PhantomData<&'scope RuntimeHandleScope>,
+}
 
 impl RuntimeHandleScope {
-    /// `root_args` copies a call's arguments at the entry: nothing to name.
+    /// Name a buffer of values for the life of the guard, if it is not on the
+    /// linear-memory stack, which the scan reads. A value stored into it later
+    /// is rooted too.
     ///
     /// # Safety
-    /// None here; the native build reads the buffer when it collects.
-    #[inline(always)]
-    pub(crate) unsafe fn hold_buffer(&self, _first: *const f64, _len: usize) -> HeldBuffer<'_> {
-        HeldBuffer(PhantomData)
+    /// `first` is null or names `len` initialized words that stay allocated
+    /// until the guard is dropped.
+    #[inline]
+    pub(crate) unsafe fn hold_buffer(&self, first: *const f64, len: usize) -> HeldBuffer<'_> {
+        let scanned = first.is_null() || crate::pheap::scan::on_this_stack(first as usize);
+        HeldBuffer {
+            // SAFETY: as this function's.
+            _lent: (len != 0 && !scanned).then(|| unsafe { HeldList::over(first.cast(), len) }),
+            _scope: PhantomData,
+        }
     }
 
     /// Root every cell in place until the scope ends.
@@ -448,32 +460,36 @@ impl RuntimeHandleScope {
         for cell in cells {
             unsafe { self.root_nanbox_cell(cell) };
         }
-        HeldBuffer(PhantomData)
+        HeldBuffer {
+            _lent: None,
+            _scope: PhantomData,
+        }
     }
 }
 
-/// One value rooted until this is dropped.
+/// One value rooted until this is dropped. A list, not a scope: it leaves the
+/// function that made it, whose own scope would take a handle with it.
 #[must_use = "the value is rooted until this is dropped"]
-pub struct PinnedValue(#[allow(dead_code)] RuntimeHandleScope);
+pub struct PinnedValue(#[allow(dead_code)] HeldList);
 
 impl PinnedValue {
     pub fn new(value: f64) -> Self {
-        let scope = RuntimeHandleScope::new();
-        let _ = scope.root_nanbox_f64(value);
-        Self(scope)
+        let mut held = HeldList::with_capacity(1);
+        held.push(value.to_bits());
+        Self(held)
     }
 }
 
 /// [`PinnedValue`] for a run-time count of values.
 #[must_use = "the values are rooted until this is dropped"]
-pub struct PinnedValues(#[allow(dead_code)] RuntimeHandleScope);
+pub struct PinnedValues(#[allow(dead_code)] HeldList);
 
 impl PinnedValues {
     pub fn new(values: impl IntoIterator<Item = f64>) -> Self {
-        let scope = RuntimeHandleScope::new();
+        let mut held = HeldList::new();
         for value in values {
-            let _ = scope.root_nanbox_f64(value);
+            held.push(value.to_bits());
         }
-        Self(scope)
+        Self(held)
     }
 }

@@ -424,6 +424,8 @@ impl ClangCompilePlan {
 /// path. Not a proof that no other pass makes such a value: the pipeline test
 /// below pins the pass list so that a new LLVM cannot add one unseen.
 ///
+/// The same holds on wasm, where the words are the ones `stack_stores` writes.
+///
 /// `keep` is true for a shadow target (its roots are precise), and under
 /// `PERRY_KEEP_LSR=1`, the test word of the pipeline assertion below.
 pub(crate) fn base_rewrite_off_options(keep: bool, aarch64: bool) -> Vec<&'static str> {

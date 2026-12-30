@@ -1,6 +1,8 @@
 use super::*;
 use std::any::Any;
 
+#[cfg(any(test, target_arch = "wasm32"))]
+mod held_list;
 mod held_values;
 mod mutable_slot;
 mod rooted_values;
@@ -26,6 +28,8 @@ pub(super) use stack_maps::record_native_stack_walk_source;
 pub(crate) use walk_origin::offering_entry_asm;
 pub(crate) use walk_origin::{EntryOrigin as EntryWalkOrigin, WalkOrigin};
 
+#[cfg(any(target_os = "wasi", all(test, not(windows))))]
+pub(crate) use held_list::{held_list_mark, held_lists_restore_to};
 pub use held_values::HeldValues;
 pub use rooted_values::RootedValues;
 #[cfg(all(test, target_arch = "wasm32"))]
@@ -93,9 +97,6 @@ pub(crate) use shadow_stack::SHADOW;
 pub(crate) use shadow_stack::bound_slot_meta;
 #[cfg(any(test, not(perry_native_stack_maps)))]
 pub(crate) use shadow_stack::{frame_root_restore, frame_root_savepoint};
-// Only the WASI exception handlers name the savepoint type.
-#[cfg(any(test, target_os = "wasi"))]
-pub(crate) use shadow_stack::FrameRootSavepoint;
 #[cfg(any(test, not(perry_native_stack_maps)))]
 pub use shadow_stack::{
     js_shadow_frame_enter, js_shadow_frame_pop, js_shadow_frame_push, js_shadow_frame_restore_to,
@@ -1108,7 +1109,6 @@ impl<'a> RuntimeRootVisitor<'a> {
     /// whatever its producer gave it: a boxed value or a raw address (an
     /// object, a string, a header). The word keeps alive exactly what the same
     /// word keeps alive on the thread stack.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn visit_held_word(&mut self, word: u64) {
         // The tests' planted faults. `1`: read the word as a boxed value only,
         // which leaves a raw address unrooted. `skip`: do not read it.

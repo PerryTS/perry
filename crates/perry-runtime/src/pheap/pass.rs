@@ -551,6 +551,9 @@ pub fn finish_young() {
     h.youngs += 1;
     h.young_bytes = 0;
     h.mode = Mode::Idle;
+    if h.poison {
+        super::poison::release_oldest();
+    }
 }
 
 impl Heap {
@@ -719,6 +722,9 @@ pub fn finish_full() {
     h.young_bytes = 0;
     h.mode = Mode::Idle;
     h.fulls += 1;
+    if h.poison {
+        super::poison::release_oldest();
+    }
     crate::gc::trigger_watermark::retire_trigger_watermark();
 }
 

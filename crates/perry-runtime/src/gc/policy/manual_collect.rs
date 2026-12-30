@@ -208,8 +208,7 @@ pub extern "C" fn js_gc_module_minor() -> f64 {
         return 0.0;
     }
     // Compiled code calls this symbol and has stored what it holds: where the
-    // scan cannot run (wasm) that is a precise point, not one inside a runtime
-    // allocation (`noroots::seed_births`).
+    // scan cannot run (wasm) that is a precise point.
     let _scan = super::roots::conservative_scan_is_effective().then(|| {
         super::roots::ManualGcScanGuard::force_full_scan(super::ConservativeScanSite::ManualMinor)
     });
@@ -225,6 +224,8 @@ pub extern "C" fn js_gc_module_minor() -> f64 {
 pub extern "C" fn js_gc_module_idle_hint() -> f64 {
     let before = gc_total_collection_count();
     gc_check_trigger();
+    // Compiled code calls this symbol: a point for what was only noted there.
+    super::compiled_allocation_point();
     let ran = gc_total_collection_count() != before;
     f64::from_bits(crate::value::JSValue::bool(ran).bits())
 }

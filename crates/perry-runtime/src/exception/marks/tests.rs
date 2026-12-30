@@ -507,30 +507,24 @@ fn wasm_checkpoint_restores_the_ui_owner_stack() {
 
 #[test]
 #[cfg(not(windows))]
-fn wasm_checkpoint_restores_new_target_and_shadow_without_an_own_frame() {
+fn wasm_checkpoint_restores_new_target_without_an_own_frame() {
     use crate::exception::wasm::{js_wasm_eh_checkpoint_save, js_wasm_eh_pad_enter};
-    use crate::gc::{js_shadow_frame_push, shadow_stack_depth};
     use crate::object::{js_new_target_enter, js_new_target_get};
     let _lock = crate::gc::global_side_table_test_lock();
     let mut base = perry_abi::WasmEhCheckpoint::default();
     let mut outer = perry_abi::WasmEhCheckpoint::default();
     let original = js_new_target_get().to_bits();
-    let shadow = shadow_stack_depth();
     unsafe {
         js_wasm_eh_checkpoint_save(&mut base);
         js_new_target_enter(7.0);
         js_wasm_eh_checkpoint_save(&mut outer);
         js_new_target_enter(8.0);
         js_new_target_enter(9.0);
-        js_shadow_frame_push(2);
-        js_shadow_frame_push(1);
         js_wasm_eh_pad_enter(&outer);
         assert_eq!(js_new_target_get(), 7.0);
-        assert_eq!(shadow_stack_depth(), shadow);
         js_wasm_eh_pad_enter(&outer);
         js_wasm_eh_pad_enter(&base);
         assert_eq!(js_new_target_get().to_bits(), original);
-        assert_eq!(shadow_stack_depth(), shadow);
     }
 }
 

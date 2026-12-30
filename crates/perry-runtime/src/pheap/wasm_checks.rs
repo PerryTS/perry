@@ -89,6 +89,9 @@ fn words_of_the_linear_stack() {
     assert_eq!(forms(raw << 32, cell), [Form::Start]);
     assert_eq!(forms(raw << 32 | 7, cell), [Form::Start]);
     assert_eq!(forms(raw + 8, cell), [Form::Interior]);
+    // The address of a field, computed on the value with its tag in place.
+    let field = crate::value::STRING_TAG | raw + 8;
+    assert_eq!(forms(field, cell), [Form::Interior]);
     let biased = raw - perry_abi::RECEIVER_HANDLE_FLOOR as u64;
     assert_eq!(forms(biased, cell), [Form::Bias]);
     let pair = Pair(8 as *const u8, cell as *const u8);
@@ -105,14 +108,14 @@ fn words_of_the_linear_stack() {
     black_box(&pair);
 }
 
-/// Hold a new cell in one word of the linear stack only, collect, and say
-/// whether the cell is still there.
+/// Hold a new cell in one word of the linear stack only (its address plus
+/// `offset`, under `tag`), collect, and say whether the cell is still there.
 #[inline(never)]
-fn lives_through(collect: fn()) -> bool {
-    let held = [string(2) as u64];
+fn lives_through(collect: fn(), tag: u64, offset: usize) -> bool {
+    let held = [tag | (string(2) + offset) as u64];
     black_box(&held);
     collect();
-    allocated(black_box(&held)[0] as usize)
+    allocated(black_box(&held)[0] as u32 as usize - offset)
 }
 
 /// Run `f` with a scan that reads no stack word.
@@ -131,34 +134,43 @@ fn young() {
     crate::gc::gc_collect_minor();
 }
 
-/// What the slack valves run: a young collection inside an allocation.
-fn young_inside_an_allocation() {
-    let _scan = crate::gc::ManualGcScanGuard::force_full_scan(
-        crate::gc::ConservativeScanSite::NurseryChurnSlackValve,
-    );
-    crate::gc::gc_collect_minor();
-}
-
 /// Red under `PHEAP_SABOTAGE=nostack`.
 fn a_cell_only_the_stack_names_is_kept() {
     for collect in [full, young] {
-        assert!(
-            !without_stack(|| lives_through(collect)),
-            "nothing was freed"
-        );
-        assert!(lives_through(collect), "the scan missed a stack word");
+        for (tag, offset) in [
+            (0, 0),
+            (crate::value::STRING_TAG, 0),
+            (crate::value::STRING_TAG, 8),
+        ] {
+            assert!(
+                !without_stack(|| lives_through(collect, tag, offset)),
+                "nothing was freed"
+            );
+            assert!(
+                lives_through(collect, tag, offset),
+                "the scan missed a stack word"
+            );
+        }
     }
 }
 
-/// A runtime frame's locals are out of the scan's sight: a collection inside
-/// an allocation keeps every new cell, and the next one may free it.
-fn births_survive_a_collection_inside_an_allocation() {
+/// A runtime frame's locals are out of the scan's sight: whatever this function
+/// allocates, no collection starts (R-COMPILED-POINT); the first one starts at
+/// a point of compiled code, here its refill.
+fn an_allocation_only_owes_a_collection() {
     assert!(!scan::any_point());
     without_stack(|| {
         let cell = string(3);
-        young_inside_an_allocation();
+        let before = heap().youngs + heap().fulls;
+        // Far past every trigger, in one runtime function.
+        let text = vec![b'x'; 4000];
+        for _ in 0..50_000 {
+            black_box(crate::string::js_string_from_bytes(text.as_ptr(), 4000));
+        }
+        assert_eq!(heap().youngs + heap().fulls, before);
         assert!(allocated(cell));
-        young_inside_an_allocation();
+        crate::gc::compiled_allocation_point();
+        assert!(heap().youngs + heap().fulls > before);
         assert!(!allocated(cell));
     });
 }
@@ -185,10 +197,9 @@ fn handles_and_remembered_stores() {
 }
 
 /// The memory stops growing when the live set does.
+/// Under `PHEAP_POISON` too, once the quarantine is full.
 fn garbage_is_reused() {
-    if heap().poison {
-        return; // a quarantined page is never used again
-    }
+    super::set_quarantine_limit(256);
     let round = || {
         for i in 0..20_000 {
             black_box(string(i));
@@ -205,6 +216,34 @@ fn garbage_is_reused() {
     assert_eq!(memory_size(0), pages);
 }
 
+extern "C" fn both_live(
+    callee: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    text: f64,
+) -> f64 {
+    let live = allocated(callee as usize) && allocated(text.to_bits() as u32 as usize);
+    f64::from(u8::from(live))
+}
+
+/// A call of a native function value collects before it enters the body: that
+/// has no poll of its own, and a runtime loop over it no other point. The
+/// callee and the operands live in wasm locals of the dispatcher, which keeps
+/// them in handles meanwhile (red under `PHEAP_SABOTAGE=nohandles`). Needs the
+/// object part of the runtime, so it runs after the program's installers.
+pub fn a_native_callee_is_called_after_what_is_owed() {
+    without_stack(|| {
+        let callee = crate::closure::js_closure_alloc(crate::fn_info!(both_live, 1), 0);
+        let dead = string(5);
+        let text = f64::from_bits(crate::value::STRING_TAG | string(6) as u64);
+        crate::gc::test_owe_full_to_safepoint();
+        let kept =
+            crate::closure::js_closure_call1(callee, crate::closure::JsThis::UNDEFINED, text);
+        assert!(!allocated(dead), "the call did not collect");
+        assert_eq!(kept, 1.0, "the callee or its operand was freed");
+    });
+    eprintln!("perry wasm page heap: ok a_native_callee_is_called_after_what_is_owed");
+}
+
 /// Run every check on this thread; a failed assertion aborts the program.
 pub fn run_all() {
     crate::gc::ensure_gc_initialized();
@@ -216,8 +255,8 @@ pub fn run_all() {
             a_cell_only_the_stack_names_is_kept,
         ),
         (
-            "births_survive_a_collection_inside_an_allocation",
-            births_survive_a_collection_inside_an_allocation,
+            "an_allocation_only_owes_a_collection",
+            an_allocation_only_owes_a_collection,
         ),
         (
             "handles_and_remembered_stores",
