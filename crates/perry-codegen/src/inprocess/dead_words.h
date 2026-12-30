@@ -1,4 +1,6 @@
 #pragma once
 #include "llvm/Pass.h"
-/// The pass of `dead_words.cpp`, to be added before frame lowering.
+/// The passes of `dead_words.cpp`: the first goes in ahead of frame lowering,
+/// the second right behind it.
 llvm::Pass *perryDeadWalkWords();
+llvm::Pass *perryDeadFrameGaps();

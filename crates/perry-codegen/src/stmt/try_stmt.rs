@@ -308,7 +308,7 @@ pub(crate) fn lower_try(
     ctx.try_depth += usize::from(counted);
     ctx.func.push_eh_scope_entry(scope);
     let homes_before = ctx.func.record_payload_homes.len();
-    let walks_before = ctx.func.walks;
+    let walks_before = ctx.func.walks.begun();
     lower_stmts(ctx, body)?;
     ctx.func.pop_eh_scope();
     ctx.try_depth -= usize::from(counted);

@@ -210,9 +210,9 @@ public:
 char *message(const std::string &text) { return strdup(text.c_str()); }
 
 // The pass manager `addPassesToEmitFile` fills, seen from outside: every
-// pass goes on to `To` unchanged, the pass of `dead_words.cpp` goes in ahead
-// of frame lowering (it touches only functions that hold a mark), and the target's assembly printer is
-// remembered on its way. A printer is known by its pass ID (`Printer`, the ID
+// pass goes on to `To` unchanged, the passes of `dead_words.cpp` go in ahead
+// of and behind frame lowering (they touch only functions that hold a mark),
+// and the target's assembly printer is remembered on its way. A printer is known by its pass ID (`Printer`, the ID
 // of a printer this target creates): the ID names the class.
 class Tap : public legacy::PassManagerBase {
   legacy::PassManagerBase &To;
@@ -221,7 +221,7 @@ class Tap : public legacy::PassManagerBase {
 public:
   AsmPrinter *Found = nullptr;
   unsigned Count = 0;
-  // Whether the pass of `dead_words.cpp` is in.
+  // Whether the first pass of `dead_words.cpp` is in.
   bool Ahead = false;
   // Every pass, in order, for `perry_llvm_emission_passes`.
   std::string *Names;
@@ -244,7 +244,10 @@ public:
       *Names += P->getPassName();
       *Names += '\n';
     }
+    const bool frames = P->getPassID() == &PrologEpilogCodeInserterID;
     To.add(P);
+    if (frames)
+      add(perryDeadFrameGaps());
   }
 };
 

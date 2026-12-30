@@ -14,6 +14,8 @@ use crate::types::DOUBLE;
 
 mod array_pattern;
 pub(crate) mod walk_end;
+#[cfg(test)]
+mod walk_end_tests;
 pub(crate) use array_pattern::{binds_elements_directly, is_private};
 #[cfg(test)]
 mod array_pattern_tests;
@@ -406,6 +408,7 @@ fn lower_stmts_list(
         // top, like a loop region does per loop.
 
         if !born && let Some(len) = array_pattern::try_lower(ctx, &stmts[i..limit])? {
+            walk_end::pattern(ctx);
             if emit_shadow_clears && !ctx.block().is_terminated() {
                 for lowered in i..i + len {
                     emit_shadow_clears_after_stmt(ctx, lowered);
