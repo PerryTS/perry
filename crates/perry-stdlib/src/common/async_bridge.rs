@@ -1056,7 +1056,6 @@ mod tests {
 
     thread_local! {
         static ON_FIRST_SETTLE: std::cell::Cell<Option<fn()>> = const { std::cell::Cell::new(None) };
-        static REST_QUEUED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
     extern "C" fn promise_resolve_hook(
@@ -1119,10 +1118,15 @@ mod tests {
         if !in_hook_child("waiting_results_are_roots_while_an_earlier_one_settles") {
             return;
         }
+        static REST_QUEUED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
         let _queues = own_pending_queues();
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
         arm_promise_resolve_hook(&scope, || {
-            REST_QUEUED.set(PENDING_RESOLUTIONS.lock().unwrap().len() == 2);
+            REST_QUEUED.store(
+                PENDING_RESOLUTIONS.lock().unwrap().len() == 2,
+                Ordering::Release,
+            );
         });
         force_moving_collections();
         let promises: Vec<_> = (0..3)
@@ -1150,7 +1154,7 @@ mod tests {
         assert_eq!(js_stdlib_process_pending(), 3);
         assert!(ON_FIRST_SETTLE.get().is_none(), "the hook must have run");
         assert!(
-            REST_QUEUED.get(),
+            REST_QUEUED.load(Ordering::Acquire),
             "a waiting result must stay in the scanned queue while an earlier one settles"
         );
         let settled = |i: usize| promises[i].get_raw_mut_ptr::<perry_runtime::Promise>();
