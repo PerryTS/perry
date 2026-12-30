@@ -1,4 +1,4 @@
-use super::*;
+use serde::Deserialize;
 
 // --- Config types matching perry.toml ---
 
@@ -34,8 +34,6 @@ pub(super) struct GoogleAuthConfig {
     pub(super) framework_dir: Option<String>,
 }
 
-// #854: deserialized [project] table; not every key is read.
-#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 pub(super) struct ProjectConfig {
     pub(super) name: Option<String>,
@@ -45,7 +43,6 @@ pub(super) struct ProjectConfig {
     pub(super) version: Option<String>,
     pub(super) build_number: Option<u64>,
     pub(super) bundle_id: Option<String>,
-    pub(super) description: Option<String>,
     pub(super) entry: Option<String>,
     pub(super) icons: Option<IconsConfig>,
     pub(super) features: Option<Vec<String>>,
@@ -125,8 +122,6 @@ pub(super) struct IosConfig {
     pub(super) info_plist: Option<std::collections::HashMap<String, String>>,
 }
 
-// #854: deserialized [visionos] table; not every key is read.
-#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 pub(super) struct VisionosConfig {
     pub(super) bundle_id: Option<String>,
@@ -134,13 +129,6 @@ pub(super) struct VisionosConfig {
     pub(super) minimum_version: Option<String>,
     pub(super) distribute: Option<String>,
     pub(super) entry: Option<String>,
-    pub(super) provisioning_profile: Option<String>,
-    pub(super) certificate: Option<String>,
-    pub(super) signing_identity: Option<String>,
-    pub(super) team_id: Option<String>,
-    pub(super) key_id: Option<String>,
-    pub(super) issuer_id: Option<String>,
-    pub(super) p8_key_path: Option<String>,
     pub(super) encryption_exempt: Option<bool>,
     pub(super) info_plist: Option<std::collections::HashMap<String, String>>,
 }
@@ -164,8 +152,6 @@ pub(super) struct AndroidConfig {
     pub(super) version_code: Option<u32>,
 }
 
-// #854: deserialized [watchos] table; not every key is read.
-#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 pub(super) struct WatchosConfig {
     pub(super) bundle_id: Option<String>,
@@ -173,15 +159,11 @@ pub(super) struct WatchosConfig {
     pub(super) deployment_target: Option<String>,
     pub(super) encryption_exempt: Option<bool>,
     pub(super) info_plist: Option<std::collections::HashMap<String, String>>,
-    pub(super) team_id: Option<String>,
-    pub(super) signing_identity: Option<String>,
     /// `appstore` / `testflight` — upload the signed watchOS app to App Store
     /// Connect. A standalone watchOS app uploads exactly like iOS.
     pub(super) distribute: Option<String>,
 }
 
-// #854: deserialized [tvos] table; not every key is read.
-#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 pub(super) struct TvosConfig {
     pub(super) bundle_id: Option<String>,
@@ -190,8 +172,6 @@ pub(super) struct TvosConfig {
     pub(super) deployment_target: Option<String>,
     pub(super) encryption_exempt: Option<bool>,
     pub(super) info_plist: Option<std::collections::HashMap<String, String>>,
-    pub(super) team_id: Option<String>,
-    pub(super) signing_identity: Option<String>,
     /// `appstore` / `testflight` — upload the signed tvOS app to App Store
     /// Connect. tvOS signs/packages exactly like iOS.
     pub(super) distribute: Option<String>,
@@ -219,11 +199,8 @@ pub(super) struct WindowsConfig {
     pub(super) gcloud_service_account: Option<String>,
 }
 
-// #854: deserialized [build] table; out_dir not read on this path.
-#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 pub(super) struct BuildConfig {
-    pub(super) out_dir: Option<String>,
     /// CPU baseline for the produced binaries (#6125): an LLVM CPU name
     /// (`x86-64-v2`, `x86-64-v3`, `znver2`, …), `native`, or `generic`.
     /// Forwarded to the build worker as `build_march`, which drives

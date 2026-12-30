@@ -928,6 +928,14 @@ pub struct ElisionFacts {
     /// receiver an object. Codegen calls the loaded value's body directly
     /// (`proven_call::emit_proven_call`) where it has loaded the value.
     pub late_call_bodies: SiteTable<(u32, String), Vec<FactsBody>>,
+    /// R-PROTO-CALL: this module's named method calls whose every receiver is
+    /// an object that finds the key on its prototype chain, always as a
+    /// function object of this one function expression of the module (wpfacts
+    /// `SiteFacts::proto_body`). Codegen calls the body, without the lookup,
+    /// where the body needs no function object (`codegen::env_free`). The
+    /// boolean: the receiver may also be `undefined` / `null` (never another
+    /// primitive), whose member read throws, as in `method_calls`.
+    pub proto_calls: SiteTable<(u32, String), (FactsBody, bool)>,
     /// This module's named method calls whose every receiver resolves the key
     /// to the method its class declares (`SiteFacts::closed_methods`): a
     /// dispatch on the receiver's class alone needs no shadow test.
@@ -1007,6 +1015,7 @@ impl ElisionFacts {
             && self.accessors.is_empty()
             && self.method_calls.is_empty()
             && self.late_call_bodies.is_empty()
+            && self.proto_calls.is_empty()
             && self.closed_methods.is_empty()
             && self.class_method_calls.is_empty()
             && self.frame_closures.is_empty()

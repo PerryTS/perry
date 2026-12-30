@@ -4,6 +4,8 @@
 //! Pure mechanical move — match arm bodies are verbatim copies, called from
 //! `lower_expr`'s outer dispatch.
 
+use crate::expr::record_value::AccessRecord;
+use crate::expr::record_value::ValueRecord;
 use anyhow::Result;
 use perry_hir::types::Type as HirType;
 use perry_hir::{BinaryOp, CompareOp, Expr, LogicalOp};
@@ -1470,17 +1472,19 @@ fn record_small_bigint_rejection(
         None,
         "small_bigint.literal_binary_rejected",
         &lowered,
-        None,
-        None,
-        Some(BufferAccessMode::DynamicFallback),
-        Some(MaterializationReason::RuntimeApi),
-        false,
-        false,
-        vec![
-            format!("small_bigint_rejected={reason}"),
-            format!("fallback={fallback_helper}"),
-            "boxed_at=generic_bigint_dynamic_helper".to_string(),
-        ],
+        AccessRecord {
+            bounds_state: None,
+            alias_state: None,
+            access_mode: Some(BufferAccessMode::DynamicFallback),
+            materialization_reason: Some(MaterializationReason::RuntimeApi),
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![
+                format!("small_bigint_rejected={reason}"),
+                format!("fallback={fallback_helper}"),
+                "boxed_at=generic_bigint_dynamic_helper".to_string(),
+            ],
+        },
     );
 }
 
@@ -1519,16 +1523,18 @@ fn try_lower_small_bigint_literal_binary(
         None,
         "small_bigint.literal_binary_i128",
         &lowered,
-        None,
-        None,
-        None,
-        false,
-        false,
-        vec![
-            "proof=both_operands_bigint_literals_fit_i64".to_string(),
-            format!("native_op=i128_{native_op}"),
-            "public_semantics=materialize_bigint_object_before_js_boundary".to_string(),
-        ],
+        ValueRecord {
+            bounds_state: None,
+            alias_state: None,
+            materialization_reason: None,
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![
+                "proof=both_operands_bigint_literals_fit_i64".to_string(),
+                format!("native_op=i128_{native_op}"),
+                "public_semantics=materialize_bigint_object_before_js_boundary".to_string(),
+            ],
+        },
     );
     let ptr = {
         let blk = ctx.block();

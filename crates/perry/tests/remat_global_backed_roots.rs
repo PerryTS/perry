@@ -34,9 +34,10 @@ fn perry_bin() -> PathBuf {
 const SOURCE: &str =
     include_str!("../../../tests/parity/language/class/remat-global-backed-roots.ts");
 
-/// node 26.5.1 (`.node-version`) on the program above.
+/// node 26.12.1 (`.node-version`) on the program above.
 const NODE_ORACLE: &str = "\
 setup-banner-literal|setup-banner-literal|setup-banner-literal|setup-tail|x,y,label|kind,n
+3|7z 3z|10.5 6.5|10
 hello-remat-literal::0::57000::96120::429::busy::x,y,label/x,y,label/kind,n::the-end
 hello-remat-literal::5::57000::96120::429::busy::x,y,label/x,y,label/kind,n::the-end
 hello-remat-literal::10::57000::96120::429::busy::x,y,label/x,y,label/kind,n::the-end
@@ -125,7 +126,8 @@ fn global_backed_roots_survive_evacuation_when_rematerialized() {
     );
 
     let forced: &[(&str, &str)] = &[gc_stress::STRESS, gc_stress::POISON, ("PERRY_GC_DIAG", "1")];
-    let mut arms: Vec<(String, Vec<(&str, &str)>, bool)> = vec![
+    type Arm<'a> = (String, Vec<(&'a str, &'a str)>, bool);
+    let mut arms: Vec<Arm<'_>> = vec![
         ("default".into(), vec![], false),
         ("forced-evacuation".into(), forced.to_vec(), true),
     ];

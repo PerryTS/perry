@@ -8,7 +8,9 @@ pub fn arena_alloc(size: usize, align: usize) -> *mut u8 {
     #[cfg(test)]
     crate::test_support::bootstrap_test_thread();
     let _ = align;
-    paged_raw(size)
+    let raw = paged_raw(size);
+    crate::snap_census::birth(raw, (size + 7) & !7);
+    raw
 }
 
 /// [`arena_alloc_gc`] with its **collection point removed**: the request is
@@ -72,8 +74,7 @@ pub(crate) fn arena_alloc_gc_no_collect(size: usize, align: usize, obj_type: u8)
 /// not hot-path `new ClassName()` bump allocations.
 pub fn arena_alloc_longlived(size: usize, align: usize) -> *mut u8 {
     // The longlived generation folds into old.
-    let _ = align;
-    crate::pheap::alloc_old((size + 7) & !7, false)
+    arena_alloc_old(size, align)
 }
 
 /// Allocate a GcHeader-prefixed object from the longlived arena (issue #179).
@@ -103,7 +104,10 @@ pub fn arena_alloc_gc_longlived(size: usize, align: usize, obj_type: u8) -> *mut
 /// stays exclusively pinned to the nursery.
 pub fn arena_alloc_old(size: usize, align: usize) -> *mut u8 {
     let _ = align;
-    crate::pheap::alloc_old((size + 7) & !7, false)
+    let total = (size + 7) & !7;
+    let raw = crate::pheap::alloc_old(total, false);
+    crate::snap_census::birth(raw, total);
+    raw
 }
 
 /// GcHeader-prefixed counterpart of `arena_alloc_old`. See
@@ -332,6 +336,7 @@ thread_local! {
 #[inline(always)]
 unsafe fn init_young_header(raw: *mut u8, total: usize, obj_type: u8) -> *mut u8 {
     use crate::gc::{GC_FLAG_ARENA, GC_HEADER_SIZE, GcHeader};
+    crate::snap_census::birth(raw, total);
     let header = raw as *mut GcHeader;
     // GcHeader is exactly eight initialized bytes with no padding. Write its
     // native image as one aligned word, as generated class births do; an
@@ -357,6 +362,7 @@ unsafe fn init_young_header(raw: *mut u8, total: usize, obj_type: u8) -> *mut u8
 #[inline(always)]
 unsafe fn init_young_header_word(raw: *mut u8, idle_image: u64, obj_type: u8) -> *mut u8 {
     use crate::gc::{GC_HEADER_SIZE, GcHeader};
+    crate::snap_census::birth(raw, (idle_image >> 32) as usize);
     let header = raw as *mut GcHeader;
     let birth_flags = crate::gc::gc_birth_extra_flags();
     let image = idle_image | (u64::from(birth_flags) << 8);
@@ -503,6 +509,7 @@ fn paged_old_birth(size: usize, align: usize, obj_type: u8) -> *mut u8 {
     crate::test_support::bootstrap_test_thread();
     let total = gc_padded_total_size(size, align);
     let raw = crate::pheap::alloc_old(total, hook_kind(obj_type));
+    crate::snap_census::birth(raw, total);
     unsafe {
         let header = raw as *mut GcHeader;
         (*header).obj_type = obj_type;

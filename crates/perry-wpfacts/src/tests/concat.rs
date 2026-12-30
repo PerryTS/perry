@@ -92,8 +92,10 @@ fn swizzle_loop_defines_all_four_letter_names() {
     "#;
     let ast = perry_parser::parse_typescript(src, "t.ts").unwrap();
     let hir = perry_hir::lower_module(&ast, "t", "t.ts").unwrap();
-    let mut cfg = crate::FactsConfig::default();
-    cfg.max_work = Some(50_000_000);
+    let cfg = crate::FactsConfig {
+        max_work: Some(50_000_000),
+        ..Default::default()
+    };
     let (mut g, _, _) = crate::generate(
         &[("t.ts", &hir)],
         &cfg,

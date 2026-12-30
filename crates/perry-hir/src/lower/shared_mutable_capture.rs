@@ -349,10 +349,10 @@ pub(crate) fn desugar_shared_mutable_captures(module: &mut Module) -> HashSet<Lo
             }
             for f in &c.fields {
                 if let Some(init) = &f.init {
-                    walker.expr(init, scope, 0);
+                    walker.expr(init);
                 }
                 if let Some(key) = &f.key_expr {
-                    walker.expr(key, scope, 0);
+                    walker.expr(key);
                 }
             }
             retain_unambiguous(&mut ctor_ids, &census);

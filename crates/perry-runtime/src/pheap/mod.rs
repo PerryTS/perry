@@ -55,8 +55,8 @@ pub use pass::{
 };
 pub(crate) use remset::listed_parents;
 pub use remset::{
-    for_each_remembered, reads_slot, record_store, remember, remember_all, remset_keep, remset_len,
-    remset_moved, remset_retain,
+    DueSlots, for_each_remembered, listed_whole, reads_slot, record_store, remember, remember_all,
+    remember_old, remember_range, remset_keep, remset_len, remset_moved, remset_retain,
 };
 pub use verify::{When, verify};
 
@@ -153,7 +153,11 @@ struct Heap {
     /// Exit report: at the collection start with the most mapped
     /// bytes: mapped, free-page, small-page and large-run bytes, young and old bytes.
     peak: [usize; 6],
+    /// The next window fills the gaps of used pages before free pages
+    /// ([`Heap::order_pages`]).
     gaps_first: bool,
+    #[cfg(test)]
+    gaps_forced: Option<bool>,
     verify: bool,
     env_read: bool,
     /// Calls of `region::map` / `region::unmap` and full collections
@@ -175,6 +179,13 @@ struct Heap {
     /// `PHEAP_SABOTAGE=dirtybit`: a store into a large run lists the run and
     /// leaves the page of the slot clean (`PHEAP_VERIFY` must report it).
     sabotage_dirty: bool,
+    /// `PHEAP_SABOTAGE=slotbit`: such a store dirties the page and leaves the
+    /// slot's own bit unset (`PHEAP_VERIFY` must report it). `pageslots`: it
+    /// makes every slot of the page due (the pause checks must fail).
+    sabotage_slotbit: bool,
+    sabotage_pageslots: bool,
+    /// One of the three above is on: what a store reads.
+    sabotage_record: bool,
     /// `PHEAP_SABOTAGE=freerow`: a large run is taken and its pages stay in the free row
     /// (`PHEAP_VERIFY` must report it). `unsampled`: the pacer's bound reads no bytes handed out.
     sabotage_freerow: bool,
@@ -182,6 +193,9 @@ struct Heap {
     /// `PHEAP_SABOTAGE=runstart`: the search for a run does not go back to the
     /// pages freed since the last one (`PHEAP_VERIFY` must report it).
     sabotage_runstart: bool,
+    /// `PHEAP_SABOTAGE=freefirst`: births take free pages first, whatever the pool holds
+    /// (the control of R-GAPS-NEED, [`Heap::order_pages`]).
+    sabotage_freefirst: bool,
     /// `PHEAP_SABOTAGE=edge`: a young collection's mark stops at a survivor
     /// as if it were old (the cell is neither marked nor scanned). Read only
     /// where a survivor is promoted, never on the path of another edge.
@@ -511,19 +525,23 @@ pub fn young_outcome() -> YoungOutcome {
 }
 
 /// After a young collection, return the free regions the next
-/// window (nursery limit `limit_bytes`) cannot reach (`Heap::return_surplus`).
+/// window (nursery limit `limit_bytes`) cannot reach (`Heap::return_surplus`),
+/// and choose the pages that window takes first (`Heap::order_pages`).
 pub fn return_surplus(limit_bytes: usize) {
     let h = heap();
     h.read_env();
     h.return_surplus(limit_bytes);
+    h.order_pages(Some(limit_bytes));
 }
 
 /// After a full collection, unmap the empty regions the next window (nursery
 /// limit `next_limit`) cannot reach; None: all of them (`Heap::release_empty`).
+/// Then choose the pages that window takes first (`Heap::order_pages`).
 pub fn release_empty(next_limit: Option<usize>) {
     let h = heap();
     h.read_env();
     h.release_empty(next_limit);
+    h.order_pages(next_limit);
 }
 
 /// Regions returned to the system so far (`madvise` calls).
@@ -555,6 +573,8 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     committed: 0,
     peak: [0; 6],
     gaps_first: false,
+    #[cfg(test)]
+    gaps_forced: None,
     verify: false,
     env_read: false,
     map_calls: 0,
@@ -567,9 +587,13 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     births_in_gc: 0,
     sabotage_births: false,
     sabotage_dirty: false,
+    sabotage_slotbit: false,
+    sabotage_pageslots: false,
+    sabotage_record: false,
     sabotage_freerow: false,
     sabotage_unsampled: false,
     sabotage_runstart: false,
+    sabotage_freefirst: false,
     sabotage_edge: false,
     madvise_calls: 0,
     madvise_bytes: 0,
@@ -666,9 +690,14 @@ impl Heap {
             self.sabotage_births |= sabotage.contains(&"births");
             self.sabotage_edge |= sabotage.contains(&"edge");
             self.sabotage_dirty |= sabotage.contains(&"dirtybit");
+            self.sabotage_slotbit |= sabotage.contains(&"slotbit");
+            self.sabotage_pageslots |= sabotage.contains(&"pageslots");
+            self.sabotage_record |=
+                self.sabotage_dirty || self.sabotage_slotbit || self.sabotage_pageslots;
             self.sabotage_freerow |= sabotage.contains(&"freerow");
             self.sabotage_unsampled |= sabotage.contains(&"unsampled");
             self.sabotage_runstart |= sabotage.contains(&"runstart");
+            self.sabotage_freefirst |= sabotage.contains(&"freefirst");
             self.sabotage_stay |= sabotage.contains(&"stay");
             self.sabotage_fullread |= sabotage.contains(&"fullread");
             self.sabotage_heldbound |= sabotage.contains(&"heldbound");
@@ -952,9 +981,17 @@ pub fn is_cell_slot(base: usize, addr: usize) -> bool {
 #[inline]
 pub fn check_barrier_parent(header: usize) {
     if heap().verify && !is_cell_start(header) {
-        eprintln!("[pheap-verify] FATAL: barrier parent header {header:#x} is not a cell start");
-        std::process::abort();
+        bad_barrier_parent(header);
     }
+}
+
+/// A panic, not a print and an abort: the store barriers are GC leaves by the
+/// call graph, which cuts the panic entry on every target and cannot follow
+/// the print machinery of the Windows standard library.
+#[cold]
+#[inline(never)]
+fn bad_barrier_parent(header: usize) -> ! {
+    panic!("[pheap-verify] FATAL: barrier parent header {header:#x} is not a cell start");
 }
 
 /// Does this thread's heap own `addr`?
@@ -1343,11 +1380,13 @@ pub fn young_due() -> bool {
     h.young_bytes >= h.young_budget || (h.young_bytes > 0 && (h.stress_every_slow || stress_due(h)))
 }
 
-/// Refill order: free runs inside used pages before whole free pages
-/// (default: whole free pages first). A switch of the tests.
+/// Tests: free runs inside used pages before whole free pages (true), after
+/// them (false), or as each collection decides (None, `Heap::order_pages`).
 #[cfg(test)]
-pub fn set_gaps_first(on: bool) {
-    heap().gaps_first = on;
+pub fn set_gaps_first(order: Option<bool>) {
+    let h = heap();
+    h.gaps_forced = order;
+    h.gaps_first = order.unwrap_or(h.gaps_first);
 }
 
 /// Tests: switch the birth rule off (`PHEAP_SABOTAGE=births`).
@@ -1358,7 +1397,17 @@ pub fn set_sabotage_births(on: bool) {
 /// Tests: stores leave the dirty bit of a large run's page unset
 /// (`PHEAP_SABOTAGE=dirtybit`).
 pub fn set_sabotage_dirty(on: bool) {
-    heap().sabotage_dirty = on;
+    let h = heap();
+    (h.sabotage_dirty, h.sabotage_record) = (on, on);
+}
+
+/// Tests: stores leave a due slot's bit unset (`PHEAP_SABOTAGE=slotbit`), or
+/// make every slot of its page due (`PHEAP_SABOTAGE=pageslots`).
+#[cfg(test)]
+pub fn set_sabotage_slots(slotbit: bool, pageslots: bool) {
+    let h = heap();
+    (h.sabotage_slotbit, h.sabotage_pageslots) = (slotbit, pageslots);
+    h.sabotage_record = slotbit || pageslots;
 }
 
 /// Tests: `PHEAP_POISON`.
@@ -1469,6 +1518,7 @@ pub fn thread_exit() {
     cmark::thread_exit(h);
     h.pool_hint = 0;
     (h.run_starts, h.freed_from) = (Vec::new(), 0);
+    h.gaps_first = false;
     h.young_bytes = 0;
     h.young_reads = [0; 2];
     (h.stay_new, h.stay_again) = ([None; 2], [None; 2]);

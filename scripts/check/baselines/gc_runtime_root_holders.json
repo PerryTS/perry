@@ -369,13 +369,13 @@
         "sources": {
           "crates/perry-runtime/src/gc/census.rs": "fc20151dc3a1cbb82f0ea3d55b03832259d61cc2dd7bc84b1fceefb3e7ee1e27",
           "crates/perry-runtime/src/gc/cycle.rs": "e270f39ef686695eb3471873d78c9c1e7da924a0e53f1b54a57e12186a1be9a3",
-          "crates/perry-runtime/src/gc/barrier/mod.rs": "cde3d622e6e922e0d422b52ed133f0dfa2b25526ad8c7a1fc9439b2b53d1a74b",
-          "crates/perry-runtime/src/arena/inline.rs": "66e71db0dd43b383ac46e964c7b663e7290c16ee95be83ff6216ce9c9e729a5b",
-          "crates/perry-runtime/src/gc/mod.rs": "750523dfaaae028908ad9ca717f772dabbccb05f80b32339586221fe38f2b20e",
+          "crates/perry-runtime/src/gc/barrier/mod.rs": "36e9697669beb1646a92b00f9522212cd3d56da461270ec01878c7e1e821fcee",
+          "crates/perry-runtime/src/arena/inline.rs": "00f87dacb0d1e319ff576834852a877bc299fa0ecb12d92acddd5a30efff2185",
+          "crates/perry-runtime/src/gc/mod.rs": "b731a061e9db45b37309252d5587ff188c5d536e39f57408c2f388e372c25dd3",
           "crates/perry-runtime/src/gc/policy.rs": "fa05301ea69e33844b9f621579c321624d15d60bf95927291a5ac55756d8e67e",
           "crates/perry-runtime/src/gc/progress.rs": "86bc0c34efbf65208602437f2a327a2f8355b1de9c14c03897dd57cf44395354",
           "crates/perry-runtime/src/gc/allocation_pacing.rs": "6f75a962ee695fc8fb9c21eb8449d731db1fb68620971d134b50e04a4339848d",
-          "crates/perry-runtime/src/gc/ephemeron.rs": "dc79262faad8ad0ab3932ee9ba4664ebfe04103ad8d1df367ad2470c4cbde96f",
+          "crates/perry-runtime/src/gc/ephemeron.rs": "834d1a450d800b516749029364e82b0d283c6db39415861620ee9838f971c705",
           "crates/perry-runtime/src/gc/cycle/weak_ephemerons.rs": "3e745077d48847cee3a8ae8cb362408dcf1597b29667ab465ed6f353a631e364",
           "crates/perry-runtime/src/gc/verify_honest.rs": "114284196edefe0a5ff627faa61bb269f4e430b16dc38d6951062abc524b0ddd",
           "crates/perry-runtime/src/gc/policy/budgeted.rs": "ca7019f3fd3c28c6ac51a9fd7dba4589b33a684731a75d459d025aab062d3d42",
@@ -388,7 +388,7 @@
           "crates/perry-runtime/src/gc/policy/nursery_cap.rs": "1a8675ed1b246d2c0d789b09b91a056b0d3a744df7dc9e597694a2fae16114d3",
           "crates/perry-runtime/src/gc/policy/old_reclaim.rs": "df89dc37c85ef406d56876aa075b8d30dc6ac241d34970c9a464eca3577f67dd",
           "crates/perry-runtime/src/gc/policy/parse_pressure.rs": "72fa375ca3d3ce63f013fa2398e4ab9953abaaddd4688de067492baef86c2f65",
-          "crates/perry-runtime/src/gc/policy/rebaseline.rs": "b48043a7d9ba93ac0ca17dc83444356a2bd8f8810d456e03c182c739ddadfdff",
+          "crates/perry-runtime/src/gc/policy/rebaseline.rs": "d8d65f33250a4a9d2146a5ea4ea7fd9aaa05c22b4700f0707a48778cd3ce44cc",
           "crates/perry-runtime/src/gc/policy/safepoint.rs": "f113f33d3c14a02645325d537e82612dd71a946e3aa11548c097a333eee38f2b",
           "crates/perry-runtime/src/gc/policy/suppress.rs": "65fb7adcb021411e4fdcf8c4c3bf041d538c525ca58871d49aaf1d22b17f0aaf"
         }
@@ -1023,6 +1023,12 @@
       "why": "#340/#341 per-realm `perry/tui` singleton HANDLE (`useApp()` / `useStdout()` / `useFocusManager()` must answer the same object on every call, so the object lives here rather than being re-minted). Real GC address, visited by `tui::handle_object::scan_tui_handle_roots_mut` from the registered `object::scan_object_cache_roots_mut`. Uncovered here only because that scanner is in another file."
     },
     {
+      "file": "crates/perry-runtime/src/thread/class_statics.rs",
+      "name": "INHERITED",
+      "verdict": "not_a_gc_pointer",
+      "why": "The launch's deep copy of the static fields (SerializedValue: owned bytes, words and process-wide ids), made to cross to another thread; it never names an object of a heap."
+    },
+    {
       "file": "crates/perry-runtime/src/turnloop_pool/mod.rs",
       "name": "SCANNER_REGISTERED",
       "verdict": "not_a_gc_pointer",
@@ -1584,8 +1590,8 @@
       "sources": {
         "crates/perry-runtime/src/string/intern.rs": "dc8d64d9e6c5263dcc915fd5f134ce4d2db8c0a61831cad1084211e23a8b5e1b",
         "crates/perry-runtime/src/gc/heap_generation.rs": "2bd196f702290bba0db7400650d53ec09594c8c26c3ecbe925757b42172a6534",
-        "crates/perry-runtime/src/string/concat.rs": "f70dfe411b277b0ed40daddff06412877a6318a3e44b51ae3148d90395a6c6b6",
-        "crates/perry-runtime/src/gc/malloc.rs": "d673e63e61df72eddcec23d332a2b798b5eab02c8bbf33eb642bbbe4eab651bb"
+        "crates/perry-runtime/src/string/concat.rs": "a573f27c598431e2f4207c85402aa57b057203cbc300f0094c6d054c096c80a7",
+        "crates/perry-runtime/src/gc/malloc.rs": "2e0881ad965ccb72d7631b35a295bb9548637094c8019ca7e779877649a068e6"
       }
     },
     {
@@ -2176,11 +2182,11 @@
         },
         "sources": {
           "crates/perry-runtime/src/gc/barrier/satb.rs": "4e2163b9ca1a440bad21a9e9138330598f7133de3a97367dd57d018afade5016",
-          "crates/perry-runtime/src/gc/barrier/mod.rs": "cde3d622e6e922e0d422b52ed133f0dfa2b25526ad8c7a1fc9439b2b53d1a74b",
+          "crates/perry-runtime/src/gc/barrier/mod.rs": "36e9697669beb1646a92b00f9522212cd3d56da461270ec01878c7e1e821fcee",
           "crates/perry-runtime/src/gc/policy/budgeted.rs": "ca7019f3fd3c28c6ac51a9fd7dba4589b33a684731a75d459d025aab062d3d42",
-          "crates/perry-runtime/src/gc/mod.rs": "750523dfaaae028908ad9ca717f772dabbccb05f80b32339586221fe38f2b20e",
+          "crates/perry-runtime/src/gc/mod.rs": "b731a061e9db45b37309252d5587ff188c5d536e39f57408c2f388e372c25dd3",
           "crates/perry-runtime/src/gc/minor_in_cycle.rs": "d40fc4168936cd630ca0048e090451277908d1a6ded22d9238d849b717684eb5",
-          "crates/perry-runtime/src/gc/pheap_cycle.rs": "b20f45dc4bd64f953b5d4a61c9bd959691195e8fb50711298f299ff47a93f0fb",
+          "crates/perry-runtime/src/gc/pheap_cycle.rs": "1cab647046c75c8b744f9079390df4beda3725a68e62f630d84dea29c127bfee",
           "crates/perry-runtime/src/pheap/cmark.rs": "491bc9f33802d8394cd0ff407f2cd508e0a4f9120408f219c299ba413e60a086"
         }
       }
@@ -3106,12 +3112,6 @@
       "name": "SEEN_THIS",
       "verdict": "test_only",
       "why": "Test fixture for client_dispatch_ext.rs recording seen this. No production storage."
-    },
-    {
-      "file": "crates/perry-ext-net/src/server_tls/choice.rs",
-      "name": "WAITING",
-      "verdict": "not_a_gc_pointer",
-      "why": "Weak Rust references to connection choices containing native TLS state, names and socket endpoints."
     },
     {
       "file": "crates/perry-ext-parcel-watcher/src/lib.rs",

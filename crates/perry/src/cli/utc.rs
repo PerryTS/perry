@@ -21,6 +21,7 @@ fn civil(days: i64) -> (i64, i64, i64) {
     let m = mp + if mp < 10 { 3 } else { -9 };
     (y + i64::from(m <= 2), m, d)
 }
+#[cfg(feature = "native-cli")]
 pub fn current_year() -> i64 {
     civil(now_seconds().div_euclid(86400)).0
 }

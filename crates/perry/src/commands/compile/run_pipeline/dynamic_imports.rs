@@ -17,6 +17,8 @@ pub(crate) use namespaces::KeptNamespaces;
 /// The tables the parallel codegen workers read.
 pub(super) struct DynamicImportTables {
     pub(super) namespaces: Arc<Namespaces>,
+    /// See [`import_call_paths`].
+    pub(super) import_call_paths: HashSet<PathBuf>,
     pub(super) per_module_dyn_import_targets: HashMap<PathBuf, HashMap<String, String>>,
     /// See [`may_register_loader_hooks`].
     pub(super) program_may_register_loader_hooks: bool,
@@ -29,7 +31,7 @@ pub(crate) struct KeptDynamicImports {
     /// `new Worker` sites.
     shapes: FactsOf<Arc<(Shape, BTreeSet<String>)>>,
     /// The `import()` sites of each module.
-    sites: FactsOf<Arc<Vec<ImportSite>>>,
+    sites: FactsOf<Arc<ImportSites>>,
     namespaces: KeptNamespaces,
 }
 
@@ -38,17 +40,30 @@ pub(crate) struct KeptDynamicImports {
 /// fallback whatever the program holds.
 type ImportSite = Option<String>;
 
-fn import_sites(module: &perry_hir::Module) -> Vec<ImportSite> {
-    let mut sites = Vec::new();
+#[derive(Debug, Default, PartialEq)]
+struct ImportSites {
+    all: Vec<ImportSite>,
+    /// The sources an `import()` names. A computed `require` is a site too,
+    /// and reads no namespace of a module that still runs.
+    called: BTreeSet<String>,
+}
+
+fn import_sites(module: &perry_hir::Module) -> ImportSites {
+    let mut sites = ImportSites::default();
     perry_hir::for_each_dynamic_import(module, &mut |expr| {
         if let perry_hir::Expr::DynamicImport {
             arg,
             options,
             deferred_error,
             paths,
+            synchronous,
+            deferred,
             ..
         } = expr
         {
+            if !synchronous && !deferred {
+                sites.called.extend(paths.iter().cloned());
+            }
             let literal = match arg.as_ref() {
                 perry_hir::Expr::String(spec)
                     if deferred_error.is_none()
@@ -62,10 +77,57 @@ fn import_sites(module: &perry_hir::Module) -> Vec<ImportSite> {
                 }
                 _ => None,
             };
-            sites.push(literal);
+            sites.all.push(literal);
         }
     });
     sites
+}
+
+/// The sites of `module`: those of the build before while it reads the same.
+fn sites_of(
+    ctx: &CompilationContext,
+    path: &Path,
+    module: &perry_hir::Module,
+) -> Result<Arc<ImportSites>> {
+    let kept = ctx.pass_results.as_deref();
+    let kept = kept.map(|kept| &kept.dynamic_imports.sites);
+    FactsOf::of(kept, path, ctx.final_identities.get(path), || {
+        Arc::new(import_sites(module))
+    })
+}
+
+/// The ES modules an `import()` names. A CommonJS or JSON target fills its
+/// namespace from the exports its body leaves.
+///
+/// The answer for a module rests on other modules, so it is not kept: every
+/// build joins the sites, which are kept by module, with the edges and the
+/// targets the program has now.
+fn import_call_paths(ctx: &CompilationContext) -> Result<HashSet<PathBuf>> {
+    let mut targets = HashSet::new();
+    for (path, module) in &ctx.native_modules {
+        let mut edges = module
+            .imports
+            .iter()
+            .filter(|import| import.is_dynamic || import.is_dynamic_target)
+            .filter_map(|import| Some((&import.source, import.resolved_path.as_ref()?)))
+            .peekable();
+        if edges.peek().is_none() {
+            continue;
+        }
+        let sites = sites_of(ctx, path, module)?;
+        targets.extend(
+            edges
+                .filter(|(source, _)| sites.called.contains(*source))
+                .map(|(_, target)| PathBuf::from(target)),
+        );
+    }
+    targets.retain(|path| {
+        ctx.native_modules
+            .get(path)
+            .is_some_and(|module| !is_wrapped_cjs(module))
+            && path.extension().is_none_or(|ext| ext != "json")
+    });
+    Ok(targets)
 }
 
 fn worker_paths(module: &perry_hir::Module) -> BTreeSet<String> {
@@ -101,19 +163,15 @@ fn may_register_loader_hooks(
     {
         return Ok(true);
     }
-    let kept = ctx.pass_results.as_deref();
-    let kept = kept.map(|kept| &kept.dynamic_imports.sites);
     for (path, module) in &ctx.native_modules {
-        let sites = FactsOf::of(kept, path, ctx.final_identities.get(path), || {
-            Arc::new(import_sites(module))
-        })?;
+        let sites = sites_of(ctx, path, module)?;
         let targets = per_module_dyn_import_targets.get(path);
         let closed = |site: &ImportSite| {
             site.as_ref()
                 .and_then(|spec| targets?.get(spec))
                 .is_some_and(|prefix| prefix != "__native_mod__module")
         };
-        if !sites.iter().all(closed) {
+        if !sites.all.iter().all(closed) {
             return Ok(true);
         }
     }
@@ -123,7 +181,7 @@ fn may_register_loader_hooks(
 pub(super) fn build(
     ctx: &CompilationContext,
     args: &CompileArgs,
-    entry_path: &PathBuf,
+    entry_path: &Path,
     all_module_exports: &BTreeMap<String, BTreeMap<String, String>>,
     program_has_worker: bool,
 ) -> Result<DynamicImportTables> {
@@ -221,6 +279,7 @@ pub(super) fn build(
             dyn_target_paths.insert(path.clone());
         }
     }
+    let import_call_paths = import_call_paths(ctx)?;
     let name_of = |source: &str, path: &Path| {
         let (target, _) = resolve_import_with_context(source, path, ctx)?;
         path_to_module_name.get(&target).cloned()
@@ -346,7 +405,7 @@ pub(super) fn build(
     // A native worker image is started by its host, never through Perry's
     // worker entry table.
     if program_has_worker
-        && !args.native_worker_image
+        && !args.native_host.native_worker_image
         && let Some(module) = ctx.native_modules.get(entry_path)
     {
         let prefix = sanitize_module_name(&module.name);
@@ -365,6 +424,7 @@ pub(super) fn build(
     }
     Ok(DynamicImportTables {
         namespaces,
+        import_call_paths,
         per_module_dyn_import_targets,
         program_may_register_loader_hooks,
     })
@@ -464,7 +524,7 @@ mod loader_hook_fact_tests {
         let sites = &kept.dynamic_imports.sites;
         let identity = ctx.final_identities.get(&path);
         let again = FactsOf::of(Some(sites), &path, identity, || panic!("found before"));
-        assert_eq!(*again.unwrap(), [Some("./ui.ts".to_owned())]);
+        assert_eq!(again.unwrap().all, [Some("./ui.ts".to_owned())]);
         let open = "async function f(p: any) { await import(\"./ui.ts\"); await import(p); }";
         assert!(may_register_loader_hooks(&build(open), &per_module).unwrap());
         assert!(!may_register_loader_hooks(&build(closed), &per_module).unwrap());

@@ -44,6 +44,7 @@ fn archive(functions: &[(&str, &[&str])]) -> (Graph, Classification) {
 }
 
 const RUNTIME: &[(&str, &[&str])] = &[
+    (RUNTIME_ENTRY, &[]),
     (BIRTH, &[]),
     (POINT, &[]),
     (RUST_PAYLOAD, &[BIRTH]),
@@ -73,4 +74,18 @@ fn an_archive_without_a_marker_function_has_no_table() {
         let error = mark(&g, &mut res).unwrap_err().to_string();
         assert!(error.contains(gone), "{error}");
     }
+}
+
+/// The analyzer's own fixtures name functions like the runtime's without
+/// holding the runtime: no markers are asked of them, and no row is marked.
+#[test]
+fn an_archive_without_the_runtime_entry_needs_no_marker_function() {
+    let rest: Vec<_> = RUNTIME
+        .iter()
+        .copied()
+        .filter(|f| f.0 != RUNTIME_ENTRY && f.0 != POINT)
+        .collect();
+    let (g, mut res) = archive(&rest);
+    mark(&g, &mut res).unwrap();
+    assert!(!res.table["js_make"].births_native);
 }

@@ -25,6 +25,7 @@ fn shared_memory_aliases_and_notify_wakes_parked_wait() {
     let dir = tempfile::tempdir().expect("tempdir");
     let stdout = compile_and_run(
         dir.path(),
+        &[],
         r#"
 import { spawn } from "perry/thread";
 const sab = new SharedArrayBuffer(8);
@@ -60,6 +61,7 @@ fn wait_async_resolves_on_cross_thread_notify() {
     let dir = tempfile::tempdir().expect("tempdir");
     let stdout = compile_and_run(
         dir.path(),
+        &[],
         r#"
 import { spawn } from "perry/thread";
 const sab = new SharedArrayBuffer(4);

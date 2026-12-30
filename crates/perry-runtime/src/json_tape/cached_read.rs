@@ -10,7 +10,7 @@ use super::{JSValue, LazyArrayHeader};
 /// element slot. Cold reads keep the rooted general accessor.
 // Keep the lazy hit/miss machinery outside the shared array dispatcher.
 #[inline(never)]
-pub unsafe fn lazy_get(hdr: *mut LazyArrayHeader, i: u32) -> JSValue {
+pub(crate) unsafe fn lazy_get(hdr: *mut LazyArrayHeader, i: u32) -> JSValue {
     if hdr.is_null() {
         return JSValue::undefined();
     }
@@ -46,7 +46,7 @@ pub unsafe fn lazy_get(hdr: *mut LazyArrayHeader, i: u32) -> JSValue {
 /// Cannot allocate a managed value, run user code or collect, so the caller
 /// needs no additional rooting around it.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_lazy_array_index_probe(raw: i64, idx: i64) -> f64 {
+pub(crate) unsafe extern "C" fn js_lazy_array_index_probe(raw: i64, idx: i64) -> f64 {
     let miss = f64::from_bits(crate::value::TAG_HOLE);
     if raw == 0 || !(0..=u32::MAX as i64).contains(&idx) {
         return miss;

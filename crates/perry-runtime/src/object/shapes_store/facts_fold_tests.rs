@@ -2,6 +2,8 @@
 //! values the runtime's own fold gave. `old_*` is the fold as it was before
 //! the move (head 7a67430afc), kept here verbatim as the oracle.
 use super::*;
+use crate::object::shapes::LaneFacts;
+use crate::object::shapes::LayoutFacts;
 
 fn old_list_identity(node: u32, keys: u64) -> u64 {
     const LIST_NODE_DOMAIN: u64 = 0x4c4e_4f44 << 32;
@@ -30,16 +32,20 @@ fn old_integrity_facts_key(facts: u64, flags: u16) -> u64 {
 
 fn old_facts_key(
     list: u64,
-    logical_key_count: u32,
-    live_inline_slot_count: u32,
-    semantic_generation: u64,
-    object_kind: ShapeObjectKind,
-    hole_count: u32,
-    proto_id: u64,
-    summary: u8,
-    rep: u64,
-    infos: &[ConstFnSlotInfo],
-    brands: &[u64],
+    LayoutFacts {
+        logical_key_count,
+        live_inline_slot_count,
+        semantic_generation,
+        object_kind,
+        hole_count,
+        proto_id,
+    }: LayoutFacts,
+    LaneFacts {
+        summary,
+        rep,
+        infos,
+        brands,
+    }: LaneFacts<'_>,
 ) -> u64 {
     const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
     const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
@@ -116,12 +122,38 @@ fn shared_facts_fold_gives_the_runtime_values() {
                             (&infos[..], &brands[..]),
                         ] {
                             let new = facts_key_proto_with_special(
-                                list, count, live, generation, kind, holes, proto, summary, rep, i,
-                                b,
+                                list,
+                                LayoutFacts {
+                                    logical_key_count: count,
+                                    live_inline_slot_count: live,
+                                    semantic_generation: generation,
+                                    object_kind: kind,
+                                    hole_count: holes,
+                                    proto_id: proto,
+                                },
+                                LaneFacts {
+                                    summary,
+                                    rep,
+                                    infos: i,
+                                    brands: b,
+                                },
                             );
                             let old = old_facts_key(
-                                list, count, live, generation, kind, holes, proto, summary, rep, i,
-                                b,
+                                list,
+                                LayoutFacts {
+                                    logical_key_count: count,
+                                    live_inline_slot_count: live,
+                                    semantic_generation: generation,
+                                    object_kind: kind,
+                                    hole_count: holes,
+                                    proto_id: proto,
+                                },
+                                LaneFacts {
+                                    summary,
+                                    rep,
+                                    infos: i,
+                                    brands: b,
+                                },
                             );
                             assert_eq!(new, old);
                             for flags in [0u16, 1, 2, 4] {

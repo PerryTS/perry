@@ -225,19 +225,16 @@ mod tests {
     use crate::{BrowserCodeType, Expr, Module};
     fn lower(source: &str, path: &str, goal: BrowserCodeType) -> Result<Module> {
         let ast = perry_parser::parse_typescript(source, path)?;
-        Ok(crate::lower_module_full_with_browser_context(
+        Ok(crate::lower_module_full(
             &ast,
             "browser",
             path,
             41,
-            None,
-            None,
-            None,
-            true,
-            false,
-            &[],
-            false,
-            Some(goal),
+            crate::LowerOptions {
+                is_entry_module: true,
+                browser_code_type: Some(goal),
+                ..crate::LowerOptions::default()
+            },
         )?
         .0)
     }

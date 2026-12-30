@@ -56,7 +56,7 @@
     "crates/perry-runtime/src/arena/region.rs": "c9a30fd64bde7eada90df893f8db12ad439f7b8700887a530e810c067ad577cd",
     "crates/perry-runtime/src/arena/block.rs": "60e8c590d5d1de2b04f5740c186c0889a7bbf63b030c72b3f965f8ed53885269",
     "crates/perry-runtime/src/arena/young_large.rs": "1033a7fb59282adebbccce524b038d191565d29b7fb3b7adc445879db2278753",
-    "crates/perry-runtime/src/pheap/mod.rs": "fbbedc236a7a00280aea3f68b32ad3f1aff8aca8abec27f34f2d17d212f3f007"
+    "crates/perry-runtime/src/pheap/mod.rs": "565fa936ab394752e4eae81167a2363d17513cd3426edc5dddbbff5405b1fe0a"
    }
   },
   {
@@ -2048,6 +2048,14 @@
    "hook_file": "crates/perry-stdlib/src/fetch/lifecycle.rs"
   },
   {
+   "file": "crates/perry-runtime/src/tui/ffi.rs",
+   "names": [
+    "GRID"
+   ],
+   "verdict": "no_heap_address",
+   "why": "The TUI cell grid: width, height and two Vec of tui::cell::Cell, which is a char, two Color enums, a Style, a width and an Option<Arc<str>> of the Rust allocator; no field holds an arena address. (The audit goes by type name, and pheap has a Cell too.)"
+  },
+  {
    "file": "crates/perry-runtime/src/object/global_fetch.rs",
    "names": [
     "GLOBAL_FETCH_WITH_OPTIONS"
@@ -3854,23 +3862,6 @@
    "why": "Execution-prefix image capture (Linux x86-64, build knob): points to a Box<Baseline> leaked with Box::into_raw in `begin` and never freed (the cut only clears the pointer); Rust global-allocator memory no thread's arena owns. Baseline holds byte copies of data/bss and the main TLS block, their bounds, and table sizes and counters."
   },
   {
-   "file": "crates/perry-runtime/src/tui/ffi.rs",
-   "names": [
-    "GRID"
-   ],
-   "verdict": "no_heap_address",
-   "why": "The TUI cell grid: width, height and two Vec<Cell>, where Cell is a char, two Color enums and a u8 Style; no field holds an address."
-  },
-  {
-   "file": "crates/perry-runtime/src/value/addr_class/image_checks.rs",
-   "names": [
-    "IMAGE",
-    "COUNTERFEIT_DATA"
-   ],
-   "verdict": "no_heap_address",
-   "why": "Test and wasm-image-selftest builds only: immutable string-literal images (GcHeader, StringHeader, eight literal bytes, hash 0) built by the const fn literal_image; scalar headers and bytes in static data, never an arena address."
-  },
-  {
    "file": "crates/perry-runtime/src/object/global_fetch.rs",
    "names": [
     "OBJECT_URL_CREATE",
@@ -4255,6 +4246,22 @@
    ],
    "verdict": "no_heap_address",
    "why": "The load address of the program image from dladdr, subtracted from return addresses in report lines."
+  },
+  {
+   "file": "crates/perry-runtime/src/node_api_host/loader.rs",
+   "names": [
+    "SELF_REGISTERED"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Library handles of the platform loader and descriptors inside those libraries, which are never closed."
+  },
+  {
+   "file": "crates/perry-runtime/src/node_api_host/scopes.rs",
+   "names": [
+    "FOREIGN_RELEASES"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Addresses of an Env box and of its ReferenceRecord boxes (Rust heap). An entry is used only on the thread whose live NODE_API_ENV has that address, after a lookup in its own references, and a new environment drops the entries left at its address."
   }
  ]
 }

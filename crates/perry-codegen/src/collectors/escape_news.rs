@@ -33,46 +33,41 @@ pub fn collect_non_escaping_news(
             continue;
         }
         if let Some(class) = classes.get(class_name) {
-            if class_uses_this_as_value(class, classes) {
-                escaped.insert(*id);
-            }
-            // Issue #573: classes extending built-in Error / TypeError /
-            // etc. need the heap path so `lower_new`'s Error-init fallback
-            // can populate `this.message` / `this.name` via
-            // `js_object_set_field_by_name`. Scalar replacement allocates
-            // per-field allocas keyed by declared field names, but Error
-            // subclasses typically declare neither field — the runtime
-            // adds them via SuperCall / lower_new fallback. Without this
-            // check, `class MyError extends Error {}` skips the heap path
-            // and the scalar-replaced object has no slots for `message` /
-            // `name`, so reads return undefined or crash.
-            else if class_chain_extends_builtin_error(class, classes) {
-                escaped.insert(*id);
-            }
-            // Issue #6343: the class chain reaches a base whose construction
-            // codegen cannot see — a NATIVE base that stamps its method
-            // surface onto the instance as own properties (`extends
-            // EventEmitter`, `extends Readable`, …), a dynamic `extends
-            // <expr>` parent, or a parent name that resolves to no visible
-            // class. Scalar replacement promotes only the DECLARED fields of
-            // the chain, so a runtime-installed own property has no slot in
-            // the promoted set: `class X extends EventEmitter { a = 1 }` read
-            // `x.a` correctly but `typeof x.emit` as `undefined`. The heap
-            // path runs the real subclass-init and looks the property up on
-            // the object. Same family as the #573 check above and the #5872
-            // dispatch-stability pass below — a chain of ordinary user classes
-            // is fully modeled and stays scalar-replaced.
-            else if class_chain_has_unmodeled_base(class, classes) {
-                escaped.insert(*id);
-            }
-            // #8969: a private field's definition is a claim on the object
-            // (`js_private_field_add`), and a private method or accessor
-            // installs the class brand on it (`js_private_brand_add`): both
-            // take the instance itself. A scalar-replaced binding has no
-            // object, only the per-field allocas and an uninitialised dummy
-            // `this`, so the claim received a stale stack word and threw
-            // "Cannot initialize #x on this object".
-            else if class_chain_has_private_instance_elements(class, classes) {
+            if class_uses_this_as_value(class, classes)
+                // Issue #573: classes extending built-in Error / TypeError /
+                // etc. need the heap path so `lower_new`'s Error-init fallback
+                // can populate `this.message` / `this.name` via
+                // `js_object_set_field_by_name`. Scalar replacement allocates
+                // per-field allocas keyed by declared field names, but Error
+                // subclasses typically declare neither field — the runtime
+                // adds them via SuperCall / lower_new fallback. Without this
+                // check, `class MyError extends Error {}` skips the heap path
+                // and the scalar-replaced object has no slots for `message` /
+                // `name`, so reads return undefined or crash.
+                || class_chain_extends_builtin_error(class, classes)
+                // Issue #6343: the class chain reaches a base whose construction
+                // codegen cannot see — a NATIVE base that stamps its method
+                // surface onto the instance as own properties (`extends
+                // EventEmitter`, `extends Readable`, …), a dynamic `extends
+                // <expr>` parent, or a parent name that resolves to no visible
+                // class. Scalar replacement promotes only the DECLARED fields of
+                // the chain, so a runtime-installed own property has no slot in
+                // the promoted set: `class X extends EventEmitter { a = 1 }` read
+                // `x.a` correctly but `typeof x.emit` as `undefined`. The heap
+                // path runs the real subclass-init and looks the property up on
+                // the object. Same family as the #573 check above and the #5872
+                // dispatch-stability pass below — a chain of ordinary user classes
+                // is fully modeled and stays scalar-replaced.
+                || class_chain_has_unmodeled_base(class, classes)
+                // #8969: a private field's definition is a claim on the object
+                // (`js_private_field_add`), and a private method or accessor
+                // installs the class brand on it (`js_private_brand_add`): both
+                // take the instance itself. A scalar-replaced binding has no
+                // object, only the per-field allocas and an uninitialised dummy
+                // `this`, so the claim received a stale stack word and threw
+                // "Cannot initialize #x on this object".
+                || class_chain_has_private_instance_elements(class, classes)
+            {
                 escaped.insert(*id);
             }
             // Lowering the body that declares this binding would lower that

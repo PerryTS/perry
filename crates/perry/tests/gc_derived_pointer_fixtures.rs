@@ -47,7 +47,7 @@ const GC_ENV_OVERRIDES: &[&str] = &[
 ];
 
 /// The stress line of the late-rewrite design (memory-model.md, the moving
-/// collector's verification knobs), beside the schedule `Verify` sets.
+/// collector's verification knobs).
 const STRESS_RUN_ENV: &[(&str, &str)] = &[
     gc_stress::STRESS,
     gc_stress::POISON,

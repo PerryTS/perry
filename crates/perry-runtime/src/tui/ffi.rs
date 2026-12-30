@@ -314,8 +314,10 @@ pub extern "C" fn js_perry_tui_box_set_flex_basis_pct(handle: i64, pct: f64) -> 
 /// the more discoverable name.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_spacer() -> i64 {
-    let mut s = super::style::BoxStyle::default();
-    s.flex_grow = 1;
+    let s = super::style::BoxStyle {
+        flex_grow: 1,
+        ..Default::default()
+    };
     widget_object(super::tree::register(Node::Box {
         children: Vec::new(),
         fg: Color::Default,
@@ -783,12 +785,12 @@ pub extern "C" fn js_perry_tui_table(headers_ptr: i64, rows_ptr: i64, selected: 
     // Data rows — selected row gets reverse-video.
     for (ri, row) in rows.iter().enumerate() {
         let mut line = String::new();
-        for ci in 0..cols {
+        for (ci, width) in widths.iter().enumerate().take(cols) {
             if ci > 0 {
                 line.push_str("  ");
             }
             let cell = row.get(ci).map(|s| s.as_str()).unwrap_or("");
-            line.push_str(&pad_right(cell, widths[ci]));
+            line.push_str(&pad_right(cell, *width));
         }
         let style = if ri as i32 == sel {
             super::cell::Style(super::cell::Style::REVERSE)

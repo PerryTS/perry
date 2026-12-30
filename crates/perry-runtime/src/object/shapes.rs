@@ -26,9 +26,11 @@
 //! The header has no `keys_array` (#8047); consumers derive the edge from this descriptor.
 
 use crate::array::ArrayHeader;
+#[cfg(any(test, feature = "shape-mint-diag"))]
+use crate::object::shape_mint_census::MintHashes;
 use std::cell::RefCell;
 #[path = "shapes_layout_registration.rs"]
-mod layout_registration;
+pub(crate) mod layout_registration;
 #[cfg(test)]
 pub(crate) use layout_registration::DESC_ROW_SABOTAGE;
 pub(crate) use layout_registration::{
@@ -79,6 +81,15 @@ pub(crate) use shapes_branded_birth::branded_birth_layout;
 mod shapes_birth_width;
 #[path = "shapes_fill_last.rs"]
 mod shapes_fill_last;
+#[path = "shapes_region_loop.rs"]
+mod shapes_region_loop;
+#[cfg(test)]
+pub(crate) use shapes_region_loop::{
+    REGION_GUARD_WORD_EMPTY, REGION_LOOP_WORD_PRESENCE_TEST, REGION_LOOP_WORD_VALUE_TEST,
+    js_region_loop_pack, js_region_loop_prime,
+};
+#[cfg(test)]
+use shapes_region_loop::{RegionRefusal, region_key_location, region_loop_pack};
 #[path = "shapes_last_key_rollback.rs"]
 pub(super) mod shapes_last_key_rollback;
 #[path = "shapes_runtime_base.rs"]
@@ -110,7 +121,7 @@ mod shapes_evaluation_brand;
 #[path = "shapes_facts_index.rs"]
 mod shapes_facts_index;
 #[path = "shapes_slot_list.rs"]
-mod shapes_slot_list;
+pub(crate) mod shapes_slot_list;
 #[path = "shapes_store.rs"]
 pub(crate) mod shapes_store;
 pub(crate) use shapes_evaluation_brand::{
@@ -1911,12 +1922,14 @@ pub(crate) fn shape_descriptor_ensure_with_generation(
     let shape_keys: ShapeKeys = keys.into();
     shape_descriptor_ensure_with_holes(
         shape_keys,
-        logical_key_count,
-        live_inline_slot_count,
-        semantic_generation,
-        object_kind,
-        0,
-        proto_id,
+        LayoutFacts {
+            logical_key_count,
+            live_inline_slot_count,
+            semantic_generation,
+            object_kind,
+            hole_count: 0,
+            proto_id,
+        },
         receiver,
         None,
     )
@@ -1966,24 +1979,28 @@ fn static_shape_id_refused_abort(requested: ShapeId, proto_id: u64) -> ! {
 #[cfg_attr(feature = "shape-mint-diag", track_caller)]
 pub(crate) fn shape_descriptor_ensure_with_holes(
     keys: impl Into<ShapeKeys>,
-    logical_key_count: u32,
-    live_inline_slot_count: u32,
-    semantic_generation: u64,
-    object_kind: ShapeObjectKind,
-    hole_count: u32,
-    proto_id: u64,
-    receiver: ReceiverFacts,
-    requested: Option<ShapeId>,
-) -> Result<LayoutWord, ShapeDescriptorError> {
-    let shape_keys: ShapeKeys = keys.into();
-    shape_descriptor_ensure_with_rep(
-        shape_keys,
+    LayoutFacts {
         logical_key_count,
         live_inline_slot_count,
         semantic_generation,
         object_kind,
         hole_count,
         proto_id,
+    }: LayoutFacts,
+    receiver: ReceiverFacts,
+    requested: Option<ShapeId>,
+) -> Result<LayoutWord, ShapeDescriptorError> {
+    let shape_keys: ShapeKeys = keys.into();
+    shape_descriptor_ensure_with_rep(
+        shape_keys,
+        LayoutFacts {
+            logical_key_count,
+            live_inline_slot_count,
+            semantic_generation,
+            object_kind,
+            hole_count,
+            proto_id,
+        },
         receiver,
         super::field_rep::REP_ANY,
         requested,
@@ -2005,12 +2022,14 @@ pub(crate) fn shape_descriptor_ensure_with_holes(
 #[inline(always)]
 pub(crate) fn shape_descriptor_ensure_with_rep(
     keys: impl Into<ShapeKeys>,
-    logical_key_count: u32,
-    live_inline_slot_count: u32,
-    semantic_generation: u64,
-    object_kind: ShapeObjectKind,
-    hole_count: u32,
-    proto_id: u64,
+    LayoutFacts {
+        logical_key_count,
+        live_inline_slot_count,
+        semantic_generation,
+        object_kind,
+        hole_count,
+        proto_id,
+    }: LayoutFacts,
     receiver: ReceiverFacts,
     rep: u64,
     requested: Option<ShapeId>,
@@ -2036,12 +2055,14 @@ pub(crate) fn shape_descriptor_ensure_with_rep(
         };
     shape_descriptor_intern_with_rep(
         shape_keys,
-        logical_key_count,
-        live_inline_slot_count,
-        semantic_generation,
-        object_kind,
-        hole_count,
-        proto_id,
+        LayoutFacts {
+            logical_key_count,
+            live_inline_slot_count,
+            semantic_generation,
+            object_kind,
+            hole_count,
+            proto_id,
+        },
         summary,
         rep,
         receiver.brands.as_slice(),
@@ -2055,12 +2076,14 @@ pub(crate) fn shape_descriptor_ensure_with_rep(
 /// [`shape_descriptor_intern_with_rep`]).
 pub(crate) fn shape_descriptor_find_with_rep(
     keys: impl Into<ShapeKeys>,
-    logical_key_count: u32,
-    live_inline_slot_count: u32,
-    semantic_generation: u64,
-    object_kind: ShapeObjectKind,
-    hole_count: u32,
-    proto_id: u64,
+    LayoutFacts {
+        logical_key_count,
+        live_inline_slot_count,
+        semantic_generation,
+        object_kind,
+        hole_count,
+        proto_id,
+    }: LayoutFacts,
     summary: u8,
     rep: u64,
     brands: &[u64],
@@ -2075,16 +2098,20 @@ pub(crate) fn shape_descriptor_find_with_rep(
     let facts = shapes_store::integrity_facts_key(
         shapes_store::facts_key_proto_with_special(
             shapes_store::list_identity(keys_node, keys_id),
-            logical_key_count,
-            live_inline_slot_count,
-            semantic_generation,
-            object_kind,
-            hole_count,
-            proto_id,
-            summary,
-            rep,
-            &[],
-            brands,
+            LayoutFacts {
+                logical_key_count,
+                live_inline_slot_count,
+                semantic_generation,
+                object_kind,
+                hole_count,
+                proto_id,
+            },
+            LaneFacts {
+                summary,
+                rep,
+                infos: &[],
+                brands,
+            },
         ),
         integrity_flags,
     );
@@ -2100,16 +2127,20 @@ pub(crate) fn shape_descriptor_find_with_rep(
                 && record.integrity_flags() == integrity_flags
                 && record.facts_match_proto_with_special(
                     keys_id,
-                    logical_key_count,
-                    live_inline_slot_count,
-                    semantic_generation,
-                    object_kind,
-                    hole_count,
-                    proto_id,
-                    summary,
-                    rep,
-                    &[],
-                    brands,
+                    LayoutFacts {
+                        logical_key_count,
+                        live_inline_slot_count,
+                        semantic_generation,
+                        object_kind,
+                        hole_count,
+                        proto_id,
+                    },
+                    LaneFacts {
+                        summary,
+                        rep,
+                        infos: &[],
+                        brands,
+                    },
                 )
         })
     })
@@ -2137,15 +2168,17 @@ pub(crate) fn shape_descriptor_kind_twin(
     }
     shape_descriptor_intern_with_rep(
         d.keys_view(),
-        d.logical_key_count,
-        d.live_inline_slot_count,
-        d.semantic_generation,
-        object_kind,
-        d.hole_count,
-        d.proto_id,
+        LayoutFacts {
+            logical_key_count: d.logical_key_count,
+            live_inline_slot_count: d.live_inline_slot_count,
+            semantic_generation: d.semantic_generation,
+            object_kind,
+            hole_count: d.hole_count,
+            proto_id: d.proto_id,
+        },
         d.summary,
         d.rep,
-        &d.brands().to_vec(),
+        d.brands(),
         // A twin re-kinds an existing record: never a static-id request.
         None,
         d.integrity_flags,
@@ -2164,12 +2197,14 @@ pub(crate) fn shape_descriptor_kind_twin(
 #[cfg_attr(feature = "shape-mint-diag", track_caller)]
 pub(crate) fn shape_descriptor_intern_with_rep(
     keys: impl Into<ShapeKeys>,
-    logical_key_count: u32,
-    live_inline_slot_count: u32,
-    semantic_generation: u64,
-    object_kind: ShapeObjectKind,
-    hole_count: u32,
-    proto_id: u64,
+    LayoutFacts {
+        logical_key_count,
+        live_inline_slot_count,
+        semantic_generation,
+        object_kind,
+        hole_count,
+        proto_id,
+    }: LayoutFacts,
     summary: u8,
     rep: u64,
     brands: &[u64],
@@ -2183,16 +2218,20 @@ pub(crate) fn shape_descriptor_intern_with_rep(
     // (`shape_descriptor_error_abort`), so none relies on it being refused.
     shape_descriptor_intern_with_special(
         shape_keys,
-        logical_key_count,
-        live_inline_slot_count,
-        semantic_generation,
-        object_kind,
-        hole_count,
-        proto_id,
-        summary,
-        rep,
-        &[],
-        brands,
+        LayoutFacts {
+            logical_key_count,
+            live_inline_slot_count,
+            semantic_generation,
+            object_kind,
+            hole_count,
+            proto_id,
+        },
+        LaneFacts {
+            summary,
+            rep,
+            infos: &[],
+            brands,
+        },
         requested,
         integrity_flags,
     )
@@ -2203,37 +2242,71 @@ pub(crate) fn shape_descriptor_intern_with_rep(
 #[cfg_attr(feature = "shape-mint-diag", track_caller)]
 pub(crate) fn shape_descriptor_intern_with_special(
     keys: impl Into<ShapeKeys>,
-    logical_key_count: u32,
-    live_inline_slot_count: u32,
-    semantic_generation: u64,
-    object_kind: ShapeObjectKind,
-    hole_count: u32,
-    proto_id: u64,
-    summary: u8,
-    rep: u64,
-    infos: &[shapes_store::ConstFnSlotInfo],
-    brands: &[u64],
-    requested: Option<ShapeId>,
-    integrity_flags: u16,
-) -> Result<LayoutWord, ShapeDescriptorError> {
-    let shape_keys: ShapeKeys = keys.into();
-    shape_descriptor_intern_with_special_mode(
-        shape_keys,
+    LayoutFacts {
         logical_key_count,
         live_inline_slot_count,
         semantic_generation,
         object_kind,
         hole_count,
         proto_id,
+    }: LayoutFacts,
+    LaneFacts {
         summary,
         rep,
         infos,
         brands,
+    }: LaneFacts<'_>,
+    requested: Option<ShapeId>,
+    integrity_flags: u16,
+) -> Result<LayoutWord, ShapeDescriptorError> {
+    let shape_keys: ShapeKeys = keys.into();
+    shape_descriptor_intern_with_special_mode(
+        shape_keys,
+        LayoutFacts {
+            logical_key_count,
+            live_inline_slot_count,
+            semantic_generation,
+            object_kind,
+            hole_count,
+            proto_id,
+        },
+        LaneFacts {
+            summary,
+            rep,
+            infos,
+            brands,
+        },
         requested,
-        None,
-        false,
+        StaticBirth {
+            static_request: None,
+            static_constfn: false,
+        },
         integrity_flags,
     )
+}
+
+/// What a layout is besides its key list.
+pub(crate) struct LayoutFacts {
+    pub(crate) logical_key_count: u32,
+    pub(crate) live_inline_slot_count: u32,
+    pub(crate) semantic_generation: u64,
+    pub(crate) object_kind: ShapeObjectKind,
+    pub(crate) hole_count: u32,
+    pub(crate) proto_id: u64,
+}
+
+/// What the lanes of a layout hold.
+pub(crate) struct LaneFacts<'a> {
+    pub(crate) summary: u8,
+    pub(crate) rep: u64,
+    pub(crate) infos: &'a [shapes_store::ConstFnSlotInfo],
+    pub(crate) brands: &'a [u64],
+}
+
+/// How a static image asks for the row.
+struct StaticBirth {
+    static_request: Option<crate::codegen_abi::PublishedShape>,
+    static_constfn: bool,
 }
 
 /// Only a body-aware static birth/seed may admit a requested ConstFn id.
@@ -2242,19 +2315,25 @@ pub(crate) fn shape_descriptor_intern_with_special(
 #[cfg_attr(feature = "shape-mint-diag", track_caller)]
 fn shape_descriptor_intern_with_special_mode(
     keys: impl Into<ShapeKeys>,
-    logical_key_count: u32,
-    live_inline_slot_count: u32,
-    semantic_generation: u64,
-    object_kind: ShapeObjectKind,
-    hole_count: u32,
-    proto_id: u64,
-    summary: u8,
-    rep: u64,
-    infos: &[shapes_store::ConstFnSlotInfo],
-    brands: &[u64],
+    LayoutFacts {
+        logical_key_count,
+        live_inline_slot_count,
+        semantic_generation,
+        object_kind,
+        hole_count,
+        proto_id,
+    }: LayoutFacts,
+    LaneFacts {
+        summary,
+        rep,
+        infos,
+        brands,
+    }: LaneFacts<'_>,
     requested: Option<ShapeId>,
-    static_request: Option<crate::codegen_abi::PublishedShape>,
-    static_constfn: bool,
+    StaticBirth {
+        static_request,
+        static_constfn,
+    }: StaticBirth,
     integrity_flags: u16,
 ) -> Result<LayoutWord, ShapeDescriptorError> {
     let shape_keys: ShapeKeys = keys.into();
@@ -2311,16 +2390,20 @@ fn shape_descriptor_intern_with_special_mode(
     let facts = shapes_store::integrity_facts_key(
         shapes_store::facts_key_proto_with_special(
             shapes_store::list_identity(keys_node, keys_id),
-            logical_key_count,
-            live_inline_slot_count,
-            semantic_generation,
-            object_kind,
-            hole_count,
-            proto_id,
-            summary,
-            rep,
-            infos,
-            brands,
+            LayoutFacts {
+                logical_key_count,
+                live_inline_slot_count,
+                semantic_generation,
+                object_kind,
+                hole_count,
+                proto_id,
+            },
+            LaneFacts {
+                summary,
+                rep,
+                infos,
+                brands,
+            },
         ),
         integrity_flags,
     );
@@ -2355,16 +2438,20 @@ fn shape_descriptor_intern_with_special_mode(
                 && record.integrity_flags() == integrity_flags
                 && record.facts_match_proto_with_special(
                     keys_id,
-                    logical_key_count,
-                    live_inline_slot_count,
-                    semantic_generation,
-                    object_kind,
-                    hole_count,
-                    proto_id,
-                    summary,
-                    rep,
-                    infos,
-                    brands,
+                    LayoutFacts {
+                        logical_key_count,
+                        live_inline_slot_count,
+                        semantic_generation,
+                        object_kind,
+                        hole_count,
+                        proto_id,
+                    },
+                    LaneFacts {
+                        summary,
+                        rep,
+                        infos,
+                        brands,
+                    },
                 )
             {
                 #[cfg(any(test, feature = "shape-mint-diag"))]
@@ -2379,19 +2466,25 @@ fn shape_descriptor_intern_with_special_mode(
     }
     drop(inner);
     shape_descriptor_mint_fresh(
-        facts,
-        keys_id,
-        keys_node,
-        logical_key_count,
-        live_inline_slot_count,
-        semantic_generation,
-        object_kind,
-        hole_count,
-        proto_id,
-        summary,
-        rep,
-        infos,
-        brands,
+        MintKeys {
+            facts,
+            keys_id,
+            keys_node,
+        },
+        LayoutFacts {
+            logical_key_count,
+            live_inline_slot_count,
+            semantic_generation,
+            object_kind,
+            hole_count,
+            proto_id,
+        },
+        LaneFacts {
+            summary,
+            rep,
+            infos,
+            brands,
+        },
         requested,
         #[cfg(any(test, feature = "shape-mint-diag"))]
         (
@@ -2405,25 +2498,38 @@ fn shape_descriptor_intern_with_special_mode(
     )
 }
 
+/// The identity of a new row and its key list.
+struct MintKeys {
+    facts: u64,
+    keys_id: u64,
+    keys_node: u32,
+}
+
 /// The miss half of [`shape_descriptor_intern_with_special_mode`]: allocate
 /// the id, then publish the record and its accelerators. Out of line, so the
 /// hit path (hash, bucket probe, facts compare) stays small enough to keep its
 /// helpers inline: the identity table answers nearly every intern there.
 #[inline(never)]
 fn shape_descriptor_mint_fresh(
-    facts: u64,
-    keys_id: u64,
-    keys_node: u32,
-    logical_key_count: u32,
-    live_inline_slot_count: u32,
-    semantic_generation: u64,
-    object_kind: ShapeObjectKind,
-    hole_count: u32,
-    proto_id: u64,
-    summary: u8,
-    rep: u64,
-    infos: &[shapes_store::ConstFnSlotInfo],
-    brands: &[u64],
+    MintKeys {
+        facts,
+        keys_id,
+        keys_node,
+    }: MintKeys,
+    LayoutFacts {
+        logical_key_count,
+        live_inline_slot_count,
+        semantic_generation,
+        object_kind,
+        hole_count,
+        proto_id,
+    }: LayoutFacts,
+    LaneFacts {
+        summary,
+        rep,
+        infos,
+        brands,
+    }: LaneFacts<'_>,
     requested: Option<ShapeId>,
     #[cfg(any(test, feature = "shape-mint-diag"))] census: (bool, u64, u64, &'static str, u32),
     integrity_flags: u16,
@@ -2499,9 +2605,11 @@ fn shape_descriptor_mint_fresh(
         }
         crate::object::shape_mint_census::note_mint(
             id,
-            keys_id,
-            census_list_hash,
-            census_layout_hash,
+            MintHashes {
+                keys: keys_id,
+                key_list_hash: census_list_hash,
+                layout_hash: census_layout_hash,
+            },
             &crate::object::shape_mint_census::MintFacts::of(&record.lift(std::ptr::null_mut())),
             &family_facts,
             census_file,
@@ -3357,12 +3465,14 @@ pub(crate) fn class_birth_shape_ensure(
     }
     shape_descriptor_ensure_with_rep(
         shape_keys,
-        key_count,
-        live.max(key_count),
-        0,
-        ShapeObjectKind::Ordinary,
-        0,
-        class_proto_id(class_id),
+        LayoutFacts {
+            logical_key_count: key_count,
+            live_inline_slot_count: live.max(key_count),
+            semantic_generation: 0,
+            object_kind: ShapeObjectKind::Ordinary,
+            hole_count: 0,
+            proto_id: class_proto_id(class_id),
+        },
         // A birth carries no brand: a class brands its instance after its
         // heritage's constructor returns (#11791).
         ReceiverFacts::NONE,
@@ -3398,19 +3508,25 @@ pub(crate) fn final_shape_ensure_constfn(
     let summary = unsafe { crate::object::key_attrs::keys_summary_checked(keys, key_count) };
     shape_descriptor_intern_with_special_mode(
         shape_keys,
-        key_count,
-        live.max(key_count),
-        0,
-        ShapeObjectKind::Ordinary,
-        0,
-        class_proto_id(class_id),
-        summary,
-        rep,
-        infos,
-        &[],
+        LayoutFacts {
+            logical_key_count: key_count,
+            live_inline_slot_count: live.max(key_count),
+            semantic_generation: 0,
+            object_kind: ShapeObjectKind::Ordinary,
+            hole_count: 0,
+            proto_id: class_proto_id(class_id),
+        },
+        LaneFacts {
+            summary,
+            rep,
+            infos,
+            brands: &[],
+        },
         requested,
-        None,
-        true,
+        StaticBirth {
+            static_request: None,
+            static_constfn: true,
+        },
         0,
     )
 }
@@ -3488,52 +3604,6 @@ pub extern "C" fn js_shape_ordinary_inline_slot_for_key(shape_id: u32, key_bits:
     -1
 }
 
-/// Step 4b loop regions: where objects of an ORDINARY, generation-0,
-/// tombstone-free shape (the caller checked all three) keep `key` — `(false,
-/// slot)`, the key's storage slot, in the inline block, or `(true, position)` in the spill buffer: a
-/// position at or past the live inline bound IS the key's index in the
-/// buffer. Answered the inline range front to back, then the spill range
-/// back to front (#10595: a
-/// shadowed field's most-derived position wins). The list is bounded by the
-/// shape's own key count, never its backing's length (#10969).
-/// Allocation-free; never calls user code.
-#[inline(never)]
-#[optimize(size)]
-fn region_key_location(keys: u64, count: u32, inline: u32, key_bits: u64) -> Option<(bool, usize)> {
-    let mut wanted_buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-    let mut stored_buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-    unsafe {
-        let wanted = crate::string::js_string_key_bytes(
-            crate::JSValue::from_bits(key_bits),
-            &mut wanted_buf,
-        )?;
-        let (slots, len) =
-            super::keys_array_dense_slots_resolved(keys as usize as *const ArrayHeader);
-        if slots.is_null() {
-            return None;
-        }
-        let hi = len.min(count as usize);
-        let lo = hi.min(inline as usize);
-        let mut matches = |i: usize| {
-            let stored = crate::JSValue::from_bits((*slots.add(i)).to_bits());
-            stored.bits() == key_bits
-                || crate::string::js_string_key_bytes(stored, &mut stored_buf) == Some(wanted)
-        };
-        // A key list with attributes keeps each key's storage slot apart from
-        // its position (a class family instance whose keys were stored out of
-        // declaration order lists them in insertion order over the family's
-        // slots): the word names the storage slot. A spill key is addressed
-        // by its position, so a list that moved one is not served.
-        let list = keys as usize as *const ArrayHeader;
-        if let Some(i) = (0..lo).find(|&i| matches(i)) {
-            let slot = super::key_attrs::key_storage_slot(list, i as u32) as usize;
-            return (slot < inline as usize).then_some((false, slot));
-        }
-        let i = (lo..hi).rev().find(|&i| matches(i))?;
-        (super::key_attrs::key_storage_slot(list, i as u32) as usize == i).then_some((true, i))
-    }
-}
-
 /// Keepalive anchor — `js_shape_ordinary_inline_slot_for_key` is a
 /// generated-code-only callee (the element-shape loop clone's shape-keyed
 /// preheader), so the auto-optimize whole-program build would otherwise
@@ -3542,364 +3612,6 @@ fn region_key_location(keys: u64, count: u32, inline: u32, key_bits: u64) -> Opt
 #[used(compiler)]
 static KEEP_JS_SHAPE_ORDINARY_INLINE_SLOT_FOR_KEY: extern "C" fn(u32, u64) -> i32 =
     js_shape_ordinary_inline_slot_for_key;
-
-/// The empty region guard word: its low 32 bits are `u32::MAX`, which is never
-/// a live ShapeId, so an unprimed region's shape compare can only miss.
-pub const REGION_GUARD_WORD_EMPTY: u64 = 0xFFFF_FFFF;
-/// Most distinct keys one region word can carry (6 bits each above the id).
-pub const REGION_GUARD_MAX_KEYS: u32 = 5;
-const REGION_GUARD_SLOT_BITS: u32 = 6;
-
-/// Step 4b loop regions: pack a LOOP region's word, which licenses bare
-/// STORES as well as bare reads, or return [`REGION_GUARD_WORD_EMPTY`].
-///
-/// The loop guard proves each key is an ordinary own slot of `shape_id`
-/// (ordinary kind, semantic generation 0, no tombstones). A store additionally
-/// needs every covered key to be a WRITABLE DATA
-/// property, which is the shape's attribute summary: zero means every key the
-/// shape names carries default attributes (data, writable, enumerable,
-/// configurable). A nonzero summary refuses the whole word; the loop then runs
-/// its generic body, which is today's code. Refusing is always correct.
-///
-/// The per-object store facts that are NOT shape facts yet (receiver kind,
-/// Array-subclass numeric proof: DESIGN §6.5a) are tested by the emitted
-/// guard itself, on the object, not here.
-///
-/// SPILL-located keys (the S5 facts): a key at or past the shape's live
-/// inline bound lives at index `position` of the object's spill buffer,
-/// and every carrier of the shape
-/// has that storage — the same claim
-/// the emitted `pic.spill.hit` rests on, published under the same conditions
-/// (object-owned spill storage, an index it can address). Such a word carries
-/// the ShapeId with `PACKED_SPILL_FLIP` flipped into it — the S5 convention —
-/// so the guard's plain compare admits only all-inline words and a second
-/// compare, on its miss side, selects the region's spill copy. A spill key is
-/// served to READS only: a key in `stored_mask` must be inline (a spill store
-/// owes the buffer's own GC bookkeeping, which the bare store does not do).
-///
-/// A key in `boxed_mask` is one a bare store may write a value the compiler
-/// did not prove a canonical double (charter step 5): the bare store runs no
-/// field-representation check, so its slot must be an `Any` lane of the
-/// shape. A proven canonical double is valid for `Any` and `F64` lanes.
-/// Any stored SPECIAL lane is refused: a ConstFn body change requires the
-/// checked slot funnel even when the new value is a canonical Number.
-/// A read-only numeric region may also use `OrdinaryUnmarked`: the missing
-/// birth mark withdraws store permission, not the own-data slot layout.
-/// Receivers with virtual read semantics remain refused by their prototype
-/// classification, and every covered key must be requested as an inline
-/// Number read. A Number read (R) on a lane that is not an identity F64 lane
-/// sets [`REGION_LOOP_WORD_VALUE_TEST`]: the guard then tests the value.
-/// A layout whose keys may hold the hole sets
-/// [`REGION_LOOP_WORD_PRESENCE_TEST`]: the guard then tests each key's slot.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_region_loop_pack(
-    shape_id: u32,
-    n: u32,
-    k0: u64,
-    k1: u64,
-    k2: u64,
-    k3: u64,
-    k4: u64,
-    stored_mask: u32,
-    boxed_mask: u32,
-) -> u64 {
-    let shape_id = LayoutWord(shape_id);
-    region_loop_pack(
-        shape_id,
-        n,
-        [k0, k1, k2, k3, k4],
-        stored_mask,
-        boxed_mask,
-        0,
-    )
-    .unwrap_or(REGION_GUARD_WORD_EMPTY)
-}
-
-/// Why [`js_region_loop_pack`] refused a shape — the route census's refusal
-/// histogram (DESIGN §9.4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RegionRefusal {
-    /// Not an ordinary-band ShapeId (dictionary / exotic), or a bad key count.
-    Band,
-    /// A key is an accessor, private, or not writable/enumerable/configurable
-    /// data (a key that may hold the hole is served with a presence test).
-    Summary,
-    /// Ineligible receiver/read kind, non-zero semantic generation, or tombstones.
-    Kind,
-    /// A key is not in the shape at all (inherited, or absent).
-    Absent,
-    /// A key the body STORES is spill-located.
-    SpillStored,
-    /// A spill-located key the S5 path could not serve (storage disabled,
-    /// index past `SPILL_MAX_FIELD_INDEX`, or past the word's 6-bit field).
-    SpillUnservable,
-    /// An inline slot past the word's 6-bit field (>= 32).
-    Range,
-    /// A key a bare store may write a non-double into is not an `Any` lane.
-    F64Stored,
-    /// A requested Number read is spill-located, on a SPECIAL lane, or on a
-    /// non-identity lane a bare store may write a non-Number into; or a bare
-    /// store targets a SPECIAL lane that requires the checked slot funnel.
-    Rep,
-}
-
-#[inline(never)]
-#[optimize(size)]
-fn region_loop_pack(
-    shape_id: LayoutWord,
-    n: u32,
-    keys: [u64; 5],
-    stored_mask: u32,
-    boxed_mask: u32,
-    r_mask: u32,
-) -> Result<u64, RegionRefusal> {
-    use RegionRefusal::*;
-    if !is_site_matchable_layout_word(shape_id.0) || n == 0 || n > REGION_GUARD_MAX_KEYS {
-        return Err(Band);
-    }
-    let record = shape_record_for_word(shape_id).ok_or(Band)?;
-    // A layout whose keys may hold the hole (every class family's, for life)
-    // is served: the shape says "may have holes", the object proves "has this
-    // key" (object model §3.2, `key_view`). The word then carries
-    // `REGION_LOOP_WORD_PRESENCE_TEST` and the emitted guard tests each key's
-    // slot on the object. Every other summary bit still refuses.
-    let holes = match record.summary() {
-        0 => false,
-        crate::object::key_attrs::SUMMARY_HOLES => true,
-        _ => return Err(Summary),
-    };
-    // Borrow the same record throughout priming; no descriptor clone or
-    // second slab probe, and no allocation/callback in this operation.
-    let descriptor = unsafe { &*record.0.as_ptr() };
-    let unmarked_numeric_read = descriptor.kind_is(ShapeObjectKind::OrdinaryUnmarked)
-        && stored_mask == 0
-        && boxed_mask == 0
-        && r_mask == (1 << n) - 1;
-    if (!descriptor.kind_is(ShapeObjectKind::Ordinary) && !unmarked_numeric_read)
-        || descriptor.proto_id == PROTO_ID_PER_OBJECT
-        || descriptor.semantic_generation != 0
-        || descriptor.hole_count != 0
-    {
-        return Err(Kind);
-    }
-    // (spilled, inline slot or spill index) per key.
-    let mut at = [(false, 0usize); REGION_GUARD_MAX_KEYS as usize];
-    let mut any_spill = false;
-    for (i, &key) in keys.iter().enumerate().take(n as usize) {
-        let (spilled, position) = region_key_location(
-            descriptor.keys,
-            descriptor.logical_key_count,
-            descriptor.live_inline_slot_count,
-            key,
-        )
-        .ok_or(Absent)?;
-        if spilled {
-            if stored_mask & (1 << i) != 0 {
-                return Err(SpillStored);
-            }
-            // The guard's presence test reads inline slots only.
-            if holes {
-                return Err(SpillUnservable);
-            }
-            if position >= super::SPILL_MAX_FIELD_INDEX {
-                return Err(SpillUnservable);
-            }
-            any_spill = true;
-        }
-        at[i] = (spilled, position);
-    }
-    // Every field is `slot` (< 32) or `32 + spill index` (< 63), in BOTH
-    // kinds of word: a region with two receivers may run its spill copy for
-    // one receiver's spill word while the other's word is all-inline, and
-    // that copy reads each field the same way.
-    let id = if any_spill {
-        shape_id.0 ^ crate::object::field_get_set::PACKED_SPILL_FLIP
-    } else {
-        shape_id.0
-    };
-    let mut word = u64::from(id);
-    // An R key's value test rejects the hole too, so on a holey layout every
-    // R key is value-tested, whatever its lane.
-    let mut value_test = holes && r_mask & ((1u32 << n) - 1) != 0;
-    for (i, &(spilled, n_at)) in at.iter().enumerate().take(n as usize) {
-        // A canonical Number cannot preserve a ConstFn body identity. Every
-        // SPECIAL write must use the checked slot funnel before storing;
-        // numeric writes to other lanes and read-only SPECIAL keys are safe.
-        if !spilled
-            && stored_mask & (1 << i) != 0
-            && descriptor.lane(n_at as u32) == super::field_rep::REP_SPECIAL
-        {
-            return Err(Rep);
-        }
-        if r_mask & (1 << i) != 0 {
-            // R wants the slot's raw bits to be a canonical Number. An inline
-            // identity F64 lane guarantees it for every carrier. Any other
-            // inline lane that is not SPECIAL (Any, or a deprecated F64) can
-            // hold it per OBJECT: the word then carries
-            // `REGION_LOOP_WORD_VALUE_TEST` and the emitted guard tests each
-            // R slot's value on the object before F runs (and again on every
-            // re-check). Inside F nothing writes such a slot except a bare
-            // store, so a key a bare store may write a non-Number into
-            // (`boxed_mask`) cannot be R.
-            if spilled || n_at >= super::field_rep::REP_SLOTS as usize {
-                return Err(Rep);
-            }
-            match super::field_rep::slot_rep(descriptor.rep, n_at as u32) {
-                super::field_rep::REP_F64 => {}
-                super::field_rep::REP_SPECIAL => return Err(Rep),
-                _ if boxed_mask & (1 << i) != 0 => return Err(Rep),
-                _ => value_test = true,
-            }
-        }
-        if !spilled
-            && boxed_mask & (1 << i) != 0
-            && descriptor.lane(n_at as u32) != super::field_rep::REP_ANY
-        {
-            return Err(F64Stored);
-        }
-        let field = match spilled {
-            false if n_at < 32 => n_at,
-            true if n_at < 31 => 32 + n_at,
-            false => return Err(Range),
-            true => return Err(SpillUnservable),
-        };
-        word |= (field as u64) << (32 + REGION_GUARD_SLOT_BITS * i as u32);
-    }
-    if value_test {
-        word |= REGION_LOOP_WORD_VALUE_TEST;
-    }
-    if holes {
-        word |= REGION_LOOP_WORD_PRESENCE_TEST;
-    }
-    Ok(word)
-}
-
-/// The word a loop region's site holds once its last bounded prime attempt
-/// was refused: all ones. Its id half is `REGION_GUARD_WORD_EMPTY`'s, which no
-/// object carries, so it can never match; the emitted guard tests for it
-/// FIRST and skips the receiver test (DESIGN §4.3).
-pub const REGION_LOOP_WORD_RETIRED: u64 = u64::MAX;
-
-/// Bit 63 of a published loop-region word: some key the region reads as a
-/// Number (R) sits on a lane that does not guarantee one for every carrier
-/// (an `Any` or deprecated lane), so the emitted guard must test each R
-/// slot's value on the object itself before F runs. Field indices occupy
-/// bits 32..62 at most (five 6-bit fields), so the bit is free; the word's
-/// id half is a ShapeId, so a word carrying it is never
-/// [`REGION_LOOP_WORD_RETIRED`].
-pub const REGION_LOOP_WORD_VALUE_TEST: u64 = 1 << 63;
-
-/// Bit 62 of a published loop-region word: the shape's keys may hold the
-/// hole (`SUMMARY_HOLES`, every class family's layout), so the emitted guard
-/// tests, on the object, that each key it does not value-test holds no
-/// `TAG_HOLE` before F runs (an R key's value test already rejects it).
-/// Field indices end at bit 61, so the bit is free.
-///
-/// The guard proves presence once, and inside F no JS runs. A present key of
-/// a holey layout becomes absent only through a delete, which moves the
-/// object to its overflow and so changes its word (`overflow::delete` sets
-/// the shadow bit). A re-check after JS does not re-test presence: a word
-/// with this bit fails the re-check (as a value-tested learned word does),
-/// so F is entered only through the full guard.
-pub const REGION_LOOP_WORD_PRESENCE_TEST: u64 = 1 << 62;
-
-crate::cteval!(pure);
-/// Compute a loop region's word ([`js_region_loop_pack`]) and publish it; the
-/// loop-region publisher, with a single atomic word for the id and slots.
-/// `last` is non-zero on the site's final bounded attempt: a refusal then
-/// publishes [`REGION_LOOP_WORD_RETIRED`].
-///
-/// # Safety
-///
-/// `word` must be null or point to a live, 8-byte-aligned `AtomicU64`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_region_loop_prime(
-    word: *const core::sync::atomic::AtomicU64,
-    shape_id: u32,
-    n: u32,
-    k0: u64,
-    k1: u64,
-    k2: u64,
-    k3: u64,
-    k4: u64,
-    last: u32,
-    stored_mask: u32,
-    boxed_mask: u32,
-    r_mask: u32,
-) -> u64 {
-    let shape_id = LayoutWord(shape_id);
-
-    let verdict = region_loop_pack(
-        shape_id,
-        n,
-        [k0, k1, k2, k3, k4],
-        stored_mask,
-        boxed_mask,
-        r_mask,
-    );
-    region_loop_prime_census(verdict);
-    let packed = verdict.unwrap_or(REGION_GUARD_WORD_EMPTY);
-    if word.is_null() {
-        return REGION_GUARD_WORD_EMPTY;
-    }
-    if packed == REGION_GUARD_WORD_EMPTY {
-        if last != 0 {
-            (*word).store(
-                REGION_LOOP_WORD_RETIRED,
-                core::sync::atomic::Ordering::Relaxed,
-            );
-            crate::hot_diag::recv_route_note_runtime(crate::hot_diag::RT_ROUTE_RLOOP_RETIRE);
-        }
-        return REGION_GUARD_WORD_EMPTY;
-    }
-    (*word).store(packed, core::sync::atomic::Ordering::Relaxed);
-    packed
-}
-
-/// The route census's verdict on one loop-region prime (a relaxed load and a
-/// not-taken branch outside a census build): accepted, or WHY it was refused
-/// ([`RegionRefusal`]).
-fn region_loop_prime_census(verdict: Result<u64, RegionRefusal>) {
-    use crate::hot_diag::{
-        RT_ROUTE_RLOOP_PRIME_OK, RT_ROUTE_RLOOP_REFUSE_ABSENT, RT_ROUTE_RLOOP_REFUSE_BAND,
-        RT_ROUTE_RLOOP_REFUSE_F64_STORED, RT_ROUTE_RLOOP_REFUSE_KIND, RT_ROUTE_RLOOP_REFUSE_RANGE,
-        RT_ROUTE_RLOOP_REFUSE_REP, RT_ROUTE_RLOOP_REFUSE_SPILL_STORED,
-        RT_ROUTE_RLOOP_REFUSE_SPILL_UNSERVABLE, RT_ROUTE_RLOOP_REFUSE_SUMMARY,
-        recv_route_note_runtime,
-    };
-    let route = match verdict {
-        Ok(_) => RT_ROUTE_RLOOP_PRIME_OK,
-        Err(RegionRefusal::Band) => RT_ROUTE_RLOOP_REFUSE_BAND,
-        Err(RegionRefusal::Summary) => RT_ROUTE_RLOOP_REFUSE_SUMMARY,
-        Err(RegionRefusal::Kind) => RT_ROUTE_RLOOP_REFUSE_KIND,
-        Err(RegionRefusal::Absent) => RT_ROUTE_RLOOP_REFUSE_ABSENT,
-        Err(RegionRefusal::SpillStored) => RT_ROUTE_RLOOP_REFUSE_SPILL_STORED,
-        Err(RegionRefusal::SpillUnservable) => RT_ROUTE_RLOOP_REFUSE_SPILL_UNSERVABLE,
-        Err(RegionRefusal::Range) => RT_ROUTE_RLOOP_REFUSE_RANGE,
-        Err(RegionRefusal::F64Stored) => RT_ROUTE_RLOOP_REFUSE_F64_STORED,
-        Err(RegionRefusal::Rep) => RT_ROUTE_RLOOP_REFUSE_REP,
-    };
-    recv_route_note_runtime(route);
-}
-
-/// Keepalive anchor — `js_region_loop_prime` is called only from generated
-/// code (a loop region's entry miss).
-#[cfg(feature = "keepalive-anchors")]
-#[used(compiler)]
-static KEEP_JS_REGION_LOOP_PRIME: unsafe extern "C" fn(
-    *const core::sync::atomic::AtomicU64,
-    u32,
-    u32,
-    u64,
-    u64,
-    u64,
-    u64,
-    u64,
-    u32,
-    u32,
-    u32,
-    u32,
-) -> u64 = js_region_loop_prime;
 
 // ---------------------------------------------------------------------------
 // #8067 — THE SHAPE WORD IS UNIFORM AND AUTHORITATIVE.
@@ -4212,14 +3924,16 @@ pub(crate) unsafe fn stamp_object_shape(
     };
     let id = publish_shape_result(shape_descriptor_ensure_with_rep(
         shape_keys,
-        key_count,
-        lineage.live_inline_slot_count,
-        lineage.semantic_generation,
-        kind,
-        // Same-array restamp: physical holes persist, so must the count
-        // (see the lineage publish below for the churn-growth rationale).
-        lineage.hole_count,
-        lineage.proto_id,
+        LayoutFacts {
+            logical_key_count: key_count,
+            live_inline_slot_count: lineage.live_inline_slot_count,
+            semantic_generation: lineage.semantic_generation,
+            object_kind: kind,
+            // Same-array restamp: physical holes persist, so must the count
+            // (see the lineage publish below for the churn-growth rationale).
+            hole_count: lineage.hole_count,
+            proto_id: lineage.proto_id,
+        },
         receiver_facts_of_current(obj, &lineage),
         rep,
         None,
@@ -4301,12 +4015,14 @@ pub(crate) unsafe fn birth_stamp_object_shape(
         // (the `publish_object_live_slot_count` discipline).
         let id = publish_shape_result(shape_descriptor_ensure_with_rep(
             keys,
-            key_count,
-            live_inline_slot_count,
-            current.semantic_generation,
-            current.object_kind,
-            current.hole_count,
-            current.proto_id,
+            LayoutFacts {
+                logical_key_count: key_count,
+                live_inline_slot_count,
+                semantic_generation: current.semantic_generation,
+                object_kind: current.object_kind,
+                hole_count: current.hole_count,
+                proto_id: current.proto_id,
+            },
             receiver_facts(obj),
             rep,
             None,
@@ -4663,12 +4379,14 @@ pub(crate) unsafe fn publish_object_shape_from_rep_born(
     };
     let id = publish_shape_result(shape_descriptor_ensure_with_rep(
         keys_view,
-        key_count,
-        live_inline_slot_count,
-        semantic_generation,
-        object_kind,
-        hole_count,
-        proto_id,
+        LayoutFacts {
+            logical_key_count: key_count,
+            live_inline_slot_count,
+            semantic_generation,
+            object_kind,
+            hole_count,
+            proto_id,
+        },
         // The brands are the lineage's, which is the receiver's shape even
         // while a caller holds the stamp cleared (#11791).
         match lineage {
@@ -4769,12 +4487,14 @@ pub(crate) unsafe fn transition_object_shape_accessor_replaced(
     let generation = mutation_generation(x);
     let id = publish_shape_result(shape_descriptor_ensure_with_holes(
         current.keys_view(),
-        current.logical_key_count,
-        current.live_inline_slot_count,
-        generation,
-        store_kind::mint_kind(current.object_kind, obj),
-        current.hole_count,
-        current.proto_id,
+        LayoutFacts {
+            logical_key_count: current.logical_key_count,
+            live_inline_slot_count: current.live_inline_slot_count,
+            semantic_generation: generation,
+            object_kind: store_kind::mint_kind(current.object_kind, obj),
+            hole_count: current.hole_count,
+            proto_id: current.proto_id,
+        },
         receiver_facts_of_current(obj, &current),
         None,
     ));
@@ -4948,16 +4668,20 @@ pub(crate) unsafe fn learn_object_constfn_lanes(
     let brands = current.brands().to_vec();
     let Ok(id) = shape_descriptor_intern_with_special(
         keys,
-        current.logical_key_count,
-        current.live_inline_slot_count,
-        current.semantic_generation,
-        store_kind::mint_kind(current.object_kind, obj),
-        0,
-        current.proto_id,
-        summary,
-        rep,
-        &infos,
-        &brands,
+        LayoutFacts {
+            logical_key_count: current.logical_key_count,
+            live_inline_slot_count: current.live_inline_slot_count,
+            semantic_generation: current.semantic_generation,
+            object_kind: store_kind::mint_kind(current.object_kind, obj),
+            hole_count: 0,
+            proto_id: current.proto_id,
+        },
+        LaneFacts {
+            summary,
+            rep,
+            infos: &infos,
+            brands: &brands,
+        },
         None,
         current.integrity_flags,
     ) else {
@@ -5028,16 +4752,20 @@ pub(crate) unsafe fn transition_object_shape_semantics_keeping_constfn(
         };
     let Ok(id) = shape_descriptor_intern_with_special(
         current.keys_view(),
-        current.logical_key_count,
-        current.live_inline_slot_count,
-        generation,
-        store_kind::mint_kind(current.object_kind, obj),
-        0,
-        current.proto_id,
-        summary,
-        rep,
-        &infos,
-        receiver.brands.as_slice(),
+        LayoutFacts {
+            logical_key_count: current.logical_key_count,
+            live_inline_slot_count: current.live_inline_slot_count,
+            semantic_generation: generation,
+            object_kind: store_kind::mint_kind(current.object_kind, obj),
+            hole_count: 0,
+            proto_id: current.proto_id,
+        },
+        LaneFacts {
+            summary,
+            rep,
+            infos: &infos,
+            brands: receiver.brands.as_slice(),
+        },
         None,
         current.integrity_flags,
     ) else {
@@ -5124,12 +4852,14 @@ pub(crate) unsafe fn transition_object_shape_prototype_with_holder(
     // prototype keeps its class's numeric lanes.
     let id = publish_shape_result(shape_descriptor_ensure_with_rep(
         current.keys_view(),
-        current.logical_key_count,
-        current.live_inline_slot_count,
-        generation,
-        store_kind::mint_kind(current.object_kind, obj),
-        current.hole_count,
-        proto_id,
+        LayoutFacts {
+            logical_key_count: current.logical_key_count,
+            live_inline_slot_count: current.live_inline_slot_count,
+            semantic_generation: generation,
+            object_kind: store_kind::mint_kind(current.object_kind, obj),
+            hole_count: current.hole_count,
+            proto_id,
+        },
         receiver,
         super::field_rep::normalized_without_special(current.rep),
         None,
@@ -5849,12 +5579,14 @@ pub(crate) unsafe fn transition_object_shape_add_brand(
     let (id, obj) = handle.across_mut::<crate::object::ObjectHeader, _>(|| {
         publish_shape_result(shape_descriptor_ensure_with_rep(
             current.keys_view(),
-            current.logical_key_count,
-            current.live_inline_slot_count,
-            current.semantic_generation,
-            kind,
-            current.hole_count,
-            current.proto_id,
+            LayoutFacts {
+                logical_key_count: current.logical_key_count,
+                live_inline_slot_count: current.live_inline_slot_count,
+                semantic_generation: current.semantic_generation,
+                object_kind: kind,
+                hole_count: current.hole_count,
+                proto_id: current.proto_id,
+            },
             receiver,
             // The keys and slots are unchanged, so the representation carries.
             super::field_rep::normalized_without_special(current.rep),
@@ -7122,35 +6854,45 @@ pub(crate) fn publish_static_record(
 }
 pub(crate) fn intern_static_layout(
     keys: impl Into<ShapeKeys>,
-    count: u32,
-    live: u32,
-    generation: u64,
-    kind: ShapeObjectKind,
-    holes: u32,
-    proto: u64,
-    summary: u8,
-    rep: u64,
-    infos: &[shapes_store::ConstFnSlotInfo],
-    brands: &[u64],
+    LayoutFacts {
+        logical_key_count: count,
+        live_inline_slot_count: live,
+        semantic_generation: generation,
+        object_kind: kind,
+        hole_count: holes,
+        proto_id: proto,
+    }: LayoutFacts,
+    LaneFacts {
+        summary,
+        rep,
+        infos,
+        brands,
+    }: LaneFacts<'_>,
     request: crate::codegen_abi::PublishedShape,
     integrity: u16,
 ) -> Result<LayoutWord, ShapeDescriptorError> {
     let shape_keys: ShapeKeys = keys.into();
     shape_descriptor_intern_with_special_mode(
         shape_keys,
-        count,
-        live,
-        generation,
-        kind,
-        holes,
-        proto,
-        summary,
-        rep,
-        infos,
-        brands,
+        LayoutFacts {
+            logical_key_count: count,
+            live_inline_slot_count: live,
+            semantic_generation: generation,
+            object_kind: kind,
+            hole_count: holes,
+            proto_id: proto,
+        },
+        LaneFacts {
+            summary,
+            rep,
+            infos,
+            brands,
+        },
         Some(request.identity),
-        Some(request),
-        true,
+        StaticBirth {
+            static_request: Some(request),
+            static_constfn: true,
+        },
         integrity,
     )
 }

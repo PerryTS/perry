@@ -1334,7 +1334,8 @@ fn perex_split_forward_search_matches_the_sticky_specification() {
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     super::perex_public::register_host_roots();
     type Parts = &'static [Option<&'static [u8]>];
-    let cases: &[(&[u8], &str, &[u8], f64, Parts)] = &[
+    type Case<'a> = (&'a [u8], &'a str, &'a [u8], f64, Parts);
+    let cases: &[Case<'_>] = &[
         // A repeated group keeps its last iteration.
         (
             b"a1b22c",

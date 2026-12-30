@@ -172,6 +172,9 @@ impl<'a> SourcePool<'a> {
     }
 }
 
+/// The class sources and the function sources.
+type Census = (Vec<(String, SourceRange, bool)>, Vec<(u32, SourceRange)>);
+
 /// Prepare direct compressed info ranges and the unchanged legacy raw ranges.
 /// All deduplication/indexing here is compiler-only; the image gets direct
 /// frames and each info's own immutable source parts.
@@ -183,7 +186,7 @@ pub(super) fn prepare_ranges(
     class_ids: &HashMap<String, u32>,
     class_source_text: &HashMap<u32, perry_hir::SourceText>,
     strings_outlive_registry: bool,
-) -> (Vec<(String, SourceRange, bool)>, Vec<(u32, SourceRange)>) {
+) -> Census {
     // Collect class sources in registration order before preparing the shared
     // source pool: a class can contain the exact bytes of a method/closure.
     let mut class_sources: Vec<(u32, &perry_hir::SourceText)> = Vec::new();
@@ -293,9 +296,11 @@ pub(super) fn prepare_ranges(
             user_fn_source,
             &source_pool,
             &compressed_pool,
-            &class_source_constants,
-            class_source_text,
-            strings_outlive_registry,
+            ClassSources {
+                class_source_constants: &class_source_constants,
+                class_source_text,
+                strings_outlive_registry,
+            },
         );
     }
     // The module's init code registers class texts by symbol too.
@@ -312,6 +317,13 @@ pub(super) fn prepare_ranges(
     (user_fn_source_constants, class_source_constants)
 }
 
+/// The retained sources of the classes.
+pub(crate) struct ClassSources<'a> {
+    pub(crate) class_source_constants: &'a [(u32, SourceRange)],
+    pub(crate) class_source_text: &'a HashMap<u32, perry_hir::SourceText>,
+    pub(crate) strings_outlive_registry: bool,
+}
+
 /// PERRY_SOURCE_NEED_REPORT: report the ranges chosen above in decoded bytes
 /// (the raw pool, then the compressed pool's uncompressed blob). Nothing
 /// emitted depends on this.
@@ -321,9 +333,11 @@ fn record_census(
     user_fn_source: &[(String, std::borrow::Cow<'_, str>, bool, FuncId)],
     source_pool: &SourcePool<'_>,
     compressed_pool: &SourcePool<'_>,
-    class_source_constants: &[(u32, SourceRange)],
-    class_source_text: &HashMap<u32, perry_hir::SourceText>,
-    strings_outlive_registry: bool,
+    ClassSources {
+        class_source_constants,
+        class_source_text,
+        strings_outlive_registry,
+    }: ClassSources<'_>,
 ) {
     use super::source_need::{StoredEntry, StoredKey, source_hash};
     let raw_len = source_pool.decoded_len;

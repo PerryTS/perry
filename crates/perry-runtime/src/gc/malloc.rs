@@ -161,12 +161,14 @@ impl MallocState {
                 // #11919 P0: the one finalizer that DOES run here. An owned
                 // native-handle resource (a Rust payload's `Box`, a C
                 // resource) lives outside every arena, so skipping it leaks
-                // it at every worker exit. Its finalizer is basic native
-                // cleanup by contract (no thread-locals, no JS), so the TLS
-                // destruction-order hazard above does not apply, and the
-                // teardown variant leaves the pacing counters alone.
+                // it at every worker exit. A leaf release uses no
+                // thread-local by contract, so the TLS destruction-order
+                // hazard above does not apply, and the teardown variant leaves
+                // the pacing counters alone. A foreign one may use any; it ran
+                // at the thread's end point
+                // (`native_handle::release_thread_handles`).
                 if (*header).obj_type == GC_TYPE_NATIVE_HANDLE {
-                    crate::native_handle::finalize_native_handle_at_teardown(
+                    crate::native_handle::finalize_leaf_handle_at_teardown(
                         (header as *mut u8).add(GC_HEADER_SIZE)
                             as *mut crate::native_handle::NativeHandleHeader,
                     );
@@ -187,6 +189,22 @@ impl MallocState {
         self.set.clear();
         freed_bytes
     }
+}
+
+/// This thread's native handle cells, oldest first.
+pub(crate) fn live_native_handles() -> Vec<*mut crate::native_handle::NativeHandleHeader> {
+    MALLOC_STATE.with(|state| {
+        state
+            .borrow()
+            .objects
+            .iter()
+            .filter(|header| {
+                // SAFETY: every entry in `objects` is a live `gc_malloc` header.
+                !header.is_null() && unsafe { (***header).obj_type } == GC_TYPE_NATIVE_HANDLE
+            })
+            .map(|header| unsafe { header.cast::<u8>().add(GC_HEADER_SIZE).cast() })
+            .collect()
+    })
 }
 
 impl Drop for MallocState {

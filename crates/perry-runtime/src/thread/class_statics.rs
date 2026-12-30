@@ -8,19 +8,58 @@
 //! function object. A field it may not have becomes a getter that refuses, as
 //! the compiled read does (`global_guard.rs`).
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use super::{SerializedValue, agent_slots, deserialize_nanbox_on_current_thread};
 use crate::closure::{ClosureHeader, JsThis};
 use crate::codegen_abi::TAG_OTHER_AGENT;
-use crate::object::inherited_evaluation::{declared_static_slots, define_static_field};
+use crate::object::inherited_evaluation::{
+    InheritedEvaluations, REPLAY_STATICS, adopt_inherited_evaluations, declared_static_slots,
+    define_static_field, inherited_evaluations_for_spawn,
+};
 use crate::value::TAG_HOLE;
 
 /// Class id to its declared static fields, in the order of the class body.
-pub(crate) type ClassStatics = HashMap<u32, Vec<(String, SerializedValue)>>;
+type ClassStatics = HashMap<u32, Vec<(String, SerializedValue)>>;
+
+crate::perry_thread_local! {
+    /// The static fields this worker's launch copied (`None` on an agent that
+    /// evaluates its own module graph).
+    static INHERITED: RefCell<Option<Arc<ClassStatics>>> = const { RefCell::new(None) };
+}
+
+/// What a worker's realm inherits of the classes of its spawner.
+#[derive(Clone)]
+pub(super) struct InheritedClasses(Arc<InheritedEvaluations>, Arc<ClassStatics>);
+
+/// Copy, for a worker about to be spawned, what this agent sees of the classes.
+pub(super) fn inherited_classes_for_spawn() -> InheritedClasses {
+    let mut statics = INHERITED
+        .with(|cell| cell.borrow().as_deref().cloned())
+        .unwrap_or_default();
+    copy_declared(&mut statics);
+    InheritedClasses(inherited_evaluations_for_spawn(), Arc::new(statics))
+}
+
+/// Start the calling worker's realm with `classes`, before it makes any class.
+pub(super) fn adopt_inherited_classes(classes: InheritedClasses) {
+    let InheritedClasses(evaluations, statics) = classes;
+    adopt_inherited_evaluations(evaluations);
+    INHERITED.with(|cell| *cell.borrow_mut() = Some(statics));
+    REPLAY_STATICS.set(replay);
+}
+
+fn replay(class_id: u32) {
+    let statics = INHERITED.with(|cell| cell.borrow().clone());
+    if let Some(fields) = statics.as_ref().and_then(|s| s.get(&class_id)) {
+        define(class_id, fields);
+    }
+}
 
 /// Put the declared static fields this agent's classes hold in `statics`.
-pub(crate) fn copy_declared(statics: &mut ClassStatics) {
+fn copy_declared(statics: &mut ClassStatics) {
     for (class_id, slots) in declared_static_slots() {
         let fields = slots.into_iter().filter_map(|(name, slot)| {
             // SAFETY: a registered slot of the program, alive with this agent.
@@ -35,7 +74,7 @@ pub(crate) fn copy_declared(statics: &mut ClassStatics) {
 
 /// Define `fields` on the function object of `class_id`, just made on this
 /// worker in the no-collect scope of the caller.
-pub(crate) fn define(class_id: u32, fields: &[(String, SerializedValue)]) {
+fn define(class_id: u32, fields: &[(String, SerializedValue)]) {
     for (name, copy) in fields {
         if matches!(copy, SerializedValue::Inline(TAG_OTHER_AGENT)) {
             define_refusal(class_id, name);

@@ -389,6 +389,8 @@ fn native_dispatch_certificate_selects_direct_entries() {
     }
 }
 
+type MapCall = fn(Box<Expr>, Box<Expr>) -> Expr;
+
 /// `m.get(k)` on a local annotated `Map<K, V>` is a folded node. Where the
 /// facts prove every value of the local a realm-born Map with the built-in
 /// member, it is the kind-typed entry alone, as without the annotation. A
@@ -400,7 +402,7 @@ fn a_folded_map_call_with_a_proven_member_is_the_kind_typed_entry() {
     const M: u32 = 1;
     let map = || Box::new(Expr::LocalGet(M));
     let key = || Box::new(Expr::Number(1.0));
-    let nodes: [(&str, &str, fn(Box<Expr>, Box<Expr>) -> Expr); 4] = [
+    let nodes: [(&str, &str, MapCall); 4] = [
         ("get", "js_map_get__Map", |map, key| Expr::MapGet {
             map,
             key,

@@ -36,6 +36,7 @@
 //! `expr/issue7628_rooting_tests.rs` carries the measurement and the sabotage
 //! arms.
 
+use crate::expr::typed_array_update::UpdateForm;
 use anyhow::Result;
 use perry_hir::{BinaryOp, Expr};
 
@@ -433,10 +434,12 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 ctx,
                 object,
                 index,
-                *op,
-                *prefix,
-                *strict,
-                result_may_be_heap,
+                UpdateForm {
+                    op: *op,
+                    prefix: *prefix,
+                    strict: *strict,
+                    result_may_be_heap,
+                },
                 *element_offset,
             )? {
                 return Ok(result);

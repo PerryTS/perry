@@ -247,6 +247,8 @@ pub(super) struct ReadableStreamData {
     pub(super) queue_total_size: f64,
     pub(super) high_water_mark: f64,
     pub(super) is_byte_stream: bool,
+    /// Born closed over bytes the runtime held already, maybe none.
+    pub(super) is_buffered: bool,
     /// Internal source used by runtime APIs that hand back byte chunks instead
     /// of receiving a Web Streams controller.
     pub(super) pull_returns_byte_chunk: bool,
@@ -387,6 +389,7 @@ impl ReadableStreamData {
             has_tee_source: false,
             tee_pulling: false,
             tee_started: false,
+            is_buffered: false,
             owner_transform: None,
             has_pending_error: false,
         }

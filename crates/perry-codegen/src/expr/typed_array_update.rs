@@ -59,6 +59,7 @@
 //! released inside the arm, so no slot outlives the diamond. The fast arm holds
 //! only Numbers.
 
+use crate::expr::typed_element::RmwElement;
 use anyhow::Result;
 use perry_hir::{BinaryOp, Expr};
 
@@ -81,15 +82,26 @@ fn eligible(ctx: &FnCtx<'_>, object: &Expr, index: &Expr) -> bool {
         && !super::compare::is_proven_symbol_expr(ctx, index)
 }
 
+/// The operator of an update and its result.
+#[derive(Clone, Copy)]
+pub(crate) struct UpdateForm {
+    pub(crate) op: BinaryOp,
+    pub(crate) prefix: bool,
+    pub(crate) strict: bool,
+    pub(crate) result_may_be_heap: bool,
+}
+
 /// Lower a typed-array element update, or return `None` for the generic path.
 pub(super) fn try_lower(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
     index: &Expr,
-    op: BinaryOp,
-    prefix: bool,
-    strict: bool,
-    result_may_be_heap: bool,
+    UpdateForm {
+        op,
+        prefix,
+        strict,
+        result_may_be_heap,
+    }: UpdateForm,
     element_offset: u32,
 ) -> Result<Option<String>> {
     if let Some((kind, proven)) =
@@ -100,10 +112,12 @@ pub(super) fn try_lower(
                 ctx,
                 object,
                 index,
-                op,
-                prefix,
-                strict,
-                result_may_be_heap,
+                UpdateForm {
+                    op,
+                    prefix,
+                    strict,
+                    result_may_be_heap,
+                },
                 kind,
                 proven,
                 form,
@@ -114,10 +128,12 @@ pub(super) fn try_lower(
             ctx,
             object,
             index,
-            op,
-            prefix,
-            strict,
-            result_may_be_heap,
+            UpdateForm {
+                op,
+                prefix,
+                strict,
+                result_may_be_heap,
+            },
             kind,
             proven,
         )
@@ -179,8 +195,10 @@ pub(super) fn try_lower(
             &old,
             step_arg,
             strict_i32,
-            prefix,
-            result_may_be_heap,
+            StepResult {
+                prefix,
+                result_may_be_heap,
+            },
         )?;
         let slow_pred = ctx.block().label.clone();
         ctx.block().br(&merge_label);
@@ -194,6 +212,13 @@ pub(super) fn try_lower(
     .map(Some)
 }
 
+/// What the update returns.
+#[derive(Clone, Copy)]
+pub(crate) struct StepResult {
+    pub(crate) prefix: bool,
+    pub(crate) result_may_be_heap: bool,
+}
+
 /// The generic steps on a value `old` read by a complete `[[Get]]` or a
 /// declined fast arm: ToNumeric, the numeric step, the complete `[[Set]]`.
 /// Returns the expression's value (`new` for prefix, `old_num` for postfix).
@@ -204,8 +229,10 @@ fn emit_generic_step(
     old: &str,
     step_arg: &str,
     strict_i32: &str,
-    prefix: bool,
-    result_may_be_heap: bool,
+    StepResult {
+        prefix,
+        result_may_be_heap,
+    }: StepResult,
 ) -> Result<String> {
     emit_generic_step_with(
         ctx,
@@ -271,10 +298,12 @@ fn lower_kind(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
     index: &Expr,
-    op: BinaryOp,
-    prefix: bool,
-    strict: bool,
-    result_may_be_heap: bool,
+    UpdateForm {
+        op,
+        prefix,
+        strict,
+        result_may_be_heap,
+    }: UpdateForm,
     kind: u8,
     proven: super::typed_element::Proof,
 ) -> Result<String> {
@@ -299,10 +328,12 @@ fn lower_kind(
                 ctx,
                 &obj_box,
                 &super::typed_element::Lane::Num(idx_box),
-                kind,
-                integer_index,
-                proven,
-                held.as_ref(),
+                RmwElement {
+                    kind,
+                    integer_index,
+                    proven,
+                    held: held.as_ref(),
+                },
                 decrement,
                 &slow_label,
             )
@@ -327,8 +358,10 @@ fn lower_kind(
             &generic_old,
             step_arg,
             strict_i32,
-            prefix,
-            result_may_be_heap,
+            StepResult {
+                prefix,
+                result_may_be_heap,
+            },
         )?;
         let slow_pred = ctx.block().label.clone();
         ctx.block().br(&merge_label);
@@ -377,10 +410,12 @@ fn lower_kind_lane(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
     index: &Expr,
-    op: BinaryOp,
-    prefix: bool,
-    strict: bool,
-    result_may_be_heap: bool,
+    UpdateForm {
+        op,
+        prefix,
+        strict,
+        result_may_be_heap,
+    }: UpdateForm,
     kind: u8,
     proven: super::typed_element::Proof,
     form: super::typed_element::UpdateKey,
@@ -425,10 +460,12 @@ fn lower_kind_lane(
                 ctx,
                 &values[0],
                 &key,
-                kind,
-                true,
-                proven,
-                held.as_ref(),
+                RmwElement {
+                    kind,
+                    integer_index: true,
+                    proven,
+                    held: held.as_ref(),
+                },
                 decrement,
                 &key_exit_label,
             );

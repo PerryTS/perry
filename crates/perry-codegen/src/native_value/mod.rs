@@ -2,7 +2,7 @@ mod artifact;
 mod buffer;
 mod materialize;
 mod pod;
-mod rep;
+pub(crate) mod rep;
 mod verify;
 
 pub(crate) use artifact::{

@@ -20,6 +20,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub const CLASS_ID_TLS_SECURE_CONTEXT: u32 = 0xFFFF_00B5;
+/// The `context` of a SecureContext, which no program can make.
+const CLASS_ID_TLS_NATIVE_CONTEXT: u32 = 0xFFFF_00B6;
 
 static TLS_PROTOTYPE_INITIALIZED: AtomicBool = AtomicBool::new(false);
 // The frozen arrays these helpers hand out are cached PER THREAD. Each mutator
@@ -1173,7 +1175,14 @@ pub extern "C" fn js_tls_secure_context_new(options: f64) -> f64 {
         keys.as_ptr(),
         keys.len() as u32,
     ));
-    let context = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
+    let plain = ptr_value(crate::object::js_object_alloc(0, 0));
+    let plain = scope.root_nanbox_f64(crate::object::js_object_get_prototype_of(plain));
+    let context = crate::object::js_object_alloc(CLASS_ID_TLS_NATIVE_CONTEXT, 0);
+    let context = scope.root_raw_mut_ptr(context);
+    crate::object::js_object_set_prototype_of(
+        context.with_mut_ptr(|context: *mut ObjectHeader| ptr_value(context)),
+        plain.get_nanbox_f64(),
+    );
     obj.with_mut_ptr(|obj| {
         context.with_mut_ptr(|context: *mut ObjectHeader| {
             crate::object::js_object_set_field(
@@ -1196,18 +1205,23 @@ pub extern "C" fn js_tls_secure_context_new(options: f64) -> f64 {
     let versions = context_options::narrowed_versions(options.get_nanbox_f64(), versions);
     // They stand in for Node's native context, so the program does not see them.
     let hidden = crate::object::PropertyAttrs::new(true, false, true);
+    let fixed = crate::object::PropertyAttrs::new(false, false, false);
     let fields = context_options::SECURE_CONTEXT_FIELDS
         .into_iter()
         .chain(context_options::SETTLED_FIELDS);
-    for name in fields.chain([VERSION_MASK]) {
+    let id = next_context_id();
+    for name in fields.chain([VERSION_MASK, CONTEXT_ID]) {
         let value = match name {
             VERSION_MASK => Some(f64::from(versions)),
+            CONTEXT_ID => Some(id as f64),
             _ => object_ptr(options.get_nanbox_f64()).map(|options| get_field(options, name)),
         };
         if let Some(value) = value.filter(|it| it.to_bits() != TAG_UNDEFINED) {
             unsafe { set_rooted_object_field(&context, name, value) };
+            // A server keeps what it built of a context under this number.
+            let attrs = if name == CONTEXT_ID { fixed } else { hidden };
             context.with_mut_ptr(|context: *mut ObjectHeader| {
-                crate::object::set_property_attrs(context as usize, name.to_owned(), hidden)
+                crate::object::set_property_attrs(context as usize, name.to_owned(), attrs)
             });
         }
     }
@@ -1216,6 +1230,35 @@ pub extern "C" fn js_tls_secure_context_new(options: f64) -> f64 {
 
 /// The field with the [`js_tls_effective_version_mask`] of a SecureContext.
 const VERSION_MASK: &str = "versionMask";
+
+/// The field that numbers what stands in for Node's native contexts.
+const CONTEXT_ID: &str = "contextId";
+
+fn next_context_id() -> u64 {
+    // One count for every thread: a context can be sent to another one.
+    static CONTEXTS_MADE: AtomicU64 = AtomicU64::new(0);
+    CONTEXTS_MADE.fetch_add(1, Ordering::Relaxed)
+}
+
+/// What an answer of `SNICallback` stands for, as Node reads it: its `context`,
+/// or else itself. Undefined when that is no native context.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_tls_native_context(value: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let inner = object_ptr(value.get_nanbox_f64()).map(|object| get_field(object, "context"));
+    let context = inner
+        .filter(|inner| crate::value::js_is_truthy(*inner) != 0)
+        .unwrap_or_else(|| value.get_nanbox_f64());
+    // SAFETY: `object_ptr` gives live objects only.
+    let native = object_ptr(context)
+        .is_some_and(|object| unsafe { (*object).class_id == CLASS_ID_TLS_NATIVE_CONTEXT });
+    if native {
+        context
+    } else {
+        f64::from_bits(TAG_UNDEFINED)
+    }
+}
 
 /// The object with the `SECURE_CONTEXT_FIELDS` of `value`: the `context` of a
 /// SecureContext or of an object that inherits from one, else `value`.
@@ -1770,6 +1813,17 @@ mod tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod context_id_tests {
+    use super::next_context_id;
+
+    #[test]
+    fn contexts_of_two_threads_have_two_numbers() {
+        let other = std::thread::spawn(next_context_id).join().unwrap();
+        assert_ne!(next_context_id(), other);
     }
 }
 

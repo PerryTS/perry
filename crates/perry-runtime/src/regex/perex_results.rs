@@ -16,14 +16,24 @@ fn null_groups(scope: &RuntimeHandleScope) -> RuntimeHandle<'_> {
     scope.root_nanbox_f64(value)
 }
 
+/// The spans of a match.
+pub(super) struct MatchSpans<'a> {
+    pub(super) full: perex::span::Span,
+    pub(super) captures: Option<&'a [Option<perex::span::Span>]>,
+    pub(super) near: Option<perex::input::Position>,
+    pub(super) has_indices: bool,
+}
+
 pub(super) fn materialize(
     input: &RuntimeHandle<'_>,
     subject: &BoundSubject<HeapSubject<'_>>,
     program: &BoundProgram<GcProgram<'_>>,
-    full: perex::span::Span,
-    captures: Option<&[Option<perex::span::Span>]>,
-    near: Option<perex::input::Position>,
-    has_indices: bool,
+    MatchSpans {
+        full,
+        captures,
+        near,
+        has_indices,
+    }: MatchSpans<'_>,
     budget: &mut Budget,
     poll: &mut impl FnMut() -> Result<(), EngineError>,
 ) -> Result<(*mut ArrayHeader, *mut ObjectHeader), EngineError> {

@@ -15,12 +15,16 @@ fn signature_algorithms() -> WebPkiSupportedAlgorithms {
 
 /// Node's `err.code` for a failed handshake.
 pub fn node_code(error: &rustls::Error) -> &'static str {
-    use rustls::{Error, PeerIncompatible::*};
+    use rustls::{AlertDescription, Error, PeerIncompatible::*};
     match error {
         Error::NoCertificatesPresented => "ERR_SSL_PEER_DID_NOT_RETURN_A_CERTIFICATE",
         Error::PeerIncompatible(
             Tls12NotOffered | Tls12NotOfferedOrEnabled | SupportedVersionsExtensionRequired,
         ) => "ERR_SSL_UNSUPPORTED_PROTOCOL",
+        Error::NoApplicationProtocol => "ERR_SSL_NO_APPLICATION_PROTOCOL",
+        Error::AlertReceived(AlertDescription::NoApplicationProtocol) => {
+            "ERR_SSL_TLSV1_ALERT_NO_APPLICATION_PROTOCOL"
+        }
         _ => match (node_cause(error), name_mismatch(error)) {
             (Some((code, _)), _) => code,
             (None, Some(mismatch)) => turnloop_tls::node_error_code(&mismatch.error),
@@ -33,6 +37,13 @@ pub fn node_code(error: &rustls::Error) -> &'static str {
 pub fn node_text(error: &rustls::Error) -> String {
     if let Some((_, text)) = node_cause(error) {
         return text.to_owned();
+    }
+    match error {
+        rustls::Error::NoApplicationProtocol => return "no application protocol".to_owned(),
+        rustls::Error::AlertReceived(rustls::AlertDescription::NoApplicationProtocol) => {
+            return "tlsv1 alert no application protocol".to_owned();
+        }
+        _ => {}
     }
     let error = name_mismatch(error).map_or(error, |mismatch| &mismatch.error);
     let reason = match error {

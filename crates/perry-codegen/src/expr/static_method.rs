@@ -4,6 +4,7 @@
 //! Pure mechanical move — match arm bodies are verbatim copies, called from
 //! `lower_expr`'s outer dispatch.
 
+use crate::lower_call::console_promise::SplitCallTail;
 use anyhow::Result;
 use perry_hir::Expr;
 use perry_hir::types::Type as HirType;
@@ -224,8 +225,10 @@ fn lower_imported_value_method(
         args,
         offset,
         &[],
-        None,
-        None,
+        SplitCallTail {
+            optional: None,
+            continuation: None,
+        },
     )
 }
 
@@ -320,8 +323,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     args,
                     offset,
                     &[],
-                    None,
-                    None,
+                    SplitCallTail {
+                        optional: None,
+                        continuation: None,
+                    },
                 );
             }
             if let Some(fn_name) = ctx.methods.get(&key).cloned() {
@@ -665,8 +670,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         args,
                         offset,
                         &[],
-                        None,
-                        None,
+                        SplitCallTail {
+                            optional: None,
+                            continuation: None,
+                        },
                     );
                 }
                 if let Some(imported) =

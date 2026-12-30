@@ -1326,7 +1326,7 @@ pub(crate) fn legacy_url_parse_impl(url: &str, slashes_denote_host: bool) -> Leg
         let host_str: String = match non_host {
             None => {
                 let h: String = rb[s..].iter().collect();
-                rest = String::new();
+                rest.clear();
                 h
             }
             Some(nh) => {

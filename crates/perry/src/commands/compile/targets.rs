@@ -14,6 +14,7 @@
 //! `apple_sdk_version` etc.).
 
 use anyhow::{Result, anyhow};
+#[cfg(any(feature = "backend-wasm", test))]
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,7 +22,14 @@ use std::process::Command;
 
 use crate::OutputFormat;
 
-use super::{CompilationContext, CompileArgs, CompileResult, NativeBackend};
+use super::{CompilationContext, NativeBackend};
+#[cfg(any(
+    feature = "backend-swiftui",
+    feature = "backend-glance",
+    feature = "backend-wear-tiles",
+    feature = "backend-wasm"
+))]
+use super::{CompileArgs, CompileResult};
 
 /// Dead code: `ctx.js_modules` is only ever populated alongside
 /// `ctx.js_runtime_importers` (see `collect_modules.rs`), and
@@ -358,9 +366,11 @@ pub(super) fn compile_for_ios_widget(
             &output_dir,
             &all_swift_files,
             &info_plist,
-            sdk,
-            target_triple,
-            &frameworks,
+            WidgetTarget {
+                sdk,
+                target_triple,
+                frameworks: &frameworks,
+            },
             "WidgetExtension",
             format,
         )?;
@@ -390,7 +400,6 @@ pub(super) fn compile_for_ios_widget(
         output_path: built_binary.unwrap_or(output_dir),
         target: target_str,
         bundle_id: Some(app_bundle_id.to_string()),
-        is_dylib: false,
         codegen_cache_stats: None,
     })
 }
@@ -448,6 +457,14 @@ fn write_shared_widget_runtime(
     Ok(())
 }
 
+/// The platform a widget extension is compiled for.
+#[cfg(feature = "backend-swiftui")]
+struct WidgetTarget<'a> {
+    sdk: &'a str,
+    target_triple: &'a str,
+    frameworks: &'a [&'a str],
+}
+
 /// Build a WidgetKit .appex extension by invoking `xcrun swiftc` on the
 /// generated SwiftUI sources. Produces `<output_dir>/<extension_name>.appex/`
 /// containing the compiled mach-O binary plus a resolved Info.plist (Xcode
@@ -455,16 +472,20 @@ fn write_shared_widget_runtime(
 /// since there's no Xcode driver doing the substitution).
 ///
 /// Returns the absolute path of the produced `.appex` directory.
+#[cfg(feature = "backend-swiftui")]
 fn build_widget_appex(
     output_dir: &Path,
     swift_files: &[(String, String)],
     info_plist: &str,
-    sdk: &str,
-    target_triple: &str,
-    frameworks: &[&str],
+    platform: WidgetTarget<'_>,
     extension_name: &str,
     format: OutputFormat,
 ) -> Result<PathBuf> {
+    let WidgetTarget {
+        sdk,
+        target_triple,
+        frameworks,
+    } = platform;
     // Resolve SDK path up-front so a missing Xcode/CLT toolchain fails with
     // a clearer message than swiftc's own diagnostic.
     let sdk_path_output = Command::new("xcrun")
@@ -670,9 +691,11 @@ pub(super) fn compile_for_watchos_widget(
             &output_dir,
             &all_swift_files,
             &info_plist,
-            sdk,
-            target_triple,
-            &frameworks,
+            WidgetTarget {
+                sdk,
+                target_triple,
+                frameworks: &frameworks,
+            },
             "WidgetExtension",
             format,
         )?;
@@ -748,7 +771,6 @@ pub(super) fn compile_for_watchos_widget(
         output_path: built_binary.unwrap_or(output_dir),
         target: target_str,
         bundle_id: Some(app_bundle_id.to_string()),
-        is_dylib: false,
         codegen_cache_stats: None,
     })
 }
@@ -1107,12 +1129,11 @@ pub(super) fn compile_for_android_widget(
         output_path: output_dir,
         target: "android-widget".to_string(),
         bundle_id: Some(app_package.to_string()),
-        is_dylib: false,
         codegen_cache_stats: None,
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod native_shader_tool_tests {
     use super::*;
     use crate::commands::compile::{
@@ -1158,7 +1179,6 @@ mod native_shader_tool_tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn metallib_compile_uses_fake_xcrun_from_env() {
         use std::os::unix::fs::PermissionsExt;
@@ -1207,7 +1227,6 @@ mod native_shader_tool_tests {
         assert!(app_dir.join("default.metallib").exists());
     }
 
-    #[cfg(unix)]
     #[test]
     fn metallib_compile_supports_visionos_simulator_sdk() {
         use std::os::unix::fs::PermissionsExt;
@@ -1367,7 +1386,6 @@ pub(super) fn compile_for_wearos_tile(
         output_path: output_dir,
         target: "wearos-tile".to_string(),
         bundle_id: Some(app_package.to_string()),
-        is_dylib: false,
         codegen_cache_stats: None,
     })
 }
@@ -1517,7 +1535,6 @@ pub(super) fn compile_for_wasm(
         output_path,
         target: super::web_target::WEB_LEGACY.to_string(),
         bundle_id: None,
-        is_dylib: false,
         codegen_cache_stats: None,
     })
 }

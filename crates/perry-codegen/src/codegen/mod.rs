@@ -34,6 +34,15 @@ pub mod reach_report;
 pub(crate) mod realm_image;
 pub mod source_need;
 
+use crate::codegen::class_birth_tables::ClassMaps;
+use crate::codegen::class_key_tables::ImportedStubs;
+use crate::codegen::function::FnTables;
+use crate::codegen::method_abi_routes::MethodAbiCandidates;
+use crate::codegen::method_registry::MethodOwners;
+use crate::codegen::module_globals_emit::GlobalTraits;
+use crate::codegen::spec_abi_selection::SpecAbiTables;
+use crate::layout_desc::ModuleLayoutInputs;
+use crate::layout_desc::function_families::FamilySources;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
@@ -87,6 +96,7 @@ mod fetch_userland_tests;
 mod number_local_root_tests;
 #[cfg(test)]
 mod param_cell_root_order_tests;
+pub(crate) mod param_registers;
 mod shared_class_method_bodies;
 pub use constructor_contracts::{ConstructorContracts, ResolvedConstructorContracts};
 mod ctor_arity;
@@ -103,6 +113,7 @@ mod declared_string_add_tests;
 mod emission_order_tests;
 mod entry;
 pub mod entry_outline;
+mod env_free;
 mod export_value_wrappers;
 pub(crate) mod facts_const_length;
 pub(crate) mod facts_int32_locals;
@@ -637,9 +648,11 @@ fn lower_module(
         &mut llmod,
         &mut strings,
         &class_ids,
-        &imported_class_stubs,
-        &imported_stub_prefixes,
-        &shadowed_parent_stubs,
+        ImportedStubs {
+            imported_class_stubs: &imported_class_stubs,
+            imported_stub_prefixes: &imported_stub_prefixes,
+            shadowed_parent_stubs: &shadowed_parent_stubs,
+        },
     );
 
     let platform_number = module_constants::platform_number(&triple);
@@ -780,9 +793,11 @@ fn lower_module(
         &class_table,
         &mut module_dispatch_facts,
         &mut typed_clone_rejection_records,
-        &nonnegative_index_methods,
-        guarded_undefined_method_candidates,
-        guarded_falsy_field_default_candidates,
+        MethodAbiCandidates {
+            nonnegative_index_methods: &nonnegative_index_methods,
+            guarded_undefined_method_candidates,
+            guarded_falsy_field_default_candidates,
+        },
     );
     let mut compiler_private_async_i32_control_locals = std::collections::HashSet::new();
     let mut compiler_private_async_i1_control_locals = std::collections::HashSet::new();
@@ -850,11 +865,13 @@ fn lower_module(
     } = class_birth_tables::build_class_birth_tables(
         hir,
         &opts,
-        &class_table,
-        &class_ids,
-        &class_keys_globals_map,
-        &class_field_counts_map,
-        &class_init_chains_map,
+        ClassMaps {
+            class_table: &class_table,
+            class_ids: &class_ids,
+            class_keys_globals_map: &class_keys_globals_map,
+            class_field_counts_map: &class_field_counts_map,
+            class_init_chains_map: &class_init_chains_map,
+        },
         &imported_class_stubs,
         &module_dispatch_facts,
         &module_prefix,
@@ -1290,6 +1307,7 @@ fn lower_module(
         pshape_arg_methods,
         pshape_tower_routable,
         typed_f64_closures: std::collections::HashSet::new(),
+        env_free_closures: std::collections::HashSet::new(),
         closure_signatures: std::collections::HashMap::new(),
         typed_i32_closures: std::collections::HashSet::new(),
         typed_i1_closures: std::collections::HashSet::new(),
@@ -1425,6 +1443,7 @@ fn lower_module(
         process_stdio_unlinked: opts.process_stdio_unlinked,
         module_graph_has_tla: opts.module_graph_has_tla,
         is_dynamic_import_target: opts.is_dynamic_import_target,
+        is_import_call_target: opts.is_import_call_target,
         namespace_adopts_cjs_exports: opts.namespace_adopts_cjs_exports,
     };
 
@@ -1447,6 +1466,7 @@ fn lower_module(
         module_global_proven_types,
         static_field_globals,
         module_global_transfers,
+        thread_readable_globals,
     } = module_globals_emit::emit_module_globals(
         &mut llmod,
         hir,
@@ -1454,24 +1474,31 @@ fn lower_module(
         &class_ids,
         &cross_module.compile_time_constants,
         &module_prefix,
-        &cjs_property_exports,
-        &cross_module.string_accumulator_locals,
-        global_transfer::enabled(thread_agents, opts.program_has_worker),
-        cteval::session_active() && !opts.is_entry_module && !opts.program_has_worker,
+        GlobalTraits {
+            cjs_property_exports: &cjs_property_exports,
+            string_appends: &cross_module.string_accumulator_locals,
+            thread_transfer: global_transfer::enabled(thread_agents, opts.program_has_worker),
+            cteval_weak: cteval::session_active()
+                && !opts.is_entry_module
+                && !opts.program_has_worker,
+        },
     );
     cross_module.module_global_proven_types = module_global_proven_types;
     cross_module.module_global_transfers = module_global_transfers;
+    strings.thread_readable = thread_readable_globals;
 
     // Method registry + cross-module method/getter/setter/ctor/static
     // extern declares. See `method_registry::build_method_names`.
     let mut method_names = method_registry::build_method_names(
         &mut llmod,
         hir,
-        &opts.imported_classes,
-        &class_table,
-        &class_ids,
-        &imported_class_prefix,
-        &imported_class_source_name,
+        MethodOwners {
+            imported_classes: &opts.imported_classes,
+            class_table: &class_table,
+            class_ids: &class_ids,
+            imported_class_prefix: &imported_class_prefix,
+            imported_class_source_name: &imported_class_source_name,
+        },
         &module_prefix,
     );
     inherited_accessors::register(
@@ -1543,6 +1570,37 @@ fn lower_module(
             &|id| i32_controls.contains(&id) || i1_controls.contains(&id),
         );
         cross_module.scope_map.admit_int_cells(cells);
+    }
+    crate::layout_desc::function_families::collect(
+        hir,
+        &cross_module.wpfacts.constructed,
+        FamilySources {
+            func_names: &func_names,
+            prefix_name: &module_prefix,
+            globals: &module_globals,
+            closures: &closures,
+            boxed: &module_boxed_vars,
+            scopes: &cross_module.scope_map,
+        },
+        permanent_image && crate::target_layout::inline_births_admitted(&triple),
+    );
+    // The births pre-pass ends here: the analyses below serve the bodies, and
+    // the layouts read none of them.
+    if collect_births {
+        crate::layout_desc::emit_module_layouts(
+            &mut llmod,
+            &mut strings,
+            hir,
+            &module_prefix,
+            ModuleLayoutInputs {
+                permanent_image,
+                layouts: &opts.program_layouts,
+                is_entry_module: opts.is_entry_module,
+                namespace: &opts.namespace_entries,
+                adopts_cjs_exports: cross_module.namespace_adopts_cjs_exports,
+            },
+        );
+        return Ok(None);
     }
     cross_module.contents_stable_bindings = crate::collectors::contents_stable_bindings(hir);
     cross_module.option_stable_bindings = crate::collectors::option_stable_bindings(hir);
@@ -1630,31 +1688,6 @@ fn lower_module(
     // inside an arrow callback. Lazy emission tracks declares at the
     // actual emission point so any path the lowering reaches is covered.
 
-    crate::layout_desc::function_families::collect(
-        hir,
-        &cross_module.wpfacts.constructed,
-        &func_names,
-        &module_prefix,
-        &module_globals,
-        &closures,
-        &module_boxed_vars,
-        &cross_module.scope_map,
-        permanent_image && crate::target_layout::inline_births_admitted(&triple),
-    );
-    if collect_births {
-        crate::layout_desc::emit_module_layouts(
-            &mut llmod,
-            &mut strings,
-            hir,
-            &module_prefix,
-            permanent_image,
-            &opts.program_layouts,
-            opts.is_entry_module,
-            &opts.namespace_entries,
-            cross_module.namespace_adopts_cjs_exports,
-        );
-        return Ok(None);
-    }
     // Step 5C: a method site whose static lane names one of these bodies
     // calls it directly, so it needs each body's exact parameter count.
     static_constfn::set_module_body_arities(&module_prefix, &collected.closure_arities);
@@ -1721,6 +1754,9 @@ fn lower_module(
         &cross_module.scope_map,
     );
 
+    cross_module.env_free_closures =
+        env_free::env_free_closures(&closures, &module_globals, &cross_module.scope_map);
+
     // ---- Representation-selection Phase 2: specialized-ABI plan selection.
     // Runs AFTER the typed_abi clone sets so mutual exclusion is decidable;
     // the entries themselves are emitted below in the pre-public loop.
@@ -1733,11 +1769,13 @@ fn lower_module(
             &mut llmod,
             &mut typed_clone_rejection_records,
             &module_prefix,
-            &class_table,
-            &class_ids,
-            &func_names,
-            &func_synthetic_arguments,
-            &triple,
+            SpecAbiTables {
+                class_table: &class_table,
+                class_ids: &class_ids,
+                func_names: &func_names,
+                func_synthetic_arguments: &func_synthetic_arguments,
+                triple: &triple,
+            },
         );
     }
 
@@ -1811,21 +1849,23 @@ fn lower_module(
         compile_function(
             &mut llmod,
             f,
-            &func_names,
-            &mut strings,
-            &class_table,
-            &method_names,
-            &module_globals,
-            &module_global_types,
-            &opts.import_function_prefixes,
-            &enum_table,
-            &static_field_globals,
-            &class_ids,
-            &func_signatures,
-            &func_synthetic_arguments,
-            &module_boxed_vars,
-            &collected.closure_rest_params,
-            &cross_module,
+            FnTables {
+                func_names: &func_names,
+                strings: &mut strings,
+                classes: &class_table,
+                methods: &method_names,
+                module_globals: &module_globals,
+                module_global_types: &module_global_types,
+                import_function_prefixes: &opts.import_function_prefixes,
+                enums: &enum_table,
+                static_field_globals: &static_field_globals,
+                class_ids: &class_ids,
+                func_signatures: &func_signatures,
+                func_synthetic_arguments: &func_synthetic_arguments,
+                module_boxed_vars: &module_boxed_vars,
+                closure_rest_params: &collected.closure_rest_params,
+                cross_module: &cross_module,
+            },
             None,
             Some(&plan),
         )
@@ -1862,21 +1902,23 @@ fn lower_module(
             compile_function(
                 llmod,
                 f,
-                &func_names,
-                strings,
-                &class_table,
-                &method_names,
-                &module_globals,
-                &module_global_types,
-                &opts.import_function_prefixes,
-                &enum_table,
-                &static_field_globals,
-                &class_ids,
-                &func_signatures,
-                &func_synthetic_arguments,
-                &module_boxed_vars,
-                &collected.closure_rest_params,
-                &cross_module,
+                FnTables {
+                    func_names: &func_names,
+                    strings,
+                    classes: &class_table,
+                    methods: &method_names,
+                    module_globals: &module_globals,
+                    module_global_types: &module_global_types,
+                    import_function_prefixes: &opts.import_function_prefixes,
+                    enums: &enum_table,
+                    static_field_globals: &static_field_globals,
+                    class_ids: &class_ids,
+                    func_signatures: &func_signatures,
+                    func_synthetic_arguments: &func_synthetic_arguments,
+                    module_boxed_vars: &module_boxed_vars,
+                    closure_rest_params: &collected.closure_rest_params,
+                    cross_module: &cross_module,
+                },
                 typed_public_trampoline,
                 None,
             )

@@ -229,6 +229,27 @@ fn server_name_survives_a_client_hello_split_into_single_bytes() {
 }
 
 #[test]
+fn a_client_offers_the_versions_it_is_limited_to() {
+    // Both list the ciphers of every version.
+    for (version, expected) in [
+        (&rustls::version::TLS12, false),
+        (&rustls::version::TLS13, true),
+    ] {
+        let config = rustls::ClientConfig::builder_with_provider(provider())
+            .with_protocol_versions(&[version])
+            .unwrap()
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth();
+        let mut client = TlsSession::client(Arc::new(config), localhost()).unwrap();
+        client.pump();
+        let hello = client.take_output();
+        assert_eq!(sni::sent_tls13(&hello), expected);
+        assert_eq!(sni::sent_server_name(&hello).as_deref(), Some("localhost"));
+    }
+    assert!(!sni::sent_tls13(b"GET / HTTP/1.1\r\n"));
+}
+
+#[test]
 fn an_ip_literal_is_not_a_server_name() {
     let ip = ServerName::try_from("127.0.0.1").unwrap();
     let mut client = TlsSession::client(client_config(true, &[]), ip).unwrap();

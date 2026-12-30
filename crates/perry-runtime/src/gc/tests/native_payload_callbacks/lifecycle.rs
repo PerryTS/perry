@@ -323,7 +323,8 @@ fn l8_worker_discards_queued_items_before_finalization_without_dispatch() {
             queue.clear();
         }
         assert_eq!(CALLS.load(Ordering::SeqCst), 0);
-        // TLS heap teardown finalizes even though the queue's ref pin remains.
+        // The thread's end point finalizes even though the queue's ref pin remains.
+        crate::native_handle::release_thread_handles();
         dispatches
     })
     .join()
@@ -357,7 +358,7 @@ fn l9_callback_throw_wins_over_deferred_close() {
         unsafe {
             np::call_from_native(value.get_nanbox_f64(), cb, value.get_nanbox_f64(), &[47.0])
         },
-        Err(())
+        Err(crate::native_payload::CallRefused)
     );
     assert_eq!(guard.finish(), Err(CallEnd::Threw(47.0)));
     assert_eq!(

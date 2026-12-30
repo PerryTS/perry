@@ -1544,10 +1544,8 @@ fn warn_listener_limit(target: f64, event: f64, list: f64, max: f64) {
 }
 
 /// node's `inspect(target, { depth: -1 })`, which is the constructor name in
-/// brackets and nothing else. Perry's `util.inspect` has no negative-depth
-/// mode (`builtins/console.rs`'s `decode_dir_depth_option` clamps any negative
-/// `depth` to 0, so it renders the object instead), so the value node's
-/// `getConstructorName` would find is read here directly.
+/// brackets and nothing else: the value node's `getConstructorName` would find,
+/// read directly.
 fn emitter_inspect_label(target: f64) -> String {
     let constructor = get_key(target, name_key(b"constructor"));
     if !is_callable_value(constructor) {
@@ -1740,7 +1738,7 @@ fn remove_listener(stream: f64, event: f64, cb: f64) -> bool {
     let len = listener_array::length(list.get_nanbox_f64());
     let mut position = unsafe { crate::value::js_dynamic_sub(len, 1.0) };
     loop {
-        if !(position >= 0.0) {
+        if position.is_nan() || position < 0.0 {
             return false;
         }
         let item = listener_array::item(list.get_nanbox_f64(), position);

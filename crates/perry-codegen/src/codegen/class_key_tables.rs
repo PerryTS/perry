@@ -13,7 +13,7 @@ use crate::types::I64;
 /// The class layout tables `lower_module` builds, each field named for the
 /// local it binds.
 pub(super) struct ClassKeyTables {
-    pub(super) class_keys_init_data: Vec<(String, String, u32, Vec<u64>, Vec<u64>)>,
+    pub(super) class_keys_init_data: Vec<super::static_shape_ids::ClassKeysInit>,
     pub(super) class_keys_globals_map: std::collections::HashMap<String, String>,
     pub(super) class_field_counts_map: std::collections::HashMap<String, u32>,
     pub(super) class_init_chains_map:
@@ -21,15 +21,25 @@ pub(super) struct ClassKeyTables {
     pub(super) defined_class_keys_len: usize,
 }
 
+/// The classes other modules lend this one.
+pub(crate) struct ImportedStubs<'a> {
+    pub(crate) imported_class_stubs: &'a [perry_hir::Class],
+    pub(crate) imported_stub_prefixes: &'a [String],
+    pub(crate) shadowed_parent_stubs:
+        &'a [(String, String, Option<String>, Vec<perry_hir::ClassField>)],
+}
+
 pub(super) fn build_class_key_tables(
     hir: &HirModule,
-    module_prefix: &String,
+    module_prefix: &str,
     llmod: &mut LlModule,
     strings: &mut StringPool,
     class_ids: &HashMap<String, u32>,
-    imported_class_stubs: &[perry_hir::Class],
-    imported_stub_prefixes: &[String],
-    shadowed_parent_stubs: &[(String, String, Option<String>, Vec<perry_hir::ClassField>)],
+    ImportedStubs {
+        imported_class_stubs,
+        imported_stub_prefixes,
+        shadowed_parent_stubs,
+    }: ImportedStubs<'_>,
 ) -> ClassKeyTables {
     // Per-class keys-array globals: each class gets a single internal
     // global `@perry_class_keys_<modprefix>__<class>` that holds the
@@ -44,7 +54,7 @@ pub(super) fn build_class_key_tables(
     // (global_name, packed_keys_string, total_field_count, raw_f64_mask_words,
     // pointer_mask_words).
     // Used by emit_string_pool to emit the build-call sequence.
-    let mut class_keys_init_data: Vec<(String, String, u32, Vec<u64>, Vec<u64>)> = Vec::new();
+    let mut class_keys_init_data: Vec<super::static_shape_ids::ClassKeysInit> = Vec::new();
     let mut class_keys_globals_map: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
     // Issue #26 / #321: the authoritative total inline-field count for each
@@ -204,16 +214,14 @@ pub(super) fn build_class_key_tables(
                 // chain), prefer the LOCAL same-named class — that's what its
                 // `extends` clause refers to. Only fall back to the local class
                 // for a cross-module child when no source-matched import exists.
-                let child_is_local = child_prefix
-                    .map(|cp| cp == module_prefix.as_str())
-                    .unwrap_or(true);
+                let child_is_local = child_prefix.map(|cp| cp == module_prefix).unwrap_or(true);
                 if child_is_local
                     && let Some(parent) = hir.classes.iter().find(|cls| cls.name == name)
                 {
                     return Some((
                         parent.fields.clone(),
                         parent.extends_name.clone(),
-                        Some(module_prefix.clone()),
+                        Some(module_prefix.to_owned()),
                     ));
                 }
                 if let Some((fields, ext, prefix)) = resolve_parent(name, child_prefix) {
@@ -225,7 +233,7 @@ pub(super) fn build_class_key_tables(
                     return Some((
                         parent.fields.clone(),
                         parent.extends_name.clone(),
-                        Some(module_prefix.clone()),
+                        Some(module_prefix.to_owned()),
                     ));
                 }
                 None
@@ -233,7 +241,7 @@ pub(super) fn build_class_key_tables(
         let mut p = c.extends_name.clone();
         // The child here is a local class `c`, so its `extends` resolves in
         // this module's scope first.
-        let mut child_prefix: Option<String> = Some(module_prefix.clone());
+        let mut child_prefix: Option<String> = Some(module_prefix.to_owned());
         while let Some(parent_name) = p {
             if let Some((parent_fields, parent_extends, resolved_prefix)) =
                 lookup_class_chain_link(&parent_name, child_prefix.as_deref())
@@ -391,7 +399,7 @@ pub(super) fn build_class_key_tables(
                 parent_chain.push((parent_name.clone(), parent.fields.clone()));
                 total_field_count += keyable_count(&parent.fields);
                 p = parent.extends_name.clone();
-                child_prefix = Some(module_prefix.clone());
+                child_prefix = Some(module_prefix.to_owned());
             } else {
                 break;
             }

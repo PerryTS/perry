@@ -1434,8 +1434,7 @@ pub extern "C" fn js_object_array_keytable_write_guard(
     else {
         return 0;
     };
-    for i in 0..required_len as usize {
-        let lane = slots[i];
+    for (i, &lane) in slots.iter().enumerate().take(required_len as usize) {
         let low = (lane & 0x7FFF) as i64 + 1;
         let flag = (lane & 0x8000) as i64;
         unsafe {

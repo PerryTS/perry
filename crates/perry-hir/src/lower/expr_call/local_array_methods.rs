@@ -345,41 +345,21 @@ pub(super) fn try_local_array_methods(
                     method_name,
                     "indexOf" | "includes" | "slice" | "lastIndexOf"
                 );
-                let is_not_string = if is_known_string {
-                    false // definitely a string, skip array block
-                } else if is_user_class_instance {
-                    false // user class — must dispatch to class method, skip array fast-path
-                } else if is_object_type {
-                    false // object type literal — dispatch via method call, not array ops
-                } else if is_non_array_builtin_wrapper {
-                    false // boxed primitive wrapper / plain Object — never an array
-                } else if is_buffer_type {
-                    false // Buffer/Uint8Array — runtime dispatch handles byte-level methods
-                } else if is_node_stream_readable_type {
-                    false // Node streams expose iterator helpers with Array-like names
-                } else if is_known_not_string {
-                    true // definitely not a string, enter array block
-                } else if is_ambiguous_method {
-                    false // type unknown + ambiguous method, skip array block (fall through to general dispatch)
-                } else if is_unknown_recv && is_class_overlapping_method {
-                    false // type unknown + method commonly defined on user classes — fall through
-                } else if is_unknown_recv && is_arraylike_mutator_method {
-                    // #5139: type unknown + an Array-mutator name that a plain
-                    // object can legitimately own (`{ push(c) {…} }` passed as
-                    // `any` — e.g. react-dom/server's SSR `destination`). Eagerly
-                    // emitting `Expr::ArrayPush`/etc. reads the object's header as
-                    // an `ArrayHeader` and corrupts it (push returns a bogus length
-                    // and never runs the user method). Fall through to the runtime
-                    // `js_native_call_method` dispatch, which inspects the actual
-                    // receiver shape: real array → dense `js_array_push_f64`; plain
-                    // object with an own callable of this name → that method (this
-                    // case routes via `try_object_arraylike_mutator`, whose
-                    // own-user-method gate returns `None`, then the generic
-                    // own-field scan invokes the closure with `this` = receiver).
-                    false
-                } else {
-                    true // type unknown + array-only method (push, pop, etc.), enter array block
-                };
+                // Each of these keeps its own method: a user class, a plain object, a boxed
+                // primitive, the bytes of a buffer, a stream with its iterator helpers.
+                let is_never_array = is_known_string
+                    || is_user_class_instance
+                    || is_object_type
+                    || is_non_array_builtin_wrapper
+                    || is_buffer_type
+                    || is_node_stream_readable_type;
+                // Without a type the runtime decides by the receiver: strings share the
+                // ambiguous names, and an object can own a method called `push`. Emitting
+                // `Expr::ArrayPush` would read that object's header as an `ArrayHeader`.
+                let runtime_decides = is_ambiguous_method
+                    || (is_unknown_recv
+                        && (is_class_overlapping_method || is_arraylike_mutator_method));
+                let is_not_string = !is_never_array && (is_known_not_string || !runtime_decides);
                 // Helper: if the callback arg is a bare Boolean/Number/String identifier,
                 // desugar to a synthetic closure: x => Boolean(x) / Number(x) / String(x).
                 // This is needed because .filter(Boolean) etc. expect a closure pointer at

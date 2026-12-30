@@ -215,13 +215,10 @@ pub(crate) fn handle_trace_active() -> bool {
 /// their own observer gates independently of this source-word contract.
 #[inline(always)]
 pub(super) unsafe fn object_words_may_name_handles(header: *const super::GcHeader) -> bool {
-    if crate::gc_type_is_not_array!((*header).obj_type)
-        || (*header).gc_flags & super::GC_FLAG_SHAPE_SHARED == 0
-    {
-        return true;
-    }
+    let may_name = crate::gc_type_is_not_array!((*header).obj_type)
+        || (*header).gc_flags & super::GC_FLAG_SHAPE_SHARED == 0;
     #[cfg(any(test, debug_assertions))]
-    if (*header).gc_flags & super::GC_FLAG_FORWARDED == 0 {
+    if !may_name && (*header).gc_flags & super::GC_FLAG_FORWARDED == 0 {
         let array = (header as *const u8)
             .add(super::GC_HEADER_SIZE)
             .cast::<crate::array::ArrayHeader>();
@@ -243,7 +240,7 @@ pub(super) unsafe fn object_words_may_name_handles(header: *const super::GcHeade
             );
         }
     }
-    false
+    may_name
 }
 
 /// Fetch and Web Streams handles are tagged or raw ids inside their bands. Pure

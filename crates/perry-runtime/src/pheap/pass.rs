@@ -1040,11 +1040,13 @@ pub fn collect_young(host: &mut dyn Host) {
     host.roots(Kind::Young, &mut |v| {
         reach_from(v, &mut work, true);
     });
-    for_each_remembered(&mut |parent, lo, hi| {
-        host.trace(parent, lo, hi, &mut |slot, v| {
-            if reach(v, &mut work) {
-                remset_keep(parent, slot);
-            }
+    for_each_remembered(&mut |parent, due| {
+        due.for_each_range(&mut |lo, hi| {
+            host.trace(parent, lo, hi, &mut |slot, v| {
+                if reach(v, &mut work) {
+                    remset_keep(parent, slot);
+                }
+            });
         });
     });
     while let Some(cell) = work.pop() {

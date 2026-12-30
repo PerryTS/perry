@@ -9,7 +9,7 @@ use super::*;
 /// globals/captured bindings discard this result and retain forwarding.
 #[inline(never)]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_array_append_set(
+pub(crate) unsafe extern "C" fn js_array_append_set(
     receiver: f64,
     index: f64,
     value: f64,

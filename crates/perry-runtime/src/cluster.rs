@@ -1673,10 +1673,7 @@ fn emit(target: f64, event: &str, args: &[f64]) -> bool {
     // A listener can collect, so the emitter is rooted ONCE here and re-read
     // at each use.
     let target_handle = this_scope.root_nanbox_f64(target);
-    loop {
-        let Some(arr) = array_ptr(get_field(target_handle.get_nanbox_f64(), &key)) else {
-            break;
-        };
+    while let Some(arr) = array_ptr(get_field(target_handle.get_nanbox_f64(), &key)) {
         if i >= crate::array::js_array_length(arr) {
             break;
         }

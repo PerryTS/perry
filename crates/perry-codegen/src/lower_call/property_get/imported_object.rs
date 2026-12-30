@@ -1,5 +1,6 @@
 //! Guarded direct calls for stable imported object-literal own methods (#8775).
 
+use crate::expr::record_value::ValueRecord;
 use anyhow::Result;
 use perry_hir::Expr;
 
@@ -197,22 +198,25 @@ pub(super) fn try_lower_imported_object_method_call(
         None,
         "imported_object_literal_method_direct_call",
         &LoweredValue::js_value(result.clone()),
-        None,
-        None,
-        None,
-        false,
-        false,
-        vec![
-            "receiver_provenance=imported_object_literal_metadata".to_string(),
-            format!("source_export={}", capability.source_export_name),
-            format!("receiver_class={}", capability.receiver_class_name),
-            format!("method={property}"),
-            format!("selected_method_identity={closure_symbol}"),
-            format!("field_index={}", method.field_index),
-            "guards=receiver_identity,live_shape_cache,own_key_slot,function_identity".to_string(),
-            "append_only_shape_successors=revalidated_and_cached".to_string(),
-            "generic_dispatch_fallback=js_native_call_method_by_id".to_string(),
-        ],
+        ValueRecord {
+            bounds_state: None,
+            alias_state: None,
+            materialization_reason: None,
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![
+                "receiver_provenance=imported_object_literal_metadata".to_string(),
+                format!("source_export={}", capability.source_export_name),
+                format!("receiver_class={}", capability.receiver_class_name),
+                format!("method={property}"),
+                format!("selected_method_identity={closure_symbol}"),
+                format!("field_index={}", method.field_index),
+                "guards=receiver_identity,live_shape_cache,own_key_slot,function_identity"
+                    .to_string(),
+                "append_only_shape_successors=revalidated_and_cached".to_string(),
+                "generic_dispatch_fallback=js_native_call_method_by_id".to_string(),
+            ],
+        },
     );
     Ok(Some(result))
 }
@@ -364,19 +368,22 @@ pub(super) fn try_lower_dynamic_object_method_call(
         None,
         "whole_program_object_literal_method_direct_call",
         &LoweredValue::js_value(result.clone()),
-        None,
-        None,
-        None,
-        false,
-        false,
-        vec![
-            "receiver_provenance=dynamic_local_with_producer_candidates".to_string(),
-            format!("method={property}"),
-            format!("selected_method_identities={selected}"),
-            "guards=receiver_identity,live_shape_cache,own_key_slot,function_identity".to_string(),
-            "append_only_shape_successors=revalidated_and_cached".to_string(),
-            "generic_dispatch_fallback=js_native_call_method_by_id".to_string(),
-        ],
+        ValueRecord {
+            bounds_state: None,
+            alias_state: None,
+            materialization_reason: None,
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec![
+                "receiver_provenance=dynamic_local_with_producer_candidates".to_string(),
+                format!("method={property}"),
+                format!("selected_method_identities={selected}"),
+                "guards=receiver_identity,live_shape_cache,own_key_slot,function_identity"
+                    .to_string(),
+                "append_only_shape_successors=revalidated_and_cached".to_string(),
+                "generic_dispatch_fallback=js_native_call_method_by_id".to_string(),
+            ],
+        },
     );
     Ok(Some(result))
 }

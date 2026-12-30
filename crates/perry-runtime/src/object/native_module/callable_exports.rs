@@ -1131,6 +1131,13 @@ fn util_inspect_custom_symbol() -> f64 {
     unsafe { crate::symbol::js_symbol_for(native_string_value("nodejs.util.inspect.custom")) }
 }
 
+/// `inspect.defaultOptions`, unless nothing has read it yet: then no program
+/// has changed it.
+pub(crate) fn util_inspect_default_options_if_made() -> Option<f64> {
+    let bits = UTIL_INSPECT_DEFAULT_OPTIONS.with(|slot| slot.get());
+    (bits != 0).then(|| f64::from_bits(bits))
+}
+
 pub(crate) fn util_inspect_default_options_value() -> f64 {
     UTIL_INSPECT_DEFAULT_OPTIONS.with(|slot| {
         let bits = slot.get();

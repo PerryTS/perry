@@ -1,7 +1,7 @@
 //! Large objects (total above 2 KiB): a run of whole pages each.
 //!
 //! The first page starts with a 16-byte run header, `{npages u32, state u8,
-//! pad}`; the cell's `GcHeader` follows at +16. No small cell starts at
+//! slots started u8, pad, dirty bits u64}`; the cell's `GcHeader` follows at +16. No small cell starts at
 //! offset 16 of a page, so that offset identifies a large cell.
 
 use super::classes::PAGE;
@@ -29,8 +29,8 @@ pub fn run_state(run: usize) -> *mut u8 {
 
 /// The dirty bits of `run` (`remset`): one per page of the run, bit `i` for
 /// page `i`, as `(first word, words)`. A run of at most 64 pages keeps them
-/// in the second word of its run header; a longer run keeps them in its last
-/// bytes, behind the cell ([`alloc_large`] sizes the run for them).
+/// in the second word of its run header; a longer run keeps them right before
+/// its slot bits ([`slot_words`]).
 #[inline]
 pub fn dirty_words(run: usize) -> (*mut u64, usize) {
     let n = run_pages(run);
@@ -38,7 +38,7 @@ pub fn dirty_words(run: usize) -> (*mut u64, usize) {
     if count == 1 {
         ((run + 8) as *mut u64, 1)
     } else {
-        ((run + n * PAGE - count * 8) as *mut u64, count)
+        ((slot_words(run) as usize - count * 8) as *mut u64, count)
     }
 }
 
@@ -48,16 +48,59 @@ pub(super) fn dead_unswept(state: u8) -> bool {
     state & (L_MARK | L_FMARK) == L_MARK
 }
 
+/// The words of slot bits of one page: one bit per 8 bytes.
+pub const SLOT_WORDS: usize = PAGE / 8 / 64;
+
+/// The bytes of a page of a run that are left beside its slot bits.
+const PAGE_ROOM: usize = PAGE - SLOT_WORDS * 8;
+
+/// The largest cell (header included) that a run of `n` pages holds: behind
+/// it lie the slot bits, and above 64 pages the dirty bits.
+#[inline]
+pub(super) const fn room(n: usize) -> usize {
+    let dirty = if n > 64 { n.div_ceil(64) } else { 0 };
+    n * PAGE_ROOM - LARGE_HDR - dirty * 8
+}
+
+/// The pages of the smallest run that holds a cell of `total` bytes.
+#[inline]
+pub(super) fn pages_for(total: usize) -> usize {
+    let n = (LARGE_HDR + total).div_ceil(PAGE_ROOM);
+    if n > 64 { long_run_pages(total, n) } else { n }
+}
+
+/// [`pages_for`] where the run has dirty words of its own. Out of line: as a
+/// loop in [`alloc_large`] it made the page count of EVERY birth a value of
+/// the loop, recomputed at each use.
+#[inline(never)]
+fn long_run_pages(total: usize, mut n: usize) -> usize {
+    while total > room(n) {
+        n += 1;
+    }
+    n
+}
+
+/// The slot bits of `run` (`remset`), the last bytes of the run: bit `i` for
+/// the 8 bytes at `run + i * 8`. They hold a value once [`slots_started`]
+/// says so.
+#[inline]
+pub fn slot_words(run: usize) -> *mut u64 {
+    (run + run_pages(run) * PAGE_ROOM) as *mut u64
+}
+
+/// Byte 5 of the run header: were the slot bits of `run` ever written? Zero
+/// at birth.
+#[inline]
+pub fn slots_started(run: usize) -> *mut u8 {
+    (run + 5) as *mut u8
+}
+
 /// A cell of `total` bytes (header included) in a page run of its own,
 /// uninitialised. `old`: old from birth (the caller writes the header with
 /// `GC_FLAG_TENURED`). Never collects.
 pub fn alloc_large(total: usize, old: bool, finalize: bool) -> *mut u8 {
     let h = heap();
-    let mut n = (LARGE_HDR + total).div_ceil(PAGE);
-    // A run above 64 pages ends with its dirty bits (`dirty_words`).
-    while n > 64 && LARGE_HDR + total + n.div_ceil(64) * 8 > n * PAGE {
-        n += 1;
-    }
+    let n = pages_for(total);
     if h.sweeping() && h.mode == super::Mode::Idle && h.cm.sab & super::cmark::SAB_NOBIRTHSWEEP == 0
     {
         super::sweep::on_birth(h, n);
@@ -91,9 +134,9 @@ pub fn alloc_large(total: usize, old: bool, finalize: bool) -> *mut u8 {
         *((run + 8) as *mut u64) = 0;
         *(run as *mut u32) = n as u32;
         *run_state(run) = s;
-        let (words, count) = dirty_words(run);
-        for w in 0..count {
-            *words.add(w) = 0;
+        if n > 64 {
+            let (words, count) = dirty_words(run);
+            std::ptr::write_bytes(words, 0, count);
         }
         // A finalize cell without a header yet reads as not allocated.
         *((run + LARGE_HDR) as *mut u64) = 0;

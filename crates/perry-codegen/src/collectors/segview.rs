@@ -708,16 +708,12 @@ fn for_each_closure_body_in_expr(e: &Expr, f: &mut impl FnMut(&[Stmt])) {
 /// Every expression owned directly by `stmt` (not by its nested statements).
 fn for_each_expr_in_stmt_shallow(stmt: &Stmt, f: &mut impl FnMut(&Expr)) {
     match stmt {
-        Stmt::Let { init, .. } => {
-            if let Some(e) = init {
-                f(e);
-            }
+        Stmt::Let { init: Some(e), .. } => {
+            f(e);
         }
         Stmt::Expr(e) | Stmt::Throw(e) => f(e),
-        Stmt::Return(e, _) => {
-            if let Some(e) = e {
-                f(e);
-            }
+        Stmt::Return(Some(e), _) => {
+            f(e);
         }
         Stmt::If { condition, .. } => f(condition),
         Stmt::While { condition, .. } | Stmt::DoWhile { condition, .. } => f(condition),
@@ -1348,16 +1344,12 @@ fn rewrite_closure_bodies(e: &mut Expr, fresh: &mut u32, count: &mut usize) {
 
 fn for_each_expr_in_stmt_shallow_mut(stmt: &mut Stmt, f: &mut impl FnMut(&mut Expr)) {
     match stmt {
-        Stmt::Let { init, .. } => {
-            if let Some(e) = init {
-                f(e);
-            }
+        Stmt::Let { init: Some(e), .. } => {
+            f(e);
         }
         Stmt::Expr(e) | Stmt::Throw(e) => f(e),
-        Stmt::Return(e, _) => {
-            if let Some(e) = e {
-                f(e);
-            }
+        Stmt::Return(Some(e), _) => {
+            f(e);
         }
         Stmt::If { condition, .. } => f(condition),
         Stmt::While { condition, .. } | Stmt::DoWhile { condition, .. } => f(condition),

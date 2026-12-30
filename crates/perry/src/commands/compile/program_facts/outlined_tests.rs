@@ -13,13 +13,7 @@ fn cjs(path: &str, source: &str) -> String {
     super::super::cjs_wrap::wrap_commonjs_with_addon_paths(
         source,
         Path::new(path),
-        None,
-        false,
-        None,
-        None,
-        None,
-        false,
-        Default::default(),
+        crate::commands::compile::cjs_wrap::WrapOptions::default(),
         &mut Vec::new(),
         None,
     )

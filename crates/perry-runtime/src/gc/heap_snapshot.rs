@@ -525,8 +525,8 @@ pub(crate) fn gc_build_v8_heap_snapshot_json_with_format(format: HeapSnapshotFor
                 }
             }
         };
-    for i in 1..node_count {
-        if indegree[i] == 0 {
+    for (i, &incoming) in indegree.iter().enumerate().take(node_count).skip(1) {
+        if incoming == 0 {
             edges[0].push(Edge {
                 edge_type: EDGE_TYPE_SHORTCUT,
                 name_or_index: root_name,

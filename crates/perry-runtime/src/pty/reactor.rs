@@ -220,7 +220,7 @@ pub(super) fn pty_register_live(ipty: f64, child: native::PtyChild) -> u64 {
                 ipty_bits: ipty.to_bits(),
                 #[cfg(unix)]
                 pid: child.pid,
-                master: child.master.clone(),
+                master: native::share_master(&child.master),
                 #[cfg(unix)]
                 write_tx: pty_spawn_writer(child.master),
                 utf8_carry: Vec::new(),
@@ -236,7 +236,7 @@ pub(super) fn pty_register_live(ipty: f64, child: native::PtyChild) -> u64 {
     crate::stdlib_pump::register_runtime_pump(1, pty_reactor_pump_extern);
     PTY_LIVE_COUNT.fetch_add(1, Ordering::SeqCst);
     PTY_REFED_COUNT.fetch_add(1, Ordering::SeqCst);
-    pty_spawn_reader(handle, child.master.clone());
+    pty_spawn_reader(handle, native::share_master(&child.master));
     #[cfg(unix)]
     pty_spawn_waiter(handle, child.pid);
     #[cfg(windows)]
@@ -288,7 +288,7 @@ pub(crate) fn pty_live_resize(handle: u64, cols: u16, rows: u16) -> bool {
     let master = {
         let guard = pty_live_lock();
         match guard.as_ref().and_then(|m| m.get(&handle)) {
-            Some(lp) if !lp.closed => lp.master.clone(),
+            Some(lp) if !lp.closed => native::share_master(&lp.master),
             _ => return false,
         }
     };
@@ -301,7 +301,7 @@ pub(crate) fn pty_live_set_raw_mode(handle: u64, enabled: bool) -> bool {
     let master = {
         let guard = pty_live_lock();
         match guard.as_ref().and_then(|m| m.get(&handle)) {
-            Some(lp) if !lp.closed => lp.master.clone(),
+            Some(lp) if !lp.closed => native::share_master(&lp.master),
             _ => return false,
         }
     };
@@ -532,7 +532,7 @@ fn pty_reactor_pump_inner() {
                     out.push(PtyCloseItem {
                         handle: *h,
                         #[cfg(unix)]
-                        master: lp.master.clone(),
+                        master: lp.master,
                         tail: std::mem::take(&mut lp.utf8_carry),
                         code,
                         signal,

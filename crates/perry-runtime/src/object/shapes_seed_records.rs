@@ -296,7 +296,7 @@ pub(crate) unsafe fn birth_seed_records(
                 n,
                 true,
             );
-            if keys.view().arr() as usize != seed.list as usize {
+            if !std::ptr::eq(keys.view().arr().cast(), seed.list) {
                 if adopted {
                     ck::broken_seed_image(
                         "an adopted band's imaged seed list is not its canonical list",
@@ -581,7 +581,7 @@ pub(crate) unsafe fn birth_unbanded_row(
     if ck::seed_image_verifies() {
         verify_unbanded_link(seed, keys);
     }
-    if keys.view().arr() as usize != seed.list as usize {
+    if !std::ptr::eq(keys.view().arr().cast(), seed.list) {
         return false;
     }
     let node = keys.node();

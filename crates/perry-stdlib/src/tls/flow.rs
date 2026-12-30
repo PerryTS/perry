@@ -118,6 +118,12 @@ impl Flow {
         }
     }
 
+    /// The client never became secure. Whether writes are owed a callback.
+    pub(super) fn refused(&mut self) -> bool {
+        self.destroyed = true;
+        !self.writes.is_empty()
+    }
+
     fn iterator_state(&mut self) -> f64 {
         match self {
             Flow { error: Some(_), .. } => FAILED,
@@ -714,7 +720,7 @@ fn fail_after_end(handle: i64) {
     }
 }
 
-fn destroy(handle: i64, error: f64) -> f64 {
+pub(super) fn destroy(handle: i64, error: f64) -> f64 {
     let first = with_flow(handle, |flow| {
         if std::mem::replace(&mut flow.destroyed, true) {
             return false;
@@ -801,6 +807,17 @@ pub(super) unsafe fn on_finish(handle: i64) {
 /// What came too late fails.
 pub(super) unsafe fn on_late_write(handle: i64) {
     fail_writes(handle, |write| write.refused.is_some());
+}
+
+/// The error that a callback refused a client with. Without a listener of its
+/// own the socket does not emit it.
+pub(super) fn refusal(handle: i64) -> Option<f64> {
+    let heard = listens(handle, &"error".into());
+    with_flow(handle, |flow| {
+        flow.error_emitted |= !heard;
+        flow.error
+    })
+    .flatten()
 }
 
 /// The transport failed: that destroys the socket with this error, unless the

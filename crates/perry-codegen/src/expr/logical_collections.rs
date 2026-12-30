@@ -35,6 +35,8 @@
 pub(crate) mod for_in_live;
 pub(crate) mod for_in_slot;
 
+use crate::expr::NumberKeyFallback;
+use crate::expr::NumberKeySelected;
 use anyhow::{Result, bail};
 use perry_hir::Expr;
 
@@ -207,10 +209,12 @@ fn guarded_map_number_key_delete(ctx: &mut FnCtx<'_>, map_handle: &str, key_box:
         "MapDelete",
         "collection_number_key.map_delete",
         &key_raw,
-        "map",
-        "number_key_helper",
-        "js_map_delete_number_key",
-        "key",
+        NumberKeySelected {
+            receiver_kind: "map",
+            fact_suffix: "number_key_helper",
+            helper: "js_map_delete_number_key",
+            key_label: "key",
+        },
     );
     let after_fast = ctx.block().label.clone();
     if !ctx.block().is_terminated() {
@@ -228,11 +232,13 @@ fn guarded_map_number_key_delete(ctx: &mut FnCtx<'_>, map_handle: &str, key_box:
         "MapDelete",
         "collection_number_key.map_delete_generic",
         key_box,
-        "map",
-        "number_key_helper",
-        "js_map_delete",
-        "runtime_key_guard_failed",
-        "key",
+        NumberKeyFallback {
+            receiver_kind: "map",
+            fact_suffix: "number_key_helper",
+            helper: "js_map_delete",
+            reason: "runtime_key_guard_failed",
+            key_label: "key",
+        },
     );
     let after_fallback = ctx.block().label.clone();
     if !ctx.block().is_terminated() {

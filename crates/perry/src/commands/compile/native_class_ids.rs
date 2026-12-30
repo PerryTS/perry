@@ -10,8 +10,11 @@ const LIMIT: u32 = 0x7fff_ff30;
 const ID_END: u32 = perry_hir::CLASS_ID_END;
 
 pub(super) fn request(args: &CompileArgs) -> Result<Option<(u32, u32)>> {
-    let interval = match (args.native_class_id_start, args.native_class_id_limit) {
-        (None, None) if args.native_class_id_receipt.is_none() => return Ok(None),
+    let interval = match (
+        args.native_host.native_class_id_start,
+        args.native_host.native_class_id_limit,
+    ) {
+        (None, None) if args.native_host.native_class_id_receipt.is_none() => return Ok(None),
         (Some(start), Some(_)) if start >= ID_END => {
             bail!("Native class image start {start} is not below the class id bound {ID_END}")
         }
@@ -35,6 +38,7 @@ pub(super) fn request(args: &CompileArgs) -> Result<Option<(u32, u32)>> {
         bail!("Native class images require a supported 64-bit native host");
     }
     if args
+        .native_host
         .native_class_id_receipt
         .as_ref()
         .is_some_and(|path| path.exists())
@@ -166,11 +170,7 @@ mod tests {
             "classes.ts",
             "classes.ts",
             start,
-            None,
-            None,
-            None,
-            false,
-            false,
+            perry_hir::LowerOptions::default(),
         )
         .unwrap()
         .0
@@ -266,6 +266,6 @@ mod tests {
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
         assert!(write_receipt(&receipt, &allocation, &[dir.path().join("image.obj")]).is_err());
-        assert_eq!(std::fs::read(receipt.unwrap()).unwrap(), saved);
+        assert_eq!(std::fs::read(receipt.as_ref().unwrap()).unwrap(), saved);
     }
 }

@@ -1,24 +1,37 @@
 //! `--output-type staticlib`: archive the objects for a host program to link.
 
 use super::super::*;
+use super::{LinkObjects, OptionalLibs, TailContext};
 
 pub(super) fn link(
-    args: &CompileArgs,
-    compiled_features: &[String],
-    native_class_receipt: &Option<serde_json::Value>,
-    ctx: &CompilationContext,
+    cx: &TailContext<'_>,
     exe_path: PathBuf,
-    format: OutputFormat,
-    obj_cleanup_paths: Vec<PathBuf>,
-    obj_paths: Vec<PathBuf>,
+    objects: LinkObjects,
     atom_image: Option<PathBuf>,
-    object_cache: &ObjectCache,
-    optimized_libs: &OptimizedLibs,
-    stdlib_lib_resolved: &Option<PathBuf>,
-    target: &Option<String>,
-    verbose: u8,
-    wasm_host_lib_resolved: &Option<PathBuf>,
+    libs: &OptionalLibs<'_>,
 ) -> Result<CompileResult> {
+    let TailContext {
+        args,
+        compiled_features,
+        ctx,
+        format,
+        native_class_receipt,
+        object_cache,
+        target,
+        verbose,
+        ..
+    } = *cx;
+    let LinkObjects {
+        cleanup_paths: obj_cleanup_paths,
+        paths: obj_paths,
+        ..
+    } = objects;
+    let OptionalLibs {
+        optimized_libs,
+        stdlib_lib_resolved,
+        wasm_host_lib_resolved,
+    } = *libs;
+
     let runtime_lib_for_manifest = find_runtime_library(target.as_deref()).ok();
     if let Some(runtime) = &runtime_lib_for_manifest {
         ensure_runtime_library_compatible(runtime)?;
@@ -138,13 +151,13 @@ pub(super) fn link(
     let manifest = serde_json::json!({
         "version": 1,
         "archive": archive_abs.display().to_string(),
-        "entry_symbol": if args.native_browser_code_type.is_some() {
+        "entry_symbol": if args.native_host.native_browser_code_type.is_some() {
             "perry_module_eval_v2"
         } else {
             "perry_module_init"
         },
-        "browser_code_type": args.native_browser_code_type.map(|goal| goal.hir() as u32),
-        "entry_abi_version": if args.native_browser_code_type.is_some() { 2 } else { 1 },
+        "browser_code_type": args.native_host.native_browser_code_type.map(|goal| goal.hir() as u32),
+        "entry_abi_version": if args.native_host.native_browser_code_type.is_some() { 2 } else { 1 },
         "target": target.clone().unwrap_or_else(|| "native".to_string()),
         "link_archives": link_archives,
         "link_objects": atom_image_path
@@ -198,7 +211,7 @@ pub(super) fn link(
         None
     };
     super::super::super::native_class_ids::write_receipt(
-        &args.native_class_id_receipt,
+        &args.native_host.native_class_id_receipt,
         native_class_receipt,
         std::slice::from_ref(&exe_path),
     )?;
@@ -208,7 +221,6 @@ pub(super) fn link(
         bundle_id: None,
         // Reuse the dylib flag downstream — both library outputs share the
         // "no embedded event loop, host drives `perry_module_init`" shape.
-        is_dylib: true,
         codegen_cache_stats,
     })
 }

@@ -343,15 +343,17 @@ fn test_gc_type_metadata_covers_all_declared_types() {
         assert_eq!(gc_type_name(info.type_id), info.name);
     }
 
-    for type_id in 1..MALLOC_KIND_BUCKET_COUNT {
+    for (type_id, &seen) in seen
+        .iter()
+        .enumerate()
+        .take(MALLOC_KIND_BUCKET_COUNT)
+        .skip(1)
+    {
         if is_byte_family_type(type_id as u8) {
-            assert!(seen[type_id], "missing byte-cell metadata for {type_id}");
+            assert!(seen, "missing byte-cell metadata for {type_id}");
         }
         if matches!(type_id, 10 | 11 | 13 | 14 | 26..=31) {
-            assert!(
-                !seen[type_id],
-                "retired layout {type_id} must have no descriptor"
-            );
+            assert!(!seen, "retired layout {type_id} must have no descriptor");
         }
     }
     validate_gc_type_metadata().expect("declared GC type metadata should be internally valid");

@@ -117,6 +117,15 @@ extern "C" fn error_subclass_stack_getter(
     }
 }
 
+/// Whether the `stack` of the Error at `object` is an accessor of the runtime:
+/// that of a subclass's construction or of `Error.captureStackTrace`.
+pub(crate) fn has_captured_subclass_stack(object: usize) -> bool {
+    let getter = crate::object::get_accessor_descriptor(object, "stack").map(|stack| stack.get);
+    let getter = getter.unwrap_or(0) & crate::value::POINTER_MASK;
+    let code = crate::closure::get_valid_func_ptr(getter as *const crate::closure::ClosureHeader);
+    code == error_subclass_stack_getter as *const u8 || super::capture_stack::is_lazy_getter(code)
+}
+
 /// Setter half of the subclass `stack` accessor (#9410).
 ///
 /// Node's `stack` is writable — `err.stack = ""` is a common way to shorten a

@@ -22,6 +22,7 @@
 //! `PERRY_INT_ARG=0` turns it off. Negative control
 //! `PERRY_FACTS_SABOTAGE=intarg`: `undefined` crosses as the integer 0.
 
+use crate::codegen::param_registers::param_register;
 use std::collections::HashMap;
 
 use perry_hir::Function;
@@ -115,8 +116,9 @@ pub(crate) fn registers(f: &Function, plan: &SpecFnPlan) -> HashMap<u32, String>
     f.params
         .iter()
         .zip(&plan.reps)
-        .filter(|(_, rep)| matches!(rep, SpecParamRep::IntOrUndefined { .. }))
-        .map(|(p, _)| (p.id, format!("%arg{}", p.id)))
+        .enumerate()
+        .filter(|(_, (_, rep))| matches!(rep, SpecParamRep::IntOrUndefined { .. }))
+        .map(|(i, (p, _))| (p.id, param_register(i)))
         .collect()
 }
 

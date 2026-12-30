@@ -1339,8 +1339,7 @@ fn label_line(line: &str) -> Option<&str> {
 
 /// The `label %` operands of one terminator line (`rhs` after any `%x = `).
 fn line_succs(rhs: &str, succs: &mut Vec<String>) {
-    if rhs.starts_with("br label %") {
-        let target = &rhs["br label %".len()..];
+    if let Some(target) = rhs.strip_prefix("br label %") {
         // A latch carries `, !llvm.loop !N` after its target.
         let target = target.split(',').next().unwrap_or(target);
         succs.push(target.trim().to_string());

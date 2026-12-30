@@ -376,6 +376,10 @@ pub(crate) fn object_length_property(value: f64) -> f64 {
 ///
 /// `property_name_len` is the length of the name: 0 is the property `""`, whose
 /// pointer is not read (an empty Rust slice has a dangling one).
+///
+/// # Safety
+/// `obj_value` must be a live JavaScript value, and `property_name_ptr` must be readable
+/// for `property_name_len` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_dynamic_object_get_property(
     obj_value: f64,
@@ -813,7 +817,7 @@ pub unsafe extern "C" fn js_dynamic_object_get_property(
 /// Dynamic Object.keys() that handles both regular objects and Error objects.
 /// Takes a raw pointer (extracted from NaN-boxed value) and returns array of keys.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_dynamic_object_keys(ptr: i64) -> *mut crate::array::ArrayHeader {
+pub(crate) unsafe extern "C" fn js_dynamic_object_keys(ptr: i64) -> *mut crate::array::ArrayHeader {
     if ptr == 0 {
         return crate::array::js_array_alloc(0);
     }
@@ -861,6 +865,10 @@ pub unsafe extern "C" fn js_dynamic_object_keys(ptr: i64) -> *mut crate::array::
 /// - name_len: i64 length of the property name
 ///
 /// Returns: NaN-boxed f64 containing the property value (or undefined)
+///
+/// # Safety
+/// `object` must be a live JavaScript value, and `name_ptr` must be readable for `name_len`
+/// bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_get_property(object: f64, name_ptr: i64, name_len: i64) -> f64 {
     js_dynamic_object_get_property(object, name_ptr as *const i8, name_len as usize)

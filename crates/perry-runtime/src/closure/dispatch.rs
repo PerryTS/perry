@@ -32,7 +32,7 @@ pub(crate) use bound::{
     bound_method_source_func_ptr, callee_boxes_primitive_this, coerce_call_this,
     rebind_explicit_this, rebind_explicit_this_allocates, reify_function_method_value,
 };
-pub use bound::{dispatch_bound_function, dispatch_bound_method, js_function_bind};
+pub(crate) use bound::{dispatch_bound_function, dispatch_bound_method, js_function_bind};
 
 pub(crate) use errors::reset_throw_not_callable_counter;
 pub use errors::{throw_not_callable, throw_not_callable_named};
@@ -54,12 +54,12 @@ pub use calln::{
 pub(crate) use direct::call_loop_callback;
 pub use direct::{DirectCall1, DirectCall2, DirectCall3, DirectCall4};
 
+#[cfg(test)]
+pub(crate) use value_call::js_closure_call_apply_with_spread;
 pub(crate) use value_call::{
     call_compiled_body_this, call_direct_body, is_primitive_never_callable, native_call_value_this,
 };
-pub use value_call::{
-    js_closure_call_apply_with_spread, js_closure_call_array, js_native_call_value,
-};
+pub use value_call::{js_closure_call_array, js_native_call_value};
 
 /// Whether a body declaring `declared` parameters must go through
 /// `dispatch_with_arity` instead of the caller's `n`-argument signature.

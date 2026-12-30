@@ -1,22 +1,31 @@
 //! Standalone WASI links against the wasm32 runtime.
 
 use super::super::*;
+use super::{LinkObjects, TailContext};
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn link(
-    args: &CompileArgs,
-    compiled_features: &Vec<String>,
-    ctx: &CompilationContext,
+    cx: &TailContext<'_>,
     flavour: super::super::super::wasi_flavour::Flavour,
     web_runtime: bool,
     web_loop: bool,
-    format: OutputFormat,
-    mut obj_cleanup_paths: Vec<PathBuf>,
-    mut obj_paths: Vec<PathBuf>,
-    object_output_dir: &PathBuf,
+    objects: LinkObjects,
     seed_path: Option<PathBuf>,
-    verbose: u8,
 ) -> Result<CompileResult> {
+    let TailContext {
+        args,
+        compiled_features,
+        ctx,
+        format,
+        object_output_dir,
+        verbose,
+        ..
+    } = *cx;
+    let LinkObjects {
+        cleanup_paths: mut obj_cleanup_paths,
+        paths: mut obj_paths,
+        ..
+    } = objects;
+
     use super::super::super::wasi_flavour::Flavour;
     if args.output_type == "dylib" {
         return Err(anyhow!(
@@ -103,11 +112,10 @@ pub(super) fn link(
             );
         }
     }
-    return Ok(CompileResult {
+    Ok(CompileResult {
         output_path: exe_path,
         target: flavour.target().to_string(),
         bundle_id: None,
-        is_dylib: is_staticlib,
         codegen_cache_stats: None,
-    });
+    })
 }

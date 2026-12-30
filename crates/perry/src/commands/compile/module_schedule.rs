@@ -40,10 +40,7 @@ pub(super) fn run_module_jobs<T: Send>(
     pool.scope(|scope| {
         for _ in 0..threads.clamp(1, order.len().max(1)) {
             scope.spawn(|_| {
-                loop {
-                    let Some(&module) = order.get(next.fetch_add(1, Ordering::Relaxed)) else {
-                        break;
-                    };
+                while let Some(&module) = order.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let grant = budget.acquire(estimates[module]);
                     let result = job(module, grant.memory());
                     *slots[module].lock().unwrap_or_else(|e| e.into_inner()) = Some(result);

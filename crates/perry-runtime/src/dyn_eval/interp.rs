@@ -322,13 +322,23 @@ fn interp_thunk_impl(
         fn_id,
         def_env,
         this,
-        global,
-        intrinsics,
-        strings_allowed,
-        wasm_allowed,
+        EvalRealm {
+            global,
+            intrinsics,
+            strings_allowed,
+            wasm_allowed,
+        },
         is_arrow,
         &args,
     )
+}
+
+/// The realm evaluated code runs in and what it may compile.
+pub(crate) struct EvalRealm {
+    pub(crate) global: f64,
+    pub(crate) intrinsics: f64,
+    pub(crate) strings_allowed: bool,
+    pub(crate) wasm_allowed: bool,
 }
 
 /// Run one interpreted call: fresh scope chained to the defining env, params
@@ -339,10 +349,12 @@ pub(crate) fn invoke_interp_fn(
     fn_id: f64,
     def_env: f64,
     this: f64,
-    global: f64,
-    intrinsics: f64,
-    strings_allowed: bool,
-    wasm_allowed: bool,
+    EvalRealm {
+        global,
+        intrinsics,
+        strings_allowed,
+        wasm_allowed,
+    }: EvalRealm,
     is_arrow: bool,
     args: &[f64],
 ) -> f64 {
@@ -351,10 +363,12 @@ pub(crate) fn invoke_interp_fn(
             fn_id,
             def_env,
             this,
-            global,
-            intrinsics,
-            strings_allowed,
-            wasm_allowed,
+            EvalRealm {
+                global,
+                intrinsics,
+                strings_allowed,
+                wasm_allowed,
+            },
             is_arrow,
             args,
         )
@@ -365,10 +379,12 @@ fn invoke_interp_fn_entered(
     fn_id: f64,
     def_env: f64,
     this: f64,
-    global: f64,
-    intrinsics: f64,
-    strings_allowed: bool,
-    wasm_allowed: bool,
+    EvalRealm {
+        global,
+        intrinsics,
+        strings_allowed,
+        wasm_allowed,
+    }: EvalRealm,
     is_arrow: bool,
     args: &[f64],
 ) -> f64 {

@@ -2,7 +2,7 @@ use super::*;
 use crate::value::JSValue;
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_create_promise(
+pub(crate) unsafe extern "C" fn napi_create_promise(
     env: NapiEnv,
     deferred: *mut NapiDeferred,
     promise: *mut NapiValue,
@@ -69,7 +69,7 @@ unsafe fn settle_deferred(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_resolve_deferred(
+pub(crate) unsafe extern "C" fn napi_resolve_deferred(
     env: NapiEnv,
     deferred: NapiDeferred,
     resolution: NapiValue,
@@ -78,7 +78,7 @@ pub unsafe extern "C" fn napi_resolve_deferred(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_reject_deferred(
+pub(crate) unsafe extern "C" fn napi_reject_deferred(
     env: NapiEnv,
     deferred: NapiDeferred,
     rejection: NapiValue,
@@ -87,7 +87,7 @@ pub unsafe extern "C" fn napi_reject_deferred(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_is_promise(
+pub(crate) unsafe extern "C" fn napi_is_promise(
     env: NapiEnv,
     value: NapiValue,
     result: *mut bool,
@@ -104,7 +104,7 @@ pub unsafe extern "C" fn napi_is_promise(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_run_script(
+pub(crate) unsafe extern "C" fn napi_run_script(
     env: NapiEnv,
     _script: NapiValue,
     result: *mut NapiValue,
@@ -120,7 +120,7 @@ pub unsafe extern "C" fn napi_run_script(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_adjust_external_memory(
+pub(crate) unsafe extern "C" fn napi_adjust_external_memory(
     env: NapiEnv,
     change_in_bytes: i64,
     adjusted_value: *mut i64,

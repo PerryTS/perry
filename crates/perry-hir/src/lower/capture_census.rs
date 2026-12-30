@@ -152,7 +152,7 @@ impl<'a> CensusWalker<'a> {
     pub(super) fn params(&mut self, params: &[Param], scope: u32) {
         for p in params {
             if let Some(default) = &p.default {
-                self.expr(default, scope, 0);
+                self.expr(default);
             }
             self.declare(p.id, &p.name, scope, true);
         }
@@ -168,7 +168,7 @@ impl<'a> CensusWalker<'a> {
         match stmt {
             Stmt::Let { id, name, init, .. } => {
                 if let Some(e) = init {
-                    self.expr(e, scope, loop_depth);
+                    self.expr(e);
                 }
                 let redeclaration = self.census.sites.contains_key(id);
                 if !redeclaration && self.captured.contains(id) {
@@ -180,22 +180,20 @@ impl<'a> CensusWalker<'a> {
                 }
                 self.declare(*id, name, scope, top && loop_depth == 0);
             }
-            Stmt::Expr(e) | Stmt::Throw(e) | Stmt::Return(Some(e), _) => {
-                self.expr(e, scope, loop_depth)
-            }
+            Stmt::Expr(e) | Stmt::Throw(e) | Stmt::Return(Some(e), _) => self.expr(e),
             Stmt::If {
                 condition,
                 then_branch,
                 else_branch,
             } => {
-                self.expr(condition, scope, loop_depth);
+                self.expr(condition);
                 self.stmts(then_branch, scope, loop_depth, false);
                 if let Some(e) = else_branch {
                     self.stmts(e, scope, loop_depth, false);
                 }
             }
             Stmt::While { condition, body } | Stmt::DoWhile { body, condition } => {
-                self.expr(condition, scope, loop_depth + 1);
+                self.expr(condition);
                 self.stmts(body, scope, loop_depth + 1, false);
             }
             Stmt::For {
@@ -208,11 +206,11 @@ impl<'a> CensusWalker<'a> {
                     self.stmt(i, scope, loop_depth, false);
                 }
                 if let Some(c) = condition {
-                    self.expr(c, scope, loop_depth + 1);
+                    self.expr(c);
                 }
                 self.stmts(body, scope, loop_depth + 1, false);
                 if let Some(u) = update {
-                    self.expr(u, scope, loop_depth + 1);
+                    self.expr(u);
                 }
             }
             Stmt::Labeled { body, .. } => self.stmt(body, scope, loop_depth, false),
@@ -252,11 +250,11 @@ impl<'a> CensusWalker<'a> {
                 cases,
                 ..
             } => {
-                self.expr(discriminant, scope, loop_depth);
+                self.expr(discriminant);
                 let outer = self.skippable.len();
                 for case in cases {
                     if let Some(t) = &case.test {
-                        self.expr(t, scope, loop_depth);
+                        self.expr(t);
                     }
                     // A `var` has its value from the start of the function.
                     let declared = case.body.iter().filter_map(|s| match s {
@@ -280,7 +278,7 @@ impl<'a> CensusWalker<'a> {
         }
     }
 
-    pub(super) fn expr(&mut self, expr: &Expr, scope: u32, loop_depth: u32) {
+    pub(super) fn expr(&mut self, expr: &Expr) {
         match expr {
             Expr::Closure { params, body, .. } => {
                 let inner = self.open_scope();
@@ -307,6 +305,6 @@ impl<'a> CensusWalker<'a> {
             }
             _ => {}
         }
-        walk_expr_children(expr, &mut |e| self.expr(e, scope, loop_depth));
+        walk_expr_children(expr, &mut |e| self.expr(e));
     }
 }

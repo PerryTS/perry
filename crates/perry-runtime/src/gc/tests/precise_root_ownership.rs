@@ -15,11 +15,13 @@ fn loud_rejection(f: impl FnOnce()) -> String {
         .unwrap_or_default()
 }
 
+type Entry<'a> = (&'static str, Box<dyn Fn() + 'a>);
+
 /// Every precise-root entry point: direct marking, both runtime visitor
 /// encodings, and the copy-only pinning scanner.
 fn reject_through_every_entry(addr: usize, why: &str) {
     let valid = ValidPointerSet::new();
-    let entries: [(&str, Box<dyn Fn()>); 4] = [
+    let entries: [Entry<'_>; 4] = [
         (
             "direct",
             Box::new(|| {

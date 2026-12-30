@@ -395,9 +395,11 @@ pub(crate) fn try_lower_want(
             &values[1],
             kind,
             proof.as_ref(),
-            want,
-            integer_index,
-            number_key,
+            GetMode {
+                want,
+                integer_index,
+                number_key,
+            },
         )))
     })
 }
@@ -411,7 +413,19 @@ pub(crate) fn try_lower_want(
 /// Symbol keys never reach here (the callers route them to the symbol
 /// resolver first).
 pub(crate) fn emit_get_any_key(ctx: &mut FnCtx<'_>, object: &str, key: &str, kind: u8) -> String {
-    emit_get(ctx, object, key, kind, None, Want::Value, false, false).num
+    emit_get(
+        ctx,
+        object,
+        key,
+        kind,
+        None,
+        GetMode {
+            want: Want::Value,
+            integer_index: false,
+            number_key: false,
+        },
+    )
+    .num
 }
 
 /// The blocks of one admission ([`emit_admission`]), in the order it fills
@@ -448,6 +462,14 @@ struct Misses<'a> {
     boxed_key: Option<&'a str>,
 }
 
+/// The element kind and its proof.
+#[derive(Clone, Copy)]
+pub(crate) struct AdmittedKind<'a> {
+    pub(crate) kind: u8,
+    pub(crate) proof: Option<&'a crate::collectors::ByteViewParamAccess>,
+    pub(crate) integer_index: bool,
+}
+
 /// The admission of the element read `object[key]` for a receiver of `kind`:
 /// the receiver test (the brand/owner header, or the hoisted loop proof), the
 /// Number-key range and exactness tests and the live-length bounds test.
@@ -458,9 +480,11 @@ fn emit_admission(
     blocks: &AdmissionBlocks,
     object: &str,
     key: &str,
-    kind: u8,
-    proof: Option<&crate::collectors::ByteViewParamAccess>,
-    integer_index: bool,
+    AdmittedKind {
+        kind,
+        proof,
+        integer_index,
+    }: AdmittedKind<'_>,
     misses: &Misses<'_>,
     drop_bounds: bool,
 ) -> String {
@@ -560,6 +584,13 @@ fn emit_admission(
     ctx.block().inttoptr(I64, &addr)
 }
 
+/// The element kind and its key.
+#[derive(Clone, Copy)]
+pub(crate) struct AddressedKind {
+    pub(crate) kind: u8,
+    pub(crate) integer_index: bool,
+}
+
 /// R-INT-CMP-U8: the address of the element `object[key]` this tier reads
 /// for the binding `object` (`receiver_kind` named `kind`), for a consumer
 /// that has its own lowering of every miss. The tests are [`emit_get`]'s
@@ -571,8 +602,10 @@ pub(crate) fn emit_address_or_miss(
     object: &Expr,
     boxed: &str,
     key: &str,
-    kind: u8,
-    integer_index: bool,
+    AddressedKind {
+        kind,
+        integer_index,
+    }: AddressedKind,
     miss: &str,
     drop_bounds: bool,
 ) -> String {
@@ -595,12 +628,22 @@ pub(crate) fn emit_address_or_miss(
         &blocks,
         boxed,
         key,
-        kind,
-        proof.as_ref(),
-        integer_index,
+        AdmittedKind {
+            kind,
+            proof: proof.as_ref(),
+            integer_index,
+        },
         &misses,
         drop_bounds,
     )
+}
+
+/// What the read wants, and what its key is.
+#[derive(Clone, Copy)]
+pub(crate) struct GetMode {
+    pub(crate) want: Want,
+    pub(crate) integer_index: bool,
+    pub(crate) number_key: bool,
 }
 
 fn emit_get(
@@ -609,9 +652,11 @@ fn emit_get(
     key: &str,
     kind: u8,
     proof: Option<&crate::collectors::ByteViewParamAccess>,
-    want: Want,
-    integer_index: bool,
-    number_key: bool,
+    GetMode {
+        want,
+        integer_index,
+        number_key,
+    }: GetMode,
 ) -> NumberRead {
     let number_context = want != Want::Value;
     let blocks = admission_blocks(ctx);
@@ -639,9 +684,11 @@ fn emit_get(
         &blocks,
         object,
         key,
-        kind,
-        proof,
-        integer_index,
+        AdmittedKind {
+            kind,
+            proof,
+            integer_index,
+        },
         &misses,
         false,
     );

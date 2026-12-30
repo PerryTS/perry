@@ -40,16 +40,12 @@ pub(crate) fn scan_module(hir: &Module) {
 fn scan_stmts(stmts: &[Stmt]) {
     for s in stmts {
         match s {
-            Stmt::Let { init, .. } => {
-                if let Some(e) = init {
-                    scan_expr(e);
-                }
+            Stmt::Let { init: Some(e), .. } => {
+                scan_expr(e);
             }
             Stmt::Expr(e) | Stmt::Throw(e) => scan_expr(e),
-            Stmt::Return(opt, _) => {
-                if let Some(e) = opt {
-                    scan_expr(e);
-                }
+            Stmt::Return(Some(e), _) => {
+                scan_expr(e);
             }
             Stmt::If {
                 condition,

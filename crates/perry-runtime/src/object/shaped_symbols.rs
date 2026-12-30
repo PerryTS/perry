@@ -1,6 +1,7 @@
 //! Symbol data properties use the ordinary object's shape and property slots.
 //! A private entry is runtime-only and is excluded from reflection.
 use super::*;
+use crate::object::shapes::LayoutFacts;
 
 pub(crate) const PRIVATE_ENTRY: u8 = 0x40;
 
@@ -708,12 +709,14 @@ pub(crate) unsafe fn declare_instance_layout(
     let summary = key_attrs::keys_summary(list.as_ptr(), count);
     let word = shapes::publish_shape_result(shapes::shape_descriptor_intern_with_rep(
         list.view(),
-        count,
-        count,
-        0,
-        shapes::ShapeObjectKind::Ordinary,
-        0,
-        proto_id,
+        LayoutFacts {
+            logical_key_count: count,
+            live_inline_slot_count: count,
+            semantic_generation: 0,
+            object_kind: shapes::ShapeObjectKind::Ordinary,
+            hole_count: 0,
+            proto_id,
+        },
         summary,
         field_rep::REP_ANY,
         &[],

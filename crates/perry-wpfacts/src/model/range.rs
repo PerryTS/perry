@@ -204,7 +204,7 @@ pub fn chars_to_number(c: Iv) -> Iv {
 /// Intervals travel by value. Nodes store the bounds and keep the negative
 /// zero bit with their flags.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(packed(4))]
+#[repr(Rust, packed(4))]
 pub struct Iv {
     pub lo: i64,
     pub hi: i64,

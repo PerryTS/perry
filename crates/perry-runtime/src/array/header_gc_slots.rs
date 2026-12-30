@@ -77,10 +77,7 @@ pub(crate) unsafe fn gc_element_slot_range(
         // Preserve the old corruption fail-closed behavior while admitting
         // legitimate sparse headers: the remaining capacity must fit the
         // tracked allocation, allowing the consumed prefix of a dense queue.
-        let Some(gc_header) = crate::value::addr_class::try_read_tracked_gc_header(arr as usize)
-        else {
-            return None;
-        };
+        let gc_header = crate::value::addr_class::try_read_tracked_gc_header(arr as usize)?;
         if checked_array_allocation_size(super::array_physical_capacity(arr))
             != Some((*gc_header.as_ptr()).size as usize)
         {

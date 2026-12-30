@@ -22,6 +22,7 @@ use super::shapes::{
     js_object_layout_for_class_keys, object_shape_stamp, shape_descriptor_for_word,
 };
 use crate::codegen_abi::LayoutWord;
+use crate::object::static_shapes::ConstFnEntries;
 
 const CID: u32 = 0x5117;
 const F64_A_B: u64 = REP_F64 | (REP_F64 << 2);
@@ -98,7 +99,7 @@ fn ordered_definitions_reach_the_completed_class_contract_and_mutations_revoke_i
         11,
     ));
     let admitted = || {
-        crate::typed_feedback::js_typed_feedback_class_field_get_guard(
+        crate::typed_feedback::guards::js_typed_feedback_class_field_get_guard(
             0,
             crate::value::js_nanbox_pointer(obj.get_raw_mut_ptr::<ObjectHeader>() as i64),
             CLASS,
@@ -516,8 +517,10 @@ fn a_region_constfn_shape_keeps_numeric_admission_and_refuses_special_stores() {
         CID,
         0,
         rep,
-        entries.as_ptr(),
-        1,
+        ConstFnEntries {
+            entries: entries.as_ptr(),
+            entry_count: 1,
+        },
     );
     let descriptor = shape_descriptor_for_word(LayoutWord(completed)).expect("completed CF record");
     assert_eq!(descriptor.special_constfn_mask, 1);

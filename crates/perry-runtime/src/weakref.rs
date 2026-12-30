@@ -1352,11 +1352,8 @@ extern "C" fn run_finalization_cleanup_job(
     // callbacks; a cell recorded during the job records its registry again.
     let mut below = usize::MAX;
     let mut recorded_from = pending_finalization_jobs_count().saturating_sub(1);
-    loop {
-        // A callback can collect: re-read the registry and its cells each time.
-        let Some((entries, len)) = finreg_cells(registry.get_nanbox_f64()) else {
-            break;
-        };
+    // A callback can collect: re-read the registry and its cells each time.
+    while let Some((entries, len)) = finreg_cells(registry.get_nanbox_f64()) {
         let Some(index) = queued_cell_below(entries, len.min(below)) else {
             if take_registry_jobs_from(registry.get_nanbox_f64(), recorded_from) {
                 below = usize::MAX;

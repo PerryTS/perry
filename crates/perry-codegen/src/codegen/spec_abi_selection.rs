@@ -2,6 +2,7 @@
 //! top-level function, chosen after the typed clone sets so the two stay
 //! mutually exclusive.
 
+use crate::codegen::param_guard::DeclaredTypes;
 use std::collections::HashMap;
 
 use perry_hir::Module as HirModule;
@@ -13,17 +14,28 @@ use super::{
 };
 use crate::module::LlModule;
 
+/// The module tables the selection reads.
+pub(crate) struct SpecAbiTables<'a> {
+    pub(crate) class_table: &'a HashMap<String, &'a perry_hir::Class>,
+    pub(crate) class_ids: &'a HashMap<String, u32>,
+    pub(crate) func_names: &'a HashMap<u32, String>,
+    pub(crate) func_synthetic_arguments: &'a std::collections::HashSet<u32>,
+    pub(crate) triple: &'a str,
+}
+
 pub(super) fn select_spec_abi_entries(
     hir: &HirModule,
     cross_module: &mut CrossModuleCtx<'_>,
     llmod: &mut LlModule,
     typed_clone_rejection_records: &mut Vec<crate::native_value::NativeRepRecord>,
     module_prefix: &str,
-    class_table: &HashMap<String, &perry_hir::Class>,
-    class_ids: &HashMap<String, u32>,
-    func_names: &HashMap<u32, String>,
-    func_synthetic_arguments: &std::collections::HashSet<u32>,
-    triple: &str,
+    SpecAbiTables {
+        class_table,
+        class_ids,
+        func_names,
+        func_synthetic_arguments,
+        triple,
+    }: SpecAbiTables<'_>,
 ) {
     let proven_int32: std::collections::BTreeSet<u32> = if facts_int32_locals::enabled() {
         cross_module.wpfacts.int32_inputs.iter().copied().collect()
@@ -188,10 +200,12 @@ pub(super) fn select_spec_abi_entries(
             &f.params,
             &demoted,
             &guard_blocked,
-            &cross_module.type_aliases,
-            &cross_module.interfaces,
-            class_table,
-            class_ids,
+            DeclaredTypes {
+                type_aliases: &cross_module.type_aliases,
+                interfaces: &cross_module.interfaces,
+                classes: class_table,
+                class_ids,
+            },
         );
         let plan = match sites
             .and_then(|sites| spec_abi::select_dominant_tuple(sites, f.params.len(), &demoted))

@@ -28,6 +28,8 @@ fn index(recv: u64, k: usize) -> f64 {
 
 const HOLE: u64 = crate::value::TAG_UNDEFINED;
 
+type Case<'a> = (&'static str, &'a [f64], Option<f64>, &'a [u64]);
+
 #[test]
 fn object_mutators_follow_the_receiver_across_a_collecting_length_getter() {
     let _guard = CopyingNurseryTestGuard::new(0);
@@ -35,7 +37,7 @@ fn object_mutators_follow_the_receiver_across_a_collecting_length_getter() {
     register_runtime_handle_root_scanner_for_tests();
 
     // (method, args, returned value or None for "the receiver", final elements)
-    let cases: [(&str, &[f64], Option<f64>, &[u64]); 6] = [
+    let cases: [Case<'_>; 6] = [
         ("pop", &[], Some(20.0), &[10f64.to_bits(), HOLE]),
         ("shift", &[], Some(10.0), &[20f64.to_bits(), HOLE]),
         (
@@ -313,6 +315,8 @@ fn restricted_array_mutators_return_the_live_receiver() {
     );
 }
 
+type Receiver = (&'static str, fn() -> usize);
+
 /// `concat` over a real Array and over a plain object: the first argument's
 /// `@@isConcatSpreadable` getter collects (and makes it a spread of nothing),
 /// so the second argument must be appended from its root, not from the
@@ -323,7 +327,7 @@ fn concat_appends_the_live_arguments() {
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_runtime_handle_root_scanner_for_tests();
 
-    let receivers: [(&str, fn() -> usize); 2] = [
+    let receivers: [Receiver; 2] = [
         ("array", || crate::array::js_array_alloc(0) as usize),
         ("object", || crate::object::js_object_alloc(0, 0) as usize),
     ];

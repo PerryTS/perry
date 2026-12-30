@@ -567,10 +567,8 @@ fn expr_mentions_this(e: &Expr) -> bool {
             return;
         }
         match s {
-            Stmt::Let { init, .. } => {
-                if let Some(e) = init {
-                    visit(e, found);
-                }
+            Stmt::Let { init: Some(e), .. } => {
+                visit(e, found);
             }
             Stmt::Expr(e) | Stmt::Throw(e) | Stmt::Return(Some(e), _) => visit(e, found),
             Stmt::If {

@@ -110,14 +110,14 @@ pub(crate) fn object_alloc_created(
     let no_collection = !fast.is_null();
     let mut obj = if no_collection {
         // The shape was just resolved and no collection can have retired it.
-        // This final shape traces exactly `width` slots. A zero-bound birth
-        // can leave its physical floor hidden until stores publish slots;
-        // tracking/wide births must still initialize all traced slack.
+        // The shape traces exactly `width` slots, but the birth writes every
+        // slot the allocation has: a key add makes a slot of the floor live
+        // by storing into it, and that store reads the slot's old word.
         // This newborn may be the row's only carrier: the owner bit is the
         // floor record's, and this birth may have another width.
         unsafe {
             shapes::note_keyless_stamp(shape);
-            init_unpublished(fast, 0, width as usize, LayoutWord(shape));
+            init_unpublished(fast, 0, alloc_width, LayoutWord(shape));
         }
         fast
     } else {
@@ -530,6 +530,14 @@ pub(crate) fn object_alloc_unpublished(class_id: u32, field_count: u32) -> *mut 
 }
 
 /// Initialize storage before a birth shape is published. No collection point.
+///
+/// `initialized_slots` is every inline slot of the allocation
+/// (`object_inline_capacity`), not only those `shape` traces. That is the rule
+/// for all births: a slot holds a word its object wrote from birth on, so a
+/// store may read the word it replaces without asking whether there is one.
+/// A birth that fills its slots itself instead makes each first store a raw
+/// one or `gc::runtime_store_newborn_jsvalue_slot`, before anything else can
+/// store into the object.
 #[inline(always)]
 pub(super) unsafe fn init_unpublished(
     ptr: *mut ObjectHeader,
@@ -553,9 +561,7 @@ pub(super) unsafe fn init_unpublished(
     }
 }
 
-/// Fast object allocation using bump allocator - NO field initialization
-/// This is significantly faster for hot paths where constructor immediately sets all fields
-/// Returns a pointer to the object header with UNINITIALIZED fields
+/// Object allocation with every field slot `undefined`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_alloc_fast(class_id: u32, field_count: u32) -> *mut ObjectHeader {
     let alloc_field_count = std::cmp::max(field_count as usize, crate::object::INLINE_SLOT_FLOOR);
@@ -564,11 +570,7 @@ pub extern "C" fn js_object_alloc_fast(class_id: u32, field_count: u32) -> *mut 
     let ptr = arena_alloc_gc(total_size, 8, crate::gc::GC_TYPE_OBJECT) as *mut ObjectHeader;
 
     unsafe {
-        // Initialize header only - fields left uninitialized for constructor to fill
-        (*ptr).class_id = class_id;
-        (*ptr).parent_class_id = 0;
-        // GC_STORE_AUDIT(INIT): fresh object starts with no per-object meta record (#6759 B).
-        *crate::meta_slot_of!(crate::meta_obj_runtime_born!(ptr)) = ptr::null_mut();
+        init_unpublished(ptr, class_id, alloc_field_count, LayoutWord(0));
         // GC_TYPE_OBJECT layout is carried by its shape, not header layout bits.
         // #8113: the birth live-slot bound is published here and nowhere else.
         crate::object::shapes::birth_publish_object_shape(ptr, field_count);
@@ -577,7 +579,7 @@ pub extern "C" fn js_object_alloc_fast(class_id: u32, field_count: u32) -> *mut 
     ptr
 }
 
-/// Fast object allocation with parent class ID - NO field initialization
+/// [`js_object_alloc_fast`] with a parent class ID.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_alloc_fast_with_parent(
     class_id: u32,
@@ -595,10 +597,8 @@ pub extern "C" fn js_object_alloc_fast_with_parent(
     let ptr = arena_alloc_gc(total_size, 8, crate::gc::GC_TYPE_OBJECT) as *mut ObjectHeader;
 
     unsafe {
-        (*ptr).class_id = class_id;
+        init_unpublished(ptr, class_id, alloc_field_count, LayoutWord(0));
         (*ptr).parent_class_id = parent_class_id;
-        // GC_STORE_AUDIT(INIT): fresh object starts with no per-object meta record (#6759 B).
-        *crate::meta_slot_of!(crate::meta_obj_runtime_born!(ptr)) = ptr::null_mut();
         // GC_TYPE_OBJECT layout is carried by its shape, not header layout bits.
         // #8113: the birth live-slot bound is published here and nowhere else.
         crate::object::shapes::birth_publish_object_shape(ptr, field_count);

@@ -212,8 +212,10 @@ fn private_static_method_function(class_id: u32, name: &str, brand: f64) -> f64 
     set_function_name_bytes(method.get_nanbox_f64(), name.as_bytes());
     method.get_nanbox_f64()
 }
-static CLASS_METHOD_NAME_INTERNER: OnceLock<RwLock<HashMap<(u32, Vec<u8>), &'static [u8]>>> =
-    OnceLock::new();
+type NameBytes = &'static [u8];
+type Interner<T> = OnceLock<RwLock<T>>;
+
+static CLASS_METHOD_NAME_INTERNER: Interner<HashMap<(u32, Vec<u8>), NameBytes>> = OnceLock::new();
 
 /// Stable storage for the method-name pointer captured by bound-method
 /// closures. The key set is bounded by the program's declared class methods,

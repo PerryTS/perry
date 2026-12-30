@@ -40,6 +40,7 @@ pub use handle::*;
     feature = "container",
     feature = "crypto",
     feature = "database-sqlite",
+    feature = "tls-runtime",
     feature = "web-fetch"
 ))]
 pub(crate) unsafe fn string_from_header(ptr: *const StringHeader) -> Option<String> {

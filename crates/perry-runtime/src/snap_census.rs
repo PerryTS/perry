@@ -441,17 +441,50 @@ pub(crate) fn resize(header: *const u8, new_total: usize) {
     let _ = (header, new_total);
 }
 
-/// While the census runs, compiled code must allocate through the runtime
-/// (every birth is logged), so the inline bump bound is closed.
+/// The census is on and logs every birth: a run of the page heap is one cell
+/// (`pheap::alloc::open_run`) and the refill entry of compiled code opens none
+/// (`js_pheap_refill`), so each birth comes through a runtime entry that knows
+/// its size and logs it ([`birth`]). A constant false in default archives.
 #[inline(always)]
-pub(crate) fn inline_bump_closed() -> bool {
+pub(crate) fn logs_births() -> bool {
+    #[cfg(all(
+        test,
+        perry_gc_instruments,
+        target_os = "linux",
+        target_arch = "x86_64"
+    ))]
+    if let Some(on) = runner::birth_tests::logs_births() {
+        return on;
+    }
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     return runner::on();
     #[cfg(not(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")))]
     false
 }
 
-/// The reservation mapped `[base, base + len)` (a new arena block).
+/// A cell of `size` bytes (header included, without the slack of its size
+/// class) was handed out at `header`. Called before the header is written:
+/// the words of the birth are its own from the first store on.
+#[inline(always)]
+pub(crate) fn birth(header: *const u8, size: usize) {
+    #[cfg(all(
+        test,
+        perry_gc_instruments,
+        target_os = "linux",
+        target_arch = "x86_64"
+    ))]
+    if runner::birth_tests::log(header as usize, size) {
+        return;
+    }
+    #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
+    if runner::on() {
+        runner::birth(header as usize, size);
+    }
+    #[cfg(not(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")))]
+    let _ = (header, size);
+}
+
+/// The reservation mapped `[base, base + len)` (regions of a page heap).
 /// Only the linux-x86_64 instrumented build records it (the reservation map
 /// path that calls it is linux-only).
 #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]

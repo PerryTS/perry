@@ -120,7 +120,7 @@ pub(crate) fn try_lower_proven_value_call(
     // A local bound once to a closure keeps the closure arm's direct call
     // (with its typed variants) where the arm makes one; any other call of
     // it (an argument count other than its parameters) dispatches there.
-    if ctx.guard_free_closure_bindings.contains(id)
+    if ctx.is_guard_free_closure(*id)
         && super::early_branches::direct_closure_body(ctx, *id, args.len()).is_some()
     {
         return Ok(None);
@@ -179,8 +179,8 @@ impl SoleBody {
     /// The only body the facts name for the local `id`, or the closure a
     /// guard-free binding is bound to.
     pub(crate) fn of_local(ctx: &FnCtx<'_>, id: u32) -> Option<Self> {
-        if ctx.guard_free_closure_bindings.contains(&id) {
-            let params = ctx.local_closure_param_counts.get(&id).copied()?;
+        if ctx.is_guard_free_closure(id) {
+            let (_, params) = ctx.known_closure(id)?;
             let func_id = super::early_branches::direct_closure_body(ctx, id, params)?;
             let prefix = ctx.strings.module_prefix();
             return Some(Self {

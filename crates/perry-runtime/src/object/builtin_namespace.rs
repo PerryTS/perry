@@ -321,7 +321,7 @@ pub(crate) unsafe fn note_write(
             // A funnel that reports before mutating sees the binding intact;
             // the publication after the change is reported again.
             None => match global_data_binding(obj, name) {
-                Some(bits) if live => holder_of_value(bits) as *const ObjectHeader != holder(i),
+                Some(bits) if live => !std::ptr::eq(holder_of_value(bits), holder(i)),
                 Some(bits) => bits != crate::value::js_nanbox_pointer(unborn_ctor as i64).to_bits(),
                 None => true,
             },
@@ -490,7 +490,7 @@ pub extern "C" fn js_builtin_namespace_contract_check(
         let global = crate::object::js_get_global_this();
         let global = (global.to_bits() & crate::value::POINTER_MASK) as *const ObjectHeader;
         match global_data_binding(global, name) {
-            Some(bits) if holder_of_value(bits) as *const ObjectHeader == p => {}
+            Some(bits) if std::ptr::eq(holder_of_value(bits), p) => {}
             _ => violated(i, b"", "globalThis no longer binds the namespace"),
         }
         let member = std::slice::from_raw_parts(member_ptr, member_len);
@@ -528,6 +528,9 @@ fn violated(i: usize, member: &[u8], why: &str) -> ! {
     std::process::abort();
 }
 
+/// Namespace, member and function identity at sealing.
+type SealedMember = (usize, Vec<u8>, Option<usize>);
+
 /// Contract runs (`PERRY_CHECK_CONTRACTS` in the environment) record, at
 /// sealing, the function identity (its static `JsFunctionInfo`) of every
 /// function-valued member, so a guarded site's check can compare the member
@@ -549,7 +552,7 @@ fn contract_mode() -> bool {
 
 thread_local! {
     /// (namespace, member, function identity) at sealing; contract runs only.
-    static SNAPSHOT: std::cell::RefCell<Vec<(usize, Vec<u8>, Option<usize>)>> =
+    static SNAPSHOT: std::cell::RefCell<Vec<SealedMember>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 

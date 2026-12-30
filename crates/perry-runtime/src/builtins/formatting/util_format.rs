@@ -135,8 +135,8 @@ fn inspect_format_arg(val: f64) -> String {
 pub(crate) fn inspect_table_cell(value: f64, collapse: bool) -> String {
     let _settings = InspectSettingsGuard::new(InspectSettings {
         depth: 0,
-        max_array_length: Some(3),
-        break_length: InspectSettings::ONE_LINE,
+        max_array_length: Some(3.0),
+        break_length: Some(f64::INFINITY),
         ..InspectSettings::DEFAULT
     });
     if collapse {
@@ -279,6 +279,8 @@ pub extern "C" fn js_util_format(arr_ptr: *const crate::array::ArrayHeader) -> f
                             InspectSettings {
                                 depth: 0,
                                 colors: false,
+                                compact: true,
+                                is_compact_true: false,
                                 ..inspect_settings()
                             },
                             overlay_user_options(&[
@@ -406,6 +408,12 @@ pub extern "C" fn js_util_format_with_options(
     options: f64,
     arr_ptr: *const crate::array::ArrayHeader,
 ) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let args = scope.root_raw_const_ptr(arr_ptr);
+    let options = scope.root_nanbox_f64(super::settled_options(options));
+    // The first use of the defaults allocates them.
+    let default_options = crate::object::util_inspect_default_options_value();
+    let options = options.get_nanbox_f64();
     let max_depth =
         unsafe { crate::builtins::console::decode_dir_depth_option(options) }.unwrap_or(2);
     let show_hidden =
@@ -419,13 +427,14 @@ pub extern "C" fn js_util_format_with_options(
             .unwrap_or(true);
     let getters = unsafe { crate::builtins::console::decode_dir_option(options, "getters") }
         .map_or(Getters::None, Getters::from_option);
-    let sorted = unsafe { crate::builtins::console::decode_dir_bool_option(options, "sorted") }
-        .unwrap_or(false);
-    let compact = unsafe { crate::builtins::console::decode_dir_bool_option(options, "compact") }
-        .unwrap_or(true);
+    let sorted = unsafe { crate::builtins::console::decode_dir_option(options, "sorted") }
+        .map_or(Sorted::No, Sorted::from_option);
+    let compact = inspect_bool_option(options, default_options, "compact").unwrap_or(true);
     let colors = unsafe { crate::builtins::console::decode_dir_bool_option(options, "colors") }
         .unwrap_or(false);
     let settings = InspectSettings {
+        max_array_length: max_array_length_option(options),
+        break_length: break_length_option(options),
         depth: max_depth,
         colors,
         show_hidden,
@@ -434,15 +443,29 @@ pub extern "C" fn js_util_format_with_options(
         getters,
         sorted,
         compact,
-        ..InspectSettings::DEFAULT
+        is_compact_true: super::settings::is_compact_true(&[options, default_options]),
     };
+    // Node takes no comparison function from the defaults here.
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let options = super::sorting::options_to_keep(sorted, options, undefined);
     let _settings = InspectSettingsGuard::with_options(settings, options);
-    js_util_format(arr_ptr)
+    args.with_const_ptr(js_util_format)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_util_inspect(value: f64, options: f64) -> f64 {
-    let default_options = crate::object::util_inspect_default_options_value();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let options = scope.root_nanbox_f64(options);
+    // The first use of the defaults allocates them.
+    let defaults = scope.root_nanbox_f64(crate::object::util_inspect_default_options_value());
+    if super::hook_arguments::is_unsettled(options.get_nanbox_f64()) {
+        // As Node, which reads the defaults before a getter can change them.
+        let copy = super::hook_arguments::copy_with(defaults.get_nanbox_f64(), &[]);
+        defaults.set_nanbox_f64(copy);
+        options.set_nanbox_f64(super::settled_options(options.get_nanbox_f64()));
+    }
+    let (options, default_options) = (options.get_nanbox_f64(), defaults.get_nanbox_f64());
     let max_depth = unsafe { crate::builtins::console::decode_dir_depth_option(options) }
         .or_else(|| unsafe { crate::builtins::console::decode_dir_depth_option(default_options) })
         .unwrap_or(2);
@@ -458,10 +481,17 @@ pub extern "C" fn js_util_inspect(value: f64, options: f64) -> f64 {
             crate::builtins::console::decode_dir_option(default_options, "getters")
         })
         .map_or(Getters::None, Getters::from_option);
-    let sorted = inspect_bool_option(options, default_options, "sorted").unwrap_or(false);
+    let sorted = unsafe { crate::builtins::console::decode_dir_option(options, "sorted") }
+        .or_else(|| unsafe {
+            crate::builtins::console::decode_dir_option(default_options, "sorted")
+        })
+        .map_or(Sorted::No, Sorted::from_option);
     let compact = inspect_bool_option(options, default_options, "compact").unwrap_or(true);
     let colors = inspect_bool_option(options, default_options, "colors").unwrap_or(false);
     let settings = InspectSettings {
+        max_array_length: max_array_length_option(options)
+            .or_else(|| max_array_length_option(default_options)),
+        break_length: break_length_option(options).or_else(|| break_length_option(default_options)),
         depth: max_depth,
         colors,
         show_hidden,
@@ -470,9 +500,11 @@ pub extern "C" fn js_util_inspect(value: f64, options: f64) -> f64 {
         getters,
         sorted,
         compact,
-        ..InspectSettings::DEFAULT
+        is_compact_true: super::settings::is_compact_true(&[options, default_options]),
     };
+    let options = super::sorting::options_to_keep(sorted, options, default_options);
     let _settings = InspectSettingsGuard::with_options(settings, options);
+    let value = value.get_nanbox_f64();
     let out = if crate::validators::is_string(value) {
         let s = super::jsvalue_string_wtf8(value).unwrap_or_default();
         styled(super::array_layout::quote_inspect_wtf8(&s), "string")

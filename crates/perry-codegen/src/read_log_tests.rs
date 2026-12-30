@@ -526,6 +526,8 @@ fn with_aliases(aliases: &[(&str, perry_hir::types::Type)]) -> crate::CompileOpt
     }
 }
 
+type Aliases = Vec<(&'static str, perry_hir::types::Type)>;
+
 #[test]
 fn a_type_alias_is_read_by_name() {
     use perry_hir::types::Type;
@@ -550,7 +552,7 @@ fn a_type_alias_is_read_by_name() {
     );
     assert_eq!(changed_read(&reads, &o), None);
 
-    let changed = |edit: &dyn Fn(&mut Vec<(&'static str, Type)>)| {
+    let changed = |edit: &dyn Fn(&mut Aliases)| {
         let mut aliases = base.to_vec();
         edit(&mut aliases);
         changed_read(&reads, &with_aliases(&aliases)).cloned()

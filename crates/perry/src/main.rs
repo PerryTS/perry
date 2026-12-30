@@ -19,7 +19,9 @@ mod update_checker;
 mod update_manifest;
 mod update_policy;
 
-use crate::cli::{compile_line, dotenv, help, logger, terminal_progress, utc};
+#[cfg(feature = "publish-cli")]
+use crate::cli::dotenv;
+use crate::cli::{compile_line, help, logger, terminal_progress, utc};
 
 // mimalloc for the compiler process (compiled programs get theirs from perry-runtime).
 // Not in test builds: the dev-dependency perry-runtime already sets a global allocator there.
@@ -36,7 +38,7 @@ use std::io::IsTerminal;
 #[command(name = "perry")]
 #[command(
     author,
-    version,
+    version = update_checker::current_version(),
     about = "Perry compiles TypeScript to native programs"
 )]
 #[command(propagate_version = true)]
@@ -128,7 +130,7 @@ pub enum Platform {
 enum Commands {
     /// Compile TypeScript to a native program
     #[command(alias = "build")]
-    Compile(commands::compile::CompileArgs),
+    Compile(Box<commands::compile::CompileArgs>),
 
     /// Check that Perry can compile your code
     Check(commands::check::CheckArgs),
@@ -147,7 +149,7 @@ enum Commands {
 
     /// Build, sign and publish your app
     #[cfg(feature = "publish-cli")]
-    Publish(commands::publish::PublishArgs),
+    Publish(Box<commands::publish::PublishArgs>),
 
     /// Set up signing keys and platform tools
     #[cfg(feature = "mobile-cli")]
@@ -509,7 +511,8 @@ fn main_inner() -> Result<()> {
     };
 
     let result = match command {
-        Commands::Compile(mut args) => {
+        Commands::Compile(args) => {
+            let mut args = *args;
             args.quiet = cli.quiet;
             let target = args.target.as_deref().unwrap_or("native").to_string();
             let started = std::time::Instant::now();
@@ -552,7 +555,9 @@ fn main_inner() -> Result<()> {
         Commands::Doctor(args) => commands::doctor::run(args, cli.format, use_color, cli.verbose),
         Commands::Explain(args) => commands::explain::run(args, cli.format, use_color),
         #[cfg(feature = "publish-cli")]
-        Commands::Publish(args) => commands::publish::run(args, cli.format, use_color, cli.verbose),
+        Commands::Publish(args) => {
+            commands::publish::run(*args, cli.format, use_color, cli.verbose)
+        }
         #[cfg(feature = "mobile-cli")]
         Commands::Setup(args) => commands::setup::run(args),
         Commands::Update(args) => {

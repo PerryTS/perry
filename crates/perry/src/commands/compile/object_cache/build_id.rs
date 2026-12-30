@@ -18,7 +18,7 @@ pub(super) fn linker_build_id() -> Option<Vec<u8>> {
 }
 
 /// The descriptor of the `NT_GNU_BUILD_ID` note in an ELF note segment.
-#[cfg_attr(not(any(target_os = "linux", target_os = "android")), allow(dead_code))]
+#[cfg(any(test, target_os = "linux", target_os = "android"))]
 fn gnu_build_id(mut notes: &[u8], align: usize) -> Option<&[u8]> {
     const NT_GNU_BUILD_ID: u32 = 3;
     let align = align.max(4);

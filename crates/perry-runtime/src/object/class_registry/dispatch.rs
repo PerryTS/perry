@@ -96,11 +96,20 @@ pub(crate) unsafe fn call_vtable_method(
         legacy_method_receiver(this),
         args_ptr,
         args_len,
-        param_count,
-        has_synthetic_arguments,
-        has_rest,
+        MethodParams {
+            param_count,
+            has_synthetic_arguments,
+            has_rest,
+        },
         None,
     )
+}
+
+/// The parameters a compiled method declares.
+pub(crate) struct MethodParams {
+    pub(crate) param_count: u32,
+    pub(crate) has_synthetic_arguments: bool,
+    pub(crate) has_rest: bool,
 }
 
 pub(crate) unsafe fn call_vtable_method_with_private_brand(
@@ -108,9 +117,11 @@ pub(crate) unsafe fn call_vtable_method_with_private_brand(
     this: i64,
     args_ptr: *const f64,
     args_len: usize,
-    param_count: u32,
-    has_synthetic_arguments: bool,
-    has_rest: bool,
+    MethodParams {
+        param_count,
+        has_synthetic_arguments,
+        has_rest,
+    }: MethodParams,
     private_brand: f64,
 ) -> f64 {
     call_vtable_method_value(
@@ -118,9 +129,11 @@ pub(crate) unsafe fn call_vtable_method_with_private_brand(
         legacy_method_receiver(this),
         args_ptr,
         args_len,
-        param_count,
-        has_synthetic_arguments,
-        has_rest,
+        MethodParams {
+            param_count,
+            has_synthetic_arguments,
+            has_rest,
+        },
         Some(private_brand),
     )
 }
@@ -144,9 +157,11 @@ pub(crate) unsafe fn call_vtable_method_value(
     this_f64: f64,
     args_ptr: *const f64,
     args_len: usize,
-    param_count: u32,
-    has_synthetic_arguments: bool,
-    has_rest: bool,
+    MethodParams {
+        param_count,
+        has_synthetic_arguments,
+        has_rest,
+    }: MethodParams,
     explicit_private_brand: Option<f64>,
 ) -> f64 {
     // A trailing param that is either the synthesized `arguments` object or a

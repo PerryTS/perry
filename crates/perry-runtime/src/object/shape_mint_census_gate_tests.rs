@@ -1,4 +1,5 @@
 use super::*;
+use crate::object::shapes::LayoutFacts;
 use crate::object::{canonical_keys, shapes};
 
 struct Capture {
@@ -103,12 +104,14 @@ fn census_gates_empty_classes_attributes_and_complete_facts() {
                         let ensure = || {
                             shapes::shape_descriptor_ensure_with_rep(
                                 layout.as_const_ptr(),
-                                1,
-                                1,
-                                0,
-                                kind,
-                                0,
-                                proto,
+                                LayoutFacts {
+                                    logical_key_count: 1,
+                                    live_inline_slot_count: 1,
+                                    semantic_generation: 0,
+                                    object_kind: kind,
+                                    hole_count: 0,
+                                    proto_id: proto,
+                                },
                                 shapes::ReceiverFacts::NONE,
                                 rep,
                                 None,

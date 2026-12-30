@@ -273,7 +273,7 @@ mod tests {
 
     // ---- through the inliner ------------------------------------------------
 
-    use crate::inline::call_inliner::try_inline_simple_call;
+    use crate::inline::call_inliner::{InlineScope, try_inline_simple_call};
     use crate::inline::{ExactReceiverFact, ExactReceiverFacts, MethodCandidate, inline_functions};
     use crate::local_occurrences::WriteCensus;
     use perry_hir::types::{FuncId, LocalId, Type};
@@ -488,15 +488,14 @@ mod tests {
             let mut next_local_id = 100;
             try_inline_simple_call(
                 &method_call,
-                &HashMap::new(),
-                methods,
-                &HashMap::new(),
+                InlineScope {
+                    func_candidates: &HashMap::new(),
+                    method_candidates: methods,
+                    census: &WriteCensus::unwritten(),
+                    preserve_loop_closures: false,
+                },
                 &facts,
                 &mut next_local_id,
-                &WriteCensus::unwritten(),
-                None,
-                &HashMap::new(),
-                false,
             )
         };
 

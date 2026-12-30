@@ -1,4 +1,5 @@
 use super::*;
+use crate::builtins::collections::calls::CbArgs;
 
 pub(super) fn run_block(
     m: &mut Model,
@@ -447,11 +448,13 @@ pub(super) fn run_block(
                                 m,
                                 call,
                                 cb,
-                                this,
-                                args,
-                                // An effect can describe a prefix only.
-                                ArgList::Unstated,
-                                spread,
+                                CbArgs {
+                                    this,
+                                    args,
+                                    // An effect can describe a prefix only.
+                                    arg_list: ArgList::Unstated,
+                                    spread,
+                                },
                                 thrown,
                                 first_literal,
                             )

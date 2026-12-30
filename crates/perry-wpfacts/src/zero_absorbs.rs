@@ -79,6 +79,9 @@ pub fn key(e: &Expr) -> Option<(u32, u8, u8)> {
     Some((*byte_offset, op_code(*op)?, nest(e)))
 }
 
+/// Module and key of an operator site.
+type SiteKey = (u32, (u32, u8, u8));
+
 /// Fill `ModuleBindings::zero_absorbs` (module docs). Returns the number of
 /// absorb claims on a recorded site and the number of flagged site sides.
 pub(crate) fn collect(g: &Gen<'_>, bindings: &mut [ModuleBindings]) -> (u32, u32) {
@@ -104,7 +107,7 @@ pub(crate) fn collect(g: &Gen<'_>, bindings: &mut [ModuleBindings]) -> (u32, u32
     let mut on_sites = 0u32;
     // (module, key) -> side mask, AND over copies and over sites.
     // (module, key) -> (sides every site allows, sides some site claims).
-    let mut sites: std::collections::BTreeMap<(u32, (u32, u8, u8)), (u8, u8)> = Default::default();
+    let mut sites: std::collections::BTreeMap<SiteKey, (u8, u8)> = Default::default();
     for s in &g.binary_sites {
         let mut mask = 0u8;
         // Sides whose operand is never zero here: no constraint.

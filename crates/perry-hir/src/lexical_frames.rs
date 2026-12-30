@@ -468,12 +468,10 @@ impl Remap {
             | Expr::Update { id, .. }
             | Expr::ScopedTemp { id, .. } => self.local(id),
             Expr::FuncRef(id) => self.func(id),
-            Expr::WithSet { fallback, .. } => match fallback {
-                WithSetFallback::Local(id) | WithSetFallback::ThrowConstAssignment(id) => {
-                    self.local(id)
-                }
-                _ => {}
-            },
+            Expr::WithSet {
+                fallback: WithSetFallback::Local(id) | WithSetFallback::ThrowConstAssignment(id),
+                ..
+            } => self.local(id),
             Expr::ArrayPush { array_id, .. }
             | Expr::ArrayPushSpread { array_id, .. }
             | Expr::ArrayUnshift { array_id, .. }

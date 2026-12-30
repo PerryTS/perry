@@ -297,9 +297,9 @@ pub(crate) fn collect_readdir_recursive_strings(
     // later would issue a second stat syscall per entry.
     let mut items: Vec<(std::path::PathBuf, bool)> = entries
         .flatten()
-        .filter_map(|e| {
+        .map(|e| {
             let is_dir = e.file_type().map(|ft| ft.is_dir()).unwrap_or(false);
-            Some((e.path(), is_dir))
+            (e.path(), is_dir)
         })
         .collect();
     crate::cold_sort::sort_by(&mut items, |a, b| a.0.cmp(&b.0));

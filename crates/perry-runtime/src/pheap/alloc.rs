@@ -111,9 +111,11 @@ pub fn next_run_of_page(id: usize) -> bool {
 /// Hand slots `[s, e)` of `pg` to `st`.
 #[inline(always)]
 unsafe fn open_run(st: *mut ClassState, pg: Page, s: usize, e: usize) {
-    // The allocation sampler counts every birth: a run is one cell, so each
-    // birth of compiled code comes through a runtime entry that charges it.
-    let one_cell = crate::arena::alloc_sample::every_birth_enters();
+    // The allocation sampler counts every birth and the startup census logs
+    // every birth: a run is one cell, so each birth of compiled code comes
+    // through a runtime entry that charges or logs it.
+    let one_cell =
+        crate::arena::alloc_sample::every_birth_enters() || crate::snap_census::logs_births();
     let e = if one_cell { s + 1 } else { e };
     let h = heap();
     let g = pg.geom();
@@ -198,8 +200,8 @@ fn fresh_page(a: usize, class: u8, finalize: bool) -> Page {
 }
 
 /// The next page for state `id`: a free page of the mapped regions, then a
-/// partial page of the class, then a page of a new region (`gaps_first`
-/// swaps the first two).
+/// partial page of the class, then a page of a new region. `gaps_first`
+/// (`Heap::order_pages`: the free pages do not hold the window) swaps the first two.
 fn pick_page(h: &mut Heap, id: usize) -> Page {
     let (class, finalize) = ((id % SMALL_CLASSES) as u8, id >= SMALL_CLASSES);
     // THE BIRTH RULE (1): while a collection runs a birth takes a page that

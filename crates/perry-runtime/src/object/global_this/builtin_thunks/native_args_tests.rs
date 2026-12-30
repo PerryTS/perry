@@ -205,3 +205,55 @@ fn host_native_args_function_gets_the_callers_slice() {
         );
     }
 }
+
+/// `Number()` is 0 and `Number(undefined)` is NaN; `String()` is "" and
+/// `String(undefined)` is "undefined": the bodies see how many arguments the
+/// call passed, on every way into them.
+#[test]
+fn number_and_string_tell_no_argument_from_undefined() {
+    use crate::closure::{JsThis, js_closure_call0, js_closure_call1};
+    let _scope = Scope::new();
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let pointer =
+        |f: f64| crate::value::js_nanbox_get_pointer(f) as *const crate::closure::ClosureHeader;
+    let text = |value: f64| {
+        let s = crate::builtins::js_string_coerce(value);
+        unsafe { crate::object::has_own_helpers::str_from_string_header(s) }
+            .unwrap()
+            .to_string()
+    };
+    unsafe {
+        let number = closure_value(
+            crate::fn_info!(native_args super::builtin_thunks::global_this_number_thunk, 1),
+        );
+        assert_eq!(call(number, &[]).to_bits(), 0.0f64.to_bits());
+        assert!(call(number, &[undefined]).is_nan());
+        assert_eq!(call(number, &[7.0, undefined]), 7.0);
+        assert_eq!(js_closure_call0(pointer(number), JsThis::UNDEFINED), 0.0);
+        assert!(js_closure_call1(pointer(number), JsThis::UNDEFINED, undefined).is_nan());
+
+        let string = closure_value(
+            crate::fn_info!(native_args super::builtin_thunks::global_this_string_thunk, 1),
+        );
+        assert_eq!(text(call(string, &[])), "");
+        assert_eq!(text(call(string, &[undefined])), "undefined");
+        assert_eq!(text(call(string, &[7.0, undefined])), "7");
+        assert_eq!(
+            text(js_closure_call0(pointer(string), JsThis::UNDEFINED)),
+            ""
+        );
+    }
+}
+
+/// A callback loop resolves such a body once and builds no array for a call.
+#[test]
+fn a_callback_loop_resolves_a_native_arguments_body() {
+    let _scope = Scope::new();
+    let max = closure_value(math_max_info());
+    let ptr = crate::value::js_nanbox_get_pointer(max) as *const crate::closure::ClosureHeader;
+    let site = crate::closure::DirectCall3::resolve(ptr);
+    assert!(site.is_direct());
+    let (result, bytes) =
+        arena_bytes_during(|| site.call(ptr, crate::closure::JsThis::UNDEFINED, 2.0, 5.0, 3.0));
+    assert_eq!((result, bytes), (5.0, 0));
+}

@@ -230,27 +230,44 @@ fn a_store_into_an_old_cell_records_the_parent() {
     assert_eq!(stored_string(4096, 3000, true), (false, false));
 }
 
-/// Two stores into two pages of one large run: the parent is listed once and
-/// both pages are dirty.
+/// Stores into one large run: the parent is listed once, and the slots stored
+/// into are due, not their neighbours.
 #[test]
-fn a_listed_large_parent_still_records_another_page() {
+fn a_listed_large_parent_records_each_slot() {
     isolated(|| unsafe {
         let (parent, elements) = alloc_old_test_array(4096);
         let header = header_from_user_ptr(parent as *const u8) as *mut u8;
         let text = crate::arena::arena_alloc_gc(24, 8, GC_TYPE_STRING) as usize;
-        for index in [10usize, 3000] {
+        for index in [10usize, 12, 3000] {
             store(parent as usize, elements.add(index), string_bits(text));
         }
         assert_eq!(crate::pheap::remset_len(), 1);
-        assert!(crate::pheap::reads_slot(header, elements.add(10) as usize));
-        assert!(crate::pheap::reads_slot(
-            header,
-            elements.add(3000) as usize
-        ));
-        assert!(!crate::pheap::reads_slot(
-            header,
-            elements.add(1500) as usize
-        ));
+        let due: Vec<usize> = (0..4096)
+            .filter(|&i| crate::pheap::reads_slot(header, elements.add(i) as usize))
+            .collect();
+        assert_eq!(due, [10, 12, 3000]);
+    });
+}
+
+/// The mark loop reads the due slots of a page and not their neighbours: a
+/// young cell in a slot between two of them that no store recorded is lost.
+#[test]
+fn a_young_collection_reads_only_the_due_slots_of_a_page() {
+    isolated(|| unsafe {
+        let (parent, elements) = alloc_old_test_array(4096);
+        let mut root = ptr_bits(parent as usize);
+        js_gc_register_global_root(&mut root as *mut u64 as i64);
+        let texts = [10usize, 11, 12].map(|index| {
+            let text = crate::arena::arena_alloc_gc(24, 8, GC_TYPE_STRING) as usize;
+            if index == 11 {
+                *elements.add(index) = string_bits(text);
+            } else {
+                store(parent as usize, elements.add(index), string_bits(text));
+            }
+            text
+        });
+        young();
+        assert_eq!(texts.map(|text| alive(text)), [true, false, true]);
     });
 }
 
@@ -273,12 +290,12 @@ fn replayed(slots: u32, young_at: &'static [usize], sabotaged: u16) -> Vec<bool>
 }
 
 #[test]
-fn a_replay_records_every_page_with_a_young_child() {
+fn a_replay_records_every_slot_with_a_young_child() {
     const LARGE: &[usize] = &[0, 1, 600, 1700, 1701, 4095];
     assert_eq!(replayed(4096, LARGE, 0), vec![true; LARGE.len()]);
     assert_eq!(replayed(8, &[7], 0), vec![true]);
-    let first_page_only = replayed(4096, LARGE, sabotage::REPLAY_PAGES);
-    assert!(first_page_only[0] && !first_page_only[3] && !first_page_only[5]);
+    let first_only = replayed(4096, LARGE, sabotage::REPLAY_FIRST);
+    assert_eq!(first_only, [true, false, false, false, false, false]);
 }
 
 fn exit_work(walk: fn(&mut dyn FnMut(crate::pheap::Cell))) -> Vec<usize> {

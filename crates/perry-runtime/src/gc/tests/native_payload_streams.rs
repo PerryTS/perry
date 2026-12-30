@@ -322,7 +322,8 @@ fn z10_worker_exit_with_a_step_queued_runs_no_step() {
             unsafe { crate::native_handle::finalize_native_handle_at_teardown(cell) };
             crate::timer::js_event_loop_check_phase();
         }
-        // Thread exit: the queued immediate dies with the heap.
+        // Thread end: the queued immediate dies with the heap.
+        crate::native_handle::release_thread_handles();
         (
             STEP_JOBS_SEEN.load(Ordering::SeqCst),
             STEPS.load(Ordering::SeqCst),

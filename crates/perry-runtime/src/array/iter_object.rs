@@ -639,7 +639,7 @@ unsafe fn make_pair_array(idx: u32, value: f64) -> f64 {
 
 /// Dispatch `.next()` / `[Symbol.iterator]()` on an array iterator object.
 /// Routed from `js_native_call_method`'s class-id check.
-pub unsafe fn dispatch_array_iterator_method(
+pub(crate) unsafe fn dispatch_array_iterator_method(
     iter_obj: *mut ObjectHeader,
     method_name: &str,
 ) -> f64 {

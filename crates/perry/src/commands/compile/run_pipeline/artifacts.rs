@@ -13,19 +13,30 @@ pub(super) struct Artifacts {
     pub(super) obj_fingerprints: Vec<Option<String>>,
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Where the module objects go: the paths to link, the paths to clean up and
+/// the caches behind them.
+pub(super) struct ObjectOutputs<'a> {
+    pub(super) obj_cleanup_paths: &'a mut Vec<PathBuf>,
+    pub(super) obj_paths: &'a mut Vec<PathBuf>,
+    pub(super) object_cache: &'a ObjectCache,
+    pub(super) parse_cache: &'a Option<&'a mut ParseCache>,
+}
+
 pub(super) fn collect(
     args: &CompileArgs,
-    codegen_modules: &Vec<PathBuf>,
+    codegen_modules: &[PathBuf],
     compile_results: Vec<Result<NativeObjectArtifact, String>>,
     ctx: &CompilationContext,
     format: OutputFormat,
-    obj_cleanup_paths: &mut Vec<PathBuf>,
-    obj_paths: &mut Vec<PathBuf>,
-    object_cache: &ObjectCache,
-    parse_cache: &Option<&mut ParseCache>,
+    outputs: ObjectOutputs<'_>,
     verbose: u8,
 ) -> Result<Artifacts> {
+    let ObjectOutputs {
+        obj_cleanup_paths,
+        obj_paths,
+        object_cache,
+        parse_cache,
+    } = outputs;
     // Tier 4.4 (v0.5.336): partition compile results, then write any retained
     // object files in parallel via rayon. No-link workers have already flushed
     // cold objects above to keep memory bounded; linking builds without an
@@ -53,7 +64,9 @@ pub(super) fn collect(
         }
     }
 
-    if args.native_class_id_start.is_some() && artifacts.len() != ctx.native_modules.len() {
+    if args.native_host.native_class_id_start.is_some()
+        && artifacts.len() != ctx.native_modules.len()
+    {
         anyhow::bail!("Native class image cannot admit failed or stubbed modules");
     }
 

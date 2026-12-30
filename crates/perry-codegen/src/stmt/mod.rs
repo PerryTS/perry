@@ -4,6 +4,7 @@
 //! for a recursive fibonacci function plus `console.log(fibonacci(N))` at
 //! top level. Loops and Date.now land in Phase 2.1.
 
+use crate::expr::record_value::ValueRecord;
 use anyhow::{Result, anyhow, bail};
 use perry_hir::Stmt;
 
@@ -12,6 +13,9 @@ use crate::native_value::{LoweredValue, MaterializationReason};
 use crate::types::DOUBLE;
 
 mod array_pattern;
+pub(crate) mod walk_end;
+#[cfg(test)]
+mod walk_end_tests;
 pub(crate) use array_pattern::{binds_elements_directly, is_private};
 #[cfg(test)]
 mod array_pattern_tests;
@@ -122,12 +126,14 @@ pub(crate) fn record_boxed_slot_js_value_bits(
         Some(local_id),
         consumer,
         &lowered,
-        None,
-        None,
-        None,
-        false,
-        false,
-        vec!["raw_box_pointer_carried_as_i64".to_string()],
+        ValueRecord {
+            bounds_state: None,
+            alias_state: None,
+            materialization_reason: None,
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: vec!["raw_box_pointer_carried_as_i64".to_string()],
+        },
     );
 }
 
@@ -402,6 +408,7 @@ fn lower_stmts_list(
         // top, like a loop region does per loop.
 
         if !born && let Some(len) = array_pattern::try_lower(ctx, &stmts[i..limit])? {
+            walk_end::pattern(ctx);
             if emit_shadow_clears && !ctx.block().is_terminated() {
                 for lowered in i..i + len {
                     emit_shadow_clears_after_stmt(ctx, lowered);
@@ -519,6 +526,10 @@ fn lower_return_expr(ctx: &mut FnCtx<'_>, expr: &perry_hir::Expr) -> Result<Stri
 }
 
 pub(crate) fn lower_stmt(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
+    walk_end::around(ctx, stmt, lower_stmt_unmarked)
+}
+
+fn lower_stmt_unmarked(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
     if let Some(border) = perry_hir::CopiedFrame::of(stmt) {
         match border {
             perry_hir::CopiedFrame::Start(func) => {
@@ -835,7 +846,11 @@ fn lower_stmt_inner(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
             }
             // Object model step 1: a family prototype's birth.
             crate::layout_desc::create_families::lower_binding(ctx, *id)?;
-            crate::codegen::global_transfer::emit_publish(ctx, *id);
+            // Without an initializer the value comes with a later store
+            // (`bind_lowered_value_to_local`), and a plan publishes once.
+            if init.is_some() {
+                crate::codegen::global_transfer::emit_publish(ctx, *id);
+            }
             if ctx.suffix_cursor_locals.contains(id) {
                 crate::expr::suffix_cursor::initialize(ctx, *id);
             }

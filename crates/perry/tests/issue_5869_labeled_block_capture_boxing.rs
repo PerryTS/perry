@@ -15,7 +15,7 @@
 
 #[path = "support/program.rs"]
 mod program;
-use program::compile_and_run_no_cache;
+use program::compile_and_run;
 
 /// Reassignment INSIDE the labeled block, closure created outside. Pre-fix
 /// the write was invisible to `collect_outer_writes` → `arr` unboxed → the
@@ -25,8 +25,9 @@ use program::compile_and_run_no_cache;
 #[test]
 fn write_inside_labeled_block_visible_to_capture() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 function factory() {
   let arr: any = [];
@@ -58,8 +59,9 @@ factory();
 #[test]
 fn closure_inside_labeled_block_counts_as_capture() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 function factory2() {
   let n = 0;

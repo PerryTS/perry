@@ -199,6 +199,14 @@ pub(crate) use region::reservation::{
     for_each_mapped as snap_reservation_regions, payload_bounds as snap_reservation_bounds,
 };
 
+#[cfg(all(
+    test,
+    perry_gc_instruments,
+    target_os = "linux",
+    target_arch = "x86_64"
+))]
+pub(crate) use inline::js_pheap_refill;
+
 #[cfg(test)]
 pub(crate) use page_meta::{OldPageMeta, old_page_meta_snapshot};
 #[cfg(test)]

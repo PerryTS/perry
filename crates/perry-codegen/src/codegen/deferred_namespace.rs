@@ -80,16 +80,27 @@ pub(super) fn emit(llmod: &mut LlModule, prefix: &str, _is_entry: bool, async_de
     llmod.declare_function(&format!("{prefix}__init"), VOID, &[]);
 }
 
+/// The part the module plays in the start of the program.
+pub(crate) struct InitRole {
+    pub(crate) is_entry: bool,
+    pub(crate) has_tla: bool,
+    pub(crate) program_has_tla: bool,
+    pub(crate) worker_image: bool,
+    /// The entry's own initializer defines the guard.
+    pub(crate) entry_in_init: bool,
+}
+
 /// Probe direct requested edges, pruning evaluated modules and cycle repeats.
 pub(super) fn emit_readiness(
     llmod: &mut LlModule,
     prefix: &str,
-    is_entry: bool,
-    has_tla: bool,
-    program_has_tla: bool,
-    worker_image: bool,
-    // The entry's own initializer defines the guard.
-    entry_in_init: bool,
+    InitRole {
+        is_entry,
+        has_tla,
+        program_has_tla,
+        worker_image,
+        entry_in_init,
+    }: InitRole,
     deps: &[String],
 ) {
     let guard = format!("__perry_init_done_{prefix}");

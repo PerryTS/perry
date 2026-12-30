@@ -222,6 +222,161 @@ pub(super) fn lower_member(ctx: &mut LoweringContext, member: &ast::MemberExpr) 
     result
 }
 
+/// Whether a bare read `value.property` of a native instance gives a property it holds or a
+/// method as a value, and not the result of a native call without arguments.
+fn reads_own_property(module_name: &str, class_name: &str, property_name: &str) -> bool {
+    // A subclass of a Web stream has the native tag of its parent and fields of its own.
+    (matches!(
+                module_name,
+                "readable_stream"
+                    | "writable_stream"
+                    | "transform_stream"
+                    | "readable_stream_reader"
+                    | "writable_stream_writer"
+            ) && !is_stream_api_member(module_name, property_name))
+        // A `Response` holds what a program adds to it.
+        || (module_name == "fetch" && !is_fetch_response_getter_name(property_name))
+        || (matches!(module_name, "util" | "sys")
+                && matches!(class_name, "MIMEType" | "MIMEParams"))
+        || (module_name == "url"
+                && class_name == "URLPattern"
+                && is_url_pattern_data_property(property_name))
+        || is_worker_messaging_heap_object(module_name, class_name)
+        // Classic Node streams materialize core stream and
+        // EventEmitter methods as closure-valued fields on the
+        // stream object. A bare method read (`r.read`, `r.on`)
+        // must return that callable value, not invoke the native
+        // receiver method with no args.
+        || (matches!(module_name, "stream" | "node:stream")
+                && is_classic_stream_method_name(property_name))
+        // A classic stream is a heap object with the properties of the program; only its
+        // known getters run natively.
+        || (matches!(module_name, "stream" | "node:stream")
+                && !is_classic_stream_getter_name(property_name))
+        // `new net.Socket().write` / `net.Stream().destroy` are
+        // method-value reads, not zero-arg native calls. Keep the
+        // PropertyGet shape so runtime handle-property dispatch
+        // can bind a callable to the socket handle.
+        || (module_name == "net"
+                && matches!(class_name, "Socket" | "Stream")
+                && is_net_socket_method_name(property_name))
+        // `new Console(...).log` is a method value read, not a
+        // zero-arg native getter. The call form still lowers
+        // through NativeMethodCall; bare reads stay as PropertyGet
+        // so runtime lookup can return a bound callable.
+        || (module_name == "console"
+                && class_name == "Console"
+                && is_console_instance_method_name(property_name))
+        // Next.js reads `const { getStore } = als`: the bound method, not the store.
+        || (class_name == "AsyncLocalStorage"
+                && matches!(
+                    property_name,
+                    "run" | "getStore" | "enterWith" | "exit" | "disable"
+                ))
+        // A bare read of an Agent method (`typeof a.getName`)
+        // should produce a callable bound-method value, not invoke
+        // the native method with zero arguments.
+        || (matches!(module_name, "http" | "https")
+                && class_name == "Agent"
+                && matches!(
+                    property_name,
+                    "keepSocketAlive" | "reuseSocket" | "getName" | "destroy"
+                ))
+        // `dns.Resolver`/`dns/promises.Resolver` instances expose
+        // callable method-valued fields. A bare method read
+        // (`typeof r.resolve4`) returns that closure rather than
+        // invoking the receiver stub as a 0-arg getter.
+        || (matches!(module_name, "dns" | "dns/promises")
+                && class_name == "Resolver"
+                && is_dns_resolver_method_name(property_name))
+        // `dgram.createSocket()` returns a socket-shaped stub
+        // object whose methods are callable fields. A bare method
+        // read (`typeof s.close`) should observe that closure
+        // instead of invoking the receiver stub as a getter.
+        || (module_name == "dgram"
+                && class_name == "Socket"
+                && is_dgram_socket_method_name(property_name))
+        || (matches!(module_name, "inspector" | "inspector/promises")
+                && class_name == "Session"
+                && matches!(
+                    property_name,
+                    "connect" | "connectToMainThread" | "disconnect" | "post" | "on" | "once"
+                ))
+        // These families are ordinary payload objects. A bare
+        // member read resolves their prototype, including getters;
+        // method values must not invoke a zero-argument FFI call.
+        || (module_name == "net"
+                && matches!(
+                    class_name,
+                    "Socket" | "Server" | "BlockList" | "SocketAddress"
+                ))
+        // `net.Socket` / `net.Server` method reads are callable
+        // values. The call form still lowers through the native
+        // method table; only bare reads use property dispatch.
+        || (module_name == "net"
+                && ((class_name == "Socket" && is_net_socket_method_name(property_name))
+                    || (class_name == "Server" && is_net_server_method_name(property_name))))
+        // A bare Fetch Headers method read (`headers.entries`) is a
+        // function value, not a zero-arg native call. The call form
+        // (`headers.entries()`) is handled by expr_call lowering.
+        || (module_name == "Headers" && is_headers_method_name(property_name))
+        // #3157: `new MessageChannel()` returns a real heap object
+        // `{ port1, port2 }`. Reading `chan.port1` must be a plain
+        // object field load (returning the port object, whose
+        // methods are closure-valued fields) — NOT a zero-arg
+        // native getter, which would discard the same-process
+        // paired-port delivery. The port objects themselves are not
+        // registered native instances, so `port.postMessage(...)` /
+        // `port.on(...)` already lower as ordinary object-method
+        // calls (invoking the bound closures). parentPort stays on
+        // the native-receiver dispatch path (it's a singleton
+        // handle, not a real object).
+        || (module_name == "worker_threads"
+                && class_name == "MessageChannel"
+                && matches!(property_name, "port1" | "port2"))
+        // `Worker` exposes data properties (`threadName`,
+        // `resourceLimits`) and method-valued properties (`ref`,
+        // `terminate`, ...). Bare reads must return those object
+        // fields; only call expressions should dispatch through
+        // the native method table.
+        || (module_name == "worker_threads"
+                && class_name == "Worker"
+                && is_worker_instance_value_property(property_name))
+        // The methods of a Web stream; its getters stay native.
+        || (matches!(
+                module_name,
+                "readable_stream"
+                    | "writable_stream"
+                    | "transform_stream"
+                    | "readable_stream_reader"
+                    | "writable_stream_writer"
+            ) && !matches!(
+                property_name,
+                "locked"
+                    | "desiredSize"
+                    | "closed"
+                    | "ready"
+                    | "readable"
+                    | "writable"
+                    | "byobRequest"
+            ))
+        || (matches!(module_name, "http" | "https")
+                && class_name == "ClientRequest"
+                && is_http_client_request_method_name(property_name))
+        || (module_name == "http"
+                && class_name == "IncomingMessage"
+                && is_http_incoming_message_method_name(property_name))
+        || (matches!(module_name, "http" | "https")
+                && class_name == "IncomingMessage"
+                && is_http_incoming_message_runtime_property_name(property_name))
+        || (matches!(module_name, "http" | "https")
+                && class_name == "ServerResponse"
+                && is_http_server_response_method_name(property_name))
+        || (matches!(module_name, "http" | "https")
+                && class_name == "ServerResponse"
+                && is_http_server_response_runtime_property_name(property_name))
+}
+
 fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Result<Expr> {
     // #3896: capture-and-clear the call-callee marker so it applies only to THIS
     // member (the immediate callee), not to nested member-object reads lowered
@@ -1213,244 +1368,17 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                     property: property_name,
                 });
             }
-            // Issue #562: stream subclass instances (e.g.
-            // `class W extends WritableStream`) carry the bare-stream
-            // module/class tag for inherited-method dispatch
-            // (`w.pipeTo(...)` / `w.getWriter()`), but they ALSO
-            // declare their own fields (`w.seenLengths` / `w.config`).
-            // Without this gate, every plain field read would route
-            // through the NativeMethodCall arm in `lower_call.rs`,
-            // miss the streams' known-method match, fall through to
-            // the receiver-less zero-sentinel, and read as 0. Only
-            // route to NativeMethodCall when the property name is a
-            // known stream API method/property — let everything else
-            // fall through to regular object property access.
-            if matches!(
-                module_name.as_str(),
-                "readable_stream"
-                    | "writable_stream"
-                    | "transform_stream"
-                    | "readable_stream_reader"
-                    | "writable_stream_writer"
-            ) && !is_stream_api_member(&module_name, &property_name)
-            {
-                // Issue #562 + #wall (debug `_.colors`): a Web-Streams
-                // instance / subclass carries the bare-stream tag for
-                // inherited-method dispatch but ALSO holds user-declared
-                // own fields (`w.seenLengths`, `x.colors = [...]`). A bare
-                // read of any name that is NOT a known Web-Streams API
-                // method/getter must be a plain own-property GET — NOT the
-                // 0-arg NativeMethodCall fallback (which would *invoke* the
-                // stored value). The matching write lowers to a generic
-                // PropertySet that the runtime routes to the per-handle
-                // expando side-table (`object/handle_expando.rs`), so the
-                // value persists and reads back. Real stream methods/getters
-                // (handled by `is_stream_api_member` above) keep dispatching.
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: crate::lower::member_token(member),
-                    object: Box::new(object_expr),
-                    property: property_name,
-                });
-            } else if module_name == "fetch" && !is_fetch_response_getter_name(&property_name) {
-                // Same heap-object rule for fetch `Response` instances: an
-                // arbitrary property read that is not a known Response data
-                // getter (`status`/`ok`/`headers`/…) must be a plain
-                // own-property GET, not an invoking 0-arg native call. Body
-                // methods (`res.json()`/`res.text()`/`res.clone()`) come in
-                // via the call path and keep dispatching.
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: crate::lower::member_token(member),
-                    object: Box::new(object_expr),
-                    property: property_name,
-                });
-            } else if matches!(module_name.as_str(), "util" | "sys")
-                && matches!(class_name.as_str(), "MIMEType" | "MIMEParams")
-            {
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: crate::lower::member_token(member),
-                    object: Box::new(object_expr),
-                    property: property_name,
-                });
-            } else if module_name == "url"
-                && class_name == "URLPattern"
-                && is_url_pattern_data_property(&property_name)
-            {
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: crate::lower::member_token(member),
-                    object: Box::new(object_expr),
-                    property: property_name,
-                });
-            } else if is_worker_messaging_heap_object(&module_name, &class_name) {
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: crate::lower::member_token(member),
-                    object: Box::new(object_expr),
-                    property: property_name,
-                });
-            } else if matches!(module_name.as_str(), "stream" | "node:stream")
-                && is_classic_stream_method_name(&property_name)
-            {
-                // Classic Node streams materialize core stream and
-                // EventEmitter methods as closure-valued fields on the
-                // stream object. A bare method read (`r.read`, `r.on`)
-                // must return that callable value, not invoke the native
-                // receiver method with no args.
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: crate::lower::member_token(member),
-                    object: Box::new(object_expr),
-                    property: property_name,
-                });
-            } else if matches!(module_name.as_str(), "stream" | "node:stream")
-                && !is_classic_stream_getter_name(&property_name)
-            {
-                // #wall (debug `_.colors`): a classic Node stream instance
-                // is a heap object that also carries user-assigned OWN
-                // properties (`_.colors = [...]`, library bookkeeping fields,
-                // etc.). A bare read of any name that is NOT a known stream
-                // method (handled by the arm above) and NOT a known stream
-                // property getter (the allowlist below) must be a plain
-                // own-property GET — NOT the 0-arg NativeMethodCall fallback,
-                // which lowers to `js_native_call_method_nullsafe(inst,
-                // "<name>", 0 args)` and *invokes* the stored value
-                // (`_.colors` is an array → `TypeError: value is not a
-                // function`). Node just returns the property. The matching
-                // write (`_.colors = v`) already lowers to a generic
-                // PropertySet on the heap object, so the value persists and
-                // reads back. Known getters (`destroyed`, `readableLength`,
-                // …) still keep the NativeMethodCall fallback below so the
-                // codegen NativeModSig table dispatches them to their FFI.
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: crate::lower::member_token(member),
-                    object: Box::new(object_expr),
-                    property: property_name,
-                });
-            } else if module_name == "net"
-                && matches!(class_name.as_str(), "Socket" | "Stream")
-                && is_net_socket_method_name(&property_name)
-            {
-                // `new net.Socket().write` / `net.Stream().destroy` are
-                // method-value reads, not zero-arg native calls. Keep the
-                // PropertyGet shape so runtime handle-property dispatch
-                // can bind a callable to the socket handle.
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: crate::lower::member_token(member),
-                    object: Box::new(object_expr),
-                    property: property_name,
-                });
-            } else if module_name == "console"
-                && class_name == "Console"
-                && is_console_instance_method_name(&property_name)
-            {
-                // `new Console(...).log` is a method value read, not a
-                // zero-arg native getter. The call form still lowers
-                // through NativeMethodCall; bare reads stay as PropertyGet
-                // so runtime lookup can return a bound callable.
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: crate::lower::member_token(member),
-                    object: Box::new(object_expr),
-                    property: property_name,
-                });
-            } else if class_name == "AsyncLocalStorage"
-                && matches!(
-                    property_name.as_str(),
-                    "run" | "getStore" | "enterWith" | "exit" | "disable"
-                )
-            {
-                // `als.getStore` / `als.run` etc. are method-VALUE reads,
-                // not zero-arg native calls. A bare read (`const { getStore
-                // } = als`, `const gs = als.getStore`, `typeof als.getStore`
-                // — Next.js' cacheComponents / patch-fetch async-storage
-                // setup) must return the callable BOUND METHOD, not invoke
-                // `getStore()` with no args (which returns the store →
-                // undefined → `TypeError: getStore is not a function` at
-                // server startup, before `✓ Ready`). Keep PropertyGet so the
-                // runtime handle-property dispatch
-                // (`dispatch_async_local_storage_property`) binds the method;
-                // the call form `als.getStore()` still dispatches via the
-                // runtime handle method dispatch. Mirrors the EventEmitter /
-                // Console / net.Socket method-value-read arms above.
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: crate::lower::member_token(member),
-                    object: Box::new(object_expr),
-                    property: property_name,
-                });
-            } else if matches!(module_name.as_str(), "http" | "https")
+            if matches!(module_name.as_str(), "http" | "https")
                 && class_name == "Agent"
                 && property_name == "close"
             {
                 return Ok(Expr::Undefined);
-            } else if matches!(module_name.as_str(), "http" | "https")
-                && class_name == "Agent"
-                && matches!(
-                    property_name.as_str(),
-                    "keepSocketAlive" | "reuseSocket" | "getName" | "destroy"
-                )
-            {
-                // A bare read of an Agent method (`typeof a.getName`)
-                // should produce a callable bound-method value, not invoke
-                // the native method with zero arguments.
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: crate::lower::member_token(member),
-                    object: Box::new(object_expr),
-                    property: property_name,
-                });
-            } else if matches!(module_name.as_str(), "dns" | "dns/promises")
-                && class_name == "Resolver"
-                && is_dns_resolver_method_name(&property_name)
-            {
-                // `dns.Resolver`/`dns/promises.Resolver` instances expose
-                // callable method-valued fields. A bare method read
-                // (`typeof r.resolve4`) returns that closure rather than
-                // invoking the receiver stub as a 0-arg getter.
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: crate::lower::member_token(member),
-                    object: Box::new(object_expr),
-                    property: property_name,
-                });
-            } else if module_name == "dgram"
-                && class_name == "Socket"
-                && is_dgram_socket_method_name(&property_name)
-            {
-                // `dgram.createSocket()` returns a socket-shaped stub
-                // object whose methods are callable fields. A bare method
-                // read (`typeof s.close`) should observe that closure
-                // instead of invoking the receiver stub as a getter.
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: crate::lower::member_token(member),
-                    object: Box::new(object_expr),
-                    property: property_name,
-                });
-            } else if matches!(module_name.as_str(), "inspector" | "inspector/promises")
-                && class_name == "Session"
-                && matches!(
-                    property_name.as_str(),
-                    "connect" | "connectToMainThread" | "disconnect" | "post" | "on" | "once"
-                )
+            }
+            // A bare read gives the property the value holds, and only the names of
+            // `is_native_dispatch_member` run a native getter: a value that this lowering
+            // took for a native instance keeps its own properties (`debug`'s `_.colors`).
+            if !is_native_dispatch_member(&module_name, &class_name, &property_name)
+                || reads_own_property(&module_name, &class_name, &property_name)
             {
                 let object_expr = lower_expr(ctx, &member.obj)?;
                 return Ok(Expr::PropertyGet {
@@ -1459,204 +1387,20 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                     object: Box::new(object_expr),
                     property: property_name,
                 });
-            } else if module_name == "net"
-                && matches!(
-                    class_name.as_str(),
-                    "Socket" | "Server" | "BlockList" | "SocketAddress"
-                )
-            {
-                // These families are ordinary payload objects. A bare
-                // member read resolves their prototype, including getters;
-                // method values must not invoke a zero-argument FFI call.
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: crate::lower::member_token(member),
-                    object: Box::new(object_expr),
-                    property: property_name,
-                });
-            } else if module_name == "net"
-                && ((class_name == "Socket" && is_net_socket_method_name(&property_name))
-                    || (class_name == "Server" && is_net_server_method_name(&property_name)))
-            {
-                // `net.Socket` / `net.Server` method reads are callable
-                // values. The call form still lowers through the native
-                // method table; only bare reads use property dispatch.
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: crate::lower::member_token(member),
-                    object: Box::new(object_expr),
-                    property: property_name,
-                });
-            } else if module_name == "Headers" && is_headers_method_name(&property_name) {
-                // A bare Fetch Headers method read (`headers.entries`) is a
-                // function value, not a zero-arg native call. The call form
-                // (`headers.entries()`) is handled by expr_call lowering.
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: crate::lower::member_token(member),
-                    object: Box::new(object_expr),
-                    property: property_name,
-                });
-            } else if module_name == "worker_threads"
-                && class_name == "MessageChannel"
-                && matches!(property_name.as_str(), "port1" | "port2")
-            {
-                // #3157: `new MessageChannel()` returns a real heap object
-                // `{ port1, port2 }`. Reading `chan.port1` must be a plain
-                // object field load (returning the port object, whose
-                // methods are closure-valued fields) — NOT a zero-arg
-                // native getter, which would discard the same-process
-                // paired-port delivery. The port objects themselves are not
-                // registered native instances, so `port.postMessage(...)` /
-                // `port.on(...)` already lower as ordinary object-method
-                // calls (invoking the bound closures). parentPort stays on
-                // the native-receiver dispatch path (it's a singleton
-                // handle, not a real object).
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: crate::lower::member_token(member),
-                    object: Box::new(object_expr),
-                    property: property_name,
-                });
-            } else if module_name == "worker_threads"
-                && class_name == "Worker"
-                && is_worker_instance_value_property(&property_name)
-            {
-                // `Worker` exposes data properties (`threadName`,
-                // `resourceLimits`) and method-valued properties (`ref`,
-                // `terminate`, ...). Bare reads must return those object
-                // fields; only call expressions should dispatch through
-                // the native method table.
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: crate::lower::member_token(member),
-                    object: Box::new(object_expr),
-                    property: property_name,
-                });
-            } else if matches!(
-                module_name.as_str(),
-                "readable_stream"
-                    | "writable_stream"
-                    | "transform_stream"
-                    | "readable_stream_reader"
-                    | "writable_stream_writer"
-            ) && !matches!(
-                property_name.as_str(),
-                // Getter properties keep the 0-arg NativeMethodCall below
-                // (they really are getters); everything else here is a
-                // callable method.
-                "locked"
-                    | "desiredSize"
-                    | "closed"
-                    | "ready"
-                    | "readable"
-                    | "writable"
-                    | "byobRequest"
-            ) {
-                // #1642: a value-read of a Web Streams *method* (not a
-                // getter) must yield a callable bound-method reference, not
-                // a 0-arg getter call. `lower_member` is reached only for
-                // value-reads (the call form `rs.getReader()` is handled by
-                // `expr_call::lower_call`), so emit a plain `PropertyGet`;
-                // the codegen binds it via `js_class_method_bind` so
-                // `typeof rs.getReader === "function"` and `const f =
-                // rs.getReader; f()` both work.
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: crate::lower::member_token(member),
-                    object: Box::new(object_expr),
-                    property: property_name,
-                });
-            } else if matches!(module_name.as_str(), "http" | "https")
-                && class_name == "ClientRequest"
-                && is_http_client_request_method_name(&property_name)
-            {
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: crate::lower::member_token(member),
-                    object: Box::new(object_expr),
-                    property: property_name,
-                });
-            } else if module_name == "http"
-                && class_name == "IncomingMessage"
-                && is_http_incoming_message_method_name(&property_name)
-            {
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: crate::lower::member_token(member),
-                    object: Box::new(object_expr),
-                    property: property_name,
-                });
-            } else if matches!(module_name.as_str(), "http" | "https")
-                && class_name == "IncomingMessage"
-                && is_http_incoming_message_runtime_property_name(&property_name)
-            {
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: crate::lower::member_token(member),
-                    object: Box::new(object_expr),
-                    property: property_name,
-                });
-            } else if matches!(module_name.as_str(), "http" | "https")
-                && class_name == "ServerResponse"
-                && is_http_server_response_method_name(&property_name)
-            {
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: crate::lower::member_token(member),
-                    object: Box::new(object_expr),
-                    property: property_name,
-                });
-            } else if matches!(module_name.as_str(), "http" | "https")
-                && class_name == "ServerResponse"
-                && is_http_server_response_runtime_property_name(&property_name)
-            {
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: crate::lower::member_token(member),
-                    object: Box::new(object_expr),
-                    property: property_name,
-                });
-            } else if is_native_dispatch_member(&module_name, &class_name, &property_name) {
-                // #wall (debug `_.colors` / `_.init`): INVERTED DEFAULT.
-                // A bare native-instance member READ defaults to a
-                // plain `PropertyGet` (the final `else` below). It only
-                // reaches this INVOKING `NativeMethodCall { args: [] }`
-                // dispatch path when the property is a *known* native
-                // method/getter that must dispatch through the codegen
-                // NATIVE_MODULE_TABLE / per-class FFI
-                // (`is_native_dispatch_member`). A catch-all `else` here would lower every non-method
-                // property read of a value the HIR mis-tagged native under a module NOT covered by the
-                // per-module arms above (the bundled `debug` package's `createDebug` value) to a 0-arg
-                // native call that *invoked* the stored value: `_.colors` (an array) →
-                // `value is not a function`; `_.init` (a function) called with 0 args → `Cannot set
-                // properties of null`. Real native method calls `x.method(args)` arrive via the
-                // call-expression path (local_natives.rs / lower_call),
-                // NOT this bare-read block, so they are unaffected.
-                //
-                // Issue #577 — `req.method` / `res.statusCode` etc.
-                // get rewritten to `__get_<name>` so the property
-                // read dispatches through NATIVE_MODULE_TABLE entries
-                // with class_filter = Some("IncomingMessage" |
-                // "ServerResponse"). Mapping table is the set of
-                // properties exposed via per-class FFI getters in
-                // perry-ext-http. Anything not in the set
-                // falls back to the existing bare-method-name
-                // dispatch (covers `request.headers` on fastify
-                // and similar).
-                let property_name = if matches!(module_name.as_str(), "http" | "https") {
-                    match (class_name.as_str(), property_name.as_str()) {
+            }
+
+            // Issue #577 — `req.method` / `res.statusCode` etc.
+            // get rewritten to `__get_<name>` so the property
+            // read dispatches through NATIVE_MODULE_TABLE entries
+            // with class_filter = Some("IncomingMessage" |
+            // "ServerResponse"). Mapping table is the set of
+            // properties exposed via per-class FFI getters in
+            // perry-ext-http. Anything not in the set
+            // falls back to the existing bare-method-name
+            // dispatch (covers `request.headers` on fastify
+            // and similar).
+            let property_name = if matches!(module_name.as_str(), "http" | "https") {
+                match (class_name.as_str(), property_name.as_str()) {
                             ("ClientRequest", "method")
                             | ("ClientRequest", "protocol")
                             | ("ClientRequest", "host")
@@ -1699,47 +1443,26 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                             }
                             _ => property_name,
                         }
-                } else {
-                    property_name
-                };
-                let class_filter =
-                    if matches!(module_name.as_str(), "http" | "https" | "events" | "net") {
-                        Some(class_name.clone())
-                    } else {
-                        None
-                    };
-                // For properties that map to FFI functions, generate a NativeMethodCall
-                // with no args (property getter)
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::NativeMethodCall {
-                    byte_offset: crate::lower::member_token(member),
-                    module: module_name,
-                    class_name: class_filter,
-                    object: Some(Box::new(object_expr)),
-                    method: property_name,
-                    args: Vec::new(),
-                });
             } else {
-                // INVERTED DEFAULT (#wall debug `_.colors` / `_.init`): a
-                // bare native-instance member read that is NOT a known
-                // native dispatch member is a plain own-property GET — it
-                // READS the stored value instead of INVOKING it as a 0-arg
-                // native method call. This is what makes a value the HIR
-                // mis-tagged native under an uncovered module (the bundled
-                // `debug` package's `createDebug`) read `_.colors` / `_.init`
-                // as ordinary properties (Node's behaviour) rather than
-                // calling them. Writes to native handles already lower to a
-                // generic PropertySet routed through the per-handle expando
-                // side-table (`object/handle_expando.rs`), so the value
-                // persists and reads back here.
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: crate::lower::member_token(member),
-                    object: Box::new(object_expr),
-                    property: property_name,
-                });
-            }
+                property_name
+            };
+            let class_filter =
+                if matches!(module_name.as_str(), "http" | "https" | "events" | "net") {
+                    Some(class_name.clone())
+                } else {
+                    None
+                };
+            // For properties that map to FFI functions, generate a NativeMethodCall
+            // with no args (property getter)
+            let object_expr = lower_expr(ctx, &member.obj)?;
+            return Ok(Expr::NativeMethodCall {
+                byte_offset: crate::lower::member_token(member),
+                module: module_name,
+                class_name: class_filter,
+                object: Some(Box::new(object_expr)),
+                method: property_name,
+                args: Vec::new(),
+            });
         }
     }
 

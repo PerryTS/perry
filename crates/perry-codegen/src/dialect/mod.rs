@@ -134,6 +134,8 @@ impl<'ctx, 'm> FnStream<'ctx, 'm> {
     }
 }
 
+type PendingPhi<'ctx> = (PhiValue<'ctx>, BasicTypeEnum<'ctx>, Vec<(String, String)>);
+
 struct FnReader<'ctx, 'm> {
     ctx: &'ctx Context,
     module: &'m Module<'ctx>,
@@ -147,7 +149,7 @@ struct FnReader<'ctx, 'm> {
     vals: HashMap<String, BasicValueEnum<'ctx>>,
     /// Phi incomings deferred until every register is defined
     /// (loop-carried values are forward references at phi-build time).
-    pending_phis: Vec<(PhiValue<'ctx>, BasicTypeEnum<'ctx>, Vec<(String, String)>)>,
+    pending_phis: Vec<PendingPhi<'ctx>>,
     /// Non-phi forward references (measured in the corpus: the megamorphic
     /// `idispatch.tower` shape uses a register before its defining block
     /// appears in the text). Each unresolved `%reg` use gets a placeholder

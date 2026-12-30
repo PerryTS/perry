@@ -8,6 +8,7 @@
 use super::header::meta_form_alloc_bytes;
 use super::*;
 use crate::codegen_abi::LayoutWord;
+use crate::object::shapes::LayoutFacts;
 use shapes::{SpreadKeys, SpreadNames};
 
 /// A POINTER value carrying an ordinary-band shape is an ObjectHeader (rule
@@ -104,6 +105,8 @@ unsafe fn fields(object: *const ObjectHeader) -> *const u64 {
         .cast()
 }
 
+/// The first store into slot `slot` of the newborn `object`, whose birth
+/// (`born_on`) left it unwritten.
 #[inline]
 unsafe fn copy_value(object: *mut ObjectHeader, slot: usize, bits: u64) {
     let address = fields(object).cast_mut().add(slot);
@@ -114,12 +117,7 @@ unsafe fn copy_value(object: *mut ObjectHeader, slot: usize, bits: u64) {
     }
     if crate::value::is_heap_ref_bits(bits) {
         // Allocate-black and old births still shade/remember their edges.
-        crate::gc::runtime_store_jsvalue_slot_layout_deferred(
-            object as usize,
-            address as usize,
-            slot,
-            bits,
-        );
+        crate::gc::runtime_store_newborn_jsvalue_slot(object as usize, address as usize, bits);
     } else {
         // GC_STORE_AUDIT(INIT): pointer-free value in fresh object storage.
         address.write(bits);
@@ -223,6 +221,9 @@ fn birth_width(count: u32, tail: u32) -> usize {
 /// The object literal `{ prefix, ...source, tail keys }` up to and with the
 /// spread. `prefix` is the object of the keys before it, or undefined; `tail`
 /// is the number of literal keys after it.
+///
+/// # Safety
+/// `prefix` and `source` must be live JavaScript values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_spread_fresh(prefix: f64, source: f64, tail: u32) -> f64 {
     let keys = SpreadKeys::room_for(tail);
@@ -1167,12 +1168,14 @@ unsafe fn clone_table(source: &Copied, table: *const overflow::Table, tail: u32)
 unsafe fn intern_result(keys: ObjectKeys, rep: u64, tail: u32) -> u32 {
     shapes::publish_shape_result(shapes::shape_descriptor_intern_with_rep(
         keys,
-        keys.count(),
-        keys.count().saturating_add(tail),
-        0,
-        shapes::ShapeObjectKind::Ordinary,
-        0,
-        shapes::PROTO_ID_DEFAULT,
+        LayoutFacts {
+            logical_key_count: keys.count(),
+            live_inline_slot_count: keys.count().saturating_add(tail),
+            semantic_generation: 0,
+            object_kind: shapes::ShapeObjectKind::Ordinary,
+            hole_count: 0,
+            proto_id: shapes::PROTO_ID_DEFAULT,
+        },
         0,
         rep,
         &[],

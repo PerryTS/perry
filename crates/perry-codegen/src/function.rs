@@ -248,6 +248,8 @@ pub struct LlFunction {
     /// this function clears the ones its own `try` body entered: a throw
     /// skips the record's release (`stmt::try_stmt::lower_try`).
     pub(crate) record_payload_homes: Vec<String>,
+    /// The array walks lowered so far (`stmt::walk_end`).
+    pub(crate) walks: crate::stmt::walk_end::Walks,
     /// The function's one buffer of staged `double` values (register, the
     /// largest count requested). See [`LlFunction::acquire_staging_values`].
     staging_values: Option<(String, usize)>,
@@ -473,6 +475,7 @@ impl LlFunction {
             fp_flags,
             entry_allocas: Vec::new(),
             record_payload_homes: Vec::new(),
+            walks: Default::default(),
             staging_values: None,
             staging_values_held: false,
             entry_post_init_setup: Vec::new(),

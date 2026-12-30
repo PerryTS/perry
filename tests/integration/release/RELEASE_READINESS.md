@@ -81,8 +81,8 @@ bash ./scripts/release/release_sweep.sh
 **Useful flags:**
 - `--tier=N` or `--tier=N,M,P` — run only specified tiers
 - `--skip=N` — run everything except listed tiers
-- `--gate-0.6.0` — exit non-zero unless every tier PASSes
-- `--allow-skip=<ids>` — under `--gate-0.6.0`, permit specific tier SKIPs
+- `--gate` — exit non-zero unless every tier PASSes
+- `--allow-skip=<ids>` — under `--gate`, permit specific tier SKIPs
 
 Output lands in `target/release-sweep/<YYYYMMDD-HHMMSS>/`:
 ```
@@ -233,7 +233,7 @@ chat. Format:
 - ...
 
 ### Suggested gate command
-./scripts/release/release_sweep.sh --gate-0.6.0 --allow-skip=<ids>
+./scripts/release/release_sweep.sh --gate --allow-skip=<ids>
   (because tier <id> is intentionally not reachable on this host)
 
 ### Recommended next moves
@@ -273,12 +273,11 @@ Once the sweep produces:
 - All SKIPs covered by `--allow-skip` (host gates / unreachable
   toolchains)
 
-Run with `--gate-0.6.0`. If it prints `release_sweep: --gate-0.6.0 →
+Run with `--gate`. If it prints `release_sweep: --gate →
 GREEN`, the human can bump:
 
 ```
-[workspace.package]
-version = "0.6.0"
+scripts/release/set_version.sh <version>
 ```
 
 That's their call, not yours. End-of-turn summary should be one or two

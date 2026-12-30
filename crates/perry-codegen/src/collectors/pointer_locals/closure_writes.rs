@@ -193,7 +193,7 @@ impl<'hir> ClosureWrites<'hir> {
                 writes
                     .entry(*id)
                     .or_default()
-                    .push(LocalWrite::Expr((**rhs).clone()));
+                    .push(LocalWrite::Expr(rhs.clone()));
                 self.collect_expr_writes(rhs, writes);
             }
             Expr::Update { id, .. } => {

@@ -12,6 +12,8 @@ use super::perex_replace_storage::{List, Units, boxed, call_values, length, text
 use super::perex_runtime::{self as host, CaptureMode, EngineError};
 use super::perex_strings::SpanCopies;
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
+use crate::regex::perex_runtime::Limits;
+use crate::regex::perex_runtime::SearchLimits;
 use crate::value::{TAG_NULL, TAG_UNDEFINED, js_nanbox_pointer};
 use perex::Budget;
 use perex::binding::{BoundProgram, BoundSubject, SubjectError};
@@ -117,8 +119,7 @@ fn forward_split(
     forward: &BoundProgram<GcProgram<'_>>,
     lim: usize,
     unicode: bool,
-    budget: &mut Budget,
-    memory: &MemoryBudget,
+    Limits { budget, memory }: Limits<'_, '_>,
 ) -> Result<f64, EngineError> {
     let mut output = List::new(scope)?;
     let mut units = Units::new(bound)?;
@@ -157,9 +158,11 @@ fn forward_split(
             q,
             near,
             mode,
-            budget,
-            memory,
-            api::QUANTUM,
+            SearchLimits {
+                budget,
+                memory,
+                quantum: api::QUANTUM,
+            },
             &mut host::poll,
         )?;
         // The automaton answers without a position; keep the last one.
@@ -280,8 +283,10 @@ fn canonical_split(
         &forward,
         lim,
         unicode,
-        &mut budget,
-        &memory,
+        Limits {
+            budget: &mut budget,
+            memory: &memory,
+        },
     )
     .map(Some)
 }
@@ -355,8 +360,10 @@ pub(crate) fn regexp_owned(
             &splitter,
             &input,
             true,
-            &mut budget,
-            &memory,
+            Limits {
+                budget: &mut budget,
+                memory: &memory,
+            },
             &mut host::poll,
             None,
             owner.as_ref(),
@@ -377,8 +384,10 @@ pub(crate) fn regexp_owned(
             &forward,
             lim,
             unicode,
-            &mut budget,
-            &memory,
+            Limits {
+                budget: &mut budget,
+                memory: &memory,
+            },
         );
     }
     let mut units = Units::new(&bound)?;
@@ -391,8 +400,10 @@ pub(crate) fn regexp_owned(
             &splitter,
             &input,
             true,
-            &mut budget,
-            &memory,
+            Limits {
+                budget: &mut budget,
+                memory: &memory,
+            },
             &mut host::poll,
             Some(&reuse),
             owner.as_ref(),

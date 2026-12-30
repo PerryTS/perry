@@ -24,6 +24,7 @@ use crate::value::JSValue;
 use received::{
     format_received_number, is_numeric, throw_range_error_named, throw_type_error_with_code,
 };
+use std::cmp::Ordering;
 
 /// `Number.MIN_SAFE_INTEGER` / `Number.MAX_SAFE_INTEGER` — the default
 /// bounds of node's `validateInteger`.
@@ -180,8 +181,8 @@ pub fn validate_number(value: f64, name: &str, min: Option<f64>, max: Option<f64
         throw_invalid_arg_type(name, "of type number", value);
     }
     let n = number_value(value);
-    let below = min.is_some_and(|m| !(n >= m));
-    let above = max.is_some_and(|m| !(n <= m));
+    let below = min.is_some_and(|m| n.partial_cmp(&m).is_none_or(Ordering::is_lt));
+    let above = max.is_some_and(|m| n.partial_cmp(&m).is_none_or(Ordering::is_gt));
     if below || above {
         let range = match (min, max) {
             (Some(lo), Some(hi)) => format!(

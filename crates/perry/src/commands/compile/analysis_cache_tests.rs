@@ -83,11 +83,99 @@ fn the_same_program_takes_the_same_facts_over() {
     }
 }
 
+/// The text of the body each call of a prototype function runs, by key.
+fn called(build: &Build, facts: &ProgramFacts) -> Vec<(String, Option<String>)> {
+    let mut calls = Vec::new();
+    for site in facts.sites.iter().filter(|s| s.is_call && s.key != "log") {
+        let body = site.proto_body.as_ref().map(|b| {
+            let path = &facts.module_paths[b.module as usize];
+            let (_, text) = build.files.iter().find(|(p, _)| p == path).expect("module");
+            let ast = perry_parser::parse_typescript(text, path).expect("parse");
+            let hir = perry_hir::lower_module(&ast, path, path).expect("lower");
+            let mut found = Vec::new();
+            perry_hir::tdz_check::for_each_module_expr(&hir, &mut |e| {
+                if let perry_hir::Expr::Closure { func_id, body, .. } = e
+                    && *func_id == b.func_id
+                    && let [perry_hir::Stmt::Return(Some(perry_hir::Expr::String(text)), ..)] =
+                        &body[..]
+                {
+                    found.push(text.clone());
+                }
+            });
+            assert_eq!(found.len(), 1, "one body {}", b.func_id);
+            found.remove(0)
+        });
+        calls.push((site.key.clone(), body));
+    }
+    calls.sort();
+    calls
+}
+
+/// R-PROTO-CALL names a body by its number: a result taken over names the body
+/// of this program, and an edit that renumbers the bodies has its own result.
+#[test]
+fn a_prototype_call_taken_over_runs_the_body_of_this_program() {
+    const ONE: &str = "P.prototype.one = function () { return 'one'; };\n";
+    const TWO: &str = "P.prototype.two = function () { return 'two'; };\n";
+    let program = |stores: &str, dep: &str| {
+        let mut build = Build::new();
+        build.files[0].1 = format!(
+            "import {{ twice }} from './dep';\nfunction P() {{}}\n{stores}\
+             console.log(twice(1), new P().one(), new P().two());\n"
+        );
+        build.files[1].1 = dep.into();
+        build
+    };
+    let both = format!("{ONE}{TWO}");
+    let zero = "P.prototype.zero = function () { return 'zero'; };\n";
+    let more = format!("const f = [() => 'x', () => 'y'];\n{DEP}console.log(f.length);\n");
+    let dir = tempfile::tempdir().unwrap();
+    let edits = [
+        (
+            "the program",
+            program(&both, DEP),
+            [Some("one"), Some("two")],
+        ),
+        (
+            "another body",
+            program(&both.replace("'one'", "'ONE'"), DEP),
+            [Some("ONE"), Some("two")],
+        ),
+        (
+            "a method before",
+            program(&format!("{zero}{both}"), DEP),
+            [Some("one"), Some("two")],
+        ),
+        ("a store less", program(ONE, DEP), [Some("one"), None]),
+        (
+            "bodies in another module",
+            program(&both, &more),
+            [Some("one"), Some("two")],
+        ),
+    ];
+    for (what, build, want) in &edits {
+        let (first, reused) = build.run(dir.path());
+        assert!(!reused, "{what}");
+        let (second, reused) = build.run(dir.path());
+        assert!(reused, "{what}, again");
+        let cold = build.run(tempfile::tempdir().unwrap().path()).0;
+        assert_eq!(second.to_bytes(), cold.to_bytes(), "{what}");
+        let want = ["one", "two"].into_iter().zip(want);
+        let want: Vec<_> = want
+            .map(|(key, body)| (key.to_owned(), body.map(str::to_owned)))
+            .collect();
+        for facts in [&first, &second] {
+            assert_eq!(called(build, facts), want, "{what}");
+        }
+    }
+}
+
 #[test]
 fn every_change_of_an_input_analyses_again() {
     let dir = tempfile::tempdir().unwrap();
     Build::new().run(dir.path());
-    let changes: [(&str, fn(&mut Build)); 9] = [
+    type Change = (&'static str, fn(&mut Build));
+    let changes: [Change; 9] = [
         ("one line", |b| {
             b.files[0].1 = MAIN.replace("new Box(2)", "new Box(3)")
         }),

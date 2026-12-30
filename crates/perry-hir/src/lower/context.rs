@@ -262,8 +262,7 @@ impl LoweringContext {
     /// registered under a scope-local key (`class_renames`), else the one
     /// registered as `name`.
     pub(crate) fn lookup_class(&self, name: &str) -> Option<ClassId> {
-        self.class_renames
-            .get(name)
+        self.class_rename(name)
             .and_then(|(key, _)| self.classes_index.get(key))
             .or_else(|| self.classes_index.get(name))
             .map(|&idx| self.classes[idx].1)
@@ -287,19 +286,28 @@ impl LoweringContext {
             // from a closure lowered before the declaration.
             return self.assigned_bindings.module.contains(name)
                 && self.module_class_decl_names.contains(name)
-                && !self.class_renames.contains_key(name);
+                && self.class_rename(name).is_none();
         }
-        !self.class_renames.contains_key(name)
+        self.class_rename(name).is_none()
             || self
                 .per_evaluation_class_decls
                 .contains(&self.resolve_class_name(name))
     }
 
+    /// The `class_renames` entry in force for `name`. A class body's entry for the
+    /// class's own name ends where a nearer local takes the name
+    /// (`class C { m() { const C = Other; class D extends C {} } }`).
+    fn class_rename(&self, name: &str) -> Option<&(String, u32)> {
+        self.class_renames.get(name).filter(|(key, _)| {
+            self.nearest_class_inner_binding(name)
+                .is_none_or(|(class, shadowed)| !shadowed || class != Some(key.as_str()))
+        })
+    }
+
     /// Apply any active scope-local class-name alias (see `class_renames`).
     /// Identity for non-aliased names, so non-colliding classes are unaffected.
     pub(crate) fn resolve_class_name(&self, name: &str) -> String {
-        self.class_renames
-            .get(name)
+        self.class_rename(name)
             .map(|(registration_key, _)| registration_key.clone())
             .unwrap_or_else(|| name.to_string())
     }
@@ -635,6 +643,14 @@ impl LoweringContext {
     /// innermost class (current, then enclosing) whose own name is `name`,
     /// unless a local declared inside that class scope shadows it.
     pub(crate) fn resolve_class_inner_binding(&self, name: &str) -> Option<String> {
+        self.nearest_class_inner_binding(name)
+            .filter(|(_, shadowed)| !shadowed)
+            .and_then(|(class, _)| class.map(str::to_string))
+    }
+
+    /// The registration key of the innermost class whose own name is `name`, and
+    /// whether a local declared inside that class shadows the name here.
+    fn nearest_class_inner_binding(&self, name: &str) -> Option<(Option<&str>, bool)> {
         let current = (
             self.current_class_inner_name.as_deref(),
             self.current_class.as_deref(),
@@ -652,10 +668,7 @@ impl LoweringContext {
             .local_decl_scope_depth(name)
             .zip(class_depth)
             .is_some_and(|(local_depth, class_depth)| local_depth > class_depth);
-        if shadowed_by_nearer_local {
-            return None;
-        }
-        class.map(str::to_string)
+        Some((class, shadowed_by_nearer_local))
     }
 
     /// Enter a class scope: the class being lowered so far (if it has an inner
@@ -1100,7 +1113,7 @@ impl LoweringContext {
         self.lookup_local(name).is_some()
             || self.lookup_func(name).is_some()
             || self.imported_functions_index.contains_key(name)
-            || self.class_renames.contains_key(name)
+            || self.class_rename(name).is_some()
             || self.lookup_class(name).is_some()
     }
 
@@ -1445,21 +1458,17 @@ impl LoweringContext {
             .map(|(name, _)| name.as_str())
     }
 
-    pub(crate) fn lookup_func_defaults(
-        &self,
-        func_id: FuncId,
-    ) -> Option<(&[Option<Expr>], &[LocalId], Option<usize>, bool)> {
-        self.func_defaults
-            .iter()
-            .find(|(id, _, _, _, _)| *id == func_id)
-            .map(|(_, defaults, param_ids, rest_idx, has_synth_args)| {
-                (
-                    defaults.as_slice(),
-                    param_ids.as_slice(),
-                    *rest_idx,
-                    *has_synth_args,
-                )
-            })
+    pub(crate) fn record_func_defaults(&mut self, func: FuncId, params: &[Param]) {
+        self.func_defaults.push(FuncDefaults {
+            func,
+            defaults: params.iter().map(|p| p.default.clone()).collect(),
+            rest_idx: params.iter().position(|p| p.is_rest),
+            has_synthetic_arguments: params.last().is_some_and(|p| p.arguments_object.is_some()),
+        });
+    }
+
+    pub(crate) fn lookup_func_defaults(&self, func_id: FuncId) -> Option<&FuncDefaults> {
+        self.func_defaults.iter().find(|f| f.func == func_id)
     }
 
     /// True when `name` reads the global `WebSocket` (Perry's native client,
@@ -1576,7 +1585,7 @@ impl LoweringContext {
     /// binding has its own scope, which `module_shadow_stack` tracks.
     fn import_is_shadowed(&self, name: &str) -> bool {
         self.import_declaration_names.contains(name)
-            && (self.class_renames.contains_key(name)
+            && (self.class_rename(name).is_some()
                 || self.resolve_class_inner_binding(name).is_some()
                 || self.lookup_func(name).is_some()
                 || self.lookup_local(name).is_some())

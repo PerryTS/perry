@@ -380,8 +380,8 @@ impl Model {
         }
         // Rule R2: the formatter reads a value only down to the inspect
         // depth limit (`InspectAt`): past the hard cap nothing; an ordinary
-        // object past the limit prints `[Object]` with no read and no hook
-        // lookup; a function's own values are at depth 1; an Error's, a
+        // object past the limit prints `[Object]` with no hook lookup and
+        // no read but that of its `@@toStringTag`; a function's own values are at depth 1; an Error's, a
         // Promise's and a weak collection's are read with no limit check.
         let shown = match proto.inspect_at() {
             None => None,
@@ -395,7 +395,9 @@ impl Model {
                     match self.inspect_shape(t) {
                         InspectShape::Function => at.fn_member(),
                         InspectShape::Unchecked => at.member(),
-                        InspectShape::Ordinary if at.depth > at.limit => return,
+                        InspectShape::Ordinary if at.depth > at.limit => {
+                            return self.implicit_touch(t, reason, Protocol::InspectTag, region);
+                        }
                         InspectShape::Ordinary => at.member(),
                     }
                 };

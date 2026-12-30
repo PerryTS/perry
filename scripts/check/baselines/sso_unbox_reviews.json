@@ -56,7 +56,7 @@
     {
       "path": "crates/perry-runtime/src/string/concat.rs",
       "function": "concat_chain_all_heap_strings_no_collect",
-      "body_sha256": "ea9a9f3860d5306814145d9a5687ae81505d6b270dec0354f40f24e734d5162c",
+      "body_sha256": "9e75e17034522750204b73b73d78f17984f19269a148f69466382acecc21e519",
       "claim": "The admission pass returns None for every non-heap tag before dereferencing; concat_chain_sized continues into the rooted full-coercion path. Re-audited 2026-11-26 (string-length-cap): one check_string_length(total_u16) after the size loop, before the no-collect allocation; every part has already passed the heap-tag admission, no header read or admission check changed.",
       "rule": "mask-cast",
       "support_files": [
@@ -138,7 +138,7 @@
     {
       "path": "crates/perry-runtime/src/string/concat.rs",
       "function": "concat_chain_all_heap_strings_no_collect",
-      "body_sha256": "ea9a9f3860d5306814145d9a5687ae81505d6b270dec0354f40f24e734d5162c",
+      "body_sha256": "9e75e17034522750204b73b73d78f17984f19269a148f69466382acecc21e519",
       "claim": "The admission pass returns None for every non-heap tag before dereferencing; concat_chain_sized continues into the rooted full-coercion path. Re-audited 2026-11-26 (string-length-cap): one check_string_length(total_u16) after the size loop, before the no-collect allocation; every part has already passed the heap-tag admission, no header read or admission check changed.",
       "rule": "heap-tag-only",
       "support_files": [
@@ -165,7 +165,7 @@
       "path": "crates/perry-runtime/src/object/builtin_proto_entries.rs",
       "function": "heap_string",
       "body_sha256": "a8fd69069963b8639646f8746b35e328643436768c35ff45a2060ee30f346b81",
-      "claim": "Returns only an optional heap header. fast_recv explicitly materializes inline receivers; inline operands decline via Option to string_entry/string_by_name, the full native operation.",
+      "claim": "Returns only an optional heap header. fast_recv explicitly materializes inline receivers; read_pair gives an inline ASCII operand a header on the stack for a body that only reads it; other inline operands decline via Option to string_by_name, the full native operation.",
       "rule": "heap-tag-only",
       "support_files": [
         "crates/perry-runtime/src/object/builtin_proto_entries.rs"
@@ -451,8 +451,8 @@
     },
     {
       "path": "crates/perry-runtime/src/string/raw.rs",
-      "function": "native_string_raw",
-      "body_sha256": "4e94415c237a4fc1eef866e07016d960ef18693508a5086f6fa98814eaa22312",
+      "function": "append",
+      "body_sha256": "f0e3c6c7c7645138b2f31c85821b8e7f16c2714cb37a928ca9a8f031dc8e61bf",
       "claim": "Reviewed 2026-12-02 (introduced by 39dceae3b5): the masked value in append is host_string_intrinsics::to_string's result, js_nanbox_string of js_string_coerce's heap StringHeader, never an inline string; it is rooted across the borrow.",
       "rule": "mask-cast",
       "support_files": [
@@ -469,10 +469,10 @@
     }
   ],
   "support_files": {
-    "crates/perry-runtime/src/node_stream_event_emitter.rs": "b09ae55847b48095aac88321c0f17103d160b93ec5130508314bee6bae0bc9dc",
-    "crates/perry-runtime/src/string/concat.rs": "f70dfe411b277b0ed40daddff06412877a6318a3e44b51ae3148d90395a6c6b6",
-    "crates/perry-runtime/src/object/builtin_proto_entries.rs": "0c355f78fcd60b7c25ccc63b24fca50054f3bd89a227fb85a493d2109dadfbf1",
-    "crates/perry-runtime/src/object/property_ops/put_value.rs": "51e0eec1506e4a76107e9162b4679e2d5a85bc1c8fb1300108fb119759eaf7ac",
+    "crates/perry-runtime/src/node_stream_event_emitter.rs": "c0f74ab8fb93c74e5a22d1d6ff4e5bd4cb53cfde5d53c877e1c7274bae7ca369",
+    "crates/perry-runtime/src/string/concat.rs": "a573f27c598431e2f4207c85402aa57b057203cbc300f0094c6d054c096c80a7",
+    "crates/perry-runtime/src/object/builtin_proto_entries.rs": "0d91548e9b7c777557684b7ec3971fc2b0122f5c11756f3e0de4197ba0dd2931",
+    "crates/perry-runtime/src/object/property_ops/put_value.rs": "c569e96c0f4cb6b844c86a94b36dd39d407852eb93ed5d9b33c4c73f53d5d770",
     "crates/perry-runtime/src/array/join.rs": "68f958899daa554a42678614fe16b061f61cbac9788d4dff7c8ffe1d75f444bc",
     "crates/perry-runtime/src/dgram/listeners.rs": "926230bb1d69e31fb51a579930c99cff2df195814584c8d3f91a6a0b39a67a4a",
     "crates/perry-codegen/src/expr/rest_fields.rs": "24091eaad7503a41772c030590e0db04235be4d99aa7ed73969ad934e0cc067c",
@@ -481,6 +481,6 @@
     "crates/perry-runtime/src/object/key_add_edge.rs": "bf72ea3ad60f2ea7d4462eea637b847d0ccd4f43311d8a0375a7332e5739cb8a",
     "crates/perry-runtime/src/object/layout_probe.rs": "a95b6f2737f1338548c0758abbff2feb605f94806ad9ce50cf0ed66667520614",
     "crates/perry-runtime/src/object/layout_probe/write.rs": "5057ebc271413f8282a785563f93c27e7039dba7747f6a1b4eba7fb3440bd9b4",
-    "crates/perry-runtime/src/object/global_this/host_string_intrinsics.rs": "0eb8d37968c66387472f535a625665d58688b74a789202bfbd8cf7d2099e04c0"
+    "crates/perry-runtime/src/object/global_this/host_string_intrinsics.rs": "e7549189d1e195b2c79384cf2989232e7684852b9adb3be5d38a015c3f18616b"
   }
 }

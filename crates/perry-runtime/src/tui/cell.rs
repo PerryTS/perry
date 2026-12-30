@@ -152,8 +152,8 @@ impl Grid {
                 }),
                 width: width as u16,
             };
-            for index in start + 1..start + width {
-                self.back[index] = Cell {
+            for cell in self.back.iter_mut().take(start + width).skip(start + 1) {
+                *cell = Cell {
                     fg,
                     bg,
                     style,

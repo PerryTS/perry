@@ -1888,8 +1888,10 @@ fn object_type_from_entries<F: HirTypeFacts + ?Sized>(
     entries: &[(String, Expr)],
     env: &F,
 ) -> ObjectType {
-    let mut object = ObjectType::default();
-    object.property_order = Some(entries.iter().map(|(name, _)| name.clone()).collect());
+    let mut object = ObjectType {
+        property_order: Some(entries.iter().map(|(name, _)| name.clone()).collect()),
+        ..Default::default()
+    };
     for (name, value) in entries {
         object.properties.insert(
             name.clone(),

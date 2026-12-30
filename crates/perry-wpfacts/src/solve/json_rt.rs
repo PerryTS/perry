@@ -44,6 +44,14 @@ fn json_rt_prims(p: u16, at: u8) -> u16 {
     out
 }
 
+/// The tokens of a JSON round trip.
+#[derive(Clone, Copy)]
+struct JsonCopy {
+    c: Tok,
+    site: Tok,
+    sarr: Tok,
+}
+
 impl Model {
     /// The node of what `toJSON` returns on `t` (the `Protocol::Json`
     /// touch's result, `Model::implicit`): one per token.
@@ -270,7 +278,7 @@ impl Model {
         for a in self.field_keys.get(&t).cloned().unwrap_or_default() {
             let f = self.field_r(t, a);
             if self.enum_own(t, f, a) {
-                self.json_rt_key(t, a, f, c, site, sarr, getters);
+                self.json_rt_key(t, a, f, JsonCopy { c, site, sarr }, getters);
             }
         }
         if self.is_arr(t) {
@@ -349,9 +357,7 @@ impl Model {
         t: Tok,
         a: Atom,
         f: NodeId,
-        c: Tok,
-        site: Tok,
-        sarr: Tok,
+        JsonCopy { c, site, sarr }: JsonCopy,
         getters: bool,
     ) {
         let name = &self.atoms[a as usize];
@@ -385,7 +391,7 @@ impl Model {
         for (c, site, sarr) in v {
             // A clone copies an Array's named own keys too.
             if !arr || self.clone_sites.contains_key(&site) {
-                self.json_rt_key(t, a, f, c, site, sarr, getters);
+                self.json_rt_key(t, a, f, JsonCopy { c, site, sarr }, getters);
             }
         }
     }

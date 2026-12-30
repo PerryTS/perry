@@ -10,7 +10,7 @@ use super::{
     streams::Pollable,
 };
 use perry_abi::component_io as abi;
-use std::sync::Arc;
+use std::{net::SocketAddr, sync::Arc};
 use wasmtime::component::Resource;
 
 enum Phase {
@@ -23,6 +23,10 @@ pub struct UdpSocket {
     family: IpAddressFamily,
     phase: Phase,
     network: crate::Network,
+    /// The peer of the streams in force. The native socket stays unconnected:
+    /// BSD and macOS refuse the address that every native send carries on a
+    /// connected one (EISCONN).
+    remote: Option<SocketAddr>,
 }
 pub enum Receive {
     Idle,
@@ -32,12 +36,14 @@ pub enum Receive {
 pub struct Incoming {
     socket: Arc<Socket>,
     network: crate::Network,
+    remote: Option<SocketAddr>,
     pub state: Receive,
 }
 pub struct Outgoing {
     socket: Arc<Socket>,
     network: crate::Network,
     family: IpAddressFamily,
+    remote: Option<SocketAddr>,
     pub pending: Option<Operation>,
     permit: u64,
 }
@@ -75,7 +81,10 @@ impl Incoming {
                 Ok(c) if c.error.kind != 0 => Err(completion_error(c.error)),
                 Ok(c) => {
                     let from = from_native(c.address);
-                    if !permitted(&self.network, from) {
+                    let from_peer = self
+                        .remote
+                        .is_none_or(|peer| (peer.ip(), peer.port()) == (from.ip(), from.port()));
+                    if !from_peer || !permitted(&self.network, from) {
                         continue;
                     }
                     Ok(udp::IncomingDatagram {
@@ -126,6 +135,7 @@ impl udp_create_socket::Host for State {
             family,
             phase: Phase::Unbound,
             network: self.options.network.clone(),
+            remote: None,
         })?)
     }
 }
@@ -182,19 +192,7 @@ impl udp::HostUdpSocket for State {
             validate(a, s.family, true)?;
             permit(&s.network, a)?;
         }
-        let owned = s.owner.owned()?;
-        if let Some(a) = remote {
-            match owned.connect(&a.into()) {
-                #[cfg(target_os = "linux")]
-                Err(e) if e.raw_os_error() == Some(libc::EINVAL) => {
-                    disconnect(owned)?;
-                    owned.connect(&a.into())?;
-                }
-                result => result?,
-            }
-        } else if owned.peer_addr().is_ok() {
-            disconnect(owned)?;
-        }
+        s.remote = remote;
         let native = s.owner.drive(self.io)?;
         let network = s.network.clone();
         let family = s.family;
@@ -203,6 +201,7 @@ impl udp::HostUdpSocket for State {
                 Incoming {
                     socket: native.clone(),
                     network: network.clone(),
+                    remote,
                     state: Receive::Idle,
                 },
                 &socket,
@@ -212,6 +211,7 @@ impl udp::HostUdpSocket for State {
                     socket: native,
                     network,
                     family,
+                    remote,
                     pending: None,
                     permit: 0,
                 },
@@ -228,9 +228,9 @@ impl udp::HostUdpSocket for State {
     }
     fn remote_address(&mut self, socket: Resource<UdpSocket>) -> SocketResult<IpSocketAddress> {
         let s = self.table.get(&socket)?;
-        endpoint(&s.owner, true)
+        s.remote
             .map(encode)
-            .map_err(|_| ErrorCode::InvalidState.into())
+            .ok_or_else(|| ErrorCode::InvalidState.into())
     }
     fn address_family(&mut self, socket: Resource<UdpSocket>) -> wasmtime::Result<IpAddressFamily> {
         Ok(self.table.get(&socket)?.family)
@@ -343,10 +343,7 @@ impl udp::HostOutgoingDatagramStream for State {
         }
         s.permit = 0;
         let datagram = datagrams.into_iter().next().unwrap();
-        let connected = query(&s.socket, |s| s.peer_addr())
-            .ok()
-            .and_then(|a| a.as_socket());
-        let remote = match (datagram.remote_address.map(decode), connected) {
+        let remote = match (datagram.remote_address.map(decode), s.remote) {
             (Some(a), Some(b)) if a != b => return Err(ErrorCode::InvalidArgument.into()),
             (Some(a), _) | (_, Some(a)) => a,
             _ => return Err(ErrorCode::InvalidArgument.into()),
@@ -413,6 +410,7 @@ mod tests {
     fn udp_grants_datagrams_permits_and_reassociation() {
         let peer = StdUdp::bind("127.0.0.1:0").unwrap();
         peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let other = StdUdp::bind("127.0.0.1:0").unwrap();
         let denied = StdUdp::bind("127.0.0.1:0").unwrap();
         let mut s = State::new(&crate::WasiOptions {
             network: crate::Network {
@@ -425,6 +423,10 @@ mod tests {
                     crate::Address {
                         address: "127.0.0.1".parse().unwrap(),
                         port: Some(peer.local_addr().unwrap().port()),
+                    },
+                    crate::Address {
+                        address: "127.0.0.1".parse().unwrap(),
+                        port: Some(other.local_addr().unwrap().port()),
                     },
                 ],
                 ..Default::default()
@@ -511,6 +513,31 @@ mod tests {
             decode(U::remote_address(&mut s, borrow(&socket)).unwrap()),
             peer.local_addr().unwrap()
         );
+        assert_eq!(O::check_send(&mut s, borrow(&output)).unwrap(), 1);
+        O::send(
+            &mut s,
+            borrow(&output),
+            vec![udp::OutgoingDatagram {
+                data: b"associated".to_vec(),
+                remote_address: None,
+            }],
+        )
+        .unwrap();
+        let writable = O::subscribe(&mut s, borrow(&output)).unwrap();
+        wait(&mut s, &writable);
+        H::drop(&mut s, writable).unwrap();
+        let (n, source) = peer.recv_from(&mut bytes).unwrap();
+        assert_eq!((&bytes[..n], source), (&b"associated"[..], address));
+        other
+            .send_to(b"granted, but not the peer", address)
+            .unwrap();
+        peer.send_to(b"from the peer", address).unwrap();
+        let readable = I::subscribe(&mut s, borrow(&input)).unwrap();
+        wait(&mut s, &readable);
+        let packets = I::receive(&mut s, borrow(&input), 16).unwrap();
+        assert_eq!(packets.len(), 1);
+        assert_eq!(packets[0].data, b"from the peer");
+        H::drop(&mut s, readable).unwrap();
         I::drop(&mut s, input).unwrap();
         O::drop(&mut s, output).unwrap();
         let (input, output) = U::stream(&mut s, borrow(&socket), None).unwrap();

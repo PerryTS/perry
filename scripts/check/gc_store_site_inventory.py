@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+from rust_params import blank_param_braces
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -601,16 +603,16 @@ CODEGEN_TESTS_SUFFIX = "_tests.rs"
 STEM_EMITTER_ARG_INDEX = {
     "emit_write_barrier_slot_generation_tested": 5,
     "emit_write_barrier_slot_value_and_generation_tested": 5,
-    # The stem follows the slot-store parameters (ctx, slot, value, layout
-    # parent, barrier parent, slot address, barrier needed), at index 7.
-    "emit_jsvalue_slot_store_pointer_tested": 7,
+    # The stem follows the slot-store parameters (ctx, slot, value and the
+    # `TestedSlot`), at index 4.
+    "emit_jsvalue_slot_store_pointer_tested": 4,
     # 0b12532106 split the body into `_known` (the caller states whether the
     # value is a heap pointer); the class-field store calls it directly, with
     # the stem at the same index. The plain emitter forwards its stem to it.
-    "emit_jsvalue_slot_store_pointer_tested_known": 7,
+    "emit_jsvalue_slot_store_pointer_tested_known": 4,
     # The body both forward to since the SATB split (#8185 census): the
-    # class-field and private-field stores call it with their stem at index 7.
-    "emit_jsvalue_slot_store_value_tested": 7,
+    # class-field and private-field stores call it with their stem at index 4.
+    "emit_jsvalue_slot_store_value_tested": 4,
     "emit_guarded_inbounds_array_store": 4,
     "emit_guarded_inbounds_array_store_keyed": 4,
     # The static-key store IC (`expr/put_value_store_ic.rs`): its bookkeeping
@@ -811,7 +813,7 @@ def rust_function_spans(stripped: str) -> list[tuple[str, int, int]]:
     body that over-runs by a brace only widens the search window, which errs
     toward accepting — the direction the registry floors compensate for.
     """
-    lines = stripped.splitlines()
+    lines = blank_param_braces(stripped).splitlines()
     spans: list[tuple[str, int, int]] = []
     index = 0
     while index < len(lines):
@@ -1369,6 +1371,9 @@ def unverified_marker_counts(files: dict[str, str]) -> dict[str, int]:
 
 def run_self_tests() -> int:
     failures: list[str] = []
+    destructured = "fn f(\n    S {\n        a,\n    }: S,\n) {\n    g(a);\n}\n"
+    if rust_function_spans(destructured) != [("f", 0, 6)]:
+        failures.append("a struct pattern in the parameters ends the function")
 
     def check_at(
         rel_path: str, lines: list[str], index: int, expected: str | None

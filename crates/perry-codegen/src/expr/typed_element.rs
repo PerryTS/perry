@@ -66,6 +66,7 @@ use super::FnCtx;
 use super::byte_cell::LaneMem;
 use super::fixed_owner::FixedOwner;
 use super::ta_element_read::{NumberRead, Want};
+use crate::expr::record_value::ValueRecord;
 use crate::types::{DOUBLE, F32, I1, I8, I16, I32, I64};
 use anyhow::Result;
 use perry_hir::types::Type as HirType;
@@ -660,19 +661,16 @@ pub(super) fn never_negative_zero(ctx: &FnCtx<'_>, e: &Expr) -> bool {
                     && ctx.receiver_descriptors.rooted_box_slot(*id).is_none())
         }
         // ToInt32 / ToUint32 results are never -0.
-        Expr::Binary { op, .. }
-            if matches!(
-                op,
+        Expr::Binary {
+            op:
                 BinaryOp::BitAnd
-                    | BinaryOp::BitOr
-                    | BinaryOp::BitXor
-                    | BinaryOp::Shl
-                    | BinaryOp::Shr
-                    | BinaryOp::UShr
-            ) =>
-        {
-            true
-        }
+                | BinaryOp::BitOr
+                | BinaryOp::BitXor
+                | BinaryOp::Shl
+                | BinaryOp::Shr
+                | BinaryOp::UShr,
+            ..
+        } => true,
         // -0 + -0 is the only -0 sum; -0 - (+0) the only -0 difference.
         Expr::Binary {
             op: BinaryOp::Add,
@@ -1004,27 +1002,31 @@ pub(crate) fn try_lower_read_want(
             ctx,
             boxed,
             key,
-            kind,
-            integer_index,
-            want,
-            proven,
-            hoisted.as_ref(),
-            in_range,
-            in_bounds,
-            held.clone(),
-            fixed,
+            ElementReadPlan {
+                kind,
+                integer_index,
+                want,
+                proven,
+                hoisted: hoisted.as_ref(),
+                in_range,
+                in_bounds,
+                held: held.clone(),
+                fixed,
+            },
         );
         ctx.record_lowered_value(
             "TypedArrayGet",
             None,
             "TypedArrayGet.declared_kind_inline",
             &crate::native_value::LoweredValue::js_value(value.num.clone()),
-            None,
-            None,
-            None,
-            false,
-            false,
-            vec![format!("kind={kind}"), proof_note(proven).to_string()],
+            ValueRecord {
+                bounds_state: None,
+                alias_state: None,
+                materialization_reason: None,
+                emitted_inbounds: false,
+                emitted_noalias: false,
+                notes: vec![format!("kind={kind}"), proof_note(proven).to_string()],
+            },
         );
         Ok(Some(value))
     })
@@ -1144,15 +1146,17 @@ pub(crate) fn try_lower_store<'f>(
                 &values[0],
                 &key,
                 &stored,
-                number,
-                kind,
-                integer_index,
-                in_bounds,
-                strict,
-                proven,
-                held.clone(),
-                (lane && key_may_miss).then_some(&exact),
-                fixed,
+                ElementStorePlan {
+                    proven_number: number,
+                    kind,
+                    integer_index,
+                    in_bounds,
+                    strict,
+                    proven,
+                    held: held.clone(),
+                    exact: (lane && key_may_miss).then_some(&exact),
+                    fixed,
+                },
             )?;
             // R-U8-ARITH miss arm: a read of the value that missed left the
             // statement's value in `slot`; the statement's own `[[Set]]`
@@ -1202,17 +1206,19 @@ pub(crate) fn try_lower_store<'f>(
                 None,
                 "TypedArraySet.declared_kind_inline",
                 &crate::native_value::LoweredValue::js_value(stored.clone()),
-                None,
-                None,
-                None,
-                false,
-                false,
-                vec![
-                    format!("kind={kind}"),
-                    proof_note(proven).to_string(),
-                    format!("key_int={key_int}"),
-                    format!("value_int={value_int}"),
-                ],
+                ValueRecord {
+                    bounds_state: None,
+                    alias_state: None,
+                    materialization_reason: None,
+                    emitted_inbounds: false,
+                    emitted_noalias: false,
+                    notes: vec![
+                        format!("kind={kind}"),
+                        proof_note(proven).to_string(),
+                        format!("key_int={key_int}"),
+                        format!("value_int={value_int}"),
+                    ],
+                },
             );
             Ok(Some(stored))
         },
@@ -1693,19 +1699,34 @@ fn emit_address_from(blk: &mut crate::block::LlBlock, data: &str, index: &str, k
     blk.inttoptr(I64, &addr)
 }
 
+/// What is known of an element read.
+pub(crate) struct ElementReadPlan<'a> {
+    pub(crate) kind: u8,
+    pub(crate) integer_index: bool,
+    pub(crate) want: Want,
+    pub(crate) proven: Proof,
+    pub(crate) hoisted: Option<&'a HoistedOwner>,
+    pub(crate) in_range: bool,
+    pub(crate) in_bounds: bool,
+    pub(crate) held: Option<(String, String)>,
+    pub(crate) fixed: Option<FixedOwner>,
+}
+
 fn emit_read(
     ctx: &mut FnCtx<'_>,
     boxed: &str,
     key: &Lane,
-    kind: u8,
-    integer_index: bool,
-    want: Want,
-    proven: Proof,
-    hoisted: Option<&HoistedOwner>,
-    in_range: bool,
-    in_bounds: bool,
-    held: Option<(String, String)>,
-    fixed: Option<FixedOwner>,
+    ElementReadPlan {
+        kind,
+        integer_index,
+        want,
+        proven,
+        hoisted,
+        in_range,
+        in_bounds,
+        held,
+        fixed,
+    }: ElementReadPlan<'_>,
 ) -> NumberRead {
     let slow = ctx.new_cold_block("tael.get.slow");
     let done = ctx.new_block("tael.get.done");
@@ -1947,6 +1968,19 @@ fn emit_int_lane(
 /// ([`evaluates_again`]), emitted at the exit.
 type ExactValue<'a, 'f> = dyn Fn(&mut FnCtx<'f>) -> Result<(String, String)> + 'a;
 
+/// What is known of an element store.
+pub(crate) struct ElementStorePlan<'a, 'f> {
+    pub(crate) proven_number: bool,
+    pub(crate) kind: u8,
+    pub(crate) integer_index: bool,
+    pub(crate) in_bounds: bool,
+    pub(crate) strict: bool,
+    pub(crate) proven: Proof,
+    pub(crate) held: Option<(String, String)>,
+    pub(crate) exact: Option<&'a ExactValue<'a, 'f>>,
+    pub(crate) fixed: Option<FixedOwner>,
+}
+
 /// Returns the assignment's value. The exit can run program code (ToNumber of
 /// an object, an inherited setter) that moves `value`, so past it the value is
 /// the one the runtime kept, joined with the inline arm's unmoved one.
@@ -1955,15 +1989,17 @@ fn emit_store<'f>(
     boxed: &str,
     key: &Lane,
     value: &Lane,
-    proven_number: bool,
-    kind: u8,
-    integer_index: bool,
-    in_bounds: bool,
-    strict: bool,
-    proven: Proof,
-    held: Option<(String, String)>,
-    exact: Option<&ExactValue<'_, 'f>>,
-    fixed: Option<FixedOwner>,
+    ElementStorePlan {
+        proven_number,
+        kind,
+        integer_index,
+        in_bounds,
+        strict,
+        proven,
+        held,
+        exact,
+        fixed,
+    }: ElementStorePlan<'_, 'f>,
 ) -> Result<String> {
     let slow = ctx.new_cold_block("tael.set.slow");
     let done = ctx.new_block("tael.set.done");
@@ -2238,6 +2274,15 @@ pub(crate) fn lower_update_key(ctx: &mut FnCtx<'_>, index: &Expr) -> Result<Lane
     lower_key(ctx, index, true)
 }
 
+/// What is known of the element of a read-modify-write.
+#[derive(Clone, Copy)]
+pub(crate) struct RmwElement<'a> {
+    pub(crate) kind: u8,
+    pub(crate) integer_index: bool,
+    pub(crate) proven: Proof,
+    pub(crate) held: Option<&'a (String, String)>,
+}
+
 /// R-TA-KIND-RMW, step 1: steps 1 to 3 of the module docs (the owner tests
 /// as `proven` says, `emit_owner_proof`; the bounds test always), then ONE load of
 /// the element at the kind's width. Branches to `miss` otherwise and leaves
@@ -2246,10 +2291,12 @@ pub(crate) fn emit_rmw_load(
     ctx: &mut FnCtx<'_>,
     boxed: &str,
     key: &Lane,
-    kind: u8,
-    integer_index: bool,
-    proven: Proof,
-    held: Option<&(String, String)>,
+    RmwElement {
+        kind,
+        integer_index,
+        proven,
+        held,
+    }: RmwElement<'_>,
     miss: &str,
     label: &str,
 ) -> RmwElem {
@@ -2258,10 +2305,12 @@ pub(crate) fn emit_rmw_load(
         ctx,
         boxed,
         key,
-        kind,
-        integer_index,
-        proven,
-        held,
+        RmwElement {
+            kind,
+            integer_index,
+            proven,
+            held,
+        },
         miss,
         label,
     );
@@ -2297,10 +2346,12 @@ pub(crate) fn emit_rmw_address(
     ctx: &mut FnCtx<'_>,
     boxed: &str,
     key: &Lane,
-    kind: u8,
-    integer_index: bool,
-    proven: Proof,
-    held: Option<&(String, String)>,
+    RmwElement {
+        kind,
+        integer_index,
+        proven,
+        held,
+    }: RmwElement<'_>,
     miss: &str,
     label: &str,
 ) -> String {
@@ -2602,10 +2653,12 @@ pub(crate) fn emit_update_arm(
     ctx: &mut FnCtx<'_>,
     boxed: &str,
     key: &Lane,
-    kind: u8,
-    integer_index: bool,
-    proven: Proof,
-    held: Option<&(String, String)>,
+    RmwElement {
+        kind,
+        integer_index,
+        proven,
+        held,
+    }: RmwElement<'_>,
     decrement: bool,
     miss: &str,
 ) -> (String, String) {
@@ -2613,10 +2666,12 @@ pub(crate) fn emit_update_arm(
         ctx,
         boxed,
         key,
-        kind,
-        integer_index,
-        proven,
-        held,
+        RmwElement {
+            kind,
+            integer_index,
+            proven,
+            held,
+        },
         miss,
         "tael.upd.store",
     );

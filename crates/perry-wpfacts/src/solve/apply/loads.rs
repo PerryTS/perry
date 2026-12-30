@@ -1,6 +1,8 @@
 //! Rules that need no flow, plain and forwarded loads, and own-key reads.
 
 use super::*;
+use crate::solve::own_read::IdxMode;
+use crate::solve::store_relay::RelayedStore;
 
 impl Model {
     pub(super) fn apply_loads(&mut self, n: NodeId, c: &Cons, toks: Tokens<'_>, prim: u16) {
@@ -59,7 +61,17 @@ impl Model {
                     if idx == NO_NODE {
                         self.load_from(recv, q, key, dst);
                     } else {
-                        self.idx_load_from(recv, idx, q, dst, 0, false, false);
+                        self.idx_load_from(
+                            recv,
+                            idx,
+                            q,
+                            dst,
+                            0,
+                            IdxMode {
+                                enumerable: false,
+                                kept: false,
+                            },
+                        );
                     }
                 }
             }
@@ -251,7 +263,17 @@ impl Model {
                 self.store_region = Some(region);
                 // Rule R-SHARED-RELAY: one application per (object, key, site,
                 // region), each further one an edge (`store_relayed`).
-                if !self.store_relayed(n, key, src, site, region, toks, pv) {
+                if !self.store_relayed(
+                    n,
+                    RelayedStore {
+                        key,
+                        src,
+                        site,
+                        region,
+                    },
+                    toks,
+                    pv,
+                ) {
                     for &t in toks {
                         // BOUND1 R-WORK: the bound per receiver (WBOUND).
                         if self.past_work_bound() {

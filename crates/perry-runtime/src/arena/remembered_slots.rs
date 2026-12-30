@@ -658,12 +658,20 @@ pub(crate) mod sabotage {
     /// Not a bit producer: a birth that cannot collect takes new memory even
     /// when a collection may be owed (`arena::allocators::no_collect_declines`).
     pub(crate) const NO_COLLECT_DECLINES: u16 = 64;
-    /// The growth replay of a large page-heap parent ends with its first page
-    /// (`gc::barrier::replay_old_parent_slot_range`).
-    pub(crate) const REPLAY_PAGES: u16 = 128;
+    /// The growth replay of a large page-heap parent ends with its first young
+    /// child (`gc::barrier::replay_old_parent_slot_range`).
+    pub(crate) const REPLAY_FIRST: u16 = 128;
     /// Not a bit producer: a birth takes a new page without asking the trigger
     /// (`arena::allocators::small_collecting`).
     pub(crate) const PAGE_TRIGGER: u16 = 256;
+    /// Not a bit producer: the startup census loses the births
+    /// (`snap_census::birth`).
+    #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
+    pub(crate) const CENSUS_BIRTH: u16 = 512;
+    /// Not a bit producer: the page heap hands out whole runs under the
+    /// startup census (`snap_census::logs_births`).
+    #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
+    pub(crate) const CENSUS_RUN: u16 = 1024;
     thread_local! {
         static OFF: Cell<u16> = const { Cell::new(0) };
     }

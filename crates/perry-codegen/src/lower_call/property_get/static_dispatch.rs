@@ -2,6 +2,7 @@
 //! Pure code move from `property_get.rs` — no behavior change.
 
 use super::*;
+use crate::lower_call::console_promise::SplitCallTail;
 
 use anyhow::Result;
 use perry_hir::Expr;
@@ -57,8 +58,10 @@ pub(crate) fn try_lower_static_dispatch(
                     args,
                     offset,
                     &[],
-                    None,
-                    None,
+                    SplitCallTail {
+                        optional: None,
+                        continuation: None,
+                    },
                 )
                 .map(Some);
             }
@@ -446,8 +449,10 @@ pub(crate) fn try_lower_static_dispatch(
                 args,
                 offset,
                 &[],
-                None,
-                None,
+                SplitCallTail {
+                    optional: None,
+                    continuation: None,
+                },
             )
             .map(Some);
         }

@@ -24,6 +24,7 @@ pub(super) fn build(
         dyn_target_paths,
         ffi_functions,
         gc_effects,
+        import_call_paths,
         js_module_specifiers,
         native_provider_installs,
         non_entry_module_names,
@@ -240,6 +241,7 @@ pub(super) fn build(
         // alone is insufficient because it's empty when the
         // target has no `export` statements.
         is_dynamic_import_target: dyn_target_paths.contains(path),
+        is_import_call_target: import_call_paths.contains(path),
         namespace_adopts_cjs_exports: cjs_namespace_paths.contains(path),
         // #5247: source-location tracking for the dynamic call-dispatch
         // throw path. Gated by `--debug-symbols` so the default build is
@@ -259,7 +261,7 @@ pub(super) fn build(
         // JSON reports only need the offset already carried by HIR.
         module_source: if args.debug_symbols
             || opt_report_format == Some(OptReportFormat::Text)
-            || args.emit_types.is_some()
+            || args.compiler.emit_types.is_some()
             || perry_codegen::fallback_diag::enabled()
             || perry_codegen::verify_facts::enabled()
         {
@@ -278,7 +280,7 @@ pub(super) fn build(
         debug_source_line_offset: if args.debug_symbols
             || perry_codegen::fallback_diag::enabled()
             || opt_report_format == Some(OptReportFormat::Text)
-            || args.emit_types.is_some()
+            || args.compiler.emit_types.is_some()
         {
             ctx.cjs_wrap_debug_sources
                 .get(path)

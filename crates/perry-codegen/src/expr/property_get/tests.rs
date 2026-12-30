@@ -96,6 +96,7 @@ fn ir_opts(debug_locations: bool, module_source: Option<&str>) -> CompileOptions
         process_stdio_unlinked: false.into(),
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
+        is_import_call_target: false,
         namespace_adopts_cjs_exports: false,
         debug_locations,
         module_source: module_source.map(str::to_string),
@@ -933,7 +934,7 @@ fn the_generic_tower_is_one_leaf_call_one_exit_and_a_bounded_number_of_blocks() 
         .map(|l| l.trim_end_matches(':'))
         .filter(|l| l.starts_with("pget.") || l.starts_with("pic."))
         .collect();
-    let mut expected = vec![
+    let mut expected = [
         // the receiver test and the inline probe
         "pget.recv_ok",
         // the tag test's refusal edge joins the collecting exit

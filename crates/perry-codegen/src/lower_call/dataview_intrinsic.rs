@@ -306,7 +306,7 @@ pub(super) fn try_emit_data_view_accessor(
     let mut nullish_test = |ctx: &mut FnCtx<'_>, recv: &str| {
         emit_nullish_receiver_throw(ctx, recv, is_set, kind_code, args.len(), call_byte_offset);
     };
-    let check: Option<&mut dyn FnMut(&mut FnCtx<'_>, &str)> = if receiver_first {
+    let check: crate::lower_call::OperandCheck<'_> = if receiver_first {
         Some(&mut nullish_test)
     } else {
         None
@@ -328,13 +328,15 @@ pub(super) fn try_emit_data_view_accessor(
                 proof.as_ref(),
                 &recv,
                 &lowered,
-                is_set,
-                kind_code,
-                width,
-                admission,
-                little,
-                args.len(),
-                call_byte_offset,
+                DataViewOp {
+                    is_set,
+                    kind_code,
+                    width,
+                    admission,
+                    little,
+                    argc: args.len(),
+                    call_byte_offset,
+                },
             )
         }
         None => emit_direct_call(
@@ -498,6 +500,17 @@ fn emit_direct_call(
     }
 }
 
+/// The DataView method that is called.
+struct DataViewOp {
+    is_set: bool,
+    kind_code: i32,
+    width: u32,
+    admission: Admission,
+    little: Option<bool>,
+    argc: usize,
+    call_byte_offset: u32,
+}
+
 /// Steps 1 to 5 of the module docs, the access, and the runtime entry on
 /// every miss. `little`: the static byte order, or `None` to test the
 /// operand at run time.
@@ -506,13 +519,15 @@ fn emit_inline(
     proof: Option<&crate::collectors::ByteViewParamAccess>,
     recv: &str,
     lowered: &[String],
-    is_set: bool,
-    kind_code: i32,
-    width: u32,
-    admission: Admission,
-    little: Option<bool>,
-    argc: usize,
-    call_byte_offset: u32,
+    DataViewOp {
+        is_set,
+        kind_code,
+        width,
+        admission,
+        little,
+        argc,
+        call_byte_offset,
+    }: DataViewOp,
 ) -> String {
     // An integer read at a facts-proven site merges its lane as an i32 and
     // converts once after the merge (`int_merge` below).

@@ -219,13 +219,15 @@ fn init_debug_name(dst: &mut [u8; DEBUG_NAME_CAP], ptr: *const u8, len: usize) -
 #[inline(never)]
 unsafe fn native_handle_new(
     resource_ptr: i64,
-    type_id: i64,
-    ownership: u8,
-    nullable: i32,
-    thread_affinity: i32,
-    finalizer: *mut c_void,
-    debug_name_ptr: *const u8,
-    debug_name_len: i64,
+    HandleSpec {
+        type_id,
+        ownership,
+        nullable,
+        thread_affinity,
+        finalizer,
+        debug_name_ptr,
+        debug_name_len,
+    }: HandleSpec,
     callbacks: bool,
     #[cfg(feature = "native-host-wasm")] permitted: bool,
 ) -> f64 {
@@ -287,6 +289,17 @@ unsafe fn native_handle_new(
     (*handle)._pad1 = Default::default();
     (*handle).external_bytes = 0;
     f64::from_bits(crate::value::JSValue::pointer(handle as *const u8).bits())
+}
+
+/// What the binding declares of its handle.
+struct HandleSpec {
+    type_id: i64,
+    ownership: u8,
+    nullable: i32,
+    thread_affinity: i32,
+    finalizer: *mut c_void,
+    debug_name_ptr: *const u8,
+    debug_name_len: i64,
 }
 
 unsafe fn handle_from_value(value: f64) -> *mut NativeHandleHeader {
@@ -356,8 +369,8 @@ impl OwedRelease {
 
 /// This thread's owed releases, oldest first, one FIFO per [`ReleaseKind`]:
 /// the two kinds run at different points, and a leaf release cannot tell in
-/// which order it ran. Thread exit runs what is left, as the arena's teardown
-/// walk does for its own cells.
+/// which order it ran. [`release_thread_handles`] empties both at the thread's
+/// end; the destructor runs leaf releases only.
 struct DeferredReleases {
     leaf: std::cell::RefCell<std::collections::VecDeque<OwedRelease>>,
     foreign: std::cell::RefCell<std::collections::VecDeque<OwedRelease>>,
@@ -377,9 +390,9 @@ impl DeferredReleases {
 
 impl Drop for DeferredReleases {
     fn drop(&mut self) {
-        for owed in self.foreign.get_mut().drain(..) {
-            unsafe { owed.run(false) };
-        }
+        // A foreign release may use any thread-local, and some are gone by
+        // now. One that is still queued here belongs to a thread that ended
+        // without its end point: its resource stays.
         for owed in self.leaf.get_mut().drain(..) {
             unsafe { owed.run(false) };
         }
@@ -434,10 +447,10 @@ pub(crate) unsafe fn finalize_native_handle_for_gc(handle: *mut NativeHandleHead
         });
         match (queued, owed) {
             (Ok(()), _) => crate::gc::arm_precise_safepoint(),
-            // The thread's queue is already destroyed: this is its exit, which
-            // runs every owed release.
-            (Err(_), Some(owed)) => owed.run(false),
-            (Err(_), None) => {}
+            // The thread's queue is already destroyed: only a leaf release may
+            // still run (`DeferredReleases::drop`).
+            (Err(_), Some(owed)) if owed.kind == ReleaseKind::Leaf => owed.run(false),
+            (Err(_), _) => {}
         }
     });
 }
@@ -510,6 +523,43 @@ pub(crate) fn drain_deferred_releases() -> bool {
         crate::gc::arm_precise_safepoint();
     }
     foreign || leaf
+}
+
+/// Run every foreign release this thread owes or still holds: the queued ones,
+/// then those of its live cells, oldest first. Called where the thread's JS is
+/// over and its state is whole: the natural end of the program's thread
+/// (`js_gc_release_current_thread_collection_side_allocations`) and of a worker
+/// (`agent::retire_agent`). A thread-local destructor is no such point: which
+/// other thread-locals still exist there is unspecified, and a foreign release
+/// may use any of them. `process.exit()` runs none, as in Node.
+///
+/// A release may create handles, so it repeats until none is left.
+pub(crate) fn release_thread_handles() {
+    loop {
+        while drain_foreign_releases() {}
+        // Taken out of the registry first: a release may allocate.
+        let live = crate::gc::live_native_handles();
+        let mut ran = false;
+        for handle in live {
+            // Only queued here: nothing runs, allocates or collects between the
+            // listing and the last cell of it.
+            if unsafe { (*handle).finalized != 0 || cell_release_kind(handle) == ReleaseKind::Leaf }
+            {
+                continue;
+            }
+            let _ = unsafe {
+                release_once_with(handle, |owed| {
+                    if owed.finalizer.is_some() {
+                        DEFERRED_RELEASES.with(|queue| queue.foreign.borrow_mut().push_back(owed));
+                    }
+                })
+            };
+            ran = true;
+        }
+        if !ran {
+            return;
+        }
+    }
 }
 
 /// Whether this thread still owes queued releases.
@@ -641,13 +691,15 @@ pub(crate) unsafe fn native_handle_new_rust_payload(
     let word = vtable as *const crate::native_payload::PayloadVTable as *mut c_void;
     let value = native_handle_new(
         resource_ptr as i64,
-        type_id as i64,
-        OWNERSHIP_OWNED,
-        0,
-        THREAD_CREATOR as i32,
-        word,
-        debug_name.as_ptr(),
-        debug_name.len() as i64,
+        HandleSpec {
+            type_id: type_id as i64,
+            ownership: OWNERSHIP_OWNED,
+            nullable: 0,
+            thread_affinity: THREAD_CREATOR as i32,
+            finalizer: word,
+            debug_name_ptr: debug_name.as_ptr(),
+            debug_name_len: debug_name.len() as i64,
+        },
         callbacks,
         #[cfg(feature = "native-host-wasm")]
         crate::native_wasm_v2::owned_resource::permits(type_id, vtable, callbacks),
@@ -768,12 +820,24 @@ pub(crate) unsafe fn native_handle_attach_rust_payload(
 
 /// Thread teardown: run a dying thread's handle finalizers without touching
 /// the collector's pacing counters (they are thread-locals in destruction).
-/// Called from the malloc state's `Drop` for every `GC_TYPE_NATIVE_HANDLE`
-/// cell it frees, so a worker's owned payloads are dropped exactly once
-/// instead of leaking at exit.
+/// The malloc state's `Drop` calls it for the leaf cells it frees
+/// ([`finalize_leaf_handle_at_teardown`]); foreign ones were released at the
+/// thread's end point ([`release_thread_handles`]).
 pub(crate) unsafe fn finalize_native_handle_at_teardown(handle: *mut NativeHandleHeader) {
     if !handle.is_null() && (*handle).magic == NATIVE_HANDLE_MAGIC {
         let _ = finalize_once_with(handle, false);
+    }
+}
+
+/// [`finalize_native_handle_at_teardown`] from a thread-local destructor: a
+/// leaf release touches no thread-local, a foreign one may, so its resource
+/// stays.
+pub(crate) unsafe fn finalize_leaf_handle_at_teardown(handle: *mut NativeHandleHeader) {
+    if !handle.is_null()
+        && (*handle).magic == NATIVE_HANDLE_MAGIC
+        && cell_release_kind(handle) == ReleaseKind::Leaf
+    {
+        finalize_native_handle_at_teardown(handle);
     }
 }
 
@@ -823,13 +887,15 @@ pub extern "C" fn js_native_handle_new_owned(
     unsafe {
         native_handle_new(
             resource_ptr,
-            type_id,
-            OWNERSHIP_OWNED,
-            nullable,
-            thread_affinity,
-            finalizer,
-            debug_name_ptr,
-            debug_name_len,
+            HandleSpec {
+                type_id,
+                ownership: OWNERSHIP_OWNED,
+                nullable,
+                thread_affinity,
+                finalizer,
+                debug_name_ptr,
+                debug_name_len,
+            },
             false,
             #[cfg(feature = "native-host-wasm")]
             false,
@@ -851,13 +917,15 @@ pub extern "C" fn js_native_handle_new_borrowed(
     unsafe {
         native_handle_new(
             resource_ptr,
-            type_id,
-            OWNERSHIP_BORROWED,
-            nullable,
-            thread_affinity,
-            ptr::null_mut(),
-            debug_name_ptr,
-            debug_name_len,
+            HandleSpec {
+                type_id,
+                ownership: OWNERSHIP_BORROWED,
+                nullable,
+                thread_affinity,
+                finalizer: ptr::null_mut(),
+                debug_name_ptr,
+                debug_name_len,
+            },
             false,
             #[cfg(feature = "native-host-wasm")]
             false,

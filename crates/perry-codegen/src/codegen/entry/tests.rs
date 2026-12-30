@@ -76,6 +76,7 @@ fn entry_opts(output_type: &str) -> CompileOptions {
         process_stdio_unlinked: false.into(),
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
+        is_import_call_target: false,
         namespace_adopts_cjs_exports: false,
         debug_locations: false,
         module_source: None,
@@ -934,6 +935,62 @@ fn a_module_namespace_is_built_once_without_its_body() {
     assert!(!body.contains("@js_create_namespace"), "{body}");
 }
 
+/// The function whose header holds `suffix`, in `ir`.
+fn defined<'a>(ir: &'a str, suffix: &str) -> &'a str {
+    ir.split("define ")
+        .find(|body| body.lines().next().is_some_and(|h| h.contains(suffix)))
+        .unwrap_or_else(|| panic!("{suffix}:\n{ir}"))
+}
+
+#[test]
+fn an_import_call_target_builds_its_namespace_before_its_dependencies() {
+    // The `import()` can run in a dependency's body or in the module's own.
+    for kind in [
+        perry_hir::ModuleInitKind::Eager,
+        perry_hir::ModuleInitKind::Deferred,
+    ] {
+        let mut hir = empty_module();
+        hir.init_kind = kind;
+        let mut opts = entry_opts("executable");
+        opts.is_entry_module = false;
+        opts.is_dynamic_import_target = true;
+        opts.is_import_call_target = true;
+        opts.module_init_deps = vec!["dep_ts".into()];
+        let ir = String::from_utf8(compile_module(&hir, opts).unwrap()).unwrap();
+        let build = match kind {
+            perry_hir::ModuleInitKind::Eager => "__ns_populate()",
+            _ => "__ns_build()",
+        };
+        let evaluate = defined(&ir, "__init_evaluate()");
+        let built = evaluate.find(build).expect("the namespace is built");
+        assert!(
+            built < evaluate.find("@dep_ts__init()").unwrap(),
+            "{evaluate}"
+        );
+        let builder = defined(&ir, build);
+        assert!(
+            builder.contains("@js_create_namespace") && !builder.contains("__init()"),
+            "{builder}"
+        );
+        assert!(!defined(&ir, "__init_body()").contains(build), "once: {ir}");
+    }
+}
+
+#[test]
+fn an_entry_that_an_import_call_names_builds_its_namespace_before_its_dependencies() {
+    let mut opts = entry_opts("executable");
+    opts.is_dynamic_import_target = true;
+    opts.is_import_call_target = true;
+    opts.non_entry_module_prefixes = vec!["dep_ts".into()];
+    let ir = String::from_utf8(compile_module(&empty_module(), opts).unwrap()).unwrap();
+    let main = defined(&ir, "@main(");
+    let built = main
+        .find("__ns_populate()")
+        .expect("the namespace is built");
+    assert!(built < main.find("@dep_ts__init()").unwrap(), "{main}");
+    assert!(!main.contains("@js_create_namespace"), "once: {main}");
+}
+
 #[test]
 fn a_reexported_namespace_entry_reads_its_source_when_read() {
     // #11826: an import cycle can build this namespace before `x_ts`'s; the
@@ -1231,4 +1288,24 @@ fn folded_imports_are_checked_at_the_start(target: &str) {
     let evaluated = perry_abi::ASYNC_MODULE_EVALUATED;
     assert!(check.contains(&format!(", {evaluated}\n")), "{check}");
     assert!(body_of(&ir, "__init_body()").contains("__import_const_owners()"));
+}
+
+/// The rule of `perry.permissions` is set before any module runs, and a
+/// program without one says nothing about it.
+#[test]
+fn the_text_rule_is_installed_only_where_there_is_one() {
+    let ir = |text_rule: Option<&str>| {
+        let mut opts = entry_opts("executable");
+        opts.non_entry_module_prefixes = vec!["lib_cjs".to_string()];
+        opts.app_metadata.text_rule = text_rule.map(str::to_string);
+        String::from_utf8(compile_module(&empty_module(), opts).unwrap()).unwrap()
+    };
+    assert!(!ir(None).contains("call void @js_text_rule_install("));
+    for texts in ["", "1 + 1\0(function(){\nreturn 1\n})"] {
+        let ir = ir(Some(texts));
+        let install = ir
+            .find("call void @js_text_rule_install(")
+            .expect("installed");
+        assert!(install < ir.find("call void @lib_cjs__init()").unwrap());
+    }
 }

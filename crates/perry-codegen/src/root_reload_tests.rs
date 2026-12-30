@@ -1529,7 +1529,7 @@ fn past_the_cap(store_in_body: bool) -> (LlFunction, usize) {
             None => b.ret(DOUBLE, "0.0"),
         }
     }
-    assert!((BLOCKS + 1) * (BLOCKS + 1) > MAX_BLOCK_LOAD_PRODUCT);
+    const { assert!((BLOCKS + 1) * (BLOCKS + 1) > MAX_BLOCK_LOAD_PRODUCT) };
     (f, BLOCKS)
 }
 

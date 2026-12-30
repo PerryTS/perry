@@ -1,3 +1,4 @@
+use crate::expr::record_value::ConversionRecord;
 use serde::Serialize;
 
 use crate::expr::FnCtx;
@@ -57,16 +58,27 @@ fn transition_lossy(rep: &NativeRep, op: &NativeAbiTransitionOp) -> bool {
     }
 }
 
+/// A change of representation.
+pub(crate) struct Transition {
+    pub(crate) from_native_rep: String,
+    pub(crate) to_native_rep: String,
+    pub(crate) op: NativeAbiTransitionOp,
+    pub(crate) reason: MaterializationReason,
+    pub(crate) lossy: bool,
+}
+
 fn record_transition(
     ctx: &mut FnCtx<'_>,
     expr_kind: &'static str,
     consumer: &'static str,
     materialized: &LoweredValue,
-    from_native_rep: String,
-    to_native_rep: String,
-    op: NativeAbiTransitionOp,
-    reason: MaterializationReason,
-    lossy: bool,
+    Transition {
+        from_native_rep,
+        to_native_rep,
+        op,
+        reason,
+        lossy,
+    }: Transition,
 ) {
     let transition = NativeAbiTransitionRecord {
         from_native_rep,
@@ -80,16 +92,26 @@ fn record_transition(
         None,
         consumer,
         materialized,
-        None,
-        None,
-        None,
-        Some(reason),
-        Some(transition),
-        None,
-        false,
-        false,
-        Vec::new(),
+        ConversionRecord {
+            bounds_state: None,
+            alias_state: None,
+            access_mode: None,
+            materialization_reason: Some(reason),
+            scalar_conversion: Some(transition),
+            buffer_access: None,
+            emitted_inbounds: false,
+            emitted_noalias: false,
+            notes: Vec::new(),
+        },
     );
+}
+
+/// A change to a JavaScript value.
+pub(crate) struct Materialization {
+    pub(crate) from_native_rep: String,
+    pub(crate) op: NativeAbiTransitionOp,
+    pub(crate) reason: MaterializationReason,
+    pub(crate) lossy: bool,
 }
 
 fn record_materialized_transition(
@@ -97,21 +119,25 @@ fn record_materialized_transition(
     expr_kind: &'static str,
     consumer: &'static str,
     materialized: &LoweredValue,
-    from_native_rep: String,
-    op: NativeAbiTransitionOp,
-    reason: MaterializationReason,
-    lossy: bool,
+    Materialization {
+        from_native_rep,
+        op,
+        reason,
+        lossy,
+    }: Materialization,
 ) {
     record_transition(
         ctx,
         expr_kind,
         consumer,
         materialized,
-        from_native_rep,
-        NativeRep::JsValue.name().to_string(),
-        op,
-        reason,
-        lossy,
+        Transition {
+            from_native_rep,
+            to_native_rep: NativeRep::JsValue.name().to_string(),
+            op,
+            reason,
+            lossy,
+        },
     );
 }
 
@@ -131,10 +157,12 @@ pub(crate) fn record_runtime_native_handle_box_transition(
         "materialize_js_value",
         "materialize_native_handle_runtime",
         &materialized,
-        NativeRep::NativeHandle.name().to_string(),
-        NativeAbiTransitionOp::NativeHandleBox,
-        reason,
-        false,
+        Materialization {
+            from_native_rep: NativeRep::NativeHandle.name().to_string(),
+            op: NativeAbiTransitionOp::NativeHandleBox,
+            reason,
+            lossy: false,
+        },
     );
 }
 
@@ -159,10 +187,12 @@ fn box_raw_i64_as_js_pointer(
         "materialize_js_value",
         consumer,
         &materialized,
-        from_native_rep,
-        op,
-        reason,
-        false,
+        Materialization {
+            from_native_rep,
+            op,
+            reason,
+            lossy: false,
+        },
     );
     value
 }
@@ -182,11 +212,13 @@ fn box_raw_i64_as_js_pointer_bits(
         "materialize_js_value_bits",
         consumer,
         &materialized,
-        from_native_rep,
-        NativeRep::JsValueBits.name().to_string(),
-        op,
-        reason,
-        false,
+        Transition {
+            from_native_rep,
+            to_native_rep: NativeRep::JsValueBits.name().to_string(),
+            op,
+            reason,
+            lossy: false,
+        },
     );
     bits
 }
@@ -239,10 +271,12 @@ pub(crate) fn materialize_small_bigint_pointer_to_js_value(
         "materialize_js_value",
         "materialize_small_bigint",
         &materialized,
-        NativeRep::SmallBigInt.name().to_string(),
-        NativeAbiTransitionOp::BigIntBox,
-        reason,
-        false,
+        Materialization {
+            from_native_rep: NativeRep::SmallBigInt.name().to_string(),
+            op: NativeAbiTransitionOp::BigIntBox,
+            reason,
+            lossy: false,
+        },
     );
     value
 }
@@ -305,11 +339,13 @@ pub(crate) fn materialize_js_value_bits(
             "materialize_js_value_bits",
             "materialize_small_bigint_bits",
             &materialized,
-            from_native_rep,
-            NativeRep::JsValueBits.name().to_string(),
-            NativeAbiTransitionOp::BigIntBox,
-            reason,
-            false,
+            Transition {
+                from_native_rep,
+                to_native_rep: NativeRep::JsValueBits.name().to_string(),
+                op: NativeAbiTransitionOp::BigIntBox,
+                reason,
+                lossy: false,
+            },
         );
         return bits;
     }
@@ -330,11 +366,13 @@ pub(crate) fn materialize_js_value_bits(
             "materialize_js_value_bits",
             "materialize_js_value_bits",
             &materialized,
-            NativeRep::JsValue.name().to_string(),
-            NativeRep::JsValueBits.name().to_string(),
-            NativeAbiTransitionOp::JsValueToBits,
-            reason,
-            false,
+            Transition {
+                from_native_rep: NativeRep::JsValue.name().to_string(),
+                to_native_rep: NativeRep::JsValueBits.name().to_string(),
+                op: NativeAbiTransitionOp::JsValueToBits,
+                reason,
+                lossy: false,
+            },
         );
         return bits;
     }
@@ -447,11 +485,13 @@ pub(crate) fn materialize_js_value_bits(
         "materialize_js_value_bits",
         "materialize_js_value_bits",
         &materialized,
-        from_native_rep,
-        NativeRep::JsValueBits.name().to_string(),
-        conversion_op,
-        reason,
-        lossy,
+        Transition {
+            from_native_rep,
+            to_native_rep: NativeRep::JsValueBits.name().to_string(),
+            op: conversion_op,
+            reason,
+            lossy,
+        },
     );
     bits
 }
@@ -469,10 +509,12 @@ fn materialize_js_value_bits_to_js_value(
         "materialize_js_value",
         "materialize_js_value_bits",
         &materialized,
-        from_native_rep,
-        NativeAbiTransitionOp::BitsToJsValue,
-        reason,
-        false,
+        Materialization {
+            from_native_rep,
+            op: NativeAbiTransitionOp::BitsToJsValue,
+            reason,
+            lossy: false,
+        },
     );
     value
 }
@@ -550,10 +592,12 @@ pub(crate) fn materialize_js_value(
             "materialize_js_value",
             "materialize_small_bigint",
             &materialized,
-            from_native_rep,
-            NativeAbiTransitionOp::BigIntBox,
-            reason,
-            false,
+            Materialization {
+                from_native_rep,
+                op: NativeAbiTransitionOp::BigIntBox,
+                reason,
+                lossy: false,
+            },
         );
         return value;
     }
@@ -648,10 +692,12 @@ pub(crate) fn materialize_js_value(
         "materialize_js_value",
         "materialize_js_value",
         &materialized,
-        from_native_rep,
-        conversion_op,
-        reason,
-        lossy,
+        Materialization {
+            from_native_rep,
+            op: conversion_op,
+            reason,
+            lossy,
+        },
     );
     value
 }

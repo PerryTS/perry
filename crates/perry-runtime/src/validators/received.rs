@@ -455,7 +455,7 @@ fn received_has_enumerable_own_keys(value: f64) -> bool {
     let symbols = scope.root_raw_const_ptr(unsafe {
         crate::symbol::js_object_get_own_property_symbols(value.get_nanbox_f64())
     } as *const crate::array::ArrayHeader);
-    let count = symbols.with_const_ptr(|symbols_ptr| crate::array::js_array_length(symbols_ptr));
+    let count = symbols.with_const_ptr(crate::array::js_array_length);
     (0..count).any(|i| {
         let key =
             symbols.with_const_ptr(|symbols_ptr| crate::array::js_array_get_f64(symbols_ptr, i));
@@ -556,7 +556,7 @@ pub(crate) fn inspect_string_for_received_js(value: f64) -> *mut StringHeader {
     let ptr =
         crate::value::js_get_string_pointer_unified(value.get_nanbox_f64()) as *const StringHeader;
     let string = scope.root_string_ptr(ptr);
-    let truncated = string.with_const_ptr(|s| crate::string::js_string_length(s)) > 28;
+    let truncated = string.with_const_ptr(crate::string::js_string_length) > 28;
     let rendered = if truncated {
         let prefix = string.with_const_ptr(|s| crate::string::js_string_slice(s, 0, 25));
         let prefix = scope.root_string_ptr(prefix);

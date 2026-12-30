@@ -177,8 +177,10 @@ pub extern "C" fn js_util_parse_args(config_value: f64) -> f64 {
                 &mut i,
                 long,
                 &specs,
-                allow_negative,
-                strict,
+                LongRules {
+                    allow_negative,
+                    strict,
+                },
                 &values,
                 tokens,
             );
@@ -226,13 +228,21 @@ pub extern "C" fn js_util_parse_args(config_value: f64) -> f64 {
     boxed_ptr(result.finish() as *const u8)
 }
 
+/// Which spellings of a long option are taken.
+struct LongRules {
+    allow_negative: bool,
+    strict: bool,
+}
+
 fn parse_long_option(
     args: &[ArgValue<'_>],
     index: &mut usize,
     long: &str,
     specs: &ParseSpecs<'_>,
-    allow_negative: bool,
-    strict: bool,
+    LongRules {
+        allow_negative,
+        strict,
+    }: LongRules,
     values: &RuntimeHandle<'_>,
     tokens: Option<&RuntimeHandle<'_>>,
 ) {
@@ -785,7 +795,7 @@ fn push_token(tokens: &RuntimeHandle<'_>, parts: TokenParts<'_>) {
         field.set_nanbox_f64(string_value(raw_name));
         set_prop(&token, Name::Fixed(b"rawName"), &field);
     }
-    field.set_nanbox_f64(JSValue::number(parts.index as f64).as_f64_bits());
+    field.set_nanbox_f64(JSValue::number(parts.index as f64).f64_bits());
     set_prop(&token, Name::Fixed(b"index"), &field);
     if let Some(value) = parts.value {
         set_prop(&token, Name::Fixed(b"value"), value);
@@ -1016,11 +1026,11 @@ fn throw_parse_args_error(code: &'static str, message: &str) -> ! {
 }
 
 trait JSValueBits {
-    fn as_f64_bits(self) -> f64;
+    fn f64_bits(self) -> f64;
 }
 
 impl JSValueBits for JSValue {
-    fn as_f64_bits(self) -> f64 {
+    fn f64_bits(self) -> f64 {
         f64::from_bits(self.bits())
     }
 }

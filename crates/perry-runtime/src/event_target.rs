@@ -778,7 +778,7 @@ pub extern "C" fn js_event_target_new() -> *mut ObjectHeader {
 
 /// `target.addEventListener(type, listener)`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_event_target_add_event_listener(
+pub(crate) unsafe extern "C" fn js_event_target_add_event_listener(
     target: *mut ObjectHeader,
     event_name_ptr: *const StringHeader,
     callback_ptr: i64,
@@ -793,7 +793,7 @@ pub unsafe extern "C" fn js_event_target_add_event_listener(
 
 /// `target.addEventListener(type, listener, options)`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_event_target_add_event_listener_with_options(
+pub(crate) unsafe extern "C" fn js_event_target_add_event_listener_with_options(
     target: *mut ObjectHeader,
     event_name_ptr: *const StringHeader,
     callback_ptr: i64,
@@ -882,9 +882,11 @@ unsafe fn push_listener_record(
         arr,
         event_name_ptr,
         listener,
-        capture,
-        once,
-        node,
+        ListenerFlags {
+            capture,
+            once,
+            node,
+        },
     );
     true
 }
@@ -900,7 +902,25 @@ unsafe fn add_fresh_abort_listener(signal: *mut ObjectHeader, listener: f64) {
     let Some(arr) = event_array(bag, name, true) else {
         return;
     };
-    append_listener_record(signal, bag, arr, name, listener, false, false, false);
+    append_listener_record(
+        signal,
+        bag,
+        arr,
+        name,
+        listener,
+        ListenerFlags {
+            capture: false,
+            once: false,
+            node: false,
+        },
+    );
+}
+
+/// The options of a listener.
+struct ListenerFlags {
+    capture: bool,
+    once: bool,
+    node: bool,
 }
 
 unsafe fn append_listener_record(
@@ -909,9 +929,11 @@ unsafe fn append_listener_record(
     arr: *mut ArrayHeader,
     event_name_ptr: *const StringHeader,
     listener: f64,
-    capture: bool,
-    once: bool,
-    node: bool,
+    ListenerFlags {
+        capture,
+        once,
+        node,
+    }: ListenerFlags,
 ) {
     let updated = js_array_push_f64(arr, make_listener_record(listener, capture, once, node));
     if updated != arr {
@@ -1069,7 +1091,7 @@ pub(crate) fn hybrid_dispatch(
 
 /// `target.removeEventListener(type, listener)`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_event_target_remove_event_listener(
+pub(crate) unsafe extern "C" fn js_event_target_remove_event_listener(
     target: *mut ObjectHeader,
     event_name_ptr: *const StringHeader,
     callback_ptr: i64,
@@ -1084,7 +1106,7 @@ pub unsafe extern "C" fn js_event_target_remove_event_listener(
 
 /// `target.removeEventListener(type, listener, options)`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_event_target_remove_event_listener_with_options(
+pub(crate) unsafe extern "C" fn js_event_target_remove_event_listener_with_options(
     target: *mut ObjectHeader,
     event_name_ptr: *const StringHeader,
     callback_ptr: i64,
@@ -1166,7 +1188,7 @@ unsafe fn compact_removed_listeners(target: *mut ObjectHeader, name: *const Stri
 
 /// `target.dispatchEvent(event)`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_event_target_dispatch_event(
+pub(crate) unsafe extern "C" fn js_event_target_dispatch_event(
     target: *mut ObjectHeader,
     event: f64,
 ) -> f64 {
@@ -1358,13 +1380,15 @@ unsafe fn dispatch_records(
 
 /// Runtime predicate used by the Node `events` module helpers.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_event_target_is_event_target(target: *const ObjectHeader) -> i32 {
+pub(crate) unsafe extern "C" fn js_event_target_is_event_target(
+    target: *const ObjectHeader,
+) -> i32 {
     if is_event_target(target) { 1 } else { 0 }
 }
 
 /// `events.getEventListeners(target, type)` for EventTarget receivers.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_event_target_get_event_listeners(
+pub(crate) unsafe extern "C" fn js_event_target_get_event_listeners(
     target: *mut ObjectHeader,
     event_name_ptr: *const StringHeader,
 ) -> *mut ArrayHeader {
@@ -1394,7 +1418,9 @@ pub unsafe extern "C" fn js_event_target_get_event_listeners(
 
 /// `events.getMaxListeners(target)` for EventTarget receivers.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_event_target_get_max_listeners(target: *mut ObjectHeader) -> f64 {
+pub(crate) unsafe extern "C" fn js_event_target_get_max_listeners(
+    target: *mut ObjectHeader,
+) -> f64 {
     if !is_event_target(target) {
         return 10.0;
     }
@@ -1408,7 +1434,7 @@ pub unsafe extern "C" fn js_event_target_get_max_listeners(target: *mut ObjectHe
 
 /// `events.setMaxListeners(n, target)` for EventTarget receivers.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_event_target_set_max_listeners(
+pub(crate) unsafe extern "C" fn js_event_target_set_max_listeners(
     target: *mut ObjectHeader,
     n: f64,
 ) -> i32 {

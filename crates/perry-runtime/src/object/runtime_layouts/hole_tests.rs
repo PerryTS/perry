@@ -1404,7 +1404,9 @@ fn http_head_fields_leave_out_a_reserved_key_without_a_value() {
         );
         (count >= 0).then(|| {
             out[..2 * count as usize]
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|pair| {
                     let name = crate::JSValue::from_bits(pair[0]).as_string_ptr();
                     (

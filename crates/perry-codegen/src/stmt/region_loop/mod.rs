@@ -51,6 +51,8 @@
 //! track), and LLVM merges re-derivations inside collection-free stretches. S
 //! and the slots are plain integers.
 
+use crate::collectors::ptr_shape::numeric::ConstructionInputs;
+use crate::stmt::region_loop::guard::BodyGuardExits;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::Result;
@@ -526,10 +528,12 @@ fn begin_with(
             body,
             &loop_control,
             &receivers,
-            &HashSet::new(),
-            &p.bare_reads,
-            &p.number_local_uses,
-            &p.declared_locals,
+            NumberUses {
+                view_reads: &HashSet::new(),
+                bare_reads: &p.bare_reads,
+                number_local_uses: &p.number_local_uses,
+                declared_locals: &p.declared_locals,
+            },
         );
 
         let dirty_slot = ctx.func.alloca_entry(I1);
@@ -651,6 +655,15 @@ fn body_region_plan(
     None
 }
 
+/// The number reads and locals of the loop.
+#[derive(Clone, Copy)]
+pub(crate) struct NumberUses<'a> {
+    pub(crate) view_reads: &'a HashSet<usize>,
+    pub(crate) bare_reads: &'a [(usize, Recv, String)],
+    pub(crate) number_local_uses: &'a HashSet<u32>,
+    pub(crate) declared_locals: &'a HashSet<u32>,
+}
+
 /// Resolve the planner's exact fresh reads against the R guaranteed by
 /// each receiver's chosen supplier, then run the existing Number-local
 /// greatest fixed point with those reads as additional leaves.
@@ -659,10 +672,12 @@ fn number_facts(
     tail: &[Stmt],
     loop_control: &[&Expr],
     receivers: &[Receiver],
-    view_reads: &HashSet<usize>,
-    bare_reads: &[(usize, Recv, String)],
-    number_local_uses: &HashSet<u32>,
-    declared_locals: &HashSet<u32>,
+    NumberUses {
+        view_reads,
+        bare_reads,
+        number_local_uses,
+        declared_locals,
+    }: NumberUses<'_>,
 ) -> (Vec<u32>, Vec<u32>) {
     let f64_reads: HashSet<usize> = bare_reads
         .iter()
@@ -729,14 +744,16 @@ fn number_facts_from_reads(
     };
     let numeric = crate::collectors::collect_numeric_by_construction_locals_in_region(
         tail,
-        &ctx.boxed_vars,
-        ctx.module_globals,
-        ctx.not_bigint_locals,
-        &empty_inits,
-        &empty_ids,
-        &empty_ids,
-        &empty_fields,
-        &ctx.reassigned_locals,
+        ConstructionInputs {
+            boxed_vars: &ctx.boxed_vars,
+            module_globals: ctx.module_globals,
+            not_bigint_locals: ctx.not_bigint_locals,
+            const_local_inits: &empty_inits,
+            numeric_ta_views: &empty_ids,
+            shape_members: &empty_ids,
+            shape_numeric_fields: &empty_fields,
+            written_elsewhere: &ctx.reassigned_locals,
+        },
         Some(&assumptions),
     );
     let mut locals: Vec<u32> = numeric
@@ -1222,10 +1239,12 @@ pub(crate) fn lower_split(
             tail,
             &[],
             &receivers,
-            &HashSet::new(),
-            &bare_reads,
-            &number_local_uses,
-            &declared_locals,
+            NumberUses {
+                view_reads: &HashSet::new(),
+                bare_reads: &bare_reads,
+                number_local_uses: &number_local_uses,
+                declared_locals: &declared_locals,
+            },
         )
     };
     if valid_slot.is_none() && !planned_number_locals.is_empty() {
@@ -1413,9 +1432,11 @@ pub(crate) fn lower_split(
             sites,
             word,
             &entry_tests,
-            &inline_t,
-            &spill_t,
-            &slow_l,
+            BodyGuardExits {
+                inline_l: &inline_t,
+                spill_l: &spill_t,
+                fail_l: &slow_l,
+            },
             recheck != Recheck::Always || inner.is_some(),
         )?;
     } else if copies.len() == 2 {

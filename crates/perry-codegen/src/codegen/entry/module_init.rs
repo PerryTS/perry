@@ -1,26 +1,49 @@
 //! Guarded module initialization, shared by dependencies and worker program entries.
 
 use super::*;
+use crate::collectors::hir_facts::RegionFactInputs;
+
+/// The module tables an initializer reads.
+pub(crate) struct InitTables<'a> {
+    pub(crate) func_names: &'a HashMap<u32, String>,
+    pub(crate) strings: &'a mut StringPool,
+    pub(crate) classes: &'a HashMap<String, &'a perry_hir::Class>,
+    pub(crate) methods: &'a HashMap<(String, String), String>,
+    pub(crate) module_globals: &'a HashMap<u32, String>,
+    pub(crate) import_function_prefixes: &'a HashMap<String, String>,
+    pub(crate) enums: &'a crate::EnumTable,
+    pub(crate) static_field_globals: &'a HashMap<(String, String), String>,
+    pub(crate) class_ids: &'a HashMap<String, u32>,
+    pub(crate) func_signatures: &'a HashMap<u32, (usize, bool, bool)>,
+    pub(crate) func_synthetic_arguments: &'a std::collections::HashSet<u32>,
+    pub(crate) module_prefix: &'a str,
+    pub(crate) is_entry: bool,
+    pub(crate) module_boxed_vars: &'a std::collections::HashSet<u32>,
+    pub(crate) closure_rest_params: &'a HashMap<u32, usize>,
+    pub(crate) cross_module: &'a CrossModuleCtx<'a>,
+}
 
 pub(super) fn compile_module_init(
     llmod: &mut LlModule,
     hir: &HirModule,
-    func_names: &HashMap<u32, String>,
-    strings: &mut StringPool,
-    classes: &HashMap<String, &perry_hir::Class>,
-    methods: &HashMap<(String, String), String>,
-    module_globals: &HashMap<u32, String>,
-    import_function_prefixes: &HashMap<String, String>,
-    enums: &crate::EnumTable,
-    static_field_globals: &HashMap<(String, String), String>,
-    class_ids: &HashMap<String, u32>,
-    func_signatures: &HashMap<u32, (usize, bool, bool)>,
-    func_synthetic_arguments: &std::collections::HashSet<u32>,
-    module_prefix: &str,
-    is_entry: bool,
-    module_boxed_vars: &std::collections::HashSet<u32>,
-    closure_rest_params: &HashMap<u32, usize>,
-    cross_module: &CrossModuleCtx,
+    InitTables {
+        func_names,
+        strings,
+        classes,
+        methods,
+        module_globals,
+        import_function_prefixes,
+        enums,
+        static_field_globals,
+        class_ids,
+        func_signatures,
+        func_synthetic_arguments,
+        module_prefix,
+        is_entry,
+        module_boxed_vars,
+        closure_rest_params,
+        cross_module,
+    }: InitTables<'_>,
     output_type: &str,
     // [`crate::CompileOptions::permanent_image`]: whether the namespace has a
     // layout (`layout_desc::namespace_layout`).
@@ -70,7 +93,7 @@ pub(super) fn compile_module_init(
         // It has external linkage because a module that folded a `const` of
         // this one reads it (`folded_owners`).
         llmod.add_module_state_global(&done_global, I64, "0");
-        if super::ns_populate::standalone(hir, cross_module) {
+        if super::ns_populate::builder(hir, cross_module, module_prefix).is_some() {
             super::ns_populate::declare_guard(llmod, module_prefix);
         }
         let init_name = if browser_eval {
@@ -168,6 +191,10 @@ pub(super) fn compile_module_init(
             {
                 let blk = evaluate_fn.block_mut(0).unwrap();
                 emit_module_eval_prologue(blk, module_prefix);
+                if super::ns_populate::before_evaluation(cross_module) {
+                    let build = super::ns_populate::builder(hir, cross_module, module_prefix);
+                    blk.call_void(&build.expect("a namespace built ahead has a builder"), &[]);
+                }
                 // Trigger init of static-dep + re-export source modules
                 // before the body runs. Each `<dep>__init` is itself
                 // wrapped by the same guard pattern, so this short-
@@ -320,21 +347,23 @@ pub(super) fn compile_module_init(
     let init_native_facts = crate::collectors::collect_native_region_fact_graph(
         &hir.init,
         &[],
-        &flat_const_ids,
-        &clamp_fn_ids,
-        &cross_module.clamp3_functions,
-        &init_boxed_vars,
-        module_globals,
-        // Module scope IS this body — see the `main` fact graph above (#6369).
-        &HashMap::new(),
-        classes,
-        &cross_module.compile_time_constants,
-        &cross_module.module_dispatch,
-        // #9363: module-scope views need their construction proofs here
-        // too — passing an empty map kept top-level accumulator loops on
-        // the rooted/guarded path while in-function ones were clean.
-        &cross_module.module_global_proven_types,
-        crate::codegen::facts_int32_locals::none(),
+        RegionFactInputs {
+            flat_const_ids: &flat_const_ids,
+            clamp_fn_ids: &clamp_fn_ids,
+            arg_dependent_clamp_fn_ids: &cross_module.clamp3_functions,
+            boxed_vars: &init_boxed_vars,
+            module_globals,
+            // Module scope IS this body — see the `main` fact graph above (#6369).
+            binding_types: &HashMap::new(),
+            classes,
+            compile_time_constants: &cross_module.compile_time_constants,
+            module_dispatch: &cross_module.module_dispatch,
+            // #9363: module-scope views need their construction proofs here
+            // too — passing an empty map kept top-level accumulator loops on
+            // the rooted/guarded path while in-function ones were clean.
+            module_global_proven_types: &cross_module.module_global_proven_types,
+            proven_int32: crate::codegen::facts_int32_locals::none(),
+        },
     );
     // #9363: the same redundant-shadow-slot pruning `codegen/function.rs`
     // does, which module init never got. The shadow map is built above
@@ -483,7 +512,7 @@ pub(super) fn compile_module_init(
         import_function_node_submodule: &cross_module.import_function_node_submodule,
         namespace_node_submodules: &cross_module.namespace_node_submodules,
         namespace_v8_specifiers: &cross_module.namespace_v8_specifiers,
-        closure_captures: HashMap::new(),
+        closure_captures: Default::default(),
         current_closure_ptr: None,
         current_closure_slot: None,
         step_cells: None,
@@ -523,7 +552,7 @@ pub(super) fn compile_module_init(
         non_escaping_import: None,
         closure_rest_params,
         local_closure_func_ids: HashMap::new(),
-        guard_free_closure_bindings: std::collections::HashSet::new(),
+        immutable_closure_bindings: None,
         local_closure_param_counts: HashMap::new(),
         resolved_plain_callback_targets: HashMap::new(),
         entry_callee_slots: HashMap::new(),
@@ -739,6 +768,8 @@ pub(super) fn compile_module_init(
         typed_string_methods: &cross_module.typed_string_methods,
         typed_i1_method_param_reps: &cross_module.typed_i1_method_param_reps,
         typed_f64_closures: &cross_module.typed_f64_closures,
+        env_free_closures: &cross_module.env_free_closures,
+        closure_object_unread: false,
         closure_signatures: &cross_module.closure_signatures,
         typed_i32_closures: &cross_module.typed_i32_closures,
         typed_i1_closures: &cross_module.typed_i1_closures,
@@ -840,7 +871,9 @@ pub(super) fn compile_module_init(
     // See the same reasoning in the entry emitter: a module that
     // namespace-imports itself must have its namespace populated before its
     // own body runs.
+    let built_ahead = super::ns_populate::before_evaluation(cross_module);
     let self_namespace_populated = cross_module.namespace_self_import
+        && !built_ahead
         && (!cross_module.namespace_entries.is_empty() || cross_module.is_dynamic_import_target)
         && !ctx.block().is_terminated();
     super::ns_populate::define(
@@ -851,12 +884,10 @@ pub(super) fn compile_module_init(
         module_prefix,
         permanent_image,
     );
-    let ns_standalone = super::ns_populate::standalone(hir, cross_module);
-    let populate = |ctx: &mut FnCtx<'_>| match ns_standalone {
-        true => ctx
-            .block()
-            .call_void(&format!("{module_prefix}__ns_populate"), &[]),
-        false => emit_namespace_populator(
+    let ns_builder = super::ns_populate::builder(hir, cross_module, module_prefix);
+    let populate = |ctx: &mut FnCtx<'_>| match &ns_builder {
+        Some(build) => ctx.block().call_void(build, &[]),
+        None => emit_namespace_populator(
             ctx,
             &cross_module.namespace_entries,
             namespace_key_globals,
@@ -907,6 +938,7 @@ pub(super) fn compile_module_init(
     // → an empty NaN-boxed object → stored into `@__perry_ns_<prefix>`,
     // satisfying the consumer-side extern reference.
     if !self_namespace_populated
+        && !built_ahead
         && (!cross_module.namespace_entries.is_empty() || cross_module.is_dynamic_import_target)
         && !ctx.block().is_terminated()
     {

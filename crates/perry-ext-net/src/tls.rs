@@ -23,8 +23,6 @@ pub(crate) struct TlsClientConfigData {
     /// The verifier of a rejecting client. With `rejectUnauthorized: false` it
     /// decides `socket.authorized` once the handshake is done.
     verifier: Option<Arc<NodeVerifier>>,
-    /// For the connection that a server of this process gives this client.
-    pub(crate) choice: Option<Arc<crate::Choice>>,
 }
 
 impl TlsClientConfigData {
@@ -302,74 +300,6 @@ unsafe fn signal_is_pre_aborted(options: f64) -> bool {
         }
         let signal = js_abort_signal_resolve_ptr(signal);
         !signal.is_null() && js_abort_signal_is_aborted(signal) != 0
-    }
-}
-
-#[cfg(not(any(target_os = "wasi", target_os = "ios", target_os = "android")))]
-unsafe fn run_server_callbacks(
-    port: u16,
-    servername: &str,
-    options: f64,
-    chosen: &mut *const crate::Choice,
-) -> i32 {
-    unsafe {
-        unsafe extern "C" {
-            fn js_tls_client_preflight(
-                port: f64,
-                servername_ptr: *const u8,
-                servername_len: usize,
-                options: f64,
-                chosen: *mut *const std::ffi::c_void,
-            ) -> i32;
-        }
-        js_tls_client_preflight(
-            port as f64,
-            servername.as_ptr(),
-            servername.len(),
-            options,
-            std::ptr::from_mut(chosen).cast(),
-        )
-    }
-}
-
-#[cfg(any(target_os = "wasi", target_os = "ios", target_os = "android"))]
-unsafe fn run_server_callbacks(
-    _port: u16,
-    _servername: &str,
-    _options: f64,
-    _chosen: &mut *const crate::Choice,
-) -> i32 {
-    // This hook selects callbacks on an in-process stdlib TLS server. WASI,
-    // iOS and Android do not link that server (perry-stdlib's `tls` module is
-    // desktop only), so nothing defines `js_tls_client_preflight` there and a
-    // program importing `node:http` did not link. rustls still negotiates
-    // SNI/ALPN on the wire.
-    0
-}
-
-/// Runs the callbacks of a server of this process that listens on `port`.
-unsafe fn tls_preflight(
-    port: u16,
-    servername: &str,
-    options: f64,
-) -> Result<Option<Arc<crate::Choice>>, &'static str> {
-    let mut chosen = std::ptr::null();
-    match unsafe { run_server_callbacks(port, servername, options, &mut chosen) } {
-        // SAFETY: A successful call gives the reference it holds in `chosen`.
-        0 => Ok((!chosen.is_null()).then(|| unsafe { Arc::from_raw(chosen) })),
-        code => Err(preflight_error(code)),
-    }
-}
-
-fn preflight_error(code: i32) -> &'static str {
-    match code {
-        1 => "ERR_TLS_ALPN_CALLBACK_INVALID_RESULT",
-        2 => concat!(
-            "ERR_SSL_TLSV1_ALERT_NO_APPLICATION_PROTOCOL:",
-            "ERR_SSL_TLSV1_ALERT_NO_APPLICATION_PROTOCOL"
-        ),
-        3 => "ERR_TLS_SNI_CALLBACK_FAILED",
-        _ => "ERR_TLS_HANDSHAKE_FAILED",
     }
 }
 
@@ -824,12 +754,8 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
                     crate::payload_io::queue_closed_wrapper(owner.get());
                     return crate::payload_transport::raw_owner(owner.get());
                 }
-                let installed = tls_preflight(0, &servername, rooted_args[0].get())
-                    .map_err(str::to_owned)
-                    .and_then(|choice| {
-                        config.choice = choice;
-                        crate::payload_tls::install_client(owner.get(), servername, verify, config)
-                    });
+                let installed =
+                    crate::payload_tls::install_client(owner.get(), servername, verify, config);
                 if let Err(message) = installed {
                     defer_failure(owner.get(), &message);
                 }
@@ -878,13 +804,6 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
         if signal_is_pre_aborted(metadata_options()) {
             defer_failure(owner.get(), "ABORT_ERR:The operation was aborted");
             return crate::payload_transport::raw_owner(owner.get());
-        }
-        match tls_preflight(port, &servername, metadata_options()) {
-            Ok(choice) => config.choice = choice,
-            Err(message) => {
-                defer_failure(owner.get(), message);
-                return crate::payload_transport::raw_owner(owner.get());
-            }
         }
         let connect_options = root_scope.root_nanbox(crate::payload_lookup::connect_options(
             metadata_options_arg.map(|index| rooted_args[index].get()),

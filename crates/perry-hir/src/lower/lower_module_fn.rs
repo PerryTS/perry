@@ -439,42 +439,16 @@ pub fn lower_module_with_class_id_types_and_seed(
     resolved_types: Option<std::collections::HashMap<u32, Type>>,
     imported_class_fields: Option<&crate::ImportedClassFields>,
 ) -> Result<(Module, ClassId)> {
-    lower_module_with_class_id_types_seed_and_entry(
-        ast_module,
-        name,
-        source_file_path,
-        start_class_id,
-        resolved_types,
-        imported_class_fields,
-        None,
-        false,
-    )
-}
-
-/// Issue #444: variant that takes `is_entry_module` so `import.meta.main`
-/// resolves to `true` only inside the user-supplied entry TypeScript file
-/// (matching Node 24+ / Bun semantics). All other lowering callers go
-/// through the wrapper above with `is_entry_module=false`.
-pub fn lower_module_with_class_id_types_seed_and_entry(
-    ast_module: &ast::Module,
-    name: &str,
-    source_file_path: &str,
-    start_class_id: ClassId,
-    resolved_types: Option<std::collections::HashMap<u32, Type>>,
-    imported_class_fields: Option<&crate::ImportedClassFields>,
-    imported_class_accessors: Option<&crate::ImportedClassAccessors>,
-    is_entry_module: bool,
-) -> Result<(Module, ClassId)> {
     lower_module_full(
         ast_module,
         name,
         source_file_path,
         start_class_id,
-        resolved_types,
-        imported_class_fields,
-        imported_class_accessors,
-        is_entry_module,
-        false,
+        LowerOptions {
+            resolved_types,
+            imported_class_fields,
+            ..LowerOptions::default()
+        },
     )
 }
 
@@ -528,40 +502,40 @@ fn decl_init_is_proxy_new(decl: &ast::VarDeclarator) -> bool {
     }
 }
 
-/// Issue #668: superset of the `_seed_and_entry` wrapper that also accepts
-/// `is_external_module`. Callers in `crates/perry/src/commands/compile/`
-/// pass `true` when the source file lives under any `node_modules/` segment
-/// so the require-literal compile error in `lower_call.rs` skips library
-/// code (which legitimately uses `require()` for deferred cycle breaks).
+/// What the caller knows about a module beyond its source.
+#[derive(Default)]
+pub struct LowerOptions<'a> {
+    pub resolved_types: Option<std::collections::HashMap<u32, Type>>,
+    pub imported_class_fields: Option<&'a crate::ImportedClassFields>,
+    pub imported_class_accessors: Option<&'a crate::ImportedClassAccessors>,
+    /// `import.meta.main` is `true` only inside the entry file the user
+    /// supplied (Node and Bun semantics).
+    pub is_entry_module: bool,
+    /// The source lives under a `node_modules/` segment: the require-literal
+    /// compile error in `lower_call.rs` skips library code, which legitimately
+    /// uses `require()` for deferred cycle breaks.
+    pub is_external_module: bool,
+    /// Names the selected platform supplies on globalThis. They suppress
+    /// unknown-identifier warnings; lexical shadowing and the runtime lookup
+    /// stay those of an undeclared global.
+    pub platform_globals: &'a [&'a str],
+    pub assign_class_fields: bool,
+    pub browser_code_type: Option<crate::BrowserCodeType>,
+}
+
 pub fn lower_module_full(
     ast_module: &ast::Module,
     name: &str,
     source_file_path: &str,
     start_class_id: ClassId,
-    resolved_types: Option<std::collections::HashMap<u32, Type>>,
-    imported_class_fields: Option<&crate::ImportedClassFields>,
-    imported_class_accessors: Option<&crate::ImportedClassAccessors>,
-    is_entry_module: bool,
-    is_external_module: bool,
+    options: LowerOptions<'_>,
 ) -> Result<(Module, ClassId)> {
-    lower_module_full_with_platform_globals(
-        ast_module,
-        name,
-        source_file_path,
-        start_class_id,
-        resolved_types,
-        imported_class_fields,
-        imported_class_accessors,
-        is_entry_module,
-        is_external_module,
-        &[],
-        false,
-    )
+    let class_ids = crate::ClassIds::sequential(start_class_id);
+    let module =
+        lower_module_full_with_class_ids(ast_module, name, source_file_path, &class_ids, options)?;
+    Ok((module, class_ids.next_sequential()))
 }
 
-/// Lower with names supplied on globalThis by the selected platform (#9745).
-/// These names suppress unknown-identifier warnings while retaining ordinary
-/// lexical shadowing and the same runtime lookup as an undeclared global.
 /// ESM [[RequestedModules]] of a module: static import / re-export
 /// specifiers in source order, type-only declarations excluded.
 fn requested_modules(ast_module: &ast::Module) -> Vec<String> {
@@ -587,55 +561,16 @@ fn requested_modules(ast_module: &ast::Module) -> Vec<String> {
     out
 }
 
-pub fn lower_module_full_with_platform_globals(
+/// Lower one module of a program, whose classes take their ids from the
+/// program's numbering.
+pub fn lower_module_full_with_class_ids(
     ast_module: &ast::Module,
     name: &str,
     source_file_path: &str,
-    start_class_id: ClassId,
-    resolved_types: Option<std::collections::HashMap<u32, Type>>,
-    imported_class_fields: Option<&crate::ImportedClassFields>,
-    imported_class_accessors: Option<&crate::ImportedClassAccessors>,
-    is_entry_module: bool,
-    is_external_module: bool,
-    platform_globals: &[&str],
-    assign_class_fields: bool,
-) -> Result<(Module, ClassId)> {
-    lower_module_full_with_browser_context(
-        ast_module,
-        name,
-        source_file_path,
-        start_class_id,
-        resolved_types,
-        imported_class_fields,
-        imported_class_accessors,
-        is_entry_module,
-        is_external_module,
-        platform_globals,
-        assign_class_fields,
-        None,
-    )
-}
-
-pub fn lower_module_full_with_browser_context(
-    ast_module: &ast::Module,
-    name: &str,
-    source_file_path: &str,
-    start_class_id: ClassId,
-    resolved_types: Option<std::collections::HashMap<u32, Type>>,
-    imported_class_fields: Option<&crate::ImportedClassFields>,
-    imported_class_accessors: Option<&crate::ImportedClassAccessors>,
-    is_entry_module: bool,
-    is_external_module: bool,
-    platform_globals: &[&str],
-    assign_class_fields: bool,
-    browser_code_type: Option<crate::BrowserCodeType>,
-) -> Result<(Module, ClassId)> {
-    let class_ids = crate::ClassIds::sequential(start_class_id);
-    let module = lower_module_full_with_class_ids(
-        ast_module,
-        name,
-        source_file_path,
-        &class_ids,
+    class_ids: &crate::ClassIds,
+    options: LowerOptions<'_>,
+) -> Result<Module> {
+    let LowerOptions {
         resolved_types,
         imported_class_fields,
         imported_class_accessors,
@@ -644,26 +579,7 @@ pub fn lower_module_full_with_browser_context(
         platform_globals,
         assign_class_fields,
         browser_code_type,
-    )?;
-    Ok((module, class_ids.next_sequential()))
-}
-
-/// Lower one module of a program, whose classes take their ids from the
-/// program's numbering.
-pub fn lower_module_full_with_class_ids(
-    ast_module: &ast::Module,
-    name: &str,
-    source_file_path: &str,
-    class_ids: &crate::ClassIds,
-    resolved_types: Option<std::collections::HashMap<u32, Type>>,
-    imported_class_fields: Option<&crate::ImportedClassFields>,
-    imported_class_accessors: Option<&crate::ImportedClassAccessors>,
-    is_entry_module: bool,
-    is_external_module: bool,
-    platform_globals: &[&str],
-    assign_class_fields: bool,
-    browser_code_type: Option<crate::BrowserCodeType>,
-) -> Result<Module> {
+    } = options;
     let native_mode = crate::native_mode::check_module(ast_module, source_file_path)?;
     let _destruct_names = crate::lower_patterns::DestructNumbering::begin();
     crate::patched_builtins::begin_direct_calls(source_file_path);

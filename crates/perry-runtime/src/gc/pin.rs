@@ -142,6 +142,9 @@ pub unsafe fn pin_user_ptr_non_young(user_ptr: *mut u8) {
 }
 
 /// Release the pin on the object whose USER pointer is `user_ptr` (#9552).
+///
+/// # Safety
+/// `user_ptr` must be null or the user pointer of a live object.
 #[inline]
 pub unsafe fn unpin_user_ptr(user_ptr: *mut u8) {
     if user_ptr.is_null() {
@@ -150,6 +153,8 @@ pub unsafe fn unpin_user_ptr(user_ptr: *mut u8) {
     unpin_object(user_ptr.sub(GC_HEADER_SIZE) as *mut GcHeader);
 }
 
+/// # Safety
+/// `header` must be the header of a live object.
 #[inline]
 pub unsafe fn unpin_object(header: *mut GcHeader) {
     if header.is_null() {

@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use super::CompilationContext;
 use super::apple_codesign::{codesign_apple_bundle, read_watch_signing_config};
 use super::apple_info_plist::inject_app_group_entitlement;
+use super::bundle_ios::{AppBundle, BundleI18n};
 use super::i18n_emit::write_lproj_localized_strings;
 use super::resources::{
     copy_bundle_resource_dirs, find_project_root_for_resources, stage_native_library_artifacts,
@@ -193,16 +194,22 @@ pub(super) fn apple_dt_plist_block(
 ///
 /// Returns `(app_dir, bundle_id)` so the caller can wire them into
 /// the final `CompileResult` (`result_app_dir`, `result_bundle_id`).
-pub(super) fn bundle_for_watchos(
-    exe_path: &Path,
-    stem: &str,
-    target: Option<&str>,
-    input: &Path,
-    ctx: &CompilationContext,
-    i18n_table: Option<&perry_transform::i18n::I18nStringTable>,
-    i18n_config: Option<&perry_transform::i18n::I18nConfig>,
-    format: OutputFormat,
-) -> Result<(PathBuf, String)> {
+pub(super) fn bundle_for_watchos(bundle: &AppBundle<'_>) -> Result<(PathBuf, String)> {
+    let AppBundle {
+        exe_path,
+        stem,
+        target,
+        input,
+        ctx,
+        i18n,
+        format,
+        ..
+    } = *bundle;
+    let BundleI18n {
+        table: i18n_table,
+        config: i18n_config,
+    } = i18n;
+
     let app_dir = exe_path.with_extension("app");
     let _ = fs::create_dir_all(&app_dir);
     let bundle_exe = app_dir.join(exe_path.file_name().unwrap_or_default());
@@ -646,16 +653,22 @@ fn read_visionos_app_metadata(input: &Path) -> (String, String, String, Option<b
 /// (with XRSimulator / XROS platform tag), copies project asset
 /// directories, and writes per-locale `.lproj/Localizable.strings`
 /// from the i18n table. Returns `(app_dir, bundle_id)`.
-pub(super) fn bundle_for_visionos(
-    exe_path: &Path,
-    stem: &str,
-    target: Option<&str>,
-    input: &Path,
-    ctx: &CompilationContext,
-    i18n_table: Option<&perry_transform::i18n::I18nStringTable>,
-    i18n_config: Option<&perry_transform::i18n::I18nConfig>,
-    format: OutputFormat,
-) -> Result<(PathBuf, String)> {
+pub(super) fn bundle_for_visionos(bundle: &AppBundle<'_>) -> Result<(PathBuf, String)> {
+    let AppBundle {
+        exe_path,
+        stem,
+        target,
+        input,
+        ctx,
+        i18n,
+        format,
+        ..
+    } = *bundle;
+    let BundleI18n {
+        table: i18n_table,
+        config: i18n_config,
+    } = i18n;
+
     let app_dir = exe_path.with_extension("app");
     let _ = fs::create_dir_all(&app_dir);
     let bundle_exe = app_dir.join(exe_path.file_name().unwrap_or_default());
@@ -899,28 +912,27 @@ mod tests {
 
         let macos =
             super::super::app_metadata::read_app_metadata(None, &input, Some("macos"), None);
-        let (_, ios) = super::super::bundle_ios::build_ios_app_bundle(
-            &input,
-            None,
-            &ctx,
-            &exe("ios"),
+        let (_, ios) = super::super::bundle_ios::build_ios_app_bundle(&AppBundle {
+            exe_path: &exe("ios"),
             stem,
-            Some("ios-simulator"),
-            None,
-            None,
-            json,
-        )
+            target: Some("ios-simulator"),
+            input: &input,
+            app_bundle_id: None,
+            ctx: &ctx,
+            i18n: BundleI18n::default(),
+            format: json,
+        })
         .unwrap();
-        let (_, watchos) = bundle_for_watchos(
-            &exe("watchos"),
+        let (_, watchos) = bundle_for_watchos(&AppBundle {
+            exe_path: &exe("watchos"),
             stem,
-            Some("watchos-simulator"),
-            &input,
-            &ctx,
-            None,
-            None,
-            json,
-        )
+            target: Some("watchos-simulator"),
+            input: &input,
+            app_bundle_id: None,
+            ctx: &ctx,
+            i18n: BundleI18n::default(),
+            format: json,
+        })
         .unwrap();
         let (_, tvos) = bundle_for_tvos(
             &exe("tvos"),
@@ -931,16 +943,16 @@ mod tests {
             json,
         )
         .unwrap();
-        let (_, visionos) = bundle_for_visionos(
-            &exe("visionos"),
+        let (_, visionos) = bundle_for_visionos(&AppBundle {
+            exe_path: &exe("visionos"),
             stem,
-            Some("visionos-simulator"),
-            &input,
-            &ctx,
-            None,
-            None,
-            json,
-        )
+            target: Some("visionos-simulator"),
+            input: &input,
+            app_bundle_id: None,
+            ctx: &ctx,
+            i18n: BundleI18n::default(),
+            format: json,
+        })
         .unwrap();
 
         for (target, bundle_id) in [

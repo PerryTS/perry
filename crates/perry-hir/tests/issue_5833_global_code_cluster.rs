@@ -11,7 +11,7 @@
 //!   entry module compiled as a Script.
 
 use perry_diagnostics::SourceCache;
-use perry_hir::{Expr, Stmt, lower_module, lower_module_with_class_id_types_seed_and_entry};
+use perry_hir::{Expr, Stmt, lower_module, lower_module_full};
 use perry_parser::parse_typescript_with_cache;
 
 fn lower_src(src: &str) -> anyhow::Result<perry_hir::Module> {
@@ -24,15 +24,15 @@ fn lower_entry_src(src: &str) -> anyhow::Result<perry_hir::Module> {
     let mut cache = SourceCache::new();
     let parsed = parse_typescript_with_cache(src, "issue_5833_entry.ts", &mut cache)?;
     perry_hir::set_current_module_source(src.to_string());
-    let lowered = lower_module_with_class_id_types_seed_and_entry(
+    let lowered = lower_module_full(
         &parsed.module,
         "test",
         "issue_5833_entry.ts",
         1,
-        None,
-        None,
-        None,
-        true,
+        perry_hir::LowerOptions {
+            is_entry_module: true,
+            ..perry_hir::LowerOptions::default()
+        },
     )
     .map(|(module, _)| module);
     perry_hir::clear_current_module_source();

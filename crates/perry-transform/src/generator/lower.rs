@@ -17,11 +17,11 @@ mod yield_await;
 // `use super::*`) reference. Globs do not propagate transitively in this
 // repo, so spell every cross-module symbol explicitly.
 pub(crate) use abrupt::{
-    PendingCompletion, build_abrupt_routing, build_completion_resume_stmts,
+    Abrupt, Handlers, PendingCompletion, build_abrupt_routing, build_completion_resume_stmts,
     build_finally_run_stmts, build_return_resume_stmts, build_throw_routing,
     build_yield_star_return_routes, build_yield_star_throw_routes, wrap_dispatch_loop,
 };
-pub(crate) use async_step::build_async_step_driver_direct;
+pub(crate) use async_step::{ResumeArm, StepBody, build_async_step_driver_direct};
 pub(crate) use call_this::generator_body_uses_call_this;
 pub(crate) use private_brand::restore_in_class_closures;
 pub(crate) use resume::{wrap_async_gen_step_body, wrap_generator_resume_body};
@@ -71,7 +71,6 @@ fn async_step_resolve(iter_result: Expr) -> Expr {
 fn build_dispatch_while_body(
     states: &[State],
     async_step: bool,
-    fixed_state: bool,
     state_id: LocalId,
     done_id: LocalId,
     sent_id: LocalId,
@@ -195,7 +194,7 @@ fn build_dispatch_while_body(
             }
         }
 
-        if fixed_state {
+        if step_id.is_some() {
             cases.push(perry_hir::SwitchCase {
                 test: Some(Expr::Number(num as f64)),
                 body: case_body,
@@ -223,7 +222,7 @@ fn build_dispatch_while_body(
         Some(make_iter_result(Expr::Undefined, true)),
         fn_offset,
     ));
-    if fixed_state {
+    if step_id.is_some() {
         cases.push(perry_hir::SwitchCase {
             test: None,
             body: while_body,
@@ -244,7 +243,7 @@ fn build_dispatch_while_body(
 /// `AsyncStepChain` (await) returns are NOT iter-result objects, so they are
 /// left untouched. Does not descend into nested closures (their returns are
 /// their own). Recurses through control flow.
-fn wrap_iter_result_returns_in_async_step_done(stmts: &mut Vec<Stmt>) {
+fn wrap_iter_result_returns_in_async_step_done(stmts: &mut [Stmt]) {
     for stmt in stmts.iter_mut() {
         match stmt {
             Stmt::Return(Some(expr), _) => {
@@ -305,12 +304,18 @@ pub fn transform_generator_function(
         func,
         next_local_id,
         next_func_id,
-        &[],
-        &[],
-        false,
-        false,
-        None,
+        OuterScope::default(),
     )
+}
+
+/// What a generator body reads from the scopes around its function.
+#[derive(Default)]
+pub struct OuterScope<'a> {
+    pub captures: &'a [LocalId],
+    pub mutable_captures: &'a [LocalId],
+    pub captures_this: bool,
+    pub captures_new_target: bool,
+    pub enclosing_class: Option<String>,
 }
 
 /// Issue #1021: variant that augments the internally-generated
@@ -322,18 +327,21 @@ pub fn transform_generator_function(
 /// captures so Perry's transitive closure-capture mechanism (see
 /// `expr.rs:4984-4997`) resolves them via the enclosing closure pointer.
 ///
-/// For top-level fns (`extra_captures` empty) the behavior is identical
+/// For top-level fns (`outer` empty) the behavior is identical
 /// to the pre-refactor implementation.
 pub fn transform_generator_function_with_extra_captures(
     func: &mut Function,
     next_local_id: &mut u32,
     next_func_id: &mut u32,
-    extra_captures: &[LocalId],
-    extra_mutable_captures: &[LocalId],
-    captures_this: bool,
-    captures_new_target: bool,
-    enclosing_class: Option<String>,
+    outer: OuterScope<'_>,
 ) -> (Vec<LocalId>, Vec<LocalId>) {
+    let OuterScope {
+        captures: extra_captures,
+        mutable_captures: extra_mutable_captures,
+        captures_this,
+        captures_new_target,
+        enclosing_class,
+    } = outer;
     let provenance_first = *next_func_id;
     // Generator bodies run later inside synthesized step closures, so direct
     // `this` reads need the receiver from the original generator call.
@@ -500,40 +508,24 @@ pub fn transform_generator_function_with_extra_captures(
     // body; the runtime birth (`js_async_generator_create`) owns it.
     let async_op_id = is_async_generator.then(|| alloc_local(next_local_id));
 
-    // Collect all states from the generator body
-    let mut states: Vec<State> = Vec::new();
-    let mut current: Vec<Stmt> = Vec::new();
-    let mut state_num: u32 = 0;
-
     // Track IDs allocated during linearization (e.g. yield* delegation vars)
     let local_id_before = *next_local_id;
-    // Catch routes collected during linearization. Each route records the
-    // state interval protected by one `try` plus the state after its `catch`.
-    // The .throw() closure uses that interval to route a rejected await to
-    // the matching catch handler instead of always using the first catch.
-    let mut catches: Vec<CatchRoute> = Vec::new();
-    // #4374: finally blocks collected during linearization, so the
-    // .return()/.throw() closures can run pending finallys on abrupt
-    // completion. Innermost finallys are pushed first (the recursion into a
-    // try body collects nested finallys before the enclosing one).
-    let mut finallys: Vec<FinallyRoute> = Vec::new();
     // Tell the linearizer whether `yield*` should delegate through the
     // async-iterator protocol (await each delegated `next()`); see the `yield*`
     // arms in `linearize.rs`.
     super::linearize::set_linearize_async_generator(is_async_generator);
     super::linearize::set_linearize_plain_async(func.was_plain_async);
     super::linearize::reset_delegation_routes();
-    linearize_body(
-        &func.body,
-        &mut states,
-        &mut current,
-        &mut state_num,
-        state_id,
-        next_local_id,
-        sent_id,
-        &mut catches,
-        &mut finallys,
-    );
+    let mut linearizer = Linearizer::new(state_id, sent_id, next_local_id);
+    linearize_body(&func.body, &mut linearizer);
+    let Linearizer {
+        mut states,
+        current,
+        state_num,
+        catches,
+        finallys,
+        ..
+    } = linearizer;
     // `yield *` regions: a resumption with `return(v)` or `throw(e)` goes to the
     // delegated iterator (spec `yield *` steps 6.b and 6.c).
     let delegations = super::linearize::take_delegation_routes();
@@ -626,6 +618,15 @@ pub fn transform_generator_function_with_extra_captures(
         hoisted_ids.insert(*id);
     }
 
+    let handlers = Handlers {
+        catches: &catches,
+        finallys: &finallys,
+        state_id,
+        done_id,
+        pending: &pending,
+        hoisted_ids: &hoisted_ids,
+    };
+
     // #4438 B2-finally: append the completion-resume check to each yielding
     // finally's completion-check state. After the finally body runs (on either
     // the happy path or an abrupt completion routed into it), re-raise a pending
@@ -640,16 +641,7 @@ pub fn transform_generator_function_with_extra_captures(
         let Some(check) = route.completion_check_state else {
             continue;
         };
-        let resume = build_completion_resume_stmts(
-            route,
-            check,
-            &pending,
-            done_id,
-            state_id,
-            &finallys,
-            &hoisted_ids,
-            fn_offset,
-        );
+        let resume = build_completion_resume_stmts(route, check, &handlers, fn_offset);
         for state in &mut states {
             if state.num == check {
                 state.body.extend(resume.iter().cloned());
@@ -666,14 +658,7 @@ pub fn transform_generator_function_with_extra_captures(
     }
 
     for delegation in &async_delegations {
-        delegation.finish_return(
-            &mut states,
-            &pending,
-            done_id,
-            state_id,
-            &finallys,
-            &hoisted_ids,
-        );
+        delegation.finish_return(&mut states, &handlers);
     }
 
     // Rewrite `Let { id, init: Some(expr) }` → `Expr(LocalSet(id, expr))` for hoisted
@@ -717,7 +702,6 @@ pub fn transform_generator_function_with_extra_captures(
     let while_body = build_dispatch_while_body(
         &states,
         is_async_generator,
-        fixed_state,
         state_id,
         done_id,
         sent_id,
@@ -765,33 +749,13 @@ pub fn transform_generator_function_with_extra_captures(
     let wrap_dispatch = has_state_based_catch || has_inlineable_finally || has_yielding_finally;
     let dispatch_body = if wrap_dispatch {
         let disp_err_id = alloc_local(next_local_id);
-        wrap_dispatch_loop(
-            while_body,
-            &catches,
-            &finallys,
-            state_id,
-            done_id,
-            &pending,
-            disp_err_id,
-            &hoisted_ids,
-            fn_offset,
-        )
+        wrap_dispatch_loop(while_body, &handlers, disp_err_id, fn_offset)
     } else {
         while_body
     };
     let while_body_for_throw = if wrap_dispatch && !is_async_generator {
         let disp_err_id = alloc_local(next_local_id);
-        wrap_dispatch_loop(
-            while_body_for_throw,
-            &catches,
-            &finallys,
-            state_id,
-            done_id,
-            &pending,
-            disp_err_id,
-            &hoisted_ids,
-            fn_offset,
-        )
+        wrap_dispatch_loop(while_body_for_throw, &handlers, disp_err_id, fn_offset)
     } else {
         while_body_for_throw
     };
@@ -800,17 +764,7 @@ pub fn transform_generator_function_with_extra_captures(
     // wrapping it. Sync generators still wrap their busy-wait clone.
     let while_body_for_return = if wrap_dispatch && !is_async_generator {
         let disp_err_id = alloc_local(next_local_id);
-        wrap_dispatch_loop(
-            while_body_for_return,
-            &catches,
-            &finallys,
-            state_id,
-            done_id,
-            &pending,
-            disp_err_id,
-            &hoisted_ids,
-            fn_offset,
-        )
+        wrap_dispatch_loop(while_body_for_return, &handlers, disp_err_id, fn_offset)
     } else {
         while_body_for_return
     };
@@ -1213,34 +1167,34 @@ pub fn transform_generator_function_with_extra_captures(
                 then_branch: vec![Stmt::Throw(Expr::LocalGet(throw_param_id))],
                 else_branch: None,
             }];
-            routing.extend(build_throw_routing(
-                &catches,
-                &finallys,
-                state_id,
-                done_id,
-                throw_param_id,
-                &pending,
-                &hoisted_ids,
-            ));
+            routing.extend(build_throw_routing(&handlers, throw_param_id));
             rewrite_iter_results_in_stmts(&mut routing);
             Some(routing)
         };
         let mut next_body_for_step = next_resume_body;
         rewrite_iter_results_in_stmts(&mut next_body_for_step);
         let wrapper_stmts = build_async_step_driver_direct(
-            next_body_for_step,
-            next_param_id,
-            captures.clone(),
-            mutable_captures.clone(),
-            throw_routing_for_step,
-            throw_param_id,
+            StepBody {
+                next: ResumeArm {
+                    param: next_param_id,
+                    body: next_body_for_step,
+                },
+                throw: throw_routing_for_step.map(|body| ResumeArm {
+                    param: throw_param_id,
+                    body,
+                }),
+                release_ids: &release_ids,
+            },
+            OuterScope {
+                captures: &captures,
+                mutable_captures: &mutable_captures,
+                captures_this,
+                captures_new_target,
+                enclosing_class: enclosing_class.clone(),
+            },
+            func.is_strict,
             next_local_id,
             next_func_id,
-            captures_this,
-            captures_new_target,
-            enclosing_class.clone(),
-            func.is_strict,
-            &release_ids,
             fn_offset,
         );
         for s in wrapper_stmts {
@@ -1305,13 +1259,9 @@ pub fn transform_generator_function_with_extra_captures(
         };
         return_resume_body.extend(build_yield_star_return_routes(
             &delegations,
-            state_id,
+            &handlers,
             return_param_id,
             next_local_id,
-            &catches,
-            &finallys,
-            &pending,
-            &hoisted_ids,
             return_threw_id,
         ));
         let completion_start = return_resume_body.len();
@@ -1323,12 +1273,7 @@ pub fn transform_generator_function_with_extra_captures(
             done_id,
             Box::new(Expr::Bool(true)),
         ))];
-        return_fallback.extend(build_finally_run_stmts(
-            &finallys,
-            state_id,
-            true,
-            &hoisted_ids,
-        ));
+        return_fallback.extend(build_finally_run_stmts(&handlers, true));
         return_fallback.push(Stmt::Return(
             Some(make_iter_result(Expr::LocalGet(return_param_id), true)),
             fn_offset,
@@ -1340,16 +1285,11 @@ pub fn transform_generator_function_with_extra_captures(
             // only finally routes apply; on no match, `return_fallback` completes
             // the generator directly (never reaching the continuation below).
             return_resume_body.extend(build_abrupt_routing(
-                &catches,
-                &finallys,
-                state_id,
-                &pending,
+                &handlers,
                 &Expr::LocalGet(return_param_id),
+                Abrupt::Return,
                 false,
-                2.0,
                 false,
-                false,
-                &hoisted_ids,
                 return_fallback,
             ));
             if is_async_generator {
@@ -1465,23 +1405,11 @@ pub fn transform_generator_function_with_extra_captures(
         // finally and reach the next yield/completion within the `.throw()` call.
         // The returned routing body deliberately excludes the dispatcher: all
         // routes below fall through to one shared copy.
-        let ordinary_throw_fallback = build_throw_routing(
-            &catches,
-            &finallys,
-            state_id,
-            done_id,
-            throw_val_id,
-            &pending,
-            &hoisted_ids,
-        );
+        let ordinary_throw_fallback = build_throw_routing(&handlers, throw_val_id);
         let yield_star_throw_routes = build_yield_star_throw_routes(
             &delegations,
-            &catches,
-            &finallys,
-            state_id,
+            &handlers,
             throw_val_id,
-            &pending,
-            &hoisted_ids,
             next_local_id,
             ordinary_throw_fallback,
         );

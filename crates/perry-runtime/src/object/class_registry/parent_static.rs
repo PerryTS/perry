@@ -1,4 +1,5 @@
 use super::*;
+use crate::object::native_module::MethodBody;
 use crate::{JSValue, object::object_ops::throw_object_type_error};
 use std::collections::HashMap;
 
@@ -726,7 +727,7 @@ pub fn is_class_object_value(value: f64) -> bool {
 /// in `CLASS_STATIC_METHODS`, keyed by the (template) class_id. Emitted by
 /// codegen at module init alongside the instance-method vtable registration.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_register_class_static_method(
+pub(crate) unsafe extern "C" fn js_register_class_static_method(
     class_id: i64,
     name_ptr: *const u8,
     name_len: i64,
@@ -839,7 +840,7 @@ fn property_key_bytes(property_key: f64) -> Option<Vec<u8>> {
 /// closure-convention entry (`<body>__clo`), the body of its own function object, whose `name` is the
 /// key.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_register_class_computed_method(
+pub(crate) unsafe extern "C" fn js_register_class_computed_method(
     class_id: i64,
     key: f64,
     func_ptr: i64,
@@ -902,11 +903,13 @@ pub unsafe extern "C" fn js_register_class_computed_method(
                     class_id,
                     owner.get_nanbox_f64(),
                     property_key.get_nanbox_f64(),
-                    func_ptr as usize,
-                    param_count as u32,
-                    false,
-                    has_rest != 0,
-                    entry as usize,
+                    MethodBody {
+                        body: func_ptr as usize,
+                        params: param_count as u32,
+                        synthetic: false,
+                        rest: has_rest != 0,
+                        entry: entry as usize,
+                    },
                 );
             }
         }
@@ -936,11 +939,13 @@ pub unsafe extern "C" fn js_register_class_computed_method(
         let function = super::super::native_module::class_method_declaration_value(
             home.get_nanbox_f64(),
             &name,
-            func_ptr as usize,
-            param_count as u32,
-            false,
-            has_rest != 0,
-            entry as usize,
+            MethodBody {
+                body: func_ptr as usize,
+                params: param_count as u32,
+                synthetic: false,
+                rest: has_rest != 0,
+                entry: entry as usize,
+            },
             true,
         );
         let function = scope.root_nanbox_f64(function);
@@ -992,7 +997,7 @@ pub unsafe extern "C" fn js_register_class_computed_method(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_register_class_computed_accessor(
+pub(crate) unsafe extern "C" fn js_register_class_computed_accessor(
     class_id: i64,
     key: f64,
     getter_ptr: i64,
@@ -1513,7 +1518,7 @@ pub(crate) unsafe fn nm_static_buffer_proto_chain(
 /// receiver unchanged — preserving the prior "yield the class ref for a
 /// chained call during module init" behavior for genuinely-absent methods.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_class_static_method_call(
+pub(crate) unsafe extern "C" fn js_class_static_method_call(
     receiver: f64,
     name_ptr: *const u8,
     name_len: usize,

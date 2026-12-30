@@ -53,7 +53,8 @@ describe("fetch", () => {
 });
 
 describe("loading the module", () => {
-    const dir = compile(workspace(), program("page-load.ts"));
+    // --no-auto-optimize: a program of constant text gets a small host of its own otherwise.
+    const dir = compile(workspace(), program("page-load.ts"), { args: ["--no-cache", "--no-auto-optimize"] });
     const countStreaming = () => {
         const compileStreaming = WebAssembly.compileStreaming;
         globalThis.streamed = 0;

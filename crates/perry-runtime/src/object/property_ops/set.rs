@@ -298,9 +298,7 @@ pub(crate) fn integer_index_key(key: f64) -> Option<i32> {
     }
 
     let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-    let Some((ptr, len)) = crate::string::str_bytes_from_jsvalue(key, &mut scratch) else {
-        return None;
-    };
+    let (ptr, len) = crate::string::str_bytes_from_jsvalue(key, &mut scratch)?;
     if ptr.is_null() {
         return None;
     }

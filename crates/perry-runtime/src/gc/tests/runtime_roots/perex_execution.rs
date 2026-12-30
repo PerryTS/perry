@@ -3,6 +3,7 @@
 use super::*;
 use crate::regex::perex_memory::{Buffer, MemoryBudget, StorageError};
 use crate::regex::perex_owner::{GcProgram, HeapSubject};
+use crate::regex::perex_runtime::SearchLimits;
 use crate::regex::perex_runtime::{self as host, CaptureMode, EngineError};
 use crate::regex::validate_and_canonicalize_flags;
 use perex::binding::{BoundProgram, BoundSubject};
@@ -115,9 +116,11 @@ fn perex_host_compile_grows_scratch_and_reborrows_a_moving_pattern() {
         &input,
         0,
         CaptureMode::All,
-        &mut budget,
-        &memory,
-        17,
+        SearchLimits {
+            budget: &mut budget,
+            memory: &memory,
+            quantum: 17,
+        },
         &mut host::poll,
     )
     .unwrap()
@@ -133,13 +136,20 @@ fn perex_host_compile_grows_scratch_and_reborrows_a_moving_pattern() {
     assert_eq!(external_side_live_bytes(), before);
 }
 
+type Case = (
+    &'static str,
+    &'static str,
+    &'static [u8],
+    &'static [Option<(usize, usize)>],
+);
+
 #[test]
 fn perex_host_search_preserves_all_captures_and_work_across_growth_and_gc() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_runtime_handle_root_scanner_for_tests();
-    let cases: &[(&str, &str, &[u8], &[Option<(usize, usize)>])] = &[
+    let cases: &[Case] = &[
         ("(a|(b))+", "", b"ba", &[Some((0, 2)), Some((1, 2)), None]),
         (r"(?<=(a+))b\1", "", b"aabaa", &[Some((2, 5)), Some((0, 2))]),
         (
@@ -170,9 +180,11 @@ fn perex_host_search_preserves_all_captures_and_work_across_growth_and_gc() {
                 &input,
                 0,
                 CaptureMode::All,
-                &mut budget,
-                &memory,
-                quantum,
+                SearchLimits {
+                    budget: &mut budget,
+                    memory: &memory,
+                    quantum,
+                },
                 &mut || {
                     gc_collect_minor();
                     for _ in 0..4 {
@@ -251,9 +263,11 @@ fn perex_host_running_search_survives_reentrant_receiver_recompile() {
         &input,
         0,
         CaptureMode::All,
-        &mut budget,
-        &memory,
-        1,
+        SearchLimits {
+            budget: &mut budget,
+            memory: &memory,
+            quantum: 1,
+        },
         &mut || {
             polls += 1;
             if polls == 2 {
@@ -286,9 +300,11 @@ fn perex_host_running_search_survives_reentrant_receiver_recompile() {
             &input,
             0,
             CaptureMode::Full,
-            &mut budget,
-            &memory,
-            1,
+            SearchLimits {
+                budget: &mut budget,
+                memory: &memory,
+                quantum: 1
+            },
             &mut host::poll
         )
         .unwrap()
@@ -317,9 +333,11 @@ fn perex_host_failures_release_scratch_and_preserve_consumed_work() {
             &input,
             0,
             CaptureMode::All,
-            &mut Budget::new(100_000),
-            &memory,
-            1,
+            SearchLimits {
+                budget: &mut Budget::new(100_000),
+                memory: &memory,
+                quantum: 1,
+            },
             &mut host::poll,
         )
         .unwrap()
@@ -338,9 +356,11 @@ fn perex_host_failures_release_scratch_and_preserve_consumed_work() {
             &input,
             0,
             CaptureMode::All,
-            &mut Budget::new(100_000),
-            &memory,
-            1,
+            SearchLimits {
+                budget: &mut Budget::new(100_000),
+                memory: &memory,
+                quantum: 1,
+            },
             &mut host::poll,
         )
         .unwrap()
@@ -413,9 +433,11 @@ fn perex_host_failures_release_scratch_and_preserve_consumed_work() {
             &input,
             0,
             CaptureMode::All,
-            &mut work,
-            &memory,
-            1,
+            SearchLimits {
+                budget: &mut work,
+                memory: &memory,
+                quantum: 1
+            },
             &mut host::poll
         ),
         Err(EngineError::Execution(ExecError::WorkLimit))
@@ -427,9 +449,11 @@ fn perex_host_failures_release_scratch_and_preserve_consumed_work() {
             &input,
             0,
             CaptureMode::All,
-            &mut work,
-            &tiny,
-            1,
+            SearchLimits {
+                budget: &mut work,
+                memory: &tiny,
+                quantum: 1
+            },
             &mut host::poll
         ),
         Err(EngineError::Storage(StorageError::Limit))
@@ -443,9 +467,11 @@ fn perex_host_failures_release_scratch_and_preserve_consumed_work() {
             &input,
             0,
             CaptureMode::All,
-            &mut work,
-            &memory,
-            1,
+            SearchLimits {
+                budget: &mut work,
+                memory: &memory,
+                quantum: 1,
+            },
             &mut || {
                 calls += 1;
                 if calls == 2 {
@@ -481,9 +507,11 @@ fn perex_host_global_empty_matches_keep_surrogate_halves_and_share_work() {
                 &input,
                 start,
                 CaptureMode::Full,
-                &mut budget,
-                &memory,
-                1,
+                SearchLimits {
+                    budget: &mut budget,
+                    memory: &memory,
+                    quantum: 1,
+                },
                 &mut host::poll,
             )
             .unwrap()
@@ -500,9 +528,11 @@ fn perex_host_global_empty_matches_keep_surrogate_halves_and_share_work() {
                 &input,
                 start,
                 CaptureMode::Full,
-                &mut budget,
-                &memory,
-                1,
+                SearchLimits {
+                    budget: &mut budget,
+                    memory: &memory,
+                    quantum: 1
+                },
                 &mut host::poll
             )
             .unwrap()

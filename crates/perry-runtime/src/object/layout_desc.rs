@@ -29,6 +29,7 @@
 //! which no ShapeId carries (object model §3.6; set by `object::shadow`).
 
 mod literal_birth;
+use crate::object::shapes::LayoutFacts;
 pub(crate) use literal_birth::alloc_literal_layout;
 pub use literal_birth::perry_alloc_literal_layout;
 mod optional_family;
@@ -1016,12 +1017,14 @@ pub(crate) unsafe fn alloc_derived_layout_object(
         }
         _ => super::shapes::publish_shape_result(super::shapes::shape_descriptor_intern_with_rep(
             base.keys_view(),
-            base.logical_key_count,
-            base.live_inline_slot_count,
-            0,
-            base.object_kind,
-            base.hole_count,
-            proto_id,
+            LayoutFacts {
+                logical_key_count: base.logical_key_count,
+                live_inline_slot_count: base.live_inline_slot_count,
+                semantic_generation: 0,
+                object_kind: base.object_kind,
+                hole_count: base.hole_count,
+                proto_id,
+            },
             base.summary,
             base.rep,
             &[],

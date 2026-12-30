@@ -11,8 +11,7 @@ pub(crate) use crate::byte_cell_support::{
 };
 pub use crate::byte_cell_support::{
     class_id_for_kind, clean_ta_ptr, elem_size_for_kind, is_offheap_sidetable_alloc, kind_for_name,
-    lookup_typed_array_kind, name_for_kind, register_typed_array, typed_array_bytes,
-    typed_array_bytes_mut, typed_array_to_array_buffer,
+    lookup_typed_array_kind, name_for_kind, register_typed_array, typed_array_to_array_buffer,
 };
 use crate::closure::ClosureHeader;
 use crate::feature_hooks::Hook;
@@ -489,13 +488,15 @@ pub fn to_number(raw: f64) -> f64 {
     )
 }
 pub use crate::byte_cell_support::typed_array_alloc;
-static TYPED_ARRAY_FAST_INDEX_GET: Hook<fn(usize, u8, f64) -> Option<f64>> = Hook::empty();
+type TypedArrayFastIndexGetFn = fn(usize, u8, f64) -> Option<f64>;
+static TYPED_ARRAY_FAST_INDEX_GET: Hook<TypedArrayFastIndexGetFn> = Hook::empty();
 pub(crate) fn typed_array_fast_index_get(ptr: usize, kind: u8, index: f64) -> Option<f64> {
     TYPED_ARRAY_FAST_INDEX_GET
         .get()
         .and_then(|run| run(ptr, kind, index))
 }
-static TYPED_ARRAY_FAST_INDEX_SET: Hook<fn(usize, u8, f64, f64) -> bool> = Hook::empty();
+type TypedArrayFastIndexSetFn = fn(usize, u8, f64, f64) -> bool;
+static TYPED_ARRAY_FAST_INDEX_SET: Hook<TypedArrayFastIndexSetFn> = Hook::empty();
 pub(crate) fn typed_array_fast_index_set(ptr: usize, kind: u8, index: f64, value: f64) -> bool {
     TYPED_ARRAY_FAST_INDEX_SET
         .get()
@@ -739,6 +740,8 @@ pub(crate) fn install() {
         crate::family_never::installed(crate::family_never::BYTE_CELLS);
     });
 }
+type TypedArrayMethodDispatchFn =
+    unsafe fn(*mut TypedArrayHeader, &str, crate::gc::RootedArgs<'_>) -> Option<f64>;
 /// The name dispatch of a `%TypedArray%.prototype` method on a typed array
 /// (`native_call_method::typed_array::typed_array_method_tower`). The tower
 /// and every operation it names are members of this group, so the
@@ -750,9 +753,7 @@ pub(crate) fn install() {
 ///
 /// Declared after `install` (and filled on the last line of its block) so
 /// that no line above moves: see `family_never`.
-static TYPED_ARRAY_METHOD_DISPATCH: Hook<
-    unsafe fn(*mut TypedArrayHeader, &str, crate::gc::RootedArgs<'_>) -> Option<f64>,
-> = Hook::empty();
+static TYPED_ARRAY_METHOD_DISPATCH: Hook<TypedArrayMethodDispatchFn> = Hook::empty();
 /// # Safety
 /// `ta` is a live typed array; the caller keeps it alive.
 #[inline(never)]

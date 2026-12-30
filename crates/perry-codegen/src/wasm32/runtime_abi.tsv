@@ -4303,6 +4303,8 @@ js_text_encoder_encode_into_llvm	i64	f64,f64
 js_text_encoder_encode_llvm	i64	f64
 js_text_encoder_new	i64	
 js_text_encoder_stream_new	f64	
+js_text_mark	f64	f64,f64
+js_text_rule_install	void	ptr,usize
 js_this_coerce_sloppy	f64	f64
 js_thread_agent_slot	void	ptr,i32u,i32s
 js_thread_agent_slots	void	i64,i64
@@ -4359,7 +4361,6 @@ js_tls_client_certificate	f64	i64,i32s,f64
 js_tls_client_check_identity	f64	i64,f64,ptr
 js_tls_client_check_identity_from_metadata	f64	i64,ptr
 js_tls_client_export_keying_material	f64	i64,f64,f64,f64
-js_tls_client_preflight	i32s	f64,ptr,usize,f64,ptr
 js_tls_client_record_start	void	i64,f64,ptr,usize
 js_tls_connect	i64	f64,f64,f64,f64
 js_tls_convert_alpn_protocols	f64	f64,f64
@@ -4378,6 +4379,7 @@ js_tls_identity_error	f64	ptr,usize,ptr,usize
 js_tls_is_secure_context	bool	f64
 js_tls_lend_exporter	void	ptr
 js_tls_lend_verifier	void	ptr,ptr
+js_tls_native_context	f64	f64
 js_tls_prepare_connect	void	
 js_tls_process_pending	i32s	
 js_tls_secure_context_fields	f64	f64
@@ -4650,7 +4652,7 @@ js_util_get_system_error_message	f64	f64
 js_util_get_system_error_name	f64	f64
 js_util_inherits	f64	f64,f64
 js_util_inspect	f64	f64,f64
-js_util_is_deep_strict_equal	f64	f64,f64
+js_util_is_deep_strict_equal	f64	f64,f64,f64
 js_util_mime_params_new	f64	
 js_util_mime_type_new	f64	f64
 js_util_parse_args	f64	f64

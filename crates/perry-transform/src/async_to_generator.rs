@@ -321,9 +321,6 @@ fn rewrite_async_closures_in_expr(
             // async arrow inside a class method that uses both `this`
             // AND `await` silently halts (the step closure has
             // captures_this=false and Expr::This doesn't lower).
-            let owned_captures_this = *captures_this;
-            let owned_captures_new_target = *captures_new_target;
-            let owned_enclosing_class = enclosing_class.clone();
             let synth_id = *next_func_id;
             crate::native_function_provenance::derive(
                 perry_hir::NativeFunctionTransform::Async,
@@ -333,11 +330,13 @@ fn rewrite_async_closures_in_expr(
             let new_body = crate::generator::transform_plain_async_closure_body(
                 owned_body,
                 &owned_params,
-                &owned_captures,
-                &owned_mutable_captures,
-                owned_captures_this,
-                owned_captures_new_target,
-                owned_enclosing_class,
+                crate::generator::OuterScope {
+                    captures: &owned_captures,
+                    mutable_captures: &owned_mutable_captures,
+                    captures_this: *captures_this,
+                    captures_new_target: *captures_new_target,
+                    enclosing_class: enclosing_class.clone(),
+                },
                 *is_strict,
                 next_local_id,
                 next_func_id,

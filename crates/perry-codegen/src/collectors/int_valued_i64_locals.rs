@@ -172,10 +172,8 @@ impl Walk {
                     }
                 }
                 Stmt::Expr(e) | Stmt::Throw(e) => self.seed_expr(e),
-                Stmt::Return(opt, _) => {
-                    if let Some(e) = opt {
-                        self.seed_expr(e);
-                    }
+                Stmt::Return(Some(e), _) => {
+                    self.seed_expr(e);
                 }
                 Stmt::If {
                     condition,
@@ -261,16 +259,12 @@ impl Walk {
     fn judge_stmts(&mut self, stmts: &[Stmt]) {
         for s in stmts {
             match s {
-                Stmt::Let { init, .. } => {
-                    if let Some(e) = init {
-                        self.judge_expr(e);
-                    }
+                Stmt::Let { init: Some(e), .. } => {
+                    self.judge_expr(e);
                 }
                 Stmt::Expr(e) | Stmt::Throw(e) => self.judge_expr(e),
-                Stmt::Return(opt, _) => {
-                    if let Some(e) = opt {
-                        self.judge_expr(e);
-                    }
+                Stmt::Return(Some(e), _) => {
+                    self.judge_expr(e);
                 }
                 Stmt::If {
                     condition,
@@ -423,16 +417,12 @@ fn collect_written_ids(stmts: &[Stmt], out: &mut HashSet<u32>) {
         fn stmts(&mut self, stmts: &[Stmt]) {
             for s in stmts {
                 match s {
-                    Stmt::Let { init, .. } => {
-                        if let Some(e) = init {
-                            self.expr(e);
-                        }
+                    Stmt::Let { init: Some(e), .. } => {
+                        self.expr(e);
                     }
                     Stmt::Expr(e) | Stmt::Throw(e) => self.expr(e),
-                    Stmt::Return(opt, _) => {
-                        if let Some(e) = opt {
-                            self.expr(e);
-                        }
+                    Stmt::Return(Some(e), _) => {
+                        self.expr(e);
                     }
                     Stmt::If {
                         condition,

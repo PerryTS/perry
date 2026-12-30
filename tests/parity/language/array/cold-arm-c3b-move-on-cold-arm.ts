@@ -8,7 +8,7 @@ let junk: any[] = [];
 Object.defineProperty(Array.prototype, "0.5", {
   configurable: true,
   get() {
-    for (let i = 0; i < 40000; i++) junk.push({ i, s: "x" + i });
+    for (let i = 0; i < 2000; i++) junk.push({ i, s: "x" + i, fill: new Array(256).fill(i) });
     junk = [];
     return -7;
   },

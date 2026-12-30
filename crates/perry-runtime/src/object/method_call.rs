@@ -1391,7 +1391,7 @@ unsafe fn function_receiver_inherited_get(
 /// Array shape proves no own `slice` or custom prototype; every other case
 /// retains the ordinary dispatcher in this one shared operation helper.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_array_slice_method(
+pub(crate) unsafe extern "C-unwind" fn js_array_slice_method(
     recv: f64,
     start: f64,
     end: f64,

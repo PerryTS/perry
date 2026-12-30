@@ -13,7 +13,7 @@ mod define_keys;
 mod export;
 mod exports_key;
 mod for_in;
-mod glue;
+pub(crate) mod glue;
 mod heritage;
 pub(crate) mod in_bounds;
 pub(crate) mod narrow;
@@ -30,6 +30,7 @@ pub(crate) mod trip_bound;
 pub(crate) use own_guard::Region;
 mod primitives;
 mod private_methods;
+pub(crate) mod proto_filled;
 mod proto_first;
 mod shared_closures;
 mod view;
@@ -140,6 +141,14 @@ pub(crate) enum PendingWalk<'a> {
     Module(u32),
 }
 
+/// A lowered `LocalSet`: local, site, value node, and the value a narrowing write walked.
+pub(crate) type LocalSetWrite = (u32, u32, NodeId, Option<(NodeId, u8)>);
+
+/// A guard over a difference: counter, bound, offset, and the webs its test reads.
+pub(crate) type GuardDiff = (u32, narrow::Bound, u32, Vec<(u32, Option<u32>)>);
+
+pub(crate) type PairArg = (perry_hir::Expr, Option<(NodeId, usize)>);
+
 pub struct Gen<'a> {
     pub m: Model,
     pub(crate) diagnostic: Option<crate::diagnostics::Capture>,
@@ -222,7 +231,7 @@ pub struct Gen<'a> {
     pub(crate) needs_iter_locals: crate::pts::FxHashMap<(u32, u32), u32>,
     /// The (module, local, value node, `Fx::guard`) of the last local
     /// write walked (`narrow::Gen::narrow_assigned`).
-    pub(crate) last_local_set: Option<(u32, u32, NodeId, Option<(NodeId, u8)>)>,
+    pub(crate) last_local_set: Option<LocalSetWrite>,
     /// Rule STMT-COMMA: the comma expression that is the whole expression
     /// of the statement being walked (`Gen::stmts`), and how many local
     /// versions its leading elements pushed for the statements after it.
@@ -464,7 +473,7 @@ pub struct Gen<'a> {
     /// The fourth member are the webs (rule WEB) of the let's reads of `d`
     /// and `x`: the test need not read them, and nothing writes them in
     /// between, so a read of either at the test would be of that web.
-    pub(crate) guard_diffs: Vec<(u32, narrow::Bound, u32, Vec<(u32, Option<u32>)>)>,
+    pub(crate) guard_diffs: Vec<GuardDiff>,
     /// The negative control of rule R-DIFF-CLIP in force
     /// (`PERRY_FACTS_SABOTAGE=diffclip-<kind>`).
     pub diff_clip_sabotage: narrow::DiffSab,
@@ -656,7 +665,7 @@ pub struct Gen<'a> {
     /// (`Gen::namespace_pair`).
     /// Each slot holds the node and the walk position (`expr_seq`) of the
     /// match.
-    pub(crate) pair_args: Option<Vec<(perry_hir::Expr, Option<(NodeId, usize)>)>>,
+    pub(crate) pair_args: Option<Vec<PairArg>>,
     /// The number of expressions `Gen::expr` has entered: orders a namespace
     /// pair's argument matches (`Gen::expr`).
     pub(crate) expr_seq: usize,
@@ -800,6 +809,13 @@ mod import_values;
 
 mod indexed_owner;
 
+/// What kind of function is registered.
+pub(crate) struct FnForm {
+    pub(crate) lexical_this: bool,
+    pub(crate) is_closure: bool,
+    pub(crate) proto: Option<perry_hir::fn_proto::FnProtoKind>,
+}
+
 impl<'a> Gen<'a> {
     #[cfg(test)]
     pub(crate) fn packet_generator_effect(
@@ -848,9 +864,11 @@ impl<'a> Gen<'a> {
         explain: bool,
         birth_census: bool,
     ) -> Self {
-        let mut m = Model::default();
-        m.cur_fn = NO_FN;
-        m.explain = explain;
+        let mut m = Model {
+            cur_fn: NO_FN,
+            explain,
+            ..Default::default()
+        };
         if crate::hold_ledger::on() {
             m.explain = true;
             m.ledger = Some(crate::hold_ledger::HoldLedger::new());
@@ -863,14 +881,15 @@ impl<'a> Gen<'a> {
         // Capture initialization origins too, before any solver propagation.
         // This state exists only for an explicitly requested diagnostic dump.
         if birth_census {
-            let mut d = crate::diagnostics::Trace::default();
-            d.census = Some(crate::diagnostics::BirthCensus {
-                suppress: (std::env::var("PERRY_FACTS_ONLY").ok().as_deref() == Some("1"))
-                    .then(|| std::env::var("PERRY_FACTS_SUPPRESS_BIRTH").ok())
-                    .flatten(),
+            m.diagnostic = Some(crate::diagnostics::Trace {
+                census: Some(crate::diagnostics::BirthCensus {
+                    suppress: (std::env::var("PERRY_FACTS_ONLY").ok().as_deref() == Some("1"))
+                        .then(|| std::env::var("PERRY_FACTS_SUPPRESS_BIRTH").ok())
+                        .flatten(),
+                    ..Default::default()
+                }),
                 ..Default::default()
             });
-            m.diagnostic = Some(d);
         }
         if relations {
             m.relations = Some(Vec::new());
@@ -1204,8 +1223,18 @@ impl<'a> Gen<'a> {
                     self.modules[mi as usize].1,
                     f,
                 ));
-                let fx =
-                    self.register_fn(mi, f.id, &f.name, &f.params, &f.body, false, false, kind);
+                let fx = self.register_fn(
+                    mi,
+                    f.id,
+                    &f.name,
+                    &f.params,
+                    &f.body,
+                    FnForm {
+                        lexical_this: false,
+                        is_closure: false,
+                        proto: kind,
+                    },
+                );
                 // R-FNPROTO-NOENUM: a function declaration, a generator and
                 // an async generator are born with an own `prototype`
                 // (ECMA-262 10.2.5 MakeConstructor, 15.5.x, 15.6.x); an
@@ -1481,9 +1510,11 @@ impl<'a> Gen<'a> {
         name: &str,
         params: &[perry_hir::Param],
         body: &[Stmt],
-        lexical_this: bool,
-        is_closure: bool,
-        proto: Option<perry_hir::fn_proto::FnProtoKind>,
+        FnForm {
+            lexical_this,
+            is_closure,
+            proto,
+        }: FnForm,
     ) -> FnIdx {
         if let Some(&f) = self.mods[mi as usize].funcs.get(&id) {
             return f;
@@ -1851,9 +1882,11 @@ impl<'a> Gen<'a> {
                 &ctor.name,
                 &ctor.params,
                 &ctor.body,
-                false,
-                false,
-                None,
+                FnForm {
+                    lexical_this: false,
+                    is_closure: false,
+                    proto: None,
+                },
             );
             self.m.funcs[f as usize].ctor_of = Some(tm);
             self.m.funcs[f as usize].forwards_super = forwards_super(ctor);
@@ -1905,9 +1938,11 @@ impl<'a> Gen<'a> {
                 &name,
                 &meth.params,
                 &meth.body,
-                false,
-                false,
-                Some(perry_hir::fn_proto::FnProtoKind::of_function(module, meth)),
+                FnForm {
+                    lexical_this: false,
+                    is_closure: false,
+                    proto: Some(perry_hir::fn_proto::FnProtoKind::of_function(module, meth)),
+                },
             );
             let t = self.m.funcs[f as usize].token;
             for a in self.method_keys(&meth.name) {
@@ -1925,9 +1960,11 @@ impl<'a> Gen<'a> {
                 &name,
                 &meth.params,
                 &meth.body,
-                false,
-                false,
-                Some(perry_hir::fn_proto::FnProtoKind::of_function(module, meth)),
+                FnForm {
+                    lexical_this: false,
+                    is_closure: false,
+                    proto: Some(perry_hir::fn_proto::FnProtoKind::of_function(module, meth)),
+                },
             );
             let t = self.m.funcs[f as usize].token;
             for a in self.method_keys(&meth.name) {
@@ -1944,9 +1981,11 @@ impl<'a> Gen<'a> {
                 &fname,
                 &g.params,
                 &g.body,
-                false,
-                false,
-                Some(perry_hir::fn_proto::FnProtoKind::of_function(module, g)),
+                FnForm {
+                    lexical_this: false,
+                    is_closure: false,
+                    proto: Some(perry_hir::fn_proto::FnProtoKind::of_function(module, g)),
+                },
             );
             // A static accessor is an own property of the class object;
             // its `this` is whatever reads it (a subclass, `Object.create`).
@@ -1972,9 +2011,11 @@ impl<'a> Gen<'a> {
                 &fname,
                 &s.params,
                 &s.body,
-                false,
-                false,
-                Some(perry_hir::fn_proto::FnProtoKind::of_function(module, s)),
+                FnForm {
+                    lexical_this: false,
+                    is_closure: false,
+                    proto: Some(perry_hir::fn_proto::FnProtoKind::of_function(module, s)),
+                },
             );
             // A static accessor is an own property of the class object;
             // its `this` is whatever reads it (a subclass, `Object.create`).
@@ -1999,12 +2040,14 @@ impl<'a> Gen<'a> {
                 &format!("{}::{}#{}", c.name, cm.function.name, cm.function.id),
                 &cm.function.params,
                 &cm.function.body,
-                false,
-                false,
-                Some(perry_hir::fn_proto::FnProtoKind::of_function(
-                    module,
-                    &cm.function,
-                )),
+                FnForm {
+                    lexical_this: false,
+                    is_closure: false,
+                    proto: Some(perry_hir::fn_proto::FnProtoKind::of_function(
+                        module,
+                        &cm.function,
+                    )),
+                },
             );
             // Rule CLS-ACC-ANY: under a key that names no one property key
             // it is the accessor of its home object under that key's value

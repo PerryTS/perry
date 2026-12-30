@@ -1657,10 +1657,10 @@ fn test_array_splice_grow_realloc() {
     assert_eq!(js_array_length(deleted), 0);
     assert_eq!(js_array_length(out_arr), 12);
     assert_eq!(js_array_get_f64(out_arr, 0), 1.0);
-    for i in 0..10 {
+    for (i, item) in items.iter().enumerate() {
         assert_eq!(
             js_array_get_f64(out_arr, (i + 1) as u32),
-            items[i],
+            *item,
             "mismatch at index {}",
             i + 1
         );

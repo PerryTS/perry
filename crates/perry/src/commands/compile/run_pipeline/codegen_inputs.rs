@@ -4,19 +4,21 @@
 
 use super::*;
 
+/// The i18n table codegen embeds: translations, key count, locale count,
+/// locale codes, default locale and currencies.
+pub(super) type I18nSnapshot = std::sync::Arc<(
+    Vec<String>,
+    usize,
+    usize,
+    Vec<String>,
+    usize,
+    Vec<(String, String)>,
+)>;
+
 /// Program-wide inputs every module's codegen options and cache key read.
 pub(super) struct CodegenInputs {
     pub(super) js_module_specifiers: Vec<String>,
-    pub(super) i18n_snapshot: Option<
-        std::sync::Arc<(
-            Vec<String>,
-            usize,
-            usize,
-            Vec<String>,
-            usize,
-            Vec<(String, String)>,
-        )>,
-    >,
+    pub(super) i18n_snapshot: Option<I18nSnapshot>,
     pub(super) verify_native_regions: bool,
     pub(super) disable_buffer_fast_path: bool,
     pub(super) cache_enabled: bool,
@@ -48,16 +50,7 @@ pub(super) fn collect(
     // duplicating the (potentially large) `Vec<String>` of every
     // translated string. Pre-fix, a project with N modules cloned the
     // full translations Vec N times during codegen.
-    let i18n_snapshot: Option<
-        std::sync::Arc<(
-            Vec<String>,
-            usize,
-            usize,
-            Vec<String>,
-            usize,
-            Vec<(String, String)>,
-        )>,
-    > = i18n_table.as_ref().map(|table| {
+    let i18n_snapshot: Option<I18nSnapshot> = i18n_table.as_ref().map(|table| {
         // `[i18n.currencies]` rides along so the entry module's `main`
         // prelude can bake the `perry_i18n_set_currencies` call. Sorted
         // for a deterministic object-cache key (the config is a HashMap).
@@ -86,10 +79,10 @@ pub(super) fn collect(
     // when native-region verification is enabled and lowering must run.
     // Key derivation: `compute_object_cache_key(opts, source_hash, perry_version)`.
     let cache_env_disabled = std::env::var("PERRY_NO_CACHE").ok().as_deref() == Some("1");
-    let verify_native_regions = args.verify_native_regions
-        || args.explain_lowering
+    let verify_native_regions = args.compiler.verify_native_regions
+        || args.compiler.explain_lowering
         || std::env::var("PERRY_VERIFY_NATIVE_REGIONS").ok().as_deref() == Some("1");
-    let disable_buffer_fast_path = args.disable_buffer_fast_path
+    let disable_buffer_fast_path = args.compiler.disable_buffer_fast_path
         || std::env::var("PERRY_DISABLE_BUFFER_FAST_PATH")
             .ok()
             .as_deref()

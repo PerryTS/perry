@@ -29,6 +29,9 @@ static READABLE_WEB_STREAM_FACTORY: AtomicPtr<()> = AtomicPtr::new(std::ptr::nul
 
 /// Called by `perry-stdlib` when `bundled-streams` is linked. The runtime owns
 /// FileHandle state and fd reads; stdlib owns Web Streams handle allocation.
+///
+/// # Safety
+/// `f` must stay callable, on every thread, for the life of the process.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_filehandle_readable_web_stream_factory(
     f: ReadableWebStreamFactory,
@@ -815,9 +818,7 @@ extern "C" fn stream_iter_return_async_impl(
 ) -> f64 {
     let close = STREAM_ITER_REGISTRY.with(|states| {
         let mut states = states.borrow_mut();
-        let Some(mut state) = states.remove(&stream_iter_id(closure)) else {
-            return None;
-        };
+        let mut state = states.remove(&stream_iter_id(closure))?;
         state.done = true;
         state.auto_close.then_some((state.fd, state.handle))
     });
@@ -849,9 +850,7 @@ extern "C" fn stream_iter_return_sync_impl(
 ) -> f64 {
     let close = STREAM_ITER_REGISTRY.with(|states| {
         let mut states = states.borrow_mut();
-        let Some(mut state) = states.remove(&stream_iter_id(closure)) else {
-            return None;
-        };
+        let mut state = states.remove(&stream_iter_id(closure))?;
         state.done = true;
         state.auto_close.then_some((state.fd, state.handle))
     });

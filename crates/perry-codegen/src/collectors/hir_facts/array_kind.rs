@@ -173,19 +173,17 @@ pub(super) fn expr_is_i32_shaped(expr: &Expr) -> bool {
     match expr {
         Expr::Integer(n) => i32::try_from(*n).is_ok(),
         Expr::Binary {
-            op, left, right, ..
-        } if matches!(
-            op,
-            perry_hir::BinaryOp::BitAnd
+            op:
+                perry_hir::BinaryOp::BitAnd
                 | perry_hir::BinaryOp::BitOr
                 | perry_hir::BinaryOp::BitXor
                 | perry_hir::BinaryOp::Shl
                 | perry_hir::BinaryOp::Shr
-                | perry_hir::BinaryOp::UShr
-        ) =>
-        {
-            expr_is_numeric_shaped(left) && expr_is_numeric_shaped(right)
-        }
+                | perry_hir::BinaryOp::UShr,
+            left,
+            right,
+            ..
+        } => expr_is_numeric_shaped(left) && expr_is_numeric_shaped(right),
         Expr::MathImul(left, right) => {
             expr_is_numeric_shaped(left) && expr_is_numeric_shaped(right)
         }

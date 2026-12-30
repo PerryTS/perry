@@ -499,6 +499,18 @@ pub struct Entry {
     pub ts: Option<String>,
 }
 
+type DedupKey = (
+    String,
+    String,
+    String,
+    Position,
+    Analysis,
+    Outcome,
+    Option<String>,
+    Option<String>,
+    Option<u32>,
+);
+
 impl Entry {
     /// Ranking key: per-element callbacks first, then loop depth, then a
     /// stable name order. Deliberately NOT "loop depth alone" — see
@@ -549,19 +561,7 @@ impl Entry {
     ///   of the site, so the ordinal already implies it, and a second
     ///   enforcement point that no sabotage can kill is how #7171 ended up
     ///   with four green holes in its first pass. One discriminant, one test.
-    fn dedup_key(
-        &self,
-    ) -> (
-        String,
-        String,
-        String,
-        Position,
-        Analysis,
-        Outcome,
-        Option<String>,
-        Option<String>,
-        Option<u32>,
-    ) {
+    fn dedup_key(&self) -> DedupKey {
         (
             self.module.clone(),
             self.function.clone(),
@@ -1104,7 +1104,17 @@ pub(crate) fn select(
     detail: Option<String>,
 ) {
     select_typed(
-        position, name, local_id, analysis, rep, loop_depth, detail, None, None,
+        position,
+        name,
+        local_id,
+        analysis,
+        TypedSelection {
+            rep,
+            loop_depth,
+            detail,
+            signature: None,
+            ts: None,
+        },
     );
 }
 
@@ -1121,11 +1131,13 @@ pub(crate) fn select_shape(
         name,
         Some(local_id),
         Analysis::PtrShape,
-        "Ptr<Shape>",
-        loop_depth,
-        Some(detail),
-        None,
-        ts,
+        TypedSelection {
+            rep: "Ptr<Shape>",
+            loop_depth,
+            detail: Some(detail),
+            signature: None,
+            ts,
+        },
     );
 }
 
@@ -1141,12 +1153,23 @@ pub(crate) fn select_spec_entry(f: &perry_hir::Function, plan: &crate::codegen::
         "(parameters + return)",
         None,
         Analysis::SpecAbi,
-        &reps.join(","),
-        0,
-        Some(format!("specialized entry for {}", f.name)),
-        TsSignature::of(f, plan),
-        None,
+        TypedSelection {
+            rep: &reps.join(","),
+            loop_depth: 0,
+            detail: Some(format!("specialized entry for {}", f.name)),
+            signature: TsSignature::of(f, plan),
+            ts: None,
+        },
     );
+}
+
+/// The representation that was selected.
+pub(crate) struct TypedSelection<'a> {
+    pub(crate) rep: &'a str,
+    pub(crate) loop_depth: u32,
+    pub(crate) detail: Option<String>,
+    pub(crate) signature: Option<TsSignature>,
+    pub(crate) ts: Option<String>,
 }
 
 fn select_typed(
@@ -1154,11 +1177,13 @@ fn select_typed(
     name: &str,
     local_id: Option<u32>,
     analysis: Analysis,
-    rep: &str,
-    loop_depth: u32,
-    detail: Option<String>,
-    signature: Option<TsSignature>,
-    ts: Option<String>,
+    TypedSelection {
+        rep,
+        loop_depth,
+        detail,
+        signature,
+        ts,
+    }: TypedSelection<'_>,
 ) {
     if !enabled() {
         return;
@@ -1204,6 +1229,13 @@ fn select_typed(
     });
 }
 
+/// The representation the program asked for.
+#[derive(Clone, Copy)]
+pub(crate) struct ExplicitSelection<'a> {
+    pub(crate) rep: &'a str,
+    pub(crate) ts: Option<&'a str>,
+}
+
 /// Record a win from a site that already knows its own function and module
 /// (an `FnCtx` holder), bypassing the thread-local scope.
 pub(crate) fn select_explicit(
@@ -1213,8 +1245,7 @@ pub(crate) fn select_explicit(
     name: &str,
     local_id: Option<u32>,
     analysis: Analysis,
-    rep: &str,
-    ts: Option<&str>,
+    ExplicitSelection { rep, ts }: ExplicitSelection<'_>,
 ) {
     if !enabled() {
         return;

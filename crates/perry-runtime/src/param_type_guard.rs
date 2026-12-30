@@ -306,9 +306,7 @@ impl GuardState<'_> {
         // `object_is_regular` + `object_live_slot_count` would be two probes
         // plus a second read of the GcHeader already validated above
         // (measured +3% instructions on `interp`/`iso_miss`).
-        let Some(descriptor) = crate::object::shapes::object_shape_descriptor(object) else {
-            return None;
-        };
+        let descriptor = crate::object::shapes::object_shape_descriptor(object)?;
         if !descriptor.object_kind.is_ordinary_layout() {
             return None;
         }
@@ -838,6 +836,7 @@ static KEEP_JS_PARAM_TYPE_GUARD: extern "C" fn(f64, *const u8, u32) -> i32 = js_
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::object::shapes::LayoutFacts;
 
     fn one_node(body: &[u8]) -> Vec<u8> {
         descriptor(0, &[body])
@@ -928,12 +927,14 @@ mod tests {
             let rep = with_slot_rep(with_slot_rep(REP_ANY, 0, REP_F64), 1, REP_F64);
             let id = publish_shape_result(shape_descriptor_ensure_with_rep(
                 d.keys_view(),
-                d.logical_key_count,
-                d.live_inline_slot_count,
-                d.semantic_generation,
-                d.object_kind,
-                d.hole_count,
-                d.proto_id,
+                LayoutFacts {
+                    logical_key_count: d.logical_key_count,
+                    live_inline_slot_count: d.live_inline_slot_count,
+                    semantic_generation: d.semantic_generation,
+                    object_kind: d.object_kind,
+                    hole_count: d.hole_count,
+                    proto_id: d.proto_id,
+                },
                 crate::object::shapes::ReceiverFacts::of_descriptor(&d, d.summary),
                 rep,
                 None,

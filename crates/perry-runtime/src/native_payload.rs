@@ -47,6 +47,7 @@
 //! The per-family conversion checklist is `docs/src/internals/native-payload.md`.
 
 use std::ffi::c_void;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 
 use crate::native_handle::NativeHandleHeader;
@@ -993,6 +994,9 @@ pub unsafe fn payload_mut<'a, T: 'static>(
 
 /// The live payload attached to any ordinary object, including a subclass
 /// instance whose own class id differs from the native base's id.
+///
+/// # Safety
+/// No other reference to the payload may be live while the returned one is.
 pub unsafe fn payload_mut_attached<'a, T: 'static>(
     value: f64,
     family: &NativePayloadFamily,
@@ -1339,13 +1343,13 @@ pub struct CallbackSite {
 /// Stable userdata addresses; declare the C resource BEFORE this field so it
 /// closes before the sites are freed. Native destroy callbacks do not free sites.
 #[derive(Default)]
-pub struct CallbackSites(Vec<Box<CallbackSite>>);
+pub struct CallbackSites(Vec<Pin<Box<CallbackSite>>>);
 impl CallbackSites {
     pub fn new() -> Self {
         Self::default()
     }
     pub fn site(&mut self, link: OwnerLink, index: u32) -> *mut c_void {
-        let mut site = Box::new(CallbackSite { link, index });
+        let mut site = Box::pin(CallbackSite { link, index });
         let ptr = &mut *site as *mut CallbackSite as *mut c_void;
         self.0.push(site);
         ptr
@@ -1647,6 +1651,11 @@ pub fn set_callback(owner: f64, family: &NativePayloadFamily, index: u32, f: f64
     );
 }
 
+/// No callback result: the receiver cannot take the call, or the callback
+/// threw and its exception is parked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CallRefused;
+
 /// Call JS under a catch, park the first throw on the owner and return an error
 /// to C. A pending throw suppresses every subsequent callback until finish.
 ///
@@ -1658,27 +1667,27 @@ pub unsafe fn call_from_native(
     callee: f64,
     this: f64,
     args: &[f64],
-) -> Result<f64, ()> {
+) -> Result<f64, CallRefused> {
     let bits = owner.to_bits();
     if bits & crate::value::TAG_MASK != crate::value::POINTER_TAG {
-        return Err(());
+        return Err(CallRefused);
     }
     let Some(header) =
         crate::value::addr_class::try_read_gc_header((bits & crate::value::POINTER_MASK) as usize)
     else {
-        return Err(());
+        return Err(CallRefused);
     };
     if crate::gc_type_is_not_object!(header.obj_type) {
-        return Err(());
+        return Err(CallRefused);
     }
     let class_id = (*((bits & crate::value::POINTER_MASK) as *const ObjectHeader)).class_id;
     let Ok(cell) = payload_cell(owner, class_id) else {
-        return Err(());
+        return Err(CallRefused);
     };
     if crate::native_handle::rust_payload_ptr_on_owner_thread(cell).is_null()
         || ((*cell).flags & PENDING != 0 && !pending_sabotage())
     {
-        return Err(());
+        return Err(CallRefused);
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let owner = scope.root_nanbox_f64(owner);
@@ -1709,7 +1718,7 @@ pub unsafe fn call_from_native(
             // JS may have moved the owner. Re-read it through its handle;
             // the pending helper also preserves an earlier nested failure.
             let _ = set_pending_exception(owner.get_nanbox_f64(), err);
-            Err(())
+            Err(CallRefused)
         }
     }
 }
@@ -1748,10 +1757,14 @@ unsafe fn ensure_pending_slot(cell: *mut NativeHandleHeader, owner: f64, class_i
 /// As [`call_from_native`]; `link` passed [`link_owner`] on this thread in
 /// the calling trampoline.
 #[inline]
-pub unsafe fn call_from_link(link: OwnerLink, callee: f64, args: &[f64]) -> Result<f64, ()> {
+pub unsafe fn call_from_link(
+    link: OwnerLink,
+    callee: f64,
+    args: &[f64],
+) -> Result<f64, CallRefused> {
     let cell = link.0 as *mut NativeHandleHeader;
     if !cell_open(cell) || ((*cell).flags & PENDING != 0 && !pending_sabotage()) {
-        return Err(());
+        return Err(CallRefused);
     }
     if (*cell).flags & PENDING_SLOT == 0 {
         return first_call_from_link(link, callee, args);
@@ -1764,7 +1777,11 @@ pub unsafe fn call_from_link(link: OwnerLink, callee: f64, args: &[f64]) -> Resu
 #[cold]
 #[optimize(size)]
 #[inline(never)]
-unsafe fn first_call_from_link(link: OwnerLink, callee: f64, args: &[f64]) -> Result<f64, ()> {
+unsafe fn first_call_from_link(
+    link: OwnerLink,
+    callee: f64,
+    args: &[f64],
+) -> Result<f64, CallRefused> {
     let cell = link.0 as *mut NativeHandleHeader;
     let scope = crate::gc::RuntimeHandleScope::new();
     let callee_root = scope.root_nanbox_f64(callee);
@@ -1781,7 +1798,7 @@ unsafe fn call_open_link(
     cell: *mut NativeHandleHeader,
     callee: f64,
     args: &[f64],
-) -> Result<f64, ()> {
+) -> Result<f64, CallRefused> {
     let this = undefined();
     #[cfg(test)]
     if callback_sabotage("catch") {
@@ -1796,7 +1813,7 @@ unsafe fn call_open_link(
         Ok(value) => Ok(value),
         Err(err) => {
             let _ = set_pending_exception(f64::from_bits((*cell).owner), err);
-            Err(())
+            Err(CallRefused)
         }
     }
 }
@@ -1812,27 +1829,27 @@ unsafe fn cell_open(cell: *mut NativeHandleHeader) -> bool {
 /// Err when the receiver is invalid/finalized/wrong-thread or an earlier throw
 /// is pending. Accepts CLOSING while a guard still owns the native call.
 /// The first pending exception wins; this function never calls JS.
-pub fn set_pending_exception(owner: f64, exception: f64) -> Result<(), ()> {
+pub fn set_pending_exception(owner: f64, exception: f64) -> Result<(), CallRefused> {
     let bits = owner.to_bits();
     if bits & crate::value::TAG_MASK != crate::value::POINTER_TAG {
-        return Err(());
+        return Err(CallRefused);
     }
     let addr = (bits & crate::value::POINTER_MASK) as usize;
     let Some(header) = (unsafe { crate::value::addr_class::try_read_gc_header(addr) }) else {
-        return Err(());
+        return Err(CallRefused);
     };
     if crate::gc_type_is_not_object!(header.obj_type) {
-        return Err(());
+        return Err(CallRefused);
     }
     let class_id = unsafe { (*(addr as *const ObjectHeader)).class_id };
-    let cell = payload_cell(owner, class_id).map_err(|_| ())?;
+    let cell = payload_cell(owner, class_id).map_err(|_| CallRefused)?;
     unsafe {
         if (*cell).magic != crate::native_handle::NATIVE_HANDLE_MAGIC
             || (*cell).finalized != 0
             || (*cell).creator_thread_id != crate::native_handle::current_thread_id()
             || (*cell).flags & PENDING != 0
         {
-            return Err(());
+            return Err(CallRefused);
         }
         let scope = crate::gc::RuntimeHandleScope::new();
         let owner = scope.root_nanbox_f64(owner);

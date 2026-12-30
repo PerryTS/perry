@@ -17,6 +17,8 @@
 mod branch;
 mod coff;
 mod cold_paths;
+#[cfg(all(test, not(windows)))]
+mod dead_words_tests;
 #[cfg(test)]
 mod debug_level_tests;
 mod early_inline;
