@@ -856,6 +856,9 @@ pub struct CompilationContext {
     /// body at module scope, no factory; rule R-CJS-FLAT). `settle` checks
     /// that the program lowered from those sources is closed too.
     pub cjs_wrap_closed: bool,
+    /// A module of the program installs reflect-metadata, so every module
+    /// starts with the install (`lowered_program::settle`).
+    pub reflect_metadata_installed: bool,
     /// #1680 (Phase 2 of #1677): build-time codegen steps declared in the
     /// host `package.json` `perry.codegen`. Each is a shell command run
     /// (in `codegen_dir`) before module collection, so a codegen library
@@ -1635,6 +1638,7 @@ impl CompilationContext {
             native_addon_wrapper_roots: BTreeSet::new(),
             cjs_demanded_exports: BTreeMap::new(),
             cjs_wrap_closed: false,
+            reflect_metadata_installed: false,
             codegen_steps: Vec::new(),
             codegen_dir: None,
             type_checker: None,
