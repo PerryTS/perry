@@ -73,17 +73,11 @@ impl ComparatorCall {
         // stay data: when both outcomes were separate returns, LLVM turned
         // the sort's branch-free choice into a branch on the answer, which
         // random input mispredicts every other time.
-        let order = if r.is_nan() {
+        if r.is_nan() {
             order_of_non_number(r)
         } else {
             r
-        };
-        // A comparator of the runtime (`Intl.Collator`) holds no poll, and on
-        // wasm no allocation collects (`gc::policy::owe_to_compiled_code`). A
-        // compiled one may have collected here, so the sort is ready for it.
-        #[cfg(target_family = "wasm")]
-        crate::gc::runtime_loop_safepoint();
-        order
+        }
     }
 
     /// Stable merge predicate: the comparator's answer for (a, b) is not

@@ -197,10 +197,9 @@ fn handles_and_remembered_stores() {
 }
 
 /// The memory stops growing when the live set does.
+/// Under `PHEAP_POISON` too, once the quarantine is full.
 fn garbage_is_reused() {
-    if heap().poison {
-        return; // a quarantined page is never used again
-    }
+    super::set_quarantine_limit(256);
     let round = || {
         for i in 0..20_000 {
             black_box(string(i));
@@ -215,6 +214,34 @@ fn garbage_is_reused() {
         round();
     }
     assert_eq!(memory_size(0), pages);
+}
+
+extern "C" fn both_live(
+    callee: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    text: f64,
+) -> f64 {
+    let live = allocated(callee as usize) && allocated(text.to_bits() as u32 as usize);
+    f64::from(u8::from(live))
+}
+
+/// A call of a native function value collects before it enters the body: that
+/// has no poll of its own, and a runtime loop over it no other point. The
+/// callee and the operands live in wasm locals of the dispatcher, which keeps
+/// them in handles meanwhile (red under `PHEAP_SABOTAGE=nohandles`). Needs the
+/// object part of the runtime, so it runs after the program's installers.
+pub fn a_native_callee_is_called_after_what_is_owed() {
+    without_stack(|| {
+        let callee = crate::closure::js_closure_alloc(crate::fn_info!(both_live, 1), 0);
+        let dead = string(5);
+        let text = f64::from_bits(crate::value::STRING_TAG | string(6) as u64);
+        crate::gc::test_owe_full_to_safepoint();
+        let kept =
+            crate::closure::js_closure_call1(callee, crate::closure::JsThis::UNDEFINED, text);
+        assert!(!allocated(dead), "the call did not collect");
+        assert_eq!(kept, 1.0, "the callee or its operand was freed");
+    });
+    eprintln!("perry wasm page heap: ok a_native_callee_is_called_after_what_is_owed");
 }
 
 /// Run every check on this thread; a failed assertion aborts the program.

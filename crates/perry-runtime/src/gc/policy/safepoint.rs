@@ -483,7 +483,7 @@ pub(crate) fn test_safepoint_owed() -> bool {
 
 /// Fixtures: a full is owed to the precise safepoint, as memory pressure and
 /// the handle registry owe it.
-#[cfg(test)]
+#[cfg(any(test, all(feature = "wasm-image-selftest", target_family = "wasm")))]
 pub(crate) fn test_owe_full_to_safepoint() {
     GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
     arm_precise_safepoint();
@@ -622,11 +622,48 @@ fn serve_foreign_at_compiled_allocation() {
 /// The request stays armed (other work may be owed to the precise safepoint):
 /// the next evaluated allocation slow path retires it.
 /// Precise targets: nothing; their compiled poll serves the request.
+///
+/// Where the scan cannot read the runtime's frames (wasm), the second place is
+/// also where what is due runs ([`collect_before_value_call`]): a native callee
+/// has no poll, and a runtime loop over one (`forEach` with a built-in) reaches
+/// no other point. `args` are the values the caller of this function still
+/// holds in its own locals, next to `callee` and `this`; it is evaluated only
+/// for a collection.
 #[inline(always)]
-pub(crate) fn value_call_point() {
+pub(crate) fn value_call_point<A: AsRef<[f64]>>(
+    callee: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    args: impl FnOnce() -> A,
+) {
     if GC_SAFEPOINT_PENDING.with(Cell::get) {
+        #[cfg(any(target_family = "wasm", test))]
+        if crate::pheap::scan::compiled_points_only() {
+            collect_before_value_call(callee, this, args().as_ref());
+            return;
+        }
+        let _ = (callee, this, args);
         serve_foreign_at_value_call();
     }
+}
+
+/// R-COMPILED-POINT for a callee that is not compiled: the collection a
+/// compiled callee would start at its entry, under the same frames. Whoever
+/// calls a function value lets it run anything, so each of those frames keeps
+/// what it needs in roots; the operands of this call are the callee's to keep,
+/// and it does so here. Nothing moves, so the caller's copies stay right.
+#[cfg(any(target_family = "wasm", test))]
+#[cold]
+#[inline(never)]
+fn collect_before_value_call(
+    callee: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    args: &[f64],
+) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let _callee = scope.root_raw_const_ptr(callee);
+    let _this = scope.root_nanbox_f64(this.as_f64());
+    let _args = scope.root_nanbox_f64_slice(args);
+    js_gc_loop_safepoint();
 }
 
 /// The out-of-line half of [`value_call_point`]. The effects analyzer finds

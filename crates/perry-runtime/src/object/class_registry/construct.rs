@@ -255,7 +255,15 @@ pub(super) unsafe fn construct_function_impl(
         // `[[Construct]]` of a native function value is the twin of its call:
         // the constructors below are reached through provider pointers, which
         // the effects table cannot follow, and may create a native handle.
-        crate::gc::value_call_point();
+        let callee =
+            crate::value::js_nanbox_get_pointer(func_value) as *const crate::closure::ClosureHeader;
+        crate::gc::value_call_point(callee, crate::closure::JsThis::UNDEFINED, || -> &[f64] {
+            if args_ptr.is_null() {
+                &[]
+            } else {
+                std::slice::from_raw_parts(args_ptr, args_len)
+            }
+        });
         // Native constructors and ordinary exports share the bound-method
         // trampoline. Consult the export metadata before falling through to
         // generic closure construction; some lower-case JavaScript wrappers

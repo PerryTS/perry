@@ -45,7 +45,7 @@ macro_rules! closure_call_dispatch {
             }
             // The out-of-line ladder ran the point before it came here.
             if checked.is_none() {
-                crate::gc::value_call_point();
+                crate::gc::value_call_point(closure, this, || -> [f64; $n] { [$($a),*] });
             }
             match resolve_strategy(info).kind() {
                 DispatchKind::BoundMethod => unsafe {
@@ -158,7 +158,7 @@ macro_rules! closure_call_entry {
                 }
                 if enters_builtin_body(info, $n) {
                     // As in `$slow`: the body may create a native handle.
-                    crate::gc::value_call_point();
+                    crate::gc::value_call_point(closure, this, || -> [f64; $n] { [$($a),*] });
                     crate::stack_guard::check_native_stack();
                     let absent = f64::from_bits(crate::value::TAG_UNDEFINED);
                     // SAFETY: a fixed-parameter body of the live function
@@ -182,7 +182,7 @@ macro_rules! closure_call_entry {
             // Owed foreign releases run before native code that may create
             // more (R-RELEASE-ENTRY). `closure` and the arguments are in this
             // frame.
-            crate::gc::value_call_point();
+            crate::gc::value_call_point(closure, this, || -> [f64; $n] { [$($a),*] });
             // The entry validated this exact live closure and declined its
             // plain call before tail-jumping here. A cell does not move and its
             // info is immutable, so neither admission needs to be repeated.
@@ -328,7 +328,7 @@ pub(super) unsafe fn dispatch_body_slice(
         }
         return crate::closure::body_call::call_entry_slice(closure, entry, this, args);
     }
-    crate::gc::value_call_point();
+    crate::gc::value_call_point(closure, this, || args);
     match resolve_strategy(info).kind() {
         DispatchKind::BoundMethod => dispatch_bound_method(closure, this, args),
         DispatchKind::BoundFunction => dispatch_bound_function(closure, args),

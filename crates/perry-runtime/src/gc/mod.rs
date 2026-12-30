@@ -66,6 +66,8 @@ pub(crate) use policy::note_young_leaf_born_old;
 /// The one writer of `GC_SAFEPOINT_PENDING` — it also keeps the poll's global
 /// arming shadow in step. See `gc/poll_arm.rs`.
 pub(crate) use policy::set_safepoint_pending;
+#[cfg(any(test, all(feature = "wasm-image-selftest", target_family = "wasm")))]
+pub(crate) use policy::test_owe_full_to_safepoint;
 #[cfg(test)]
 pub(crate) use policy::young_generation_holds_a_nursery;
 pub use policy::*;
@@ -80,8 +82,8 @@ pub(crate) use policy::{
 pub(crate) use policy::{gc_boundary_safepoint_poll, gc_runtime_safepoint_poll};
 #[cfg(test)]
 pub(crate) use policy::{
-    test_allocation_slow_path, test_compiled_allocation_slow_path, test_owe_full_to_safepoint,
-    test_sabotage_release_kind, test_sabotage_scan_service, test_safepoint_owed,
+    test_allocation_slow_path, test_compiled_allocation_slow_path, test_sabotage_release_kind,
+    test_sabotage_scan_service, test_safepoint_owed,
 };
 mod progress;
 pub use progress::*;
@@ -1106,6 +1108,8 @@ pub unsafe extern "C" fn js_gc_init_with_layouts(
     // Optional runtime features install from the program's generated
     // installer (see `crate::feature_hooks`), before any user code runs.
     crate::feature_hooks::run_feature_installer();
+    #[cfg(all(feature = "wasm-image-selftest", target_family = "wasm"))]
+    crate::pheap::wasm_checks::a_native_callee_is_called_after_what_is_owed();
 }
 
 /// Release external Map/Set/JSON-tape storage owned by the current thread.

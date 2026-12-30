@@ -593,3 +593,39 @@ fn a_scan_without_runtime_frames_collects_in_compiled_code_only() {
     assert!(!test_safepoint_owed());
     crate::pheap::scan::set_sabotage(before);
 }
+
+extern "C" fn native_callee(
+    _callee: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    value: f64,
+) -> f64 {
+    value
+}
+
+/// R-COMPILED-POINT for a callee that holds no poll: a call of a native
+/// function value runs what is owed before it enters the body, so a runtime
+/// loop over a built-in callback collects. Red without
+/// `safepoint::collect_before_value_call`: the cell is still there. (That the
+/// callee and the operands are kept is checked in the linked module,
+/// `pheap::wasm_checks`: here the scan would find them in the frames.)
+#[test]
+fn a_call_of_a_native_function_value_collects_where_only_compiled_code_does() {
+    let _guard = GcTestIsolationGuard::new();
+    crate::pheap::scan::test_force_scan();
+    let callee = crate::closure::js_closure_alloc(crate::fn_info!(native_callee, 1), 0);
+    let call = || {
+        crate::closure::js_closure_call1(callee, crate::closure::JsThis::UNDEFINED, 7.0);
+    };
+    let _wasm = crate::gc::roots::ConservativeScanEffectiveTestGuard::set(false);
+    assert!(crate::pheap::scan::compiled_points_only());
+    let collections = progress::gc_total_collection_count;
+    let before = collections();
+    call();
+    assert_eq!(collections(), before, "nothing was owed");
+    test_owe_full_to_safepoint();
+    test_allocation_slow_path();
+    assert_eq!(collections(), before);
+    call();
+    assert!(collections() > before);
+    assert!(!test_safepoint_owed());
+}
