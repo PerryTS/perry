@@ -44,11 +44,7 @@ fn a_wasi_module_polls_and_has_no_shadow_stack() {
 }
 
 #[test]
-fn the_shadow_lowering_and_a_native_module_differ() {
-    {
-        let _pin = crate::codegen::helpers::NativeRootsPin::shadow();
-        assert!(shadow_stack(&compile("wasm32-wasip2")));
-    }
+fn a_native_module_has_neither() {
     let native = compile("x86_64-unknown-linux-gnu");
     assert!(!shadow_stack(&native) && !polls(&native));
 }

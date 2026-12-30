@@ -1569,8 +1569,6 @@ pub struct WasmEhCheckpoint {
     pub handles: u64,
     /// The birth number of the next self-naming list (`gc/roots/held_list.rs`).
     pub held_lists: u64,
-    pub shadow_frame_top: u64,
-    pub shadow_len: u64,
     pub async_context: u64,
     pub temp_roots: u64,
     pub pump: u64,
