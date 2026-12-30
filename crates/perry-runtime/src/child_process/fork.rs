@@ -578,11 +578,11 @@ fn fork_launch(
     stdio: ForkStdio,
     mut command: Command,
     ForkOptions {
+        advanced: _advanced,
         timeout,
         kill_signal,
         abort_signal,
         opts_val,
-        ..
     }: ForkOptions,
     _ipc_fd: usize,
     _stdio_kinds: &[CpStdio],

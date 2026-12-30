@@ -6,7 +6,6 @@
 //! its own file (mirrors how `stdin.rs` / `streams.rs` were split out).
 
 use super::*;
-use crate::child_process::reactor::{ChildObjects, KillAfter};
 
 // ============================================================================
 // Async `exec` / `execFile` — run off the main thread, call back on a later
