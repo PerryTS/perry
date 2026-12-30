@@ -2013,6 +2013,11 @@ pub(crate) struct FnCtx<'a> {
     pub typed_i1_method_param_reps:
         &'a std::collections::HashMap<(String, String), Vec<crate::codegen::TypedParamRep>>,
     pub typed_f64_closures: &'a std::collections::HashSet<u32>,
+    /// Closures that never read their own function object
+    /// (`codegen::env_free`).
+    pub env_free_closures: &'a std::collections::HashSet<u32>,
+    /// The body being compiled is one of them.
+    pub closure_object_unread: bool,
     /// R-CLOSURE-SIG: closures with a typed `C$sig` body (CrossModuleCtx).
     pub closure_signatures: &'a std::collections::HashMap<u32, crate::codegen::FactsSignature>,
     pub typed_i32_closures: &'a std::collections::HashSet<u32>,

@@ -50,7 +50,7 @@ pub(in crate::derive) fn constant_statics(m: &Model, tm: TmplId) -> Vec<String> 
         let settled = m
             .settled_static
             .get(&(tm, a))
-            .is_some_and(|w| window_own(m, w));
+            .is_some_and(|w| window_own(m, w) && store_creates(m, cobj, a, true));
         let field = m.static_fields.contains(&(tm, a));
         // A static call of a declared method runs the declared body, so a
         // static field or any store of the same key ends it: both replace the

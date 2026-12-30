@@ -262,6 +262,20 @@ pub(crate) fn witness_proven_method(
     fname: &str,
     nullable: bool,
 ) {
+    let body = format!("{fname}__eclo");
+    witness_method_body(ctx, recv, property, fname, &body, nullable);
+}
+
+/// [`witness_proven_method`] for the callee `fname` whose function objects name
+/// the body `body` in their info.
+pub(crate) fn witness_method_body(
+    ctx: &mut FnCtx<'_>,
+    recv: &str,
+    property: &str,
+    fname: &str,
+    body: &str,
+    nullable: bool,
+) {
     crate::verify_facts::covered(
         crate::verify_facts::Fact::MethodCall,
         || serde_json::json!({ "key": property, "callee": fname, "nullable": nullable }),
@@ -269,7 +283,7 @@ pub(crate) fn witness_proven_method(
     let idx = ctx.strings.intern(property);
     let key_handle = format!("@{}", ctx.strings.entry(idx).handle_global);
     let key = ctx.block().load(DOUBLE, &key_handle);
-    let info = ctx.block().fn_info_ref(&format!("{fname}__eclo"));
+    let info = ctx.block().fn_info_ref(body);
     let info = ctx.block().ptrtoint(&info, I64);
     let what = format!("the receiver of .{property}() is an object whose {property} is {fname}");
     let site =

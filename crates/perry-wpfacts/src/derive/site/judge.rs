@@ -429,7 +429,8 @@ pub(in crate::derive) fn judge(
                                     TokKind::Proto(tm) => {
                                         by_id.get(tm).is_some_and(|pf| {
                                             pf.proto_consts.iter().any(|k| k == key)
-                                        }) || (m.settled_proto.contains_key(&(*tm, s.key))
+                                        }) || ((m.settled_proto.contains_key(&(*tm, s.key))
+                                            || m.filled_keys.contains(&(*tm, s.key)))
                                             && present_from_start(m, h, s.key)
                                             && !m
                                                 .accessor_keys

@@ -136,6 +136,8 @@ impl Endpoint for rustls::server::UnbufferedServerConnection {
 enum Session {
     Client(Box<rustls::client::UnbufferedClientConnection>),
     Server(Box<rustls::server::UnbufferedServerConnection>),
+    /// A server that still asks the program what to handshake with.
+    Unstarted,
 }
 
 /// One TLS connection's state, driven by the host.
@@ -153,6 +155,13 @@ pub struct TlsSession {
     handshake_reported: bool,
 }
 
+fn server_connection(mut config: Arc<rustls::ServerConfig>) -> Result<(Session, Exporter), String> {
+    let exporter = Exporter::server(&mut config);
+    let conn =
+        rustls::server::UnbufferedServerConnection::new(config).map_err(|e| node_message(&e))?;
+    Ok((Session::Server(Box::new(conn)), exporter))
+}
+
 impl TlsSession {
     /// Native allocations directly retained by the sans-I/O session. Shared
     /// rustls configuration belongs to its configuration owner, not each link.
@@ -161,6 +170,7 @@ impl TlsSession {
         let connection = match &self.session {
             Session::Client(conn) => std::mem::size_of_val(&**conn),
             Session::Server(conn) => std::mem::size_of_val(&**conn),
+            Session::Unstarted => 0,
         };
         connection
             + buffers.input.capacity()
@@ -186,20 +196,31 @@ impl TlsSession {
         ))
     }
 
-    /// A server session for an accepted `https` / `tls` connection.
+    /// A server session for an accepted `https` / `tls` connection. One whose
+    /// server has callbacks begins with [`TlsSession::start`].
     pub fn server(tls: &Arc<ServerTls>) -> Result<Self, String> {
-        let (config, accepted) = tls.accept();
-        let mut session = Self::server_over(config)?;
+        let accepted = tls.accepted();
+        let mut session = if tls.asks() {
+            Self::with(Session::Unstarted, None, Exporter::default())
+        } else {
+            Self::server_over(accepted.config())?
+        };
         session.accepted = Some(accepted);
         Ok(session)
     }
 
+    /// The callbacks of the server answered: the handshake can begin.
+    pub fn start(&mut self) -> Result<(), String> {
+        if let Some(accepted) = &self.accepted {
+            (self.session, self.exporter) = server_connection(accepted.config())?;
+        }
+        Ok(())
+    }
+
     /// A server session that vouches for no client.
-    pub(crate) fn server_over(mut config: Arc<rustls::ServerConfig>) -> Result<Self, String> {
-        let exporter = Exporter::server(&mut config);
-        let conn = rustls::server::UnbufferedServerConnection::new(config)
-            .map_err(|e| node_message(&e))?;
-        Ok(Self::with(Session::Server(Box::new(conn)), None, exporter))
+    pub(crate) fn server_over(config: Arc<rustls::ServerConfig>) -> Result<Self, String> {
+        let (session, exporter) = server_connection(config)?;
+        Ok(Self::with(session, None, exporter))
     }
 
     fn with(
@@ -238,6 +259,7 @@ impl TlsSession {
         match &self.session {
             Session::Client(c) => c.alpn().map(<[u8]>::to_vec),
             Session::Server(s) => s.alpn().map(<[u8]>::to_vec),
+            Session::Unstarted => None,
         }
     }
 
@@ -246,6 +268,7 @@ impl TlsSession {
         let chain = match &self.session {
             Session::Client(c) => c.certificates(),
             Session::Server(s) => s.certificates(),
+            Session::Unstarted => None,
         }?;
         Some(chain.iter().map(|c| c.as_ref().to_vec()).collect())
     }
@@ -274,8 +297,8 @@ impl TlsSession {
         })
     }
 
-    pub(crate) fn accepted(&self) -> Option<&Accepted> {
-        self.accepted.as_deref()
+    pub(crate) fn accepted(&self) -> Option<&Arc<Accepted>> {
+        self.accepted.as_ref()
     }
 
     pub fn is_client(&self) -> bool {
@@ -290,6 +313,7 @@ impl TlsSession {
         let kind = match &self.session {
             Session::Client(c) => c.handshake_kind(),
             Session::Server(s) => s.handshake_kind(),
+            Session::Unstarted => None,
         };
         kind == Some(rustls::HandshakeKind::Resumed)
     }
@@ -300,6 +324,7 @@ impl TlsSession {
         let version = match &self.session {
             Session::Client(c) => c.protocol_version(),
             Session::Server(s) => s.protocol_version(),
+            Session::Unstarted => None,
         };
         match version {
             Some(rustls::ProtocolVersion::TLSv1_2) => "TLSv1.2",
@@ -317,6 +342,7 @@ impl TlsSession {
         match &self.session {
             Session::Client(c) => c.negotiated_cipher_suite(),
             Session::Server(s) => s.negotiated_cipher_suite(),
+            Session::Unstarted => None,
         }
     }
 
@@ -430,6 +456,7 @@ impl TlsSession {
                     break;
                 }
                 Session::Server(s) => step(s.as_mut(), &mut self.buffers),
+                Session::Unstarted => break,
             };
             if self.buffers.failed.is_some() || matches!(action, Action::Blocked) {
                 break;
@@ -439,6 +466,7 @@ impl TlsSession {
         let still = match &self.session {
             Session::Client(c) => c.handshaking(),
             Session::Server(s) => s.handshaking(),
+            Session::Unstarted => true,
         };
         if self.handshaking && !still && self.buffers.failed.is_none() {
             self.handshaking = false;

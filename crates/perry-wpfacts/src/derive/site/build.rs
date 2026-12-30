@@ -349,6 +349,12 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
         } else {
             Vec::new()
         };
+        // Every value of the receiver's sources is one of the objects judged, or
+        // the `undefined` / `null` the site tests for.
+        let proto_body =
+            (target_bodies.len() == 1 && nullish_only(receiver_prims) && !top && !dropped)
+                .then(|| super::proto_call::proto_body(m, &by_id, &key, s.key, &set.toks))
+                .flatten();
         // R-ABSENT-ARM: a call decided per kind has targets only beside the
         // classes that lack the key, and nothing but class instances, `null`
         // and `undefined` at the receiver.
@@ -399,6 +405,7 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
             targets: t,
             target_fns,
             target_bodies,
+            proto_body,
             closed_methods,
             class_targets,
             class_absent,

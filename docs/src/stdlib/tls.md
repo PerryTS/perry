@@ -160,20 +160,20 @@ old context, unless the server got `ticketKeys` as an option.
 
 `getConnections(callback)` counts the open connections of every kind of server.
 
-Not supported with `requestCert`: `crl`, and `ALPNCallback` on a `tls` server,
-throw `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, because ignoring them would let in clients
+Not supported with `requestCert`: `crl` throws
+`ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, because ignoring it would let in clients
 that Node refuses. A `pskCallback` always throws. `dhparam`, `sessionIdContext`,
-`certificateCompression`, `enableTrace` and the `ALPNCallback` of `https` and
-`http2` servers are ignored.
+`certificateCompression` and `enableTrace` are ignored.
 
-The `SNICallback` of the three kinds of server is asked about every client that sends
-a name, and holds its handshake until it answers. The context it gives serves the
-client and, with `requestCert`, judges it; an error drops the client. Unlike in
-Node, it is also asked when a client resumes a session.
-
-Without `requestCert`, the `ALPNCallback` of a `tls` server runs only for clients of
-the same process that connect directly. It runs when the client starts, and what it
-chooses, `socket.setKeyCert()` included, is for that client only.
+The three kinds of server ask their `SNICallback` about every client that sends a name,
+and their `ALPNCallback` about every client that offers protocols, and hold the
+handshake until both answered. The one that is asked second, `SNICallback` in TLS 1.3
+and `ALPNCallback` in TLS 1.2, is not asked about a client that the first one refused.
+The context of `SNICallback` serves the client and, with `requestCert`, judges it; an
+error drops the client. `setKeyCert()` in `ALPNCallback` chooses the certificate of this
+one client, but in TLS 1.3 the context of `SNICallback`, which is asked later, takes its
+place. Unlike in Node, `SNICallback` is also asked about a client that resumes a
+session.
 
 ## Secrets of a TLS connection
 

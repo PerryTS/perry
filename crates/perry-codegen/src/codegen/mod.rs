@@ -103,6 +103,7 @@ mod declared_string_add_tests;
 mod emission_order_tests;
 mod entry;
 pub mod entry_outline;
+mod env_free;
 mod export_value_wrappers;
 pub(crate) mod facts_const_length;
 pub(crate) mod facts_int32_locals;
@@ -1290,6 +1291,7 @@ fn lower_module(
         pshape_arg_methods,
         pshape_tower_routable,
         typed_f64_closures: std::collections::HashSet::new(),
+        env_free_closures: std::collections::HashSet::new(),
         closure_signatures: std::collections::HashMap::new(),
         typed_i32_closures: std::collections::HashSet::new(),
         typed_i1_closures: std::collections::HashSet::new(),
@@ -1720,6 +1722,9 @@ fn lower_module(
         &module_globals,
         &cross_module.scope_map,
     );
+
+    cross_module.env_free_closures =
+        env_free::env_free_closures(&closures, &module_globals, &cross_module.scope_map);
 
     // ---- Representation-selection Phase 2: specialized-ABI plan selection.
     // Runs AFTER the typed_abi clone sets so mutual exclusion is decidable;

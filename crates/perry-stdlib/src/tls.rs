@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, Once, OnceLock};
 
 use crate::common::string_from_header;
 use perry_ext_net::{
-    Choice, PeerIssuers, ServerOptions, ServerTls, listen_args, throw_option_error,
+    PeerIssuers, Question, ServerOptions, ServerTls, listen_args, throw_option_error,
 };
 use perry_runtime::agent::{AgentId, PRIMARY_AGENT, current_agent};
 use perry_runtime::{
@@ -124,7 +124,6 @@ struct TlsServerState {
     pause_on_connect: bool,
     sni_callback: i64,
     alpn_callback: i64,
-    alpn_protocols: Vec<Vec<u8>>,
 }
 
 struct TlsSocketState {
@@ -150,8 +149,6 @@ struct TlsSocketState {
     /// OpenSSL's name and the standard one.
     cipher: Option<(String, String)>,
     server_handle: Option<i64>,
-    /// Set while `ALPNCallback` runs: what `setKeyCert` can still change.
-    choice: Option<Arc<Choice>>,
     flow: flow::Flow,
     /// See [`liveness::set_quiet`].
     quiet: bool,
@@ -167,8 +164,8 @@ enum PendingTlsEvent {
     ServerDrop(i64, Option<[SocketAddr; 2]>),
     ServerError(i64, String),
     ServerListenError(i64, turnloop_server::ListenFailure),
-    /// `SNICallback` has to choose a context for the name a client sent.
-    ServerAsksName(i64, i64, String),
+    /// The program has to choose before the handshake of a client starts.
+    ServerAsks(i64, i64, Question),
     ServerTlsClientError(i64, i64, String, Option<String>),
     SocketData(i64, Vec<u8>),
     SocketEnd(i64),
@@ -292,15 +289,6 @@ fn throw_error(message: &str, code: &'static str) -> ! {
         perry_runtime::node_submodules::register_error_code_pub(msg, code);
         perry_runtime::exception::throw_core(perry_runtime::error::CoreError::error(msg))
     }
-}
-
-unsafe fn string_array(items: &[String]) -> *mut perry_runtime::ArrayHeader {
-    let mut arr = js_array_alloc(items.len() as u32);
-    for item in items {
-        let s = js_string_from_bytes(item.as_ptr(), item.len() as u32);
-        arr = js_array_push(arr, JSValue::string_ptr(s));
-    }
-    arr
 }
 
 fn servers() -> &'static Mutex<HashMap<i64, TlsServerState>> {
@@ -504,7 +492,6 @@ pub(crate) mod thread_exit_probe {
                 pause_on_connect: false,
                 sni_callback,
                 alpn_callback: 0,
-                alpn_protocols: Vec::new(),
             },
         );
         register_listener(id, "secureConnection".into(), listener, true, false);
@@ -785,7 +772,7 @@ unsafe fn validate_server_options(
         }
         if !js_is_undefined_or_null(alpn_value) {
             throw_type_error(
-                "ALPNCallback and ALPNProtocols are mutually exclusive",
+                "The ALPNCallback and ALPNProtocols TLS options are mutually exclusive",
                 "ERR_TLS_ALPN_CALLBACK_WITH_PROTOCOLS",
             );
         }
@@ -804,13 +791,6 @@ unsafe fn validate_server_options(
         protocols,
         callbacks,
     )
-}
-
-unsafe fn register_failed_socket(server_handle: i64, servername: Option<String>) -> i64 {
-    let socket_id = new_tls_handle();
-    let socket = failed_server_socket(server_handle, servername);
-    sockets().lock().unwrap().insert(socket_id, socket);
-    socket_id
 }
 
 /// The socket of a client that has no secure connection.
@@ -837,137 +817,9 @@ fn failed_server_socket(server_handle: i64, servername: Option<String>) -> TlsSo
             .unwrap_or_default(),
         cipher: None,
         server_handle: Some(server_handle),
-        choice: None,
         flow: flow::Flow::default(),
         quiet: false,
     }
-}
-
-/// Reports a client that a callback or its protocols kept from connecting.
-unsafe fn refuse_before_connect(
-    server_handle: i64,
-    servername: String,
-    message: &str,
-    code: Option<&str>,
-) {
-    let socket_id = register_failed_socket(server_handle, Some(servername));
-    push_tls_event(PendingTlsEvent::ServerTlsClientError(
-        server_handle,
-        socket_id,
-        message.to_string(),
-        code.map(str::to_string),
-    ));
-    push_tls_event(PendingTlsEvent::SocketClose(socket_id));
-}
-
-/// Run the main-thread `ALPNCallback` before the async client task starts.
-/// Returns 0 on success, 1 for an invalid ALPN callback result, 2 for static
-/// ALPN mismatch. On success `chosen` owns a reference to what the callback
-/// chose, or stays null without a server.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn js_tls_client_preflight(
-    port: f64,
-    servername_ptr: *const u8,
-    servername_len: usize,
-    options: f64,
-    chosen: *mut *const Choice,
-) -> i32 {
-    let servername = if servername_ptr.is_null() {
-        String::new()
-    } else {
-        String::from_utf8_lossy(std::slice::from_raw_parts(servername_ptr, servername_len))
-            .into_owned()
-    };
-    let server_handle = servers()
-        .lock()
-        .unwrap()
-        .iter()
-        .find(|(_, server)| server.listening && (port == 0.0 || server.bound_port == port as u16))
-        .map(|(handle, _)| *handle);
-    let Some(server_handle) = server_handle else {
-        return 0;
-    };
-    let Some((tls, alpn_callback, server_protocols)) =
-        servers().lock().unwrap().get(&server_handle).map(|server| {
-            (
-                server.tls.clone(),
-                server.alpn_callback,
-                server.alpn_protocols.clone(),
-            )
-        })
-    else {
-        return 0;
-    };
-    let choice = Choice::new(tls, servername.clone());
-
-    let client_protocols =
-        validate_alpn_protocols(object_field(options, "ALPNProtocols")).unwrap_or_default();
-    if alpn_callback != 0 {
-        let socket_id = register_failed_socket(server_handle, Some(servername.clone()));
-        if let Some(socket) = sockets().lock().unwrap().get_mut(&socket_id) {
-            socket.choice = Some(choice.clone());
-        }
-        let protocols: Vec<String> = client_protocols
-            .iter()
-            .map(|protocol| String::from_utf8_lossy(protocol).into_owned())
-            .collect();
-        let argument = js_object_alloc(0, 0);
-        js_object_set_field_by_name(
-            argument,
-            js_string_from_bytes(b"protocols".as_ptr(), 9),
-            js_nanbox_pointer(string_array(&protocols) as i64),
-        );
-        let callback_socket = nanbox_handle(socket_id);
-        // The rebind below can allocate a replacement closure: root the
-        // argument object across it and re-read it.
-        let scope = perry_runtime::gc::RuntimeHandleScope::new();
-        let argument_h = scope.root_nanbox_f64(js_nanbox_pointer(argument as i64));
-        // Node invokes an object-literal ALPNCallback with the pending
-        // TLSSocket as `this`, not the closure's original options-object
-        // receiver.
-        let rebound_callback = perry_runtime::closure::js_closure_unbox_callee_checked_rebind(
-            nanbox_handle(alpn_callback),
-            callback_socket,
-        );
-        let selected = perry_runtime::closure::js_closure_call1(
-            rebound_callback as *const ClosureHeader,
-            perry_runtime::closure::JsThis::from_f64(callback_socket),
-            argument_h.get_nanbox_f64(),
-        );
-        let selected = value_to_string(selected).map(String::into_bytes);
-        if let Some(socket) = sockets().lock().unwrap().remove(&socket_id) {
-            liveness::step(socket.owner, liveness::socket_keeps_alive(&socket), false);
-        }
-        clear_listeners(socket_id);
-        tls_handle_ended(socket_id);
-        if selected
-            .as_ref()
-            .is_none_or(|selected| !client_protocols.contains(selected))
-        {
-            refuse_before_connect(
-                server_handle,
-                servername,
-                "ALPN callback returned a protocol that was not offered",
-                Some("ERR_TLS_ALPN_CALLBACK_INVALID_RESULT"),
-            );
-            return 1;
-        }
-    } else if !server_protocols.is_empty()
-        && !client_protocols.is_empty()
-        && !server_protocols
-            .iter()
-            .any(|protocol| client_protocols.contains(protocol))
-    {
-        refuse_before_connect(
-            server_handle,
-            servername,
-            "no application protocol",
-            Some("ERR_SSL_NO_APPLICATION_PROTOCOL"),
-        );
-        return 2;
-    }
-    *chosen = Arc::into_raw(choice);
-    0
 }
 
 unsafe fn build_error_object(message: &str) -> f64 {
@@ -1007,20 +859,11 @@ pub(crate) unsafe extern "C" fn js_tls_create_server(options_bits: i64, listener
     let [sni_callback, alpn_callback] =
         callbacks.map(|it| scope.root_addr(pointer_addr(it).unwrap_or(0) as i64));
     let given = ServerOptions::read(options.get());
-    let configured_protocols = protocols.clone().unwrap_or_default();
-    let alpn = match &protocols {
-        None if alpn_callback.get() != 0 => {
-            vec![b"h2".to_vec(), b"http/1.1".to_vec(), b"acme-tls/1".to_vec()]
-        }
-        protocols => protocols.clone().unwrap_or_default(),
-    };
-    // It can call `setKeyCert`, but does not run for clients of other processes.
-    let alpn_callback_given = (alpn_callback.get() != 0).then_some("ALPNCallback");
     let tls = ServerTls::new(ServerOptions {
-        alpn,
-        unsupported: given.unsupported.or(alpn_callback_given),
+        alpn: protocols.unwrap_or_default(),
         // A getter can give another value to each read.
         asks_name: sni_callback.get() != 0,
+        asks_protocol: alpn_callback.get() != 0,
         ..given
     })
     .unwrap_or_else(|error| throw_option_error(error));
@@ -1044,7 +887,6 @@ pub(crate) unsafe extern "C" fn js_tls_create_server(options_bits: i64, listener
             pause_on_connect,
             sni_callback: sni_callback.get(),
             alpn_callback: alpn_callback.get(),
-            alpn_protocols: configured_protocols,
         },
     );
     let listener_value = listener_value.get();
@@ -1093,7 +935,6 @@ pub(crate) unsafe extern "C" fn js_tls_tlssocket_constructor(
             own_certificate: Vec::new(),
             cipher: None,
             server_handle: None,
-            choice: None,
             flow: flow::Flow::default(),
             quiet: false,
         },

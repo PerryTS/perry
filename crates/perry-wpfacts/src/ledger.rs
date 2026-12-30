@@ -599,6 +599,7 @@ pub(crate) fn verdict_cause(v: &crate::Verdict) -> Option<Result<Unknown, String
     } else if starts("key not a definite")
         || starts("method not found on the chain")
         || starts("the key may be read before its store has run")
+        || starts("the accessor may not be defined yet")
         // The chain or the primitive's family holds the key
         // (`own_data_or_absent_why`, `family_absent_why`, `accessor_one`,
         // `known_object_store`), or a private name is stored.

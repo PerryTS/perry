@@ -174,6 +174,10 @@ pub(super) fn lookup_holders(
             if !seen.insert(p) {
                 continue;
             }
+            // Rule R-PROTO-FILLED: no object is born with it.
+            if matches!(m.toks[p as usize], TokKind::Proto(tm) if m.dead_protos.contains(&tm)) {
+                continue;
+            }
             if computed(p) {
                 return Err("a computed key may hold it".into());
             }
@@ -196,6 +200,9 @@ pub(super) fn lookup_holders(
                 None => todo.push(p),
             }
         }
+    }
+    if out.is_empty() {
+        return Err("method not found on the chain".into());
     }
     Ok(out)
 }
@@ -235,11 +242,82 @@ pub(super) fn window_own(m: &Model, w: &SettledWin) -> bool {
             }))
 }
 
+/// A top-level store `o.a = v` (`gen::settled`) makes `a` an own data property
+/// of `o`, the prototype object or the class object (`on_fn`) of a program
+/// class: OrdinarySet (ECMA-262 10.1.9.2) climbs from `o` to the first object
+/// that owns `a`. An accessor there runs its setter, or none, and a
+/// non-writable data property refuses the store (step 2.a): either way `o`
+/// gains nothing. So no object above `o` may own `a` like that: the realm's
+/// prototypes take only plain stores under `a` (`native_nonplain_written`)
+/// and, when one may be frozen (`Model::objproto_frozen`), own no `a` at all;
+/// a program prototype takes no HARD operation, no accessor under `a` and no
+/// code that may write it. Negative control (`PERRY_FACTS_SABOTAGE=setcreates`):
+/// every store makes its key.
+pub(super) fn store_creates(m: &Model, o: Tok, a: Atom, on_fn: bool) -> bool {
+    if crate::provenance::env("PERRY_FACTS_SABOTAGE").as_deref() == Some("setcreates") {
+        return true;
+    }
+    use crate::builtins::{
+        function_chain_lacks, native_nonplain_written, native_written, object_proto_lacks,
+    };
+    let at = |k: TokKind| m.tok_index.get(&k).copied();
+    let fn_proto = on_fn
+        .then(|| at(TokKind::native_proto("Function")))
+        .flatten();
+    let realm = || at(TokKind::ObjectProto).into_iter().chain(fn_proto);
+    if realm().any(|h| native_nonplain_written(m, h, a)) {
+        return false;
+    }
+    let name = &m.atoms[a as usize];
+    let frozen = m.objproto_frozen.is_some() || fn_proto.is_some_and(|h| m.hard.contains_key(&h));
+    let lacks = match on_fn {
+        true => function_chain_lacks(name),
+        false => object_proto_lacks(name),
+    };
+    if frozen && (!lacks || realm().any(|h| native_written(m, h, a))) {
+        return false;
+    }
+    let mut seen: FxHashSet<Tok> = FxHashSet::default();
+    let mut todo = vec![o];
+    while let Some(h) = todo.pop() {
+        let Some(&pn) = m.proto_node.get(&h) else {
+            // No chain was made: `h` has no parent, or it is not known here.
+            if m.tmpl_of(h).is_some_and(|tm| {
+                let t = &m.tmpls[tm as usize];
+                t.parent.is_some() || t.native_parent.is_some() || t.parent_value.is_some()
+            }) {
+                return false;
+            }
+            continue;
+        };
+        for p in m.nodes[pn as usize].pts.to_sorted() {
+            if !seen.insert(p) || matches!(m.toks[p as usize], TokKind::ObjectProto) {
+                continue;
+            }
+            if fn_proto == Some(p) {
+                continue;
+            }
+            if p == TOP
+                || m.hard.contains_key(&p)
+                || native_nonplain_written(m, p, a)
+                || m.accessor_keys
+                    .get(&p)
+                    .is_some_and(|ks| m.accessor_key_in(ks, a))
+                || m.writer_escape_why(p).is_some()
+            {
+                return false;
+            }
+            todo.push(p);
+        }
+    }
+    true
+}
+
 /// The globals a settled window read (`gen::settled`) are the realm's own
 /// data properties: no ⊤ global, no program write of a global, no named
 /// delete of one of the names (DEL-KEY, `Model::delete_global_key`), and
 /// no program value under any of the names.
-fn window_globals_own(m: &Model, gs: &[Atom]) -> bool {
+pub(super) fn window_globals_own(m: &Model, gs: &[Atom]) -> bool {
     gs.is_empty()
         || (!m.global_in_top
             && !m.global_written_own
@@ -268,7 +346,7 @@ fn window_globals_own(m: &Model, gs: &[Atom]) -> bool {
 /// is created (15.7.14), before anything can reach the prototype; a key a
 /// store adds is present only after that store ran, so it must be a
 /// settled store (`gen::settled`: it completes before any code can reach
-/// the prototype) on a prototype no `delete` / `defineProperty` (HARD) or
+/// the prototype) that makes the key (`store_creates`), on a prototype no `delete` / `defineProperty` (HARD) or
 /// unknown code (escape) changes, and every global it read on the way must
 /// be the realm's own data property: unknown code cannot reach the global
 /// object and every value the solve sees under that global name is no
@@ -293,13 +371,27 @@ pub(super) fn present_from_start(m: &Model, p: Tok, a: Atom) -> bool {
                 && only_proto_first_writers(m, tm, a)
                 && !m.hard.contains_key(&p)
                 && !m.is_escaped(p)
+                && store_creates(m, p, a, false)
+            {
+                return true;
+            }
+            // Rule R-PROTO-FILLED: the private window of the constructor
+            // function made it.
+            if m.filled_keys.contains(&(tm, a))
+                && !m.hard.contains_key(&p)
+                && !m.is_escaped(p)
+                && !m.super_relink.contains(&p)
+                && !(m.accessor_keys.get(&p)).is_some_and(|ks| m.accessor_key_in(ks, a))
             {
                 return true;
             }
             let Some(gs) = m.settled_proto.get(&(tm, a)) else {
                 return false;
             };
-            !m.hard.contains_key(&p) && !m.is_escaped(p) && window_own(m, gs)
+            !m.hard.contains_key(&p)
+                && !m.is_escaped(p)
+                && window_own(m, gs)
+                && store_creates(m, p, a, false)
         }
         TokKind::Obj(tm, _) => {
             let tpl = &m.tmpls[tm as usize];

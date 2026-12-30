@@ -1525,6 +1525,9 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// Only statically-known local closure calls may select these clones after
     /// closure identity/arity and numeric argument guards pass.
     pub typed_f64_closures: std::collections::HashSet<u32>,
+    /// Closures that never read their own function object
+    /// (`codegen::env_free`).
+    pub env_free_closures: std::collections::HashSet<u32>,
     /// R-CLOSURE-SIG: the closures compiled as a typed body `C$sig` behind a
     /// boxed public entry (`signature_entry::select_closures`), with their
     /// signature.

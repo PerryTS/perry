@@ -87,7 +87,7 @@ unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner
     unsafe {
         let socket = RootedSocket::new(owner);
         let server_handle = perry_ffi::closure_capture_f64(closure, 0) as i64;
-        let Some((settings, allow_http1, resets, secure, sni_callback)) =
+        let Some((settings, allow_http1, resets, secure, tls_callbacks)) =
             perry_ffi::get_handle::<crate::server::http2_server::Http2SecureServer>(server_handle)
                 .map(|server| {
                     (
@@ -95,16 +95,16 @@ unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner
                         server.allow_http1,
                         server.resets,
                         !server.plaintext,
-                        server.sni_callback,
+                        server.tls_callbacks,
                     )
                 })
         else {
             net::destroy(socket.value());
             return undefined();
         };
-        let asks = secure && sni_callback.to_bits() != undefined().to_bits();
+        let asks = secure && tls_callbacks.map(f64::to_bits) != [undefined().to_bits(); 2];
         if asks {
-            net::set_sni_callback(socket.value(), sni_callback);
+            net::set_server_callbacks(socket.value(), tls_callbacks);
         }
         let peer = net::endpoint(socket.value(), true);
         let session = crate::server::http2_server::register_turnloop_server_session(
@@ -293,7 +293,8 @@ unsafe extern "C" fn handshake_closed(
     this: JsThis,
     had_error: f64,
 ) -> f64 {
-    if had_error.to_bits() == JsValue::TRUE.bits() {
+    let is_told = had_error.to_bits() == JsValue::TRUE.bits();
+    if is_told || !net::handshake_failed(net::state(this.as_f64())) {
         return undefined();
     }
     let scope = TransientRootScope::enter();
