@@ -321,6 +321,8 @@ fn shared_key_programs() -> Vec<String> {
     let later = [
         r#"rj.toString = () => "other";"#,
         r#"Object.setPrototypeOf(rj, { toString() { return "other"; } });"#,
+        // Reaches the solve after both defines have read the first name.
+        r#"const h = [(v: any) => v]; const g = (v: any) => h[0]([h[0](v)][0]); const f = (v: any) => g({ v: g(v) }.v); f(rj).toString = f(() => "other");"#,
     ];
     let mut out = Vec::new();
     for (i, a) in forms.iter().enumerate() {
