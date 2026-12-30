@@ -1,0 +1,1 @@
+- Checked mode (`PERRY_VERIFY_FACTS=1`) no longer stops correct programs that call a built-in member holding data, as in `Object.name(x)` or `Math.PI(x)`: the call throws a `TypeError` as in Node, and the member is compared with its born value.
