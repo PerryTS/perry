@@ -370,6 +370,11 @@ pub(crate) unsafe fn installed_dispatch(
     ) {
         return value;
     }
+    if let Some(value) =
+        super::native_module::call_package_export(module_name, method_name, args_ptr, args_len)
+    {
+        return value;
+    }
     // A module the submodule registry implements (`stream/promises`,
     // `timers/promises`, `stream/web`, ...) has no dispatch bucket: a direct
     // method call on its module value runs the registry's export, the same

@@ -41,6 +41,10 @@ It has `resize`, `extract`, `extend`, `trim`, `rotate`, `autoOrient`, `flip`, `f
 `grayscale`, `composite`, `metadata`, `jpeg`, `png`, `webp`, `avif`, `toBuffer` and `toFile`.
 **Other functions of `sharp` are missing.**
 
+The default export is the same function through `import`, `import()` and `require`. It has the members `kernel`,
+`fit`, `gravity`, `position`, `strategy`, `versions`, `cache`, `concurrency`, `counters` and `simd`. The last four
+keep and return their settings; Perry has no operation cache and works on each image on one thread.
+
 ## Pseudo-terminals (`node-pty`)
 
 Runs a program that expects a terminal, on macOS, Linux and Windows. The names `@lydell/node-pty` and

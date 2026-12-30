@@ -24,6 +24,13 @@ pub(super) fn try_imported_module_dispatch(
         if crate::is_bs3_owner(module_name) {
             return Ok(Err(args));
         }
+        // `sharp.cache(false)`: a member of the function, not of a namespace.
+        if crate::is_callable_package(module_name)
+            && imported_method.is_none()
+            && !ctx.native_namespace_imports.contains(obj_name)
+        {
+            return Ok(Err(args));
+        }
         // A named data export is a value with its own fields, not the module
         // namespace. Classify the receiver by the export's declared kind:
         // method lookup and missing-method errors belong to that value's shape.

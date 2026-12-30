@@ -273,6 +273,7 @@ pub use native_module::host_method::{
     runtime_function_body_code_v1,
 };
 pub(crate) use native_module::install_native_module_vtable;
+pub(crate) use native_module::package_export;
 pub(crate) use native_module::{
     SYMBOL_BOUND_METHOD_NAME, class_method_entry_source_func_ptr, class_method_home_id,
 };

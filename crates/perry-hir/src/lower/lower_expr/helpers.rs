@@ -450,8 +450,9 @@ pub(crate) fn native_module_binding_value(
             callee_text: None,
         };
     }
-    if ctx.lookup_builtin_module_alias(name).is_none()
-        && is_cjs_style_native_default_import(module_name)
+    if (ctx.lookup_builtin_module_alias(name).is_none()
+        && is_cjs_style_native_default_import(module_name))
+        || (crate::is_callable_package(module_name) && !ctx.native_namespace_imports.contains(name))
     {
         return Expr::PropertyGet {
             byte_end: 0,

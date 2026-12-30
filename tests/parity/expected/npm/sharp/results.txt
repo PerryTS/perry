@@ -1,0 +1,17 @@
+direct 8 4
+variable true png 8x4 png 8x4
+  8 true true 4 true true
+field true png 8x4 png 8x4
+  8 true true 4 true true
+returned true png 8x4 png 8x4
+  8 true true 4 true true
+object true png 8x4 png 8x4
+  8 true true 4 true true
+array true png 8x4 png 8x4
+  8 true true 4 true true
+import() true png 8x4 png 8x4
+  8 true true 4 true true
+import(), destructured true png 8x4 png 8x4
+  8 true true 4 true true
+import().then true png 8x4 png 8x4
+  8 true true 4 true true

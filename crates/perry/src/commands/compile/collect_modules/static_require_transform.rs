@@ -136,7 +136,9 @@ pub(super) fn transform_static_literal_requires_with_bunfs(
                     .entry(specifier.to_string())
                     .or_insert_with(|| {
                         let temp = unique_temp_name(source, &mut next_id);
-                        imports.push(if perry_dispatch::has_cjs_default_namespace(specifier) {
+                        let binds_default = perry_dispatch::has_cjs_default_namespace(specifier)
+                            || perry_hir::is_callable_package(specifier);
+                        imports.push(if binds_default {
                             format!("import {temp} from {:?};", specifier)
                         } else {
                             format!("import * as {temp} from {:?};", specifier)
@@ -1451,6 +1453,14 @@ const bcrypt = req("bcrypt");
             "got:\n{got}"
         );
         assert!(got.contains("const bcrypt = __perry_static_require_0;"));
+
+        // A native package whose `module.exports` is a function binds that.
+        let source = source.replace("bcrypt", "sharp");
+        let got = transform_static_literal_requires(&source, &HashSet::new(), dir.path());
+        assert!(
+            got.contains(r#"import __perry_static_require_0 from "sharp";"#),
+            "got:\n{got}"
+        );
     }
 
     /// Opting the package into `perry.compilePackages` keeps its npm files

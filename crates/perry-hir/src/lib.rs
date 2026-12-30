@@ -157,6 +157,13 @@ pub fn bs3_owner() -> bool {
     *OWNER.get_or_init(|| std::env::var("PERRY_BS3_OWNER").as_deref() == Ok("1"))
 }
 
+/// Whether the CommonJS `module.exports` of this native package is a function
+/// with members of its own, so that a default import and a `require` bind the
+/// function and not a namespace object.
+pub fn is_callable_package(module: &str) -> bool {
+    module == "sharp"
+}
+
 pub fn is_bs3_owner(module: &str) -> bool {
     module == "better-sqlite3" && bs3_owner()
 }

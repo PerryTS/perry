@@ -84,6 +84,9 @@ pub(super) unsafe fn vt_get_own_field(
         {
             return Some(JSValue::from_bits(value.to_bits()));
         }
+        if let Some(value) = package_exports::package_export(&module_name, property_name) {
+            return Some(JSValue::from_bits(value.to_bits()));
+        }
         // Issue #894: callable exports (`("events", "EventEmitter")` …) get a
         // bound-method closure for require-then-member-access parity.
         if is_native_module_callable_export(&module_name, property_name) {

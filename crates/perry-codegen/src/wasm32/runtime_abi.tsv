@@ -3615,6 +3615,7 @@ js_register_native_property_bag_dispatch	void	ptr
 js_register_net_socket_handle_probe	void	ptr
 js_register_node_stream_web_adapter_callbacks	void	ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr
 js_register_object_url_fns	void	ptr,ptr,ptr
+js_register_package_exports	void	ptr,usize,ptr
 js_register_path_module	void	f64,f64
 js_register_path_module_partial	void	f64,f64,f64
 js_register_path_module_table	void	ptr,i64
@@ -3901,6 +3902,7 @@ js_sharp_from_file	i64	ptr
 js_sharp_from_input	i64	i64
 js_sharp_grayscale	i64	i64
 js_sharp_height	f64	i64
+js_sharp_install_exports	void	
 js_sharp_jpeg	i64	i64,f64
 js_sharp_metadata	ptr	i64
 js_sharp_negate	i64	

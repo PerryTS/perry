@@ -20,6 +20,8 @@ use perry_ffi::{
 };
 use std::io::Cursor;
 
+mod dispatch;
+mod exports;
 #[cfg(test)]
 mod test_async_shims;
 
@@ -137,6 +139,11 @@ impl SharpHandle {
     }
 }
 
+/// The handle of an image, and of what stands for an unreadable one.
+fn publish<T: Send + Sync + 'static>(value: T) -> Handle {
+    register_handle(value)
+}
+
 /// EXIF orientation (1–8) from encoded image bytes, defaulting to 1 (normal)
 /// when absent or unreadable.
 fn read_exif_orientation(bytes: &[u8]) -> u8 {
@@ -218,7 +225,7 @@ pub unsafe extern "C" fn js_sharp_from_buffer(buffer_ptr: *const StringHeader) -
 fn open_image_path(path: &str) -> Handle {
     match std::fs::read(path) {
         Ok(bytes) => match image::load_from_memory(&bytes) {
-            Ok(img) => register_handle(SharpHandle {
+            Ok(img) => publish(SharpHandle {
                 image: img,
                 format: ImageFormat::from_path(path).unwrap_or(ImageFormat::Png),
                 quality: 80,
@@ -232,7 +239,7 @@ fn open_image_path(path: &str) -> Handle {
 
 fn decode_image_bytes(bytes: &[u8]) -> Handle {
     match image::load_from_memory(bytes) {
-        Ok(img) => register_handle(SharpHandle {
+        Ok(img) => publish(SharpHandle {
             image: img,
             format: image::guess_format(bytes).unwrap_or(ImageFormat::Png),
             quality: 80,

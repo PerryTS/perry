@@ -460,6 +460,7 @@ pub(crate) fn classify(origin: &str) -> Option<Unknown> {
             // (`Gen::declared_native_export`).
             || starts("native-library export")
             || starts("native module ref")
+            || starts("import() of native module")
             // A declared member no arm models (`unmodelled_member`).
             || starts("undescribed realm member")
             // R-UNSTATED: an absence no self-checked realm declaration

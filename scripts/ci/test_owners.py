@@ -141,6 +141,7 @@ OWNERS: list[tuple[str, tuple[str, ...]]] = [
     ("crates/perry-ext-bcrypt/*", ("npm/bcrypt",)),
     ("crates/perry-ext-better-sqlite3/*", ("npm/better-sqlite3",)),
     ("crates/perry-ext-parcel-watcher/*", ("npm/parcel-watcher",)),
+    ("crates/perry-ext-sharp/*", ("npm/sharp",)),
     ("crates/perry-ext-ws/*", ("npm/ws",)),
     ("crates/perry-http-server/*", ("http",)),
     ("crates/perry-tls-session/*", ("fetch", "https", "tls")),

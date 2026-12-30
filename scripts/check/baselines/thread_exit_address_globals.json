@@ -501,6 +501,14 @@
    "why": "Immutable table of WinSignalSlot {name, ctrl_event, &'static AtomicUsize} referencing only other statics; addresses of statics."
   },
   {
+   "file": "crates/perry-runtime/src/object/native_module/package_exports.rs",
+   "names": [
+    "PROVIDERS"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Package names (static text) and the extension crates' extern \"C\" provider functions; the values they return live in the per-thread export cells."
+  },
+  {
    "file": "crates/perry-runtime/src/object/native_module.rs",
    "names": [
     "WORKER_THREADS_WORKER_DATA_GETTER"

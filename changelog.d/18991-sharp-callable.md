@@ -1,0 +1,1 @@
+**sharp**: the default export is a function wherever a program gets it (`import()`, `require`, a variable, an object field), and an image keeps its methods where its type is not known. An awaited `import()` of `sharp`, `argon2`, `bcrypt` or `better-sqlite3` no longer counts as a value that cannot exist.

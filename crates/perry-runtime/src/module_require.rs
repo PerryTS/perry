@@ -879,6 +879,10 @@ extern "C" fn require_thunk(
     if let Some(module_name) = supported_require_builtin(&specifier) {
         return require_builtin_value(module_name);
     }
+    // The program links Perry's own version of this package.
+    if let Some(value) = crate::object::package_export(&specifier, "default") {
+        return value;
+    }
     let base = require_base_dir(closure);
     let parent_filename = require_base_filename(closure);
     match resolve_request(&base, &specifier) {

@@ -60,7 +60,7 @@ pub(crate) fn try_require_literal(
     // member access (`require("node:os").platform()`) dispatches off the
     // `NativeModuleRef` exactly like a namespace import would.
     if let Some(module) = crate::destructuring::resolvable_native_module_for_spec(spec) {
-        if crate::is_bs3_owner(&module) {
+        if crate::is_bs3_owner(&module) || crate::is_callable_package(&module) {
             return Ok(Some(Expr::PropertyGet {
                 byte_end: 0,
                 byte_offset: call.span.lo.0,
@@ -250,7 +250,7 @@ pub(crate) fn try_import_meta_require(
             specifier.value.as_str().unwrap_or(""),
         )
     {
-        if crate::is_bs3_owner(&module) {
+        if crate::is_bs3_owner(&module) || crate::is_callable_package(&module) {
             return Ok(Some(Expr::PropertyGet {
                 byte_end: 0,
                 byte_offset: call.span.lo.0,

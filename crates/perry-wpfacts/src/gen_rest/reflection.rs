@@ -423,11 +423,21 @@ impl<'a> Gen<'a> {
                 let imports = self.imports_of(mi as usize);
 
                 for p in paths {
-                    let loads = imports
+                    let import = imports
                         .iter()
-                        .find(|i| &i.source == p && (i.is_dynamic || i.is_dynamic_target))
+                        .find(|i| &i.source == p && (i.is_dynamic || i.is_dynamic_target));
+                    let loads = import
                         .and_then(|i| i.resolved_path.as_ref())
                         .and_then(|r| self.path_index.get(r).copied());
+                    // A native package (`argon2`) has no compiled module and
+                    // is no builtin the fallback knows: the site yields what
+                    // `import * as` of it binds.
+                    if import.is_some_and(|i| i.is_native && i.resolved_path.is_none()) {
+                        let ns = self.builtin_module_value(p).unwrap_or_else(|| {
+                            self.m.top_val(&format!("import() of native module {p}"))
+                        });
+                        self.m.edge(ns, out);
+                    }
 
                     // The site loads its target: its body runs.
                     if let Some(t) = loads.filter(|t| self.dynamic_only.contains(t)) {

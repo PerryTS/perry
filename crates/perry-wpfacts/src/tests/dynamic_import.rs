@@ -192,3 +192,32 @@ fn a_module_only_import_loads_runs_only_through_the_import_path() {
     let pf = program(CONTROL, &["./m.js"], Some("activation:import"));
     assert!(!init_ran(&pf), "{}", pf.dump_text());
 }
+
+/// A native package has no compiled module, and the fallback knows only the
+/// builtin modules of node: without a value of its own the await was proven
+/// to yield nothing.
+#[test]
+fn a_native_package_yields_its_namespace() {
+    const AWAITED: &str = r#"
+async function load() { const m: any = await import("PACKAGE"); return m.default; }
+load();"#;
+    for package in [
+        "sharp",
+        "argon2",
+        "bcrypt",
+        "better-sqlite3",
+        "@parcel/watcher",
+    ] {
+        let pf = program(&AWAITED.replace("PACKAGE", package), &[package], None);
+        let read = pf
+            .sites
+            .iter()
+            .find(|s| s.module == 1 && s.key == "default")
+            .expect("the read of the namespace");
+        assert!(
+            read.top || !read.receivers.is_empty(),
+            "{package}: the namespace holds nothing\n{}",
+            pf.dump_text()
+        );
+    }
+}

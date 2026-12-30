@@ -28,6 +28,15 @@ pub(super) fn emit(
         if ctx.declares_tools {
             runtime_symbols.push("js_runtime_install_mcp_server".to_string());
         }
+        // The archive that serves `sharp` registers the package's exports. A
+        // program that compiles the npm package instead does not link it.
+        let links_ext_sharp = |path: &PathBuf| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().contains("perry_ext_sharp"))
+        };
+        if optimized_libs.well_known_libs.iter().any(links_ext_sharp) {
+            runtime_symbols.push("js_sharp_install_exports".to_string());
+        }
         let stdlib_symbols = (ctx.needs_stdlib && stdlib_lib_resolved.is_some()).then(|| {
             let mut callees = crate::commands::stdlib_installs::member_installer_callees(
                 &optimized_libs.stdlib_installs,

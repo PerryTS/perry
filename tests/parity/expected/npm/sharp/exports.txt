@@ -1,0 +1,22 @@
+types [ 'function', 'function', 'object', 'function' ]
+identity [ true, true ]
+direct png 4x2
+named png 4x2
+namespace png 4x2
+returned png 4x2
+in an object png 4x2
+as an argument png 4x2
+call png 4x2
+apply png 4x2
+dynamic import [ 'function', true, 'png 4x2' ]
+default of a dynamic import png 4x2
+require png 4x2
+kernel nearest,linear,cubic,mitchell,lanczos2,lanczos3,mks2013,mks2021
+fit {"contain":"contain","cover":"cover","fill":"fill","inside":"inside","outside":"outside"}
+gravity {"center":0,"centre":0,"north":1,"east":2,"south":3,"west":4,"northeast":5,"southeast":6,"southwest":7,"northwest":8}
+strategy {"entropy":16,"attention":17}
+cache {"memory":{"current":0,"high":0,"max":0},"files":{"current":0,"max":0},"items":{"current":0,"max":0}}
+concurrency [ 2, 2 ]
+a wrong concurrency 2
+version 0.35.3
+held image [ 'png 4x2', 'function', 'undefined' ]
