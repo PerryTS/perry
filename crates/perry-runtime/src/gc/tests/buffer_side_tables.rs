@@ -242,7 +242,7 @@ fn test_buffer_property_bags_die_with_their_owners() {
     assert_ne!(bag, 0, "the property must create real storage");
     clear_marks();
     clear_mark_seeds();
-    let valid = build_valid_pointer_set();
+    let valid = ValidPointerSet::new();
     mark_mutable_registered_roots(&valid);
     assert_eq!(
         unsafe {

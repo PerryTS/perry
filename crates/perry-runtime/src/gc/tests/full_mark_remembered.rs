@@ -188,7 +188,7 @@ fn the_fold_neither_marks_nor_remembers_an_old_weak_holders_target() {
             assert!(crate::weakref::is_weak_holder_header(header));
             assert!(crate::weakref::is_weak_target_trace_slot(header, fields));
         }
-        let valid = build_valid_pointer_set();
+        let valid = ValidPointerSet::new();
         let mut worklist = vec![header];
         let mut cursor = 0;
         let mut sticky = StickyRememberedSet::default();

@@ -354,7 +354,7 @@ fn active_count_is_nonzero_whenever_this_threads_barrier_is_armed() {
     incremental_mark_barrier_disable();
     assert!(!incremental_mark_barrier_active());
 
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     let armed = IncrementalMarkBarrierTestGuard::new(&valid_ptrs);
     assert!(incremental_mark_barrier_active());
     assert_ne!(

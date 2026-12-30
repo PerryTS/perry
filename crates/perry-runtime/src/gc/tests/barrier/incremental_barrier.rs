@@ -26,7 +26,7 @@ fn test_incremental_barrier_marks_closure_capture_store() {
     let closure = js_closure_alloc(crate::fn_info!(test_captured_singleton_func, 0), 1);
     crate::closure::js_closure_set_capture_ptr(closure, 0, old_child as i64);
     mark_user_ptr(closure as usize);
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     {
         let _barrier = IncrementalMarkBarrierTestGuard::new(&valid_ptrs);
         assert!(crate::gc::barrier::satb::satb_marking());

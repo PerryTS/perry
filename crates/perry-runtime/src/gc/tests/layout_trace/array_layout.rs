@@ -32,7 +32,7 @@ fn test_layout_mask_overflow_fields_and_array_grow_transfer() {
         assert_ne!(spill, 0, "overflow write must have created a spill buffer");
         assert_eq!(test_layout_pointer_slot_count(spill, 9), None);
     }
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     let mut worklist = Vec::new();
     unsafe {
         trace_object(obj as *mut u8, &valid_ptrs, &mut worklist);
@@ -84,7 +84,7 @@ fn test_trace_array_uses_pointer_layout_mask() {
     assert_eq!(test_layout_pointer_slot_count(numeric as usize, 3), Some(0));
     assert_eq!(test_heap_child_slot_count(numeric as *mut u8), 0);
 
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     assert!(try_mark_value(
         POINTER_TAG | (numeric as u64 & POINTER_MASK),
         &valid_ptrs
@@ -108,7 +108,7 @@ fn test_trace_array_uses_pointer_layout_mask() {
     crate::array::js_array_set_f64(mixed, 3, 4.0);
     assert_eq!(test_layout_pointer_slot_count(mixed as usize, 4), None);
 
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     assert!(try_mark_value(
         POINTER_TAG | (mixed as u64 & POINTER_MASK),
         &valid_ptrs
@@ -128,7 +128,7 @@ fn trace_array_root(arr: *mut crate::array::ArrayHeader) {
     clear_marks();
     clear_mark_seeds();
 
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     // The array itself is the one seed: a page mark is not cleared by hand, so
     // it is queued directly instead of through `try_mark_value`.
     push_mark_seed(unsafe { header_from_user_ptr(arr as *const u8) as *mut GcHeader });
@@ -384,7 +384,7 @@ fn test_numeric_array_push_heap_value_transitions_and_traces() {
         "heap writes into a numeric array must transition to a pointer-bearing layout"
     );
 
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     assert!(try_mark_value(
         POINTER_TAG | (pushed as u64 & POINTER_MASK),
         &valid_ptrs
@@ -423,7 +423,7 @@ fn test_numeric_array_layout_metadata_matches_gc_scan_state() {
 
     clear_marks();
     clear_mark_seeds();
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     assert!(!unsafe { crate::gc::mark_state::is_marked(child_header) });
     push_mark_seed(unsafe { header_from_user_ptr(arr as *const u8) as *mut GcHeader });
     test_reset_trace_slot_reads();

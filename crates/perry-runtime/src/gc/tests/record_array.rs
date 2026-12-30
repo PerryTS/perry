@@ -100,7 +100,7 @@ fn record_array_head_and_buffer_move_together_in_a_minor() {
         crate::gc::kept_in_place(buffer_after, buffer_before),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert!(build_valid_pointer_set().contains(&(buffer_after as usize)));
+    assert!(heap_objects().contains(&(buffer_after as usize)));
     assert_records(5);
 }
 
@@ -149,7 +149,7 @@ fn record_array_old_head_growing_into_a_young_buffer_is_remembered() {
         crate::gc::kept_in_place(buffer, young_buffer),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert!(build_valid_pointer_set().contains(&buffer));
+    assert!(heap_objects().contains(&buffer));
     for _ in 0..64 {
         young_leaf();
     }

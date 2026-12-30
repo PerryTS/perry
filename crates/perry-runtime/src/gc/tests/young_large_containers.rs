@@ -222,7 +222,10 @@ fn full_collection_promotes_a_young_container_and_remembers_its_young_child() {
         let after = slot_value(arr, 3);
         if crate::arena::pointer_in_nursery(after) {
             assert!(
-                crate::pheap::reads_slot(header_from_user_ptr(arr.cast()) as *mut u8, slot),
+                crate::pheap::reads_slot(
+                    header_from_user_ptr(arr.cast()) as *mut u8,
+                    crate::array::array_elements_ptr(arr).add(3) as usize
+                ),
                 "a sweep-promoted container must remember its still-young child"
             );
         }

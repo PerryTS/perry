@@ -16,14 +16,14 @@ fn test_large_buffer_and_typed_array_enter_valid_pointer_set() {
     assert!(crate::arena::pointer_in_old_gen(buffer));
     assert!(crate::arena::pointer_in_old_gen(typed_array));
 
-    let valid_ptrs = build_valid_pointer_set();
+    let heap = heap_objects();
     assert!(
-        valid_ptrs.contains(&buffer),
-        "large old Buffer must be in the valid pointer set"
+        heap.contains(&buffer),
+        "the scan must find the cell of a large old Buffer"
     );
     assert!(
-        valid_ptrs.contains(&typed_array),
-        "large old TypedArray must be in the valid pointer set"
+        heap.contains(&typed_array),
+        "the scan must find the cell of a large old TypedArray"
     );
 
     let buffer_data = buffer + crate::codegen_abi::BYTES_STORE;
