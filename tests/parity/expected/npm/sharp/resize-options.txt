@@ -1,0 +1,68 @@
+upload 240x16x3
+upload, small 60x40x3
+no arguments 60x40x3
+width 30x20x3
+height 15x10x3
+height only 15x10x3
+both 10x10x3
+width object 7x5x3
+height object 11x7x3
+three arguments 30x20x3
+null and options 45x30x3
+cover 25x25x3
+cover, enlarged 90x90x3
+cover, not enlarged 60x40x3
+cover, not reduced 25x25x3
+cover, one side 15x10x3
+contain 25x25x3
+contain, enlarged 90x90x3
+contain, not enlarged 90x90x3
+contain, not reduced 60x40x3
+contain, one side 15x10x3
+fill 25x25x3
+fill, enlarged 90x90x3
+fill, not enlarged 60x40x3
+fill, not reduced 60x40x3
+fill, one side 15x40x3
+inside 25x17x3
+inside, enlarged 90x60x3
+inside, not enlarged 60x40x3
+inside, not reduced 60x40x3
+inside, one side 15x10x3
+outside 38x25x3
+outside, enlarged 135x90x3
+outside, not enlarged 60x40x3
+outside, not reduced 60x40x3
+outside, one side 15x10x3
+transparent border 20x20x4
+background #fff 20x20x3
+background white 20x20x3
+background #ff000080 20x20x4
+background transparent 20x20x4
+kernel nearest 20x13x3
+kernel linear 20x13x3
+kernel cubic 20x13x3
+kernel mitchell 20x13x3
+kernel lanczos2 20x13x3
+kernel lanczos3 20x13x3
+kernel mks2013 20x13x3
+kernel mks2021 20x13x3
+position top 20x20x3
+position right top 20x20x3
+position southwest 20x20x3
+position centre 20x20x3
+position 3 20x20x3
+position center 20x20x3
+zero Error Expected positive integer for width but received 0 of type number
+fraction Error Expected positive integer for width but received 1.5 of type number
+text Error Expected positive integer for width but received 20 of type string
+negative height Error Expected positive integer for height but received -1 of type number
+bad width Error Expected positive integer for width but received 20 of type string
+bad height Error Expected positive integer for height but received NaN of type number
+bad fit Error Expected valid fit for fit but received stretch of type string
+bad kernel Error Expected valid kernel name for kernel but received sinc of type string
+bad position Error Expected valid position/gravity/strategy for position but received middle of type string
+bad flag Error Expected boolean for withoutEnlargement but received yes of type string
+bad reduction flag Error Expected boolean for withoutReduction but received 1 of type number
+bad background Error Expected object or string for background but received 7 of type number
+unknown colour Error Unable to parse color from string: nocolor

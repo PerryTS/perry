@@ -3908,7 +3908,7 @@ js_sharp_metadata	ptr	i64
 js_sharp_negate	i64	
 js_sharp_png	i64	i64
 js_sharp_quality	i64	
-js_sharp_resize	i64	i64,f64,f64
+js_sharp_resize	i64	i64,f64,f64,f64
 js_sharp_rotate	i64	i64,f64
 js_sharp_sharpen	i64	i64
 js_sharp_to_buffer	ptr	i64

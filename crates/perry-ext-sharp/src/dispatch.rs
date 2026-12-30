@@ -97,7 +97,7 @@ unsafe fn call(handle: Handle, name: &str, args: &[f64]) -> Option<f64> {
     let promise = |p: *mut Promise| Some(abi(JsValue::from_object_ptr(p)));
     let image = unsafe {
         match name {
-            "resize" => js_sharp_resize(handle, number(arg(0)), number(arg(1))),
+            "resize" => js_sharp_resize(handle, arg(0), arg(1), arg(2)),
             "rotate" => js_sharp_rotate(handle, number(arg(0))),
             "flip" => js_sharp_flip(handle),
             "flop" => js_sharp_flop(handle),

@@ -32,7 +32,7 @@ pub(super) const MEDIA_ROWS: &[NativeModSig] = &[
         method: "resize",
         class_filter: None,
         runtime: "js_sharp_resize",
-        args: &[NA_F64, NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64],
         ret: NR_HANDLE_ID,
     },
     NativeModSig {

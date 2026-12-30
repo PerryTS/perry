@@ -35,6 +35,10 @@ import sharp from "sharp";
 
 await sharp("input.png").resize(300, 200).toFile("output.png");
 const small = await sharp("input.jpg").resize(1600).jpeg({ quality: 80 }).toBuffer();
+const upload = await sharp("input.jpg")
+  .rotate()
+  .resize({ width: 2400, height: 2400, fit: "inside", withoutEnlargement: true })
+  .toBuffer();
 ```
 
 It has `resize`, `extract`, `extend`, `trim`, `rotate`, `autoOrient`, `flip`, `flop`, `blur`, `sharpen`,
@@ -44,6 +48,10 @@ It has `resize`, `extract`, `extend`, `trim`, `rotate`, `autoOrient`, `flip`, `f
 The default export is the same function through `import`, `import()` and `require`. It has the members `kernel`,
 `fit`, `gravity`, `position`, `strategy`, `versions`, `cache`, `concurrency`, `counters` and `simd`. The last four
 keep and return their settings; Perry has no operation cache and works on each image on one thread.
+
+`resize` takes all options of the package. The crop strategies `entropy` and `attention` throw, and so does
+a `background` as `rgb(…)` or by a colour name outside the 16 basic ones; write those as `#rrggbb` or `{ r, g, b, alpha }`. Steps run in the order
+of the calls, where the package turns an image first and merges two `resize` calls: call `rotate()` before `resize()`.
 
 ## Pseudo-terminals (`node-pty`)
 

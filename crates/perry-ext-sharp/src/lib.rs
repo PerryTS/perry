@@ -22,6 +22,7 @@ use std::io::Cursor;
 
 mod dispatch;
 mod exports;
+mod resize;
 #[cfg(test)]
 mod test_async_shims;
 
@@ -117,6 +118,8 @@ unsafe fn decode_image_from_value(input_bits: i64) -> Option<DynamicImage> {
         }
     }
 }
+
+pub use resize::js_sharp_resize;
 
 pub struct SharpHandle {
     pub image: DynamicImage,
@@ -359,79 +362,6 @@ pub unsafe extern "C" fn js_sharp_from_input(input_bits: i64) -> Handle {
             None => -1,
         }
     }
-}
-
-/// SIMD-accelerated Lanczos3 resize via `fast_image_resize`, preserving the
-/// source pixel layout (Luma / LumaA / Rgb / Rgba 8-bit). Falls back to the
-/// `image` crate's resize for less common encodings (16-bit, float).
-fn fast_resize(img: &DynamicImage, dw: u32, dh: u32) -> DynamicImage {
-    use fast_image_resize::images::Image;
-    use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
-
-    let (sw, sh) = img.dimensions();
-    if dw == 0 || dh == 0 || sw == 0 || sh == 0 {
-        return img.clone();
-    }
-
-    // (pixel_type, raw source bytes, rebuild-into-DynamicImage closure)
-    let (pixel_type, src_bytes): (PixelType, Vec<u8>) = match img {
-        DynamicImage::ImageLuma8(b) => (PixelType::U8, b.as_raw().clone()),
-        DynamicImage::ImageLumaA8(b) => (PixelType::U8x2, b.as_raw().clone()),
-        DynamicImage::ImageRgb8(b) => (PixelType::U8x3, b.as_raw().clone()),
-        DynamicImage::ImageRgba8(b) => (PixelType::U8x4, b.as_raw().clone()),
-        // Uncommon (16-bit / float): convert to RGBA8 and resize that.
-        other => (PixelType::U8x4, other.to_rgba8().into_raw()),
-    };
-
-    let resized = (|| {
-        let src = Image::from_vec_u8(sw, sh, src_bytes, pixel_type).ok()?;
-        let mut dst = Image::new(dw, dh, pixel_type);
-        Resizer::new()
-            .resize(
-                &src,
-                &mut dst,
-                &ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3)),
-            )
-            .ok()?;
-        let raw = dst.into_vec();
-        let dyn_img = match pixel_type {
-            PixelType::U8 => DynamicImage::ImageLuma8(image::ImageBuffer::from_raw(dw, dh, raw)?),
-            PixelType::U8x2 => {
-                DynamicImage::ImageLumaA8(image::ImageBuffer::from_raw(dw, dh, raw)?)
-            }
-            PixelType::U8x3 => DynamicImage::ImageRgb8(image::ImageBuffer::from_raw(dw, dh, raw)?),
-            _ => DynamicImage::ImageRgba8(image::ImageBuffer::from_raw(dw, dh, raw)?),
-        };
-        Some(dyn_img)
-    })();
-
-    // Fall back to the image crate if anything in the fast path failed.
-    resized.unwrap_or_else(|| img.resize_exact(dw, dh, image::imageops::FilterType::Lanczos3))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_sharp_resize(handle: Handle, width: f64, height: f64) -> Handle {
-    if let Some(sharp) = get_handle::<SharpHandle>(handle) {
-        let new_width = width as u32;
-        let new_height = if height > 0.0 {
-            height as u32
-        } else {
-            let (orig_w, orig_h) = sharp.image.dimensions();
-            if orig_w == 0 {
-                0
-            } else {
-                (new_width as f64 * orig_h as f64 / orig_w as f64).round() as u32
-            }
-        };
-        let resized = fast_resize(&sharp.image, new_width, new_height);
-        return register_handle(SharpHandle {
-            image: resized,
-            format: sharp.format,
-            quality: sharp.quality,
-            orientation: sharp.orientation,
-        });
-    }
-    -1
 }
 
 #[unsafe(no_mangle)]
@@ -992,16 +922,18 @@ mod tests {
     #[test]
     fn resize_scales() {
         let h = make_handle(100, 50);
-        let h2 = js_sharp_resize(h, 200.0, 100.0);
+        let undefined = f64::from_bits(JsValue::UNDEFINED.bits());
+        let h2 = unsafe { js_sharp_resize(h, 200.0, 100.0, undefined) };
         assert!(h2 >= 0);
         assert_eq!(js_sharp_width(h2), 200.0);
         assert_eq!(js_sharp_height(h2), 100.0);
     }
 
     #[test]
-    fn resize_aspect_ratio_preserved_when_height_zero() {
+    fn resize_keeps_the_aspect_ratio_without_a_height() {
         let h = make_handle(100, 50);
-        let h2 = js_sharp_resize(h, 200.0, 0.0);
+        let undefined = f64::from_bits(JsValue::UNDEFINED.bits());
+        let h2 = unsafe { js_sharp_resize(h, 200.0, undefined, undefined) };
         assert_eq!(js_sharp_width(h2), 200.0);
         assert_eq!(js_sharp_height(h2), 100.0);
     }

@@ -1,0 +1,1 @@
+**sharp**: `resize` reads its options object (`fit`, `position`, `background`, `kernel`, `withoutEnlargement`, `withoutReduction`). `resize(w, h)` keeps the proportions and crops the rest, as the package does; it stretched the image before, and `fit: "fill"` still does.
