@@ -513,6 +513,36 @@ unsafe fn find_symbol(_handle: usize, _name: &[u8]) -> Option<usize> {
 #[cfg(not(any(unix, windows)))]
 unsafe fn close_library(_handle: usize) {}
 
+/// A library that registered itself, with the descriptor it gave.
+#[cfg(not(target_os = "wasi"))]
+struct SelfRegistered {
+    library: usize,
+    descriptor: usize,
+}
+
+/// The constructor of such a library runs once per process, so an environment
+/// that opens it later finds the descriptor here. Locked across the open: a
+/// second thread must not see the library before its descriptor.
+#[cfg(not(target_os = "wasi"))]
+static SELF_REGISTERED: std::sync::Mutex<Vec<SelfRegistered>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(not(target_os = "wasi"))]
+fn self_registered() -> std::sync::MutexGuard<'static, Vec<SelfRegistered>> {
+    SELF_REGISTERED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Give a library back, unless it registered itself: the platform need not run
+/// its constructor again at the next open, and its descriptor lies inside it.
+unsafe fn release_library(handle: usize) {
+    #[cfg(not(target_os = "wasi"))]
+    if self_registered().iter().any(|own| own.library == handle) {
+        return;
+    }
+    close_library(handle);
+}
+
 #[cfg(not(target_os = "wasi"))]
 fn begin_legacy_capture(path: &Path) -> Result<(), String> {
     LEGACY_CAPTURE.with(|capture| {
@@ -575,6 +605,7 @@ unsafe fn open_addon(
     // portable file handle retained by verification. A local writer can
     // therefore race this open after hashing; the accepted trust boundary
     // and deployment mitigation are documented in node-api-host.md.
+    let mut known = self_registered();
     let handle = match open_library(path, binding) {
         Ok(handle) => handle,
         Err(error) => {
@@ -585,8 +616,24 @@ unsafe fn open_addon(
             ));
         }
     };
+    let registered = end_legacy_capture();
+    if let Ok(Some(descriptor)) = registered {
+        known.push(SelfRegistered {
+            library: handle,
+            descriptor,
+        });
+    }
+    let known_descriptor = known
+        .iter()
+        .find(|own| own.library == handle)
+        .map(|own| own.descriptor);
+    if known_descriptor.is_some() && matches!(registered, Ok(None)) {
+        // The reference of the first open keeps the library for good.
+        close_library(handle);
+    }
+    drop(known);
     let entries = (|| {
-        let legacy = end_legacy_capture()?;
+        let legacy = registered?.or(known_descriptor);
         let version = find_symbol(handle, b"node_api_module_get_api_version_v1")
             .map(|version| std::mem::transmute::<usize, VersionFn>(version));
         let register: RegisterFn =
@@ -619,7 +666,7 @@ unsafe fn open_addon(
         })
     })();
     if entries.is_err() {
-        close_library(handle);
+        release_library(handle);
     }
     entries.map_err(|error| {
         format!(
@@ -760,7 +807,7 @@ fn load_addon_with_binding(request: &str, binding: SymbolBinding) -> Result<f64,
         match unsafe { initialize_addon(env, &path, &entries) } {
             Ok(bits) => Ok((entries.handle, bits)),
             Err(error) => {
-                unsafe { close_library(entries.handle) };
+                unsafe { release_library(entries.handle) };
                 Err(format!(
                     "failed to initialize Node-API addon {}: {error}",
                     path.display()
@@ -786,7 +833,7 @@ pub(crate) fn close_loaded_addons(env: NapiEnv) {
         with_env_mut(env, |env| std::mem::take(&mut env.loaded_addons)).unwrap_or_default();
     for addon in addons.into_iter().rev() {
         let _ = addon.canonical_path;
-        unsafe { close_library(addon.handle) };
+        unsafe { release_library(addon.handle) };
     }
 }
 

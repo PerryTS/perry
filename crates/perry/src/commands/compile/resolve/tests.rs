@@ -286,6 +286,25 @@ mod declaration_sidecar_tests {
     }
 
     #[test]
+    fn json_of_an_unlisted_package_is_compiled_data() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let package = dir.path().join("node_modules/plain");
+        std::fs::create_dir_all(&package).expect("mkdir package");
+        std::fs::write(package.join("package.json"), "{}").expect("write package.json");
+        let importer = dir.path().join("main.ts");
+        std::fs::write(&importer, "").expect("write importer");
+        let (_, kind) = resolve_import(
+            "plain/package.json",
+            &importer,
+            dir.path(),
+            &HashSet::new(),
+            &BTreeSet::new(),
+        )
+        .expect("resolve package.json");
+        assert_eq!(kind, ModuleKind::NativeCompiled);
+    }
+
+    #[test]
     fn typed_node_modules_js_stays_interpreted_without_compile_package_opt_in() {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path();

@@ -493,9 +493,10 @@ pub fn current_env() -> NapiEnv {
     NODE_API_ENV.with(|cell| {
         let mut env = cell.borrow_mut();
         if env.is_none() {
-            *env = Some(Box::new(Env::new(
+            let new = env.insert(Box::new(Env::new(
                 NEXT_ENV_SERIAL.fetch_add(1, Ordering::Relaxed),
             )));
+            scopes::forget_foreign_releases(&raw mut **new as NapiEnv);
         }
         env.as_deref_mut().unwrap() as *mut Env as NapiEnv
     })
@@ -683,6 +684,7 @@ pub(crate) fn prune_dead_weak_references(is_dead: &dyn Fn(usize) -> bool) {
 /// worker handoff. Called from the ordinary event pump.
 pub fn process_pending() -> i32 {
     metadata::drain_pending_finalizers()
+        .saturating_add(scopes::drain_foreign_releases())
         .saturating_add(async_work::drain_async_completions())
         .saturating_add(tsfn::drain_threadsafe_functions())
 }
@@ -727,6 +729,8 @@ pub(crate) fn reset_env_for_test() {
     NODE_API_ENV.with(|cell| *cell.borrow_mut() = None);
 }
 
+#[cfg(test)]
+mod foreign_release_tests;
 #[cfg(test)]
 mod null_argument_tests;
 #[cfg(test)]
