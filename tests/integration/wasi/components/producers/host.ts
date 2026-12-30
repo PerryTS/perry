@@ -156,10 +156,11 @@ async function resourceStreamGc(): Promise<void> {
   check((await original.read()).done, "source stream reaches EOF");
   await (async () => { pair.writer.write([chunk.value[0]]); })();
   await delay();
-  gc();
-  await delay();
-  gc();
-  await delay();
+  // A stale stack word may keep the writer for a collection or two, not for all of them.
+  for (let turn = 0; turn < 8 && data.drops() === 0; turn++) {
+    gc();
+    await delay();
+  }
   check(data.drops() === 1, "collecting an unobserved pending write disposes unconsumed owners");
   check((await pair.value.read()).done, "collected pending stream writer closes readable endpoint");
   const next = await data.make();
