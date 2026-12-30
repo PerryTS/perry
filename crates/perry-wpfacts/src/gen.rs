@@ -311,6 +311,10 @@ pub struct Gen<'a> {
     /// `(module, byte offset, argument nodes)` of each method call site
     /// (`bindings::ModuleBindings::call_arg_ranges`).
     pub(crate) call_args_at: Vec<(u32, u32, Vec<NodeId>)>,
+    /// The `this` a sloppy function's body reads (`sloppy_this`), by
+    /// function: what a fact about `this` inside that body describes
+    /// (`Gen::body_this`).
+    pub(crate) this_views: FxHashMap<FnIdx, NodeId>,
     /// `(module, byte offset, result node)` of each call site with a source
     /// offset (`bindings::ModuleBindings::number_calls`).
     pub(crate) call_results_at: Vec<(u32, u32, NodeId)>,
@@ -1044,6 +1048,7 @@ impl<'a> Gen<'a> {
             webs: webs::WebsCount::from_env(),
             narrow_consts: Default::default(),
             call_args_at: Vec::new(),
+            this_views: Default::default(),
             call_results_at: Vec::new(),
             new_callees_at: Vec::new(),
             owner_facts: Default::default(),

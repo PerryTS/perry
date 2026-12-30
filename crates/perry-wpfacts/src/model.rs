@@ -2878,6 +2878,9 @@ pub struct Model {
     /// counts as born with `prototype`), 2 `fnprotorecv` (the rule applied
     /// by the receiver of the store, not by the enumerated subject).
     pub fnproto_noenum_sabotage: u8,
+    /// Sabotage `passedthis`: a fact about `this` inside a sloppy function
+    /// describes what its callers passed (`Gen::body_this`).
+    pub passed_this_sabotage: bool,
     /// ENUM3: a for-in subject (or chain link) token -> the node its
     /// unknown-key writes reach (`Model::enum_key_watch`).
     pub enum_key_watch: FxHashMap<Tok, NodeId>,

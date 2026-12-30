@@ -531,6 +531,7 @@ mod shared_site_fn;
 mod sitew_literal_iife;
 mod slice_call_array_like;
 mod slice_positions;
+mod sloppy_this_binding;
 mod sloppy_this_wrapper;
 mod solve_singletons;
 mod specialized_prototype;

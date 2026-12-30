@@ -835,6 +835,7 @@ fn generate<'a>(
     g.m.born_iter_sabotage = cfg.sabotage.as_deref() == Some("borniter");
     g.m.iter_own_sabotage = cfg.sabotage.as_deref() == Some("iterown");
     g.m.numkey_sabotage = cfg.sabotage.as_deref() == Some("numkey");
+    g.m.passed_this_sabotage = cfg.sabotage.as_deref() == Some("passedthis");
     g.m.fnproto_noenum_sabotage = match cfg.sabotage.as_deref() {
         Some("fnprotoarrow") => 1,
         Some("fnprotorecv") => 2,
