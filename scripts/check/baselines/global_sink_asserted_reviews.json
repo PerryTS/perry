@@ -290,7 +290,7 @@
   "crates/perry-runtime/src/gc/external_finalize_tests.rs::DROPS": {
     "claim": "Reviewed 2026-12-02 (introduced by 00177aab86): two fn-local statics, one inside each of the two tests that assert on them; a fn-local static is nameable only inside its own function, so no other test can move either count. The other DROPS hits are separate statics in native_payload_abi.rs, native_payload_transport_abi.rs and component/guest/resource_tests.rs. Independently, the workspace builds tests with panic-abort-tests (.cargo/config.toml), so each test runs in a process of its own.",
     "source_sha256": {
-      "crates/perry-runtime/src/gc/external_finalize_tests.rs": "c9f1fb89abf9160a383762eecdb77ff13f7b14efcebced2d03562ea9a42abf98"
+      "crates/perry-runtime/src/gc/external_finalize_tests.rs": "d2cfa9596642021b409c3c23a6eaedd68d99e38312e29013eb993c68a2b5e76e"
     }
   },
   "crates/perry-runtime/src/node_submodules/consumers_tests.rs::FAKE_READS": {
