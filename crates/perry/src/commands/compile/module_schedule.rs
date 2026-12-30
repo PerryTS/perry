@@ -15,6 +15,60 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use perry_codegen::workers::CodegenBudget;
 
+/// The threads that generate code for modules.
+///
+/// rayon tells the threads of a dropped pool to end and does not wait. One that
+/// still starts or ends while the process exits asks for memory after the
+/// allocator is gone, and that aborts a finished compile. Dropping this waits.
+pub(super) struct ModulePool {
+    pool: Option<rayon::ThreadPool>,
+    threads: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl ModulePool {
+    pub(super) fn new(threads: usize) -> Result<Self, rayon::ThreadPoolBuildError> {
+        // First, so that a pool that fails to start waits for its threads too.
+        let mut this = Self {
+            pool: None,
+            threads: Vec::new(),
+        };
+        let handles = &mut this.threads;
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .spawn_handler(|thread| {
+                // Large bundled modules can contain deeply nested generated
+                // bodies, which overflow rayon's default stack: the same bounded
+                // stack as the LLVM codegen workers.
+                let handle = std::thread::Builder::new()
+                    .name(format!("perry-module-{}", thread.index()))
+                    .stack_size(64 * 1024 * 1024)
+                    .spawn(|| thread.run())?;
+                handles.push(handle);
+                Ok(())
+            })
+            .build()?;
+        this.pool = Some(pool);
+        Ok(this)
+    }
+}
+
+impl std::ops::Deref for ModulePool {
+    type Target = rayon::ThreadPool;
+
+    fn deref(&self) -> &rayon::ThreadPool {
+        self.pool.as_ref().expect("the pool lives until the drop")
+    }
+}
+
+impl Drop for ModulePool {
+    fn drop(&mut self) {
+        drop(self.pool.take());
+        for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
+    }
+}
+
 /// Module indices in the order their jobs start: largest estimate first,
 /// module order among equals.
 pub(super) fn start_order(estimates: &[u64]) -> Vec<usize> {
@@ -69,6 +123,26 @@ mod tests {
             .num_threads(threads)
             .build()
             .unwrap()
+    }
+
+    #[test]
+    fn a_dropped_pool_leaves_no_thread_behind() {
+        /// Holds its thread on the way out.
+        struct Slow(std::sync::Arc<AtomicUsize>);
+        impl Drop for Slow {
+            fn drop(&mut self) {
+                std::thread::sleep(Duration::from_millis(100));
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        thread_local! {
+            static HELD: std::cell::RefCell<Option<Slow>> = const { std::cell::RefCell::new(None) };
+        }
+        let ended = std::sync::Arc::new(AtomicUsize::new(0));
+        let pool = ModulePool::new(3).unwrap();
+        pool.broadcast(|_| HELD.set(Some(Slow(ended.clone()))));
+        drop(pool);
+        assert_eq!(ended.load(Ordering::SeqCst), 3);
     }
 
     #[test]
