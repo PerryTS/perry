@@ -7,13 +7,13 @@
 
 use super::*;
 
-/// What the elements are stored in. The native handle is the value itself.
-/// Without a scannable stack the list is a plain one: there its caller roots
-/// the values in its own scope.
+/// What the elements are stored in. The native handle is the value itself. On
+/// wasm a handle belongs to a scope, which a list outlives: its store is a
+/// list of its own that the collector walks.
 #[cfg(not(target_arch = "wasm32"))]
 type Store = RootedSlice<'static>;
 #[cfg(target_arch = "wasm32")]
-type Store = Vec<f64>;
+type Store = super::held_list::HeldList;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[inline(always)]
@@ -22,8 +22,8 @@ fn element(value: f64) -> RuntimeHandle<'static> {
 }
 #[cfg(target_arch = "wasm32")]
 #[inline(always)]
-fn element(value: f64) -> f64 {
-    value
+fn element(value: f64) -> u64 {
+    value.to_bits()
 }
 
 /// A growable list of values, rooted until it is dropped.

@@ -9,6 +9,7 @@ pub unsafe extern "C" fn js_wasm_eh_checkpoint_save(out: *mut WasmEhCheckpoint) 
     // GC_STORE_AUDIT(STACK): caller-owned checkpoint of stack depths, not managed pointers.
     out.write(WasmEhCheckpoint {
         handles: crate::gc::runtime_handle_stack_len() as u64,
+        held_lists: crate::gc::held_list_mark(),
         shadow_frame_top: shadow.frame_top as u64,
         shadow_len: shadow.len as u64,
         async_context: stacks.context_guards as u64,
@@ -40,6 +41,7 @@ pub unsafe extern "C" fn js_wasm_eh_pad_enter(saved: *const WasmEhCheckpoint) {
     let s = &*saved;
     crate::closure::reset_throw_not_callable_counter();
     crate::gc::runtime_handle_stack_restore_to(depth(s.handles));
+    crate::gc::held_lists_restore_to(s.held_lists);
     crate::object::field_get_set::accessor_receiver_override_clear();
     #[cfg(test)]
     if !crate::native_payload::callback_sabotage("wasm_checkpoint_async_context") {

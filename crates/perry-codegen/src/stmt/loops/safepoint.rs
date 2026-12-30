@@ -16,8 +16,8 @@ use crate::types::{DOUBLE, I32, I64};
 /// predicate): a mismatch either defers collections that never drain, or emits
 /// `policy::moving_loop_polls_enabled_from_env` carries the full argument for the default.
 fn moving_safepoint_polls_enabled() -> bool {
-    // A scan target emits no poll.
-    if crate::codegen::helpers::scan_roots() {
+    // Due work is served at the allocations themselves: no poll.
+    if crate::codegen::helpers::any_allocation_collects() {
         return false;
     }
     use std::sync::OnceLock;
@@ -91,7 +91,7 @@ fn emit_gc_loop_poll_if_needed(
     controls: &[&perry_hir::Expr],
 ) -> bool {
     crate::verify_facts::life_measure::iteration(ctx, body);
-    if crate::codegen::helpers::scan_roots() {
+    if crate::codegen::helpers::any_allocation_collects() {
         // No poll here, but `nopoll_clone` asks on every target whether a
         // call-free clone tier took the loop.
         note_call_free_tier(ctx);

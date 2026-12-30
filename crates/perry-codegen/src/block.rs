@@ -1660,10 +1660,11 @@ impl LlBlock {
         }
     }
 
-    /// The release point itself (scan targets; nothing elsewhere), for a call
+    /// The release point itself (targets that collect at any allocation;
+    /// nothing elsewhere, the runtime's side is empty there), for a call
     /// whose symbol no table can speak for: a native library of the program.
     pub(crate) fn native_entry(&mut self) {
-        if !crate::codegen::helpers::scan_roots() {
+        if !crate::codegen::helpers::any_allocation_collects() {
             return;
         }
         self.push_inst(crate::inst::LlInst::Call {

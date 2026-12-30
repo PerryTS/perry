@@ -58,20 +58,10 @@
 
 use super::*;
 
-/// Resolve a closure ONCE for a fixed call arity: `Some(func_ptr)` when every
-/// call at `arity` can jump straight to the compiled body (no bound-method
-/// routing, no rest bundling, no undefined-padding). See the module docs for
-/// why the answer is invariant.
-#[inline]
-pub(crate) fn resolve_direct_func_ptr(
-    closure: *const ClosureHeader,
-    arity: u32,
-) -> Option<*const u8> {
-    resolve_direct_info(closure, arity).map(|info| info.code)
-}
-
-/// [`resolve_direct_func_ptr`]'s info: `Some` when every call at `arity` can
-/// jump straight to the body's code.
+/// Resolve a closure ONCE for a fixed call arity: `Some` when every call at
+/// `arity` can jump straight to the body's code (no bound-method routing, no
+/// rest bundling, no undefined-padding). See the module docs for why the
+/// answer is invariant.
 #[inline]
 pub(crate) fn resolve_direct_info(
     closure: *const ClosureHeader,
@@ -154,6 +144,15 @@ pub extern "C" fn js_closure_resolve_versioned_loop_direct_call(
     target.func_ptr
 }
 
+/// May a loop enter this body without the dispatcher? On wasm a collection
+/// starts at a point of compiled code or in the dispatcher's
+/// `gc::value_call_point`: a loop that enters a native body directly would
+/// pass neither, however much that body allocates.
+#[inline]
+fn polls_for_itself(info: &crate::closure::JsFunctionInfo) -> bool {
+    !cfg!(target_family = "wasm") || info.flags & crate::codegen_abi::FN_COMPILED_BODY != 0
+}
+
 macro_rules! define_direct_call_site {
     (
         $(#[$meta:meta])*
@@ -197,13 +196,17 @@ macro_rules! define_direct_call_site {
                 if cfg!(perry_cteval_runner) {
                     return $site($slow);
                 }
-                if let Some(func_ptr) = resolve_direct_func_ptr(closure, $arity) {
+                if let Some(info) = resolve_direct_info(closure, $arity)
+                    && polls_for_itself(info)
+                {
                     return $site(unsafe {
-                        crate::closure::body_call::js_body_fn!(func_ptr; $($arg),+)
+                        crate::closure::body_call::js_body_fn!(info.code; $($arg),+)
                     });
                 }
-                let native = crate::closure::closure_info(closure)
-                    .is_some_and(|info| info.flags & crate::codegen_abi::FN_REST_NATIVE_ARGS != 0);
+                let native = crate::closure::closure_info(closure).is_some_and(|info| {
+                    info.flags & crate::codegen_abi::FN_REST_NATIVE_ARGS != 0
+                        && polls_for_itself(info)
+                });
                 $site(if native { $native } else { $slow })
             }
 

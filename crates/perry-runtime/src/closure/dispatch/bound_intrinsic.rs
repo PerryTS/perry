@@ -174,7 +174,7 @@ pub(crate) unsafe fn try_native_apply(target: f64, this: f64, list: f64) -> Opti
     }
     // As on the call ladder this entry passes by: the body may create a native
     // handle. Before the list is read, so nothing separates that from the entry.
-    crate::gc::value_call_point();
+    crate::gc::value_call_point(operand, JsThis::from_f64(this), || [list]);
     let mut packed = [0.0; 4];
     let n = packed_apply_values(list, &mut packed)?;
     Some(call_resolved_body(

@@ -249,7 +249,7 @@ impl Drop for StackRoots {
 }
 
 fn visit_runtime_handle_slot(stack: StackRef, index: usize, visitor: &mut RuntimeRootVisitor<'_>) {
-    let Some(mut slot) = stack.get(index) else {
+    let Some(slot) = stack.get(index) else {
         return;
     };
     #[cfg(not(target_arch = "wasm32"))]
@@ -261,6 +261,32 @@ fn visit_runtime_handle_slot(stack: StackRef, index: usize, visitor: &mut Runtim
     {
         return;
     }
+    // A handle is a word a native frame would keep on its stack, so it is read
+    // as the stack scan reads one: boxed, or raw in any form.
+    #[cfg(target_arch = "wasm32")]
+    {
+        let word = match slot {
+            RuntimeHandleSlot::Nanbox(bits) | RuntimeHandleSlot::NewTargetSave(bits) => bits,
+            // SAFETY: the cell outlives the scope that holds the entry.
+            RuntimeHandleSlot::NanboxCell(address) => unsafe { (address as *const u64).read() },
+            RuntimeHandleSlot::RawPointer(address)
+            | RuntimeHandleSlot::RawString(address)
+            | RuntimeHandleSlot::RawBigInt(address) => address as u64,
+        };
+        visitor.visit_held_word(word);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    visit_native_handle_slot(stack, index, slot, visitor);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[inline(always)]
+fn visit_native_handle_slot(
+    stack: StackRef,
+    index: usize,
+    mut slot: RuntimeHandleSlot,
+    visitor: &mut RuntimeRootVisitor<'_>,
+) {
     let rewritten = match &mut slot {
         RuntimeHandleSlot::Nanbox(bits) => visitor.visit_nanbox_u64_slot(bits),
         RuntimeHandleSlot::NewTargetSave(bits) => {
@@ -279,14 +305,11 @@ fn visit_runtime_handle_slot(stack: StackRef, index: usize, visitor: &mut Runtim
         RuntimeHandleSlot::RawString(addr) => visitor.visit_tagged_usize_slot(addr, STRING_TAG),
         #[cfg(target_arch = "wasm32")]
         RuntimeHandleSlot::RawBigInt(addr) => visitor.visit_tagged_usize_slot(addr, BIGINT_TAG),
-        #[cfg(not(target_arch = "wasm32"))]
         RuntimeHandleSlot::Vacant => false,
-        #[cfg(not(target_arch = "wasm32"))]
         RuntimeHandleSlot::HandleVec(address) => {
             scoped::visit_rooted_cells(*address, visitor);
             false
         }
-        #[cfg(not(target_arch = "wasm32"))]
         RuntimeHandleSlot::HandleCells(address, len) => {
             scoped::visit_held_cells(*address, *len, visitor);
             false
@@ -306,6 +329,8 @@ pub(crate) fn scan_runtime_handle_roots_mut(visitor: &mut RuntimeRootVisitor<'_>
     for index in 0..stack.len() {
         visit_runtime_handle_slot(stack, index, visitor);
     }
+    #[cfg(any(test, target_arch = "wasm32"))]
+    super::held_list::visit(visitor);
     #[cfg(all(any(test, feature = "gc-test-hooks"), not(target_arch = "wasm32")))]
     scoped::live_words::visit(visitor);
 }
@@ -338,6 +363,10 @@ pub(crate) fn scan_runtime_handle_roots_mut_step(
         *remaining -= 1;
     }
     let done = state.cursor >= stack.len();
+    #[cfg(any(test, target_arch = "wasm32"))]
+    if done {
+        super::held_list::visit(visitor);
+    }
     #[cfg(all(any(test, feature = "gc-test-hooks"), not(target_arch = "wasm32")))]
     if done {
         scoped::live_words::visit(visitor);

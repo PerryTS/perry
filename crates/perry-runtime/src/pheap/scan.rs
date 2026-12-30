@@ -30,7 +30,10 @@
 //! boundaries and raw words have 4 on 4-byte boundaries: each aligned 8-byte
 //! word is read once as a value and its two halves are raw candidates
 //! ([`raw_candidates`]). A raw word or biased handle that compiled code keeps
-//! in 64 bits is its low half, zero-extended.
+//! in 64 bits is its low half, whatever the high half is: an address drops its
+//! high half, so LLVM computes `value + 24` on the boxed value without taking
+//! the tag off first. A tag therefore says nothing about the low half there; it
+//! may be any address the cell answers to, not only its start.
 //!
 //! RULE NP-4 (resolving a candidate). `cells_named(a)`: the cell whose slot
 //! holds `a` (header address and interior included) and the cell that ends
@@ -39,8 +42,8 @@
 //! RULE NP-6 (a target whose frames the scan does not read whole). wasm keeps
 //! locals and operands outside the linear memory. The scan there reads what
 //! compiled code stored to its linear-memory frame; a runtime frame names its
-//! values through handle scopes. A collection may therefore start only at a
-//! precise point, not wherever the program stands ([`any_point`]).
+//! values through handle scopes. A collection may therefore start only in
+//! compiled code, not wherever the program stands ([`compiled_points_only`]).
 
 use core::cell::{Cell as Tls, UnsafeCell};
 
@@ -422,6 +425,14 @@ pub fn any_point() -> bool {
     crate::gc::conservative_scan_is_effective() && scanning()
 }
 
+/// Must every collection start in compiled code (R-COMPILED-POINT,
+/// `gc::policy::owe_to_compiled_code`)? In scan mode, on a target whose scan
+/// cannot read a runtime function's locals: wasm.
+#[inline]
+pub fn compiled_points_only() -> bool {
+    !crate::gc::conservative_scan_is_effective() && scanning()
+}
+
 /// Is the first stack scan of a collection left to `gc::noroots::after_trace`?
 /// Only in an audit build at the early moment (`pheap::audit`).
 #[inline]
@@ -761,13 +772,14 @@ pub(crate) fn named_as(word: u64, tagged_pointers: bool, f: &mut dyn FnMut(Cell,
     let mut boxed = 0;
     if crate::value::is_heap_ref_bits(word) {
         let a = crate::value::heap_ref_addr(word);
-        boxed = a;
         if let Some(cell) = super::cell_of(a) {
             if cell.header as usize + 8 == a {
                 f(cell, Form::Boxed);
+                boxed = a;
             }
         }
-        // With 32-bit pointers the same bits may be two raw words.
+        // With 32-bit pointers the same bits may be two raw words, or an
+        // address inside the cell that compiled code left its tag on.
         if cfg!(target_pointer_width = "64") {
             return;
         }

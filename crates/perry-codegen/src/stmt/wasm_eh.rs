@@ -4,7 +4,6 @@ use crate::block::EhScope;
 use crate::types::PTR;
 
 pub(super) fn emit_dispatch(ctx: &mut FnCtx<'_>, exc: &str, normal: &str) -> EhScope {
-    assert!(!crate::codegen::helpers::scan_roots());
     ctx.func.personality = Some("__gxx_wasm_personality_v0");
     let outer = ctx.func.innermost_eh_scope().map(|s| s.pad.clone());
     let checkpoint = ctx.func.alloca_entry_bytes_aligned(

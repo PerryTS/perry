@@ -323,7 +323,7 @@ fn wasm_shadow_frames_pop_before_a_return_call() {
     crate::function::set_program_proper_tail_calls(true);
     let context = inkwell::context::Context::create();
     let module = crate::inprocess::parse_ir_text(&context, SHADOW, "tail_calls").unwrap();
-    // wasm32 roots through shadow frames, not statepoints.
+    // The shadow lowering.
     let pieces = crate::inprocess::optimize_and_emit_module(
         &module,
         "wasm32-unknown-wasip1",

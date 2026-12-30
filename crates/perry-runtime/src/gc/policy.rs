@@ -177,6 +177,8 @@ use rebaseline::{gc_finish_arena_trigger_collection, gc_finish_malloc_trigger_co
 mod safepoint;
 pub use safepoint::js_gc_loop_safepoint;
 pub use safepoint::js_gc_native_entry;
+#[cfg(any(test, all(feature = "wasm-image-selftest", target_family = "wasm")))]
+pub(crate) use safepoint::test_owe_full_to_safepoint;
 pub(in crate::gc) use safepoint::{
     GC_MOVING_DEFER_SLACK_BYTES, contract_scan_heal_guard, moving_defer_within_slack,
 };
@@ -190,8 +192,8 @@ pub(crate) use safepoint::{
 };
 #[cfg(test)]
 pub(crate) use safepoint::{
-    test_allocation_slow_path, test_compiled_allocation_slow_path, test_owe_full_to_safepoint,
-    test_sabotage_release_kind, test_sabotage_scan_service, test_safepoint_owed,
+    test_allocation_slow_path, test_compiled_allocation_slow_path, test_sabotage_release_kind,
+    test_sabotage_scan_service, test_safepoint_owed,
 };
 
 #[cfg(feature = "external-gc")]
@@ -624,7 +626,16 @@ pub(super) fn flush_deferred_gc_request() {
         let _ = take_deferred_gc_request();
         return;
     }
-    match take_deferred_gc_request() {
+    let request = take_deferred_gc_request();
+    if crate::pheap::scan::compiled_points_only() && !matches!(request, DeferredGcRequest::None) {
+        // The lock is closed by a runtime function (R-COMPILED-POINT).
+        if matches!(request, DeferredGcRequest::Collect(_)) {
+            GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
+        }
+        arm_precise_safepoint();
+        return;
+    }
+    match request {
         DeferredGcRequest::None => {}
         DeferredGcRequest::CheckTrigger => gc_check_trigger(),
         DeferredGcRequest::DirectMinor => {
@@ -771,8 +782,41 @@ fn gc_check_trigger_evaluate() -> bool {
     if !allocation_point_may_collect() {
         return false;
     }
-    gc_check_trigger_ladder(scheduled_at_allocation_point());
+    if crate::pheap::scan::compiled_points_only() {
+        owe_to_compiled_code();
+    } else {
+        gc_check_trigger_ladder(scheduled_at_allocation_point());
+    }
     true
+}
+
+/// R-COMPILED-POINT: where the scan cannot read a runtime function's locals
+/// (wasm), no collection starts inside an allocation, whatever is due: a
+/// helper may hold the only reference to a cell there. What is due is owed to
+/// the next point in compiled code, which has stored what it holds: a loop
+/// poll, the refill of its own allocation window
+/// ([`compiled_allocation_point`]) or the entry of a function that calls the
+/// runtime (`stack_stores/entry_poll.rs` in the compiler). No slack ends the
+/// wait: every loop, recursion and callback of compiled code passes such a
+/// point. A callee that is not compiled holds none, so the runtime polls for
+/// it: before it calls a native function value ([`value_call_point`]), and in
+/// the interpreter (`dyn_eval::interp_safepoint`).
+#[inline(never)]
+fn owe_to_compiled_code() {
+    let (due, _, watermark) = gc_budgeted_due_trigger_probe();
+    match due {
+        None => {
+            if !super::schedule::gc_schedule_enabled() {
+                super::trigger_watermark::publish_trigger_watermark(watermark);
+            }
+        }
+        Some(due) => {
+            if matches!(due, BudgetedGcTrigger::OldReclaim) {
+                GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
+            }
+            arm_precise_safepoint();
+        }
+    }
 }
 
 /// Scan targets: the seeded schedule (`gc::schedule`) considers every evaluated

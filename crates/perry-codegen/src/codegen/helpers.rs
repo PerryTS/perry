@@ -37,9 +37,13 @@ pub(crate) fn precise_root_analysis_enabled() -> bool {
 }
 
 /// Whether this module is compiled for a scan target: the runtime finds stack
-/// references by its scan of the machine stack and the compiler emits no root
-/// bookkeeping. Every other target keeps shadow frames. One predicate; a
-/// module is one or the other.
+/// references by its scan of the stack and the compiler emits no root
+/// bookkeeping. On wasm that is the stack in linear memory, into which
+/// `inprocess/stack_stores.rs` writes what a call needs kept. Every other
+/// target keeps shadow frames. One predicate; a module is one or the other.
+///
+/// It says where references are found, not when a collection may start:
+/// [`any_allocation_collects`].
 pub(crate) fn scan_roots() -> bool {
     #[cfg(any(test, feature = "testing"))]
     if let Some(pinned) = NATIVE_ROOTS_OVERRIDE.with(|c| c.get()) {
@@ -48,8 +52,18 @@ pub(crate) fn scan_roots() -> bool {
     NATIVE_ROOTS_TARGET_OK.with(|c| c.get())
 }
 
+/// Whether due collector work is served at any allocation, so that compiled
+/// loops hold no poll. True where the scan reads every frame whole, registers
+/// included. On wasm it cannot see the locals of the runtime's own frames
+/// (`pheap::scan::any_point` in the runtime, rule NP-6), so due work waits for
+/// a loop poll or a microtask boundary there, as on a shadow target.
+pub(crate) fn any_allocation_collects() -> bool {
+    scan_roots() && !LINEAR_MEMORY_STACK.with(|c| c.get())
+}
+
 thread_local! {
     static NATIVE_ROOTS_TARGET_OK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static LINEAR_MEMORY_STACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 // The pin's backing cell. Separate from `NATIVE_ROOTS_TARGET_OK` on purpose:
@@ -105,11 +119,20 @@ impl Drop for NativeRootsPin {
 /// not "no roots": they are the other lowering of the same root-set analysis.
 pub(crate) fn set_scan_target(triple: &str) {
     NATIVE_ROOTS_TARGET_OK.with(|c| c.set(scan_target(triple)));
+    LINEAR_MEMORY_STACK.with(|c| c.set(linear_memory_stack(triple)));
+}
+
+/// Whether the scanned stack of `triple` is the one in linear memory: WASI.
+pub(crate) fn linear_memory_stack(triple: &str) -> bool {
+    triple.starts_with("wasm32") && triple.contains("wasi")
 }
 
 /// The decision [`set_scan_target`] records, for a reader that
 /// runs before any module of the program is compiled.
 pub(crate) fn scan_target(triple: &str) -> bool {
+    if linear_memory_stack(triple) {
+        return true;
+    }
     // aarch64/arm64 and x86_64 only.
     let arch_ok = (triple.starts_with("aarch64")
         || triple.starts_with("arm64")
@@ -1654,6 +1677,13 @@ mod native_roots_target_tests {
         ] {
             set_scan_target(triple);
             assert!(scan_roots(), "{triple}: the runtime scans this stack");
+            assert!(any_allocation_collects(), "{triple}: no loop polls");
+        }
+        // The stack in linear memory is scanned, but a loop still polls.
+        for triple in ["wasm32-wasip1", "wasm32-wasip2", "wasm32-unknown-wasip1"] {
+            set_scan_target(triple);
+            assert!(scan_roots(), "{triple}: the runtime scans this stack");
+            assert!(!any_allocation_collects(), "{triple}: loops poll");
         }
 
         for triple in [
