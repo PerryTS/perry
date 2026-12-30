@@ -212,6 +212,15 @@ fn a_bun_server_dispatches_a_complete_body_within_its_limit() {
         dispatched(receive(&mut c, b"cde")),
         (false, b"abcde".to_vec())
     );
+    // Not even an upgrade that expects something is handed over at its head.
+    let mut c = bun();
+    let head = b"POST / HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: other\r\n\
+        Expect: other\r\nContent-Length: 5\r\n\r\n";
+    assert!(matches!(receive(&mut c, head), Step::Idle));
+    assert_eq!(
+        dispatched(receive(&mut c, b"abcde")),
+        (false, b"abcde".to_vec())
+    );
 
     let get = b"GET / HTTP/1.1\r\nHost: x\r\n\r\n";
     assert_eq!(dispatched(receive(&mut bun(), get)), (false, Vec::new()));

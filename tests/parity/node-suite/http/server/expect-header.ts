@@ -64,6 +64,7 @@ async function exchange(secure: boolean, port: number, version: string, expect: 
   await until(() => text.endsWith("next"));
   socket.destroy();
   const answers = [...text.matchAll(/HTTP\/1\.1 (\d+ [A-Za-z ]+)\r\n/g)].map((m) => m[1]);
+  if (next && !text.endsWith("next")) answers.push("cut off");
   return `${log.join(", ")} | ${answers.join(", ")}`;
 }
 

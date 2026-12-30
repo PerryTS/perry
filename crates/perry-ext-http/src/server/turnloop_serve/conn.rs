@@ -940,8 +940,10 @@ fn body_limit(server: ServerOwner) -> Option<usize> {
 
 /// Whether the client of an upgrade request may hold its body back until its
 /// dispatch answers what it expects, so its end would never arrive.
+/// `Bun.serve` answers no expectation: it waits for the body, as in [`streams`].
 fn withholds_body(building: &Building) -> bool {
     building.upgrade
+        && building.body_limit.is_none()
         && building.expect != Expect::Nothing
         && !building.continue_sent
         && building.body.is_empty()
