@@ -45,12 +45,33 @@ impl Model {
             }
         };
         let by_num = self.num_run_of(val);
+        let by_key = self.key_param(f).is_some();
         for i in 0..terms.len() {
             if i == vj && terms[i] != NO_NODE {
                 match val {
                     // Rule REQLIT: the run's parameter holds its one
                     // Number (`fill_instance`), never the argument's values.
                     _ if by_num.is_some() => {}
+                    // Rule R-KEY-RUN: the argument's primitives but its
+                    // Strings, with what is known of them.
+                    RunVal::Prim(_) if by_key && i < nargs => {
+                        let a = self.calls[c].args[i];
+                        self.cons(
+                            a,
+                            Cons::TypeIs {
+                                mask: !prim::STR,
+                                unknown: false,
+                                dst: terms[i],
+                            },
+                        );
+                    }
+                    // Rule R-KEY-RUN: the argument's objects of that layout.
+                    RunVal::Layout(lay) => {
+                        if i < nargs {
+                            let a = self.calls[c].args[i];
+                            self.split_key(a, f, terms[i], lay);
+                        }
+                    }
                     // Rule M1: the parameter is one of those primitives.
                     RunVal::Prim(kinds) => {
                         self.add_s(terms[i], &Vec::new(), kinds, crate::model::STRS_NONE);

@@ -324,6 +324,7 @@ impl Model {
             | Cons::TypeofObject { .. }
             | Cons::TypeIs { .. }
             | Cons::Objects { .. }
+            | Cons::KeySplit { .. }
             | Cons::PrimEqual { .. }
             | Cons::PrimNoneOf { .. }
             | Cons::IntegerEqual { .. } => self.native_value_carried(n, c, t),

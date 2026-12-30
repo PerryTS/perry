@@ -42,7 +42,22 @@
 //! The key node's constants only grow; each new constant adds an edge, and a
 //! key that turns into anything else adds the edge to the common node or
 //! from the whole value node (`Cons::MapKeyed`, `map_keyed`). No edge is
-//! taken back. Negative control `PERRY_FACTS_SABOTAGE=mapgetkey`: a key's
+//! taken back.
+//!
+//! The same holds per key object (SameValueZero compares objects by
+//! identity): `set(o, v)` stores `v` under `o` and `get(o)` reads it there
+//! (`map_obj_vals`). Only an object one token alone names has such a node
+//! (`key_identity`); every other object may be any key object, so a store
+//! under it goes to the common node and a read under it takes every value.
+//! One token that stands for several run-time objects (a birth in a loop)
+//! joins what was stored under each. `get` under a known key thus gives
+//! three things: the values of its own node, those of the common node (an
+//! unknown key may have been this one), and `undefined` (never stored,
+//! deleted, or a WeakMap's collected key; the caller adds it). All primitives but Strings share one
+//! node (`map_prim_vals`). `delete` and `clear` remove nothing. A method
+//! that wraps the lookup runs per key object: R-KEY-RUN
+//! (`summary/key_runs.rs`). `PERRY_FACTS_MAP_OBJECT_KEYS=0` turns both off.
+//! Negative control `PERRY_FACTS_SABOTAGE=mapgetkey`: a key's
 //! node misses the common node.
 //!
 //! `PERRY_FACTS_MAP_VALUES=0` turns it off (`get` reads the contents).
@@ -57,6 +72,12 @@ pub(crate) const MAP_KEYS: &str = "[[MapKeys]]";
 /// the Map's whole contents, its keys included.
 pub(crate) fn enabled() -> bool {
     perry_hir::fact_flags::switch_on("PERRY_FACTS_MAP_VALUES")
+}
+
+/// `PERRY_FACTS_MAP_OBJECT_KEYS=0` (`off`, `false`): a Map's values are kept
+/// apart per String constant only, and no method runs per key object.
+pub(crate) fn object_keys() -> bool {
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_MAP_OBJECT_KEYS")
 }
 
 impl Model {
@@ -136,63 +157,148 @@ impl Model {
         n
     }
 
+    /// Rule R-MAP-GET-KEY: does token `t` alone name its objects, so that two
+    /// such tokens are never one object? Only a birth the program evaluates
+    /// (an instance, a literal, an `Object.create` result, an `arguments`
+    /// object, an array literal, a new collection) and a function that
+    /// closes over nothing. Not ⊤, a builtin, a prototype, a class object, a
+    /// proxy, a closure (one per context of its maker), or an object the
+    /// runtime made or handed out: another token may name the same object.
+    pub(crate) fn key_identity(&self, t: Tok) -> bool {
+        match &self.toks[t as usize] {
+            TokKind::Func(_, c) => *c == NO_CTX,
+            TokKind::Obj(tm, _) => matches!(
+                self.tmpls[*tm as usize].kind,
+                TmplKind::Class { .. }
+                    | TmplKind::Lit { .. }
+                    | TmplKind::FnInst { .. }
+                    | TmplKind::ObjCreate { .. }
+                    | TmplKind::Args { .. }
+                    | TmplKind::Arr { plain: true, .. }
+                    | TmplKind::BObj {
+                        what: "Map" | "WeakMap" | "Set" | "WeakSet",
+                        ..
+                    }
+            ),
+            _ => false,
+        }
+    }
+
+    /// Rule R-MAP-GET-KEY: the values a closed Map `t` may hold under key
+    /// object `k` (`key_identity`); the common node flows in.
+    fn map_obj_vals(&mut self, t: Tok, k: Tok) -> NodeId {
+        if let Some(&n) = self.map_obj_vals.get(&(t, k)) {
+            return n;
+        }
+        let n = self.node_named("map-obj-vals", || format!("map-obj-vals({t},{k})"));
+        self.map_obj_vals.insert((t, k), n);
+        if self.key_sabotage != crate::summary::KeySabotage::Common {
+            let c = self.map_common(t);
+            self.edge(c, n);
+        }
+        n
+    }
+
+    /// Rule R-MAP-GET-KEY: the values a closed Map `t` may hold under a
+    /// primitive key that is no String; the common node flows in.
+    fn map_prim_vals(&mut self, t: Tok) -> NodeId {
+        if let Some(&n) = self.map_prim_vals.get(&t) {
+            return n;
+        }
+        let n = self.node_named("map-prim-vals", || format!("map-prim-vals({t})"));
+        self.map_prim_vals.insert(t, n);
+        let c = self.map_common(t);
+        self.edge(c, n);
+        n
+    }
+
+    /// The String constants of key node `n`: `None` when it may hold any
+    /// other String (a solver spelling names a shape, not itself).
+    fn map_key_atoms(&mut self, n: NodeId) -> Option<Vec<Atom>> {
+        let strs = self.nodes[n as usize].strs;
+        if strs & !crate::model::STRS_RUN < crate::model::STRS_SET0 {
+            return None;
+        }
+        let atoms = self.flat_atoms(strs);
+        atoms
+            .iter()
+            .all(|&a| !self.atom_is_mark(a) && self.atoms[a as usize] != crate::STAR_KEY)
+            .then_some(atoms)
+    }
+
+    /// One edge between the value or result node `node` and the value node
+    /// `held` of a key.
+    fn map_key_edge(&mut self, held: NodeId, node: NodeId, get: bool) {
+        match get {
+            true => self.edge(held, node),
+            false => self.edge(node, held),
+        }
+    }
+
+    /// Under a key that may be any other: a `get` reads the whole value
+    /// node of `t`, a `set` stores into its common node.
+    fn map_any_key(&mut self, t: Tok, node: NodeId, get: bool) {
+        let held = match get {
+            true => self.map_vals(t),
+            false => self.map_common(t),
+        };
+        self.map_key_edge(held, node, get);
+    }
+
     /// `Cons::MapKeyed` on key node `n` of a `set` (`get` false: `node` is
-    /// the value) or a `get` (`node` the result) of closed Map `t`. Only a
-    /// String key matches a String key (SameValueZero): the String part of
-    /// the key decides. Its finitely many String constants (no solver
-    /// spelling: a prefix, suffix, infix or exclusion entry names a shape,
-    /// not itself) store under or read each constant's node; any String
-    /// stores into the common node. A `set` under a key that holds no
-    /// String stores nowhere else: no String `get` can find its value. A
-    /// `get` whose key may be anything but those constants (any String, a
-    /// Number, an object) reads the whole value node. An empty key waits.
-    /// Each edge once (`map_keyed_done`).
-    pub(crate) fn map_keyed(&mut self, n: NodeId, t: Tok, node: NodeId, get: bool) {
+    /// the value) or a `get` (`node` the result) of closed Map `t`, which
+    /// gained the objects `keys`. Each part of the key by itself
+    /// (SameValueZero never equates two of them): its String constants, or
+    /// any String; its other primitives; each object. An empty key waits.
+    /// Each edge once (`map_keyed_done`, `map_obj_done`).
+    pub(crate) fn map_keyed(&mut self, n: NodeId, t: Tok, node: NodeId, get: bool, keys: &[Tok]) {
         let kn = &self.nodes[n as usize];
-        if kn.prim == 0 && kn.pts.is_empty() {
+        let kinds = kn.prim;
+        if !self.map_obj_keys && (kinds & !prim::STR != 0 || !kn.pts.is_empty()) {
+            // Without object keys: no String `get` finds a value stored
+            // under another key, and a `get` under one reads every value.
+            if get {
+                if self.map_keyed_done.insert((n, t, node, Atom::MAX)) {
+                    self.map_any_key(t, node, get);
+                }
+                return;
+            }
+        }
+        if kinds & prim::STR != 0 {
+            match self.map_key_atoms(n) {
+                Some(atoms) => {
+                    for a in atoms {
+                        if self.map_keyed_done.insert((n, t, node, a)) {
+                            let held = self.map_key_vals(t, a);
+                            self.map_key_edge(held, node, get);
+                        }
+                    }
+                }
+                None => {
+                    if self.map_keyed_done.insert((n, t, node, Atom::MAX)) {
+                        self.map_any_key(t, node, get);
+                    }
+                }
+            }
+        }
+        if !self.map_obj_keys {
             return;
         }
-        let only_str = kn.prim == prim::STR && kn.pts.is_empty();
-        let strs = kn.strs;
-        let atoms = match kn.prim & prim::STR != 0 {
-            false => Some(Vec::new()),
-            true if strs & !crate::model::STRS_RUN < crate::model::STRS_SET0 => None,
-            true => {
-                let atoms = self.flat_atoms(strs);
-                let named = atoms
-                    .iter()
-                    .all(|&a| !self.atom_is_mark(a) && self.atoms[a as usize] != crate::STAR_KEY);
-                named.then_some(atoms)
+        if kinds & !prim::STR != 0 && self.map_keyed_done.insert((n, t, node, Atom::MAX - 1)) {
+            let held = self.map_prim_vals(t);
+            self.map_key_edge(held, node, get);
+        }
+        for &k in keys {
+            if !self.map_obj_done.insert((t, k, node, get)) {
+                continue;
             }
-        };
-        match (atoms, get) {
-            (Some(ks), false) => {
-                for a in ks {
-                    if self.map_keyed_done.insert((n, t, node, a)) {
-                        let kv = self.map_key_vals(t, a);
-                        self.edge(node, kv);
-                    }
+            let own = k != TOP && self.key_identity(k);
+            match own || self.key_sabotage == crate::summary::KeySabotage::Identity {
+                true => {
+                    let held = self.map_obj_vals(t, k);
+                    self.map_key_edge(held, node, get);
                 }
-            }
-            (Some(ks), true) if only_str => {
-                for a in ks {
-                    if self.map_keyed_done.insert((n, t, node, a)) {
-                        let kv = self.map_key_vals(t, a);
-                        self.edge(kv, node);
-                    }
-                }
-            }
-            (_, true) => {
-                if self.map_keyed_done.insert((n, t, node, Atom::MAX)) {
-                    let v = self.map_vals(t);
-                    self.edge(v, node);
-                }
-            }
-            (None, false) => {
-                if self.map_keyed_done.insert((n, t, node, Atom::MAX)) {
-                    let c = self.map_common(t);
-                    self.edge(node, c);
-                }
+                false => self.map_any_key(t, node, get),
             }
         }
     }

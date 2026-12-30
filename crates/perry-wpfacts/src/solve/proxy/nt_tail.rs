@@ -649,6 +649,7 @@ impl Model {
             | Cons::TypeIs { .. }
             | Cons::Falsy { .. }
             | Cons::Objects { .. }
+            | Cons::KeySplit { .. }
             | Cons::TypeofObject { .. }
             | Cons::Brand { .. }
             // Rule G1/G2 (`x && x.key`, `x.key === b`): the test reads

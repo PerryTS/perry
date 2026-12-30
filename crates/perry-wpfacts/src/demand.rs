@@ -197,6 +197,11 @@ pub(crate) fn solve(m: &mut Model, copies: &crate::copies::Copies) {
                         f(src, *dst)
                     }
                     Cons::Guard { from, dst, .. } if filters => f(*from, *dst),
+                    Cons::KeySplit { split } if filters => {
+                        for p in m.sum.key_splits[*split as usize].params() {
+                            f(src, p)
+                        }
+                    }
                     Cons::Meet { arg, part, dst } if filters => {
                         f(*arg, *dst);
                         f(*part, *dst)

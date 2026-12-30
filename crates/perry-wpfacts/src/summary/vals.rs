@@ -3,6 +3,27 @@
 use super::*;
 
 impl Model {
+    /// The one String constant of `strs` a run is keyed by. A switch compares
+    /// constants; a keyed run (`keyed`: no labels) reads and writes by a
+    /// constant or a known prefix. A span holds two members or more
+    /// (`strs_span`).
+    pub(super) fn key_const(&self, strs: crate::model::StrSet, keyed: bool) -> Option<u32> {
+        if strs < crate::model::STRS_SET0 {
+            return None;
+        }
+        match self.str_atoms(strs) {
+            &[x] if self.atom_infix(x).is_none()
+                && self.atom_span(x).is_none()
+                && self.atom_suffix(x).is_none()
+                && (self.atom_excl(x).is_none() || self.atom_pfx_excl(x).is_some())
+                && (self.atom_prefix(x).is_none() || keyed) =>
+            {
+                Some(x)
+            }
+            _ => None,
+        }
+    }
+
     /// The one function value `call` passes to `f`'s called parameter
     /// (`Summary::called`): the argument holds exactly one token, a
     /// function, and no primitive; else `RunVal::Any` (no argument, a spread,
@@ -43,30 +64,26 @@ impl Model {
                 return RunVal::Any;
             }
         }
-        // Rule M1: exactly one string constant, nothing else.
-        if s.called.is_none() {
-            if n.prim != crate::model::prim::STR
-                || !n.pts.is_empty()
-                || n.strs < crate::model::STRS_SET0
-            {
-                return RunVal::Any;
-            }
-            return match self.str_atoms(n.strs) {
-                // A switch compares constants; a keyed run (no labels)
-                // reads and writes by a constant or a known prefix.
-                // A span holds two members or more (`strs_span`).
-                &[x] if self.atom_infix(x).is_none()
-                    && self.atom_span(x).is_none()
-                    && self.atom_suffix(x).is_none()
-                    && (self.atom_excl(x).is_none() || self.atom_pfx_excl(x).is_some())
-                    && (self.atom_prefix(x).is_none()
-                        || s.switch.as_ref().is_some_and(|w| w.1.is_empty()))
-                    && self.run_text(call, f, x) =>
-                {
-                    RunVal::Atom(x)
-                }
+        // Rule R-KEY-RUN: the one part of a key argument (several:
+        // `switch_vals`).
+        if let Some(j) = self.key_param(f) {
+            return match self.key_vals(call, f, j).as_slice() {
+                &[one] => one,
                 _ => RunVal::Any,
             };
+        }
+        let s = &self.sum.of[&f];
+        let n = &self.nodes[a as usize];
+        // Rule M1: exactly one string constant, nothing else.
+        if s.called.is_none() {
+            if n.prim != crate::model::prim::STR || !n.pts.is_empty() {
+                return RunVal::Any;
+            }
+            let keyed = s.switch.as_ref().is_some_and(|w| w.1.is_empty());
+            return self
+                .key_const(n.strs, keyed)
+                .filter(|&x| self.run_text(call, f, x))
+                .map_or(RunVal::Any, RunVal::Atom);
         }
         if n.prim != 0 || n.pts.len() != 1 {
             return RunVal::Any;
@@ -159,6 +176,11 @@ impl Model {
         if call == NO_NODE {
             return Vec::new();
         }
+        // Rule R-KEY-RUN: a run per part of a key argument.
+        if let Some(j) = self.key_param(f) {
+            let v = self.key_vals(call, f, j);
+            return if v.len() < 2 { Vec::new() } else { v };
+        }
         let Some(s) = self.sum.of.get(&f) else {
             return Vec::new();
         };
@@ -241,10 +263,45 @@ impl Model {
             bound.entry((r.0, r.1, r.2, r.3)).or_default().push(r.4);
         }
         let mut rebound: FxHashSet<(CallId, Tok, Option<Tok>, u16)> = FxHashSet::default();
+        // Rule R-KEY-RUN: a call with a run per part of its key argument is
+        // judged once, not once per run it has: does each part it holds
+        // have its run? A bind that changes an argument asks for another
+        // settle.
+        let mut parted: FxHashMap<(CallId, Tok, Option<Tok>, u16), Option<bool>> =
+            FxHashMap::default();
         for r in runs {
             let (call, ft, x, prim, val) = r;
             let k = (call, ft, x, prim);
             if rebound.contains(&k) {
+                continue;
+            }
+            if val != RunVal::Any
+                && let Some(j) = self.key_param(self.tok_fn(ft))
+            {
+                let has_runs = *parted.entry(k).or_insert_with(|| {
+                    let had: FxHashSet<RunVal> = bound[&k].iter().copied().collect();
+                    match self.called_val(call, self.tok_fn(ft)) {
+                        RunVal::Any => {
+                            let v = self.key_vals(call, self.tok_fn(ft), j);
+                            (!v.is_empty()).then(|| v.iter().all(|p| had.contains(p)))
+                        }
+                        one => Some(had.contains(&one)),
+                    }
+                });
+                match has_runs {
+                    _ if self.key_sabotage == KeySabotage::Settled => keep.push(r),
+                    Some(true) => keep.push(r),
+                    // The runs of the parts it holds now (each recorded
+                    // again by the bind); no part: the shared run.
+                    _ => {
+                        keep.retain(|q: &(CallId, Tok, Option<Tok>, u16, RunVal)| {
+                            (q.0, q.1, q.2, q.3) != k
+                        });
+                        rebound.insert(k);
+                        self.bind_layout_run(call, ft, x, prim, has_runs.is_some());
+                        more = true;
+                    }
+                }
                 continue;
             }
             let now = self.called_val(call, self.tok_fn(ft));

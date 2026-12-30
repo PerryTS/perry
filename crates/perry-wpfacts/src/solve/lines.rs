@@ -130,6 +130,7 @@ impl Model {
             Cons::NotInstance { ns, hook, dst } => format!("notinstance {n} {ns:?} {hook} {dst}"),
             Cons::ProtoObjects { dst } => format!("protoobjects {n} {dst}"),
             Cons::Objects { dst } => format!("objects {n} {dst}"),
+            Cons::KeySplit { split } => format!("keysplit {n} {split}"),
             Cons::TypeofObject { function, dst } => format!("typeofobject {n} {function} {dst}"),
             Cons::Brand { proto, dst } => format!("brand {n} {dst} proto={proto}"),
             Cons::TopIfAny { dst, from, reason } => format!(
