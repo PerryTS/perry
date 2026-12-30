@@ -159,6 +159,7 @@ impl Gen<'_> {
                 }
                 self.zs_carrier(n);
                 self.m.edge(n, full);
+                self.whole_result(n, full);
                 full
             }
             false => ret,

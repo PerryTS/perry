@@ -356,6 +356,21 @@ impl<'a> Gen<'a> {
         self.meet_rule(from, part, dst);
     }
 
+    /// The call just made, whose result node `rest` lacks what the callee
+    /// hands back, yields `full`: what is recorded of its site is that value.
+    pub(crate) fn whole_result(&mut self, rest: NodeId, full: NodeId) {
+        if let Some((.., n)) = self.call_results_at.last_mut()
+            && *n == rest
+        {
+            *n = full;
+        }
+        if let Some((.., n)) = self.call_kinds_at.last_mut()
+            && *n == rest
+        {
+            *n = full;
+        }
+    }
+
     fn meet_rule(&mut self, arg: NodeId, part: NodeId, dst: NodeId) {
         self.m.cons(part, Cons::Meet { arg, part, dst });
     }
@@ -401,6 +416,7 @@ impl<'a> Gen<'a> {
         }
         self.zs_carrier(n);
         self.m.edge(n, full);
+        self.whole_result(n, full);
         let mut rest = n;
         for (&(j, live, part), t) in to.iter().zip(&own) {
             self.handed_back((live, part), args[j as usize], full);
