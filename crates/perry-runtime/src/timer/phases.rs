@@ -253,6 +253,10 @@ fn run_callback_entry(entry: Entry) {
     // copy may): this scope does for the whole dispatch.
     let _state = crate::async_hook_slots::resource_state::get(async_id)
         .map(|state| scope.root_raw_mut_ptr(state));
+    // The entry has left the queue: from here only this frame knows the
+    // arguments, and a `before` hook runs ahead of the callback.
+    let args = scope.root_nanbox_f64_slice(&args);
+    let callback = scope.root_raw_const_ptr(callback as *const crate::closure::ClosureHeader);
     let js_handle = scope.root_nanbox_f64(js_handle);
     let context_roots = crate::async_context::root_snapshot(&scope, &context);
     crate::async_context::refresh_snapshot_from_roots(&mut context, &context_roots);
@@ -266,7 +270,7 @@ fn run_callback_entry(entry: Entry) {
     );
 
     enter_timer_callback_dispatch();
-    call_timer_callback_entry(&scope, id, callback, &args, &js_handle, job_receiver);
+    call_timer_callback_entry(&scope, id, &callback, &args, &js_handle, job_receiver);
     // Node runs a microtask checkpoint after EACH macrotask callback, so a
     // `queueMicrotask`/`Promise.then` queued inside this callback runs before
     // the next timer fires.

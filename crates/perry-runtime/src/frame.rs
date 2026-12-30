@@ -133,6 +133,11 @@ pub extern "C" fn js_frame_tick(timestamp_ms: f64) -> i32 {
         .iter()
         .map(|cb| batch.root_raw_const_ptr(cb.callback as *const ClosureHeader))
         .collect();
+    // The queue no longer holds the contexts of the later callbacks either.
+    let _contexts: Vec<_> = pending
+        .iter()
+        .map(|cb| crate::async_context::root_snapshot(&batch, &cb.context))
+        .collect();
 
     let mut fired = 0;
     for (cb, batch_handle) in pending.iter().zip(batch_handles.iter()) {
