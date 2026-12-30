@@ -108,6 +108,11 @@ stream_slots! {
     Ended,
     Disturbed,
     PipeNoEnd,
+    /// The 'drain' listeners of the pipes, each of which says whether its
+    /// destination is full.
+    PipeDrainListeners,
+    /// `true` when the first pipe came before any 'data' listener.
+    PipesBeforeData,
     PipeEndPending,
     AutoDestroy,
     EmitClose,
