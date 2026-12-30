@@ -1,4 +1,5 @@
 // sizes: 2000 12000
+// operation: one request, keep-alive
 // peer: hello
 import { createServer } from "node:http";
 const N = Number(process.argv[2] ?? 1);

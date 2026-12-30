@@ -87,13 +87,20 @@ pub(super) struct Program {
 }
 
 /// The files so that each comes after those it imports, except in a cycle.
+/// An import of nothing but types is erased, so it orders nothing.
 fn in_import_order(sources: &[SourceFile<'_>]) -> Vec<usize> {
     fn visit(at: usize, sources: &[SourceFile<'_>], seen: &mut [bool], order: &mut Vec<usize>) {
         if std::mem::replace(&mut seen[at], true) {
             return;
         }
-        for other in sources[at].imports.iter().flatten() {
-            visit(*other, sources, seen, order);
+        let source = &sources[at];
+        for (import, from) in source.module.imports.iter().zip(&source.imports) {
+            if let Some(from) = *from
+                && !import.type_only
+                && !import.runtime_erased
+            {
+                visit(from, sources, seen, order);
+            }
         }
         order.push(at);
     }

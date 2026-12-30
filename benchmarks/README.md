@@ -29,16 +29,21 @@ adds a program from anywhere that is only compiled.
 ## Add or change a case
 
 Put `benchmarks/<subject>/<name>.ts` there; nothing else lists it. Name it for what it does. It
-prints a result that Node prints too, never a date or a path. Two optional comment lines at the top:
+prints a result that Node prints too, never a date or a path. Optional comment lines at the top:
 
 - `// sizes: 100 600`: the program does `process.argv[2]` units of work. It runs with both
   numbers and the difference counts, so start and warm-up are not in the result.
-- `// peer: hello`: the program is one side of a connection; `http/peer.mjs` is the other.
+- `// operation: one row read, 1000 per unit`: goes with `sizes` and says what one operation is; the
+  number, when a unit of work holds more than one. It is the name in the table of one operation.
+- `// peer: hello`: the program is one side of a connection; `http/peer.mjs` is the
+  other, with one entry in `MODES` per name.
 
 A program may print `ms:<n>`, its own time without its setup. Choose sizes that take 0.1 to 1 second.
 
 ## Read a number
 
+- **What one operation costs** is the cost of one request, one emit or one row in Perry and in Node, without
+  the start, the worst on top. It is at the end of a run in the terminal and on the page.
 - **Instructions** decide wherever the machine counts them (macOS on real hardware, Linux with
   `perf`). They repeat within about 1 %, also on a busy machine. **Time** does not.
 - **Spread** is the highest minus the lowest run, in percent of the median.

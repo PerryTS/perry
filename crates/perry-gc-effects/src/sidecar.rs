@@ -46,6 +46,10 @@ pub fn sidecar_path(archive: &Path) -> PathBuf {
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
+/// Which bytes [`archive_key`] covers and how. Raised with every change of that:
+/// perry keeps digests between runs and takes one only at the same version.
+pub const ARCHIVE_DIGEST_VERSION: u32 = 1;
+
 /// Size and digest of the archive, debug section contents aside.
 pub fn archive_key(path: &Path) -> Result<ArchiveKey> {
     let (size, digest) =

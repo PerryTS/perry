@@ -195,14 +195,18 @@ pub unsafe fn read_stop(core: *mut TransportCore, link: OwnerLink) -> NetResult<
     let id = bind(core, link, "read")?.id.ok_or_else(|| bad("read"))?;
     super::read_stop(id)
 }
-pub unsafe fn write(
+/// Queues `head` and `bytes` behind it as one write with one completion;
+/// returns the socket's total queued bytes. The pump writes after this call,
+/// so both are copied.
+pub unsafe fn write_two(
     core: *mut TransportCore,
     link: OwnerLink,
-    bytes: Vec<u8>,
+    head: &[u8],
+    bytes: &[u8],
     user: u64,
 ) -> NetResult<usize> {
     let id = bind(core, link, "write")?.id.ok_or_else(|| bad("write"))?;
-    super::write(id, bytes, user)
+    super::write(id, [head, bytes].concat(), user)
 }
 pub unsafe fn shutdown(core: *mut TransportCore, link: OwnerLink, user: u64) -> NetResult<()> {
     let id = bind(core, link, "shutdown")?

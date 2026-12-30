@@ -1,4 +1,5 @@
 // sizes: 300 1800
+// operation: one array of 1000 objects sorted by two keys
 const N = Number(process.argv[2] ?? 1);
 interface Row { name: string; age: number }
 let seed = 1;

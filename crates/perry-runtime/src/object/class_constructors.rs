@@ -478,6 +478,40 @@ fn class_capture_values(class_id: u32) -> Option<Vec<u64>> {
     Some(values)
 }
 
+/// Whether the own constructor of `class_id` takes its arguments one by one,
+/// with no array built for a rest parameter or `arguments`, and is not the
+/// implicit derived one.
+pub(crate) fn constructor_takes_plain_arguments(class_id: u32) -> bool {
+    lookup_class_constructor_flags(class_id).2.is_none()
+        && super::class_registry::declarations::class_declaration(class_id).is_none_or(|d| {
+            d.flags & super::class_registry::declarations::CLASS_DECL_DEFAULT_DERIVED == 0
+        })
+}
+
+/// Fill `slots` from the capture snapshot of `class_id`, `undefined` past its
+/// end.
+pub(crate) fn copy_class_captures(class_id: u32, slots: &mut [f64]) {
+    let foreign = CLASS_CAPTURE_VALUES.with(|m| {
+        let m = m.borrow();
+        let values = m.get(&class_id).map_or(&[][..], |v| v.as_slice());
+        for (i, slot) in slots.iter_mut().enumerate() {
+            *slot = f64::from_bits(
+                values
+                    .get(i)
+                    .copied()
+                    .unwrap_or(crate::value::TAG_UNDEFINED),
+            );
+        }
+        values.contains(&crate::codegen_abi::TAG_OTHER_AGENT)
+    });
+    if foreign {
+        // Throws, with the snapshot no longer borrowed.
+        crate::thread::refuse_other_agent_capture(f64::from_bits(
+            crate::codegen_abi::TAG_OTHER_AGENT,
+        ));
+    }
+}
+
 /// The same with the words a perry/thread worker may not read.
 pub(crate) fn class_capture_words(class_id: u32) -> Option<Vec<u64>> {
     CLASS_CAPTURE_VALUES.with(|m| m.borrow().get(&class_id).cloned())
@@ -1510,6 +1544,20 @@ unsafe fn replay_class_object_constructor_impl(
             );
         }
     });
+    // A `super(...)` into a class without a constructor: its compiled body takes
+    // a fixed number of parameters, so a parent that counts its arguments
+    // (`Array`) would not see how many were passed.
+    if let Some(value) = inst_handle.with_mut_ptr::<ObjectHeader, _>(|inst| {
+        super::default_derived_constructor::try_construct(
+            class_cid,
+            Some(classobj_handle.get_nanbox_f64()),
+            crate::value::js_nanbox_pointer(inst as i64),
+            args_ptr,
+            args_len,
+        )
+    }) {
+        return value;
+    }
     // Spec: a derived class with no own `constructor` gets the implicit
     // `constructor(...args) { super(...args) }` — the nearest ancestor's ctor
     // must run with the same argument list. `lookup_class_constructor` holds

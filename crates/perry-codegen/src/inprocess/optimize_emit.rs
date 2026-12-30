@@ -310,6 +310,7 @@ pub(super) fn optimize_and_emit(
         if let Some(frames) = frames.as_ref() {
             inline_chains = super::inline_frames::stamp(module, frames, emit_asm)?;
         }
+        super::landing_pads::separate(module);
         rewrite(crate::linker::STATEPOINT_REWRITE_ONLY)?;
         if let Some(frames) = frames {
             super::inline_frames::finish(module, frames);
@@ -408,6 +409,7 @@ pub(super) fn optimize_and_emit(
         // a register no one wrote.
         super::constant_relocates::fold(module);
         native_homes::publish(module)?;
+        super::sincos_spills::fence(module);
         module
             .verify()
             .map_err(|e| anyhow!("native root homes: {e}"))?;

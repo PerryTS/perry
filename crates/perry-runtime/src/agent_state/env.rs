@@ -84,6 +84,7 @@ pub fn std_set_var<K: AsRef<OsStr>, V: AsRef<OsStr>>(name: K, value: V) {
         // SAFETY: as at every stock-executable site this replaces: the
         // runtime sets process variables only during its own startup paths.
         unsafe { std::env::set_var(name, value) };
+        crate::process::note_environment_write();
         return;
     }
     set_var(&os_name(name.as_ref()), &os_name(value.as_ref()));
@@ -93,6 +94,7 @@ pub fn std_remove_var<K: AsRef<OsStr>>(name: K) {
     if !super::active() {
         // SAFETY: see `std_set_var`.
         unsafe { std::env::remove_var(name) };
+        crate::process::note_environment_write();
         return;
     }
     crate::process::remove_effective_environment_var(&os_name(name.as_ref()));

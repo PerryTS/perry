@@ -172,7 +172,10 @@ pub(crate) fn spawn_in_pty(req: &PtySpawnRequest) -> io::Result<PtyChild> {
             Ok(())
         });
     }
-    let child = spawn_step!("spawn/exec", command.spawn())?;
+    let child = spawn_step!(
+        "spawn/exec",
+        crate::child_process::default_signals::spawn(&mut command)
+    )?;
     let pid = child.id() as i32;
     // Child::drop does not reap: the reactor's waiter owns waitpid.
     drop(child);

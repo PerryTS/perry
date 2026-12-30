@@ -148,7 +148,16 @@ fn extend_record(bytes: &mut Vec<u8>, data: &[u8]) -> Option<ScannedStamp> {
 }
 
 pub(crate) fn runtime_library_status(path: &Path) -> RuntimeLibraryStatus {
-    let found = match scan_stamp(path) {
+    // Only a stamp is kept: the other outcomes are the way to an error.
+    let scanned = super::kept_digests::kept(path, "build stamp", || match scan_stamp(path) {
+        Ok(ScannedStamp::Bytes(bytes)) => {
+            String::from_utf8(bytes).map_err(|error| Ok(ScannedStamp::Bytes(error.into_bytes())))
+        }
+        other => Err(other),
+    })
+    .map(|text| ScannedStamp::Bytes(text.into_bytes()))
+    .or_else(|other| other);
+    let found = match scanned {
         Ok(ScannedStamp::Missing) => return RuntimeLibraryStatus::MissingStamp,
         Ok(ScannedStamp::Unterminated) => {
             return RuntimeLibraryStatus::MalformedStamp(

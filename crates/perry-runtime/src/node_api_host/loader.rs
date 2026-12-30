@@ -802,6 +802,8 @@ fn load_addon_with_binding(request: &str, binding: SymbolBinding) -> Result<f64,
     if !entered {
         return Err("nested Node-API addon initialization is not supported".to_string());
     }
+    // An addon that is linked in (WASI) can write the environment too.
+    crate::process::note_foreign_code();
     let load_result = (|| {
         let entries = unsafe { open_addon(&manifest, addon, &path, binding) }?;
         match unsafe { initialize_addon(env, &path, &entries) } {

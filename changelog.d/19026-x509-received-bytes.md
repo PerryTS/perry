@@ -1,0 +1,1 @@
+`X509Certificate`: `verify()` and `checkIssued()` check the signature over the bytes received, and `raw`, `toString()` and the fingerprints describe them, also when a DER encoder would write the certificate in another way. `verify()` answers `false` when the two signature algorithms of a certificate differ.

@@ -40,7 +40,7 @@ class Prune(unittest.TestCase):
 
     def left(self):
         return ({unit.name for unit in (self.out / "build/app").iterdir()},
-                {cache.name.removeprefix("app-") for cache in (self.out / "incremental").iterdir()})
+                {cache.name.removeprefix("app-") for cache in (self.out / "incremental").glob("*")})
 
     def test_the_variants_of_the_last_three_builds_stay(self):
         self.builds(9, 7, 5, 3)
@@ -66,13 +66,13 @@ class Prune(unittest.TestCase):
         dev_prune.prune(self.root)
         self.assertEqual(self.left(), ({"b", "c", "d", "e"},) * 2)
 
-    def test_clean_keeps_the_last_build_only(self):
+    def test_clean_keeps_the_last_build_without_its_incremental_cache(self):
         self.builds(0.3, 0.1)
         self.unit("a", 0.2)
         self.unit("b", 0.05)
         (self.root / "target-instr").mkdir()
         dev_prune.main(self.root, ["clean"])
-        self.assertEqual(self.left(), ({"b"},) * 2)
+        self.assertEqual(self.left(), ({"b"}, set()))
         self.assertFalse((self.root / "target-instr").exists())
         self.assertFalse((self.root / "target/.dev-trash").exists())
 
@@ -99,7 +99,9 @@ class Prune(unittest.TestCase):
         try:
             self.assertEqual(holder.stdout.readline().strip(), "held")
             self.assertEqual(dev_prune.prune(self.root), (None, 0))
-            self.assertEqual(len(self.left()[0]), 4)
+            with self.assertRaises(SystemExit):
+                dev_prune.prune(self.root, clean=True)
+            self.assertEqual([len(names) for names in self.left()], [4, 4])
         finally:
             holder.communicate()
         self.assertEqual(dev_prune.prune(self.root)[1], 2)

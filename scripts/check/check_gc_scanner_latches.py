@@ -20,8 +20,7 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-CRATES = ("crates/perry-runtime/src", "crates/perry-stdlib/src")
-MIN_REGISTRATIONS = 30
+MIN_REGISTRATIONS = 300
 
 THREAD_LOCAL_RE = re.compile(
     r"(?m)^[ \t]*(?:(?:std|crate)::)?(?:thread_local|perry_thread_local)!\s*\{"
@@ -33,7 +32,7 @@ PROCESS_LATCH_TYPE_RE = re.compile(
     r"(?:\bOnce\b|\bOnceLock\s*<|\bAtomicBool\b|\bMutex\s*<\s*bool\s*>)"
 )
 REGISTER_RE = re.compile(
-    r"\b(?:gc|perry_ffi_gc)_register_[A-Za-z_0-9]*root_scanner[A-Za-z_0-9]*\s*\("
+    r"\b(?:gc|perry_ffi_gc)_register_[A-Za-z_0-9]*root_scanner[A-Za-z_0-9]*(?:::<[^{}]*?>)?\s*\("
 )
 ONCE_METHODS = ("call_once", "get_or_init", "get_or_try_init")
 ATOMIC_GUARD_METHODS = ("load", "swap", "compare_exchange", "compare_exchange_weak")
@@ -229,12 +228,11 @@ def scan_source(src: str, rel: str) -> tuple[list[str], int]:
 def scan_tree(root: Path, enforce_floor: bool = True) -> tuple[list[str], int]:
     problems: list[str] = []
     registrations = 0
-    for crate in CRATES:
-        for path in sorted((root / crate).rglob("*.rs")):
-            rel = path.relative_to(root).as_posix()
-            found, count = scan_source(read_source(path), rel)
-            problems.extend(found)
-            registrations += count
+    for path in sorted(root.glob("crates/*/src/**/*.rs")):
+        rel = path.relative_to(root).as_posix()
+        found, count = scan_source(read_source(path), rel)
+        problems.extend(found)
+        registrations += count
     if enforce_floor and registrations < MIN_REGISTRATIONS:
         problems.append(
             f"scanner-registration scan found only {registrations} calls; expected at least "
@@ -248,6 +246,18 @@ def self_test() -> int:
         "Once::call_once": """
 static REGISTERED: Once = Once::new();
 fn ensure() { REGISTERED.call_once(|| gc_register_mutable_root_scanner(scan)); }
+""",
+        "Once::call_once with a type argument": """
+static REGISTERED: Once = Once::new();
+fn ensure() { REGISTERED.call_once(|| gc_register_standalone_mutable_root_scanner::<Roots>()); }
+""",
+        "Once::call_once with a nested type argument": """
+static REGISTERED: Once = Once::new();
+fn ensure() { REGISTERED.call_once(|| gc_register_standalone_mutable_root_scanner::<Roots<u8>>()); }
+""",
+        "Once::call_once with an array type argument": """
+static REGISTERED: Once = Once::new();
+fn ensure() { REGISTERED.call_once(|| gc_register_standalone_mutable_root_scanner::<Roots<[u8; 4]>>()); }
 """,
         "OnceLock::get_or_init": """
 static REGISTERED: OnceLock<()> = OnceLock::new();
@@ -336,7 +346,7 @@ def main() -> int:
         return 1
     print(
         f"GC scanner latch policy OK: {registrations} registration calls checked "
-        "across perry-runtime and perry-stdlib"
+        "across crates/*/src"
     )
     return 0
 

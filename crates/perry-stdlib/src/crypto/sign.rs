@@ -337,10 +337,9 @@ unsafe fn verify_one_shot(
     let signature = argument_bytes(signature.get_nanbox_f64());
     let valid = match key {
         PublicKeyMaterial::Ed25519(key) => {
-            use ed25519_dalek::Verifier as _;
             digest.none()?;
             ed25519_dalek::Signature::try_from(signature.as_slice())
-                .is_ok_and(|signature| key.verify(&data, &signature).is_ok())
+                .is_ok_and(|signature| key.verify_strict(&data, &signature).is_ok())
         }
         PublicKeyMaterial::Pq(algorithm, der) => {
             digest.none()?;

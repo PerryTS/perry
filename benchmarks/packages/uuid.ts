@@ -1,4 +1,5 @@
 // sizes: 5000 50000
+// operation: one id made and checked
 import { v4, validate } from "uuid";
 const N = Number(process.argv[2] ?? 1);
 let sum = 0;

@@ -239,15 +239,8 @@ pub(super) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> anyhow::Result<Opti
     let Ok(len) = u32::try_from(descriptor.bytes.len()) else {
         return Ok(None);
     };
-    let index = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
-    let function: String = ctx
-        .func
-        .name
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    let name = format!("perry_literal_{function}_{index}");
+    let index = ctx.next_site();
+    let name = ctx.site_global("perry_literal_", index);
     let mut bytes = String::with_capacity(descriptor.bytes.len() * 3);
     for byte in &descriptor.bytes {
         use std::fmt::Write;
@@ -353,15 +346,8 @@ fn lower_enum_image(
             .value(ctx, &value_expr(value), 0)
             .ok_or_else(|| anyhow::anyhow!("enum image: value"))?;
     }
-    let index = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
-    let function: String = ctx
-        .func
-        .name
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    let name = format!("perry_enumimg_{function}_{index}");
+    let index = ctx.next_site();
+    let name = ctx.site_global("perry_enumimg_", index);
     fn rodata(ctx: &mut FnCtx<'_>, global: String, bytes: &[u8]) -> String {
         let mut text = String::with_capacity(bytes.len() * 3);
         for byte in bytes {

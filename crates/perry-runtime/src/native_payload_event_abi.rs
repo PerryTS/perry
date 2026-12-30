@@ -285,7 +285,7 @@ pub unsafe extern "C" fn js_perry_event_call_in_resource(
     let args = scope.root_nanbox_f64_slice(args);
     let mut values = Vec::with_capacity(args.len());
     match crate::async_hook_slots::owned_provider_scope(resource.get_nanbox_f64(), || {
-        // A before hook may move arguments. Read the rooted slots after it;
+        // Entering the scope may allocate. Read the rooted slots after it;
         // keep the owning Vec outside the JS exception boundary.
         values.extend(args.iter().map(|arg| arg.get_nanbox_f64()));
         crate::closure::native_call_value_this(

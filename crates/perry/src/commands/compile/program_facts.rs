@@ -1185,6 +1185,9 @@ fn elision_for(
     let iteration_sabotage = control == Some("array-iteration-unwritten");
     out.array_iteration_unwritten =
         (iteration_sabotage || pf.array_iteration_written.is_none()).into();
+    // `PERRY_FACTS_SABOTAGE=evaliter`: no walk asks an array that unknown
+    // code holds (the checked walks must report it).
+    out.arrays_may_be_held = (pf.arrays_may_be_held && control != Some("evaliter")).into();
     out.array_iterator_close_unwritten =
         (iteration_sabotage || pf.array_iterator_close_written.is_none()).into();
     out.fnproto_borrow_unwritten = (pf.fnproto_borrow_written.is_none() || unchecked).into();
@@ -1668,6 +1671,9 @@ fn elision_for(
         }
         if b.booleans {
             out.boolean_locals.insert(*id);
+        }
+        if b.unheld_arrays {
+            out.unheld_array_locals.insert(*id);
         }
         if b.nullish_booleans {
             out.nullish_boolean_locals.insert(*id);

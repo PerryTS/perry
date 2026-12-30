@@ -1,4 +1,5 @@
 // sizes: 50000 500000
+// operation: one key looked up in a full cache
 import { LRUCache } from "lru-cache";
 const N = Number(process.argv[2] ?? 1);
 const cache = new LRUCache<string, number>({ max: 1000 });

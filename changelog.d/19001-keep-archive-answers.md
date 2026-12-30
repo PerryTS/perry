@@ -1,0 +1,1 @@
+Perry keeps what each link needs from its runtime archives, their property names and symbols, between runs on macOS and Linux. The first compile of a small program takes 0.23 s instead of 0.31 s with a development build.

@@ -1,0 +1,1 @@
+Perry keeps the digests of its runtime archives between runs on macOS and Linux, and looks for native addons in the installed npm packages with far fewer questions to the disk. A small program that did not change compiles in 0.02 s instead of 0.24 s with a development build.

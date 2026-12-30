@@ -1,0 +1,1 @@
+- `node:http`: `res.end(body)` without `writeHead` is about 25% faster, and its head is byte for byte the one Node sends (`Content-Length` after `Connection` and `Keep-Alive`). `_contentLength` and `_header` are set as in Node.

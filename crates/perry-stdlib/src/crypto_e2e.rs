@@ -71,7 +71,8 @@ pub extern "C" fn js_crypto_x25519_keypair() -> *mut StringHeader {
 /// Compute X25519 shared secret from my secret key and their public key.
 ///
 /// Both parameters are hex-encoded 32-byte keys.
-/// Returns the shared secret as a hex string (32 bytes / 64 hex chars).
+/// Returns the shared secret as a hex string (32 bytes / 64 hex chars), or null
+/// for a public key of low order, whose secret would be zero.
 ///
 /// # Safety
 /// Pointers must be valid StringHeader pointers containing hex strings.
@@ -99,6 +100,9 @@ pub unsafe extern "C" fn js_crypto_x25519_shared_secret(
     let public = PublicKey::from(pub_arr);
 
     let shared = secret.diffie_hellman(&public);
+    if !shared.was_contributory() {
+        return std::ptr::null_mut();
+    }
     return_hex(shared.as_bytes())
 }
 
@@ -271,4 +275,34 @@ pub unsafe extern "C" fn js_crypto_hkdf_sha256(
     }
 
     return_hex(&okm)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_public_key_of_low_order_gives_no_shared_secret() {
+        crate::test_runtime::initialize();
+        let shared = |public: &[u8; 32]| unsafe {
+            let scope = perry_runtime::gc::RuntimeHandleScope::new();
+            let secret = scope.root_raw_mut_ptr(return_hex(&[7; 32]));
+            let public = scope.root_raw_mut_ptr(return_hex(public));
+            hex_from_header(js_crypto_x25519_shared_secret(
+                secret.get_raw_mut_ptr(),
+                public.get_raw_mut_ptr(),
+            ))
+        };
+        let peer = StaticSecret::from([9; 32]);
+        let expected = peer.diffie_hellman(&PublicKey::from(&StaticSecret::from([7; 32])));
+        assert_eq!(
+            shared(PublicKey::from(&peer).as_bytes()).as_deref(),
+            Some(&expected.as_bytes()[..])
+        );
+        for first in [0, 1] {
+            let mut point = [0; 32];
+            point[0] = first;
+            assert_eq!(shared(&point), None);
+        }
+    }
 }

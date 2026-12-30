@@ -20,7 +20,7 @@ scripts/dev_build.sh clone ../built-worktree   # first, in a new worktree
 scripts/dev_build.sh                           # perry, the archives, their sidecars
 scripts/dev_build.sh test perry-ext-http       # the unit tests of one crate
 scripts/dev_build.sh instr                     # the archives with GC diagnostics
-scripts/dev_build.sh clean                     # keeps the current build only
+scripts/dev_build.sh clean                     # at every pause: keeps the current build only
 ```
 
 - **Each build first deletes what the last three builds did not use.** Every change of features or
@@ -43,7 +43,11 @@ scripts/dev_build.sh clean                     # keeps the current build only
 - **One edit rebuilds more than its crate.** Some build scripts read the sources of every crate that
   is linked with the runtime, so a change there also builds the runtime and the compiler. The script
   skips a crate when all the files it read have the same content. On Windows it does not.
-- **The incremental cache takes about 30 GB in each worktree.**
+- **Start with `clone`, and run `clean` at every pause**: before you wait for CI or a review, and when
+  you finish. A clone builds as fast as any other way, and `clean` deletes the incremental cache, which
+  is more than half of a built worktree. The next edit of a crate is slow once. `clean` deletes
+  nothing while another build runs or a program from the worktree is open.
+- **The incremental cache grows with each test build and each change of features.**
   `scripts/dev_build.sh --no-incremental` builds without it, for a worktree that builds a tree once,
   such as a pull request you check. Do not use it where you edit. The worktree remembers the choice;
   `--no-incremental clean` or `--incremental clean` changes it. Never set `CARGO_INCREMENTAL`

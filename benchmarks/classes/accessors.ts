@@ -1,4 +1,5 @@
 // sizes: 5000 50000
+// operation: one setter and one getter call, 1000 per unit
 const N = Number(process.argv[2] ?? 1);
 class Counter {
   value = 0;

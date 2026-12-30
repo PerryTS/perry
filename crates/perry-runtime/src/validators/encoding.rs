@@ -4,15 +4,20 @@ use crate::value::JSValue;
 
 /// Throws `ERR_UNKNOWN_ENCODING` unless `value` names an encoding.
 pub(crate) fn validate_encoding(value: f64) {
-    if crate::buffer::js_buffer_is_encoding(value) != 0 {
-        return;
+    if crate::buffer::js_buffer_is_encoding(value) == 0 {
+        throw_unknown_encoding(value);
     }
+}
+
+/// Node's `ERR_UNKNOWN_ENCODING`, whose message formats `value` with `%s`.
+#[cold]
+pub fn throw_unknown_encoding(value: f64) -> ! {
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);
+    // `js_util_format` replaces a lone surrogate, which the message keeps.
     let text = if JSValue::from_bits(value.get_nanbox_u64()).is_any_string() {
         value.get_nanbox_f64()
     } else {
-        // node formats the name with `%s`, which inspects an object.
         let template = crate::string::js_string_from_bytes(b"%s".as_ptr(), 2);
         let template = scope.root_nanbox_u64(JSValue::string_ptr(template).bits());
         let values = crate::array::js_array_alloc(2);
@@ -20,11 +25,11 @@ pub(crate) fn validate_encoding(value: f64) {
         let values = crate::array::js_array_push_f64(values, value.get_nanbox_f64());
         crate::builtins::js_util_format(values)
     };
-    let text = crate::object::encoding_name(text);
-    crate::fs::validate::throw_type_error_with_code(
-        &format!("Unknown encoding: {text}"),
-        "ERR_UNKNOWN_ENCODING",
-    );
+    let mut message = b"Unknown encoding: ".to_vec();
+    crate::string::with_string_value_bytes(text, |text| message.extend_from_slice(text));
+    let message = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
+    crate::node_submodules::register_error_code_pub(message, "ERR_UNKNOWN_ENCODING");
+    crate::exception::throw_core(crate::error::CoreError::type_error(message))
 }
 
 /// The check of `write(chunk, encoding)`: a truthy encoding names one node

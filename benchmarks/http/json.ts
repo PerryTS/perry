@@ -1,4 +1,5 @@
 // sizes: 1000 6000
+// operation: one request with 8 KB of JSON in and out
 // peer: json
 import { createServer } from "node:http";
 const N = Number(process.argv[2] ?? 1);

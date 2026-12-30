@@ -1,4 +1,5 @@
 // sizes: 100 500
+// operation: one object copied with spread and with rest, 1000 per unit
 const N = Number(process.argv[2] ?? 1);
 const base = { host: "localhost", port: 80, tls: false, retries: 3 };
 let sum = 0;

@@ -50,8 +50,7 @@ pub(crate) fn emit_static_call_guard(
     miss_args: &[(crate::types::LlvmType, String)],
 ) -> String {
     use crate::types::I1;
-    let site = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
+    let site = ctx.next_site();
     let site_name = crate::expr::inline_cache_global_name(ctx, site);
     let memo = format!("@{site_name}_smemo");
     let unarmed = format!("@{site_name}_sunarmed");
