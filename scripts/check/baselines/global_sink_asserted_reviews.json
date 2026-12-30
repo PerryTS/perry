@@ -202,6 +202,24 @@
       "crates/perry-runtime/src/thread/error_stack_clone_tests.rs": "5931f0d4bdd9171cbc3015f862c9a75175c810218986cd0b21206958c594ef22"
     }
   },
+  "crates/perry-runtime/src/wpfacts_check/life.rs::BETS_FAILED": {
+    "claim": "Reviewed 2026-12-30: a check-build total that only grows. Its one assertion (life.rs tests, a_bet_is_reported_once_and_the_program_goes_on) is `>= before + 2` with `before` read in the same test, so a sibling's increment cannot break it. Independently, the workspace builds tests with panic-abort-tests (.cargo/config.toml), so libtest runs every test in a fresh process of its own (test_support.rs, current_test_name): no sibling test shares the process.",
+    "source_sha256": {
+      "crates/perry-runtime/src/wpfacts_check/life.rs": "99a89b8d415646b1047f55363feb1ad1cc9062e827222f651674ae5f8b2feb69"
+    }
+  },
+  "crates/perry-runtime/src/wpfacts_check/life.rs::OPEN": {
+    "claim": "Reviewed 2026-12-30: a lexical name collision, not a reader. This check-build total is read by the exit summary alone and asserted by no test; the hits read the string refcount constant OPEN in string/growing_tests.rs.",
+    "source_sha256": {
+      "crates/perry-runtime/src/wpfacts_check/life.rs": "99a89b8d415646b1047f55363feb1ad1cc9062e827222f651674ae5f8b2feb69"
+    }
+  },
+  "crates/perry-runtime/src/wpfacts_check/life.rs::STACK_ONLY": {
+    "claim": "Reviewed 2026-12-30: a check-build total that only grows. Its one assertion (life.rs tests, a_stack_word_is_no_violation_and_leaves_the_claim_open) is `> before` with `before` read in the same test, so a sibling's increment cannot break it. Independently, the workspace builds tests with panic-abort-tests (.cargo/config.toml), so libtest runs every test in a fresh process of its own (test_support.rs, current_test_name): no sibling test shares the process.",
+    "source_sha256": {
+      "crates/perry-runtime/src/wpfacts_check/life.rs": "99a89b8d415646b1047f55363feb1ad1cc9062e827222f651674ae5f8b2feb69"
+    }
+  },
   "crates/perry-runtime/src/wpfacts_check/life.rs::DIED_IN_CALL": {
     "claim": "Reviewed 2026-11-15: a check-build total whose one assertion (life.rs tests) is a delta from a `before` read in the same test. Independently, the workspace builds tests with panic-abort-tests (.cargo/config.toml), so libtest runs every test in a fresh process of its own (test_support.rs, current_test_name): no sibling test shares the process. Re-audited 2026-11-16 against f30c7abe28 (#14760): the diff routes two flag reads through addr_class::try_read_gc_header; SABOTAGE, DIED_IN_CALL and UNBORN are untouched. Re-audited 2026-12-02 against the pin..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)). Re-audited 2026-12-09 against 6a178083e1..fd38774512: the only change is a header flag read routed through gc::mark_state::is_marked_or_pinned; DIED_IN_CALL is untouched.",
     "source_sha256": {

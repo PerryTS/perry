@@ -3281,10 +3281,6 @@
     },
     {
       "file": "crates/perry-runtime/src/arena/page_meta/mod.rs",
-      "name": "OLD_PAGE_META_SNAPSHOT_CALLS"
-    },
-    {
-      "file": "crates/perry-runtime/src/arena/page_meta/mod.rs",
       "name": "PAGE_GENERATION_CACHE"
     },
     {
