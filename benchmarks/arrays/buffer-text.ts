@@ -1,4 +1,5 @@
 // sizes: 1000 8000
+// operation: 100 texts joined in a Buffer, to base64 and back
 const N = Number(process.argv[2] ?? 1);
 const parts: string[] = [];
 for (let i = 0; i < 100; i++) parts.push("chunk number " + i + " with some text;");

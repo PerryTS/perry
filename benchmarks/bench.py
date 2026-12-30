@@ -60,12 +60,20 @@ def header(source):
     for line in source.read_text(encoding="utf-8").splitlines():
         if not line.startswith("//"):
             break
-        if m := re.match(r"// (sizes|peer): (.+)", line):
-            found[m[1]] = m[2].split()
-    sizes = [int(n) for n in found.get("sizes", [])]
+        if m := re.match(r"// (sizes|peer|operation): (.+)", line):
+            found[m[1]] = m[2]
+    sizes = [int(n) for n in found.get("sizes", "").split()]
     if sizes and (len(sizes) != 2 or not 0 < sizes[0] < sizes[1]):
         raise ValueError(f"{source}: `// sizes:` takes a small and a larger number")
-    return sizes, (found.get("peer") or [None])[0]
+    if bool(sizes) != ("operation" in found):
+        raise ValueError(f"{source}: `// sizes:` and `// operation:` go together")
+    return sizes, found.get("peer"), operation(sizes, found["operation"]) if sizes else None
+
+
+def operation(sizes, text):
+    """What one operation is, and how many the difference between the two sizes holds."""
+    name, per_unit = re.fullmatch(r"(.+?)(?:, (\d+) per unit)?", text).groups()
+    return {"name": name, "count": (sizes[1] - sizes[0]) * int(per_unit or 1)}
 
 
 # --- one process ---------------------------------------------------------------
@@ -243,12 +251,12 @@ def lower(first, second):
 
 def run_case(source, engines, runs, work):
     try:
-        sizes, peer = header(source)
+        sizes, peer, one = header(source)
     except ValueError as e:
         return {"status": "failed", "why": str(e)}
     if source.parent.name == "packages" and not (source.parent / "node_modules").is_dir():
         return {"status": "skipped", "why": "run `npm ci --ignore-scripts` in benchmarks/packages"}
-    result, commands = {"status": "ok"}, {}
+    result, commands = {"status": "ok", **({"operation": one} if one else {})}, {}
     for name, binary in engines.items():
         if name in ("node", "bun"):
             commands[name] = [binary, *(["--experimental-strip-types", "--no-warnings"] if name == "node" else []), str(source)]
@@ -377,6 +385,8 @@ def command_run(args):
                 keep(name, lower(result["cases"][name], steps[name]()))
             summary_text, where = page.write(args.history)
             print(f"{summary_text}\n\nThe page: {where}")
+        elif operations := page.operations(result):
+            print(f"\n{operations}")
     bad = {n: c for n, c in result["cases"].items() if c["status"] != "ok"}
     for name, case in bad.items():
         print(f"\n{name}: {case['status']}: {case['why']}")

@@ -1,4 +1,5 @@
 // sizes: 500 4000
+// operation: one request of fetch with a JSON answer
 // peer: serve
 const N = Number(process.argv[2] ?? 1);
 let sum = 0;

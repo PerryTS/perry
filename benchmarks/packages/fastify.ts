@@ -1,4 +1,5 @@
 // sizes: 200 2000
+// operation: one request injected
 import Fastify from "fastify";
 const N = Number(process.argv[2] ?? 1);
 const app = Fastify();
