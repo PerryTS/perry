@@ -449,6 +449,10 @@ pub(super) fn optimize_and_emit(
         !inline_chains.is_empty() && super::inline_frames::section_applies(effective_target);
     let piece = if framed && std::env::var_os(super::inline_frames::STDPIPE).is_none() {
         super::inline_frames::emit(&tm, module, !emit_asm, &inline_chains)?
+    } else if super::inline_frames::own_entry_applies(effective_target) {
+        // The same emission without a section. It carries the pass that empties
+        // the dead words of a finished walk (`dead_words.cpp`).
+        super::inline_frames::emit_with(&tm, module, !emit_asm, None)?
     } else {
         emit(&tm, module)?
     };

@@ -1097,7 +1097,7 @@ pub(super) fn emit(
 /// [`emit`] with the chain table `inline_frames.cpp` takes; without one the
 /// same entry writes no section.
 #[cfg(not(windows))]
-fn emit_with(
+pub(super) fn emit_with(
     tm: &inkwell::targets::TargetMachine,
     module: &Module<'_>,
     object: bool,
@@ -1149,6 +1149,24 @@ fn emit_with(
         bytes
     };
     Ok(bytes)
+}
+
+#[cfg(windows)]
+pub(super) fn emit_with(
+    _: &inkwell::targets::TargetMachine,
+    _: &Module<'_>,
+    _: bool,
+    _: Option<&str>,
+) -> Result<Vec<u8>> {
+    Err(anyhow!(
+        "the emission with passes of our own needs LLVM's C++ API"
+    ))
+}
+
+/// Whether [`emit_with`] can emit for `effective_target`: every native target,
+/// on a host that links LLVM's C++ API.
+pub(super) fn own_entry_applies(effective_target: &str) -> bool {
+    cfg!(not(windows)) && !effective_target.starts_with("wasm")
 }
 
 #[cfg(windows)]
