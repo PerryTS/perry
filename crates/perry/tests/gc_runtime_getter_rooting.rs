@@ -154,13 +154,19 @@ fn spawn_options_getters_follow_the_moved_bag() {
 #[cfg(unix)]
 #[test]
 fn sync_child_process_options_follow_the_moved_bag() {
+    // The fixture's shell prints its working directory with the symlinks
+    // resolved, and `/tmp` is one on macOS.
+    let tmp = std::fs::canonicalize("/tmp").expect("resolve /tmp");
+    let tmp = tmp.to_str().expect("UTF-8 path");
     run_fixture(
         include_str!(
             "../../../tests/parity/node-suite/child_process/gc/exec-sync-options-getters.ts"
         ),
         // node tests/parity/node-suite/child_process/gc/exec-sync-options-getters.ts
-        "one0 two0 /tmp\none0 two0 /tmp0\none0 two0 /tmp0\n\
-         one1 two1 /tmp\none1 two1 /tmp1\none1 two1 /tmp1\n",
+        &format!(
+            "one0 two0 {tmp}\none0 two0 {tmp}0\none0 two0 {tmp}0\n\
+             one1 two1 {tmp}\none1 two1 {tmp}1\none1 two1 {tmp}1\n"
+        ),
     );
 }
 

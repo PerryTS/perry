@@ -128,6 +128,11 @@ pub fn new_socket(family: IpAddressFamily, udp: bool) -> SocketResult<Socket> {
     if matches!(family, IpAddressFamily::Ipv6) {
         socket.set_only_v6(true)?;
     }
+    // Darwin refuses a datagram larger than the send buffer, 9216 bytes by default.
+    #[cfg(target_vendor = "apple")]
+    if udp {
+        socket.set_send_buffer_size(usize::from(u16::MAX))?;
+    }
     Ok(socket)
 }
 #[cfg(unix)]
@@ -278,19 +283,6 @@ pub fn endpoint(owner: &SocketOwner, remote: bool) -> SocketResult<SocketAddr> {
         .as_socket()
         .ok_or(ErrorCode::Unknown.into())
 }
-pub fn disconnect(s: &Socket) -> SocketResult<()> {
-    let storage = socket2::SockAddrStorage::zeroed();
-    let len = storage.size_of();
-    // SAFETY: zeroed storage has AF_UNSPEC on all supported native platforms.
-    // The full initialized storage length is supplied to connect.
-    let address = unsafe { socket2::SockAddr::new(storage, len) };
-    match s.connect(&address) {
-        #[cfg(target_os = "macos")]
-        Err(e) if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::EAFNOSUPPORT)) => Ok(()),
-        result => Ok(result?),
-    }
-}
-
 pub fn keepalive_parameter(
     socket: &Socket,
     field: usize,

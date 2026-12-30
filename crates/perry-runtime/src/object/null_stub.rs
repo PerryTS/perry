@@ -157,6 +157,26 @@ mod tests {
         );
     }
 
+    /// What a program sees of the stub is what it sees of `{}`.
+    #[test]
+    fn the_stub_answers_as_an_empty_object() {
+        let text = |value: *mut crate::StringHeader| unsafe {
+            crate::string::header_str_checked(value).map(str::to_string)
+        };
+        let stub = js_unresolved_namespace_stub();
+        assert_eq!(
+            text(unsafe { crate::json::js_json_stringify(stub, 0) }).as_deref(),
+            Some("{}")
+        );
+        assert_eq!(
+            text(crate::builtins::js_string_coerce(
+                js_unresolved_namespace_stub()
+            ))
+            .as_deref(),
+            Some("[object Object]")
+        );
+    }
+
     /// One object per realm, as the static was: every stub was the same
     /// address, so every stub was `===` every other, and a program that
     /// compares two unresolved namespaces must keep seeing that.

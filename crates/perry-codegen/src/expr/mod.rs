@@ -4342,7 +4342,11 @@ fn lower_bitwise_operand_i32_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<O
     // The guard of a packed loop copy proved the element a Number: ToInt32 of
     // it needs neither a test nor the dynamic operator, whose Number result
     // would take the running value of `s ^= a[i]` through a double.
+    // An element proven a uint32 is its lane.
     if crate::stmt::stable_packed_loop::has_numeric_index_fact(ctx, expr) {
+        if let Some(lane) = lower_packed_u32_loop_index_get(ctx, expr)? {
+            return Ok(Some(lane.value));
+        }
         let value = lower_expr(ctx, expr)?;
         return Ok(Some(ctx.toint32_wrap(&value)));
     }
@@ -4369,26 +4373,11 @@ fn lower_bitwise_operand_i32_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<O
     };
     let value = match lowered.rep {
         NativeRep::I32 | NativeRep::U32 | NativeRep::BufferLen => lowered.value,
-        NativeRep::I8 => {
-            let raw = lowered.value;
-            ctx.block().sext(I8, &raw, I32)
-        }
-        NativeRep::I16 => {
-            let raw = lowered.value;
-            ctx.block().sext(I16, &raw, I32)
-        }
-        NativeRep::U8 => {
-            let raw = lowered.value;
-            ctx.block().zext(I8, &raw, I32)
-        }
-        NativeRep::U16 => {
-            let raw = lowered.value;
-            ctx.block().zext(I16, &raw, I32)
-        }
-        NativeRep::I1 => {
-            let raw = lowered.value;
-            ctx.block().zext(I1, &raw, I32)
-        }
+        NativeRep::I8 => ctx.block().sext(I8, &lowered.value, I32),
+        NativeRep::I16 => ctx.block().sext(I16, &lowered.value, I32),
+        NativeRep::U8 => ctx.block().zext(I8, &lowered.value, I32),
+        NativeRep::U16 => ctx.block().zext(I16, &lowered.value, I32),
+        NativeRep::I1 => ctx.block().zext(I1, &lowered.value, I32),
         NativeRep::F64 => {
             if is_known_i32_range(ctx, expr) {
                 ctx.block().toint32_fast(&lowered.value)

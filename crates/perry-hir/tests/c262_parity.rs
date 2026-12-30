@@ -150,7 +150,9 @@ fn assignment_named_evaluation_names_anonymous_class_identifier_rhs_only() {
     assert!(class_names.iter().any(|i| i == "x"), "{class_names:?}");
     assert!(class_names.iter().any(|i| i == "cls"), "{class_names:?}");
     assert!(!class_names.iter().any(|i| i == "xCls"), "{class_names:?}");
-    assert!(!class_names.iter().any(|i| i == "xCls2"), "{class_names:?}");
+    // NamedEvaluation names the class before its static `name` replaces the
+    // property: messages about the class still say `xCls2`, as V8's do.
+    assert!(class_names.iter().any(|i| i == "xCls2"), "{class_names:?}");
 }
 
 #[test]

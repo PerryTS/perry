@@ -29,6 +29,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[path = "support/gc_schedule.rs"]
+mod gc_schedule;
 #[path = "support/gc_verify.rs"]
 mod gc_verify;
 
@@ -56,7 +58,7 @@ fn compile(dir: &Path, source: &str) -> (PathBuf, String) {
     std::fs::write(&entry, source).expect("write entry");
     let compile = Command::new(perry_bin())
         .current_dir(dir)
-        .envs(gc_verify::COMPILE_ENV)
+        .envs(gc_schedule::compile_env())
         .arg("compile")
         .arg(&entry)
         .arg("-o")
@@ -108,10 +110,7 @@ fn run(bin: &Path, dir: &Path, gc_stress: bool) -> Output {
     let mut command = Command::new(bin);
     command.current_dir(dir);
     if gc_stress {
-        command
-            .env("PERRY_GC_HEAP_LIMIT", "8")
-            .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .envs(gc_verify::RUN_ENV);
+        command.envs(gc_schedule::run_env(1));
     }
     let out = command.output().expect("run compiled binary");
     if gc_stress {

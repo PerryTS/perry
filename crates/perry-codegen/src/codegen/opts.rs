@@ -1206,8 +1206,8 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// `scope_env::defaulted_params` of this module.
     pub defaulted_params: std::collections::HashSet<u32>,
     /// Module-global runtime kinds proven directly from their initializer and
-    /// invalidated by any module-wide write. Used by the worker-thread safety
-    /// check; declared module types are intentionally excluded (#7846).
+    /// invalidated by any module-wide write; declared module types are
+    /// intentionally excluded (#7846).
     pub module_global_proven_types: std::collections::HashMap<u32, perry_hir::types::Type>,
     /// Immutable String/BigInt candidates read through per-agent replicas
     /// (`codegen/global_transfer.rs`). Empty unless perry/thread agents exist.

@@ -1464,6 +1464,7 @@ fn lower_module(
         module_global_proven_types,
         static_field_globals,
         module_global_transfers,
+        thread_readable_globals,
     } = module_globals_emit::emit_module_globals(
         &mut llmod,
         hir,
@@ -1482,6 +1483,7 @@ fn lower_module(
     );
     cross_module.module_global_proven_types = module_global_proven_types;
     cross_module.module_global_transfers = module_global_transfers;
+    strings.thread_readable = thread_readable_globals;
 
     // Method registry + cross-module method/getter/setter/ctor/static
     // extern declares. See `method_registry::build_method_names`.
