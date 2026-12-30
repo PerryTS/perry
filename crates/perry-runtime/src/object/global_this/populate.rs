@@ -576,17 +576,17 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
                 true,
             ),
             "structuredClone" => (
-                crate::fn_info!(#[realm(structuredClone, births = [ArrayBuffer, DOMException, Date, Uint8Array])] export crate::object::global_this::builtin_thunks::global_this_structured_clone_thunk, 2; with_name("structuredClone"), with_declared(2)),
+                crate::fn_info!(#[realm(structuredClone, births = [ArrayBuffer, DOMException, Date, Uint8Array])] export native_args crate::object::global_this::builtin_thunks::global_this_structured_clone_thunk, 2; with_name("structuredClone"), with_declared(2)),
                 2,
                 true,
             ),
             "atob" => (
-                crate::fn_info!(#[realm(atob, births = [DOMException])] export crate::object::global_this::builtin_thunks::global_this_atob_thunk, 1; with_name("atob"), with_declared(1)),
+                crate::fn_info!(#[realm(atob, births = [DOMException])] export native_args crate::object::global_this::builtin_thunks::global_this_atob_thunk, 1; with_name("atob"), with_declared(1)),
                 1,
                 true,
             ),
             "btoa" => (
-                crate::fn_info!(#[realm(btoa, births = [DOMException])] export crate::object::global_this::builtin_thunks::global_this_btoa_thunk, 1; with_name("btoa"), with_declared(1)),
+                crate::fn_info!(#[realm(btoa, births = [DOMException])] export native_args crate::object::global_this::builtin_thunks::global_this_btoa_thunk, 1; with_name("btoa"), with_declared(1)),
                 1,
                 true,
             ),

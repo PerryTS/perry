@@ -3,7 +3,7 @@
 //! Contains `lower_string_method`, `lower_string_self_append`,
 //! `lower_string_coerce_concat`, and `lower_string_concat`.
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::expr::{
@@ -635,6 +635,12 @@ fn lower_string_method_dispatch(
     group: &RootedGroup<'_>,
     recv: EmittedValue,
 ) -> Result<String> {
+    // These arms read a first argument; an absent one is `undefined`
+    // (`s.repeat()` is `""`, the others return the string).
+    if args.is_empty() && matches!(property, "padStart" | "padEnd" | "repeat" | "substr") {
+        let args = [Expr::Undefined];
+        return lower_string_method_dispatch(ctx, object, property, &args, group, recv);
+    }
     match property {
         "indexOf" => {
             // No `searchString` → `undefined`, which `js_string_coerce`
@@ -868,12 +874,6 @@ fn lower_string_method_dispatch(
             Ok(result)
         }
         "repeat" => {
-            if args.is_empty() {
-                bail!(
-                    "perry-codegen: String.repeat expects at least 1 arg, got {}",
-                    args.len()
-                );
-            }
             // `ToNumber(count)` runs before the receiver is unboxed
             // (`coerce.rs`): `js_string_repeat` takes the raw receiver.
             let arg_group = lower_coerced_args(ctx, property, args)?;
@@ -1049,13 +1049,6 @@ fn lower_string_method_dispatch(
             Ok(result)
         }
         "padStart" | "padEnd" => {
-            if args.is_empty() {
-                bail!(
-                    "perry-codegen: String.{} expects 1 or 2 args, got {}",
-                    property,
-                    args.len()
-                );
-            }
             // `ToLength(maxLength)` (ECMA-262 §22.1.3.16 `StringPad` step 1)
             // must run — including any `valueOf`/`toString` on an object
             // `maxLength` — BEFORE `ToString(fillString)`, and both before the
@@ -1352,12 +1345,6 @@ fn lower_string_method_dispatch(
             // the rest of the string. Routed to the dedicated runtime helper
             // `js_string_substr`, which coerces both args via ToIntegerOrInfinity
             // (#2897).
-            if args.is_empty() {
-                bail!(
-                    "perry-codegen: String.substr expects 1 or 2 args, got {}",
-                    args.len()
-                );
-            }
             // `ToNumber` of both arguments (spec order, start first) runs before
             // the receiver is unboxed (`coerce.rs`) — `js_string_substr` takes
             // the raw receiver and would otherwise run a `{ valueOf }` with it

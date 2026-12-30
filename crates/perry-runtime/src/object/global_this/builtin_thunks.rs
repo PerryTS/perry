@@ -80,22 +80,42 @@ pub(crate) extern "C" fn global_this_object_thunk(
     crate::object::js_object_coerce(value)
 }
 
+/// The first argument, which Node requires: an explicit `undefined` is one,
+/// an absent one throws.
+fn required_argument(args: &[f64], name: &str) -> f64 {
+    let Some(&value) = args.first() else {
+        crate::fs::validate::throw_type_error_with_code(
+            &format!("The \"{name}\" argument must be specified"),
+            "ERR_MISSING_ARGS",
+        )
+    };
+    value
+}
+
 pub(crate) extern "C" fn global_this_structured_clone_thunk(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
-    value: f64,
-    options: f64,
+    args: *const f64,
+    argc: usize,
 ) -> f64 {
+    let args = unsafe { super::array_error::native_args(args, argc) };
+    let value = required_argument(args, "The value argument must be specified");
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
     // The direct call's body (`js_structured_clone_with_options`): a value
     // call honours `{ transfer }` exactly as `structuredClone(v, o)` does.
-    crate::thread_hook_slots::structured_clone(value, options)
+    crate::thread_hook_slots::structured_clone(value, args.get(1).copied().unwrap_or(undefined))
 }
 
 pub(crate) extern "C" fn global_this_atob_thunk(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
-    value: f64,
+    args: *const f64,
+    argc: usize,
 ) -> f64 {
+    let value = required_argument(
+        unsafe { super::array_error::native_args(args, argc) },
+        "input",
+    );
     let decoded = crate::string::js_atob(value);
     crate::value::js_nanbox_string(decoded as i64)
 }
@@ -103,8 +123,13 @@ pub(crate) extern "C" fn global_this_atob_thunk(
 pub(crate) extern "C" fn global_this_btoa_thunk(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
-    value: f64,
+    args: *const f64,
+    argc: usize,
 ) -> f64 {
+    let value = required_argument(
+        unsafe { super::array_error::native_args(args, argc) },
+        "input",
+    );
     let encoded = crate::string::js_btoa(value);
     crate::value::js_nanbox_string(encoded as i64)
 }

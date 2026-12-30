@@ -741,10 +741,13 @@ pub(in crate::object) unsafe fn web_url_construct(
 ) -> Option<f64> {
     match name {
         BuiltinConstructorIdentity::URL => {
-            let input = args
-                .first()
-                .copied()
-                .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
+            // `new URL(undefined)` parses the text "undefined".
+            let Some(&input) = args.first() else {
+                crate::fs::validate::throw_type_error_with_code(
+                    "The \"url\" argument must be specified",
+                    "ERR_MISSING_ARGS",
+                )
+            };
             let input_ptr = crate::url_hooks::url_coerce_string(input);
             // An `undefined` base is an omitted one (Web-IDL `optional`).
             let base = args

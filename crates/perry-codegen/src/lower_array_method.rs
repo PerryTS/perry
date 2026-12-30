@@ -45,7 +45,7 @@
 //! so `arr.slice(1, 2)`, `arr.includes(x)`, `arr.join(",")` and every no-arg
 //! method emit byte-identical IR.
 //!
-use anyhow::{Result, bail};
+use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::expr::{
@@ -257,21 +257,16 @@ fn lowered_arg_count(property: &str, args: &[Expr]) -> usize {
         "reverse" => 0,
         // One: separator, depth, callback, comparator or index.
         "join" | "flat" | "sort" | "at" => 1,
-        // Two: callback + thisArg, value + fromIndex, start + end, source +
-        // offset, index + value.
+        // Two: callback + thisArg, source + offset.
         "some" | "every" | "find" | "findIndex" | "findLast" | "findLastIndex" | "map"
-        | "filter" | "forEach" | "flatMap" | "reduce" | "reduceRight" | "includes" | "indexOf"
-        | "lastIndexOf" | "slice" | "set" | "subarray" => 2,
+        | "filter" | "forEach" | "flatMap" | "set" | "subarray" => 2,
         // `arr.with(i, v)` only claims its two arguments when the guarded arm
         // below actually fires; otherwise it falls through to the catch-all,
         // which is variadic.
         "with" if args.len() >= 2 => 2,
-        // Three: `fill(value, start, end)`, `copyWithin(target, start, end)`.
-        "fill" | "copyWithin" => 3,
         // Variadic — `concat`, `unshift`, `splice`, the dynamic-dispatch arms
-        // and the catch-all — plus the no-arg methods that still evaluate
-        // their extras for side effects (`pop`, `shift`, `entries`, `keys`,
-        // `values`).
+        // and the catch-all — plus the methods that evaluate the arguments
+        // they ignore (`pop`, `shift`, `fill`, `slice`, `includes`, …).
         _ => args.len(),
     };
     declared.min(args.len())
@@ -513,9 +508,6 @@ fn lower_array_arms(
                 // Without this arm the call returned the receiver unchanged,
                 // because the general method-dispatch fallback doesn't know
                 // about copyWithin and silently no-op'd.
-                if args.is_empty() {
-                    bail!("perry-codegen: Array.copyWithin expects 1-3 args, got 0",);
-                }
                 Ok(emit_array_method_on_values(
                     ctx, property, recv_box, arg_vals,
                 ))
@@ -641,16 +633,10 @@ fn lower_array_arms(
                 Ok(blk.sitofp(I32, &i32_v, DOUBLE))
             }
             "reduce" => {
-                if args.len() > 2 {
-                    bail!(
-                        "perry-codegen: Array.reduce expects 1-2 args, got {}",
-                        args.len()
-                    );
-                }
                 // 0-arg → runtime TypeError (callback validation on undefined),
                 // not compile-fail.
                 let cb_box = arg_or_undefined(arg_vals, 0);
-                let (has_initial, initial_box) = if args.len() == 2 {
+                let (has_initial, initial_box) = if args.len() >= 2 {
                     (1i32, arg_vals[1].clone())
                 } else {
                     (0i32, "0.0".to_string())
@@ -671,17 +657,9 @@ fn lower_array_arms(
                     ],
                 ))
             }
-            "reduceRight" => {
-                if args.len() > 2 {
-                    bail!(
-                        "perry-codegen: Array.reduceRight expects 1-2 args, got {}",
-                        args.len()
-                    );
-                }
-                Ok(emit_array_method_on_values(
-                    ctx, property, recv_box, arg_vals,
-                ))
-            }
+            "reduceRight" => Ok(emit_array_method_on_values(
+                ctx, property, recv_box, arg_vals,
+            )),
             "map" => {
                 // An explicit `thisArg` (2nd argument) must bind the callback's
                 // `this`; the dense helpers don't take one (they bind undefined),
@@ -773,17 +751,11 @@ fn lower_array_arms(
                 Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)))
             }
             "includes" => {
-                if args.len() > 2 {
-                    bail!(
-                        "perry-codegen: Array.includes expects 1-2 args, got {}",
-                        args.len()
-                    );
-                }
                 // 0-arg → includes(undefined), not compile-fail.
                 let val_box = arg_or_undefined(arg_vals, 0);
                 // #2804: optional fromIndex (2nd arg). has_from=1 + lowered index
                 // when present; otherwise has_from=0 with a placeholder DOUBLE.
-                let (from_box, has_from) = if args.len() == 2 {
+                let (from_box, has_from) = if args.len() >= 2 {
                     (arg_vals[1].clone(), "1")
                 } else {
                     (val_box.clone(), "0")
@@ -817,17 +789,11 @@ fn lower_array_arms(
                 Ok(blk.bitcast_i64_to_double(&tagged))
             }
             "indexOf" => {
-                if args.len() > 2 {
-                    bail!(
-                        "perry-codegen: Array.indexOf expects 1-2 args, got {}",
-                        args.len()
-                    );
-                }
                 // 0-arg → search for `undefined` from index 0, not compile-fail.
                 let val_box = arg_or_undefined(arg_vals, 0);
                 // #2804: optional fromIndex (2nd arg). has_from=1 + lowered index
                 // when present; otherwise has_from=0 with a placeholder DOUBLE.
-                let (from_box, has_from) = if args.len() == 2 {
+                let (from_box, has_from) = if args.len() >= 2 {
                     (arg_vals[1].clone(), "1")
                 } else {
                     (val_box.clone(), "0")
@@ -853,18 +819,12 @@ fn lower_array_arms(
                 Ok(blk.sitofp(I64, &i64_v, DOUBLE))
             }
             "lastIndexOf" => {
-                if args.len() > 2 {
-                    bail!(
-                        "perry-codegen: Array.lastIndexOf expects 1-2 args, got {}",
-                        args.len()
-                    );
-                }
                 // 0-arg → search for `undefined`, not compile-fail.
                 let val_box = arg_or_undefined(arg_vals, 0);
                 // Optional fromIndex: with has_from=1 pass the lowered index;
                 // when absent pass has_from=0 (runtime defaults to length-1) and
                 // reuse `val_box` as an ignored placeholder DOUBLE operand.
-                let (from_box, has_from) = if args.len() == 2 {
+                let (from_box, has_from) = if args.len() >= 2 {
                     (arg_vals[1].clone(), "1")
                 } else {
                     (val_box.clone(), "0")
@@ -896,18 +856,12 @@ fn lower_array_arms(
                 ))
             }
             "slice" => {
-                if args.len() > 2 {
-                    bail!(
-                        "perry-codegen: Array.slice expects 0-2 args, got {}",
-                        args.len()
-                    );
-                }
                 let start_value = if args.is_empty() {
                     "0.0".to_string()
                 } else {
                     arg_vals[0].clone()
                 };
-                let end_value = if args.len() == 2 {
+                let end_value = if args.len() >= 2 {
                     arg_vals[1].clone()
                 } else {
                     double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
@@ -951,8 +905,8 @@ fn lower_array_arms(
                             &[(DOUBLE, &val_box)],
                         )
                     }
-                    2 | 3 => {
-                        let end_d = if args.len() == 3 {
+                    _ => {
+                        let end_d = if args.len() >= 3 {
                             arg_vals[2].clone()
                         } else {
                             // Default end = +Infinity → clamps to length in the runtime.
@@ -970,10 +924,6 @@ fn lower_array_arms(
                             ],
                         )
                     }
-                    _ => bail!(
-                        "perry-codegen: Array.fill expects 1-3 args, got {}",
-                        args.len()
-                    ),
                 }
             }
             // R3: one call does the whole algorithm (23.1.3.23: one length
@@ -1490,11 +1440,7 @@ mod tests {
             ("slice", 2, 2),
             ("reduce", 2, 2),
             ("subarray", 2, 2),
-            // Three.
-            ("fill", 1, 1),
-            ("fill", 3, 3),
-            ("copyWithin", 3, 3),
-            ("copyWithin", 4, 3),
+            ("subarray", 3, 2),
             // `with` claims two only when its guarded arm fires; otherwise it
             // falls through to the variadic catch-all.
             ("with", 2, 2),
@@ -1505,6 +1451,16 @@ mod tests {
             ("splice", 5, 5),
             ("pop", 2, 2),
             ("shift", 1, 1),
+            ("slice", 3, 3),
+            ("reduce", 3, 3),
+            ("reduceRight", 3, 3),
+            ("includes", 3, 3),
+            ("indexOf", 3, 3),
+            ("lastIndexOf", 3, 3),
+            ("fill", 1, 1),
+            ("fill", 5, 5),
+            ("copyWithin", 0, 0),
+            ("copyWithin", 4, 4),
             ("entries", 1, 1),
             // Live method dispatch forwards every argument to a user override.
             ("toString", 2, 2),
