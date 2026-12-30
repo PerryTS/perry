@@ -496,7 +496,7 @@ impl SerializedValue {
 // The writer is `thread/clone_write.rs`, the reader `thread/clone_read.rs`.
 
 mod agent_slots;
-pub(crate) mod class_statics;
+mod class_statics;
 mod clone_read;
 #[cfg(perry_gc_instruments)]
 mod clone_timing;
@@ -899,7 +899,7 @@ unsafe fn parallel_map_impl(array_val: f64, closure_val: f64, literal_prepare: i
     let shape_seed = crate::object::shapes::worker_shape_seed();
     // The worker's realm inherits the class definitions this agent sees
     // evaluated (their computed member keys); see `inherited_evaluation`.
-    let inherited_classes = crate::object::inherited_evaluation::inherited_evaluations_for_spawn();
+    let inherited_classes = class_statics::inherited_classes_for_spawn();
     std::thread::scope(|scope| {
         let mut handles = Vec::with_capacity(chunks.len());
 
@@ -924,7 +924,7 @@ unsafe fn parallel_map_impl(array_val: f64, closure_val: f64, literal_prepare: i
                 // and sweeps everything it just deserialized.
                 crate::gc::ensure_gc_initialized();
                 crate::object::shapes::install_worker_shape_seed(&shape_seed);
-                crate::object::inherited_evaluation::adopt_inherited_evaluations(inherited_classes);
+                class_statics::adopt_inherited_classes(inherited_classes);
                 unsafe { prepare_worker_literals(literal_prepare) };
                 let mut results = Vec::with_capacity(chunk.len());
                 let mut thrown = None;
@@ -1142,7 +1142,7 @@ unsafe fn parallel_filter_impl(array_val: f64, closure_val: f64, literal_prepare
     let shape_seed = crate::object::shapes::worker_shape_seed();
     // The worker's realm inherits the class definitions this agent sees
     // evaluated (their computed member keys); see `inherited_evaluation`.
-    let inherited_classes = crate::object::inherited_evaluation::inherited_evaluations_for_spawn();
+    let inherited_classes = class_statics::inherited_classes_for_spawn();
     std::thread::scope(|scope| {
         let mut handles = Vec::with_capacity(chunks.len());
 
@@ -1164,7 +1164,7 @@ unsafe fn parallel_filter_impl(array_val: f64, closure_val: f64, literal_prepare
                 let worker_agent = crate::agent::enter_worker_agent();
                 crate::gc::ensure_gc_initialized();
                 crate::object::shapes::install_worker_shape_seed(&shape_seed);
-                crate::object::inherited_evaluation::adopt_inherited_evaluations(inherited_classes);
+                class_statics::adopt_inherited_classes(inherited_classes);
                 unsafe { prepare_worker_literals(literal_prepare) };
                 let mut kept = Vec::new();
                 let mut thrown = None;
@@ -1345,7 +1345,7 @@ unsafe fn spawn_impl(closure_val: f64, literal_prepare: i64) -> *mut crate::prom
     let shape_seed = crate::object::shapes::worker_shape_seed();
     // The worker's realm inherits the class definitions this agent sees
     // evaluated (their computed member keys); see `inherited_evaluation`.
-    let inherited_classes = crate::object::inherited_evaluation::inherited_evaluations_for_spawn();
+    let inherited_classes = class_statics::inherited_classes_for_spawn();
 
     // ── 3. Spawn background thread ───────────────────────────────────
     ACTIVE_THREAD_JOBS.fetch_add(1, Ordering::SeqCst);
@@ -1360,7 +1360,7 @@ unsafe fn spawn_impl(closure_val: f64, literal_prepare: i64) -> *mut crate::prom
         // cross a GC trigger (see the parallel_map worker for rationale).
         crate::gc::ensure_gc_initialized();
         crate::object::shapes::install_worker_shape_seed(&shape_seed);
-        crate::object::inherited_evaluation::adopt_inherited_evaluations(inherited_classes);
+        class_statics::adopt_inherited_classes(inherited_classes);
         unsafe { prepare_worker_literals(literal_prepare) };
         let gc_scope = crate::gc::RuntimeHandleScope::new();
         // Call the function. Every perry build is `panic = "abort"`: a panic in

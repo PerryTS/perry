@@ -1,0 +1,2 @@
+- A program that uses no threads is about 0.3 MB smaller again: it no longer contains the code that copies values to threads.
+- `for (const ch of text)` over a text outside latin1 needs about 13 % fewer instructions.
