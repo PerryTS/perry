@@ -27,7 +27,7 @@ fn ends(src: &str) {
 }
 
 /// Ends with the rule, passes the limit without it.
-fn ends_by_the_rule(src: &str) {
+pub(super) fn ends_by_the_rule(src: &str) {
     ends(src);
     assert!(solve(src, Some("keyprogtext")).stats.aborted, "{src}");
 }

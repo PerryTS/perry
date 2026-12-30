@@ -3,6 +3,9 @@
 use super::body::{BodyCall, BodyCons, BodyInput, CallOperand, Operand, encode_body};
 use super::*;
 
+mod ret_sum;
+use ret_sum::ret_sum_param;
+
 /// Index of the constraints and calls that mention owned nodes.
 struct Index {
     preds: FxHashMap<NodeId, Vec<NodeId>>,
@@ -1493,11 +1496,22 @@ pub(super) fn build_summaries(m: &mut Model) -> FxHashSet<NodeId> {
         // literal (`Summary::numkey`).
         if s.switch.is_none() && s.called.is_none() {
             s.numkey = num_key_param(s);
+            // Rule R-KEY-RESULT: a parameter that becomes part of the
+            // returned text runs per argument text. A body keyed by a
+            // Number of another parameter keeps that key.
+            if m.ret_key_sabotage != RetKeySabotage::Off
+                && let Some(j) = ret_sum_param(s, &m.funcs[*f as usize], m.ret_key_sabotage)
+                && s.numkey.is_none_or(|i| i == j)
+            {
+                s.switch = Some((j, Vec::new()));
+                s.ret_key = s.numkey.take().is_none();
+            }
         }
         let keyed = match &s.switch {
             Some((j, labels)) if labels.is_empty() && s.called.is_none() => Some(*j),
             _ => s.numkey,
-        };
+        }
+        .filter(|_| !s.ret_key);
         match m3 {
             // Rule M3's copies (`keyed_param`), the gated ones apart.
             Some((k, gated)) => {

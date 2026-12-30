@@ -965,6 +965,7 @@ fn generate<'a>(
         Some("defkey-realm") => 8,
         _ => 0,
     };
+    g.m.ret_key_sabotage = summary::RetKeySabotage::of(cfg.sabotage.as_deref());
     g.m.key_replay_sabotage = match cfg.sabotage.as_deref() {
         Some("keyreplay") => 1,
         Some("keyreplay-nogeneral") => 2,

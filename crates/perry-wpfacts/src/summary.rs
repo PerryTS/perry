@@ -226,6 +226,12 @@ pub struct Summary {
     /// bundler's require function (`__nccwpck_require__(263)`) reads its
     /// cache and module table under that one module's key.
     pub numkey: Option<u32>,
+    /// Rule R-KEY-RESULT (`ret_sum_param`): `switch` names, with no labels,
+    /// a parameter that is part of the text the function returns. A call
+    /// whose argument there is one String constant, or absent or
+    /// `undefined`, runs the body once per that value; every other argument
+    /// runs the shared run (`Model::ret_val`).
+    pub ret_key: bool,
     /// Rule REQLIT: the keyed parameter's slot (M3 or `numkey`) and the
     /// locals only it writes (the body's binding of the parameter is a copy
     /// of it): in a run of one Number each holds that Number alone.
@@ -708,6 +714,7 @@ pub use key_runs::{KeySabotage, KeySplit};
 mod layout;
 mod this_arg;
 mod vals;
+pub use vals::RetKeySabotage;
 mod wire;
 
 impl Model {

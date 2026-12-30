@@ -2132,6 +2132,8 @@ pub struct Model {
     /// Negative controls of rules R-DEFKEY-CONV and R-ANNEXB-CALLABLE
     /// (`FactsConfig::sabotage` = `defkey-..`; 0: none).
     pub define_key_sabotage: u8,
+    /// Negative controls of rule R-KEY-RESULT.
+    pub ret_key_sabotage: crate::summary::RetKeySabotage,
     /// Negative control (`PERRY_FACTS_SABOTAGE=accbfn`): `__defineGetter__`
     /// on a builtin function under a computed key installs an any-key
     /// accessor (rule ACC-KEY-BFN off).
