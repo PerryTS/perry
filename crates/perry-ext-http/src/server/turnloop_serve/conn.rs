@@ -59,6 +59,10 @@ use writes::{write_raw, write_raw_notified, write_two, write_two_notified};
 #[path = "body_feed_tests.rs"]
 mod body_feed_tests;
 
+#[path = "request_head.rs"]
+mod request_head;
+use request_head::{add_host, counted_bytes, request_decoder};
+
 /// The request being decoded, before it becomes an `IncomingMessage`.
 struct Building {
     method: String,
@@ -184,6 +188,8 @@ pub(crate) struct Conn {
     peer_address: String,
     peer_port: u16,
     decoder: http1::Decoder,
+    /// The server's `maxHeaderSize` as the connection started.
+    max_header_size: usize,
     input: Vec<u8>,
     /// The socket's read is stopped because `input` is full. It restarts once
     /// the decoder has taken enough of it.
@@ -500,6 +506,7 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
         .map(|endpoint| endpoint.port)
         .unwrap_or(0);
     let next_check = Instant::now() + limits::refresh_receipt_limits(server.address());
+    let max_header_size = limits::max_header_size(server.address());
     let secure = net::tls_installed(socket.value());
     let scope = TransientRootScope::enter();
     let parser = scope.root_nanbox(unsafe {
@@ -510,7 +517,8 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
                 server,
                 peer_address,
                 peer_port,
-                decoder: request_decoder(),
+                decoder: request_decoder(max_header_size),
+                max_header_size,
                 input: Vec::with_capacity(8 * 1024),
                 input_stopped: false,
                 building: None,
@@ -735,7 +743,7 @@ fn decode_step(c: &mut Conn) -> Step {
                 if !hostless {
                     return Step::Failed(e);
                 }
-                c.decoder = request_decoder();
+                c.decoder = request_decoder(c.max_header_size);
                 match c.decoder.receive(&c.input) {
                     Ok(step) => step,
                     Err(_) => return Step::Failed(e),
@@ -752,6 +760,12 @@ fn decode_step(c: &mut Conn) -> Step {
                 );
                 if hostless {
                     head.headers.remove(0);
+                }
+                if counted_bytes(&head, &c.input[..consumed], hostless) >= c.max_header_size {
+                    return Step::Failed(turnloop_http::Error::new(
+                        "HPE_HEADER_OVERFLOW",
+                        "head size limit",
+                    ));
                 }
                 let mut building = building_from(head);
                 building.body_limit = body_limit(c.server);
@@ -898,27 +912,6 @@ fn takes_over(c: &Conn, building: &Building) -> bool {
     tunnels(building)
         || building.websocket && perry_ext_ws::has_attached_server(server)
         || building.upgrade && has_listener(server, "upgrade")
-}
-
-fn request_decoder() -> http1::Decoder {
-    http1::Decoder::new(http1::Mode::Request, Default::default())
-}
-
-/// Make up the `Host` the decoder insists on, as the first field, for a head
-/// without one. False for a head that has it.
-fn add_host(input: &mut Vec<u8>) -> bool {
-    let is_host = |line: &[u8]| line.len() > 4 && line[..5].eq_ignore_ascii_case(b"host:");
-    // The decoder skips one empty line ahead of the request line.
-    let blank = if input.starts_with(b"\r\n") { 2 } else { 0 };
-    let mut lines = input[blank..].split_inclusive(|b| *b == b'\n');
-    let Some(first) = lines.next().map(|line| blank + line.len()) else {
-        return false;
-    };
-    if lines.take_while(|line| line.len() > 2).any(is_host) {
-        return false;
-    }
-    input.splice(first..first, *b"Host: -\r\n");
-    true
 }
 
 /// Whether `building` is handed to its handler before its body is complete.
