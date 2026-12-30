@@ -29,7 +29,7 @@ crates/perry-runtime/src/map.rs	2956
 # Representation feedback core; further decomposition is tracked in #1435.
 crates/perry-runtime/src/typed_feedback.rs	2430
 # Snapshot census runner (instr-only, #13935); split after #14259 lands (snap census owner).
-crates/perry-runtime/src/snap_census/runner.rs	4943
+crates/perry-runtime/src/snap_census/runner.rs	4955
 # Native ABI proof cases; test organization is a separate follow-up.
 crates/perry-codegen/tests/native_proof_regressions.rs	16400
 # Lowering report schema and its emitters; split emitters in a follow-up.
