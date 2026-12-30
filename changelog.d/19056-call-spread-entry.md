@@ -1,0 +1,1 @@
+`f(...array)` writes the values of a plain array once, in the cells the callee reads, and a rest array that needs no collection is filled from them without roots (`language/call-spread`: 1.52 k instructions to 577).

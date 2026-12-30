@@ -356,9 +356,36 @@ unsafe fn call_entry_raw(
     body(callee, this, args, count)
 }
 
-/// Stage a borrowed runtime argument slice in caller-owned mutable cells.
-/// The ordinary closure-call register width fits on the stack; wider calls
-/// use storage sized to the same argument count. Both enter the same ABI.
+/// Call `entry` with `count` arguments that `fill` writes, every one of them,
+/// in mutable cells of this frame. The ordinary closure-call register width
+/// fits on the stack; wider calls use storage sized to the argument count.
+#[inline(always)]
+pub(crate) unsafe fn call_entry_filled(
+    callee: *const crate::closure::ClosureHeader,
+    entry: *const u8,
+    this: JsThis,
+    count: usize,
+    fill: impl FnOnce(&mut [std::mem::MaybeUninit<std::cell::UnsafeCell<f64>>]),
+) -> f64 {
+    use std::mem::MaybeUninit;
+    const WIDTH: usize = crate::codegen_abi::JS_CLOSURE_CALL_MAX_ARGS;
+    if count <= WIDTH {
+        let mut cells = [const { MaybeUninit::uninit() }; WIDTH];
+        fill(&mut cells[..count]);
+        // Only the initialized prefix is borrowed, and UnsafeCell permits
+        // the collector to rewrite it for this activation.
+        let cells = std::slice::from_raw_parts(cells.as_ptr().cast(), count);
+        call_entry_cells(callee, entry, this, cells)
+    } else {
+        let mut cells = Vec::new();
+        cells.resize_with(count, MaybeUninit::uninit);
+        fill(&mut cells);
+        let cells = std::slice::from_raw_parts(cells.as_ptr().cast(), count);
+        call_entry_cells(callee, entry, this, cells)
+    }
+}
+
+/// [`call_entry_filled`] with a borrowed runtime argument slice.
 #[inline]
 pub(crate) unsafe fn call_entry_slice(
     callee: *const crate::closure::ClosureHeader,
@@ -366,23 +393,11 @@ pub(crate) unsafe fn call_entry_slice(
     this: JsThis,
     args: &[f64],
 ) -> f64 {
-    use std::cell::UnsafeCell;
-    use std::mem::MaybeUninit;
-    const WIDTH: usize = crate::codegen_abi::JS_CLOSURE_CALL_MAX_ARGS;
-    if args.len() <= WIDTH {
-        let mut cells: [MaybeUninit<UnsafeCell<f64>>; WIDTH] =
-            [const { MaybeUninit::uninit() }; WIDTH];
+    call_entry_filled(callee, entry, this, args.len(), |cells| {
         for (cell, value) in cells.iter_mut().zip(args) {
-            cell.write(UnsafeCell::new(*value));
+            cell.write(std::cell::UnsafeCell::new(*value));
         }
-        // Only the initialized prefix is borrowed, and UnsafeCell permits
-        // the collector to rewrite it for this activation.
-        let cells = std::slice::from_raw_parts(cells.as_ptr().cast(), args.len());
-        call_entry_cells(callee, entry, this, cells)
-    } else {
-        let cells: Vec<_> = args.iter().copied().map(UnsafeCell::new).collect();
-        call_entry_cells(callee, entry, this, &cells)
-    }
+    })
 }
 
 #[cfg(test)]
