@@ -921,3 +921,122 @@ fn a_self_fed_sum_does_not_depend_on_the_order_of_its_names() {
         assert!(one.1 < 4 * PLUS_PREFIXES_K, "{}", one.1);
     }
 }
+
+/// Every String over `letters` of at most `n` units.
+fn words(letters: &[char], n: usize) -> Vec<String> {
+    let mut all = vec![String::new()];
+    let mut from = 0;
+    for _ in 0..n {
+        let to = all.len();
+        for i in from..to {
+            for c in letters {
+                all.push(format!("{}{c}", all[i]));
+            }
+        }
+        from = to;
+    }
+    all
+}
+
+/// Rule REPLACE-ENTRY against ECMA-262 22.1.3.19 run on the texts: for
+/// each entry `p X s` (X free of E, maybe empty), search and replacement
+/// over two letters, the result entry admits what `replace` gives for every
+/// X of up to three units. Returns (exact entries, texts not admitted).
+fn replace_entry_check(control: Option<&'static str>) -> (usize, Vec<String>) {
+    let mut m = Model {
+        replace_sabotage: control,
+        ..Model::default()
+    };
+    let ends = words(&['a', 'b'], 2);
+    let searches = words(&['a', 'b'], 3);
+    let (mut exact, mut missed) = (0, Vec::new());
+    for e in ["a", "b", "ab", "c", ""] {
+        let free: Vec<char> = "abc\u{e9}".chars().filter(|&c| !e.contains(c)).collect();
+        let inner = words(&free, 3);
+        for (p, s) in ends.iter().flat_map(|p| ends.iter().map(move |s| (p, s))) {
+            let mask = ascii_mask(e);
+            let entry = match p.is_empty() {
+                true => m.excl_atom(mask, s),
+                false => Some(m.pfx_excl_atom(p, mask, s)),
+            };
+            let Some(entry) = entry else { continue };
+            for q in &searches {
+                for r in ["", "a", "bb", "c"] {
+                    let Some(out) = m.replace_entry(entry, q, r) else {
+                        continue;
+                    };
+                    exact += 1;
+                    let set = m.str_set(&[out]);
+                    for x in &inner {
+                        let text = format!("{p}{x}{s}");
+                        let got = text.replacen(q.as_str(), r, 1);
+                        if !m.strs_can_spell(set, &got) {
+                            missed.push(format!("{p}[{x}]{s} {q}->{r}: {got}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (exact, missed)
+}
+
+#[test]
+fn a_replaced_entry_admits_every_text() {
+    let (exact, missed) = replace_entry_check(None);
+    assert!(missed.is_empty(), "{:?}", &missed[..missed.len().min(9)]);
+    assert!(exact > 1000, "{exact}");
+    // Control `replentry`: a match that touches X is overlooked.
+    let (_, missed) = replace_entry_check(Some("replentry"));
+    assert!(!missed.is_empty());
+}
+
+#[test]
+fn a_replaced_entry_by_place_of_the_match() {
+    let mut m = Model::default();
+    let digits = !ascii_mask("0123456789");
+    let no_a = ascii_mask("a");
+    let show = |m: &Model, a: Option<Atom>| {
+        let a = a?;
+        let (p, _, s) = m.atom_pfx_excl(a).unwrap_or(("", 0, ""));
+        let s = if p.is_empty() { m.atom_excl(a)?.1 } else { s };
+        Some(format!("{p}*{s}"))
+    };
+    for (p, e, s, q, r, want) in [
+        ("", digits, "mat4", "mat", "vec", Some("*vec4")),
+        ("", digits, "mat4mat", "mat", "vec", Some("*vec4mat")),
+        ("mat", digits, "mat", "mat", "vec", Some("vec*mat")),
+        ("x", digits, "y", "mat", "vec", Some("x*y")),
+        ("x", digits, "y", "", "v", Some("vx*y")),
+        ("", digits, "y", "", "v", Some("v*y")),
+        ("a", digits, "y", "a", "", Some("*y")),
+        // X may be empty: the match lies across both known parts.
+        ("m", digits, "at4", "mat", "vec", None),
+        ("ma", no_a, "t", "mat", "vec", None),
+        // X may hold the search string, or a part of it.
+        ("", no_a, "4", "tt", "v", None),
+        ("", no_a, "at4", "mat", "vec", None),
+        ("ma", no_a, "4", "mat", "vec", None),
+        ("", digits, "mat4", "mat", "$&", None),
+        ("", digits, "m\u{e9}", "m", "v", None),
+        ("\u{e9}", digits, "m", "m", "v", None),
+    ] {
+        let a = match p {
+            "" => m.excl_atom(e, s).unwrap(),
+            _ => m.pfx_excl_atom(p, e, s),
+        };
+        let got = m.replace_entry(a, q, r);
+        assert_eq!(show(&m, got).as_deref(), want, "{p}*{s} {q} {r}");
+    }
+    // A known start, end or character alone says nothing of the first match.
+    for a in [
+        m.prefix_atom("mat"),
+        m.suffix_atom("mat"),
+        m.infix_atom('m'),
+    ] {
+        assert_eq!(m.replace_entry(a, "mat", "vec"), None);
+    }
+    let a = m.atom("mat4");
+    let got = m.replace_entry(a, "mat", "$&$&").unwrap();
+    assert_eq!(m.atoms[got as usize], "matmat4");
+}

@@ -535,3 +535,50 @@ fn a_string_that_arrives_after_an_object_is_replaced() {
         }
     }
 }
+
+/// Rule REPLACE-ENTRY: a known end behind a Number's text keeps its form
+/// through `replace`; a match that may touch the unknown text does not.
+#[test]
+fn a_partly_known_string_keeps_its_known_part() {
+    let keys = ["5mat2", "zz", "5vec2"];
+    let n = "process.argv.length * 5";
+    let values = "'vec2', 'vec3'";
+    for (expr, a, exact) in [
+        (format!("({n} + 'vec2').replace('vec', 'mat')"), true, true),
+        (
+            format!("({n} + 'vec2vec').replace('vec', 'mat')"),
+            false,
+            true,
+        ),
+        (format!("({n} + '').replace('vec', 'mat')"), false, true),
+        (format!("({n} + 'vec2').replace('vec', '$&')"), true, false),
+        (format!("({n} + 'vec2').replace('5', 'mat')"), true, false),
+    ] {
+        let src = program("", keys, &expr, values);
+        for (order, pf) in in_orders(&src, None) {
+            assert_eq!(sees(&pf, "A"), a, "{expr} {order}");
+            assert_eq!(!sees(&pf, "C"), exact, "{expr} {order}");
+            assert_eq!(!sees(&pf, "B"), exact, "{expr} {order}");
+        }
+    }
+}
+
+/// A String that grows through `replace` in a loop ends at the per-step
+/// limit: any String, in every order.
+#[test]
+fn a_replace_that_grows_its_own_receiver_ends() {
+    for start in ["process.argv.length * 5 + 'a'", "'a'"] {
+        let src = program(
+            "function grow(s: any): any {
+                for (let i = 0; i < 300; i++) { s = s.replace('a', 'aa'); }
+                return s;
+            }",
+            ["a", "aa", "zz"],
+            &format!("grow({start})"),
+            "1",
+        );
+        for (order, pf) in in_orders(&src, None) {
+            assert!(sees(&pf, "C"), "{start} {order}\n{}", pf.dump_text());
+        }
+    }
+}

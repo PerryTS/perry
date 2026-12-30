@@ -735,7 +735,7 @@ impl Model {
     /// `$&`, `` $` ``, `$'` substitute; every other `$` is itself); no
     /// occurrence gives the receiver. Exact when search and replacement
     /// hold ASCII constants only (code units are bytes) and the receiver
-    /// such constants; else any string.
+    /// such constants or entries `replace_entry` keeps; else any string.
     /// `None` while an operand holds no value yet (its arrival runs the
     /// rule again).
     ///
@@ -816,15 +816,52 @@ impl Model {
         Some(self.str_set(&atoms))
     }
 
-    /// 22.1.3.19 steps 9-14 on one constant of the receiver (`None`: any
+    /// 22.1.3.19 steps 9-14 on one entry of the receiver (`None`: any
     /// string).
+    ///
+    /// Rule REPLACE-ENTRY: an entry `p X s`, X free of `e` and maybe empty,
+    /// keeps its form when the first occurrence of `q` (step 9,
+    /// StringIndexOf from 0) lies in `p` or in `s` for every X, or there is
+    /// none. In `p` it is the first one: any that reaches past `p` starts
+    /// later. Else an occurrence that touches X or lies across `p` and `s`
+    /// is a split `q = a b c`: `a` ends `p`, `b` is a part of X, `c` starts
+    /// `s`, `a` and `b` not both empty. A `$` in `r` may name the text
+    /// around the match, which is not known.
     pub(super) fn replace_entry(&mut self, a: Atom, q: &str, r: &str) -> Option<Atom> {
-        let t = &self.atoms[a as usize];
-        if self.atom_is_mark(a) || !t.is_ascii() {
+        if !self.atom_is_mark(a) {
+            let t = &self.atoms[a as usize];
+            let t = t.is_ascii().then(|| replace_first(t, q, r))?;
+            return self.str_const_atom(&t);
+        }
+        let (p, e, s) = match self.atom_pfx_excl(a) {
+            Some(x) => x,
+            None => self.atom_excl(a).map(|(e, s)| ("", e, s))?,
+        };
+        if r.contains('$') || !p.is_ascii() || !s.is_ascii() {
             return None;
         }
-        let t = replace_first(t, q, r);
-        self.str_const_atom(&t)
+        let (mut p, mut s) = (p.to_string(), s.to_string());
+        if p.contains(q) {
+            p = replace_first(&p, q, r);
+        } else {
+            let touches = |i: usize, k: usize| {
+                p.ends_with(&q[..i])
+                    && crate::solve::strs::ascii_mask(&q[i..k]) & e == 0
+                    && s.starts_with(&q[k..])
+            };
+            let n = q.len();
+            if self.replace_sabotage != Some("replentry")
+                && (1..=n).any(|k| (0..=k).any(|i| touches(i, k)))
+            {
+                return None;
+            }
+            s = replace_first(&s, q, r);
+        }
+        if p.is_empty() {
+            self.excl_atom(e, &s)
+        } else {
+            Some(self.pfx_excl_atom(&p, e, &s))
+        }
     }
 
     /// Rule R-SPLIT-CONST, ECMA-262 22.1.3.23 `String.prototype.split(
