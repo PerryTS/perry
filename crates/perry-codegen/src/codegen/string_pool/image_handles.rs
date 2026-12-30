@@ -13,18 +13,6 @@ pub(super) fn target_uses_runtime_boxed_images(triple: &str) -> bool {
         )
 }
 
-pub(super) fn add_mutable_string_handle(
-    llmod: &mut LlModule,
-    entry: &StringEntry,
-    agent_strings_tls: bool,
-) {
-    if agent_strings_tls {
-        llmod.add_internal_thread_local_global(&entry.handle_global, DOUBLE, "0.0");
-    } else {
-        llmod.add_internal_global(&entry.handle_global, DOUBLE, "0.0");
-    }
-}
-
 pub(super) fn emit_runtime_boxed_image_handle(blk: &mut LlBlock, entry: &StringEntry) -> String {
     let literal = format!("@{}", super::image::name(entry));
     let header_offset = crate::target_layout::GC_HEADER_SIZE_BYTES.to_string();
@@ -54,6 +42,7 @@ pub(super) fn emit_prepare_agent_strings(
     module_prefix: &str,
     needs_preparation: bool,
     agent_strings_tls: bool,
+    shared_handles: bool,
     string_chunks: &[String],
 ) {
     if !needs_preparation {
@@ -63,6 +52,15 @@ pub(super) fn emit_prepare_agent_strings(
             .ret_void();
         return;
     }
+
+    // Agents share handles that are written at run time: exactly one of them
+    // stores the words, and the others wait for it. Every read follows its own
+    // agent's preparation, so plain loads never race with the stores.
+    let written_once = (agent_strings_tls && shared_handles).then(|| {
+        let state = format!("__perry_shared_strings_state_{}", module_prefix);
+        llmod.add_internal_global(&state, I8, "0");
+        format!("@{state}")
+    });
 
     let ready = format!("__perry_agent_strings_ready_{}", module_prefix);
     if agent_strings_tls {
@@ -74,16 +72,49 @@ pub(super) fn emit_prepare_agent_strings(
     prepare_strings.create_block("entry");
     prepare_strings.create_block("prepare");
     prepare_strings.create_block("done");
+    if written_once.is_some() {
+        for name in ["store", "wait", "prepared"] {
+            prepare_strings.create_block(name);
+        }
+    }
     let prepare_label = prepare_strings.block_mut(1).unwrap().label.clone();
     let done_label = prepare_strings.block_mut(2).unwrap().label.clone();
     let blk = prepare_strings.block_mut(0).unwrap();
     let prepared = blk.load(I8, &format!("@{}", ready));
     let prepared = blk.icmp_ne(I8, &prepared, "0");
     blk.cond_br(&prepared, &done_label, &prepare_label);
-    let blk = prepare_strings.block_mut(1).unwrap();
-    for name in string_chunks {
-        blk.call_void(name, &[]);
-    }
+    let ready_block = if let Some(state) = written_once {
+        let [store_label, wait_label, prepared_label] =
+            [3, 4, 5].map(|at| prepare_strings.block_mut(at).unwrap().label.clone());
+        // 0: nobody stored the words, 1: an agent is storing them, 2: stored.
+        let blk = prepare_strings.block_mut(1).unwrap();
+        let claim = blk.fresh_reg();
+        blk.emit_raw(format!(
+            "{claim} = cmpxchg ptr {state}, i8 0, i8 1 acquire acquire, align 1"
+        ));
+        let claimed = blk.fresh_reg();
+        blk.emit_raw(format!("{claimed} = extractvalue {{ i8, i1 }} {claim}, 1"));
+        blk.cond_br(&claimed, &store_label, &wait_label);
+        let blk = prepare_strings.block_mut(3).unwrap();
+        for name in string_chunks {
+            blk.call_void(name, &[]);
+        }
+        // GC_STORE_AUDIT(POINTER_FREE): the one-byte state of the pool, no value.
+        blk.emit_raw(format!("store atomic i8 2, ptr {state} release, align 1"));
+        blk.br(&prepared_label);
+        let blk = prepare_strings.block_mut(4).unwrap();
+        let now = blk.load_atomic_acquire(I8, &state, 1);
+        let stored = blk.icmp_eq(I8, &now, "2");
+        blk.cond_br(&stored, &prepared_label, &wait_label);
+        5
+    } else {
+        let blk = prepare_strings.block_mut(1).unwrap();
+        for name in string_chunks {
+            blk.call_void(name, &[]);
+        }
+        1
+    };
+    let blk = prepare_strings.block_mut(ready_block).unwrap();
     blk.store(I8, "1", &format!("@{}", ready));
     blk.br(&done_label);
     prepare_strings.block_mut(2).unwrap().ret_void();
