@@ -1544,6 +1544,20 @@ unsafe fn replay_class_object_constructor_impl(
             );
         }
     });
+    // A `super(...)` into a class without a constructor: its compiled body takes
+    // a fixed number of parameters, so a parent that counts its arguments
+    // (`Array`) would not see how many were passed.
+    if let Some(value) = inst_handle.with_mut_ptr::<ObjectHeader, _>(|inst| {
+        super::default_derived_constructor::try_construct(
+            class_cid,
+            Some(classobj_handle.get_nanbox_f64()),
+            crate::value::js_nanbox_pointer(inst as i64),
+            args_ptr,
+            args_len,
+        )
+    }) {
+        return value;
+    }
     // Spec: a derived class with no own `constructor` gets the implicit
     // `constructor(...args) { super(...args) }` — the nearest ancestor's ctor
     // must run with the same argument list. `lookup_class_constructor` holds
