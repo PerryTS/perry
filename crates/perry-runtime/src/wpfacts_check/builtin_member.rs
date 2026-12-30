@@ -48,7 +48,9 @@ pub unsafe extern "C-unwind" fn perry_verify_facts_builtin_member(
 /// Is `now`, read as `receiver.<member>`, the function the runtime provides
 /// there? A Buffer's methods share one body and tell their names apart by a
 /// capture, which `is_builtin_function` rejects, so they are asked by the
-/// identity of the member as born.
+/// identity of the member as born. Any other one is told from a built-in the
+/// program put in its place by its `name`; one without a String there is taken
+/// as it is.
 fn is_runtime_method(receiver: f64, member: &[u8], now: f64) -> bool {
     use crate::object::native_module::callable_exports::{
         is_born_buffer_method, is_buffer_prototype_member,
@@ -62,6 +64,11 @@ fn is_runtime_method(receiver: f64, member: &[u8], now: f64) -> bool {
         return is_born_buffer_method(crate::JSValue::from_bits(now.to_bits()), name);
     }
     crate::builtin_write_guard::is_builtin_function(now)
+        // SAFETY: a live function and a static name.
+        && crate::process::module_value_to_string(unsafe {
+            crate::object::method_call::spec_get_value(now, b"name")
+        })
+        .is_none_or(|name| name.as_bytes() == member)
 }
 
 #[cfg(test)]
@@ -92,5 +99,19 @@ mod tests {
             );
         }
         assert!(!is_runtime_method(buf, b"readUInt8", buf));
+    }
+
+    #[test]
+    fn a_map_method_is_the_one_named_as_the_member() {
+        let _scope = crate::gc::GcSuppressScope::new();
+        let map = crate::map::js_map_alloc(4);
+        let map = f64::from_bits(crate::JSValue::pointer(map as *const u8).bits());
+        for name in ["get", "set", "has", "delete", "clear", "forEach"] {
+            assert!(
+                is_runtime_method(map, name.as_bytes(), read(map, name)),
+                "{name}"
+            );
+        }
+        assert!(!is_runtime_method(map, b"get", read(map, "has")));
     }
 }
