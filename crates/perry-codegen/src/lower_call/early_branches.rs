@@ -517,8 +517,7 @@ pub fn try_lower_closure_typed_local_call(
             // #3576) — no enclosing receiver can leak into it.
             if let Some((func_id, declared_count)) = ctx.known_closure(*id) {
                 if direct_closure_body(ctx, *id, lowered_args.len()).is_some() {
-                    let closure_fn =
-                        crate::symbol_names::closure(ctx.strings.module_prefix(), func_id);
+                    let closure_fn = ctx.strings.names().closure(func_id);
                     let site_id = emit_typed_feedback_register_site(
                         ctx,
                         TypedFeedbackKind::ClosureCall,

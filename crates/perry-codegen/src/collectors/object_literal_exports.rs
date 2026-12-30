@@ -19,11 +19,11 @@ fn local_get_is(expr: &Expr, expected: u32) -> bool {
 fn eligible_method(
     hir: &Module,
     func_names: &HashMap<u32, String>,
+    names: &crate::module_names::ModuleNames,
     class: &perry_hir::Class,
     key: &str,
     value: &Expr,
 ) -> Option<ImportedObjectLiteralMethod> {
-    let source_prefix = crate::codegen::helpers::sanitize(&hir.name);
     let (func_id, params, target) = match value {
         Expr::Closure {
             func_id,
@@ -32,11 +32,7 @@ fn eligible_method(
             is_async: false,
             is_generator: false,
             ..
-        } => (
-            *func_id,
-            params,
-            crate::symbol_names::closure(&source_prefix, func_id),
-        ),
+        } => (*func_id, params, names.closure(func_id)),
         // HIR lifts a concise method that does not read `this` into a normal
         // private function and stores its closure wrapper through IndexSet.
         // The live-slot identity guard must compare/call that wrapper, not a
@@ -95,6 +91,7 @@ fn class_shape_id_global(hir: &Module, class_name: &str) -> Option<String> {
 fn capability_from_init(
     hir: &Module,
     func_names: &HashMap<u32, String>,
+    names: &crate::module_names::ModuleNames,
     global_id: u32,
     init: &Expr,
 ) -> Option<ExportedObjectLiteralCapability> {
@@ -172,7 +169,7 @@ fn capability_from_init(
                 };
                 final_methods.insert(
                     key.clone(),
-                    eligible_method(hir, func_names, class, key, value),
+                    eligible_method(hir, func_names, names, class, key, value),
                 );
             }
             Stmt::Expr(Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. }) => {
@@ -192,7 +189,7 @@ fn capability_from_init(
                 let value = bound.get(value_id)?;
                 final_methods.insert(
                     key.clone(),
-                    eligible_method(hir, func_names, class, key, value),
+                    eligible_method(hir, func_names, names, class, key, value),
                 );
             }
             Stmt::Return(Some(value), _) if local_get_is(value, param.id) && !saw_return => {
@@ -241,9 +238,8 @@ pub(crate) fn object_literal_facts(
     HashMap<String, ExportedObjectLiteralCapability>,
     Vec<(String, String)>,
 ) {
-    let source_prefix = crate::codegen::helpers::sanitize(&hir.name);
-    let func_names =
-        crate::codegen::func_registry::build_func_registry(hir, &source_prefix).func_names;
+    let names = crate::module_names::ModuleNames::of(hir);
+    let func_names = crate::codegen::func_registry::build_func_registry(hir, &names).func_names;
     let exported_objects: HashSet<&str> = hir.exported_objects.iter().map(String::as_str).collect();
     let mut exported_locals: HashSet<&str> = exported_objects.clone();
     for export in &hir.exports {
@@ -273,14 +269,14 @@ pub(crate) fn object_literal_facts(
         if !exports(id, name) || tdz_seeded.contains(id) {
             continue;
         }
-        if let Some(capability) = capability_from_init(hir, &func_names, *id, init) {
+        if let Some(capability) = capability_from_init(hir, &func_names, &names, *id, init) {
             by_local.insert(name.clone(), capability);
         }
     }
 
     let finals = crate::codegen::static_constfn::collect_literal_finals(
         hir,
-        &source_prefix,
+        &names,
         &HashMap::new(),
         &HashMap::new(),
     );

@@ -270,7 +270,11 @@ fn release_boxes_lowers_through_closure_captures() {
     let ir = ir_for_fn_body("release_captures", body);
     let step = ir
         .split("\ndefine ")
-        .find(|f| f.lines().next().is_some_and(|l| l.contains("__900(")))
+        .find(|f| {
+            f.lines()
+                .next()
+                .is_some_and(|l| l.contains("__.f.driver.a0("))
+        })
         .expect("step closure is emitted");
     assert!(
         step.contains("call void @js_box_release("),

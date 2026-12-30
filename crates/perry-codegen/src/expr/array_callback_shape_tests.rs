@@ -146,14 +146,11 @@ fn emit(module: &Module) -> String {
     .expect("LLVM IR is UTF-8")
 }
 
-fn callback_body(ir: &str) -> &str {
+fn callback_body<'a>(ir: &'a str, module: &Module) -> &'a str {
+    let symbol = crate::module_names::ModuleNames::of(module).closure(CLOSURE_ID);
     let start = ir
         .lines()
-        .find(|line| {
-            line.starts_with("define ")
-                && line.contains("perry_closure_")
-                && line.contains(&format!("__{CLOSURE_ID}("))
-        })
+        .find(|line| line.starts_with("define ") && line.contains(&format!("@{symbol}(")))
         .and_then(|line| ir.find(line))
         .expect("closure definition is emitted");
     let tail = &ir[start..];
@@ -163,8 +160,9 @@ fn callback_body(ir: &str) -> &str {
 
 #[test]
 fn inline_array_callback_field_read_has_no_shape_guard() {
-    let ir = emit(&module_with_callback(false));
-    let callback = callback_body(&ir);
+    let module = module_with_callback(false);
+    let ir = emit(&module);
+    let callback = callback_body(&ir, &module);
     // A guarded read is a shape-site read (#12483), so the site's `_packed_get`
     // word is the current witness that one was emitted; without it this
     // negative assertion would pass on a callback that is still guarded.
@@ -183,8 +181,9 @@ fn inline_array_callback_field_read_has_no_shape_guard() {
 
 #[test]
 fn callback_source_array_alias_keeps_the_shape_guard() {
-    let ir = emit(&module_with_callback(true));
-    let callback = callback_body(&ir);
+    let module = module_with_callback(true);
+    let ir = emit(&module);
+    let callback = callback_body(&ir, &module);
     assert!(
         callback.contains("_packed_get")
             || callback.contains("pget.class.token")
@@ -275,7 +274,7 @@ fn module_with_loop(method: &str, env: Env, is_async: bool) -> Module {
 }
 
 /// The direct call of the callback's body, up to its callee argument.
-const BODY_CALL: &str = "call double @perry_closure_array_callback_loop_ts__99(i64 ";
+const BODY_CALL: &str = "call double @perry_closure_array_callback_loop_ts__.f.run.a0(i64 ";
 
 #[test]
 fn an_inline_arrow_runs_in_a_loop_that_calls_its_body() {

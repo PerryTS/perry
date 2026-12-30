@@ -23,7 +23,7 @@ use crate::module::LlModule;
 pub(super) fn note_body_kinds(
     llmod: &LlModule,
     hir: &perry_hir::Module,
-    module_prefix: &str,
+    module_prefix: &crate::module_names::ModuleNames,
     func_names: &HashMap<u32, String>,
     closures: &[(perry_hir::types::FuncId, perry_hir::Expr)],
 ) {
@@ -55,18 +55,15 @@ pub(super) fn note_body_kinds(
             _ => (FnProtoKind::Function, false),
         };
         let non_constructor = non_constructor(hir, *func_id);
-        llmod.note_fn_info(
-            &crate::symbol_names::closure(module_prefix, func_id),
-            |info| {
-                if arrow {
-                    info.set_arrow();
-                }
-                info.set_proto_kind(kind);
-                if non_constructor {
-                    info.set_non_constructor();
-                }
-            },
-        );
+        llmod.note_fn_info(&module_prefix.closure(func_id), |info| {
+            if arrow {
+                info.set_arrow();
+            }
+            info.set_proto_kind(kind);
+            if non_constructor {
+                info.set_non_constructor();
+            }
+        });
     }
 }
 

@@ -358,9 +358,9 @@ fn numeric_captures_share_the_actual_value_ordered_entry_tier() {
     let public = ir
         .split("define ")
         .find(|f| {
-            f.lines()
-                .next()
-                .is_some_and(|line| line.contains("@perry_closure_numeric_capture_entry__2("))
+            f.lines().next().is_some_and(|line| {
+                line.contains("@perry_closure_numeric_capture_entry__.f.mixed.a0(")
+            })
         })
         .expect("public closure entry");
     let entry = public.split("typed_closure_public.fast").next().unwrap();

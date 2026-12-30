@@ -85,6 +85,11 @@ fn closure_id(m: &Module, name: &str) -> u32 {
         .unwrap_or_else(|| panic!("closure {name}"))
 }
 
+/// The symbol of the body of closure `id`.
+fn symbol(m: &Module, id: u32) -> String {
+    crate::module_names::ModuleNames::of(m).closure(id)
+}
+
 fn facts_for(local: u32, bodies: Vec<FactsBody>) -> ElisionFacts {
     ElisionFacts {
         local_bodies: [(local, bodies)].into(),
@@ -126,7 +131,7 @@ fn a_proven_one_body_value_call_is_a_direct_call() {
     // A known body is called through its typed entry (the entry contract
     // inline, the generic body on a miss), as the closure-typed local's
     // direct arm calls it.
-    let typed = format!("__{inc}$typed_f64(");
+    let typed = format!("@{}$typed_f64(", symbol(&m, inc));
     assert_eq!(
         twice.matches(&typed).count(),
         2,
@@ -144,7 +149,8 @@ const FIVE: &str = r#"
     console.log(once(b0, 1), once(b1, 1), once(b2, 1), once(b3, 1), once(b4, 1));
 "#;
 
-fn once_with(n: usize) -> (String, Vec<u32>) {
+/// `once` with the facts of `n` bodies, and the symbols of the bodies.
+fn once_with(n: usize) -> (String, Vec<String>) {
     let m = lower(FIVE);
     let g = param_id(&m, "once", 0);
     let ids: Vec<u32> = (0..n).map(|i| closure_id(&m, &format!("b{i}"))).collect();
@@ -157,7 +163,8 @@ fn once_with(n: usize) -> (String, Vec<u32>) {
         })
         .collect();
     let with = ir(&m, facts_for(g, bodies));
-    (body(&with, "once").to_string(), ids)
+    let symbols = ids.iter().map(|&id| symbol(&m, id)).collect();
+    (body(&with, "once").to_string(), symbols)
 }
 
 fn indirect_calls(f: &str) -> usize {
@@ -189,8 +196,8 @@ fn a_proven_set_of_up_to_four_bodies_calls_the_body_its_info_names() {
         for (i, id) in ids.iter().enumerate() {
             // The body's typed entry, or its public entry where the call
             // has no typed entry (b3: one argument for two parameters).
-            let sym = format!("__{id}(");
-            let typed = format!("__{id}$typed_f64(");
+            let sym = format!("@{id}(");
+            let typed = format!("@{id}$typed_f64(");
             let calls: Vec<&str> = once
                 .lines()
                 .filter(|l| l.contains("call ") && (l.contains(&sym) || l.contains(&typed)))
@@ -207,12 +214,12 @@ fn a_proven_set_of_up_to_four_bodies_calls_the_body_its_info_names() {
             assert_eq!(doubles, want, "body {i}'s arguments (n={n}): {}", calls[0]);
             if i + 1 < n {
                 assert!(
-                    compares.iter().any(|c| c.contains(&format!("__{id}$info"))),
+                    compares.iter().any(|c| c.contains(&format!("@{id}$info"))),
                     "body {i} is compared (n={n}):\n{once}"
                 );
             } else {
                 assert!(
-                    !compares.iter().any(|c| c.contains(&format!("__{id}$info"))),
+                    !compares.iter().any(|c| c.contains(&format!("@{id}$info"))),
                     "the last body is the arm no compare matched (n={n}):\n{once}"
                 );
             }
@@ -233,7 +240,7 @@ fn a_proven_set_of_five_bodies_is_one_load_and_an_indirect_call() {
     assert!(!once.contains("icmp eq ptr"), "no info compare:\n{once}");
     for id in ids {
         assert!(
-            !once.contains(&format!("__{id}(")),
+            !once.contains(&format!("@{id}(")),
             "no direct call:\n{once}"
         );
     }
@@ -324,7 +331,8 @@ fn a_proven_call_of_a_captured_closure_with_fewer_arguments_is_direct() {
             _ => None,
         })
         .expect("returned closure");
-    let inner_sym = format!("__{inner}");
+    let inner_sym = symbol(&m, inner);
+    let add_call = format!("@{}(", symbol(&m, add));
     let without = ir(&m, ElisionFacts::default());
     assert!(
         defined(&without, &inner_sym).contains("@js_closure_call1("),
@@ -346,7 +354,7 @@ fn a_proven_call_of_a_captured_closure_with_fewer_arguments_is_direct() {
     assert!(!body.contains("@js_closure_call1("), "{body}");
     let direct = body
         .lines()
-        .filter(|l| l.contains("call ") && l.contains(&format!("__{add}(")))
+        .filter(|l| l.contains("call ") && l.contains(&add_call))
         .count();
     assert!(
         direct >= 2,

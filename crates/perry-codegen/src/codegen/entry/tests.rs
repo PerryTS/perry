@@ -825,9 +825,10 @@ fn dylib_closures_keep_native_roots() {
 
     let ir = String::from_utf8(compile_module(&module, entry_opts("dylib")).unwrap())
         .expect("LLVM IR should be UTF-8");
+    let symbol = crate::module_names::ModuleNames::of(&module).closure(1);
     let closure = ir
         .split("define ")
-        .find(|body| body.starts_with("double @perry_closure_") && body.contains("__1("))
+        .find(|body| body.starts_with(&format!("double @{symbol}(")))
         .unwrap_or_else(|| panic!("missing closure body in dylib IR:\n{ir}"));
     assert!(
         closure.contains("\"perry-inline-carrier\""),

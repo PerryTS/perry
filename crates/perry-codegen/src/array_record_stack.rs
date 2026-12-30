@@ -416,7 +416,7 @@ pub(crate) fn generator_resume(
     };
     let result = match bodies.as_deref() {
         Some([b]) if b.closure => {
-            let sym = crate::fn_info::closure_body_symbol(ctx.strings.module_prefix(), b.func_id);
+            let sym = crate::fn_info::closure_body_symbol(ctx.strings.names(), b.func_id);
             call_body(ctx, crate::expr::body_call::JsBody::Symbol(&sym), b.params)
         }
         _ => {

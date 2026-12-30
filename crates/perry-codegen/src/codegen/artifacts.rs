@@ -80,6 +80,7 @@ pub(super) fn emit_module_artifacts(
         imported_class_stubs,
         cross_module,
     } = c;
+    let module_names = &strings.shared_names();
 
     if hir.native_class_image.is_some() || hir.native_module_facts.is_some() {
         super::native_module_token::emit(llmod, module_prefix);
@@ -113,9 +114,7 @@ pub(super) fn emit_module_artifacts(
         if let perry_hir::Expr::Closure { params, body, .. } = expr {
             let flags = super::arguments::arguments_object_flags(params, body);
             if flags != 0 {
-                llmod.note_fn_info(&crate::symbol_names::closure(module_prefix, fid), |info| {
-                    info.flags |= flags
-                });
+                llmod.note_fn_info(&module_names.closure(fid), |info| info.flags |= flags);
             }
         }
     }
@@ -168,7 +167,7 @@ pub(super) fn emit_module_artifacts(
     }
     progress.checkpoint("reassigned-local analysis");
 
-    crate::expr::private_resume_frame::record_entries(llmod, hir, module_prefix);
+    crate::expr::private_resume_frame::record_entries(llmod, hir, module_names);
     let closure_started = Instant::now();
     let closure_progress_step = (closures.len() / 20).max(1);
     super::callable_workers::lower(
@@ -189,7 +188,7 @@ pub(super) fn emit_module_artifacts(
                     llmod,
                     *func_id,
                     closure_expr,
-                    module_prefix,
+                    module_names,
                     module_local_types,
                 )
                 .with_context(|| format!("lowering typed-f64 closure clone func_id={}", func_id))?;
@@ -199,7 +198,7 @@ pub(super) fn emit_module_artifacts(
                     llmod,
                     *func_id,
                     closure_expr,
-                    module_prefix,
+                    module_names,
                     module_local_types,
                 )
                 .with_context(|| format!("lowering typed-i1 closure clone func_id={}", func_id))?;
@@ -209,7 +208,7 @@ pub(super) fn emit_module_artifacts(
                     llmod,
                     *func_id,
                     closure_expr,
-                    module_prefix,
+                    module_names,
                     module_local_types,
                 )
                 .with_context(|| format!("lowering typed-i32 closure clone func_id={}", func_id))?;
@@ -219,7 +218,7 @@ pub(super) fn emit_module_artifacts(
                     llmod,
                     *func_id,
                     closure_expr,
-                    module_prefix,
+                    module_names,
                     module_local_types,
                 )
                 .with_context(|| {
@@ -242,7 +241,7 @@ pub(super) fn emit_module_artifacts(
                     class_ids,
                     func_signatures,
                     func_synthetic_arguments,
-                    module_prefix,
+                    module_prefix: module_names,
                     module_boxed_vars,
                     module_receiver_types,
                     module_rebinds: &module_rebinds,
@@ -272,7 +271,7 @@ pub(super) fn emit_module_artifacts(
                         class_ids,
                         func_signatures,
                         func_synthetic_arguments,
-                        module_prefix,
+                        module_prefix: module_names,
                         module_boxed_vars,
                         module_receiver_types,
                         module_rebinds: &module_rebinds,
@@ -303,7 +302,7 @@ pub(super) fn emit_module_artifacts(
                         class_ids,
                         func_signatures,
                         func_synthetic_arguments,
-                        module_prefix,
+                        module_prefix: module_names,
                         module_boxed_vars,
                         module_receiver_types,
                         module_rebinds: &module_rebinds,
@@ -928,7 +927,7 @@ pub(super) fn emit_module_artifacts(
         if let perry_hir::Expr::Closure { is_strict, .. } = expr
             && *is_strict
         {
-            user_fn_wrapper_strict.insert(crate::symbol_names::closure(module_prefix, func_id));
+            user_fn_wrapper_strict.insert(module_names.closure(func_id));
         }
     }
 
@@ -990,7 +989,7 @@ pub(super) fn emit_module_artifacts(
                     .get(func_id)
                     .cloned()
                     .unwrap_or_else(|| name.clone());
-                let sym = crate::symbol_names::closure(module_prefix, func_id);
+                let sym = module_names.closure(func_id);
                 user_fn_display_names.push((sym, display));
                 named_inline_closure_ids.insert(*func_id);
             }
@@ -1037,7 +1036,7 @@ pub(super) fn emit_module_artifacts(
         .collect();
     materialized_closure_display.sort_by_key(|(func_id, _)| **func_id);
     for (func_id, display) in materialized_closure_display {
-        let sym = crate::symbol_names::closure(module_prefix, func_id);
+        let sym = module_names.closure(func_id);
         user_fn_display_names.push((sym, display.clone()));
     }
     // R-CLOSURE-SIG: a typed closure's body is `C$sig` (every direct typed
@@ -1069,7 +1068,7 @@ pub(super) fn emit_module_artifacts(
         closures,
         &registered_fn_ids,
         &materialized_closure_ids,
-        module_prefix,
+        module_names,
         llmod,
     );
 
@@ -1107,7 +1106,7 @@ pub(super) fn emit_module_artifacts(
     for (id, symbol) in super::native_compiled_module::callable_entries(
         llmod,
         hir,
-        module_prefix,
+        module_names,
         &HashMap::new(),
         std::iter::empty(),
     ) {
@@ -1172,7 +1171,7 @@ pub(super) fn emit_module_artifacts(
         let definitions = super::native_compiled_module::callable_entries(
             llmod,
             hir,
-            module_prefix,
+            module_names,
             &func_names,
             materialized_closure_ids.iter().copied(),
         )
@@ -1199,7 +1198,7 @@ pub(super) fn emit_module_artifacts(
         let codes = super::native_compiled_module::callable_symbols(
             llmod,
             hir,
-            module_prefix,
+            module_names,
             &func_names,
             materialized_closure_ids.iter().copied(),
         );

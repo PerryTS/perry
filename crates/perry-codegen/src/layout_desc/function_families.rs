@@ -216,7 +216,7 @@ fn constructed(hir: &Module) -> (HashSet<u32>, HashSet<u32>) {
 #[derive(Clone, Copy)]
 pub(crate) struct FamilySources<'a> {
     pub(crate) func_names: &'a HashMap<u32, String>,
-    pub(crate) prefix_name: &'a str,
+    pub(crate) prefix_name: &'a crate::module_names::ModuleNames,
     pub(crate) globals: &'a HashMap<u32, String>,
     pub(crate) closures: &'a [(u32, Expr)],
     pub(crate) boxed: &'a HashSet<u32>,

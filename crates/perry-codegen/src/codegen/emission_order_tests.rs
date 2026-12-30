@@ -282,8 +282,10 @@ fn closure_display_module() -> Module {
     m
 }
 
-/// The `func_id` of every closure's metadata record (`crate::fn_record`), in
-/// emission order (the order of the owner's ordinals).
+/// The display-name index of every closure's metadata record
+/// (`crate::fn_record`), in emission order (the order of the owner's ordinals).
+/// A closure's symbol ends with its display name; the fixture's indices rise
+/// with its FuncIds.
 fn registered_closure_ids(ir: &str) -> Vec<u32> {
     ir.lines()
         .filter(|line| line.starts_with("@perry_closure_") && line.contains("$fnrec = "))
@@ -292,7 +294,7 @@ fn registered_closure_ids(ir: &str) -> Vec<u32> {
             let symbol = entry.split(" to i64)").next()?;
             symbol
                 .strip_suffix("$info")?
-                .rsplit("__")
+                .rsplit("..name")
                 .next()?
                 .parse::<u32>()
                 .ok()

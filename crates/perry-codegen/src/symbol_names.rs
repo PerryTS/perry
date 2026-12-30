@@ -84,8 +84,9 @@ pub fn default_fields(prefix: &str, class: &str) -> String {
     format!("{prefix}__{}_default_fields", encode_identifier(class))
 }
 
-pub fn closure(prefix: &str, id: impl std::fmt::Display) -> String {
-    format!("perry_closure_{prefix}__{id}")
+/// `path` is one `crate::module_names` made.
+pub(crate) fn closure(prefix: &str, path: &str) -> String {
+    format!("perry_closure_{prefix}__{path}")
 }
 
 pub fn function_wrapper(prefix: &str, name: &str) -> String {

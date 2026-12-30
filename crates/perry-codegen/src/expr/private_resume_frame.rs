@@ -86,7 +86,7 @@ fn birth(ctx: &mut FnCtx<'_>, link: &Expr) -> Result<String> {
         mutable_captures.is_empty() && captures.iter().all(|id| !ctx.boxed_vars.contains(id)),
         "private frame admission retained a shared cell"
     );
-    let name = symbol(ctx.strings.module_prefix(), *func_id);
+    let name = symbol(ctx.strings.names(), *func_id);
     ctx.block().note_fn_info(&name, |facts| {
         facts.fixed_generator_state = true;
         facts.private_resume_frame = true;
@@ -135,7 +135,7 @@ fn resume(
     let bits = ctx.block().bitcast_double_to_i64(&value);
     let owner = ctx.block().and(I64, &bits, crate::nanbox::POINTER_MASK_I64);
     let out = ctx.func.alloca_entry(I32);
-    let name = symbol(ctx.strings.module_prefix(), fid);
+    let name = symbol(ctx.strings.names(), fid);
     let result = ctx.block().call(
         DOUBLE,
         &name,
@@ -239,8 +239,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, method: &str, args: &[Expr]) -> Result<
     Ok(Some(undef))
 }
 
-pub(crate) fn symbol(prefix: &str, fid: u32) -> String {
-    format!("perry_resume_frame__{prefix}__{fid}")
+pub(crate) fn symbol(prefix: &crate::module_names::ModuleNames, fid: u32) -> String {
+    format!("perry_resume_frame__{}", prefix.closure(fid))
 }
 /// Record continuation facts before callable workers snapshot the module.
 /// A birth can lower on a different worker from its resume body, so recording
@@ -249,9 +249,9 @@ pub(crate) fn symbol(prefix: &str, fid: u32) -> String {
 pub(crate) fn record_entries(
     llmod: &crate::module::LlModule,
     hir: &perry_hir::Module,
-    prefix: &str,
+    prefix: &crate::module_names::ModuleNames,
 ) {
-    fn visit(llmod: &crate::module::LlModule, e: &Expr, prefix: &str) {
+    fn visit(llmod: &crate::module::LlModule, e: &Expr, prefix: &crate::module_names::ModuleNames) {
         if let Expr::LinkGeneratorPrototype {
             obj,
             fixed_state: true,
@@ -356,7 +356,11 @@ pub(crate) fn record_entries(
 #[path = "private_resume_frame_tests.rs"]
 mod tests;
 
-pub(crate) fn is_entry(llmod: &crate::module::LlModule, prefix: &str, fid: u32) -> bool {
+pub(crate) fn is_entry(
+    llmod: &crate::module::LlModule,
+    prefix: &crate::module_names::ModuleNames,
+    fid: u32,
+) -> bool {
     let mut private = false;
     llmod.note_fn_info(&crate::fn_info::closure_body_symbol(prefix, fid), |facts| {
         private = facts.private_resume_frame
@@ -381,7 +385,11 @@ pub(crate) fn abi_params(
     ]
 }
 
-pub(crate) fn is_async_entry(llmod: &crate::module::LlModule, prefix: &str, fid: u32) -> bool {
+pub(crate) fn is_async_entry(
+    llmod: &crate::module::LlModule,
+    prefix: &crate::module_names::ModuleNames,
+    fid: u32,
+) -> bool {
     let mut asynchronous = false;
     llmod.note_fn_info(&crate::fn_info::closure_body_symbol(prefix, fid), |facts| {
         asynchronous = facts.private_async_resume_frame;
@@ -410,7 +418,7 @@ fn async_birth(ctx: &mut FnCtx<'_>, closure: &Expr) -> Result<String> {
         mutable_captures.is_empty() && captures.iter().all(|id| !ctx.boxed_vars.contains(id)),
         "private async frame retained a shared cell"
     );
-    let adapter = crate::fn_info::closure_body_symbol(ctx.strings.module_prefix(), *func_id);
+    let adapter = crate::fn_info::closure_body_symbol(ctx.strings.names(), *func_id);
     let info = ctx.block().fn_info_ref(&adapter);
     let mut birth = crate::stmt::binding_cell::BirthWords::new(ctx, &captures);
     for id in &captures {
@@ -444,7 +452,11 @@ fn async_birth(ctx: &mut FnCtx<'_>, closure: &Expr) -> Result<String> {
 /// carries the allocation owner into the private child entry at offset one.
 /// The queued pointer, reaction capture and TLS self all name the parent;
 /// no interior pointer or native-stack lifetime crosses a suspension.
-pub(crate) fn async_adapter(llmod: &mut crate::module::LlModule, prefix: &str, fid: u32) {
+pub(crate) fn async_adapter(
+    llmod: &mut crate::module::LlModule,
+    prefix: &crate::module_names::ModuleNames,
+    fid: u32,
+) {
     let name = crate::fn_info::closure_body_symbol(prefix, fid);
     let frame = symbol(prefix, fid);
     let params = super::body_call::js_body_params(["%sent", "%error"]);

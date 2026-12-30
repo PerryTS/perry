@@ -300,7 +300,10 @@ fn capturing_closure_body(body: Vec<Stmt>) -> String {
         is_strict: true,
     };
     let ir = emit(method(vec![Stmt::Return(Some(closure), 0)]));
-    function_body(&ir, "@perry_closure_hoisted_callback_method_ts__700(")
+    function_body(
+        &ir,
+        "@perry_closure_hoisted_callback_method_ts__.c.Iterator.m.visit.a0(",
+    )
 }
 
 fn repeat(body: Vec<Stmt>) -> Vec<Stmt> {

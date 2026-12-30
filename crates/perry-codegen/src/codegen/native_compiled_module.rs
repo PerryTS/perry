@@ -9,7 +9,7 @@ pub(crate) const PRIVATE_MODULE: &str = "__perry_compiled_module_private_v1";
 pub(super) fn callable_symbols(
     llmod: &LlModule,
     hir: &Module,
-    prefix: &str,
+    prefix: &crate::module_names::ModuleNames,
     funcs: &HashMap<u32, String>,
     closure_ids: impl IntoIterator<Item = u32>,
 ) -> Vec<String> {
@@ -24,7 +24,7 @@ pub(super) fn callable_symbols(
 pub(super) fn callable_entries(
     llmod: &LlModule,
     hir: &Module,
-    prefix: &str,
+    prefix: &crate::module_names::ModuleNames,
     funcs: &HashMap<u32, String>,
     closure_ids: impl IntoIterator<Item = u32>,
 ) -> Vec<(u32, String)> {
@@ -41,7 +41,7 @@ pub(super) fn callable_entries(
         }
     }
     for id in closure_ids {
-        add(id, format!("perry_closure_{prefix}__{id}"));
+        add(id, prefix.closure(id));
     }
     for class in &hir.classes {
         if class.id == 0 {
@@ -357,7 +357,7 @@ mod tests {
         let static_entry = format!("{static_body}__clo");
         let mut expected = vec![
             "__perry_wrap_named_body".to_owned(),
-            "perry_closure_facts__77".to_owned(),
+            "perry_closure_facts__.x77".to_owned(),
             method,
             static_body,
             static_entry,
@@ -367,7 +367,13 @@ mod tests {
         }
         expected.sort();
         assert_eq!(
-            callable_symbols(&ll, &hir, "facts", &funcs, [77, 88]),
+            callable_symbols(
+                &ll,
+                &hir,
+                &crate::module_names::ModuleNames::of_prefix("facts".into()),
+                &funcs,
+                [77, 88]
+            ),
             expected
         );
     }

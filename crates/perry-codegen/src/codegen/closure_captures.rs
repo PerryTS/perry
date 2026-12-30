@@ -38,7 +38,7 @@ pub(super) fn compile(
     llmod: &mut LlModule,
     func_id: u32,
     closure: &Expr,
-    prefix: &str,
+    prefix: &crate::module_names::ModuleNames,
     local_types: &HashMap<u32, perry_hir::types::Type>,
 ) -> Result<()> {
     let Expr::Closure { params, body, .. } = closure else {
@@ -115,7 +115,6 @@ mod tests {
             "capture_contract.ts",
         ).unwrap();
         let hir = perry_hir::lower_module(&ast, "capture_contract", "capture_contract.ts").unwrap();
-        let id = perry_hir::emitted_closures(&hir)[0].0;
         let ir = String::from_utf8(
             crate::compile_module(
                 &hir,
@@ -131,8 +130,7 @@ mod tests {
             .lines()
             .find(|l| {
                 l.starts_with("define ")
-                    && l.contains("@perry_closure_")
-                    && l.contains(&format!("__{id}("))
+                    && l.contains("@perry_closure_capture_contract__.f.make.a0(")
             })
             .unwrap_or_else(|| panic!("missing public capture admission: {ir}"));
         let symbol = header.split('@').nth(1).unwrap().split('(').next().unwrap();

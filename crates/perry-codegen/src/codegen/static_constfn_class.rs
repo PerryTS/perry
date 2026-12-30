@@ -42,7 +42,7 @@ fn value_proof(e: &Expr) -> bool {
 /// root-to-leaf chain is required: imported stubs do not retain initializer
 /// bodies, and dynamic/native heritage cannot prove a completed layout.
 pub(crate) fn class_final(
-    prefix: &str,
+    prefix: &crate::module_names::ModuleNames,
     class: &Class,
     classes: &HashMap<String, &Class>,
     base_rep: u64,
@@ -180,7 +180,7 @@ pub(crate) fn class_final(
 
 pub(crate) fn module_class_finals(
     module: &Module,
-    prefix: &str,
+    prefix: &crate::module_names::ModuleNames,
     ordinary: &[ModuleBirth],
     keys_globals: &HashMap<String, String>,
     class_ids: &HashMap<String, u32>,

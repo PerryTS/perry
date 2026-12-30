@@ -13,7 +13,7 @@ pub(crate) fn enabled(opts: &super::CompileOptions) -> bool {
 }
 
 pub(crate) fn literal_final(
-    prefix: &str,
+    prefix: &crate::module_names::ModuleNames,
     props: &[(String, Expr)],
     base_rep: u64,
 ) -> Option<BirthShape> {
@@ -132,14 +132,14 @@ pub(crate) fn anon_props(class: &Class, args: &[Expr]) -> Option<Vec<(String, Ex
 
 pub(crate) fn collect_literal_finals(
     module: &Module,
-    prefix: &str,
+    prefix: &crate::module_names::ModuleNames,
     class_reps: &HashMap<String, u64>,
     class_widths: &HashMap<String, u32>,
 ) -> LiteralFinals {
     fn expr(
         e: &Expr,
         module: &Module,
-        prefix: &str,
+        prefix: &crate::module_names::ModuleNames,
         reps: &HashMap<String, u64>,
         widths: &HashMap<String, u32>,
         out: &mut LiteralFinals,
@@ -199,7 +199,7 @@ pub(crate) fn collect_literal_finals(
     fn stmts(
         body: &[Stmt],
         m: &Module,
-        p: &str,
+        p: &crate::module_names::ModuleNames,
         r: &HashMap<String, u64>,
         w: &HashMap<String, u32>,
         out: &mut LiteralFinals,
@@ -273,7 +273,7 @@ pub(crate) fn collect_literal_finals(
         seeds: &[(u32, &Expr)],
         body: &[Stmt],
         m: &Module,
-        p: &str,
+        p: &crate::module_names::ModuleNames,
         r: &HashMap<String, u64>,
         w: &HashMap<String, u32>,
         out: &mut LiteralFinals,
@@ -565,7 +565,7 @@ fn resolve_object_source(
 /// boxed spill slots. A subsequent unknown write simply makes the guard miss.
 fn construction_final(
     module: &Module,
-    prefix: &str,
+    prefix: &crate::module_names::ModuleNames,
     props: &[(String, Expr)],
     capacity: u32,
     birth_keys: u32,
@@ -683,7 +683,7 @@ fn construction_final(
 
 pub(crate) fn module_literal_finals(
     module: &Module,
-    prefix: &str,
+    prefix: &crate::module_names::ModuleNames,
     reps: &HashMap<String, u64>,
     widths: &HashMap<String, u32>,
 ) -> Vec<ModuleBirth> {
@@ -704,7 +704,7 @@ thread_local! {
     static MODULE_CONSTRUCTIONS: std::cell::RefCell<HashMap<u32, ConstructedObject>> = Default::default();
 }
 
-pub(crate) fn set_module_constructions(module: &Module, prefix: &str) {
+pub(crate) fn set_module_constructions(module: &Module, prefix: &crate::module_names::ModuleNames) {
     let objects = collect_literal_finals(module, prefix, &HashMap::new(), &HashMap::new()).objects;
     MODULE_CONSTRUCTIONS.with(|m| *m.borrow_mut() = objects);
 }
@@ -795,7 +795,10 @@ thread_local! {
 
 /// Install the current module's body arities (from closure collection, and
 /// the function-value wrappers [`set_module_function_values`] admitted).
-pub(crate) fn set_module_body_arities(prefix: &str, closure_arities: &HashMap<u32, u32>) {
+pub(crate) fn set_module_body_arities(
+    prefix: &crate::module_names::ModuleNames,
+    closure_arities: &HashMap<u32, u32>,
+) {
     let mut map: HashMap<String, usize> = closure_arities
         .iter()
         .map(|(&fid, &arity)| {
@@ -993,7 +996,7 @@ pub(crate) fn birth_literal(
     {
         return None;
     }
-    let mut shape = literal_final(ctx.strings.module_prefix(), props, base_rep)?;
+    let mut shape = literal_final(ctx.strings.names(), props, base_rep)?;
     shape.live = live;
     let id = super::static_shape_ids::static_final_shape_identity(&shape)?;
     let desc = format!(
@@ -1131,14 +1134,8 @@ pub(crate) fn finalize_class(ctx: &mut crate::expr::FnCtx<'_>, name: &str, boxed
             return None;
         }
         let cid = *ctx.class_ids.get(name)?;
-        super::static_constfn_class::class_final(
-            ctx.strings.module_prefix(),
-            class,
-            ctx.classes,
-            rep,
-            cid,
-        )
-        .ok()
+        super::static_constfn_class::class_final(ctx.strings.names(), class, ctx.classes, rep, cid)
+            .ok()
     });
     let Some(shape) = shape else {
         return boxed.to_string();

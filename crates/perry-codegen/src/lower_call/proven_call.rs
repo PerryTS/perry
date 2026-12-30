@@ -58,7 +58,7 @@ pub(crate) fn native_abi(ctx: &FnCtx<'_>) -> bool {
 pub(crate) fn body_symbol(ctx: &FnCtx<'_>, b: &FactsBody) -> Option<String> {
     if b.closure {
         Some(crate::fn_info::closure_body_symbol(
-            ctx.strings.module_prefix(),
+            ctx.strings.names(),
             b.func_id,
         ))
     } else {
@@ -182,7 +182,7 @@ impl SoleBody {
         if ctx.is_guard_free_closure(id) {
             let (_, params) = ctx.known_closure(id)?;
             let func_id = super::early_branches::direct_closure_body(ctx, id, params)?;
-            let prefix = ctx.strings.module_prefix();
+            let prefix = ctx.strings.names();
             return Some(Self {
                 symbol: crate::fn_info::closure_body_symbol(prefix, func_id),
                 params,
