@@ -620,16 +620,6 @@ fn parse_side_effects(pkg_json: &Path) -> SideEffects {
     };
     match val.get("sideEffects") {
         Some(serde_json::Value::Bool(false)) => SideEffects::None,
-        Some(serde_json::Value::Array(arr)) => {
-            // Conservative for PR1: a glob list means *some* files have side
-            // effects; without per-file glob matching we keep the package
-            // side-effectful (never drop). Captured as Globs for future use.
-            let globs = arr
-                .iter()
-                .filter_map(|g| g.as_str().map(str::to_string))
-                .collect();
-            SideEffects::Globs(globs)
-        }
         _ => SideEffects::Unknown,
     }
 }

@@ -107,11 +107,109 @@ pub(super) unsafe fn format_error_value(
     }
 }
 
+/// Whether the program neither wrote, defined nor deleted the Error's `stack`.
+unsafe fn has_captured_stack(error_ptr: *const crate::error::ErrorHeader) -> bool {
+    let has_slot = crate::error::js_error_has_builtin_own_property(error_ptr.cast_mut(), "stack");
+    // Every own property and descriptor of the program's is in that bag.
+    if crate::object::cell_expando_get(error_ptr as usize).is_none() {
+        return has_slot;
+    }
+    if !has_slot {
+        // Deleted, and perhaps captured again.
+        return crate::error::has_captured_subclass_stack(error_ptr as usize);
+    }
+    let key = f64::from_bits(JSValue::string_ptr(crate::string::static_key_atom(b"stack")).bits());
+    crate::object::is_builtin_error_stack(crate::value::js_nanbox_pointer(error_ptr as i64), key)
+        || crate::error::has_captured_subclass_stack(error_ptr as usize)
+}
+
+/// The properties of an Error that Node lists also when they are not enumerable.
+pub(super) const WRAPPED: [&str; 2] = ["cause", "errors"];
+
+/// An Error with a `stack` of the program's, and its other properties.
+unsafe fn format_written_stack(error: &crate::gc::RuntimeHandle<'_>, depth: usize) -> String {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let ptr = || {
+        crate::value::js_nanbox_get_pointer(error.get_nanbox_f64())
+            as *const crate::error::ErrorHeader
+    };
+    let class_name = string_header_to_string((*ptr()).name, "Error");
+    let stack = super::error_stack::written_stack(error, &class_name, depth);
+    let show_hidden = inspect_settings().show_hidden;
+    let props: Vec<_> = crate::node_submodules::error_user_props(ptr() as usize)
+        .into_iter()
+        .map(|(key, _)| key)
+        .filter(|key| show_hidden || !stack.hides(key))
+        .collect();
+    let lists_errors = !stack.is_tag_only && super::error_stack::lists_errors(error);
+    let mut parts = Vec::new();
+    // Node lists these also when they are not enumerable, last.
+    let mut wrapped = WRAPPED.map(|_| None);
+    for key in &props {
+        let name = scope.root_nanbox_f64(crate::value::boxed_text::create_string_f64(key));
+        let has_own =
+            crate::object::js_object_has_own(error.get_nanbox_f64(), name.get_nanbox_f64());
+        if crate::value::js_is_truthy(has_own) == 0 {
+            // The name of a symbol key.
+            continue;
+        }
+        let is_enumerable = crate::object::own_property_is_enumerable(
+            error.get_nanbox_f64(),
+            name.get_nanbox_f64(),
+        );
+        let wrapped = if is_enumerable || show_hidden {
+            None
+        } else {
+            let at = WRAPPED.iter().position(|it| it == key);
+            let is_listed = !stack.is_tag_only && (key != "errors" || lists_errors);
+            let Some(at) = at.filter(|_| is_listed) else {
+                continue;
+            };
+            Some(&mut wrapped[at])
+        };
+        let shown = match crate::object::get_accessor_descriptor(ptr() as usize, key) {
+            Some(accessor) => format_accessor_property(accessor, error.get_nanbox_f64(), depth),
+            None => {
+                let (owner, key) = (error.get_nanbox_f64(), name.get_nanbox_f64());
+                let value = crate::object::js_object_get_property_key(owner, key);
+                format_jsvalue_for_json(value, depth + 1)
+            }
+        };
+        let entry = property_entry(key, is_enumerable, &shown);
+        match wrapped {
+            Some(wrapped) => *wrapped = Some(entry),
+            None => parts.push(entry),
+        }
+    }
+    parts.extend(super::symbol_entries(error, depth));
+    for (key, entry) in WRAPPED.into_iter().zip(wrapped) {
+        if entry.is_some() {
+            parts.extend(entry);
+            continue;
+        }
+        if stack.is_tag_only || props.iter().any(|listed| listed == key) {
+            continue;
+        }
+        if let Some(value) = crate::error::builtin_slot_value(ptr().cast_mut(), key) {
+            let shown = format_jsvalue_for_json(value, depth + 1);
+            parts.push(property_entry(key, false, &shown));
+        }
+    }
+    if parts.is_empty() {
+        circular::finish_without_reference();
+    }
+    props_body(stack.text, parts, depth, 1)
+}
+
 unsafe fn format_error_body(error_ptr: *const crate::error::ErrorHeader, depth: usize) -> String {
     // Headline lookup consults the ordinary expando bag and may allocate.
     // Keep the native Error live and re-read its address for every later slot.
     let scope = crate::gc::RuntimeHandleScope::new();
     let error_h = scope.root_raw_const_ptr(error_ptr);
+    if !has_captured_stack(error_ptr) {
+        let error = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(error_ptr as i64));
+        return format_written_stack(&error, depth);
+    }
     let headline = error_h.with_const_ptr::<crate::error::ErrorHeader, _>(|error_ptr| {
         format_error_headline(error_ptr)
     });
@@ -120,7 +218,7 @@ unsafe fn format_error_body(error_ptr: *const crate::error::ErrorHeader, depth: 
             crate::node_submodules::error_user_props(error_ptr as usize)
         })
         .into_iter()
-        .filter(|(key, _)| key != "cause" && key != "errors" && key != "name")
+        .filter(|(key, _)| !["cause", "errors", "name", "stack"].contains(&key.as_str()))
         .map(|(key, value)| (key, scope.root_nanbox_f64(value)))
         .collect();
     let mut entries: Vec<(String, String)> = props
@@ -212,16 +310,13 @@ pub(super) unsafe fn format_error_subclass_headline(
             if !key.is_string() {
                 continue;
             }
-            let key_ptr = key.as_string_ptr();
-            if key_ptr.is_null() {
-                continue;
-            }
-            let key_str = string_header_to_string(key_ptr as *mut StringHeader, "");
-            if key_str == "name" {
+            let mut short = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+            let key = crate::string::js_string_key_bytes(key, &mut short);
+            if key == Some(b"name") {
                 own_name = Some(obj_h.with_const_ptr::<crate::object::ObjectHeader, _>(
                     |obj_ptr| crate::object::key_attrs::object_slot_data_f64(obj_ptr, index),
                 ));
-            } else if key_str == "message" {
+            } else if key == Some(b"message") {
                 own_message = Some(obj_h.with_const_ptr::<crate::object::ObjectHeader, _>(
                     |obj_ptr| crate::object::key_attrs::object_slot_data_f64(obj_ptr, index),
                 ));

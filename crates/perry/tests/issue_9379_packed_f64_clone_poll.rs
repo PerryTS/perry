@@ -115,7 +115,7 @@ fn run(bin: &Path, dir: &Path, gc_stress: bool) -> Output {
     }
     let out = command.output().expect("run compiled binary");
     if gc_stress {
-        gc_verify::assert_output_verified(&out, "moving gc");
+        gc_verify::assert_verified(&String::from_utf8_lossy(&out.stderr), "moving gc");
     }
     out
 }

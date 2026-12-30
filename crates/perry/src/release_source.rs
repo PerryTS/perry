@@ -149,7 +149,7 @@ pub(crate) fn release_info_servers() -> Vec<String> {
         servers.push(url);
     }
     if servers.is_empty()
-        && let Some(url) = crate::commands::publish::load_config()
+        && let Some(url) = crate::commands::saved_config::load_config()
             .update
             .and_then(|u| u.server)
         && url_is_secure(&url)
@@ -183,7 +183,7 @@ pub(crate) fn url_is_secure(url: &str) -> bool {
 /// The source this run should use: the config's choice, else the install
 /// channel's default, else none — meaning "walk the historical ladder".
 pub(crate) fn resolve() -> Option<CheckSource> {
-    let config = crate::commands::publish::load_config()
+    let config = crate::commands::saved_config::load_config()
         .update
         .unwrap_or_default();
     from_config(

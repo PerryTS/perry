@@ -74,7 +74,7 @@ console.log(w(""), w("a"), w("hello"), w("héllo"));
 console.log(w("\x1b[31mred\x1b[39m"), w("\x1b[31mred\x1b[39m", { countAnsiEscapeCodes: true }));
 console.log(w("你好"), w("ｈｅｌｌｏ"), w("ﾊﾛｰ"));
 console.log(w("\u{1f44d}"), w("\u{1f469}\u{200d}\u{1f4bb}"), w("\u{1f469}\u{200d}\u{1f469}\u{200d}\u{1f466}\u{200d}\u{1f466}"), w("\u{1f44b}\u{1f3fd}"));
-console.log(w("é"), w("​"), w("‍"));
+console.log(w("é"), w("\u{200b}"), w("\u{200d}"));
 console.log(w("①"), w("①", { ambiguousIsNarrow: false }), w("α", { ambiguousIsNarrow: false }));
 console.log(w("\t"), w("a\tb"), w("\u{1f1e9}\u{1f1ea}"), w("☀️"), w("☀"));
 console.log(w("\x1b]8;;http://x\x1b\\text\x1b]8;;\x1b\\"), w("\x1b[31"), w("\x1bM"));

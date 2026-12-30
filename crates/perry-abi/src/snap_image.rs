@@ -1,11 +1,12 @@
 //! The image file: what an image run writes and what the emitter reads.
-//! Standard library only, so the compiler can include this file unchanged.
-//! The reader (`format_read.rs`) is a separate file: the runtime links none of it.
+//! The reader is `snap_image_read`: the runtime links none of it.
 //!
 //! A cell is the bytes the heap holds (header included) with every traced
 //! slot word zeroed; the slot list names each zeroed word and what it held.
 //! A word is a changed root word of the binary: a module global in `.data`/
 //! `.bss` or in the program's TLS block.
+
+use alloc::{format, string::String, vec::Vec};
 
 pub const MAGIC: &[u8; 8] = b"PSIMG001";
 
@@ -472,12 +473,8 @@ fn tail_val(b: &[u8], o: &mut usize) -> Option<Val> {
 }
 
 /// The census line of the stops of kind `STOP_MINT_CENSUS`, or `None` without one.
-// Only the compiler, which includes this file by path, calls it outside tests.
 pub fn mint_census_text(stops: &[Stop]) -> Option<String> {
-    let mut v: Vec<u64> = Vec::new();
-    for _ in 0..MINT_CENSUS_ITEMS {
-        v.push(0);
-    }
+    let mut v = [0u64; MINT_CENSUS_ITEMS];
     let mut any = false;
     for s in stops {
         if s.kind == STOP_MINT_CENSUS {

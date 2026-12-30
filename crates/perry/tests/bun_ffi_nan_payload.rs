@@ -4,6 +4,8 @@
 //! (C -> JS) and `read.f64`/`read.f32`. node has no bun:ffi and the returns
 //! need a native library, so this is a cargo harness, not a parity case.
 
+#![cfg(unix)]
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -105,7 +107,6 @@ fn build_lib(dir: &Path) -> PathBuf {
     lib
 }
 
-#[cfg(unix)]
 #[test]
 fn native_float_nan_payloads_read_as_nan() {
     let dir = tempfile::tempdir().expect("tempdir");

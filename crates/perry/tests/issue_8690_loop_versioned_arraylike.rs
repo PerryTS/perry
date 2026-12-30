@@ -53,7 +53,7 @@ fn run(bin: &Path, dir: &Path, moving_gc: bool) -> Output {
     }
     let out = command.output().expect("run compiled binary");
     if moving_gc {
-        gc_verify::assert_output_verified(&out, "moving gc");
+        gc_verify::assert_verified(&String::from_utf8_lossy(&out.stderr), "moving gc");
     }
     out
 }

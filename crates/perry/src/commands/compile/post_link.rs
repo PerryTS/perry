@@ -10,7 +10,7 @@ use perry_codegen::target_os_of;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{CompilationContext, ObjectCache, is_android_target};
+use super::{CompilationContext, LinkPlatform, ObjectCache};
 
 /// Strip debug symbols from the final binary (reduces size
 /// significantly). Skipped for: dylib output, every cross-
@@ -25,11 +25,6 @@ pub(super) fn strip_final_binary(
     exe_path: &Path,
     target: Option<&str>,
     is_dylib: bool,
-    is_ios: bool,
-    is_visionos: bool,
-    is_tvos: bool,
-    is_watchos: bool,
-    is_harmonyos: bool,
 ) -> anyhow::Result<()> {
     super::fallback_diag::emit(exe_path)?;
     if perry_codegen::verify_facts::enabled() {
@@ -42,15 +37,16 @@ pub(super) fn strip_final_binary(
         std::fs::write(path, text)?;
     }
     emit_macos_dsym(exe_path, target);
+    let platform = LinkPlatform::of(target);
     if is_dylib
-        || is_ios
-        || is_visionos
-        || is_tvos
-        || is_watchos
-        || is_harmonyos
+        || platform.is_ios
+        || platform.is_visionos
+        || platform.is_tvos
+        || platform.is_watchos
+        || platform.is_harmonyos
         // Android and Wear OS ship a dlopen'd .so — stripping would drop the
         // no_mangle JNI/FFI symbols PerryActivity resolves at load.
-        || is_android_target(target)
+        || platform.is_android
         // A PE image: a `strip` of macOS or Linux cannot read it, and the linker
         // puts debug data in a PDB, not in the image.
         || target.map_or(cfg!(windows), |t| target_os_of(t) == Some("windows"))

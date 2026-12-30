@@ -4,11 +4,13 @@
 
 #[path = "support/program.rs"]
 mod program;
-use program::compile_and_run_in_tempdir;
+use program::compile_and_run;
 
 #[test]
 fn call_returned_array_store_preserves_evaluation_proxy_and_descriptor_semantics() {
-    let stdout = compile_and_run_in_tempdir(
+    let stdout = compile_and_run(
+        tempfile::tempdir().expect("tempdir").path(),
+        &["--no-cache"],
         r#"
 class Store {
   calls = 0;

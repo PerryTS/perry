@@ -9,6 +9,8 @@
 //! silently, so this reads the linked program's own symbol table: the same
 //! mangled static at two addresses is a second copy.
 
+#![cfg(not(windows))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -115,7 +117,6 @@ fn writable_statics(program: &Path) -> BTreeMap<String, BTreeSet<u64>> {
     statics
 }
 
-#[cfg(not(windows))]
 #[test]
 fn a_program_links_one_copy_of_every_static() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -141,7 +142,6 @@ fn a_program_links_one_copy_of_every_static() {
 
 /// The wrappers are members of the archive every stdlib program links, so a
 /// link root inside one (a bare `#[used]`) would put it in all of them.
-#[cfg(not(windows))]
 #[test]
 fn a_program_links_only_the_wrappers_it_imports() {
     let dir = tempfile::tempdir().expect("tempdir");

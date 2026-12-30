@@ -99,6 +99,7 @@ mod arguments_forward_tests;
 #[cfg(test)]
 mod arguments_latch_tests;
 pub(crate) mod array_field_head;
+pub use array_field_head::js_own_data_or_undefined;
 #[cfg(test)]
 mod array_field_head_tests;
 mod array_object_ops;

@@ -4,7 +4,9 @@ use anyhow::{Context, Result, anyhow};
 use std::path::Path;
 use std::process::{Child, Command};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+#[cfg(unix)]
+use std::sync::atomic::AtomicI32;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::static_server::StaticServer;
@@ -41,6 +43,7 @@ pub(super) fn check_args(args: &super::RunArgs, target: Option<&str>) -> Result<
 
 static STOP: AtomicBool = AtomicBool::new(false);
 /// The signal that set `STOP`.
+#[cfg(unix)]
 static SIGNAL: AtomicI32 = AtomicI32::new(0);
 
 /// Whether to open a browser: not on request, not for machine-readable output,

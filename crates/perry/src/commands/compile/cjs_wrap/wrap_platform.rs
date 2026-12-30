@@ -61,16 +61,11 @@ fn target_node_arch(target: Option<&str>) -> Option<&'static str> {
 }
 
 fn host_node_arch() -> Option<&'static str> {
-    #[cfg(target_arch = "x86_64")]
-    {
-        return Some("x64");
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
+    if cfg!(target_arch = "x86_64") {
+        Some("x64")
+    } else if cfg!(target_arch = "aarch64") {
         Some("arm64")
-    }
-    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-    {
+    } else {
         None
     }
 }

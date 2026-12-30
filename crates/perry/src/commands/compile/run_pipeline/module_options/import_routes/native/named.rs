@@ -7,10 +7,10 @@ use super::super::ImportRoutes;
 pub(super) fn register(
     env: &ModuleOptionsEnv<'_>,
     spec: &perry_hir::ImportSpecifier,
-    local_name: &String,
-    exported_name: &String,
-    resolved_path_str: &String,
-    source_prefix: &String,
+    local_name: &str,
+    exported_name: &str,
+    resolved_path_str: &str,
+    source_prefix: &str,
     routes: &mut ImportRoutes,
 ) {
     let ModuleOptionsEnv {
@@ -46,7 +46,7 @@ pub(super) fn register(
         imported_vars,
         ..
     } = routes;
-    let key = (resolved_path_str.clone(), exported_name.clone());
+    let key = (resolved_path_str.to_string(), exported_name.to_string());
 
     // Resolve the ORIGIN path of `exported_name` by following
     // re-exports. `index.js`'s `export { pgTable } from "./table.js"`
@@ -59,12 +59,12 @@ pub(super) fn register(
         if let Some(p) = exports.get(exported_name) {
             p.clone()
         } else {
-            resolved_path_str.clone()
+            resolved_path_str.to_string()
         }
     } else {
-        resolved_path_str.clone()
+        resolved_path_str.to_string()
     };
-    let origin_key = (origin_path.clone(), exported_name.clone());
+    let origin_key = (origin_path.clone(), exported_name.to_string());
 
     // Resolve effective prefix (follow re-exports)
     let effective_prefix = if origin_path != *resolved_path_str {
@@ -74,7 +74,7 @@ pub(super) fn register(
             &ctx.module_prefix_overrides,
         )
     } else {
-        source_prefix.clone()
+        source_prefix.to_string()
     };
 
     // Issue #<TBD>: only key by `exported_name` in the
@@ -98,9 +98,9 @@ pub(super) fn register(
     // binding needs a distinct identifier), but exported
     // names from different source modules can and do.
     if local_name == exported_name {
-        import_function_prefixes.insert(exported_name.clone(), effective_prefix.clone());
+        import_function_prefixes.insert(exported_name.to_string(), effective_prefix.clone());
     } else {
-        import_function_prefixes.insert(local_name.clone(), effective_prefix.clone());
+        import_function_prefixes.insert(local_name.to_string(), effective_prefix.clone());
     }
 
     // Issue #678: if the import chain renames through a
@@ -131,9 +131,9 @@ pub(super) fn register(
         // and the link failed on `perry_fn_<a>__default`
         // (the fast-xml-parser × is-unsafe graph).
         if local_name == exported_name {
-            import_function_origin_names.insert(exported_name.clone(), origin_name.clone());
+            import_function_origin_names.insert(exported_name.to_string(), origin_name.clone());
         } else {
-            import_function_origin_names.insert(local_name.clone(), origin_name.clone());
+            import_function_origin_names.insert(local_name.to_string(), origin_name.clone());
         }
     }
 
@@ -154,7 +154,7 @@ pub(super) fn register(
         && local_name != exported_name
         && !import_function_origin_names.contains_key(local_name)
     {
-        import_function_origin_names.insert(local_name.clone(), exported_name.clone());
+        import_function_origin_names.insert(local_name.to_string(), exported_name.to_string());
     }
 
     // Issue #901: companion to the HIR-side change at
@@ -181,8 +181,8 @@ pub(super) fn register(
     if matches!(spec, perry_hir::ImportSpecifier::Default { .. }) {
         let suffix = resolved_origin_name
             .clone()
-            .unwrap_or_else(|| exported_name.clone());
-        import_function_origin_names.insert(local_name.clone(), suffix);
+            .unwrap_or_else(|| exported_name.to_string());
+        import_function_origin_names.insert(local_name.to_string(), suffix);
     }
 
     // Imported variables (not functions) — ExternFuncRef-as-value
@@ -207,7 +207,7 @@ pub(super) fn register(
         .as_ref()
         .map(|n| (origin_path.clone(), n.clone()));
     let source_exports_object =
-        exported_var_names.contains(&(resolved_path_str.clone(), exported_name.clone()));
+        exported_var_names.contains(&(resolved_path_str.to_string(), exported_name.to_string()));
     if source_exports_object
         || exported_var_names.contains(&origin_key)
         || origin_key_under_origin_name
@@ -232,14 +232,14 @@ pub(super) fn register(
         // needs a distinct identifier), but exported names from
         // different source modules can and do.
         if local_name == exported_name {
-            imported_vars.insert(exported_name.clone());
+            imported_vars.insert(exported_name.to_string());
         } else {
-            imported_vars.insert(local_name.clone());
+            imported_vars.insert(local_name.to_string());
         }
 
         let origin_export_name = resolved_origin_name
             .clone()
-            .unwrap_or_else(|| exported_name.clone());
+            .unwrap_or_else(|| exported_name.to_string());
         if exported_append_names.contains(&(origin_path.clone(), origin_export_name.clone())) {
             imported_vars.insert(perry_codegen::imported_append_key(local_name));
         }
@@ -250,7 +250,7 @@ pub(super) fn register(
                 capability,
                 effective_prefix.clone(),
                 origin_export_name,
-                local_name.clone(),
+                local_name.to_string(),
             ));
         }
     }
@@ -290,7 +290,7 @@ pub(super) fn register(
             imported_classes.push(imported_class_from_hir(
                 class,
                 class_prefix.clone(),
-                Some(exported_name.clone()),
+                Some(exported_name.to_string()),
                 proven_this_methods_for_import(class, class_proven_this_methods),
                 proven_this_methods_for_import(class, class_proven_this_tower_methods),
             ));
@@ -299,7 +299,7 @@ pub(super) fn register(
             class,
             class_prefix,
             if *local_name != class.name {
-                Some(local_name.clone())
+                Some(local_name.to_string())
             } else {
                 None
             },
@@ -310,9 +310,9 @@ pub(super) fn register(
 
     // Imported param counts
     if let Some(&param_count) = exported_func_param_counts.get(&key) {
-        imported_param_counts.insert(exported_name.clone(), param_count);
+        imported_param_counts.insert(exported_name.to_string(), param_count);
         if local_name != exported_name {
-            imported_param_counts.insert(local_name.clone(), param_count);
+            imported_param_counts.insert(local_name.to_string(), param_count);
         }
     }
 
@@ -320,27 +320,27 @@ pub(super) fn register(
     // count so the cross-module call site can pack the
     // trailing args into a rest array.
     if exported_func_has_rest.get(&key).copied().unwrap_or(false) {
-        imported_has_rest.insert(exported_name.clone());
+        imported_has_rest.insert(exported_name.to_string());
         if local_name != exported_name {
-            imported_has_rest.insert(local_name.clone());
+            imported_has_rest.insert(local_name.to_string());
         }
     }
     if exported_func_synthetic_arguments.contains(&key) {
-        imported_synthetic_arguments.insert(exported_name.clone());
+        imported_synthetic_arguments.insert(exported_name.to_string());
         if local_name != exported_name {
-            imported_synthetic_arguments.insert(local_name.clone());
+            imported_synthetic_arguments.insert(local_name.to_string());
         }
     }
     if exported_func_rest_and_arguments.contains(&key) {
-        imported_rest_and_arguments.insert(exported_name.clone());
+        imported_rest_and_arguments.insert(exported_name.to_string());
         if local_name != exported_name {
-            imported_rest_and_arguments.insert(local_name.clone());
+            imported_rest_and_arguments.insert(local_name.to_string());
         }
     }
 
     // Imported return types
     if let Some(return_type) = exported_func_return_types.get(&key) {
-        imported_return_types.insert(local_name.clone(), return_type.clone());
+        imported_return_types.insert(local_name.to_string(), return_type.clone());
     }
 
     // #7170 R2: cross-module return-shape provenance. Resolve
@@ -355,9 +355,9 @@ pub(super) fn register(
     // shape, so a same-named local class is the same layout;
     // named user classes remain fail-closed in this increment.
     let return_shape_origin_name = resolved_origin_name
-        .as_ref()
+        .as_deref()
         .unwrap_or(exported_name)
-        .clone();
+        .to_string();
     let return_shape_key = (origin_path.clone(), return_shape_origin_name);
     if let Some(class) = exported_return_shapes.get(&return_shape_key).copied() {
         let imported_index = match imported_classes
@@ -382,8 +382,12 @@ pub(super) fn register(
             }
         };
         let imported = &mut imported_classes[imported_index];
-        if !imported.return_shape_imports.contains(local_name) {
-            imported.return_shape_imports.push(local_name.clone());
+        if !imported
+            .return_shape_imports
+            .iter()
+            .any(|n| n == local_name)
+        {
+            imported.return_shape_imports.push(local_name.to_string());
         }
     }
 

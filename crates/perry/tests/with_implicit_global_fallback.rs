@@ -15,6 +15,7 @@ fn with_implicit_read_falls_back_to_global() {
     let dir = tempfile::tempdir().expect("tempdir");
     let stdout = compile_and_run(
         dir.path(),
+        &[],
         r#"
 // Case 1: the with-env object OWNS the name, so `p1 = 'x1'` writes the object
 // and the sloppy-implicit fallback never fires. The bare `p1` read after the

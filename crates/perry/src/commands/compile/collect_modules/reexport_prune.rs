@@ -144,11 +144,13 @@ pub(super) fn import_demands(imports: &[Import]) -> Vec<(PathBuf, Demand)> {
         let Some(path) = &import.resolved_path else {
             continue;
         };
-        let mut demand = Demand::default();
-        // A dynamic import exposes the complete namespace, even when the
-        // same source also has a named static import. require interop and
-        // namespaces likewise cannot be narrowed to named imports.
-        demand.all = import.is_dynamic || import.is_dynamic_target || import.is_adopted_require;
+        let mut demand = Demand {
+            // A dynamic import exposes the complete namespace, even when the
+            // same source also has a named static import. require interop and
+            // namespaces likewise cannot be narrowed to named imports.
+            all: import.is_dynamic || import.is_dynamic_target || import.is_adopted_require,
+            ..Default::default()
+        };
         for spec in &import.specifiers {
             match spec {
                 ImportSpecifier::Named { imported, .. } => {

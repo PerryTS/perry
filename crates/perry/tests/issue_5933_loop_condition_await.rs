@@ -22,7 +22,7 @@
 
 #[path = "support/program.rs"]
 mod program;
-use program::compile_and_run_no_cache;
+use program::compile_and_run;
 
 /// The canonical async drain loop: the awaited assignment-in-condition must
 /// re-await every iteration (pre-fix: one shift, then an infinite or empty
@@ -30,8 +30,9 @@ use program::compile_and_run_no_cache;
 #[test]
 fn while_await_assignment_condition_drains() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 async function drain() {
   const q = [1, 2, 3];
@@ -53,8 +54,9 @@ drain().then((r) => console.log("drain:", r));
 #[test]
 fn while_await_condition_reevaluates() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 let n = 0;
 async function next(): Promise<boolean> {
@@ -80,8 +82,9 @@ run();
 #[test]
 fn do_while_await_condition_and_continue() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 let c = 0;
 async function cond(): Promise<boolean> {
@@ -106,8 +109,9 @@ run();
 #[test]
 fn for_await_condition() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 async function limit(i: number): Promise<boolean> {
   return i < 3;
@@ -131,8 +135,9 @@ run();
 #[test]
 fn for_await_update_with_continue() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 async function bump(i: number): Promise<number> {
   return i + 2;
@@ -157,8 +162,9 @@ run();
 #[test]
 fn generator_yield_in_while_condition() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 function* g() {
   let got: any;
@@ -183,8 +189,9 @@ console.log(JSON.stringify(it.next("stop")));
 #[test]
 fn while_logical_right_await_condition() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 let calls = 0;
 async function gate(): Promise<boolean> {
@@ -214,8 +221,9 @@ run(true);
 #[test]
 fn for_await_update_continue_inside_try_no_finally() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 async function bump(i: number): Promise<number> {
   return i + 1;

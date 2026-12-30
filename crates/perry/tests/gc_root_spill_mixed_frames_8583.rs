@@ -164,7 +164,7 @@ fn run_arms(binary: &std::path::Path, dir: &std::path::Path, label: &str) -> Str
             String::from_utf8_lossy(&run.stderr),
         );
         if verified {
-            gc_verify::assert_output_verified(&run, &arm_label);
+            gc_verify::assert_verified(&String::from_utf8_lossy(&run.stderr), &arm_label);
         }
         let stdout = String::from_utf8_lossy(&run.stdout).into_owned();
         match &first {

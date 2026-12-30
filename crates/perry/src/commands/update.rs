@@ -37,13 +37,10 @@ pub fn run(
     let status = if !args.force && !update_checker::is_cache_stale() {
         update_checker::check_cached_status()
     } else {
-        match update_checker::spawn_background_check() {
-            (handle, rx) => {
-                let _ = handle.join();
-                rx.recv()
-                    .unwrap_or(update_checker::UpdateStatus::CheckFailed)
-            }
-        }
+        let (handle, rx) = update_checker::spawn_background_check();
+        let _ = handle.join();
+        rx.recv()
+            .unwrap_or(update_checker::UpdateStatus::CheckFailed)
     };
 
     match status {
@@ -143,11 +140,11 @@ fn set_mode(raw: &str) -> Result<()> {
         anyhow::bail!("unknown update mode `{raw}`. Valid values: off, notify, prompt, auto.");
     }
 
-    crate::commands::publish::update_config_file(|config| {
+    crate::commands::saved_config::update_config_file(|config| {
         config.update.get_or_insert_with(Default::default).mode = Some(mode);
     })?;
 
-    let path = crate::commands::publish::config_path();
+    let path = crate::commands::saved_config::config_path();
     println!("Update mode set to \"{raw}\" ({}).", path.display());
     if mode == crate::update_policy::UpdateMode::Auto {
         // Say the limits up front rather than letting someone discover them

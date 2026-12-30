@@ -116,7 +116,7 @@ fn static_specifier(
 #[derive(Default)]
 struct BindingScan {
     counts: HashMap<ast::Id, usize>,
-    const_initializers: HashMap<ast::Id, Vec<Box<ast::Expr>>>,
+    const_initializers: HashMap<ast::Id, Vec<ast::Expr>>,
     modified: HashSet<ast::Id>,
 }
 
@@ -138,7 +138,7 @@ impl Visit for BindingScan {
                     self.const_initializers
                         .entry(binding.id.to_id())
                         .or_default()
-                        .push(initializer.clone());
+                        .push((**initializer).clone());
                 }
             }
         }
@@ -169,7 +169,7 @@ fn immutable_initializers(scan: &BindingScan) -> HashMap<ast::Id, &ast::Expr> {
                 && initializers.len() == 1
                 && !scan.modified.contains(name)
         })
-        .map(|(name, initializers)| (name.clone(), initializers[0].as_ref()))
+        .map(|(name, initializers)| (name.clone(), &initializers[0]))
         .collect()
 }
 

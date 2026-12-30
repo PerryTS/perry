@@ -36,6 +36,7 @@ fn write_end_callbacks_fire_in_flush_order_with_backpressure() {
     let dir = tempfile::tempdir().expect("tempdir");
     let stdout = compile_and_run(
         dir.path(),
+        &[],
         r#"
 const http = require('http');
 const server = http.createServer((req: any, res: any) => {
@@ -88,6 +89,7 @@ fn set_timeout_fires_timeout_event_and_destroy_tears_down() {
     let dir = tempfile::tempdir().expect("tempdir");
     let stdout = compile_and_run(
         dir.path(),
+        &[],
         r#"
 const http = require('http');
 const server = http.createServer(() => { /* never respond */ });

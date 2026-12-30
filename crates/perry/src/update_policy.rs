@@ -285,7 +285,7 @@ impl UpdatePolicy {
             structured_output,
         };
 
-        let config = crate::commands::publish::load_config()
+        let config = crate::commands::saved_config::load_config()
             .update
             .unwrap_or_default();
         // Held, not printed. Emitting here would write to stderr before the
@@ -634,7 +634,7 @@ fn remember_skipped_version(version: &str) {
     // Refuses to write when the config could not be read: `load_config` returns
     // defaults for a damaged file as well as an absent one, and writing those
     // back would destroy the user's license key and tokens.
-    match crate::commands::publish::update_config_file(|config| {
+    match crate::commands::saved_config::update_config_file(|config| {
         config
             .update
             .get_or_insert_with(Default::default)

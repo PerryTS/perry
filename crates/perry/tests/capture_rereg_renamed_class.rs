@@ -18,7 +18,7 @@
 
 #[path = "support/program.rs"]
 mod program;
-use program::compile_and_run_no_cache;
+use program::compile_and_run;
 
 /// Two arrow factories each declaring `class e` with their own captures:
 /// running factory B must not clobber factory A's capture snapshot (A's
@@ -26,8 +26,9 @@ use program::compile_and_run_no_cache;
 #[test]
 fn same_class_name_across_factories_keeps_snapshots_separate() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 const makeA = () => {
   const tagA = "alpha";
@@ -62,8 +63,9 @@ console.log("A2:", whoA());
 #[test]
 fn snapshot_refresh_covers_early_returns() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 function makeC(flag: boolean) {
   let n = 1;
@@ -91,8 +93,9 @@ console.log("C-late:", makeC(false)());
 #[test]
 fn mid_body_construct_sees_assignment_after_class_decl() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 function f() {
   let x = 1;
@@ -117,8 +120,9 @@ f();
 #[test]
 fn branch_assignment_refreshes_snapshot() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 function g(flag: boolean) {
   let cfg: any = null;
@@ -148,8 +152,9 @@ g(false);
 #[test]
 fn renamed_class_statics_dispatch_to_renamed_registrant() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 const mkA = () => {
   const tag = "alpha";

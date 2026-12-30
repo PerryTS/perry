@@ -272,7 +272,7 @@ fn run(bin: &Path, dir: &Path, env: &[(&str, &str)]) -> String {
     let out = cmd.output().expect("run compiled fixture");
     assert_success(&format!("compiled fixture {env:?}"), &out);
     if verified {
-        gc_verify::assert_output_verified(&out, &format!("{env:?}"));
+        gc_verify::assert_verified(&String::from_utf8_lossy(&out.stderr), &format!("{env:?}"));
     }
     if env.iter().any(|(key, _)| *key == "PERRY_GC_FORCE_EVACUATE") {
         let diagnostics = String::from_utf8_lossy(&out.stderr);

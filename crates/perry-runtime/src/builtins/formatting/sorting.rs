@@ -24,14 +24,14 @@ fn sorted_option(options: f64) -> Option<f64> {
 
 /// `options` as an inspection keeps them: with a comparison function they are
 /// a copy that holds it, so a hook that changes the program's object or
-/// `inspect.defaultOptions` does not change the order of the rest.
-pub(super) fn options_to_keep(sorted: Sorted, options: f64) -> f64 {
+/// `inspect.defaultOptions` does not change the order of the rest. `defaults`
+/// are those that gave `sorted`, or undefined.
+pub(super) fn options_to_keep(sorted: Sorted, options: f64, defaults: f64) -> f64 {
     if sorted != Sorted::ByFunction {
         return options;
     }
     let scope = RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
-    let defaults = crate::object::util_inspect_default_options_value();
     let compare = sorted_option(options.get_nanbox_f64()).or_else(|| sorted_option(defaults));
     let compare = compare.unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED));
     let compare = scope.root_nanbox_f64(compare);

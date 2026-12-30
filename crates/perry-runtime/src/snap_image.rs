@@ -8,15 +8,13 @@
 //! entry body runs. Without it the cut returns at once. No other binary
 //! reaches this code: the calls are emitted only for the knob.
 
-// The compiler includes this file through `#[path]`; each side uses part of it.
-#[allow(dead_code)]
-pub mod format;
-#[cfg(test)]
-mod format_read;
 #[cfg(test)]
 mod tests;
 
 use format::{Cell, Image, Stop, Val, Word};
+pub(crate) use perry_abi::snap_image as format;
+#[cfg(test)]
+use perry_abi::snap_image_read as format_read;
 use std::sync::atomic::{AtomicPtr, Ordering::Relaxed};
 
 // ELF linker-defined symbols. Off Linux no image is captured (`begin` and

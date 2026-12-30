@@ -55,17 +55,17 @@ pub(crate) fn describe(value: f64) -> Option<NativeInspect> {
     })
 }
 
-/// The transforms of another class keep their state in own properties.
+/// The transforms of another class keep their state in own properties. A getter
+/// of the program's in place of one does not run, and shows as undefined.
 fn own_fields(value: f64, names: &[&str], emit: &mut dyn FnMut(&str, f64)) {
     let scope = RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(value);
     for &name in names {
-        let key = scope.root_nanbox_f64(string(name));
-        // SAFETY: both are rooted.
-        let field = unsafe {
-            object::js_object_get_property_key(stream.get_nanbox_f64(), key.get_nanbox_f64())
-        };
-        emit(name, field);
+        let key = string(name);
+        emit(
+            name,
+            object::js_own_data_or_undefined(stream.get_nanbox_f64(), key),
+        );
     }
 }
 

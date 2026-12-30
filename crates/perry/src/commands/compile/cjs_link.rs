@@ -326,13 +326,7 @@ mod tests {
             let (wrapped, _) = super::super::cjs_wrap::wrap_commonjs_with_addon_paths(
                 source,
                 std::path::Path::new("/p/main.cjs"),
-                None,
-                false,
-                None,
-                None,
-                None,
-                false,
-                Default::default(),
+                crate::commands::compile::cjs_wrap::WrapOptions::default(),
                 &mut Vec::new(),
                 None,
             );

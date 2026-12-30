@@ -1,5 +1,6 @@
 //! Reader and dump of the image file (tests and tools).
-use super::format::*;
+use crate::snap_image::*;
+use alloc::{format, string::String, vec::Vec};
 
 struct Rd<'a>(&'a [u8], usize);
 
@@ -130,7 +131,7 @@ pub fn decode(b: &[u8]) -> Result<Image, String> {
 /// The summary the dump tools print: cells per type, bytes, words per class,
 /// stops, pending forms. Sorted, so two runs diff.
 pub fn dump(img: &Image) -> String {
-    use std::collections::BTreeMap;
+    use alloc::collections::BTreeMap;
     let mut by: BTreeMap<u8, (u64, u64)> = BTreeMap::new();
     for c in &img.cells {
         let e = by.entry(c.obj_type).or_default();
@@ -233,7 +234,6 @@ pub fn parse_claims_blob(b: &[u8]) -> Option<Vec<Vec<u8>>> {
 
 /// Whether `claims` (claimed since index `from` in some process) are exactly
 /// what this process has claimed since `from`, with the same indices.
-#[allow(dead_code)] // used by snap_image/tests.rs; the compiler's #[path] copy never calls it
 pub fn claims_replay_matches(from: u32, claims: &[Vec<u8>], now: &[(Vec<u8>, u32)]) -> bool {
     claims.len() == now.len()
         && claims

@@ -3,13 +3,15 @@
 
 use super::*;
 
+/// An enum by module and name, and its members.
+type EnumEntry = ((String, String), Vec<(String, perry_hir::EnumValue)>);
+
 pub(super) fn propagate_enum_reexports(
     ctx: &CompilationContext,
     exported_enums: &mut BTreeMap<(String, String), Vec<(String, perry_hir::EnumValue)>>,
 ) {
     loop {
-        let mut new_enum_entries: Vec<((String, String), Vec<(String, perry_hir::EnumValue)>)> =
-            Vec::new();
+        let mut new_enum_entries: Vec<EnumEntry> = Vec::new();
         for (path, hir_module) in &ctx.native_modules {
             let path_str = path.to_string_lossy().to_string();
             for export in &hir_module.exports {

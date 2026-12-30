@@ -403,7 +403,10 @@ fn cross_module_arrow_callback_dispatch_is_resolved_once_and_fails_closed() {
         String::from_utf8_lossy(&forced.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&forced.stdout), "1584\n32\n42\n");
-    gc_verify::assert_output_verified(&forced, "forced evacuation");
+    gc_verify::assert_verified(
+        &String::from_utf8_lossy(&forced.stderr),
+        "forced evacuation",
+    );
 }
 
 #[test]

@@ -15,6 +15,7 @@ use crate::array::subclass_elements::own_index_keys;
 
 mod array_buffer;
 mod boxed_primitives;
+mod error_stack;
 mod errors;
 #[cfg(test)]
 pub(crate) use boxed_primitives::test_boxed_primitive_allocation_count;
@@ -1458,9 +1459,20 @@ unsafe fn format_object_as_json(
             _ => crate::object::class_name_for_id(class_id).filter(|name| !name.is_empty()),
         }
     };
-    let error_headline = if crate::object::extends_builtin_error(crate::object::member_class_id(
-        (*obj_ptr).class_id,
-    )) {
+    let mut written_stack = None;
+    let member_class_id = crate::object::member_class_id((*obj_ptr).class_id);
+    let is_error = crate::object::extends_builtin_error(member_class_id);
+    let error_headline = if is_error
+        && !crate::error::has_captured_subclass_stack(obj_ptr as usize)
+        && crate::object::class_decl_prototype_object(member_class_id) as usize != obj_ptr as usize
+    {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let error = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(obj_ptr as i64));
+        let name = class_name.as_deref().unwrap_or("Error");
+        let stack = error_stack::written_stack(&error, name, depth);
+        obj_ptr = crate::value::js_nanbox_get_pointer(error.get_nanbox_f64()) as *const _;
+        Some(written_stack.insert(stack).text.clone())
+    } else if is_error {
         let (headline, refreshed_obj_ptr) = errors::format_error_subclass_headline(
             obj_ptr,
             crate::object::member_class_id((*obj_ptr).class_id),
@@ -1555,6 +1567,7 @@ unsafe fn format_object_as_json(
     // No user code runs while they are collected; a value's hook or getter can
     // then move the object or change its layout.
     let mut named_keys: Vec<(u32, String, bool)> = Vec::with_capacity(key_count);
+    let mut wrapped_keys: Vec<(u32, String)> = Vec::new();
     let mut string_parts: Vec<(String, String)> = Vec::with_capacity(key_count);
 
     for i in 0..key_count {
@@ -1591,10 +1604,13 @@ unsafe fn format_object_as_json(
             continue;
         }
 
-        // Error inspection consumes an own `name` into the headline. Node
-        // does not print it again as an enumerable body property unless
-        // showHidden asks for the complete reflective surface.
-        if error_headline.is_some() && !show_hidden && key_str == "name" {
+        // Node does not print what the headline of an Error holds again as a
+        // property, unless showHidden asks for the complete reflective surface.
+        let in_headline = match &written_stack {
+            Some(stack) => stack.hides(&key_str),
+            None => error_headline.is_some() && key_str == "name",
+        };
+        if in_headline && !show_hidden {
             continue;
         }
 
@@ -1623,6 +1639,13 @@ unsafe fn format_object_as_json(
             true
         };
         if !is_enumerable && !show_hidden {
+            if written_stack
+                .as_ref()
+                .is_some_and(|stack| !stack.is_tag_only)
+                && errors::WRAPPED.contains(&key_str.as_str())
+            {
+                wrapped_keys.push((i as u32, key_str));
+            }
             continue;
         }
 
@@ -1637,6 +1660,9 @@ unsafe fn format_object_as_json(
     let scope = crate::gc::RuntimeHandleScope::new();
     let obj = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(obj_ptr as i64));
     let addr = || crate::value::js_nanbox_get_pointer(obj.get_nanbox_f64()) as usize;
+    let lists_errors = written_stack
+        .as_ref()
+        .is_some_and(|stack| !stack.is_tag_only && error_stack::lists_errors(&obj));
 
     // Past the depth limit an object with an entry shows as its name alone; an
     // empty one prints as at any depth.
@@ -1655,6 +1681,9 @@ unsafe fn format_object_as_json(
             || has_other_key()
             || boxed_primitives::has_shown_symbol(&obj)
         {
+            if written_stack.is_some() {
+                circular::finish_without_reference();
+            }
             return special(match (class_name_ref, name_prefix.as_deref()) {
                 (Some(name), _) if error_headline.is_some() => format!("[{name}]"),
                 (None, Some(null_prototype)) if is_null_proto => null_prototype.to_string(),
@@ -1711,11 +1740,29 @@ unsafe fn format_object_as_json(
 
     parts.extend(symbol_entries(&obj, depth));
     parts.extend(proto_parts);
+    crate::cold_sort::sort_by_key(&mut wrapped_keys, |(_, key)| key == errors::WRAPPED[1]);
+    for (position, key) in wrapped_keys {
+        if key == errors::WRAPPED[1] && !lists_errors {
+            continue;
+        }
+        let shown = match crate::object::get_accessor_descriptor(addr(), &key) {
+            Some(accessor) => format_accessor_property(accessor, obj.get_nanbox_f64(), depth),
+            None => match own_key_value(addr() as *const _, position, &key) {
+                Some(value) => format_jsvalue_for_json(value, depth + 1),
+                None => continue,
+            },
+        };
+        parts.push(property_entry(&key, false, &shown));
+    }
 
     if parts.is_empty() {
+        if written_stack.is_some() {
+            circular::finish_without_reference();
+        }
         return empty_object();
     }
-    layout_object_parts(parts, boxed_base.as_deref(), name_prefix.as_deref(), depth)
+    let base = boxed_base.as_deref().or(error_headline.as_deref());
+    layout_object_parts(parts, base, name_prefix.as_deref(), depth)
 }
 
 /// The value of `obj`'s own data property `key`, last seen at `position` of its

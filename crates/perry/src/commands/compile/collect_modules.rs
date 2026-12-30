@@ -82,6 +82,7 @@ use native_addon::{
 };
 use parse_error::annotate_parse_error;
 pub(super) use source_prep::{PreparedSources, WalkSources};
+pub(crate) use walk::WalkMode;
 #[cfg(test)]
 pub(super) use walk::collect_modules;
 pub(super) use walk::collect_modules_with_sources;
@@ -202,18 +203,31 @@ pub(super) fn module_name(project_root: &Path, canonical: &Path) -> String {
         .into_owned()
 }
 
-fn collect_module_one(
-    entry_path: &PathBuf,
+/// A module file: the path the walk reached it by, and its canonical one.
+struct DiscoveredPath<'a> {
+    entry_path: &'a Path,
     canonical: PathBuf,
+}
+
+fn collect_module_one(
+    at: DiscoveredPath<'_>,
     ctx: &mut ModuleWalk<'_>,
     visited: &HashSet<PathBuf>,
-    format: OutputFormat,
-    target: Option<&str>,
-    progress: &VerboseProgress,
+    mode: WalkMode<'_>,
     parse_cache: Option<&mut ParseCache>,
     prefetch: Option<&source_prep::SourcePrefetch>,
     sources: &mut source_prep::WalkSources,
 ) -> Result<ModuleDiscovery> {
+    let DiscoveredPath {
+        entry_path,
+        canonical,
+    } = at;
+    let WalkMode {
+        format,
+        target,
+        progress,
+        ..
+    } = mode;
     let mut pending = Vec::new();
     ctx.view.note_demand(&canonical);
 
@@ -556,7 +570,7 @@ fn collect_module_one(
         stdlib_modules,
         loader_call_specifiers,
         debug_prefix_line_count,
-    } = prepared?;
+    } = *prepared?;
     if is_in_compiled_pkg && !ctx.view.is_aot_discovered(&canonical) {
         refuse_compile_package_native_addon(ctx, &canonical)?;
     }
@@ -717,10 +731,9 @@ fn collect_module_one(
         && !super::resolve::tsconfig_paths::use_define_for_class_fields(&canonical);
 
     // If type checking is enabled, resolve types from TypeScript before lowering
-    let resolved_types = if ctx.type_checker.is_some() {
+    let resolved_types = if let Some(client) = ctx.type_checker.as_mut() {
         let positions = crate::commands::typecheck::collect_untyped_positions(ast_module);
         if !positions.is_empty() {
-            let client = ctx.type_checker.as_mut().unwrap();
             match crate::commands::typecheck::resolve_types_for_file(
                 client,
                 &source_file_path,

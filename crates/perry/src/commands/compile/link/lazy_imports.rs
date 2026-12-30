@@ -285,11 +285,11 @@ pub(super) fn stub_object(names: &[String]) -> anyhow::Result<Vec<u8>> {
     const STB_GLOBAL_NOTYPE: u8 = 1 << 4;
     const STV_HIDDEN: u8 = 2;
     symbol(&mut out, 0, 0, 0, 0, 0);
-    for i in 0..n {
+    for (i, &name) in wrap_names.iter().enumerate() {
         let size = STUB.len() as u64;
         symbol(
             &mut out,
-            wrap_names[i],
+            name,
             STB_GLOBAL_FUNC,
             STV_HIDDEN,
             text(i) as u16,

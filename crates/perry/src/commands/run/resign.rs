@@ -14,7 +14,7 @@ use super::*;
 /// there is no future left to await.
 pub fn resign_for_development(
     app_dir: &Path,
-    config: &super::super::publish::PerryConfig,
+    config: &super::super::saved_config::PerryConfig,
     device_udid: &str,
     format: OutputFormat,
 ) -> Result<()> {
@@ -220,7 +220,7 @@ pub fn embed_profile_and_sign(
 /// bundle with install instructions instead of failing.
 pub fn try_sign_existing_dev_profile(
     app_dir: &Path,
-    config: &super::super::publish::PerryConfig,
+    config: &super::super::saved_config::PerryConfig,
     format: OutputFormat,
 ) -> Result<bool> {
     let team_id = match config.apple.as_ref().and_then(|a| a.team_id.clone()) {
@@ -322,7 +322,7 @@ pub fn find_system_dev_profile(bundle_id: &str, team_id: &str) -> Option<PathBuf
 /// Synchronous: every call below is a blocking request, so the caller needs no
 /// runtime to drive it.
 pub fn create_dev_profile_via_api(
-    config: &super::super::publish::PerryConfig,
+    config: &super::super::saved_config::PerryConfig,
     bundle_id: &str,
     _team_id: &str,
     device_udid: &str,
