@@ -1386,3 +1386,44 @@ fn direct_eval_runs_an_inline_source() {
     assert_eq!(run(source), 2.0);
     assert_eq!(run(num(5.0)), 5.0);
 }
+
+/// A call builds `arguments` only for a text that can read it, and binds the
+/// plain parameters and the `var`s at the birth of its scope.
+#[test]
+fn the_text_decides_what_a_call_sets_up() {
+    let prologue = |args: &[&str]| {
+        let owned: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        lookup_fn(prepare_function_args(&owned)).expect("prepared")
+    };
+    let plain = prologue(&["a", "b", "var c = a, a; return o.arguments + b"]);
+    assert!(!plain.prologue.reads_arguments);
+    assert!(!plain.prologue.may_eval);
+    assert_eq!(
+        plain.prologue.names.as_deref().unwrap(),
+        [
+            ("a".to_string(), Some(0)),
+            ("b".to_string(), Some(1)),
+            ("c".to_string(), None)
+        ]
+    );
+    let twice = prologue(&["a", "a", "return a"]);
+    assert_eq!(
+        twice.prologue.names.as_deref().unwrap(),
+        [("a".to_string(), Some(1))]
+    );
+    for text in [
+        "return arguments",
+        "return () => arguments",
+        "return { arguments }",
+        "arguments = 1",
+        "var { x = arguments } = {}",
+    ] {
+        let reads = prologue(&[text]);
+        assert!(reads.prologue.reads_arguments, "{text}");
+        assert!(!reads.prologue.may_eval, "{text}");
+    }
+    let eval = prologue(&["return (() => eval('arguments'))()"]);
+    assert!(eval.prologue.reads_arguments && eval.prologue.may_eval);
+    // A default runs code before later parameters are bound.
+    assert!(prologue(&["a = b", "b", ""]).prologue.names.is_none());
+}

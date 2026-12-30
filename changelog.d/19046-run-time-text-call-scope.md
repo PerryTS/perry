@@ -1,0 +1,1 @@
+- Functions made from run-time text (`new Function`, as fastify, ajv and find-my-way use) start faster: a call binds its parameters and `var`s in one step, builds `arguments` only for a text that can read it, and finds names in outer scopes with one look per scope.
