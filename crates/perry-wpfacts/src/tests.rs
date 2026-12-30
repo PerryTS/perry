@@ -83,6 +83,7 @@ mod buf_inherited;
 mod bufeq_pointsto;
 mod buffer_change_results;
 mod buffer_view_reads;
+mod builtin_call_values;
 mod builtin_ctor_call;
 mod builtin_fn_absent_member;
 mod builtin_fn_identity;

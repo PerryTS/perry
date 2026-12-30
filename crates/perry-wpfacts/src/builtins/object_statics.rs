@@ -252,6 +252,12 @@ pub(super) fn node(m: &mut Model, call: CallId, what: &'static str) -> NodeId {
 }
 
 #[track_caller]
+fn arg(m: &mut Model, call: CallId, i: usize) -> Option<NodeId> {
+    m.builtin_arg_at(call, i)
+}
+
+/// `arg`, or undefined for a call without that argument.
+#[track_caller]
 pub(super) fn arg_or_undef(m: &mut Model, call: CallId, i: usize) -> NodeId {
     if let Some(a) = arg(m, call, i) {
         return a;
@@ -396,9 +402,6 @@ fn define_value_call(m: &mut Model, call: CallId, o: NodeId, k: NodeId, desc: No
 /// call with a spread argument keeps the unknown-code model (its argument
 /// positions are not nodes of the call).
 pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId) -> bool {
-    if !m.calls[call as usize].spread.is_empty() {
-        return false;
-    }
     let ret = m.calls[call as usize].ret;
     match (ns, name) {
         (BuiltinNs::Object, "create") => {
