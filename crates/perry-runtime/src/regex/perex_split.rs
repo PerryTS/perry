@@ -119,7 +119,7 @@ fn forward_split(
     forward: &BoundProgram<GcProgram<'_>>,
     lim: usize,
     unicode: bool,
-    Limits { budget, memory }: Limits<'_>,
+    Limits { budget, memory }: Limits<'_, '_>,
 ) -> Result<f64, EngineError> {
     let mut output = List::new(scope)?;
     let mut units = Units::new(bound)?;

@@ -8,7 +8,7 @@
 
 use super::store::{self, Class, Entry};
 use super::*;
-use crate::timer::store::AsyncIds;
+use crate::async_hook_slots::AsyncResourceIds;
 use crate::timer::store::Due;
 
 pub(crate) const TEST_CALLBACK_TIMER_ID: i64 = i64::MIN + 101;
@@ -51,7 +51,7 @@ pub(crate) fn test_seed_timer_scanner_roots(
             f64::from_bits(crate::value::TAG_UNDEFINED),
             vec![arg],
             context.clone(),
-            AsyncIds {
+            AsyncResourceIds {
                 async_id: 0,
                 trigger_async_id: 0,
             },
@@ -68,7 +68,7 @@ pub(crate) fn test_seed_timer_scanner_roots(
             f64::from_bits(crate::value::TAG_UNDEFINED),
             Vec::new(),
             context.clone(),
-            AsyncIds {
+            AsyncResourceIds {
                 async_id: 0,
                 trigger_async_id: 0,
             },

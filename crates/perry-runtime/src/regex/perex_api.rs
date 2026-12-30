@@ -692,7 +692,7 @@ fn execute_rooted_output<P: OutputProjection>(
     input: &RuntimeHandle<'_>,
     output: ExecOutput,
     projection: P,
-    Limits { budget, memory }: Limits<'_>,
+    Limits { budget, memory }: Limits<'_, '_>,
     poll: &mut impl FnMut() -> Result<(), EngineError>,
     ExecState { reuse, legacy }: ExecState<'_>,
 ) -> Result<Option<ExecMatch>, EngineError> {
@@ -819,7 +819,7 @@ fn execute_rooted_output<P: OutputProjection>(
                 stateful,
                 mode,
             },
-            BuiltinLimits { budget, memory },
+            Limits { budget, memory },
             &mut captures,
             poll,
             legacy.map(|constructor| (constructor, input, receiver)),
@@ -890,12 +890,6 @@ fn execute_rooted_output<P: OutputProjection>(
     }))
 }
 
-/// The step budget and the memory the captures live in.
-pub(crate) struct BuiltinLimits<'a, 'mem> {
-    pub(crate) budget: &'a mut Budget,
-    pub(crate) memory: &'mem MemoryBudget,
-}
-
 /// Where the search starts and what it captures.
 pub(crate) struct BuiltinStart {
     pub(crate) last_index: f64,
@@ -923,7 +917,7 @@ pub(crate) fn search_builtin<'mem>(
     data: *const super::RegExpData,
     input: *const StringHeader,
     BuiltinStart { last_index, mode }: BuiltinStart,
-    BuiltinLimits { budget, memory }: BuiltinLimits<'_, 'mem>,
+    Limits { budget, memory }: Limits<'_, 'mem>,
     captures: &mut Option<host::Captures<'mem>>,
     poll: &mut impl FnMut() -> Result<(), EngineError>,
 ) -> Result<Option<(Span, Option<Position>)>, EngineError> {
@@ -948,7 +942,7 @@ pub(crate) fn search_builtin<'mem>(
             stateful,
             mode,
         },
-        BuiltinLimits { budget, memory },
+        Limits { budget, memory },
         captures,
         poll,
         None,
@@ -973,7 +967,7 @@ fn search_from<'mem>(
         stateful,
         mode,
     }: InPlaceStart,
-    BuiltinLimits { budget, memory }: BuiltinLimits<'_, 'mem>,
+    Limits { budget, memory }: Limits<'_, 'mem>,
     captures: &mut Option<host::Captures<'mem>>,
     poll: &mut impl FnMut() -> Result<(), EngineError>,
     legacy: Option<(&RuntimeHandle<'_>, &RuntimeHandle<'_>, &RuntimeHandle<'_>)>,

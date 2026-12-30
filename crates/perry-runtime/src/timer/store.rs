@@ -41,6 +41,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use crate::agent::{AgentId, PRIMARY_AGENT};
+use crate::async_hook_slots::AsyncResourceIds;
 use crate::promise::Promise;
 
 /// Which JS API produced an entry. The class decides which phase runs it and
@@ -135,12 +136,6 @@ pub(super) struct Due {
     pub(super) delay_ms: u64,
 }
 
-/// The ids of the resource of the timer.
-pub(super) struct AsyncIds {
-    pub(super) async_id: u64,
-    pub(super) trigger_async_id: u64,
-}
-
 impl Entry {
     /// A callback entry with everything but the scheduling fields filled in.
     pub(super) fn callback(
@@ -154,10 +149,10 @@ impl Entry {
         js_handle: f64,
         args: Vec<f64>,
         context: crate::async_context::AsyncContextSnapshot,
-        AsyncIds {
+        AsyncResourceIds {
             async_id,
             trigger_async_id,
-        }: AsyncIds,
+        }: AsyncResourceIds,
         scheduled: Option<super::ref_states::ScheduledTimerId>,
     ) -> Self {
         // SNAPK4 census: the entry names the init that queued it.

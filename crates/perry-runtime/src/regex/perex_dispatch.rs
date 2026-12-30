@@ -5,7 +5,6 @@ use super::perex_api as api;
 use super::perex_memory::MemoryBudget;
 use super::perex_runtime::{self as host, EngineError};
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
-use crate::regex::perex_api::BuiltinLimits;
 use crate::regex::perex_api::BuiltinStart;
 use crate::regex::perex_runtime::Limits;
 use crate::string::StringHeader;
@@ -170,7 +169,7 @@ pub(crate) fn execute_owned(
     receiver: &RuntimeHandle<'_>,
     input: &RuntimeHandle<'_>,
     materialize: bool,
-    Limits { budget, memory }: Limits<'_>,
+    Limits { budget, memory }: Limits<'_, '_>,
     poll: &mut impl FnMut() -> Result<(), EngineError>,
     reuse: Option<&api::Reuse<'_, '_>>,
     owner: Option<&RuntimeHandle<'_>>,
@@ -218,7 +217,7 @@ fn builtin(
     receiver: &RuntimeHandle<'_>,
     input: &RuntimeHandle<'_>,
     materialize: bool,
-    Limits { budget, memory }: Limits<'_>,
+    Limits { budget, memory }: Limits<'_, '_>,
     poll: &mut impl FnMut() -> Result<(), EngineError>,
     reuse: Option<&api::Reuse<'_, '_>>,
     owner: Option<&RuntimeHandle<'_>>,
@@ -496,7 +495,7 @@ pub(crate) fn test_builtin(
             last_index,
             mode: host::CaptureMode::Full,
         },
-        BuiltinLimits {
+        Limits {
             budget: &mut budget,
             memory: &memory,
         },

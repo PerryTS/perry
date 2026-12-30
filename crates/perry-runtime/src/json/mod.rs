@@ -81,11 +81,9 @@ pub use replacer::js_json_stringify_full;
 #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
 pub(crate) use replacer::js_json_stringify_with_replacer;
 pub(crate) use reviver::js_json_parse_with_reviver;
-/// #7448: exported so the cross-host UI crates can ASK the runtime whether an
-/// address is GC-tracked instead of each carrying its own bit-pattern guess.
-/// `perry-ui-android`'s copy tested for a positive IEEE-754 subnormal, which
-/// classifies every denormal `Number` as an untagged heap pointer — the exact
-/// predicate #7447 removed here after it SIGSEGV'd on `JSON.stringify(1e-317)`.
+/// Whether an address is GC-tracked, asked instead of guessed from its bits:
+/// a test for a positive IEEE-754 subnormal takes every denormal `Number`
+/// (`JSON.stringify(1e-317)`) for an untagged heap pointer.
 /// No bit test can decide this: a raw pointer and a positive subnormal occupy
 /// the same bit patterns by construction, so the answer has to come from
 /// allocation membership, which only the runtime can answer.

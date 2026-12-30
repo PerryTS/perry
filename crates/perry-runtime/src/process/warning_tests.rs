@@ -13,8 +13,10 @@ use std::cell::RefCell;
 
 use super::*;
 
-// `(name, code, detail, message, is_the_same_object)` for every warning the
-// registered listener received.
+/// `(name, code, detail, message, is_the_same_object)`.
+type Warning = (String, String, String, String, bool);
+
+// Every warning the registered listener received.
 thread_local! {
     static CAPTURED: RefCell<Vec<Warning>> =
         const { RefCell::new(Vec::new()) };
@@ -95,4 +97,3 @@ fn emit_warning_error_keeps_its_own_name_message_and_identity() {
     crate::os::test_clear_process_event_listeners();
     EXPECTED.with(|expected| expected.set(0));
 }
-type Warning = (String, String, String, String, bool);

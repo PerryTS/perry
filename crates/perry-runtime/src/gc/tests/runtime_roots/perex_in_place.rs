@@ -11,6 +11,7 @@ use super::perex_public::register_host_roots;
 use super::*;
 use crate::regex::perex_api::{self as api, ExecOutput};
 use crate::regex::perex_memory::MemoryBudget;
+use crate::regex::perex_runtime::Limits;
 use crate::string::StringHeader;
 use perex::Budget;
 
@@ -61,7 +62,7 @@ fn spans(
             last_index: crate::regex::get_last_index(api::regexp(receiver)),
             mode: crate::regex::perex_runtime::CaptureMode::All,
         },
-        api::BuiltinLimits {
+        Limits {
             budget: &mut budget,
             memory: &memory,
         },
@@ -352,7 +353,7 @@ fn perex_test_entry_holds_no_handle_and_reads_every_base_back_after_a_moving_pol
             last_index: crate::regex::get_last_index(api::regexp(&receiver)),
             mode: crate::regex::perex_runtime::CaptureMode::Full,
         },
-        api::BuiltinLimits {
+        Limits {
             budget: &mut budget,
             memory: &memory,
         },

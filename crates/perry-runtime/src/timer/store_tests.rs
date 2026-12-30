@@ -6,7 +6,7 @@
 //! empty store would satisfy most of the ordering assertions vacuously.
 
 use super::*;
-use crate::timer::store::AsyncIds;
+use crate::async_hook_slots::AsyncResourceIds;
 use crate::timer::store::Due;
 use std::time::Duration;
 
@@ -22,7 +22,7 @@ fn entry_at(id: i64, class: Class, base: Instant, delay_ms: u64) -> Entry {
         f64::from_bits(crate::value::TAG_UNDEFINED),
         Vec::new(),
         crate::async_context::AsyncContextSnapshot::default(),
-        AsyncIds {
+        AsyncResourceIds {
             async_id: 0,
             trigger_async_id: 0,
         },

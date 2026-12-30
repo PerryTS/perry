@@ -24,7 +24,6 @@
 mod async_lifecycle;
 mod mock;
 mod phases;
-use crate::timer::store::AsyncIds;
 use crate::timer::store::Due;
 pub use phases::timers_phase_has_run;
 mod store;
@@ -966,10 +965,7 @@ fn schedule_real_callback_timer(
         js_handle_value,
         crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&arg_handles),
         context,
-        AsyncIds {
-            async_id: ids.async_id,
-            trigger_async_id: ids.trigger_async_id,
-        },
+        ids,
         Some(scheduled),
     );
     entry.job_receiver = matches!(receiver, Receiver::Job);

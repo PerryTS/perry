@@ -184,7 +184,7 @@ pub(super) fn replace(
         replacement,
         template,
     }: Replacement<'_>,
-    Limits { budget, memory }: Limits<'_>,
+    Limits { budget, memory }: Limits<'_, '_>,
 ) -> Result<f64, EngineError> {
     #[cfg(test)]
     DIRECT_REPLACES.with(|n| n.set(n.get() + 1));

@@ -495,9 +495,9 @@ fn take_captures<'mem>(
 }
 
 /// The step budget and the memory of a search.
-pub(crate) struct Limits<'a> {
+pub(crate) struct Limits<'a, 'mem> {
     pub(crate) budget: &'a mut Budget,
-    pub(crate) memory: &'a MemoryBudget,
+    pub(crate) memory: &'mem MemoryBudget,
 }
 
 /// The step budget, the memory and the poll distance of a search.
