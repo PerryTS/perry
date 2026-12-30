@@ -1,0 +1,1 @@
+- Fixed: an import could read a different variable that has the same name as the export.
