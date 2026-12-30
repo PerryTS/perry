@@ -956,7 +956,7 @@ pub(crate) unsafe fn array_gc_header(arr: *const ArrayHeader) -> Option<*mut cra
 }
 
 #[inline]
-pub(super) unsafe fn array_has_raw_f64_layout_flag(arr: *const ArrayHeader) -> bool {
+pub(crate) unsafe fn array_has_raw_f64_layout_flag(arr: *const ArrayHeader) -> bool {
     array_gc_header(arr)
         .is_some_and(|header| (*header)._reserved & crate::gc::GC_ARRAY_RAW_F64_LAYOUT != 0)
 }

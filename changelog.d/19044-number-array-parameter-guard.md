@@ -1,0 +1,1 @@
+- A function with a `number[]` parameter no longer tests every element on each call when the header of the array is marked as dense numbers. Calls with such long arrays cost the same as calls with short ones. An array from `new Array(n)` that a loop filled has no such mark and is still tested element by element.
