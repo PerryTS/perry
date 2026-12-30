@@ -324,3 +324,85 @@ fn a_plain_answer_stays_on_its_object() {
     .join()
     .unwrap();
 }
+
+thread_local! {
+    static DUMPED_IN_END: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+/// Sends its whole answer with `write`, which leaves `end` nothing to send.
+unsafe extern "C" fn answer_early(
+    _: *const RawClosureHeader,
+    _: JsThis,
+    request: f64,
+    response: f64,
+) -> f64 {
+    use crate::server::response_methods;
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let request = scope.root_nanbox(request);
+        let response = scope.root_nanbox(response);
+        let handle = || (response.get().to_bits() & crate::server::types::PTR_MASK) as i64;
+        let headers =
+            scope.root_nanbox(boxed(perry_runtime::object::js_object_alloc_plain(1) as i64));
+        net::own_set(headers.get(), "Content-Length", 2.0);
+        response_methods::write_head(handle(), &[200.0, headers.get()]);
+        let text = perry_ffi::alloc_string("ok");
+        let text = f64::from_bits(JsValue::from_string_ptr(text.as_raw()).bits());
+        response_methods::write(handle(), &[text]);
+        response_methods::end(handle(), &[undefined()]);
+        let dumped = perry_ffi::runtime_get(request.get(), b"_dumped").to_bits();
+        DUMPED_IN_END.with(|seen| seen.set(Some(dumped)));
+        undefined()
+    }
+}
+
+/// `'finish'` dumps a request nobody reads, so it never comes inside `end()`:
+/// the handler may attach its reader behind that call.
+#[test]
+fn an_end_with_nothing_to_send_finishes_after_the_handler() {
+    std::thread::spawn(|| {
+        crate::test_runtime::install();
+        let agent = perry_runtime::agent::enter_worker_agent();
+        crate::server::ensure_gc_scanner_registered();
+        let scope = TransientRootScope::enter();
+        let info = perry_ffi::js_function_info!(answer_early, 2; with_flags(perry_ffi::FN_BUILTIN));
+        let callback = scope.root_addr(perry_ffi::alloc_closure(info, 0) as i64);
+        let server = scope.root_addr(crate::server::http_server::js_node_http_create_server(
+            callback.get(),
+        ));
+        let call = |name: &'static [u8], args: &[f64]| unsafe {
+            perry_ffi::runtime_call(boxed(server.get()), name, args)
+        };
+        let host = perry_ffi::alloc_string("127.0.0.1").as_raw();
+        call(
+            b"listen",
+            &[0.0, f64::from_bits(JsValue::from_string_ptr(host).bits())],
+        );
+        turn_until(|| net::server_link(boxed(server.get())).is_ok_and(net::is_listening));
+        let port = net::own_get(call(b"address", &[]), "port");
+        let port = JsValue::from_bits(port.to_bits()).to_number() as u16;
+        let peer = std::thread::spawn(move || {
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            stream
+                .write_all(b"POST / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 3\r\n\r\nabc")
+                .unwrap();
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).unwrap();
+            answer
+        });
+        turn_until(|| peer.is_finished());
+        let answer = peer.join().unwrap();
+        assert!(answer.ends_with("\r\n\r\nok"), "{answer}");
+        assert_eq!(
+            DUMPED_IN_END.with(Cell::get),
+            Some(JsValue::from_bool(false).bits())
+        );
+        call(b"close", &[]);
+        perry_runtime::agent::retire_agent(agent);
+    })
+    .join()
+    .unwrap();
+}

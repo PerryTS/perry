@@ -53,7 +53,7 @@ mod body_delivery;
 mod writes;
 use body_delivery::{INCOMING_KEY, release_input, set_reading, settle_input, settle_turn};
 pub(crate) use body_delivery::{flush_bodies, flush_body_of, resume_body};
-use writes::{write_raw, write_raw_notified, write_two, write_two_notified};
+use writes::{call_on_next_tick, write_raw, write_raw_notified, write_two, write_two_notified};
 
 #[cfg(test)]
 #[path = "body_feed_tests.rs"]
@@ -1732,7 +1732,17 @@ pub(crate) fn finish_body_notified(
     let Some(Some((out, framing))) = framed else {
         return false;
     };
-    let armed = write_raw_notified(conn_id, &out, notify);
+    let nothing_to_wait_for =
+        out.is_empty() && conn_id.is_current() && !net::writes_ahead(conn_id.value());
+    let armed = match notify {
+        // node's `end()`: `process.nextTick(finishCallback)`. The program still
+        // has its turn: a reader it attaches now keeps the request's body.
+        Some(notify) if nothing_to_wait_for => {
+            call_on_next_tick(notify());
+            true
+        }
+        notify => write_raw_notified(conn_id, &out, notify),
+    };
     complete_response(conn_id, seq, framing);
     armed
 }
