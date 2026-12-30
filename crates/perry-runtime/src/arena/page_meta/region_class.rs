@@ -39,6 +39,25 @@ pub(crate) fn classify_heap_space_in_range(addr: usize) -> Option<(HeapSpace, us
     }
 }
 
+/// The base of [`classify_heap_space_in_range`] alone. `is_some()` is the page
+/// proof (`classify_heap_generation(addr) != Unknown`); a caller that does not
+/// need the generation asks here, because on the page heap the generation is a
+/// second lookup, in the page's mark and age bits.
+#[inline(always)]
+pub(crate) fn heap_range_base(addr: usize) -> Option<usize> {
+    if let Some(base) = crate::arena::region::reservation::owned_base(addr) {
+        return Some(base);
+    }
+    #[cfg(all(target_os = "linux", not(test)))]
+    {
+        None
+    }
+    #[cfg(any(not(target_os = "linux"), test))]
+    {
+        legacy_classify_heap_space_in_range(addr).map(|(_, base, _)| base)
+    }
+}
+
 /// The owner of an address's arena region, answered by region metadata only;
 /// no header or payload is read. Linux consults the reservation descriptor;
 /// other platforms (and synthetic test ranges) consult this thread's page map,

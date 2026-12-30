@@ -464,12 +464,18 @@ pub(crate) unsafe fn try_read_tracked_arena_header_of_type(
     }
     let header_addr = addr.checked_sub(GC_HEADER_SIZE)?;
     let (_, base, bitmap) = crate::arena::classify_heap_space_in_range(addr)?;
-    if !crate::arena::arena_header_is_object_start(header_addr, base, bitmap) {
+    if header_addr < base || header_addr % std::mem::align_of::<GcHeader>() != 0 {
         return None;
     }
     let header = std::ptr::NonNull::new(header_addr as *mut GcHeader)?;
     let h = header.as_ref();
-    (h.obj_type == kind && h.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0).then_some(header)
+    // The range proof makes these bytes readable. Another kind is the common
+    // answer (a property read asks for a Map and a Set), and only a match needs
+    // the proof that a cell starts here.
+    (h.obj_type == kind
+        && h.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
+        && crate::arena::arena_header_is_object_start(header_addr, base, bitmap))
+    .then_some(header)
 }
 
 // Test-only count of tracked-resolver probes, so a fast path can pin that
@@ -695,7 +701,7 @@ unsafe fn tracked_gc_header_admitting(
     TRACKED_HEADER_PROBES.with(|probes| probes.set(probes.get() + 1));
     let Some((header_addr, storage)) = classify_tracked_gc_header_with(
         addr,
-        |candidate| crate::arena::classify_heap_space_in_range(candidate).map(|(_, base, _)| base),
+        crate::arena::heap_range_base,
         crate::gc::gc_malloc_header_is_tracked,
     ) else {
         // Outside every allocator: an immutable image string, or a cell of the
@@ -1082,10 +1088,10 @@ pub(crate) unsafe fn try_read_string_header<'a>(
     // boundary. Image admission already checks its complete section extent;
     // malloc admission is exact and its size is allocator-authored.
     let arena_base = if gc.as_ref().gc_flags & crate::gc::GC_FLAG_ARENA != 0 {
-        let (_, base, _) = crate::arena::classify_heap_space_in_range(ptr as usize)?;
+        let base = crate::arena::heap_range_base(ptr as usize)?;
         let last =
             (ptr as usize).checked_add(std::mem::size_of::<crate::string::StringHeader>() - 1)?;
-        if crate::arena::classify_heap_space_in_range(last).map(|(_, base, _)| base) != Some(base) {
+        if crate::arena::heap_range_base(last) != Some(base) {
             return None;
         }
         Some(base)
@@ -1102,7 +1108,7 @@ pub(crate) unsafe fn try_read_string_header<'a>(
             .checked_add(std::mem::size_of::<crate::string::StringHeader>())?
             .checked_add(string.capacity as usize)?
             .checked_sub(1)?;
-        if crate::arena::classify_heap_space_in_range(last).map(|(_, base, _)| base) != Some(base) {
+        if crate::arena::heap_range_base(last) != Some(base) {
             return None;
         }
     }

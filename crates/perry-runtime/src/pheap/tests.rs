@@ -1654,3 +1654,25 @@ fn compiled_code_is_given_this_threads_states() {
     });
     assert_ne!(there.join().unwrap(), here as usize);
 }
+
+/// `heap_range_base` answers the page proof without a cell's bits: the same
+/// answer as the classification with the generation, at every address of a
+/// page with cells, of a large run and at their edges.
+#[test]
+fn the_page_proof_without_a_generation_is_the_same_proof() {
+    use crate::arena::{classify_heap_space_in_range, heap_range_base};
+    let small = young(64, false);
+    let large = young(3 * PAGE, false);
+    let (page, run) = (small & !(PAGE - 1), large & !(PAGE - 1));
+    let mut inside = 0;
+    for a in (page - 8..page + PAGE + 8)
+        .step_by(8)
+        .chain((run..run + 4 * PAGE).step_by(8))
+    {
+        let base = classify_heap_space_in_range(a).map(|(_, base, _)| base);
+        assert_eq!(heap_range_base(a), base, "{a:#x}");
+        inside += usize::from(base.is_some());
+    }
+    assert!(inside > PAGE / 8 && heap_range_base(small + 8).is_some());
+    assert_eq!(heap_range_base(page), None);
+}

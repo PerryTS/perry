@@ -238,10 +238,7 @@ fn array_length_fast_lane(arr: *const ArrayHeader) -> Option<u32> {
     if raw >= crate::gc::GC_HEADER_SIZE
         && raw % std::mem::align_of::<crate::gc::GcHeader>() == 0
         && crate::value::addr_class::is_plausible_heap_addr(raw)
-        && !matches!(
-            crate::arena::classify_heap_generation(raw),
-            crate::arena::HeapGeneration::Unknown
-        )
+        && crate::arena::heap_range_base(raw).is_some()
     {
         // SAFETY: owned arena page, header-aligned; the header word
         // precedes every arena block.
@@ -1177,10 +1174,7 @@ pub(crate) unsafe fn try_strict_dense_number_store(
         if target < crate::gc::GC_HEADER_SIZE
             || !target.is_multiple_of(std::mem::align_of::<crate::gc::GcHeader>())
             || !crate::value::addr_class::is_plausible_heap_addr(target)
-            || matches!(
-                crate::arena::classify_heap_generation(target),
-                crate::arena::HeapGeneration::Unknown
-            )
+            || crate::arena::heap_range_base(target).is_none()
         {
             return None;
         }

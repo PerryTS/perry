@@ -489,7 +489,7 @@ unsafe fn prove_no_then(value: f64) -> Outcome {
     }
     // Inside a registered arena page ⇒ the `GcHeader` back-read below is real.
     // Also excludes every malloc-backed exotic and every small-id band.
-    if crate::arena::classify_heap_generation(addr) == crate::arena::HeapGeneration::Unknown {
+    if crate::arena::heap_range_base(addr).is_none() {
         return Outcome::NotArena;
     }
     let Some(gc) = crate::value::addr_class::try_read_gc_header(addr) else {

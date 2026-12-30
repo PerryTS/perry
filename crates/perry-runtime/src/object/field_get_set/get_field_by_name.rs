@@ -744,8 +744,7 @@ fn get_field_by_name_past_data_probe(
                         & crate::gc::GC_FLAG_ARENA
                         != 0
                 } else {
-                    crate::arena::classify_heap_generation(raw)
-                        != crate::arena::HeapGeneration::Unknown
+                    crate::arena::heap_range_base(raw).is_some()
                 }
             {
                 let gc_hdr =
