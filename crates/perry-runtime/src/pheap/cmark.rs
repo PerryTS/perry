@@ -54,7 +54,13 @@ use super::{Heap, Mode, heap};
 
 /// THE COMPILE WORD. False: no `fmark` row (the three-row page geometry) and
 /// every hook below is dead code. The run-time word is `PHEAP_CMARK=1`.
-pub const BUILT: bool = true;
+///
+/// Not on wasm32. The marker reads a cell by its eight-byte words and takes the low
+/// 48 bits of each for one address ([`word_addr`]); there such a word can hold two
+/// machine pointers, and the cell the second one names would be missed. The points
+/// are not the reason: a start and an end are collections, which run at compiled
+/// points (`scan::compiled_points_only`), and a slice reads no stack.
+pub const BUILT: bool = cfg!(not(target_arch = "wasm32"));
 
 /// A value word's address part (the tag bits are dropped without a decode,
 /// as `gc::pheap_cycle::young_after` does).

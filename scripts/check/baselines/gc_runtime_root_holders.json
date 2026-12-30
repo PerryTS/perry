@@ -2187,7 +2187,7 @@
           "crates/perry-runtime/src/gc/mod.rs": "b526f384997956a0c4ec4539d70c72df3f21569586b676a5d7a0c5802eb97e03",
           "crates/perry-runtime/src/gc/minor_in_cycle.rs": "d40fc4168936cd630ca0048e090451277908d1a6ded22d9238d849b717684eb5",
           "crates/perry-runtime/src/gc/pheap_cycle.rs": "1cab647046c75c8b744f9079390df4beda3725a68e62f630d84dea29c127bfee",
-          "crates/perry-runtime/src/pheap/cmark.rs": "709033b26aee8e2f21ed0dc7128cecbc12bc7b62c64cce4da80cb01ca3f81016"
+          "crates/perry-runtime/src/pheap/cmark.rs": "c52e623539725140d9716250036953e8f5ade90cacd74e0ce78efb394e303ed1"
         }
       }
     },
@@ -2304,12 +2304,6 @@
       "name": "TEST_SABOTAGE",
       "verdict": "test_only",
       "why": "Test fixture for alloc_sample.rs recording test sabotage. No production storage."
-    },
-    {
-      "file": "crates/perry-runtime/src/arena/allocators.rs",
-      "name": "YOUNG_LARGE_BIRTH_COLOUR_SABOTAGED",
-      "verdict": "not_a_gc_pointer",
-      "why": "Boolean state flag for young large birth colour sabotaged. The type cannot encode an address."
     },
     {
       "file": "crates/perry-runtime/src/arena/walk.rs",
