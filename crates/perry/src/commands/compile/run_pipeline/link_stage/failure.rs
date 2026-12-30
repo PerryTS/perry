@@ -2,16 +2,25 @@
 //! empty init stubs `PERRY_ALLOW_PARTIAL_CODEGEN=1` links instead.
 
 use super::super::*;
+use super::{LinkObjects, TailContext};
 
 pub(super) fn link_empty_stubs(
-    ctx: &CompilationContext,
-    failed_modules: &Vec<String>,
-    obj_cleanup_paths: &mut Vec<PathBuf>,
-    obj_fingerprints: &mut Vec<Option<String>>,
-    obj_paths: &mut Vec<PathBuf>,
-    object_output_dir: &PathBuf,
-    target: &Option<String>,
+    cx: &TailContext<'_>,
+    failed_modules: &[String],
+    objects: &mut LinkObjects,
 ) -> Result<()> {
+    let TailContext {
+        ctx,
+        object_output_dir,
+        target,
+        ..
+    } = *cx;
+    let LinkObjects {
+        cleanup_paths: obj_cleanup_paths,
+        fingerprints: obj_fingerprints,
+        paths: obj_paths,
+    } = objects;
+
     if !failed_modules.is_empty() {
         // The loud failure summary + abort already ran earlier (right
         // after the parallel compile loop). #3527: reaching this block
@@ -118,9 +127,9 @@ pub(super) fn link_empty_stubs(
 pub(super) fn summarize(
     args: &CompileArgs,
     ctx: &CompilationContext,
-    entry_path: &PathBuf,
-    failed_modules: &Vec<String>,
-    object_output_dir: &PathBuf,
+    entry_path: &Path,
+    failed_modules: &[String],
+    object_output_dir: &Path,
     object_staging: &Option<super::super::super::object_staging::StagingDir>,
     use_color: bool,
 ) -> Result<()> {

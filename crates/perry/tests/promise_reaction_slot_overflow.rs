@@ -27,7 +27,7 @@
 
 #[path = "support/program.rs"]
 mod program;
-use program::compile_and_run_no_cache;
+use program::compile_and_run;
 
 /// A user `.then` attached BEFORE Promise.all on the same pending promise:
 /// both reactions must fire. Pre-fix the combinator's forwarder overwrote the
@@ -35,8 +35,9 @@ use program::compile_and_run_no_cache;
 #[test]
 fn then_plus_promise_all_on_shared_pending_promise() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 let resolveP: any;
 const p = new Promise((r) => { resolveP = r; });
@@ -58,8 +59,9 @@ resolveP(1);
 #[test]
 fn two_combinators_on_shared_pending_promise() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 let resolveQ: any;
 const q = new Promise((r) => { resolveQ = r; });
@@ -81,8 +83,9 @@ resolveQ(2);
 #[test]
 fn then_plus_finally_on_pending_promise() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 let resolveR: any;
 const r = new Promise((res) => { resolveR = res; });
@@ -104,8 +107,9 @@ resolveR(3);
 #[test]
 fn two_finallys_on_pending_promise() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 let resolveS: any;
 const s = new Promise((res) => { resolveS = res; });
@@ -129,8 +133,9 @@ resolveS(4);
 #[test]
 fn catch_plus_finally_on_pending_rejection() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 let rejectU: any;
 const u = new Promise((_res, rej) => { rejectU = rej; });
@@ -151,8 +156,9 @@ rejectU("boom");
 #[test]
 fn two_finallys_on_settled_promise() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 const t = Promise.resolve(7);
 t.finally(() => console.log("g1"));
@@ -175,8 +181,9 @@ t.then((v) => console.log("then:", v));
 #[test]
 fn degenerate_then_chain_survives_combinator() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 let resolveP: any;
 const p = new Promise((r) => { resolveP = r; });
@@ -198,8 +205,9 @@ resolveP(9);
 #[test]
 fn promise_all_before_degenerate_then_keeps_registration_order() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 let resolveP: any;
 const p = new Promise((r) => { resolveP = r; });

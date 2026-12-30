@@ -22,10 +22,10 @@ pub(super) fn configure(
     // Every field is written: `perry dev` compiles again in this process.
     perry_hir::compile_settings::set(perry_hir::compile_settings::Settings {
         debug_symbols: args.debug_symbols,
-        opt_report: args.opt_report.is_some() || args.emit_types.is_some(),
-        function_source_header: args.function_source.as_deref() == Some("header"),
-        allow_computed_proto_writes: args.allow_computed_proto_writes,
-        allow_computed_builtin_writes: args.allow_computed_builtin_writes,
+        opt_report: args.compiler.opt_report.is_some() || args.compiler.emit_types.is_some(),
+        function_source_header: args.speed.function_source.as_deref() == Some("header"),
+        allow_computed_proto_writes: args.checks.allow_computed_proto_writes,
+        allow_computed_builtin_writes: args.checks.allow_computed_builtin_writes,
         ..Default::default()
     });
     super::super::program_facts::configure(args)?;
@@ -61,7 +61,7 @@ pub(super) fn configure(
     // ever sees the concrete `linux-musl` triple family.
     super::super::native_class_ids::request(args)?;
     super::super::layout_bands::request(args)?;
-    if args.native_browser_code_type.is_some() {
+    if args.native_host.native_browser_code_type.is_some() {
         anyhow::ensure!(
             cfg!(feature = "native-frontend-host"),
             "--native-browser-code-type requires native-frontend-host"
@@ -71,16 +71,16 @@ pub(super) fn configure(
             "Browser eval V2 requires library output"
         );
     }
-    if args.native_worker_image {
+    if args.native_host.native_worker_image {
         anyhow::ensure!(
             matches!(
-                args.native_browser_code_type,
+                args.native_host.native_browser_code_type,
                 Some(NativeBrowserCodeType::Script)
             ),
             "--native-worker-image requires --native-browser-code-type script"
         );
         anyhow::ensure!(
-            args.native_dynamic_layouts,
+            args.native_host.native_dynamic_layouts,
             "--native-worker-image requires --native-dynamic-layouts (a worker shares its agent's layout plan)"
         );
     }
@@ -126,9 +126,9 @@ pub(super) fn configure(
     // Function layout (`perry_codegen::function_order`): a recording build or
     // a recorded order, program-wide like the Worker flag. Set before module
     // codegen; the object-cache key and the link read it back.
-    let function_layout = if args.record_function_order {
+    let function_layout = if args.speed.record_function_order {
         perry_codegen::FunctionLayout::Record
-    } else if let Some(path) = &args.function_order {
+    } else if let Some(path) = &args.speed.function_order {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("reading --function-order {}", path.display()))?;
         perry_codegen::FunctionLayout::Order(std::sync::Arc::new(
@@ -144,7 +144,7 @@ pub(super) fn configure(
     // full DWARF — reuse the lighter `PERRY_KEEP_SYMBOLS` strip-skip knob
     // rather than `--debug-symbols`, so asking for a size report doesn't
     // also pay for `-g` debug info it has no use for.
-    if args.report_size && std::env::var_os("PERRY_KEEP_SYMBOLS").is_none() {
+    if args.speed.report_size && std::env::var_os("PERRY_KEEP_SYMBOLS").is_none() {
         unsafe { std::env::set_var("PERRY_KEEP_SYMBOLS", "1") };
     }
 
@@ -164,6 +164,7 @@ pub(super) fn configure(
     // `--focus NAME` alone implies `hir` — asking to focus something with no
     // stage selected obviously means "show me that function's HIR".
     let trace_stages: std::collections::HashSet<String> = args
+        .compiler
         .trace
         .as_deref()
         .map(|s| {
@@ -176,8 +177,8 @@ pub(super) fn configure(
     let trace_all = trace_stages.contains("all");
     let trace_hir = trace_all
         || trace_stages.contains("hir")
-        || args.print_hir
-        || (trace_stages.is_empty() && args.focus.is_some());
+        || args.compiler.print_hir
+        || (trace_stages.is_empty() && args.compiler.focus.is_some());
     let trace_llvm = trace_all || trace_stages.contains("llvm");
     if trace_llvm {
         // Land .ll files in a predictable per-build directory so the user
@@ -213,7 +214,7 @@ pub(super) fn configure(
     // `--opt-report` and `--emit-types` need codegen to run: a cached object
     // skips `compile_module`, which records the entries. They change no emitted
     // byte, so they are not part of the object-cache key.
-    if args.opt_report.is_some() || args.emit_types.is_some() {
+    if args.compiler.opt_report.is_some() || args.compiler.emit_types.is_some() {
         unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
     }
 
@@ -225,7 +226,7 @@ pub(super) fn configure(
     // `PERRY_STATEPOINT_REPORT` is written here and read by the rayon module
     // workers; it is NOT a user-facing knob. The flag is the single entry point: an env
     // spelling would be a GC env knob with no CI arm (CLAUDE.md's kill policy).
-    let statepoint_report_format = args.statepoint_report;
+    let statepoint_report_format = args.compiler.statepoint_report;
     // Written unconditionally — set when the flag is present, REMOVED when it is
     // not. Two reasons, both found in review of #7322:
     //
@@ -260,7 +261,7 @@ pub(super) fn configure(
         _source_remap,
         _unit_objects,
         trace_hir,
-        opt_report_format: args.opt_report,
+        opt_report_format: args.compiler.opt_report,
         statepoint_report_format,
     })
 }

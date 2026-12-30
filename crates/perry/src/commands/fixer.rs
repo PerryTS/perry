@@ -17,10 +17,6 @@ pub struct FixableIssue {
     pub span: Span,
     /// Type of issue
     pub kind: FixableKind,
-    /// Original source text
-    // #854: captured for diagnostics/preview; not read on the current path.
-    #[allow(dead_code)]
-    pub original: String,
     /// Suggested replacement
     pub replacement: String,
     /// Confidence level for auto-applying
@@ -39,16 +35,12 @@ pub enum FixableKind {
 }
 
 /// Confidence level for fixes
-// #854: `Low` is part of the confidence scale but not yet emitted by any rule.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Confidence {
     /// Safe to apply automatically
     High,
     /// Apply with --fix, show with --fix-dry-run
     Medium,
-    /// Only show as suggestion, never auto-apply
-    Low,
 }
 
 /// Analyzer that finds fixable issues in source code
@@ -396,7 +388,6 @@ impl Fixer {
             TsType::TsKeywordType(kw) if kw.kind == TsKeywordTypeKind::TsAnyKeyword => {
                 // Found an `any` type!
                 let span = Span::new(self.file_id, kw.span.lo.0, kw.span.hi.0);
-                let original = self.get_source_text(&span);
 
                 // Try to infer type from usage
                 let inferred = var_name
@@ -409,7 +400,6 @@ impl Fixer {
                 self.issues.push(FixableIssue {
                     span,
                     kind: FixableKind::AnyType,
-                    original,
                     replacement: replacement.clone(),
                     confidence: if has_inferred {
                         Confidence::Medium
@@ -474,13 +464,11 @@ impl Fixer {
             Expr::Tpl(tpl) => {
                 // Found a template literal - create fix
                 let span = Span::new(self.file_id, tpl.span.lo.0, tpl.span.hi.0);
-                let original = self.get_source_text(&span);
                 let replacement = self.convert_template_literal(tpl);
 
                 self.issues.push(FixableIssue {
                     span,
                     kind: FixableKind::TemplateLiteral,
-                    original,
                     replacement: replacement.clone(),
                     confidence: Confidence::High,
                     message: format!("Convert template literal to: {}", replacement),

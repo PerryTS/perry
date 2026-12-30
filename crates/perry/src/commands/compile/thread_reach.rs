@@ -267,9 +267,12 @@ impl<'a> Facts<'a> {
     }
 }
 
+/// Called with the id, name, initial value and source offset of a binding.
+type OnLet<'a> = dyn FnMut(LocalId, &str, Option<&Expr>, u32) + 'a;
+
 /// The bindings codegen gives a process-wide slot: top-level statements and the
 /// `try` scaffolding of a destructuring declaration.
-fn file_level_lets(stmts: &[Stmt], f: &mut dyn FnMut(LocalId, &str, Option<&Expr>, u32)) {
+fn file_level_lets(stmts: &[Stmt], f: &mut OnLet) {
     for stmt in stmts {
         match stmt {
             Stmt::Let {

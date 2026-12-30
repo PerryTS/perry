@@ -123,7 +123,7 @@ fn may_register_loader_hooks(
 pub(super) fn build(
     ctx: &CompilationContext,
     args: &CompileArgs,
-    entry_path: &PathBuf,
+    entry_path: &Path,
     all_module_exports: &BTreeMap<String, BTreeMap<String, String>>,
     program_has_worker: bool,
 ) -> Result<DynamicImportTables> {
@@ -346,7 +346,7 @@ pub(super) fn build(
     // A native worker image is started by its host, never through Perry's
     // worker entry table.
     if program_has_worker
-        && !args.native_worker_image
+        && !args.native_host.native_worker_image
         && let Some(module) = ctx.native_modules.get(entry_path)
     {
         let prefix = sanitize_module_name(&module.name);

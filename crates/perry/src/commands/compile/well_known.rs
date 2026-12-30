@@ -79,11 +79,10 @@ pub struct WellKnownBinding {
     /// gate in `scripts/check/binding_pins.mjs`. `None` for entries exempt
     /// from pinning (`node_builtin`, `alias_of`, and perry-owned
     /// packages).
-    // Provenance metadata parsed from `well_known_bindings.toml` and consulted
-    // by the lock-step review gate + unit tests, not by the compile/link path,
-    // so these carry no reader in the `perry` bins build and would trip
-    // `-D dead-code` without an explicit allow.
-    #[allow(dead_code)]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "parsed to check the pin; only tests read it")
+    )]
     pub upstream: Option<UpstreamPin>,
     /// `true` when this binding ports a Node.js **builtin** module
     /// (`node:zlib`/`net`/`http`/…) rather than a third-party npm

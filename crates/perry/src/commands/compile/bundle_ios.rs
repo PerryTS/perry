@@ -25,22 +25,45 @@ use super::resources::stage_native_library_artifacts;
 use super::targets::compile_metallib_for_bundle;
 use super::widget_build;
 
-/// Build an iOS `.app` bundle. Takes individual `args` fields rather than
-/// `&CompileArgs` because the orchestrator has already partial-moved
-/// `args.output` by this point — see the feedback note in the file
-/// header. The call site picks out exactly the fields the bundle code
-/// touches.
-pub(super) fn build_ios_app_bundle(
-    input: &Path,
-    app_bundle_id: Option<&str>,
-    ctx: &CompilationContext,
-    exe_path: &Path,
-    stem: &str,
-    target: Option<&str>,
-    i18n_table: Option<&perry_transform::i18n::I18nStringTable>,
-    i18n_config: Option<&perry_transform::i18n::I18nConfig>,
-    format: OutputFormat,
-) -> Result<(PathBuf, String)> {
+/// The localized strings that a bundle carries.
+#[derive(Clone, Copy, Default)]
+pub(super) struct BundleI18n<'a> {
+    pub(super) table: Option<&'a perry_transform::i18n::I18nStringTable>,
+    pub(super) config: Option<&'a perry_transform::i18n::I18nConfig>,
+}
+
+/// The linked program that an Apple app bundle wraps.
+#[derive(Clone, Copy)]
+pub(super) struct AppBundle<'a> {
+    pub(super) exe_path: &'a Path,
+    /// Name of the entry file, for a program without a name of its own.
+    pub(super) stem: &'a str,
+    pub(super) target: Option<&'a str>,
+    pub(super) input: &'a Path,
+    /// `--app-bundle-id`.
+    pub(super) app_bundle_id: Option<&'a str>,
+    pub(super) ctx: &'a CompilationContext,
+    pub(super) i18n: BundleI18n<'a>,
+    pub(super) format: OutputFormat,
+}
+
+/// Build an iOS `.app` bundle.
+pub(super) fn build_ios_app_bundle(bundle: &AppBundle<'_>) -> Result<(PathBuf, String)> {
+    let AppBundle {
+        exe_path,
+        stem,
+        target,
+        input,
+        app_bundle_id,
+        ctx,
+        i18n,
+        format,
+    } = *bundle;
+    let BundleI18n {
+        table: i18n_table,
+        config: i18n_config,
+    } = i18n;
+
     let app_dir = exe_path.with_extension("app");
     let _ = fs::create_dir_all(&app_dir);
     let bundle_exe = app_dir.join(exe_path.file_name().unwrap_or_default());
@@ -717,7 +740,7 @@ pub(super) fn build_ios_app_bundle(
                 // (via `perry setup ios --development`), then print the on-device
                 // install/launch path. A plain compile without those materials
                 // leaves the bundle unsigned and just prints instructions.
-                let config = crate::commands::publish::load_config();
+                let config = crate::commands::saved_config::load_config();
                 let signed =
                     crate::commands::run::try_sign_existing_dev_profile(&app_dir, &config, format)
                         .unwrap_or(false);
@@ -779,17 +802,16 @@ mod tests {
             let exe = dir.path().join(target).join("main");
             fs::create_dir_all(exe.parent().unwrap()).unwrap();
             fs::write(&exe, "").unwrap();
-            let (app_dir, _) = build_ios_app_bundle(
-                &input,
-                None,
-                &ctx,
-                &exe,
-                "main",
-                Some(target),
-                None,
-                None,
-                OutputFormat::Json,
-            )
+            let (app_dir, _) = build_ios_app_bundle(&AppBundle {
+                exe_path: &exe,
+                stem: "main",
+                target: Some(target),
+                input: &input,
+                app_bundle_id: None,
+                ctx: &ctx,
+                i18n: BundleI18n::default(),
+                format: OutputFormat::Json,
+            })
             .unwrap();
 
             let plist = fs::read_to_string(app_dir.join("Info.plist")).unwrap();

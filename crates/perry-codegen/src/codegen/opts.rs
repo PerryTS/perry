@@ -127,7 +127,7 @@ impl FpContractMode {
         }
     }
 
-    pub fn from_str(value: &str) -> Option<Self> {
+    pub fn from_name(value: &str) -> Option<Self> {
         match value {
             "off" => Some(Self::Off),
             "on" => Some(Self::On),

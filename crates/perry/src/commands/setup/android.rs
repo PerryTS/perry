@@ -2,7 +2,7 @@ use anyhow::{Result, bail};
 use console::style;
 use dialoguer::{Confirm, Input, Password};
 
-use super::super::publish::{AndroidSavedConfig, PerryConfig, config_path};
+use super::super::saved_config::{AndroidSavedConfig, PerryConfig, config_path};
 
 use super::*;
 

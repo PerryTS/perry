@@ -1,6 +1,13 @@
-use super::*;
+//! The saved config, `~/.perry/config.toml`, and the questions that fill it.
 
-// --- Saved config (~/.perry/config.toml) ---
+use anyhow::{Context, Result};
+#[cfg(any(feature = "publish-cli", feature = "audit-cli"))]
+use console::style;
+#[cfg(any(feature = "publish-cli", feature = "audit-cli"))]
+use dialoguer::Confirm;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::PathBuf;
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct BetaConfig {
@@ -172,11 +179,13 @@ pub(crate) fn save_config(config: &PerryConfig) -> Result<()> {
     Ok(())
 }
 
+#[cfg(any(feature = "mobile-cli", feature = "publish-cli"))]
 pub(crate) fn is_interactive() -> bool {
     use std::io::IsTerminal;
     std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
 }
 
+#[cfg(any(feature = "publish-cli", feature = "audit-cli"))]
 /// Show a one-time public beta notice for publish/verify commands.
 /// Returns true if the user acknowledges (or has previously acknowledged).
 /// Non-interactive sessions skip the prompt and proceed.
@@ -236,6 +245,7 @@ pub(crate) fn check_beta_consent(command: &str) -> bool {
     true
 }
 
+#[cfg(any(feature = "publish-cli", feature = "audit-cli"))]
 /// Send a sanitized error report for a beta command failure.
 /// Fire-and-forget on a background thread. No credentials or file paths are included.
 pub(crate) fn report_beta_error(command: &str, error: &str, target: Option<&str>) {
@@ -263,6 +273,7 @@ pub(crate) fn report_beta_error(command: &str, error: &str, target: Option<&str>
     );
 }
 
+#[cfg(any(feature = "publish-cli", feature = "audit-cli"))]
 /// Strip file paths, tokens, and other potentially sensitive data from error messages.
 pub(super) fn sanitize_error_for_report(error: &str) -> String {
     let mut result = String::new();
@@ -296,10 +307,11 @@ pub(super) fn sanitize_error_for_report(error: &str) -> String {
     result
 }
 
+#[cfg(feature = "publish-cli")]
 /// Prompt user for text input with an optional default value.
 /// Returns None if the user enters empty string.
 pub(crate) fn prompt_input(prompt: &str, default: Option<&str>) -> Option<String> {
-    let mut builder = Input::<String>::new().with_prompt(prompt);
+    let mut builder = dialoguer::Input::<String>::new().with_prompt(prompt);
     if let Some(d) = default {
         builder = builder.default(d.to_string());
     }

@@ -44,7 +44,6 @@ pub(crate) struct WalkConfig<'a> {
     pub(crate) auto_skipped_node_addon_packages: &'a HashSet<String>,
     pub(crate) native_addon_packages: &'a BTreeSet<String>,
     pub(crate) native_addon_paths: &'a BTreeMap<PathBuf, String>,
-    #[cfg_attr(not(feature = "target-wasi"), allow(dead_code))]
     pub(crate) native_addon_wasm: &'a BTreeMap<String, BTreeMap<String, Vec<PathBuf>>>,
 
     // What is refused, reported, or run at build time.

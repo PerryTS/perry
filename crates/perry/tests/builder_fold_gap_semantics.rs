@@ -6,13 +6,15 @@
 
 #[path = "support/program.rs"]
 mod program;
-use program::compile_and_run_in_tempdir;
+use program::compile_and_run;
 
 #[test]
 fn a_skipped_constant_binding_leaves_the_object_unchanged() {
     // The issue's repro plus the shape observations a fold could disturb:
     // key order, own-property-ness and `in` must all match the unfolded form.
-    let stdout = compile_and_run_in_tempdir(
+    let stdout = compile_and_run(
+        tempfile::tempdir().expect("tempdir").path(),
+        &["--no-cache"],
         r#"
 function build(): any {
   const o: any = {};
@@ -34,7 +36,9 @@ console.log("p1" in o, "p9" in o, Object.prototype.hasOwnProperty.call(o, "p3"))
 
 #[test]
 fn skipped_bindings_still_run_before_the_literal() {
-    let stdout = compile_and_run_in_tempdir(
+    let stdout = compile_and_run(
+        tempfile::tempdir().expect("tempdir").path(),
+        &["--no-cache"],
         r#"
 const o: any = {};
 const a = 2;
@@ -51,7 +55,9 @@ console.log(JSON.stringify(o));
 fn a_gap_statement_that_reads_the_binding_still_sees_the_object() {
     // `peek()` does not name `o` at the call site, but it reads it. Sinking
     // the allocation below the call would make this a TDZ ReferenceError.
-    let stdout = compile_and_run_in_tempdir(
+    let stdout = compile_and_run(
+        tempfile::tempdir().expect("tempdir").path(),
+        &["--no-cache"],
         r#"
 function peek(): any { return o; }
 const o: any = {};
@@ -65,7 +71,9 @@ console.log(seen === o, seen.p1, JSON.stringify(o));
 
 #[test]
 fn an_alias_taken_in_the_gap_still_observes_the_stores() {
-    let stdout = compile_and_run_in_tempdir(
+    let stdout = compile_and_run(
+        tempfile::tempdir().expect("tempdir").path(),
+        &["--no-cache"],
         r#"
 const o: any = {};
 const alias = o;
@@ -79,7 +87,9 @@ console.log(alias === o, JSON.stringify(alias));
 
 #[test]
 fn a_populated_literal_keeps_its_own_evaluation_order() {
-    let stdout = compile_and_run_in_tempdir(
+    let stdout = compile_and_run(
+        tempfile::tempdir().expect("tempdir").path(),
+        &["--no-cache"],
         r#"
 function run(): string {
   try {

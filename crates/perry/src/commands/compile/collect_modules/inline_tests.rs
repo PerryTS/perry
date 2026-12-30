@@ -21,11 +21,13 @@ fn collected(source: &str, inline_functions: bool) -> perry_hir::Module {
         &entry,
         &mut ctx,
         &mut HashSet::new(),
-        OutputFormat::Text,
-        None,
-        &perry_hir::ClassIds::sequential(1),
-        false,
-        &progress,
+        super::WalkMode {
+            format: OutputFormat::Text,
+            target: None,
+            class_ids: &perry_hir::ClassIds::sequential(1),
+            skip_transforms: false,
+            progress: &progress,
+        },
         None,
     )
     .expect("fixture collects");

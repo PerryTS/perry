@@ -69,7 +69,7 @@ fn compile_and_run(source: &str) -> String {
         String::from_utf8_lossy(&run.stdout),
         String::from_utf8_lossy(&run.stderr)
     );
-    gc_verify::assert_output_verified(&run, "moving gc");
+    gc_verify::assert_verified(&String::from_utf8_lossy(&run.stderr), "moving gc");
     String::from_utf8_lossy(&run.stdout).into_owned()
 }
 

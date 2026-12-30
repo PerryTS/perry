@@ -18,15 +18,16 @@
 
 #[path = "support/program.rs"]
 mod program;
-use program::compile_and_run_no_cache;
+use program::compile_and_run;
 
 /// structuredClone still deep-clones plain object graphs (the validated
 /// header probe must not reject genuine heap objects).
 #[test]
 fn structured_clone_deep_clones_objects() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 const src = { a: { b: 2 }, n: 5 };
 const c: any = structuredClone(src);
@@ -46,8 +47,9 @@ console.log("clone:", JSON.stringify(c), "orig:", JSON.stringify(src));
 #[test]
 fn sso_string_receiver_write_is_silent_noop() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run_no_cache(
+    let stdout = compile_and_run(
         dir.path(),
+        &["--no-cache"],
         r#"
 const v: any = JSON.parse('{"s":"ab"}').s;
 v.x = 1;

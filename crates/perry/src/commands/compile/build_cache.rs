@@ -146,6 +146,16 @@ struct EnvFingerprint {
     value: Option<String>,
 }
 
+/// What a link produced and what it was made from.
+pub(super) struct FinishedLink<'a> {
+    pub(super) output_path: &'a Path,
+    pub(super) target: Option<&'a str>,
+    pub(super) compiled_features: &'a [String],
+    pub(super) object_fingerprints: &'a [String],
+    pub(super) runtime_inputs: &'a [PathBuf],
+    pub(super) failed_modules: usize,
+}
+
 impl BuildCacheProbe {
     /// `cache_root` is the config root (where package.json lives) used to
     /// pick up config-file inputs; `cache_dir` is the already-resolved
@@ -402,7 +412,6 @@ impl BuildCacheProbe {
             output_path: self.output_path.clone(),
             target: self.target_name.clone(),
             bundle_id: None,
-            is_dylib: false,
             codegen_cache_stats: None,
         }
     }
@@ -414,13 +423,16 @@ impl BuildCacheProbe {
         &self,
         stats: &mut BuildCacheStats,
         ctx: &CompilationContext,
-        output_path: &Path,
-        target: Option<&str>,
-        compiled_features: &[String],
-        object_fingerprints: &[String],
-        runtime_inputs: &[PathBuf],
-        failed_modules: usize,
+        link: FinishedLink<'_>,
     ) -> Result<RestOfBuild, String> {
+        let FinishedLink {
+            output_path,
+            target,
+            compiled_features,
+            object_fingerprints,
+            runtime_inputs,
+            failed_modules,
+        } = link;
         if ctx.has_build_time_execution {
             // Source hashes cannot describe arbitrary build-time file reads.
             // Remove an older non-macro manifest as well as refusing a new one.
@@ -673,7 +685,7 @@ fn eligibility(args: &CompileArgs, project_root: &Path) -> Result<(), String> {
         return Err("emit-intents".to_string());
     }
     // The annotations come from codegen, which a hit skips.
-    if args.emit_types.is_some() {
+    if args.compiler.emit_types.is_some() {
         return Err("emit-types".to_string());
     }
     // Asset modules are generated from directory contents before collection.
@@ -692,17 +704,19 @@ fn eligibility(args: &CompileArgs, project_root: &Path) -> Result<(), String> {
     if args.type_check {
         return Err("type-check".to_string());
     }
-    if args.print_hir
-        || args.trace.is_some()
-        || args.focus.is_some()
+    if args.compiler.print_hir
+        || args.compiler.trace.is_some()
+        || args.compiler.focus.is_some()
         || std::env::var("PERRY_COLLECT_ONLY").ok().as_deref() == Some("1")
     {
         return Err("diagnostic-mode".to_string());
     }
-    if args.typed_feedback_profile.is_some() || args.typed_feedback_sites.is_some() {
+    if args.compiler.typed_feedback_profile.is_some()
+        || args.compiler.typed_feedback_sites.is_some()
+    {
         return Err("typed-feedback-profile".to_string());
     }
-    if args.explain_lowering {
+    if args.compiler.explain_lowering {
         return Err("explain-lowering".to_string());
     }
     // So must a CTEVAL build: the candidate set comes from codegen.
@@ -725,7 +739,7 @@ fn eligibility(args: &CompileArgs, project_root: &Path) -> Result<(), String> {
     }
     // #6952: a cached build reuses the finished binary and never runs codegen,
     // so the report would be empty. Same reasoning as explain-lowering above.
-    if args.opt_report.is_some() {
+    if args.compiler.opt_report.is_some() {
         return Err("opt-report".to_string());
     }
     if std::env::var("PERRY_OUTLINE_ENTRY_REPORT").is_ok() {
@@ -749,7 +763,7 @@ fn eligibility(args: &CompileArgs, project_root: &Path) -> Result<(), String> {
     if std::env::var("PERRY_SEGVIEW_DIAG").is_ok() {
         return Err("segview-diag".to_string());
     }
-    if args.verify_native_regions || args.emit_attest || args.emit_sandbox {
+    if args.compiler.verify_native_regions || args.checks.emit_attest || args.checks.emit_sandbox {
         return Err("sidecar-or-verify".to_string());
     }
     if std::env::var("PERRY_NO_CACHE").ok().as_deref() == Some("1") {
@@ -843,7 +857,7 @@ fn args_key(args: &CompileArgs, output_path: &Path, project_root: &Path) -> Stri
     }
     // `--function-order` names a file that a new recording rewrites in place:
     // the layout follows its content, not its path.
-    if let Some(order) = &args.function_order {
+    if let Some(order) = &args.speed.function_order {
         match fs::read(order) {
             Ok(bytes) => hash_field(
                 &mut hasher,
@@ -1537,12 +1551,14 @@ mod tests {
             let rest = probe.write_manifest_after_success(
                 &mut stats,
                 &ctx,
-                &output,
-                None,
-                &[],
-                &[],
-                &[],
-                0,
+                super::FinishedLink {
+                    output_path: &output,
+                    target: None,
+                    compiled_features: &[],
+                    object_fingerprints: &[],
+                    runtime_inputs: &[],
+                    failed_modules: 0,
+                },
             );
             assert!(rest.is_ok());
             assert_eq!(stats.reason, "stored");

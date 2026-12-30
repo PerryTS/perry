@@ -35,13 +35,10 @@ fn demanded_names_are_exported_as_module_exports_snapshots() {
     let (wrapped, _) = wrap_commonjs_with_addon_paths(
         source,
         Path::new("/fixture/proto.js"),
-        None,
-        false,
-        None,
-        None,
-        Some(&demanded),
-        false,
-        Default::default(),
+        crate::commands::compile::cjs_wrap::WrapOptions {
+            demanded_exports: Some(&demanded),
+            ..Default::default()
+        },
         &mut Vec::new(),
         None,
     );

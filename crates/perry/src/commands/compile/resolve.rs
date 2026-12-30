@@ -50,6 +50,7 @@ pub(crate) mod subpath_imports;
 pub(crate) mod tsconfig_paths;
 #[cfg(test)]
 use native_library::split_module_spec;
+#[cfg(feature = "native-cli")]
 pub(crate) use native_library::validate_native_library_manifest_value;
 pub(super) use native_library::{
     ergonomic_export_alias, has_perry_native_library, has_perry_native_module,

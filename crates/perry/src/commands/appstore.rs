@@ -17,7 +17,8 @@ pub struct AppStoreArgs {
 #[derive(Subcommand, Debug)]
 pub enum AppStoreCommand {
     /// Set the "What's New" text of the next release
-    UpdateNotes {
+    #[command(name = "update-notes")]
+    Update {
         /// The release notes
         text: String,
 
@@ -27,10 +28,12 @@ pub enum AppStoreCommand {
     },
 
     /// Show the release notes
-    ShowNotes,
+    #[command(name = "show-notes")]
+    Show,
 
     /// Delete the release notes
-    ClearNotes,
+    #[command(name = "clear-notes")]
+    Clear,
 }
 
 pub fn run(args: AppStoreArgs) -> Result<()> {
@@ -44,11 +47,11 @@ pub fn run(args: AppStoreArgs) -> Result<()> {
     let content = fs::read_to_string(&toml_path)?;
 
     match args.command {
-        AppStoreCommand::UpdateNotes { text, locale } => {
+        AppStoreCommand::Update { text, locale } => {
             update_notes(&toml_path, &content, &text, locale.as_deref())
         }
-        AppStoreCommand::ShowNotes => show_notes(&content),
-        AppStoreCommand::ClearNotes => clear_notes(&toml_path, &content),
+        AppStoreCommand::Show => show_notes(&content),
+        AppStoreCommand::Clear => clear_notes(&toml_path, &content),
     }
 }
 

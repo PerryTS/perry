@@ -9,6 +9,8 @@
 //! to `packages/tui`), runs unchanged under `node` (type stripping) and
 //! `bun`, and prints the expected line asserted below.
 
+#![cfg(unix)]
+
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -16,7 +18,6 @@ fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
 }
 
-#[cfg(unix)]
 #[test]
 fn compile_package_subpath_follows_exports_over_same_named_file() {
     let dir = tempfile::tempdir().expect("tempdir");

@@ -16,6 +16,7 @@ fn type_erased_searchparams_methods_dispatch() {
     let dir = tempfile::tempdir().expect("tempdir");
     let stdout = compile_and_run(
         dir.path(),
+        &[],
         r#"
 const u = new URL("https://x.com/p");
 const o: any = [u.searchParams][0]; // launder the static type
