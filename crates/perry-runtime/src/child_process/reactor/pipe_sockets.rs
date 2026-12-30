@@ -199,6 +199,8 @@ pub(in crate::child_process) fn cp_count_close(handle: u64) {
             (lc.cp_bits, lc.closes_got)
         });
     if let Some((cp_bits, got)) = counted {
+        // The field key allocates and the terminal step runs the program.
+        let _held = finish.as_ref().map(CpCloseItem::held);
         cp_set_field(f64::from_bits(cp_bits), b"_closesGot", got as f64);
         match finish {
             Some(item) => cp_finish_close(item),
