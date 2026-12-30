@@ -10,9 +10,14 @@ const hook = createHook({
     for (let i = 0; i < 64; i++) kept.push(long("z", i));
   },
 }).enable();
-setTimeout((a: string, b: { text: string }) => console.log("timeout", a, b.text), 1, long("a", 1), { text: long("b", 2) });
-setImmediate((a: string, b: { text: string }) => console.log("immediate", a, b.text), long("c", 3), { text: long("d", 4) });
-setTimeout(() => {
-  hook.disable();
-  console.log(kept.length);
-}, 20);
+// One after the other: which of a timeout and an immediate runs first is open.
+setTimeout((a: string, b: { text: string }) => {
+  console.log("timeout", a, b.text);
+  setImmediate((a: string, b: { text: string }) => {
+    console.log("immediate", a, b.text);
+    setTimeout(() => {
+      hook.disable();
+      console.log(kept.length);
+    }, 1);
+  }, long("c", 3), { text: long("d", 4) });
+}, 1, long("a", 1), { text: long("b", 2) });
