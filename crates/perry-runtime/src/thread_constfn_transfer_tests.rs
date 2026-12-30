@@ -475,8 +475,10 @@ fn constfn_worker_seed_owns_names_across_source_key_relocation() {
                     CLASS,
                     FINAL_ID,
                     REP,
-ConstFnEntries { entries: entries.as_ptr(),
-entry_count: 1 },
+                    ConstFnEntries {
+                        entries: entries.as_ptr(),
+                        entry_count: 1,
+                    },
                 )
             }),
             FINAL_ID,

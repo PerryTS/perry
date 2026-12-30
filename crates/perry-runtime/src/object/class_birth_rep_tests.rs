@@ -517,8 +517,10 @@ fn a_region_constfn_shape_keeps_numeric_admission_and_refuses_special_stores() {
         CID,
         0,
         rep,
-ConstFnEntries { entries: entries.as_ptr(),
-entry_count: 1 },
+        ConstFnEntries {
+            entries: entries.as_ptr(),
+            entry_count: 1,
+        },
     );
     let descriptor = shape_descriptor_for_word(LayoutWord(completed)).expect("completed CF record");
     assert_eq!(descriptor.special_constfn_mask, 1);

@@ -160,13 +160,26 @@ def functions(code: str):
         prefix = code[max(0, match.start() - 200) : match.start()]
         is_test = bool(TEST_FN_RE.search(prefix.split("}")[-1]))
         yield match.group(1), match.start(), code[match.start() : closing + 1], is_test
-        cursor = closing + 1
+        cursor = opening + 1
+
+
+def own_functions(code: str):
+    """[`functions`], each body without the functions nested in it: a nested
+    function answers for its own strings, not for those of the outer one."""
+    found = list(functions(code))
+    for name, start, body, is_test in found:
+        end = start + len(body)
+        for _, inner, nested, _ in found:
+            if start < inner < end:
+                at = inner - start
+                body = body[:at] + re.sub(r"[^\n]", " ", nested) + body[at + len(nested) :]
+        yield name, start, body, is_test
 
 
 def scan_mask_casts(crate: str, rel_path: str, text: str) -> list[Finding]:
     code = blank_test_modules(mask_non_code(text))
     findings: list[Finding] = []
-    for name, start, body, is_test in functions(code):
+    for name, start, body, is_test in own_functions(code):
         if is_test or SSO_MARKER_RE.search(body):
             continue
         for match in MASK_CAST_RE.finditer(body):
@@ -218,7 +231,7 @@ def string_param_table(root: Path) -> dict[str, set[int]]:
 def scan_codegen(crate: str, rel_path: str, text: str, table: dict[str, set[int]]) -> list[Finding]:
     code = blank_test_modules(mask_non_code_keep_strings(text))
     findings: list[Finding] = []
-    for name, start, body, is_test in functions(code):
+    for name, start, body, is_test in own_functions(code):
         if is_test or "unbox_to_i64" not in body:
             continue
         for call in CALL_RE.finditer(body):
@@ -549,6 +562,18 @@ def run_self_tests() -> int:
         [(f.rule, f.detail) for f in destructured] == [(f.rule, f.detail) for f in planted],
         "a struct pattern in the parameters hid a reader",
     )
+    reader = PLANTED_RUNTIME.split("fn planted_unguarded", 1)[1]
+    for parameters in ("bits: u64", "S { bits }: S"):
+        nested = scan_mask_casts(
+            "synthetic",
+            "crates/synthetic/src/lib.rs",
+            f"fn outer({parameters}) -> bool {{\n    fn planted_unguarded{reader}    "
+            "JSValue::from_bits(bits).is_short_string()\n}\n",
+        )
+        expect(
+            [f.detail for f in nested] == ["fn planted_unguarded: masked bits cast to StringHeader"],
+            f"the short-string check of an outer function ({parameters}) hid a nested reader: {nested}",
+        )
     expect(not clean, f"SSO-aware code, comments, strings or cfg(test) produced findings: {clean}")
 
     with tempfile.TemporaryDirectory() as temp_dir:

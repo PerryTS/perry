@@ -451,8 +451,8 @@
     },
     {
       "path": "crates/perry-runtime/src/string/raw.rs",
-      "function": "native_string_raw",
-      "body_sha256": "4e94415c237a4fc1eef866e07016d960ef18693508a5086f6fa98814eaa22312",
+      "function": "append",
+      "body_sha256": "f0e3c6c7c7645138b2f31c85821b8e7f16c2714cb37a928ca9a8f031dc8e61bf",
       "claim": "Reviewed 2026-12-02 (introduced by 39dceae3b5): the masked value in append is host_string_intrinsics::to_string's result, js_nanbox_string of js_string_coerce's heap StringHeader, never an inline string; it is rooted across the borrow.",
       "rule": "mask-cast",
       "support_files": [
