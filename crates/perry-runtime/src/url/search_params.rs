@@ -318,7 +318,7 @@ fn entries_array_of_query(query: &str) -> *mut ArrayHeader {
     for (name, value) in query_pairs(query) {
         key.set_nanbox_f64(decoded_string(name));
         let value = decoded_string(value);
-        push_entry(list, key.get_nanbox_f64(), value);
+        push_entry(&list, key.get_nanbox_f64(), value);
     }
     entries_array_of(list.get_nanbox_f64())
 }
