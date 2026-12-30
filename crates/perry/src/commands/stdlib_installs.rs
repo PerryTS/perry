@@ -259,15 +259,15 @@ pub(crate) const RUNTIME_INSTALLS: &[(&str, &[&str])] = &[
     ),
     ("js_runtime_install_regex_unicode", &["regex-unicode"]),
     ("js_runtime_install_url_engine", &["default", "url-engine"]),
-    (
-        "js_runtime_install_intl_collation",
-        &["default", "intl-collation"],
-    ),
     // Always compiled (no Cargo feature): perry names these installs for a
     // program with an approved native addon / that uses WebAssembly, or that
     // uses the hook-gated Unicode tables, `globalThis` member tables and Node
     // modules named in `optimized_libs::auto_optimized_cross_features`.
     ("js_runtime_install_string_normalize", &["string-normalize"]),
+    (
+        "js_runtime_install_intl_collation",
+        &["default", "intl-collation"],
+    ),
     ("js_runtime_install_intl_segmenter", &["intl-segmenter"]),
     ("js_runtime_install_intl_locale", &["intl-locale"]),
     ("js_runtime_install_global_math", &["global-math"]),
