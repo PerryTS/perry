@@ -1,5 +1,76 @@
 use super::*;
 use std::ffi::{c_char, c_void};
+use std::sync::Mutex;
+
+#[derive(Clone, Copy)]
+enum Release {
+    Unref,
+    Delete,
+}
+
+struct ForeignRelease {
+    env: usize,
+    reference: usize,
+    release: Release,
+}
+
+/// References that an addon gave up on a thread that is not their own.
+/// node-addon-api ends the process when such a call fails, and Node lets it
+/// pass, so the owner does the work at its next turn.
+static FOREIGN_RELEASES: Mutex<Vec<ForeignRelease>> = Mutex::new(Vec::new());
+
+fn foreign_releases() -> std::sync::MutexGuard<'static, Vec<ForeignRelease>> {
+    FOREIGN_RELEASES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn release_on_owner(env: NapiEnv, reference: NapiRef, release: Release) -> NapiStatus {
+    if env.is_null() || reference.is_null() {
+        return NapiStatus::InvalidArg;
+    }
+    foreign_releases().push(ForeignRelease {
+        env: env as usize,
+        reference: reference as usize,
+        release,
+    });
+    crate::event_pump::js_notify_main_thread();
+    NapiStatus::Ok
+}
+
+/// Drop what is queued for `env`: when it ends, and again when a new one takes
+/// its address, as an addon thread may release after the end.
+pub(super) fn forget_foreign_releases(env: NapiEnv) {
+    foreign_releases().retain(|entry| entry.env != env as usize);
+}
+
+/// Carry out what other threads released of this thread's environment.
+pub(super) fn drain_foreign_releases() -> i32 {
+    let mut ready = Vec::new();
+    {
+        let mut queue = foreign_releases();
+        if queue.is_empty() {
+            return 0;
+        }
+        queue.retain(|entry| {
+            let own = with_env(entry.env as NapiEnv, |_| ()).is_some();
+            if own {
+                ready.push((entry.env, entry.reference, entry.release));
+            }
+            !own
+        });
+    }
+    for &(env, reference, release) in &ready {
+        let (env, reference) = (env as NapiEnv, reference as NapiRef);
+        unsafe {
+            match release {
+                Release::Unref => napi_reference_unref(env, reference, std::ptr::null_mut()),
+                Release::Delete => napi_delete_reference(env, reference),
+            };
+        }
+    }
+    ready.len() as i32
+}
 
 fn open_scope(env: NapiEnv, escapable: bool, result: *mut *mut c_void) -> NapiStatus {
     if result.is_null() {
@@ -172,7 +243,7 @@ pub(crate) unsafe extern "C" fn napi_delete_reference(
             ok(env)
         }
         Some(Err(status)) => status,
-        None => NapiStatus::InvalidArg,
+        None => release_on_owner(env, reference, Release::Delete),
     }
 }
 
@@ -235,7 +306,13 @@ pub(crate) unsafe extern "C" fn napi_reference_unref(
         }
         env.set_status(NapiStatus::Ok, "napi_ok")
     })
-    .unwrap_or(NapiStatus::InvalidArg)
+    .unwrap_or_else(|| {
+        // Only the owner may read the count.
+        if !result.is_null() {
+            *result = 0;
+        }
+        release_on_owner(env, reference, Release::Unref)
+    })
 }
 
 #[unsafe(no_mangle)]

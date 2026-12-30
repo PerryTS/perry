@@ -592,5 +592,6 @@ pub fn shutdown_current_env() {
     crate::buffer::enqueue_all_foreign_finalizers();
     super::metadata::enqueue_all_object_finalizers();
     super::process_pending();
+    super::scopes::forget_foreign_releases(env_pointer);
     super::loader::close_loaded_addons(env_pointer);
 }
