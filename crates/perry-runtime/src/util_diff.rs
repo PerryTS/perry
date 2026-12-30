@@ -157,5 +157,8 @@ pub extern "C" fn js_util_diff(actual: f64, expected: f64) -> f64 {
     {
         return crate::value::js_nanbox_pointer(js_array_alloc(0) as i64);
     }
+    // The lists may be temporaries: the tokens are all that names the strings.
+    let tokens = actual_input.tokens.iter().chain(&expected_input.tokens);
+    let _held = crate::gc::PinnedValues::new(tokens.map(|token| token.value));
     diff_to_array(&actual_input.tokens, &expected_input.tokens)
 }

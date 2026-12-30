@@ -397,10 +397,10 @@ pub extern "C" fn js_cluster_emit(event: f64, args: *const ArrayHeader) -> f64 {
         return TAG_FALSE_F64;
     };
     let values = if args.is_null() {
-        Vec::new()
+        crate::gc::HeldValues::new()
     } else {
         let len = crate::array::js_array_length(args);
-        let mut out = Vec::with_capacity(len as usize);
+        let mut out = crate::gc::HeldValues::with_capacity(len as usize);
         for i in 0..len {
             out.push(crate::array::js_array_get_f64(args, i));
         }

@@ -474,6 +474,14 @@ fn ancestor_hooks(ancestors: &[usize], kind: HookKind) -> Vec<f64> {
     })
 }
 
+/// The promises [`finalize_pending`] awaits for `results`.
+fn pending_values(results: &[TestResult], out: &mut Vec<f64>) {
+    for result in results {
+        out.extend(result.pending);
+        pending_values(&result.children, out);
+    }
+}
+
 fn finalize_pending(result: &mut TestResult) {
     if let Some(value) = result.pending.take()
         && await_callback_result(value).is_err()
@@ -561,6 +569,11 @@ fn execute_test(def: TestDef, ancestors: &[usize], blocked: bool) -> TestResult 
     }
     let mut children =
         ACTIVE_CHILDREN.with(|children| children.borrow_mut().pop().unwrap_or_default());
+    // `ACTIVE_CHILDREN` held these promises until now, and awaiting one runs
+    // the program.
+    let mut pending = Vec::new();
+    pending_values(&children, &mut pending);
+    let _held = crate::gc::PinnedValues::new(pending);
     for child in &mut children {
         finalize_pending(child);
         failed |= child.failed;
