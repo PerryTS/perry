@@ -71,31 +71,14 @@ pub(crate) unsafe extern "C-unwind" fn js_crypto_sign_rsa_sha256(
     sign_one_shot(algorithm, data, key_val).unwrap_or_else(|refusal| refusal.throw())
 }
 
-/// The digest names OpenSSL resolves, in lower case: node's `getHashes()`, the
-/// legacy ones it does not list and their OIDs. Perry implements only some.
-const OPENSSL_DIGEST_NAMES: &str = "\
-    rsa-md5 rsa-ripemd160 rsa-sha1 rsa-sha1-2 rsa-sha224 rsa-sha256 rsa-sha3-224 rsa-sha3-256 \
-    rsa-sha3-384 rsa-sha3-512 rsa-sha384 rsa-sha512 rsa-sha512/224 rsa-sha512/256 rsa-sm3 \
-    blake2b-512 blake2b512 blake2s-256 blake2s256 id-rsassa-pkcs1-v1_5-with-sha3-224 \
-    id-rsassa-pkcs1-v1_5-with-sha3-256 id-rsassa-pkcs1-v1_5-with-sha3-384 \
-    id-rsassa-pkcs1-v1_5-with-sha3-512 keccak-224 keccak-256 keccak-384 keccak-512 \
-    keccak-kmac-128 keccak-kmac-256 keccak-kmac128 keccak-kmac256 md5 md5-sha1 \
-    md5withrsaencryption ripemd ripemd-160 ripemd160 ripemd160withrsa rmd160 sha-1 sha-224 \
-    sha-256 sha-256/192 sha-384 sha-512 sha-512/224 sha-512/256 sha1 sha1withrsaencryption \
-    sha2-224 sha2-256 sha2-256/192 sha2-384 sha2-512 sha2-512/224 sha2-512/256 sha224 \
-    sha224withrsaencryption sha256 sha256-192 sha256withrsaencryption sha3-224 sha3-256 \
-    sha3-384 sha3-512 sha384 sha384withrsaencryption sha512 sha512-224 \
-    sha512-224withrsaencryption sha512-256 sha512-256withrsaencryption sha512withrsaencryption \
-    shake-128 shake-256 shake128 shake256 sm3 sm3withrsaencryption ssl3-md5 ssl3-sha1 md4 mdc2 \
-    whirlpool dss1 \
-    2.16.840.1.101.3.4.2.1 2.16.840.1.101.3.4.2.2 2.16.840.1.101.3.4.2.3 2.16.840.1.101.3.4.2.4 \
-    2.16.840.1.101.3.4.2.5 2.16.840.1.101.3.4.2.6 2.16.840.1.101.3.4.2.7 2.16.840.1.101.3.4.2.8 \
-    2.16.840.1.101.3.4.2.9 2.16.840.1.101.3.4.2.10 2.16.840.1.101.3.4.2.11 \
-    2.16.840.1.101.3.4.2.12 2.16.840.1.101.3.4.3.13 2.16.840.1.101.3.4.3.14 \
-    2.16.840.1.101.3.4.3.15 2.16.840.1.101.3.4.3.16 1.2.840.113549.1.1.5 1.2.840.113549.1.1.11 \
-    1.2.840.113549.1.1.12 1.2.840.113549.1.1.13 1.2.840.113549.1.1.14 1.2.840.113549.1.1.15 \
-    1.2.840.113549.1.1.16 1.2.840.113549.2.4 1.2.840.113549.2.5 1.3.14.3.2.26 1.3.36.3.2.1 \
-    1.3.36.3.3.1.2 1.2.156.10197.1.401 1.2.156.10197.1.504 1.3.6.1.4.1.1722.12.2.1.16 \
+/// The digest names OpenSSL resolves, in lower case, that
+/// [`RsaDigestKind::named`] does not: Perry does not sign with these.
+const OTHER_DIGEST_NAMES: &str = "\
+    rsa-sm3 blake2b-512 blake2b512 blake2s-256 blake2s256 keccak-224 keccak-256 keccak-384 \
+    keccak-512 keccak-kmac-128 keccak-kmac-256 keccak-kmac128 keccak-kmac256 md5-sha1 \
+    sha-256/192 sha2-256/192 sha256-192 shake-128 shake-256 shake128 shake256 sm3 \
+    sm3withrsaencryption md4 mdc2 whirlpool 2.16.840.1.101.3.4.2.11 2.16.840.1.101.3.4.2.12 \
+    1.2.840.113549.2.4 1.2.156.10197.1.401 1.2.156.10197.1.504 1.3.6.1.4.1.1722.12.2.1.16 \
     1.3.6.1.4.1.1722.12.2.2.8 1.0.10118.3.0.55 2.5.8.3.101";
 
 /// Rejects the `algorithm` of a one-shot `sign` / `verify` that is not a
@@ -161,9 +144,10 @@ impl NamedDigest {
         let known = digest.0.as_ref().is_none_or(|name| {
             let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
             let lower = name[..end].to_ascii_lowercase();
-            OPENSSL_DIGEST_NAMES
-                .split(' ')
-                .any(|known| known.as_bytes() == lower)
+            RsaDigestKind::named(name).is_some()
+                || OTHER_DIGEST_NAMES
+                    .split(' ')
+                    .any(|known| known.as_bytes() == lower)
         });
         if known {
             Ok(digest)
