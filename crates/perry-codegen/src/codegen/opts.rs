@@ -1213,10 +1213,6 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// (`codegen/global_transfer.rs`). Empty unless perry/thread agents exist.
     pub module_global_transfers:
         std::collections::HashMap<u32, super::global_transfer::GlobalTransfer>,
-    /// Module globals that a closure given to a perry/thread primitive may read
-    /// in place: every value they are given is an immediate, a leaf with a
-    /// transfer plan or a SharedArrayBuffer.
-    pub thread_readable_globals: std::collections::HashSet<u32>,
     /// FuncIds of locally-defined plain functions whose body reads the
     /// dynamic `this` binding (directly or via a this-capturing arrow).
     /// Bare `f()` call sites to these must reset the runtime IMPLICIT_THIS

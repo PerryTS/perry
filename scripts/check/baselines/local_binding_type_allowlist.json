@@ -330,14 +330,6 @@
       "reason": "The declared typed-array class is an OPTIMISTIC hint for the checked element load, whose emitted runtime guard re-derives the truth: a receiver of another kind misses PERRY_U8_INLINE_CACHE and defers to the memory-safe helper, so a wrong hint costs a missed speedup, never a wrong answer. Reassigned bindings are excluded (#6906). Needed because proven_local_types is empty for a PARAMETER, which left bcryptjs's `S: Int32Array` reads on a per-element runtime call (#9363/#5525)."
     },
     {
-      "path": "crates/perry-codegen/src/lower_call/closure_analysis.rs",
-      "function": "hazardous_module_global_ids",
-      "access": "raw:proven_types",
-      "count": 1,
-      "classification": "representation-proven",
-      "reason": "The map contains only structural module-initializer kinds and omits every binding with a module-wide write."
-    },
-    {
       "path": "crates/perry-codegen/src/lower_call/console_promise/util_types.rs",
       "function": "util_types_arg_is_async_function_static",
       "access": "stable_local_type_proof",

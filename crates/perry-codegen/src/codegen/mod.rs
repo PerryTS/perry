@@ -1151,7 +1151,6 @@ fn lower_module(
         defaulted_params: crate::scope_env::defaulted_params(hir),
         module_global_proven_types: std::collections::HashMap::new(),
         module_global_transfers: std::collections::HashMap::new(),
-        thread_readable_globals: std::collections::HashSet::new(),
         funcs_reading_dynamic_this,
         funcs_counting_arguments,
         literal_method_home_classes: crate::collectors::literal_method_home_classes(hir),
@@ -1484,7 +1483,7 @@ fn lower_module(
     );
     cross_module.module_global_proven_types = module_global_proven_types;
     cross_module.module_global_transfers = module_global_transfers;
-    cross_module.thread_readable_globals = thread_readable_globals;
+    strings.thread_readable = thread_readable_globals;
 
     // Method registry + cross-module method/getter/setter/ctor/static
     // extern declares. See `method_registry::build_method_names`.

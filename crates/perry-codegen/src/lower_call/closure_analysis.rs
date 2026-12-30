@@ -325,8 +325,8 @@ pub(crate) fn is_thread_transferable_global_type(ty: &perry_hir::types::Type) ->
 
 /// Compute the set of module-global LocalIds a worker closure must not
 /// touch: ids with a backing `@perry_global_*` slot that are not `readable`
-/// (`ModuleGlobals::thread_readable_globals`). Missing evidence is hazardous; an erased annotation cannot admit a value
-/// into a worker heap.
+/// (`StringPool::thread_readable`). Missing evidence is hazardous; an erased
+/// annotation cannot admit a value into a worker heap.
 pub fn hazardous_module_global_ids(
     module_globals: &std::collections::HashMap<u32, String>,
     readable: &std::collections::HashSet<u32>,

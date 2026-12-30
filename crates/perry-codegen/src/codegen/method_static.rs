@@ -317,7 +317,6 @@ pub(in crate::codegen) fn compile_static_method(
         guarded_discriminant_aliases: std::collections::HashMap::new(),
         module_global_proven_types: &cross_module.module_global_proven_types,
         module_global_transfers: &cross_module.module_global_transfers,
-        thread_readable_globals: &cross_module.thread_readable_globals,
         reassigned_locals: crate::collectors::reassigned_locals(&f.body),
         index_alias_writers: crate::collectors::spec_abi_sites::index_alias_writers(
             &f.body,

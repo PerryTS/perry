@@ -1546,7 +1546,6 @@ pub(super) fn compile_function(
         guarded_discriminant_aliases: HashMap::new(),
         module_global_proven_types: &cross_module.module_global_proven_types,
         module_global_transfers: &cross_module.module_global_transfers,
-        thread_readable_globals: &cross_module.thread_readable_globals,
         reassigned_locals: crate::collectors::reassigned_locals_and_globals(
             &f.body,
             cross_module
