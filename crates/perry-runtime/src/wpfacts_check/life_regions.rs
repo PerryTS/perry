@@ -889,7 +889,7 @@ pub(super) fn iter(id: u64, fp: usize) {
 
 /// The handler of a `try` entered with `acts` activations and `loops` loop
 /// iterations open: everything opened after it ends here.
-pub(super) fn catch(acts: usize, loops: usize, fp: usize) {
+pub(super) fn catch(acts: usize, loops: usize) {
     ensure_started();
     end_from(1 + acts + loops);
 }

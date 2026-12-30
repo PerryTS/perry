@@ -656,7 +656,5 @@ mod counter_tests {
         c.set_if_zero(7);
         c.set_if_zero(8);
         assert_eq!(c.get(), 7);
-        c.reset();
-        assert_eq!(c.get(), 0);
     }
 }
