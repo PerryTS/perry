@@ -75,3 +75,12 @@ fn a_value_only_perry_ui_holds_survives_a_collection() {
         perry_ffi::JsValue::from_bits(value.to_bits()).as_pointer::<perry_ffi::ArrayHeader>();
     assert_eq!(unsafe { perry_ffi::js_array_length(array) }, 3);
 }
+
+/// Each thread has a heap and a scanner list of its own.
+#[test]
+fn each_thread_registers_its_own_scanner() {
+    ensure_gc_scanner_registered();
+    std::thread::spawn(a_value_only_perry_ui_holds_survives_a_collection)
+        .join()
+        .expect("the second thread finishes");
+}

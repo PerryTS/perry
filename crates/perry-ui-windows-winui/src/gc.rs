@@ -38,10 +38,6 @@ thread_local! {
 /// Called from the two funnels through which a JavaScript callback can first
 /// reach this backend: `app::app_create` and `widgets::register`.
 pub(crate) fn ensure_registered() {
-    // NOTE: `perry-ui-windows` still latches on a process-global `Once`, as do
-    // the other seven UI backends from #8713. Chaining it here is strictly
-    // better than the status quo (on the Fluent path nothing registered it at
-    // all); converting that family to per-thread latches is a separate change.
     perry_ui_windows::gc::ensure_gc_scanner_registered();
     GC_REGISTERED.with(|registered| {
         if registered.replace(true) {

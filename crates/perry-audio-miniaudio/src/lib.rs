@@ -20,7 +20,7 @@
 use libc::{c_char, c_float, c_int, c_uint, c_void};
 use std::cell::RefCell;
 use std::ffi::CString;
-use std::sync::{Mutex, Once};
+use std::sync::Mutex;
 use std::time::Instant;
 
 use perry_ffi::copy_string_from_raw as str_from_header;
@@ -292,8 +292,6 @@ struct Fade {
     then_stop: bool,
 }
 
-static GC_SCANNER_REGISTERED: Once = Once::new();
-
 thread_local! {
     static ENGINE: RefCell<Option<MaBox<MA_ENGINE_SIZE>>> = const { RefCell::new(None) };
     static SOUNDS: RefCell<Vec<Option<SoundEntry>>> = const { RefCell::new(Vec::new()) };
@@ -305,13 +303,13 @@ thread_local! {
     static PENDING_LOADED: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
 }
 
+/// Each JS thread has its own sounds and collects its own heap, so each
+/// registers the scanner; a repeated registration on a thread does nothing.
 fn ensure_gc_scanner_registered() {
-    GC_SCANNER_REGISTERED.call_once(|| {
-        perry_ffi::gc_register_mutable_root_scanner_named(
-            "perry-audio-miniaudio",
-            scan_miniaudio_gc_roots,
-        );
-    });
+    perry_ffi::gc_register_mutable_root_scanner_named(
+        "perry-audio-miniaudio",
+        scan_miniaudio_gc_roots,
+    );
 }
 
 fn scan_miniaudio_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
