@@ -802,7 +802,10 @@ fn gc_check_trigger_evaluate() -> bool {
 /// poll, the refill of its own allocation window
 /// ([`compiled_allocation_point`]) or the entry of a function that calls the
 /// runtime (`stack_stores/entry_poll.rs` in the compiler). No slack ends the
-/// wait: every loop, recursion and callback passes such a point.
+/// wait: every loop, recursion and callback of compiled code passes such a
+/// point. A runtime loop that may run without any polls itself where it holds
+/// everything in roots: the interpreter (`dyn_eval::interp_safepoint`) and a
+/// sort behind its comparator (`array::sort`).
 #[inline(never)]
 fn owe_to_compiled_code() {
     let (due, _, watermark) = gc_budgeted_due_trigger_probe();
