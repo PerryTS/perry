@@ -15,6 +15,7 @@ mod app_intents_build;
 mod app_metadata;
 mod apple_codesign;
 mod apple_info_plist;
+mod archive_answers;
 mod asset_manifest;
 mod asset_modules;
 mod audit_manifest;
