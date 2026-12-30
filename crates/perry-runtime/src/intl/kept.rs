@@ -8,20 +8,21 @@
 use super::*;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Formatters with places in a [`Table`].
 const PLACES: usize = 64;
 
-static NEXT: AtomicU32 = AtomicU32::new(1);
+/// The number goes through an `f64` slot, exact up to 2^53.
+static NEXT: AtomicU64 = AtomicU64::new(1);
 
 /// Give the finished instance behind `slots` its number.
 pub(super) fn number(slots: &crate::gc::RuntimeHandle<'_>) {
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
-    set_internal_field_from_raw_handle(slots, KEY_KEPT, f64::from(number));
+    set_internal_field_from_raw_handle(slots, KEY_KEPT, number as f64);
 }
 
-pub(super) struct Table<T>(RefCell<Vec<(u32, Rc<T>)>>);
+pub(super) struct Table<T>(RefCell<Vec<(u64, Rc<T>)>>);
 
 impl<T> Table<T> {
     pub(super) const fn new() -> Self {
@@ -38,7 +39,7 @@ impl<T> Table<T> {
         let number = if number.is_undefined() {
             0
         } else {
-            number.to_number() as u32
+            number.to_number() as u64
         };
         self.numbered(number, || {
             let scope = crate::gc::RuntimeHandleScope::new();
@@ -47,7 +48,7 @@ impl<T> Table<T> {
     }
 
     /// Number 0 is an instance under construction: nothing of it is kept.
-    fn numbered(&self, number: u32, load: impl FnOnce() -> T) -> Rc<T> {
+    fn numbered(&self, number: u64, load: impl FnOnce() -> T) -> Rc<T> {
         let place = number as usize % PLACES;
         if number != 0
             && let Some((held, kept)) = self.0.borrow().get(place)
@@ -109,14 +110,14 @@ mod tests {
     fn a_place_holds_the_last_formatter_that_took_it() {
         let table = Table::new();
         let loads = std::cell::Cell::new(0);
-        let get = |number: u32| {
+        let get = |number: u64| {
             *table.numbered(number, || {
                 loads.set(loads.get() + 1);
                 number
             })
         };
         assert_eq!((get(3), get(3), loads.get()), (3, 3, 1));
-        let other = 3 + PLACES as u32;
+        let other = 3 + PLACES as u64;
         assert_eq!((get(other), get(3), loads.get()), (other, 3, 3));
         assert_eq!((get(1), get(2), loads.get()), (1, 2, 5));
         assert_eq!((get(0), get(0), loads.get()), (0, 0, 7));

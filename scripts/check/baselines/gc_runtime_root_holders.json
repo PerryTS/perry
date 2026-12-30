@@ -42,6 +42,54 @@
       "why": "At most 128 locale names (Rust Strings) with the CLDR text that joins a date and a time, an Rc<str> of the Rust heap. No JSValue and no GC pointer."
     },
     {
+      "file": "crates/perry-runtime/src/intl.rs",
+      "name": "BY_TAG",
+      "verdict": "not_a_gc_pointer",
+      "why": "At most 16 language tags (Rust Strings) with a packed i32 collator or an Rc<str> of the Rust heap. No JSValue and no GC pointer."
+    },
+    {
+      "file": "crates/perry-runtime/src/intl/date_collator/slots.rs",
+      "name": "KEPT",
+      "verdict": "not_a_gc_pointer",
+      "why": "At most 64 formatters, by number: copies of their options as Rust Strings, bools and numbers. No JSValue and no GC pointer."
+    },
+    {
+      "file": "crates/perry-runtime/src/intl/icu_dtf/kept.rs",
+      "name": "FORMATTERS",
+      "verdict": "not_a_gc_pointer",
+      "why": "At most 32 ICU4X date formatters with the Rust String and the field set they were built for. No JSValue and no GC pointer."
+    },
+    {
+      "file": "crates/perry-runtime/src/intl/icu_dtf/kept.rs",
+      "name": "HOUR_CYCLES",
+      "verdict": "not_a_gc_pointer",
+      "why": "At most 128 locale names (Rust Strings) with a &'static str. No JSValue and no GC pointer."
+    },
+    {
+      "file": "crates/perry-runtime/src/intl/icu_dtf/kept.rs",
+      "name": "CALENDARS",
+      "verdict": "not_a_gc_pointer",
+      "why": "At most 128 locale names (Rust Strings) with a &'static str. No JSValue and no GC pointer."
+    },
+    {
+      "file": "crates/perry-runtime/src/intl/icu_dtf/kept.rs",
+      "name": "YMD",
+      "verdict": "not_a_gc_pointer",
+      "why": "At most 128 locale names (Rust Strings) with a &'static str, twice. No JSValue and no GC pointer."
+    },
+    {
+      "file": "crates/perry-runtime/src/intl/number_format.rs",
+      "name": "KEPT",
+      "verdict": "not_a_gc_pointer",
+      "why": "At most 64 formatters, by number: copies of their options as Rust Strings and numbers, and locale data. No JSValue and no GC pointer."
+    },
+    {
+      "file": "crates/perry-runtime/src/intl/number_format.rs",
+      "name": "BY_TAG",
+      "verdict": "not_a_gc_pointer",
+      "why": "At most 16 language tags (Rust Strings) with a resolved number format of the Rust heap. No JSValue and no GC pointer."
+    },
+    {
       "file": "crates/perry-runtime/src/intl/date_collator/compare.rs",
       "name": "PREPARED",
       "verdict": "not_a_gc_pointer",
