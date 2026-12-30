@@ -1442,6 +1442,7 @@ fn lower_module(
         process_stdio_unlinked: opts.process_stdio_unlinked,
         module_graph_has_tla: opts.module_graph_has_tla,
         is_dynamic_import_target: opts.is_dynamic_import_target,
+        is_import_call_target: opts.is_import_call_target,
         namespace_adopts_cjs_exports: opts.namespace_adopts_cjs_exports,
     };
 

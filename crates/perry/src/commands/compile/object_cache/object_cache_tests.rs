@@ -83,6 +83,7 @@ fn empty_opts() -> CompileOptions {
         process_stdio_unlinked: false.into(),
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
+        is_import_call_target: false,
         namespace_adopts_cjs_exports: false,
         debug_locations: false,
         module_source: None,
@@ -197,6 +198,19 @@ fn key_changes_with_entry_flag() {
     assert_ne!(
         compute_object_cache_key(&a, 1, "0.5.156"),
         compute_object_cache_key(&b, 1, "0.5.156")
+    );
+}
+
+/// An `import()` added in one module changes the object of another whose
+/// source stays.
+#[test]
+fn key_changes_with_import_call_target_flag() {
+    let a = empty_opts();
+    let mut b = empty_opts();
+    b.is_import_call_target = true;
+    assert_ne!(
+        compute_object_cache_key(&a, 1, "v"),
+        compute_object_cache_key(&b, 1, "v")
     );
 }
 
