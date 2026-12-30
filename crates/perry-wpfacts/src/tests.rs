@@ -1943,6 +1943,7 @@ mod key_inherit;
 mod key_object;
 mod key_sym_ns;
 mod key_sym_read;
+mod key_union;
 mod keysym;
 mod lazy3g_accessor_global;
 mod lazy_dst;

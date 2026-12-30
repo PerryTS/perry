@@ -612,16 +612,12 @@ impl Model {
         let Some(entries) = self.key_entry_shapes(d.key) else {
             return false;
         };
-        let mut keys = Vec::with_capacity(entries.len() + 4);
-        for (a, s) in entries {
-            if !self.atom_is_mark(a) {
-                keys.push(Key::Named(a));
-                continue;
-            }
-            if self.shape_splits(t, Key::Any(s)).is_none() {
-                return false;
-            }
-            keys.push(Key::Any(s));
+        let mut keys = entries.keys.clone();
+        if keys
+            .iter()
+            .any(|&k| matches!(k, Key::Any(_)) && self.shape_splits(t, k).is_none())
+        {
+            return false;
         }
         let p = self.nodes[d.key as usize].prim;
         for (bit, n) in [

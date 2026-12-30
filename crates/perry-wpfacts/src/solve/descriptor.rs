@@ -18,18 +18,10 @@ impl Model {
         if p & prim::STR != 0 {
             if strings & !STRS_RUN >= STRS_SET0 {
                 // R-SUBSTR-SPAN: each member (listed).
-                for a in self.flat_atoms(strings) {
-                    let k = if self.atom_is_mark(a) {
-                        let shape = self.entry_key_shape(a);
-                        Key::Any(if shape == 0 {
-                            self.any_string_shape()
-                        } else {
-                            shape
-                        })
-                    } else {
-                        Key::Named(a)
-                    };
-                    keys.push(k);
+                let entries = self.strs_keys(strings);
+                keys.extend(&entries.keys);
+                if entries.any {
+                    keys.push(Key::Any(self.any_string_shape()));
                 }
             } else {
                 keys.push(Key::Any(self.any_string_shape()));
