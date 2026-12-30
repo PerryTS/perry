@@ -240,6 +240,35 @@ fn large_hooks_are_in_the_row_and_debts_are_paid_by_the_word() {
     assert!(!is_cell_start(run) && !owes(run));
 }
 
+/// R-ROW-MARKS: births, survivors and a large run that the start makes old are marked
+/// and counted, a young cell it does not reach is neither.
+#[test]
+fn the_start_marks_what_becomes_old_by_the_word() {
+    set_verify(false);
+    cmark::configure(true, 0, 0);
+    cmark::end_by_row_in_tests();
+    let mut h = CmHost::default();
+    let (p, _) = family();
+    let survivor = super::young(TOTAL, false);
+    h.roots.extend([p, survivor]);
+    collect_young(&mut h);
+    let (birth, garbage) = (super::young(TOTAL, false), super::young(TOTAL, false));
+    let large = super::young(3 * PAGE, false);
+    h.roots.extend([birth, large]);
+    assert!(cmark::request_start());
+    collect_young(&mut h);
+    let old = [survivor, birth, large];
+    assert!(old.iter().all(|&c| generation_of(c) == Some(Gen::Old)));
+    assert!(!is_cell_start(garbage));
+    let bytes = old_bytes();
+    cmark::run_to_end(0);
+    collect_end(&mut h);
+    assert_eq!(old_bytes(), bytes, "the marker counts every live byte once");
+    sweep::finish(&mut |_| {});
+    assert!(old.iter().all(|&c| is_cell_start(c)));
+    thread_exit();
+}
+
 /// A cycle ends, and its sweep frees old cells of a page the open window has births
 /// on. Returns such a birth and the cells handed out after the sweep.
 fn births_over_a_swept_page_of_the_window(sabotage: bool) -> (usize, Vec<usize>) {

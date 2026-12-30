@@ -114,7 +114,9 @@ fn mark_small(pg: Page, i: usize, header: *mut u8) -> Marked {
             if aged && h.mode == Mode::Young {
                 h.old_bytes += pg.cell_words() * 8;
                 h.outcome.promoted_cells += 1;
-                super::cmark::born_small(h, pg, i);
+                if !h.cm.keeps {
+                    super::cmark::born_small(h, pg, i);
+                }
             }
         }
         Marked { was_set, aged }
@@ -305,7 +307,9 @@ impl Start {
                         if aged && (*h).mode == Mode::Young {
                             (*h).old_bytes += pg.cell_words() * 8;
                             (*h).outcome.promoted_cells += 1;
-                            super::cmark::born_small(&mut *h, pg, slot);
+                            if !(*h).cm.keeps {
+                                super::cmark::born_small(&mut *h, pg, slot);
+                            }
                         }
                     }
                 }
@@ -487,6 +491,10 @@ pub(super) fn close_window() -> usize {
 /// Work: the pages the window touched. The runs are closed, so `born` names the
 /// births; it is cut to those that are not old already, for the readings of
 /// [`finish_young`].
+///
+/// R-ROW-MARKS: every young cell gets the marker's bit here, by the word, and
+/// [`finish_young`] takes it back from those that were not reached. All that become
+/// old in between are born marked so, without a step per cell.
 pub(super) fn age_window(h: &mut Heap) {
     for &run in &h.young_large {
         unsafe { *run_state(run) |= L_AGE };
@@ -494,14 +502,17 @@ pub(super) fn age_window(h: &mut Heap) {
     for s in h.regions.iter().filter(|s| s.n == 1) {
         let r = Region(s.base);
         for rw in 0..PAGES / 64 {
-            let mut touched = unsafe { *r.word(TOUCHED, rw) };
-            while touched != 0 {
-                let pg = Page(r.page_addr(rw * 64 + touched.trailing_zeros() as usize));
-                touched &= touched - 1;
+            let mut visit = unsafe { *r.word(TOUCHED, rw) | *r.word(SURVIVOR, rw) };
+            while visit != 0 {
+                let pg = Page(r.page_addr(rw * 64 + visit.trailing_zeros() as usize));
+                visit &= visit - 1;
                 for w in 0..pg.geom().bw as usize {
                     unsafe {
                         *pg.born(w) &= !(*pg.mark(w) & *pg.age(w));
                         *pg.age(w) |= *pg.born(w);
+                        if h.cm.marks_births() {
+                            pg.fmark(w).fetch_or(*pg.age(w) & !*pg.mark(w), Relaxed);
+                        }
                     }
                 }
             }
@@ -681,6 +692,9 @@ pub fn finish_young() {
                         }
                         if new_mark != m {
                             *pg.mark(w) = new_mark;
+                        }
+                        if keeps {
+                            pg.fmark(w).fetch_and(new_mark, Relaxed);
                         }
                         occupied += new_age.count_ones() as usize;
                         survivors |= new_age & !new_mark;

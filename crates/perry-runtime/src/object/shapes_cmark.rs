@@ -52,8 +52,14 @@ pub(crate) unsafe fn cmark_row_words(ty: u8, user: usize, notes: bool, visit: &m
         }
     }
     if !given {
-        for_each_row_word(record, visit);
+        first_row_words(record, visit);
     }
+}
+/// Out of line: most cells name a row that has been given.
+#[cold]
+#[inline(never)]
+unsafe fn first_row_words(record: Option<ShapeRecordRef>, visit: &mut dyn FnMut(u64)) {
+    for_each_row_word(record, visit);
 }
 
 unsafe fn for_each_row_word(record: Option<ShapeRecordRef>, visit: &mut dyn FnMut(u64)) {

@@ -65,6 +65,13 @@ pub const BUILT: bool = cfg!(not(target_arch = "wasm32"));
 /// A value word's address part (the tag bits are dropped without a decode,
 /// as `gc::pheap_cycle::young_after` does).
 const ADDRESS_BITS: u64 = 0x0000_FFFF_FFFF_FFFF;
+/// An entry of the marker's stack is a header address, and above it the words of a
+/// small page cell: the push has the page's geometry in hand, the pop would look the
+/// page up again. 0: the length is found from the header ([`extent`]).
+const LEN_SHIFT: u32 = 48;
+fn pushed_header(entry: u64) -> usize {
+    (entry & ADDRESS_BITS) as usize
+}
 const HEADER: usize = crate::gc::GC_HEADER_SIZE;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -311,7 +318,7 @@ pub(super) struct Cm {
     /// and promotions set it.
     pub live: bool,
     /// Headers of cells with `fmark` that are still to be scanned.
-    stack: Vec<usize>,
+    stack: Vec<u64>,
     /// The partly scanned cell: next word and end. Equal: none.
     cur: usize,
     cur_end: usize,
@@ -485,6 +492,12 @@ impl Cm {
         self.exact_end || self.check != 0 || cfg!(test) && !self.end_in_tests
     }
 
+    /// `fmark` is in use: what becomes old gets it ([`born_small`]).
+    #[inline(always)]
+    pub fn marks_births(&self) -> bool {
+        self.live && self.sab & SAB_NOBORNMARK == 0
+    }
+
     pub fn read_env(&mut self) {
         let word = |n: &str| std::env::var(n).ok().filter(|v| !v.is_empty() && v != "0");
         self.young_log |= word("PHEAP_YOUNG_LOG").is_some();
@@ -621,6 +634,10 @@ fn target(cm: &Cm, header: usize, strict: bool) -> Option<Target> {
 #[inline(always)]
 fn shade(cm: &mut Cm, t: Target) -> bool {
     let validate = cm.sab & SAB_NOVALIDATE == 0;
+    shade_in(cm, t, validate)
+}
+#[inline(always)]
+fn shade_in(cm: &mut Cm, t: Target, validate: bool) -> bool {
     match t {
         Target::Small(pg, g, i) => {
             let (w, b) = (i >> 6, 1u64 << (i & 63));
@@ -635,8 +652,9 @@ fn shade(cm: &mut Cm, t: Target) -> bool {
                 return false;
             }
             cm.live_bytes += g.words as usize * 8;
+            let header = pg.0 + g.hdr_words as usize * 8 + i * g.words as usize * 8;
             cm.stack
-                .push(pg.0 + g.hdr_words as usize * 8 + i * g.words as usize * 8);
+                .push(header as u64 | ((g.words as u64) << LEN_SHIFT));
         }
         Target::Large(run) => {
             let s = lstate(run).load(Relaxed);
@@ -651,7 +669,7 @@ fn shade(cm: &mut Cm, t: Target) -> bool {
             }
             cm.live_bytes += run_pages(run) * PAGE;
             cm.live_large += super::large_share(run_pages(run));
-            cm.stack.push(run + LARGE_HDR);
+            cm.stack.push((run + LARGE_HDR) as u64);
         }
     }
     true
@@ -663,7 +681,19 @@ fn shade(cm: &mut Cm, t: Target) -> bool {
 fn visit_word(cm: &mut Cm, word: u64) {
     visit_word_in(cm, word);
 }
-/// [`visit_word`] expanded in the marker's word loop.
+/// [`visit_word`] for the word loop of a plain slice ([`step`]): no provider and no
+/// sabotage word. The look-up is the filter: a number lies outside the reservation,
+/// a word that is no reference names no cell start. So nothing is tested before it.
+#[inline(always)]
+fn visit_plain(cm: &mut Cm, word: u64) {
+    let header = word_addr(word).wrapping_sub(HEADER);
+    if let Some(t) = target(cm, header, true) {
+        shade_in(cm, t, true);
+    } else if header >= cm.malloc_range.0 && header <= cm.malloc_range.1 && header & 7 == 0 {
+        visit_malloc(cm, header);
+    }
+}
+/// [`visit_word`] expanded in the word loop of any other slice.
 #[inline(always)]
 fn visit_word_in(cm: &mut Cm, word: u64) {
     if cm.ids_on && crate::gc::is_provider_word(word) {
@@ -731,7 +761,7 @@ fn visit_malloc(cm: &mut Cm, header: usize) {
         }
         cm.malloc_cells += 1;
         if crate::gc::cmark_malloc_has_edges(header as *mut _) {
-            cm.stack.push(header);
+            cm.stack.push(header as u64);
         }
     }
 }
@@ -836,10 +866,21 @@ fn has_fmark(cm: &Cm, header: usize) -> bool {
 }
 /// Scan at most `budget` words. True when the stack is empty and no cell is
 /// partly scanned (the caller then runs the termination test).
-pub(super) fn step(cm: &mut Cm, mut budget: usize) -> bool {
+///
+/// What cannot change while a slice runs is asked once: a provider, the check modes
+/// and the sabotage words have a loop of their own.
+pub(super) fn step(cm: &mut Cm, budget: usize) -> bool {
     if !cm.malloc_sorted {
         sort_malloc(cm);
     }
+    if cm.sab == 0 && !cm.ids_on && !cm.exact() {
+        step_in::<true>(cm, budget)
+    } else {
+        step_in::<false>(cm, budget)
+    }
+}
+#[inline(always)]
+fn step_in<const PLAIN: bool>(cm: &mut Cm, mut budget: usize) -> bool {
     loop {
         if cm.cur == cm.cur_end {
             if !cm.inbox.is_empty() {
@@ -848,21 +889,27 @@ pub(super) fn step(cm: &mut Cm, mut budget: usize) -> bool {
             if budget == 0 && !cm.stack.is_empty() {
                 return false;
             }
-            let Some(header) = cm.stack.pop() else {
+            let Some(entry) = cm.stack.pop() else {
                 return true;
             };
+            let header = pushed_header(entry);
             budget = budget.saturating_sub(1);
             cm.scanned += HEADER;
-            if cm.check >= 2 {
+            if !PLAIN && cm.check >= 2 {
                 cm.scanned_cells.push(header);
             }
             unsafe { follow_row(cm, header) };
-            if !cm.exact() && unsafe { crate::weakref::is_weak_holder_header(header as *mut _) } {
+            if (PLAIN || !cm.exact())
+                && unsafe { crate::weakref::is_weak_holder_header(header as *mut _) }
+            {
                 cm.weak.push(header);
                 continue;
             }
             cm.cur = header + HEADER;
-            cm.cur_end = extent(cm, header).max(cm.cur);
+            cm.cur_end = match (entry >> LEN_SHIFT) as usize {
+                0 => extent(cm, header).max(cm.cur),
+                words => header + words * 8,
+            };
             cm.cells += 1;
             if holds_no_reference(cm, header) {
                 // Read, for the pace: these bytes are among the old bytes of t0.
@@ -878,7 +925,9 @@ pub(super) fn step(cm: &mut Cm, mut budget: usize) -> bool {
         budget -= words;
         for at in (from..to).step_by(8) {
             let w = load_word(at);
-            if may_name(w) || cm.ids_on {
+            if PLAIN {
+                visit_plain(cm, w);
+            } else if may_name(w) || cm.ids_on {
                 visit_word_in(cm, w);
             }
         }
@@ -1199,6 +1248,8 @@ pub(super) fn at_begin_young(h: &mut Heap) {
     h.cm.starting = true;
     h.cm.live = true;
     STARTING.fetch_add(1, Relaxed);
+    // Counted for this collection: what it does not mark by the word.
+    h.cm.old_born = 0;
     h.cm.keeps = h.cm.sab & SAB_STARTAGES == 0;
     if h.cm.keeps {
         super::pass::age_window(h);
@@ -1219,6 +1270,10 @@ pub(super) fn at_finish_young(h: &mut Heap) {
     h.cm.pushed_at_start = h.cm.stack.len() as u64;
     h.cm.late_left = h.cm.late;
     h.cm.phase = Phase::Marking;
+    if h.cm.keeps && h.cm.marks_births() {
+        // Every byte that became old; large and old births have been counted.
+        h.cm.live_bytes += h.outcome.promoted_bytes.saturating_sub(h.cm.old_born);
+    }
     h.cm.keeps = false;
     // What the marker has to scan: the cells this collection made old are marked.
     h.cm.t0_old_bytes = h.old_bytes - h.outcome.promoted_bytes.min(h.old_bytes);
@@ -1505,9 +1560,12 @@ pub(super) fn young_log_line(h: &Heap) {
 
 /// BORN MARKED: a cell that becomes old while `fmark` is in use (old birth,
 /// promotion) is exempt from the cycle.
+///
+/// The start marks the young cells it may promote by the word (`pass::age_window`)
+/// and counts them when it is over ([`at_finish_young`]).
 #[inline]
 pub(super) fn born_small(h: &mut Heap, pg: Page, i: usize) {
-    if h.cm.live && h.cm.sab & SAB_NOBORNMARK == 0 {
+    if h.cm.marks_births() {
         pg.fmark(i >> 6).fetch_or(1u64 << (i & 63), Relaxed);
         h.cm.live_bytes += pg.cell_words() * 8;
         h.cm.old_born += pg.cell_words() * 8;
@@ -1515,7 +1573,7 @@ pub(super) fn born_small(h: &mut Heap, pg: Page, i: usize) {
 }
 #[inline]
 pub(super) fn born_large(h: &mut Heap, run: usize) {
-    if h.cm.live && h.cm.sab & SAB_NOBORNMARK == 0 {
+    if h.cm.marks_births() {
         h.cm.live_bytes += run_pages(run) * PAGE;
         h.cm.old_born += run_pages(run) * PAGE;
         h.cm.live_large += super::large_share(run_pages(run));

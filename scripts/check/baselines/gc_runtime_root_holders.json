@@ -2187,7 +2187,7 @@
           "crates/perry-runtime/src/gc/mod.rs": "b526f384997956a0c4ec4539d70c72df3f21569586b676a5d7a0c5802eb97e03",
           "crates/perry-runtime/src/gc/minor_in_cycle.rs": "d40fc4168936cd630ca0048e090451277908d1a6ded22d9238d849b717684eb5",
           "crates/perry-runtime/src/gc/pheap_cycle.rs": "1cab647046c75c8b744f9079390df4beda3725a68e62f630d84dea29c127bfee",
-          "crates/perry-runtime/src/pheap/cmark.rs": "c52e623539725140d9716250036953e8f5ade90cacd74e0ce78efb394e303ed1"
+          "crates/perry-runtime/src/pheap/cmark.rs": "55ffb76d813f9713cfb1d742a5fdef1eb510c22ee05e0bb4a89d65348b5f7565"
         }
       }
     },
