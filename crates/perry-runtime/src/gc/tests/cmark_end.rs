@@ -323,3 +323,28 @@ fn births_after_the_end_release_dead_buffers() {
         released
     });
 }
+
+/// Only the cache of closures with captures reaches an old object: the start
+/// forgets the cache as a full does, so this cycle frees the object.
+#[test]
+fn noforget_keeps_what_a_cached_closure_captured() {
+    extern "C" fn literal(
+        _: *const crate::closure::ClosureHeader,
+        _: crate::closure::JsThis,
+    ) -> f64 {
+        0.0
+    }
+    static LITERAL: crate::closure::JsFunctionInfo = crate::closure::JsFunctionInfo::of(
+        literal as crate::codegen_abi::JsBody0<crate::closure::ClosureHeader>,
+    );
+    bites("noforget", cmark::SAB_NOFORGET, |sab| {
+        let _fixture = fixture();
+        let old = old_bits();
+        let captures = [old];
+        crate::closure::js_closure_alloc_with_captures_singleton(&LITERAL, 1, captures.as_ptr());
+        start(sab);
+        end();
+        swept();
+        !alive(old)
+    });
+}

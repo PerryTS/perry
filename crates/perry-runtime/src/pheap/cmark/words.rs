@@ -51,10 +51,12 @@ pub const SAB_NOSWEPTBASE: u32 = 1 << 21;
 pub const SAB_NOGROWTH: u32 = 1 << 22;
 /// `nopay`: external births do not pay for the sweep.
 pub const SAB_NOPAY: u32 = 1 << 23;
+/// `noforget`: the cached closures with captures are roots of the start.
+pub const SAB_NOFORGET: u32 = 1 << 24;
 
 /// The marker's `PHEAP_SABOTAGE` words. `scan::SABOTAGE_WORDS` lists them too:
 /// a word that is not there ends the process.
-pub const WORDS: [(&str, u32); 25] = [
+pub const WORDS: [(&str, u32); 26] = [
     ("nostart", SAB_NOSTART),
     ("noyoungsnap", SAB_NOYOUNGSNAP),
     ("nobornmark", SAB_NOBORNMARK),
@@ -80,4 +82,5 @@ pub const WORDS: [(&str, u32); 25] = [
     ("nosweptbase", SAB_NOSWEPTBASE),
     ("nogrowth", SAB_NOGROWTH),
     ("nopay", SAB_NOPAY),
+    ("noforget", SAB_NOFORGET),
 ];

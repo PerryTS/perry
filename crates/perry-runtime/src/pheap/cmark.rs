@@ -1425,6 +1425,12 @@ pub(super) fn at_begin_young(h: &mut Heap) {
             }
         });
     }
+    // As a full does before its roots (`GcCycleState::new_full`): what the cache
+    // holds at t0 would live to the end of this cycle, and the program has
+    // cached the next closure by the start of the one after.
+    if h.cm.sab & SAB_NOFORGET == 0 {
+        crate::closure::forget_captured_singletons();
+    }
     h.cm.spans.clear();
     h.cm.spans.extend(h.regions.iter().map(|s| (s.base, s.n)));
     copy_malloc_registry(&mut h.cm);
