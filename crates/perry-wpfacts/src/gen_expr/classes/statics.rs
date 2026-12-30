@@ -1,6 +1,7 @@
 //! A class's value, its static members and its enum members.
 
 use crate::r#gen::{Fx, Gen};
+use crate::gen_expr::properties::stores::StoreOwner;
 use crate::model::*;
 use perry_hir::Expr;
 
@@ -40,8 +41,10 @@ impl<'a> Gen<'a> {
                     Key::Named(a),
                     v,
                     format!("static.{field_name}"),
-                    None,
-                    false,
+                    StoreOwner {
+                        owner: None,
+                        birth: false,
+                    },
                 );
                 v
             }
@@ -58,7 +61,17 @@ impl<'a> Gen<'a> {
                 let c = self.class_value(mi, class_name);
                 let _ = self.expr(fx, key);
                 let v = self.expr(fx, value);
-                self.store(fx, c, Key::any(), v, "static[sym]".into(), None, false);
+                self.store(
+                    fx,
+                    c,
+                    Key::any(),
+                    v,
+                    "static[sym]".into(),
+                    StoreOwner {
+                        owner: None,
+                        birth: false,
+                    },
+                );
                 v
             }
             Expr::StaticMethodCall {

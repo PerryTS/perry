@@ -8,6 +8,7 @@
 use super::call_effects::site_births::{declared_array, site_part};
 use super::collections::cb_call_spread_in;
 use super::*;
+use crate::builtins::collections::calls::CbArgs;
 
 const WK: &str = collections::WK_PREFIX;
 
@@ -295,7 +296,19 @@ fn replace_value(m: &mut Model, by: CallId, rv: NodeId, groups: Option<NodeId>, 
         }
     };
     let region = m.calls[by as usize].region;
-    let r = cb_call_spread_in(m, by, rv, ThisArg::Undef, args, list, spread, region, None);
+    let r = cb_call_spread_in(
+        m,
+        by,
+        rv,
+        CbArgs {
+            this: ThisArg::Undef,
+            args,
+            arg_list: list,
+            spread,
+        },
+        region,
+        None,
+    );
     to_prim(m, r, "replace callback result ToString");
 }
 

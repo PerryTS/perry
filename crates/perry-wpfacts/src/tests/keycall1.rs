@@ -1,7 +1,7 @@
 //! KEYCALL1: ToPropertyKey (ECMA-262 7.1.19) of an object key calls the
 //! key's own `@@toPrimitive` / `toString` / `valueOf` (7.1.1). Every
 //! operation of the program's syntax that converts a key goes through
-//! `Gen::to_property_key`; a method only that conversion calls must be
+//! `Gen::convert_to_property_key`; a method only that conversion calls must be
 //! reached, never inactive (a trap body).
 
 use super::*;

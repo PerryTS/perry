@@ -196,7 +196,7 @@ impl<'a> Gen<'a> {
                 );
             }
             None => {
-                self.to_sink(v, why);
+                self.send_to_sink(v, why);
                 if let Some(tm) = tm {
                     let inst = self.m.tok(TokKind::Obj(tm, NO_CTX));
                     let r = self.m.reason(why);

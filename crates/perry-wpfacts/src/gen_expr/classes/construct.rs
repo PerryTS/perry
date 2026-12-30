@@ -1,6 +1,7 @@
 //! `new` and the chunked literal births it carries.
 
 use crate::r#gen::{Fx, Gen};
+use crate::gen_expr::properties::stores::StoreOwner;
 use crate::model::*;
 use perry_hir::Expr;
 
@@ -137,8 +138,10 @@ impl<'a> Gen<'a> {
                     Key::Named(a),
                     v,
                     format!(".{key} (literal chunk)"),
-                    None,
-                    true,
+                    StoreOwner {
+                        owner: None,
+                        birth: true,
+                    },
                 );
                 self.prim_node(prim::UNDEF)
             }

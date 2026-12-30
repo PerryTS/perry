@@ -1177,7 +1177,18 @@ pub(super) fn native_skips(m: &mut Model, np: Tok, key: Key, miss: NativeMiss) -
 /// prototype itself; `key` `None` (or computed): every key. Lookups that
 /// passed it under a now-written key run as opaque members.
 pub fn note_native_write(m: &mut Model, t: Tok, key: Option<Key>, what: &str) {
-    note_write(m, t, key, what, true, None, WriteValue::Opaque, false)
+    note_write(
+        m,
+        t,
+        key,
+        what,
+        Written {
+            accessor: true,
+            known: None,
+            value: WriteValue::Opaque,
+            set: false,
+        },
+    )
 }
 
 /// What a write onto a native prototype stored
@@ -1227,10 +1238,12 @@ pub fn note_native_accessor(m: &mut Model, t: Tok, key: Option<Key>, f: Tok, set
         t,
         key,
         "accessor",
-        false,
-        Some((f, setter)),
-        value,
-        false,
+        Written {
+            accessor: false,
+            known: Some((f, setter)),
+            value,
+            set: false,
+        },
     )
 }
 
@@ -1244,7 +1257,18 @@ pub fn note_native_data_write(
     what: &str,
     value: WriteValue,
 ) {
-    note_write(m, t, key, what, false, None, value, false)
+    note_write(
+        m,
+        t,
+        key,
+        what,
+        Written {
+            accessor: false,
+            known: None,
+            value,
+            set: false,
+        },
+    )
 }
 
 /// [`note_native_data_write`] of a named program [[Set]] of `src` (10.1.9.2;
@@ -1252,7 +1276,18 @@ pub fn note_native_data_write(
 /// is one, so a realm accessor it reaches still holds its getter
 /// (`global_declared_accessor_unreplaced`).
 pub fn note_native_set_write(m: &mut Model, t: Tok, key: Option<Key>, what: &str, src: NodeId) {
-    note_write(m, t, key, what, false, None, WriteValue::Value(src), true)
+    note_write(
+        m,
+        t,
+        key,
+        what,
+        Written {
+            accessor: false,
+            known: None,
+            value: WriteValue::Value(src),
+            set: true,
+        },
+    )
 }
 
 /// Does a recorded write already cover a write of `t`'s key `k` (an
@@ -1297,15 +1332,25 @@ fn records_native_writes(m: &Model, t: Tok) -> bool {
         )
 }
 
+/// How a noted write reaches its key.
+struct Written {
+    accessor: bool,
+    known: Option<(Tok, bool)>,
+    value: WriteValue,
+    set: bool,
+}
+
 fn note_write(
     m: &mut Model,
     t: Tok,
     key: Option<Key>,
     what: &str,
-    accessor: bool,
-    known: Option<(Tok, bool)>,
-    value: WriteValue,
-    set: bool,
+    Written {
+        accessor,
+        known,
+        value,
+        set,
+    }: Written,
 ) {
     // P-N1 (owner 2026-11-23): whole program, a value the analysis does not
     // model is no intrinsic, so a write onto ⊤ writes none of them, also

@@ -1,7 +1,9 @@
 //! Constraint generation, part 3: calls, closures, `new`, `super`, class
 //! environments and runtime externs (`ExternFuncRef js_*`).
 
+use crate::r#gen::FnForm;
 use crate::r#gen::{Fx, Gen, ReadSite};
+use crate::gen_expr::properties::stores::StoreOwner;
 use crate::model::*;
 use perry_hir::{Expr, Stmt};
 
@@ -70,15 +72,17 @@ impl<'a> Gen<'a> {
                 .packet_scope
                 .as_ref()
                 .map(|_| self.m.packet_direct_template(lit));
-            #[cfg(not(test))]
-            let direct_birth: Option<Option<TmplId>> = None;
-            let tm = direct_birth.unwrap_or_else(|| {
+            let by_tokens = || {
                 self.m.nodes[lit as usize]
                     .pts
                     .to_sorted()
                     .into_iter()
                     .find_map(|t| self.m.tmpl_of(t))
-            });
+            };
+            #[cfg(test)]
+            let tm = direct_birth.unwrap_or_else(by_tokens);
+            #[cfg(not(test))]
+            let tm = by_tokens();
             if let Some(tm) = tm {
                 // SITEW: register_fn must create the parameter in the
                 // IIFE's own frame. Calling local here creates it in
@@ -133,7 +137,7 @@ impl<'a> Gen<'a> {
                 .and_then(|x| self.const_property_key(fx.module, x))
                 .map(|s| self.m.atom(&s))
         } else {
-            match args.first().and_then(|x| self.const_eval(fx.module, x)) {
+            match args.first().and_then(|x| self.const_eval(x)) {
                 Some(crate::gen_const::Const::Str(s)) => Some(self.m.atom(&s)),
                 _ => None,
             }
@@ -250,7 +254,7 @@ impl<'a> Gen<'a> {
             Expr::ProxyGet { proxy, key } => {
                 let o = self.expr(fx, proxy);
                 let i = self.expr(fx, key);
-                self.to_property_key(i);
+                self.convert_to_property_key(i);
                 let (call, ret) = self.new_call(ThisArg::Node(o), args, spread);
                 match self.read_key(fx.module, key) {
                     Key::Named(a) => {
@@ -415,7 +419,7 @@ impl<'a> Gen<'a> {
             Expr::IndexGet { object, index, .. } => {
                 let o = self.expr(fx, object);
                 let i = self.index_key_node(fx, index);
-                self.to_property_key(i);
+                self.convert_to_property_key(i);
                 let key = self.read_key(fx.module, index);
                 let idx = self.for_in_key_of(fx.module, index).unwrap_or(i);
                 self.element_site(fx, callee, o, idx, key, crate::derive::ElementOp::Call);
@@ -666,9 +670,11 @@ impl<'a> Gen<'a> {
             &name,
             params,
             body,
-            *is_arrow,
-            true,
-            Some(kind),
+            FnForm {
+                lexical_this: *is_arrow,
+                is_closure: true,
+                proto: Some(kind),
+            },
         );
         // R-FNPROTO-NOENUM: a function expression, a generator and an async
         // generator expression are born with an own `prototype` (ECMA-262
@@ -1150,7 +1156,7 @@ impl<'a> Gen<'a> {
             None => {
                 let c = self.m.calls[call as usize].clone();
                 for a in c.args.iter().chain(c.spread.iter()) {
-                    self.to_sink(*a, "super() outside a known class");
+                    self.send_to_sink(*a, "super() outside a known class");
                 }
             }
         }
@@ -1283,8 +1289,10 @@ impl<'a> Gen<'a> {
                         key,
                         v,
                         name.to_string(),
-                        birth_tm,
-                        birth_tm.is_some(),
+                        StoreOwner {
+                            owner: birth_tm,
+                            birth: birth_tm.is_some(),
+                        },
                     );
                 }
                 // U8: the literal's own key of computed name: an
@@ -1624,7 +1632,17 @@ impl<'a> Gen<'a> {
                 // R-DEAD-REGION (C): the global object only once the arm runs.
                 let recv = self.live_gate(fx, recv);
                 let key = Key::Named(self.m.atom(&k));
-                self.store(fx, recv, key, v, name.to_string(), None, false);
+                self.store(
+                    fx,
+                    recv,
+                    key,
+                    v,
+                    name.to_string(),
+                    StoreOwner {
+                        owner: None,
+                        birth: false,
+                    },
+                );
                 v
             }
             // Rule G: an unresolved identifier is `[[Get]](globalThis, NAME)`
@@ -1693,7 +1711,7 @@ impl<'a> Gen<'a> {
     pub(crate) fn extern_fail(&mut self, name: &str, args: &[NodeId], spread: &[NodeId]) -> NodeId {
         let why = format!("argument of unmodeled runtime entry {name}");
         for a in args.iter().chain(spread.iter()) {
-            self.to_sink(*a, &why);
+            self.send_to_sink(*a, &why);
         }
         self.m
             .top_val(&format!("result of unmodeled runtime entry {name}"))

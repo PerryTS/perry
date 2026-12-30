@@ -2,6 +2,7 @@
 //! routes only these variants here. Receiver operations use ordinary
 //! lookup so unknown families and written methods retain conservative flows.
 use super::*;
+use crate::gen_expr::properties::stores::StoreOwner;
 impl<'a> Gen<'a> {
     pub(super) fn web_expr(&mut self, fx: &Fx, e: &Expr) -> NodeId {
         let mi = fx.module;
@@ -143,7 +144,17 @@ impl<'a> Gen<'a> {
                 let v = self.expr(fx, value);
                 crate::builtins::string_methods::to_prim(&mut self.m, v, "URL setter USVString");
                 let a = self.m.atom("pathname");
-                self.store(fx, recv, Key::Named(a), v, "URL setter".into(), None, false);
+                self.store(
+                    fx,
+                    recv,
+                    Key::Named(a),
+                    v,
+                    "URL setter".into(),
+                    StoreOwner {
+                        owner: None,
+                        birth: false,
+                    },
+                );
                 v
             }
             Expr::UrlSetSearch { url, value } => {
@@ -151,7 +162,17 @@ impl<'a> Gen<'a> {
                 let v = self.expr(fx, value);
                 crate::builtins::string_methods::to_prim(&mut self.m, v, "URL setter USVString");
                 let a = self.m.atom("search");
-                self.store(fx, recv, Key::Named(a), v, "URL setter".into(), None, false);
+                self.store(
+                    fx,
+                    recv,
+                    Key::Named(a),
+                    v,
+                    "URL setter".into(),
+                    StoreOwner {
+                        owner: None,
+                        birth: false,
+                    },
+                );
                 v
             }
             Expr::UrlSetHash { url, value } => {
@@ -159,7 +180,17 @@ impl<'a> Gen<'a> {
                 let v = self.expr(fx, value);
                 crate::builtins::string_methods::to_prim(&mut self.m, v, "URL setter USVString");
                 let a = self.m.atom("hash");
-                self.store(fx, recv, Key::Named(a), v, "URL setter".into(), None, false);
+                self.store(
+                    fx,
+                    recv,
+                    Key::Named(a),
+                    v,
+                    "URL setter".into(),
+                    StoreOwner {
+                        owner: None,
+                        birth: false,
+                    },
+                );
                 v
             }
             Expr::UrlSetProtocol { url, value } => {
@@ -167,7 +198,17 @@ impl<'a> Gen<'a> {
                 let v = self.expr(fx, value);
                 crate::builtins::string_methods::to_prim(&mut self.m, v, "URL setter USVString");
                 let a = self.m.atom("protocol");
-                self.store(fx, recv, Key::Named(a), v, "URL setter".into(), None, false);
+                self.store(
+                    fx,
+                    recv,
+                    Key::Named(a),
+                    v,
+                    "URL setter".into(),
+                    StoreOwner {
+                        owner: None,
+                        birth: false,
+                    },
+                );
                 v
             }
             Expr::UrlSetHostname { url, value } => {
@@ -175,7 +216,17 @@ impl<'a> Gen<'a> {
                 let v = self.expr(fx, value);
                 crate::builtins::string_methods::to_prim(&mut self.m, v, "URL setter USVString");
                 let a = self.m.atom("hostname");
-                self.store(fx, recv, Key::Named(a), v, "URL setter".into(), None, false);
+                self.store(
+                    fx,
+                    recv,
+                    Key::Named(a),
+                    v,
+                    "URL setter".into(),
+                    StoreOwner {
+                        owner: None,
+                        birth: false,
+                    },
+                );
                 v
             }
             Expr::UrlSetPort { url, value } => {
@@ -183,7 +234,17 @@ impl<'a> Gen<'a> {
                 let v = self.expr(fx, value);
                 crate::builtins::string_methods::to_prim(&mut self.m, v, "URL setter USVString");
                 let a = self.m.atom("port");
-                self.store(fx, recv, Key::Named(a), v, "URL setter".into(), None, false);
+                self.store(
+                    fx,
+                    recv,
+                    Key::Named(a),
+                    v,
+                    "URL setter".into(),
+                    StoreOwner {
+                        owner: None,
+                        birth: false,
+                    },
+                );
                 v
             }
             Expr::UrlSetUsername { url, value } => {
@@ -191,7 +252,17 @@ impl<'a> Gen<'a> {
                 let v = self.expr(fx, value);
                 crate::builtins::string_methods::to_prim(&mut self.m, v, "URL setter USVString");
                 let a = self.m.atom("username");
-                self.store(fx, recv, Key::Named(a), v, "URL setter".into(), None, false);
+                self.store(
+                    fx,
+                    recv,
+                    Key::Named(a),
+                    v,
+                    "URL setter".into(),
+                    StoreOwner {
+                        owner: None,
+                        birth: false,
+                    },
+                );
                 v
             }
             Expr::UrlSetPassword { url, value } => {
@@ -199,7 +270,17 @@ impl<'a> Gen<'a> {
                 let v = self.expr(fx, value);
                 crate::builtins::string_methods::to_prim(&mut self.m, v, "URL setter USVString");
                 let a = self.m.atom("password");
-                self.store(fx, recv, Key::Named(a), v, "URL setter".into(), None, false);
+                self.store(
+                    fx,
+                    recv,
+                    Key::Named(a),
+                    v,
+                    "URL setter".into(),
+                    StoreOwner {
+                        owner: None,
+                        birth: false,
+                    },
+                );
                 v
             }
             Expr::UrlSetHref { url, value } => {
@@ -207,7 +288,17 @@ impl<'a> Gen<'a> {
                 let v = self.expr(fx, value);
                 crate::builtins::string_methods::to_prim(&mut self.m, v, "URL setter USVString");
                 let a = self.m.atom("href");
-                self.store(fx, recv, Key::Named(a), v, "URL setter".into(), None, false);
+                self.store(
+                    fx,
+                    recv,
+                    Key::Named(a),
+                    v,
+                    "URL setter".into(),
+                    StoreOwner {
+                        owner: None,
+                        birth: false,
+                    },
+                );
                 v
             }
             // `new URL(...)` / `new URLSearchParams(...)`: a `new` of the

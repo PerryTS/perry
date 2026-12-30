@@ -1,4 +1,5 @@
 use super::*;
+use crate::derive::site::judge::JudgedRead;
 
 pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<SiteFacts> {
     // ONCHANGE3 rule A: the born-with keys, before any site reads them.
@@ -69,8 +70,18 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
         let prim = set.prims;
         let top_recv = set.top_recv;
         let key = &m.atoms[s.key as usize];
-        let (mut receivers, mut top, mut verdict, mut fixed_shape, mut targets) =
-            judge(m, &by_id, &runtime, s, key, toks, prim, top_recv);
+        let (mut receivers, mut top, mut verdict, mut fixed_shape, mut targets) = judge(
+            m,
+            &by_id,
+            &runtime,
+            JudgedRead {
+                s,
+                key,
+                toks,
+                prim,
+                top_recv,
+            },
+        );
         // Dead needs every value of the sources: a node that left one out
         // (`dropped`) is not empty in the program.
         if verdict == Verdict::Dead && dropped {
@@ -131,7 +142,18 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
                 .and_then(|g| g.first().copied())
                 && let Some(its) = class_tok.get(&tm)
             {
-                let (r2, _, v2, f2, t2) = judge(m, &by_id, &runtime, s, key, its, 0, top_recv);
+                let (r2, _, v2, f2, t2) = judge(
+                    m,
+                    &by_id,
+                    &runtime,
+                    JudgedRead {
+                        s,
+                        key,
+                        toks: its,
+                        prim: 0,
+                        top_recv,
+                    },
+                );
                 if matches!(v2, Verdict::T0Mono | Verdict::T0Set) {
                     if m.stop_top.is_some() {
                         // TOPSTOP2: what the unguarded set held (the

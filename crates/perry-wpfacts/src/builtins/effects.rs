@@ -62,11 +62,16 @@ use std::borrow::Cow;
 use std::sync::OnceLock;
 
 mod held_pools;
+mod names;
 mod run_block;
 pub(crate) use self::held_pools::{
     callback_channel, holds_pool_natives, reaches_pool, realm_reaches_pools,
 };
 pub(crate) use self::run_block::*;
+use names::{
+    CALLEE_SELF, declares_result, names_callee, names_root, names_this, result_need, set_data,
+    token_dependent,
+};
 
 /// The intrinsic prototype a family's methods are declared on, by its
 /// realm path.
@@ -245,271 +250,6 @@ pub(crate) fn declared_ctor(name: &str) -> Option<&'static RealmEntry> {
     (interpretable(e.effects) && !names_this(e.effects) && !names_callee(e.effects)).then_some(e)
 }
 
-fn names_this(effects: &[RealmEffect]) -> bool {
-    names_root(effects, RealmSlotRoot::This)
-}
-
-/// The one internal slot of a closure native's value (`islot(callee, self)`):
-/// the object whose declaration installed it (`Native::Member::holder`).
-const CALLEE_SELF: &str = "self";
-
-/// Whether the declaration reads the function value it runs as (`callee`):
-/// it runs only on a call of that value (`run_member`).
-pub(crate) fn names_callee(effects: &[RealmEffect]) -> bool {
-    names_root(effects, RealmSlotRoot::Callee)
-}
-
-/// Rule SINKBIRTH: the call operands a declaration's result object takes
-/// its contents from: bit 0 the receiver (`this`), bit 1 + i argument i;
-/// `u32::MAX` when they come from anything else (a callback's result, a
-/// rest list, the callee), when another effect names the result (a
-/// callback is handed it, a store writes it or into it), or for a
-/// constructor (`super(...)`'s object is the caller's).
-fn result_need(effects: &[RealmEffect], ctor: bool) -> u32 {
-    const ALL: u32 = u32::MAX;
-    if ctor || names_root(effects, RealmSlotRoot::Result) {
-        return ALL;
-    }
-    fn slot(s: &RealmSlot) -> u32 {
-        let base = match s.root {
-            RealmSlotRoot::This => 1,
-            RealmSlotRoot::Arg(i) if i < 31 => 1 << (1 + i),
-            _ => ALL,
-        };
-        // The key argument selects the value even when the holder is constant.
-        s.steps.iter().fold(base, |mask, step| match step {
-            RealmSlotStep::FieldArg(i) if *i < 31 => mask | (1 << (1 + i)),
-            RealmSlotStep::FieldArg(_) => ALL,
-            _ => mask,
-        })
-    }
-    fn operand(o: &RealmOperand) -> u32 {
-        match o {
-            RealmOperand::Integer(_)
-            | RealmOperand::Prim(_)
-            | RealmOperand::Str(_)
-            | RealmOperand::Native(_)
-            | RealmOperand::Namespace(_)
-            | RealmOperand::Never => 0,
-            RealmOperand::Slot(s) => slot(s),
-            RealmOperand::Fresh {
-                elems,
-                fields,
-                slots,
-                ..
-            } => elems
-                .iter()
-                .map(operand)
-                .chain(
-                    fields
-                        .iter()
-                        .filter_map(RealmFreshField::data)
-                        .chain(slots.iter())
-                        .map(|f| operand(&f.value)),
-                )
-                .fold(0, |a, b| a | b),
-            RealmOperand::Promise { value, reject } => value
-                .iter()
-                .chain(reject.iter())
-                .map(operand)
-                .fold(0, |a, b| a | b),
-            RealmOperand::Species {
-                of, args, elems, ..
-            } => {
-                slot(of)
-                    | args
-                        .iter()
-                        .map(operand)
-                        .chain(elems.iter().map(slot))
-                        .fold(0, |a, b| a | b)
-            }
-            RealmOperand::Array { items: us, .. }
-            | RealmOperand::Union(us)
-            | RealmOperand::Or(us) => us.iter().map(operand).fold(0, |a, b| a | b),
-            _ => ALL,
-        }
-    }
-    effects
-        .iter()
-        .map(|e| match e {
-            RealmEffect::Returns(o) => operand(o),
-            _ => 0,
-        })
-        .fold(0, |a, b| a | b)
-}
-
-/// Rule R-LAZY-DST: whether a declaration's run can reach its call's result
-/// node: a `returns` effect writes it, an operand naming `result` reads it.
-/// Neither: the run leaves the result empty (`collections::member_call`).
-fn declares_result(effects: &[RealmEffect]) -> bool {
-    effects.iter().any(|e| matches!(e, RealmEffect::Returns(_)))
-        || names_root(effects, RealmSlotRoot::Result)
-}
-
-fn names_root(effects: &[RealmEffect], root: RealmSlotRoot) -> bool {
-    let slot = |s: &RealmSlot| {
-        s.root == root
-            || s.steps.iter().any(
-                |st| matches!(st, RealmSlotStep::FieldArg(i) if root == RealmSlotRoot::Arg(*i)),
-            )
-    };
-    effects
-        .iter()
-        .any(|e| effect_names(e, &slot, root == RealmSlotRoot::This))
-}
-
-/// Whether effect `e` names a slot `slot` takes; `this_tok`: whether
-/// `bound` and `species(...)` (both made from the receiver token itself:
-/// BoundFunctionCreate's target, ArraySpeciesCreate's constructor lookup)
-/// count as naming one.
-fn effect_names(e: &RealmEffect, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bool) -> bool {
-    fn operand(o: &RealmOperand, slot: &dyn Fn(&RealmSlot) -> bool, this_tok: bool) -> bool {
-        match o {
-            RealmOperand::Integer(_) | RealmOperand::Prim(_) | RealmOperand::Str(_) => false,
-            RealmOperand::Slot(s) => slot(s),
-            RealmOperand::Fresh {
-                elems,
-                fields,
-                slots,
-                ..
-            } => {
-                elems.iter().any(|e| operand(e, slot, this_tok))
-                    || fields
-                        .iter()
-                        .filter_map(RealmFreshField::data)
-                        .chain(slots.iter())
-                        .any(|f| operand(&f.value, slot, this_tok))
-            }
-            RealmOperand::Promise { value, reject } => value
-                .iter()
-                .chain(reject.iter())
-                .any(|v| operand(v, slot, this_tok)),
-            RealmOperand::Native(_) | RealmOperand::Namespace(_) => false,
-            // A species slot names `this` (`interpretable`).
-            RealmOperand::Species {
-                of, args, elems, ..
-            } => {
-                this_tok
-                    || slot(of)
-                    || args.iter().any(|a| operand(a, slot, this_tok))
-                    || elems.iter().any(slot)
-            }
-            RealmOperand::Array { items: us, .. }
-            | RealmOperand::Union(us)
-            | RealmOperand::Or(us) => us.iter().any(|u| operand(u, slot, this_tok)),
-            // BoundFunctionCreate binds the receiver.
-            RealmOperand::Bound => this_tok,
-            RealmOperand::Json
-            | RealmOperand::RuntimeError
-            | RealmOperand::Unknown
-            | RealmOperand::Never
-            | RealmOperand::Clone(RealmCloneOf::Any(_)) => false,
-            RealmOperand::Is { slot: s, .. }
-            | RealmOperand::Spread(s)
-            | RealmOperand::Clone(RealmCloneOf::Slot(s)) => slot(s),
-            // The tag argument `arg` (HOSTSURF §1.4.4).
-            RealmOperand::FreshByTag { arg, .. } => slot(&RealmSlot {
-                root: RealmSlotRoot::Arg(*arg),
-                steps: Cow::Borrowed(&[]),
-            }),
-            RealmOperand::Global => false,
-            // The key argument.
-            RealmOperand::Interned { .. } => slot(&RealmSlot {
-                root: RealmSlotRoot::Arg(0),
-                steps: Cow::Borrowed(&[]),
-            }),
-        }
-    }
-    let operand = |o: &RealmOperand| operand(o, slot, this_tok);
-    match e {
-        RealmEffect::Choose(block) => block.iter().any(|e| effect_names(e, slot, this_tok)),
-        RealmEffect::Bind(o) | RealmEffect::Yield(o) => operand(o),
-        RealmEffect::SameObject { left, right }
-        | RealmEffect::StrictEqual { left, right }
-        | RealmEffect::GreaterThan { left, right } => slot(left) || slot(right),
-        RealmEffect::IsInteger { slot: s, .. } | RealmEffect::NumericStep { slot: s, .. } => {
-            slot(s)
-        }
-        RealmEffect::When { effects, .. } => {
-            effects.iter().any(|e| effect_names(e, slot, this_tok))
-        }
-        RealmEffect::GetOnce(s) => slot(s),
-        RealmEffect::Reads(ss) => ss.iter().any(slot),
-        RealmEffect::UtilFormat(RealmFormatArgs::Rest(rest)) => slot(&RealmSlot {
-            root: RealmSlotRoot::Rest(*rest),
-            steps: Cow::Borrowed(&[]),
-        }),
-        RealmEffect::Coerce { slot: s, .. } => slot(s),
-        RealmEffect::Calls {
-            callee, this, args, ..
-        } => slot(callee) || operand(this) || args.iter().any(operand),
-        RealmEffect::Stores { src, dst, .. } => operand(src) || slot(dst),
-        RealmEffect::SetsProto { obj, proto } => slot(obj) || slot(proto),
-        RealmEffect::Escapes(s)
-        | RealmEffect::AsyncResource(s)
-        | RealmEffect::Identity(s)
-        | RealmEffect::StoresBytes(s)
-        | RealmEffect::Detaches(s)
-        | RealmEffect::TransferList(s) => slot(s),
-        RealmEffect::Returns(o) | RealmEffect::Throws(o) => operand(o),
-        RealmEffect::StoresFresh | RealmEffect::Open => false,
-    }
-}
-
-/// Set.prototype bodies read [[SetData]] directly. The collection model
-/// keeps those entries in the Set token's element node, including additions
-/// made by a reentrant callback.
-fn set_data(s: &RealmSlot) -> bool {
-    s.root == RealmSlotRoot::This
-        && matches!(&*s.steps, [RealmSlotStep::Internal(k)] if k == "SetData")
-}
-
-/// F4: whether effect `e` depends on the receiver token itself, not only
-/// on the values a receiver node holds: the receiver's elements
-/// (`elems(this)`, rule W10-IDX: `Model::array_like_elems` /
-/// `array_like_put` of the token; `got(this)`: `Model::index_get`), a store into the receiver that is no
-/// keyed [[Set]] (it writes the Array: `arr_written`, `len_event`),
-/// `returns(this)` (the call returns the token, `ret_tok`), and `bound` /
-/// `species(this, ...)` (made from the token).
-fn token_dependent(e: &RealmEffect) -> bool {
-    let elems = |s: &RealmSlot| {
-        set_data(s)
-            || (s.root == RealmSlotRoot::This
-                && matches!(
-                    s.steps.first(),
-                    Some(RealmSlotStep::Elems | RealmSlotStep::Got)
-                ))
-    };
-    fn returns_this(o: &RealmOperand) -> bool {
-        match o {
-            RealmOperand::Slot(s) => s.root == RealmSlotRoot::This && s.steps.is_empty(),
-            RealmOperand::Union(us) | RealmOperand::Or(us) => us.iter().any(returns_this),
-            _ => false,
-        }
-    }
-    match e {
-        RealmEffect::Choose(block) => block.iter().any(token_dependent),
-        RealmEffect::When { effects, .. } => effects.iter().any(token_dependent),
-        RealmEffect::Returns(o) if returns_this(o) => true,
-        RealmEffect::Stores { dst, .. }
-            if dst.root == RealmSlotRoot::This
-                && !matches!(
-                    dst.steps.last(),
-                    Some(
-                        RealmSlotStep::Field(_)
-                            | RealmSlotStep::FieldSymbol(_)
-                            | RealmSlotStep::FieldArg(_)
-                            | RealmSlotStep::Internal(_)
-                            | RealmSlotStep::StrKey
-                    )
-                ) =>
-        {
-            true
-        }
-        e => effect_names(e, &elems, true),
-    }
-}
-
 /// The declaration of the global function `name` (`fetch`), when the
 /// runtime declares what a call of it does in forms `run_function` runs
 /// (no receiver: a global function ignores `this`).
@@ -604,9 +344,18 @@ pub(crate) fn declared_initializer(identity: &str) -> Option<&'static RealmEntry
 }
 
 pub(crate) fn run_initializer(m: &mut Model, entry: &'static RealmEntry, call: CallId, inst: Tok) {
-    run_some(m, entry, Some(inst), None, None, call, None, &|e| {
-        !matches!(e, RealmEffect::Returns(_))
-    });
+    run_some(
+        m,
+        entry,
+        RunAt {
+            t: Some(inst),
+            recv: None,
+            callee: None,
+            call,
+            new_target: None,
+        },
+        &|e| !matches!(e, RealmEffect::Returns(_)),
+    );
 }
 
 /// The declaration of getter `key` of `proto` (`AbortController.prototype`,
@@ -1599,7 +1348,7 @@ impl Run {
                 slots,
                 optional,
             } => {
-                let out = self.fresh(m, proto, elems, fields, optional, false);
+                let out = self.fresh(m, proto.clone(), elems, fields, optional, false);
                 self.slots(m, out, slots);
                 m.tok_src(out, "native-fresh")
             }
@@ -1690,7 +1439,7 @@ impl Run {
             RealmOperand::FreshByTag { arg, relation } => {
                 let out = m.node_l("native-fresh");
                 for p in crate::host::effects::tag_protos(m, self.call, *arg, relation) {
-                    let t = self.fresh(m, &Cow::Borrowed(p), &[], &[], &[], false);
+                    let t = self.fresh(m, Cow::Borrowed(p), &[], &[], &[], false);
                     m.add_tok(out, t);
                 }
                 out
@@ -1710,7 +1459,7 @@ impl Run {
             RealmOperand::Clone(RealmCloneOf::Any(protos)) => {
                 let platform: Vec<Tok> = protos
                     .iter()
-                    .map(|p| self.fresh(m, p, &[], &[], &[], false))
+                    .map(|p| self.fresh(m, p.clone(), &[], &[], &[], false))
                     .collect();
                 m.clone_any(self.call, &platform)
             }
@@ -1770,7 +1519,7 @@ impl Run {
     fn fresh(
         &mut self,
         m: &mut Model,
-        proto: &Cow<'static, str>,
+        proto: Cow<'static, str>,
         elems: &[RealmOperand],
         fields: &[RealmFreshField],
         optional: &[Cow<'static, str>],
@@ -1779,7 +1528,7 @@ impl Run {
         // `own`: an object of the realm prototype itself (no hand model
         // makes one), whose declared fields are its definite birth keys.
         let mut own = false;
-        let what = match proto {
+        let what = match &proto {
             // An ordinary object, with or without own fields
             // (`navigator.locks`).
             Cow::Borrowed("Object.prototype") => "hostrecord",
@@ -1850,7 +1599,7 @@ impl Run {
         // stays the opaque object of its prototype.
         let iter = match fields.is_empty() && !m.born_iter_sabotage {
             true => {
-                let p = proto.strip_prefix("perry-realm:").unwrap_or(proto);
+                let p = proto.strip_prefix("perry-realm:").unwrap_or(&proto);
                 members::iterator_kind_of_prototype(p)
                     .filter(|&k| k == members::STRING_ITERATOR || !elems.is_empty())
             }
@@ -1973,7 +1722,7 @@ impl Run {
                 slots,
                 optional,
             } => {
-                let map = self.fresh(m, proto, elems, fields, optional, false);
+                let map = self.fresh(m, proto.clone(), elems, fields, optional, false);
                 self.slots(m, map, slots);
                 native_protocol::ee_events_birth(m, self.call, out, map);
                 m.add_tok(at, map);
@@ -2181,7 +1930,7 @@ impl Run {
                 slots,
                 optional,
             } => {
-                let out = self.fresh(m, proto, elems, fields, optional, true);
+                let out = self.fresh(m, proto.clone(), elems, fields, optional, true);
                 self.slots(m, out, slots);
                 ret_tok(m, self.call, out);
             }
@@ -2218,7 +1967,7 @@ impl Run {
             }
             RealmOperand::FreshByTag { arg, relation } => {
                 for p in crate::host::effects::tag_protos(m, self.call, *arg, relation) {
-                    let t = self.fresh(m, &Cow::Borrowed(p), &[], &[], &[], true);
+                    let t = self.fresh(m, Cow::Borrowed(p), &[], &[], &[], true);
                     ret_tok(m, self.call, t);
                 }
             }
@@ -2262,9 +2011,7 @@ impl Run {
                         m.arr_copy_len(out, t);
                         out
                     }
-                    None => {
-                        self.fresh(m, &Cow::Borrowed("Array.prototype"), &elems, &[], &[], true)
-                    }
+                    None => self.fresh(m, Cow::Borrowed("Array.prototype"), &elems, &[], &[], true),
                 };
                 if let Some(t) = self.t {
                     let args = args.iter().map(|a| self.operand(m, a)).collect();
@@ -2409,12 +2156,32 @@ pub(crate) fn run_native(m: &mut Model, entry: &'static RealmEntry, t: Tok, call
     };
     m.add_tok(recv, t);
     if made {
-        run_some(m, entry, None, Some(recv), None, call, None, &|e| {
-            !token_dependent(e)
-        });
+        run_some(
+            m,
+            entry,
+            RunAt {
+                t: None,
+                recv: Some(recv),
+                callee: None,
+                call,
+                new_target: None,
+            },
+            &|e| !token_dependent(e),
+        );
     }
     if dependent {
-        run_some(m, entry, Some(t), None, None, call, None, &token_dependent);
+        run_some(
+            m,
+            entry,
+            RunAt {
+                t: Some(t),
+                recv: None,
+                callee: None,
+                call,
+                new_target: None,
+            },
+            &token_dependent,
+        );
     }
 }
 
@@ -2437,7 +2204,19 @@ pub(crate) fn run_construct(m: &mut Model, entry: &'static RealmEntry, call: Cal
 pub(crate) fn run_receiver(m: &mut Model, entry: &'static RealmEntry, t: Tok, call: CallId) {
     let mut unborn = Vec::new();
     this_field_stores(entry.effects, &mut unborn);
-    run_in(m, entry, Some(t), None, None, call, None, &|_| true, unborn)
+    run_in(
+        m,
+        entry,
+        RunAt {
+            t: Some(t),
+            recv: None,
+            callee: None,
+            call,
+            new_target: None,
+        },
+        &|_| true,
+        unborn,
+    )
 }
 
 /// `call` of a declared global function (`declared_function`): each
@@ -2487,7 +2266,28 @@ fn run(
     call: CallId,
     new_target: Option<Tok>,
 ) {
-    run_some(m, entry, t, None, callee, call, new_target, &|_| true)
+    run_some(
+        m,
+        entry,
+        RunAt {
+            t,
+            recv: None,
+            callee,
+            call,
+            new_target,
+        },
+        &|_| true,
+    )
+}
+
+/// The call that runs an entry's effects.
+#[derive(Clone, Copy)]
+struct RunAt {
+    t: Option<Tok>,
+    recv: Option<NodeId>,
+    callee: Option<Tok>,
+    call: CallId,
+    new_target: Option<Tok>,
 }
 
 /// `run` of the effects `pick` takes, the receiver node `recv` when given
@@ -2495,34 +2295,22 @@ fn run(
 fn run_some(
     m: &mut Model,
     entry: &'static RealmEntry,
-    t: Option<Tok>,
-    recv: Option<NodeId>,
-    callee: Option<Tok>,
-    call: CallId,
-    new_target: Option<Tok>,
+    at: RunAt,
     pick: &dyn Fn(&RealmEffect) -> bool,
 ) {
-    run_in(
-        m,
-        entry,
-        t,
-        recv,
-        callee,
-        call,
-        new_target,
-        pick,
-        Vec::new(),
-    )
+    run_in(m, entry, at, pick, Vec::new())
 }
 
 fn run_in(
     m: &mut Model,
     entry: &'static RealmEntry,
-    t: Option<Tok>,
-    recv: Option<NodeId>,
-    callee: Option<Tok>,
-    call: CallId,
-    new_target: Option<Tok>,
+    RunAt {
+        t,
+        recv,
+        callee,
+        call,
+        new_target,
+    }: RunAt,
     pick: &dyn Fn(&RealmEffect) -> bool,
     unborn: Vec<&'static str>,
 ) {

@@ -1,6 +1,7 @@
 //! Object and array literals: one template per literal expression.
 
 use crate::r#gen::{Fx, Gen};
+use crate::gen_expr::properties::stores::StoreOwner;
 use crate::model::*;
 use perry_hir::{ArrayElement, Expr, ObjectPart};
 
@@ -96,8 +97,10 @@ impl<'a> Gen<'a> {
                         Key::Named(a),
                         vn,
                         format!("lit.{k}"),
-                        Some(tm),
-                        true,
+                        StoreOwner {
+                            owner: Some(tm),
+                            birth: true,
+                        },
                     );
                 }
                 obj
@@ -127,8 +130,10 @@ impl<'a> Gen<'a> {
                         Key::Named(a),
                         vn,
                         format!("enum.{k}"),
-                        Some(tm),
-                        true,
+                        StoreOwner {
+                            owner: Some(tm),
+                            birth: true,
+                        },
                     );
                 }
                 obj
@@ -174,10 +179,20 @@ impl<'a> Gen<'a> {
                         // run-time key (`js_object_literal_set_computed`,
                         // with its U8 own computed key).
                         let kn = self.expr(fx, key);
-                        self.to_property_key(kn);
+                        self.convert_to_property_key(kn);
                         let vn = self.expr(fx, value);
                         if self.m.spread_key_sabotage {
-                            self.store(fx, obj, Key::any(), vn, "lit[]".into(), Some(tm), true);
+                            self.store(
+                                fx,
+                                obj,
+                                Key::any(),
+                                vn,
+                                "lit[]".into(),
+                                StoreOwner {
+                                    owner: Some(tm),
+                                    birth: true,
+                                },
+                            );
                         } else {
                             // Rule SPREAD-KEY: the member is defined under the
                             // key its value names (CreateDataPropertyOrThrow,
@@ -223,8 +238,10 @@ impl<'a> Gen<'a> {
                                 Key::Named(a),
                                 vn,
                                 format!("lit.{k}"),
-                                Some(tm),
-                                true,
+                                StoreOwner {
+                                    owner: Some(tm),
+                                    birth: true,
+                                },
                             );
                         }
                         ObjectPart::Spread(_) => {

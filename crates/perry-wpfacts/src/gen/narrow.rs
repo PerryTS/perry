@@ -530,7 +530,7 @@ impl<'a> Gen<'a> {
         &mut self,
         fx: &Fx,
         init: Option<&Stmt>,
-        init_set: Option<(u32, u32, NodeId, Option<(NodeId, u8)>)>,
+        init_set: Option<super::LocalSetWrite>,
         condition: Option<&Expr>,
         update: Option<&Expr>,
         body: &[Stmt],
@@ -551,9 +551,7 @@ impl<'a> Gen<'a> {
         };
         // Every comparison of the counter the test implies (`implied`:
         // through `&&`, predicates, pure bound expressions).
-        let Some(cond) = condition else {
-            return None;
-        };
+        let cond = condition?;
         let module: &'a perry_hir::Module = self.modules[fx.module as usize].1;
         let pred = |fid: u32| -> Option<Predicate<'a>> {
             module
@@ -1415,6 +1413,14 @@ pub(crate) struct Scope {
     elem_clean: Vec<usize>,
 }
 
+/// The function body an activation enters.
+struct EnteredBody<'a> {
+    params: &'a [perry_hir::Param],
+    body: &'a [Stmt],
+    captures: &'a [u32],
+    outside: Option<&'a crate::pts::FxHashSet<u32>>,
+}
+
 impl<'a> Gen<'a> {
     pub(crate) fn narrow_enter_body(
         &mut self,
@@ -1425,7 +1431,17 @@ impl<'a> Gen<'a> {
         captures: &[u32],
         resumable: bool,
     ) -> Scope {
-        self.narrow_enter(mi, f, params, body, captures, None, resumable)
+        self.narrow_enter(
+            mi,
+            f,
+            EnteredBody {
+                params,
+                body,
+                captures,
+                outside: None,
+            },
+            resumable,
+        )
     }
 
     /// A module's top-level body (`init_fn`): its locals are the top-level
@@ -1443,17 +1459,29 @@ impl<'a> Gen<'a> {
         for c in &m.classes {
             perry_hir::tdz_check::for_each_class_expr(c, &mut note);
         }
-        self.narrow_enter(mi, f, &[], &m.init, &[], Some(&outside), true)
+        self.narrow_enter(
+            mi,
+            f,
+            EnteredBody {
+                params: &[],
+                body: &m.init,
+                captures: &[],
+                outside: Some(&outside),
+            },
+            true,
+        )
     }
 
     fn narrow_enter(
         &mut self,
         mi: u32,
         f: FnIdx,
-        params: &[perry_hir::Param],
-        body: &[Stmt],
-        captures: &[u32],
-        outside: Option<&crate::pts::FxHashSet<u32>>,
+        EnteredBody {
+            params,
+            body,
+            captures,
+            outside,
+        }: EnteredBody<'_>,
         resumable: bool,
     ) -> Scope {
         let mut own = Vec::new();
