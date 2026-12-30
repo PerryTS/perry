@@ -35,8 +35,14 @@ pub(crate) use flat_const::{
     try_lower_flat_const_index_get,
 };
 mod int_slot;
+mod lowered;
 use int_slot::int_slot_operand_bits;
 pub(crate) use int_slot::lower_ushr_u32;
+use lowered::{
+    buffer_len_lowered, f32_lowered, f64_lowered, handle_id_lowered, i1_lowered, i8_lowered,
+    i16_lowered, i32_lowered, i64_lowered, isize_lowered, js_value_bits_lowered,
+    string_ref_lowered, u8_lowered, u16_lowered, u32_lowered, u64_lowered, usize_lowered,
+};
 mod element_sum;
 
 use native_narrow::{
@@ -1268,74 +1274,6 @@ pub(crate) fn lower_expr_native(
 /// `can_lower_expr_as_i32` returned true for the same expression.
 pub(crate) fn lower_expr_as_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<String> {
     Ok(lower_expr_native(ctx, e, ExpectedNativeRep::I32)?.value)
-}
-
-fn i32_lowered(value: String) -> LoweredValue {
-    LoweredValue::i32(value)
-}
-
-fn i8_lowered(value: String) -> LoweredValue {
-    LoweredValue::i8(value)
-}
-
-fn i16_lowered(value: String) -> LoweredValue {
-    LoweredValue::i16(value)
-}
-
-fn i64_lowered(value: String) -> LoweredValue {
-    LoweredValue::i64(value)
-}
-
-fn u32_lowered(value: String) -> LoweredValue {
-    LoweredValue::u32(value)
-}
-
-fn u8_lowered(value: String) -> LoweredValue {
-    LoweredValue::u8(value)
-}
-
-fn u16_lowered(value: String) -> LoweredValue {
-    LoweredValue::u16(value)
-}
-
-fn u64_lowered(value: String) -> LoweredValue {
-    LoweredValue::u64(value)
-}
-
-fn usize_lowered(value: String) -> LoweredValue {
-    LoweredValue::usize(value)
-}
-
-fn isize_lowered(value: String) -> LoweredValue {
-    LoweredValue::isize(value)
-}
-
-fn i1_lowered(value: String) -> LoweredValue {
-    LoweredValue::i1(value)
-}
-
-fn f64_lowered(value: String) -> LoweredValue {
-    LoweredValue::f64(value)
-}
-
-fn f32_lowered(value: String) -> LoweredValue {
-    LoweredValue::f32(value)
-}
-
-fn string_ref_lowered(value: String) -> LoweredValue {
-    LoweredValue::string_ref(value)
-}
-
-fn buffer_len_lowered(value: String) -> LoweredValue {
-    LoweredValue::buffer_len(value)
-}
-
-fn handle_id_lowered(value: String) -> LoweredValue {
-    LoweredValue::handle_id(value)
-}
-
-fn js_value_bits_lowered(value: String) -> LoweredValue {
-    LoweredValue::js_value_bits(value)
 }
 
 fn native_expr_kind(e: &Expr) -> &'static str {
