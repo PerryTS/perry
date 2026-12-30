@@ -1,0 +1,1 @@
+Program facts: in `for (k in x) x[k] = f(x[k])` what `f` hands back of the value it was given goes back under the key it was read from, on the object it was read from; it no longer reaches the other keys, or the other objects the loop runs over.

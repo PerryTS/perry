@@ -199,14 +199,14 @@ impl<'a> Gen<'a> {
     }
 
     /// A control node (`Model::arm_live`).
-    fn control(&mut self, label: &'static str) -> NodeId {
+    pub(crate) fn control(&mut self, label: &'static str) -> NodeId {
         let l = self.tmp(label);
         self.m.arm_live.insert(l);
         l
     }
 
     /// A node of `Model::own_flow`.
-    fn own_value(&mut self, label: &'static str) -> NodeId {
+    pub(crate) fn own_value(&mut self, label: &'static str) -> NodeId {
         let v = self.tmp(label);
         self.zs_carrier(v);
         self.m.own_flow.insert(v);
@@ -345,7 +345,12 @@ impl<'a> Gen<'a> {
 
     /// The values of `from` a callee hands back at a position whose control
     /// node is `live` and whose narrowed values are `part`, into `dst`.
-    fn handed_back(&mut self, (live, part): (NodeId, NodeId), from: NodeId, dst: NodeId) {
+    pub(crate) fn handed_back(
+        &mut self,
+        (live, part): (NodeId, NodeId),
+        from: NodeId,
+        dst: NodeId,
+    ) {
         let test = guard::NOT_UNDEF;
         self.m.cons(live, Cons::Guard { test, from, dst });
         self.meet_rule(from, part, dst);
