@@ -1,6 +1,6 @@
 //! Recursive lowering of binding patterns (`let { a, b } = expr`).
 
-use super::array_fast::{self, ArraySource};
+use super::array_fast::{self, ArraySource, IteratorLocals};
 use super::*;
 use swc_common::Spanned;
 
@@ -130,14 +130,17 @@ pub(crate) fn is_strictly_undefined(value: Expr, byte_offset: u32) -> Expr {
 ///   else { step = IteratorNext(iter); if (step.done) { done = true; value = undefined } else value = step.value }
 fn iterator_next_value_stmts(
     ctx: &mut LoweringContext,
-    iter_id: LocalId,
-    next_id: LocalId,
-    done_id: LocalId,
+    iterator: IteratorLocals,
     value_id: LocalId,
     track_step_failure: bool,
     read_value: bool,
     byte_offset: u32,
 ) -> Vec<Stmt> {
+    let IteratorLocals {
+        iter: iter_id,
+        next: next_id,
+        done: done_id,
+    } = iterator;
     let (step_id, step_name) = fresh_destruct_local(ctx, Type::Boolean);
     let mut pull_next = vec![
         Stmt::Let {
@@ -283,9 +286,11 @@ pub(crate) fn lower_array_pattern_binding(
                 });
                 let pull = iterator_next_value_stmts(
                     ctx,
-                    iter_id,
-                    next_id,
-                    done_id,
+                    IteratorLocals {
+                        iter: iter_id,
+                        next: next_id,
+                        done: done_id,
+                    },
                     value_id,
                     track_step_failure,
                     false,
@@ -318,9 +323,11 @@ pub(crate) fn lower_array_pattern_binding(
                     ctx,
                     rest_id,
                     rest_name,
-                    iter_id,
-                    next_id,
-                    rest_done_id,
+                    IteratorLocals {
+                        iter: iter_id,
+                        next: next_id,
+                        done: rest_done_id,
+                    },
                     arr_pat.span.lo.0,
                 ));
                 // Draining exhausts the iterator, so it is now done.
@@ -352,9 +359,11 @@ pub(crate) fn lower_array_pattern_binding(
                 });
                 let pull = iterator_next_value_stmts(
                     ctx,
-                    iter_id,
-                    next_id,
-                    done_id,
+                    IteratorLocals {
+                        iter: iter_id,
+                        next: next_id,
+                        done: done_id,
+                    },
                     value_id,
                     track_step_failure,
                     true,
@@ -589,7 +598,7 @@ pub(crate) fn lower_array_pattern_binding_guarded(
     lower_array_pattern_binding(
         ctx,
         arr_pat,
-        ArraySource::Guarded(plan),
+        ArraySource::Guarded(Box::new(plan)),
         mutable,
         is_var_decl,
         setup,
@@ -732,7 +741,7 @@ pub(crate) fn lower_pattern_binding_into(
             lower_array_pattern_binding(
                 ctx,
                 arr_pat,
-                ArraySource::Guarded(plan),
+                ArraySource::Guarded(Box::new(plan)),
                 mutable,
                 is_var_decl,
                 result,
@@ -1130,7 +1139,18 @@ mod record_control_tests {
     #[test]
     fn iterator_step_control_uses_its_constructed_boolean_and_single_publication() {
         let mut ctx = LoweringContext::new("record_control");
-        let stmts = iterator_next_value_stmts(&mut ctx, 1, 2, 3, 4, false, true, 0);
+        let stmts = iterator_next_value_stmts(
+            &mut ctx,
+            IteratorLocals {
+                iter: 1,
+                next: 2,
+                done: 3,
+            },
+            4,
+            false,
+            true,
+            0,
+        );
         let Stmt::If {
             condition,
             else_branch: Some(pull),

@@ -166,11 +166,7 @@ mod tests {
             "classes.ts",
             "classes.ts",
             start,
-            None,
-            None,
-            None,
-            false,
-            false,
+            perry_hir::LowerOptions::default(),
         )
         .unwrap()
         .0

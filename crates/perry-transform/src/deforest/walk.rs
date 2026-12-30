@@ -99,10 +99,8 @@ pub fn max_in_stmt(stmt: &Stmt, max_id: &mut LocalId) {
             }
         }
         Stmt::Expr(e) | Stmt::Throw(e) => max_in_expr(e, max_id),
-        Stmt::Return(opt, _) => {
-            if let Some(e) = opt {
-                max_in_expr(e, max_id);
-            }
+        Stmt::Return(Some(e), _) => {
+            max_in_expr(e, max_id);
         }
         Stmt::If {
             condition,
@@ -218,16 +216,12 @@ impl<'a> StmtRefWalker<'a> {
             return;
         }
         match stmt {
-            Stmt::Let { init, .. } => {
-                if let Some(e) = init {
-                    self.visit_expr(e);
-                }
+            Stmt::Let { init: Some(e), .. } => {
+                self.visit_expr(e);
             }
             Stmt::Expr(e) | Stmt::Throw(e) => self.visit_expr(e),
-            Stmt::Return(opt, _) => {
-                if let Some(e) = opt {
-                    self.visit_expr(e);
-                }
+            Stmt::Return(Some(e), _) => {
+                self.visit_expr(e);
             }
             Stmt::If {
                 condition,

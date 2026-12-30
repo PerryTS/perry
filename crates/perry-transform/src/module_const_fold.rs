@@ -378,7 +378,7 @@ fn walk_stmt_exprs(stmt: &Stmt, f: &mut dyn FnMut(&Expr)) {
     });
 }
 
-fn fold_stmts(stmts: &mut Vec<Stmt>, consts: &HashMap<LocalId, Expr>) {
+fn fold_stmts(stmts: &mut [Stmt], consts: &HashMap<LocalId, Expr>) {
     for stmt in stmts.iter_mut() {
         fold_stmt(stmt, consts);
     }

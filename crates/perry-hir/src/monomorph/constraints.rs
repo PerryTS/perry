@@ -35,7 +35,7 @@ fn check_constraint(
     constraint: &Type,
     module: &Module,
     idx: &ModuleIndex,
-) -> Result<(), ConstraintError> {
+) -> Result<(), Box<ConstraintError>> {
     // A type-parameter argument arrives here uninstantiated: its bound is
     // enforced where it was instantiated, so every constraint accepts it.
     // Comparing the bare TypeVar with this parameter's constraint instead
@@ -52,11 +52,11 @@ fn check_constraint(
             if types_satisfy(concrete_type, constraint) {
                 Ok(())
             } else {
-                Err(ConstraintError::TypeMismatch {
+                Err(Box::new(ConstraintError::TypeMismatch {
                     type_param: type_param.to_string(),
                     expected: constraint.clone(),
                     actual: concrete_type.clone(),
-                })
+                }))
             }
         }
 
@@ -70,11 +70,11 @@ fn check_constraint(
                 }
                 Ok(())
             } else {
-                Err(ConstraintError::TypeMismatch {
+                Err(Box::new(ConstraintError::TypeMismatch {
                     type_param: type_param.to_string(),
                     expected: constraint.clone(),
                     actual: concrete_type.clone(),
-                })
+                }))
             }
         }
 
@@ -85,11 +85,11 @@ fn check_constraint(
                     return Ok(());
                 }
             }
-            Err(ConstraintError::TypeMismatch {
+            Err(Box::new(ConstraintError::TypeMismatch {
                 type_param: type_param.to_string(),
                 expected: constraint.clone(),
                 actual: concrete_type.clone(),
-            })
+            }))
         }
 
         // Any/Unknown - everything satisfies these
@@ -100,11 +100,11 @@ fn check_constraint(
             if types_satisfy(concrete_type, constraint) {
                 Ok(())
             } else {
-                Err(ConstraintError::TypeMismatch {
+                Err(Box::new(ConstraintError::TypeMismatch {
                     type_param: type_param.to_string(),
                     expected: constraint.clone(),
                     actual: concrete_type.clone(),
-                })
+                }))
             }
         }
     }
@@ -117,7 +117,7 @@ fn check_named_constraint(
     constraint_name: &str,
     module: &Module,
     idx: &ModuleIndex,
-) -> Result<(), ConstraintError> {
+) -> Result<(), Box<ConstraintError>> {
     // If the concrete type is the same named type, it satisfies
     if let Type::Named(name) = concrete_type
         && name == constraint_name
@@ -139,11 +139,11 @@ fn check_named_constraint(
         {
             return Ok(());
         }
-        return Err(ConstraintError::TypeMismatch {
+        return Err(Box::new(ConstraintError::TypeMismatch {
             type_param: type_param.to_string(),
             expected: Type::Named(constraint_name.to_string()),
             actual: concrete_type.clone(),
-        });
+        }));
     }
 
     // Unknown constraint name - be permissive
@@ -157,7 +157,7 @@ fn check_interface_satisfaction(
     interface: &Interface,
     module: &Module,
     idx: &ModuleIndex,
-) -> Result<(), ConstraintError> {
+) -> Result<(), Box<ConstraintError>> {
     // Check built-in types against common interfaces
     match concrete_type {
         Type::String => {
@@ -198,18 +198,18 @@ fn check_interface_satisfaction(
                     continue; // Optional properties don't need to be present
                 }
                 let Some(actual) = obj_type.properties.get(&prop.name) else {
-                    return Err(ConstraintError::MissingProperty {
+                    return Err(Box::new(ConstraintError::MissingProperty {
                         type_param: type_param.to_string(),
                         interface: interface.name.clone(),
                         property: prop.name.clone(),
-                    });
+                    }));
                 };
                 if !types_satisfy(&actual.ty, &prop.ty) {
-                    return Err(ConstraintError::TypeMismatch {
+                    return Err(Box::new(ConstraintError::TypeMismatch {
                         type_param: format!("{}.{}", type_param, prop.name),
                         expected: prop.ty.clone(),
                         actual: actual.ty.clone(),
-                    });
+                    }));
                 }
             }
             return Ok(());
@@ -225,29 +225,29 @@ fn check_interface_satisfaction(
                         continue;
                     }
                     let Some(field) = class.fields.iter().find(|f| f.name == prop.name) else {
-                        return Err(ConstraintError::MissingProperty {
+                        return Err(Box::new(ConstraintError::MissingProperty {
                             type_param: type_param.to_string(),
                             interface: interface.name.clone(),
                             property: prop.name.clone(),
-                        });
+                        }));
                     };
                     if !types_satisfy(&field.ty, &prop.ty) {
-                        return Err(ConstraintError::TypeMismatch {
+                        return Err(Box::new(ConstraintError::TypeMismatch {
                             type_param: format!("{}.{}", type_param, prop.name),
                             expected: prop.ty.clone(),
                             actual: field.ty.clone(),
-                        });
+                        }));
                     }
                 }
                 // Check all required interface methods exist in class methods
                 for method in &interface.methods {
                     let has_method = class.methods.iter().any(|m| m.name == method.name);
                     if !has_method {
-                        return Err(ConstraintError::MissingMethod {
+                        return Err(Box::new(ConstraintError::MissingMethod {
                             type_param: type_param.to_string(),
                             interface: interface.name.clone(),
                             method: method.name.clone(),
-                        });
+                        }));
                     }
                 }
                 return Ok(());
@@ -315,7 +315,7 @@ pub(crate) fn check_function_constraints(
         if let Some(ref constraint) = param.constraint
             && let Err(e) = check_constraint(&param.name, arg, constraint, module, idx)
         {
-            errors.push(e);
+            errors.push(*e);
         }
     }
 
@@ -339,7 +339,7 @@ pub(crate) fn check_class_constraints(
         if let Some(ref constraint) = param.constraint
             && let Err(e) = check_constraint(&param.name, arg, constraint, module, idx)
         {
-            errors.push(e);
+            errors.push(*e);
         }
     }
 

@@ -16,6 +16,34 @@ pub(crate) struct PendingCompletion {
     pub value: LocalId,
 }
 
+/// The handlers of one generator, and the locals a completion passes through.
+#[derive(Clone, Copy)]
+pub(crate) struct Handlers<'a> {
+    pub(crate) catches: &'a [CatchRoute],
+    pub(crate) finallys: &'a [FinallyRoute],
+    pub(crate) state_id: LocalId,
+    pub(crate) done_id: LocalId,
+    pub(crate) pending: &'a [PendingCompletion],
+    pub(crate) hoisted_ids: &'a std::collections::HashSet<LocalId>,
+}
+
+/// A completion that leaves the suspended or executing state.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Abrupt {
+    Throw,
+    Return,
+}
+
+impl Abrupt {
+    /// The value of [`PendingCompletion::kind`].
+    fn kind(self) -> Expr {
+        Expr::Number(match self {
+            Abrupt::Throw => 1.0,
+            Abrupt::Return => 2.0,
+        })
+    }
+}
+
 /// The single routing for an error delivered into a suspended activation:
 /// a sync generator's `.throw(e)`, an async generator's error resume, and a
 /// plain async function resumed by a rejected `await` (#12632). Spec-wise the
@@ -27,37 +55,19 @@ pub(crate) struct PendingCompletion {
 /// encloses the suspended state, the activation completes: pending
 /// non-yielding finallys run (innermost first; a `return` inside one
 /// supersedes the error) and the error propagates.
-pub(crate) fn build_throw_routing(
-    catches: &[CatchRoute],
-    finallys: &[FinallyRoute],
-    state_id: LocalId,
-    done_id: LocalId,
-    throw_param_id: LocalId,
-    pending: &[PendingCompletion],
-    hoisted_ids: &std::collections::HashSet<LocalId>,
-) -> Vec<Stmt> {
+pub(crate) fn build_throw_routing(handlers: &Handlers<'_>, throw_param_id: LocalId) -> Vec<Stmt> {
     let mut fallback = vec![Stmt::Expr(Expr::LocalSet(
-        done_id,
+        handlers.done_id,
         Box::new(Expr::Bool(true)),
     ))];
-    fallback.extend(build_finally_run_stmts(
-        finallys,
-        state_id,
-        false,
-        hoisted_ids,
-    ));
+    fallback.extend(build_finally_run_stmts(handlers, false));
     fallback.push(Stmt::Throw(Expr::LocalGet(throw_param_id)));
     build_abrupt_routing(
-        catches,
-        finallys,
-        state_id,
-        pending,
+        handlers,
         &Expr::LocalGet(throw_param_id),
-        true,
-        1.0,
+        Abrupt::Throw,
         false,
         false,
-        hoisted_ids,
         fallback,
     )
 }
@@ -154,14 +164,11 @@ pub(crate) fn finally_abrupt_condition(
 pub(crate) fn build_return_resume_stmts(
     value_id: LocalId,
     at: u32,
-    pending: &[PendingCompletion],
-    done_id: LocalId,
-    state_id: LocalId,
-    finallys: &[FinallyRoute],
-    hoisted_ids: &std::collections::HashSet<LocalId>,
+    handlers: &Handlers<'_>,
     fn_offset: u32,
 ) -> Vec<Stmt> {
-    let finallys: Vec<FinallyRoute> = finallys
+    let finallys: Vec<FinallyRoute> = handlers
+        .finallys
         .iter()
         .filter(|r| {
             let upper = r.protected_end_state.max(r.post_finally_state);
@@ -169,9 +176,14 @@ pub(crate) fn build_return_resume_stmts(
         })
         .cloned()
         .collect();
-    let mut fallback = build_finally_run_stmts(&finallys, state_id, true, hoisted_ids);
+    let handlers = &Handlers {
+        catches: &[],
+        finallys: &finallys,
+        ..*handlers
+    };
+    let mut fallback = build_finally_run_stmts(handlers, true);
     fallback.push(Stmt::Expr(Expr::LocalSet(
-        done_id,
+        handlers.done_id,
         Box::new(Expr::Bool(true)),
     )));
     fallback.push(Stmt::Return(
@@ -179,16 +191,11 @@ pub(crate) fn build_return_resume_stmts(
         fn_offset,
     ));
     build_abrupt_routing(
-        &[],
-        &finallys,
-        state_id,
-        pending,
+        handlers,
         &Expr::LocalGet(value_id),
-        false,
-        2.0,
+        Abrupt::Return,
         true,
         true,
-        hoisted_ids,
         fallback,
     )
 }
@@ -201,14 +208,10 @@ pub(crate) fn build_return_resume_stmts(
 pub(crate) fn build_completion_resume_stmts(
     route: &FinallyRoute,
     check: u32,
-    pending: &[PendingCompletion],
-    done_id: LocalId,
-    state_id: LocalId,
-    finallys: &[FinallyRoute],
-    hoisted_ids: &std::collections::HashSet<LocalId>,
+    handlers: &Handlers<'_>,
     fn_offset: u32,
 ) -> Vec<Stmt> {
-    let own = pending[route.depth];
+    let own = handlers.pending[route.depth];
     // Finishing an awaited close still has to unwind enclosing finalizers.
     // Returning here directly would skip, for example, MongoDB's outer
     // command cleanup after the inner event iterator's return has settled.
@@ -217,14 +220,7 @@ pub(crate) fn build_completion_resume_stmts(
         Box::new(Expr::Number(0.0)),
     ))];
     resume_return.extend(build_return_resume_stmts(
-        own.value,
-        check,
-        pending,
-        done_id,
-        state_id,
-        finallys,
-        hoisted_ids,
-        fn_offset,
+        own.value, check, handlers, fn_offset,
     ));
     vec![
         Stmt::If {
@@ -268,28 +264,23 @@ pub(crate) fn build_completion_resume_stmts(
 /// through (the throw/return closures, which append their own continuation
 /// loop). When nothing matches the current state, `fallback` runs.
 pub(crate) fn build_abrupt_routing(
-    catches: &[CatchRoute],
-    finallys: &[FinallyRoute],
-    state_id: LocalId,
-    pending: &[PendingCompletion],
+    handlers: &Handlers<'_>,
     value_src: &Expr,
-    include_catch: bool,
-    pending_kind: f64,
+    completion: Abrupt,
     with_continue: bool,
     inclusive_lower: bool,
-    hoisted_ids: &std::collections::HashSet<LocalId>,
     fallback: Vec<Stmt>,
 ) -> Vec<Stmt> {
     // (seq, kind, index): kind 0 = catch, 1 = finally.
     let mut routes: Vec<(u32, u8, usize)> = Vec::new();
-    if include_catch {
-        for (i, r) in catches.iter().enumerate() {
+    if completion == Abrupt::Throw {
+        for (i, r) in handlers.catches.iter().enumerate() {
             if r.catch_entry_state.is_some() {
                 routes.push((r.seq, 0, i));
             }
         }
     }
-    for (i, r) in finallys.iter().enumerate() {
+    for (i, r) in handlers.finallys.iter().enumerate() {
         if r.finally_entry_state.is_some() {
             routes.push((r.seq, 1, i));
         }
@@ -300,23 +291,21 @@ pub(crate) fn build_abrupt_routing(
     let mut chain = fallback;
     for (seq, kind, idx) in routes.iter().rev() {
         let interval = if *kind == 0 {
-            let route = &catches[*idx];
+            let route = &handlers.catches[*idx];
             (route.protected_start_state, route.protected_end_state)
         } else {
-            let route = &finallys[*idx];
+            let route = &handlers.finallys[*idx];
             (route.protected_start_state, route.protected_end_state)
         };
         let mut then_branch = build_finally_run_stmts_inner_to(
-            finallys,
+            handlers,
             *seq,
             interval,
-            state_id,
             inclusive_lower,
-            pending_kind == 2.0,
-            hoisted_ids,
+            completion == Abrupt::Return,
         );
         let (condition, jump) = if *kind == 0 {
-            let route = &catches[*idx];
+            let route = &handlers.catches[*idx];
             let mut a = Vec::new();
             if let Some(cp_id) = route.param_id {
                 a.push(Stmt::Expr(Expr::LocalSet(
@@ -325,36 +314,34 @@ pub(crate) fn build_abrupt_routing(
                 )));
             }
             a.push(Stmt::Expr(Expr::LocalSet(
-                state_id,
+                handlers.state_id,
                 Box::new(Expr::Number(route.catch_entry_state.unwrap() as f64)),
             )));
             (
-                catch_route_condition(route, state_id, true, inclusive_lower),
+                catch_route_condition(route, handlers.state_id, true, inclusive_lower),
                 a,
             )
         } else {
-            let route = &finallys[*idx];
-            let own = pending[route.depth];
+            let route = &handlers.finallys[*idx];
+            let own = handlers.pending[route.depth];
             let mut a = vec![
-                Stmt::Expr(Expr::LocalSet(
-                    own.kind,
-                    Box::new(Expr::Number(pending_kind)),
-                )),
+                Stmt::Expr(Expr::LocalSet(own.kind, Box::new(completion.kind()))),
                 Stmt::Expr(Expr::LocalSet(own.value, Box::new(value_src.clone()))),
                 Stmt::Expr(Expr::LocalSet(
-                    state_id,
+                    handlers.state_id,
                     Box::new(Expr::Number(route.finally_entry_state.unwrap() as f64)),
                 )),
             ];
             // The loop-close finally reads which completion left the loop.
-            if let (true, Some(completion)) = (pending_kind == 2.0, route.forof_completion) {
+            if let (true, Some(completion)) = (completion == Abrupt::Return, route.forof_completion)
+            {
                 a.push(Stmt::Expr(Expr::LocalSet(
                     completion,
                     Box::new(Expr::Number(1.0)),
                 )));
             }
             (
-                finally_abrupt_condition(route, state_id, inclusive_lower),
+                finally_abrupt_condition(route, handlers.state_id, inclusive_lower),
                 a,
             )
         };
@@ -378,24 +365,11 @@ pub(crate) fn build_abrupt_routing(
 /// continuation loops alike.
 pub(crate) fn wrap_dispatch_loop(
     loop_body: Vec<Stmt>,
-    catches: &[CatchRoute],
-    finallys: &[FinallyRoute],
-    state_id: LocalId,
-    done_id: LocalId,
-    pending: &[PendingCompletion],
+    handlers: &Handlers<'_>,
     err_id: LocalId,
-    hoisted_ids: &std::collections::HashSet<LocalId>,
     fn_offset: u32,
 ) -> Vec<Stmt> {
-    let handler = build_dispatch_catch_handler(
-        catches,
-        finallys,
-        state_id,
-        done_id,
-        pending,
-        err_id,
-        hoisted_ids,
-    );
+    let handler = build_dispatch_catch_handler(handlers, err_id);
     vec![Stmt::Try {
         byte_offset: fn_offset,
         body: loop_body,
@@ -412,41 +386,26 @@ pub(crate) fn wrap_dispatch_loop(
 /// executing inside a try (during a normal `.next()`) to the matching catch's
 /// or yielding finally's states (and `continue`s the loop), or runs pending
 /// non-yielding finallys + completes + rethrows when unhandled.
-pub(crate) fn build_dispatch_catch_handler(
-    catches: &[CatchRoute],
-    finallys: &[FinallyRoute],
-    state_id: LocalId,
-    done_id: LocalId,
-    pending: &[PendingCompletion],
-    err_id: LocalId,
-    hoisted_ids: &std::collections::HashSet<LocalId>,
-) -> Vec<Stmt> {
+pub(crate) fn build_dispatch_catch_handler(handlers: &Handlers<'_>, err_id: LocalId) -> Vec<Stmt> {
     let mut fallback = vec![Stmt::Expr(Expr::LocalSet(
-        done_id,
+        handlers.done_id,
         Box::new(Expr::Bool(true)),
     ))];
     // The throw is executing, so it may sit in a try's first state (`>=`).
     fallback.extend(build_finally_run_stmts_inner_to(
-        finallys,
+        handlers,
         u32::MAX,
         (0, u32::MAX),
-        state_id,
         true,
         false,
-        hoisted_ids,
     ));
     fallback.push(Stmt::Throw(Expr::LocalGet(err_id)));
     build_abrupt_routing(
-        catches,
-        finallys,
-        state_id,
-        pending,
+        handlers,
         &Expr::LocalGet(err_id),
+        Abrupt::Throw,
         true,
-        1.0,
         true,
-        true,
-        hoisted_ids,
         fallback,
     )
 }
@@ -459,21 +418,8 @@ pub(crate) fn build_dispatch_catch_handler(
 /// the abrupt completion value; a `throw` inside a finally is left intact and
 /// propagates out of the closure, so a finally with an enclosing handler is not
 /// among them: it is `linearized`, like one that itself yields or awaits.
-pub(crate) fn build_finally_run_stmts(
-    finallys: &[FinallyRoute],
-    state_id: LocalId,
-    closing_return: bool,
-    hoisted_ids: &std::collections::HashSet<LocalId>,
-) -> Vec<Stmt> {
-    build_finally_run_stmts_inner_to(
-        finallys,
-        u32::MAX,
-        (0, u32::MAX),
-        state_id,
-        false,
-        closing_return,
-        hoisted_ids,
-    )
+pub(crate) fn build_finally_run_stmts(handlers: &Handlers<'_>, closing_return: bool) -> Vec<Stmt> {
+    build_finally_run_stmts_inner_to(handlers, u32::MAX, (0, u32::MAX), false, closing_return)
 }
 
 /// [`build_finally_run_stmts`] for a completion headed to the handler with
@@ -484,24 +430,23 @@ pub(crate) fn build_finally_run_stmts(
 /// first and last state that handler protects: a finally that shares no state
 /// with it belongs to a `try` beside the handler's, not inside it.
 pub(crate) fn build_finally_run_stmts_inner_to(
-    finallys: &[FinallyRoute],
+    handlers: &Handlers<'_>,
     seq: u32,
     interval: (u32, u32),
-    state_id: LocalId,
     inclusive_lower: bool,
     closing_return: bool,
-    hoisted_ids: &std::collections::HashSet<LocalId>,
 ) -> Vec<Stmt> {
     let mut out = Vec::new();
     let shares_a_state = |r: &FinallyRoute| {
         r.protected_start_state <= interval.1 && interval.0 <= r.post_finally_state
     };
-    for route in finallys
+    for route in handlers
+        .finallys
         .iter()
         .filter(|r| !r.linearized && r.seq < seq && shares_a_state(r))
     {
         let mut body = route.body.clone();
-        rewrite_hoisted_lets_in_stmts(&mut body, hoisted_ids);
+        rewrite_hoisted_lets_in_stmts(&mut body, handlers.hoisted_ids);
         rewrite_catch_returns_to_iter_result(&mut body);
         // A `.return()` leaving a for-of from a yield is a return completion
         // of the loop body: mark it before the loop-close finally reads it.
@@ -512,7 +457,7 @@ pub(crate) fn build_finally_run_stmts_inner_to(
             );
         }
         out.push(Stmt::If {
-            condition: finally_route_condition(route, state_id, inclusive_lower),
+            condition: finally_route_condition(route, handlers.state_id, inclusive_lower),
             then_branch: body,
             else_branch: None,
         });
@@ -597,25 +542,16 @@ fn handle_delegate_error(
     error_id: LocalId,
     error_name: &str,
     after: Option<Stmt>,
-    catches: &[CatchRoute],
-    finallys: &[FinallyRoute],
-    state_id: LocalId,
-    pending: &[PendingCompletion],
-    hoisted_ids: &std::collections::HashSet<LocalId>,
+    handlers: &Handlers<'_>,
 ) -> Stmt {
-    let mut fallback = build_finally_run_stmts(finallys, state_id, false, hoisted_ids);
+    let mut fallback = build_finally_run_stmts(handlers, false);
     fallback.push(Stmt::Throw(Expr::LocalGet(error_id)));
     let mut on_error = build_abrupt_routing(
-        catches,
-        finallys,
-        state_id,
-        pending,
+        handlers,
         &Expr::LocalGet(error_id),
-        true,
-        1.0,
+        Abrupt::Throw,
         false,
         false,
-        hoisted_ids,
         fallback,
     );
     on_error.extend(after);
@@ -641,13 +577,9 @@ fn handle_delegate_error(
 /// its delegation loop (`async_delegate`).
 pub(crate) fn build_yield_star_return_routes(
     delegations: &[DelegationRoute],
-    state_id: LocalId,
+    handlers: &Handlers<'_>,
     return_param_id: LocalId,
     next_local_id: &mut u32,
-    catches: &[CatchRoute],
-    finallys: &[FinallyRoute],
-    pending: &[PendingCompletion],
-    hoisted_ids: &std::collections::HashSet<LocalId>,
     return_threw_id: Option<LocalId>,
 ) -> Vec<Stmt> {
     let mut out = Vec::with_capacity(delegations.len());
@@ -689,7 +621,7 @@ pub(crate) fn build_yield_star_return_routes(
             else_branch: Some(vec![dispatch_done]),
         };
         let protocol = vec![call_ret, has_method];
-        let protocol = if catches.is_empty() && finallys.is_empty() {
+        let protocol = if handlers.catches.is_empty() && handlers.finallys.is_empty() {
             // The generator's existing resume handler completes on errors.
             protocol
         } else {
@@ -700,15 +632,11 @@ pub(crate) fn build_yield_star_return_routes(
                 "__yield_star_return_e",
                 return_threw_id
                     .map(|id| Stmt::Expr(Expr::LocalSet(id, Box::new(Expr::Bool(true))))),
-                catches,
-                finallys,
-                state_id,
-                pending,
-                hoisted_ids,
+                handlers,
             )]
         };
         out.push(Stmt::If {
-            condition: suspended_in(route, state_id),
+            condition: suspended_in(route, handlers.state_id),
             then_branch: protocol,
             else_branch: None,
         });
@@ -728,12 +656,8 @@ pub(crate) fn build_yield_star_return_routes(
 /// quadratic in the number of `yield*` sites.
 pub(crate) fn build_yield_star_throw_routes(
     delegations: &[DelegationRoute],
-    catches: &[CatchRoute],
-    finallys: &[FinallyRoute],
-    state_id: LocalId,
+    handlers: &Handlers<'_>,
     throw_param_id: LocalId,
-    pending: &[PendingCompletion],
-    hoisted_ids: &std::collections::HashSet<LocalId>,
     next_local_id: &mut u32,
     fallback: Vec<Stmt>,
 ) -> Vec<Stmt> {
@@ -755,7 +679,7 @@ pub(crate) fn build_yield_star_throw_routes(
                 // IteratorComplete was read once above: continue after the
                 // drive loop instead of testing the result a second time.
                 then_branch: vec![Stmt::Expr(Expr::LocalSet(
-                    state_id,
+                    handlers.state_id,
                     Box::new(Expr::Number(route.suspend_state_hi as f64)),
                 ))],
                 // Keep the existing suspended resume state so next(v) drives
@@ -766,7 +690,7 @@ pub(crate) fn build_yield_star_throw_routes(
                 )]),
             },
         ];
-        let protocol = if catches.is_empty() && finallys.is_empty() {
+        let protocol = if handlers.catches.is_empty() && handlers.finallys.is_empty() {
             protocol
         } else {
             vec![handle_delegate_error(
@@ -775,15 +699,11 @@ pub(crate) fn build_yield_star_throw_routes(
                 alloc_local(next_local_id),
                 "__yield_star_throw_e",
                 None,
-                catches,
-                finallys,
-                state_id,
-                pending,
-                hoisted_ids,
+                handlers,
             )]
         };
         out = vec![Stmt::If {
-            condition: suspended_in(route, state_id),
+            condition: suspended_in(route, handlers.state_id),
             then_branch: protocol,
             else_branch: Some(out),
         }];
@@ -806,15 +726,19 @@ mod sync_delegation_result_tests {
             kind_id: 8,
         };
         let mut next_local_id = 10;
+        let handlers = Handlers {
+            catches: &[],
+            finallys: &[],
+            state_id: 3,
+            done_id: 5,
+            pending: &[],
+            hoisted_ids: &std::collections::HashSet::new(),
+        };
         let routes = build_yield_star_return_routes(
             std::slice::from_ref(&route),
-            3,
+            &handlers,
             4,
             &mut next_local_id,
-            &[],
-            &[],
-            &[],
-            &std::collections::HashSet::new(),
             None,
         );
         let Stmt::If { then_branch, .. } = &routes[0] else {
@@ -850,12 +774,8 @@ mod sync_delegation_result_tests {
         );
         let routes = build_yield_star_throw_routes(
             &[route],
-            &[],
-            &[],
-            3,
+            &handlers,
             4,
-            &[],
-            &std::collections::HashSet::new(),
             &mut next_local_id,
             vec![Stmt::Throw(Expr::LocalGet(4))],
         );

@@ -302,7 +302,7 @@ pub(crate) fn emit_for_of_pattern_binding(
     var_idx: &mut usize,
     out: &mut Vec<Stmt>,
 ) -> Result<()> {
-    emit_named_pattern_binding(ctx, pat, source, ".for", false, var_ids, var_idx, out)
+    emit_named_pattern_binding(ctx, pat, source, PatternHead::ForOf, var_ids, var_idx, out)
 }
 
 /// The same for a `catch` parameter.
@@ -313,7 +313,7 @@ pub(crate) fn emit_catch_pattern_binding(
     var_ids: &[(String, LocalId)],
     out: &mut Vec<Stmt>,
 ) -> Result<()> {
-    emit_named_pattern_binding(ctx, pat, source, ".catch", true, var_ids, &mut 0, out)
+    emit_named_pattern_binding(ctx, pat, source, PatternHead::Catch, var_ids, &mut 0, out)
 }
 
 /// Give a catch parameter that a class in `body` captures a declaration at the
@@ -345,29 +345,37 @@ pub(crate) fn declare_captured_catch_param(
     Some((caught, format!("__caught_{caught}")))
 }
 
-/// `source_name` is V8's name for the variable that holds the source.
+/// Where a head pattern stands.
+#[derive(Clone, Copy, PartialEq)]
+enum PatternHead {
+    ForOf,
+    Catch,
+}
+
+impl PatternHead {
+    /// V8's name for the variable that holds the source.
+    fn source_name(self) -> PatternSource {
+        PatternSource::Named(
+            match self {
+                Self::ForOf => ".for",
+                Self::Catch => ".catch",
+            }
+            .to_string(),
+        )
+    }
+}
+
 fn emit_named_pattern_binding(
     ctx: &mut LoweringContext,
     pat: &ast::Pat,
     source: Expr,
-    source_name: &str,
-    assignable: bool,
+    head: PatternHead,
     var_ids: &[(String, LocalId)],
     var_idx: &mut usize,
     out: &mut Vec<Stmt>,
 ) -> Result<()> {
     if matches!(pat, ast::Pat::Array(_) | ast::Pat::Object(_)) && for_of_pattern_protocol_on() {
-        let source_name = PatternSource::Named(source_name.to_string());
-        return emit_for_of_pattern_protocol(
-            ctx,
-            pat,
-            source,
-            &source_name,
-            assignable,
-            var_ids,
-            var_idx,
-            out,
-        );
+        return emit_for_of_pattern_protocol(ctx, pat, source, head, var_ids, var_idx, out);
     }
     emit_for_of_pattern_binding_indexed(ctx, pat, source, var_ids, var_idx, out)
 }
@@ -430,8 +438,7 @@ fn emit_for_of_pattern_protocol(
     ctx: &mut LoweringContext,
     pat: &ast::Pat,
     source: Expr,
-    source_name: &PatternSource,
-    assignable: bool,
+    head: PatternHead,
     var_ids: &[(String, LocalId)],
     var_idx: &mut usize,
     out: &mut Vec<Stmt>,
@@ -449,7 +456,8 @@ fn emit_for_of_pattern_protocol(
         })?;
     // `mark_head_immutable` has marked the leaves of a `const` head; any other
     // head's leaves can be assigned.
-    let mutable = assignable || ids.iter().any(|(_, id)| !ctx.is_local_immutable(*id));
+    let mutable =
+        head == PatternHead::Catch || ids.iter().any(|(_, id)| !ctx.is_local_immutable(*id));
     for (lo, (_, id)) in spans.iter().zip(ids) {
         ctx.lexical_forward_decls.insert(*lo, *id);
     }
@@ -466,7 +474,7 @@ fn emit_for_of_pattern_protocol(
             ctx,
             pat,
             source,
-            source_name,
+            &head.source_name(),
             mutable,
             false,
             out,
@@ -705,16 +713,7 @@ pub(crate) fn lower_module_fn_decl(
     if !matches!(func.return_type, Type::Any) {
         ctx.register_func_return_type(func.name.clone(), func.return_type.clone());
     }
-    // Store parameter defaults for call-site resolution
-    let defaults: Vec<Option<Expr>> = func.params.iter().map(|p| p.default.clone()).collect();
-    let param_ids: Vec<LocalId> = func.params.iter().map(|p| p.id).collect();
-    let rest_idx = func.params.iter().position(|p| p.is_rest);
-    let has_synth_args = func
-        .params
-        .last()
-        .is_some_and(|p| p.arguments_object.is_some());
-    ctx.func_defaults
-        .push((func.id, defaults, param_ids, rest_idx, has_synth_args));
+    ctx.record_func_defaults(func.id, &func.params);
     // #5579: record bare top-level function declarations for
     // global-object reflection (Script GlobalDeclarationInst-
     // antiation). `func` is moved into the dedup helper below,
@@ -957,9 +956,11 @@ fn lower_stmt_inner(
                                                 &new_class,
                                                 own_name.clone(),
                                                 Some(own_name.unwrap_or_default()),
-                                                &bind_name,
-                                                mutable,
-                                                is_var,
+                                                class_expression_declarator::ClassBinding {
+                                                    name: &bind_name,
+                                                    mutable,
+                                                    is_var,
+                                                },
                                             )?;
                                             continue;
                                         }
@@ -1036,8 +1037,8 @@ fn lower_stmt_inner(
                                         mod_name, method,
                                     )
                                     .filter(|result| *result == ("net", "Socket"));
-                                let native_class = socket_factory.or_else(|| {
-                                    match (mod_name.as_str(), method.as_str()) {
+                                let native_class =
+                                    socket_factory.or(match (mod_name.as_str(), method.as_str()) {
                                         // Issue #422: `new net.Socket()` lowers to a
                                         // receiver-less `Expr::NativeMethodCall` whose
                                         // method is the constructor name "Socket"; this
@@ -1054,8 +1055,7 @@ fn lower_stmt_inner(
                                             Some(("vm", "SyntheticModule"))
                                         }
                                         _ => None,
-                                    }
-                                });
+                                    });
                                 if let Some((instance_module, cn)) = native_class {
                                     ctx.register_native_instance(
                                         name.clone(),
@@ -1355,11 +1355,6 @@ fn lower_stmt_inner(
                 ast::Decl::TsModule(ts_module) => {
                     crate::lower::module_decl::lower_namespace(ctx, module, ts_module, false)?
                 }
-                // #853: `ast::Decl` is `#[non_exhaustive]` upstream — keep
-                // this catch-all so a future SWC variant is dropped silently
-                // (the supported variants above each have explicit handling).
-                #[allow(unreachable_patterns)]
-                _ => {}
             }
         }
         ast::Stmt::Expr(expr_stmt) => {

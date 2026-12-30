@@ -50,7 +50,11 @@ mod tests {
     fn image(ids: &[u32], end: u32) -> Module {
         let ast = perry_parser::parse_typescript("class A {}", "image.ts").unwrap();
         let mut hir = perry_hir::lower_module_full(
-            &ast, "image", "image.ts", 41, None, None, None, false, false,
+            &ast,
+            "image",
+            "image.ts",
+            41,
+            perry_hir::LowerOptions::default(),
         )
         .unwrap()
         .0;

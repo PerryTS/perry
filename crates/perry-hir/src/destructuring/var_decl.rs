@@ -330,7 +330,10 @@ fn lower_declarator(
             // property, the write goes to `o.foo`, not the hoisted local
             // (test262 with/12.10-0-8). Emit the hoisted Let (no init) plus
             // the assignment.
-            if is_var_decl && init.is_some() && !ctx.active_with_envs_for_ident(&name).is_empty() {
+            if is_var_decl
+                && !ctx.active_with_envs_for_ident(&name).is_empty()
+                && let Some(init) = init
+            {
                 result.push(Stmt::Let {
                     lexical: false,
                     byte_offset: decl.span.lo.0,
@@ -344,7 +347,7 @@ fn lower_declarator(
                     crate::lower::expr_assign::lower_ident_assignment(
                         ctx,
                         name,
-                        Box::new(init.unwrap()),
+                        Box::new(init),
                         decl.span.lo.0,
                     )?,
                 ));
@@ -542,7 +545,7 @@ fn lower_declarator(
                 super::pattern_binding::lower_array_pattern_binding(
                     ctx,
                     arr_pat,
-                    super::array_fast::ArraySource::Iterator(source),
+                    super::array_fast::ArraySource::Iterator(Box::new(source)),
                     mutable,
                     is_var_decl,
                     &mut result,
