@@ -3,9 +3,9 @@
 //! Every write through the runtime moves one process-wide generation, after it
 //! landed. A read takes the generation before it asks the environment, so an
 //! answer that a write overtook is stored under the old generation and never
-//! served. Native code that calls `setenv` itself moves nothing: loading a
-//! library at run time turns the table off for good. Such code linked into the
-//! program is not seen.
+//! served. Native code that calls `setenv` itself moves nothing: a library that
+//! is loaded at run time, or linked in through `perry.nativeLibrary`, turns the
+//! table off for good.
 
 use crate::string::StringHeader;
 use crate::value::JSValue;
@@ -27,7 +27,7 @@ crate::perry_thread_local! {
 }
 
 /// The environment of some thread changed; called after the change.
-pub(crate) fn note_write() {
+pub fn note_write() {
     ENV_GENERATION.fetch_add(1, Ordering::Release);
 }
 

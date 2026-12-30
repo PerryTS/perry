@@ -7,6 +7,9 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+// Without a C compiler and setenv, as on Windows, there is nothing to load.
+if (process.platform === "win32") process.exit(0);
+
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "perry-sqlite-setenv-"));
 const source = path.join(dir, "ext.c");
 const library = path.join(dir, "ext.so");
