@@ -18,8 +18,8 @@ use crate::string::{StringHeader, js_string_from_bytes};
 use crate::value::{JSValue, js_jsvalue_to_string};
 
 pub(crate) fn promise_value(value: f64) -> f64 {
-    // Creating the promise runs `promiseHooks` init hooks and resolving it runs
-    // `settled` hooks; either can collect.
+    // Creating the promise allocates and resolving it can run a getter; either
+    // can collect.
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);
     let promise = crate::promise::js_promise_new();

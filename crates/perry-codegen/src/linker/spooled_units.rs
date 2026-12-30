@@ -16,23 +16,25 @@ pub(crate) fn compile_spooled_units_to_object(
         .map(|_| std::sync::Mutex::new(None))
         .collect();
     let store = crate::unit_cache::current();
-    std::thread::scope(|scope| {
+    crate::workers::scope(|threads| {
         for _ in 0..jobs {
-            scope.spawn(|| {
-                let _store = crate::unit_cache::enter(store.clone());
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    if i >= units.len() {
-                        break;
+            threads
+                .spawn(std::thread::Builder::new(), || {
+                    let _store = crate::unit_cache::enter(store.clone());
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        if i >= units.len() {
+                            break;
+                        }
+                        let result = (|| {
+                            let text = units[i].read().context("reading spooled codegen unit")?;
+                            units[i].check()?;
+                            compile_ll_to_object_with_scan_roots(&text, target, scan_roots)
+                        })();
+                        *slots[i].lock().expect("codegen-unit slot poisoned") = Some(result);
                     }
-                    let result = (|| {
-                        let text = units[i].read().context("reading spooled codegen unit")?;
-                        units[i].check()?;
-                        compile_ll_to_object_with_scan_roots(&text, target, scan_roots)
-                    })();
-                    *slots[i].lock().expect("codegen-unit slot poisoned") = Some(result);
-                }
-            });
+                })
+                .expect("spawn unit worker");
         }
     });
     let objects = slots

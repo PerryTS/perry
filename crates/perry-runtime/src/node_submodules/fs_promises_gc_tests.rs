@@ -1,7 +1,7 @@
 //! `fs/promises` settles through `promise_value`, which creates a promise
-//! (running `promiseHooks` init hooks, which can collect) while it holds the
-//! value. The test makes the hook run a moving minor, asserts that the value
-//! moved, and poisons the from-space so a stale address cannot pass.
+//! (running `promiseHooks` init hooks, which can ask for a collection) while it
+//! holds the value. The test makes the hook ask for a moving minor and asserts
+//! that the value stayed where the promise names it.
 use super::*;
 use crate::closure::ClosureHeader;
 use crate::gc::RuntimeHandleScope;
@@ -15,7 +15,7 @@ fn boxed<T>(ptr: *const T) -> f64 {
     crate::value::js_nanbox_pointer(ptr as i64)
 }
 
-/// `promiseHooks.onInit`: collects on its first call only.
+/// `promiseHooks.onInit`: asks for a minor on its first call only.
 extern "C" fn collecting_init_hook(
     _closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -29,10 +29,9 @@ extern "C" fn collecting_init_hook(
 }
 
 /// `fs/promises` resolves with a value through `promise_value`. Creating its
-/// promise runs a collecting init hook; the promise must hold the value's
-/// live address.
+/// promise runs the init hook; the promise must hold the value's live address.
 #[test]
-fn fs_promise_value_rereads_value_after_collecting_promise_hook() {
+fn fs_promise_value_stays_put_when_the_promise_hook_asks_for_a_minor() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
@@ -65,6 +64,8 @@ fn fs_promise_value_rereads_value_after_collecting_promise_hook() {
         "the hook must not move"
     );
     assert!(HOOK_CALLS.with(Cell::get) >= 1, "the init hook must run");
+    // The minor the hook asked for: owed to the safepoint, never run inside.
+    crate::gc::gc_safepoint_moving_minor();
     assert!(
         crate::gc::kept_in_place(value.get_nanbox_f64().to_bits(), before),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"

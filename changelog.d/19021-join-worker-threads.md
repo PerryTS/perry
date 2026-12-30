@@ -1,0 +1,1 @@
+- Fixed: `perry compile` could crash with a segmentation fault on Linux when a worker thread ended at the wrong moment.

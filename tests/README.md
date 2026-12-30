@@ -50,6 +50,11 @@ fast road it was written for, and it still passes. Those folders share programs 
 with `--join-all`. Before a merge, run them without it. `--alone` turns sharing off for
 every folder; CI always uses it.
 
+The report of a parity run keeps the time and peak memory of each compile and each run.
+The run ends with the cases that use clearly more CPU time than Node (`--confirm-slow`
+checks all of them); one that costs Perry up to 0.1 s more hides behind Node's start.
+`parity.py compare OLD NEW` names what became slower between two reports.
+
 Runners that serve several suites live in [`scripts/`](../scripts/README.md); a
 runner of one suite lives beside its inputs here, as in `integration/facts/` and
 `integration/wasi/`. Explicit unittest

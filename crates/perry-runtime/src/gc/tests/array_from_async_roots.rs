@@ -134,3 +134,48 @@ fn from_async_result_promise_survives_minors_in_setup_and_between_steps() {
         assert_eq!(string_text(crate::array::js_array_get_f64(result, 1)), "b");
     }
 }
+
+extern "C" fn moving_map(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    value: f64,
+    _index: f64,
+) -> f64 {
+    let scope = RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    moving_minor();
+    value.get_nanbox_f64()
+}
+
+/// The step that called the map function reads its own state after it.
+#[test]
+fn from_async_state_survives_a_minor_in_the_map_function() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    register_runtime_handle_root_scanner_for_tests();
+
+    unsafe {
+        let scope = RuntimeHandleScope::new();
+        let items = crate::array::js_array_push_f64(
+            crate::array::js_array_push_f64(crate::array::js_array_alloc(2), 1.0),
+            2.0,
+        );
+        let items = scope.root_nanbox_f64(f64::from_bits(ptr_bits(items as usize)));
+        let map = crate::closure::js_closure_alloc(crate::fn_info!(moving_map, 2), 0);
+        let returned = scope.root_nanbox_f64(crate::promise::js_array_from_async(
+            items.get_nanbox_f64(),
+            f64::from_bits(ptr_bits(map as usize)),
+            f64::from_bits(crate::value::TAG_UNDEFINED),
+        ));
+        GETTER_COPIED_OBJECTS.with(|c| c.set(0));
+        crate::promise::js_promise_run_microtasks();
+        assert!(GETTER_COPIED_OBJECTS.with(|c| c.get()) > 0);
+
+        let promise = addr_of(returned.get_nanbox_f64()) as *const crate::promise::Promise;
+        assert_eq!((*promise).state, crate::promise::PromiseState::Fulfilled);
+        let result = addr_of((*promise).value) as *const crate::array::ArrayHeader;
+        assert_eq!((*result).length, 2);
+        assert_eq!(crate::array::js_array_get_f64(result, 0), 1.0);
+        assert_eq!(crate::array::js_array_get_f64(result, 1), 2.0);
+    }
+}

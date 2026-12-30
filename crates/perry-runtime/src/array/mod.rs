@@ -127,8 +127,8 @@ mod storage;
 #[path = "tagged_template_tests.rs"]
 mod tagged_template_tests;
 pub use storage::array_elements_ptr;
-pub(crate) use storage::shift_dense;
 pub(crate) use storage::{array_front_offset, array_physical_capacity, array_truncate_length};
+pub(crate) use storage::{js_array_queue_push, shift_dense};
 pub(crate) mod plain_elements;
 mod subclass;
 pub(crate) mod subclass_elements;

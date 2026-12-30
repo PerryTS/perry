@@ -138,8 +138,8 @@ pub extern "C" fn js_component_http_handle(server: f64, component: f64, interfac
     let result = crate::exception::catch_thrown(|| {
         let ops = host::ops();
         interface = string(interface_input.get_nanbox_f64());
-        // Root submission context before Promise init hooks can collect or
-        // alter it. The Promise takes its own managed snapshot afterwards.
+        // Root submission context before the Promise allocation can collect
+        // and its init hooks can alter it. The Promise takes its own managed snapshot afterwards.
         let captured = scope.root_raw_mut_ptr(crate::async_context::alloc_snapshot_holder(
             crate::async_context::capture_context(),
         ));

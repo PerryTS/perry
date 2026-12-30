@@ -403,7 +403,7 @@ struct HookOff<'a> {
 }
 
 impl HookOff<'_> {
-    /// The hook ran, collected, and stayed where the table points.
+    /// The hook ran and stayed where the table points.
     fn check(&self) {
         assert_eq!(
             address_of(self.hook),
@@ -423,10 +423,10 @@ impl Drop for HookOff<'_> {
 }
 
 /// `pipeline(a, b, [c])` takes the stream-list path. The promise it creates
-/// runs a collecting `promiseHooks` init hook, which moves every young input;
-/// each stage must still be called through its live address.
+/// runs a `promiseHooks` init hook that asks for a minor: no input may move,
+/// and each stage must be called through its live address.
 #[test]
-fn stream_list_pipeline_inputs_are_refreshed_after_collecting_promise_hook() {
+fn stream_list_pipeline_inputs_stay_put_when_the_promise_hook_asks_for_a_minor() {
     let _gc = moving_gc();
     let scope = RuntimeHandleScope::new();
     let hook = promoted_hook(&scope);
@@ -455,6 +455,9 @@ fn stream_list_pipeline_inputs_are_refreshed_after_collecting_promise_hook() {
     );
 
     hook_off.check();
+    let promise = scope.root_nanbox_f64(promise);
+    // The minor the hook asked for: owed to the safepoint, never run inside.
+    crate::gc::gc_safepoint_moving_minor();
     let after = [
         a.get_nanbox_f64().to_bits(),
         b.get_nanbox_f64().to_bits(),
@@ -475,7 +478,6 @@ fn stream_list_pipeline_inputs_are_refreshed_after_collecting_promise_hook() {
         vec![(0, live(&a)), (1, live(&b)), (2, live(&c))],
         "every stage must run once, through its live address"
     );
-    let promise = scope.root_nanbox_f64(promise);
     drop(hook_off);
     let _ = crate::promise::js_promise_run_microtasks();
     let promise = crate::value::js_nanbox_get_pointer(promise.get_nanbox_f64())
@@ -489,10 +491,10 @@ fn stream_list_pipeline_inputs_are_refreshed_after_collecting_promise_hook() {
 }
 
 /// A source holding an error rejects the pipeline with it. Creating the
-/// rejected promise runs a collecting init hook, which moves the young error;
-/// the promise must hold the error's live address.
+/// rejected promise runs an init hook that asks for a minor: the error must not
+/// move, and the promise must hold its live address.
 #[test]
-fn pipeline_rejection_reason_is_refreshed_after_collecting_promise_hook() {
+fn pipeline_rejection_reason_stays_put_when_the_promise_hook_asks_for_a_minor() {
     let _gc = moving_gc();
     let scope = RuntimeHandleScope::new();
     let hook = promoted_hook(&scope);
@@ -515,11 +517,15 @@ fn pipeline_rejection_reason_is_refreshed_after_collecting_promise_hook() {
     );
 
     hook_off.check();
+    let promise = scope.root_nanbox_f64(promise);
+    // The minor the hook asked for: owed to the safepoint, never run inside.
+    crate::gc::gc_safepoint_moving_minor();
     assert!(
         crate::gc::kept_in_place(error.get_nanbox_f64().to_bits(), error_before),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    let promise = crate::value::js_nanbox_get_pointer(promise) as *mut crate::promise::Promise;
+    let promise = crate::value::js_nanbox_get_pointer(promise.get_nanbox_f64())
+        as *mut crate::promise::Promise;
     assert_eq!(
         crate::promise::js_promise_state(promise),
         2,

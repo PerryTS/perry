@@ -151,12 +151,28 @@ fn optional_hook(options: f64, property: &[u8], label: &'static str) -> *const C
 }
 
 fn callbacks_from_options(options: f64) -> PromiseHookCallbacks {
-    PromiseHookCallbacks {
-        init: optional_hook(options, b"init", "initHook"),
-        before: optional_hook(options, b"before", "beforeHook"),
-        after: optional_hook(options, b"after", "afterHook"),
-        settled: optional_hook(options, b"settled", "settledHook"),
-    }
+    // Each member can be an accessor.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(options);
+    let member = |property: &[u8], label| {
+        scope.root_raw_const_ptr(optional_hook(options.get_nanbox_f64(), property, label))
+    };
+    let init = member(b"init", "initHook");
+    let before = member(b"before", "beforeHook");
+    let after = member(b"after", "afterHook");
+    let settled = member(b"settled", "settledHook");
+    init.with_const_ptr(|init| {
+        before.with_const_ptr(|before| {
+            after.with_const_ptr(|after| {
+                settled.with_const_ptr(|settled| PromiseHookCallbacks {
+                    init,
+                    before,
+                    after,
+                    settled,
+                })
+            })
+        })
+    })
 }
 
 fn register_stop_trampoline_once() {
@@ -235,35 +251,30 @@ fn enabled_callbacks() -> Vec<PromiseHookCallbacks> {
     })
 }
 
-fn with_promise_hook_callbacks(mut f: impl FnMut(PromiseHookCallbacks)) {
-    if !promise_hooks_active() {
+/// Call `f` with the `phase` member of every enabled record. The callers sit
+/// inside promise operations: see [`crate::gc::HookWindow`].
+fn with_promise_hook_callbacks(
+    phase: impl Fn(&PromiseHookCallbacks) -> *const ClosureHeader,
+    mut f: impl FnMut(*const ClosureHeader),
+) {
+    if !promise_hooks_active() || IN_PROMISE_HOOK_CALLBACK.with(|guard| guard.replace(true)) {
         return;
     }
-    IN_PROMISE_HOOK_CALLBACK.with(|guard| {
-        if guard.get() {
-            return;
-        }
-        guard.set(true);
-        let enabled = enabled_callbacks();
-        // A hook can stop a later one, which releases that one's functions.
-        let functions = enabled.iter().flat_map(|callbacks| {
-            [
-                callbacks.init,
-                callbacks.before,
-                callbacks.after,
-                callbacks.settled,
-            ]
-        });
-        let _held = crate::gc::PinnedValues::new(
-            functions
-                .filter(|function| !function.is_null())
-                .map(|function| crate::value::js_nanbox_pointer(function as i64)),
-        );
-        for callbacks in enabled {
-            f(callbacks);
-        }
-        guard.set(false);
-    });
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let callbacks: crate::gc::RootedSlice<'_> = enabled_callbacks()
+        .iter()
+        .map(&phase)
+        .filter(|callback| !callback.is_null())
+        .map(|callback| scope.root_raw_const_ptr(callback))
+        .collect();
+    crate::gc::HookWindow::run(
+        || {
+            for callback in callbacks.iter() {
+                callback.with_const_ptr(&mut f);
+            }
+        },
+        || IN_PROMISE_HOOK_CALLBACK.with(|guard| guard.set(false)),
+    );
 }
 
 #[unsafe(no_mangle)]
@@ -310,25 +321,24 @@ pub(crate) fn promise_hook_init(promise: *mut Promise, parent: *mut Promise) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let promise_handle = scope.root_raw_mut_ptr(promise);
     let parent_handle = scope.root_raw_mut_ptr(parent);
-    with_promise_hook_callbacks(|callbacks| {
-        if callbacks.init.is_null() {
-            return;
-        }
-        let callback_handle = scope.root_raw_const_ptr(callbacks.init);
-        let promise_arg = promise_value(promise_handle.get_raw_mut_ptr::<Promise>());
-        let parent_ptr = parent_handle.get_raw_mut_ptr::<Promise>();
-        let parent_arg = if parent_ptr.is_null() {
-            TAG_UNDEFINED_F64
-        } else {
-            promise_value(parent_ptr)
-        };
-        js_closure_call2(
-            callback_handle.get_raw_const_ptr(),
-            crate::closure::plain_call_receiver(),
-            promise_arg,
-            parent_arg,
-        );
-    });
+    with_promise_hook_callbacks(
+        |callbacks| callbacks.init,
+        |callback| {
+            let promise_arg = promise_value(promise_handle.get_raw_mut_ptr::<Promise>());
+            let parent_ptr = parent_handle.get_raw_mut_ptr::<Promise>();
+            let parent_arg = if parent_ptr.is_null() {
+                TAG_UNDEFINED_F64
+            } else {
+                promise_value(parent_ptr)
+            };
+            js_closure_call2(
+                callback,
+                crate::closure::plain_call_receiver(),
+                promise_arg,
+                parent_arg,
+            );
+        },
+    );
 }
 
 pub(crate) fn promise_hook_before(promise: *mut Promise) {
@@ -337,17 +347,16 @@ pub(crate) fn promise_hook_before(promise: *mut Promise) {
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let promise_handle = scope.root_raw_mut_ptr(promise);
-    with_promise_hook_callbacks(|callbacks| {
-        if callbacks.before.is_null() {
-            return;
-        }
-        let callback_handle = scope.root_raw_const_ptr(callbacks.before);
-        js_closure_call1(
-            callback_handle.get_raw_const_ptr(),
-            crate::closure::plain_call_receiver(),
-            promise_value(promise_handle.get_raw_mut_ptr::<Promise>()),
-        );
-    });
+    with_promise_hook_callbacks(
+        |callbacks| callbacks.before,
+        |callback| {
+            js_closure_call1(
+                callback,
+                crate::closure::plain_call_receiver(),
+                promise_value(promise_handle.get_raw_mut_ptr::<Promise>()),
+            );
+        },
+    );
 }
 
 pub(crate) fn promise_hook_after(promise: *mut Promise) {
@@ -356,17 +365,16 @@ pub(crate) fn promise_hook_after(promise: *mut Promise) {
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let promise_handle = scope.root_raw_mut_ptr(promise);
-    with_promise_hook_callbacks(|callbacks| {
-        if callbacks.after.is_null() {
-            return;
-        }
-        let callback_handle = scope.root_raw_const_ptr(callbacks.after);
-        js_closure_call1(
-            callback_handle.get_raw_const_ptr(),
-            crate::closure::plain_call_receiver(),
-            promise_value(promise_handle.get_raw_mut_ptr::<Promise>()),
-        );
-    });
+    with_promise_hook_callbacks(
+        |callbacks| callbacks.after,
+        |callback| {
+            js_closure_call1(
+                callback,
+                crate::closure::plain_call_receiver(),
+                promise_value(promise_handle.get_raw_mut_ptr::<Promise>()),
+            );
+        },
+    );
 }
 
 pub(crate) fn promise_hook_settled(promise: *mut Promise) {
@@ -375,17 +383,16 @@ pub(crate) fn promise_hook_settled(promise: *mut Promise) {
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let promise_handle = scope.root_raw_mut_ptr(promise);
-    with_promise_hook_callbacks(|callbacks| {
-        if callbacks.settled.is_null() {
-            return;
-        }
-        let callback_handle = scope.root_raw_const_ptr(callbacks.settled);
-        js_closure_call1(
-            callback_handle.get_raw_const_ptr(),
-            crate::closure::plain_call_receiver(),
-            promise_value(promise_handle.get_raw_mut_ptr::<Promise>()),
-        );
-    });
+    with_promise_hook_callbacks(
+        |callbacks| callbacks.settled,
+        |callback| {
+            js_closure_call1(
+                callback,
+                crate::closure::plain_call_receiver(),
+                promise_value(promise_handle.get_raw_mut_ptr::<Promise>()),
+            );
+        },
+    );
 }
 
 pub fn scan_v8_promise_hook_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {

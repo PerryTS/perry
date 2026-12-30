@@ -432,6 +432,7 @@ fn async_from_sync_call_raw(iter: f64, method: &[u8], args: &[f64]) -> Result<Op
     // is where `shape_is_url_search_params` faulted on a poison receiver).
     let scope = crate::gc::RuntimeHandleScope::new();
     let iter_h = scope.root_nanbox_f64(iter);
+    let args = scope.root_nanbox_f64_slice(args);
     let method_value = named_field(iter_h.get_nanbox_f64(), method);
     let method_value_h = scope.root_nanbox_f64(method_value);
     let iter = iter_h.get_nanbox_f64();
@@ -466,6 +467,7 @@ fn async_from_sync_call_raw(iter: f64, method: &[u8], args: &[f64]) -> Result<Op
 
     // Runs under the trap shim (`exception::trap`); everything after the
     // landing below is pure TLS bookkeeping.
+    let args = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
     let outcome = crate::exception::trap(|| {
         let args_ptr = if args.is_empty() {
             std::ptr::null()

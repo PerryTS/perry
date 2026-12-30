@@ -372,8 +372,8 @@
           "crates/perry-runtime/src/gc/barrier/mod.rs": "321946daf87acfa589a526bf8b372a384e0051ccbb43d5f9e592b2319bc180dd",
           "crates/perry-runtime/src/arena/inline.rs": "00f87dacb0d1e319ff576834852a877bc299fa0ecb12d92acddd5a30efff2185",
           "crates/perry-runtime/src/gc/mod.rs": "93c3d9394557d782ed0b67890645e8f9a73c1307891d91d98a52f08002944a94",
-          "crates/perry-runtime/src/gc/policy.rs": "d150d2094bd1685028e90e200e02fb5a6939f853916e7d77f0b5fa7e92dd7935",
-          "crates/perry-runtime/src/gc/progress.rs": "86bc0c34efbf65208602437f2a327a2f8355b1de9c14c03897dd57cf44395354",
+          "crates/perry-runtime/src/gc/policy.rs": "b7471d1b318c2d356b4718847a5ec7035c7d0339a63a49c62796b097bac12c06",
+          "crates/perry-runtime/src/gc/progress.rs": "4ae530846dbe6c99facfec1c4ad52efb2b4d36914dda72c912bb5d87b149fb4f",
           "crates/perry-runtime/src/gc/allocation_pacing.rs": "4ba68b16edfdaf7c21e15c6d2aa29597b6f1e6ede40f415959fb59052a26ebc7",
           "crates/perry-runtime/src/gc/ephemeron.rs": "834d1a450d800b516749029364e82b0d283c6db39415861620ee9838f971c705",
           "crates/perry-runtime/src/gc/cycle/weak_ephemerons.rs": "3e745077d48847cee3a8ae8cb362408dcf1597b29667ab465ed6f353a631e364",
@@ -389,7 +389,7 @@
           "crates/perry-runtime/src/gc/policy/old_reclaim.rs": "ba2627258b87f66cd1d9c07ea41a7276094151d8e13076cdc02983f1ed0f7727",
           "crates/perry-runtime/src/gc/policy/parse_pressure.rs": "72fa375ca3d3ce63f013fa2398e4ab9953abaaddd4688de067492baef86c2f65",
           "crates/perry-runtime/src/gc/policy/rebaseline.rs": "d8d65f33250a4a9d2146a5ea4ea7fd9aaa05c22b4700f0707a48778cd3ce44cc",
-          "crates/perry-runtime/src/gc/policy/safepoint.rs": "6848583d3365ce6bb6ccd6d8dd3f060be5cb2f744258e4a6bd757ea2cd3f1496",
+          "crates/perry-runtime/src/gc/policy/safepoint.rs": "dffb04eabac9ec8ef899e074510ab93a420003a48979362589a3184f344248d2",
           "crates/perry-runtime/src/gc/policy/suppress.rs": "65fb7adcb021411e4fdcf8c4c3bf041d538c525ca58871d49aaf1d22b17f0aaf"
         }
       }

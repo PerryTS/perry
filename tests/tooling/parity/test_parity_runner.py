@@ -438,7 +438,8 @@ class CappedOutput(Repo):
 
     def test_js_runtime_retry_reports_the_second_failure(self):
         source = write(self.root / "a.ts")
-        ctx = {"root": self.root, "mode": "fast", "perry": "perry", "scratch": str(self.root)}
+        ctx = {"root": self.root, "mode": "fast", "perry": "perry", "scratch": str(self.root),
+               "times": {}}
 
         def fail(cmd, timeout, root, env, log):
             write(log, "second failure" if "--enable-js-runtime" in cmd else "perry-jsruntime")
@@ -1265,6 +1266,100 @@ class Joined(Repo):
 
 
 @unittest.skipIf(parity.WINDOWS, "POSIX signals")
+class Times(Repo):
+    def test_the_report_keeps_what_each_process_took(self):
+        write(self.root / "tests/fixtures/programs/a.ts")
+        write(self.root / "tests/fixtures/programs/b.ts")
+        write(self.root / "tests/parity/expected/b.txt")
+        code, data = self.run_cli("--alone")
+        a, b = data["results"]
+        for what in ("compile", "node", "perry"):
+            self.assertGreater(a[f"{what}_wall"], 0)
+            if os.name != "nt":
+                self.assertGreater(a[f"{what}_cpu"], 0)
+                self.assertGreater(a[f"{what}_mb"], 1)
+        self.assertNotIn("node_wall", b, "a kept output has no Node time")
+        self.assertIn("perry_wall", b)
+        self.assertIn("jobs", data)
+
+    def test_the_times_of_a_joined_case_are_marked_until_it_runs_alone(self):
+        ctx = {"times": {}}
+        ended = parity.Exit(0)
+        ended.spent = {"cpu": 1}
+        parity.note({**ctx, "run_env": {}}, "a", "perry", ended)
+        self.assertEqual(ctx["times"], {"a": {"joined": True, "perry_cpu": 1}})
+        parity.note(ctx, "a", "compile", ended)
+        self.assertEqual(ctx["times"], {"a": {"compile_cpu": 1}})
+
+    def test_only_passing_cases_that_ran_alone_are_compared_with_node(self):
+        slow = {"perry_cpu": 1.0, "node_cpu": 0.5}
+        times = {"slow": slow, "joined": {**slow, "joined": True}, "failed": slow, "kept": {"perry_cpu": 1.0},
+                 "tiny": {"perry_cpu": 0.09, "node_cpu": 0.06}, "near": {"perry_cpu": 1.1, "node_cpu": 1.0}}
+        results = {**dict.fromkeys(times, "pass"), "failed": "parity_fail"}
+        self.assertEqual(parity.slower_than_node(times, results), [(1.0, 0.5, "slow")])
+
+    def test_a_case_is_named_by_the_median_of_three_more_runs(self):
+        again = {"slow": [9, 2, 1.5], "once": [9, 0.5, 0.5], "breaks": [9, 9, 9], "long": [9, 9, 9]}
+        ctx = {"jobs": 1, "times": {cid: {"compile_wall": 1, "node_wall": 0.5, "perry_wall": 100 if cid == "long"
+                                          else 1} for cid in again}}
+        before = json.dumps(ctx)
+
+        def run_again(own, cid, path, built, keep):
+            own["times"][cid] = {"perry_cpu": again[cid].pop(), "node_cpu": 0.5}
+            return "crash" if cid == "breaks" else "pass", ""
+
+        with mock.patch.object(parity, "precompile", lambda ctx, cid, path: (str(self.root / cid),)), \
+                mock.patch.object(parity, "run_apart", run_again), \
+                parity.ThreadPoolExecutor(1) as pool:
+            found = [(9, 0.5, cid) for cid in again]
+            confirmed, left = parity.confirm_slow(ctx, dict.fromkeys(again), found, 60, pool)
+        self.assertEqual((confirmed, left), ([(2, 0.5, "slow")], [(9, 0.5, "long")]))
+        self.assertEqual(json.dumps(ctx), before, "the report keeps the times of the run itself")
+
+    def test_a_slow_case_is_printed_and_leaves_the_run_green(self):
+        write(self.root / "tests/fixtures/programs/a.ts")
+        row = [(2, 0.5, "a")]
+        with mock.patch.object(parity, "slower_than_node", lambda *_: row), \
+                mock.patch.object(parity, "confirm_slow", lambda *_: (row, [])), \
+                mock.patch.object(parity, "print_slow", wraps=parity.print_slow) as printed:
+            self.assertEqual(self.run_cli()[0], 0)
+        self.assertEqual(printed.call_args_list[0].args[1], row)
+        with mock.patch.object(parity, "confirm_slow", side_effect=OSError("full")):
+            self.assertEqual(self.run_cli()[0], 0)
+
+    def test_a_compile_is_measured_against_files_of_its_size(self):
+        paths = {str(n): write(self.root / f"{n}.ts", "x" * (n + 1) * 10) for n in range(40)}
+        times = {cid: {"compile_cpu": 1.0 if int(cid) < 20 else 8.0} for cid in paths}
+        self.assertEqual(parity.slow_compiles(times, paths), [])
+        times["3"] = {"compile_cpu": 8.0}
+        times["4"] = {"compile_cpu": 8.0, "joined": True}
+        self.assertEqual(parity.slow_compiles(times, paths), [(8.0, 1.0, "3")])
+
+    def test_compare_names_what_became_slower_than_the_other_cases(self):
+        def report(name, scale=1, compile_scale=1, mode="fast", **changed):
+            results = [{"id": f"c{n}", "status": "pass", "perry_cpu": 0.2 * scale, "compile_cpu": 2 * compile_scale}
+                       for n in range(5)]
+            for row in results:
+                row.update(changed.get(row["id"], {}))
+            write(self.root / name, json.dumps({"platform": "linux", "mode": mode, "results": results}))
+            return str(self.root / name)
+
+        def compare(new):
+            out = io.StringIO()
+            with mock.patch("sys.stdout", out), mock.patch("sys.stderr", out):
+                code = parity.main(["compare", old, new], self.root)
+            return code, re.findall(r"  (c\d)$", out.getvalue(), re.M), out.getvalue()
+
+        old = report("old")
+        self.assertEqual(compare(report("same", 3))[:2], (0, []))
+        self.assertEqual(compare(report("new", 1.4, c1={"perry_cpu": 0.9}, c2={"compile_cpu": 9},
+                                        c3={"perry_cpu": 9, "joined": True}))[:2], (0, ["c1", "c2"]))
+        code, named, text = compare(report("cached", 1, 0.5, c2={"compile_cpu": 9}))
+        self.assertEqual((code, named), (0, []))
+        self.assertIn("not compared", text)
+        self.assertEqual(compare(report("other", mode="auto"))[0], 2)
+
+
 class Interrupted(Repo):
     def test_a_stopped_run_leaves_no_process_or_directory(self):
         # The first run fails beside other cases, so the second one is the run alone.
@@ -1487,7 +1582,7 @@ class ReviewFixes(Repo):
                                                 "added": "2026-12-10", "category": "untriaged", "reason": ""}})
         self.assertNotIn(b"\r\n", snap.read_bytes())
         report = self.root / "report.json"
-        parity.write_report(report, "windows", "fast", "v1.0.0", False, {"test_a": "parity_fail"})
+        parity.write_report(report, "windows", {"mode": "fast", "jobs": 1, "load": 0, "times": {}}, "v1.0.0", False, {"test_a": "parity_fail"})
         self.assertNotIn(b"\r\n", report.read_bytes())
         write(self.root / "tests/fixtures/programs/test_utf8.ts", "// perry-out: ✔ ok → done\n")
         (self.root / "tests/parity/expected").mkdir(parents=True, exist_ok=True)

@@ -1,4 +1,5 @@
 // sizes: 200 2000
+// operation: one object accepted and one refused
 import { z } from "zod";
 const N = Number(process.argv[2] ?? 1);
 const user = z.object({

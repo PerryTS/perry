@@ -51,6 +51,7 @@ mod growing_string;
 mod handle_bound_method_name;
 mod heap_generation;
 mod helper_stores;
+mod hook_window;
 mod host_safepoints;
 mod idle_full;
 mod idle_reclaim;

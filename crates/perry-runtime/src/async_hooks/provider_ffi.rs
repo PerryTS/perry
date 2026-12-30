@@ -97,7 +97,7 @@ pub(crate) fn owned_provider_scope(
     owned_provider_scope_rooted(&scope, &owner, callback)
 }
 
-/// Share the event boundary's roots; before/after hooks may move its inputs.
+/// Share the event boundary's roots; the callback may move its inputs.
 pub(crate) fn owned_provider_scope_rooted(
     scope: &crate::gc::RuntimeHandleScope,
     owner: &crate::gc::RuntimeHandle<'_>,

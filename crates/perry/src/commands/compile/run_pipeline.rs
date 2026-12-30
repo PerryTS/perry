@@ -670,8 +670,10 @@ fn compile_target(
     // are on the link line. A provider-only program (`new SQL()` from "bun",
     // an Effect `Stream`) links stdlib here, so it initializes it too;
     // otherwise its handle dispatchers stay unregistered.
-    let program_providers = perry_codegen::providers::program_providers(
-        ctx.native_modules.values(),
+    let program_providers = perry_codegen::providers::join_providers(
+        ctx.module_pool.read(&ctx.native_modules, |_, module| {
+            perry_codegen::providers::module_providers(module)
+        }),
         &perry_codegen::providers::ProviderInputs {
             routing: &ctx.native_routing,
             entry_install_hooks: &native_provider_installs,

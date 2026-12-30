@@ -303,6 +303,9 @@ fn gc_safepoint_moving_minor_collect(due: impl FnOnce() -> Option<BudgetedGcTrig
     // mirror would leave the back-edge poll armed forever.
     set_safepoint_pending(false);
     let _declared = DeclaredSafepointGuard::enter();
+    if super::hook_window::run_request_owed_to_safepoint() {
+        return true;
+    }
     let kind = match due {
         // #7909: the nursery cap and the whole-arena trigger are the same
         // collection here — this IS the evacuating collector the cap is for.
@@ -525,6 +528,9 @@ pub(super) fn serve_owed_at_allocation_point(evaluated: bool) {
         return;
     }
     set_safepoint_pending(false);
+    // What a lifecycle hook asked for: a loop that reaches no microtask
+    // boundary has no other point for it here.
+    crate::pheap::scan::from_entry(super::hook_window::run_request_owed_to_safepoint);
     SERVING_OWED.with(|serving| serving.set(true));
     crate::native_handle::drain_leaf_releases();
     #[cfg(test)]

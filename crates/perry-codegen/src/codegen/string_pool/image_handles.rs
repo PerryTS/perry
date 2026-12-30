@@ -1,7 +1,7 @@
 use crate::block::LlBlock;
 use crate::module::LlModule;
 use crate::strings::StringEntry;
-use crate::types::{DOUBLE, I8, I64, VOID};
+use crate::types::{DOUBLE, I8, I32, I64, VOID};
 
 pub(super) fn target_uses_runtime_boxed_images(triple: &str) -> bool {
     // wasm32 cannot encode a tagged i64 pointer relocation in static data.
@@ -11,18 +11,6 @@ pub(super) fn target_uses_runtime_boxed_images(triple: &str) -> bool {
             crate::codegen::target_os_of(triple),
             Some("macos" | "ios" | "tvos" | "watchos" | "visionos")
         )
-}
-
-pub(super) fn add_mutable_string_handle(
-    llmod: &mut LlModule,
-    entry: &StringEntry,
-    agent_strings_tls: bool,
-) {
-    if agent_strings_tls {
-        llmod.add_internal_thread_local_global(&entry.handle_global, DOUBLE, "0.0");
-    } else {
-        llmod.add_internal_global(&entry.handle_global, DOUBLE, "0.0");
-    }
 }
 
 pub(super) fn emit_runtime_boxed_image_handle(blk: &mut LlBlock, entry: &StringEntry) -> String {
@@ -54,6 +42,7 @@ pub(super) fn emit_prepare_agent_strings(
     module_prefix: &str,
     needs_preparation: bool,
     agent_strings_tls: bool,
+    shared_handles: bool,
     string_chunks: &[String],
 ) {
     if !needs_preparation {
@@ -62,6 +51,22 @@ pub(super) fn emit_prepare_agent_strings(
             .create_block("entry")
             .ret_void();
         return;
+    }
+
+    // Agents share handles that are written at run time: exactly one of them
+    // stores the words, and the others wait for it. Every read follows its own
+    // agent's preparation, so plain loads never race with the stores.
+    let written_once = (agent_strings_tls && shared_handles).then(|| {
+        let state = format!("__perry_shared_strings_state_{}", module_prefix);
+        llmod.add_internal_global(&state, I8, "0");
+        format!("@{state}")
+    });
+
+    // A wasm32 module may have no C library, and its waiters have no other
+    // agent to give the processor to.
+    let yields = written_once.is_some() && !llmod.target_triple.starts_with("wasm32-");
+    if yields {
+        llmod.declare_function("sched_yield", I32, &[]);
     }
 
     let ready = format!("__perry_agent_strings_ready_{}", module_prefix);
@@ -74,16 +79,61 @@ pub(super) fn emit_prepare_agent_strings(
     prepare_strings.create_block("entry");
     prepare_strings.create_block("prepare");
     prepare_strings.create_block("done");
+    if written_once.is_some() {
+        for name in ["store", "wait", "prepared"] {
+            prepare_strings.create_block(name);
+        }
+        if yields {
+            prepare_strings.create_block("yield");
+        }
+    }
+    let yield_label = yields.then(|| prepare_strings.block_mut(6).unwrap().label.clone());
     let prepare_label = prepare_strings.block_mut(1).unwrap().label.clone();
     let done_label = prepare_strings.block_mut(2).unwrap().label.clone();
     let blk = prepare_strings.block_mut(0).unwrap();
     let prepared = blk.load(I8, &format!("@{}", ready));
     let prepared = blk.icmp_ne(I8, &prepared, "0");
     blk.cond_br(&prepared, &done_label, &prepare_label);
-    let blk = prepare_strings.block_mut(1).unwrap();
-    for name in string_chunks {
-        blk.call_void(name, &[]);
-    }
+    let ready_block = if let Some(state) = written_once {
+        let [store_label, wait_label, prepared_label] =
+            [3, 4, 5].map(|at| prepare_strings.block_mut(at).unwrap().label.clone());
+        // 0: nobody stored the words, 1: an agent is storing them, 2: stored.
+        let blk = prepare_strings.block_mut(1).unwrap();
+        let claim = blk.fresh_reg();
+        blk.emit_raw(format!(
+            "{claim} = cmpxchg ptr {state}, i8 0, i8 1 acquire acquire, align 1"
+        ));
+        let claimed = blk.fresh_reg();
+        blk.emit_raw(format!("{claimed} = extractvalue {{ i8, i1 }} {claim}, 1"));
+        blk.cond_br(&claimed, &store_label, &wait_label);
+        let blk = prepare_strings.block_mut(3).unwrap();
+        for name in string_chunks {
+            blk.call_void(name, &[]);
+        }
+        // GC_STORE_AUDIT(POINTER_FREE): the one-byte state of the pool, no value.
+        blk.emit_raw(format!("store atomic i8 2, ptr {state} release, align 1"));
+        blk.br(&prepared_label);
+        let blk = prepare_strings.block_mut(4).unwrap();
+        let now = blk.load_atomic_acquire(I8, &state, 1);
+        let stored = blk.icmp_eq(I8, &now, "2");
+        if let Some(yield_label) = yield_label {
+            // The storing agent may have no processor: let it run.
+            blk.cond_br(&stored, &prepared_label, &yield_label);
+            let blk = prepare_strings.block_mut(6).unwrap();
+            blk.call(I32, "sched_yield", &[]);
+            blk.br(&wait_label);
+        } else {
+            blk.cond_br(&stored, &prepared_label, &wait_label);
+        }
+        5
+    } else {
+        let blk = prepare_strings.block_mut(1).unwrap();
+        for name in string_chunks {
+            blk.call_void(name, &[]);
+        }
+        1
+    };
+    let blk = prepare_strings.block_mut(ready_block).unwrap();
     blk.store(I8, "1", &format!("@{}", ready));
     blk.br(&done_label);
     prepare_strings.block_mut(2).unwrap().ret_void();

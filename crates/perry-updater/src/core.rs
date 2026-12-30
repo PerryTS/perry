@@ -17,9 +17,9 @@ use sha2::{Digest, Sha256};
 /// `js_crypto_ed25519_verify`: the `perry` CLI links perry-updater WITHOUT
 /// perry-stdlib, and MSVC `link.exe` rejects the unresolved extern (LNK2019)
 /// that GNU/Mach-O linkers dead-strip. Semantics match the stdlib primitive exactly:
-/// non-strict `Verifier::verify`, 64-byte signature, 32-byte public key.
+/// `verify_strict`, 64-byte signature, 32-byte public key.
 fn verify_ed25519(payload: &[u8], sig_bytes: &[u8], pk_bytes: &[u8]) -> bool {
-    use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+    use ed25519_dalek::{Signature, VerifyingKey};
     if sig_bytes.len() != 64 || pk_bytes.len() != 32 {
         return false;
     }
@@ -31,7 +31,7 @@ fn verify_ed25519(payload: &[u8], sig_bytes: &[u8], pk_bytes: &[u8]) -> bool {
         return false;
     };
     verifying_key
-        .verify(payload, &Signature::from_bytes(&sig_arr))
+        .verify_strict(payload, &Signature::from_bytes(&sig_arr))
         .is_ok()
 }
 
@@ -527,6 +527,15 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_key_of_low_order_verifies_nothing() {
+        let mut signature = [0; 64];
+        signature[0] = 1;
+        for payload in [&b"one"[..], b"another"] {
+            assert!(!verify_ed25519(payload, &signature, &signature[..32]));
+        }
     }
 
     #[test]

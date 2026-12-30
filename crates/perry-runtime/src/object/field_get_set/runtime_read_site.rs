@@ -67,6 +67,23 @@ unsafe fn key_word(key: Key<'_>) -> Option<(u64, u64)> {
     }
 }
 
+/// The accessor the read of `key_bits` on `obj` would call, by the layouts.
+#[inline]
+unsafe fn layout_accessor(
+    obj: *const ObjectHeader,
+    key_bits: u64,
+    hash: u64,
+) -> Option<crate::object::accessor_pair::Accessor> {
+    use crate::object::layout_probe::lookup;
+    lookup::accessor(
+        obj,
+        lookup::Key {
+            bits: key_bits,
+            hash,
+        },
+    )
+}
+
 /// The probe's answer for `key_bits` on `obj`, or `TAG_HOLE`.
 #[inline(always)]
 unsafe fn probe_word(obj: *const ObjectHeader, key_bits: u64, hash: u64) -> f64 {
@@ -93,7 +110,7 @@ pub(crate) unsafe fn probe(obj: *const ObjectHeader, key: Key<'_>) -> Option<Ans
     if v.to_bits() != crate::value::TAG_HOLE {
         return Some(Answer::Data(v.to_bits()));
     }
-    if let Some(acc) = crate::object::layout_probe::probe_accessor_word(obj, key_bits, hash) {
+    if let Some(acc) = layout_accessor(obj, key_bits, hash) {
         // A pair this word cannot read (`Accessor::default()`), a compiled
         // class getter or a setter-only pair: the observable read decides.
         if acc.raw_get != 0 || acc.static_get != 0 || acc.get == 0 {
@@ -158,14 +175,25 @@ pub(crate) unsafe fn get_with_receiver(
     };
     let key_bits = crate::value::STRING_TAG | atom as u64;
     let hash = crate::string::property_atom_hash(atom);
-    // The caller's receiver is a function whose own read and site probe
-    // missed: an inherited getter is the common answer here, so the
-    // accessor walk goes first (it answers the first holder of the key,
-    // `None` when that holder is data or the layouts cannot say).
-    let Some(acc) = crate::object::layout_probe::probe_accessor_word(obj, key_bits, hash) else {
-        let v = probe_word(obj, key_bits, hash);
-        // A data value does not depend on the receiver.
-        return (v.to_bits() != crate::value::TAG_HOLE).then_some(v);
+    // One walk: a data value and a proven absence do not depend on the
+    // receiver. What the lookup leaves to the complete read, the probe may
+    // still answer.
+    use crate::object::layout_probe::lookup::{self, Own};
+    let found = lookup::find(
+        obj,
+        lookup::Key {
+            bits: key_bits,
+            hash,
+        },
+    );
+    let acc = match found {
+        Own::Value(v) => return Some(f64::from_bits(v)),
+        Own::Absent => return Some(f64::from_bits(crate::value::TAG_UNDEFINED)),
+        Own::Pair(pair) => crate::object::accessor_pair::pair_of_value(pair).unwrap_or_default(),
+        Own::Other => {
+            let v = probe_word(obj, key_bits, hash);
+            return (v.to_bits() != crate::value::TAG_HOLE).then_some(v);
+        }
     };
     if acc.static_get != 0 || (acc.raw_get == 0 && acc.get == 0) {
         // A static pair, a setter-only pair or one this word cannot read

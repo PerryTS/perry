@@ -88,6 +88,12 @@ It does not run inside an allocation or an unsafe zone (`GC_UNSAFE_ZONES`).
 Inside a `GcSuppressScope` a due collection is owed and runs when the outermost
 scope ends.
 
+**No collection runs inside a lifecycle hook** (`async_hooks.createHook`, `v8.promiseHooks`). The
+runtime emits a hook from the middle of its own work, so the hook runs in a `HookWindow`
+(`gc/policy/hook_window.rs`). A request made inside it, `gc()` included, is owed to the next
+allocation or safepoint after the hook. What one hook call allocates therefore stays until that
+call returns.
+
 ## What keeps an object alive {#roots}
 
 An object is alive when the trace reaches it from a root or, in a young

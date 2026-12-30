@@ -866,7 +866,7 @@ pub unsafe extern "C" fn perry_probe_get_keyed(
     let Some((key, hash)) = key_leaf(dir, key_bits) else {
         return get_keyed_resolving(dir, payload, key_bits);
     };
-    probe_get::<true>(
+    probe_get(
         dir,
         (payload - perry_abi::RECEIVER_HANDLE_FLOOR) as i64,
         key,
@@ -880,7 +880,7 @@ unsafe extern "C" fn get_keyed_resolving(dir: *const u8, payload: usize, key_bit
     let Some((key, hash)) = computed_key_complete(dir, key_bits) else {
         return hole();
     };
-    probe_get::<true>(
+    probe_get(
         dir,
         (payload - perry_abi::RECEIVER_HANDLE_FLOOR) as i64,
         key,

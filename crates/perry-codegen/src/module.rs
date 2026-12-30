@@ -2291,16 +2291,17 @@ fn finish_texts(
     let done: Vec<std::sync::Mutex<Option<String>>> =
         (0..total).map(|_| std::sync::Mutex::new(None)).collect();
     let next = std::sync::atomic::AtomicUsize::new(0);
-    std::thread::scope(|scope| {
+    crate::workers::scope(|threads| {
         for worker in 0..workers {
             let (queue, done, next) = (&queue, &done, &next);
             // The precise-root lowering walks a whole function; a bundle's
             // largest bodies are millions of instructions. Same deep stack as
             // the LLVM unit workers.
-            std::thread::Builder::new()
+            let thread = std::thread::Builder::new()
                 .name(format!("perry-text-finish-{worker}"))
-                .stack_size(64 * 1024 * 1024)
-                .spawn_scoped(scope, move || {
+                .stack_size(64 * 1024 * 1024);
+            threads
+                .spawn(thread, move || {
                     loop {
                         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         if i >= total {

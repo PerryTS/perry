@@ -148,7 +148,12 @@ pub(super) fn compile_module_job(
             places,
         } = ModuleIdentity::of(ctx, path, hir_module, &opts);
         (
-            Some(compute_object_cache_key(&opts, object_hash, perry_version)),
+            Some(compute_object_cache_key(
+                ctx.object_env(),
+                &opts,
+                object_hash,
+                perry_version,
+            )),
             Some(hir_hash),
             places,
         )

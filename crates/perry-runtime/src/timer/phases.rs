@@ -256,7 +256,7 @@ fn run_callback_entry(entry: Entry) {
     // The entry has left the queue: from here only this frame knows the
     // arguments, and a `before` hook runs ahead of the callback.
     let args = scope.root_nanbox_f64_slice(&args);
-    let callback = scope.root_raw_const_ptr(callback as *const crate::closure::ClosureHeader);
+    let callback = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(callback));
     let js_handle = scope.root_nanbox_f64(js_handle);
     let context_roots = crate::async_context::root_snapshot(&scope, &context);
     crate::async_context::refresh_snapshot_from_roots(&mut context, &context_roots);

@@ -1106,8 +1106,11 @@ fn socket_readable_hwm(socket: f64) -> f64 {
         // SAFETY: the live ordinary receiver and atom are used before
         // anything can collect. A declined getter has run no code.
         if let Some(value) = crate::string::atom_lookup(key.bytes, key.hash)
-            .and_then(|atom| unsafe { layout_probe::probe_accessor(obj, atom) })
-            .and_then(|accessor| unsafe { field_get_set::call_getter(obj, accessor) })
+            .filter(|atom| unsafe { crate::string::is_property_atom(*atom) })
+            .and_then(|atom| unsafe {
+                layout_probe::lookup::accessor(obj, layout_probe::lookup::Key::of_atom(atom))
+            })
+            .and_then(|accessor| unsafe { field_get_set::call_getter(socket, accessor) })
         {
             return value;
         }
