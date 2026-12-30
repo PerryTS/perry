@@ -4379,7 +4379,7 @@ js_tls_native_context	f64	f64
 js_tls_prepare_connect	void	
 js_tls_process_pending	i32s	
 js_tls_secure_context_fields	f64	f64
-js_tls_secure_context_new	f64	f64
+js_tls_secure_context_new	f64	f64,f64,f64,f64
 js_tls_server_add_context	f64	i64,f64,f64
 js_tls_server_address	ptr	i64
 js_tls_server_close	i64	i64,i64

@@ -87,7 +87,7 @@ pub(crate) fn format(args: &[f64]) -> String {
 }
 
 /// `JSON.stringify(value)`.
-fn json(value: f64) -> String {
+pub(crate) fn json(value: f64) -> String {
     let v = JSValue::from_bits(value.to_bits());
     if let Some(text) = jsvalue_string_content(value) {
         let mut out = String::new();

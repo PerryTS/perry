@@ -57,7 +57,7 @@ pub use event_pump::{
 pub use module_api::{
     js_tls_check_server_identity, js_tls_create_secure_context, js_tls_get_ca_certificates,
     js_tls_get_ciphers, js_tls_native_dispatch, js_tls_root_certificates,
-    js_tls_secure_context_constructor, js_tls_set_default_ca_certificates,
+    js_tls_set_default_ca_certificates,
 };
 pub(crate) use socket_api::{
     js_tls_socket_export_keying_material, js_tls_socket_get_peer_certificate,
