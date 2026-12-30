@@ -207,14 +207,16 @@ mod tests {
     }
 
     impl Bench {
-        /// `None` on a volume whose times are not relied on.
-        fn new() -> Option<Self> {
+        fn new() -> Self {
             let dir = tempfile::tempdir().expect("tempdir");
             let file = dir.path().join("libx.a");
             std::fs::write(&file, "one").expect("write");
-            file_id(&file)?;
+            assert!(
+                file_id(&file).is_some(),
+                "nothing is kept on the volume of the temporary folder: set TMPDIR to another"
+            );
             let later = SystemTime::now() + SETTLED * 2;
-            Some(Self { dir, file, later })
+            Self { dir, file, later }
         }
 
         fn store(&self) -> PathBuf {
@@ -242,7 +244,7 @@ mod tests {
 
     #[test]
     fn a_change_that_keeps_size_and_modification_time_is_read() {
-        let Some(bench) = Bench::new() else { return };
+        let bench = Bench::new();
         assert_eq!(bench.ask(), answer("one", true));
         assert_eq!(bench.ask(), answer("one", false));
         let then = std::fs::metadata(&bench.file).unwrap().modified().unwrap();
@@ -261,7 +263,7 @@ mod tests {
 
     #[test]
     fn a_file_that_changed_just_now_is_not_kept() {
-        let Some(bench) = Bench::new() else { return };
+        let bench = Bench::new();
         assert_eq!(bench.ask_at(SystemTime::now()), answer("one", true));
         assert_eq!(bench.ask_at(SystemTime::now()), answer("one", true));
         assert!(!bench.store().exists());
@@ -269,7 +271,7 @@ mod tests {
 
     #[test]
     fn a_file_that_changes_while_it_is_read_is_not_kept() {
-        let Some(bench) = Bench::new() else { return };
+        let bench = Bench::new();
         let found = kept_in(&bench.store(), bench.later, &bench.file, "text", || {
             std::fs::write(&bench.file, "longer").unwrap();
             Ok::<_, Infallible>("one".to_string())
@@ -281,7 +283,7 @@ mod tests {
 
     #[test]
     fn a_damaged_or_older_store_is_read_over() {
-        let Some(bench) = Bench::new() else { return };
+        let bench = Bench::new();
         assert_eq!(bench.ask(), answer("one", true));
         let good = std::fs::read_to_string(bench.store()).unwrap();
         let body = good.split_once('\n').unwrap().1;
@@ -307,7 +309,7 @@ mod tests {
 
     #[test]
     fn the_store_holds_the_newest_answers() {
-        let Some(bench) = Bench::new() else { return };
+        let bench = Bench::new();
         for question in 0..MOST + 10 {
             let read = || Ok::<_, Infallible>(String::new());
             let question = question.to_string();
@@ -341,7 +343,7 @@ mod tests {
             }
             return;
         }
-        let Some(bench) = Bench::new() else { return };
+        let bench = Bench::new();
         let writer = || {
             std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "--test-threads=1"])

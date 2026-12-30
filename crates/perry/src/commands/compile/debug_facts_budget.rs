@@ -40,8 +40,9 @@ static DEV: AtomicBool = AtomicBool::new(false);
 /// `--no-cache`: the memory is neither read nor written.
 static NO_CACHE: AtomicBool = AtomicBool::new(false);
 
+/// `--no-cache` or `PERRY_NO_CACHE=1`.
 pub(super) fn no_cache() -> bool {
-    NO_CACHE.load(Ordering::Relaxed)
+    NO_CACHE.load(Ordering::Relaxed) || std::env::var("PERRY_NO_CACHE").is_ok_and(|v| v == "1")
 }
 
 /// Every build of this process is one of `perry dev`.
@@ -170,10 +171,7 @@ impl Memory {
 /// Caches off, or an analysis-only or dump run (it wants the attempt).
 pub(super) fn always_attempts() -> bool {
     let on = |name: &str| std::env::var(name).is_ok_and(|v| v == "1");
-    NO_CACHE.load(Ordering::Relaxed)
-        || on("PERRY_NO_CACHE")
-        || on("PERRY_FACTS_ONLY")
-        || std::env::var_os("PERRY_FACTS_DUMP").is_some()
+    no_cache() || on("PERRY_FACTS_ONLY") || std::env::var_os("PERRY_FACTS_DUMP").is_some()
 }
 
 /// One file per program and stage: a new outcome replaces the old one.

@@ -279,6 +279,49 @@ fn a_runtime_archive_changed_in_place_is_noticed() {
     );
 }
 
+/// What an earlier run kept about the archives counts, and not without a cache.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_compile_without_a_cache_takes_no_kept_archive_digest() {
+    use sha2::{Digest, Sha256};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let project = dir.path();
+    fs::write(project.join("main.ts"), "console.log(42);\n").unwrap();
+    let compile = |flags: &[&str], no_cache: &str| {
+        let out = Command::new(perry_bin())
+            .current_dir(project)
+            .args(["compile", "main.ts", "-o", "app"])
+            .args(flags)
+            .env("PERRY_LIB_CACHE_DIR", project.join("libs"))
+            .env("PERRY_NO_AUTO_OPTIMIZE", "1")
+            .env("PERRY_DISABLE_BUILD_CACHE", "1")
+            .env("PERRY_NO_CACHE", no_cache)
+            .output()
+            .expect("run perry compile");
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        (out.status.success(), stderr)
+    };
+    let (built, stderr) = compile(&[], "0");
+    assert!(built, "{stderr}");
+
+    // A whole store that says the archive is of another perry.
+    let store = project.join("libs/archive-digests");
+    let text = fs::read_to_string(&store).expect("the digests of the first compile");
+    let body = text.split_once('\n').unwrap().1;
+    let wrong = body.replace("version=", "version=0.0.0-");
+    assert_ne!(wrong, body);
+    let digest = Sha256::digest(&wrong);
+    let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    fs::write(&store, format!("{digest}\n{wrong}")).unwrap();
+
+    let (built, stderr) = compile(&[], "0");
+    assert!(!built && stderr.contains("0.0.0-"), "{stderr}");
+    let (built, stderr) = compile(&["--no-cache"], "0");
+    assert!(built, "{stderr}");
+    let (built, stderr) = compile(&[], "1");
+    assert!(built, "{stderr}");
+}
+
 #[test]
 fn segment_view_switch_misses_build_and_object_caches() {
     let dir = tempfile::tempdir().expect("tempdir");
