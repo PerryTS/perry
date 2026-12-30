@@ -419,7 +419,7 @@ fn feed_nursery_policy(entry_cap: usize) {
     super::maybe_schedule_old_reclaim_after_copied_minor();
     super::tenuring::note_surviving_object_census(survived, o.new_live_cells + o.promoted_cells);
     // The page heap's rule took its reading in `pheap::finish_young`; only the inherited ladder is fed here.
-    if crate::pheap::young_window_bytes().is_some() {
+    if crate::pheap::young_window_is_own() {
         return;
     }
     // A whole allocation window: the trigger's own comparison held.

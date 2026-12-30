@@ -19,8 +19,8 @@ use super::classes::{GEOM, SMALL_CLASSES};
 use super::large::{L_AGE, L_MARK, LARGE_HDR, run_pages, run_state};
 use super::page::{F_PINNED, F_QUEUED, Page};
 use super::region::{
-    C_FREE, C_LARGE, C_SMALL, FINALIZE, K_FREE, K_HEADER, K_LHEAD, K_LTAIL, K_SMALL, Loc, PAGES,
-    PINNED, REGION, Region, SURVIVOR, TOUCHED,
+    C_FREE, C_LARGE, C_SMALL, FINALIZE, FREE, K_FREE, K_HEADER, K_LHEAD, K_LTAIL, K_SMALL, Loc,
+    PAGES, PINNED, REGION, Region, SURVIVOR, TOUCHED,
 };
 use super::{
     GC_FLAG_TENURED, Gen, Heap, Host, Kind, Mode, REMEMBERED, STATES, contains, flags_of,
@@ -231,10 +231,20 @@ pub(super) fn structural(when: When) {
         check!(r.kind(0) == K_HEADER, "(e) region {:#x}: page 0", s.base);
         let (mut free, mut small, mut large) = (0u32, 0u32, 0usize);
         let mut p = 1;
+        check!(
+            (0..PAGES).all(|q| r.test(FREE, q) == (s.n == 1 && r.kind(q) == K_FREE)),
+            "(e) region {:#x}: the free row is not the free pages",
+            s.base
+        );
         while p < PAGES {
             match r.kind(p) {
                 K_FREE => {
                     free += 1;
+                    check!(
+                        s.n > 1 || r.page_addr(p) >= h.pool_hint,
+                        "(e) free page {p} of {:#x} lies below the pool hint",
+                        s.base
+                    );
                     check!(
                         !r.test(TOUCHED, p) && !r.test(SURVIVOR, p) && !r.test(FINALIZE, p),
                         "(e) free page {p} of {:#x} has a bit",

@@ -168,6 +168,10 @@ struct Heap {
     /// `PHEAP_SABOTAGE=dirtybit`: a store into a large run lists the run and
     /// leaves the page of the slot clean (`PHEAP_VERIFY` must report it).
     sabotage_dirty: bool,
+    /// `PHEAP_SABOTAGE=freerow`: a large run is taken and its pages stay in the free row
+    /// (`PHEAP_VERIFY` must report it). `unsampled`: the pacer's bound reads no bytes handed out.
+    sabotage_freerow: bool,
+    sabotage_unsampled: bool,
     /// `PHEAP_SABOTAGE=edge`: a young collection's mark stops at a survivor
     /// as if it were old (the cell is neither marked nor scanned). Read only
     /// where a survivor is promoted, never on the path of another edge.
@@ -393,7 +397,18 @@ pub fn held_bound_bytes(held: usize, ceiling: usize) -> usize {
 /// Does this heap's own rule size the young window and leave no part to the
 /// committed-bytes trigger?
 pub fn young_window_governs() -> bool {
-    ALL_CELLS_PAGED && young_window_bytes().is_some() && !heap().sabotage_committed
+    ALL_CELLS_PAGED && young_window_is_own() && !heap().sabotage_committed
+}
+
+/// Is [`young_window_bytes`] `Some`? The rule in force says so without the size.
+pub fn young_window_is_own() -> bool {
+    let h = heap();
+    h.read_env();
+    #[cfg(feature = "pheap-audit")]
+    if audit::every_alloc() {
+        return true;
+    }
+    h.stress_every_alloc || h.stress_every_slow || h.young_rule != YoungRule::Inherited
 }
 
 /// The smaller of the readings taken so far (R2 of [`trace_window_bytes`]).
@@ -407,7 +422,9 @@ fn smaller_reading(reads: [Option<f64>; 2]) -> Option<f64> {
 /// of a window, and every survivor is expected to stay.
 /// `None` where main's ladder sizes the window.
 pub fn expected_old_bytes() -> Option<usize> {
-    young_window_bytes()?;
+    if !young_window_is_own() {
+        return None;
+    }
     let h = heap();
     let stay = if h.sabotage_stay {
         1.0
@@ -521,6 +538,8 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     births_in_gc: 0,
     sabotage_births: false,
     sabotage_dirty: false,
+    sabotage_freerow: false,
+    sabotage_unsampled: false,
     sabotage_edge: false,
     madvise_calls: 0,
     madvise_bytes: 0,
@@ -608,6 +627,8 @@ impl Heap {
             self.sabotage_births |= sabotage.contains(&"births");
             self.sabotage_edge |= sabotage.contains(&"edge");
             self.sabotage_dirty |= sabotage.contains(&"dirtybit");
+            self.sabotage_freerow |= sabotage.contains(&"freerow");
+            self.sabotage_unsampled |= sabotage.contains(&"unsampled");
             self.sabotage_stay |= sabotage.contains(&"stay");
             self.sabotage_fullread |= sabotage.contains(&"fullread");
             self.sabotage_heldbound |= sabotage.contains(&"heldbound");
@@ -876,8 +897,8 @@ pub fn is_cell_slot(base: usize, addr: usize) -> bool {
     match Region(base).kind(Region::page_index(addr)) {
         K_SMALL => {
             let pg = Page::of(addr);
-            let g = pg.geom();
-            addr - pg.0 >= g.hdr_words as usize * 8 && pg.slot_of(addr) < g.nslots as usize
+            let (g, at) = (pg.geom(), addr - pg.0);
+            at >= g.hdr_words as usize * 8 && at < g.end as usize
         }
         K_LHEAD => addr & (PAGE - 1) >= LARGE_HDR,
         region::K_LTAIL => true,
@@ -1081,6 +1102,33 @@ fn large_share(pages: usize) -> usize {
     } else {
         0
     }
+}
+
+/// At least [`born_bytes`]`.0`: the open runs count whole. The running value the
+/// heap keeps where a run is opened or closed; one load.
+#[inline]
+pub(crate) fn handed_out_bytes() -> usize {
+    heap().born
+}
+
+/// Unit tests of the pacer: the verifier on this thread, and its sabotage.
+#[cfg(test)]
+pub(crate) fn test_verify_pacing(unsampled: bool) {
+    let h = heap();
+    h.read_env();
+    (h.verify, h.sabotage_unsampled) = (true, unsampled);
+}
+
+/// `PHEAP_SABOTAGE=unsampled` is on for this thread.
+#[inline]
+pub(crate) fn sabotage_unsampled() -> bool {
+    heap().sabotage_unsampled
+}
+
+/// `PHEAP_VERIFY` is on for this thread.
+#[inline]
+pub(crate) fn verifying() -> bool {
+    heap().verify
 }
 
 /// Bytes at the end of the open runs that no birth has taken yet.

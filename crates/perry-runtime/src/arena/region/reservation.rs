@@ -445,6 +445,19 @@ pub(crate) fn owned_space(addr: usize) -> Option<(HeapSpace, usize, *mut u64)> {
     })
 }
 
+/// The base [`owned_space`] names, for a caller that does not ask which space:
+/// on the page heap the geometry of the page answers, no bit of the cell.
+#[inline(always)]
+pub(crate) fn owned_cell_base(addr: usize) -> Option<usize> {
+    let (d, word) = owned_descriptor(addr)?;
+    let base = d.base.load(SeqCst);
+    let holds = match decode_space(word) {
+        HeapSpace::Paged => crate::pheap::is_cell_slot(base, addr),
+        space => space != HeapSpace::Unknown,
+    };
+    holds.then_some(base)
+}
+
 /// The remembered bitmap of the owned old block containing `addr`:
 /// `(block base, W, bitmap)`. Address arithmetic only: the descriptor slot by
 /// `(addr - base) >> 21`, a non-zero `remembered` (which implies a mapped Old
