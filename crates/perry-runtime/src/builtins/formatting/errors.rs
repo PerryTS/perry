@@ -138,13 +138,14 @@ unsafe fn format_written_stack(error: &crate::gc::RuntimeHandle<'_>, depth: usiz
     let show_hidden = inspect_settings().show_hidden;
     let props: Vec<_> = crate::node_submodules::error_user_props(ptr() as usize)
         .into_iter()
-        .filter(|(key, _)| show_hidden || !stack.hides(key))
-        .map(|(key, value)| (key, scope.root_nanbox_f64(value)))
+        .map(|(key, _)| key)
+        .filter(|key| show_hidden || !stack.hides(key))
         .collect();
+    let lists_errors = !stack.is_tag_only && super::error_stack::lists_errors(error);
     let mut parts = Vec::new();
     // Node lists these also when they are not enumerable, last.
-    let mut wrapped = Vec::new();
-    for (key, value) in &props {
+    let mut wrapped = WRAPPED.map(|_| None);
+    for key in &props {
         let name = scope.root_nanbox_f64(crate::value::boxed_text::create_string_f64(key));
         let has_own =
             crate::object::js_object_has_own(error.get_nanbox_f64(), name.get_nanbox_f64());
@@ -156,32 +157,37 @@ unsafe fn format_written_stack(error: &crate::gc::RuntimeHandle<'_>, depth: usiz
             error.get_nanbox_f64(),
             name.get_nanbox_f64(),
         );
-        let is_wrapped =
-            !is_enumerable && !stack.is_tag_only && super::error_stack::is_wrapped(error, key);
-        if !is_enumerable && !is_wrapped && !show_hidden {
-            continue;
-        }
+        let wrapped = if is_enumerable || show_hidden {
+            None
+        } else {
+            let at = WRAPPED.iter().position(|it| it == key);
+            let is_listed = !stack.is_tag_only && (key != "errors" || lists_errors);
+            let Some(at) = at.filter(|_| is_listed) else {
+                continue;
+            };
+            Some(&mut wrapped[at])
+        };
         let shown = match crate::object::get_accessor_descriptor(ptr() as usize, key) {
             Some(accessor) => format_accessor_property(accessor, error.get_nanbox_f64(), depth),
-            None if is_wrapped => {
-                // The getter that told whether it is listed can have changed it.
-                let (owner, key) = (error.get_nanbox_f64(), name.get_nanbox_f64());
-                if crate::value::js_is_truthy(crate::object::js_object_has_own(owner, key)) == 0 {
-                    continue;
-                }
+            None => {
                 let (owner, key) = (error.get_nanbox_f64(), name.get_nanbox_f64());
                 let value = crate::object::js_object_get_property_key(owner, key);
                 format_jsvalue_for_json(value, depth + 1)
             }
-            None => format_jsvalue_for_json(value.get_nanbox_f64(), depth + 1),
         };
         let entry = property_entry(key, is_enumerable, &shown);
-        if is_wrapped { &mut wrapped } else { &mut parts }.push(entry);
+        match wrapped {
+            Some(wrapped) => *wrapped = Some(entry),
+            None => parts.push(entry),
+        }
     }
     parts.extend(super::symbol_entries(error, depth));
-    parts.append(&mut wrapped);
-    for key in WRAPPED {
-        if stack.is_tag_only || props.iter().any(|(listed, _)| listed == key) {
+    for (key, entry) in WRAPPED.into_iter().zip(wrapped) {
+        if entry.is_some() {
+            parts.extend(entry);
+            continue;
+        }
+        if stack.is_tag_only || props.iter().any(|listed| listed == key) {
             continue;
         }
         if let Some(value) = crate::error::builtin_slot_value(ptr().cast_mut(), key) {

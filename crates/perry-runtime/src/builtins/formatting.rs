@@ -1660,6 +1660,9 @@ unsafe fn format_object_as_json(
     let scope = crate::gc::RuntimeHandleScope::new();
     let obj = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(obj_ptr as i64));
     let addr = || crate::value::js_nanbox_get_pointer(obj.get_nanbox_f64()) as usize;
+    let lists_errors = written_stack
+        .as_ref()
+        .is_some_and(|stack| !stack.is_tag_only && error_stack::lists_errors(&obj));
 
     // Past the depth limit an object with an entry shows as its name alone; an
     // empty one prints as at any depth.
@@ -1737,8 +1740,9 @@ unsafe fn format_object_as_json(
 
     parts.extend(symbol_entries(&obj, depth));
     parts.extend(proto_parts);
+    crate::cold_sort::sort_by_key(&mut wrapped_keys, |(_, key)| key == errors::WRAPPED[1]);
     for (position, key) in wrapped_keys {
-        if !error_stack::is_wrapped(&obj, &key) {
+        if key == errors::WRAPPED[1] && !lists_errors {
             continue;
         }
         let shown = match crate::object::get_accessor_descriptor(addr(), &key) {

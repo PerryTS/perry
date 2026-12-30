@@ -73,3 +73,45 @@ for (const make of [() => new Error("boom") as any, () => new Failure("boom") as
     console.log(act, error);
   }
 }
+
+for (const make of [() => new Error("old") as any, () => new Failure("old") as any]) {
+  // The getter of `name` changes the message before the headline reads it.
+  const renamed = make();
+  renamed.stack = "";
+  Object.defineProperty(renamed, "name", {
+    get() {
+      renamed.message = "new";
+      return "Error";
+    },
+  });
+  console.log(renamed);
+
+  // An inspect hook of the stack that throws leaves the tag alone.
+  const hooked = make();
+  hooked.stack = { [inspect.custom]: thrower };
+  console.log(hooked, [hooked]);
+
+  // The getter of `errors` runs before the other properties are read.
+  for (const enumerable of [false, true]) {
+    const error = make();
+    error.stack = "written";
+    error.after = 1;
+    let reads = 0;
+    Object.defineProperty(error, "errors", {
+      enumerable,
+      get() {
+        reads++;
+        error.after = 2;
+        return [];
+      },
+    });
+    console.log(inspect(error), reads);
+  }
+
+  // `cause` comes before `errors`, in whatever order they were defined.
+  const both = make();
+  both.stack = "written";
+  Object.defineProperty(both, "errors", { value: [1] });
+  Object.defineProperty(both, "cause", { value: 2 });
+  console.log(both);
+}

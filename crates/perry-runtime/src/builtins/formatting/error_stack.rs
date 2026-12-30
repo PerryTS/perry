@@ -28,16 +28,12 @@ impl WrittenStack {
     }
 }
 
-/// Whether Node lists `error[key]` also when it is not enumerable: a `cause`,
-/// and the `errors` that are an Array. A getter of `errors` runs.
-pub(super) fn is_wrapped(error: &RuntimeHandle<'_>, key: &str) -> bool {
-    match key {
-        "cause" => true,
-        "errors" => read(error, key).is_some_and(|errors| {
-            crate::value::js_is_truthy(crate::array::js_array_is_array(errors)) != 0
-        }),
-        _ => false,
-    }
+/// Whether Node lists the `errors` of `error` also when they are not enumerable:
+/// they are an Array. Their getter runs, so ask before any property is read.
+pub(super) fn lists_errors(error: &RuntimeHandle<'_>) -> bool {
+    read(error, "errors").is_some_and(|errors| {
+        crate::value::js_is_truthy(crate::array::js_array_is_array(errors)) != 0
+    })
 }
 
 /// `error[key]`, `None` when its getter throws.
@@ -68,15 +64,14 @@ fn to_text(value: f64) -> Option<String> {
 }
 
 /// `Error.prototype.toString`, `None` when it throws.
-fn error_to_text(name: f64, message: f64) -> Option<String> {
-    let text_or = |value: f64, absent: &str| match JSValue::from_bits(value.to_bits()) {
-        value if value.is_undefined() => Some(absent.to_string()),
-        _ => to_text(value),
+fn error_to_text(error: &RuntimeHandle<'_>) -> Option<String> {
+    let text_or = |key, absent: &str| match read(error, key)? {
+        value if JSValue::from_bits(value.to_bits()).is_undefined() => Some(absent.to_string()),
+        value => to_text(value),
     };
-    let scope = RuntimeHandleScope::new();
-    let message = scope.root_nanbox_f64(message);
-    let name = text_or(name, "Error")?;
-    let message = text_or(message.get_nanbox_f64(), "")?;
+    // The getter of `name` can change `message`.
+    let name = text_or("name", "Error")?;
+    let message = text_or("message", "")?;
     Some(match (name.as_str(), message.as_str()) {
         (_, "") => name,
         ("", _) => message,
@@ -106,8 +101,9 @@ fn shown_tag(error: &RuntimeHandle<'_>) -> Option<String> {
 
 /// The `stack` of `error` where it is no string: Node formats it with no
 /// nesting count, which never fits a container on one line and has no depth
-/// limit, but below the containers that are open.
-fn nested_value(stack: f64, depth: usize) -> String {
+/// limit, but below the containers that are open. `None` when an inspect hook
+/// throws.
+fn nested_value(stack: f64, depth: usize) -> Option<String> {
     let outer = inspect_settings();
     let settings = InspectSettings {
         // `compact: true` counts no nesting.
@@ -117,11 +113,12 @@ fn nested_value(stack: f64, depth: usize) -> String {
         ..inspect_settings()
     };
     let _settings = InspectSettingsGuard::with_options(settings, user_options());
-    let shown = format_jsvalue_for_json(stack, depth + 2);
+    let shown =
+        crate::exception::catch_js_throw(|| format_jsvalue_for_json(stack, depth + 2)).ok()?;
     // The lines carry the indentation of `error`, and the containers around
     // it add theirs again: Node prints both.
     let indentation = super::array_layout::indentation_for_depth(depth + 2);
-    shown.replace('\n', &format!("\n{}", " ".repeat(indentation)))
+    Some(shown.replace('\n', &format!("\n{}", " ".repeat(indentation))))
 }
 
 /// `class_name` is the name of the Error's class. The caller asks only once
@@ -141,21 +138,14 @@ pub(super) fn written_stack(
         )
     };
     let (stack, _) = root("stack");
-    let (message, message_throws) = root("message");
-    let (name, name_throws) = root("name");
-    let headline = || {
-        if message_throws || name_throws {
-            return None;
-        }
-        error_to_text(name.get_nanbox_f64(), message.get_nanbox_f64())
-    };
     let text = if crate::value::js_is_truthy(stack.get_nanbox_f64()) == 0 {
-        headline()
+        error_to_text(error)
     } else if let Some(text) = jsvalue_string_content(stack.get_nanbox_f64()) {
         Some(text)
     } else {
-        let shown = nested_value(stack.get_nanbox_f64(), depth);
-        headline().map(|headline| format!("{headline}\n    {shown}"))
+        nested_value(stack.get_nanbox_f64(), depth).and_then(|shown| {
+            error_to_text(error).map(|headline| format!("{headline}\n    {shown}"))
+        })
     };
     let Some(stack) = text else {
         return WrittenStack {
@@ -165,6 +155,8 @@ pub(super) fn written_stack(
             is_tag_only: true,
         };
     };
+    let (message, message_throws) = root("message");
+    let (name, name_throws) = root("name");
     let message = jsvalue_string_content(message.get_nanbox_f64());
     let name_text = jsvalue_string_content(name.get_nanbox_f64());
     let missing = |text: &Option<String>| text.as_ref().is_some_and(|text| !stack.contains(text));
