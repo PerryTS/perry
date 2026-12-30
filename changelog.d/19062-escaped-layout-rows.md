@@ -1,0 +1,1 @@
+- Whole-program facts: the layout of an object that unknown code may write lists the keys the program stores or defines on it, and no longer a key the program only reads. Such an entry claimed nothing, and whether it was there depended on the order in which the analysis visited the program.

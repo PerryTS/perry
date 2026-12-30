@@ -2567,6 +2567,12 @@ pub struct Model {
     /// The negative control `absentkey`: a key only stores after birth add
     /// is claimed absent (`FieldFacts::absent`).
     pub absent_key_sabotage: bool,
+    /// Negative control (`escrows`): an escaped layout lists every key that
+    /// has a field, one only a read made included.
+    pub escrows_sabotage: bool,
+    /// Negative control (`escrowtop`): it lists a key stored through a set
+    /// that holds ⊤ when the store met the object itself.
+    pub escrow_top_sabotage: bool,
     /// Negative control (`FactsConfig::sabotage` = `typeofstr`): rule
     /// R-TYPEOF-STR never gives "function" (`typeof_value`).
     pub typeof_str_sabotage: bool,
@@ -2866,7 +2872,7 @@ pub struct Model {
     /// ENUM2: a chain link token -> what it holds under its enumerable
     /// String keys (`Model::enum_key_fields`), for an enumerable-key read.
     pub enum_key_fields: FxHashMap<Tok, NodeId>,
-    pub spread_done: crate::pts::ProbeSet<(Tok, Tok)>,
+    pub spread_done: crate::pts::ProbeSet<(Tok, Tok, SiteId)>,
     /// Object literals with spreads (`{ a, ...s }`): which keys they surely
     /// hold (`LitSpread`), by template, and their spread sites.
     pub lit_spread: FxHashMap<TmplId, LitSpread>,
@@ -4249,6 +4255,8 @@ pub struct Model {
     /// The keys stored into ⊤ (this unit's stores and the replayed ones);
     /// `None`: under a computed key.
     pub top_stored: crate::pts::FxHashSet<Option<Atom>>,
+    /// The store sites with ⊤ among their receivers.
+    pub top_sites: crate::pts::FxHashSet<SiteId>,
     /// `PERRY_WPF_FILTER_CHECK=1` (diagnostic only, off by default): per
     /// output of a `Cons::FieldTruthy`, its hosts; a token reaching the
     /// output that no host holds at that moment is printed
