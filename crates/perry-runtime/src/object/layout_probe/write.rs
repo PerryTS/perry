@@ -77,6 +77,82 @@ pub(super) unsafe fn hole_fill_verdict(
     chain_add_verdict(dir, obj, r, key_bits, hash)
 }
 
+/// May a store site fill the hole at inline slot `slot` of `obj` (record `r`)
+/// in place, as the add of the key stored there? The site (`expr/layout_read.rs`,
+/// `begin_store`) proved the key a plain writable data key of `r` at that slot
+/// whose lane takes the value, read the hole, and stores nowhere else. This is
+/// [`hole_fill_verdict`] without the key: it admits only an object with no
+/// metadata record, and a chain that intercepts no key but `__proto__`, which
+/// no site asks about. 0 leaves the store to the site's call.
+///
+/// It only reads, so the site may ask again. GC leaf: no allocation, no
+/// collection, no user code, no throw.
+///
+/// # Safety
+/// `obj` is a live ordinary-layout object with the record `r`, `slot` one of
+/// its inline slots.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn perry_hole_fill_admits(
+    obj: *const ObjectHeader,
+    r: *const ShapeRecord,
+    slot: u32,
+) -> i32 {
+    use crate::object::key_attrs::{
+        SUMMARY_ACCESSOR, SUMMARY_NON_CONFIGURABLE, SUMMARY_NON_ENUMERABLE, SUMMARY_NON_WRITABLE,
+    };
+    let gc = crate::gc::header_from_trusted_user_ptr(obj as *const u8);
+    if (*gc)._reserved
+        & (crate::gc::OBJ_FLAG_FROZEN
+            | crate::gc::OBJ_FLAG_SEALED
+            | crate::gc::OBJ_FLAG_NO_EXTEND
+            | crate::gc::OBJ_FLAG_STABLE_TOMBSTONES
+            | crate::gc::OBJ_FLAG_ARGUMENTS
+            | crate::gc::OBJ_FLAG_TYPED_ARRAY_PROTO)
+        != 0
+        || (*obj).parent_class_id & crate::object::overflow::SHADOW_BIT != 0
+        || !(*r).kind_is(super::super::ShapeObjectKind::Ordinary)
+        || (*r).summary()
+            & (SUMMARY_ACCESSOR
+                | SUMMARY_NON_WRITABLE
+                | SUMMARY_NON_ENUMERABLE
+                | SUMMARY_NON_CONFIGURABLE)
+            != 0
+    {
+        return 0;
+    }
+    // No record: no prototype role, no recorded prototype, no overflow.
+    // A1_UNPROVEN: record-first: probe receiver before its record (kind-A/B question for S0f).
+    if !crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _)).is_null() {
+        return 0;
+    }
+    let out_of_order = if (*r).enum_facts() & super::super::shapes_store::EF_TRAIL != 0 {
+        // Key position `slot` is slot `slot` on a trailing list.
+        slot != 0 && *(obj.add(1) as *const u64).add(slot as usize - 1) == crate::value::TAG_HOLE
+    } else {
+        crate::object::layout_desc::slot_fill_out_of_order(
+            obj,
+            (*r).keys as usize as *const crate::array::ArrayHeader,
+            (*r).logical_key_count,
+            slot,
+            crate::object::object_physical_capacity(obj),
+        )
+    };
+    if out_of_order {
+        return 0;
+    }
+    if realm_default_link(obj, r) {
+        return i32::from(!crate::object::descriptor_state::object_proto_may_intercept_any());
+    }
+    match prototype_of(super::super::ordinary_dir_addr(), obj, r) {
+        Next::End => 1,
+        Next::Object(next) => {
+            let d = super::chain_glue::desc_of(next);
+            i32::from(!d.is_null() && (*d).store_clear)
+        }
+        Next::Unknown => 0,
+    }
+}
+
 /// [`hole_fill_verdict`] admits the fill.
 #[inline(always)]
 pub(super) unsafe fn hole_fill_admitted(

@@ -195,6 +195,19 @@ pub(crate) unsafe fn class_family_object() -> (*mut ObjectHeader, [*const crate:
     (object, [H_A.string, H_B.string])
 }
 
+/// Three layouts of the keys a, b, c, d: optional and required keys in
+/// position order, the same with permuted slots, and optional keys alone.
+pub(crate) fn hole_layouts() -> ([*const PerryLayoutDesc; 3], [*const crate::StringHeader; 4]) {
+    (
+        [
+            HOLEY::desc(),
+            HOLEY_PERMUTED::desc(),
+            LITERAL_OPTIONAL::desc(),
+        ],
+        [H_A.string, H_B.string, H_C.string, H_D.string],
+    )
+}
+
 /// An object whose keys a, b, c, d live in slots 3, 2, 0, 1, holding the
 /// positions set in `present`.
 pub(crate) unsafe fn permuted_object(present: u32) -> *mut ObjectHeader {

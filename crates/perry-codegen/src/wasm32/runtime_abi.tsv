@@ -5389,6 +5389,7 @@ perry_geisterhand_request_tree	ptr	ptr
 perry_geisterhand_request_value	ptr	i64,ptr
 perry_get_device_idiom	i64	
 perry_has_work	i32s	
+perry_hole_fill_admits	i32s	ptr,ptr,i32u
 perry_host_browser_constructor_install_v1	bool	ptr,ptr
 perry_host_codegen_install_v1	bool	ptr
 perry_host_constructor_metadata_v1	bool	i64,i32u,ptr,i32u
