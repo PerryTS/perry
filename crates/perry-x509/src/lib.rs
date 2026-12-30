@@ -8,12 +8,12 @@ use x509_cert::attr::AttributeTypeAndValue;
 use x509_cert::certificate::{CertificateInner, Profile, Raw};
 use x509_cert::der::{
     Decode, Reader, SliceReader, Tag, Tagged,
-    asn1::{AnyRef, BitStringRef, ObjectIdentifier, UintRef},
+    asn1::{AnyRef, BitStringRef, IntRef, ObjectIdentifier, OctetStringRef, UintRef},
     oid::AssociatedOid,
 };
 use x509_cert::ext::pkix::{
-    CrlDistributionPoints, ExtendedKeyUsage, NameConstraints, SubjectAltName, SubjectKeyIdentifier,
-    name::GeneralName,
+    CrlDistributionPoints, ExtendedKeyUsage, IssuerAltName, NameConstraints, SubjectAltName,
+    SubjectKeyIdentifier, name::GeneralName,
 };
 use x509_cert::name::Name;
 
@@ -41,7 +41,9 @@ impl Certificate {
             && is_readable::<SubjectKeyIdentifier>(&parsed)
             && is_readable::<SubjectAltName>(&parsed)
             && is_readable::<NameConstraints>(&parsed)
-            && is_readable::<CrlDistributionPoints>(&parsed);
+            && is_readable::<CrlDistributionPoints>(&parsed)
+            && is_readable::<ProxyCertInfo>(&parsed)
+            && !(is_proxy(&parsed) && has_what_no_proxy_may(&parsed));
         Some(Self {
             parsed,
             der: der.to_vec(),
@@ -86,6 +88,10 @@ impl KeyUsage {
     pub fn may_be_client(self) -> bool {
         const SIGNATURE_OR_AGREEMENT: u8 = 0b1000_1000;
         self.0 & SIGNATURE_OR_AGREEMENT != 0
+    }
+
+    fn digital_signature(self) -> bool {
+        self.0 & 0b1000_0000 != 0
     }
 
     pub fn key_cert_sign(self) -> bool {
@@ -177,6 +183,40 @@ impl<'a> Decode<'a> for BasicConstraints {
             Ok(Self { ca, path_length })
         })
     }
+}
+
+/// RFC 3820: a certificate that an ordinary one, no authority, issued.
+struct ProxyCertInfo;
+
+impl AssociatedOid for ProxyCertInfo {
+    const OID: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.1.14");
+}
+
+impl<'a> Decode<'a> for ProxyCertInfo {
+    type Error = x509_cert::der::Error;
+
+    fn decode<R: Reader<'a>>(reader: &mut R) -> Result<Self, Self::Error> {
+        reader.sequence(|info| {
+            Option::<IntRef<'_>>::decode(info)?;
+            info.sequence(|policy| {
+                ObjectIdentifier::decode(policy)?;
+                Option::<&OctetStringRef>::decode(policy)?;
+                Ok::<_, Self::Error>(Self)
+            })
+        })
+    }
+}
+
+fn is_proxy(certificate: &RawCertificate) -> bool {
+    encoded::<ProxyCertInfo, _>(certificate).next().is_some()
+}
+
+/// An authority's constraints or another name.
+fn has_what_no_proxy_may(certificate: &RawCertificate) -> bool {
+    let constraints = encoded::<BasicConstraints, _>(certificate).find_map(first);
+    constraints.is_some_and(|constraints: BasicConstraints| constraints.ca)
+        || encoded::<SubjectAltName, _>(certificate).next().is_some()
+        || encoded::<IssuerAltName, _>(certificate).next().is_some()
 }
 
 /// OpenSSL's `check_ca`: what may stand above the leaf.
@@ -279,18 +319,24 @@ fn may_be_signed_by(certificate: &Certificate, issuer: &Certificate) -> bool {
 }
 
 /// What `X509Certificate.checkIssued` answers: OpenSSL's `X509_check_issued`.
-/// Besides [`names_as_issuer`], the issuer's key usage allows it to sign, its
-/// key is of the kind the signature algorithm needs, and its own issuer is the
+/// Besides [`names_as_issuer`], the issuer's key usage allows it to sign, which
+/// for a proxy certificate is what any signature needs, its key is of the kind the signature algorithm needs, and its own issuer is the
 /// one that the authority key identifier names. The signature is not checked.
 pub fn check_issued(certificate: &Certificate, issuer: &Certificate) -> bool {
     names_as_issuer(certificate, issuer)
-        && may_sign(issuer)
+        && if is_proxy(certificate) {
+            extension::<KeyUsage>(issuer).is_none_or(KeyUsage::digital_signature)
+        } else {
+            may_sign(issuer)
+        }
         && has_key_for_signature(certificate, issuer)
         && extension::<AuthorityKeyIdentifier>(certificate)
             .and_then(|authority| authority.issuer)
             .is_none_or(|name| names_match(&name, issuer.tbs_certificate().issuer()))
 }
 
+/// The signature algorithms are those that OpenSSL knows as such: with another
+/// identifier no certificate is issued.
 fn has_key_for_signature(certificate: &Certificate, issuer: &Certificate) -> bool {
     const RSA: &str = "1.2.840.113549.1.1.1";
     const RSA_PSS: &str = "1.2.840.113549.1.1.10";
@@ -299,26 +345,41 @@ fn has_key_for_signature(certificate: &Certificate, issuer: &Certificate) -> boo
     let signature = certificate.tbs_certificate().signature().oid.to_string();
     let key = issuer.tbs_certificate().subject_public_key_info();
     let key = key.algorithm.oid.to_string();
-    let nist = signature.strip_prefix("2.16.840.1.101.3.4.3.");
-    match nist.and_then(|last| last.parse::<u32>().ok()) {
-        Some(1..=4) => return key == DSA,
-        // DSA with SHA-3, which OpenSSL ties to no key.
-        Some(5..=8) => return false,
-        Some(9..=12) => return key == EC,
-        Some(13..=16) => return key == RSA,
-        _ => {}
+    if let Some(last) = signature.strip_prefix("2.16.840.1.101.3.4.3.") {
+        return match last.parse::<u32>() {
+            Ok(1..=4) => key == DSA,
+            Ok(9..=12) => key == EC,
+            Ok(13..=16) => key == RSA,
+            // ML-DSA and SLH-DSA name the key and the signature alike.
+            Ok(17..=31) => key == signature,
+            _ => false,
+        };
     }
-    if signature == RSA_PSS {
-        key == RSA || key == RSA_PSS
-    } else if signature.starts_with("1.2.840.113549.1.1.") {
-        key == RSA
-    } else if signature.starts_with("1.2.840.10045.4.") {
-        key == EC
-    } else if signature == "1.2.840.10040.4.3" {
-        key == DSA
-    } else {
-        // Ed25519, Ed448, ML-DSA and SLH-DSA name the key and the signature alike.
-        key == signature
+    match signature.as_str() {
+        RSA_PSS => key == RSA || key == RSA_PSS,
+        // MD2, MD4, MD5, SHA-1, SHA-2 and RIPEMD-160.
+        "1.2.840.113549.1.1.2"
+        | "1.2.840.113549.1.1.3"
+        | "1.2.840.113549.1.1.4"
+        | "1.2.840.113549.1.1.5"
+        | "1.2.840.113549.1.1.11"
+        | "1.2.840.113549.1.1.12"
+        | "1.2.840.113549.1.1.13"
+        | "1.2.840.113549.1.1.14"
+        | "1.3.14.3.2.3"
+        | "1.3.14.3.2.29"
+        | "1.3.36.3.3.1.2" => key == RSA,
+        "1.2.840.10045.4.1"
+        | "1.2.840.10045.4.2"
+        | "1.2.840.10045.4.3"
+        | "1.2.840.10045.4.3.1"
+        | "1.2.840.10045.4.3.2"
+        | "1.2.840.10045.4.3.3"
+        | "1.2.840.10045.4.3.4" => key == EC,
+        "1.2.840.10040.4.3" => key == DSA,
+        // Ed25519 and Ed448, alike too.
+        "1.3.101.112" | "1.3.101.113" => key == signature,
+        _ => false,
     }
 }
 

@@ -1785,7 +1785,7 @@ pub unsafe extern "C" fn js_json_stringify_full(
             empty_key_root.get_nanbox_f64(),
         ));
         // The holder is allocated before any other argument is read.
-        let holder = root_scope.root_nanbox_f64(root_holder(value_after_to_json.get_nanbox_f64()));
+        let holder = root_scope.root_nanbox_f64(root_holder(value_root.get_nanbox_f64()));
         let replaced_root = replacer_root.with_const_ptr::<crate::ClosureHeader, _>(|replacer| {
             call_replacer(
                 replacer,
