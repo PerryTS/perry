@@ -1211,7 +1211,10 @@ fn n6_teardown_discards_owed_completions_without_dispatch() {
             "the owed Closed must arrive during teardown, or the witness is vacuous"
         );
         crate::event_pump::shutdown_agent_loop();
-        (count(NET_CLOSED, link), transport::discarded_for_test())
+        let seen = (count(NET_CLOSED, link), transport::discarded_for_test());
+        // The thread's end point owns the release, as in `agent::retire_agent`.
+        crate::native_handle::release_thread_handles();
+        seen
     })
     .join()
     .unwrap();
@@ -1220,7 +1223,7 @@ fn n6_teardown_discards_owed_completions_without_dispatch() {
     assert_eq!(
         finalized(),
         before + 1,
-        "the worker heap teardown finalizes the pinned cell"
+        "the worker's end point finalizes the pinned cell"
     );
 }
 

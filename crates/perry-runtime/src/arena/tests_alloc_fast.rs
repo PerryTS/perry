@@ -61,7 +61,7 @@ fn thread_exit_finalizes_owned_payloads_in_the_pending_runtime_burst() {
 }
 
 #[test]
-fn zero_bound_birth_keeps_hidden_floor_slots_out_of_initialization() {
+fn zero_bound_birth_writes_its_hidden_floor_slots() {
     tests::run_with_fresh_arenas(|| unsafe {
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
         let proto = crate::object::js_object_alloc(0, 0);
@@ -99,8 +99,8 @@ fn zero_bound_birth_keeps_hidden_floor_slots_out_of_initialization() {
         for i in 0..crate::object::INLINE_SLOT_FLOOR {
             assert_eq!(
                 floor.add(i).read(),
-                poison,
-                "zero-bound slack remains hidden"
+                crate::value::TAG_UNDEFINED,
+                "a birth writes the slots a later key add stores into"
             );
         }
         let key = crate::string::js_string_from_bytes(b"late".as_ptr(), 4);

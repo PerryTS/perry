@@ -237,6 +237,8 @@ fn thread_exit_drops_the_socket_owned_tls_state() {
             .to_bits(),
             JSValue::undefined().bits()
         );
+        // The natural end of a program's thread releases its native handles.
+        perry_runtime::gc::js_gc_release_current_thread_collection_side_allocations();
     })
     .join()
     .unwrap();

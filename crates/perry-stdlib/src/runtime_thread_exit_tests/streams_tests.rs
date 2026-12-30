@@ -245,6 +245,9 @@ mod zlib_payloads {
             }
             if retire {
                 perry_runtime::agent::retire_agent(agent);
+            } else {
+                // The natural end of a program's thread, not of a worker.
+                perry_runtime::gc::js_gc_release_current_thread_collection_side_allocations();
             }
         })
         .join()
