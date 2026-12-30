@@ -13,7 +13,7 @@ impl Model {
         match *c {
             Cons::DefineAnyKey { .. } => {
                 let d = self.define_any(c).expect("a computed define");
-                self.define_computed_key(d);
+                self.define_by_property_key(d, c);
             }
             Cons::DefineKeyed {
                 o,

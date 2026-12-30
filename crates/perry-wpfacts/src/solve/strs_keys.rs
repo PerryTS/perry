@@ -30,7 +30,12 @@ impl Model {
 
     /// Is `f` %Object.prototype.<name>%?
     pub(crate) fn object_proto_native(&self, f: Tok, name: &str) -> bool {
-        let want = format!("Object.prototype.{name}");
+        self.proto_native(f, "Object", name)
+    }
+
+    /// Is `f` %<ctor>.prototype.<name>%?
+    pub(crate) fn proto_native(&self, f: Tok, ctor: &str, name: &str) -> bool {
+        let want = format!("{ctor}.prototype.{name}");
         match self.toks[f as usize] {
             TokKind::BuiltinFn(Native::Member { identity, .. }) => identity == want,
             TokKind::Builtin(ns) => crate::builtins::ns_by_name(&want) == Some(ns),
@@ -145,7 +150,7 @@ impl Model {
     /// `key` is `None` for it from now on): ⊤, no ordinary
     /// program object, or itself escaped, hardened, relinked or opened.
     /// Each of these only ever becomes true.
-    pub(super) fn objkey_never(&self, t: Tok) -> bool {
+    pub(crate) fn objkey_never(&self, t: Tok) -> bool {
         if t == TOP {
             return true;
         }
@@ -208,6 +213,9 @@ impl Model {
     /// side node that took "[object Object]" for a key object whose chain
     /// holds `t` gets that key object, the general key.
     pub(crate) fn objkey_widen(&mut self, t: Tok) {
+        if self.define_key_sabotage == 5 {
+            return;
+        }
         if !self.objkey_open.insert(t) {
             return;
         }

@@ -1886,6 +1886,7 @@ mod d3accessor;
 mod date_then;
 mod default_import_namespace;
 mod deferred_class_parent;
+mod define_key;
 mod delsym_walk;
 mod diag_channel_model;
 mod dyn_src;

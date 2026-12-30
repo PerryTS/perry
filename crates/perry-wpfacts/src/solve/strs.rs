@@ -1841,7 +1841,7 @@ impl Model {
     /// The probes of `t` for ToString, or (`for_key`, rule R-KEY-OBJECT)
     /// the three [[Get]]s ToPropertyKey makes (`OBJKEY_PROBE` in the
     /// probe's position).
-    fn objtag_probe_of(&mut self, t: Tok, for_key: bool) {
+    pub(super) fn objtag_probe_of(&mut self, t: Tok, for_key: bool) {
         let fresh = match for_key {
             true => self.objkey_probed.insert(t),
             false => self.objtag_probed.insert(t),
@@ -1849,9 +1849,11 @@ impl Model {
         if !fresh {
             return;
         }
+        let func = matches!(self.toks[t as usize], TokKind::Func(..));
         let recv = self.node_l("objtag-recv");
         for (i, k) in OBJECT_TAG_KEYS.into_iter().enumerate() {
-            if for_key && k == "valueOf" {
+            // A function's text reads no @@toStringTag (R-DEFKEY-CONV).
+            if for_key && (k == "valueOf" || func && k == crate::model::WK_TO_STRING_TAG) {
                 continue;
             }
             let i = match for_key {
@@ -1860,6 +1862,15 @@ impl Model {
             };
             let key = Key::Named(self.atom(k));
             let dst = self.node_l("objtag-read");
+            if for_key && func && k == "toString" {
+                let own = self.node_l("objkey-own-tostring");
+                let key = crate::model::OBJKEY_PROBE | crate::model::OWN_TO_STRING_PROBE;
+                self.cons(own, Cons::ObjTagProbe { t, key });
+                let a = self.atom(k);
+                for f in [self.field_r(t, a), self.field_any(t)] {
+                    self.edge(f, own);
+                }
+            }
             self.cons(dst, Cons::ObjTagProbe { t, key: i as u8 });
             self.cons(
                 recv,
