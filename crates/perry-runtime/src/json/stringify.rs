@@ -473,7 +473,9 @@ fn live_receiver(handle: &crate::gc::RuntimeHandle<'_>) -> *const u8 {
 /// can't leak the flag onto an unrelated later object/array.
 #[inline]
 pub(crate) unsafe fn arm_to_json_result_guard(result: f64) {
-    if super::stringify_proxy::is_native_id(result) {
+    if crate::proxy_hooks::proxy_is_proxy(result) != 0
+        || super::stringify_proxy::is_native_id(result)
+    {
         SUPPRESS_NEXT_TO_JSON.with(|c| c.set(true));
         return;
     }

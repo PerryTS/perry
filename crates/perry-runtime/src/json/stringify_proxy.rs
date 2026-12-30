@@ -20,7 +20,7 @@ pub(super) unsafe fn to_json(value: f64) -> ToJson<f64> {
     let receiver = scope.root_nanbox_f64(value);
     let is_view = super::replacer::is_buffer_family(ptr);
     // Its payload is no address that a heap pointer can be built from.
-    let is_id = is_native_id(value) && crate::proxy_hooks::proxy_is_proxy(value) == 0;
+    let is_id = is_native_id(value);
     // A verdict that no walk takes would answer for a later occurrence of the
     // value. The bytes of a view without properties of its own have their own
     // writer, and a callable proxy has no JSON text.
@@ -165,11 +165,10 @@ pub(super) unsafe fn try_stringify_view(
     true
 }
 
-/// A Proxy or another native id, neither of which has a heap layout to probe.
+/// A native id, which has no heap layout to probe. A Proxy is a heap cell.
 #[inline]
 pub(super) fn is_native_id(value: f64) -> bool {
     crate::value::JSValue::from_bits(value.to_bits()).is_handle()
-        || crate::proxy_hooks::proxy_is_proxy(value) != 0
 }
 
 /// Write what the `toJSON` of the native id `value` returns. `false` when it has
