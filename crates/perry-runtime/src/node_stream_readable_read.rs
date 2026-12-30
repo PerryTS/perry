@@ -32,17 +32,16 @@ pub(super) fn read_and_emit(stream: f64, size: f64) -> f64 {
     if chunk.get_nanbox_u64() == TAG_NULL {
         return chunk.get_nanbox_f64();
     }
-    let [errored, closed] = read_slots(
+    let [errored, closed, pipes_first] = read_slots(
         s.get_nanbox_f64(),
-        [super::hidden_error_key(), Slot::CloseEmitted],
+        [
+            super::hidden_error_key(),
+            Slot::CloseEmitted,
+            Slot::PipesBeforeData,
+        ],
     );
     if errored.to_bits() == TAG_UNDEFINED && closed.to_bits() != TAG_TRUE {
-        let _ = emit_stream_event(
-            s.get_nanbox_f64(),
-            literal_string_value(b"data"),
-            &[chunk.get_nanbox_f64()],
-        );
-        write_chunk_to_pipe_destinations(s.get_nanbox_f64(), chunk.get_nanbox_f64());
+        hand_out(&s, &chunk, pipes_first.to_bits() == TAG_TRUE);
     }
     chunk.get_nanbox_f64()
 }
@@ -53,7 +52,7 @@ fn read_stream_with_size_arg_inner(stream: f64, size: f64) -> f64 {
         return read_stream_default_size(stream);
     }
     let size = size_value.as_number();
-    if size.is_nan() {
+    if !size.is_finite() {
         return read_stream_default_size(stream);
     }
     let size = size.trunc();
@@ -232,9 +231,7 @@ pub(super) fn read_stream_exact_size(stream: f64, size: f64) -> f64 {
     };
     let available = get_hidden_value(s.get_nanbox_f64(), hidden_buffered_key()).unwrap_or(0.0);
     let has_encoding = decodes();
-    if has_encoding {
-        super::read_more::raise_high_water_mark(s.get_nanbox_f64(), size);
-    }
+    super::read_more::raise_high_water_mark(s.get_nanbox_f64(), size);
     if size == 0.0
         && available == 0.0
         && stream_hidden_ended(s.get_nanbox_f64())

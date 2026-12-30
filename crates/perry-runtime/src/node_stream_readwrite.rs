@@ -425,19 +425,41 @@ pub(super) fn emit_readable_data_unchecked(stream: f64, chunk: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let chunk = scope.root_nanbox_f64(chunk);
-    let Some(decoded) =
-        super::decode_readable_chunk_for_encoding(stream.get_nanbox_f64(), chunk.get_nanbox_f64())
-    else {
-        return;
-    };
-    chunk.set_nanbox_f64(decoded);
-    mark_disturbed(stream.get_nanbox_f64());
-    let _ = emit_stream_event(
+    // One look at the record: every chunk comes here.
+    let [encoding, disturbed, pipes_first] = read_slots(
         stream.get_nanbox_f64(),
-        literal_string_value(b"data"),
-        &[chunk.get_nanbox_f64()],
+        [
+            Slot::ReadableEncoding,
+            Slot::Disturbed,
+            Slot::PipesBeforeData,
+        ],
     );
-    write_chunk_to_pipe_destinations(stream.get_nanbox_f64(), chunk.get_nanbox_f64());
+    if JSValue::from_bits(encoding.to_bits()).is_any_string() {
+        let (stream, waiting) = (stream.get_nanbox_f64(), chunk.get_nanbox_f64());
+        let Some(decoded) = super::decode_readable_chunk_for_encoding(stream, waiting) else {
+            return;
+        };
+        chunk.set_nanbox_f64(decoded);
+    }
+    if disturbed.to_bits() != TAG_TRUE {
+        mark_disturbed(stream.get_nanbox_f64());
+    }
+    hand_out(&stream, &chunk, pipes_first.to_bits() == TAG_TRUE);
+}
+
+/// 'data' for the listeners and a write for the pipes, whichever came first: a
+/// pipe is one more 'data' listener in node.
+pub(super) fn hand_out(stream: &RuntimeHandle<'_>, chunk: &RuntimeHandle<'_>, pipes_first: bool) {
+    let write =
+        || write_chunk_to_pipe_destinations(stream.get_nanbox_f64(), chunk.get_nanbox_f64());
+    if pipes_first {
+        write();
+    }
+    let event = literal_string_value(b"data");
+    let _ = emit_stream_event(stream.get_nanbox_f64(), event, &[chunk.get_nanbox_f64()]);
+    if !pipes_first {
+        write();
+    }
 }
 
 /// 'data' for a chunk taken from the buffer. After a failed `_read` node's
@@ -498,16 +520,22 @@ pub(super) fn flow_buffered(stream: f64, mut replaced: bool) {
         )) as *mut crate::array::ArrayHeader
     };
     let chunk = scope.root_nanbox_f64(f64::from_bits(TAG_UNDEFINED));
+    // A listener that destroys the stream does not stop the flow under way: what
+    // is buffered still comes, until 'error' or 'close' is emitted.
     let goes_on = |replaced: bool| {
         let stream = s.get_nanbox_f64();
-        if replaced {
-            // Back at a failed state: `hand_out_rest` below goes on.
-            !super::read_more::read_failed(stream)
-                && readable_hidden_error(stream).is_none()
-                && !has_truthy_hidden(stream, Slot::CloseEmitted)
-        } else {
-            readable_is_flowing(stream) && !hands_out_nothing(stream)
+        if !replaced {
+            if !readable_is_flowing(stream) {
+                return false;
+            }
+            if !stream_destroyed(stream) {
+                return true;
+            }
         }
+        // After a failed `_read`, `hand_out_rest` below goes on.
+        !super::read_more::read_failed(stream)
+            && readable_hidden_error(stream).is_none()
+            && !has_truthy_hidden(stream, Slot::CloseEmitted)
     };
     let mut first = !replaced;
     let mut took_last = false;
@@ -668,17 +696,21 @@ pub(super) fn pause_readable_stream(stream: f64) -> f64 {
         && !readable_is_paused(stream)
         && !stream_destroyed(stream)
     {
-        set_readable_flowing(stream, f64::from_bits(TAG_FALSE));
-        let _ = emit_stream_event(stream, literal_string_value(b"pause"), &[]);
+        // The 'pause' listeners can collect.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let stream = scope.root_nanbox_f64(stream);
+        set_readable_flowing(stream.get_nanbox_f64(), f64::from_bits(TAG_FALSE));
+        let event = literal_string_value(b"pause");
+        let _ = emit_stream_event(stream.get_nanbox_f64(), event, &[]);
+        return stream.get_nanbox_f64();
     }
     stream
 }
 
-pub(super) fn pause_readable_stream_after_unpipe(stream: f64) -> f64 {
+pub(super) fn pause_readable_stream_after_unpipe(stream: f64) {
     if !stream_hidden_ended(stream) && !has_truthy_hidden(stream, hidden_end_emitted_key()) {
-        let _ = pause_readable_stream(stream);
+        pause_readable_stream(stream);
     }
-    stream
 }
 
 /// node's `resume()`: the flow starts on the next tick, so a listener or a
@@ -748,28 +780,6 @@ pub(super) fn flow_readable_stream(stream: f64) -> f64 {
     s()
 }
 
-pub(super) fn resume_readable_stream_from_pipe(stream: f64) -> f64 {
-    if get_hidden_value(stream, hidden_readable_flag_key()).is_some()
-        && !stream_destroyed(stream)
-        && !super::async_iterator::note_data_reader(stream)
-    {
-        let was_paused = readable_is_paused(stream);
-        set_readable_flowing(stream, f64::from_bits(TAG_TRUE));
-        if was_paused {
-            let _ = emit_stream_event(stream, literal_string_value(b"resume"), &[]);
-        }
-        flush_pending_readable_chunks(stream);
-        schedule_readable_from_drain(stream);
-        if stream_hidden_ended(stream)
-            && pending_readable_chunk_count(stream) == 0
-            && !readable_is_paused(stream)
-        {
-            schedule_readable_end(stream);
-        }
-    }
-    stream
-}
-
 pub(super) fn pipe_destinations(stream: f64) -> f64 {
     ensure_hidden_array(stream, hidden_stream_pipes_key())
 }
@@ -800,20 +810,6 @@ pub(super) fn pipe_no_end_destination_contains(stream: f64, dest: f64) -> bool {
         }
     }
     false
-}
-
-pub(super) fn add_pipe_destination(stream: f64, dest: f64) {
-    if dest.to_bits() == TAG_UNDEFINED {
-        return;
-    }
-    let arr_value = pipe_destinations(stream);
-    let arr = raw_ptr_from_value(arr_value) as *mut crate::array::ArrayHeader;
-    let arr = crate::array::js_array_push_f64(arr, dest);
-    set_hidden_value(
-        stream,
-        hidden_stream_pipes_key(),
-        box_pointer(arr as *const u8),
-    );
 }
 
 pub(super) fn add_pipe_no_end_destination(stream: f64, dest: f64) {
@@ -881,12 +877,12 @@ fn call_small_native_pipe_method(
     unsafe { method.call_value(dest, args.as_ptr(), args.len()) }
 }
 
-/// The destinations in the array `read` gives, without the first `dest`, in a
-/// new array. `None` when it is not there.
-fn without_destination<'s>(
+/// The array `read` gives without the first `value`, as a new array. `None` when
+/// it is not there.
+pub(super) fn without_value<'s>(
     scope: &'s crate::gc::RuntimeHandleScope,
     stream: &RuntimeHandle<'_>,
-    dest: &RuntimeHandle<'_>,
+    value: &RuntimeHandle<'_>,
     read: fn(f64) -> f64,
 ) -> Option<RuntimeHandle<'s>> {
     let live =
@@ -895,7 +891,7 @@ fn without_destination<'s>(
     let mut found = false;
     for i in 0..crate::array::js_array_length(live()) {
         let current = crate::array::js_array_get_f64(live(), i);
-        if !found && current.to_bits() == dest.get_nanbox_f64().to_bits() {
+        if !found && current.to_bits() == value.get_nanbox_u64() {
             found = true;
             continue;
         }
@@ -910,7 +906,7 @@ pub(super) fn remove_pipe_no_end_destination_once(stream: f64, dest: f64) -> boo
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let dest = scope.root_nanbox_f64(dest);
-    let Some(rest) = without_destination(&scope, &stream, &dest, pipe_no_end_destinations) else {
+    let Some(rest) = without_value(&scope, &stream, &dest, pipe_no_end_destinations) else {
         return false;
     };
     set_hidden_value(
@@ -925,7 +921,7 @@ pub(super) fn unpipe_destination(stream: f64, dest: f64) -> bool {
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let dest = scope.root_nanbox_f64(dest);
-    let Some(rest) = without_destination(&scope, &stream, &dest, pipe_destinations) else {
+    let Some(rest) = without_value(&scope, &stream, &dest, pipe_destinations) else {
         return false;
     };
     set_hidden_value(
@@ -934,13 +930,26 @@ pub(super) fn unpipe_destination(stream: f64, dest: f64) -> bool {
         rest.get_nanbox_f64(),
     );
     remove_pipe_no_end_destination_once(stream.get_nanbox_f64(), dest.get_nanbox_f64());
+    if rooted_array_len(&rest) == 0 {
+        pause_readable_stream_after_unpipe(stream.get_nanbox_f64());
+    }
+    forget_drain_of(&stream, &dest);
     let event = literal_string_value(b"unpipe");
     let _ = emit_stream_event(dest.get_nanbox_f64(), event, &[stream.get_nanbox_f64()]);
-    let rest = raw_ptr_from_value(rest.get_nanbox_f64()) as *const crate::array::ArrayHeader;
-    if crate::array::js_array_length(rest) == 0 {
-        let _ = pause_readable_stream_after_unpipe(stream.get_nanbox_f64());
-    }
     true
+}
+
+/// `unpipe(dest)`, which gives the stream back.
+pub(super) fn unpipe(stream: f64, dest: f64) -> f64 {
+    // The 'unpipe' and 'pause' listeners can collect.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    if dest.to_bits() == TAG_UNDEFINED {
+        unpipe_all_destinations(stream.get_nanbox_f64());
+    } else {
+        unpipe_destination(stream.get_nanbox_f64(), dest);
+    }
+    stream.get_nanbox_f64()
 }
 
 pub(super) fn schedule_readable_from_drain(stream: f64) {
@@ -1153,6 +1162,9 @@ pub(super) fn drain_readable_from_events(stream: f64) {
     // Take the head each time: a listener can pause, read or destroy, and the
     // rest must cost nothing then.
     let head = scope.root_nanbox_f64(f64::from_bits(TAG_UNDEFINED));
+    // What still comes once a listener destroyed the stream: node reads the
+    // source ahead only up to the high-water mark.
+    let mut read_ahead = super::read_more::high_water_mark(s.get_nanbox_f64());
     loop {
         let [flow, destroyed, side] = read_slots(
             s.get_nanbox_f64(),
@@ -1179,7 +1191,6 @@ pub(super) fn drain_readable_from_events(stream: f64) {
         if flow.to_bits() != TAG_TRUE {
             return;
         }
-        // A listener destroyed the stream: one chunk more still comes.
         let destroyed = side_has(Slot::Destroyed, destroyed, side);
         if !destroyed
             && super::readable_from_promises::attach_readable_from_promise_chunk(
@@ -1189,6 +1200,13 @@ pub(super) fn drain_readable_from_events(stream: f64) {
         {
             return;
         }
+        if destroyed {
+            if read_ahead <= 0.0 || crate::promise::js_value_is_promise(head.get_nanbox_f64()) != 0
+            {
+                return;
+            }
+            read_ahead -= super::read_more::chunk_units(s.get_nanbox_f64(), head.get_nanbox_f64());
+        }
         // Nothing above collects or runs user code once it goes on.
         super::readable_from_promises::consume_front_of(
             s.get_nanbox_f64(),
@@ -1197,7 +1215,7 @@ pub(super) fn drain_readable_from_events(stream: f64) {
         );
         if destroyed {
             emit_readable_data_unchecked(s.get_nanbox_f64(), head.get_nanbox_f64());
-            return;
+            continue;
         }
         emit_buffered_data(s.get_nanbox_f64(), head.get_nanbox_f64());
     }
@@ -2224,8 +2242,16 @@ pub fn js_node_stream_collect_bytes(stream: f64) -> Vec<u8> {
     js_node_stream_collect_bytes_result(stream).unwrap_or_default()
 }
 
+/// `_read` of `stream`, called with `read`, can collect: the stream after it.
+fn stream_after_read(stream: f64, read: fn(f64)) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    read(stream.get_nanbox_f64());
+    stream.get_nanbox_f64()
+}
+
 pub fn js_node_stream_collect_chunks_result(stream: f64) -> Option<Result<f64, f64>> {
-    invoke_read_once(stream);
+    let stream = stream_after_read(stream, invoke_read_once);
     if let Some(err) = readable_hidden_error(stream) {
         return Some(Err(err));
     }
@@ -2248,7 +2274,7 @@ pub fn js_node_stream_collect_chunks_result(stream: f64) -> Option<Result<f64, f
 }
 
 pub fn js_node_stream_collect_bytes_result(stream: f64) -> Result<Vec<u8>, f64> {
-    invoke_read_once(stream);
+    let stream = stream_after_read(stream, invoke_read_once);
     if let Some(err) = readable_hidden_error(stream) {
         return Err(err);
     }
@@ -2261,8 +2287,7 @@ pub fn js_node_stream_collect_bytes_result(stream: f64) -> Result<Vec<u8>, f64> 
 }
 
 pub(crate) fn js_node_stream_hidden_error_after_read(stream: f64) -> Option<f64> {
-    probe_read_once(stream);
-    readable_hidden_error(stream)
+    readable_hidden_error(stream_after_read(stream, probe_read_once))
 }
 
 pub(crate) fn js_node_stream_has_readable_side(stream: f64) -> bool {
@@ -2275,8 +2300,7 @@ pub(crate) fn js_node_stream_has_writable_side(stream: f64) -> bool {
 
 #[cfg(test)]
 pub(crate) fn js_node_stream_is_stub_ended_after_read(stream: f64) -> bool {
-    probe_read_once(stream);
-    stream_hidden_ended(stream)
+    stream_hidden_ended(stream_after_read(stream, probe_read_once))
 }
 
 #[cfg(test)]
@@ -2291,7 +2315,8 @@ pub(crate) use chunks::js_node_stream_readable_chunks_result;
 #[path = "node_stream_pipe_dests.rs"]
 mod pipe_dests;
 pub(super) use pipe_dests::{
-    end_pipe_destinations, unpipe_all_destinations, write_chunk_to_pipe_destinations,
+    add_pipe_destination, end_pipe_destinations, unpipe_all_destinations,
+    write_chunk_to_pipe_destinations,
 };
 
 #[cfg(test)]

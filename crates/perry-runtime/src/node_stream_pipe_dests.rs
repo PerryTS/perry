@@ -12,6 +12,31 @@ use super::*;
 use crate::array::ArrayHeader;
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 
+/// Adds `dest`. The first pipe records whether it came before the 'data'
+/// listeners, for `hand_out`.
+pub(in crate::node_stream) fn add_pipe_destination(stream: f64, dest: f64) {
+    if dest.to_bits() == TAG_UNDEFINED {
+        return;
+    }
+    let scope = RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let dest = scope.root_nanbox_f64(dest);
+    let pipes =
+        || raw_ptr_from_value(pipe_destinations(stream.get_nanbox_f64())) as *mut ArrayHeader;
+    if crate::array::js_array_length(pipes()) == 0 {
+        let data = literal_string_value(b"data");
+        let first = stream_listener_count_for_event(stream.get_nanbox_f64(), data) == 0;
+        let first = f64::from_bits(if first { TAG_TRUE } else { TAG_FALSE });
+        set_hidden_value(stream.get_nanbox_f64(), Slot::PipesBeforeData, first);
+    }
+    let pipes = crate::array::js_array_push_f64(pipes(), dest.get_nanbox_f64());
+    set_hidden_value(
+        stream.get_nanbox_f64(),
+        hidden_stream_pipes_key(),
+        box_pointer(pipes as *const u8),
+    );
+}
+
 /// A copy of `stream`'s destination list, rooted in `scope`. Walking a copy
 /// keeps an unpipe from inside a callback from skipping a destination.
 fn pipe_destinations_snapshot<'s>(
@@ -51,11 +76,13 @@ pub(in crate::node_stream) fn unpipe_all_destinations(stream: f64) {
         hidden_stream_pipe_no_end_key(),
         empty,
     );
-    let _ = pause_readable_stream_after_unpipe(stream.get_nanbox_f64());
+    pause_readable_stream_after_unpipe(stream.get_nanbox_f64());
     for i in 0..snapshot_len(&dests) {
-        let dest = snapshot_at(&dests, i);
+        let dest_scope = RuntimeHandleScope::new();
+        let dest = dest_scope.root_nanbox_f64(snapshot_at(&dests, i));
+        forget_drain_of(&stream, &dest);
         let _ = emit_stream_event(
-            dest,
+            dest.get_nanbox_f64(),
             literal_string_value(b"unpipe"),
             &[stream.get_nanbox_f64()],
         );
@@ -91,8 +118,7 @@ fn write_chunk_to(stream: &RuntimeHandle<'_>, chunk: &RuntimeHandle<'_>, dest: f
             &[chunk.get_nanbox_f64()],
         );
         if ret.to_bits() == TAG_FALSE {
-            let _ = pause_readable_stream(stream.get_nanbox_f64());
-            add_pipe_drain_listener(stream.get_nanbox_f64(), dest.get_nanbox_f64());
+            pause_until_drained(stream, &dest);
         }
         return;
     }
@@ -105,8 +131,7 @@ fn write_chunk_to(stream: &RuntimeHandle<'_>, chunk: &RuntimeHandle<'_>, dest: f
             )
         };
         if ret.to_bits() == TAG_FALSE {
-            let _ = pause_readable_stream(stream.get_nanbox_f64());
-            add_pipe_drain_listener(stream.get_nanbox_f64(), dest.get_nanbox_f64());
+            pause_until_drained(stream, &dest);
         }
         return;
     }
@@ -141,12 +166,7 @@ fn write_chunk_to(stream: &RuntimeHandle<'_>, chunk: &RuntimeHandle<'_>, dest: f
         )
     };
     if ret.to_bits() == TAG_FALSE {
-        let _ = pause_readable_stream(stream.get_nanbox_f64());
-        if writable_length(dest.get_nanbox_f64()) == 0.0 {
-            let _ = resume_readable_stream(stream.get_nanbox_f64());
-        } else {
-            add_pipe_drain_listener(stream.get_nanbox_f64(), dest.get_nanbox_f64());
-        }
+        pause_until_drained(stream, &dest);
     }
 }
 
@@ -170,6 +190,7 @@ pub(in crate::node_stream) fn end_pipe_destinations(stream: f64) {
             continue;
         }
         if pipe_no_end_destination_contains(stream.get_nanbox_f64(), dest.get_nanbox_f64()) {
+            unpipe_destination(stream.get_nanbox_f64(), dest.get_nanbox_f64());
             continue;
         }
         // A getter of the program can answer each read differently.
