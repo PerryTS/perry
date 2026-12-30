@@ -69,7 +69,9 @@ stream_slots! {
     SourceReturn,
     /// The record of the last iterator that read the source.
     SourceRead,
-    /// `true` once an iterator takes the buffer of the stream with `read()`.
+    /// `true` once an iterator takes the buffer of the stream with `read()`: 'end'
+    /// then waits for a tick, behind the last chunk. It stays when the iterator
+    /// leaves, because that tick is what node gives every stream.
     LoopReadsBuffer,
     /// `true` once a call of an iterator of the stream was queued behind another.
     IteratorCallsQueued,

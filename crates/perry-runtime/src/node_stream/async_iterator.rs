@@ -1057,10 +1057,11 @@ extern "C" fn read_for_pulls(closure: *const ClosureHeader, _: crate::closure::J
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// Attach the persistent `data`/`end`/`error` listeners on the first `next()`
-/// and start the stream flowing. Idempotent (guarded by the ATTACHED flag).
-/// Nothing is delivered synchronously here — `resume` only schedules the
-/// resume/drain microtasks, so this never re-enters the event loop.
+/// Attach the persistent listeners on the first `next()`. Idempotent (guarded by
+/// the ATTACHED flag). An iterator that reads the buffer leaves the stream out of
+/// flowing mode, its 'readable' listener asks for the first chunk; any other
+/// starts the flow. Nothing is delivered synchronously here: both only schedule
+/// jobs, so this never re-enters the event loop.
 fn iterator_ensure_attached(iterator: f64, stream: f64) {
     let scope = RuntimeHandleScope::new();
     let iterator = scope.root_nanbox_f64(iterator);
@@ -1222,7 +1223,9 @@ fn iterator_ensure_attached(iterator: f64, stream: f64) {
 
     // Start flow: delivers any already-buffered chunks via `data` (on the
     // resume/drain microtask) and schedules `end` if the source is finite.
-    resume_iterator_source(stream.get_nanbox_f64());
+    if !iterator_reads_buffer(iterator.get_nanbox_f64()) {
+        resume_iterator_source(stream.get_nanbox_f64());
+    }
 }
 
 fn remove_iterator_listener(
