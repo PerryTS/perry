@@ -5391,6 +5391,7 @@ dependencies = [
  "perry-runtime",
  "perry-tls-session",
  "perry-updater",
+ "perry-x509",
  "pkcs1",
  "pkcs8",
  "poly1305",

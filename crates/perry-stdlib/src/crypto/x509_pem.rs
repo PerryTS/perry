@@ -3,7 +3,7 @@
 //! neither works the error is the one of the PEM.
 use super::unsupported_key::{OCTET_STRING, OID, SEQUENCE, Value, next};
 use super::*;
-use x509_cert::Certificate;
+use perry_x509::RawCertificate;
 use x509_cert::der::Decode;
 
 /// An OpenSSL error: its number, library, reason and Node's `code`.
@@ -314,17 +314,17 @@ fn check_trust(mut rest: &[u8]) -> Result<(), OpensslError> {
 }
 
 /// The certificate at the start of `der`, and the bytes after it.
-fn der_certificate(mut der: &[u8]) -> Result<(Certificate, &[u8]), OpensslError> {
+fn der_certificate(mut der: &[u8]) -> Result<(RawCertificate, &[u8]), OpensslError> {
     if der.first() != Some(&SEQUENCE) {
         return Err(WRONG_TAG);
     }
     let value = next(&mut der).ok_or(TOO_LONG)?;
-    let certificate = Certificate::from_der(value.encoded).map_err(|_| WRONG_TAG)?;
+    let certificate = RawCertificate::from_der(value.encoded).map_err(|_| WRONG_TAG)?;
     Ok((certificate, der))
 }
 
 /// The certificate in `input`, which is PEM or DER.
-pub(super) fn read_certificate(input: &[u8]) -> Result<Certificate, OpensslError> {
+pub(super) fn read_certificate(input: &[u8]) -> Result<RawCertificate, OpensslError> {
     let from_pem = || {
         let Some(der) = pem_certificate(input)? else {
             return Ok(None);
