@@ -90,6 +90,18 @@ for (const make of [() => new Error("old") as any, () => new Failure("old") as a
   const hooked = make();
   hooked.stack = { [inspect.custom]: thrower };
   console.log(hooked, [hooked]);
+  hooked.stack = { child: { [inspect.custom]: thrower } };
+  const parent: any[] = [hooked];
+  parent.push(parent);
+  console.log(parent);
+
+  // Whether a revoked Proxy is an Array cannot be told.
+  const proxied = make();
+  proxied.stack = "written";
+  const { proxy, revoke } = Proxy.revocable([], {});
+  revoke();
+  Object.defineProperty(proxied, "errors", { value: proxy });
+  console.log(proxied);
 
   // The getter of `errors` runs before the other properties are read.
   for (const enumerable of [false, true]) {

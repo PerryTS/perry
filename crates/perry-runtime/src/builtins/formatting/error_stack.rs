@@ -31,9 +31,12 @@ impl WrittenStack {
 /// Whether Node lists the `errors` of `error` also when they are not enumerable:
 /// they are an Array. Their getter runs, so ask before any property is read.
 pub(super) fn lists_errors(error: &RuntimeHandle<'_>) -> bool {
-    read(error, "errors").is_some_and(|errors| {
-        crate::value::js_is_truthy(crate::array::js_array_is_array(errors)) != 0
-    })
+    let is_array = |errors| {
+        // A revoked Proxy throws.
+        let is_array = crate::exception::catch_js_throw(|| crate::array::js_array_is_array(errors));
+        is_array.is_ok_and(|is_array| crate::value::js_is_truthy(is_array) != 0)
+    };
+    read(error, "errors").is_some_and(is_array)
 }
 
 /// `error[key]`, `None` when its getter throws.
@@ -113,8 +116,12 @@ fn nested_value(stack: f64, depth: usize) -> Option<String> {
         ..inspect_settings()
     };
     let _settings = InspectSettingsGuard::with_options(settings, user_options());
-    let shown =
-        crate::exception::catch_js_throw(|| format_jsvalue_for_json(stack, depth + 2)).ok()?;
+    let open = super::circular::open_count();
+    let shown = crate::exception::catch_js_throw(|| format_jsvalue_for_json(stack, depth + 2));
+    let Ok(shown) = shown else {
+        super::circular::abandon_above(open);
+        return None;
+    };
     // The lines carry the indentation of `error`, and the containers around
     // it add theirs again: Node prints both.
     let indentation = super::array_layout::indentation_for_depth(depth + 2);
