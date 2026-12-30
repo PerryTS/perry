@@ -129,9 +129,9 @@ pub(super) fn run(
     super::super::fn_infer::apply(&mut ctx.native_modules);
     // Array births carry the layout of their named properties; codegen, and
     // every clone of the HIR it makes, reads it from the birth.
-    for hir_module in ctx.native_modules.values_mut() {
-        perry_codegen::assign_birth_layouts(hir_module);
-    }
+    ctx.module_pool.edit(&mut ctx.native_modules, |_, module| {
+        perry_codegen::assign_birth_layouts(module);
+    });
     // Collect all non-generic type aliases from all modules.
     // These are passed to each module's compiler so type_to_abi can resolve
     // Named("BlockTag") -> Union([...]) for correct ABI types in function signatures.
@@ -248,12 +248,13 @@ pub(super) fn run(
     }
     // NXETAG1: the program the facts describe has `| 0` on every write of a
     // TRUNC-ONLY local (`program_facts::trunc_locals`).
-    for (path, module) in ctx.native_modules.iter_mut() {
-        let locals = super::super::program_facts::trunc_locals(&program_facts, path);
-        perry_hir::trunc_writes::wrap_trunc_writes(module, &locals);
-        perry_hir::collection_items::untrust_items(module);
-        perry_hir::collection_items::mark_reads(module);
-    }
+    ctx.module_pool
+        .edit(&mut ctx.native_modules, |path, module| {
+            let locals = super::super::program_facts::trunc_locals(&program_facts, path);
+            perry_hir::trunc_writes::wrap_trunc_writes(module, &locals);
+            perry_hir::collection_items::untrust_items(module);
+            perry_hir::collection_items::mark_reads(module);
+        });
     // The optional-feature scan read each pair as its intrinsic arm
     // (`feature_detect::detect_program_optional_feature_usage`); a module
     // whose pick keeps a generic call, or whose pairs stay for codegen, is
@@ -265,7 +266,11 @@ pub(super) fn run(
                 super::super::program_facts::namespace_pair_inactive(&program_facts, path);
             let aliases = super::super::program_facts::alias_intrinsic_calls(&program_facts, path);
             if perry_hir::namespace_pairs::pick_namespace_pair_arms(
-                module, &proven, &inactive, &aliases,
+                module,
+                &proven,
+                &inactive,
+                &aliases,
+                perry_codegen::verify_facts::enabled(),
             ) > 0
             {
                 generic_kept.push(path.clone());
@@ -277,6 +282,8 @@ pub(super) fn run(
     // The HIR is final: every pass from here on, and the module jobs, read the
     // modules under these identities.
     ctx.final_identities = Identities::now(ctx.pass_results.as_deref(), &ctx.native_modules);
+    // The facts pass is the last to set a switch that an object key names.
+    ctx.object_env = Some(super::super::object_cache::ObjectEnv::now());
     Ok(Prepass {
         exported_enums,
         class_proven_this_methods,

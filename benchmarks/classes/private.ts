@@ -1,4 +1,5 @@
 // sizes: 2000 12000
+// operation: one method call with private fields, 1000 per unit
 const N = Number(process.argv[2] ?? 1);
 class Account {
   #balance = 0; #log: number[] = [];

@@ -909,8 +909,7 @@ fn lower_cjs_class_ref_new(
 }
 
 pub(crate) fn construct_site(ctx: &mut FnCtx<'_>) -> String {
-    let site_id = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
+    let site_id = ctx.next_site();
     let name = format!(
         "{}_construct",
         super::inline_cache_global_name(ctx, site_id)

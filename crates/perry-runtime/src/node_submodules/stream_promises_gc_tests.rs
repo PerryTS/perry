@@ -410,7 +410,7 @@ struct HookOff<'a> {
 }
 
 impl HookOff<'_> {
-    /// The hook ran, collected, and stayed where the table points.
+    /// The hook ran and stayed where the table points.
     fn check(&self) {
         assert_eq!(
             address_of(self.hook),
@@ -430,10 +430,10 @@ impl Drop for HookOff<'_> {
 }
 
 /// `pipeline(a, b, [c])` takes the stream-list path. The promise it creates
-/// runs a collecting `promiseHooks` init hook, which moves every young input;
-/// each stage must still be called through its live address.
+/// runs a `promiseHooks` init hook that asks for a minor: no input may move,
+/// and each stage must be called through its live address.
 #[test]
-fn stream_list_pipeline_inputs_are_refreshed_after_collecting_promise_hook() {
+fn stream_list_pipeline_inputs_stay_put_when_the_promise_hook_asks_for_a_minor() {
     let _gc = moving_gc();
     let scope = RuntimeHandleScope::new();
     let hook = promoted_hook(&scope);
@@ -469,10 +469,7 @@ fn stream_list_pipeline_inputs_are_refreshed_after_collecting_promise_hook() {
         address_of(&rest) as u64,
     ];
     for (i, (before, after)) in before.iter().zip(after.iter()).enumerate() {
-        assert_ne!(
-            before, after,
-            "input {i} must actually move in the hook's collection"
-        );
+        assert_eq!(before, after, "input {i} must not move in the hook");
     }
     let live = |handle: &crate::gc::RuntimeHandle<'_>| {
         handle.get_nanbox_f64().to_bits() & crate::value::POINTER_MASK
@@ -496,10 +493,10 @@ fn stream_list_pipeline_inputs_are_refreshed_after_collecting_promise_hook() {
 }
 
 /// A source holding an error rejects the pipeline with it. Creating the
-/// rejected promise runs a collecting init hook, which moves the young error;
-/// the promise must hold the error's live address.
+/// rejected promise runs an init hook that asks for a minor: the error must not
+/// move, and the promise must hold its live address.
 #[test]
-fn pipeline_rejection_reason_is_refreshed_after_collecting_promise_hook() {
+fn pipeline_rejection_reason_stays_put_when_the_promise_hook_asks_for_a_minor() {
     let _gc = moving_gc();
     let scope = RuntimeHandleScope::new();
     let hook = promoted_hook(&scope);
@@ -522,10 +519,10 @@ fn pipeline_rejection_reason_is_refreshed_after_collecting_promise_hook() {
     );
 
     hook_off.check();
-    assert_ne!(
+    assert_eq!(
         error.get_nanbox_f64().to_bits(),
         error_before,
-        "the error must actually move in the hook's collection"
+        "the error must not move in the hook"
     );
     let promise = crate::value::js_nanbox_get_pointer(promise) as *mut crate::promise::Promise;
     assert_eq!(

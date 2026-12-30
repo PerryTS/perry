@@ -186,3 +186,45 @@ fn reentrant_finalize_abi_word_is_exported() {
     }
     assert_eq!(unsafe { reentrant_v1() }, 1);
 }
+
+/// A `gc()` a lifecycle hook asked for reaches the host at the first poll
+/// after the window, once.
+#[test]
+fn host_poll_runs_the_collection_a_hook_window_owed() {
+    thread_local! {
+        static COLLECTIONS: Cell<usize> = const { Cell::new(0) };
+    }
+    unsafe extern "C" fn counted_collect() -> u64 {
+        COLLECTIONS.with(|count| count.set(count.get() + 1));
+        // The post-trace state `host_collect` requires of a real host.
+        EPOCH.with(|epoch| epoch.set(epoch.get() + 1));
+        PHASE.with(|phase| phase.set(2));
+        0
+    }
+    let _ = crate::object::js_object_alloc(0, 0);
+    crate::string::reset_native_program_atom_directory();
+    unsafe { std::env::set_var("PERRY_EXPERIMENTAL_EXTERNAL_GC_FOUNDATION", "1") };
+    let table = HostGC {
+        version: 2,
+        size: std::mem::size_of::<HostGC>() as u32,
+        allocate,
+        reallocate,
+        collect: counted_collect,
+        owns_payload: owns,
+    };
+    assert_eq!(unsafe { perry_gc_set_host(&table) }, 1);
+    crate::gc::set_safepoint_pending(false);
+
+    HookWindow::run(js_gc_collect, || ());
+    assert_eq!(COLLECTIONS.with(Cell::get), 0, "the window is no safepoint");
+    assert!(GC_SAFEPOINT_PENDING.with(Cell::get));
+
+    crate::gc::gc_runtime_safepoint_poll();
+    assert_eq!(COLLECTIONS.with(Cell::get), 1);
+    assert!(
+        !GC_SAFEPOINT_PENDING.with(Cell::get),
+        "a host without external bytes must not keep the poll armed"
+    );
+    crate::gc::gc_runtime_safepoint_poll();
+    assert_eq!(COLLECTIONS.with(Cell::get), 1, "it is owed once");
+}

@@ -4,7 +4,10 @@
 /// to a positive count, else one per CPU slot of the compile's budget. Memory,
 /// not this count, is what keeps large graphs in bounds (see
 /// `module_schedule`).
-pub(super) fn configured_module_codegen_threads(total_modules: usize, budget_cpus: usize) -> usize {
+pub(in crate::commands::compile) fn configured_module_codegen_threads(
+    total_modules: usize,
+    budget_cpus: usize,
+) -> usize {
     std::env::var("PERRY_MODULE_JOBS")
         .ok()
         .and_then(|value| value.parse::<usize>().ok())

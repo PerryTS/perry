@@ -760,6 +760,7 @@ impl Model {
         setter: bool,
         replay: bool,
     ) {
+        self.settle_fn_changed(holder);
         let replay = replay && !self.acc_replay_sabotage;
         let k = Key::Named(key);
         let wildcard = self.atoms[key as usize] == crate::STAR_KEY;

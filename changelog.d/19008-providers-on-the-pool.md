@@ -1,0 +1,1 @@
+- Faster builds of large programs: the native libraries a program needs are looked up on all cores.

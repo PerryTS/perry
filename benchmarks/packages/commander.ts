@@ -1,4 +1,5 @@
 // sizes: 200 1500
+// operation: one command line parsed
 import { Command } from "commander";
 const N = Number(process.argv[2] ?? 1);
 let sum = 0;

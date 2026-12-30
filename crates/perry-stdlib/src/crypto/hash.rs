@@ -54,7 +54,7 @@ pub(crate) unsafe extern "C" fn js_crypto_ed25519_verify(
     sig_ptr: i64,
     pk_ptr: i64,
 ) -> i32 {
-    use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+    use ed25519_dalek::{Signature, VerifyingKey};
 
     let msg = utf8_bytes_from_ptr(msg_ptr);
     let sig_bytes = bytes_from_ptr(sig_ptr);
@@ -75,7 +75,7 @@ pub(crate) unsafe extern "C" fn js_crypto_ed25519_verify(
         Err(_) => return 0,
     };
 
-    match verifying_key.verify(&msg, &signature) {
+    match verifying_key.verify_strict(&msg, &signature) {
         Ok(_) => 1,
         Err(_) => 0,
     }
@@ -96,4 +96,31 @@ pub(crate) unsafe extern "C" fn js_crypto_md5(data_ptr: *const StringHeader) -> 
     let hex_str = perry_codec::hex::encode(result);
 
     js_string_from_bytes(hex_str.as_ptr(), hex_str.len() as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ed25519_verify_refuses_a_key_of_low_order() {
+        use ed25519_dalek::Signer as _;
+        crate::test_runtime::initialize();
+        let verify = |signature: &[u8], key: &[u8]| unsafe {
+            let scope = perry_runtime::gc::RuntimeHandleScope::new();
+            let [message, signature, key] = [b"message", signature, key]
+                .map(|bytes| scope.root_raw_mut_ptr(alloc_buffer_from_slice(bytes)));
+            js_crypto_ed25519_verify(
+                message.get_raw_mut_ptr::<u8>() as i64,
+                signature.get_raw_mut_ptr::<u8>() as i64,
+                key.get_raw_mut_ptr::<u8>() as i64,
+            )
+        };
+        let key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        let signature = key.sign(b"message").to_bytes();
+        assert_eq!(verify(&signature, key.verifying_key().as_bytes()), 1);
+        let mut neutral = [0; 64];
+        neutral[0] = 1;
+        assert_eq!(verify(&neutral, &neutral[..32]), 0);
+    }
 }

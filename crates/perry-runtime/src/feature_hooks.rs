@@ -607,15 +607,14 @@ pub extern "C" fn js_runtime_install_proxy() {
 /// Formatting can stringify without publishing a JSON namespace.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_json_format() {
-    // Cache roots are per thread; the formatting slot is process-global.
-    crate::json_hooks::register_roots();
+    crate::json_hooks::install_roots();
     crate::builtins::install_json_format();
 }
 
 /// JSON value operations required by native producers (IPC, fetch, module
 /// data), independently of exposing the global namespace member table.
 pub(crate) fn install_json_engine() {
-    crate::json_hooks::register_roots();
+    crate::json_hooks::install_roots();
     crate::perry_install_once!({
         crate::builtins::install_json_format();
         crate::json_hooks::install();

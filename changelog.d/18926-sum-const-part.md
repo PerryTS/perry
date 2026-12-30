@@ -1,0 +1,1 @@
+Program facts: a sum of two constant texts beside a part of unknown text keeps the exact concatenation, so a pattern that reads the last name of a joined text stays narrow (programs that build and parse property paths solve with less work and more proven reads).

@@ -1,4 +1,5 @@
 // sizes: 100 800
+// operation: one async job in Promise.all, 1000 per unit
 const N = Number(process.argv[2] ?? 1);
 async function job(i: number): Promise<number> { await null; return i * 2; }
 async function main() {

@@ -157,7 +157,11 @@ fn test_bound_timer_dispatch_roots_args_during_async_hook_init_gc() {
     // the registry id, so its payload is an address — resolve the id through
     // the handle instead of masking the bits. The queue below is still keyed by
     // id; that split is the migration.
-    let (timer_id, _) = crate::timer::timer_handle_parts(timer_value)
+    let scope = RuntimeHandleScope::new();
+    let timer_value = scope.root_nanbox_f64(timer_value);
+    // The minor the init hook asked for.
+    crate::gc::gc_safepoint_moving_minor();
+    let (timer_id, _) = crate::timer::timer_handle_parts(timer_value.get_nanbox_f64())
         .expect("setTimeout must return a branded timer handle");
     let (callback, arg_bits) = crate::timer::test_callback_timer_snapshot(timer_id)
         .expect("scheduled callback timer should remain queued");
@@ -286,6 +290,7 @@ fn test_next_tick_previous_context_survives_hook_gc() {
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(crate::async_hooks::scan_async_hooks_roots_mut);
     gc_register_mutable_root_scanner(crate::builtins::scan_queued_microtask_roots_mut);
+    gc_register_mutable_root_scanner(crate::async_context::scan_active_context_roots_mut);
 
     let before_hook = crate::closure::js_closure_alloc(
         crate::fn_info!(test_async_hook_event_force_minor_gc, 1),
@@ -304,6 +309,7 @@ fn test_next_tick_previous_context_survives_hook_gc() {
 
     let before = gc_collection_count();
     crate::builtins::js_drain_queued_microtasks();
+    crate::gc::gc_safepoint_moving_minor();
     drain_scheduled_minor_gc(
         before,
         "nextTick before hook should trigger copied-minor GC",

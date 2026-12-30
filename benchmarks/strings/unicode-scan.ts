@@ -1,4 +1,5 @@
 // sizes: 200 1200
+// operation: one text of 1000 characters scanned three ways
 // Text outside latin1: index, slice, trim and code points.
 const N = Number(process.argv[2] ?? 1);
 const text = "  h\u00e9llo w\u00f6rld \u65e5\u672c\u8a9e \u{1f600} end ".repeat(40);

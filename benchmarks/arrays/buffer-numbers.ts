@@ -1,4 +1,5 @@
 // sizes: 100 600
+// operation: one number written to a Buffer and read back, 2000 per unit
 const N = Number(process.argv[2] ?? 1);
 const b = Buffer.alloc(16000);
 let sum = 0;

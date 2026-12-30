@@ -1,4 +1,5 @@
 // sizes: 500 3000
+// operation: one item put in or taken out with splice, 750 per unit
 const N = Number(process.argv[2] ?? 1);
 let sum = 0;
 for (let r = 0; r < N; r++) {

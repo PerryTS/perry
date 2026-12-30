@@ -1,0 +1,1 @@
+- The facts analysis is faster for programs that look objects up by a key joined from a table of strings, such as a UUID.

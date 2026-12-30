@@ -127,19 +127,41 @@ fn executable_image_handles_are_boxed_at_runtime_for_relocation_limited_targets(
 }
 
 #[test]
-fn runtime_boxed_image_handles_and_ready_guard_follow_agent_tls_mode() {
+fn runtime_boxed_image_handles_are_shared_and_the_ready_guard_follows_agent_tls_mode() {
     let single_agent = emitted("arm64-apple-macosx15.0.0", false);
     assert!(single_agent.contains(&format!("@{} = internal global double 0.0", handle())));
     assert!(single_agent.contains("@__perry_agent_strings_ready_probe = internal global i8 0"));
 
     let worker_agent = emitted("arm64-apple-macosx15.0.0", true);
-    assert!(worker_agent.contains(&format!(
-        "@{} = internal thread_local global double 0.0",
-        handle()
-    )));
+    assert!(
+        worker_agent.contains(&format!("@{} = internal global double 0.0", handle())),
+        "a literal of the image has the same handle in every agent\n{worker_agent}"
+    );
     assert!(
         worker_agent
             .contains("@__perry_agent_strings_ready_probe = internal thread_local global i8 0")
+    );
+    // One agent stores the shared words, the others wait until it has.
+    assert!(!single_agent.contains("__perry_shared_strings_state_probe"));
+    let prepare = &worker_agent[worker_agent
+        .find("define void @__perry_prepare_agent_strings_probe(")
+        .unwrap()..];
+    let prepare = &prepare[..prepare.find("\n}").unwrap()];
+    let at = |text: &str| {
+        prepare
+            .find(text)
+            .unwrap_or_else(|| panic!("{text}\n{prepare}"))
+    };
+    let state = "ptr @__perry_shared_strings_state_probe";
+    let claim = at(&format!("cmpxchg {state}, i8 0, i8 1 acquire acquire"));
+    let store = at("call void @__perry_agent_strings_probe_chunk0()");
+    let publish = at(&format!("store atomic i8 2, {state} release"));
+    assert!(claim < store && store < publish, "{prepare}");
+    at(&format!("load atomic i8, {state} acquire"));
+    at("call i32 @sched_yield()");
+    assert!(
+        !emitted("aarch64-unknown-linux-gnu", true).contains("__perry_shared_strings_state_probe"),
+        "a link-time constant is stored by nobody"
     );
 }
 

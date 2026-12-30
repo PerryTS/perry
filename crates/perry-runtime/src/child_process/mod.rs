@@ -70,6 +70,7 @@ use crate::value::JSValue;
 // Topical sub-modules (split out of this file; pure code move).
 // ----------------------------------------------------------------------------
 mod builder;
+pub(crate) mod default_signals;
 mod emitter;
 mod exec;
 mod failed_spawn;

@@ -607,6 +607,9 @@ pub struct ElisionFacts {
     /// (wpfacts `BindingFacts::nullish_booleans`): the truthiness of a read
     /// is one compare (`expr::booleans`).
     pub nullish_boolean_locals: KeySet<u32>,
+    /// Locals that hold no Array unknown code can reach (wpfacts
+    /// `BindingFacts::unheld_arrays`); filled only with `arrays_may_be_held`.
+    pub unheld_array_locals: KeySet<u32>,
     /// Rule R-TYPEOF-SET (wpfacts `BindingFacts::typeof_kinds`): locals
     /// whose every object is a plain program object (a `POINTER_TAG` word
     /// without [[Call]]), with their primitive kinds (wpfacts `model::prim`
@@ -845,6 +848,9 @@ pub struct ElisionFacts {
     /// none (owner rule 2026-11-29): array iteration needs no iteration-member read
     /// (`expr::array_iteration_facts`).
     pub array_iteration_unwritten: Fact<bool>,
+    /// Unknown code may run and hold arrays (wpfacts `arrays_may_be_held`): a
+    /// walk whose source is not one of `unheld_array_locals` asks its array.
+    pub arrays_may_be_held: Fact<bool>,
     /// #13645: `%ArrayIteratorPrototype%` and its chain never gain or change
     /// `next` or `return` (wpfacts `array_iterator_close_written`); interpreted
     /// code writes none: an array record never checks `next`, and its
@@ -984,6 +990,8 @@ impl ElisionFacts {
             && self.immutable_arrays.is_empty()
             && self.boolean_locals.is_empty()
             && self.nullish_boolean_locals.is_empty()
+            && self.unheld_array_locals.is_empty()
+            && !self.arrays_may_be_held.get()
             && self.typeof_locals.is_empty()
             && self.site_arr_reps.is_empty()
             && self.stable_length_locals.is_empty()

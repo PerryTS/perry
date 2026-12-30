@@ -224,9 +224,9 @@ fn an_esm_import_calls_the_modules_then() {
 // is `js_module_ambient_require_apply` -> `require_thunk`: a builtin module,
 // a `require.cache` record's exports, a registered record, an embedded text
 // module, a parsed JSON file, or (only with an approved Node-API addon) an
-// opaque addon value; a `require.extensions` handler may run; else it
-// throws. None of it is ⊤ (owner 2026-11-29: an addon is like a missing
-// import).
+// addon's exports; a `require.extensions` handler may run; else it throws.
+// Only an addon's exports are ⊤ (`addon_exports.rs`); these programs have
+// none.
 
 /// A computed require of a non-literal path, its result read.
 const COMPUTED: &str = r#"

@@ -1,4 +1,5 @@
 // sizes: 5000 50000
+// operation: one SHA-256 of a short text
 import { createHash } from "node:crypto";
 const N = Number(process.argv[2] ?? 1);
 let h = "seed";

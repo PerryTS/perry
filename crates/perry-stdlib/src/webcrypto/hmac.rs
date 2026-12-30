@@ -449,8 +449,7 @@ unsafe fn verify(algo_bits: f64, key_bits: f64, sig_bits: f64, data_bits: f64) -
             Ok(sig) => sig,
             Err(_) => return resolve_with_bool_provider(false, "SIGNREQUEST"),
         };
-        use ed25519_dalek::Verifier as _;
-        verifying_key.verify(&data_bytes, &signature).is_ok()
+        verifying_key.verify_strict(&data_bytes, &signature).is_ok()
     } else if let Some(key_algo) = ml_dsa_key_algo_from_name(&algo_upper) {
         if mat.algo != key_algo {
             return reject_with_dom_exception("InvalidAccessError", "Key algorithm mismatch");
@@ -580,6 +579,13 @@ unsafe fn kmac_output_length(algo_bits: u64) -> Result<u32, (&'static str, &'sta
     Ok(length)
 }
 
+/// A public key of low order gives a secret of zeros for every private key; Web
+/// Crypto refuses it. Every byte is read, whatever the others are.
+fn nonzero_secret(secret: &[u8]) -> Option<Vec<u8>> {
+    let bits = secret.iter().fold(0, |bits, byte| bits | byte);
+    (bits != 0).then(|| secret.to_vec())
+}
+
 pub(super) unsafe fn ecdh_shared_secret_bytes(
     algo_bits: u64,
     base_key_bits: u64,
@@ -610,7 +616,7 @@ pub(super) unsafe fn ecdh_shared_secret_bytes(
         let public: [u8; 32] = public_bytes.as_slice().try_into().ok()?;
         let private = x25519_dalek::StaticSecret::from(private);
         let public = x25519_dalek::PublicKey::from(public);
-        return Some(private.diffie_hellman(&public).as_bytes().to_vec());
+        return nonzero_secret(private.diffie_hellman(&public).as_bytes());
     }
     if algo_upper == "X448" {
         if public_mat.algo != KeyAlgo::X448 || base_mat.algo != KeyAlgo::X448 {
@@ -619,7 +625,7 @@ pub(super) unsafe fn ecdh_shared_secret_bytes(
         let private: [u8; 56] = private_bytes.as_slice().try_into().ok()?;
         let public = x448::PublicKey::from_bytes_unchecked(&public_bytes)?;
         let private = x448::StaticSecret::from(private);
-        return Some(private.diffie_hellman(&public).as_bytes().to_vec());
+        return nonzero_secret(private.diffie_hellman(&public).as_bytes());
     }
     match (public_mat.algo, base_mat.algo) {
         (KeyAlgo::EcdhP256, KeyAlgo::EcdhP256) => {

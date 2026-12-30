@@ -1670,13 +1670,8 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                 // the pre-super ReferenceError.
                 bind_derived_this_after_super(ctx)?;
                 // Spec: derived-class field initializers run AFTER `super()`
-                // returns. The native base is the chain root and has no TS
-                // fields, so everything after it still needs initializing —
-                // including ctor-less intermediates, which write no `super()`
-                // of their own and so have no other site that would do it.
-                // `AncestorsOnly` only covers the root, so `SelfOnly` here
-                // would leave a middle class like `B` in
-                // `C -> B -> A -> EventEmitter` uninitialized.
+                // returns. No class above writes a constructor, so nothing was
+                // staged and the whole chain is still to be initialized.
                 crate::lower_call::apply_field_initializers_recursive(
                     ctx,
                     &current_class_name,
@@ -2030,6 +2025,11 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                     .classes
                     .get(&pname)
                     .and_then(|c| c.extends_name.as_deref().map(|s| s.to_string()));
+            }
+            // No class above writes a constructor and the last one extends a
+            // native: this `super()` ran it, and that class's fields follow.
+            if crate::lower_call::root_fields_follow_super(ctx, &effective_parent_name) {
+                intermediates.push(effective_parent_name.clone());
             }
             // Root-most intermediate first (reverse insertion order).
             intermediates.reverse();

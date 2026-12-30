@@ -1,0 +1,1 @@
+Each JavaScript thread (the main one, a `Worker`, the threads of `perry/thread`) registers the collector scanners of its own JSON caches when it starts its heap. The audio and UI crates register theirs per thread too, and the guide for native packages shows this form.

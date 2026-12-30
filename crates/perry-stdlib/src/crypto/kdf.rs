@@ -1190,11 +1190,10 @@ enum ScryptParamError {
 fn scrypt_numeric_value(value: JSValue, name: &str, max: u64) -> u64 {
     let bits = f64::from_bits(value.bits());
     if !perry_runtime::fs::validate::is_numeric(value) {
-        let message = format!(
-            "The \"{name}\" argument must be of type number. Received {}",
-            perry_runtime::fs::validate::describe_received(bits)
+        perry_runtime::fs::validate::throw_received_type_error(
+            &format!("The \"{name}\" argument must be of type number. Received "),
+            bits,
         );
-        perry_runtime::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
     }
     let number = value.as_number();
     if !number.is_finite() || number.fract() != 0.0 {

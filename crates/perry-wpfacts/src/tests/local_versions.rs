@@ -405,6 +405,90 @@ fn reactssr7_control_call_argument_reaches_the_entry_read() {
     );
 }
 
+/// Rule PARAM-ENTRY for a rest parameter: it is bound to a fresh Array of
+/// the remaining arguments before the body's first statement runs (ECMA-262
+/// 10.2.11 FunctionDeclarationInstantiation, 8.6.3 BindingRestElement), so
+/// until the body's first write a read of it sees that array alone. Three's
+/// node functions reuse theirs: `params = params.length > 1 ? params :
+/// nodeObjects(params[0])`.
+#[test]
+fn red_rest_param_read_before_its_first_write_is_the_made_array() {
+    let v = go_calls(&format!(
+        "{CLASSES}function h(...r: any[]) {{ r[0].go(); if (json.c) {{ r = [new N()]; }} }}\nh(new M());\n"
+    ));
+    assert!(mono(&v[0]), "the entry read sees only the arguments: {v:?}");
+}
+
+/// The shape of three's `call`: the value the write takes from the callee is
+/// an argument itself, whose own index keys are no arguments.
+#[test]
+fn red_rest_param_replaced_by_what_a_callee_returns() {
+    let v = go_calls(&format!(
+        "{CLASSES}function w(o: any) {{ o[0] = new N(); return o; }}\nfunction c(f: any, ...p: any[]) {{ p[0].go(); p = p.length > 1 ? p : w(p[0]); return p; }}\nc(1, new M());\nc(1, new M(), new M());\n"
+    ));
+    assert!(mono(&v[0]), "no stored index key is an argument: {v:?}");
+}
+
+/// A class constructor's captured values follow its rest parameter in the
+/// HIR; the rest parameter still has its entry version.
+#[test]
+fn red_rest_param_of_a_constructor_that_captures() {
+    let v = go_calls(&format!(
+        "{CLASSES}function mk(x: any) {{ return class {{ y: any; constructor(...r: any[]) {{ r[0].go(); this.y = x; r = [new N()]; this.y = r; }} }}; }}\nconst K = mk(json.k);\nnew K(new M());\n"
+    ));
+    assert!(mono(&v[0]), "the entry read sees only the arguments: {v:?}");
+}
+
+/// Controls: where something else may reach the read of a rest parameter,
+/// the read keeps it: a write by a closure, a read inside a closure, a write
+/// in an earlier parameter's initializer, a loop's back edge, a join after a
+/// conditional write, a resumed generator or async body.
+#[test]
+fn rest_param_control_other_writes_reach_the_read() {
+    for f in [
+        "function h(...r: any[]) { const f = () => { r = [new N()]; }; f(); r[0].go(); }",
+        "function h(...r: any[]) { const f = () => r[0].go(); r = [new N()]; f(); }",
+        "function h(a: any = (r = [new N()]), ...r: any[]) { r[0].go(); r = [new M()]; }",
+        "function h(...r: any[]) { for (let i = 0; i < json.n; i++) { r[0].go(); r = [new N()]; } }",
+        "function h(...r: any[]) { if (json.c) { r = [new N()]; } r[0].go(); }",
+        "function* h(...r: any[]) { for (;;) { r[0].go(); yield 0; r = [new N()]; } }",
+        "async function h(...r: any[]) { for (;;) { r[0].go(); await 0; r = [new N()]; } }",
+    ] {
+        let v = go_calls(&format!(
+            "{CLASSES}{f}\nconst g: any = h(new M(), new M());\nif (json.d) {{ g.next(); g.next(); }}\n"
+        ));
+        assert!(!mono(&v[0]), "the N reaches the read: {f}: {v:?}");
+    }
+}
+
+/// Control: the entry version is the array, not a copy of its contents: a
+/// store into it before the read is seen.
+#[test]
+fn rest_param_control_a_store_into_the_array_is_seen() {
+    for s in [
+        "if (json.c) r[0] = new N();",
+        "if (json.c) r[json.i] = new N();",
+        "if (json.c) { r.length = 0; r.push(new N()); }",
+        "if (json.c) r.unshift(new N());",
+        "const q = r; if (json.c) q[0] = new N();",
+    ] {
+        let v = go_calls(&format!(
+            "{CLASSES}function h(...r: any[]) {{ {s} r[0].go(); r = []; }}\nh(new M());\n"
+        ));
+        assert!(!mono(&v[0]), "the stored N reaches the read: {s}: {v:?}");
+    }
+}
+
+/// Control: after the write the read sees the written value alone, not the
+/// argument, which has no `go`.
+#[test]
+fn rest_param_control_write_before_the_read() {
+    let v = go_calls(&format!(
+        "{CLASSES}class K {{ k = 1; }}\nfunction h(...r: any[]) {{ r = [new N()]; r[0].go(); }}\nh(new K());\n"
+    ));
+    assert!(mono(&v[0]), "the read sees the written N: {v:?}");
+}
+
 /// ACCREGION3 (rule STMT-COMMA): a statement whose whole expression is a
 /// comma expression runs every element before the next statement of its
 /// list (ECMA-262 13.16.1, 14.2.2), so a direct write `x = v` among the
