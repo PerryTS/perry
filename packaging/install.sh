@@ -1,6 +1,7 @@
 #!/bin/sh
-# Perry installer — downloads the latest release from GitHub
+# Perry installer — downloads the newest stable release from GitHub, or the one named
 # Usage: curl -fsSL https://perryts.com/install.sh | sh
+#    or: curl -fsSL https://perryts.com/install.sh | sh -s -- <version or tag>
 
 set -eu
 
@@ -92,23 +93,21 @@ fi
 
 echo "Detecting platform: ${OS}/${ARCH} (${LIBC})"
 
-# Find the most recent release that actually has our platform asset.
-#
-# We can't blindly use `releases/latest`: when the release-packages workflow
-# fails its test gate (or hasn't finished yet), the tag still publishes but
-# arrives with zero assets. Pre-fix the script downloaded `releases/latest`
-# unconditionally and 404'd on every Linux install when the most recent
-# tagged release happened to have no assets. Instead, list recent tags and
-# probe each tarball URL until one returns 200/302.
-echo "Locating most recent release with $ARTIFACT..."
-
-# Pull the tag_name of the 30 most recent releases. Stays POSIX (sed + grep)
-# rather than relying on jq/gawk so the script runs on any /bin/sh.
-TAGS=$(
-  curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=30" \
-    | grep '"tag_name":' \
-    | sed -E 's/.*"tag_name": *"([^"]+)".*/\1/'
-)
+# Without a version: the stable releases, newest first. Each tarball URL is
+# probed, because a tag can be public before its files are, so `releases/latest`
+# alone is not enough. The list alone is not either: a page of it can hold
+# nightlies only. Each release has its tag_name before its prerelease flag.
+# POSIX awk, so the script needs no jq.
+echo "Looking for a release with $ARTIFACT..."
+API="https://api.github.com/repos/$REPO/releases"
+case "${1:-}" in
+  "") TAGS=$(
+    { curl -fsSL "$API/latest" || true; curl -fsSL "$API?per_page=30"; } \
+      | awk -F'"' '/^ *"tag_name":/ { tag = $4 } /^ *"prerelease": *false/ { print tag }'
+  ) ;;
+  [0-9]*) TAGS="v$1" ;;
+  *) TAGS="$1" ;;
+esac
 
 LATEST=""
 for tag in $TAGS; do
@@ -130,7 +129,7 @@ for tag in $TAGS; do
 done
 
 if [ -z "$LATEST" ]; then
-  echo "Error: No recent release has $ARTIFACT attached."
+  echo "Error: no $ARTIFACT in ${1:-any recent stable release}."
   echo "       Releases list: https://github.com/$REPO/releases"
   echo "       Try: npm install -g @perryts/perry  (always works)"
   exit 1

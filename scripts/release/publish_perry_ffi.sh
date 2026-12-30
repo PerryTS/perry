@@ -21,9 +21,8 @@
 #
 # Run from the workspace root. perry-ffi carries its OWN version
 # (`crates/perry-ffi/Cargo.toml`, 0.6 since the receiver became a body
-# parameter); its dependencies ship at the `[workspace.package].version`
-# currently in `Cargo.toml`, so make sure the changeset + Cargo.toml were
-# updated for this release first (the standard workflow already covers that).
+# parameter); its dependencies ship at `[workspace.package].version`. Cargo wants
+# that number beside their paths, so this script writes it there while it runs.
 set -euo pipefail
 
 WORKSPACE_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -33,7 +32,12 @@ VERSION="$(sed -n '/^\[workspace\.package\]/,/^\[/p' Cargo.toml | grep -m1 '^ver
 FFI_VERSION="$(sed -n '/^\[package\]/,/^\[/p' crates/perry-ffi/Cargo.toml | grep -m1 '^version' | sed -E 's/.*"([^"]+)".*/\1/')"
 echo "Workspace version: ${VERSION}; perry-ffi version: ${FFI_VERSION}"
 echo "Prerequisites: publish perry-native-registration and perry-abi, then perry-runtime, before perry-ffi."
-echo "The dependency versions required by Cargo.toml must already resolve on crates.io."
+echo "They must already resolve on crates.io at ${VERSION}."
+
+BEFORE="$(mktemp)"
+cp Cargo.toml "$BEFORE"
+trap 'cat "$BEFORE" > Cargo.toml; rm "$BEFORE"' EXIT
+sed -E "s#^(perry-(abi|native-registration|runtime) = \{ path = \"[^\"]+\")#\1, version = \"${VERSION}\"#" "$BEFORE" > Cargo.toml
 
 # Verify the package builds and would publish cleanly. `--allow-dirty`
 # is fine because this script is meant to be run from a clean main

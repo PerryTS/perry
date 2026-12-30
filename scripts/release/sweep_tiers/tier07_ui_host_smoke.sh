@@ -7,7 +7,7 @@
 #
 # Per-host launch of each docs/examples/ui/* under PERRY_UI_TEST_MODE=1 is
 # a richer follow-on (the existing scripts only validate the matrix). For
-# the first 0.6.0 sweep the matrix check is the load-bearing assertion.
+# the first sweep the matrix check is the load-bearing assertion.
 
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
