@@ -63,6 +63,8 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
+from rust_params import blank_param_braces
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_BASELINE = REPO_ROOT / "scripts/check/baselines" / "sso_unbox_baseline.txt"
 DEFAULT_REVIEWS = REPO_ROOT / "scripts/check/baselines" / "sso_unbox_reviews.json"
@@ -145,8 +147,9 @@ def blank_test_modules(code: str) -> str:
 def functions(code: str):
     """Yield (name, start, body) for every top-level-or-nested fn with a body."""
     cursor = 0
+    blanked = blank_param_braces(code)
     while match := FUNCTION_RE.search(code, cursor):
-        opening = code.find("{", match.end())
+        opening = blanked.find("{", match.end())
         semicolon = code.find(";", match.end())
         if opening < 0 or (0 <= semicolon < opening):
             cursor = match.end()
@@ -537,6 +540,15 @@ def run_self_tests() -> int:
         f"planted `== 0x7FFF`, `.is_string()` and `is_heap_string_bits` readers: expected 3 heap-tag-only findings, got {planted}",
     )
     clean = scan_mask_casts("synthetic", "crates/synthetic/src/lib.rs", CLEAN_RUNTIME)
+    destructured = scan_mask_casts(
+        "synthetic",
+        "crates/synthetic/src/lib.rs",
+        re.sub(r"(\bfn \w+\()", r"\1S { a }: S, ", PLANTED_RUNTIME),
+    )
+    expect(
+        [(f.rule, f.detail) for f in destructured] == [(f.rule, f.detail) for f in planted],
+        "a struct pattern in the parameters hid a reader",
+    )
     expect(not clean, f"SSO-aware code, comments, strings or cfg(test) produced findings: {clean}")
 
     with tempfile.TemporaryDirectory() as temp_dir:

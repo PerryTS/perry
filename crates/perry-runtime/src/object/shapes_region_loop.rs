@@ -323,7 +323,8 @@ crate::cteval!(pure);
 ///
 /// # Safety
 ///
-/// `word` must be null or point to a live, 8-byte-aligned `AtomicU64`.
+/// `word` must be null or point to a live, 8-byte-aligned `AtomicU64`, and
+/// the first `n` keys must be the bits of live strings.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_region_loop_prime(
     word: *const core::sync::atomic::AtomicU64,

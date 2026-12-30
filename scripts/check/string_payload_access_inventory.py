@@ -29,6 +29,8 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+from rust_params import blank_param_braces
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_BASELINE = REPO_ROOT / "scripts/check/baselines" / "string_payload_access_baseline.txt"
 RULES = ("inline-offset", "reader-helper")
@@ -167,7 +169,7 @@ def matching_brace(text: str, opening: int) -> int | None:
 
 
 def scan_text(crate: str, rel_path: str, text: str) -> list[Finding]:
-    code = mask_non_code(text)
+    code = blank_param_braces(mask_non_code(text))
     findings: list[Finding] = []
     for match in INLINE_OFFSET_RE.finditer(code):
         findings.append(
@@ -319,6 +321,15 @@ unsafe fn copied_reader(ptr: *const perry_runtime::StringHeader) -> &'static str
     expect(
         sum(f.rule == "reader-helper" for f in findings) == 1,
         "synthetic copy-pasted reader helper was not detected exactly once",
+    )
+
+    destructured = planted.replace(
+        "ptr: *const perry_runtime::StringHeader", "Text { ptr }: Text<perry_runtime::StringHeader>"
+    )
+    expect(
+        [f.rule for f in scan_text("synthetic-crate", "crates/synthetic-crate/src/lib.rs", destructured)]
+        == [f.rule for f in findings],
+        "a struct pattern in the parameters hid the reader",
     )
 
     alternate_offsets = r'''
