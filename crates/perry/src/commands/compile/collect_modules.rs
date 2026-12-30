@@ -60,7 +60,7 @@ pub(crate) mod record;
 mod walk;
 mod walk_config;
 mod walk_io;
-mod walk_view;
+pub(super) mod walk_view;
 mod wasm_asset;
 mod worker;
 pub(crate) mod worker_url;

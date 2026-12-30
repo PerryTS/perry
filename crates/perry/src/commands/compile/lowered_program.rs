@@ -22,11 +22,11 @@ pub(super) fn settle(ctx: &mut CompilationContext) -> anyhow::Result<()> {
     resolved.into_iter().collect::<anyhow::Result<()>>()?;
     // reflect-metadata patches the realm's Reflect, which any module can read
     // while it loads, so every module starts with the install.
-    if ctx
+    ctx.reflect_metadata_installed = ctx
         .native_modules
         .values()
-        .any(perry_hir::installs_reflect_metadata)
-    {
+        .any(perry_hir::installs_reflect_metadata);
+    if ctx.reflect_metadata_installed {
         ctx.native_modules
             .values_mut()
             .for_each(perry_hir::prepend_reflect_metadata_install);

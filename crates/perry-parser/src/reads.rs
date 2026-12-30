@@ -533,6 +533,11 @@ impl Evidence {
         (result, Self(Some(log.into())))
     }
 
+    /// All it rests on.
+    pub fn log(&self) -> &[Entry] {
+        self.0.as_deref().unwrap_or_default()
+    }
+
     /// The value is used here.
     pub fn note(&self) {
         if let Some(log) = self.0.as_ref().filter(|log| !log.is_empty()) {
