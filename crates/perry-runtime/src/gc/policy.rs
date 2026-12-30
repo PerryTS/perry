@@ -136,7 +136,9 @@ pub(in crate::gc) use old_reclaim::{
     old_reclaim_pressure_due, survivors_make_full_due,
 };
 use old_reclaim::{OldReclaimReentryGuard, old_reclaim_at_allocation_point};
-pub(crate) use old_reclaim::{cmark_external_bytes, cmark_growth_limit, cmark_old_bytes};
+pub(crate) use old_reclaim::{
+    cmark_external_bytes, cmark_grown, cmark_growth_limit, cmark_old_bytes,
+};
 pub(in crate::gc) use old_reclaim::{note_cycle_swept, note_swept_external};
 #[cfg(test)]
 pub(in crate::gc) use old_reclaim::{

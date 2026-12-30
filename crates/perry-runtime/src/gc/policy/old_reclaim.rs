@@ -244,6 +244,11 @@ pub(crate) fn cmark_growth_limit() -> usize {
     let baseline = GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(TriggerInput::get);
     baseline.saturating_add(old_reclaim_open_bytes(baseline))
 }
+/// cmark: the growth of that reading since its baseline.
+pub(crate) fn cmark_grown() -> usize {
+    old_reclaim_in_use_bytes()
+        .saturating_sub(GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(TriggerInput::get))
+}
 /// cmark: the external bytes held now, whoever owns them.
 pub(crate) fn cmark_external_bytes() -> usize {
     external_side_live_bytes()

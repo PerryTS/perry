@@ -352,7 +352,7 @@
       "file": "crates/perry-runtime/src/gc/census.rs",
       "name": "PASS1_MARKED",
       "verdict": "non_moving_snapshot",
-      "why": "Only a synchronous full trace records the raw header set after mark propagation. trace_is_receiver_census excludes both budgeted cycles and a mutator window after the snapshot. Block persistence and weak processing operate on existing edges. The sweep consumes the set before reclaiming anything. No object moves, and no other collection, JS callback or resumed mutator intervenes.",
+      "why": "Only a synchronous full trace records the raw header set after mark propagation. trace_is_receiver_census excludes both budgeted cycles and a mutator window after the snapshot. An open marking cycle of pheap::cmark is abandoned when a census is armed (cmark_before_full), so the trace is exact: the end of such a cycle would record every young cell and the old cells that died since t0 too. Block persistence and weak processing operate on existing edges. The sweep consumes the set before reclaiming anything, and the unswept pages of an earlier cycle are swept before the trace begins. No object moves, and no other collection, JS callback or resumed mutator intervenes.",
       "window": {
         "start": {
           "file": "crates/perry-runtime/src/gc/census.rs",
@@ -367,12 +367,12 @@
           "function": "run_to_completion"
         },
         "sources": {
-          "crates/perry-runtime/src/gc/census.rs": "53d969e7ede4f54bfcac659694058af722c51b623eddf1313e24d85ac96c6140",
+          "crates/perry-runtime/src/gc/census.rs": "fc20151dc3a1cbb82f0ea3d55b03832259d61cc2dd7bc84b1fceefb3e7ee1e27",
           "crates/perry-runtime/src/gc/cycle.rs": "e270f39ef686695eb3471873d78c9c1e7da924a0e53f1b54a57e12186a1be9a3",
           "crates/perry-runtime/src/gc/barrier/mod.rs": "cde3d622e6e922e0d422b52ed133f0dfa2b25526ad8c7a1fc9439b2b53d1a74b",
           "crates/perry-runtime/src/arena/inline.rs": "66e71db0dd43b383ac46e964c7b663e7290c16ee95be83ff6216ce9c9e729a5b",
-          "crates/perry-runtime/src/gc/mod.rs": "62db0e32e915c555e9efe9929c97ac794d5fd9b3c9493ddde39dee7d98cf2974",
-          "crates/perry-runtime/src/gc/policy.rs": "23925716c2c918e9b44580153a258e33db636d60b0eab7eec34d0c25a577fb59",
+          "crates/perry-runtime/src/gc/mod.rs": "db0ffe8eb753be3d8da1df64df19f72949db1fa7190c3aeaa1bce451bd0fe5ea",
+          "crates/perry-runtime/src/gc/policy.rs": "78a75665b80cc8b542011bb2e8b12526f95d3b86e5c371fb16c0cfe1d94d2414",
           "crates/perry-runtime/src/gc/progress.rs": "86bc0c34efbf65208602437f2a327a2f8355b1de9c14c03897dd57cf44395354",
           "crates/perry-runtime/src/gc/allocation_pacing.rs": "6f75a962ee695fc8fb9c21eb8449d731db1fb68620971d134b50e04a4339848d",
           "crates/perry-runtime/src/gc/ephemeron.rs": "dc79262faad8ad0ab3932ee9ba4664ebfe04103ad8d1df367ad2470c4cbde96f",
@@ -386,7 +386,7 @@
           "crates/perry-runtime/src/gc/policy/malloc_trigger.rs": "79ee99449f943d4772a6de0d2ef32f52a6d09cb75b75f34d70dac5a3389329c6",
           "crates/perry-runtime/src/gc/policy/manual_collect.rs": "616396a027d5dd3561f317b0a887ea40cf97bc128e93646995ef755cb10efb58",
           "crates/perry-runtime/src/gc/policy/nursery_cap.rs": "1a8675ed1b246d2c0d789b09b91a056b0d3a744df7dc9e597694a2fae16114d3",
-          "crates/perry-runtime/src/gc/policy/old_reclaim.rs": "9bc2ff2c1f6be4cf69974a3e3993e9ba7ec976a7eb536c9407962e30e2578c62",
+          "crates/perry-runtime/src/gc/policy/old_reclaim.rs": "bea74cd0f2d84dec1bd1d888a69b22fbde04de858d2988fca590ab449ec8df0d",
           "crates/perry-runtime/src/gc/policy/parse_pressure.rs": "72fa375ca3d3ce63f013fa2398e4ab9953abaaddd4688de067492baef86c2f65",
           "crates/perry-runtime/src/gc/policy/rebaseline.rs": "b48043a7d9ba93ac0ca17dc83444356a2bd8f8810d456e03c182c739ddadfdff",
           "crates/perry-runtime/src/gc/policy/safepoint.rs": "f113f33d3c14a02645325d537e82612dd71a946e3aa11548c097a333eee38f2b",
@@ -2160,7 +2160,7 @@
       "file": "crates/perry-runtime/src/gc/barrier/satb.rs",
       "name": "SATB_LOG",
       "verdict": "non_moving_snapshot",
-      "why": "Only a full mark arms the per-thread log, after installing the valid-pointer set. satb_log_value drops every word on a thread whose log is not armed, although the marking byte is process-wide. It stores raw words, including pointer-width slots on wasm32. The log drains through incremental_mark_barrier_value when full and at each mark step. enter_open_full drains before a young collection inside the open full can free young cells, and again when it ends. No object moves. Disarming clears the log before removing the shading pointer. While pheap::cmark has a marking cycle open (cmark_log_open in pheap_cycle.rs), the log belongs to that marker, also across the young collections inside the cycle: a full chunk is read by the store that fills it, a drained one is queued. The marker follows a word only if it names the start of an allocated old cell of a mapping of t0 or a row of the malloc registry of t0, so the word of a young cell that was freed marks nothing or keeps one cell for a cycle; no old and no malloc cell is freed before the cycle ends.",
+      "why": "Two windows arm the per-thread log. (1) An exact full arms it for its own trace and disarms it before its sweep; the program does not run in between. (2) pheap::cmark opens it at t0 (at_finish_young) and closes it at the end of the cycle (begin_end, close or thread_exit); the program and young collections run in between. satb_log_value drops every word on a thread whose log is not armed, although the marking byte is process-wide. It stores raw words, including pointer-width slots on wasm32. No object moves. A full chunk is read by the store that fills it, or queued inside a collection; a young collection does not drain it, so a logged word may name a young cell that is freed before the word is read. That is allowed: the marker reads no memory through a word before it has found the address in the mappings of t0 (a mapping that leaves is taken out first) or in the malloc registry copied at t0, and it marks only a slot that is the start of an allocated old cell then. Such a slot reused since holds a cell born or promoted in the cycle, which is marked already. No old and no malloc cell is freed before the cycle ends: only a full collection sweeps them. Reading a chunk allocates from the system only. Disarming clears the log.",
       "window": {
         "start": {
           "file": "crates/perry-runtime/src/gc/barrier/satb.rs",
@@ -2171,17 +2171,17 @@
           "function": "satb_disarm"
         },
         "owner": {
-          "file": "crates/perry-runtime/src/gc/policy/budgeted.rs",
-          "function": "gc_drain_active_budgeted_cycle"
+          "file": "crates/perry-runtime/src/pheap/cmark.rs",
+          "function": "begin_end"
         },
         "sources": {
           "crates/perry-runtime/src/gc/barrier/satb.rs": "4e2163b9ca1a440bad21a9e9138330598f7133de3a97367dd57d018afade5016",
           "crates/perry-runtime/src/gc/barrier/mod.rs": "cde3d622e6e922e0d422b52ed133f0dfa2b25526ad8c7a1fc9439b2b53d1a74b",
           "crates/perry-runtime/src/gc/policy/budgeted.rs": "41dd927b16c79ad5feb15514dc9561841f355261cbd8e4c97e8cfda8ab930eb1",
-          "crates/perry-runtime/src/gc/mod.rs": "62db0e32e915c555e9efe9929c97ac794d5fd9b3c9493ddde39dee7d98cf2974",
+          "crates/perry-runtime/src/gc/mod.rs": "db0ffe8eb753be3d8da1df64df19f72949db1fa7190c3aeaa1bce451bd0fe5ea",
           "crates/perry-runtime/src/gc/minor_in_cycle.rs": "d40fc4168936cd630ca0048e090451277908d1a6ded22d9238d849b717684eb5",
           "crates/perry-runtime/src/gc/pheap_cycle.rs": "6e08101ac818af966479259f2e9f3529ac3cf63e6fae0fa6329d929a6d4aa871",
-          "crates/perry-runtime/src/pheap/cmark.rs": "48aae8cec0062fd618be1df0a9fe23c12c429e8e8cda377300ef6989cd945530"
+          "crates/perry-runtime/src/pheap/cmark.rs": "dbcfddd0c41ba0e20797eb469271dd97b023acdd5757306dfdf0d4357c141a73"
         }
       }
     },

@@ -172,7 +172,8 @@ fn nobornmark_loses_a_large_cell_promoted_in_the_cycle() {
         store(KEEP, large);
         grow_old();
         assert!(is_old(large), "promoted inside the cycle");
-        assert!(cmark::phase() == cmark::Phase::Marking);
+        // The large birth paid for a slice, which found nothing left to scan.
+        assert!(cmark::marking(), "the cycle is open");
         end();
         alive(large)
     });

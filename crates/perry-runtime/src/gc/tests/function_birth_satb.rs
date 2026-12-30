@@ -426,12 +426,3 @@ fn a_math_namespace_born_by_an_unbuilt_global_read_after_the_final_remark_surviv
         false
     ));
 }
-
-fn budgeted_step() {
-    let mut out = JsGcStepResult::default();
-    js_gc_step_work_units(1, &mut out);
-}
-
-fn minors_in_cycle() -> u64 {
-    super::super::minor_in_cycle::MINORS_IN_CYCLE.with(std::cell::Cell::get)
-}

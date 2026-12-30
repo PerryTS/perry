@@ -230,7 +230,7 @@ pub fn ctx_scanner(name: &'static str) {
     heap().cm.ctx.1 = name;
 }
 #[inline]
-pub fn ctx_parent(h: *mut Heap, header: usize) {
+pub(super) fn ctx_parent(h: *mut Heap, header: usize) {
     unsafe { (*h).cm.ctx.2 = header };
 }
 /// The exact trace marked `header` (check mode only).
@@ -559,6 +559,12 @@ enum Target {
 /// M2, first half: the cell slot `header` names, by the mappings of t0, the
 /// region's kind byte and the page's class byte. `strict`: only a cell start.
 fn target(cm: &Cm, header: usize, strict: bool) -> Option<Target> {
+    // Most words that are no reference (a double, a small number) lie outside all
+    // mappings: they need no search.
+    let (low, high) = (cm.spans.first()?, cm.spans.last()?);
+    if header < low.0 || header >= high.0 + high.1 * REGION {
+        return None;
+    }
     let i = cm.spans.partition_point(|s| s.0 + s.1 * REGION <= header);
     let &(base, _) = cm.spans.get(i)?;
     if header < base {
@@ -1359,11 +1365,19 @@ pub fn take_growth() -> (usize, usize) {
     growth.unwrap_or((0, 0))
 }
 
-/// R-CYCLE-BAND: one band from the baseline to the END of a cycle. The reading
-/// has grown by `grown` since the baseline, while `out` bytes were handed out.
-/// The marker scans one old byte per byte handed out, so while it scans all of
-/// them the reading grows by `old * grown / out` more. Start when that takes
-/// what is left of the band.
+/// What the reading grows by while the marker scans the old bytes, one per byte
+/// handed out: it has grown by `grown` since the baseline, while `out` bytes were
+/// handed out, so by `old * grown / out`.
+fn meanwhile(h: &Heap, grown: usize) -> usize {
+    let out = handed_out(h).saturating_sub(h.cm.out_base).max(1);
+    (h.old_bytes as u128 * grown as u128 / out as u128) as usize
+}
+
+/// R-CYCLE-BAND: one band from the baseline to the END of a cycle. Start when
+/// [`meanwhile`] takes what is left of the band. A young collection that promotes
+/// many bytes can jump over that point, even over the end of the band: the
+/// cycle then has `meanwhile` from its t0 (`grow_limit`). With nothing left, the
+/// first slice after t0 would mark the whole heap in one stop.
 pub fn start_due(grown: usize, band: usize) -> bool {
     if !on() || grown == 0 {
         return false;
@@ -1372,9 +1386,7 @@ pub fn start_due(grown: usize, band: usize) -> bool {
     if h.cm.phase != Phase::Idle || h.sweeping() {
         return false;
     }
-    let out = handed_out(h).saturating_sub(h.cm.out_base).max(1);
-    let meanwhile = h.old_bytes as u128 * grown as u128 / out as u128;
-    grown as u128 + meanwhile >= band as u128
+    grown.saturating_add(meanwhile(h, grown)) >= band
 }
 
 /// The band since the last baseline is used up.
@@ -1477,8 +1489,9 @@ pub(super) fn at_finish_young(h: &mut Heap) {
     h.cm.pushed_at_start = h.cm.stack.len() as u64;
     h.cm.late_left = h.cm.late;
     h.cm.phase = Phase::Marking;
-    h.cm.grow_limit = crate::gc::cmark_growth_limit();
     h.cm.t0_old_bytes = h.old_bytes;
+    let (limit, grown) = (crate::gc::cmark_growth_limit(), crate::gc::cmark_grown());
+    h.cm.grow_limit = limit.max(crate::gc::cmark_old_bytes().saturating_add(meanwhile(h, grown)));
     h.cm.old_born = 0;
     h.cm.ext_t0 = crate::gc::cmark_external_bytes();
     h.cm.out_t0 = handed_out(h);
@@ -1539,7 +1552,7 @@ unsafe fn follow_row(cm: &mut Cm, header: usize) {
 /// weak place, or names a cell born since. Two things are not words: the
 /// shape row it names, and, for a weak holder, the slots only the end judges.
 #[inline(never)]
-pub fn young_scanned(h: *mut Heap, header: usize) {
+pub(super) fn young_scanned(h: *mut Heap, header: usize) {
     let h = unsafe { &mut *h };
     if h.judge {
         let holder = unsafe { crate::weakref::is_weak_holder_header(header as *mut _) };
@@ -2456,12 +2469,14 @@ pub(super) fn ended(h: &mut Heap) {
 pub fn end_by_row_in_tests() {
     heap().cm.end_in_tests = true;
 }
-/// Unit tests: the words, set directly.
+/// Unit tests: the words, set directly. A word `PHEAP_SABOTAGE` names stays on.
 #[cfg(test)]
 pub fn configure(on: bool, check: u8, sab: u32) {
     let h = heap();
     h.read_env();
-    (h.cm.on, h.cm.check, h.cm.sab) = (on, check, sab);
+    h.cm.sab = 0;
+    h.cm.read_env();
+    (h.cm.on, h.cm.check, h.cm.sab) = (on, check, h.cm.sab | sab);
     h.cm.end_in_tests = false;
 }
 /// Unit tests: the young cells the last end scanned, weak holders aside.
@@ -2483,6 +2498,15 @@ pub fn owe_all_in_tests() {
 #[cfg(test)]
 pub fn test_outgrow() {
     heap().cm.grow_limit = 0;
+}
+/// Unit tests: the stress schedule (`super::stress_full_due`) wants every collection
+/// from here on to be a full until one is over.
+#[cfg(test)]
+pub fn test_stress_full_now(on: bool) {
+    let h = heap();
+    h.stress_every_alloc = on;
+    let every = super::STRESS_FULL_EVERY;
+    h.youngs += (every - 1).wrapping_sub(h.youngs + h.fulls) % every;
 }
 #[cfg(test)]
 pub fn step_words(k: usize) -> bool {

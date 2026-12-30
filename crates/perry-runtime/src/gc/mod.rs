@@ -270,7 +270,7 @@ mod heap_snapshot;
 mod heap_stats;
 mod pheap_cycle;
 pub(crate) use pheap_cycle::{cmark_log_flush, cmark_log_open};
-pub(crate) use policy::{cmark_external_bytes, cmark_growth_limit, cmark_old_bytes};
+pub(crate) use policy::{cmark_external_bytes, cmark_grown, cmark_growth_limit, cmark_old_bytes};
 mod noroots;
 pub(crate) use noroots::image_has_root_records;
 #[cfg(perry_gc_instruments)]
@@ -369,15 +369,18 @@ fn gc_collect_minor_with_trigger_inner(
     // young CELLS); a request whose expected survivors make a full due
     // (R-ONE-TRACE, `full_replaces_young`); and the fulls of the stress
     // schedule (`PHEAP_STRESS=everyalloc`).
+    // Not for `Refused`: the marker's own young collections (`cmark_before_full`)
+    // are asked for by the full that would answer here, without end.
+    let stress = escalation == FullEscalation::Allowed;
     #[cfg(feature = "pheap-audit")]
-    if crate::pheap::audit::every_alloc() {
+    if stress && crate::pheap::audit::every_alloc() {
         // An old object is lost only in a full collection.
         return gc_collect_full_mark_sweep_with_trigger(trigger);
     }
     if !crate::pheap::young_enabled()
         || oldgen::copied_minor_malloc_sweep_due(trigger.kind)
         || full_replaces_young(escalation)
-        || crate::pheap::stress_full_due()
+        || stress && crate::pheap::stress_full_due()
     {
         return gc_collect_full_mark_sweep_with_trigger(trigger);
     }
@@ -698,6 +701,10 @@ fn cmark_before_full(trigger: GcTriggerSnapshot) {
     if !gen_gc_enabled() {
         // A module compiled without write barriers was entered while a cycle
         // was open: its stores log nothing, so the cycle proves nothing.
+        cmark::abandon();
+        return;
+    }
+    if census::census_needs_exact_marks() {
         cmark::abandon();
         return;
     }

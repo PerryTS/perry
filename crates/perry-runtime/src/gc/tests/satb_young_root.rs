@@ -4,7 +4,7 @@
 //! drops; a native id dropped from a slot is logged rather than offered at store.
 
 use super::super::barrier::YOUNG_ROOT_REGION_SABOTAGED;
-use super::super::barrier::satb::{satb_drain, satb_logged_for_tests};
+use super::super::barrier::satb::satb_logged_for_tests;
 use super::super::*;
 use super::support::*;
 

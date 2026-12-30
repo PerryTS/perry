@@ -64,22 +64,29 @@ fn bites(word: &str, sab: u32, right: fn(u32) -> bool) {
     assert!(!right(sab), "{word}: the fixture does not depend on it");
 }
 
-/// A young WeakRef names an old object that is dead at t0. The sweep frees the
-/// object before the WeakRef's own collection, so the end clears the slot.
+/// A young WeakMap's only key is an old object that is dead at t0. The sweep
+/// frees the key before the map's own collection, so the end drops the entry. (A
+/// WeakRef proves nothing here: its registry names it to every collection.)
 #[test]
 fn noyoungholders_leaves_a_weak_word_onto_a_swept_cell() {
     bites("noyoungholders", cmark::SAB_NOYOUNGHOLDERS, |sab| {
         let _fixture = fixture();
         let target = old_bits();
-        let holder = crate::weakref::js_weakref_new(f64::from_bits(target));
-        js_shadow_slot_set(A, ptr_bits(holder as usize));
+        let map = crate::weakref::js_weakmap_new();
+        js_shadow_slot_set(A, ptr_bits(map as usize));
+        crate::weakref::js_weakmap_set(
+            f64::from_bits(js_shadow_slot_get(A)),
+            f64::from_bits(target),
+            1.0,
+        );
+        // SAFETY: a live WeakMap that was written to.
+        let table = unsafe { crate::weakref::storage::owned_storage(map) };
         start(sab);
         end();
-        assert!(!is_old(ptr_bits(holder as usize)), "the holder is young");
+        assert!(!is_old(ptr_bits(table as usize)), "the holder is young");
         swept();
         assert!(!alive(target), "the target is dead");
-        crate::weakref::js_weakref_deref(f64::from_bits(js_shadow_slot_get(A))).to_bits()
-            == UNDEFINED
+        crate::weakref::test_support::raw_entry_keys(map).is_empty()
     });
 }
 
@@ -205,13 +212,16 @@ fn child_kept(sab: u32, parent: fn(u64) -> u64) -> bool {
     let child = young(1);
     js_shadow_slot_set(B, child);
     let holder = parent(child);
-    js_shadow_slot_set(A, holder);
+    assert!(
+        crate::pheap::listed_parents().contains(&header(holder)),
+        "SUBJECT: a remembered parent"
+    );
+    // Only the list leads a young collection to the child from here on.
     js_shadow_slot_set(B, UNDEFINED);
     end();
     assert!(alive(child));
     let _ = gc_collect_minor();
     let kept = alive(child);
-    js_shadow_slot_set(A, UNDEFINED);
     swept();
     kept
 }
@@ -228,7 +238,8 @@ fn the_remembered_list_crosses_the_end() {
 }
 
 /// The malloc sweep of the same collection clears the marks of its live cells
-/// before the list is read.
+/// before the list is read. The parent is born in the cycle and dropped there: it
+/// lives to the next one, and no root names it.
 #[test]
 fn a_remembered_malloc_parent_crosses_the_end() {
     bites("noendlist", cmark::SAB_NOENDLIST, |sab| {
@@ -238,7 +249,9 @@ fn a_remembered_malloc_parent_crosses_the_end() {
             let count = captures.len() as u32;
             let closure =
                 crate::closure::js_closure_alloc_init(std::ptr::null(), count, captures.as_ptr());
-            ptr_bits(closure as usize)
+            let parent = ptr_bits(closure as usize);
+            assert!(!crate::pheap::contains(header(parent)), "SUBJECT: malloc");
+            parent
         })
     });
 }
@@ -299,7 +312,7 @@ fn two_cycles_in_a_row_do_not_raise_the_baseline() {
             grow_old();
         }
         swept();
-        left.iter().all(|&left| left < 2 * MIB + external())
+        left.iter().all(|&left| left < 2 * MIB)
     });
 }
 
@@ -339,6 +352,8 @@ fn noforget_keeps_what_a_cached_closure_captured() {
     );
     bites("noforget", cmark::SAB_NOFORGET, |sab| {
         let _fixture = fixture();
+        let _scanners = ScopedRootScannerRegistryGuard::new();
+        gc_register_mutable_root_scanner(crate::closure::scan_singleton_closure_roots_mut);
         let old = old_bits();
         let captures = [old];
         crate::closure::js_closure_alloc_with_captures_singleton(&LITERAL, 1, captures.as_ptr());
@@ -347,4 +362,63 @@ fn noforget_keeps_what_a_cached_closure_captured() {
         swept();
         !alive(old)
     });
+}
+
+/// The band is used up before the cycle starts (a young collection promoted past
+/// it): the births after t0 still pay for the marking bit by bit, and the first
+/// one does not mark the whole heap.
+#[test]
+fn a_cycle_started_past_its_band_is_not_marked_in_one_slice() {
+    const CELLS: usize = 4096;
+    let _fixture = fixture();
+    for _ in 0..CELLS {
+        let link = old_bits();
+        let next = crate::object::js_object_get_field(object(js_shadow_slot_get(KEEP)), 0);
+        crate::object::js_object_set_field(object(link), 0, next);
+        crate::object::js_object_set_field(
+            object(js_shadow_slot_get(KEEP)),
+            0,
+            crate::JSValue::from_bits(link),
+        );
+    }
+    policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(0));
+    while policy::cmark_old_bytes() < policy::cmark_growth_limit() {
+        buffer(A);
+    }
+    start(0);
+    let _ = young(1);
+    assert!(cmark::phase() == cmark::Phase::Marking, "one birth");
+    let mut births = 1;
+    while cmark::phase() == cmark::Phase::Marking {
+        let _ = young(1);
+        births += 1;
+    }
+    assert!(births > CELLS / 8, "marked by {births} births");
+    js_shadow_slot_set(A, UNDEFINED);
+    end();
+    swept();
+}
+
+/// The stress schedule (`PHEAP_STRESS=everyalloc`) turns a young request into a
+/// full. The full asks for a young collection of its own when a cycle is open or
+/// starts with it, and the schedule must not turn that one into a full again.
+#[test]
+fn the_stress_schedule_leaves_the_young_collections_of_a_full_alone() {
+    let _fixture = fixture();
+    for open in [false, true] {
+        cmark::configure(true, 0, 0);
+        cmark::end_by_row_in_tests();
+        if open {
+            start(0);
+        }
+        let cycles = cmark::stats().0;
+        cmark::test_stress_full_now(true);
+        let _ = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
+            GcTriggerKind::Manual,
+        ));
+        cmark::test_stress_full_now(false);
+        assert_eq!(cmark::stats().0, cycles + 1);
+        assert!(cmark::phase() == cmark::Phase::Idle);
+        swept();
+    }
 }

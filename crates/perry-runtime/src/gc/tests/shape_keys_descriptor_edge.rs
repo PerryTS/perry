@@ -26,8 +26,7 @@
 use super::super::*;
 use super::support::{
     CopyingNurseryTestGuard, GcTriggerThresholdTestGuard, assert_young_collection, cell_generation,
-    collect_minor_trace, collection_reached, complete_budgeted_gc_cycle, init_test_closure,
-    ptr_bits,
+    collect_minor_trace, collection_reached, init_test_closure, ptr_bits,
 };
 use crate::codegen_abi::LayoutWord;
 use crate::object::shapes;
