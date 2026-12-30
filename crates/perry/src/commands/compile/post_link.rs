@@ -49,10 +49,17 @@ pub(super) fn strip_final_binary(
     Ok(())
 }
 
-/// Can debug data of the runtime archives be in the executable? No for one
-/// that [`strip_final_binary`] strips; a named target is not looked into.
-pub(super) fn keeps_debug_data(ctx: &CompilationContext, target: Option<&str>) -> bool {
-    target.is_some() || keeps_symbols(ctx, target, false)
+/// Is the output meant to hold debug data of the runtime archives? Not one that
+/// [`strip_final_binary`] is to strip; a named target is not looked into. The
+/// link cache asks before the link, so a `strip` that is missing or fails does
+/// not count: that output can keep the archives' earlier line tables, never
+/// their earlier code.
+pub(super) fn keeps_debug_data(
+    ctx: &CompilationContext,
+    target: Option<&str>,
+    is_dylib: bool,
+) -> bool {
+    target.is_some() || keeps_symbols(ctx, target, is_dylib)
 }
 
 fn keeps_symbols(ctx: &CompilationContext, target: Option<&str>, is_dylib: bool) -> bool {
