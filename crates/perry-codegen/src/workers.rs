@@ -15,9 +15,56 @@
 //! only on that unit, and module objects are collected in module order.
 
 use std::cell::RefCell;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::Path;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::thread::{Builder, Scope, ScopedJoinHandle};
 use std::time::Duration;
+
+/// Runs `body`, which may start threads, and waits until they are gone.
+///
+/// `std::thread::scope` detaches a thread whose handle is dropped. glibc's
+/// `pthread_detach` still reads the thread's memory after a thread that ends at
+/// that moment has given it back, which crashes the compiler: a worker that
+/// finds no work ends right away, and a stack as large as the workers' is
+/// unmapped at once. Here every handle is kept and joined.
+pub fn scope<'env, T>(body: impl for<'scope> FnOnce(Threads<'scope, 'env>) -> T) -> T {
+    std::thread::scope(|scope| {
+        let (started, handles) = mpsc::channel();
+        let result = catch_unwind(AssertUnwindSafe(|| body(Threads { scope, started })));
+        let mut panicked = None;
+        // Ends when the body and every thread that may start another are done.
+        for handle in handles {
+            if let Err(panic) = handle.join() {
+                panicked.get_or_insert(panic);
+            }
+        }
+        match (result, panicked) {
+            (Ok(result), None) => result,
+            (Err(panic), _) | (_, Some(panic)) => resume_unwind(panic),
+        }
+    })
+}
+
+/// Starts the threads of one [`scope`].
+#[derive(Clone)]
+pub struct Threads<'scope, 'env: 'scope> {
+    scope: &'scope Scope<'scope, 'env>,
+    started: mpsc::Sender<ScopedJoinHandle<'scope, ()>>,
+}
+
+impl<'scope> Threads<'scope, '_> {
+    pub fn spawn(
+        &self,
+        thread: Builder,
+        work: impl FnOnce() + Send + 'scope,
+    ) -> std::io::Result<()> {
+        let handle = thread.spawn_scoped(self.scope, work)?;
+        // `scope` takes handles for as long as a `Threads` exists.
+        let _ = self.started.send(handle);
+        Ok(())
+    }
+}
 
 /// How many codegen units compile at once: `PERRY_CODEGEN_UNIT_JOBS` when set
 /// to a positive count, else the CPU slots of the budget the calling module
@@ -739,6 +786,43 @@ mod tests {
         });
         assert!(peak.load(Ordering::SeqCst) <= 1_000);
         assert_eq!(budget.free(), (8, 1_000, 0));
+    }
+
+    #[test]
+    fn a_scope_leaves_no_thread_behind() {
+        /// Holds its thread on the way out.
+        struct Slow(Arc<AtomicUsize>);
+        impl Drop for Slow {
+            fn drop(&mut self) {
+                std::thread::sleep(Duration::from_millis(100));
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        thread_local! {
+            static HELD: RefCell<Option<Slow>> = const { RefCell::new(None) };
+        }
+        let ended = Arc::new(AtomicUsize::new(0));
+        scope(|threads| {
+            let starter = threads.clone();
+            let ended = &ended;
+            let first = move || {
+                HELD.set(Some(Slow(ended.clone())));
+                let second = move || HELD.set(Some(Slow(ended.clone())));
+                starter.spawn(Builder::new(), second).unwrap();
+            };
+            threads.spawn(Builder::new(), first).unwrap();
+        });
+        assert_eq!(ended.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "the worker's own words")]
+    fn a_scope_passes_on_what_a_thread_panicked_with() {
+        scope(|threads| {
+            threads
+                .spawn(Builder::new(), || panic!("the worker's own words"))
+                .unwrap();
+        });
     }
 
     #[test]

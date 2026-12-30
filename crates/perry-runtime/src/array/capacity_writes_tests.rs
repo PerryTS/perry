@@ -58,6 +58,12 @@ const CLASSIFIED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "array/storage.rs",
+        "(*arr).capacity += front as u32;",
+        1,
+        "reclaim_front: takes back what shifts freed",
+    ),
+    (
+        "array/storage.rs",
         "(*arr).capacity -= 1;",
         1,
         "shift_dense",

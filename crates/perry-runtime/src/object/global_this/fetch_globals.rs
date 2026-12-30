@@ -1609,6 +1609,24 @@ pub(crate) unsafe extern "C-unwind" fn js_fetch_or_value_super(
             return undef;
         }
     }
+    // These two classes throw when they are called. What they construct becomes
+    // `this`, as the handle that a call of the other crypto classes returns does.
+    if let Some((module, method)) = bound_native_parent.as_ref()
+        && super::super::native_module::normalize_native_module_alias(module.as_str()) == "crypto"
+        && matches!(method.as_str(), "KeyObject" | "X509Certificate")
+    {
+        // An export read by its name constructs by itself: the program need
+        // not have installed the module's constructors.
+        let instance =
+            super::super::native_module::static_export_construct(parent_val, args_ptr, args_len)
+                .or_else(|| {
+                    crate::object::nm_ctor_lookup("crypto")
+                        .and_then(|construct| construct("crypto", method, args_ptr, args_len))
+                });
+        if let Some(instance) = instance {
+            return instance;
+        }
+    }
     // `class X extends Temporal.<Type>` (non-spread `super(a, b)`): a Temporal
     // constructor returns a fresh NaN-boxed cell and does NOT mutate its
     // `this`, so the ordinary dispatch below would drop that cell and

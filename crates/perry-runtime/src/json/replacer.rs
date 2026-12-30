@@ -172,6 +172,7 @@ unsafe fn reference_or_bigint_to_json(value: f64, has_replacer: bool) -> ToJson<
         kind if super::stringify_proxy::keeps_properties_in_bag(kind) => {
             super::stringify_proxy::bagged_to_json(value, ptr)
         }
+        0 if super::stringify_proxy::is_native_id(value) => super::stringify_proxy::to_json(value),
         _ if is_buffer_family(ptr)
             && (has_replacer || super::stringify_proxy::view_has_own_names(ptr)) =>
         {
@@ -1785,7 +1786,7 @@ pub unsafe extern "C" fn js_json_stringify_full(
             empty_key_root.get_nanbox_f64(),
         ));
         // The holder is allocated before any other argument is read.
-        let holder = root_scope.root_nanbox_f64(root_holder(value_after_to_json.get_nanbox_f64()));
+        let holder = root_scope.root_nanbox_f64(root_holder(value_root.get_nanbox_f64()));
         let replaced_root = replacer_root.with_const_ptr::<crate::ClosureHeader, _>(|replacer| {
             call_replacer(
                 replacer,

@@ -20,8 +20,8 @@ fn dynamic_native_module_get_owns_names_across_collection() {
     let callable = unsafe {
         crate::value::js_dynamic_object_get_property(
             namespace,
-            b"connect".as_ptr().cast(),
-            b"connect".len(),
+            b"createServer".as_ptr().cast(),
+            b"createServer".len(),
         )
     };
 
@@ -33,11 +33,11 @@ fn dynamic_native_module_get_owns_names_across_collection() {
     assert!(crate::closure::is_closure_ptr(addr));
     assert_eq!(
         crate::object::builtin_closure_length(addr),
-        Some(3),
+        Some(2),
         "the owned `net` name must survive collection through arity lookup"
     );
     assert_eq!(
         unsafe { crate::object::bound_native_callable_module_and_method(callable) },
-        Some(("net".to_string(), "connect".to_string()))
+        Some(("net".to_string(), "createServer".to_string()))
     );
 }

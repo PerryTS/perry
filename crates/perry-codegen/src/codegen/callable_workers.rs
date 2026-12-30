@@ -162,30 +162,30 @@ where
     /// pays for one idle thread.
     fn spawn<'scope>(
         self,
-        scope: &'scope std::thread::Scope<'scope, 'a>,
+        threads: &crate::workers::Threads<'scope, 'a>,
         index: usize,
     ) -> std::io::Result<()> {
         if index >= self.threads {
             return Ok(());
         }
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name(format!("perry-lower-{index}"))
-            .stack_size(64 * 1024 * 1024)
-            .spawn_scoped(scope, move || {
-                let _grant = match self.budget {
-                    Some(budget) => {
-                        match budget.acquire_while(HELPER_MEMORY, || self.unclaimed.any()) {
-                            Some(grant) => Some(grant),
-                            None => return,
-                        }
+            .stack_size(64 * 1024 * 1024);
+        let starter = threads.clone();
+        threads.spawn(thread, move || {
+            let _grant = match self.budget {
+                Some(budget) => {
+                    match budget.acquire_while(HELPER_MEMORY, || self.unclaimed.any()) {
+                        Some(grant) => Some(grant),
+                        None => return,
                     }
-                    None => None,
-                };
-                // Without another thread the work is done by those there are.
-                let _ = self.spawn(scope, index + 1);
-                self.run();
-            })
-            .map(drop)
+                }
+                None => None,
+            };
+            // Without another thread the work is done by those there are.
+            let _ = self.spawn(&starter, index + 1);
+            self.run();
+        })
     }
 
     fn run(self) {
@@ -280,8 +280,8 @@ pub(super) fn lower<T: Sync>(
         state: &state,
         done: &finished,
     };
-    let front = std::thread::scope(|scope| {
-        helpers.spawn(scope, 1)?;
+    let front = crate::workers::scope(|threads| {
+        helpers.spawn(&threads, 1)?;
         #[cfg(test)]
         wait_for_test_helpers(&unclaimed);
         let front = lower_front(module, strings);

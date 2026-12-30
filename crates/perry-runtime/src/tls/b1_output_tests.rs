@@ -19,10 +19,13 @@ fn secure_context_factory_and_constructor_share_registered_prototype() {
         constructor.get_nanbox_f64().to_bits()
     );
     for create in [
-        js_tls_create_secure_context as extern "C" fn(f64) -> f64,
-        js_tls_secure_context_new,
+        (|| js_tls_create_secure_context(f64::from_bits(TAG_UNDEFINED))) as fn() -> f64,
+        || {
+            let none = f64::from_bits(TAG_UNDEFINED);
+            js_tls_secure_context_new(none, none, none, none)
+        },
     ] {
-        let context = scope.root_nanbox_f64(create(f64::from_bits(TAG_UNDEFINED)));
+        let context = scope.root_nanbox_f64(create());
         assert!(is_secure_context_instance(context.get_nanbox_f64()));
         assert_eq!(
             crate::object::js_object_get_prototype_of(context.get_nanbox_f64()).to_bits(),
@@ -69,7 +72,7 @@ fn a_secure_context_keeps_its_options_out_of_sight() {
     let options = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
     unsafe { set_rooted_object_field(&options, "ca", string_array(&["one", "two"])) };
     let options = options.with_mut_ptr(|options: *mut ObjectHeader| ptr_value(options));
-    let context = scope.root_nanbox_f64(js_tls_secure_context_new(options));
+    let context = scope.root_nanbox_f64(js_tls_create_secure_context(options));
     let object = |value| object_ptr(value).unwrap();
     let ca = get_field(object(context.get_nanbox_f64()), "ca");
     assert_eq!(ca.to_bits(), TAG_UNDEFINED);

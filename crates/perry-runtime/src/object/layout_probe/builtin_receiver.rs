@@ -103,7 +103,7 @@ unsafe fn family_read(family: BuiltinProto, dir: *const u8, key_bits: u64, hash:
         return first_read(family, dir, key_bits, hash);
     }
     let proto = chain_glue::obj_of(node);
-    chain_glue::read::<false>(dir, std::ptr::null(), proto, (*node).desc, key_bits, hash)
+    chain_glue::read_found(dir, proto, (*node).desc, key_bits, hash)
 }
 
 /// [`family_read`] before a node is known: keeps it, once there is one.
@@ -115,7 +115,7 @@ unsafe fn first_read(family: BuiltinProto, dir: *const u8, key_bits: u64, hash: 
         return hole();
     }
     nodes()[family as usize].set(chain_glue::node_of(proto));
-    chain_from::<false>(dir, std::ptr::null(), proto, key_bits, hash)
+    found_or_hole(chain_from(dir, std::ptr::null(), proto, key_bits, hash))
 }
 
 /// The read of the cell `obj`; the hole for a kind that has no arm here.
@@ -172,7 +172,13 @@ unsafe fn bagged_get(
     if link & TAG_MASK != POINTER_TAG || proto < perry_abi::RECEIVER_HANDLE_FLOOR {
         return hole();
     }
-    chain_from::<false>(dir, std::ptr::null(), proto as *const _, key_bits, hash)
+    found_or_hole(chain_from(
+        dir,
+        std::ptr::null(),
+        proto as *const _,
+        key_bits,
+        hash,
+    ))
 }
 
 /// The read of the primitive `bits`; the hole for `undefined`, `null` and a

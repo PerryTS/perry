@@ -7,7 +7,7 @@ use perry_runtime::tls::certificate::{
 pub struct X509Handle {
     /// The bytes received. Encoding `cert` again need not give the same ones.
     der: Vec<u8>,
-    cert: x509_cert::Certificate,
+    cert: perry_x509::RawCertificate,
     issuer_certificate: Option<Handle>,
 }
 
@@ -26,7 +26,7 @@ pub(super) fn x509_format_name(name: &x509_cert::name::Name) -> String {
 }
 
 fn x509_find_extension<'a>(
-    cert: &'a x509_cert::Certificate,
+    cert: &'a perry_x509::RawCertificate,
     oid: &str,
 ) -> Option<&'a x509_cert::ext::Extension> {
     cert.tbs_certificate()
@@ -36,7 +36,7 @@ fn x509_find_extension<'a>(
 }
 
 fn x509_decoded_subject_alt_name(
-    cert: &x509_cert::Certificate,
+    cert: &perry_x509::RawCertificate,
 ) -> Option<x509_cert::ext::pkix::SubjectAltName> {
     use x509_cert::der::Decode;
 
@@ -44,7 +44,7 @@ fn x509_decoded_subject_alt_name(
     x509_cert::ext::pkix::SubjectAltName::from_der(ext.extn_value.as_bytes()).ok()
 }
 
-fn x509_subject_common_names(cert: &x509_cert::Certificate) -> Vec<String> {
+fn x509_subject_common_names(cert: &perry_x509::RawCertificate) -> Vec<String> {
     let mut names = Vec::new();
     for rdn in cert.tbs_certificate().subject().iter_rdn() {
         for atv in rdn.iter() {
@@ -63,7 +63,7 @@ enum X509HostSubject {
     Never,
 }
 
-fn x509_subject_email_addresses(cert: &x509_cert::Certificate) -> Vec<String> {
+fn x509_subject_email_addresses(cert: &perry_x509::RawCertificate) -> Vec<String> {
     let mut addresses = Vec::new();
     for rdn in cert.tbs_certificate().subject().iter_rdn() {
         for atv in rdn.iter() {
@@ -234,7 +234,7 @@ fn x509_dns_name_matches(candidate: &str, host: &str, options: &X509CheckHostOpt
 }
 
 fn x509_check_host_value(
-    cert: &x509_cert::Certificate,
+    cert: &perry_x509::RawCertificate,
     name: &str,
     options: &X509CheckHostOptions,
 ) -> Option<String> {
@@ -266,7 +266,7 @@ fn x509_check_host_value(
 }
 
 fn x509_check_email_value(
-    cert: &x509_cert::Certificate,
+    cert: &perry_x509::RawCertificate,
     email: &str,
     subject: X509HostSubject,
 ) -> Option<String> {
@@ -295,7 +295,7 @@ fn x509_check_email_value(
         .find(|candidate| candidate == email)
 }
 
-fn x509_check_ip_value(cert: &x509_cert::Certificate, ip: &str) -> Option<String> {
+fn x509_check_ip_value(cert: &perry_x509::RawCertificate, ip: &str) -> Option<String> {
     use std::net::IpAddr;
     use x509_cert::ext::pkix::name::GeneralName;
 
@@ -319,7 +319,7 @@ fn x509_check_ip_value(cert: &x509_cert::Certificate, ip: &str) -> Option<String
     })
 }
 
-fn x509_extended_key_usage(cert: &x509_cert::Certificate) -> Option<Vec<String>> {
+fn x509_extended_key_usage(cert: &perry_x509::RawCertificate) -> Option<Vec<String>> {
     use x509_cert::der::Decode;
 
     let ext = x509_find_extension(cert, "2.5.29.37")?;
@@ -351,12 +351,6 @@ fn x509_throw_certificate_arg(value: f64) -> ! {
     )
 }
 
-fn x509_name_der(name: &x509_cert::name::Name) -> Option<Vec<u8>> {
-    use x509_cert::der::Encode;
-
-    name.to_der().ok()
-}
-
 /// The encoded TBSCertificate of `der`, which is what the issuer signed.
 fn x509_signed_part(mut der: &[u8]) -> Option<&[u8]> {
     let mut fields = super::unsupported_key::next(&mut der)?.content;
@@ -364,7 +358,7 @@ fn x509_signed_part(mut der: &[u8]) -> Option<&[u8]> {
 }
 
 /// Whether `key` made the signature of `cert`, whose bytes are `der`.
-fn x509_is_signed_by(cert: &x509_cert::Certificate, der: &[u8], key: RsaPublicKey) -> bool {
+fn x509_is_signed_by(cert: &perry_x509::RawCertificate, der: &[u8], key: RsaPublicKey) -> bool {
     let signature = cert.signature().as_bytes().and_then(|bytes| {
         RsaPkcs1v15Signature::from_bytes_with_max_len(bytes, RSA_MAX_SIGNATURE_LEN).ok()
     });
@@ -378,22 +372,12 @@ fn x509_is_signed_by(cert: &x509_cert::Certificate, der: &[u8], key: RsaPublicKe
     verify_rsa_data(alg, key, signed, &signature)
 }
 
-fn x509_check_issued_value(
-    cert: &x509_cert::Certificate,
-    der: &[u8],
-    issuer: &x509_cert::Certificate,
-) -> bool {
-    let Some(issuer_name) = x509_name_der(cert.tbs_certificate().issuer()) else {
+fn x509_check_issued_value(cert: &[u8], issuer: &[u8]) -> bool {
+    let read = perry_x509::Certificate::from_der;
+    let (Some(cert), Some(issuer)) = (read(cert), read(issuer)) else {
         return false;
     };
-    let Some(subject_name) = x509_name_der(issuer.tbs_certificate().subject()) else {
-        return false;
-    };
-    if issuer_name != subject_name {
-        return false;
-    }
-
-    x509_rsa_public_key(issuer).is_some_and(|(_, key)| x509_is_signed_by(cert, der, key))
+    perry_x509::check_issued(&cert, &issuer)
 }
 
 fn x509_string_f64(s: &str) -> f64 {
@@ -459,11 +443,11 @@ unsafe fn x509_public_key_value(handle: &X509Handle) -> f64 {
     new_key_object(&pem, KeyKind::Public, asym_type)
 }
 
-fn x509_signature_algorithm_oid(cert: &x509_cert::Certificate) -> String {
+fn x509_signature_algorithm_oid(cert: &perry_x509::RawCertificate) -> String {
     cert.signature_algorithm().oid.to_string()
 }
 
-fn x509_signature_algorithm_name(cert: &x509_cert::Certificate) -> Option<&'static str> {
+fn x509_signature_algorithm_name(cert: &perry_x509::RawCertificate) -> Option<&'static str> {
     match x509_signature_algorithm_oid(cert).as_str() {
         "1.2.840.113549.1.1.5" => Some("sha1WithRSAEncryption"),
         "1.2.840.113549.1.1.11" => Some("sha256WithRSAEncryption"),
@@ -476,7 +460,7 @@ fn x509_signature_algorithm_name(cert: &x509_cert::Certificate) -> Option<&'stat
     }
 }
 
-fn x509_rsa_signature_digest(cert: &x509_cert::Certificate) -> Option<RsaDigestKind> {
+fn x509_rsa_signature_digest(cert: &perry_x509::RawCertificate) -> Option<RsaDigestKind> {
     match cert.signature_algorithm().oid.to_string().as_str() {
         "1.2.840.113549.1.1.11" => Some(RsaDigestKind::Sha256),
         "1.2.840.113549.1.1.12" => Some(RsaDigestKind::Sha384),
@@ -485,7 +469,7 @@ fn x509_rsa_signature_digest(cert: &x509_cert::Certificate) -> Option<RsaDigestK
     }
 }
 
-fn x509_rsa_public_key(cert: &x509_cert::Certificate) -> Option<(Vec<u8>, RsaPublicKey)> {
+fn x509_rsa_public_key(cert: &perry_x509::RawCertificate) -> Option<(Vec<u8>, RsaPublicKey)> {
     use x509_cert::der::Encode;
 
     let spki_der = cert
@@ -802,8 +786,8 @@ pub unsafe fn dispatch_x509_method(handle: i64, method: &str, args: &[f64]) -> f
             let Some(other_handle) = x509_handle_arg(value) else {
                 x509_throw_certificate_arg(value);
             };
-            let Some(other_cert) =
-                get_handle_mut::<X509Handle>(other_handle).map(|other| other.cert.clone())
+            let Some(other) =
+                get_handle_mut::<X509Handle>(other_handle).map(|other| other.der.clone())
             else {
                 x509_throw_certificate_arg(value);
             };
@@ -811,7 +795,7 @@ pub unsafe fn dispatch_x509_method(handle: i64, method: &str, args: &[f64]) -> f
             let Some(h) = get_handle_mut::<X509Handle>(handle) else {
                 return nanbox_undefined();
             };
-            js_bool(x509_check_issued_value(&h.cert, &h.der, &other_cert))
+            js_bool(x509_check_issued_value(&h.der, &other))
         }
         _ => nanbox_undefined(),
     }
@@ -853,7 +837,7 @@ pub fn dispatch_x509_method_property(handle: i64, property: &str) -> f64 {
 }
 
 /// Extract the BasicConstraints `cA` flag (default false when absent).
-pub(super) fn x509_basic_constraints_ca(cert: &x509_cert::Certificate) -> bool {
+pub(super) fn x509_basic_constraints_ca(cert: &perry_x509::RawCertificate) -> bool {
     use x509_cert::der::Decode;
     let Some(exts) = cert.tbs_certificate().extensions() else {
         return false;
