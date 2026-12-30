@@ -300,6 +300,7 @@ fn regexp_active_binding_survives_eviction_and_relocation() {
         .unwrap()
         .is_some()
     );
+    drop(program);
     drop(scope);
     gc_collect_minor();
     assert_eq!(programs(), before);

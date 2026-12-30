@@ -97,6 +97,8 @@ pub(crate) use dispatch::{
 pub(crate) use dispatch::{
     call_compiled_body_this, call_direct_body, is_primitive_never_callable, native_call_value_this,
 };
+#[cfg(test)]
+pub(crate) use dispatch::{dispatch_bound_function, js_closure_call_apply_with_spread};
 pub use unbox::{
     js_closure_unbox_callee_checked, js_closure_unbox_callee_checked_rebind,
     js_closure_unbox_callee_checked_text,
