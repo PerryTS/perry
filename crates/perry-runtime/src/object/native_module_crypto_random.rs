@@ -6,12 +6,13 @@ fn number_arg(value: f64, name: &str) -> Option<f64> {
         return None;
     }
     if !js.is_number() {
-        let message = format!(
-            "The \"{}\" argument must be of type number. Received {}",
-            name,
-            crate::fs::validate::describe_received(value)
+        crate::fs::validate::throw_received_type_error(
+            &format!(
+                "The \"{}\" argument must be of type number. Received ",
+                name
+            ),
+            value,
         );
-        crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
     }
     Some(value)
 }
@@ -51,11 +52,10 @@ fn range(total: usize, offset_bits: f64, size_bits: f64) -> (usize, usize) {
 }
 
 fn invalid_buf(value: f64) -> ! {
-    let message = format!(
-        "The \"buf\" argument must be an instance of ArrayBuffer or ArrayBufferView. Received {}",
-        crate::fs::validate::describe_received(value)
-    );
-    crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
+    crate::fs::validate::throw_received_type_error(
+        "The \"buf\" argument must be an instance of ArrayBuffer or ArrayBufferView. Received ",
+        value,
+    )
 }
 
 pub(super) unsafe fn random_fill_sync(target: f64, offset_bits: f64, size_bits: f64) -> f64 {
@@ -98,11 +98,10 @@ pub(super) unsafe fn random_fill_sync(target: f64, offset_bits: f64, size_bits: 
 pub fn random_bytes_size(size: f64) -> usize {
     let jv = JSValue::from_bits(size.to_bits());
     if !jv.is_number() {
-        let message = format!(
-            "The \"size\" argument must be of type number. Received {}",
-            crate::fs::validate::describe_received(size)
+        crate::fs::validate::throw_received_type_error(
+            "The \"size\" argument must be of type number. Received ",
+            size,
         );
-        crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
     }
     let n = size;
     if !n.is_finite() || n < 0.0 || n > i32::MAX as f64 {

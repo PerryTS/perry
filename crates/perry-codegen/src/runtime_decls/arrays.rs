@@ -444,7 +444,8 @@ pub fn declare_phase_b_arrays(module: &mut LlModule) {
     module.declare_function("js_record_array_length", DOUBLE, &[DOUBLE]);
     module.declare_function("js_array_record_enter", I32, &[DOUBLE, PTR, I32]);
     module.declare_function("js_array_record_enter_counted", I32, &[DOUBLE, PTR, I32]);
-    module.declare_function("js_array_record_needs_iterator", I32, &[DOUBLE]);
+    module.declare_function("js_array_record_needs_iterator", I32, &[DOUBLE, I32]);
+    module.declare_function("js_array_walk_is_born", I32, &[DOUBLE]);
     module.declare_function("js_array_record_literal_needs_iterator", I32, &[I32]);
     module.declare_function("js_array_record_close_absent", I32, &[]);
     module.declare_function(

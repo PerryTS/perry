@@ -596,6 +596,9 @@ pub const WK_TO_STRING_TAG: &str = "@@__perry_wk_toStringTag";
 /// Rule R-KEY-OBJECT: the bit of an `ObjTagProbe` position that says the
 /// probe is ToPropertyKey's (`Model::key_objects`).
 pub(crate) const OBJKEY_PROBE: u8 = 0x10;
+/// The position of a key function's own `toString` (R-DEFKEY-CONV): the chain
+/// read cannot tell %Object.prototype.toString% stored there from the inherited one.
+pub(crate) const OWN_TO_STRING_PROBE: u8 = 4;
 pub(crate) const OBJECT_TAG_KEYS: [&str; 4] =
     [WK_TO_PRIMITIVE, "toString", "valueOf", WK_TO_STRING_TAG];
 /// A class's `[util.inspect.custom]()` as HIR names it (perry-hir

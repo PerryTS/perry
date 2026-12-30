@@ -1309,3 +1309,19 @@ fn the_text_rule_is_installed_only_where_there_is_one() {
         assert!(install < ir.find("call void @lib_cjs__init()").unwrap());
     }
 }
+
+/// A linked native library can call `setenv`, which no kept answer of
+/// `process.env` sees.
+#[test]
+fn a_program_with_native_libraries_keeps_no_environment_reads() {
+    let call = "call void @js_process_note_foreign_code()";
+    assert!(!entry_ir("executable", |_| {}).contains(call));
+    let ir = entry_ir("executable", |opts| {
+        opts.native_library_functions = vec![(
+            "native_setenv".to_string(),
+            Vec::new(),
+            perry_api_manifest::NativeAbiType::Void,
+        )];
+    });
+    assert!(ir.contains(call));
+}

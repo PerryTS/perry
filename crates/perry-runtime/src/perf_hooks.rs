@@ -1581,6 +1581,7 @@ pub extern "C" fn js_perf_observer_take_records(obs_val: f64) -> f64 {
                 .map(|obs| std::mem::take(&mut obs.pending))
                 .unwrap_or_default()
         });
+        let _held = hold_entries(&entries);
         let mut arr = crate::array::js_array_alloc(entries.len() as u32);
         for e in &entries {
             let obj = entry_to_object(e);
@@ -1588,6 +1589,16 @@ pub extern "C" fn js_perf_observer_take_records(obs_val: f64) -> f64 {
         }
         crate::value::js_nanbox_pointer(arr as i64)
     }
+}
+
+/// The values of entries that were taken out of an observer: the timeline may
+/// have been cleared, and then nothing else holds them.
+fn hold_entries<'a>(entries: impl IntoIterator<Item = &'a PerfEntry>) -> crate::gc::PinnedValues {
+    crate::gc::PinnedValues::new(
+        entries
+            .into_iter()
+            .flat_map(|entry| [entry.detail_bits, entry.object_bits].map(f64::from_bits)),
+    )
 }
 
 /// Read the registry index out of a `perf_observer` namespace object's field[1].
@@ -1650,6 +1661,7 @@ pub extern "C" fn js_perf_observer_flush_all(
             })
             .collect()
     });
+    let _held = hold_entries(work.iter().flat_map(|(_, _, entries)| entries));
     for (cb_bits, obj_bits, entries) in work {
         {
             CURRENT_LIST.with(|c| *c.borrow_mut() = entries);

@@ -967,19 +967,14 @@ fn is_nullish(value: f64) -> bool {
 }
 
 fn throw_invalid_arg_type(prefix: &str, value: f64) -> ! {
-    let message = format!(
-        "{prefix}. Received {}",
-        crate::fs::validate::describe_received(value)
-    );
-    crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
+    crate::fs::validate::throw_received_type_error(&format!("{prefix}. Received "), value)
 }
 
 fn throw_invalid_union_type(property: &str, value: f64) -> ! {
-    let message = format!(
-        "The \"{property}\" property must be ('string|boolean'). Received {}",
-        crate::fs::validate::describe_received(value)
-    );
-    crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
+    crate::fs::validate::throw_received_type_error(
+        &format!("The \"{property}\" property must be ('string|boolean'). Received "),
+        value,
+    )
 }
 
 fn throw_invalid_arg_value_single_char(property: &str, value: &str) -> ! {

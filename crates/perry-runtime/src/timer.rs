@@ -33,8 +33,8 @@ pub(crate) use store::snap_pending_timers;
 use crate::promise::{Promise, js_promise_new};
 use async_lifecycle::enqueue_destroy_ids;
 use mock::{
-    mock_clear_immediate, mock_clear_interval, mock_clear_timeout, schedule_mock_callback_timer,
-    schedule_mock_interval_timer,
+    mock_clear_immediate, mock_clear_interval, mock_clear_timeout, schedule_mock_abort_timeout,
+    schedule_mock_callback_timer, schedule_mock_interval_timer,
 };
 use std::any::Any;
 use std::sync::{
@@ -45,10 +45,10 @@ use std::time::{Duration, Instant};
 use store::{Class, Entry};
 
 pub use mock::{
-    MOCK_TIMERS_ALL_APIS, MOCK_TIMERS_API_DATE, MOCK_TIMERS_API_SET_IMMEDIATE,
-    MOCK_TIMERS_API_SET_INTERVAL, MOCK_TIMERS_API_SET_TIMEOUT, js_mock_timers_date_now,
-    js_mock_timers_enable, js_mock_timers_real_now_ms, js_mock_timers_reset,
-    js_mock_timers_run_all, js_mock_timers_set_time, js_mock_timers_tick,
+    MOCK_TIMERS_ALL_APIS, MOCK_TIMERS_API_ABORT_SIGNAL_TIMEOUT, MOCK_TIMERS_API_DATE,
+    MOCK_TIMERS_API_SET_IMMEDIATE, MOCK_TIMERS_API_SET_INTERVAL, MOCK_TIMERS_API_SET_TIMEOUT,
+    js_mock_timers_date_now, js_mock_timers_enable, js_mock_timers_real_now_ms,
+    js_mock_timers_reset, js_mock_timers_run_all, js_mock_timers_set_time, js_mock_timers_tick,
 };
 
 unsafe extern "C" {
@@ -471,8 +471,8 @@ fn timer_handle_value(id: i64) -> f64 {
     crate::value::js_nanbox_pointer(id)
 }
 
-fn call_timer_callback(
-    id: i64,
+/// Call the callback of a `mock.timers` entry: node applies it to undefined.
+fn call_mock_timer_callback(
     callback: i64,
     args: &[f64],
     context: &crate::async_context::AsyncContextSnapshot,
@@ -484,13 +484,12 @@ fn call_timer_callback(
     let previous = crate::async_context::enter_context(context);
     let mut previous = previous;
     let previous_roots = crate::async_context::root_snapshot(&scope, &previous);
-    let this_handle = scope.root_nanbox_f64(timer_handle_value(id));
     let a = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&arg_handles);
     let cb = callback_handle.get_raw_const_ptr::<crate::closure::ClosureHeader>();
     crate::exception::with_uncaught_trap(|| unsafe {
         crate::closure::js_closure_call_array(
             cb as i64,
-            crate::closure::JsThis::from_f64(this_handle.get_nanbox_f64()),
+            crate::closure::JsThis::from_f64(f64::from_bits(crate::value::TAG_UNDEFINED)),
             a.as_ptr(),
             a.len() as i64,
         );
@@ -518,14 +517,11 @@ fn next_timer_id() -> i64 {
 fn call_timer_callback_entry(
     scope: &crate::gc::RuntimeHandleScope,
     id: i64,
-    callback: i64,
-    args: &[f64],
+    callback_handle: &crate::gc::RuntimeHandle<'_>,
+    arg_handles: &[crate::gc::RuntimeHandle<'_>],
     js_handle: &crate::gc::RuntimeHandle<'_>,
     job_receiver: bool,
 ) {
-    let callback_handle =
-        scope.root_raw_const_ptr(callback as *const crate::closure::ClosureHeader);
-    let arg_handles = scope.root_nanbox_f64_slice(args);
     let receiver = {
         let handle = js_handle.get_nanbox_f64();
         if job_receiver {
@@ -536,7 +532,7 @@ fn call_timer_callback_entry(
     };
     let this_handle = scope.root_nanbox_f64(receiver);
     crate::exception::with_uncaught_trap(|| {
-        let a = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&arg_handles);
+        let a = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(arg_handles);
         let cb = callback_handle.get_raw_const_ptr::<crate::closure::ClosureHeader>();
         unsafe {
             crate::closure::js_closure_call_array(
@@ -829,6 +825,9 @@ fn schedule_callback_timer(
 /// async_hooks `init` fires and is the `resource` that hook receives, so
 /// `init(id, "Timeout", trigger, resource)`'s `resource === setTimeout(...)`,
 /// as in Node (#11583).
+///
+/// Only these timers can belong to `mock.timers`, which replaces the functions
+/// a program calls. A built-in module's own timers and completions stay real.
 fn schedule_js_timer(
     callback: i64,
     delay_ms: f64,
@@ -838,6 +837,14 @@ fn schedule_js_timer(
     kind: CallbackTimerKind,
 ) -> i64 {
     let delay_ms = normalize_timer_delay(delay_ms);
+    let mocked = if class == Class::Interval {
+        schedule_mock_interval_timer(callback, delay_ms, args.clone())
+    } else {
+        schedule_mock_callback_timer(callback, delay_ms, args.clone(), kind)
+    };
+    if let Some(id) = mocked {
+        return timer_object(id, kind);
+    }
     let receiver = Receiver::Handle(kind);
     schedule_callback_timer_inner(callback, delay_ms, args, type_name, class, None, receiver).1
 }
@@ -854,30 +861,12 @@ fn schedule_callback_timer_inner(
     trigger_async_id: Option<u64>,
     receiver: Receiver,
 ) -> (i64, i64) {
-    let js_handle = match receiver {
-        Receiver::Handle(kind) => Some(kind),
-        Receiver::Job | Receiver::Undefined => None,
-    };
     crate::promise::bump(if class == Class::Interval {
         &PROFILE_INTERVAL_TIMER_REGISTRATIONS
     } else {
         &PROFILE_CALLBACK_TIMER_REGISTRATIONS
     });
-    let handle_kind = match class {
-        Class::Immediate | Class::Pending => CallbackTimerKind::Immediate,
-        _ => CallbackTimerKind::Timeout,
-    };
-    let mocked = |id: i64| (id, js_handle.map_or(0, |kind| timer_object(id, kind)));
-    if class == Class::Interval {
-        if let Some(id) = schedule_mock_interval_timer(callback, delay_ms, args.clone()) {
-            return mocked(id);
-        }
-    } else if let Some(id) =
-        schedule_mock_callback_timer(callback, delay_ms, args.clone(), handle_kind)
-    {
-        return mocked(id);
-    }
-    schedule_real_callback_timer(
+    queue_callback_timer(
         callback,
         delay_ms,
         args,
@@ -888,8 +877,8 @@ fn schedule_callback_timer_inner(
     )
 }
 
-/// [`schedule_callback_timer_inner`] past `mock.timers`.
-fn schedule_real_callback_timer(
+/// The uncounted part of [`schedule_callback_timer_inner`].
+fn queue_callback_timer(
     callback: i64,
     delay_ms: u64,
     args: Vec<f64>,
@@ -1143,16 +1132,24 @@ pub fn schedule_native_timeout(callback: i64, delay_ms: f64, provider_type: &'st
     )
 }
 
+/// The timer of `AbortSignal.timeout`, an API that `mock.timers` replaces under
+/// its own name.
+pub(crate) fn schedule_abort_timeout(callback: i64, delay_ms: f64) -> i64 {
+    // Once: each call of it can emit a warning.
+    let delay_ms = normalize_timer_delay(delay_ms);
+    schedule_mock_abort_timeout(callback, delay_ms)
+        .unwrap_or_else(|| schedule_native_timeout(callback, delay_ms as f64, "Timeout"))
+}
+
 /// The timer of a `node:timers/promises` function: a node `Timeout` of `delay`
 /// milliseconds, or an `Immediate` for `None`. `mock.timers` replaces the
 /// callback forms and leaves this one real.
 pub(crate) fn schedule_promise_callback_timer(callback: i64, delay: Option<f64>) -> i64 {
-    crate::promise::bump(&PROFILE_CALLBACK_TIMER_REGISTRATIONS);
     let (delay_ms, type_name, class) = match delay {
         Some(ms) => (normalize_timer_delay(ms), "Timeout", Class::Timeout),
         None => (0, "Immediate", Class::Immediate),
     };
-    schedule_real_callback_timer(
+    schedule_callback_timer_inner(
         callback,
         delay_ms,
         Vec::new(),

@@ -244,7 +244,22 @@ fn with_promise_hook_callbacks(mut f: impl FnMut(PromiseHookCallbacks)) {
             return;
         }
         guard.set(true);
-        for callbacks in enabled_callbacks() {
+        let enabled = enabled_callbacks();
+        // A hook can stop a later one, which releases that one's functions.
+        let functions = enabled.iter().flat_map(|callbacks| {
+            [
+                callbacks.init,
+                callbacks.before,
+                callbacks.after,
+                callbacks.settled,
+            ]
+        });
+        let _held = crate::gc::PinnedValues::new(
+            functions
+                .filter(|function| !function.is_null())
+                .map(|function| crate::value::js_nanbox_pointer(function as i64)),
+        );
+        for callbacks in enabled {
             f(callbacks);
         }
         guard.set(false);

@@ -2,8 +2,7 @@
 
 use super::*;
 use perry_runtime::fs::validate::{
-    describe_received, is_numeric, read_js_string_pub, throw_range_error_with_code,
-    throw_type_error_with_code,
+    is_numeric, read_js_string_pub, throw_range_error_with_code, throw_received_type_error,
 };
 
 const MIN_MODULUS_BITS: u32 = 512;
@@ -120,21 +119,19 @@ unsafe fn require_options_object(options: f64) {
         && !(is_array.is_bool() && is_array.as_bool())
         && !perry_runtime::closure::is_closure_ptr(value.as_pointer::<u8>() as usize);
     if !is_object {
-        let message = format!(
-            "The \"options\" argument must be of type object. Received {}",
-            describe_received(options)
+        throw_received_type_error(
+            "The \"options\" argument must be of type object. Received ",
+            options,
         );
-        throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
     }
 }
 
 fn require_u32(name: &str, value: JSValue) -> u32 {
     if !is_numeric(value) {
-        let message = format!(
-            "The \"options.{name}\" property must be of type number. Received {}",
-            describe_received(f64::from_bits(value.bits()))
+        throw_received_type_error(
+            &format!("The \"options.{name}\" property must be of type number. Received "),
+            f64::from_bits(value.bits()),
         );
-        throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
     }
     let number = value.as_number();
     let expected = if !number.is_finite() || number.fract() != 0.0 {

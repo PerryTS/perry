@@ -127,6 +127,7 @@ unsafe fn rewrite_with(module: LLVMModuleRef, builder: LLVMBuilderRef) -> Result
                                 | "perry_verify_facts_entry"
                                 | "perry_verify_facts_value"
                                 | "perry_verify_facts_native_promise"
+                                | "perry_verify_facts_builtin_member"
                                 | "perry_verify_facts_families"
                                 | "perry_verify_facts_family_observed"
                                 | "perry_verify_facts_life_dead"

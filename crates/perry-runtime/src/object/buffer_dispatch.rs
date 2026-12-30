@@ -76,6 +76,17 @@ fn buffer_write_args(buf_len: i32, rest: crate::gc::RootedArgs<'_>) -> (i32, i32
     (offset, max_len, buffer_write_encoding_tag(encoding))
 }
 
+/// `encoding + ''`, the conversion of Node's `getEncodingOps`.
+fn encoding_operand_text(encoding: f64) -> f64 {
+    if is_buffer_dispatch_string(encoding) {
+        return encoding;
+    }
+    let empty = JSValue::try_short_string(b"").expect("an empty string is short");
+    let empty = f64::from_bits(empty.bits());
+    // SAFETY: both operands are live JS values.
+    unsafe { crate::value::js_dynamic_string_or_number_add(encoding, empty) }
+}
+
 /// Node's encoding step for `write`: a falsy encoding is utf8, and anything
 /// else is coerced to a string and looked up. It fails with
 /// `ERR_UNKNOWN_ENCODING`, never a type error (`write(s, 0, 1, 5)` is
@@ -84,21 +95,19 @@ fn buffer_write_encoding_tag(encoding: f64) -> i32 {
     if crate::value::js_is_truthy(encoding) == 0 {
         return 0;
     }
-    let encoding = if is_buffer_dispatch_string(encoding) {
-        encoding
-    } else {
-        let s = crate::value::js_jsvalue_to_string(encoding);
-        f64::from_bits(JSValue::string_ptr(s).bits())
-    };
-    if crate::buffer::js_buffer_is_encoding(encoding) == 0 {
-        throw_unknown_encoding(encoding);
+    if is_buffer_dispatch_string(encoding) {
+        if crate::buffer::js_buffer_is_encoding(encoding) == 0 {
+            crate::validators::throw_unknown_encoding(encoding);
+        }
+        return crate::buffer::js_encoding_tag_from_value(encoding);
     }
-    crate::buffer::js_encoding_tag_from_value(encoding)
-}
-
-/// The text of a rejected encoding.
-pub(crate) fn encoding_name(value: f64) -> String {
-    crate::fs::validate::read_js_string_pub(value)
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let encoding = scope.root_nanbox_f64(encoding);
+    let name = encoding_operand_text(encoding.get_nanbox_f64());
+    if crate::buffer::js_buffer_is_encoding(name) == 0 {
+        crate::validators::throw_unknown_encoding(encoding.get_nanbox_f64());
+    }
+    crate::buffer::js_encoding_tag_from_value(name)
 }
 
 /// The encoding the string `fill` is read in, by `fill` and `Buffer.alloc`, as
@@ -113,7 +122,7 @@ pub(crate) fn fill_encoding_tag(fill: f64, encoding: f64) -> i32 {
         if crate::buffer::js_buffer_is_encoding(encoding) == 0
             && crate::value::js_is_truthy(encoding) != 0
         {
-            throw_unknown_encoding(encoding);
+            crate::validators::throw_unknown_encoding(encoding);
         }
         return crate::buffer::js_encoding_tag_from_value(encoding);
     }
@@ -149,15 +158,6 @@ pub(crate) fn fill_encoding_tag(fill: f64, encoding: f64) -> i32 {
         "of type string",
         encoding.get_nanbox_f64(),
     );
-}
-
-/// Throw `TypeError [ERR_UNKNOWN_ENCODING]: Unknown encoding: <name>` with
-/// the offending encoding name spelled out, matching node's message. `value`
-/// is the rejected encoding argument (a string).
-pub(crate) fn throw_unknown_encoding(value: f64) -> ! {
-    let name = encoding_name(value);
-    let message = format!("Unknown encoding: {name}");
-    crate::fs::validate::throw_type_error_with_code(&message, "ERR_UNKNOWN_ENCODING");
 }
 
 /// `Buffer.prototype.indexOf` / `lastIndexOf` / `includes(value, byteOffset,
@@ -228,7 +228,7 @@ pub(crate) unsafe fn node_buffer_search(
         0
     } else {
         if is_any_string(value) && crate::buffer::js_buffer_is_encoding(encoding) == 0 {
-            throw_unknown_encoding(encoding);
+            crate::validators::throw_unknown_encoding(encoding);
         }
         crate::buffer::js_encoding_tag_from_value(encoding)
     };
@@ -483,7 +483,7 @@ pub(crate) unsafe fn buffer_to_string_call(
     let scope = crate::gc::RuntimeHandleScope::new();
     let buffer = scope.root_raw_mut_ptr(buf_ptr);
     let len = crate::buffer::store::length(buf_ptr as usize) as f64;
-    let empty = || string(crate::string::js_get_empty_string().cast_mut());
+    let empty = || string(crate::string::js_string_from_bytes(b"".as_ptr(), 0));
     // Each comparison and Math.trunc in lib/buffer.js performs its own
     // conversion. A valueOf can change the next result, throw, or collect.
     let at = |i| JSValue::from_bits(args.at(i).to_bits());
@@ -507,16 +507,9 @@ pub(crate) unsafe fn buffer_to_string_call(
         0
     } else {
         // getEncodingOps uses encoding + '' only after the empty-range exits.
-        let name = if is_buffer_dispatch_string(args.at(0)) {
-            args.at(0)
-        } else {
-            crate::value::js_dynamic_string_or_number_add(args.at(0), empty())
-        };
-        let name = scope.root_nanbox_f64(name);
+        let name = scope.root_nanbox_f64(encoding_operand_text(args.at(0)));
         if crate::buffer::js_buffer_is_encoding(name.get_nanbox_f64()) == 0 {
-            throw_unknown_encoding(string(crate::builtins::js_template_string_coerce(
-                crate::builtins::key_as_text(args.at(0)),
-            )));
+            crate::validators::throw_unknown_encoding(args.at(0));
         }
         js_encoding_tag_from_value(name.get_nanbox_f64())
     };
@@ -830,6 +823,9 @@ pub(crate) unsafe fn byte_view_copy_within(view: f64, target: f64, start: f64, e
 
 /// [`byte_view_copy_within`] on rooted operands; the caller roots `view`.
 unsafe fn byte_view_copy_within_rooted(view: f64, args: crate::gc::RootedArgs<'_>) -> f64 {
+    // Converting an argument runs its `valueOf`.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let _view = scope.root_nanbox_f64(view);
     let addr = (view.to_bits() & crate::value::POINTER_MASK) as usize;
     let len = crate::buffer::store::validated_length(addr) as i64;
     let rel = |v: f64| -> i64 {

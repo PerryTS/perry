@@ -77,7 +77,8 @@
                 // the live head the proof resolves (bit 1); its loop consumes
                 // that bit instead of classifying the receiver again.
                 let counted = matches!(args.get(1), Some(Expr::Bool(true)));
-                let writable = crate::expr::array_iteration_facts(&ctx.wpfacts).to_string();
+                crate::expr::array_iteration::check_walk(ctx, &values[0], Some(*source_id));
+                let writable = crate::expr::array_iteration::walk_facts(&ctx.wpfacts, Some(*source_id)).to_string();
                 let verdict = ctx.block().call(
                     I32,
                     if counted {
@@ -408,7 +409,7 @@
                     unreachable!("matched above");
                 };
                 let (values, roots) = super::lower_call_args_rooted(ctx, &args[..1])?;
-                let (verdict, source) = walk_entry::lower(ctx, &values[0]);
+                let (verdict, source) = walk_entry::lower(ctx, &values[0], *source_id);
                 let admission = ctx
                     .record_packed_admissions
                     .get(source_id)
@@ -459,15 +460,25 @@
                 if let Some((_, home)) = &walked {
                     ctx.block().store_volatile(DOUBLE, &source, home);
                 }
-                let needs = ctx.block().call(
-                    I32,
-                    if method == "arrayRecordNeedsIterator" {
-                        "js_array_record_needs_iterator"
-                    } else {
-                        "js_array_destructure_needs_iterator"
-                    },
-                    &[(DOUBLE, &source)],
-                );
+                let needs = if method == "arrayRecordNeedsIterator" {
+                    let local = match args.first() {
+                        Some(Expr::LocalGet(id)) => Some(*id),
+                        _ => None,
+                    };
+                    crate::expr::array_iteration::check_walk(ctx, &source, local);
+                    let writable = crate::expr::array_iteration::walk_facts(&ctx.wpfacts, local).to_string();
+                    ctx.block().call(
+                        I32,
+                        "js_array_record_needs_iterator",
+                        &[(DOUBLE, &source), (I32, &writable)],
+                    )
+                } else {
+                    ctx.block().call(
+                        I32,
+                        "js_array_destructure_needs_iterator",
+                        &[(DOUBLE, &source)],
+                    )
+                };
                 if let Some((slot, home)) = &walked {
                     let source = crate::array_record_stack::take_from_home(ctx, home);
                     ctx.block().store(DOUBLE, &source, slot);
@@ -637,6 +648,16 @@
                         .call_void("js_snap_require_edge", &[(crate::types::I32, "0")]);
                 }
                 return lower_expr(ctx, &args[0]);
+            }
+            // The callee of a proven call of a built-in namespace member, in a
+            // facts-verification build (perry-hir `namespace_pairs`).
+            "builtinMemberProven" => {
+                let [value, Expr::String(ns), Expr::String(member)] = args else {
+                    anyhow::bail!("{method} takes a value and two names");
+                };
+                let value = lower_expr(ctx, value)?;
+                crate::verify_facts::builtin_member(ctx, &value, ns, member);
+                return Ok(value);
             }
             // The admission of a for-of over a source annotated as a numeric
             // typed array (`for_of_guard::source_for_of`).

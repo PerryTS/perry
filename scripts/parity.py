@@ -3,7 +3,7 @@
 
     parity.py run [SELECTOR ...] [--suite test-files|node-suite|all] [--filter S]
                   [--shard N/M] [--jobs N] [--mode fast|auto|web|web-legacy] [--update]
-                  [--report PATH] [--unpinned-oracle]
+                  [--join-all | --alone] [--report PATH] [--unpinned-oracle]
     parity.py accept REPORT [REPORT ...] [--mode fast|auto|web|web-legacy] [--platform P]
 
 Under tests/parity/<root>/ every .ts, .cts, .mts, .js, .mjs and .cjs program
@@ -17,6 +17,12 @@ for a root in SUBJECT_ROOTS), a whole root, or a path to a case file or a
 directory of cases. Every case is compiled, run, and
 compared with Node on merged stdout+stderr and exit status after the `unified`
 profile of scripts/test/parity_normalize.py.
+
+In fast mode up to JOINED_CASES cases of node-suite/ share one program, and each runs
+in a process of its own. A case that does not pass there runs again in its own program, and
+only that verdict counts. `--join-all` joins the other folders too: the other cases in the program
+take a language case off the fast road, so that is for a quick round only. `--alone`
+gives every case its own program; CI and `--update` always run so.
 
 `--mode web` compiles a page directory with `--target web` and runs its
 generated perry-host.js under Node against the WASIP1 module (`web-runtime`
@@ -50,8 +56,8 @@ import sys
 import tempfile
 import threading
 import time
-from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor, as_completed, wait
+from collections import defaultdict, deque
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import ExitStack, contextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -73,14 +79,19 @@ TRIAGE_FIELDS = ("issue", "added", "category", "reason")
 RUN_TIMEOUT = 30
 COMPILE_TIMEOUT = 300
 TOOLCHAIN_TIMEOUT = 900
+JOINED_CASES = 25
+# The analysis of some joined programs takes minutes, longer than their cases one by one.
+JOINED_COMPILE_TIMEOUT = 60
+# The builds of failed cases kept on disk for their second run, about 10 MB each.
+HELD_BUILDS = 200
 MAX_OUTPUT_LINES = 50000
 
 EXT_ROUTED = re.compile(
     r"""(from|import|require\()\s*\(?["'](node:)?(http|https|http2|net|ws|zlib|events)["']""")
 WASM = re.compile(r"WebAssembly|\.wasm\b")
 # Port binding, process spawning and timer ordering can be corrupted by sharing
-# the machine, so an unexpected verdict on one of these cases counts only from a
-# run alone, after the pool drains.
+# the machine, so a case of these with an unexpected verdict runs again after the
+# pool drains, beside a few others at most.
 SERIAL_MODULES = (
     "http", "http2", "https", "net", "dgram", "tls", "cluster", "dns", "async_hooks",
     "child_process", "worker_threads", "inspector", "inspector-promises",
@@ -102,6 +113,64 @@ def runs_serially(cid: str, text: str) -> bool:
     if cid.startswith("node-suite/"):
         return subject_of(cid).split("/")[-1] in SERIAL_MODULES or bool(SERIAL_IMPORT.search(text))
     return bool(SERIAL_IMPORT.search(text))
+
+
+# These work otherwise in a file that the entry imports. What a case does to its process is not
+# among them: every case has one of its own.
+OWN_PROGRAM = re.compile(
+    r"\brequire\s*[(.]|\bmodule\.exports|\bexports\.|__filename|__dirname|createRequire"
+    r"|import\.meta\b(?!\.(?:url|dirname|filename)\b)"
+    r"|\bnew Worker\(|perry/thread"
+    r"|\bargv\b|execPath|execArgv|mainModule|(?i:webassembly)|\bwasm\b|\bwasi\b"
+    r"|uncaughtException|unhandledRejection|rejectionHandled|\beval\s*\(|\bFunction\(|\bimport\(")
+_ANY = r"(?: as \w+\))?"  # The end of `(Math as any)`.
+_MEMBER = r"(?:\.\w+\b|\[[^]\n]+\])"
+_WRITE = r"\s*[-+*/|&?]{0,2}=[^=>]"
+_NAMESPACE = (r"(?<![.\w])\(?(?:Object|Array|String|Number|Boolean|BigInt|Function|Promise|Map|Set|WeakMap|WeakSet"
+              r"|Symbol|RegExp|Date|\w*Error|Math|JSON|Reflect|Proxy|Iterator|Buffer|console|process)\b" + _ANY)
+# The whole-program analysis lets such a case change the code of every other one. A prototype or
+# the global object may only be read, member by member: a program can write to it through any
+# variable or parameter that holds it.
+CHANGES_BUILTIN = re.compile(
+    rf"(?:\.prototype|\bglobalThis)\b(?!{_ANY}{_MEMBER}(?!{_WRITE}))|\bgetPrototypeOf\(|__proto__"
+    rf"|\bsyncBuiltinESMExports|\bdelete [^;\n]*(?:\.prototype|\bglobalThis)\b|\bdelete {_NAMESPACE}"
+    rf"|\b(?:definePropert(?:y|ies)|setPrototypeOf|assign|deleteProperty)\(\s*{_NAMESPACE}(?! *\()"
+    rf"|{_NAMESPACE}(?!\.exitCode\b){_MEMBER}{_WRITE}"
+    rf"|\b(?:const|let|var) \w+(?:: \w+)? = {_NAMESPACE}\s*;")
+OWN_PROGRAM_SUBJECTS = {
+    "node-suite/async_hooks",  # Below `import()` the top level has another async id and trigger.
+    "node-suite/module",  # Two source-map cases that fail alone pass in a shared program.
+}
+TOP_LEVEL_AWAIT = re.compile(r"^(?:await\b|for await\b|(?:export )?(?:const|let|var)\b.*=.*\bawait\b)", re.M)
+WASM_CASE = re.compile(r"node-suite/[^/]+/.*(webassembly|wasm)")
+COMMENT_LINE = re.compile(r"^\s*(?://|/?\*).*$", re.M)
+
+
+def joined_with(root: Path, cid: str, path: Path) -> tuple | None:
+    """Which cases can share a program with this one, or None: it needs its own."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    hdr, code = parse_headers(text), COMMENT_LINE.sub("", text)
+    if (path.suffix not in (".ts", ".mts") or subject_of(cid) in OWN_PROGRAM_SUBJECTS
+            or expected_for(root, cid)[1] or hdr["skip"] or hdr["rlimit"] or hdr["argv"]
+            or hdr["compile_argv"] or hdr["env"] or FIXED_PORT.search(text)
+            or WASM_CASE.match(cid) or OWN_PROGRAM.search(code) or CHANGES_BUILTIN.search(code)):
+        return None
+    # A package is compiled from source, so only its own cases share it.
+    folder = subject_of(cid) if cid.startswith("npm/") else subject_of(cid).split("/")[0]
+    # One top-level await gives every module of its program another initializer.
+    return folder, bool(TOP_LEVEL_AWAIT.search(code))
+
+
+def join_cases(root: Path, cases: list[tuple[str, Path]], join_all: bool) -> list[list[tuple[str, Path]]]:
+    """The groups of cases that share a program; a case in none of them runs alone."""
+    kinds = defaultdict(list)
+    for cid, path in cases:
+        if (join_all or cid.startswith("node-suite/")) and (kind := joined_with(root, cid, path)):
+            kinds[kind].append((cid, path))
+    groups = [kind[i:i + JOINED_CASES] for kind in kinds.values() for i in range(0, len(kind), JOINED_CASES)]
+    # The compile of a program with a long file takes longest: nothing should wait for it at the end.
+    return sorted((group for group in groups if len(group) > 1),
+                  key=lambda group: -max(path.stat().st_size for _, path in group))
 
 
 def auto_optimizes(hdr: dict, mode: str) -> bool:
@@ -439,7 +508,7 @@ def compile_case(ctx: dict, cid: str, path: Path, text: str, hdr: dict, source: 
             # run: they start a build server there, and lock against other runs.
             env.update(dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(ctx["scratch"])))
     flags, target = [*hdr["compile_argv"]], ["--target", mode] if web else []
-    budget = compile_budget(text, auto)
+    budget = ctx.get("compile_budget") or compile_budget(text, auto)
     if mode == "web":
         flags.append("--no-cache")
         output = work / "page"
@@ -448,7 +517,7 @@ def compile_case(ctx: dict, cid: str, path: Path, text: str, hdr: dict, source: 
         output = work / "case.html"
         program = [ctx["node"], str(SCRIPTS / "test/parity_web_host.cjs"), str(output)]
     else:
-        if re.match(r"node-suite/[^/]+/.*(webassembly|wasm)", cid):
+        if WASM_CASE.match(cid):
             flags.append("--enable-wasm-runtime")
         output = work / f"case{EXE}"
         program = [str(output)]
@@ -500,6 +569,49 @@ def run_apart(ctx: dict, cid: str, path: Path, built: tuple | None = None,
         return run_case(ctx, cid, path, built, keep)
 
 
+def compile_joined(ctx: dict, group: list[tuple[str, Path]], work: Path) -> tuple[list[str] | None, str, str]:
+    """One program in `work` that runs the case of `group` with the number in PARITY_CASE."""
+    entry = work / "entry.mts"
+    imports = "".join(f'  case "{i}": import({json.dumps(path.as_posix())}); break;\n'
+                      for i, (_, path) in enumerate(group))
+    entry.write_text(f"switch (process.env.PARITY_CASE) {{\n{imports}}}\n", encoding="utf-8", newline="\n")
+    return compile_case({**ctx, "compile_budget": JOINED_COMPILE_TIMEOUT}, group[0][0].split("/")[0] + "/joined",
+                        entry, "", parse_headers(""), entry, [], work)
+
+
+def run_all(ctx: dict, groups: list[list[tuple[str, Path]]], single: deque, pool: ThreadPoolExecutor):
+    """Yield `None, case, verdict` for every case in `groups`, each from a process of its own, and
+    `call, case, result` for every `(call, case, path)` in `single`, which the caller can add to."""
+    waiting, compiling, running, others = deque(groups), {}, {}, {}
+    while waiting or compiling or running or single or others:
+        # Bounds the programs kept on disk.
+        while waiting and len(compiling) + len(running) < 2 * max(1, ctx["jobs"]):
+            group, work = waiting.popleft(), Path(tempfile.mkdtemp(dir=ctx["scratch"]))
+            compiling[pool.submit(compile_joined, ctx, group, work)] = group, work
+        while single and not waiting and len(compiling) + len(running) + len(others) < 2 * max(1, ctx["jobs"]):
+            call, cid, path = single.popleft()
+            others[pool.submit(call, ctx, cid, path)] = call, cid
+        for future in wait([*compiling, *running, *others], return_when=FIRST_COMPLETED).done:
+            if future in others:
+                yield *others.pop(future), future.result()
+                continue
+            if future in running:
+                cid, work = running.pop(future)
+                yield None, cid, future.result()
+            else:
+                group, work = compiling.pop(future)
+                program, status, detail = future.result()
+                for i, (cid, path) in enumerate(group):
+                    if program is None:
+                        yield None, cid, (status, f"the joined program: {detail}")
+                    else:
+                        built = Path(tempfile.mkdtemp(dir=work)), path, (program, "", "")
+                        running[pool.submit(run_case, {**ctx, "run_env": {"PARITY_CASE": str(i)}},
+                                            cid, path, built)] = cid, work
+            if work not in (used for _, used in running.values()):
+                shutil.rmtree(work, ignore_errors=True)
+
+
 def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None,
              keep: bool = False) -> tuple[str, str]:
     root, mode = ctx["root"], ctx["mode"]
@@ -525,7 +637,8 @@ def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None,
                         work / "node", job=True)
         # A failed import-free globals script retries as CommonJS: the repo's
         # `"type": "module"` makes a plain `.ts` strict-mode ESM for both runtimes.
-        if (node_exit != 0 and cid.startswith("node-suite/globals/") and path.suffix == ".ts"
+        if (node_exit != 0 and not abnormal(node_exit)
+                and cid.startswith("node-suite/globals/") and path.suffix == ".ts"
                 and not re.search(r"^\s*(import|export)[\s{]", text, re.M)):
             source, compile_cmd = work / f"{path.stem}.cts", ["compile"]
             shutil.copy(path, source)
@@ -544,7 +657,8 @@ def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None,
         if program is None:
             return status, detail
 
-        run_env = {**base, "PERRY_STUB_DIAG": "off", **temp_env(temp), **hdr["env"]}
+        run_env = {**base, "PERRY_STUB_DIAG": "off", **temp_env(temp), **hdr["env"],
+                   **ctx.get("run_env", {})}
         if mode == "web" and not WINDOWS:
             # Without a grant the host keeps files in memory; cases read the tree.
             run_env.setdefault("PERRY_WEB_PREOPEN", f"{root}:{temp}:/tmp")
@@ -788,20 +902,27 @@ def cmd_run(args, root: Path) -> int:
     if problems and not args.unpinned_oracle:
         raise HarnessError("the Node oracle is not the pinned one: " + "; ".join(problems)
                            + ". Output is compared byte for byte; pass --unpinned-oracle to explore.")
+    if args.join_all and args.mode != "fast":
+        raise HarnessError("--join-all needs --mode fast: auto mode builds a runtime for each program")
     perry, _ = check_toolchain(root, args.mode, cases)
     ctx = {"root": root, "mode": args.mode, "perry": perry, "node": node, "jobs": args.jobs}
     parallel, serial, warm, ports, needed = plan_cases(cases, args.mode)
     # A case of the serial lane shares the machine first. The verdict its snapshot
-    # expects stands; any other one may be a neighbour's doing, so it runs again alone.
+    # expects stands; any other one may be a neighbour's doing, so it runs again later.
     snapshots = {subject: load_snapshot(snapshot_path(root, plat, args.mode, subject))
-                 for subject in {subject_of(cid) for cid, _ in serial}}
+                 for subject in {subject_of(cid) for cid, _ in cases}}
     expected = {cid: snapshots[subject_of(cid)].get(cid, {}).get("status", "pass")
                 for cid, _ in serial}
     locks = {port: threading.Lock() for named in ports.values() for port in named}
     ctx["ports"] = {cid: [locks[port] for port in named] for cid, named in ports.items()}
+    # A baseline is written from programs of one case only, and a known failure needs its own.
+    groups = [] if args.alone or args.update or args.mode != "fast" else join_cases(
+        root, [c for c in cases if c[0] not in snapshots[subject_of(c[0])]], args.join_all)
+    disturbed = {}
     repeated, held = {}, {}
     # Batches bound the compiled binaries kept on disk while the lane drains.
     batch = 4 * max(1, args.jobs)
+    few = max(1, args.jobs // 3)
     results, done = {}, 0
 
     def record(cid, status, detail):
@@ -813,12 +934,12 @@ def cmd_run(args, root: Path) -> int:
 
     def record_shared(cid, result):
         (status, detail), built = result
-        if status in ("skipped", expected[cid]):
+        if status in ("skipped", "node_fail", expected[cid]):  # Node's failure says nothing of Perry.
             record(cid, status, detail)
         else:
             repeated[cid] = status, detail
         # A failed compile is repeated too: the machine may have run out of memory or time.
-        if cid in repeated and built and built[2][0] and len(held) < batch:
+        if cid in repeated and built and built[2][0] and len(held) < HELD_BUILDS:
             held[cid] = built
         elif built:
             shutil.rmtree(built[0], ignore_errors=True)
@@ -827,7 +948,7 @@ def cmd_run(args, root: Path) -> int:
     try:
         # Leaving the directory removes the builds a failed or interrupted run still holds.
         with scratch_dir() as scratch, \
-                CasePool(max_workers=args.jobs) as pool:
+                CasePool(max_workers=args.jobs) as pool, CasePool(max_workers=few) as quiet:
             ctx["scratch"] = scratch
             # Concurrent first compiles can rebuild the same feature-stripped runtime.
             # Warm it with a real case before the pool starts, keeping its verdict.
@@ -836,14 +957,20 @@ def cmd_run(args, root: Path) -> int:
                     record_shared(cid, run_shared(ctx, cid, path))
                 else:
                     record(cid, *run_apart(ctx, cid, path))
-            futures = {pool.submit(run_apart, ctx, cid, path): cid for cid, path in parallel
-                       if cid not in results}
-            for future in as_completed(futures):
-                record(futures[future], *future.result())
-            futures = {pool.submit(run_shared, ctx, cid, path): cid for cid, path in serial
-                       if cid not in results and cid not in repeated}
-            for future in as_completed(futures):
-                record_shared(futures[future], future.result())
+            joined = {cid for group in groups for cid, _ in group}
+            calls = {cid: (run_apart, cid, path) for cid, path in parallel}
+            calls.update((cid, (run_shared, cid, path)) for cid, path in serial)
+            single = deque(call for cid, call in calls.items()
+                           if cid not in joined and cid not in results and cid not in repeated)
+            for call, cid, result in run_all(ctx, groups, single, pool):
+                if call is run_shared:
+                    record_shared(cid, result)
+                elif call or result[0] in ("pass", "node_fail"):
+                    record(cid, *result)
+                else:
+                    disturbed[cid] = result
+                    # First: the case that made its joined program slow to compile is among these.
+                    single.appendleft(calls[cid])
             # Held builds go first, so they and a batch's new ones stay within one batch.
             serial = sorted((c for c in serial if c[0] not in results), key=lambda c: c[0] not in held)
             # A whole batch compiles before any of its cases runs, so a serial
@@ -853,11 +980,18 @@ def cmd_run(args, root: Path) -> int:
                 ahead = {cid: pool.submit(precompile, ctx, cid, path)
                          for cid, path in chunk if cid not in held}
                 wait(ahead.values())
-                for future in ahead.values():
-                    future.result()
+                builds = {cid: held.get(cid) or ahead[cid].result() for cid, _ in chunk}
+                # A few cases leave the machine quiet. One that fails there as it did in the crowd has
+                # its verdict; one that fails in another way runs with nothing beside it.
+                again = {cid: quiet.submit(run_apart, ctx, cid, path, builds[cid], few > 1)
+                         for cid, path in chunk}
+                wait(again.values())
                 for cid, path in chunk:
-                    built = held.get(cid) or ahead[cid].result()
-                    record(cid, *run_case(ctx, cid, path, built))
+                    result = again[cid].result()
+                    if few > 1 and result[0] not in ("node_fail", expected[cid]) and result != repeated[cid]:
+                        result = run_case(ctx, cid, path, builds[cid])
+                    shutil.rmtree(builds[cid][0], ignore_errors=True)
+                    record(cid, *result)
     finally:
         for proc in companions:
             proc.kill()
@@ -870,6 +1004,11 @@ def cmd_run(args, root: Path) -> int:
         for cid in crashes:
             print(f"  - {cid}", file=sys.stderr)
     counts = {s: sum(1 for v in results.values() if v == s) for s in STATUSES}
+    if groups:
+        rescued = [f"\n  - {cid}: {status} ({detail})" for cid, (status, detail) in sorted(disturbed.items())
+                   if results[cid] == "pass"]
+        print(f"\n{sum(map(len, groups))} cases ran in {len(groups)} joined programs, {len(disturbed)} of them "
+              f"ran again alone, {len(rescued)} of those passed only then" + "".join(rescued))
     if repeated:
         rescued = [f"\n  - {cid}: {status} beside other cases ({detail})"
                    for cid, (status, detail) in sorted(repeated.items())
@@ -917,6 +1056,10 @@ def main(argv=None, root: Path = ROOT) -> int:
     run_p.add_argument("--mode", type=lambda m: MODE_ALIASES.get(m, m), choices=MODES, default="fast",
                        help="web runs the generated WASIP1 host under Node; web-legacy runs the legacy HTML host")
     run_p.add_argument("--update", action="store_true")
+    joined = run_p.add_mutually_exclusive_group()
+    joined.add_argument("--join-all", action="store_true",
+                        help="join the cases of every folder, not only node-suite: a quick round, not a proof")
+    joined.add_argument("--alone", action="store_true", help="give every case a program of its own, as CI does")
     run_p.add_argument("--report", default=str(root / "tests/parity" / "reports" / "latest.json"))
     run_p.add_argument("--unpinned-oracle", action="store_true")
     acc_p = sub.add_parser("accept")

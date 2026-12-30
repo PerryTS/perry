@@ -603,7 +603,7 @@ fn oversized_block_sabotaged_bump_end_trips_the_first_region_assertion() {
 ///
 /// A name in `EXEMPT` that no longer touches either table also fails, so a
 /// removed function cannot leave a stale exemption behind (the shape
-/// `gc_root_dominance_allowlist.json` uses).
+/// `gc_root_dominance_check.py` uses).
 #[test]
 fn deferred_registration_flush_sites() {
     // Every exemption is a claim about why the deferral cannot be observed.

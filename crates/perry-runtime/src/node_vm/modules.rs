@@ -26,7 +26,10 @@ fn evaluate_source_module(module: *mut ObjectHeader) -> f64 {
     let context = scope.root_nanbox_f64(with_hmut(&module, |module| {
         get_field(module, FIELD_CONTEXT)
     }));
-    for (name, value) in with_hmut(&module, build_import_env) {
+    let imports = with_hmut(&module, build_import_env);
+    // A setter of the context runs between two of them.
+    let _held = crate::gc::PinnedValues::new(imports.values().copied());
+    for (name, value) in imports {
         set_object_field(context.get_nanbox_f64(), &name, value);
     }
     let executable = split_source_statements(&source)

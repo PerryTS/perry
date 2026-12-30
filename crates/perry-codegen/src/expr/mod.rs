@@ -2938,7 +2938,7 @@ pub(crate) fn element_shape_loop_fact_for_property_get<'f>(
     }
 }
 
-mod array_iteration;
+pub(crate) mod array_iteration;
 mod inline_cache_global;
 pub(crate) use array_iteration::{array_iteration_facts, array_program_facts};
 pub(crate) use inline_cache_global::{

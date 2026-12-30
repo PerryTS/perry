@@ -381,7 +381,7 @@
           "crates/perry-runtime/src/gc/policy/budgeted.rs": "ca7019f3fd3c28c6ac51a9fd7dba4589b33a684731a75d459d025aab062d3d42",
           "crates/perry-runtime/src/gc/policy/due_trigger.rs": "79346a341fd92fc490dcf00680fb82628e9434a37db492d225eea097fce6ccc3",
           "crates/perry-runtime/src/gc/policy/external_side.rs": "526f2f74b943b8847a43cd949fb1d86d2e86650e009464fa12d1085235909eb2",
-          "crates/perry-runtime/src/gc/policy/knobs.rs": "bfc8333d3978952aa3c13dbd9c2c6814895529550a33d5f8e1718277577e3997",
+          "crates/perry-runtime/src/gc/policy/knobs.rs": "3c9edc1d4c4391ceac1ee8c8b125c4b1dc6fa59fef94a6bc248447fcb42d576c",
           "crates/perry-runtime/src/gc/policy/major_pacing.rs": "93a6f82cee5b0cd5110a7b5c3fa8adf39d3c0aefdfa148dc88c4cd635b4da989",
           "crates/perry-runtime/src/gc/policy/malloc_trigger.rs": "79ee99449f943d4772a6de0d2ef32f52a6d09cb75b75f34d70dac5a3389329c6",
           "crates/perry-runtime/src/gc/policy/manual_collect.rs": "a7eddcf362ccc2f9b22d67629d4fc6b0c7549d631dc43ad35e20a326289ba963",
@@ -1588,7 +1588,7 @@
       "verdict": "weak_heap_change_cache",
       "why": "HeapChange invalidates the weak string cache before collection or string realloc and publish_intern_entry refuses new entries while the change is open. PrefixPages growth rehashes existing live entries by the new width. Both ordinary intern and concat lookups use intern_slot. SATB transitions clear weak names, and atom hits pass through the same publication guard. While the sweep after a marking cycle judges the atom table, an atom look-up passes over the names of dead cells, so none is published here.",
       "sources": {
-        "crates/perry-runtime/src/string/intern.rs": "dc8d64d9e6c5263dcc915fd5f134ce4d2db8c0a61831cad1084211e23a8b5e1b",
+        "crates/perry-runtime/src/string/intern.rs": "9c3e718e19a437096e969b425666568084a064bdf8ff3f2612992e10d30cb565",
         "crates/perry-runtime/src/gc/heap_generation.rs": "2bd196f702290bba0db7400650d53ec09594c8c26c3ecbe925757b42172a6534",
         "crates/perry-runtime/src/string/concat.rs": "a573f27c598431e2f4207c85402aa57b057203cbc300f0094c6d054c096c80a7",
         "crates/perry-runtime/src/gc/malloc.rs": "2e0881ad965ccb72d7631b35a295bb9548637094c8019ca7e779877649a068e6"

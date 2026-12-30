@@ -40,6 +40,7 @@ mod cycle_state;
 mod dead_owner_side_tables;
 mod debt_pacer;
 mod env_knob_parse;
+mod env_reads;
 mod error_own_props;
 mod fetch_handle_trace;
 mod filehandle_owner_fd;

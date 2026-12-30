@@ -27,7 +27,7 @@ THIS CHECK IS DESIGNED TO BE ABLE TO FAIL
 
 * A file gaining a raw `thread_local!` fails (the regression this exists for).
 * A file *losing* one also fails: a stale allowlist entry is an entry nobody
-  has to justify any more, and the `gc_root_dominance_allowlist.json` rule
+  has to justify any more, and the `gc_root_dominance_check.py` rule
   applies — an entry that matches nothing must be deleted, not left to rot.
 * `--self-test` runs both directions against synthetic trees, so the checker
   itself cannot quietly stop being able to say no.

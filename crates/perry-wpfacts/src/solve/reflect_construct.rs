@@ -102,6 +102,17 @@ impl Model {
             "Reflect.construct: prototype of the new target of an object the model holds as unknown",
         );
         self.sink_node(protos, r);
+        // The object is unknown, its prototype is not: it is the one the new
+        // target gives (10.1.14), so what a read finds on that chain (a
+        // built-in's `constructor`) is named beside the unknown value.
+        let made = self.node_l("reflect-new-target-object");
+        self.nodes[made as usize].frame = run;
+        let inst = crate::builtins::native_new_instance(self, call);
+        self.add_tok(made, inst);
+        let objects = self.new_target_proto(call, new_target);
+        self.cons(made, Cons::ProtoFrom { src: objects });
+        let ret = self.calls[call as usize].ret;
+        self.edge(made, ret);
     }
 
     pub(crate) fn reflect_construct(&mut self, call: CallId, target: Tok, new_target: Tok) {

@@ -4743,9 +4743,7 @@ entry.0:
 #
 # Everything above this line reads the SHADOW-STACK lowering. Since #7370 that
 # is not the lowering that ships on any target whose frames the runtime can
-# walk, and `gc_root_dominance_corpus.sh` says so in a paragraph that ends
-# "teaching the checker to read relocation bundles is a separate change". This
-# is that change (#7663).
+# walk. This mode reads the relocation bundles of the native one (#7663).
 #
 # ## What replaces the bind
 #
@@ -8218,8 +8216,8 @@ def main():
                     help="check the NATIVE (RS4GC) root lowering instead: "
                          "report every register naming a GC object that is USED "
                          "below a `gc.statepoint` without being the relocated "
-                         "value (#7663). Needs a corpus emitted with "
-                         "`gc_root_dominance_corpus.sh --lowering native`; the "
+                         "value (#7663). Needs IR after the RS4GC "
+                         "rewrite; the "
                          "shadow corpus has no statepoints and is refused.")
     ap.add_argument("--min-statepoints", type=int, default=1, metavar="N",
                     help="with --statepoints, fail unless at least N safepoints "
@@ -8415,8 +8413,8 @@ def main():
         if n_sp < ns.min_statepoints:
             print(f"error: {n_sp} gc.statepoint(s) in the corpus, need at least "
                   f"{ns.min_statepoints}. Either this is the SHADOW corpus "
-                  "(regenerate with `gc_root_dominance_corpus.sh --lowering "
-                  "native`), or the RS4GC rewrite did not run. A clean verdict "
+                  "(take the IR of the native lowering), "
+                  "or the RS4GC rewrite did not run. A clean verdict "
                   "over zero safepoints is a statement about nothing.",
                   file=sys.stderr)
             return 2

@@ -311,7 +311,7 @@ def check_per_module(per_file):
 
     All three directions are closed, and the third is the one that makes the
     list shrink rather than drift: an entry that no longer matches anything is
-    a FAILURE, exactly as in `gc_root_dominance_allowlist.json`. Without it a
+    a FAILURE, exactly as in `gc_root_dominance_check.py`. Without it a
     cleaned module keeps its line forever and quietly re-permits the debt the
     next time someone edits that file.
     """

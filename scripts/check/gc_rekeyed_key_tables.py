@@ -42,7 +42,7 @@ WHAT IT DOES
 3. **Require a written verdict** for every site and every listed table, in
    `scripts/check/baselines/gc_rekeyed_key_tables.json`. A new site with no entry fails; an
    entry that matches no site fails (a stale exemption is how these gates rot —
-   same rule as `scripts/gc/gc_root_dominance_allowlist.json` and
+   same rule as `scripts/gc/gc_root_dominance_check.py` and
    `scripts/check/baselines/gc_runtime_root_holders.json`).
 
 4. **Check the tables that have no such call.** Native targets move nothing, so

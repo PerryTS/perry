@@ -132,6 +132,9 @@ fn lists_die_in_any_order() {
 fn a_landing_pad_unlinks_the_lists_a_throw_abandoned() {
     use crate::exception::wasm::{js_wasm_eh_checkpoint_save, js_wasm_eh_pad_enter};
     let _lock = crate::gc::global_side_table_test_lock();
+    // The lock keeps the thread bare, and the scanner that visits the lists is
+    // registered at its start.
+    crate::gc::initialize_runtime_fixture();
     crate::pheap::scan::test_blind_scan();
     let base = linked();
     let mut at = Vec::new();

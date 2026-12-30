@@ -71,9 +71,11 @@ unknown call counts as collecting.
 No target the compiler emits code for today has shadow frames, so CI runs its
 self-tests only.
 
+`ir-corpus/` holds the `.ll` files of `perry compile --trace llvm`, which writes
+them to `.perry-trace/llvm/`.
+
 ```bash
-python3 scripts/gc/gc_root_dominance_check.py ir-corpus --moving-only \
-  --allowlist scripts/gc/gc_root_dominance_allowlist.json -v
+python3 scripts/gc/gc_root_dominance_check.py ir-corpus --moving-only -v
 ```
 
 | mode | finds |
@@ -105,22 +107,8 @@ grep -ho 'call [^@]*@js_[A-Za-z0-9_.$]*(' ir-corpus/*.ll \
 sets against the runtime's symbols. Nothing checks for a helper that none of
 them can name.
 
-### The corpora and the CI gate
+### Accepted findings
 
-A hand-written program uses few of the shapes that hold rooting hazards, so the
-checker runs over two corpora:
-
-- `scripts/gc/gc_root_dominance_corpus.sh`: programs under
-  `tests/fixtures/programs/` chosen for their lowerings;
-- `scripts/gc/gc_root_dominance_dep_corpus.sh`: a real npm dependency (`zod`),
-  entered through `tests/fixtures/programs/gc-dep-corpus/main.ts`.
-
-The `gc-root-dominance` job of `.github/workflows/gc.yml` runs both. On a pull
-request it runs only with the `run-extended-tests` label. It asserts floors on
-the number of files, functions and root stores, so an empty corpus fails, and
-`--seeded-violations` plants collection points in the real IR that must all be
-reported.
-
-Known violations are listed one by one in
-`scripts/gc/gc_root_dominance_allowlist.json`. An entry that matches nothing
-fails, an entry suppresses at most its `count`, and an unlisted violation fails.
+`--allowlist FILE` takes a JSON list of known violations. An entry that matches
+nothing fails, an entry suppresses at most its `count`, and an unlisted
+violation fails.

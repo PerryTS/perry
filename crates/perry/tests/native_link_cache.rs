@@ -279,6 +279,104 @@ fn a_runtime_archive_changed_in_place_is_noticed() {
     );
 }
 
+/// Compile `main.ts` with nothing kept between builds but what is in `libs`.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn compile_with_libs(project: &std::path::Path, flags: &[&str], no_cache: &str) -> (bool, String) {
+    let out = Command::new(perry_bin())
+        .current_dir(project)
+        .args(["compile", "main.ts", "-o", "app"])
+        .args(flags)
+        .env("PERRY_LIB_CACHE_DIR", project.join("libs"))
+        .env("PERRY_NO_AUTO_OPTIMIZE", "1")
+        .env("PERRY_DISABLE_BUILD_CACHE", "1")
+        .env("PERRY_NO_LINK_CACHE", "1")
+        .env("PERRY_NO_CACHE", no_cache)
+        .output()
+        .expect("run perry compile");
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    (out.status.success(), stderr)
+}
+
+/// `body` as perry writes it: after its digest.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn write_store(store: &std::path::Path, body: &str) {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(body);
+    let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    fs::write(store, format!("{digest}\n{body}")).unwrap();
+}
+
+/// The link takes the symbols and property names of the archives from an
+/// earlier run, and neither takes nor keeps them without a cache.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_compile_without_a_cache_takes_no_kept_archive_answer() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let project = dir.path();
+    fs::write(project.join("main.ts"), "console.log(42);\n").unwrap();
+    let store = project.join("libs/archive-answers");
+    let compile = |flags: &[&str], no_cache: &str| {
+        let (built, stderr) = compile_with_libs(project, flags, no_cache);
+        assert!(built, "{stderr}");
+        stderr.contains("__export_forged")
+    };
+    assert!(!compile(&["--no-cache"], "0") && !compile(&[], "1"));
+    assert!(!store.exists());
+    assert!(!compile(&[], "0"));
+
+    // Whole answers that say an archive needs one more export.
+    let answers = || {
+        fs::read_dir(&store)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+    };
+    let named = |path: &PathBuf, name: &str| {
+        let text = fs::read_to_string(path).unwrap();
+        text.lines()
+            .nth(1)
+            .unwrap()
+            .starts_with(&format!("[\"{name}\""))
+    };
+    assert!(answers().any(|path| named(&path, "atoms")));
+    for path in answers().filter(|path| named(path, "symbols")) {
+        let text = fs::read_to_string(&path).unwrap();
+        let body = text.split_once('\n').unwrap().1;
+        let wrong = body.replace("\"undefined\":[", "\"undefined\":[\"__export_forged\",");
+        let wrong = wrong.replace(",]", "]");
+        assert_ne!(wrong, body);
+        write_store(&path, &wrong);
+    }
+    assert!(compile(&[], "0"));
+    assert!(!compile(&["--no-cache"], "0") && !compile(&[], "1"));
+}
+
+/// What an earlier run kept about the archives counts, and not without a cache.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_compile_without_a_cache_takes_no_kept_archive_digest() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let project = dir.path();
+    fs::write(project.join("main.ts"), "console.log(42);\n").unwrap();
+    let compile = |flags: &[&str], no_cache: &str| compile_with_libs(project, flags, no_cache);
+    let (built, stderr) = compile(&[], "0");
+    assert!(built, "{stderr}");
+
+    // A whole store that says the archive is of another perry.
+    let store = project.join("libs/archive-digests");
+    let text = fs::read_to_string(&store).expect("the digests of the first compile");
+    let body = text.split_once('\n').unwrap().1;
+    let wrong = body.replace("version=", "version=0.0.0-");
+    assert_ne!(wrong, body);
+    write_store(&store, &wrong);
+
+    let (built, stderr) = compile(&[], "0");
+    assert!(!built && stderr.contains("0.0.0-"), "{stderr}");
+    let (built, stderr) = compile(&["--no-cache"], "0");
+    assert!(built, "{stderr}");
+    let (built, stderr) = compile(&[], "1");
+    assert!(built, "{stderr}");
+}
+
 #[test]
 fn segment_view_switch_misses_build_and_object_caches() {
     let dir = tempfile::tempdir().expect("tempdir");

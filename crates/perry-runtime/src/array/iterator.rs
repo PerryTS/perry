@@ -1069,9 +1069,7 @@ fn spread_values_into(
     // not preempt the walk below for that case: `js_get_iterator`'s patched
     // branch reads the PROTOTYPE only, and would throw "not iterable" for an
     // array carrying its own method once the prototype slot has been deleted.
-    if crate::array::js_array_is_array(value.get_nanbox_f64()).to_bits() == crate::value::TAG_TRUE
-        && crate::array::array_iteration_facts() != 0
-    {
+    if crate::array::js_array_is_array(value.get_nanbox_f64()).to_bits() == crate::value::TAG_TRUE {
         let array = crate::array::clean_arr_ptr(
             js_nanbox_get_pointer(value.get_nanbox_f64()) as *const ArrayHeader
         );

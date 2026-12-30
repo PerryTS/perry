@@ -15,14 +15,21 @@ What it reports, one row per function, value and kind:
   after      a local that is used after a collecting call without a root
   passed     an unrooted value given to a function that uses that parameter
              after a collecting call and does not root it itself
-  container  a Vec/VecDeque/Box list of references alive across such a call
+  container  a list of references (Vec, Box, map, their slices, iterators, cells
+             and the structs around them) alive across such a call
+  inside     such a list handed to library code together with a closure that
+             collects: `values.iter().map(style).collect()`
+  struct     a tuple, Option or struct with a reference in it, used after such a call
+  address    an integer another function takes for the address of a cell
+Rust-heap memory is not scanned on any target, so container and inside are the
+rows that count for native programs too.
 A parameter is its caller's duty (compiled callers store the operands of
 runtime calls): it is followed up to the function that made the value.
 
 Tracked are f64, JSValue, pointers to `*Header` types, and integers cast from
 one of them. A number held in an f64 is left out only where every definition is
-arithmetic. The answer is therefore a list of candidates, and it is not a proof
-where a reference is stored in a struct field or arrives as a bare integer.
+arithmetic. The answer is therefore a list of candidates. A list or a struct of bare
+integers is not seen.
 
 A call collects if it can reach a declared poll or compiled code. A direct call
 runs the body its path names; a method is found by the type and trait of its
@@ -49,6 +56,7 @@ Red controls: `--self-test`; and `--sabotage nohandles` forgets every root (of
 the first tree only), so its count must be far above the plain one.
 """
 import argparse
+import functools
 import re
 import sys
 import tempfile
@@ -71,17 +79,26 @@ READS = re.compile(r"(get_(nanbox|raw)\w*|into_nanbox_f64|across_\w+|with_(mut|c
 OWNERS = re.compile(r"\b(Held(?:Values|ValuesIter|List|Buffer)|Pinned(?:Values?)?|Rooted[A-Z]\w*|StackRoots)\b")
 CONVERT = re.compile(r"(to_bits|from_bits|js_nanbox_\w+|from_f64|as_f64|as_pointer|extract_pointer|js_nanbox_get_\w+)$")
 REFERENCE = re.compile(r"^(f64|(?:[\w:]+::)?JSValue|\*(?:mut|const) (?:[\w:]+::)?\w*Header)$")
-CONTAINER = re.compile(r"\b(?:Vec|VecDeque|Box)<\[?\(?(?:\w+, )?(?:f64|(?:[\w:]+::)?JSValue|\*(?:mut|const) (?:[\w:]+::)?\w*Header)\b")
+# Library types that keep their elements in Rust-heap memory, or walk over such memory.
+LISTS = re.compile(
+    r"^(Vec|VecDeque|Box|Rc|Arc|(Hash|BTree|Index)(Map|Set)|(Fx|A)Hash(Map|Set)|BinaryHeap|SmallVec"
+    r"|(Into|Raw)?Iter(Mut)?|Drain|(R?Chunks|Windows)(Exact)?(Mut)?|Keys|Into(Keys|Values)|Values(Mut)?)$"
+)
+# Statics have a root scanner (check: gc_runtime_root_holders), and what lies in a cell of the collector is marked with it.
+SCANNED = re.compile(r"\b(LocalKey|HotKey|\w*Header|PhantomData)\b")
+# A view of all of a list: a root of the one is a root of the other.
+WHOLE = re.compile(r"^(deref|deref_mut|as_slice|as_mut_slice|as_ptr|as_mut_ptr|as_ref|as_mut|borrow|borrow_mut|into_boxed_slice|into_vec|into_iter|iter)$")
 WORD = re.compile(r"^(u64|i64|usize|isize|\*(mut|const) (u8|\(\)))$")
 LOCAL = re.compile(r"_\d+")
 CLOSURE = re.compile(r"\{closure@([^{}]*)\}")
-ITEM = re.compile(r"\{([\w:]+(?:::<[^{}]*>)?)\}")
+ITEM = re.compile(r"\{([\w:]+(?:::<[^{}]*>)?(?:::\w+)*)\}")
 FN_POINTER = re.compile(r"^(?:for<[^>]*> )?(?:unsafe )?(?:extern \"[\w-]+\" )?fn\(")
 RUNTIME_ONLY = re.compile(r"\b(?:bool|usize|u8|i8)\b|\*(?:mut|const) (?!ClosureHeader|f64)\w*Header\b")
 GENERIC = re.compile(r"\b(?:[A-Z][A-Z0-9]*|Self)\b(?!::)|\bimpl ")
 FN_CALL = re.compile(r"^<(.*) as (?:std::ops::)?Fn(?:Mut|Once)?<.*>>::call(?:_mut|_once)?$")
 COERCED = re.compile(r"= (.*) as (.*) \(PointerCoercion\((ReifyFnPointer|ClosureFnPointer|Unsize)")
 OUTSIDE = re.compile(r"^<?(?:std|core|alloc|perry_abi|serde_json)::")
+STATIC_KEY = re.compile(r", (?:\w+::)*[A-Z][A-Z0-9_]{2,}>$")
 IMPL_AT = re.compile(r"<impl at ([^<>]*?):(\d+):(\d+): \d+:\d+>")
 
 
@@ -89,6 +106,9 @@ class Fn:
     def __init__(self, name, params, order):
         self.name, self.params, self.order = name, params, order
         self.types, self.blocks = dict(params), []
+
+    def types_of_params(self):
+        return [self.types[p] for p in self.order]
 
 
 def strip_generics(path):
@@ -121,6 +141,18 @@ def angle(text, at):
     return len(text)
 
 
+def without_impls(path):
+    """`m::<impl T<u8, KEY>>::f` names a method of `T<u8, KEY>`, where KEY is the type of a thread-local's static:
+    nothing generic, unlike `f::<impl Fn()>`."""
+    out, at = [], 0
+    for m in re.finditer(r"(?:^|(?<=[a-z0-9_]::))<impl ", path):
+        end = angle(path, m.start())
+        if m.start() >= at and re.match(r">::\w", path[end:]):
+            out.append(path[at : m.start()] + "<" + STATIC_KEY.sub(">", path[m.end() : end]))
+            at = end
+    return "".join(out) + path[at:]
+
+
 def base(text):
     """The bare name of a type: `&mut a::B<'_, C>` is `B`."""
     text = re.sub(r"^(?:&(?:'\w+ )?(?:mut )?|\*(?:mut|const) |dyn )+", "", text.strip())
@@ -151,6 +183,16 @@ class Impls:
     def __init__(self, src):
         self.src, self.files, self.seen = src, {}, {}
 
+    @functools.cached_property
+    def constants(self):
+        """The names that are only ever constant parameters (`<const SLOT: usize>`), never types."""
+        values, types = set(), set()
+        for path in Path(self.src).glob("**/src/**/*.rs"):
+            text = path.read_text(errors="replace")
+            values |= set(re.findall(r"[<,]\s*const (\w+):", text))
+            types |= set(re.findall(r"\b(?:fn \w+|impl|struct \w+|enum \w+|trait \w+)<(?:[^<>()]*,)?\s*([A-Z][A-Z0-9]*)\s*[:,>]", text))
+        return values - types
+
     def at(self, name):
         m = IMPL_AT.search(name)
         if not m:
@@ -179,6 +221,78 @@ class Impls:
             if m := re.search(r"\b(?:struct|enum|union) (\w+)", t):
                 return (m[1], derive[0]) if derive else None
         return None
+
+
+class Shapes:
+    """What a type holds: "list" for references in Rust-heap memory, "struct" for some in the value itself."""
+
+    def __init__(self, src):
+        self.fields, self.known = defaultdict(list), {}
+        for path in sorted(Path(src).glob("**/src/**/*.rs")) if Path(src) != Path(".") or Path("crates").is_dir() else ():
+            text = path.read_text(errors="replace")
+            for m in re.finditer(r"^[ ]*(?:pub(?:\([^)]*\))? )?(struct|enum) (\w+)(?:<[^{;(]*?>)?\s*(?:where[^{]*)?([{(])", text, re.M):
+                self.fields[m[2]].append(self.body(text, m.end() - 1, m[1] == "enum"))
+
+    @staticmethod
+    def body(text, at, enum):
+        depth, end = 0, at
+        for end in range(at, len(text)):
+            depth += {"{": 1, "(": 1, "}": -1, ")": -1}.get(text[end], 0)
+            if not depth:
+                break
+        inner = re.sub(r"//[^\n]*|#\[[^\]]*\]|/\*.*?\*/", "", text[at + 1 : end], flags=re.S)
+        out = []
+        for part in split_args(inner):
+            if enum:
+                m = re.search(r"[({](.*)[)}]\s*$", part, re.S)
+                out += [re.sub(r"^\s*\w+:(?!:)", "", f).strip() for f in split_args(m[1])] if m else []
+            else:
+                out.append(re.sub(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:\w+:(?!:))?", "", part).strip())
+        return [" ".join(f.split()) for f in out]
+
+    def of(self, t):
+        """None, "value", "struct" or "list"."""
+        t = re.sub(r"\s+", " ", t.strip())
+        if t not in self.known:
+            self.known[t] = None  # a type inside itself adds nothing
+            self.known[t] = self.look(t)
+        return self.known[t]
+
+    def look(self, t):
+        if REFERENCE.match(t):
+            return "value"
+        if m := re.match(r"\*(?:const|mut) (.*)$", t):
+            return "list" if re.search(r"(^|::)Vec<|^\*|^\(|^\[|^(f64|(?:[\w:]+::)?JSValue)$", m[1]) and self.of(m[1]) else None
+        if t.startswith("&"):
+            inner = self.of(re.sub(r"^&(?:'\w+ )?(?:mut )?", "", t))
+            return inner if inner != "value" else None
+        if t.startswith(("fn(", "dyn ", "impl ", "{", "unsafe ", "extern ", "for<")) or OWNERS.search(t.split("<")[0]) or SCANNED.search(t.split("<")[0]):
+            return None
+        if t.startswith("["):
+            inner = split_args(t[1:-1].replace(";", ","))[0]
+            return ("struct" if re.search(r"; [^;\]]*\]$", t) else "list") if self.of(inner) else None
+        if t.startswith("("):
+            return self.most(self.of(a) for a in split_args(t[1:-1]))
+        m = re.match(r"([\w:]+?)(?:::)?(?:<(.*)>)?$", t)
+        if not m:
+            return None
+        if m[1].startswith("perry_parser::"):  # a syntax tree has numbers, no values
+            return None
+        name, args = last(m[1]), [a for a in split_args(m[2] or "") if not a.startswith("'")]
+        if name in ("Box", "Rc", "Arc") and args and args[0].startswith("dyn "):
+            return None
+        inside = [self.of(a) for a in args]
+        if LISTS.match(name) and "array::" not in m[1]:
+            return "list" if any(inside) else None
+        # Only a name one struct has: two of them would lend each other their fields.
+        if not OUTSIDE.match(m[1]) and len(own := self.fields.get(name, ())) == 1:
+            inside += [self.of(f) for f in own[0]]
+        return self.most(inside)
+
+    @staticmethod
+    def most(kinds):
+        kinds = set(kinds)
+        return "list" if "list" in kinds else "struct" if kinds & {"value", "struct"} else None
 
 
 def split_args(text):
@@ -267,7 +381,7 @@ LIBRARY = -1
 class Program:
     def __init__(self, fns, alloc=False, sabotage=False, taken=(), src=Path(".")):
         self.fns, self.sabotage = fns, sabotage
-        self.impls = Impls(src)
+        self.impls, self.shapes = Impls(src), Shapes(src)
         self.by_key, self.by_path, self.closures = defaultdict(list), defaultdict(list), {}
         self.methods, self.by_trait = defaultdict(list), defaultdict(list)
         self.unplaced = defaultdict(list)
@@ -299,6 +413,31 @@ class Program:
         self.hand_out()
         self.solve_collecting()
         self.need = defaultdict(set)
+        self.take_addresses()
+
+    def take_addresses(self):
+        """`addresses`: the integer parameters a function takes for the address of a cell, by itself or in a callee."""
+        self.addresses, callers, work = defaultdict(set), defaultdict(set), set()
+        for i, f in enumerate(self.fns):
+            for call in (c for b in self.calls[i] for c in b if c):
+                if any(WORD.match(f.types.get(l[0], "")) for a in call.args if (l := LOCAL.search(a))):
+                    for k in self.callees(i, call):
+                        callers[k].add(i)
+            if any(WORD.match(t) for t in f.types.values()):
+                work.add(i)
+        while work:
+            again = set()
+            for i in work:
+                f = self.fns[i]
+                mine = {k for k, p in enumerate(f.order) if WORD.match(f.types[p])}
+                if not mine - self.addresses[i]:
+                    continue
+                refs = self.prepare(i)[0]
+                found = {k for k in mine if f.order[k] in refs}
+                if not found <= self.addresses[i]:
+                    self.addresses[i] |= found
+                    again |= callers[i]
+            work = again
 
     def value(self, text):
         """The body a callable value or type runs, LIBRARY for another crate's, None where it is unknown."""
@@ -453,11 +592,12 @@ class Program:
         return self.objects
 
     def given(self, i, call):
-        """(bodies, open, unknown): the callables a direct call hands over; open if one is generic here."""
+        """(bodies, open, unknown): the callables a direct call hands over, LIBRARY for another crate's; open if one is
+        generic here."""
         types = [self.fns[i].types.get(l[0], "") if (l := LOCAL.search(a)) else a for a in call.args]
         text = " ".join([call.path] + types)
         bodies = {self.closures[c] for c in CLOSURE.findall(text) if c in self.closures}
-        bodies |= {v for m in ITEM.findall(text) if (v := self.value("{" + m + "}")) not in (None, LIBRARY)}
+        bodies |= {v for m in ITEM.findall(text) if (v := self.value("{" + m + "}")) is not None}
         unknown = False
         for t in types:
             t = re.sub(r"^(?:&(?:'\w+ )?(?:mut )?)+", "", t)
@@ -465,8 +605,8 @@ class Program:
             if FN_POINTER.match(t) and 'extern "' not in t:
                 more = self.pointer(plain(t))
                 unknown |= not more or None in more
-                bodies |= more - {None, LIBRARY}
-        return bodies, bool(GENERIC.search(call.path) or any(GENERIC.search(t) for t in types)), unknown
+                bodies |= more - {None}
+        return bodies, bool(GENERIC.search(without_impls(call.path)) or any(GENERIC.search(STATIC_KEY.sub(">", t)) for t in types)), unknown
 
     def look(self, i, call):
         """(bodies, given, open, unknown) of any call: what it runs, what that may run in turn."""
@@ -483,7 +623,7 @@ class Program:
                 given, open_, unknown = self.given(i, call)
                 if not bodies:
                     # Library code runs what it is handed.
-                    bodies, given = given, set()
+                    bodies, given = given - {LIBRARY}, set()
                     unknown |= call.key.startswith("js_")  # a body of another crate
                     self.stats["library"] += 1
                 else:
@@ -548,6 +688,8 @@ class Program:
             return False, False
         if self.seed(call.key):
             return True, False
+        # A caller's F arrives in a parameter. Without one, the generics here are types of data.
+        open_ = open_ and self.takes_callable(i)
         if FN_CALL.match(call.path) and open_:
             return False, True
         own = False
@@ -568,6 +710,14 @@ class Program:
                     own |= v in self.runs
         return unknown, own
 
+    def takes_callable(self, i):
+        """Can function `i` be handed a callable of its caller: is a type parameter in the type of a parameter?"""
+        f = self.fns[i]
+        return "{closure#" in f.name or any(
+            "impl " in t or any(n not in self.impls.constants for n in re.findall(r"\b(?:[A-Z][A-Z0-9]*|Self)\b(?!::)", t))
+            for t in f.types_of_params()
+        )
+
     def collects(self, i, call):
         """Can `call` collect, for any of the callers of function `i`?"""
         hot, own = self.effect(i, call)
@@ -579,6 +729,7 @@ class Program:
     def prepare(self, i):
         """Tracked locals of function `i`, joined with their copies and casts."""
         f, parent = self.fns[i], {}
+        up = defaultdict(set)  # the lists a view or an iterator was taken from
 
         def find(x):
             while parent.setdefault(x, x) != x:
@@ -606,18 +757,62 @@ class Program:
         for l, t in f.types.items():
             if REFERENCE.match(t) and not (t == "f64" and defs[l] and set(defs[l]) == {"number"}):
                 refs[l] = "value"
-            elif CONTAINER.search(t) and not OWNERS.search(t) and not t.startswith("&"):
-                refs[l] = "container"
+            elif t != "f64" and (kind := self.shapes.of(t)):
+                refs[l] = "container" if kind == "list" else "struct"
+        for block in self.calls[i]:
+            for call in (c for c in block if c):
+                taken = [set(self.addresses[k]) for k in self.callees(i, call) if self.addresses.get(k)]
+                for k in set().union(*taken) if taken else ():
+                    if k < len(call.args) and (l := LOCAL.search(call.args[k])) and l[0] not in refs:
+                        if WORD.match(f.types.get(l[0], "")):
+                            refs[l[0]] = "address"
         grew = True
         while grew:
             grew = False
             for d, s in made:
                 for a, b in ((d, s), (s, d)):
-                    if refs.get(b) == "value" and a not in refs and WORD.match(f.types.get(a, "")):
-                        refs[a], grew = "value", True
+                    if refs.get(b) in ("value", "address") and a not in refs and WORD.match(f.types.get(a, "")):
+                        refs[a], grew = refs[b], True
         for d, s in made:
             if d in refs and s in refs:
                 parent[find(d)] = find(s)
+        lists = lambda text: [l for l in dict.fromkeys(LOCAL.findall(text)) if refs.get(l) in ("container", "struct")]
+        for b, block in enumerate(f.blocks):
+            for s, text in enumerate(block):
+                call, m = self.calls[i][b][s], re.match(r"(_\d+) = (.*)$", text)
+                dest = call.dest if call else m and m[1]
+                if refs.get(dest) not in ("container", "struct"):
+                    # A closure or a struct made around a list.
+                    if not call and m and dest not in refs and re.search(r"[{(]", m[2]) and (got := lists(m[2])):
+                        if any(refs[l] == "container" for l in got) and (CLOSURE.match(m[2]) or CLOSURE.match(f.types.get(dest, ""))):
+                            refs[dest] = "container"
+                            up[dest] |= set(got)
+                    continue
+                if call:
+                    if self.resolve(i, call) and not call.indirect:
+                        continue
+                    got = lists(" ".join(call.args))
+                    if WHOLE.match(call.key) and len(got) == 1 and refs[got[0]] == refs[dest] == "container":
+                        parent[find(dest)] = find(got[0])
+                    else:
+                        up[dest] |= set(got)
+                elif re.match(r"&(?:mut |raw (?:const|mut) )?(?:_\d+|\(\*_\d+\))$", m[2]) and (got := lists(m[2])) and refs[got[0]] == refs[dest]:
+                    parent[find(dest)] = find(got[0])
+                else:
+                    up[dest] |= set(lists(m[2]))
+        self.above = {}
+        for l in up:
+            seen, work = set(), [l]
+            while work:
+                for n in up.get(work.pop(), ()):
+                    if n not in seen:
+                        seen.add(n)
+                        work.append(n)
+            self.above[l] = {find(n) for n in seen}
+            # A list that is a view of an array in this frame.
+            ends = [n for n in seen if not up.get(n)]
+            if refs[l] == "container" and ends and all(refs[n] == "struct" for n in ends):
+                refs[l] = "struct"
         return refs, find
 
     def analyze(self, i, report):
@@ -627,6 +822,7 @@ class Program:
         refs, find = self.prepare(i)
         if not refs:
             return
+        above = self.above
         succ = [[s for s in successors(b) if s < len(f.blocks)] for b in f.blocks]
 
         def uses(b, s):
@@ -694,14 +890,22 @@ class Program:
                 call = calls[b][s]
                 if call and self.collects(i, call):
                     rooted = {c for c, _ in facts}
+                    free = lambda l: find(l) not in rooted and not above.get(l, set()) & rooted
+                    # What a view was taken from is the parameter's caller's duty as the view itself is.
+                    root = lambda l: next((r for r in sorted(above.get(l, ())) if r in params), find(l))
                     for l in after[s] - {call.dest}:
-                        if find(l) not in rooted:
-                            report(i, l, find(l), params, "container" if refs[l] == "container" else "after", call)
+                        if free(l):
+                            report(i, l, root(l), params, "after" if refs[l] == "value" else refs[l], call)
+                    if not call.indirect and any(k != LIBRARY for k in self.callees(i, call)) and not self.resolve(i, call):
+                        for l in LOCAL.findall(" ".join(call.args)):
+                            if refs.get(l) == "container" and free(l):
+                                report(i, l, root(l), params, "inside", call)
                     for callee in self.callees(i, call):
                         for k in self.need[callee]:
                             for l in LOCAL.findall(call.args[k]) if k < len(call.args) else ():
-                                if l in refs and find(l) not in rooted:
-                                    report(i, l, find(l), params, "passed", call)
+                                if l in refs and free(l):
+                                    kind = {"value": "passed", "container": "container"}.get(refs[l], refs[l])
+                                    report(i, l, root(l), params, kind, call)
                 facts = step(b, s, facts)
 
     def run(self):
@@ -938,6 +1142,22 @@ fn with(_1: F) -> () {
         return;
     }
 }
+fn m::<impl at src/a.rs:5:1: 5:9>::keep(_1: F) -> () {
+    bb0: {
+        _0 = with::<F>(move _1) -> [return: bb1, unwind unreachable];
+    }
+    bb1: {
+        return;
+    }
+}
+fn m::<impl at src/a.rs:5:1: 5:9>::hold(_1: &Slot<T, S>, _2: F) -> () {
+    bb0: {
+        _0 = with::<F>(move _2) -> [return: bb1, unwind unreachable];
+    }
+    bb1: {
+        return;
+    }
+}
 fn user() -> f64 {
     let _1: {closure@src/a.rs:2:1: 2:2};
     bb0: {
@@ -972,6 +1192,12 @@ AROUNDS = [
     ("quiet_c_pointer", 'extern "C" fn(usize) -> bool', "copy _2(const 1_usize)"),
     ("quiet_generic", "u8", "with::<{closure@src/a.rs:1:1: 1:2}>(const ZeroSized: {closure@src/a.rs:1:1: 1:2})"),
     ("loud_generic", "u8", "with::<{closure@src/a.rs:2:1: 2:2}>(const ZeroSized: {closure@src/a.rs:2:1: 2:2})"),
+    ("quiet_impl", "u8", "m::<impl Slot<u8>>::keep::<{closure@src/a.rs:1:1: 1:2}>(const ZeroSized: {closure@src/a.rs:1:1: 1:2})"),
+    ("loud_impl", "u8", "m::<impl Slot<u8>>::keep::<{closure@src/a.rs:2:1: 2:2}>(const ZeroSized: {closure@src/a.rs:2:1: 2:2})"),
+    ("quiet_static", "u8", "m::<impl Slot<u8, KEY>>::keep::<{closure@src/a.rs:1:1: 1:2}>(const ZeroSized: {closure@src/a.rs:1:1: 1:2})"),
+    ("quiet_static_self", "&m::Slot<u8, m::KEY>", "m::<impl Slot<u8, KEY>>::hold::<{closure@src/a.rs:1:1: 1:2}>(copy _2, const ZeroSized: {closure@src/a.rs:1:1: 1:2})"),
+    ("quiet_item", "u8", "with::<fn(&Cell<u8>) -> u8 {std::cell::Cell::<u8>::get}>(std::cell::Cell::<u8>::get)"),
+    ("loud_nothing_handed", "u8", "with::<u8>(copy _2)"),
     ("quiet_object", "&dyn std::ops::Fn(u8)", "<dyn std::ops::Fn(u8) as std::ops::Fn<(u8,)>>::call(copy _2, const (1_u8,))"),
     ("quiet_method", "&Calm", "m::Calm::go(copy _2)"),
     ("loud_method", "&Wild", "m::Wild::go(copy _2)"),
@@ -983,6 +1209,88 @@ AROUNDS = [
     ("quiet_library", "&Vec<u8>", "Vec::<u8>::go(copy _2)"),
     ("loud_trait", "&Wild", "<Wild as Go>::go(copy _2)"),
     ("quiet_trait", "&Calm", "<Calm as Go>::go(copy _2)"),
+]
+
+
+# Lists and structs of references. Each `find_*` is a row of the kind after it; the `calm_*` are none.
+HELD = """
+fn NAME(_1: *const ArrayHeader) -> usize {
+    let _2: TYPE;
+    let _3: VIEW;
+    let _4: f64;
+    let _5: RuntimeHandleScope;
+    let _6: &RuntimeHandleScope;
+    bb0: {
+        _2 = fill(copy _1) -> [return: bb1, unwind unreachable];
+    }
+    bb1: {
+        _6 = &_5;
+        TAKE;
+    }
+    bb2: {
+        ROOT;
+    }
+    bb3: {
+        CALL;
+    }
+    bb4: {
+        _0 = consume(copy _3) -> [return: bb5, unwind unreachable];
+    }
+    bb5: {
+        return;
+    }
+}
+fn address(_1: usize) -> usize {
+    let _2: *const ArrayHeader;
+    bb0: {
+        _2 = copy _1 as *const ArrayHeader (PointerWithExposedProvenance);
+        _0 = length(copy _2) -> [return: bb1, unwind unreachable];
+    }
+    bb1: {
+        return;
+    }
+}
+"""
+GOTO, NEXT = "goto -> bb{}", " -> [return: bb{}, unwind unreachable]"
+RUNS = "_4 = js_closure_call0(copy _1)" + NEXT.format(4)
+HELDS = [  # name, type, type of the view, how it is taken, root, call, kind of the row
+    ("find_pairs", "Vec<(f64, f64)>", "&[(f64, f64)]", "_3 = <Vec<(f64, f64)> as Deref>::deref(copy _2)", None, RUNS, "container"),
+    ("find_nested", "Vec<Vec<f64>>", "std::slice::Iter<'_, Vec<f64>>", "_3 = core::slice::<impl [Vec<f64>]>::iter(copy _2)", None, RUNS, "container"),
+    ("find_option", "Option<Box<[f64]>>", "&Option<Box<[f64]>>", "_3 = &_2", None, RUNS, "container"),
+    ("find_field", "Vec<Entry>", "&Vec<Entry>", "_3 = &_2", None, RUNS, "container"),
+    ("find_pointer", "Vec<f64>", "*const f64", "_3 = Vec::<f64>::as_ptr(copy _2)", None, RUNS, "container"),
+    ("find_struct", "Entry", "&Entry", "_3 = &_2", None, RUNS, "struct"),
+    ("find_array", "[f64; 2]", "&[f64]", "_3 = copy _2 as &[f64] (PointerCoercion(Unsize, Implicit))", None, RUNS, "struct"),
+    ("find_address", "usize", "usize", "_3 = copy _2", None, RUNS, "address"),
+    ("find_inside", "Vec<f64>", "usize", "_3 = const 0_usize", None, "_4 = std::iter::for_each::<{closure@src/a.rs:2:1: 2:2}>(move _2, const ZeroSized: {closure@src/a.rs:2:1: 2:2})" + NEXT.format(4), "inside"),
+    ("calm_inside", "Vec<f64>", "usize", "_3 = const 0_usize", None, "_4 = std::iter::for_each::<{closure@src/a.rs:1:1: 1:2}>(move _2, const ZeroSized: {closure@src/a.rs:1:1: 1:2})" + NEXT.format(4), None),
+    ("calm_rooted", "Vec<f64>", "&[f64]", "_3 = <Vec<f64> as Deref>::deref(copy _2)", "_4 = RuntimeHandleScope::root_nanbox_f64_slice(copy _6, copy _3)", RUNS, None),
+    ("calm_number", "Vec<Plain>", "&Vec<Plain>", "_3 = &_2", None, RUNS, None),
+    ("calm_usize", "usize", "usize", "_3 = copy _2", None, RUNS, None),
+]
+
+
+CALLS += """
+fn typed(_1: &Slot<u8>) -> *mut T {
+    bb0: {
+        _0 = with::<T, {closure@src/a.rs:1:1: 1:2}>(const ZeroSized: {closure@src/a.rs:1:1: 1:2}) -> [return: bb1, unwind unreachable];
+    }
+    bb1: {
+        return;
+    }
+}
+fn typed_wild(_1: &Slot<u8>) -> *mut T {
+    bb0: {
+        _0 = with::<T, {closure@src/a.rs:2:1: 2:2}>(const ZeroSized: {closure@src/a.rs:2:1: 2:2}) -> [return: bb1, unwind unreachable];
+    }
+    bb1: {
+        return;
+    }
+}
+""".lstrip("\n")
+AROUNDS += [
+    ("quiet_data_generic", "&Slot<u8>", "typed::<ArrayHeader>(copy _2)"),
+    ("loud_data_generic", "&Slot<u8>", "typed_wild::<ArrayHeader>(copy _2)"),
 ]
 
 
@@ -1011,11 +1319,27 @@ def self_test():
     )
     with tempfile.TemporaryDirectory() as src:
         (Path(src) / "src").mkdir()
-        (Path(src) / "src/a.rs").write_text("|| 1\n|| 2\nimpl Go for Calm {\nimpl<'a> Go for m::Wild<'a> {\n")
+        (Path(src) / "src/a.rs").write_text("|| 1\n|| 2\nimpl Go for Calm {\nimpl<'a> Go for m::Wild<'a> {\nimpl<T> Slot<T> {\n")
         got = {n for _, n, *_ in program(text, src=Path(src)).run()}
     expected = {n for n, *_ in AROUNDS if n.startswith("loud")} | {"apply"}
     if got != expected:
         sys.exit(f"self-test of calls FAILED: got {sorted(got)}, expected {sorted(expected)}")
+    text = CALLS
+    for name, type_, view, take, root, call, _ in HELDS:
+        take += NEXT.format(2) if "(copy _2)" in take else ";\n        " + GOTO.format(2)
+        root = root + NEXT.format(3) if root else GOTO.format(3)
+        one = HELD if name == "find_pairs" else HELD[: HELD.index("fn address")]
+        one = one.replace("consume", "address" if name == "find_address" else "consume")
+        for a, b in (("NAME", name), ("TYPE", type_), ("VIEW", view), ("TAKE", take), ("ROOT", root), ("CALL", call)):
+            one = one.replace(a, b)
+        text += one.lstrip("\n")
+    with tempfile.TemporaryDirectory() as src:
+        (Path(src) / "src").mkdir()
+        (Path(src) / "src/a.rs").write_text("|| 1\n|| 2\nstruct Entry {\n    pub name: String,\n    value: f64, // a value\n}\nstruct Plain(u32);\n")
+        got = {(n, k) for k, n, *_ in program(text, src=Path(src)).run() if n.startswith(("find", "calm"))}
+    expected = {(h[0], h[-1]) for h in HELDS if h[-1]}
+    if got != expected:
+        sys.exit(f"self-test of lists FAILED: too many {sorted(got - expected)}, missing {sorted(expected - got)}")
     row = lambda f, t="*mut a::ArrayHeader", c="js_f": ("after", f, "_1", t, c)
     ours = [row("a"), row("a"), row("b::{closure#3}"), row("n::moved"), row("fresh"), row("n::worse", c="g")]
     main = [row("a", "*mut ArrayHeader"), row("b::{closure#1}"), row("o::moved"), row("o::worse")]
@@ -1075,7 +1399,7 @@ def main():
     kinds = Counter(r[0] for r in rows)
     print(
         f"functions={len(program.fns)} collecting={len(program.collecting)} rows={len(rows)} "
-        f"in={len({r[1] for r in rows})} " + " ".join(f"{k}={kinds[k]}" for k in ("after", "passed", "container"))
+        f"in={len({r[1] for r in rows})} " + " ".join(f"{k}={kinds[k]}" for k in ("after", "passed", "container", "inside", "struct", "address"))
     )
     print("calls: " + " ".join(f"{k}={n}" for k, n in sorted(program.stats.items())))
     if a.max is not None and len(rows) > a.max:

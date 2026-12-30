@@ -328,7 +328,7 @@ fn bulk_concat_into_an_old_array_remembers_its_young_elements() {
     let _guard = GcTestIsolationGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let (old_arr, _) = unsafe { alloc_old_test_array(4) };
-    unsafe { (*old_arr).length = 0 };
+    unsafe { crate::array::array_truncate_length(old_arr, 0) };
     let mut src = crate::array::js_array_alloc(4);
     let mut children = Vec::new();
     for _ in 0..4 {

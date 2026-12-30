@@ -50,12 +50,13 @@ fn string_value_from_unit(unit: u16) -> f64 {
 }
 
 fn invalid_arg(name: &str, value: f64) -> ! {
-    let message = format!(
-        "The \"{}\" argument must be of type string. Received {}",
-        name,
-        crate::fs::validate::describe_received(value)
-    );
-    crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
+    crate::fs::validate::throw_received_type_error(
+        &format!(
+            "The \"{}\" argument must be of type string. Received ",
+            name
+        ),
+        value,
+    )
 }
 
 fn collect_input(value: f64, name: &str) -> DiffInput {
@@ -156,5 +157,8 @@ pub extern "C" fn js_util_diff(actual: f64, expected: f64) -> f64 {
     {
         return crate::value::js_nanbox_pointer(js_array_alloc(0) as i64);
     }
+    // The lists may be temporaries: the tokens are all that names the strings.
+    let tokens = actual_input.tokens.iter().chain(&expected_input.tokens);
+    let _held = crate::gc::PinnedValues::new(tokens.map(|token| token.value));
     diff_to_array(&actual_input.tokens, &expected_input.tokens)
 }

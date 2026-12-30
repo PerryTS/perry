@@ -344,11 +344,10 @@ fn x509_handle_arg(value: f64) -> Option<i64> {
 }
 
 fn x509_throw_certificate_arg(value: f64) -> ! {
-    let message = format!(
-        "The \"otherCert\" argument must be an instance of X509Certificate. Received {}",
-        perry_runtime::fs::validate::describe_received(value)
-    );
-    perry_runtime::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
+    perry_runtime::fs::validate::throw_received_type_error(
+        "The \"otherCert\" argument must be an instance of X509Certificate. Received ",
+        value,
+    )
 }
 
 fn x509_name_der(name: &x509_cert::name::Name) -> Option<Vec<u8>> {
@@ -518,11 +517,10 @@ unsafe fn x509_pkey_kind(value: f64) -> Option<X509PkeyKind> {
 }
 
 fn throw_x509_pkey_type_error(value: f64) -> ! {
-    let message = format!(
-        "The \"pkey\" argument must be an instance of KeyObject. Received {}",
-        perry_runtime::fs::validate::describe_received(value)
-    );
-    perry_runtime::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
+    perry_runtime::fs::validate::throw_received_type_error(
+        "The \"pkey\" argument must be an instance of KeyObject. Received ",
+        value,
+    )
 }
 
 fn throw_x509_pkey_value_error(kind: u8) -> ! {

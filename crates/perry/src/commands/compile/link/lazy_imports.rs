@@ -173,6 +173,21 @@ pub(crate) fn is_host_function(name: &str) -> bool {
     host_libraries().functions.contains(name)
 }
 
+/// The digest of the names [`is_host_function`] knows.
+pub(crate) fn host_functions_digest() -> &'static str {
+    use sha2::{Digest, Sha256};
+    static DIGEST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    DIGEST.get_or_init(|| {
+        let names: BTreeSet<&String> = host_libraries().functions.iter().collect();
+        let mut digest = Sha256::new();
+        for name in names {
+            digest.update(name);
+            digest.update([0]);
+        }
+        perry_codec::hex::encode(digest.finalize())
+    })
+}
+
 /// The names to wrap: `candidates` (strongly referenced, never weakly, not
 /// defined by an input) that a host library the link names with `-l<name>`
 /// defines as a function. Sorted, so the link line is the same every time.
