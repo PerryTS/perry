@@ -492,6 +492,15 @@ impl Drop for NoStackGuard {
     }
 }
 
+/// Collect at every birth of a small cell on this thread, as `PHEAP_STRESS=everyalloc` does, or
+/// stop that. Returns the number of collections so far.
+#[cfg(test)]
+pub(crate) fn test_every_birth_collects(on: bool) -> u64 {
+    let h = super::heap();
+    h.stress_every_alloc = on;
+    h.youngs + h.fulls
+}
+
 /// Unit tests: the scan of this thread reads no stack word and no register,
 /// so an object survives only through a root that is not a local.
 #[cfg(test)]
