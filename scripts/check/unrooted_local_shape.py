@@ -62,6 +62,7 @@ import sys
 from pathlib import Path
 
 from baseline_path import path_at
+from rust_params import blank_param_braces
 
 ROOT = Path(__file__).resolve().parents[2]
 BASELINE = ROOT / "scripts/check/baselines" / "unrooted_local_shape_baseline.json"
@@ -261,6 +262,7 @@ def strip_comments(text: str) -> list[str]:
 
 def split_functions(lines: list[str]):
     """Yield (name, start_index, end_index) by brace balance from each `fn`."""
+    lines = blank_param_braces("\n".join(lines)).split("\n")
     i = 0
     while i < len(lines):
         m = FN_START.match(lines[i])
@@ -268,14 +270,11 @@ def split_functions(lines: list[str]):
             i += 1
             continue
         depth = 0
-        parens = 0
         seen_open = False
         j = i
         while j < len(lines):
             depth += lines[j].count("{") - lines[j].count("}")
-            # A struct pattern in the parameter list has braces of its own.
-            parens += lines[j].count("(") - lines[j].count(")")
-            if "{" in lines[j] and parens <= 0:
+            if "{" in lines[j]:
                 seen_open = True
             if seen_open and depth <= 0:
                 break

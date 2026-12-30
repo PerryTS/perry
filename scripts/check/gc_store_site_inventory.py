@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+from rust_params import blank_param_braces
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -811,7 +813,7 @@ def rust_function_spans(stripped: str) -> list[tuple[str, int, int]]:
     body that over-runs by a brace only widens the search window, which errs
     toward accepting — the direction the registry floors compensate for.
     """
-    lines = stripped.splitlines()
+    lines = blank_param_braces(stripped).splitlines()
     spans: list[tuple[str, int, int]] = []
     index = 0
     while index < len(lines):
@@ -822,14 +824,11 @@ def rust_function_spans(stripped: str) -> list[tuple[str, int, int]]:
         name = match.group(1)
         start = index
         depth = 0
-        parens = 0
         started = False
         while index < len(lines):
             line = lines[index]
             depth += line.count("{") - line.count("}")
-            # A struct pattern in the parameter list has braces of its own.
-            parens += line.count("(") - line.count(")")
-            if "{" in line and parens <= 0:
+            if "{" in line:
                 started = True
             index += 1
             if started and depth <= 0:

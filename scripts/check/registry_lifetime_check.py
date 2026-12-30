@@ -89,6 +89,7 @@ import sys
 import tempfile
 from pathlib import Path, PurePosixPath
 
+from rust_params import blank_param_braces
 from gc_runtime_root_holders import (
     CORE_CRATES,
     FN_DEF,
@@ -241,7 +242,7 @@ def function_spans(code: str) -> list[tuple[str, int, int, str, str]]:
     Nested functions are reported inside their parent's span AND on their own,
     which is what lets a declaration inside an accessor fn find that fn.
     """
-    lines = code.splitlines()
+    lines = blank_param_braces(code).splitlines()
     spans: list[tuple[str, int, int, str, str]] = []
     for start, line in enumerate(lines):
         match = FN_DEF.match(line)
@@ -251,7 +252,6 @@ def function_spans(code: str) -> list[tuple[str, int, int, str, str]]:
         opened = False
         signature: list[str] = []
         end = start
-        parens = 0
         body_only = False
         while end < len(lines):
             current = lines[end]
@@ -261,9 +261,7 @@ def function_spans(code: str) -> list[tuple[str, int, int, str, str]]:
                     break
                 signature.append(current.split("{", 1)[0])
             depth += current.count("{") - current.count("}")
-            # A struct pattern in the parameter list has braces of its own.
-            parens += current.count("(") - current.count(")")
-            if "{" in current and parens <= 0:
+            if "{" in current:
                 opened = True
             if opened and depth <= 0:
                 break
