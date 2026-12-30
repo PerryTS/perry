@@ -1251,16 +1251,18 @@ unsafe fn single_thread_filter(
     for i in 0..len {
         // Sparse-safe element read (see `parallel_map_impl`); re-derived from
         // the rooted handle each iteration because the callback can move it.
-        let arg = crate::array::js_array_get_f64(
+        // The callback can take the element out of the array.
+        let step = crate::gc::RuntimeHandleScope::new();
+        let arg = step.root_nanbox_f64(crate::array::js_array_get_f64(
             arr_handle.get_raw_mut_ptr::<crate::array::ArrayHeader>(),
             i as u32,
-        );
-        let result = call_callback(callback, &[arg]);
+        ));
+        let result = call_callback(callback, &[arg.get_nanbox_f64()]);
         let keep = is_truthy_bits(result.to_bits());
         if keep {
             let result_arr = result_handle.get_raw_mut_ptr::<crate::array::ArrayHeader>();
             // GC_STORE_AUDIT(BARRIERED): single-thread filter result slot uses the shared array slot-store helper.
-            store_thread_array_slot(result_arr, count as usize, arg.to_bits());
+            store_thread_array_slot(result_arr, count as usize, arg.get_nanbox_u64());
             count += 1;
         }
     }

@@ -453,7 +453,8 @@ pub extern "C" fn js_vm_module_link(module_value: f64, linker: f64) -> f64 {
 
     with_hmut(&module, |module| set_status(module, STATUS_LINKING));
     let requests = with_hmut(&module, read_requests);
-    let mut linked = crate::array::js_array_alloc(requests.len() as u32);
+    // The linker runs between the pushes: the list is held by a handle.
+    let linked = scope.root_raw_mut_ptr(crate::array::js_array_alloc(requests.len() as u32));
     for specifier in &requests {
         let args = [
             string_value(specifier),
@@ -468,10 +469,15 @@ pub extern "C" fn js_vm_module_link(module_value: f64, linker: f64) -> f64 {
                 args.len(),
             )
         };
-        linked = crate::array::js_array_push_f64(linked, dep);
+        let grown = linked.with_mut_ptr(|array| crate::array::js_array_push_f64(array, dep));
+        linked.set_raw_mut_ptr(grown);
     }
     with_hmut(&module, |module| {
-        set_field(module, FIELD_LINKED_MODULES, array_value(linked))
+        set_field(
+            module,
+            FIELD_LINKED_MODULES,
+            array_value(linked.get_raw_mut_ptr()),
+        )
     });
     with_hmut(&module, |module| set_status(module, STATUS_LINKED));
     undefined_value()
