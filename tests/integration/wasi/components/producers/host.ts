@@ -144,25 +144,30 @@ async function resources(): Promise<void> {
   check(quiet, "future disposal without an observer retires quietly");
   unobserved.dispose();
 }
+// Writes `item` and keeps only the reader. A producer pair holds its writer, so
+// a caller that still used the pair would keep the writer reachable.
+async function unobservedWrite(component: any, item: any): Promise<{ reader: any }> {
+  const pair = await component.asyncTypes()[0].create<any>();
+  if (pair.kind !== "stream") throw new Error("wrong resource stream");
+  pair.writer.write([item]);
+  return { reader: pair.value };
+}
 async function resourceStreamGc(): Promise<void> {
   const component = loadResourceStream(readFileSync(process.argv[4]), {});
   const data = component.exports["test:producer/data"];
-  const pair = await component.asyncTypes()[0].create<any>();
-  if (pair.kind !== "stream") throw new Error("wrong resource stream");
   const original = await data.make();
   const chunk = await original.read(1);
   check(!chunk.done, "source stream yields owned resource");
   if (chunk.done) throw new Error("empty source");
   check((await original.read()).done, "source stream reaches EOF");
-  await (async () => { pair.writer.write([chunk.value[0]]); })();
+  const { reader } = await unobservedWrite(component, chunk.value[0]);
   await delay();
-  // A stale stack word may keep the writer for a collection or two, not for all of them.
-  for (let turn = 0; turn < 8 && data.drops() === 0; turn++) {
-    gc();
-    await delay();
-  }
+  gc();
+  await delay();
+  gc();
+  await delay();
   check(data.drops() === 1, "collecting an unobserved pending write disposes unconsumed owners");
-  check((await pair.value.read()).done, "collected pending stream writer closes readable endpoint");
+  check((await reader.read()).done, "collected pending stream writer closes readable endpoint");
   const next = await data.make();
   const item = await next.read(1);
   if (item.done) throw new Error("empty reused source");
