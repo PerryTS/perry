@@ -55,6 +55,7 @@ mod pump;
 pub(crate) mod server_stream;
 mod session;
 pub(crate) mod stream_state;
+pub(crate) mod trailers;
 mod turnloop_glue;
 pub(crate) mod turnloop_listen;
 
@@ -253,6 +254,10 @@ pub struct Http2StreamHandle {
     pub sent_headers: f64,
     /// What makes `sent_headers` when the program asks for it.
     pub(crate) sent_entries: Option<headers::SentEntries>,
+    /// What `sendTrailers()` sent, or `undefined`.
+    pub(crate) sent_trailers: f64,
+    /// The array of what `additionalHeaders()` sent, or `undefined`.
+    pub(crate) sent_info_headers: f64,
     pub listeners: HashMap<String, Vec<i64>>,
     /// The messages the stream reads from and writes to.
     pub(crate) exchange: Option<StreamExchange>,
@@ -303,6 +308,12 @@ pub(crate) enum Http2PendingEvent {
     /// The transport took all that `end()` left, before the peer's side ended.
     StreamSent {
         stream_handle: i64,
+    },
+    /// The body left, and the stream waits for its trailers.
+    StreamWantsTrailers {
+        stream_handle: i64,
+        /// The peer had to make room for the last of the body.
+        stalled: bool,
     },
     /// The peer reset the stream, or its session ended.
     ClientStreamOver {

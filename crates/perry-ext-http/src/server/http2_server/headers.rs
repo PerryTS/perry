@@ -177,7 +177,14 @@ impl SentEntries {
 }
 
 impl Sent {
-    fn set(&mut self, name: &'static str, value: Value) {
+    pub(super) fn into_object(self) -> f64 {
+        match self {
+            Self::Object(object) => object.get(),
+            Self::Entries(entries) => entries.object(),
+        }
+    }
+
+    pub(super) fn set(&mut self, name: &'static str, value: Value) {
         match self {
             Self::Entries(SentEntries(entries)) => {
                 match entries.iter_mut().find(|(key, _)| key == name) {
@@ -432,6 +439,15 @@ pub(super) fn request_head(
     }
     let pseudo_headers = [":method", ":authority", ":scheme", ":path", ":protocol"];
     validate(&fields, &pseudo_headers);
+    RequestHead {
+        sent,
+        block: block(&fields),
+        method,
+    }
+}
+
+/// `fields` as they go on the wire, the pseudo-headers first.
+pub(super) fn block(fields: &Fields) -> Vec<Header> {
     let mut block = Vec::with_capacity(fields.len());
     for pseudo in [true, false] {
         for (name, values) in fields
@@ -444,10 +460,14 @@ pub(super) fn request_head(
             }));
         }
     }
-    RequestHead {
-        sent,
-        block,
-        method,
+    block
+}
+
+/// `value | 0` of a header's text.
+pub(super) fn int32(text: &str) -> i32 {
+    match text {
+        "true" => 1,
+        value => value.trim().parse::<f64>().unwrap_or(0.0) as i64 as i32,
     }
 }
 
@@ -481,11 +501,7 @@ pub(super) struct ResponseHead {
 pub(super) fn response_head(scope: &TransientRootScope, source: f64) -> ResponseHead {
     let (mut sent, mut fields) = read(scope, source);
     let status = match fields.iter().position(|(name, _)| name == ":status") {
-        // `value | 0`
-        Some(at) => match fields.remove(at).1.concat().as_str() {
-            "true" => 1,
-            value => value.trim().parse::<f64>().unwrap_or(0.0) as i64 as i32,
-        },
+        Some(at) => int32(&fields.remove(at).1.concat()),
         None => 0,
     };
     let status = if status == 0 { 200 } else { status };

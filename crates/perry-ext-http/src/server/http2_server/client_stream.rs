@@ -75,6 +75,11 @@ pub(super) fn open(session_handle: i64, args: &[f64]) -> f64 {
                 set_id(stream, id);
             }
             if !ends {
+                let waits = JsValue::from_bits(options.get().to_bits());
+                let waits = perry_ffi::object_field_by_name(waits, "waitForTrailers");
+                if server_stream::truthy(f64::from_bits(waits.bits())) {
+                    trailers::wait(stream);
+                }
                 server_stream::flush_later(stream);
             }
         }

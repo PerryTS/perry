@@ -138,7 +138,7 @@ pub(super) fn release_exchange(stream_handle: i64) {
 
 /// Apply a transition of `handle`'s state, and give the program the flags that
 /// follow from it.
-fn transition<R>(handle: i64, apply: impl FnOnce(&mut StreamState) -> R) -> Option<R> {
+pub(super) fn transition<R>(handle: i64, apply: impl FnOnce(&mut StreamState) -> R) -> Option<R> {
     let stream = get_handle_mut::<Http2StreamHandle>(handle)?;
     let state = stream.state.as_mut()?;
     let result = apply(state);
@@ -147,12 +147,17 @@ fn transition<R>(handle: i64, apply: impl FnOnce(&mut StreamState) -> R) -> Opti
     Some(result)
 }
 
-fn state_of(handle: i64) -> Option<StreamState> {
+pub(super) fn state_of(handle: i64) -> Option<StreamState> {
     get_handle::<Http2StreamHandle>(handle)?.state
 }
 
 fn exchange_of(handle: i64) -> Option<StreamExchange> {
     get_handle::<Http2StreamHandle>(handle)?.exchange
+}
+
+/// The response that a stream writes through.
+pub(super) fn writer(handle: i64) -> i64 {
+    exchange_of(handle).map_or(0, |exchange| exchange.response)
 }
 
 /// The request `handle` reads: a stream's, or itself.
@@ -332,12 +337,14 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option
             set_timeout(exchange.response, args);
             this
         }
-        // Node emits `'wantTrailers'` first, which Perry does not.
-        "sendTrailers" => throw_with_code(
-            "Trailing headers cannot be sent until after the wantTrailers event is emitted",
-            "ERR_HTTP2_TRAILERS_NOT_READY",
-            ErrorKind::Error,
-        ),
+        "sendTrailers" => {
+            trailers::send(handle, exchange.response, args.first().copied());
+            undefined
+        }
+        "additionalHeaders" => {
+            inform(handle, exchange.response, args.first().copied());
+            undefined
+        }
         "pushStream" => throw_with_code(
             "HTTP/2 client has disabled push streams",
             "ERR_HTTP2_PUSH_DISABLED",
@@ -653,9 +660,11 @@ enum Step {
     Flush,
     /// Close the stream of an answered request that nobody read.
     CloseUnread,
+    /// End the body with the trailers that the program sent.
+    Trailers,
 }
 
-const STEPS: [Step; 11] = [
+const STEPS: [Step; 12] = [
     Step::Written,
     Step::Error,
     Step::Finish,
@@ -667,6 +676,7 @@ const STEPS: [Step; 11] = [
     Step::Destroy,
     Step::Flush,
     Step::CloseUnread,
+    Step::Trailers,
 ];
 
 fn tick(handle: i64, step: Step, error: Option<f64>) {
@@ -838,7 +848,14 @@ unsafe extern "C" fn stream_turn(
         // The program can ask for the body in the ticks before this one.
         Step::CloseUnread if !is_untouched(handle) => {}
         Step::CloseUnread => close(handle, 0),
+        Step::Trailers => {
+            trailers::release(handle);
+            if state_of(handle).is_some_and(|state| state.writable() == Writable::Finished) {
+                close_unread(handle);
+            }
+        }
         Step::Flush => {
+            transition(handle, |state| state.head_waits = false);
             if let Some((target, _)) = turnloop_target_of_stream(handle) {
                 crate::server::turnloop_h2::conn::flush_id(target);
             }
@@ -967,24 +984,43 @@ fn finish(handle: i64, response: i64) {
     if crate::server::response_end::run_held_callbacks(response) {
         emit_own(handle, "finish");
     }
-    // A client's `close()` let the request go out first.
-    if state_of(handle).is_some_and(|state| state.client && state.life() == Life::Closed) {
+    // The `close()` of a client, or of a stream that nothing else ends, let the
+    // body go out first.
+    if state_of(handle).is_some_and(|state| {
+        (state.client || state.awaits_trailers) && state.life() == Life::Closed
+    }) {
         let code = get_handle::<Http2StreamHandle>(handle).map_or(0, |stream| stream.rst_code);
         reset(handle, code as u32);
         tick(handle, Step::Later, None);
     }
-    // Node's `kMaybeDestroy`: an answered request that nobody reads is over.
+    close_unread(handle);
+}
+
+/// Node's `kMaybeDestroy`: an answered request that nobody reads is over.
+fn close_unread(handle: i64) {
     if is_unread(handle) {
-        let scope = perry_ffi::TransientRootScope::enter();
-        let close = scope.root_addr(step_closure(handle, Step::CloseUnread, None));
-        perry_ffi::native_stream::queue_immediate(handle_to_pointer_f64(close.get()));
+        immediate(handle, Step::CloseUnread);
     }
+}
+
+fn immediate(handle: i64, step: Step) {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let turn = scope.root_addr(step_closure(handle, step, None));
+    perry_ffi::native_stream::queue_immediate(handle_to_pointer_f64(turn.get()));
+}
+
+/// The trailers go out once the program's current code has run.
+pub(super) fn trailers_later(handle: i64) {
+    immediate(handle, Step::Trailers);
 }
 
 /// Whether the peer still sends a body that the program never asked for.
 fn is_unread(handle: i64) -> bool {
     let waits = |state: StreamState| {
-        !state.client && state.life() == Life::Open && state.transport() == Transport::Live
+        !state.client
+            && !state.awaits_trailers
+            && state.life() == Life::Open
+            && state.transport() == Transport::Live
     };
     state_of(handle).is_some_and(waits) && is_untouched(handle)
 }
@@ -1209,9 +1245,15 @@ fn respond(handle: i64, response: i64, args: &[f64]) {
     // Reading the option allocates, which can move the headers.
     let scope = perry_ffi::TransientRootScope::enter();
     let headers = scope.root_nanbox(headers);
-    let options = JsValue::from_bits(options.to_bits());
-    let end_stream = perry_ffi::object_field_by_name(options, "endStream");
-    let end_stream = truthy(f64::from_bits(end_stream.bits()));
+    let options = scope.root_nanbox(options);
+    let option = |name| {
+        let options = JsValue::from_bits(options.get().to_bits());
+        truthy(f64::from_bits(
+            perry_ffi::object_field_by_name(options, name).bits(),
+        ))
+    };
+    let end_stream = option("endStream");
+    let waits = option("waitForTrailers");
     let head = super::headers::response_head(&scope, headers.get());
     let status = head.status;
 
@@ -1237,11 +1279,76 @@ fn respond(handle: i64, response: i64, args: &[f64]) {
         end_writable(handle, false);
         let end = b"end";
         unsafe { response_method(response, end.as_ptr(), end.len(), std::ptr::null(), 0) };
-    } else if crate::server::response::begin_streaming_head(response, true) {
+        return;
+    }
+    if waits {
+        trailers::wait(handle);
+    }
+    if crate::server::response::begin_streaming_head(response, true) {
         // What the program sends in this turn leaves with the head.
+        transition(handle, |state| state.head_waits = true);
         tick(handle, Step::Flush, None);
     } else {
         js_node_http_res_flush_headers(response);
+    }
+}
+
+/// `stream.additionalHeaders(headers)`: a 1xx head, before that of the response.
+fn inform(handle: i64, response: i64, headers: Option<f64>) {
+    if state_of(handle).is_none_or(|state| state.life() >= Life::Closed) {
+        throw_with_code(
+            "The stream has been destroyed",
+            "ERR_HTTP2_INVALID_STREAM",
+            ErrorKind::Error,
+        );
+    }
+    if headers_sent(handle, response) {
+        throw_with_code(
+            "Cannot specify additional headers after response initiated",
+            "ERR_HTTP2_HEADERS_AFTER_RESPOND",
+            ErrorKind::Error,
+        );
+    }
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let headers = headers.unwrap_or(undefined);
+    if !is_undefined(headers) && !is_plain_object(headers) {
+        throw_invalid_type("headers", "of type object", headers);
+    }
+    let scope = perry_ffi::TransientRootScope::enter();
+    let (mut sent, mut fields) = super::headers::read(&scope, headers);
+    if let Some((_, values)) = fields.iter_mut().find(|(name, _)| name == ":status") {
+        let status = super::headers::int32(&values.concat());
+        if status == 101 {
+            throw_with_code(
+                "HTTP status code 101 (Switching Protocols) is forbidden in HTTP/2",
+                "ERR_HTTP2_STATUS_101",
+                ErrorKind::Error,
+            );
+        }
+        if !(100..200).contains(&status) {
+            throw_with_code(
+                &format!("Invalid informational status code: {status}"),
+                "ERR_HTTP2_INVALID_INFO_STATUS",
+                ErrorKind::RangeError,
+            );
+        }
+        *values = vec![status.to_string()];
+        sent.set(":status", super::headers::Value::Number(f64::from(status)));
+    }
+    super::headers::validate(&fields, &[":status"]);
+    restart_timer(response);
+    let sent = scope.root_nanbox(sent.into_object());
+    let known = get_handle::<Http2StreamHandle>(handle).map_or(undefined, |s| s.sent_info_headers);
+    if is_undefined(known) {
+        let list = super::headers::array(&[sent]);
+        if let Some(stream) = get_handle_mut::<Http2StreamHandle>(handle) {
+            stream.sent_info_headers = list;
+        }
+    } else {
+        unsafe { perry_ffi::runtime_call(known, b"push", &[sent.get()]) };
+    }
+    if let Some((target, id)) = turnloop_target_of_stream(handle) {
+        crate::server::turnloop_h2::stream::send_info(target, id, super::headers::block(&fields));
     }
 }
 

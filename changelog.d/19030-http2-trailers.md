@@ -1,0 +1,1 @@
+- `stream.sendTrailers()` works with the `waitForTrailers` option of `stream.respond()` and `session.request()`: the stream emits `'wantTrailers'` once its body was sent and ends with the trailers. `stream.additionalHeaders()` sends 1xx heads. `stream.sentTrailers` and `stream.sentInfoHeaders` tell what was sent. (#17799)

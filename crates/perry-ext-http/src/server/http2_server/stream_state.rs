@@ -77,6 +77,15 @@ pub(crate) struct StreamState {
     errored: bool,
     /// Of `session.request()`: the response comes after the request was sent.
     pub(crate) client: bool,
+    /// `waitForTrailers`: only the program's `sendTrailers()` ends the body.
+    pub(crate) awaits_trailers: bool,
+    /// `'wantTrailers'` is due, or was emitted.
+    pub(crate) trailers_ready: bool,
+    /// The head waits for what the program sends in this turn.
+    pub(crate) head_waits: bool,
+    /// Node asks for the trailers before `'finish'` when the last data leaves
+    /// at once, and after it when that has to wait.
+    pub(crate) asks_first: bool,
 }
 
 /// What a `close()` that counts has to do.
@@ -110,6 +119,10 @@ impl StreamState {
             reset_due: false,
             errored: false,
             client: false,
+            awaits_trailers: false,
+            trailers_ready: false,
+            head_waits: false,
+            asks_first: false,
         }
     }
 
@@ -145,6 +158,11 @@ impl StreamState {
             return None;
         }
         self.ended = true;
+        self.asks_first = if self.client {
+            has_data || self.writing
+        } else {
+            has_data && (self.writing || !self.head_waits)
+        };
         self.writable = if has_data || self.writing {
             Writable::Flushing
         } else {
@@ -277,6 +295,24 @@ mod tests {
         assert!(ending.finish(), "its 'finish' was already on the next tick");
         assert_eq!(ending.life(), Life::Destroyed);
         assert!(ending.destroy().is_none());
+    }
+
+    #[test]
+    fn the_trailers_are_asked_for_first_when_the_last_data_left_at_once() {
+        let asks_first = |mut state: StreamState, has_data| {
+            state.end(has_data);
+            state.asks_first
+        };
+        let mut fresh = StreamState::new();
+        fresh.head_waits = true;
+        assert!(!asks_first(fresh, true), "it leaves with the head");
+        assert!(asks_first(StreamState::new(), true));
+        assert!(!asks_first(StreamState::new(), false));
+        fresh.writing = true;
+        assert!(asks_first(fresh, true));
+        assert!(!asks_first(fresh, false));
+        assert!(!asks_first(StreamState::client(), false));
+        assert!(asks_first(StreamState::client(), true));
     }
 
     #[test]
