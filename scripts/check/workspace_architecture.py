@@ -250,6 +250,11 @@ def build_inventory(metadata, policy):
     return rows
 
 
+OUR_MANIFEST = re.compile(r"crates/[^/]+/Cargo\.toml")
+# perry-ffi carries the number of its ABI.
+ABI_VERSIONED = "crates/perry-ffi/Cargo.toml"
+
+
 def _dependency_tables(table):
     for key, value in table.items():
         if isinstance(value, dict):
@@ -274,6 +279,9 @@ def version_errors(versions, files):
                         )
                     )
             continue
+        own = document.get("package", {}).get("version")
+        if OUR_MANIFEST.fullmatch(path) and isinstance(own, str) and path != ABI_VERSIONED:
+            errors.append("{} has version {}: write `version.workspace = true`".format(path, own))
         for dependencies in _dependency_tables(document):
             for key, spec in dependencies.items():
                 name = spec.get("package", key) if isinstance(spec, dict) else key
@@ -513,6 +521,10 @@ something = "1"
             ("Cargo.toml", '[target.x.dev-dependencies]\nother = { package = "ours", version = "1" }', 1),
             ("Cargo.toml", '[dependencies]\nffi = "0.6"\nserde = "1"', 1),
             ("Cargo.toml", '[dependencies]\nours.workspace = true\nffi = { path = "f" }', 0),
+            ("crates/ours/Cargo.toml", '[package]\nversion = "2.0.0"', 1),
+            ("crates/ours/Cargo.toml", "[package]\nversion.workspace = true", 0),
+            ("crates/ours/fuzz/Cargo.toml", '[package]\nversion = "0.0.0"', 0),
+            ("crates/perry-ffi/Cargo.toml", '[package]\nversion = "0.6.0"', 0),
         ]:
             with self.subTest(name=name, text=text):
                 self.assertEqual(len(version_errors(versions, {name: text})), count)

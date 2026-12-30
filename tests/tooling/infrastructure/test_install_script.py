@@ -17,17 +17,20 @@ def release(tag, prerelease=False):
 
 
 class InstallScript(unittest.TestCase):
-    def pick(self, *args, latest='v0.6.1', listed, present):
+    def pick(self, *args, latest='v0.6.1', listed, present, indent=2):
         """The version the script chose, or None. It ends at the download, before it installs."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / 'latest').write_text(json.dumps(release(latest), indent=2) + '\n')
-            (root / 'list').write_text(json.dumps(listed, indent=2) + '\n')
+            (root / 'latest').write_text(json.dumps(release(latest), indent=indent) + '\n')
+            (root / 'list').write_text(json.dumps(listed, indent=indent) + '\n')
+            for item in [release(latest), *listed]:
+                (root / item['tag_name']).write_text(json.dumps(item, sort_keys=True))
             curl = root / 'curl'
             curl.write_text(f'''#!/bin/sh
 for url; do :; done
 case "$*" in
   *releases/latest*) cat {tmp}/latest ;;
+  */tags/*) cat {tmp}/"${{url##*/}}" ;;
   *per_page*) cat {tmp}/list ;;
   *-fsSLI*) for tag in {' '.join(present)}; do
       case "$url" in */download/$tag/*) printf 200; exit 0 ;; esac
@@ -51,6 +54,10 @@ esac
         self.assertEqual(self.pick(listed=releases, present=[NIGHTLY, 'v0.6.0']), 'v0.6.0')
         self.assertEqual(self.pick(listed=[release(NIGHTLY, True)] * 30, present=present), 'v0.6.1')
         self.assertIsNone(self.pick(listed=releases, present=[NIGHTLY]))
+        # A plain version that was marked as a prerelease by hand, and an answer on one line.
+        withdrawn = [release('v0.6.2', True), *releases]
+        self.assertEqual(self.pick(listed=withdrawn, present=[*present, 'v0.6.2'], latest='v0.6.1'), 'v0.6.1')
+        self.assertEqual(self.pick(listed=withdrawn, present=['v0.6.2', 'v0.6.0'], indent=None), 'v0.6.0')
 
     def test_a_named_version_is_taken(self):
         for argument, tag in [('0.5.1665', 'v0.5.1665'), ('v0.5.1665', 'v0.5.1665'), (NIGHTLY, NIGHTLY)]:

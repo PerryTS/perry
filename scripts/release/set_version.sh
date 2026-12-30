@@ -17,16 +17,19 @@ if [[ "$new" == "$old" || "$(printf '%s\n' "$old" "$new" | sort -V | tail -n 1)"
   exit 1
 fi
 
-before="$(mktemp)"
-cp Cargo.toml "$before"
-trap 'cat "$before" > Cargo.toml; echo "error: Cargo.toml has $old again; run this command again" >&2' ERR
-sed "/^\[workspace\.package\]/,/^\[/s/^version = \".*\"/version = \"$new\"/" "$before" > Cargo.toml
-changed=(Cargo.toml)
+files=(Cargo.toml)
 while IFS= read -r lock; do
+  files+=("$lock")
+done < <(git grep -lF "version = \"$old\"" -- '*Cargo.lock' ':!third_party')
+before="$(mktemp)"
+tar cf "$before" "${files[@]}"
+trap 'tar xf "$before"; echo "error: every file has $old again" >&2' ERR
+tar xOf "$before" Cargo.toml |
+  sed "/^\[workspace\.package\]/,/^\[/s/^version = \".*\"/version = \"$new\"/" > Cargo.toml
+for lock in "${files[@]:1}"; do
   cargo update --quiet --offline --workspace --manifest-path "${lock%.lock}.toml"
-  changed+=("$lock")
-done < <(git grep -l '^name = "perry-abi"$' -- '*Cargo.lock')
+done
 rm "$before"
 
 echo "$old -> $new in:"
-printf '  %s\n' "${changed[@]}"
+printf '  %s\n' "${files[@]}"

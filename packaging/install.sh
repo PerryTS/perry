@@ -96,14 +96,14 @@ echo "Detecting platform: ${OS}/${ARCH} (${LIBC})"
 # Without a version: the stable releases, newest first. Each tarball URL is
 # probed, because a tag can be public before its files are, so `releases/latest`
 # alone is not enough. The list alone is not either: a page of it can hold
-# nightlies only. Each release has its tag_name before its prerelease flag.
-# POSIX awk, so the script needs no jq.
+# nightlies only. Stable tags are v<number>, and the loop asks for the flag of the
+# one it takes, because a release can be marked as a prerelease by hand.
 echo "Looking for a release with $ARTIFACT..."
 API="https://api.github.com/repos/$REPO/releases"
 case "${1:-}" in
   "") TAGS=$(
     { curl -fsSL "$API/latest" || true; curl -fsSL "$API?per_page=30"; } \
-      | awk -F'"' '/^ *"tag_name":/ { tag = $4 } /^ *"prerelease": *false/ { print tag }'
+      | grep -o '"tag_name": *"v[0-9.]*"' | cut -d'"' -f4
   ) ;;
   [0-9]*) TAGS="v$1" ;;
   *) TAGS="$1" ;;
@@ -122,7 +122,8 @@ for tag in $TAGS; do
   # the last 3 chars; "200" there means "asset exists and downloads cleanly".
   status=$(curl -fsSLI -o /dev/null -w "%{http_code}" "$url" 2>/dev/null || echo "000")
   final="${status#"${status%???}"}"  # last 3 chars, POSIX-portable
-  if [ "$final" = "200" ]; then
+  if [ "$final" = "200" ] &&
+    { [ -n "${1:-}" ] || curl -fsSL "$API/tags/$tag" | grep '"prerelease": *false' >/dev/null; }; then
     LATEST="$tag"
     break
   fi
