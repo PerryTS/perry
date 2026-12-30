@@ -971,6 +971,167 @@ class TemporaryFiles(Repo):
         self.assertIn(str(self.tmp), err.getvalue())
 
 
+class Joined(Repo):
+    def case(self, cid, text="", ext=".ts"):
+        return write(self.root / "tests/parity" / (cid + ext), text)
+
+    def joined_run(self, *argv):
+        """The CLI run, what it printed, and the cases of each compile."""
+        compiles, real = [], parity.compile_case
+
+        def compile_case(ctx, cid, path, *rest):
+            entry = path.read_text(encoding="utf-8")
+            compiles.append(sorted(re.findall(r'import\(".*/([^/]+)\.ts"\)', entry)) or [cid.split("/")[-1]])
+            return real(ctx, cid, path, *rest)
+
+        with mock.patch.object(parity, "compile_case", compile_case), \
+                mock.patch.object(parity, "print", create=True) as printed:
+            code, data = self.run_cli("--unpinned-oracle", *argv)
+        text = "\n".join(str(c.args[0]) for c in printed.call_args_list if c.args)
+        return code, self.statuses(data), sorted(compiles), text
+
+    def test_the_rule_of_what_needs_its_own_program(self):
+        own = [
+            'const fs = require("node:fs");', "module.exports = 1;", "console.log(__dirname);",
+            "console.log(import.meta.main);", 'import { fork } from "node:child_process";',
+            'import { Worker } from "node:worker_threads";', "console.log(process.argv);",
+            "process.stdin.resume();", 'process.on("uncaughtException", f);', 'eval("1");',
+            'new Function("return 1");', 'import("./other.ts");', "server.listen(18993);",
+            "// parity-env: A=1", "// parity-argv: x", "// parity-compile-argv: --x", "// parity-skip: why",
+            "Array.prototype.map = f;", "(Array.prototype as any)[1] = 2;", "Object.prototype[key] = 1;",
+            'Object.defineProperty(Array.prototype, "x", {});', 'Object.defineProperty(globalThis, "x", {});',
+            "Object.setPrototypeOf(Map.prototype, null);", "delete (globalThis as any).fetch;",
+            "delete Object.prototype.x;", "(globalThis as any).fetch = f;", 'globalThis["x"] = 1;',
+            "Math.random = () => 1;", "console.log = f;", "syncBuiltinESMExports();", "Math.x += 1;",
+            # Written to through another name.
+            "patch(Uint8Array.prototype);", "const p = Map.prototype;", "const g = globalThis as any;",
+            "const m: any = Math;", "Object.getPrototypeOf([]).x = 1;", "[].__proto__.x = 1;",
+        ]
+        shared = [
+            'import fs from "node:fs";', "const o = Object.assign({}, a);", "if (a.prototype.b === c) d();",
+            "// Array.prototype.map = f; with require() in a comment", "process.exitCode = 1;", "read(new URL('./a', import.meta.url));",
+            "const same = JSON.stringify(a) === b;", "this.console.x = 1;", "Array.prototype.map.call(a, f);",
+            "if (globalThis.fetch === f) g();", "console.log((globalThis as any).x);", "const s = String(1);", "class A { x = 1 }",
+        ]
+        for i, text in enumerate(own + shared):
+            with self.subTest(text):
+                kind = parity.joined_with(self.root, "node-suite/x/c", self.case(f"node-suite/x/{i}", text))
+                self.assertEqual(kind, None if text in own else ("node-suite", False))
+        for ext in (".cts", ".cjs", ".js", ".mjs"):
+            self.assertIsNone(parity.joined_with(self.root, "node-suite/x/c", self.case("node-suite/x/c", "", ext)))
+        self.assertIsNone(parity.joined_with(self.root, "node-suite/x/wasm-a", self.case("node-suite/x/wasm-a")))
+        for cid in ("node-suite/async_hooks/a", "node-suite/module/source-map/a"):
+            self.assertIsNone(parity.joined_with(self.root, cid, self.case(cid)))
+        write(self.root / "tests/parity/expected/node-suite/x/e.txt")
+        write(self.root / "tests/parity/expected-exit/node-suite/x/e.txt", "3")
+        self.assertIsNone(parity.joined_with(self.root, "node-suite/x/e", self.case("node-suite/x/e")))
+
+    def test_top_level_await_and_packages_share_programs_only_among_themselves(self):
+        waits = self.case("node-suite/x/a", "async function f() {\n  await 1;\n}\nconst x = await f();")
+        inner = self.case("node-suite/x/b", "async function f() {\n  await 1;\n}")
+        self.assertEqual(parity.joined_with(self.root, "node-suite/x/a", waits), ("node-suite", True))
+        self.assertEqual(parity.joined_with(self.root, "node-suite/x/b", inner), ("node-suite", False))
+        self.assertEqual(parity.joined_with(self.root, "npm/zod/b", inner), ("npm/zod", False))
+
+    def test_only_node_suite_is_joined_unless_asked_and_never_with_alone_or_update(self):
+        for root in ("node-suite", "language"):
+            for name in "ab":
+                self.case(f"{root}/x/{root[0]}{name}")
+        alone, node = [["la"], ["lb"], ["na"], ["nb"]], [["la"], ["lb"], ["na", "nb"]]
+        for argv, want in (((), node), (("--join-all",), [["la", "lb"], ["na", "nb"]]),
+                           (("--alone",), alone), (("--update",), alone), (("--mode", "auto"), alone)):
+            with self.subTest(argv):
+                code, statuses, compiles, _ = self.joined_run(*argv)
+                self.assertEqual((code, set(statuses.values()), compiles), (0, {"pass"}, want))
+        self.assertEqual(self.run_cli("--unpinned-oracle", "--join-all", "--mode", "auto")[0], 2)
+
+    def test_groups_are_bounded(self):
+        cases = [(f"node-suite/x/{i:02}", self.case(f"node-suite/x/{i:02}")) for i in range(parity.JOINED_CASES + 2)]
+        self.assertEqual([len(g) for g in parity.join_cases(self.root, cases, False)], [parity.JOINED_CASES, 2])
+        self.assertEqual([len(g) for g in parity.join_cases(self.root, cases[:-1], False)], [parity.JOINED_CASES])
+
+    def test_a_joined_failure_runs_again_alone_and_only_that_verdict_counts(self):
+        for name, module in (("a", ""), ("b", ""), ("timers", 'import "node:timers";\n')):
+            self.case(f"node-suite/x/{name}", module + "// node-out: hi\n// perry-out: hi\n"
+                      + ("" if name == "b" else "// perry-joined-out: other\n"))
+        self.case("node-suite/x/red", "// node-out: hi\n// perry-out: no\n")
+        code, statuses, compiles, text = self.joined_run()
+        self.assertEqual(code, 1)
+        self.assertEqual({c.split("/")[-1]: s for c, s in statuses.items()},
+                         {"a": "pass", "b": "pass", "timers": "pass", "red": "parity_fail"})
+        self.assertEqual(compiles, [["a"], ["a", "b", "red", "timers"], ["red"], ["timers"]])
+        self.assertIn("4 cases ran in 1 joined programs, 3 of them ran again alone, 2 of those passed only then", text)
+        self.assertIn("- node-suite/x/a: parity_fail (", text)
+
+    def test_a_crash_of_one_case_leaves_the_others_their_verdict(self):
+        for name in "abc":
+            self.case(f"node-suite/x/{name}", "// node-out: hi\n// perry-out: hi\n"
+                      + ("// perry-signal\n" if name == "a" else ""))
+        code, statuses, compiles, _ = self.joined_run()
+        self.assertEqual((code, statuses), (1, {"node-suite/x/a": "crash", "node-suite/x/b": "pass",
+                                                "node-suite/x/c": "pass"}))
+        self.assertEqual(compiles, [["a"], ["a", "b", "c"]])
+
+    def test_a_joined_program_that_does_not_compile_gives_every_case_its_own(self):
+        for directive, status in (("// perry-compile-fail", "compile_fail"), ("// perry-joined-compile-signal", "pass")):
+            with self.subTest(directive):
+                self.case("node-suite/x/a", directive)
+                self.case("node-suite/x/b")
+                _, statuses, compiles, _ = self.joined_run()
+                self.assertEqual(statuses, {"node-suite/x/a": status, "node-suite/x/b": "pass"})
+                self.assertEqual(compiles, [["a"], ["a", "b"], ["b"]])
+
+    def test_a_joined_compile_has_its_own_time_limit(self):
+        budgets, real = [], parity.run
+        for name in "ab":
+            self.case(f"node-suite/x/{name}")
+
+        def run(cmd, timeout, cwd, env, out_path, job=False):
+            if not job:
+                budgets.append(timeout)
+                if timeout == parity.JOINED_COMPILE_TIMEOUT:
+                    write(out_path)
+                    return 124
+            return real(cmd, timeout, cwd, env, out_path, job)
+
+        with mock.patch.object(parity, "run", run):
+            code, statuses, _, _ = self.joined_run()
+        self.assertEqual((code, set(statuses.values())), (0, {"pass"}))
+        self.assertEqual(budgets, [parity.JOINED_COMPILE_TIMEOUT, parity.COMPILE_TIMEOUT, parity.COMPILE_TIMEOUT])
+
+    def test_a_known_failure_keeps_its_own_program(self):
+        for name in "abc":
+            self.case(f"node-suite/x/{name}", "// node-out: hi\n// perry-out: hi\n")
+        self.case("node-suite/x/c", "// node-out: hi\n// perry-out: no\n// perry-joined-out: hi\n")
+        self.assertEqual(self.run_cli("--unpinned-oracle", "--update")[0], 0)
+        code, statuses, compiles, _ = self.joined_run()
+        self.assertEqual((code, statuses["node-suite/x/c"], compiles), (0, "parity_fail", [["a", "b"], ["c"]]))
+
+    def test_a_joined_program_is_deleted_after_its_last_case(self):
+        for i in range(parity.JOINED_CASES * 3):
+            self.case(f"node-suite/x/{i:02}")
+        scratch, most, real = self.tmp / "scratch", 0, parity.run_case
+        scratch.mkdir()
+
+        def run_case(*args):
+            nonlocal most
+            most = max(most, len(list(scratch.glob("*/*/case*"))))
+            return real(*args)
+
+        with mock.patch.object(parity, "run_case", run_case), \
+                mock.patch.object(parity.tempfile, "tempdir", str(scratch)):
+            code, _, compiles, _ = self.joined_run("--jobs", "1")
+        self.assertEqual((code, len(compiles), list(scratch.iterdir())), (0, 3, []))
+        self.assertLessEqual(most, 2)
+
+    def test_every_run_of_a_workflow_or_release_gives_each_case_its_own_program(self):
+        files = [*(ROOT / ".github").rglob("*.yml"), *(ROOT / "scripts/release").rglob("*.sh")]
+        calls = [call for file in files for call in re.findall(
+            r'python3? \S*parity\.py"? run (?:[^\n]*\\\n)*[^\n]*', file.read_text(encoding="utf-8"))]
+        self.assertGreaterEqual(len(calls), 9)
+        self.assertEqual([call for call in calls if "--alone" not in call], [])
+
+
 @unittest.skipIf(parity.WINDOWS, "POSIX signals")
 class Interrupted(Repo):
     def test_a_stopped_run_leaves_no_process_or_directory(self):

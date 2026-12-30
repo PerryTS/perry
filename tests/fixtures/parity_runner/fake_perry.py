@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Stand-in for `perry`: `-o out` becomes a script replaying `// perry-*` lines."""
+"""Stand-in for `perry`: `-o out` becomes a script replaying `// perry-*` lines.
+
+An entry with `case "0": import("a.ts")` lines replays the file that PARITY_CASE names; there a
+`// perry-joined-out:` line replaces the `// perry-out:` lines.
+"""
 import os
 import re
 import sys
@@ -17,26 +21,38 @@ if ("--target" in args) != out.endswith(".html") or (
     print("error: --target web-legacy must follow the source and write an .html page")
     sys.exit(1)
 text = open(source, encoding="utf-8").read()
-if "// perry-compile-signal" in text:
+joined = {i: open(path, encoding="utf-8").read()
+          for i, path in re.findall(r'case "(\d+)":\s*import\("(.*?)"\)', text)}
+every = "\n".join([text, *joined.values()])
+if "// perry-compile-signal" in every or joined and "// perry-joined-compile-signal" in every:
     exec(CRASH)
-if "// perry-compile-fail" in text:
+if "// perry-compile-fail" in every:
     print("error: cannot compile")
     sys.exit(1)
-lines = re.findall(r"^// perry-out: ?(.*)$", text, re.M)
-exit_code = re.search(r"^// perry-exit: (\d+)$", text, re.M)
-sleep = re.search(r"^// perry-sleep: (\d+)$", text, re.M)
-body = [
-    "import os, sys, time",
-    "print(%r, end='')" % "".join(line + "\n" for line in lines),
-    "print(os.environ.get('PARITY_PROBE', ''), end='')",
-    "sys.stdout.flush()",
-]
-if sleep:
-    body.append("time.sleep(%s)" % sleep.group(1))
-if "// perry-signal" in text:
-    body.append(CRASH)
-body.append("sys.exit(%s)" % (exit_code.group(1) if exit_code else 0))
-body = "\n".join(body) + "\n"
+
+
+def replay(text):
+    lines = (joined and re.findall(r"^// perry-joined-out: ?(.*)$", text, re.M)
+             or re.findall(r"^// perry-out: ?(.*)$", text, re.M))
+    exit_code = re.search(r"^// perry-exit: (\d+)$", text, re.M)
+    sleep = re.search(r"^// perry-sleep: (\d+)$", text, re.M)
+    body = [
+        "import os, sys, time",
+        "print(%r, end='')" % "".join(line + "\n" for line in lines),
+        "print(os.environ.get('PARITY_PROBE', ''), end='')",
+        "sys.stdout.flush()",
+    ]
+    if sleep:
+        body.append("time.sleep(%s)" % sleep.group(1))
+    if "// perry-signal" in text:
+        body.append(CRASH)
+    body.append("sys.exit(%s)" % (exit_code.group(1) if exit_code else 0))
+    return "\n".join(body) + "\n"
+
+
+body = replay(text)
+if joined:
+    body = f"import os\nexec({ {i: replay(case) for i, case in joined.items()} !r}[os.environ['PARITY_CASE']])\n"
 if out.endswith((".html", ".js")):  # A page, which the stand-in node runs.
     Path(out).write_text(body, encoding="utf-8")
 else:
