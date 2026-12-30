@@ -150,14 +150,12 @@ fn layout_stack(handle: i64, width: i32, height: i32, vertical: bool) {
             || auto_fill_idx == Some(idx)
         {
             child_sizes.push(0); // placeholder, will be computed below
-        } else if !vertical && ci.fixed_width.is_some() {
+        } else if !vertical && let Some(fw) = ci.fixed_width {
             // In HStack, use fixed_width as the main-axis size
-            let fw = ci.fixed_width.unwrap();
             fixed_total += fw;
             child_sizes.push(fw);
-        } else if vertical && ci.fixed_height.is_some() {
+        } else if vertical && let Some(fh) = ci.fixed_height {
             // In VStack, use fixed_height as the main-axis size
-            let fh = ci.fixed_height.unwrap();
             fixed_total += fh;
             child_sizes.push(fh);
         } else {
@@ -441,20 +439,14 @@ fn measure_intrinsic(handle: i64, kind: &WidgetKind, vertical: bool, cross_size:
                 dpi(200)
             }
         }
-        WidgetKind::Divider => {
-            if vertical {
-                dpi(2)
-            } else {
-                dpi(2)
-            }
-        }
+        WidgetKind::Divider => dpi(2),
         WidgetKind::Spacer => 0, // handled separately
         WidgetKind::VStack | WidgetKind::HStack => {
             measure_stack_intrinsic(handle, kind, vertical, cross_size)
         }
         WidgetKind::ScrollView | WidgetKind::LazyVStack => {
             // ScrollView/LazyVStack takes all available space
-            if vertical { dpi(200) } else { dpi(200) }
+            dpi(200)
         }
         WidgetKind::SecureField => {
             if vertical {
@@ -475,7 +467,7 @@ fn measure_intrinsic(handle: i64, kind: &WidgetKind, vertical: bool, cross_size:
         }
         WidgetKind::ZStack => {
             // ZStack takes all available space
-            if vertical { dpi(200) } else { dpi(200) }
+            dpi(200)
         }
         WidgetKind::Picker => {
             if vertical {
@@ -484,20 +476,8 @@ fn measure_intrinsic(handle: i64, kind: &WidgetKind, vertical: bool, cross_size:
                 dpi(200)
             }
         }
-        WidgetKind::Canvas => {
-            if vertical {
-                dpi(200)
-            } else {
-                dpi(200)
-            }
-        }
-        WidgetKind::Image => {
-            if vertical {
-                dpi(24)
-            } else {
-                dpi(24)
-            }
-        }
+        WidgetKind::Canvas => dpi(200),
+        WidgetKind::Image => dpi(24),
         WidgetKind::Calendar => {
             if vertical {
                 dpi(240)
@@ -641,7 +621,7 @@ fn measure_text_height(hwnd: HWND, width: i32, vertical: bool) -> i32 {
             (rect.bottom - rect.top).max(dpi(16))
         } else {
             let mut size = SIZE::default();
-            GetTextExtentPoint32W(hdc, &buf[..text_len as usize], &mut size);
+            let _ = GetTextExtentPoint32W(hdc, &buf[..text_len as usize], &mut size);
 
             if !old_font.is_invalid() {
                 SelectObject(hdc, old_font);

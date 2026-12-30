@@ -146,7 +146,7 @@ fn turn_until(mut done: impl FnMut() -> bool) {
     while !done() {
         assert!(Instant::now() < until, "the exchange stalled");
         perry_runtime::event_pump::js_loop_turn_bounded(2);
-        crate::server::server::js_node_http_server_process_pending();
+        crate::server::http_server::js_node_http_server_process_pending();
         perry_runtime::promise::js_promise_run_microtasks();
     }
 }
@@ -160,7 +160,7 @@ fn n8_http_upgrade_preserves_socket_cell_read_and_binary_head_and_tail() {
         crate::server::ensure_gc_scanner_registered();
         let scope = TransientRootScope::enter();
         let holder = scope.root_addr(perry_runtime::object::js_object_alloc(0, 0) as i64);
-        let mut server = crate::server::server::HttpServer::with_handler(0);
+        let mut server = crate::server::http_server::HttpServer::with_handler(0);
         for (event, callback) in [
             ("connection", perry_ffi::js_function_info!(connection, 1; with_flags(perry_ffi::FN_BUILTIN))),
             ("upgrade", perry_ffi::js_function_info!(upgraded, 3; with_flags(perry_ffi::FN_BUILTIN))),
@@ -170,7 +170,7 @@ fn n8_http_upgrade_preserves_socket_cell_read_and_binary_head_and_tail() {
             server.listeners.insert(event.into(), vec![callback.get()]);
         }
         let server = perry_ffi::register_handle(server);
-        let (listener, port, _) = super::super::listen(server, "127.0.0.1", 0, 128, None, false.into(), true, 6000).unwrap();
+        let (listener, port, _) = super::super::listen(server, "127.0.0.1", 0, super::super::ListenOptions { backlog: 128, tls: None, bind: false.into(), no_delay: true, idle_close_ms: 6000 }).unwrap();
         let listener = scope.root_nanbox(listener);
         let (go, ready) = std::sync::mpsc::channel();
         let peer = std::thread::spawn(move || {
@@ -258,7 +258,7 @@ fn a_plain_answer_stays_on_its_object() {
             perry_ffi::set_closure_capture_f64(closure, 0, boxed(holder.get()));
         }
         // What `http.createServer(answer).listen(0, "127.0.0.1")` does.
-        let server = scope.root_addr(crate::server::server::js_node_http_create_server(
+        let server = scope.root_addr(crate::server::http_server::js_node_http_create_server(
             callback.get(),
         ));
         let call = |name: &'static [u8], args: &[f64]| unsafe {
@@ -269,9 +269,7 @@ fn a_plain_answer_stays_on_its_object() {
             b"listen",
             &[0.0, f64::from_bits(JsValue::from_string_ptr(host).bits())],
         );
-        turn_until(|| {
-            net::server_link(boxed(server.get())).is_ok_and(|link| net::is_listening(link))
-        });
+        turn_until(|| net::server_link(boxed(server.get())).is_ok_and(net::is_listening));
         let port = net::own_get(call(b"address", &[]), "port");
         let port = JsValue::from_bits(port.to_bits()).to_number() as u16;
         let (done, answered) = std::sync::mpsc::channel();
@@ -308,12 +306,12 @@ fn a_plain_answer_stays_on_its_object() {
             // The turns that finish the exchange: callbacks, 'close', the reaper.
             for _ in 0..5 {
                 perry_runtime::event_pump::js_loop_turn_bounded(2);
-                crate::server::server::js_node_http_server_process_pending();
+                crate::server::http_server::js_node_http_server_process_pending();
                 perry_runtime::promise::js_promise_run_microtasks();
             }
             let response = net::own_get(boxed(holder.get()), "response").to_bits();
             let handle = (response & crate::server::types::PTR_MASK) as i64;
-            assert!(!crate::server::server::has_in_flight_requests());
+            assert!(!crate::server::http_server::has_in_flight_requests());
             assert!(
                 crate::server::response_lean::is_lean(handle),
                 "after the exchange, answer {turn}"

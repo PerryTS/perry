@@ -297,7 +297,7 @@ fn streamed_text_decoder_preserves_base64_and_utf16_boundaries() {
     let mut pending = Vec::new();
     let mut utf8 = |body: &[u8], end| {
         client_surface::streaming_body_chunk_value(body, Some("utf8"), &mut pending, end)
-            .and_then(|chunk| extract_string_value(chunk))
+            .and_then(extract_string_value)
     };
     assert_eq!(utf8(b"a\xe2", false).as_deref(), Some("a"));
     assert_eq!(utf8(b"\x82", false), None);

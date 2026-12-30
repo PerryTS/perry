@@ -410,7 +410,7 @@ fn old_arena_block_reuse_does_not_repoint_eden_inline_state() {
         // with a real allocation first.
         OLD_ARENA.with(|a| unsafe {
             let arena = &mut *a.get();
-            let _ = arena.alloc(64, 8); // materialize block 0
+            let _ = arena_cell_alloc(arena, 64, 8); // materialize block 0
             assert_eq!(arena.current, 0, "first old alloc should fill slot 0");
             arena.install_fresh_block(BLOCK_SIZE); // >=2 blocks, current = newest
             let cur = arena.current;
@@ -427,7 +427,7 @@ fn old_arena_block_reuse_does_not_repoint_eden_inline_state() {
             let arena = &mut *a.get();
             // Current full → forward-scan reuses block 0 → current = 0 →
             // resync_inline_to_current(OLD_ARENA).
-            let _ = arena.alloc(64, 8);
+            let _ = arena_cell_alloc(arena, 64, 8);
             assert_eq!(arena.current, 0, "forward-scan should have reused block 0");
         });
 
@@ -460,8 +460,7 @@ fn old_arena_block_reuse_does_not_repoint_eden_inline_state() {
 // entitled to have cached `blocks.ptr`/`len` across the call.
 //
 // The two tests below pin the split that removes the hazard: the trigger lives
-// in `arena_cell_alloc` (raw pointer, borrows re-derived per statement) and NOT
-// in `Arena::alloc` (`&mut self`).
+// in `arena_cell_alloc` (raw pointer, borrows re-derived per statement).
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -482,20 +481,6 @@ fn allocation_point_gc_trigger_runs_with_no_live_arena_borrow() {
         "gc_check_trigger() ran while an `&mut Arena` borrow was live — the \
          collector allocates into this same arena and may reallocate its \
          `blocks` Vec underneath the borrow (#7022)"
-    );
-}
-
-#[test]
-fn raw_arena_alloc_method_never_reaches_the_gc_trigger() {
-    reset_gc_trigger_arena_probe();
-    let ptr = OLD_ARENA.with(|a| unsafe { (*a.get()).alloc(BLOCK_SIZE + 1, 8) });
-    assert!(!ptr.is_null(), "forced slow-path old-gen allocation failed");
-    assert_eq!(
-        gc_trigger_arena_calls(),
-        0,
-        "`Arena::alloc(&mut self, ..)` must stay collection-free: it is called \
-         with a live borrow, so a GC trigger inside it re-enters the arena \
-         (#7022). The trigger belongs in `arena_cell_alloc`."
     );
 }
 
@@ -761,8 +746,7 @@ fn deferred_registration_flush_sites() {
         ),
         (
             "register_old_object_pages",
-            "the eager path itself; the flush calls its logic, and \
-             arena_alloc_gc_old_excluding_pages still calls it directly",
+            "the eager path itself; the flush calls its logic",
         ),
         (
             "old_page_account_swept_object",
@@ -781,31 +765,12 @@ fn deferred_registration_flush_sites() {
             "DISCARDS the buffer instead: a caller asking for an empty index \
              must not get a repopulated one",
         ),
-        ("defer_old_object_page_registration", "the producer"),
-        (
-            "register_promoted_page_run",
-            "#7742: called once per PAGE from `finish_in_place_promotion`'s \
-             single linear walk of a promoted block, which flushes once before \
-             the whole walk. Flushing per call would be the same flush repeated \
-             256 times per 1 MiB block — and cannot be needed, because nothing \
-             between the walk's start and its end allocates into old-gen",
-        ),
-        (
-            "register_promoted_page_headers",
-            "the TRACED promotion's eager arm, split out of \
-             register_promoted_page_run. Same argument: one call per PAGE from \
-             `finish_in_place_promotion`'s single linear walk, which flushes \
-             once before the whole walk, and nothing between the walk's start \
-             and its end allocates into old-gen",
-        ),
         (
             "expand_promoted_run",
             "expands a DESCRIBED promoted page into the object list. Every \
              caller has already flushed: the four readers/removers do so as \
              their #7624 obligation, `materialize_promoted_page_runs_for_object` \
-             flushes before it expands (#10182), and \
-             `register_promoted_page_run` is inside the promotion walk covered \
-             by the entry above",
+             flushes before it expands (#10182)",
         ),
         (
             "flush_deferred_old_page_registrations",
@@ -892,8 +857,7 @@ fn deferred_registration_flush_sites() {
             !touching.contains(*n)
                 && !matches!(
                     *n,
-                    "defer_old_object_page_registration"
-                        | "flush_deferred_old_page_registrations"
+                    "flush_deferred_old_page_registrations"
                         | "flush_deferred_old_page_registrations_batch"
                         | "deferred_old_page_registrations_len"
                         | "old_arena_page_index_clear_for_tests"

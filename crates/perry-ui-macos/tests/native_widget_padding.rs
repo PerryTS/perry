@@ -5,6 +5,7 @@ fn main() {
     use objc2_app_kit::{NSApplication, NSButton, NSButtonCell, NSTextField, NSView};
     use objc2_core_foundation::CGSize;
     use objc2_foundation::{MainThreadMarker, NSString};
+    use perry_ui::style::TextRun;
     use perry_ui_macos::widgets;
 
     if std::env::args().any(|arg| arg == "--list") {
@@ -67,7 +68,17 @@ fn main() {
         factory_label.drawsBackground()
     );
     let attributed = widgets::attributed_text::create();
-    widgets::attributed_text::append(attributed, string.cast(), 1, 0, 1, 18.0, 0.0, 0.0, 0.0, 1.0);
+    widgets::attributed_text::append(
+        attributed,
+        string.cast(),
+        TextRun {
+            bold: true,
+            italic: false,
+            underline: true,
+            font_size: 18.0,
+            color: [0.0, 0.0, 0.0, 1.0],
+        },
+    );
     widgets::button::set_bordered(button, false);
     let mut failures = Vec::new();
     for (name, handle, layer) in [

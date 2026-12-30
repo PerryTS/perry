@@ -61,8 +61,7 @@ fn negative_zero_tests(body: &str) -> usize {
         .count()
 }
 
-/// The int32 copies of the loop: in each body, one in the call-free copy and
-/// one in the ordinary loop a cut resumes.
+/// The int32 copies of the loop.
 fn i32_copies(body: &str) -> usize {
     body.lines()
         .filter(|l| l.starts_with("for.iv.fast.preheader."))
@@ -131,10 +130,8 @@ export function fromLiteral(a: number[], n: number): number {
         "fromLiteral",
     );
     assert!(has_i32_copy(&body), "{body}");
-    // Only the ordinary loop, which a cut enters mid-loop, tests its counter.
-    assert_eq!(
-        i32_copies(&body),
-        2 * negative_zero_tests(&body),
+    assert!(
+        !has_negative_zero_test(&body),
         "the literal seeds the counter: {body}"
     );
 }

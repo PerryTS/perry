@@ -597,31 +597,30 @@ pub(super) mod live_words {
     use super::RuntimeRootVisitor;
     use std::cell::RefCell;
 
-    crate::perry_thread_local! {
-        /// One entry per live handle; handles die mostly newest first.
-        static WORDS: RefCell<Vec<u64>> = RefCell::default();
-    }
+    /// One entry per live handle; handles die mostly newest first.
+    ///
+    /// A plain static: a handle may be made before this thread's hot cache is
+    /// published and must not publish it, and it may be dropped by a
+    /// thread-local's destructor, so the list has none.
+    #[thread_local]
+    static WORDS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
 
-    // A handle can be dropped by another thread-local's destructor, after
-    // `WORDS` is gone.
     pub(super) fn add(word: u64) {
-        let _ = WORDS.try_with(|words| words.borrow_mut().push(word));
+        WORDS.borrow_mut().push(word);
     }
 
     pub(super) fn remove(word: u64) {
-        let _ = WORDS.try_with(|words| {
-            let mut words = words.borrow_mut();
-            if let Some(at) = words.iter().rposition(|live| *live == word) {
-                words.swap_remove(at);
-            }
-        });
+        let mut words = WORDS.borrow_mut();
+        if let Some(at) = words.iter().rposition(|live| *live == word) {
+            words.swap_remove(at);
+        }
     }
 
     pub(in crate::gc::roots::runtime_handles) fn visit(visitor: &mut RuntimeRootVisitor<'_>) {
         if !crate::pheap::scan::test_visits_handles() || crate::pheap::scan::handles_dropped() {
             return;
         }
-        let words: Vec<u64> = WORDS.with(|words| words.borrow().clone());
+        let words = WORDS.borrow().clone();
         for word in words {
             visitor.visit_held_word(word);
         }

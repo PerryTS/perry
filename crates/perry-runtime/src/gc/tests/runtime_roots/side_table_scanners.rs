@@ -32,7 +32,7 @@ fn test_class_side_table_scanner_marks_values_but_not_function_keys() {
     crate::object::test_seed_class_prototype_object_root(0x5201, prototype_object);
     crate::object::test_seed_class_parent_closure_root(0x5201, parent_closure);
 
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     crate::object::scan_class_side_table_roots_mut(&mut RuntimeRootVisitor::for_mark(&valid_ptrs));
 
     assert_marked_user_ptr(prototype_object, "prototype-object side-table value");
@@ -74,7 +74,7 @@ fn test_class_inheritance_side_table_roots_mark_and_rewrite() {
     // valid-pointer set so the mark phase recognizes them as roots.
     let proto_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
     let closure_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     let proto_hdr = unsafe { header_from_user_ptr(proto_user) as *mut GcHeader };
     let closure_hdr = unsafe { header_from_user_ptr(closure_user) as *mut GcHeader };
 
@@ -115,7 +115,7 @@ fn test_runtime_root_visitor_rewrites_metadata_without_marking() {
     // `nursery_user` is live across the `arena_alloc_gc_old` call below.
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let nursery_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     let nursery_hdr = unsafe { header_from_user_ptr(nursery_user) as *mut GcHeader };
 
     let mut metadata = nursery_user as usize;

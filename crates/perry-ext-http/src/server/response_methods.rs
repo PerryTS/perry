@@ -90,7 +90,7 @@ pub(super) unsafe fn is_intrinsic_write_head(value: f64) -> bool {
             return false;
         }
         let closure = (value.to_bits() & super::types::PTR_MASK) as *const perry_ffi::ClosureHeader;
-        (*closure).info as usize == &WRITE_HEAD as *const JsFunctionInfo as usize
+        std::ptr::eq((*closure).info, &WRITE_HEAD)
     }
 }
 

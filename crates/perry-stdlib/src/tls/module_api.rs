@@ -7,6 +7,7 @@
 //! points are re-exported from the parent module so `crate::tls::…` (and the
 //! `pub use tls::*` glob in `lib.rs`) keep resolving them unchanged.
 
+use crate::common::feature_hooks::Hook;
 use perry_runtime::array::js_array_get_f64;
 use perry_runtime::{JSValue, ObjectHeader, js_array_length, js_nanbox_pointer};
 
@@ -17,19 +18,20 @@ use super::{
     undefined, value_to_string,
 };
 
+type Connect = unsafe fn(f64, f64, f64, f64) -> i64;
+
 // `tls.connect` is perry-ext-net's (`js_tls_connect`); perry-stdlib's bundled
 // `net` copy that also defined it was deleted in tokio lane L4. The
 // `external-net-tls` install binds it directly for a program that links
 // perry-ext-net beside its routed `tls`.
-static TLS_CONNECT: crate::common::feature_hooks::Hook<unsafe fn(f64, f64, f64, f64) -> i64> =
-    crate::common::feature_hooks::Hook::empty();
+static TLS_CONNECT: Hook<Connect> = Hook::empty();
 
 pub(crate) fn install_ext_net_connect() {
     TLS_CONNECT.set(ext_net_tls_connect);
 }
 
 unsafe fn ext_net_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f64) -> i64 {
-    js_tls_connect(arg1, arg2, arg3, arg4)
+    crate::common::wrapper_imports::js_tls_connect(arg1, arg2, arg3, arg4)
 }
 
 /// Without the direct binding, use the provider perry-ext-net registered with
@@ -131,16 +133,18 @@ unsafe fn make_altname_error(reason: String, host: &str, cert: f64) -> f64 {
     js_nanbox_pointer(error.get_raw_mut_ptr::<ObjectHeader>() as i64)
 }
 
-pub unsafe extern "C" fn js_tls_get_ciphers() -> *mut perry_runtime::ArrayHeader {
+pub extern "C" fn js_tls_get_ciphers() -> *mut perry_runtime::ArrayHeader {
     let value = perry_runtime::tls::js_tls_get_ciphers();
     pointer_addr(value).unwrap_or(0) as *mut perry_runtime::ArrayHeader
 }
 
-pub unsafe extern "C" fn js_tls_root_certificates() -> *mut perry_runtime::ArrayHeader {
+pub extern "C" fn js_tls_root_certificates() -> *mut perry_runtime::ArrayHeader {
     let value = perry_runtime::tls::js_tls_root_certificates();
     pointer_addr(value).unwrap_or(0) as *mut perry_runtime::ArrayHeader
 }
 
+/// # Safety
+/// `type_bits` is a live value of the calling agent.
 pub unsafe extern "C" fn js_tls_get_ca_certificates(
     type_bits: i64,
 ) -> *mut perry_runtime::ArrayHeader {
@@ -148,10 +152,14 @@ pub unsafe extern "C" fn js_tls_get_ca_certificates(
     pointer_addr(value).unwrap_or(0) as *mut perry_runtime::ArrayHeader
 }
 
+/// # Safety
+/// `certs_bits` is a live value of the calling agent.
 pub unsafe extern "C" fn js_tls_set_default_ca_certificates(certs_bits: i64) -> f64 {
     perry_runtime::tls::js_tls_set_default_ca_certificates(f64_from_raw_bits(certs_bits))
 }
 
+/// # Safety
+/// `hostname_bits` and `cert_bits` are live values of the calling agent.
 pub unsafe extern "C" fn js_tls_check_server_identity(hostname_bits: i64, cert_bits: i64) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let hostname = scope.root_nanbox_f64(f64_from_raw_bits(hostname_bits));
@@ -217,16 +225,20 @@ pub unsafe extern "C" fn js_tls_check_server_identity(hostname_bits: i64, cert_b
     make_altname_error(reason, &host, cert.get_nanbox_f64())
 }
 
+/// # Safety
+/// `options_bits` is a live value of the calling agent.
 pub unsafe extern "C" fn js_tls_create_secure_context(options_bits: i64) -> f64 {
     perry_runtime::tls::js_tls_create_secure_context(f64_from_raw_bits(options_bits))
 }
 
+/// # Safety
+/// `options_bits` is a live value of the calling agent.
 pub unsafe extern "C" fn js_tls_secure_context_constructor(options_bits: i64) -> f64 {
     perry_runtime::tls::js_tls_secure_context_new(f64_from_raw_bits(options_bits))
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_convert_alpn_protocols(protocols: f64, out: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_tls_convert_alpn_protocols(protocols: f64, out: f64) -> f64 {
     let mut encoded = Vec::new();
     if is_array_value(protocols) {
         let array =
@@ -297,6 +309,9 @@ pub unsafe extern "C" fn js_tls_convert_alpn_protocols(protocols: f64, out: f64)
     undefined()
 }
 
+/// # Safety
+/// `method_ptr` points at `method_len` readable bytes. `args_ptr` points at `args_len` live
+/// values.
 pub unsafe extern "C" fn js_tls_native_dispatch(
     method_ptr: *const u8,
     method_len: usize,
@@ -356,8 +371,6 @@ pub unsafe extern "C" fn js_tls_native_dispatch(
         _ => f64::from_bits(TLS_DISPATCH_MISSING_BITS),
     }
 }
-
-use crate::common::wrapper_imports::*;
 
 #[cfg(test)]
 mod tests {

@@ -210,6 +210,61 @@ impl MarkBits {
             .map(|w| (*self.data_words().add(w)).count_ones() as usize)
             .sum()
     }
+
+    #[cfg(test)]
+    #[inline(always)]
+    fn index(self, header: usize) -> (*mut u64, u64) {
+        debug_assert!(header >= self.base() && header < self.end());
+        debug_assert_eq!(header & ((1 << OBJECT_START_SHIFT) - 1), 0);
+        let word = self.extent + (((header & (ALIGN - 1)) >> 9) << 3);
+        (
+            word as *mut u64,
+            1u64 << ((header >> OBJECT_START_SHIFT) & 63),
+        )
+    }
+
+    /// Is the object whose header is at `header` marked?
+    ///
+    /// # Safety
+    /// `header` lies in this block.
+    #[cfg(test)]
+    #[inline(always)]
+    pub(crate) unsafe fn test(self, header: usize) -> bool {
+        let (word, bit) = self.index(header);
+        *word & bit != 0 || self.above_tams(header)
+    }
+
+    /// Mark the object whose header is at `header`; `true` when it was not
+    /// marked before.
+    ///
+    /// # Safety
+    /// As for [`MarkBits::test`].
+    #[cfg(test)]
+    #[inline(always)]
+    pub(crate) unsafe fn set(self, header: usize) -> bool {
+        #[cfg(test)]
+        if mark_sabotage::skipping() {
+            return true;
+        }
+        if self.above_tams(header) {
+            return false;
+        }
+        let (word, bit) = self.index(header);
+        let old = *word;
+        *word = old | bit;
+        old & bit == 0
+    }
+
+    /// Unmark the object whose header is at `header`.
+    ///
+    /// # Safety
+    /// As for [`MarkBits::test`].
+    #[cfg(test)]
+    #[inline(always)]
+    pub(crate) unsafe fn clear(self, header: usize) {
+        let (word, bit) = self.index(header);
+        *word &= !bit;
+    }
 }
 
 /// Sabotage hook (design §11 slice 2): a test arms it to make one mark-bit

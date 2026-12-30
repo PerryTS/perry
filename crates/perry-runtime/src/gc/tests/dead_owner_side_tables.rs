@@ -366,6 +366,28 @@ fn test_dead_nursery_owner_descriptors_are_not_inherited_after_copied_minor() {
 }
 
 #[test]
+fn a_full_collection_forgets_cached_closures_with_captures() {
+    extern "C" fn literal(
+        _: *const crate::closure::ClosureHeader,
+        _: crate::closure::JsThis,
+    ) -> f64 {
+        0.0
+    }
+    static LITERAL: crate::closure::JsFunctionInfo = crate::closure::JsFunctionInfo::of(
+        literal as crate::codegen_abi::JsBody0<crate::closure::ClosureHeader>,
+    );
+    let _guard = GcTestIsolationGuard::new();
+    let captures = [1.5f64.to_bits()];
+    crate::closure::js_closure_alloc_with_captures_singleton(&LITERAL, 1, captures.as_ptr());
+    let entries = || crate::closure::test_captured_singleton_closure_cache_entries(&LITERAL).len();
+    assert_eq!(entries(), 1);
+    gc_collect_minor();
+    assert_eq!(entries(), 1, "a young collection keeps the cache");
+    full_gc();
+    assert_eq!(entries(), 0);
+}
+
+#[test]
 fn test_dead_closure_side_table_entries_pruned_on_full_gc() {
     let _guard = GcTestIsolationGuard::new();
     let ptr = crate::arena::arena_alloc_gc(

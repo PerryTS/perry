@@ -173,6 +173,7 @@ pub use pin::{
 pub(crate) mod prefetch;
 
 mod idle_reclaim;
+#[cfg(test)]
 mod minor_in_cycle;
 pub use idle_reclaim::{
     IDLE_RECLAIM_MAX_BACKOFF_SHIFT, IDLE_RECLAIM_MIN_INTERVAL_MS,
@@ -469,7 +470,7 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
         restore_minor_in_alloc(prev_in_alloc);
         return outcome;
     }
-    let mut trace = if DIAGNOSTICS {
+    let trace = if DIAGNOSTICS {
         GcCycleTrace::new(GcCollectionKind::Minor, trigger)
     } else {
         None

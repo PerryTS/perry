@@ -223,13 +223,15 @@ pub fn set_now_playing(
         PLAYERS.with(|p| (p.state(handle), p.position(handle), p.duration(handle)));
     if now_playing::publish(
         handle as i64,
-        &title,
-        &artist,
-        &album,
-        &artwork,
-        state,
-        elapsed_time,
-        duration,
+        &now_playing::NowPlaying {
+            title: &title,
+            artist: &artist,
+            album: &album,
+            artwork: &artwork,
+            state,
+            elapsed_time,
+            duration,
+        },
     ) {
         // Apple explicitly forbids mixing NowPlaying with the legacy
         // MediaPlayer now-playing APIs in one local session.
@@ -382,7 +384,8 @@ fn take_remote_commands() {
     if TAKES_COMMANDS.replace(true) {
         return;
     }
-    let commands: [(Sel, fn(&Players<AvPlayer>, f64)); 3] = [
+    type Command = fn(&Players<AvPlayer>, f64);
+    let commands: [(Sel, Command); 3] = [
         (sel!(playCommand), Players::play),
         (sel!(pauseCommand), Players::pause),
         (sel!(togglePlayPauseCommand), Players::toggle),

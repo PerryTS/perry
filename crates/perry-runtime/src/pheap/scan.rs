@@ -268,7 +268,7 @@ pub const NOSHADOW: u16 = 2048;
 pub const LIVE_HANDLES: u16 = 4096;
 
 /// Every `PHEAP_SABOTAGE` word. The scan, the cycle and the heap each decode their own words from it.
-pub const SABOTAGE_WORDS: [&str; 47] = [
+pub const SABOTAGE_WORDS: [&str; 49] = [
     "noregs",
     "halfstack",
     "noheader",
@@ -291,6 +291,8 @@ pub const SABOTAGE_WORDS: [&str; 47] = [
     "heldbound",
     "committed",
     "deadparent",
+    "freerow",
+    "unsampled",
     // The marker (`cmark::Cm::read_env`).
     "nostart",
     "noyoungsnap",
@@ -516,6 +518,15 @@ impl Drop for NoStackGuard {
             MODE.set(self.0);
         }
     }
+}
+
+/// Collect at every birth of a small cell on this thread, as `PHEAP_STRESS=everyalloc` does, or
+/// stop that. Returns the number of collections so far.
+#[cfg(test)]
+pub(crate) fn test_every_birth_collects(on: bool) -> u64 {
+    let h = super::heap();
+    h.stress_every_alloc = on;
+    h.youngs + h.fulls
 }
 
 /// Unit tests: the scan of this thread reads no stack word and no register,

@@ -287,6 +287,17 @@ fn place(s: &mut State, header: usize, total: usize, t: u8) -> bool {
     }
 }
 
+/// `js_inline_arena_slow_alloc` handed `[addr, addr + size)` to compiled
+/// code, which writes the header after the call.
+pub(crate) fn slow_alloc(addr: usize, size: usize) {
+    let n = draw(size);
+    let pcs = if n != 0 { capture() } else { [0; DEPTH] };
+    let _ = with(|s| {
+        flush(s);
+        s.slow = Some((addr, size, n, pcs));
+    });
+}
+
 /// Count the object of the last inline slow call now that its header is
 /// written: called at the next event of any kind (and before every inline
 /// write-back, which a collection does first).
@@ -453,6 +464,9 @@ pub(crate) fn birth(bits: u64) {
                 settle(s, COVERED, x);
             }
             None => {
+                if crate::wpfacts_check::life_regions_on() {
+                    crate::wpfacts_check::life_regions_unseen();
+                }
                 let size = unsafe { crate::value::addr_class::try_read_gc_header(addr) }
                     .map_or(0, |h| h.size as u64);
                 s.claims_outside[0] += 1;

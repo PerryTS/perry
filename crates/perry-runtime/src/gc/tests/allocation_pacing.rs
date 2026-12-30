@@ -295,3 +295,36 @@ fn a_burst_boundary_arms_the_poll_only_where_loops_poll() {
         policy::set_safepoint_pending(false);
     }
 }
+
+/// 2 MiB born since the last sample, more than one batch of debt.
+fn owe_an_unsampled_batch() -> usize {
+    super::super::allocation_pacing::checkpoint();
+    let published = test_debt().0;
+    std::hint::black_box(crate::buffer::buffer_alloc(2 << 20));
+    published
+}
+
+/// The question off a boundary samples once a batch may be owed, and not
+/// before: the births below a batch are charged by the next sample.
+#[test]
+fn an_unsampled_batch_is_published_by_the_question() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    crate::pheap::test_verify_pacing(false);
+    let before = owe_an_unsampled_batch();
+    assert!(!super::super::allocation_pacing::due(0, false));
+    assert!(test_debt().0 >= before + (2 << 20));
+    let before = test_debt().0;
+    std::hint::black_box(crate::buffer::buffer_alloc(8 << 10));
+    assert!(!super::super::allocation_pacing::due(0, false));
+    assert!(test_debt().0 >= before + (8 << 10));
+}
+
+/// Sabotage: a bound that reads no birth leaves out a sample that publishes.
+#[test]
+#[should_panic(expected = "would have published debt")]
+fn the_verifier_reports_a_left_out_sample() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    crate::pheap::test_verify_pacing(true);
+    owe_an_unsampled_batch();
+    super::super::allocation_pacing::due(0, false);
+}

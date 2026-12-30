@@ -1,0 +1,1 @@
+**perf(http):** `req.headers` of a request whose field names came before is made in one step instead of line by line. A server that reads the headers of requests as a browser sends them (16 lines) serves about 1.5 times as many; one with few lines about 1.1 times.

@@ -51,7 +51,7 @@ fn segment_record_keys_cache_is_marked_by_the_collector() {
     clear_mark_seeds();
 
     let arrays = crate::intl::segmenter::populate_shared_segment_keys_for_test();
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
 
     crate::intl::segmenter::scan_segment_record_keys_roots_mut(&mut RuntimeRootVisitor::for_mark(
         &valid_ptrs,
@@ -75,7 +75,7 @@ fn segment_record_keys_cache_is_marked_by_the_collector() {
 #[test]
 fn scanning_an_empty_segment_record_keys_cache_is_a_no_op() {
     let _guard = SegmentRecordKeysGuard::new();
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
 
     crate::intl::segmenter::scan_segment_record_keys_roots_mut(&mut RuntimeRootVisitor::for_mark(
         &valid_ptrs,

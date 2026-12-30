@@ -454,8 +454,10 @@ pub(in crate::builtins) fn ns_method_inner(
             let b = m.atom("console");
             opaque_written(m, g, b, NativeMiss::Call(g, call))
         };
+        // Rule R-HOLDER-WRITTEN: or its interface prototype's member
+        // (`Performance.prototype.now`), where the object inherits it.
         let replaced =
-            !builtin_function(m, t) && opaque_written(m, t, a, NativeMiss::Call(t, call));
+            !builtin_function(m, t) && holder_written(m, t, a, NativeMiss::Call(t, call));
         if rebound || replaced {
             let prev = m.cur_this.replace(t);
             unknown_method(

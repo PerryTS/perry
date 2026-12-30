@@ -136,7 +136,18 @@ fn due_arm(
     burst_boundary: bool,
     lead: Lead,
 ) -> Option<(&'static str, usize)> {
-    sample_arena();
+    // Off a boundary the arms read `published` alone.
+    if burst_boundary || sample_would_publish() {
+        sample_arena();
+    } else if crate::pheap::verifying() {
+        let published = || ACCOUNT.with(|account| account.0.get().published);
+        let before = published();
+        sample_arena();
+        assert!(
+            published() == before,
+            "pheap verify: (h) a sample that was left out would have published debt"
+        );
+    }
     ACCOUNT.with(|account| {
         let mut debt = account.0.get();
         debt.allocated = debt.allocated.saturating_add(lead.allocated);
@@ -479,6 +490,22 @@ pub(super) fn test_burst_debt() -> (usize, usize) {
 
 pub(super) fn checkpoint() {
     sample_arena();
+}
+
+/// Could [`sample_arena`] now publish debt? Answered from the page heap's
+/// running count of the bytes it handed out, which is never below the bytes
+/// born: while even that count stays under one batch, neither `published` nor
+/// the process total moves, and the births wait in the count for the next sample.
+#[inline]
+fn sample_would_publish() -> bool {
+    let handed_out = if crate::pheap::sabotage_unsampled() {
+        0
+    } else {
+        crate::pheap::handed_out_bytes()
+    };
+    let debt = ACCOUNT.with(|account| account.0.get());
+    let owed = debt.allocated.saturating_sub(debt.published);
+    owed.saturating_add(handed_out.saturating_sub(debt.seen_arena)) >= PUBLISH_BYTES
 }
 
 fn sample_arena() {

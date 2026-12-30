@@ -1,0 +1,1 @@
+A call with spread arguments through the default or namespace import of `assert/strict` works, as through `assert`: `assert.equal(...pair)` threw `ERR_INVALID_ARG_TYPE`. An explicit `undefined` as the message of a failed comparison is refused with `ERR_INVALID_ARG_TYPE`, as in Node; it counted as a message that was not given.

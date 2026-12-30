@@ -131,7 +131,7 @@ unsafe extern "system" fn scroll_wnd_proc(
                     let _ = GetClientRect(hwnd, &mut rect);
                     let _ = FillRect(hdc, &rect, brush);
                     let _ = windows::Win32::Graphics::Gdi::DeleteObject(brush.into());
-                    windows::Win32::Graphics::Gdi::EndPaint(hwnd, &ps);
+                    let _ = windows::Win32::Graphics::Gdi::EndPaint(hwnd, &ps);
                     return LRESULT(0);
                 }
             }
@@ -145,27 +145,6 @@ unsafe extern "system" fn scroll_wnd_proc(
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
-}
-
-/// Walk the HWND parent chain to find the nearest ancestor with a background brush.
-fn find_ancestor_brush(mut hwnd: HWND) -> Option<HBRUSH> {
-    for _ in 0..10 {
-        if let Ok(parent) = unsafe { GetParent(hwnd) } {
-            if parent.0.is_null() {
-                break;
-            }
-            let parent_handle = super::find_handle_by_hwnd(parent);
-            if parent_handle > 0 {
-                if let Some(brush) = super::get_bg_brush(parent_handle) {
-                    return Some(brush);
-                }
-            }
-            hwnd = parent;
-        } else {
-            break;
-        }
-    }
-    None
 }
 
 /// Create a ScrollView. Returns widget handle.

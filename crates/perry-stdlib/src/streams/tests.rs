@@ -1,3 +1,8 @@
+use super::byob::{
+    js_readable_stream_controller_byob_request, js_readable_stream_get_byob_reader,
+    js_reader_read_with_view,
+};
+use super::subclass::js_readable_stream_subclass_init;
 use super::transform::{
     decode_utf8_lossy_prefix, encode_text_chunk, new_native_transform, split_utf8_prefix,
     web_compression_codec,

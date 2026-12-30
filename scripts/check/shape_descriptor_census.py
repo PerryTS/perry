@@ -1229,14 +1229,6 @@ def run_sabotage_selftests(sources: dict[str, str], baseline: dict[str, object])
     broken[path] += "\nfn regexp_exotic_sabotage() { let _ = ExoticKind::RegExp; }\n"
     expect_rejected("exotic RegExp property path restored", lambda: assert_authority_surfaces(broken))
 
-    path = "crates/perry-runtime/src/gc/types.rs"
-    broken = dict(sources)
-    match = re.search(r"gc_type_info_entry\(\s*GC_TYPE_REGEXP\b[\s\S]*?\n\s*\)\s*\)", broken[path])
-    if match is None:
-        raise CensusError("RegExpData move-hook sabotage fixture missing")
-    body = match.group(0)
-    broken[path] = broken[path].replace(body, body.replace("GcMoveHookKind::None", "GcMoveHookKind::ExoticExpandoOwner"), 1)
-    expect_rejected("data given an expando move hook", lambda: assert_authority_surfaces(broken))
     path = "crates/perry-runtime/src/regex.rs"
     broken = dict(sources)
     body = function_body(broken[path], "regex_program_slot")

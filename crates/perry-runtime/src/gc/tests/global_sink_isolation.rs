@@ -262,7 +262,9 @@ fn ui_text_registry_survives_a_guard_clear_on_another_thread() {
 fn the_generated_write_barrier_flag_is_not_zeroed_by_another_thread() {
     super::super::barrier::js_gc_write_barriers_emitted(1);
     assert!(
-        super::super::barrier::generated_write_barriers_emitted(),
+        super::super::barrier::GENERATED_WRITE_BARRIERS_EMITTED
+            .load(std::sync::atomic::Ordering::Acquire)
+            != 0,
         "the probe did not arm the barrier flag, so its verdict would be vacuous"
     );
     // Exactly what `GeneratedWriteBarrierTestGuard::inactive()` does, on the
@@ -270,7 +272,9 @@ fn the_generated_write_barrier_flag_is_not_zeroed_by_another_thread() {
     std::thread::spawn(|| super::super::barrier::js_gc_write_barriers_emitted(0))
         .join()
         .expect("the clearing thread panicked");
-    let still_active = super::super::barrier::generated_write_barriers_emitted();
+    let still_active = super::super::barrier::GENERATED_WRITE_BARRIERS_EMITTED
+        .load(std::sync::atomic::Ordering::Acquire)
+        != 0;
     super::super::barrier::js_gc_write_barriers_emitted(0);
     assert!(
         still_active,

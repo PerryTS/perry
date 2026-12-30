@@ -285,6 +285,8 @@ LEDGER_PATH_MOVES = {
     # access-layer submodule streams/state.rs; they keep the streams.rs budget.
     "crates/perry-stdlib/src/streams/state.rs":
         "crates/perry-stdlib/src/streams.rs",
+    "crates/perry-ext-http/src/server/http_server.rs":
+        "crates/perry-ext-http/src/server/server.rs",
 }
 
 

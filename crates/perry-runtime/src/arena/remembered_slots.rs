@@ -97,25 +97,6 @@ impl BlockMeta {
 }
 
 impl Drop for BlockMeta {
-    /// Does the block own a remembered bitmap? (It does exactly while old.)
-    #[cfg(test)]
-    #[inline]
-    pub(crate) fn has_remembered(&self) -> bool {
-        self.words().get(1).is_some_and(|&rs| rs != 0)
-    }
-
-    /// Bytes allocated: the metadata plus the remembered mapping (address
-    /// space; only its touched pages are resident).
-    #[cfg(test)]
-    pub(crate) fn bytes(&self) -> usize {
-        let rs = if self.has_remembered() {
-            remembered_map_bytes(self.words()[0] as usize)
-        } else {
-            0
-        };
-        self.0.len() * std::mem::size_of::<u64>() + rs
-    }
-
     fn drop(&mut self) {
         let starts = self.starts_ptr();
         if !starts.is_null() {

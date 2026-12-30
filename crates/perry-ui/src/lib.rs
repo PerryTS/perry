@@ -35,6 +35,7 @@ pub mod slots;
 pub mod sound_level;
 pub mod state;
 pub mod storage;
+pub mod style;
 pub mod styling_matrix;
 pub mod test_mode;
 pub mod toast;

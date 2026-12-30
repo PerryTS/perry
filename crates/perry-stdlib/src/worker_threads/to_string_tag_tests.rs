@@ -11,7 +11,7 @@ fn messaging_prototypes_carry_their_to_string_tag() {
         // A compiled program that names a messaging global installs this
         // feature before its realm births the messaging prototypes.
         unsafe { js_runtime_install_messaging() };
-        unsafe { crate::common::dispatch::js_stdlib_init_dispatch() };
+        crate::common::dispatch::js_stdlib_init_dispatch();
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
         let get = |object: f64, name: &str| {
             let key = perry_runtime::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);

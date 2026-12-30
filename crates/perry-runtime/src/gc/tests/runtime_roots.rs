@@ -330,7 +330,7 @@ fn test_forwarding_pointer_value_is_8_bytes_at_user_offset_zero() {
 #[test]
 fn test_runtime_root_visitor_marks_and_rewrites_nanbox_slot() {
     let nursery_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     let nursery_hdr = unsafe { header_from_user_ptr(nursery_user) as *mut GcHeader };
 
     let mut slot = f64::from_bits(POINTER_TAG | (nursery_user as u64 & POINTER_MASK));

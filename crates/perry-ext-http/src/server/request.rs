@@ -1365,12 +1365,12 @@ fn draw(handle: i64) {
     let source = message(handle).filter(short).and_then(source_of);
     let stopped = |source: &i64| message(*source).is_some_and(|im| im.flowing == Some(false));
     if let Some(source) = source.filter(stopped) {
-        #[allow(
-            clippy::redundant_closure,
-            reason = "next_tick takes a Rust fn and this one is extern \"C\""
-        )]
-        next_tick(source, |source| js_node_http_im_resume(source));
+        next_tick(source, resume_source);
     }
+}
+
+fn resume_source(source: i64) {
+    js_node_http_im_resume(source);
 }
 
 /// What an iterator reads next. The body is here as a whole, so this cuts it

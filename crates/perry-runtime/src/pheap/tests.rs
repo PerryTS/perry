@@ -1640,6 +1640,113 @@ fn an_eight_byte_word_holds_two_raw_words_of_a_32_bit_layout() {
     assert_eq!(super::scan::halves(word(2))[0], frame.third);
 }
 
+/// The address compiled code keeps for an activation is this thread's own
+/// class states, the ones the slow arms recognise.
+#[test]
+fn compiled_code_is_given_this_threads_states() {
+    let here = js_pheap_states();
+    assert_eq!(here, states_hot_addr());
+    assert_eq!(state_index(here), Some(0));
+    assert_eq!(state_index(unsafe { here.add(3 * 64) }), Some(3));
+    let there = std::thread::spawn(|| {
+        let own = js_pheap_states();
+        assert_eq!(own, states_hot_addr());
+        own as usize
+    });
+    assert_ne!(there.join().unwrap(), here as usize);
+}
+
+/// The first `n` free pages in address order, found by the page kinds.
+fn first_fit(n: usize) -> Option<usize> {
+    heap().regions.iter().filter(|s| s.n == 1).find_map(|s| {
+        let r = Region(s.base);
+        (1..=PAGES - n)
+            .find(|&p| (p..p + n).all(|q| r.kind(q) == region::K_FREE))
+            .map(|p| r.page_addr(p))
+    })
+}
+
+/// The search through the free row finds what a search of the page kinds
+/// finds, for every length, whatever pages were freed in between.
+#[test]
+fn a_page_run_is_the_lowest_one_that_fits() {
+    let h = heap();
+    let (mut runs, mut pages) = (Vec::new(), Vec::new());
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = |below: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % below as u64) as usize
+    };
+    for step in 0..6_000 {
+        match next(8) {
+            0..=2 => {
+                let n = [1, 2, 2, 3, 5, 63, 64, 65, 128, 129, 300, PAGES - 1][next(12)];
+                let expected = first_fit(n);
+                let run = h.take_run(n);
+                assert!(expected.is_none_or(|at| at == run), "{n} pages at {run:#x}");
+                unsafe {
+                    *(run as *mut u32) = n as u32;
+                    *run_state(run) = L_MARK | L_AGE;
+                }
+                runs.push((run, n));
+            }
+            3 => {
+                let expected = first_fit(1);
+                let page = h.take_page_growing();
+                assert!(expected.is_none_or(|at| at == page), "page {page:#x}");
+                Page(page).init(0, false);
+                pages.push(page);
+            }
+            4..=6 if !runs.is_empty() => {
+                let (run, n) = runs.swap_remove(next(runs.len()));
+                h.free_run(run, n);
+            }
+            _ if !pages.is_empty() => h.free_page(pages.swap_remove(next(pages.len()))),
+            _ => {}
+        }
+        if step % 50 == 0 {
+            verify(When::Mutator, None);
+        }
+    }
+    verify(When::Mutator, None);
+    thread_exit();
+}
+
+/// A run whose pages stay in the free row is an error of the verifier.
+#[test]
+#[should_panic(expected = "the free row is not the free pages")]
+fn the_verifier_reports_a_taken_page_in_the_free_row() {
+    young(3 * PAGE, false);
+    heap().sabotage_freerow = true;
+    young(3 * PAGE, false);
+    heap().sabotage_freerow = false;
+    verify(When::Mutator, None);
+}
+
+/// The geometry alone tells a cell slot from the rest of a mapping, as
+/// `slot_at` does.
+#[test]
+fn a_cell_slot_is_what_slot_at_answers() {
+    for class in 0..SMALL_CLASSES as u8 {
+        young(cell_bytes(class).max(16), class % 2 == 0);
+    }
+    young(3 * PAGE, false);
+    young(REGION + 5 * PAGE, false);
+    let spans: Vec<Span> = heap().regions.clone();
+    for s in spans {
+        for a in (s.base..s.base + s.n * REGION).step_by(8) {
+            assert_eq!(
+                is_cell_slot(s.base, a),
+                slot_at(s.base, a).is_some(),
+                "{a:#x}"
+            );
+        }
+    }
+    thread_exit();
+}
+
 /// cmark: interleaving tests of the marker advanced on the program thread.
 /// Each test runs `step(k)`, one program action, `step(k)` for every k up to
 /// the cell size, ends the cycle, and requires the equality check to hold

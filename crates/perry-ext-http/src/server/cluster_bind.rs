@@ -33,6 +33,7 @@ unsafe extern "C" {
         address_type: i32,
         mode: i32,
     ) -> i32;
+    #[cfg(unix)]
     fn perry_cluster_worker_recv_fd(key_id: u32) -> i32;
     #[cfg(unix)]
     fn perry_cluster_compute_key_id(

@@ -273,7 +273,7 @@ fn plain_bulk_birth_refreshes_tagged_captures_inside_allocation() {
         crate::gc::kept_in_place(current as usize, child),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert!(build_valid_pointer_set().contains(&(current as usize)));
+    assert!(heap_objects().contains(&(current as usize)));
     assert_eq!(
         crate::closure::js_closure_get_capture_bits(closure, 1),
         captures[1]

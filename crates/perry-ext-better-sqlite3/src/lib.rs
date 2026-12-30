@@ -352,11 +352,19 @@ fn prepare_handle(db_handle: Handle, sql: Option<String>) -> Result<Handle, Fail
 /// `stmt.raw()` for the callers that find this crate by its C symbols. A call
 /// in JS goes through the method dispatch, which can also turn the mode off.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_sqlite_stmt_raw(stmt_handle: Handle) -> Handle {
+pub extern "C" fn js_sqlite_stmt_raw(stmt_handle: Handle) -> Handle {
     match statement::toggle(stmt_handle, "raw", &[]) {
         Ok(()) => stmt_handle,
         Err(failure) => failure.throw(),
     }
+}
+
+/// Where the value of a result column comes from; an expression has only a name.
+struct ColumnOrigin {
+    name: String,
+    database: Option<String>,
+    table: Option<String>,
+    column: Option<String>,
 }
 
 /// `stmt.columns()` — one record per result column, with better-sqlite3's
@@ -372,7 +380,7 @@ pub unsafe extern "C" fn js_sqlite_stmt_raw(stmt_handle: Handle) -> Handle {
 ///
 /// `stmt_handle` must be a registry id; a foreign or dead one throws.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_sqlite_stmt_columns(stmt_handle: Handle) -> *mut ArrayHeader {
+pub extern "C" fn js_sqlite_stmt_columns(stmt_handle: Handle) -> *mut ArrayHeader {
     unsafe {
         let call = match columns_call(stmt_handle) {
             Ok(call) => call,
@@ -384,15 +392,13 @@ pub unsafe extern "C" fn js_sqlite_stmt_columns(stmt_handle: Handle) -> *mut Arr
                 .columns()
                 .map(|c| c.decl_type().map(str::to_string))
                 .collect();
-            let origins: Vec<(String, Option<String>, Option<String>, Option<String>)> = prepared
+            let origins: Vec<ColumnOrigin> = prepared
                 .columns_with_metadata()
-                .map(|c| {
-                    (
-                        c.name().to_string(),
-                        c.database_name().map(str::to_string),
-                        c.table_name().map(str::to_string),
-                        c.origin_name().map(str::to_string),
-                    )
+                .map(|c| ColumnOrigin {
+                    name: c.name().to_string(),
+                    database: c.database_name().map(str::to_string),
+                    table: c.table_name().map(str::to_string),
+                    column: c.origin_name().map(str::to_string),
                 })
                 .collect();
             Ok((decl_types, origins))
@@ -409,16 +415,16 @@ pub unsafe extern "C" fn js_sqlite_stmt_columns(stmt_handle: Handle) -> *mut Arr
         let records: Vec<TransientRootedNanbox> = origins
             .iter()
             .enumerate()
-            .map(|(idx, (name, database, table, column))| {
+            .map(|(idx, origin)| {
                 let decl_type = decl_types.get(idx).cloned().flatten();
                 let scope = TransientRootScope::enter();
                 // Slot order matches COLUMN_KEYS. Each string is rooted before
                 // the next allocation, and the record is born after all five.
                 let values: Vec<TransientRootedNanbox> = [
-                    Some(name.as_str()),
-                    column.as_deref(),
-                    table.as_deref(),
-                    database.as_deref(),
+                    Some(origin.name.as_str()),
+                    origin.column.as_deref(),
+                    origin.table.as_deref(),
+                    origin.database.as_deref(),
                     decl_type.as_deref(),
                 ]
                 .into_iter()

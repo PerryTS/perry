@@ -34,15 +34,12 @@ pub const CHAIN_STATE_BYTES: usize = 1024;
 /// Alignment of that slot (`u128` block counters in SHA-384/512 need 16).
 pub const CHAIN_STATE_ALIGN: usize = 16;
 
-enum ChainState {
-    Hash {
-        /// `None` once `digest()` consumed it.
-        state: Option<HashState>,
-        output_len: Option<usize>,
-    },
-    Hmac {
-        state: Option<HmacState>,
-    },
+/// The chain holds one of the two digests, and none once `digest()` consumed it.
+struct ChainState {
+    hash: Option<HashState>,
+    hmac: Option<HmacState>,
+    is_hmac: bool,
+    output_len: Option<usize>,
 }
 
 const _: () = assert!(std::mem::size_of::<ChainState>() <= CHAIN_STATE_BYTES);
@@ -69,8 +66,13 @@ fn throw_finalized() -> ! {
 
 /// `crypto.createHash(alg, options)` into the frame slot `slot`. Returns the
 /// opaque state value the chain's `update`/`digest` calls take.
+///
+/// # Safety
+/// `slot` is a frame slot, large enough and aligned for a `ChainState`, that stays in place
+/// until the chain ends. `alg_ptr` is the unboxed address of a live string or byte object.
+/// `options` is a live value of the calling agent.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_chain_hash_init(
+pub(crate) unsafe extern "C" fn js_crypto_chain_hash_init(
     slot: *mut u8,
     alg_ptr: i64,
     options: f64,
@@ -80,8 +82,10 @@ pub unsafe extern "C" fn js_crypto_chain_hash_init(
     // codegen-owned frame slot; it holds no GC reference.
     std::ptr::write(
         slot as *mut ChainState,
-        ChainState::Hash {
-            state: Some(state),
+        ChainState {
+            hash: Some(state),
+            hmac: None,
+            is_hmac: false,
             output_len,
         },
     );
@@ -89,8 +93,13 @@ pub unsafe extern "C" fn js_crypto_chain_hash_init(
 }
 
 /// `crypto.createHmac(alg, key)` into the frame slot `slot`.
+///
+/// # Safety
+/// `slot` is a frame slot, large enough and aligned for a `ChainState`, that stays in place
+/// until the chain ends. `alg_ptr` and `key_ptr` are the unboxed addresses of live strings or
+/// byte objects.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_chain_hmac_init(
+pub(crate) unsafe extern "C" fn js_crypto_chain_hmac_init(
     slot: *mut u8,
     alg_ptr: i64,
     key_ptr: i64,
@@ -100,56 +109,60 @@ pub unsafe extern "C" fn js_crypto_chain_hmac_init(
     // codegen-owned frame slot; it holds no GC reference.
     std::ptr::write(
         slot as *mut ChainState,
-        ChainState::Hmac { state: Some(state) },
+        ChainState {
+            hash: None,
+            hmac: Some(state),
+            is_hmac: true,
+            output_len: None,
+        },
     );
     chain_value(slot)
 }
 
 /// `.update(data, inputEncoding)`; `inputEncoding` is `undefined` when the
 /// call site passed none. Returns `state`, like `update` returns `this`.
+///
+/// # Safety
+/// `state` is what a chain's init returned, and its frame slot is still in place. `data` and
+/// `encoding` are live values of the calling agent.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_chain_update(state: f64, data: f64, encoding: f64) -> f64 {
-    match chain_state(state) {
-        ChainState::Hash { state: s, .. } => {
-            let Some(s) = s.as_mut() else {
-                throw_finalized()
-            };
-            validate_update_encoding(data, encoding);
-            with_hash_update_bytes(&[data, encoding], |bytes| update_hash_state(s, bytes));
-        }
-        ChainState::Hmac { state: s } => {
-            let Some(s) = s.as_mut() else {
-                throw_finalized()
-            };
-            validate_update_encoding(data, encoding);
-            with_hash_update_bytes(&[data, encoding], |bytes| update_hmac_state(s, bytes));
-        }
+pub(crate) unsafe extern "C" fn js_crypto_chain_update(
+    state: f64,
+    data: f64,
+    encoding: f64,
+) -> f64 {
+    let chain = chain_state(state);
+    if let Some(s) = chain.hash.as_mut() {
+        validate_update_encoding(data, encoding);
+        with_hash_update_bytes(&[data, encoding], |bytes| update_hash_state(s, bytes));
+    } else if let Some(s) = chain.hmac.as_mut() {
+        validate_update_encoding(data, encoding);
+        with_hash_update_bytes(&[data, encoding], |bytes| update_hmac_state(s, bytes));
+    } else {
+        throw_finalized();
     }
     state
 }
 
 /// `.digest(outputEncoding)`; `outputEncoding` is `undefined` when the call
 /// site passed none (a Buffer result).
+///
+/// # Safety
+/// `state` is what a chain's init returned, and its frame slot is still in place. `encoding`
+/// is a live value of the calling agent.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_chain_digest(state: f64, encoding: f64) -> f64 {
-    match chain_state(state) {
-        ChainState::Hash {
-            state: s,
-            output_len,
-        } => {
-            if s.is_none() {
-                throw_finalized();
-            }
-            let encoding = DigestEncoding::from_argument(encoding);
-            hash_digest_value(s.take(), *output_len, encoding)
-        }
-        ChainState::Hmac { state: s } => {
-            if s.is_none() {
-                return DigestEncoding::of_used_hmac(encoding);
-            }
-            let encoding = DigestEncoding::from_argument(encoding);
-            hmac_digest_value(s.take(), encoding)
-        }
+pub(crate) unsafe extern "C" fn js_crypto_chain_digest(state: f64, encoding: f64) -> f64 {
+    let chain = chain_state(state);
+    if chain.hash.is_some() {
+        let encoding = DigestEncoding::from_argument(encoding);
+        hash_digest_value(chain.hash.take(), chain.output_len, encoding)
+    } else if chain.hmac.is_some() {
+        let encoding = DigestEncoding::from_argument(encoding);
+        hmac_digest_value(chain.hmac.take(), encoding)
+    } else if chain.is_hmac {
+        DigestEncoding::of_used_hmac(encoding)
+    } else {
+        throw_finalized()
     }
 }
 

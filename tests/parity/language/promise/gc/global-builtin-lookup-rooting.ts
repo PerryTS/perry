@@ -17,9 +17,13 @@
 // runs `Call(promiseResolve, C, «next»)`, i.e. `Promise.resolve`, and
 // `js_promise_resolve_spec` asks `is_default_promise_constructor` whether `this`
 // is the intrinsic `Promise` — which is a `globalThis.Promise` read through the
-// function above. One `Promise.all` over 50 000 already-resolved promises
-// therefore performs 50 000 of these lookups inside a single native call, so one
+// function above. One `Promise.all` over n already-resolved promises
+// therefore performs n of these lookups inside a single native call, so one
 // of them straddles the collection. Nothing else in the program has to be large.
+//
+// SIZE. In the stress run every birth collects, so every lookup straddles a
+// collection and 2,000 elements are enough. More elements make the run weaker:
+// after 10,000 collections only every second birth collects, then every fourth.
 //
 // STRUCTURE IS LOAD-BEARING. The single big `Promise.all` is what packs enough
 // lookups between two collections; the same total work split into many small
@@ -38,9 +42,9 @@
 
 async function main() {
     // One combinator call, wide enough that its per-element
-    // `Promise.resolve` lookups span a copying minor.
+    // `Promise.resolve` lookups span many collections.
     const wide: Promise<number>[] = [];
-    for (let i = 0; i < 50_000; i++) {
+    for (let i = 0; i < 2_000; i++) {
         wide.push(Promise.resolve(i));
     }
     const settled = await Promise.all(wide);
@@ -69,7 +73,7 @@ async function main() {
         return b * 2;
     }
     let chained = 0;
-    for (let batch = 0; batch < 40; batch++) {
+    for (let batch = 0; batch < 10; batch++) {
         const promises: Promise<number>[] = [];
         for (let i = 0; i < 50; i++) {
             promises.push(unitOfWork(batch * 50 + i));

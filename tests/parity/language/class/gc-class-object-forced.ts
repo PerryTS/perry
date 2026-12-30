@@ -44,13 +44,16 @@ function makeBase(tag: string, n: number) {
   };
 }
 
-// The parent class object here is reachable ONLY through CLASS_PROTOTYPE_OBJECTS.
+// No variable names the parent class object here.
 class Mixed extends makeBase("alpha", 7) {}
 
-// Allocation pressure + forced GC: under force-evac the parent class object is
-// evacuated and its side-table pointer must be rewritten.
+// The stress run collects at every birth, one collection in 16 a full one, so
+// each of the two loops below spans thousands of young and hundreds of full
+// collections. A parent class object that nothing keeps is gone at the first
+// full one. More births only lower the rate: the schedule thins
+// out after 10,000 collections.
 const filler: any[] = [];
-for (let i = 0; i < 20_000; i++) {
+for (let i = 0; i < 1_000; i++) {
   filler.push({ x: i, s: "f_" + i });
 }
 forceGc();
@@ -59,7 +62,7 @@ forceGc();
 // Two-level inheritance: Leaf -> Mid -> (class object).
 class Mid extends makeBase("mid", 3) {}
 class Leaf extends Mid {}
-for (let i = 0; i < 20_000; i++) {
+for (let i = 0; i < 1_000; i++) {
   filler.push({ y: i });
 }
 forceGc();

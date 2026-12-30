@@ -72,7 +72,7 @@ fn typeof_string_cache_is_marked_by_the_collector() {
 
     crate::builtins::arithmetic::populate_typeof_string_cache_for_test();
     let cells = crate::builtins::arithmetic::typeof_string_cache_cells_for_test();
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
 
     crate::builtins::arithmetic::scan_typeof_string_roots_mut(&mut RuntimeRootVisitor::for_mark(
         &valid_ptrs,
@@ -101,7 +101,7 @@ fn raw_json_key_cache_is_marked_by_the_collector() {
 
     let key = crate::json::raw_json::raw_json_key_populate_for_test();
     assert!(!key.is_null());
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
 
     crate::json::raw_json::scan_raw_json_key_root_mut(&mut RuntimeRootVisitor::for_mark(
         &valid_ptrs,
@@ -122,7 +122,7 @@ fn raw_json_key_cache_is_marked_by_the_collector() {
 #[test]
 fn scanning_an_empty_cache_is_a_no_op() {
     let _cache_guard = InternedStringCacheGuard::new();
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
 
     crate::builtins::arithmetic::scan_typeof_string_roots_mut(&mut RuntimeRootVisitor::for_mark(
         &valid_ptrs,

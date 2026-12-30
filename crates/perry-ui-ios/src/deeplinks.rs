@@ -33,11 +33,19 @@ unsafe fn for_each(set: *const AnyObject, f: impl Fn(*const AnyObject)) {
 }
 
 /// `scene(_:openURLContexts:)`.
+///
+/// # Safety
+/// `contexts` is null or a live `NSSet` of `UIOpenURLContext`, and the caller is on the
+/// main thread.
 pub unsafe fn dispatch_scene_open_url_contexts(contexts: *const AnyObject) {
     dispatch_url_contexts(contexts, Source::Foreground);
 }
 
 /// The URLs and the Universal Link that launched the app.
+///
+/// # Safety
+/// `options` is null or a live `UISceneConnectionOptions`, and the caller is on the main
+/// thread.
 pub unsafe fn dispatch_scene_connection_options(options: *const AnyObject) {
     if options.is_null() {
         return;
@@ -49,6 +57,9 @@ pub unsafe fn dispatch_scene_connection_options(options: *const AnyObject) {
 }
 
 /// A Universal Link while the app runs.
+///
+/// # Safety
+/// `activity` is null or a live `NSUserActivity`, and the caller is on the main thread.
 pub unsafe fn dispatch_continue_user_activity(activity: *const AnyObject) {
     if !activity.is_null() {
         dispatch_nsurl(msg_send![activity, webpageURL], Source::Foreground);
@@ -56,6 +67,9 @@ pub unsafe fn dispatch_continue_user_activity(activity: *const AnyObject) {
 }
 
 /// `application(_:open:options:)`.
+///
+/// # Safety
+/// `url` is null or a live `NSURL`, and the caller is on the main thread.
 pub unsafe fn dispatch_app_open_url(url: *const AnyObject) {
     dispatch_nsurl(url, Source::Foreground);
 }

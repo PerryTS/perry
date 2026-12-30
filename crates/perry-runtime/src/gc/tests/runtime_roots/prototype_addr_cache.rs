@@ -205,7 +205,7 @@ fn prototype_addr_cache_scanner_is_registered() {
 /// a scanner that rewrote it would pin a bogus prototype for the whole process.
 #[test]
 fn prototype_addr_cache_scanner_leaves_the_unset_sentinel_alone() {
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     let cell = private_cache_cell();
 
     crate::array::test_rewrite_prototype_addr_slot(

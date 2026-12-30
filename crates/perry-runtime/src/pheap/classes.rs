@@ -18,6 +18,8 @@ pub struct Geom {
     pub hdr_words: u8,
     /// Words in each bitmap.
     pub bw: u8,
+    /// Byte offset in the page where its last cell ends.
+    pub end: u16,
     /// `(word_offset * inv) >> 32 == word_offset / words` for every offset in a page.
     pub inv: u32,
 }
@@ -50,6 +52,7 @@ const fn geom(words: usize) -> Geom {
         nslots: nslots as u16,
         hdr_words: hdr as u8,
         bw: bw as u8,
+        end: ((hdr + nslots * words) * 8) as u16,
         inv: inv as u32,
     }
 }

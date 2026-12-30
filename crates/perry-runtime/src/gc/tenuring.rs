@@ -584,14 +584,6 @@ impl Drop for OccupancyMaxTestGuard {
     }
 }
 
-#[cfg(test)]
-pub(super) fn set_env_pin_for_test(pin: u8) -> TenuringSurvivalsTestGuard {
-    TenuringSurvivalsTestGuard(
-        TENURING_SURVIVALS_TEST_OVERRIDE
-            .with(|cell| cell.replace(Some(saturated_tenuring_pin(pin)))),
-    )
-}
-
 /// The effective scavenge nursery cap: the configured base
 /// (`PERRY_GC_SCAVENGE_NURSERY_MB`, default 16 MB) times the influx-driven
 /// scale. A fixed cap sets collection frequency independently of how much

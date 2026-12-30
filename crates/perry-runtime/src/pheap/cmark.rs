@@ -1238,6 +1238,11 @@ fn try_finish(h: &mut Heap) -> bool {
 /// ([`external_born`]). The marker scans the larger of two shares: as many bytes of old cells
 /// since t0 as were handed out since t0, and, of the bytes left to mark, the part `bytes` is of
 /// the bytes left until the band is used up. So the marking ends inside the band.
+///
+/// Start and pace read the heap's own counters (`born`, `old_bytes`) and the external reading,
+/// none of them sampled. Only the `pacing` arm reads the sampled debt, which lags the births by
+/// less than one batch (`allocation_pacing::PUBLISH_BYTES`, 1 MiB) when the arm is asked: that
+/// arm may ask for a cycle that much later, the end stays at `grow_limit`.
 #[inline(never)]
 pub(super) fn slice(h: &mut Heap, bytes: usize) {
     h.cm.handed += bytes;

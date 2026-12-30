@@ -653,7 +653,7 @@ fn emit_instance_alloc_inner(
             // Inline bump-allocator IR.
             let arena = crate::target_layout::inline_arena_layout(ctx.target_triple);
             let state_ptr = crate::expr::load_arena_state_for(ctx, total_size);
-            let bump = crate::expr::arena_bump_bytes(ctx.target_triple, total_size).to_string();
+            let bump = crate::expr::arena_bump_bytes(total_size).to_string();
             let blk = ctx.block();
 
             // offset = state.offset (at byte offset 8 in InlineArenaState).

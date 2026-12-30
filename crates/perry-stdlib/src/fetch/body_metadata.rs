@@ -450,12 +450,12 @@ pub extern "C" fn js_response_static_error() -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_response_bytes(handle: f64) -> *mut perry_runtime::Promise {
+pub(crate) unsafe extern "C" fn js_response_bytes(handle: f64) -> *mut perry_runtime::Promise {
     super::body_read::read(handle, super::body_read::Kind::Bytes)
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_response_form_data(handle: f64) -> *mut perry_runtime::Promise {
+pub(crate) unsafe extern "C" fn js_response_form_data(handle: f64) -> *mut perry_runtime::Promise {
     super::body_read::read(handle, super::body_read::Kind::FormData)
 }
 
@@ -548,17 +548,17 @@ pub extern "C" fn js_request_get_signal(handle: f64) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_request_blob(handle: f64) -> *mut perry_runtime::Promise {
+pub(crate) unsafe extern "C" fn js_request_blob(handle: f64) -> *mut perry_runtime::Promise {
     body_read::read_request(handle, body_read::Kind::Blob)
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_request_bytes(handle: f64) -> *mut perry_runtime::Promise {
+pub(crate) unsafe extern "C" fn js_request_bytes(handle: f64) -> *mut perry_runtime::Promise {
     body_read::read_request(handle, body_read::Kind::Bytes)
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_request_form_data(handle: f64) -> *mut perry_runtime::Promise {
+pub(crate) unsafe extern "C" fn js_request_form_data(handle: f64) -> *mut perry_runtime::Promise {
     body_read::read_request(handle, body_read::Kind::FormData)
 }
 
@@ -568,7 +568,7 @@ pub extern "C" fn js_form_data_new() -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_form_data_append(
+pub(crate) unsafe extern "C" fn js_form_data_append(
     handle: f64,
     name: f64,
     value: f64,
@@ -589,7 +589,7 @@ pub unsafe extern "C" fn js_form_data_append(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_form_data_set(
+pub(crate) unsafe extern "C" fn js_form_data_set(
     handle: f64,
     name: f64,
     value: f64,
@@ -610,7 +610,7 @@ pub unsafe extern "C" fn js_form_data_set(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_form_data_delete(handle: f64, name: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_form_data_delete(handle: f64, name: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle, name]);
     let id = handle_id(handle);
     let name = form_data_value_string(name);
@@ -621,7 +621,7 @@ pub unsafe extern "C" fn js_form_data_delete(handle: f64, name: f64) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_form_data_has(handle: f64, name: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_form_data_has(handle: f64, name: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle, name]);
     let id = handle_id(handle);
     let name = form_data_value_string(name);
@@ -635,7 +635,7 @@ pub unsafe extern "C" fn js_form_data_has(handle: f64, name: f64) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_form_data_get(handle: f64, name: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_form_data_get(handle: f64, name: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle, name]);
     let id = handle_id(handle);
     let name = form_data_value_string(name);
@@ -656,7 +656,7 @@ fn nanbox_array_pointer(arr: *mut perry_runtime::ArrayHeader) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_form_data_get_all(handle: f64, name: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_form_data_get_all(handle: f64, name: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle, name]);
     let id = handle_id(handle);
     let name = form_data_value_string(name);

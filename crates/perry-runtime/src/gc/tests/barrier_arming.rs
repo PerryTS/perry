@@ -69,7 +69,7 @@ fn full_root_counts_arm_cold_stores_without_marking_dead_owners_children() {
             // Negative control: announce arming without recovering the store.
             arm_barrier_for_tests();
         }
-        let valid = build_valid_pointer_set();
+        let valid = ValidPointerSet::new();
         let mut state = barrier::RememberedSetRootMarkState::new_with_marking(false);
         assert!(state.step(&valid, 1));
         assert_eq!(state.stats().newly_marked, 0);
@@ -125,7 +125,7 @@ fn test_7187_unarmed_barrier_logs_nothing_and_first_snapshot_reconstructs() {
 
     // (2) The first read of the remembered set reconstructs what the barrier
     // did not log, and the collector finds the child through it.
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     let _ = mark_remembered_set_roots(&valid_ptrs);
 
     let census = remembered_reconstruct_census();
@@ -190,7 +190,7 @@ fn test_7187_without_the_reconstruct_the_unarmed_edge_is_uncovered() {
     // never do, and precisely the mistake a future refactor could make.
     arm_barrier_for_tests();
 
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     let stats = mark_remembered_set_roots(&valid_ptrs);
 
     assert_eq!(
@@ -298,7 +298,7 @@ fn test_11549_arming_walk_skips_nursery_blocks_and_recovers_the_edge() {
             .all(|&addr| matches!(cell_generation(addr), Some(crate::pheap::Gen::New))),
         "the fixture's young objects must be nursery-resident for the skip to have a subject"
     );
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     let _ = mark_remembered_set_roots(&valid_ptrs);
 
     let census = remembered_reconstruct_census();
@@ -327,7 +327,7 @@ fn test_11549_arming_walk_that_skips_old_blocks_loses_the_edge() {
 
     let (old, _young) = arming_walk_fixture();
     let _sabotage = crate::gc::remembered::arming_walk_sabotage::Guard::arm();
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     let _ = mark_remembered_set_roots(&valid_ptrs);
 
     let census = remembered_reconstruct_census();

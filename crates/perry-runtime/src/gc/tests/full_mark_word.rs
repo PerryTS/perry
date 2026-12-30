@@ -26,7 +26,7 @@ fn isolated(f: impl FnOnce() + Send + 'static) {
 }
 
 fn valid_set(_classifier: bool) -> ValidPointerSet {
-    build_valid_pointer_set()
+    ValidPointerSet::new()
 }
 
 unsafe fn old_parent(bits: u64) -> (*mut GcHeader, GcMutableSlot) {

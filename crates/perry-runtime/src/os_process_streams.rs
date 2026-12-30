@@ -1690,6 +1690,10 @@ mod stdin_on_provider_tests;
 mod held_listeners_tests;
 
 #[cfg(test)]
+#[path = "os_process_streams/birth_collects_tests.rs"]
+mod birth_collects_tests;
+
+#[cfg(test)]
 #[path = "os_process_streams/write_receiver_tests.rs"]
 mod write_receiver_tests;
 
@@ -1861,21 +1865,39 @@ pub fn scan_process_stream_singleton_roots_mut(visitor: &mut crate::gc::RuntimeR
     }
 }
 
+/// The stream in `slot`, built by `birth` if there is none yet, and whether
+/// this call built it.
+///
+/// `birth` allocates, so it can collect, and
+/// `scan_process_stream_singleton_roots_mut` borrows the slot: `birth` runs
+/// while the slot is not borrowed.
+fn stream_or_birth(
+    slot: &'static crate::tls_hot::LocalKey<RefCell<usize>>,
+    birth: impl FnOnce() -> *mut crate::object::ObjectHeader,
+) -> (*mut crate::object::ObjectHeader, bool) {
+    let born = slot.with(|slot| *slot.borrow());
+    if born != 0 {
+        return (born as *mut crate::object::ObjectHeader, false);
+    }
+    let built = birth();
+    slot.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        debug_assert_eq!(*slot, 0, "the birth of a stream built the same stream");
+        *slot = built as usize;
+    });
+    (built, true)
+}
+
 /// process.stdin -> stream object whose `.write(...)` is a no-op.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_stdin() -> f64 {
     use crate::value::JSValue;
-    let (obj, fresh) = STDIN_STREAM_SINGLETON.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        let fresh = *slot == 0;
-        if fresh {
-            *slot = build_stream_object_with_write(
-                Some(crate::fn_info!(#[realm(process.stdin.write, provider = closure_alloc)] export crate::os::process_streams::process_stdin_write_noop_stub, 3)),
-                0.0,
-                f64::from_bits(crate::value::TAG_UNDEFINED),
-            ) as usize;
-        }
-        (*slot as *mut crate::object::ObjectHeader, fresh)
+    let (obj, fresh) = stream_or_birth(&STDIN_STREAM_SINGLETON, || {
+        build_stream_object_with_write(
+            Some(crate::fn_info!(#[realm(process.stdin.write, provider = closure_alloc)] export crate::os::process_streams::process_stdin_write_noop_stub, 3)),
+            0.0,
+            f64::from_bits(crate::value::TAG_UNDEFINED),
+        )
     });
     let value = f64::from_bits(JSValue::pointer(obj as *const u8).bits());
     if !fresh {
@@ -2002,14 +2024,8 @@ pub extern "C" fn js_process_stdout() -> f64 {
         // Test seam: a collection at the start of the stdout birth.
         hook();
     }
-    let obj = STDOUT_STREAM_SINGLETON.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        if *slot == 0 {
-            *slot =
-                build_stream_object_with_write(None, 1.0, f64::from_bits(crate::value::TAG_TRUE))
-                    as usize;
-        }
-        *slot as *mut crate::object::ObjectHeader
+    let (obj, _) = stream_or_birth(&STDOUT_STREAM_SINGLETON, || {
+        build_stream_object_with_write(None, 1.0, f64::from_bits(crate::value::TAG_TRUE))
     });
     f64::from_bits(JSValue::pointer(obj as *const u8).bits())
 }
@@ -2030,14 +2046,8 @@ pub(crate) fn refresh_tty_stream_sizes() {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_stderr() -> f64 {
     use crate::value::JSValue;
-    let obj = STDERR_STREAM_SINGLETON.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        if *slot == 0 {
-            *slot =
-                build_stream_object_with_write(None, 2.0, f64::from_bits(crate::value::TAG_TRUE))
-                    as usize;
-        }
-        *slot as *mut crate::object::ObjectHeader
+    let (obj, _) = stream_or_birth(&STDERR_STREAM_SINGLETON, || {
+        build_stream_object_with_write(None, 2.0, f64::from_bits(crate::value::TAG_TRUE))
     });
     f64::from_bits(JSValue::pointer(obj as *const u8).bits())
 }

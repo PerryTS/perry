@@ -101,6 +101,11 @@ pub(crate) fn register_with_identity<T: 'static + Send + Sync>(
 /// [`register_handle`] for a caller with no JavaScript frame to throw into:
 /// `None` when the shared band is exhausted. The event loop calls it, whose
 /// boundary serves an owed handle trace: no birth point here.
+#[cfg(all(
+    feature = "tls-runtime",
+    not(target_os = "ios"),
+    not(target_os = "android")
+))]
 pub(crate) fn try_register_handle<T: 'static + Send + Sync>(value: T) -> Option<Handle> {
     let Ok(identity) = begin_common_registration() else {
         perry_ffi::handle_lifecycle::request_full_trace();
@@ -129,6 +134,11 @@ pub(crate) fn release_to_js_through(
 }
 
 /// Drop every registered `T` that `select` picks.
+#[cfg(all(
+    feature = "tls-runtime",
+    not(target_os = "ios"),
+    not(target_os = "android")
+))]
 pub(crate) fn drop_handles_where<T: 'static + Send + Sync>(select: impl Fn(&T) -> bool) {
     let ids: Vec<Handle> = HANDLES
         .iter()

@@ -218,6 +218,11 @@ pub(super) fn mark_held_word(word: u64, valid_ptrs: &ValidPointerSet) -> bool {
     {
         return true;
     }
+    // An untagged word is an address only by its form: a lifetime check takes
+    // no proof from it.
+    #[cfg(perry_gc_instruments)]
+    let _phase = (word & crate::value::TAG_MASK == 0)
+        .then(|| pin::CopyingWalkPhaseGuard::enter(life_why::RAW_HELD_WORD));
     seed_word(word, crate::pheap::collecting(), &mut |_, _| {}, &mut 0)
 }
 

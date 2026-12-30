@@ -300,21 +300,6 @@ pub(crate) fn image_has_stack_map_sections() -> bool {
     })
 }
 
-// #7803 creation-cycle verifier (diagnostic, `PERRY_GC_NATIVE_SLOT_VERIFY=1`).
-//
-// Runs a SECOND, non-rewriting native-slot walk after the rewrite passes of
-// a copying minor, while from-space is still classifiable, and aborts on the
-// FIRST slot still naming a from-space address. A stale native slot whose
-// target later becomes unclassifiable is skipped silently by every ordinary
-// walk (`mark_addr` returns `None`), so the cycle that CREATED the staleness
-// never printed anything — this names it, with the owning frame from the
-// pin-latch context.
-//
-// `//` not `///`: rustdoc discards a doc comment on a macro invocation, and
-// `rustc-warnings` runs with `-D warnings`, so `///` here is a hard error in
-// that job (#8176). The text is worth keeping, so keep it as a plain comment.
-crate::perry_thread_local! {}
-
 /// Upper bound on how far a derived pointer may sit from its base before the
 /// rewrite refuses to touch it. LLVM only pairs a derived pointer with the
 /// base it was actually derived from, so a delta beyond any plausible object
@@ -1711,7 +1696,7 @@ use fp_chain as fast_walk;
 /// The walk `Fast` mode runs before (if it fails closed) the system unwinder.
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
 use frame_walk as fast_walk;
-#[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+
 // The compact-map decoder. Its own file because this one is close to the
 // 2000-line cap; the re-export is named rather than a glob because a glob does
 // not propagate through the transitive re-exports this module sits behind.

@@ -14,8 +14,10 @@ use perry_ui::js;
 /// Latitude, longitude, accuracy in meters and time in milliseconds.
 type Position = [f64; 4];
 
+type OnPosition = Box<dyn FnOnce(Result<Position, &str>)>;
+
 enum Request {
-    Position(Box<dyn FnOnce(Result<Position, &str>)>),
+    Position(OnPosition),
     Updates(Callback),
     Permission(Callback),
 }

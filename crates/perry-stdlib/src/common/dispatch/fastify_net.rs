@@ -62,7 +62,7 @@ pub(crate) unsafe fn dispatch_external_net_socket(handle: i64, method: &str, arg
     }
 
     match method {
-        "read" => js_ext_net_socket_read(
+        "read" => crate::common::wrapper_imports::js_ext_net_socket_read(
             handle,
             args.first()
                 .copied()
@@ -73,7 +73,10 @@ pub(crate) unsafe fn dispatch_external_net_socket(handle: i64, method: &str, arg
             // pre-stripped pointer. ext-net's write probes Buffer-vs-string
             // itself. #5021 — distinct symbol so the bytes can't be dropped
             // into the bundled twin's empty registry.
-            js_ext_net_socket_write(handle, args[0].to_bits() as i64)
+            crate::common::wrapper_imports::js_ext_net_socket_write(
+                handle,
+                args[0].to_bits() as i64,
+            )
         }
         "end" => {
             // Issue #1852 — forward the optional `socket.end(data)` chunk;
@@ -82,29 +85,36 @@ pub(crate) unsafe fn dispatch_external_net_socket(handle: i64, method: &str, arg
                 .first()
                 .copied()
                 .unwrap_or(f64::from_bits(0x7FFC_0000_0000_0001));
-            js_ext_net_socket_end(handle, chunk.to_bits() as i64);
+            crate::common::wrapper_imports::js_ext_net_socket_end(handle, chunk.to_bits() as i64);
             f64::from_bits(0x7FFC_0000_0000_0001)
         }
         "emit" if !args.is_empty() => {
             let event_ptr = str_arg(args[0]);
             let rest = args.get(1..).unwrap_or(&[]);
-            js_ext_net_socket_emit(handle, event_ptr, rest.as_ptr(), rest.len())
+            crate::common::wrapper_imports::js_ext_net_socket_emit(
+                handle,
+                event_ptr,
+                rest.as_ptr(),
+                rest.len(),
+            )
         }
         "destroy" | "destroySoon" => {
-            js_ext_net_destroy_socket(handle);
+            crate::common::wrapper_imports::js_ext_net_destroy_socket(handle);
             f64::from_bits(0x7FFC_0000_0000_0001)
         }
         "on" | "addListener" if args.len() >= 2 => {
             let event_ptr = str_arg(args[0]);
             let cb_ptr = unbox_to_i64(args[1]);
-            let _ = js_ext_net_socket_on(handle, event_ptr, cb_ptr);
+            let _ = crate::common::wrapper_imports::js_ext_net_socket_on(handle, event_ptr, cb_ptr);
             nanbox_handle(handle)
         }
         "connect" if !args.is_empty() => {
             let undefined = f64::from_bits(0x7FFC_0000_0000_0001);
             let arg2 = args.get(1).copied().unwrap_or(undefined);
             let arg3 = args.get(2).copied().unwrap_or(undefined);
-            js_ext_net_socket_method_connect(handle, args[0], arg2, arg3);
+            crate::common::wrapper_imports::js_ext_net_socket_method_connect(
+                handle, args[0], arg2, arg3,
+            );
             nanbox_handle(handle)
         }
         // Issue #2131 — EventEmitter surface on any-typed receivers
@@ -114,13 +124,15 @@ pub(crate) unsafe fn dispatch_external_net_socket(handle: i64, method: &str, arg
         "once" if args.len() >= 2 => {
             let event_ptr = str_arg(args[0]);
             let cb_ptr = unbox_to_i64(args[1]);
-            js_ext_net_socket_once(handle, event_ptr, cb_ptr);
+            crate::common::wrapper_imports::js_ext_net_socket_once(handle, event_ptr, cb_ptr);
             nanbox_handle(handle)
         }
         "off" | "removeListener" if args.len() >= 2 => {
             let event_ptr = str_arg(args[0]);
             let cb_ptr = unbox_to_i64(args[1]);
-            js_ext_net_socket_remove_listener(handle, event_ptr, cb_ptr);
+            crate::common::wrapper_imports::js_ext_net_socket_remove_listener(
+                handle, event_ptr, cb_ptr,
+            );
             nanbox_handle(handle)
         }
         "removeAllListeners" => {
@@ -128,43 +140,55 @@ pub(crate) unsafe fn dispatch_external_net_socket(handle: i64, method: &str, arg
             // `undefined`; the FFI treats a null/non-string ptr as
             // "drain every event".
             let event_ptr = args.first().copied().map(str_arg).unwrap_or(0);
-            js_ext_net_socket_remove_all_listeners(handle, event_ptr);
+            crate::common::wrapper_imports::js_ext_net_socket_remove_all_listeners(
+                handle, event_ptr,
+            );
             nanbox_handle(handle)
         }
         "listenerCount" if !args.is_empty() => {
             let event_ptr = str_arg(args[0]);
-            js_ext_net_socket_listener_count(handle, event_ptr)
+            crate::common::wrapper_imports::js_ext_net_socket_listener_count(handle, event_ptr)
         }
-        "getMaxListeners" => js_ext_net_socket_get_max_listeners(handle),
+        "getMaxListeners" => {
+            crate::common::wrapper_imports::js_ext_net_socket_get_max_listeners(handle)
+        }
         "setMaxListeners" if !args.is_empty() => {
-            js_ext_net_socket_set_max_listeners(handle, args[0])
+            crate::common::wrapper_imports::js_ext_net_socket_set_max_listeners(handle, args[0])
         }
-        "eventNames" => json_str_to_value(js_net_socket_event_names(handle)),
+        "eventNames" => json_str_to_value(
+            crate::common::wrapper_imports::js_net_socket_event_names(handle),
+        ),
         // Issue #2211 — `socket.listeners(event)` / `socket.rawListeners(event)`
         // for any-typed receivers. FFI returns a *mut ArrayHeader cast to i64;
         // NaN-box with POINTER_TAG (0x7FFD) so callers see a real JS array.
         "listeners" if !args.is_empty() => {
             let event_ptr = str_arg(args[0]);
-            let arr = js_ext_net_socket_listeners(handle, event_ptr);
+            let arr =
+                crate::common::wrapper_imports::js_ext_net_socket_listeners(handle, event_ptr);
             perry_runtime::value::js_nanbox_pointer(arr)
         }
         "rawListeners" if !args.is_empty() => {
             let event_ptr = str_arg(args[0]);
-            let arr = js_net_socket_raw_listeners(handle, event_ptr);
+            let arr =
+                crate::common::wrapper_imports::js_net_socket_raw_listeners(handle, event_ptr);
             perry_runtime::value::js_nanbox_pointer(arr)
         }
-        "address" => json_str_to_value(js_net_socket_address(handle)),
-        "getTypeOfService" => js_net_socket_get_type_of_service(handle),
+        "address" => json_str_to_value(crate::common::wrapper_imports::js_net_socket_address(
+            handle,
+        )),
+        "getTypeOfService" => {
+            crate::common::wrapper_imports::js_net_socket_get_type_of_service(handle)
+        }
         "setTypeOfService" => {
             let value = args
                 .first()
                 .copied()
                 .unwrap_or(f64::from_bits(0x7FFC_0000_0000_0001));
-            js_net_socket_set_type_of_service(handle, value);
+            crate::common::wrapper_imports::js_net_socket_set_type_of_service(handle, value);
             nanbox_handle(handle)
         }
         "resetAndDestroy" => {
-            js_net_socket_reset_and_destroy(handle);
+            crate::common::wrapper_imports::js_net_socket_reset_and_destroy(handle);
             nanbox_handle(handle)
         }
         // Chainable Socket option setters — Node returns `this` from each
@@ -175,6 +199,3 @@ pub(crate) unsafe fn dispatch_external_net_socket(handle: i64, method: &str, arg
         _ => f64::from_bits(0x7FFC_0000_0000_0001),
     }
 }
-
-#[allow(unused_imports)]
-use crate::common::wrapper_imports::*;

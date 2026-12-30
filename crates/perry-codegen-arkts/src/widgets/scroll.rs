@@ -123,9 +123,7 @@ pub(crate) fn emit_lazy_vstack(args: &[Expr], depth: usize, walk: &mut HarvestWa
                     _ => None,
                 });
                 if let Some(body) = body_expr {
-                    let shadowed = walk.arkts_locals.insert(params[0].id, "__item".to_string());
-                    let inner = emit_widget(&body, depth + 3, walk, None);
-                    walk.leave_item_scope(params[0].id, shadowed);
+                    let inner = walk.emit_item(params[0].id, &body, depth + 3);
                     ("__item".to_string(), inner)
                 } else {
                     (

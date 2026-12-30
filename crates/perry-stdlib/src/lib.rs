@@ -17,7 +17,10 @@
 // Anchors are `#[used(compiler)]`: retained by rustc, not ld64 dead-strip roots.
 #![feature(used_with_arg)]
 // `common::wrapper_imports`: weak defaults for the wrapper archives' symbols.
-#![cfg_attr(any(target_env = "msvc", target_os = "android"), feature(linkage))]
+#![cfg_attr(
+    all(test, any(target_env = "msvc", target_os = "android")),
+    feature(linkage)
+)]
 // Re-export the updater crate so its #[unsafe(no_mangle)] FFI symbols are
 // retained in libperry_stdlib.a (Cargo would otherwise drop unused
 // rlib deps during the staticlib bundle step).
@@ -72,7 +75,6 @@ pub use common::*;
 pub use domain::*;
 #[cfg(feature = "bundled-events")]
 pub use events::*;
-pub use querystring::*;
 pub use readline::*;
 pub use string_decoder::*;
 pub use vm::*;
@@ -142,7 +144,7 @@ mod bun_server_bridge_absent {
 
     /// Mirrors the real bridge's failure return for an unusable snapshot.
     #[unsafe(no_mangle)]
-    pub unsafe extern "C" fn js_bun_http_request_from_json(
+    pub extern "C" fn js_bun_http_request_from_json(
         _snapshot_ptr: *const StringHeader,
         _body: *const u8,
         _body_len: usize,
@@ -180,8 +182,6 @@ pub use fetch::*;
 // of fetch.rs to keep that file under the 2,000-line lint gate.
 #[cfg(feature = "web-fetch")]
 pub mod fetch_blob;
-#[cfg(feature = "web-fetch")]
-pub use fetch_blob::*;
 
 // === Web Streams API (issue #237) ===
 // `bundled-streams` is the only flag that toggles `pub mod streams`.
@@ -233,8 +233,6 @@ pub use sqlite::*;
 // `"bun"` pull in both the constructor symbol and its rusqlite backend.
 #[cfg(feature = "database-sqlite")]
 pub mod bun_sql;
-#[cfg(feature = "database-sqlite")]
-pub use bun_sql::*;
 
 // Unconditional sqlite-handle existence shims — referenced by
 // `perry-jsruntime::bridge` to decide whether a small-handle pointer

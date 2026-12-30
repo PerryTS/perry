@@ -1182,7 +1182,7 @@ fn large_extent_lists_holes() -> bool {
 pub(crate) fn old_arena_walk_all_headers_listing_holes(
     old_block_start: usize,
     mut block_filter: impl FnMut(usize) -> bool,
-    mut callback: impl FnMut(*mut u8, usize, bool) -> bool,
+    mut callback: impl FnMut(*mut u8, usize) -> bool,
 ) {
     use crate::gc::GcHeader;
     OLD_ARENA.with(|arena| {
@@ -1197,7 +1197,6 @@ pub(crate) fn old_arena_walk_all_headers_listing_holes(
             {
                 continue;
             }
-            let holder = matches!(block.extent_kind, super::region::Kind::CollectingHolder);
             let data = block.data;
             let mut listed = false;
             // Adjacent holes become one: `(offset, bytes)` of the run of
@@ -1209,7 +1208,7 @@ pub(crate) fn old_arena_walk_all_headers_listing_holes(
                     (*header).size = bytes as u32;
                     super::page_meta::clear_arena_object_starts(header as usize, bytes);
                 }
-                callback(header as *mut u8, block_idx, holder)
+                callback(header as *mut u8, block_idx)
             };
             let mut offset = 0usize;
             while offset < block.offset {

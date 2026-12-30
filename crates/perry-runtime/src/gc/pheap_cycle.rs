@@ -59,6 +59,8 @@ pub(super) fn finish_full(full_dead_owners_pruned: bool) -> PagedFullStats {
     // cmark: the equality check, on the exact marks, before a pin is marked or a cell freed.
     crate::pheap::cmark::check_after_trace();
     keep_unmarked_pins();
+    #[cfg(perry_gc_instruments)]
+    super::diagnostic_hooks::life_sweep(false);
     let mut dead_objects = 0u64;
     crate::pheap::for_each_dead_finalizable(&mut |cell| unsafe {
         #[cfg(feature = "pheap-audit")]
@@ -429,7 +431,7 @@ fn feed_nursery_policy(entry_cap: usize) {
     super::maybe_schedule_old_reclaim_after_copied_minor();
     super::tenuring::note_surviving_object_census(survived, o.new_live_cells + o.promoted_cells);
     // The page heap's rule took its reading in `pheap::finish_young`; only the inherited ladder is fed here.
-    if crate::pheap::young_window_bytes().is_some() {
+    if crate::pheap::young_window_is_own() {
         return;
     }
     // A whole allocation window: the trigger's own comparison held.
@@ -452,6 +454,8 @@ fn finish_young(dead_owners_pruned: bool) -> PagedFullStats {
         // an old cell that names a young cell the trace did not reach.
         verify_marks_after_trace();
     }
+    #[cfg(perry_gc_instruments)]
+    super::diagnostic_hooks::life_sweep(true);
     let mut dead_objects = 0u64;
     crate::pheap::for_each_dead_finalizable(&mut |cell| unsafe {
         #[cfg(feature = "pheap-audit")]

@@ -695,7 +695,7 @@ unsafe fn tracked_gc_header_admitting(
     TRACKED_HEADER_PROBES.with(|probes| probes.set(probes.get() + 1));
     let Some((header_addr, storage)) = classify_tracked_gc_header_with(
         addr,
-        |candidate| crate::arena::classify_heap_space_in_range(candidate).map(|(_, base, _)| base),
+        crate::arena::classify_cell_base,
         crate::gc::gc_malloc_header_is_tracked,
     ) else {
         // Outside every allocator: an immutable image string, or a cell of the

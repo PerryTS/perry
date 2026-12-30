@@ -1128,9 +1128,9 @@ mod tests {
             .map(|_| scope.root_raw_mut_ptr(perry_runtime::object::js_object_alloc(0, 0)))
             .collect();
         let address = |i: usize| results[i].get_raw_mut_ptr::<perry_runtime::ObjectHeader>() as i64;
-        for i in 0..3 {
+        for (i, promise) in promises.iter().enumerate() {
             queue_promise_resolution(
-                promises[i].get_raw_mut_ptr::<perry_runtime::Promise>() as usize,
+                promise.get_raw_mut_ptr::<perry_runtime::Promise>() as usize,
                 i != 1,
                 perry_runtime::value::js_nanbox_pointer(address(i)).to_bits(),
             );

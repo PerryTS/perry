@@ -533,7 +533,7 @@ unsafe fn tee_readable_stream_ids(id: usize) -> (usize, usize) {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_readable_stream_tee(stream_handle: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_readable_stream_tee(stream_handle: f64) -> f64 {
     let (a, b) = tee_readable_stream_ids(stream_id(stream_handle));
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let branches = [a, b].map(|id| super::state::Held::new(&scope, id));

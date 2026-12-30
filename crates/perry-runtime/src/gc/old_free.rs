@@ -357,16 +357,12 @@ pub(super) fn old_free_rebuild_from_old_blocks(
     crate::arena::old_arena_walk_all_headers_listing_holes(
         old_block_start,
         parse,
-        |header_ptr, _block_idx, collecting_holder| {
+        |header_ptr, _block_idx| {
             let header = header_ptr as *mut GcHeader;
             unsafe {
                 if (*header).obj_type == 0 {
                     let total_size = (*header).size as usize;
-                    return old_free_push(
-                        header as usize + GC_HEADER_SIZE,
-                        total_size,
-                        collecting_holder,
-                    );
+                    return old_free_push(header as usize + GC_HEADER_SIZE, total_size, false);
                 }
             }
             false

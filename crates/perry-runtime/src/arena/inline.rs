@@ -29,8 +29,9 @@ const _: () = assert!(
 
 /// Generic ThreadHeap entry: resolve this thread's cursor, proving and
 /// initializing it when necessary. Runtime callers can use it before gc_init.
-/// Compiled ELF executable entries take the same storage's native TLS address
-/// after gc_init; other output kinds and targets retain this generic entry.
+/// Compiled code asks only for a cell without a size class: an ELF executable
+/// through the same storage's native TLS address after gc_init, every other
+/// image here. Its other births bump `pheap::js_pheap_states`.
 /// The address is stable for the lifetime of the thread, across refills and GC.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_inline_arena_state() -> *mut InlineArenaState {
@@ -130,7 +131,9 @@ extern "C" fn js_inline_arena_slow_alloc_from(
     // A birth from the open page cannot collect: it needs no origin.
     if let Some(id) = crate::pheap::state_index(state as *const u8) {
         if crate::pheap::next_run_of_page(id) {
-            return crate::pheap::alloc_small(id as u8, false);
+            let raw = crate::pheap::alloc_small(id as u8, false);
+            super::alloc_sample::inline_birth(raw, size);
+            return raw;
         }
     }
     let origin = crate::gc::WalkOrigin { pc, sp, fp };
@@ -147,12 +150,15 @@ fn js_inline_arena_slow_alloc_body(
     let _ = align;
     // Generated code passes the state it bumps: a class state of the page
     // heap, or the shared state (sizes without a class).
-    if let Some(id) = crate::pheap::state_index(state as *const u8) {
+    let raw = if let Some(id) = crate::pheap::state_index(state as *const u8) {
         debug_assert_eq!(id, crate::pheap::state_of((size + 7) & !7, false));
-        return super::allocators::small_collecting(id as u8, false);
-    }
-    crate::gc::gc_check_trigger();
-    super::allocators::paged_raw(size)
+        super::allocators::small_collecting(id as u8, false)
+    } else {
+        crate::gc::gc_check_trigger();
+        super::allocators::paged_raw(size)
+    };
+    super::alloc_sample::inline_birth(raw, size);
+    raw
 }
 
 /// The refill entry of generated code: `state` is a class state of the page
@@ -162,11 +168,11 @@ fn js_inline_arena_slow_alloc_body(
 /// (`allocators::small_collecting`).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_pheap_refill(state: *mut InlineArenaState) {
-    if let Some(id) = crate::pheap::state_index(state as *const u8)
-        && !crate::pheap::next_run_of_page(id)
-        && crate::gc::birth_trigger_quiet()
-    {
-        crate::pheap::refill_quiet(id);
+    if let Some(id) = crate::pheap::state_index(state as *const u8) {
+        if !crate::pheap::next_run_of_page(id) && crate::gc::birth_trigger_quiet() {
+            crate::pheap::refill_quiet(id);
+        }
+        super::alloc_sample::inline_run(unsafe { &*state.cast::<crate::pheap::ClassState>() });
     }
 }
 
@@ -279,6 +285,7 @@ pub(crate) fn allocation_limit(data: *mut u8, offset: usize, bump_end: usize) ->
 /// mark bit: compiled code writes its header image without a birth colour, so
 /// the cell was a birth the mark neither traced nor counted live.
 #[inline]
+#[cfg(test)]
 pub(crate) fn note_cycle_entry(data: *mut u8, offset: usize) {
     if crate::gc::gc_birth_extra_flags() != 0 && !data.is_null() {
         unsafe { super::MarkBits::of(data as usize).note_tams(data as usize + offset) };

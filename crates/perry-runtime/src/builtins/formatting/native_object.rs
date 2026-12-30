@@ -9,6 +9,9 @@ use super::{
 };
 use crate::feature_hooks::Hook;
 
+/// Calls back with each field of a value.
+pub type NativeInspectFields = fn(f64, &mut dyn FnMut(&str, f64));
+
 /// What Node's own `[util.inspect.custom]` of a native class prints.
 pub struct NativeInspect {
     /// The class name, which a subclass instance prints too.
@@ -18,7 +21,7 @@ pub struct NativeInspect {
     pub past_depth: Option<&'static str>,
     /// Passes each field and its value to the callback, in print order. The
     /// callback runs user code and collects, so no raw value is held over it.
-    pub fields: fn(f64, &mut dyn FnMut(&str, f64)),
+    pub fields: NativeInspectFields,
 }
 
 /// Describes a value its provider owns, without allocating on the GC heap.

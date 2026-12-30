@@ -234,7 +234,7 @@ pub(crate) struct H2Conn {
     /// What a `https://` client session installs once the socket is up. Taken
     /// by `on_connect`; `None` on a server connection, whose TLS configuration
     /// belongs to the listener and is installed at accept time instead.
-    pub(crate) client_tls: Option<ClientTls>,
+    pub(crate) client_tls: Option<Box<ClientTls>>,
     pub(crate) tls_session: Option<perry_ext_net::turnloop_tls::TlsSession>,
     pub(crate) alpn: Option<Vec<u8>>,
     pub(crate) peer_address: String,
@@ -474,14 +474,16 @@ pub(crate) fn intercept(c: &tl::NetCompletion) -> bool {
 /// HTTP/2's, which P5's `on_error` would otherwise treat as a connection.
 /// Build the protocol core and queue our own preface + SETTINGS.
 pub(super) fn start_core(c: &mut H2Conn) -> bool {
-    let mut limits = http2::Limits::default();
-    // `Limits::streams` is both the SETTINGS_MAX_CONCURRENT_STREAMS we
-    // advertise and the size of the core's stream table, so it is clamped to
-    // something a connection can actually hold rather than Node's `u32::MAX`
-    // default. 128 is Node's own effective server default.
-    limits.streams = clamp_streams(c.settings.max_concurrent_streams);
-    limits.frame_size = c.settings.max_frame_size.clamp(16_384, 0xff_ffff) as usize;
-    limits.header_list = c.settings.max_header_list_size.max(4_096) as usize;
+    let limits = http2::Limits {
+        // `Limits::streams` is both the SETTINGS_MAX_CONCURRENT_STREAMS we
+        // advertise and the size of the core's stream table, so it is clamped to
+        // something a connection can actually hold rather than Node's `u32::MAX`
+        // default. 128 is Node's own effective server default.
+        streams: clamp_streams(c.settings.max_concurrent_streams),
+        frame_size: c.settings.max_frame_size.clamp(16_384, 0xff_ffff) as usize,
+        header_list: c.settings.max_header_list_size.max(4_096) as usize,
+        ..Default::default()
+    };
     let mut named = http2::Settings::new();
     for (id, value) in advertised_settings(&c.settings, c.role).named() {
         named.set(id, value);
@@ -650,7 +652,7 @@ pub(crate) fn connect_client(
         // ServerHello or an HTTP/2 preface.
         handshaking: tls.is_some(),
         connecting: true,
-        client_tls: tls,
+        client_tls: tls.map(Box::new),
         tls_session: None,
         alpn: None,
         // The host until the connect lands and names the real peer; a failed
@@ -769,7 +771,7 @@ enum Started {
     /// Cleartext, core running — announce `'connect'`.
     Ready,
     /// Install this client session; ALPN decides the rest.
-    Tls(Option<ClientTls>),
+    Tls(Option<Box<ClientTls>>),
     /// Cleartext, but the core could not start.
     Waiting,
 }
@@ -1499,7 +1501,7 @@ pub(super) fn release(id: i64, teardown: bool) -> i64 {
         }
         crate::server::http2_server::mark_turnloop_session_closed(conn.session_handle);
         if conn.server_handle != 0 {
-            crate::server::server::turnloop_connection_closed(id);
+            crate::server::http_server::turnloop_connection_closed(id);
         }
     }
     session

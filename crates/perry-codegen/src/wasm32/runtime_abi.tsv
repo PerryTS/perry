@@ -638,6 +638,7 @@ js_buffer_alloc_unsafe_slow	ptr	f64
 js_buffer_byte_length_value	i32s	f64,f64
 js_buffer_compare	i32s	ptr,ptr
 js_buffer_compare_range	i32s	ptr,ptr,i32s,i32s,i32s,i32s
+js_buffer_compare_values	f64	f64,f64
 js_buffer_concat	ptr	ptr
 js_buffer_concat_with_length	ptr	ptr,f64
 js_buffer_copy	i32s	ptr,ptr,i32s,i32s,i32s
@@ -3215,6 +3216,7 @@ js_perry_tui_use_state_tuple	i64	f64
 js_perry_tui_use_stdout	i64	
 js_perry_tui_wait_until_exit	f64	
 js_pheap_refill	void	ptr
+js_pheap_states	ptr	
 js_pod_scalar_write_compatible	i32s	f64,i32s
 js_pointer_event_new	f64	f64,f64,i32u,i32u
 js_private_brand_add	f64	f64,i32u
@@ -4537,6 +4539,7 @@ js_typed_i1_arg_guard	i32s	f64
 js_typed_i1_arg_to_raw	i32s	f64
 js_typed_i32_arg_guard	i32s	f64
 js_typed_i32_arg_to_raw	i32s	f64
+js_typed_length_witness	i32s	i64
 js_typed_string_arg_guard	i32s	f64
 js_typed_string_arg_to_raw	i64	f64
 js_typeerror_new	ptr	ptr

@@ -6,7 +6,7 @@
 //! 520  u16[512] head page of a large tail page
 //! 1544 u64[8]   touched: small page allocated into since the last collection
 //! 1608 u64[8]   small page holds a survivor (age set, mark clear)
-//! 1672 u64[8]   unused (the dirty bits of a large run are in the run: `large::dirty_words`)
+//! 1672 u64[8]   free: the pages of kind 0
 //! 1736 u64[8]   finalize: small page of kinds with a finalize hook
 //! 1800 u32 free pages, u32 small pages, u32 large pages
 //! ```
@@ -33,6 +33,8 @@ const OFF_KIND: usize = 8;
 const OFF_HEAD: usize = 520;
 pub const TOUCHED: usize = 1544;
 pub const SURVIVOR: usize = 1608;
+/// The pages of kind [`K_FREE`], for the search of the lowest free page or run.
+pub const FREE: usize = 1672;
 pub const FINALIZE: usize = 1736;
 const OFF_COUNTS: usize = 1800;
 /// Pages that carry a pin note (`page::F_PINNED`, `large::L_PINNED` on a
@@ -52,6 +54,7 @@ pub const C_LARGE: usize = 2;
 pub const C_RETURNED: usize = 3;
 const _: () = assert!(OFF_COUNTS + 16 <= PAGE);
 const _: () = assert!(OFF_COUNTS + 12 <= PAGE && OFF_HEAD == OFF_KIND + PAGES);
+const _: () = assert!(SURVIVOR + 64 == FREE && FREE + 64 == FINALIZE);
 const _: () = assert!(TOUCHED == OFF_HEAD + 2 * PAGES && OFF_COUNTS == FINALIZE + 64);
 
 const MAGIC: u64 = 0x5048 << 48;
@@ -129,6 +132,66 @@ impl Region {
     #[inline]
     pub fn clear(self, map: usize, p: usize) {
         unsafe { *self.word(map, p >> 6) &= !(1u64 << (p & 63)) }
+    }
+    /// The pages `p..p + n` become free (`free`) or are taken: their row of
+    /// [`FREE`], by whole words.
+    #[inline]
+    fn set_free(self, p: usize, n: usize, free: bool) {
+        let (mut p, end) = (p, p + n);
+        while p < end {
+            let upto = ((p | 63) + 1).min(end);
+            let bits = !0u64 >> (64 - (upto - p)) << (p & 63);
+            unsafe {
+                let w = self.word(FREE, p >> 6);
+                *w = if free { *w | bits } else { *w & !bits };
+            }
+            p = upto;
+        }
+    }
+    /// The lowest free page at or after page `from`.
+    #[inline]
+    fn free_page_from(self, from: usize) -> Option<usize> {
+        let mut mask = !0u64 << (from & 63);
+        for w in from >> 6..PAGES / 64 {
+            let free = unsafe { *self.word(FREE, w) } & mask;
+            if free != 0 {
+                return Some(w * 64 + free.trailing_zeros() as usize);
+            }
+            mask = !0;
+        }
+        None
+    }
+    /// The lowest page at or after `from` that starts `n` free pages.
+    fn free_run_from(self, from: usize, n: usize) -> Option<usize> {
+        let word = |w: usize| match w < PAGES / 64 {
+            true => unsafe { *self.word(FREE, w) },
+            false => 0,
+        };
+        let mut mask = !0u64 << (from & 63);
+        for w in from >> 6..PAGES / 64 {
+            let mut starts = word(w) & mask;
+            mask = !0;
+            if starts == 0 {
+                continue;
+            }
+            // Bit i stays set while the pages `i..i + have` are all free.
+            let mut run = (word(w + 1) as u128) << 64 | starts as u128;
+            let (mut have, part) = (1, n.min(64));
+            while have < part {
+                let step = have.min(part - have);
+                run &= run >> step;
+                have += step;
+            }
+            starts &= run as u64;
+            while starts != 0 {
+                let p = w * 64 + starts.trailing_zeros() as usize;
+                if n <= 64 || (p + 64..p + n).all(|q| q < PAGES && self.test(FREE, q)) {
+                    return Some(p);
+                }
+                starts &= starts - 1;
+            }
+        }
+        None
     }
     #[inline]
     pub fn count(self, which: usize) -> *mut u32 {
@@ -228,6 +291,7 @@ impl Heap {
         let base = map(1);
         let r = self.insert_span(base, 1);
         unsafe { *r.count(C_FREE) = (PAGES - 1) as u32 };
+        r.set_free(1, PAGES - 1, true);
         self.pool_hint = self.pool_hint.min(base + PAGE);
         r
     }
@@ -245,34 +309,18 @@ impl Heap {
                 } else {
                     1
                 };
-                // 8 kind bytes at a time (K_FREE = 0: the
-                // lowest zero byte of an aligned word).
-                let mut p = from.max(1);
-                while p < PAGES {
-                    if p % 8 == 0 {
-                        let w = unsafe { *((r.0 + OFF_KIND + p) as *const u64) };
-                        let z = w.wrapping_sub(0x0101_0101_0101_0101) & !w & 0x8080_8080_8080_8080;
-                        if z == 0 {
-                            p += 8;
-                            continue;
-                        }
-                        p += (z.trailing_zeros() / 8) as usize;
-                    } else if r.kind(p) != K_FREE {
-                        p += 1;
-                        continue;
+                if let Some(p) = r.free_page_from(from) {
+                    r.set_kind(p, K_SMALL);
+                    r.set_free(p, 1, false);
+                    unsafe {
+                        *r.count(C_FREE) -= 1;
+                        *r.count(C_SMALL) += 1;
+                        r.claimed();
                     }
-                    {
-                        r.set_kind(p, K_SMALL);
-                        unsafe {
-                            *r.count(C_FREE) -= 1;
-                            *r.count(C_SMALL) += 1;
-                            r.claimed();
-                        }
-                        let a = r.page_addr(p);
-                        self.pool_hint = a + PAGE;
-                        self.pool_taken += 1;
-                        return Some(a);
-                    }
+                    let a = r.page_addr(p);
+                    self.pool_hint = a + PAGE;
+                    self.pool_taken += 1;
+                    return Some(a);
                 }
             }
             i += 1;
@@ -336,6 +384,7 @@ impl Heap {
         let r = Region::of(a);
         let p = Region::page_index(a);
         r.set_kind(p, K_FREE);
+        r.set_free(p, 1, true);
         r.clear(TOUCHED, p);
         r.clear(SURVIVOR, p);
         r.clear(FINALIZE, p);
@@ -348,6 +397,7 @@ impl Heap {
     }
 
     fn claim_run(r: Region, p: usize, n: usize) -> usize {
+        r.set_free(p, n, false);
         r.set_kind(p, K_LHEAD);
         r.clear(UNSWEPT, p);
         for q in p + 1..p + n {
@@ -363,8 +413,8 @@ impl Heap {
     }
 
     /// `n` consecutive pages for a large run: first fit over the free runs of
-    /// the mapped regions in address order, else a new region, else (more
-    /// than 511 pages) a mapping of its own.
+    /// the mapped regions in address order (from `pool_hint` on), else a new
+    /// region, else (more than 511 pages) a mapping of its own.
     pub fn take_run(&mut self, n: usize) -> usize {
         if n > PAGES - 1 {
             let k = (n + 1).div_ceil(PAGES);
@@ -373,30 +423,47 @@ impl Heap {
             return Self::claim_run(r, 1, PAGES - 1);
         }
         self.pool_taken += n;
-        for i in 0..self.regions.len() {
+        // No page below `pool_hint` is free, so none starts a run.
+        let hint = self.pool_hint;
+        let from = |r: Region| {
+            if hint > r.0 {
+                Region::page_index(hint)
+            } else {
+                1
+            }
+        };
+        let mut lowest = None;
+        for i in self.regions.partition_point(|s| s.base + REGION <= hint)..self.regions.len() {
             let s = self.regions[i];
             let r = Region(s.base);
-            if s.n != 1 || r.free() < n {
+            if s.n != 1 || r.free() == 0 {
                 continue;
             }
-            let mut p = 1;
-            while p + n <= PAGES {
-                if r.kind(p) != K_FREE {
-                    p += 1;
-                    continue;
+            if lowest.is_none() {
+                lowest = r.free_page_from(from(r)).map(|p| r.page_addr(p));
+            }
+            if r.free() < n {
+                continue;
+            }
+            if let Some(p) = r.free_run_from(from(r), n) {
+                let run = Self::claim_run(r, p, n);
+                if self.sabotage_freerow {
+                    r.set_free(p, n, true);
                 }
-                let mut q = p + 1;
-                while q < p + n && r.kind(q) == K_FREE {
-                    q += 1;
-                }
-                if q == p + n {
-                    return Self::claim_run(r, p, n);
-                }
-                p = q + 1;
+                self.pool_hint = match lowest {
+                    Some(a) if a < run => a,
+                    _ => run + n * PAGE,
+                };
+                return run;
             }
         }
+        self.pool_hint = lowest.unwrap_or(usize::MAX);
         let r = self.add_region();
-        Self::claim_run(r, 1, n)
+        let run = Self::claim_run(r, 1, n);
+        if self.pool_hint == run {
+            self.pool_hint = run + n * PAGE;
+        }
+        run
     }
 
     /// Return the pages of the large run that starts at page `run`.
@@ -427,6 +494,7 @@ impl Heap {
         for q in p..p + n {
             r.set_kind(q, K_FREE);
         }
+        r.set_free(p, n, true);
         unsafe {
             *r.count(C_FREE) += n as u32;
             *r.count(C_LARGE) -= n as u32;

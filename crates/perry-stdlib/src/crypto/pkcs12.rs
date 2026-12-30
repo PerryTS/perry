@@ -232,7 +232,7 @@ unsafe fn certificate_value(der: &[u8]) -> f64 {
 /// `crypto.parsePKCS12(bundle[, options])` ->
 /// `{ privateKey, certificate, additionalCertificates }`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_parse_pkcs12(bundle: f64, options: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_crypto_parse_pkcs12(bundle: f64, options: f64) -> f64 {
     let (der, passphrase) = validated_arguments(bundle, options);
     let parts = parse(&der, &passphrase);
     let null = f64::from_bits(JSValue::null().bits());
@@ -282,7 +282,9 @@ mod zeroize_tests {
     /// #15740: the passphrase and the exported private key text clear on drop.
     #[test]
     fn passphrase_and_private_key_text_are_cleared_on_drop() {
-        let _: unsafe fn(f64, f64) -> (Vec<u8>, Zeroizing<Vec<u8>>) = validated_arguments;
+        type Bundle = Vec<u8>;
+        type Passphrase = Zeroizing<Vec<u8>>;
+        let _: unsafe fn(f64, f64) -> (Bundle, Passphrase) = validated_arguments;
         let _: fn(&Parts) -> Option<&Zeroizing<String>> = |parts| parts.private_key.as_ref();
     }
 }

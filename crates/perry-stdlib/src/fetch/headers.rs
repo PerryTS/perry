@@ -485,7 +485,7 @@ unsafe fn append_header_entries(target: f64, entries: Vec<(String, String)>) {
 /// `class X extends Headers`'s `super(init)`, which this attaches the list to,
 /// so the subclass instance is itself the Headers object.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_headers_init_from_value(handle: f64, init: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_headers_init_from_value(handle: f64, init: f64) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(handle);
     let init_handle = scope.root_nanbox_f64(init);
@@ -541,7 +541,7 @@ unsafe fn mutate(this: f64, f: impl FnOnce(&mut HeadersStore)) -> f64 {
 
 /// `headers.set(name, value)`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_headers_set(handle: f64, key: f64, value: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_headers_set(handle: f64, key: f64, value: f64) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(handle);
     let value = scope.root_nanbox_f64(value);
@@ -554,7 +554,7 @@ pub unsafe extern "C" fn js_headers_set(handle: f64, key: f64, value: f64) -> f6
 /// `headers.append(name, value)` — combines with `", "` when the name
 /// already exists (Set-Cookie stays separate). (#1649)
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_headers_append(handle: f64, key: f64, value: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_headers_append(handle: f64, key: f64, value: f64) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(handle);
     let value = scope.root_nanbox_f64(value);
@@ -566,7 +566,7 @@ pub unsafe extern "C" fn js_headers_append(handle: f64, key: f64, value: f64) ->
 
 /// `headers.get(name)` — the value, or `null` when absent.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_headers_get(handle: f64, key: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_headers_get(handle: f64, key: f64) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(handle);
     let key = checked_name("get", header_init_string(key));
@@ -581,7 +581,7 @@ pub unsafe extern "C" fn js_headers_get(handle: f64, key: f64) -> f64 {
 
 /// `headers.has(name)`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_headers_has(handle: f64, key: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_headers_has(handle: f64, key: f64) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(handle);
     let key = checked_name("has", header_init_string(key));
@@ -590,7 +590,7 @@ pub unsafe extern "C" fn js_headers_has(handle: f64, key: f64) -> f64 {
 
 /// `headers.delete(name)`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_headers_delete(handle: f64, key: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_headers_delete(handle: f64, key: f64) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(handle);
     let key = checked_name("delete", header_init_string(key));

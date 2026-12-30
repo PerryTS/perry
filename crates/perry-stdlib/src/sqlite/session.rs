@@ -56,12 +56,12 @@ impl Drop for NodeSession {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_node_sqlite_session_call(_arg0: f64, _arg1: f64) -> f64 {
+pub extern "C" fn js_node_sqlite_session_call(_arg0: f64, _arg1: f64) -> f64 {
     throw_illegal_constructor()
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_node_sqlite_session_new(_arg0: f64, _arg1: f64) -> f64 {
+pub extern "C" fn js_node_sqlite_session_new(_arg0: f64, _arg1: f64) -> f64 {
     throw_illegal_constructor()
 }
 
