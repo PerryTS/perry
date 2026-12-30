@@ -1067,6 +1067,12 @@
       "why": "#340/#341 per-realm `perry/tui` singleton HANDLE (`useApp()` / `useStdout()` / `useFocusManager()` must answer the same object on every call, so the object lives here rather than being re-minted). Real GC address, visited by `tui::handle_object::scan_tui_handle_roots_mut` from the registered `object::scan_object_cache_roots_mut`. Uncovered here only because that scanner is in another file."
     },
     {
+      "file": "crates/perry-runtime/src/thread/class_statics.rs",
+      "name": "INHERITED",
+      "verdict": "not_a_gc_pointer",
+      "why": "The launch's deep copy of the static fields (SerializedValue: owned bytes, words and process-wide ids), made to cross to another thread; it never names an object of a heap."
+    },
+    {
       "file": "crates/perry-runtime/src/turnloop_pool/mod.rs",
       "name": "SCANNER_REGISTERED",
       "verdict": "not_a_gc_pointer",
