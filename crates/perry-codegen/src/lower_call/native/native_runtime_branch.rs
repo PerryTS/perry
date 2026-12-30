@@ -105,7 +105,7 @@
                 } else {
                     verdict
                 };
-                let source = ctx.block().load(DOUBLE, &slot);
+                let source = crate::array_record_stack::take_from_home(ctx, &slot);
                 roots.release(ctx);
                 crate::expr::invalidate_local_write_facts(ctx, *source_id);
                 crate::expr::bind_lowered_value_to_local(ctx, *source_id, &source, source_expr)?;
@@ -441,8 +441,25 @@
                     || Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))),
                     |arg| lower_expr(ctx, arg),
                 )?;
-                let blk = ctx.block();
-                let needs = blk.call(
+                // A walk reads its source again after this call. Left to the
+                // register allocator the source would cross the call in a
+                // spill slot nothing clears, so it crosses in a home that is
+                // emptied on the way out.
+                let walked = match args.first() {
+                    Some(Expr::LocalGet(id))
+                        if method == "arrayRecordNeedsIterator"
+                            && !ctx.boxed_vars.contains(id)
+                            && !ctx.closure_captures.contains_key(id) =>
+                    {
+                        let slot = ctx.locals.get(id).cloned();
+                        slot.map(|slot| (slot, ctx.func.alloca_entry(DOUBLE)))
+                    }
+                    _ => None,
+                };
+                if let Some((_, home)) = &walked {
+                    ctx.block().store_volatile(DOUBLE, &source, home);
+                }
+                let needs = ctx.block().call(
                     I32,
                     if method == "arrayRecordNeedsIterator" {
                         "js_array_record_needs_iterator"
@@ -451,7 +468,11 @@
                     },
                     &[(DOUBLE, &source)],
                 );
-                return Ok(crate::expr::i32_bool_to_nanbox(blk, &needs));
+                if let Some((slot, home)) = &walked {
+                    let source = crate::array_record_stack::take_from_home(ctx, home);
+                    ctx.block().store(DOUBLE, &source, slot);
+                }
+                return Ok(crate::expr::i32_bool_to_nanbox(ctx.block(), &needs));
             }
             "iteratorCloseIfNotDone" | "iteratorCloseOnThrow" => {
                 let count = if method == "iteratorCloseOnThrow" {

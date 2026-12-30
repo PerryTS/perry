@@ -481,6 +481,10 @@ fn stack_record_ir(fused: bool) -> String {
 /// `param_source`: the loop's source is the function's parameter (a region
 /// whose parent declared the source) instead of a `Let` of the same list.
 fn stack_record_ir_from(fused: bool, param_source: bool) -> String {
+    ir_body(stack_record_body(fused, param_source))
+}
+
+fn stack_record_body(fused: bool, param_source: bool) -> Vec<Stmt> {
     let src = if param_source { 1 } else { 3 };
     let mode = || Expr::Compare {
         byte_offset: 0,
@@ -667,7 +671,7 @@ fn stack_record_ir_from(fused: bool, param_source: bool) -> String {
     if param_source {
         body.remove(0);
     }
-    ir_body(body)
+    body
 }
 
 #[test]
@@ -929,6 +933,119 @@ fn array_stack_record_exit_releases_its_payload_home() {
         }
         assert!(consumers > 0);
     }
+}
+
+fn absent_store(home: &str) -> String {
+    let absent = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+    format!("store volatile double {absent}, ptr {home}")
+}
+
+/// The home a call's source crosses in is read once after the call and then
+/// emptied, in the same block, before anything else can leave the loop.
+fn assert_home_is_emptied(function: &str, call: &str, home: &str) {
+    let after = &function[function.find(call).expect("the entry call")..];
+    let block = after.split("\n\n").next().unwrap();
+    let read = block.find(&format!("load volatile double, ptr {home}\n"));
+    let clear = block.find(&absent_store(home));
+    assert!(
+        read.is_some() && clear.is_some() && read < clear,
+        "{home} must be read and emptied behind {call}: {function}"
+    );
+}
+
+#[test]
+fn a_walked_source_crosses_its_entry_call_in_a_home_that_is_emptied() {
+    let ll = ir_body(vec![
+        Stmt::Let {
+            lexical: false,
+            byte_offset: 0,
+            id: 2,
+            name: "source".into(),
+            ty: Type::Any,
+            mutable: false,
+            init: Some(Expr::LocalGet(1)),
+        },
+        Stmt::Expr(runtime("arrayRecordNeedsIterator", vec![Expr::LocalGet(2)])),
+        Stmt::Return(Some(Expr::LocalGet(2)), 0),
+    ]);
+    let call = "call i32 @js_array_record_needs_iterator(double ";
+    let at = ll.find(call).expect("the entry call");
+    let value = ll[at + call.len()..].split(')').next().unwrap();
+    let published = format!("store volatile double {value}, ptr ");
+    let home_at = ll[..at].rfind(&published).expect("the source's home") + published.len();
+    let home = ll[home_at..].lines().next().unwrap().to_string();
+    assert_home_is_emptied(&ll, call, &home);
+}
+
+#[test]
+fn a_resolved_source_leaves_the_output_home_of_its_entry_call() {
+    let entry = |args| {
+        ir_body(vec![
+            Stmt::Let {
+                lexical: false,
+                byte_offset: 0,
+                id: 2,
+                name: "source".into(),
+                ty: Type::Any,
+                mutable: true,
+                init: Some(Expr::LocalGet(1)),
+            },
+            Stmt::Expr(runtime("arrayRecordNeedsIterator", args)),
+            Stmt::Return(Some(Expr::LocalGet(2)), 0),
+        ])
+    };
+    let rebound = Expr::LocalSet(2, Box::new(Expr::LocalGet(2)));
+    for (ll, call) in [
+        (entry(vec![rebound]), "@js_array_record_enter("),
+        (
+            entry(vec![Expr::LocalGet(2), Expr::Bool(true)]),
+            "@js_array_record_enter_counted(",
+        ),
+    ] {
+        let line = ll
+            .lines()
+            .find(|l| l.contains("call i32") && l.contains(call))
+            .expect(call);
+        let home = line.split(", ptr ").nth(1).unwrap();
+        let home = home.split(',').next().unwrap();
+        assert_home_is_emptied(&ll, line, home);
+    }
+}
+
+#[test]
+fn a_catch_empties_the_payload_homes_its_body_entered() {
+    let clears = |wrap: bool| {
+        let mut body = stack_record_body(true, false);
+        body.pop();
+        if wrap {
+            body = vec![Stmt::Try {
+                body,
+                catch: Some(perry_hir::CatchClause {
+                    param: Some((20, "e".into())),
+                    body: vec![],
+                }),
+                finally: None,
+                forof_completion: None,
+                byte_offset: 0,
+            }];
+        }
+        body.push(Stmt::Return(Some(Expr::Undefined), 0));
+        let ll = ir_body(body);
+        let mut homes = 0;
+        for function in ll.split("\ndefine ") {
+            let Some(at) = function.find("@js_catch_enter()") else {
+                continue;
+            };
+            let start = function[..at].rfind("\n\n").unwrap();
+            homes += function[start..at]
+                .lines()
+                .filter(|l| l.trim().starts_with(absent_store("").trim()))
+                .count();
+        }
+        homes
+    };
+    assert_eq!(clears(false), 0);
+    assert_eq!(clears(true), 1, "a throw skips the record's own release");
 }
 
 #[test]
