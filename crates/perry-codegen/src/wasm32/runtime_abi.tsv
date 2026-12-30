@@ -3739,6 +3739,7 @@ js_runtime_install_global_url	void
 js_runtime_install_global_webcrypto	void	
 js_runtime_install_global_webfetch	void	
 js_runtime_install_global_websocket	void	
+js_runtime_install_intl_collation	void	
 js_runtime_install_intl_datetime	void	
 js_runtime_install_intl_display_names	void	
 js_runtime_install_intl_locale	void	
@@ -4386,7 +4387,7 @@ js_tls_native_context	f64	f64
 js_tls_prepare_connect	void	
 js_tls_process_pending	i32s	
 js_tls_secure_context_fields	f64	f64
-js_tls_secure_context_new	f64	f64
+js_tls_secure_context_new	f64	f64,f64,f64,f64
 js_tls_server_add_context	f64	i64,f64,f64
 js_tls_server_address	ptr	i64
 js_tls_server_close	i64	i64,i64

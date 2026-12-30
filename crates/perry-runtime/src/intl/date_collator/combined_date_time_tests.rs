@@ -361,11 +361,11 @@ fn an_era_only_instant_formats_as_the_date_of_the_same_instant() {
     );
     let kind = Some(crate::temporal::TemporalKind::Instant);
     assert_eq!(
-        format_ms_with_dtf_obj(obj, 0.0, kind),
+        format_ms_with_dtf_obj(&dtf_slots(obj), 0.0, kind),
         date,
         "format(Instant)"
     );
-    let parts: String = format_parts_with_dtf_obj(obj, 0.0, kind)
+    let parts: String = format_parts_with_dtf_obj(&dtf_slots(obj), 0.0, kind)
         .into_iter()
         .map(|(_, v)| v)
         .collect();
@@ -463,8 +463,11 @@ fn an_instant_takes_the_locale_pattern_and_the_time_zone() {
         KIND_DATE_TIME,
     );
     let kind = Some(crate::temporal::TemporalKind::Instant);
-    assert_eq!(format_ms_with_dtf_obj(obj, 0.0, kind), "1.1.1970, 00:00:00");
-    let parts: Vec<String> = format_parts_with_dtf_obj(obj, 0.0, kind)
+    assert_eq!(
+        format_ms_with_dtf_obj(&dtf_slots(obj), 0.0, kind),
+        "1.1.1970, 00:00:00"
+    );
+    let parts: Vec<String> = format_parts_with_dtf_obj(&dtf_slots(obj), 0.0, kind)
         .into_iter()
         .map(|(kind, value)| format!("{kind}={value}"))
         .collect();

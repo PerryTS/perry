@@ -106,7 +106,7 @@ fn required_package_addon(specifier: &str, source_path: &Path) -> Option<PathBuf
 /// for cache and deferred-module bookkeeping. Bare packages are eligible only
 /// when the caller opted them into `compilePackages`; builtins, native
 /// facades, and addons stay on their dedicated runtime paths.
-fn resolve_compiled_require_target(
+pub(super) fn resolve_compiled_require_target(
     specifier: &str,
     source_path: &Path,
     compile_packages: Option<RequirePackages<'_>>,
@@ -637,7 +637,11 @@ fn wrap_form(
     // Only then must an edge's first link of a cached record scan `children`
     // (Node's updateChildren), as the loader may have linked it already.
     let scan_links = require_sites.capability_uses > 0;
-    let cyclic_specs = cyclic_require_specs(&all_require_specs, source_path);
+    let cyclic_specs = super::require_edges::cyclic_require_specs(
+        &all_require_specs,
+        source_path,
+        compile_packages,
+    );
     let parent_sensitive_specs = parent_sensitive_require_specs(&all_require_specs, source_path);
     lazy_specs.extend(cyclic_specs.iter().cloned());
     lazy_specs.extend(parent_sensitive_specs.iter().cloned());
@@ -2303,40 +2307,6 @@ return __perry_cjs_factory();
 }
 
 /// `require_specs`: `extract_require_specifiers` of the module source.
-fn cyclic_require_specs(
-    require_specs: &[String],
-    source_path: &Path,
-) -> std::collections::HashSet<String> {
-    let source_key = source_path
-        .ask_canonicalize()
-        .unwrap_or_else(|_| source_path.to_path_buf());
-    // Files whose whole require closure a search for an earlier specifier
-    // explored without reaching this module. A later search that meets one
-    // cannot reach the module through it, so each file is read and scanned
-    // at most once per module instead of once per specifier.
-    let mut unreachable = std::collections::HashSet::new();
-    require_specs
-        .iter()
-        .filter(|specifier| {
-            let Some(target) =
-                super::super::resolve::resolve_relative_require_path(specifier, source_path)
-            else {
-                return false;
-            };
-            let mut visited = std::collections::HashSet::new();
-            let reaches = require_graph_reaches(&target, &source_key, &mut visited, &unreachable);
-            if !reaches {
-                // A search that returned false explored every file it
-                // visited completely: none of them reaches the module.
-                unreachable.extend(visited);
-            }
-            reaches
-        })
-        .cloned()
-        .collect()
-}
-
-/// `require_specs`: `extract_require_specifiers` of the module source.
 fn parent_sensitive_require_specs(
     require_specs: &[String],
     source_path: &Path,
@@ -2350,32 +2320,6 @@ fn parent_sensitive_require_specs(
         })
         .cloned()
         .collect()
-}
-
-fn require_graph_reaches(
-    path: &Path,
-    target: &Path,
-    visited: &mut std::collections::HashSet<std::path::PathBuf>,
-    unreachable: &std::collections::HashSet<std::path::PathBuf>,
-) -> bool {
-    let path = path
-        .ask_canonicalize()
-        .unwrap_or_else(|_| path.to_path_buf());
-    if path == target {
-        return true;
-    }
-    if unreachable.contains(&path) || !visited.insert(path.clone()) {
-        return false;
-    }
-    let Ok(source) = reads::read_to_string(&path) else {
-        return false;
-    };
-    extract_require_specifiers(&source)
-        .into_iter()
-        .filter_map(|specifier| {
-            super::super::resolve::resolve_relative_require_path(&specifier, &path)
-        })
-        .any(|dependency| require_graph_reaches(&dependency, target, visited, unreachable))
 }
 
 #[cfg(test)]

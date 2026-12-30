@@ -1,13 +1,12 @@
 //! `publicEncrypt`, `privateDecrypt`, `privateEncrypt` and `publicDecrypt` with
 //! the padding and digests their options name.
+use super::digest_kind::with_digest;
 use super::*;
 use rsa::pkcs1v15::Pkcs1v15Encrypt;
+use rsa::sha2::Digest;
 use rsa::sha2::digest::{
     FixedOutput, FixedOutputReset, HashMarker, Output, OutputSizeUser, Reset, Update, consts::U4,
     typenum::Unsigned,
-};
-use rsa::sha2::{
-    Digest, Sha224 as RsaSha224, Sha512_224 as RsaSha512_224, Sha512_256 as RsaSha512_256,
 };
 
 pub(super) const PKCS1: i32 = 1;
@@ -44,77 +43,8 @@ const OAEP_DECODING: KeyRefusal = (
     "ERR_OSSL_RSA_OAEP_DECODING_ERROR",
 );
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum OaepDigest {
-    Rsa(RsaDigestKind),
-    Sha512_224,
-    Sha512_256,
-    Md5,
-    Ripemd160,
-}
-
-const SHA1: OaepDigest = OaepDigest::Rsa(RsaDigestKind::Sha1);
-
-impl OaepDigest {
-    fn named(name: &[u8]) -> Result<Self, KeyRefusal> {
-        let name = String::from_utf8_lossy(name).to_ascii_lowercase();
-        // `known` is a name of Perry's own, which no program may give.
-        match (kdf::digest_name(&name), name.as_str()) {
-            (Some("md5"), _) => Ok(Self::Md5),
-            (Some("sha512256"), _) => Ok(Self::Sha512_256),
-            (_, "sha512-224" | "sha2-512/224" | "sha-512/224" | "rsa-sha512/224") => {
-                Ok(Self::Sha512_224)
-            }
-            (_, "ripemd160" | "ripemd" | "rmd160" | "rsa-ripemd160") => Ok(Self::Ripemd160),
-            (known, name) => normalize_sign_algorithm(known.unwrap_or(name).as_bytes())
-                .map(Self::Rsa)
-                .ok_or(INVALID_DIGEST),
-        }
-    }
-}
-
-/// `$body` with `$type` as the digest that `$digest` names.
-macro_rules! with_digest {
-    ($digest:expr, $type:ident => $body:expr) => {
-        match $digest {
-            OaepDigest::Rsa(RsaDigestKind::Sha1) => {
-                type $type = Sha1;
-                $body
-            }
-            OaepDigest::Rsa(RsaDigestKind::Sha224) => {
-                type $type = RsaSha224;
-                $body
-            }
-            OaepDigest::Rsa(RsaDigestKind::Sha256) => {
-                type $type = RsaSha256;
-                $body
-            }
-            OaepDigest::Rsa(RsaDigestKind::Sha384) => {
-                type $type = RsaSha384;
-                $body
-            }
-            OaepDigest::Rsa(RsaDigestKind::Sha512) => {
-                type $type = RsaSha512;
-                $body
-            }
-            OaepDigest::Sha512_224 => {
-                type $type = RsaSha512_224;
-                $body
-            }
-            OaepDigest::Sha512_256 => {
-                type $type = RsaSha512_256;
-                $body
-            }
-            OaepDigest::Md5 => {
-                type $type = Md5;
-                $body
-            }
-            OaepDigest::Ripemd160 => {
-                type $type = ripemd::Ripemd160;
-                $body
-            }
-        }
-    };
+fn oaep_digest(name: &[u8]) -> Result<RsaDigestKind, KeyRefusal> {
+    RsaDigestKind::named(name).ok_or(INVALID_DIGEST)
 }
 
 /// The digest of the OAEP mask, named at run time: a type for each pair of
@@ -123,13 +53,13 @@ macro_rules! with_digest {
 /// bytes, which divides the size of every digest here, so the counter is turned
 /// into the one of the block that holds them.
 struct MaskDigest {
-    digest: OaepDigest,
+    digest: RsaDigestKind,
     input: Vec<u8>,
     block: Vec<u8>,
 }
 
 impl MaskDigest {
-    fn new(digest: OaepDigest) -> Self {
+    fn new(digest: RsaDigestKind) -> Self {
         Self {
             digest,
             input: Vec::new(),
@@ -141,7 +71,7 @@ impl MaskDigest {
 /// `Digest` asks for it; the padding is built with `MaskDigest::new`.
 impl Default for MaskDigest {
     fn default() -> Self {
-        Self::new(SHA1)
+        Self::new(RsaDigestKind::Sha1)
     }
 }
 
@@ -188,7 +118,7 @@ impl FixedOutputReset for MaskDigest {
     }
 }
 
-fn oaep<D: Digest>(mask: OaepDigest, label: &[u8]) -> Oaep<D, MaskDigest> {
+fn oaep<D: Digest>(mask: RsaDigestKind, label: &[u8]) -> Oaep<D, MaskDigest> {
     Oaep {
         digest: D::new(),
         mgf_digest: MaskDigest::new(mask),
@@ -206,9 +136,9 @@ pub(super) struct RsaOptions {
 
 impl RsaOptions {
     /// The digest of OAEP and of its mask.
-    fn digests(&self) -> Result<(OaepDigest, OaepDigest), KeyRefusal> {
-        let named = |name: &Option<Vec<u8>>| name.as_deref().map(OaepDigest::named).transpose();
-        let hash = named(&self.hash)?.unwrap_or(SHA1);
+    fn digests(&self) -> Result<(RsaDigestKind, RsaDigestKind), KeyRefusal> {
+        let named = |name: &Option<Vec<u8>>| name.as_deref().map(oaep_digest).transpose();
+        let hash = named(&self.hash)?.unwrap_or(RsaDigestKind::Sha1);
         Ok((hash, named(&self.mask_hash)?.unwrap_or(hash)))
     }
 }

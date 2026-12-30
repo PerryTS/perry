@@ -1,25 +1,25 @@
 {
   "type": "module",
   "scripts": {
+    "actions:check": "node scripts/check/action-pins-are-current.mts",
+    "actions:update": "node scripts/deps/update_actions.mts --fix",
+    "check": "node scripts/check/run.mts",
+    "deps:update": "node scripts/deps/soak/update-deps.mts",
+    "prepublishOnly": "node scripts/release/publish/auth-posture.mts --guard",
+    "publish:brew": "node scripts/release/publish/brew/tap-publish.mts",
+    "publish:ffi": "bash scripts/release/publish_perry_ffi.sh --really-publish",
+    "publish:nightly": "node scripts/release/publish/nightly.mts",
+    "publish:release": "node scripts/release/publish/pipeline.mts --publish",
+    "publish:status": "node scripts/release/publish/pipeline.mts --status",
     "soak": "node scripts/check/dependency-soak-is-current.mts",
     "soak:fix": "node scripts/deps/soak/soak.mts --fix",
-    "deps:update": "node scripts/deps/soak/update-deps.mts",
+    "test:scripts": "node --test tests/tooling/soak/*.test.mts tests/tooling/publish/*.test.mts",
+    "test:web-doc-examples": "node --test tests/web-doc-examples/*.test.mjs",
+    "test:web-runtime": "node --test --test-concurrency=1 tests/web-runtime/*.test.mjs",
     "tools:check": "node scripts/check/external-tools-are-valid.mts",
     "tools:fix": "node scripts/deps/soak/external-tools.mts --fix",
     "tools:install": "node scripts/deps/soak/external-tools.mts --install-all --shims",
-    "test:scripts": "node --test tests/tooling/soak/*.test.mts tests/tooling/publish/*.test.mts",
-    "test:web-runtime": "node --test --test-concurrency=1 tests/web-runtime/*.test.mjs",
-    "test:web-doc-examples": "node --test tests/web-doc-examples/*.test.mjs",
-    "publish:release": "node scripts/release/publish/pipeline.mts --publish",
-    "publish:nightly": "node scripts/release/publish/nightly.mts",
-    "publish:status": "node scripts/release/publish/pipeline.mts --status",
-    "publish:brew": "node scripts/release/publish/brew/tap-publish.mts",
-    "publish:ffi": "bash scripts/release/publish_perry_ffi.sh --really-publish",
-    "prepublishOnly": "node scripts/release/publish/auth-posture.mts --guard",
-    "check": "node scripts/check/run.mts",
-    "update": "node scripts/deps/update.mts",
-    "actions:update": "node scripts/deps/update_actions.mts --fix",
-    "actions:check": "node scripts/check/action-pins-are-current.mts"
+    "update": "node scripts/deps/update.mts"
   },
   "devDependencies": {
     "@socketsecurity/sdk": "4.1.4",
@@ -32,7 +32,7 @@
     "date-fns": "^4.4.0",
     "dayjs": "^1.11.21",
     "drizzle-orm": "0.45.2",
-    "exponential-backoff": "^3.1.3",
+    "ethers": "^6.18.0",
     "fastify": "^5.10.0",
     "hono": "5.0.4",
     "https-proxy-agent": "9.1.0",
@@ -42,7 +42,6 @@
     "jsonwebtoken": "9.0.3",
     "lodash": "4.18.1",
     "lru-cache": "11.5.3",
-    "moment": "^2.31.0",
     "mongodb": "7.10.1",
     "mysql2": "^3.25.0",
     "nanoid": "^6.0.1",
@@ -51,20 +50,14 @@
     "rate-limiter-flexible": "^11.2.0",
     "redis": "6.1.0",
     "reflect-metadata": "0.2.2",
-    "run-local-ci": "0.18.1",
-    "slugify": "^1.6.9",
     "uuid": "^14.0.2",
     "validator": "^13.15.35",
-    "ws": "8.23.0",
+    "ws": "8.23.4",
     "zod": "^4.3.5"
   },
-  "dependencies": {
-    "ethers": "^6.18.0"
-  },
   "overrides": {
-    "dtu-github-actions": {
-      "zod": "4.6.7"
-    },
-    "minimatch": "11.0.10"
+    "ethers": {
+      "ws": "8.23.4"
+    }
   }
 }

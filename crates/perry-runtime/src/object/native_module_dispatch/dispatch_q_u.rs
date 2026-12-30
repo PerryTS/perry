@@ -506,7 +506,9 @@ pub(crate) unsafe fn nm_dispatch_tls(ctx: &NmCtx, module_name: &str, method_name
         }
         ("tls", "checkServerIdentity") => crate::tls::js_tls_check_server_identity(arg(0), arg(1)),
         ("tls", "createSecureContext") => crate::tls::js_tls_create_secure_context(arg(0)),
-        ("tls", "SecureContext") => crate::tls::js_tls_secure_context_new(arg(0)),
+        ("tls", "SecureContext") => {
+            crate::tls::js_tls_secure_context_new(arg(0), arg(1), arg(2), arg(3))
+        }
 
         // ── wasi module ──
         ("tls", _) => {

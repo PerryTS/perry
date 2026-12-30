@@ -941,6 +941,9 @@ pub struct CompilationContext {
     /// NFC/NFD/NFKC/NFKD tables); collation needs normalization for canonical
     /// equivalence and locale-primary weights.
     pub uses_string_normalize: bool,
+    /// Whether any TS module names `localeCompare` or `Collator`. Installs
+    /// `perry-runtime/intl-collation` (the CLDR sorting rules, about 1 MB).
+    pub uses_collation: bool,
     /// Whether any TS module constructs an `Intl.Segmenter`. Installs
     /// `perry-runtime/intl-segmenter` (`unicode-segmentation`, ~73 KB of UAX #29
     /// grapheme/word/sentence tables). Other `Intl.*` APIs don't need it.
@@ -1626,6 +1629,7 @@ impl CompilationContext {
             uses_event_emitter: false,
             uses_url: false,
             uses_string_normalize: false,
+            uses_collation: false,
             uses_intl_segmenter: false,
             uses_intl_display_names: false,
             uses_intl_namespace: false,

@@ -1,0 +1,1 @@
+- `localeCompare` and `Intl.Collator` order letters by the rules of the language, as in Node: `ñu` after `nube` in Spanish, `ö` after `z` in Swedish, `é` beside `e` everywhere. Only programs that name one of the two get the collation tables (about 1.4 MB).

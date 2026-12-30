@@ -103,22 +103,32 @@ pub(crate) fn monetary_separators(locale: &str, code: &str) -> Option<(char, cha
     }
 }
 
-/// `number` (the formatted magnitude, without its sign) placed with the
-/// currency on the locale's CLDR currency pattern, standard or `accounting`:
-/// `display` is `currencyDisplay` (`symbol`, `narrowSymbol` or `code`). An
-/// explicit negative pattern takes `sign` at its `-` (none in `(¤#,##0.00)`);
-/// otherwise `sign` precedes the positive pattern, as UTS #35 forms the
-/// implicit negative.
-pub(crate) fn pattern_parts(
+/// Where the number stands in the texts of a [`CurrencyPattern`].
+const NUMBER: char = '\u{e000}';
+/// Where its symbol stands.
+const CURRENCY: char = '\u{e001}';
+
+/// How a locale writes amounts of one currency.
+#[derive(Clone)]
+pub(crate) struct CurrencyPattern {
+    symbol: String,
+    positive: String,
+    /// The explicit pattern of a negative amount, which has a `-` where the
+    /// sign goes, or none (`(¤#,##0.00)`).
+    negative: Option<String>,
+    /// See [`monetary_separators`].
+    pub(crate) separators: Option<(char, char)>,
+}
+
+/// The locale's CLDR currency pattern, standard or `accounting`, with the
+/// symbol of `code`: `display` is `currencyDisplay` (`symbol`, `narrowSymbol`
+/// or `code`).
+pub(crate) fn currency_pattern(
     locale: &str,
     code: &str,
     display: &str,
     accounting: bool,
-    sign: Vec<(&'static str, String)>,
-    number: Vec<(&'static str, String)>,
-) -> Option<Vec<(&'static str, String)>> {
-    const NUMBER: char = '\u{e000}';
-    const CURRENCY: char = '\u{e001}';
+) -> Option<CurrencyPattern> {
     let loc = data_locale(locale)?;
     let currency = CurrencyType::try_from_str(&code.to_ascii_lowercase()).ok()?;
     let mut buffer = tinystr::TinyAsciiStr::EMPTY;
@@ -145,7 +155,8 @@ pub(crate) fn pattern_parts(
     .unwrap_or_else(|| (code.to_ascii_uppercase(), true, true));
     // Where English money keeps `,`/`.` in a region that does not, ICU also
     // keeps the `en` standard pattern, for accounting too (`en-DE` `-€1,234.50`).
-    let (pattern_loc, accounting) = match monetary_separators(locale, code) {
+    let separators = monetary_separators(locale, code);
+    let (pattern_loc, accounting) = match separators {
         Some((',', '.')) => (data_locale("en")?, false),
         _ => (loc, accounting),
     };
@@ -155,44 +166,63 @@ pub(crate) fn pattern_parts(
     )
     .ok()?;
     let essentials = essentials.payload.get();
-    let negative = sign.iter().any(|(kind, _)| *kind == "minusSign");
-    let explicit = match (negative, accounting) {
-        (false, _) => None,
-        (true, false) => essentials.get_negative(starts_alpha, ends_alpha),
-        (true, true) => essentials.get_negative_accounting(starts_alpha, ends_alpha),
-    };
-    let positive = if accounting {
-        essentials.get_positive_accounting(starts_alpha, ends_alpha)
+    let (positive, negative) = if accounting {
+        (
+            essentials.get_positive_accounting(starts_alpha, ends_alpha),
+            essentials.get_negative_accounting(starts_alpha, ends_alpha),
+        )
     } else {
-        essentials.get_positive(starts_alpha, ends_alpha)
+        (
+            essentials.get_positive(starts_alpha, ends_alpha),
+            essentials.get_negative(starts_alpha, ends_alpha),
+        )
     };
-    let text = explicit
-        .unwrap_or(positive)
-        .interpolate_to_string((NUMBER.to_string(), CURRENCY.to_string()));
-    let (mut number, mut symbol) = (Some(number), Some(symbol));
-    let mut parts = Vec::new();
-    let mut sign = Some(sign);
-    if explicit.is_none() {
-        parts.extend(sign.take()?);
-    }
-    let mut literal = String::new();
-    for ch in text.chars() {
-        let placeholder = ch == NUMBER || ch == CURRENCY || (ch == '-' && sign.is_some());
-        if !placeholder {
-            literal.push(ch);
-            continue;
+    let places = (NUMBER.to_string(), CURRENCY.to_string());
+    Some(CurrencyPattern {
+        symbol,
+        positive: positive.interpolate_to_string(&places),
+        negative: negative.map(|pattern| pattern.interpolate_to_string(&places)),
+        separators,
+    })
+}
+
+impl CurrencyPattern {
+    /// `number` (the formatted magnitude, without its sign) placed with the
+    /// symbol. A negative pattern takes `sign` at its `-`; otherwise `sign`
+    /// precedes the positive pattern, as UTS #35 forms the implicit negative.
+    pub(crate) fn parts(
+        &self,
+        sign: Vec<(&'static str, String)>,
+        number: Vec<(&'static str, String)>,
+    ) -> Option<Vec<(&'static str, String)>> {
+        let negative = sign.iter().any(|(kind, _)| *kind == "minusSign");
+        let explicit = self.negative.as_deref().filter(|_| negative);
+        let text = explicit.unwrap_or(&self.positive);
+        let (mut number, mut symbol) = (Some(number), Some(self.symbol.clone()));
+        let mut parts = Vec::new();
+        let mut sign = Some(sign);
+        if explicit.is_none() {
+            parts.extend(sign.take()?);
+        }
+        let mut literal = String::new();
+        for ch in text.chars() {
+            let placeholder = ch == NUMBER || ch == CURRENCY || (ch == '-' && sign.is_some());
+            if !placeholder {
+                literal.push(ch);
+                continue;
+            }
+            if !literal.is_empty() {
+                parts.push(("literal", std::mem::take(&mut literal)));
+            }
+            match ch {
+                NUMBER => parts.extend(number.take()?),
+                CURRENCY => parts.push(("currency", symbol.take()?)),
+                _ => parts.extend(sign.take()?),
+            }
         }
         if !literal.is_empty() {
-            parts.push(("literal", std::mem::take(&mut literal)));
+            parts.push(("literal", literal));
         }
-        match ch {
-            NUMBER => parts.extend(number.take()?),
-            CURRENCY => parts.push(("currency", symbol.take()?)),
-            _ => parts.extend(sign.take()?),
-        }
+        (number.is_none() && symbol.is_none()).then_some(parts)
     }
-    if !literal.is_empty() {
-        parts.push(("literal", literal));
-    }
-    (number.is_none() && symbol.is_none()).then_some(parts)
 }

@@ -101,7 +101,8 @@ impl PrivateKeyMaterial {
                 .sign(alg, data, options.ieee_p1363)
                 .ok_or(UNSUPPORTED_OPERATION),
             Self::Rsa(key) if options.rsa_pss => {
-                sign_rsa_pss_data(alg, key, data, options.salt_len(alg)).ok_or(TOO_LARGE_FOR_KEY)
+                let salt_len = options.signed_salt_len(alg, &key)?;
+                sign_rsa_pss_data(alg, key, data, salt_len).ok_or(TOO_LARGE_FOR_KEY)
             }
             Self::Rsa(key) => sign_rsa_data(alg, key, data).ok_or(DIGEST_TOO_BIG),
             key => Err(no_prehash(key.signs())),
@@ -127,7 +128,16 @@ impl PublicKeyMaterial {
     /// [`PrivateKeyMaterial::from_argument`] for the public key, which a
     /// private one also names.
     pub(super) unsafe fn from_argument(value: f64, arg: KeyArg) -> Self {
-        let key = Self::parse(&crypto_key_input_to_public_pem(value, arg));
+        Self::from_argument_after(value, arg, || ())
+    }
+
+    /// [`Self::from_argument`] with the `check` of [`key_input_pem_after`].
+    pub(super) unsafe fn from_argument_after(
+        value: f64,
+        arg: KeyArg,
+        check: impl FnOnce(),
+    ) -> Self {
+        let key = Self::parse(&crypto_key_input_to_public_pem_after(value, arg, check));
         key.unwrap_or_else(|| throw_key_refusal(UNSUPPORTED_KEY))
     }
 
@@ -160,13 +170,18 @@ impl PublicKeyMaterial {
     ) -> Result<bool, KeyRefusal> {
         match self {
             Self::Ec(key) => Ok(key.verify(alg, data, signature, options.ieee_p1363)),
-            Self::Rsa(key) if options.rsa_pss => Ok(RsaPssSignature::from_bytes_with_max_len(
-                signature,
-                RSA_MAX_SIGNATURE_LEN,
-            )
-            .is_ok_and(|signature| {
-                verify_rsa_pss_data(alg, key, data, &signature, options.salt_len(alg))
-            })),
+            Self::Rsa(key) if options.rsa_pss => {
+                let salt_len = options.verified_salt_len(alg, &key)?;
+                if salt_len > longest_salt(alg, &key) {
+                    return Ok(false);
+                }
+                Ok(
+                    RsaPssSignature::from_bytes_with_max_len(signature, RSA_MAX_SIGNATURE_LEN)
+                        .is_ok_and(|signature| {
+                            verify_rsa_pss_data(alg, key, data, &signature, salt_len)
+                        }),
+                )
+            }
             Self::Rsa(key) => Ok(RsaPkcs1v15Signature::from_bytes_with_max_len(
                 signature,
                 RSA_MAX_SIGNATURE_LEN,

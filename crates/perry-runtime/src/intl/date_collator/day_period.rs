@@ -6,11 +6,11 @@
 
 /// The `dayPeriod` option a component format still writes: none beside an
 /// hour on a 24-hour clock (de `{hour, dayPeriod}` is `00 Uhr`).
-pub(super) fn effective(
-    day_period: Option<String>,
+pub(super) fn effective<'a>(
+    day_period: Option<&'a str>,
     has_hour: bool,
     hour_cycle: &str,
-) -> Option<String> {
+) -> Option<&'a str> {
     day_period.filter(|_| !(has_hour && matches!(hour_cycle, "h23" | "h24")))
 }
 

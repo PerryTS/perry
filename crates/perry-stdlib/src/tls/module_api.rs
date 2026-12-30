@@ -231,12 +231,6 @@ pub unsafe extern "C" fn js_tls_create_secure_context(options_bits: i64) -> f64 
     perry_runtime::tls::js_tls_create_secure_context(f64_from_raw_bits(options_bits))
 }
 
-/// # Safety
-/// `options_bits` is a live value of the calling agent.
-pub unsafe extern "C" fn js_tls_secure_context_constructor(options_bits: i64) -> f64 {
-    perry_runtime::tls::js_tls_secure_context_new(f64_from_raw_bits(options_bits))
-}
-
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn js_tls_convert_alpn_protocols(protocols: f64, out: f64) -> f64 {
     let mut encoded = Vec::new();
@@ -364,8 +358,9 @@ pub unsafe extern "C" fn js_tls_native_dispatch(
             arg(0).to_bits() as i64,
             arg(1).to_bits() as i64,
         )),
-        "createSecureContext" | "SecureContext" => {
-            js_tls_create_secure_context(arg(0).to_bits() as i64)
+        "createSecureContext" => js_tls_create_secure_context(arg(0).to_bits() as i64),
+        "SecureContext" => {
+            perry_runtime::tls::js_tls_secure_context_new(arg(0), arg(1), arg(2), arg(3))
         }
         "$DEFAULT_CIPHERS" => perry_runtime::tls::tls_default_ciphers_value(),
         _ => f64::from_bits(TLS_DISPATCH_MISSING_BITS),

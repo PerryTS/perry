@@ -167,6 +167,13 @@ pub const RUNTIME_FAMILIES: &[RuntimeFamily] = &[
         modules: &[],
     },
     RuntimeFamily {
+        id: "intl_collation",
+        requires: &["string_normalize"],
+        holders: &[],
+        members: &["Intl.Collator", "String.prototype.localeCompare"],
+        modules: &[],
+    },
+    RuntimeFamily {
         id: "intl_segmenter",
         requires: &[],
         holders: &[],

@@ -55,18 +55,29 @@ fn service(kind: &str) -> (char, &'static [&'static str]) {
     }
 }
 
-fn is_available(service: char, tag: &str) -> bool {
-    let (mut lo, mut hi) = (0, AVAILABLE_LOCALES.len() / RECORD_WIDTH);
+pub(super) const RECORDS: usize = AVAILABLE_LOCALES.len() / RECORD_WIDTH;
+
+pub(super) fn record_tag(index: usize) -> &'static str {
+    AVAILABLE_LOCALES[index * RECORD_WIDTH..][..TAG_WIDTH].trim_end()
+}
+
+pub(super) fn record_index(tag: &str) -> Option<usize> {
+    let (mut lo, mut hi) = (0, RECORDS);
     while lo < hi {
         let mid = (lo + hi) / 2;
-        let record = &AVAILABLE_LOCALES[mid * RECORD_WIDTH..(mid + 1) * RECORD_WIDTH];
-        match record[..TAG_WIDTH].trim_end().cmp(tag) {
+        match record_tag(mid).cmp(tag) {
             std::cmp::Ordering::Less => lo = mid + 1,
             std::cmp::Ordering::Greater => hi = mid,
-            std::cmp::Ordering::Equal => return record[TAG_WIDTH + 1..].contains(service),
+            std::cmp::Ordering::Equal => return Some(mid),
         }
     }
-    false
+    None
+}
+
+fn is_available(service: char, tag: &str) -> bool {
+    record_index(tag).is_some_and(|i| {
+        AVAILABLE_LOCALES[i * RECORD_WIDTH..][TAG_WIDTH + 1..RECORD_WIDTH].contains(service)
+    })
 }
 
 /// BestAvailableLocale: the longest available prefix of `base`, dropping a

@@ -41,8 +41,8 @@ use module_scans::{
 };
 use std::path::Path;
 use text_gates::{
-    debug_hir_uses_bun_serve, debug_hir_uses_get_builtin_module, debug_hir_uses_regex,
-    debug_hir_uses_string_normalization, debug_hir_uses_url_engine,
+    debug_hir_uses_bun_serve, debug_hir_uses_collation, debug_hir_uses_get_builtin_module,
+    debug_hir_uses_regex, debug_hir_uses_string_normalization, debug_hir_uses_url_engine,
     debug_hir_uses_web_compression_stream, debug_hir_uses_zlib_brotli, debug_hir_uses_zlib_zstd,
     module_hir_debug,
 };
@@ -990,6 +990,9 @@ fn module_features(
     {
         if debug_hir_uses_string_normalization(&hir_debug) {
             found.uses_string_normalize = true;
+        }
+        if debug_hir_uses_collation(&hir_debug) {
+            found.uses_collation = true;
         }
         if hir_debug.contains("\"Segmenter\"") {
             found.uses_intl_segmenter = true;

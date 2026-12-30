@@ -197,3 +197,39 @@ fn a_console_override_stored_before_the_seal_withdraws_console() {
     assert!(!pristine(ns("console")));
     assert!(pristine(ns("Math")));
 }
+
+/// A member the realm made as data is its own while it holds that value, and
+/// not once another value or a function stands in its place.
+#[test]
+fn a_data_member_is_compared_with_its_born_value() {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let text = |s: &str| crate::JSValue::string_ptr(key(s)).bits();
+    let number = |n: f64| n.to_bits();
+    let function =
+        crate::object::js_object_get_field_by_name_f64(global(), key("Object")).to_bits();
+    let object = crate::value::js_nanbox_pointer(global() as i64).to_bits();
+    for (born, others) in [
+        (text("Object"), [text("object"), number(1.0), function]),
+        (number(1.0), [number(2.0), text("1"), function]),
+        (
+            number(f64::NAN),
+            [number(0.0), crate::value::TAG_UNDEFINED, function],
+        ),
+    ] {
+        let made = Born::of(born);
+        assert_eq!(made.replaced_by(born), None, "{born:#x}");
+        for other in others {
+            assert!(made.replaced_by(other).is_some(), "{born:#x} {other:#x}");
+        }
+    }
+    assert_eq!(Born::of(text("name")).replaced_by(text("name")), None);
+    assert_eq!(Born::of(object).replaced_by(object), None);
+    assert!(Born::of(object).replaced_by(function).is_some());
+    assert_eq!(Born::of(function).replaced_by(function), None);
+    for other in [object, number(1.0), text("Object")] {
+        assert!(
+            Born::of(function).replaced_by(other).is_some(),
+            "{other:#x}"
+        );
+    }
+}

@@ -939,8 +939,15 @@ fn intl_display_names_and_segmenter_gates_cover_computed_keys() {
     }
     let ctx = detect_for_source("const k = 'Segmenter'; console.log(typeof (Intl as any)[k]);\n");
     assert!(ctx.uses_intl_segmenter);
+    for source in [
+        "console.log('a'.localeCompare('b'));\n",
+        "const { Collator } = Intl; console.log(new Collator('es').compare('a', 'b'));\n",
+        "const k = 'Collator'; console.log(new (Intl as any)[k]('es').compare('a', 'b'));\n",
+    ] {
+        assert!(detect_for_source(source).uses_collation, "{source}");
+    }
     let ctx = detect_for_source("console.log(new Intl.NumberFormat('en').format(1));\n");
-    assert!(!ctx.uses_intl_display_names && !ctx.uses_intl_segmenter);
+    assert!(!ctx.uses_intl_display_names && !ctx.uses_intl_segmenter && !ctx.uses_collation);
     let ctx =
         detect_for_source("console.log(new Function('a', 'return a + ' + process.argv[2])(1));\n");
     assert!(!ctx.uses_intl_display_names);
@@ -1257,6 +1264,7 @@ fn mathc4_pair_features_equal_the_final_hir() {
             ("uses_event_emitter", ctx.uses_event_emitter),
             ("uses_url", ctx.uses_url),
             ("uses_string_normalize", ctx.uses_string_normalize),
+            ("uses_collation", ctx.uses_collation),
             ("uses_intl_segmenter", ctx.uses_intl_segmenter),
             ("uses_intl_display_names", ctx.uses_intl_display_names),
             ("uses_intl_namespace", ctx.uses_intl_namespace),

@@ -1,33 +1,7 @@
-//! ICU's collation locale data as V8 reports it in `Intl.Collator`'s
-//! `resolvedOptions()` (Electron 44, ICU 78): the collator's data locale
-//! (`en-GB` → `en`, `de-DE` → `de`, but `fr-CA` and the `zh` regions keep
-//! their own tailorings), the collation types a language provides, and the
-//! defaults a tailoring sets (`zh` sorts by `pinyin`, `zh-TW` by `stroke`;
-//! Danish puts upper case first).
-
-/// Locales with their own entry in ICU's collation data (`coll/*.txt`); every
-/// other region falls back to its language.
-pub(super) const REGIONAL: &[&str] = &[
-    "de-AT", "en-US", "fa-AF", "fr-CA", "zh-CN", "zh-HK", "zh-MO", "zh-SG", "zh-TW",
-];
-
-/// The collator data locale for a base name without extensions.
-pub(crate) fn data_locale(base: &str) -> String {
-    let mut parts = base.split('-');
-    let lang = parts.next().unwrap_or("").to_ascii_lowercase();
-    let rest: Vec<&str> = parts.collect();
-    let region = rest
-        .iter()
-        .find(|p| p.len() == 2 || (p.len() == 3 && p.chars().all(|c| c.is_ascii_digit())))
-        .map(|p| p.to_ascii_uppercase());
-    if let Some(region) = region {
-        let candidate = format!("{lang}-{region}");
-        if REGIONAL.contains(&candidate.as_str()) {
-            return candidate;
-        }
-    }
-    lang
-}
+//! What ICU's collation data gives a language, as V8 reports it in
+//! `Intl.Collator`'s `resolvedOptions()` (ICU 78): the collation types it
+//! provides, and the defaults a tailoring sets (`zh` sorts by `pinyin`,
+//! `zh-TW` by `stroke`; Danish puts upper case first).
 
 /// Collation types (`-u-co-`) Chromium's ICU data provides for a language,
 /// beyond the root-wide `emoji` and `eor` (Intl.supportedValuesOf("collation")
@@ -47,7 +21,7 @@ fn language_types(lang: &str) -> &'static [&'static str] {
 
 pub(crate) fn supports(base: &str, collation: &str) -> bool {
     let lang = base.split('-').next().unwrap_or("").to_ascii_lowercase();
-    matches!(collation, "emoji" | "eor") || language_types(&lang).contains(&collation)
+    is_root(collation) || language_types(&lang).contains(&collation)
 }
 
 /// The collation `resolvedOptions().collation` reports for `default`.
@@ -62,9 +36,16 @@ pub(crate) fn default_type(base: &str) -> &'static str {
     }
 }
 
+/// Collations that only the root has: they replace the locale's own tailoring,
+/// with its defaults.
+pub(crate) fn is_root(collation: &str) -> bool {
+    matches!(collation, "emoji" | "eor")
+}
+
 /// The tailoring's own `caseFirst` default (CLDR `[caseFirst upper]`).
-pub(crate) fn default_case_first(base: &str) -> &'static str {
+pub(crate) fn default_case_first(base: &str, collation: &str) -> &'static str {
     match base.split('-').next().unwrap_or("") {
+        _ if is_root(collation) => "false",
         "da" | "mt" => "upper",
         _ => "false",
     }
@@ -76,24 +57,13 @@ mod tests {
 
     // Electron 44 (out/js-semantics-intl-full-electron-20261101-1, Collator|*|resolved).
     #[test]
-    fn data_locales_match_v8() {
-        for (requested, resolved) in [
-            ("en-US", "en-US"),
-            ("en-GB", "en"),
-            ("de-DE", "de"),
-            ("fr-CA", "fr-CA"),
-            ("zh-CN", "zh-CN"),
-            ("zh-TW", "zh-TW"),
-            ("ja-JP", "ja"),
-            ("sv", "sv"),
-        ] {
-            assert_eq!(data_locale(requested), resolved, "{requested}");
-        }
+    fn defaults_match_v8() {
         assert_eq!(default_type("zh-CN"), "pinyin");
         assert_eq!(default_type("zh-TW"), "stroke");
         assert_eq!(default_type("de"), "default");
         assert!(supports("es", "trad") && supports("zh", "stroke") && supports("de", "eor"));
         assert!(!supports("en", "phonebk") && !supports("sv", "reformed"));
-        assert_eq!(default_case_first("da"), "upper");
+        assert_eq!(default_case_first("da", "default"), "upper");
+        assert_eq!(default_case_first("da", "emoji"), "false");
     }
 }
