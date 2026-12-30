@@ -90,38 +90,26 @@ unsafe fn call_own_constructor(
     // The birth reads the numeric arguments before it allocates.
     let instance = scope.root_raw_mut_ptr(allocate_class_instance(cid, given).0);
     crate::gc::collection_point("construct.class_ref.birth");
-    // Nothing below collects before the body.
-    let new_target = class.get_nanbox_f64();
-    let old_target = scope.root_new_target_save(crate::object::js_new_target_get());
-    crate::object::js_new_target_set(new_target);
-    let old_current =
-        scope.root_nanbox_u64(CURRENT_NEW_TARGET.with(|value| value.replace(new_target.to_bits())));
-    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
-    let mut slots = [undefined; SLOTS];
-    let this = instance.with_mut_ptr::<ObjectHeader, _>(|instance| {
-        crate::value::js_nanbox_pointer(instance as i64)
-    });
-    slots[0] = this;
-    let user = params - caps;
-    for (i, slot) in slots[1..=user].iter_mut().enumerate().take(args.len()) {
-        *slot = args.at(i);
-    }
-    if caps != 0 {
-        crate::object::class_constructors::copy_class_captures(cid, &mut slots[user + 1..=params]);
-    }
-    let brand = crate::object::private_evaluation_brand_value(this).unwrap_or(undefined);
-    let super_depth = crate::object::derived_super_binding_len();
-    crate::object::private_lexical_brand_push_for(crate::exception::frame_mark(), brand, this);
-    let result = crate::abi_trampoline::call_all_f64(code, &slots[..=params]);
-    crate::object::private_lexical_brand_pop();
-    crate::object::derived_super_binding_truncate(super_depth);
-    CURRENT_NEW_TARGET.with(|value| value.set(old_current.get_nanbox_u64()));
-    crate::object::js_new_target_set(old_target.get_nanbox_f64());
-    let this = instance.with_mut_ptr::<ObjectHeader, _>(|instance| {
-        crate::value::js_nanbox_pointer(instance as i64)
-    });
-    if result.to_bits() != this.to_bits() && constructor_return_overrides_this(result) {
-        return result;
-    }
-    this
+    run_class_constructor(&scope, &class, &instance, |instance| {
+        // Nothing here collects before the body.
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        let mut slots = [undefined; SLOTS];
+        let this = crate::value::js_nanbox_pointer(instance as i64);
+        slots[0] = this;
+        let user = params - caps;
+        for (i, slot) in slots[1..=user].iter_mut().enumerate().take(args.len()) {
+            *slot = args.at(i);
+        }
+        if caps != 0 {
+            let captures = &mut slots[user + 1..=params];
+            crate::object::class_constructors::copy_class_captures(cid, captures);
+        }
+        let brand = crate::object::private_evaluation_brand_value(this).unwrap_or(undefined);
+        let super_depth = crate::object::derived_super_binding_len();
+        crate::object::private_lexical_brand_push_for(crate::exception::frame_mark(), brand, this);
+        let result = crate::abi_trampoline::call_all_f64(code, &slots[..=params]);
+        crate::object::private_lexical_brand_pop();
+        crate::object::derived_super_binding_truncate(super_depth);
+        result
+    })
 }
