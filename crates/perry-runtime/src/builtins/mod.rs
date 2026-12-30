@@ -126,8 +126,8 @@ mod formatting;
 mod function_definition;
 pub(crate) use formatting::custom_inspect_params;
 pub(crate) use formatting::{
-    inspect_table_cell, install_json_format, retire_inspect_runs, retire_inspect_settings,
-    rooted_array, scan_inspect_runs_mut,
+    format_primitive_json, inspect_table_cell, install_json_format, retire_inspect_runs,
+    retire_inspect_settings, rooted_array, scan_inspect_runs_mut,
 };
 pub use function_definition::{PerryFunctionDefinitionV1, perry_function_definition_copy_v2};
 mod globals;

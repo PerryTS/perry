@@ -1758,7 +1758,7 @@ jobs:
           PERRY_BIN: target/perry-dev/perry
           PERRY_RUNTIME_DIR: target/perry-dev
         run: >-
-          python3 scripts/parity.py run tests/parity/node-suite/async_hooks/propagation/next-route-continuations.ts --mode fast
+          python3 scripts/parity.py run tests/parity/node-suite/async_hooks/propagation/next-route-continuations.ts --mode fast --alone
       - name: Production App Route provider gate
         run: tests/integration/test_next_app_route_dylib.sh
     permissions:

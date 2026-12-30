@@ -126,6 +126,43 @@ pub struct SameKey {
     pub enumerable: bool,
 }
 
+/// One rule on a key node, with every operand that tells it from another rule
+/// on the same key: each is applied once per key, and one never stands for
+/// another (ECMA-262 13.15.2: each PutValue is its own).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum KeyedRule {
+    Store {
+        o: NodeId,
+        src: NodeId,
+        site: SiteId,
+    },
+    /// The store under any key a Proxy key's ToPropertyKey may give.
+    StoreAny {
+        o: NodeId,
+        src: NodeId,
+        site: SiteId,
+    },
+    Define {
+        o: NodeId,
+        accessor: bool,
+        en: NodeId,
+    },
+    Accessor {
+        holder: NodeId,
+        f: NodeId,
+        setter: bool,
+    },
+    /// The install under any key a Proxy key's ToPropertyKey may give.
+    AccessorAny {
+        holder: NodeId,
+        f: NodeId,
+        setter: bool,
+    },
+    DeleteAny(NodeId),
+    DeleteEnum(NodeId),
+    DeleteSym(NodeId),
+}
+
 /// FORIN-SAMEKEY on a subject token or a link of its chain: the for-in
 /// key node (`idx`, the read's key), the read (`key`) and the subject token
 /// whose chain the link is (`origin`; `None` on the subject itself).

@@ -15,9 +15,11 @@ pub(super) fn settle(ctx: &mut CompilationContext) -> anyhow::Result<()> {
             "internal compiler error: CommonJS modules were emitted flat for a closed program, but the program lowered from them is not closed"
         );
     }
-    for hir_module in ctx.native_modules.values_mut() {
-        super::cjs_link::resolve_open_sites(hir_module, ctx.cjs_closed)?;
-    }
+    let closed = ctx.cjs_closed;
+    let resolved = ctx.module_pool.edit(&mut ctx.native_modules, |_, module| {
+        super::cjs_link::resolve_open_sites(module, closed)
+    });
+    resolved.into_iter().collect::<anyhow::Result<()>>()?;
     // reflect-metadata patches the realm's Reflect, which any module can read
     // while it loads, so every module starts with the install.
     if ctx

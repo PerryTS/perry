@@ -748,6 +748,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
         "Baked into diagnostic rodata by build.rs; verification bypasses caches, and OFF does not read it.",
     ),
     (
+        "PERRY_TEST_DEBUG_SOURCE_CHILD",
+        "Test-only marker that tells a perry-codegen unit test it is the re-executed child; the compiler never reads it.",
+    ),
+    (
         "PERRY_TEST_RUN_ONCE_PROOF_CHILD",
         "Test-only marker that tells a perry-codegen unit test it is the re-executed child; the compiler never reads it.",
     ),

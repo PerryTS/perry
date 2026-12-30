@@ -1,0 +1,1 @@
+- **facts**: iterating an array that unknown code may hold no longer gives a wrong value; such a walk now tests the array itself (#18936).

@@ -324,7 +324,7 @@ unsafe fn leaf_answer(
 /// may already answer the whole read; otherwise resume the index exactly
 /// after its first bucket. This does not infer absence from a collision.
 #[inline(never)]
-pub(super) unsafe fn collision<const ABSENT_OK: bool, const LAZY_HASH: bool>(
+pub(super) unsafe fn collision<const LAZY_HASH: bool>(
     dir: *const u8,
     obj: *const ObjectHeader,
     key_bits: u64,
@@ -333,13 +333,13 @@ pub(super) unsafe fn collision<const ABSENT_OK: bool, const LAZY_HASH: bool>(
 ) -> f64 {
     let pair = (*memo).pairs[0].load(Relaxed);
     if (pair >> 32) as u32 == (*obj).parent_class_id && pair as u32 != DECLINE {
-        return collision_matched::<ABSENT_OK, LAZY_HASH>(dir, obj, key_bits, hash, memo);
+        return collision_matched::<LAZY_HASH>(dir, obj, key_bits, hash, memo);
     }
-    indexed::continued::<ABSENT_OK, true, LAZY_HASH>(dir, obj, key_bits, hash, memo)
+    indexed::continued::<true, LAZY_HASH>(dir, obj, key_bits, hash, memo)
 }
 
 #[inline(never)]
-unsafe fn collision_matched<const ABSENT_OK: bool, const LAZY_HASH: bool>(
+unsafe fn collision_matched<const LAZY_HASH: bool>(
     dir: *const u8,
     obj: *const ObjectHeader,
     key_bits: u64,
@@ -351,12 +351,12 @@ unsafe fn collision_matched<const ABSENT_OK: bool, const LAZY_HASH: bool>(
     }
     // A matched but unanswered proof may have a live hole or an unproved
     // link. The continuation reconstructs its cursor after the proof attempt.
-    indexed::continued::<ABSENT_OK, true, LAZY_HASH>(dir, obj, key_bits, hash, memo)
+    indexed::continued::<true, LAZY_HASH>(dir, obj, key_bits, hash, memo)
 }
 
 /// The own list proved the key absent.
 #[inline(never)]
-pub(super) unsafe fn miss_absent<const ABSENT_OK: bool, const LAZY_HASH: bool>(
+pub(super) unsafe fn miss_absent<const LAZY_HASH: bool>(
     dir: *const u8,
     obj: *const ObjectHeader,
     key_bits: u64,
@@ -365,14 +365,14 @@ pub(super) unsafe fn miss_absent<const ABSENT_OK: bool, const LAZY_HASH: bool>(
 ) -> f64 {
     let pair = (*memo).pairs[0].load(Relaxed);
     if (pair >> 32) as u32 == (*obj).parent_class_id {
-        return miss_absent_matched::<ABSENT_OK, LAZY_HASH>(dir, obj, key_bits, hash, memo);
+        return miss_absent_matched::<LAZY_HASH>(dir, obj, key_bits, hash, memo);
     }
     let hash = site_key_hash::<LAZY_HASH>(key_bits, hash);
-    absent_from::<ABSENT_OK>(dir, obj, key_bits, hash)
+    absent_from(dir, obj, key_bits, hash)
 }
 
 #[inline(never)]
-unsafe fn miss_absent_matched<const ABSENT_OK: bool, const LAZY_HASH: bool>(
+unsafe fn miss_absent_matched<const LAZY_HASH: bool>(
     dir: *const u8,
     obj: *const ObjectHeader,
     key_bits: u64,
@@ -383,12 +383,12 @@ unsafe fn miss_absent_matched<const ABSENT_OK: bool, const LAZY_HASH: bool>(
         return v;
     }
     let hash = site_key_hash::<LAZY_HASH>(key_bits, hash);
-    absent_from::<ABSENT_OK>(dir, obj, key_bits, hash)
+    absent_from(dir, obj, key_bits, hash)
 }
 
 /// The receiver's record is not derived, or is checked (accessor/private).
 #[inline(never)]
-pub(super) unsafe fn miss_underived<const ABSENT_OK: bool, const LAZY_HASH: bool>(
+pub(super) unsafe fn miss_underived<const LAZY_HASH: bool>(
     dir: *const u8,
     obj: *const ObjectHeader,
     key_bits: u64,
@@ -397,11 +397,11 @@ pub(super) unsafe fn miss_underived<const ABSENT_OK: bool, const LAZY_HASH: bool
 ) -> f64 {
     let pair = (*memo).pairs[0].load(Relaxed);
     if (pair >> 32) as u32 == (*obj).parent_class_id {
-        return miss_underived_matched::<ABSENT_OK, LAZY_HASH>(dir, obj, key_bits, hash, memo);
+        return miss_underived_matched::<LAZY_HASH>(dir, obj, key_bits, hash, memo);
     }
     let hash = site_key_hash::<LAZY_HASH>(key_bits, hash);
     let word = (*obj).parent_class_id;
-    probe_get_underived::<ABSENT_OK>(
+    probe_get_underived(
         dir,
         obj,
         LayoutWord(word),
@@ -412,7 +412,7 @@ pub(super) unsafe fn miss_underived<const ABSENT_OK: bool, const LAZY_HASH: bool
 }
 
 #[inline(never)]
-unsafe fn miss_underived_matched<const ABSENT_OK: bool, const LAZY_HASH: bool>(
+unsafe fn miss_underived_matched<const LAZY_HASH: bool>(
     dir: *const u8,
     obj: *const ObjectHeader,
     key_bits: u64,
@@ -424,7 +424,7 @@ unsafe fn miss_underived_matched<const ABSENT_OK: bool, const LAZY_HASH: bool>(
     }
     let hash = site_key_hash::<LAZY_HASH>(key_bits, hash);
     let word = (*obj).parent_class_id;
-    probe_get_underived::<ABSENT_OK>(
+    probe_get_underived(
         dir,
         obj,
         LayoutWord(word),
@@ -436,7 +436,7 @@ unsafe fn miss_underived_matched<const ABSENT_OK: bool, const LAZY_HASH: bool>(
 
 /// The own slot at position `pos` read a hole.
 #[inline(never)]
-pub(super) unsafe fn miss_hole<const ABSENT_OK: bool, const LAZY_HASH: bool>(
+pub(super) unsafe fn miss_hole<const LAZY_HASH: bool>(
     dir: *const u8,
     obj: *const ObjectHeader,
     pos: u32,
@@ -446,10 +446,10 @@ pub(super) unsafe fn miss_hole<const ABSENT_OK: bool, const LAZY_HASH: bool>(
 ) -> f64 {
     let pair = (*memo).pairs[0].load(Relaxed);
     if (pair >> 32) as u32 == (*obj).parent_class_id {
-        return miss_hole_matched::<ABSENT_OK, LAZY_HASH>(dir, obj, pos, key_bits, hash, memo);
+        return miss_hole_matched::<LAZY_HASH>(dir, obj, pos, key_bits, hash, memo);
     }
     let hash = site_key_hash::<LAZY_HASH>(key_bits, hash);
-    own_hole::<ABSENT_OK>(
+    own_hole(
         dir,
         obj,
         record_of(dir, LayoutWord((*obj).parent_class_id)),
@@ -460,7 +460,7 @@ pub(super) unsafe fn miss_hole<const ABSENT_OK: bool, const LAZY_HASH: bool>(
 }
 
 #[inline(never)]
-unsafe fn miss_hole_matched<const ABSENT_OK: bool, const LAZY_HASH: bool>(
+unsafe fn miss_hole_matched<const LAZY_HASH: bool>(
     dir: *const u8,
     obj: *const ObjectHeader,
     pos: u32,
@@ -472,7 +472,7 @@ unsafe fn miss_hole_matched<const ABSENT_OK: bool, const LAZY_HASH: bool>(
         return v;
     }
     let hash = site_key_hash::<LAZY_HASH>(key_bits, hash);
-    own_hole::<ABSENT_OK>(
+    own_hole(
         dir,
         obj,
         record_of(dir, LayoutWord((*obj).parent_class_id)),
@@ -493,7 +493,7 @@ pub unsafe extern "C" fn perry_probe_get_memo(
     key_bits: u64,
     memo: *const ReadSiteMemo,
 ) -> f64 {
-    probe_get_at::<true, true, true>(dir, obj_biased, key_bits, 0, memo)
+    probe_get_at::<true, true>(dir, obj_biased, key_bits, 0, memo)
 }
 
 /// Boxed four-argument fixed-name memo front.
@@ -533,7 +533,7 @@ pub unsafe extern "C" fn perry_probe_get_site(
     hash: u64,
     memo: *const ReadSiteMemo,
 ) -> f64 {
-    probe_get_at::<true, true, false>(dir, obj_biased, key_bits, hash, memo)
+    probe_get_at::<true, false>(dir, obj_biased, key_bits, hash, memo)
 }
 
 /// [`perry_probe_get_value`] for an outlined or generator site that owns a

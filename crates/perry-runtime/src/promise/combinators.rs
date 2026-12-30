@@ -398,6 +398,9 @@ pub(super) fn combinator_items(value: f64, step_protocol: bool) -> Result<Combin
     if !jsval.is_pointer() && !jsval.is_any_string() {
         return Err(not_iterable_error_value(value));
     }
+    // `@@iterator` can be an accessor.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let iterable = scope.root_nanbox_f64(value);
     // Only the shared iterator admission can prove indexed iteration. In
     // particular, IsArray(proxy) says nothing about the proxy's @@iterator.
     let source = match constructor_iter(value) {
@@ -412,7 +415,7 @@ pub(super) fn combinator_items(value: f64, step_protocol: bool) -> Result<Combin
         source => source,
     };
     match source {
-        ConstructorIter::Empty => Err(not_iterable_error_value(value)),
+        ConstructorIter::Empty => Err(not_iterable_error_value(iterable.get_nanbox_f64())),
         ConstructorIter::Array(array) => Ok(CombinatorItems::Listed(crate::array::js_array_clone(
             crate::value::js_nanbox_get_pointer(array) as *const crate::array::ArrayHeader,
         ))),
@@ -1280,10 +1283,14 @@ pub extern "C" fn js_assimilate_thenable(value: f64) -> f64 {
     if js_value_is_promise(value) != 0 {
         let addr = (value.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
         let key = crate::string::js_string_from_bytes(b"then".as_ptr(), 4);
+        // The prototype's `then` can be an accessor.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let promise = scope.root_nanbox_f64(value);
         let user_then = !key.is_null()
             && crate::object::prototype_chain::resolve_inherited_field(addr, key).is_some_and(
                 |then| crate::array::value_is_own_user_method(f64::from_bits(then.bits()), "then"),
             );
+        let value = promise.get_nanbox_f64();
         return if user_then {
             assimilate_via_then_property(value)
         } else {

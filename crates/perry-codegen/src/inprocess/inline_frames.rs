@@ -190,7 +190,7 @@ fn called_function(inst: LLVMValueRef) -> Option<LLVMValueRef> {
 /// A call `rewrite-statepoints-for-gc` turns into a statepoint: not an
 /// intrinsic, not inline asm, not gc-leaf. Exactly the calls that can reach
 /// the collector, and so the ones that can record frames.
-fn may_record(inst: LLVMValueRef) -> bool {
+pub(super) fn may_record(inst: LLVMValueRef) -> bool {
     if !is_call(inst) {
         return false;
     }
@@ -221,7 +221,7 @@ fn owns_frame(f: LLVMValueRef) -> bool {
     }
 }
 
-fn has_stack_maps(f: LLVMValueRef) -> bool {
+pub(super) fn has_stack_maps(f: LLVMValueRef) -> bool {
     unsafe {
         let gc = LLVMGetGC(f);
         !gc.is_null() && std::ffi::CStr::from_ptr(gc).to_bytes() == b"statepoint-example"

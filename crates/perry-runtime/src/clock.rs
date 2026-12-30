@@ -1,13 +1,18 @@
 //! Numeric wall and performance clocks.
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// The clock of the program's `Date`, which `mock.timers` can replace.
 pub(crate) fn wall_millis() -> f64 {
+    crate::effect!(host_read, clock);
+    crate::timer::js_mock_timers_date_now().unwrap_or_else(real_wall_millis)
+}
+
+/// The clock of the runtime's own reads: `mock.timers` does not reach it.
+pub(crate) fn real_wall_millis() -> f64 {
     #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
     {
         return crate::snap_census::input_call("clock.wall_millis", &format!("{:?}", ()), || {
             crate::effect!(host_read, clock);
-            if let Some(now) = crate::timer::js_mock_timers_date_now() {
-                return now;
-            }
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_millis() as f64)
@@ -19,9 +24,6 @@ pub(crate) fn wall_millis() -> f64 {
         #[cfg(not(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")))]
         {
             crate::effect!(host_read, clock);
-            if let Some(now) = crate::timer::js_mock_timers_date_now() {
-                return now;
-            }
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_millis() as f64)

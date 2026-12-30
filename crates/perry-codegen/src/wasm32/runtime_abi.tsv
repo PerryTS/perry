@@ -260,7 +260,7 @@ js_array_record_enter_counted	i32s	f64,ptr,i32u
 js_array_record_finish	f64	f64,f64,f64,i32u
 js_array_record_literal	f64	ptr,i32u
 js_array_record_literal_needs_iterator	i32s	i32u
-js_array_record_needs_iterator	i32s	f64
+js_array_record_needs_iterator	i32s	f64,i32u
 js_array_record_stack_dispatch	f64	ptr,i32u
 js_array_record_stack_enter	i32s	ptr,i32u,i32u
 js_array_reduce	f64	ptr,ptr,i32s,f64
@@ -312,6 +312,7 @@ js_array_unshift_f64	ptr	ptr,f64
 js_array_unshift_variadic	ptr	ptr,ptr,i32u
 js_array_values	ptr	ptr
 js_array_values_iter_obj	i64	ptr
+js_array_walk_is_born	i32s	f64
 js_array_with	ptr	ptr,f64,f64
 js_arraylike_at	f64	f64,f64
 js_arraylike_concat	f64	f64,ptr,i32s
@@ -2523,6 +2524,7 @@ js_node_http_response_copy_request_limit	void	f64,f64
 js_node_http_response_enter_shape_mode	void	f64
 js_node_http_response_first_finish_listener	bool	f64,f64
 js_node_http_response_head_fields	bool	f64,ptr
+js_node_http_response_inherits_unchanged	bool	f64
 js_node_http_response_layout_receiver	i32s	f64
 js_node_http_response_lean_state	f64	f64
 js_node_http_response_mark_destroyed	void	f64,bool
@@ -3281,6 +3283,7 @@ js_process_listeners	ptr	i64
 js_process_load_env_file	void	f64
 js_process_memory_usage	f64	
 js_process_next_tick	void	i64,ptr
+js_process_note_foreign_code	void	
 js_process_off	f64	i64,i64
 js_process_on	f64	i64,i64
 js_process_once	f64	i64,i64
@@ -4379,7 +4382,7 @@ js_tls_native_context	f64	f64
 js_tls_prepare_connect	void	
 js_tls_process_pending	i32s	
 js_tls_secure_context_fields	f64	f64
-js_tls_secure_context_new	f64	f64
+js_tls_secure_context_new	f64	f64,f64,f64,f64
 js_tls_server_add_context	f64	i64,f64,f64
 js_tls_server_address	ptr	i64
 js_tls_server_close	i64	i64,i64
@@ -5846,6 +5849,7 @@ perry_updater_verify_signature	i64	i64,i64,i64
 perry_updater_verify_signature_v2	i64	i64,i64,i64,i64
 perry_updater_write_sentinel	i64	i64,i64
 perry_verify_facts_accessor	i32s	f64,f64,i64,i32s,i64,i64
+perry_verify_facts_builtin_member	void	f64,i64,ptr,i64,i64,i64
 perry_verify_facts_call	ptr	f64,i64,i64,i64
 perry_verify_facts_call_miss	i32s	ptr,i64,i64
 perry_verify_facts_entry	void	i64,i64

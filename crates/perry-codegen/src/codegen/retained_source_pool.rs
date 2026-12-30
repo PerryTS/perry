@@ -172,6 +172,20 @@ impl<'a> SourcePool<'a> {
     }
 }
 
+/// Whether an image that lives as long as the process or not
+/// (`strings_outlive_registry`) holds texts as DEFLATE frames. A debug build
+/// does not: it is made again after every edit, and compressing a module's
+/// texts costs more than the bytes it saves there.
+fn has_frames(strings_outlive_registry: bool) -> bool {
+    strings_outlive_registry && !crate::layout_ordinals::is_debug_build()
+}
+
+/// Whether the text of the function `symbol` goes into frames, where the image
+/// has them.
+fn in_frames(llmod: &LlModule, symbol: &str, source: &str) -> bool {
+    source.len() > perry_abi::RETAINED_SOURCE_RAW_MAX_BYTES && llmod.can_attach_fn_source(symbol)
+}
+
 /// The class sources and the function sources.
 type Census = (Vec<(String, SourceRange, bool)>, Vec<(u32, SourceRange)>);
 
@@ -214,12 +228,9 @@ pub(super) fn prepare_ranges(
     // A function whose own source is short is read raw: a fixed size rule, not
     // a hot/cold split. Its bytes are a second, raw copy of what the parent
     // frame also holds. Everything longer stays in bounded DEFLATE frames.
-    let compressed_pool_member = |llmod: &LlModule, symbol: &str, source: &str| {
-        !source.is_empty()
-            && source.len() > perry_abi::RETAINED_SOURCE_RAW_MAX_BYTES
-            && strings_outlive_registry
-            && llmod.can_attach_fn_source(symbol)
-    };
+    let frames = has_frames(strings_outlive_registry);
+    let compressed_pool_member =
+        |llmod: &LlModule, symbol: &str, source: &str| frames && in_frames(llmod, symbol, source);
     let compressed_sources: Vec<&str> = user_fn_source
         .iter()
         .filter(|(symbol, source, _, _)| compressed_pool_member(llmod, symbol, source))
@@ -341,14 +352,13 @@ fn record_census(
 ) {
     use super::source_need::{StoredEntry, StoredKey, source_hash};
     let raw_len = source_pool.decoded_len;
+    let frames = has_frames(strings_outlive_registry);
     let mut entries = Vec::new();
     for (symbol, text, _, fid) in user_fn_source {
         if symbol.is_empty() || text.is_empty() {
             continue;
         }
-        let compressed = text.len() > perry_abi::RETAINED_SOURCE_RAW_MAX_BYTES
-            && strings_outlive_registry
-            && llmod.can_attach_fn_source(symbol);
+        let compressed = frames && in_frames(llmod, symbol, text);
         let offset = if compressed {
             raw_len + compressed_pool.get(text).pool_offset
         } else {

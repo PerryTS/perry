@@ -160,7 +160,12 @@ fn births_again(
     opts: &perry_codegen::CompileOptions,
 ) -> Result<ModuleBirths> {
     let identity = module_job::ModuleIdentity::of(ctx, path, hir, opts);
-    let key = compute_object_cache_key(opts, identity.object_hash, env!("CARGO_PKG_VERSION"));
+    let key = compute_object_cache_key(
+        ctx.object_env(),
+        opts,
+        identity.object_hash,
+        env!("CARGO_PKG_VERSION"),
+    );
     let places = identity.places;
     let told_the_same =
         |reads: &Vec<_>| perry_codegen::read_log::changed_read(reads, opts, &places).is_none();

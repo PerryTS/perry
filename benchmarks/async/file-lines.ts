@@ -1,4 +1,5 @@
 // sizes: 4 32
+// operation: 1 MB of a file read by lines
 import { createReadStream, createWriteStream, appendFileSync, writeFileSync, statSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createInterface } from "node:readline";

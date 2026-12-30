@@ -613,17 +613,7 @@ pub(crate) fn set_reading_more_on_sealed_state(state: f64, value: f64) -> bool {
     let Some(obj) = object_ptr_from_value(state) else {
         return false;
     };
-    let word = crate::object::runtime_layouts::READABLE_STATE::WORD;
-    // SAFETY: a live ordinary object; its word matched the layout, so the
-    // layout was born and naming its descriptor defines nothing.
-    let intrinsic = unsafe {
-        (*obj).parent_class_id == word
-            && crate::object::native_instance_layout::sealed_chain(
-                f64::from_bits(crate::object::shapes::object_prototype_word(obj)),
-                crate::object::runtime_layouts::READABLE_STATE::desc(),
-            )
-    };
-    if !intrinsic {
+    if !is_sealed_readable_state(obj) {
         return false;
     }
     if let Some(stream) = state_owner(obj) {
@@ -633,12 +623,60 @@ pub(crate) fn set_reading_more_on_sealed_state(state: f64, value: f64) -> bool {
     true
 }
 
+/// `obj`, a live ordinary object, is a `_readableState` with no key but its own
+/// data fields, and its prototypes are as the runtime made them.
+pub(super) fn is_sealed_readable_state(obj: *mut ObjectHeader) -> bool {
+    let word = crate::object::runtime_layouts::READABLE_STATE::WORD;
+    // SAFETY: a live ordinary object; its word matched the layout, so the
+    // layout was born and naming its descriptor defines nothing.
+    unsafe {
+        (*obj).parent_class_id == word
+            && crate::object::native_instance_layout::sealed_chain(
+                f64::from_bits(crate::object::shapes::object_prototype_word(obj)),
+                crate::object::runtime_layouts::READABLE_STATE::desc(),
+            )
+    }
+}
+
 /// Internal reads use the very shape that birthed the public state. A changed
 /// descriptor, deletion, key addition or replacement stops this proof; the
 /// caller then performs the same ordinary Get through its existing read site.
 /// Each side reads its declared layout id directly (a GC leaf: no call).
 #[inline]
 pub(super) fn read_birth_data(obj: *const ObjectHeader, data: StateData) -> Option<f64> {
+    let index = birth_slot(obj, data)?;
+    // This declared family has all its public data slots inline.
+    let bits = unsafe {
+        // A1_UNPROVEN: record-first: no proof of the object form at this slot read (kind-A/B question for S0f).
+        let fields =
+            crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj as *mut _)) as *const u64;
+        *fields.add(index)
+    };
+    Some(f64::from_bits(bits))
+}
+
+/// Store `data` under the same proof, when the state is not frozen either.
+/// False changes nothing; the caller makes the ordinary Set.
+#[inline]
+pub(super) fn write_birth_data(obj: *mut ObjectHeader, data: StateData, value: f64) -> bool {
+    let Some(index) = birth_slot(obj, data) else {
+        return false;
+    };
+    // SAFETY: the caller validated this live ordinary state receiver, and the
+    // layout has the slot inline.
+    unsafe {
+        let header = crate::gc::header_from_trusted_user_ptr(obj.cast());
+        if (*header)._reserved & crate::gc::OBJ_FLAG_FROZEN != 0 {
+            return false;
+        }
+        crate::object::store_object_field_slot(obj, index, value.to_bits());
+    }
+    true
+}
+
+/// The inline slot of `data` in a state on its birth shape.
+#[inline]
+fn birth_slot(obj: *const ObjectHeader, data: StateData) -> Option<usize> {
     use crate::object::runtime_layouts::{READABLE_STATE as read, WRITABLE_STATE as write};
     use crate::object::slot_value::LayoutKey;
     let index = match data {
@@ -659,17 +697,7 @@ pub(super) fn read_birth_data(obj: *const ObjectHeader, data: StateData) -> Opti
         crate::object::runtime_layouts::WRITABLE_STATE::WORD
     };
     // SAFETY: the caller validated this live ordinary state receiver.
-    if unsafe { (*obj).parent_class_id } != word {
-        return None;
-    }
-    // This declared family has all its public data slots inline.
-    let bits = unsafe {
-        // A1_UNPROVEN: record-first: no proof of the object form at this slot read (kind-A/B question for S0f).
-        let fields =
-            crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj as *mut _)) as *const u64;
-        *fields.add(index)
-    };
-    Some(f64::from_bits(bits))
+    (unsafe { (*obj).parent_class_id } == word).then_some(index)
 }
 
 /// `state.highWaterMark` of a `_readableState` still on its birth shape.

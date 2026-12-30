@@ -3,7 +3,7 @@
 //! neither works the error is the one of the PEM.
 use super::unsupported_key::{OCTET_STRING, OID, SEQUENCE, Value, next};
 use super::*;
-use x509_cert::Certificate;
+use perry_x509::RawCertificate;
 use x509_cert::der::Decode;
 
 /// An OpenSSL error: its number, library, reason and Node's `code`.
@@ -313,29 +313,30 @@ fn check_trust(mut rest: &[u8]) -> Result<(), OpensslError> {
     Ok(())
 }
 
-/// The certificate at the start of `der`, and the bytes after it.
-fn der_certificate(mut der: &[u8]) -> Result<(Certificate, &[u8]), OpensslError> {
+/// The certificate at the start of `der`, its own bytes, and those after it.
+fn der_certificate(mut der: &[u8]) -> Result<(RawCertificate, &[u8], &[u8]), OpensslError> {
     if der.first() != Some(&SEQUENCE) {
         return Err(WRONG_TAG);
     }
     let value = next(&mut der).ok_or(TOO_LONG)?;
-    let certificate = Certificate::from_der(value.encoded).map_err(|_| WRONG_TAG)?;
-    Ok((certificate, der))
+    let certificate = RawCertificate::from_der(value.encoded).map_err(|_| WRONG_TAG)?;
+    Ok((certificate, value.encoded, der))
 }
 
-/// The certificate in `input`, which is PEM or DER.
-pub(super) fn read_certificate(input: &[u8]) -> Result<Certificate, OpensslError> {
+/// The certificate in `input`, which is PEM or DER, and its bytes.
+pub(super) fn read_certificate(input: &[u8]) -> Result<(RawCertificate, Vec<u8>), OpensslError> {
     let from_pem = || {
         let Some(der) = pem_certificate(input)? else {
             return Ok(None);
         };
-        let (certificate, rest) = der_certificate(&der)?;
+        let (certificate, encoded, rest) = der_certificate(&der)?;
         if !rest.is_empty() {
             check_trust(rest)?;
         }
-        Ok(Some(certificate))
+        Ok(Some((certificate, encoded.to_vec())))
     };
-    let from_der = || der_certificate(input).map(|(certificate, _)| certificate);
+    let from_der =
+        || der_certificate(input).map(|(certificate, encoded, _)| (certificate, encoded.to_vec()));
     match from_pem() {
         Ok(Some(certificate)) => Ok(certificate),
         Ok(None) => from_der(),

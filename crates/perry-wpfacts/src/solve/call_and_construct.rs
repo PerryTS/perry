@@ -813,8 +813,15 @@ impl Model {
     }
 
     pub(super) fn bound_arg_list(&self, b: u32, c: &CallSite) -> crate::model::ArgList {
-        if self.bound_list_spread.contains_key(&b) || !c.spread.is_empty() {
-            crate::model::ArgList::Projected
+        use crate::model::ArgList;
+        let bound = self.bound[b as usize].3;
+        if self.bound_list_spread.contains_key(&b) {
+            ArgList::Projected
+        } else if c.arg_list == ArgList::Listed && bound == ArgList::Complete {
+            // The bound arguments, then the list by index.
+            ArgList::Listed
+        } else if !c.spread.is_empty() {
+            ArgList::Projected
         } else {
             c.arg_list.prepend(self.bound[b as usize].3)
         }
@@ -911,6 +918,77 @@ impl Model {
     /// reader outside it must not wait with it.
     pub(crate) fn spread_elems_of(&mut self, s: NodeId) -> NodeId {
         self.spread_read(SpreadProjection::Builtin(s))
+    }
+
+    /// Argument position `i` of `call` as a builtin that names its parameters
+    /// reads it (ECMA-262 7.3.13 Call(F, V, argumentsList): the same list
+    /// whatever way made the call). `None`: the call has no such argument.
+    ///
+    /// Without a spread: `args[i]`. With one, the position's own node: a list
+    /// in index order (`ArgList::Listed`) and the one last spread of a source
+    /// call (rule SPREAD-POS) are read under the position's index; any other
+    /// spread gives every element and every argument it may shift there
+    /// (`builtin_args_view`). Such a list may end before `i`: the node also
+    /// holds undefined.
+    pub(crate) fn builtin_arg_at(&mut self, call: CallId, i: usize) -> Option<NodeId> {
+        if self.calls[call as usize].spread.is_empty() {
+            return self.calls[call as usize].arg(i).copied();
+        }
+        let raw = self.spread_view_source.get(&call).copied().unwrap_or(call);
+        let c = self.calls[raw as usize].clone();
+        let listed = c.arg_list == crate::model::ArgList::Listed && c.spread.len() == 1;
+        let fixed = match c.spread_pos {
+            _ if listed => c.args.len(),
+            Some(sp) if c.spread.len() == 1 => sp.fixed as usize,
+            _ => 0,
+        };
+        if i < fixed {
+            return c.args.get(i).copied();
+        }
+        if let Some(&n) = self.spread_arg_nodes.get(&(raw, i as u32)) {
+            return Some(n);
+        }
+        let n = self.node_l("spread-arg-at");
+        self.spread_arg_nodes.insert((raw, i as u32), n);
+        self.add_prim(n, prim::UNDEF);
+        match c.spread_pos {
+            _ if listed => {
+                let idx = self.index_literal((i - fixed) as u32);
+                let region = self.thrown;
+                self.cons(
+                    c.spread[0],
+                    Cons::IdxLoad {
+                        idx,
+                        dst: n,
+                        shape: 0,
+                        enumerable: false,
+                        kept: false,
+                        conv: false,
+                        region,
+                    },
+                );
+            }
+            Some(sp) if c.spread.len() == 1 => {
+                self.spread_pos_bind(c.spread[0], sp, &[(i, n)]);
+            }
+            _ => {
+                let view = self.builtin_args_view(raw);
+                if let Some(a) = self.calls[view as usize].arg(i).copied() {
+                    self.edge(a, n);
+                }
+                // `PERRY_FACTS_REACH_SPREAD_ARGS=0`: the call as it is.
+                if view == raw {
+                    for &s in &c.spread {
+                        let e = self.spread_elems_of(s);
+                        self.edge(e, n);
+                    }
+                    for &a in &c.args {
+                        self.edge(a, n);
+                    }
+                }
+            }
+        }
+        Some(n)
     }
 
     pub(crate) fn binding_spread(&mut self, s: NodeId, region: NodeId) -> NodeId {

@@ -995,29 +995,41 @@ fn call_stream_listener_method(
 }
 
 /// What [`READABLE_ITERATOR_ATTACHED_KEY`] holds when the pulls call `read()`.
-const READS_TEXT: f64 = 2.0;
+const READS_BUFFER: f64 = 2.0;
 
-/// node's `read()` joins what a stream with an encoding has buffered, which its
-/// 'data' events give apart. In object mode it does not.
-fn gives_text(stream: f64) -> bool {
-    readable_encoding_tag(stream).is_some()
-        && !readable_object_mode(stream)
-        && !uses_method_listeners(stream)
+/// node's loop takes its chunks with `read()`, which joins what a stream with an
+/// encoding has buffered, and needs no flow. Streams of another make only have
+/// their events.
+fn gives_by_read(stream: f64) -> bool {
+    !uses_method_listeners(stream)
         && !is_foreign_readable(stream)
         && !is_net_socket(stream)
         && !super::state_record::loop_reads_the_rest(stream)
 }
 
-fn iterator_reads_text(iterator: f64) -> bool {
+fn iterator_reads_buffer(iterator: f64) -> bool {
     let attached = crate::runtime_state_key!(READABLE_ITERATOR_ATTACHED_KEY);
-    get_hidden_value(iterator, attached).is_some_and(|v| v.to_bits() == READS_TEXT.to_bits())
+    get_hidden_value(iterator, attached).is_some_and(|v| v.to_bits() == READS_BUFFER.to_bits())
 }
 
-/// `readable` listener: the pulls that wait take what is buffered.
+/// `readable` listener: node's loop awakes in a microtask and reads there. A read
+/// in the event itself would let `'end'` pass the last chunk.
 extern "C" fn ns_readable_iter_on_readable(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
 ) -> f64 {
+    let iterator = iterator_from_listener(closure);
+    if iterator_has_pending(iterator) {
+        let scope = RuntimeHandleScope::new();
+        let iterator = scope.root_nanbox_f64(iterator);
+        let job = rooted_closure(&scope, crate::fn_info!(read_for_pulls, 0), &[&iterator]);
+        crate::builtins::js_queue_microtask(raw_ptr_from_value(job.get_nanbox_f64()) as i64);
+    }
+    f64::from_bits(TAG_UNDEFINED)
+}
+
+/// The pulls that wait take what is buffered.
+extern "C" fn read_for_pulls(closure: *const ClosureHeader, _: crate::closure::JsThis) -> f64 {
     let scope = RuntimeHandleScope::new();
     let iterator = scope.root_nanbox_f64(iterator_from_listener(closure));
     let key = crate::runtime_state_key!(READABLE_ITERATOR_STREAM_KEY);
@@ -1045,10 +1057,11 @@ extern "C" fn ns_readable_iter_on_readable(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// Attach the persistent `data`/`end`/`error` listeners on the first `next()`
-/// and start the stream flowing. Idempotent (guarded by the ATTACHED flag).
-/// Nothing is delivered synchronously here — `resume` only schedules the
-/// resume/drain microtasks, so this never re-enters the event loop.
+/// Attach the persistent listeners on the first `next()`. Idempotent (guarded by
+/// the ATTACHED flag). An iterator that reads the buffer leaves the stream out of
+/// flowing mode, its 'readable' listener asks for the first chunk; any other
+/// starts the flow. Nothing is delivered synchronously here: both only schedule
+/// jobs, so this never re-enters the event loop.
 fn iterator_ensure_attached(iterator: f64, stream: f64) {
     let scope = RuntimeHandleScope::new();
     let iterator = scope.root_nanbox_f64(iterator);
@@ -1066,12 +1079,14 @@ fn iterator_ensure_attached(iterator: f64, stream: f64) {
     );
 
     // `next()` reads the buffer of such a stream, and a flow would empty it.
-    if gives_text(stream.get_nanbox_f64()) {
+    if gives_by_read(stream.get_nanbox_f64()) {
         set_hidden_value(
             iterator.get_nanbox_f64(),
             crate::runtime_state_key!(READABLE_ITERATOR_ATTACHED_KEY),
-            READS_TEXT,
+            READS_BUFFER,
         );
+        let loop_reads = f64::from_bits(TAG_TRUE);
+        set_hidden_value(stream.get_nanbox_f64(), Slot::LoopReadsBuffer, loop_reads);
         attach_iterator_listener(
             iterator.get_nanbox_f64(),
             stream.get_nanbox_f64(),
@@ -1208,7 +1223,9 @@ fn iterator_ensure_attached(iterator: f64, stream: f64) {
 
     // Start flow: delivers any already-buffered chunks via `data` (on the
     // resume/drain microtask) and schedules `end` if the source is finite.
-    resume_iterator_source(stream.get_nanbox_f64());
+    if !iterator_reads_buffer(iterator.get_nanbox_f64()) {
+        resume_iterator_source(stream.get_nanbox_f64());
+    }
 }
 
 fn remove_iterator_listener(
@@ -1243,7 +1260,7 @@ fn remove_iterator_listener(
 
 /// Remove the listener that brings the chunks.
 fn remove_chunk_listener(iterator: f64, stream: f64) {
-    let event: &[u8] = if iterator_reads_text(iterator) {
+    let event: &[u8] = if iterator_reads_buffer(iterator) {
         b"readable"
     } else {
         b"data"
@@ -1466,7 +1483,7 @@ fn next_now(iterator: f64, stream: Option<f64>) -> f64 {
             note_yield(iterator.get_nanbox_f64());
             return readable_iterator_chunk_result(chunk);
         }
-        if iterator_reads_text(iterator.get_nanbox_f64())
+        if iterator_reads_buffer(iterator.get_nanbox_f64())
             && !iterator_has_pending(iterator.get_nanbox_f64())
         {
             let undefined = f64::from_bits(TAG_UNDEFINED);
@@ -1631,7 +1648,7 @@ fn wait_for_chunk(iterator: &RuntimeHandle<'_>, stream: &RuntimeHandle<'_>, cut:
     if cut && first {
         let late = crate::runtime_state_key!(READABLE_ITERATOR_LATE_KEY);
         set_hidden_value(iterator.get_nanbox_f64(), late, f64::from_bits(TAG_TRUE));
-    } else if !cut && !iterator_reads_text(iterator.get_nanbox_f64()) {
+    } else if !cut && !iterator_reads_buffer(iterator.get_nanbox_f64()) {
         resume_iterator_source(stream.get_nanbox_f64());
     }
     promise.with_const_ptr(box_pointer)

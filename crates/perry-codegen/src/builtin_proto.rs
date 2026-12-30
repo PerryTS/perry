@@ -297,6 +297,11 @@ pub(crate) fn lower_namespace_guard(
         && let Some(callee) = pair_callee(ns, generic)
     {
         if native_member_proven(ctx, callee) {
+            if let perry_hir::Expr::PropertyGet { property, .. } = callee {
+                let read =
+                    crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+                crate::verify_facts::builtin_member(ctx, &read, ns, property);
+            }
             return crate::expr::lower_expr(ctx, fast);
         }
         return match compact_generic(ns, generic) {

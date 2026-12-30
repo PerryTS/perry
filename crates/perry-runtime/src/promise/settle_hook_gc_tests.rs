@@ -1,12 +1,14 @@
 //! Settlement runs the `promiseResolve` / `settled` hooks between storing the
-//! result and queuing the reactions. A hook is user code: it can collect. The
-//! promise and its result must be current afterwards.
+//! result and queuing the reactions. A hook is user code and can ask for a
+//! collection, but its callers hold raw addresses: the window around it
+//! (`gc::HookWindow`) refuses the collection and owes it to the next precise
+//! safepoint.
 //!
-//! A promise created before the hooks were enabled lives in the arena, and a
-//! minor in the hook moves it. A promise created while hooks are active is
-//! malloc-resident: it never moves, but a full collection in the hook frees it
-//! when only the native caller holds it. Each test makes the hook collect once
-//! and asserts that the collection reached the values under test.
+//! A promise created before the hooks were enabled lives in the arena, so the
+//! owed minor moves it. A promise created while hooks are active is
+//! malloc-resident: a full collection in the hook would free it when only the
+//! native caller holds it. Each test makes the hook ask once, asserts that
+//! nothing moved, runs the owed collection and asserts that it was real.
 use super::combinators::gc_tests::{MovingGc, moving_gc};
 use super::*;
 use crate::closure::ClosureHeader;
@@ -104,6 +106,22 @@ fn settle(promise: *mut Promise, value: f64, fulfil: bool) {
     }
 }
 
+/// The collection the hook asked for did not run; run it now.
+fn run_owed_collection(collections_before: u64) {
+    assert!(PENDING.with(Cell::get).is_none(), "the hook must ask");
+    assert_eq!(
+        crate::gc::gc_total_collection_count(),
+        collections_before,
+        "no collection may run inside the hook"
+    );
+    crate::gc::gc_safepoint_moving_minor();
+    assert_ne!(
+        crate::gc::gc_total_collection_count(),
+        collections_before,
+        "the next safepoint must run what the hook asked for"
+    );
+}
+
 fn run_microtasks() {
     for _ in 0..100 {
         if js_promise_run_microtasks() == 0 {
@@ -119,8 +137,8 @@ fn attach_record(promise: *mut Promise) {
     js_promise_then(unboxed(&promise), reaction, reaction);
 }
 
-/// Born before `enable()`: the minor in the hook moves the promise and, when
-/// it is an object, its result. The reaction must run once with the result's
+/// Born before `enable()`: the owed minor moves the promise and, when it is an
+/// object, its result. The reaction must run once with the result's
 /// live address.
 fn born_before_enable(fulfil: bool, object_result: bool) {
     let _gc = setup();
@@ -136,20 +154,21 @@ fn born_before_enable(fulfil: bool, object_result: bool) {
     let promise_before = promise.get_nanbox_f64().to_bits();
     let result_before = result.get_nanbox_f64().to_bits();
 
+    let collections = crate::gc::gc_total_collection_count();
     PENDING.with(|pending| pending.set(Some(Collect::Minor)));
     settle(unboxed(&promise), result.get_nanbox_f64(), fulfil);
 
-    assert!(PENDING.with(Cell::get).is_none(), "the hook must collect");
+    run_owed_collection(collections);
     assert_ne!(
         promise.get_nanbox_f64().to_bits(),
         promise_before,
-        "the promise must move in the hook"
+        "the promise must move at the safepoint"
     );
     if object_result {
         assert_ne!(
             result.get_nanbox_f64().to_bits(),
             result_before,
-            "the result must move in the hook"
+            "the result must move at the safepoint"
         );
     }
     run_microtasks();
@@ -162,7 +181,7 @@ fn born_before_enable(fulfil: bool, object_result: bool) {
 }
 
 /// Born after `enable()`, held only by the native caller: the full collection
-/// in the hook must not free it.
+/// the hook asks for must not free it.
 fn born_after_enable(fulfil: bool) {
     let _gc = setup();
     let scope = RuntimeHandleScope::new();
@@ -171,15 +190,17 @@ fn born_after_enable(fulfil: bool) {
     let promise = js_promise_new();
     attach_record(promise);
 
+    let collections = crate::gc::gc_total_collection_count();
     PENDING.with(|pending| pending.set(Some(Collect::Full)));
     settle(promise, result.get_nanbox_f64(), fulfil);
 
-    assert!(PENDING.with(Cell::get).is_none(), "the hook must collect");
     assert_eq!(
         classify_native_promise_addr(promise as usize),
         NativePromiseAddr::Live(promise),
-        "the promise must survive the collection in its own settle hook"
+        "the promise must survive its own settle hook"
     );
+    let _promise = scope.root_nanbox_f64(boxed(promise));
+    run_owed_collection(collections);
     run_microtasks();
     assert_eq!(
         SEEN.with(Cell::get),
@@ -221,21 +242,23 @@ fn reject_keeps_a_promise_only_the_caller_holds_across_the_hook() {
 
 /// `js_promise_rejected` holds its new promise raw while the hook runs.
 #[test]
-fn rejected_returns_a_live_promise_after_a_full_collection_in_the_hook() {
+fn rejected_returns_a_live_promise_when_the_hook_asks_for_a_full_collection() {
     let _gc = setup();
     let scope = RuntimeHandleScope::new();
     enable_hook(&scope);
     let reason = object(&scope);
 
+    let collections = crate::gc::gc_total_collection_count();
     PENDING.with(|pending| pending.set(Some(Collect::Full)));
     let promise = js_promise_rejected(reason.get_nanbox_f64());
 
-    assert!(PENDING.with(Cell::get).is_none(), "the hook must collect");
     assert_eq!(
         classify_native_promise_addr(promise as usize),
         NativePromiseAddr::Live(promise),
         "the returned promise must be live"
     );
+    let _promise = scope.root_nanbox_f64(boxed(promise));
+    run_owed_collection(collections);
     assert_eq!(
         js_promise_reason(promise).to_bits(),
         reason.get_nanbox_f64().to_bits()
@@ -260,12 +283,14 @@ fn all_element(fulfil: bool) {
     enable_hook(&scope);
     let element_before = element.get_nanbox_f64().to_bits();
 
+    let collections = crate::gc::gc_total_collection_count();
     PENDING.with(|pending| pending.set(Some(Collect::Minor)));
     settle(unboxed(&element), result.get_nanbox_f64(), fulfil);
+    run_owed_collection(collections);
     assert_ne!(
         element.get_nanbox_f64().to_bits(),
         element_before,
-        "the element must move in the hook"
+        "the element must move at the safepoint"
     );
     run_microtasks();
 
@@ -329,19 +354,20 @@ fn awaited_before_enable(fulfil: bool) {
     let promise_before = promise.get_nanbox_f64().to_bits();
     let result_before = result.get_nanbox_f64().to_bits();
 
+    let collections = crate::gc::gc_total_collection_count();
     PENDING.with(|pending| pending.set(Some(Collect::Minor)));
     settle(unboxed(&promise), result.get_nanbox_f64(), fulfil);
 
-    assert!(PENDING.with(Cell::get).is_none(), "the hook must collect");
+    run_owed_collection(collections);
     assert_ne!(
         promise.get_nanbox_f64().to_bits(),
         promise_before,
-        "the promise must move in the hook"
+        "the promise must move at the safepoint"
     );
     assert_ne!(
         result.get_nanbox_f64().to_bits(),
         result_before,
-        "the result must move in the hook"
+        "the result must move at the safepoint"
     );
     unsafe {
         let live = unboxed::<Promise>(&promise);

@@ -432,35 +432,34 @@ pub(super) fn read_secure_context_options(options: f64) -> f64 {
         }
     }
     let obj = read;
-    if let Some(method) =
-        strict_string(rooted_field(&obj, "secureProtocol")).filter(|method| !method.is_empty())
-    {
+    if crate::value::js_is_truthy(rooted_field(&obj, "secureProtocol")) != 0 {
         for bound in ["minVersion", "maxVersion"] {
-            let version = rooted_field(&obj, bound);
-            let js = JSValue::from_bits(version.to_bits());
-            if !js.is_undefined() && !js.is_null() {
-                let version = value_to_string(version).unwrap_or_default();
+            let version = JSValue::from_bits(rooted_field(&obj, bound).to_bits());
+            if !version.is_undefined() && !version.is_null() {
+                let version = json_text(rooted_field(&obj, bound));
+                let method = json_text(rooted_field(&obj, "secureProtocol"));
                 crate::fs::validate::throw_type_error_with_code(
                     &format!(
-                        "TLS protocol version \"{version}\" conflicts with secureProtocol \"{method}\""
+                        "TLS protocol version {version} conflicts with secureProtocol {method}"
                     ),
                     "ERR_TLS_PROTOCOL_VERSION_CONFLICT",
                 );
             }
         }
-        if method_versions(&method).is_none() {
-            let message = match method.get(..6) {
-                Some(old @ ("SSLv2_" | "SSLv3_")) => format!("{} methods disabled", &old[..5]),
-                _ => format!("Unknown method: {method}"),
-            };
-            crate::fs::validate::throw_type_error_with_code(
-                &message,
-                "ERR_TLS_INVALID_PROTOCOL_METHOD",
-            );
-        }
     }
     validate_protocol_version(rooted_field(&obj, "minVersion"), "minVersion");
     validate_protocol_version(rooted_field(&obj, "maxVersion"), "maxVersion");
+    let method = strict_string(rooted_field(&obj, "secureProtocol"));
+    if let Some(method) = method.filter(|method| method_versions(method).is_none()) {
+        let message = match method.get(..6) {
+            Some(old @ ("SSLv2_" | "SSLv3_")) => format!("{} methods disabled", &old[..5]),
+            _ => format!("Unknown method: {method}"),
+        };
+        crate::fs::validate::throw_type_error_with_code(
+            &message,
+            "ERR_TLS_INVALID_PROTOCOL_METHOD",
+        );
+    }
     settle_algorithms(&obj);
     validate_certificate_compression(&obj);
     settle_material(&obj, "cert");

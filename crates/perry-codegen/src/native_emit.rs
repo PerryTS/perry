@@ -703,7 +703,7 @@ fn compile_module_units_native_with_workers(
     let (result_sender, result_receiver) =
         std::sync::mpsc::channel::<(usize, std::time::Duration, Result<Vec<u8>>)>();
     let receiver = std::sync::Mutex::new(receiver);
-    std::thread::scope(|scope| {
+    crate::workers::scope(|threads| {
         for worker_index in 0..jobs {
             let result_sender = result_sender.clone();
             let receiver = &receiver;
@@ -715,10 +715,11 @@ fn compile_module_units_native_with_workers(
             // (#8082) — Rust's default 2 MiB worker stack SIGBUSes on the
             // guard page mid-pass with no crash report. Reserve a deep stack;
             // it is address space, not resident memory, until touched.
-            std::thread::Builder::new()
+            let thread = std::thread::Builder::new()
                 .name(format!("perry-llvm-unit-{worker_index}"))
-                .stack_size(64 * 1024 * 1024)
-                .spawn_scoped(scope, move || loop {
+                .stack_size(64 * 1024 * 1024);
+            threads
+                .spawn(thread, move || loop {
                     let units_left =
                         || unclaimed_units.load(std::sync::atomic::Ordering::SeqCst) > 0;
                     let _grant = match budget {

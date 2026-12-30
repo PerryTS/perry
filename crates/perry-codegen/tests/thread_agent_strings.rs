@@ -76,11 +76,15 @@ fn callback<'a>(ir: &'a str, prefix: &str) -> &'a str {
         .unwrap()
 }
 
-fn assert_tls_pool(ir: &str, prefix: &str) {
+/// The handles are one per process, since the literals lie in the image, and
+/// the first agent stores them. The guard is each agent's own, so every agent
+/// makes sure that they are stored before it reads them.
+fn assert_agent_pool(ir: &str, prefix: &str) {
     assert!(
         ir.lines()
-            .any(|line| line.contains(".handle = internal thread_local global double"))
+            .any(|line| line.contains(".handle = internal global double"))
     );
+    assert!(!ir.contains(".handle = internal thread_local"));
     assert!(ir.contains(&format!(
         "@__perry_agent_strings_ready_{prefix} = internal thread_local global i8 0"
     )));
@@ -113,7 +117,7 @@ fn assert_string_only_callback(ir: &str, prefix: &str, graph: &[&str]) {
 }
 
 #[test]
-fn standalone_launches_prepare_local_tls_literals_without_cli_flags() {
+fn standalone_launches_prepare_local_literals_without_cli_flags() {
     for is_entry in [false, true] {
         for (method, runtime) in [
             ("spawn", "js_thread_spawn_with_literals"),
@@ -130,7 +134,7 @@ fn standalone_launches_prepare_local_tls_literals_without_cli_flags() {
             assert!(ir.contains(
                 "ptrtoint (ptr @__perry_prepare_thread_strings_thread_direct_ts to i64)"
             ));
-            assert_tls_pool(&ir, "thread_direct_ts");
+            assert_agent_pool(&ir, "thread_direct_ts");
             assert_eq!(
                 ir.matches("define void @__perry_prepare_thread_strings_")
                     .count(),
@@ -144,7 +148,7 @@ fn standalone_launches_prepare_local_tls_literals_without_cli_flags() {
 #[test]
 fn graph_emits_one_callback_in_actual_entry_and_all_launches_reference_it() {
     // The actual entry sorts last and contains no launch. Deferred/eager helper
-    // pools must still be TLS and prepared without executing their bodies.
+    // pools must still be guarded per agent and prepared without executing their bodies.
     let graph = [
         "z_entry_ts",
         "a_launcher_ts",
@@ -162,7 +166,7 @@ fn graph_emits_one_callback_in_actual_entry_and_all_launches_reference_it() {
     let mut definitions = 0;
     for ((name, method, entry, deferred), prefix) in modules.into_iter().zip(graph) {
         let ir = literal_ir(name, method, options(&graph, entry), deferred);
-        assert_tls_pool(&ir, prefix);
+        assert_agent_pool(&ir, prefix);
         definitions += ir
             .matches("define void @__perry_prepare_thread_strings_")
             .count();
@@ -197,7 +201,7 @@ fn explicit_first_prefix_owns_callback_and_owner_normalizes_duplicates() {
     let owner = literal_ir("z_owner.ts", None, options(&graph, false), false);
     assert_string_only_callback(&owner, "z_owner_ts", &["z_owner_ts", "helper_ts"]);
     let helper = literal_ir("helper.ts", Some("spawn"), options(&graph, true), false);
-    assert_tls_pool(&helper, "helper_ts");
+    assert_agent_pool(&helper, "helper_ts");
     assert!(!helper.contains("define void @__perry_prepare_thread_strings_"));
     assert!(helper.contains("ptrtoint (ptr @__perry_prepare_thread_strings_z_owner_ts to i64)"));
 }

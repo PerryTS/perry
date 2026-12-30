@@ -144,3 +144,24 @@ fn function_body_for_of_counter_has_unsigned_integer_proof() {
         "each array record must seed its unsigned proof with Integer(0); got {inits:?}"
     );
 }
+
+/// How often the body of the innermost loop was lowered.
+fn body_copies(body: &str) -> usize {
+    let nested = format!(
+        "async function* f(any) {{ for (const a of any) {{ for (const b of [1, 2]) {{ \
+         for (const c of any) {{ \"marked\"; {body} }} }} }} }}"
+    );
+    format!("{:?}", lower(&nested)).matches("marked").count()
+}
+
+#[test]
+fn nested_loops_that_suspend_double_their_body_at_most_once() {
+    // The innermost loop alone keeps its two arms.
+    assert_eq!(body_copies("await c;"), 2);
+    assert_eq!(body_copies("yield c;"), 2);
+    assert_eq!(body_copies("for await (const d of c) {}"), 1);
+    // An `await` of another function is no suspension of these loops.
+    for body in ["c();", "(async () => { await c; })();"] {
+        assert_eq!(body_copies(body), 8, "{body}");
+    }
+}

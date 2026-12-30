@@ -453,25 +453,6 @@ fn throw_invalid_buf_arg(value: f64) -> ! {
     throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
 }
 
-/// Node's `ERR_UNKNOWN_ENCODING`, whose message formats the value with `%s`.
-fn throw_unknown_encoding(encoding: f64) -> ! {
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let encoding = scope.root_nanbox_f64(encoding);
-    // Room for both, so that the pushes allocate nothing.
-    let arguments = scope.root_raw_mut_ptr(perry_runtime::array::js_array_alloc(2));
-    let format = b"Unknown encoding: %s";
-    let format = js_string_from_bytes(format.as_ptr(), format.len() as u32);
-    let format = f64::from_bits(JSValue::string_ptr(format).bits());
-    let message = arguments.with_mut_ptr(|list| {
-        let list = perry_runtime::array::js_array_push_f64(list, format);
-        let list = perry_runtime::array::js_array_push_f64(list, encoding.get_nanbox_f64());
-        perry_runtime::builtins::js_util_format(list)
-    });
-    let message = js_get_string_pointer_unified(message) as *mut StringHeader;
-    perry_runtime::node_submodules::register_error_code_pub(message, "ERR_UNKNOWN_ENCODING");
-    perry_runtime::exception::throw_core(perry_runtime::error::CoreError::type_error(message))
-}
-
 fn raw_addr_from_value(value: f64) -> usize {
     let bits = perry_runtime::value::flat_string_bits(value.to_bits());
     let js_value = JSValue::from_bits(bits);
@@ -518,7 +499,7 @@ pub(crate) unsafe extern "C" fn js_string_decoder_new(encoding_bits: i64) -> i64
             parse_encoding(&String::from_utf8_lossy(name))
         })
         .flatten()
-        .unwrap_or_else(|| throw_unknown_encoding(value))
+        .unwrap_or_else(|| perry_runtime::validators::throw_unknown_encoding(value))
     };
     crate::common::register_reclaimable_handle(StringDecoderHandle::with_mode(mode))
 }

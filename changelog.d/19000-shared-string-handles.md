@@ -1,0 +1,1 @@
+On Apple targets a program that can start a worker no longer keeps the handle of a string literal in a thread-local variable: one word serves every thread, stored by the first one that prepares the module.

@@ -255,6 +255,9 @@ pub(crate) fn object_literal_facts(
     // #11826: an importer must not read a binding that can still hold the
     // dead-zone sentinel straight out of its global.
     let tdz_seeded = perry_hir::tdz_check::checked_ids(hir);
+    let bindings = crate::codegen::module_bindings(hir, &crate::codegen::slot_declarations(hir));
+    let exports =
+        |id: &u32, name: &str| exported_locals.contains(name) && bindings.get(name) == Some(id);
     let mut by_local = HashMap::new();
     for stmt in crate::codegen::entry_outline::logical_entry_stmts(hir) {
         let Stmt::Let {
@@ -267,7 +270,7 @@ pub(crate) fn object_literal_facts(
         else {
             continue;
         };
-        if !exported_locals.contains(name.as_str()) || tdz_seeded.contains(id) {
+        if !exports(id, name) || tdz_seeded.contains(id) {
             continue;
         }
         if let Some(capability) = capability_from_init(hir, &func_names, *id, init) {
@@ -285,7 +288,7 @@ pub(crate) fn object_literal_facts(
         let Stmt::Let { id, name, .. } = stmt else {
             continue;
         };
-        if !exported_locals.contains(name.as_str()) || tdz_seeded.contains(id) {
+        if !exports(id, name) || tdz_seeded.contains(id) {
             continue;
         }
         let Some(object) = finals.objects.get(id) else {

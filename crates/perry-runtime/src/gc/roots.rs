@@ -454,7 +454,7 @@ pub(super) fn enter_gc_root_lock() {
 }
 
 /// Drop one level of root-lock depth; true when this released the outermost.
-fn release_gc_root_lock_depth() -> bool {
+pub(super) fn release_gc_root_lock_depth() -> bool {
     GC_ROOT_LOCK_DEPTH.with(|depth| {
         let current = depth.get();
         debug_assert!(current > 0, "GC root lock depth underflow");

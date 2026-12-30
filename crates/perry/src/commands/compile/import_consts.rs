@@ -67,11 +67,9 @@ impl ProgramScopes {
             .collect();
         Self {
             paths: ctx.native_modules.keys().cloned().collect(),
-            scopes: ctx
-                .native_modules
-                .iter()
-                .map(|(path, module)| Scope::of(ctx, &position, path, module))
-                .collect(),
+            scopes: (ctx.module_pool).read(&ctx.native_modules, |path, module| {
+                Scope::of(ctx, &position, path, module)
+            }),
         }
     }
 
@@ -177,6 +175,13 @@ impl<'a> ProgramExports<'a> {
     }
 }
 
+/// The literals an importer reads by local name, and the module and binding
+/// each is read of.
+struct Importer<'a> {
+    consts: HashMap<String, Expr>,
+    sources: HashMap<&'a str, (&'a Path, &'a str)>,
+}
+
 /// `entry` offers no literal: its evaluation state is not one an importer's
 /// start can ask for, and whoever imports it is on a cycle with it.
 pub(super) fn fold(ctx: &mut CompilationContext, entry: &Path) -> Folded {
@@ -218,6 +223,9 @@ pub(super) fn fold(ctx: &mut CompilationContext, entry: &Path) -> Folded {
         .map(|(path, loader)| (path.clone(), loader))
         .collect();
     let early = graph.early();
+    // Importer -> the literals it reads, and where each comes from. Asked one
+    // after the other: the answers share a memo.
+    let mut importers: BTreeMap<&Path, Importer<'_>> = BTreeMap::new();
     for (path, reads) in reads {
         let mut consts: HashMap<String, Expr> = HashMap::new();
         let mut sources: HashMap<&str, (&Path, &str)> = HashMap::new();
@@ -234,14 +242,20 @@ pub(super) fn fold(ctx: &mut CompilationContext, entry: &Path) -> Folded {
             sources.insert(local, (owner, name));
         }
         folded.refused += usize::from(refused);
-        let Some(module) = ctx.native_modules.get_mut(path) else {
-            continue;
-        };
-        let counts = fold_imported_consts(module, &consts);
+        importers.insert(path, Importer { consts, sources });
+    }
+    let counts = ctx
+        .module_pool
+        .edit(&mut ctx.native_modules, |path, module| {
+            let importer = importers.get(path)?;
+            Some(fold_imported_consts(module, &importer.consts))
+        });
+    // `importers` holds modules of the program, both in path order.
+    for ((path, importer), counts) in importers.iter().zip(counts.into_iter().flatten()) {
         folded.reads += counts.values().sum::<usize>();
         folded.modules += usize::from(!counts.is_empty());
         for local in counts.keys() {
-            let (owner, name) = sources[local.as_str()];
+            let (owner, name) = importer.sources[local.as_str()];
             ctx.imported_const_owners
                 .entry(path.to_path_buf())
                 .or_default()

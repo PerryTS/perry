@@ -1,0 +1,1 @@
+`subtle.deriveBits()` and `subtle.deriveKey()` with X25519 and X448 refuse a shared secret of zeros with an `OperationError`, as the Web Crypto specification requires. The native function `js_crypto_x25519_shared_secret` returns null for one.

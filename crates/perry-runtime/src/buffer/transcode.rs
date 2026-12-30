@@ -57,28 +57,25 @@ fn raw_addr_from_value(value: f64) -> usize {
     crate::value::addr_class::object_ref_addr(value)
 }
 
-fn describe_source(value: f64) -> String {
-    let addr = raw_addr_from_value(value);
-    if addr != 0 {
-        if is_data_view(addr) {
-            return "an instance of DataView".to_string();
-        }
-        if is_array_buffer(addr) {
-            return "an instance of ArrayBuffer".to_string();
-        }
-        if is_shared_array_buffer(addr) {
-            return "an instance of SharedArrayBuffer".to_string();
-        }
-    }
-    crate::fs::validate::describe_received(value)
-}
-
 fn throw_invalid_source(value: f64) -> ! {
-    let message = format!(
-        "The \"source\" argument must be an instance of Buffer or Uint8Array. Received {}",
-        describe_source(value)
-    );
-    crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
+    let prefix = "The \"source\" argument must be an instance of Buffer or Uint8Array. Received ";
+    let addr = raw_addr_from_value(value);
+    let class = if addr == 0 {
+        None
+    } else if is_data_view(addr) {
+        Some("DataView")
+    } else if is_array_buffer(addr) {
+        Some("ArrayBuffer")
+    } else if is_shared_array_buffer(addr) {
+        Some("SharedArrayBuffer")
+    } else {
+        None
+    };
+    if let Some(class) = class {
+        let message = format!("{prefix}an instance of {class}");
+        crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
+    }
+    crate::fs::validate::throw_received_type_error(prefix, value)
 }
 
 fn throw_transcode_error() -> ! {

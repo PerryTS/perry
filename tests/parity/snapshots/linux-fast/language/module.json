@@ -8,6 +8,20 @@
       "category": "untriaged",
       "reason": ""
     },
+    "language/module/require-back-exports.cjs": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-30",
+      "category": "gap-categorical",
+      "reason": "After the exports are replaced, node still warns at each later read of a missing name from the old exports object; perry warns once, at the `require`. Two warning lines are missing, stdout is equal."
+    },
+    "language/module/require-back-rerun.cjs": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-30",
+      "category": "gap-categorical",
+      "reason": "After the module failed, node still warns at a later read of a missing name from its exports; perry warns once, at the `require`. One warning line and its hint are missing, stdout is equal."
+    },
     "language/module/rxjs-reexport-methods": {
       "status": "parity_fail",
       "issue": null,

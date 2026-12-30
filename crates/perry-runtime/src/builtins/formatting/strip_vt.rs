@@ -1,9 +1,8 @@
 fn throw_invalid_str_arg(value: f64) -> ! {
-    let message = format!(
-        "The \"str\" argument must be of type string. Received {}",
-        crate::fs::validate::describe_received(value)
-    );
-    crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
+    crate::fs::validate::throw_received_type_error(
+        "The \"str\" argument must be of type string. Received ",
+        value,
+    )
 }
 
 fn is_utf8_c1(bytes: &[u8], i: usize, code: u8) -> bool {

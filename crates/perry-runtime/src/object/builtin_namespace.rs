@@ -506,16 +506,72 @@ pub extern "C" fn js_builtin_namespace_contract_check(
             s.borrow()
                 .iter()
                 .find(|(f, name, _)| *f == i && name.as_slice() == member)
-                .map(|(_, _, id)| *id)
+                .and_then(|(_, _, born)| match born {
+                    Born::Function(id) => Some(*id),
+                    _ => None,
+                })
         });
         // A sealed function member must still be that function; a data
         // member (or one the realm never had) is not checked here.
-        if let Some(sealed) = sealed.filter(|id| id.is_some())
-            && now != sealed
+        if let Some(sealed) = sealed
+            && now != Some(sealed)
         {
             violated(i, member, "the member is not the function the realm sealed");
         }
     }
+}
+
+/// Facts verification: why a call proven to run the realm's own
+/// `<namespace>.<member>` would not, if it would not, and what the call reads
+/// (`undefined` for a member that is gone). `value` is the callee's value, or
+/// `undefined` where the call reads the member. Other members may have
+/// changed, so the shadow bit does not answer this.
+///
+/// The realm's own member may be data (`Object.name`, `Math.PI`): the proven
+/// call then throws, so it is the member's value that has to be the realm's.
+pub(crate) fn replaced_member(
+    family: usize,
+    member: &[u8],
+    value: f64,
+) -> Option<(&'static str, u64)> {
+    if !(FIRST..GLOBAL_FAMILY).contains(&family) {
+        return None;
+    }
+    let i = family - FIRST;
+    let p = holder(i);
+    if !holder_is_live(p) {
+        // Not sealed yet: nothing can have reached the namespace.
+        return None;
+    }
+    let value = value.to_bits();
+    // SAFETY: a live holder.
+    let now = if value == crate::value::TAG_UNDEFINED {
+        unsafe { own_data(p, member) }
+    } else {
+        Some(value)
+    };
+    SNAPSHOT.with(|s| {
+        let s = s.borrow();
+        let sealed = s
+            .iter()
+            .find(|(f, name, _)| *f == i && name.as_slice() == member)
+            .map(|(_, _, born)| born);
+        match (sealed, now) {
+            (Some(born), Some(now)) => born.replaced_by(now).map(|why| (why, now)),
+            (Some(_), None) => Some((
+                "the member is deleted or an accessor",
+                crate::value::TAG_UNDEFINED,
+            )),
+            // A member the runtime answers by native dispatch (`console`): a
+            // value on the holder is the program's unless the runtime
+            // provides it.
+            (None, Some(now)) => {
+                (!crate::builtin_write_guard::is_builtin_function(f64::from_bits(now)))
+                    .then_some(("the member is not the runtime's function", now))
+            }
+            (None, None) => None,
+        }
+    })
 }
 
 #[cold]
@@ -528,18 +584,22 @@ fn violated(i: usize, member: &[u8], why: &str) -> ! {
     std::process::abort();
 }
 
-/// Namespace, member and function identity at sealing.
-type SealedMember = (usize, Vec<u8>, Option<usize>);
+/// Namespace, member and value at sealing.
+type SealedMember = (usize, Vec<u8>, Born);
 
-/// Contract runs (`PERRY_CHECK_CONTRACTS` in the environment) record, at
-/// sealing, the function identity (its static `JsFunctionInfo`) of every
-/// function-valued member, so a guarded site's check can compare the member
-/// it is about to bypass with the one the realm installed. Never consulted
-/// by anything but [`js_builtin_namespace_contract_check`].
+/// Contract runs (`PERRY_CHECK_CONTRACTS` in the environment) and
+/// facts-verification builds record every member at sealing ([`Born`]), so a
+/// site's check can compare the member it is about to bypass with the one the
+/// realm installed. Never consulted by anything but
+/// [`js_builtin_namespace_contract_check`] and [`replaced_member`].
 // Inlined into each seal (the realm seal's loop and phase B's one-namespace
 // seal), so that the realm seal stays the one function it was.
 #[inline(always)]
 fn contract_mode() -> bool {
+    // A facts-verification build compares members too ([`replaced_member`]).
+    if crate::layout_slot::verifying() {
+        return true;
+    }
     // SAFETY: a NUL-terminated literal; `getenv` only reads the environment.
     let v = unsafe { libc::getenv(c"PERRY_CHECK_CONTRACTS".as_ptr()) };
     // SAFETY: a non-null `getenv` result is a NUL-terminated string.
@@ -551,9 +611,73 @@ fn contract_mode() -> bool {
 }
 
 thread_local! {
-    /// (namespace, member, function identity) at sealing; contract runs only.
+    /// (namespace, member, value) at sealing; checked runs only.
     static SNAPSHOT: std::cell::RefCell<Vec<SealedMember>> =
         const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A member's value as the realm made it, in a form no collection changes.
+enum Born {
+    /// A function, by its static record ([`function_identity`]).
+    Function(usize),
+    /// A string, by its bytes.
+    Text(Vec<u8>),
+    /// A number, a boolean, `undefined` or `null`, by its bits.
+    Immediate(u64),
+    /// An object or a symbol. It may move, so only what a call of the member
+    /// does with it is kept: it is no function, and the call throws.
+    Uncallable,
+}
+
+impl Born {
+    fn of(bits: u64) -> Self {
+        let value = crate::JSValue::from_bits(bits);
+        if let Some(id) = function_identity(bits) {
+            Born::Function(id)
+        } else if value.is_any_string() {
+            Born::Text(string_bytes(bits))
+        } else if bits & !crate::value::POINTER_MASK == crate::value::POINTER_TAG {
+            Born::Uncallable
+        } else {
+            Born::Immediate(bits)
+        }
+    }
+
+    /// Why a member born as `self` is not the realm's own when it reads `now`.
+    fn replaced_by(&self, now: u64) -> Option<&'static str> {
+        let (own, why) = match self {
+            Born::Function(id) => (
+                function_identity(now) == Some(*id),
+                "the member is not the function the realm made",
+            ),
+            Born::Text(text) => (
+                crate::JSValue::from_bits(now).is_any_string() && string_bytes(now) == *text,
+                "the member is not the string the realm made",
+            ),
+            Born::Immediate(bits) => (
+                crate::object::js_object_is(f64::from_bits(*bits), f64::from_bits(now)).to_bits()
+                    == crate::value::TAG_TRUE,
+                "the member is not the value the realm made",
+            ),
+            Born::Uncallable => (
+                function_identity(now).is_none(),
+                "the member is a function where the realm made none",
+            ),
+        };
+        (!own).then_some(why)
+    }
+}
+
+/// The bytes of the string `bits`.
+fn string_bytes(bits: u64) -> Vec<u8> {
+    let s = crate::value::js_jsvalue_to_string(f64::from_bits(bits));
+    if s.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: a live string, read before anything can collect.
+    unsafe {
+        std::slice::from_raw_parts(super::string_header_payload(s), (*s).byte_len as usize).to_vec()
+    }
 }
 
 /// The static function record of a closure value (stable across moves).
@@ -569,7 +693,7 @@ fn function_identity(bits: u64) -> Option<usize> {
         .map(|info| info as *const crate::closure::JsFunctionInfo as usize)
 }
 
-/// Record namespace `i`'s function members (contract runs).
+/// Record namespace `i`'s members (checked runs).
 // Inlined into the population (its one-pass copy and its phase copy), as it was
 // when the population was its only caller.
 #[inline(always)]
@@ -583,15 +707,9 @@ unsafe fn snapshot_members(i: usize, holder: *mut ObjectHeader) {
     let mut out = Vec::new();
     for k in 0..crate::array::js_array_length(names) {
         let name = crate::array::js_array_get_f64(names, k);
-        let s = crate::value::js_jsvalue_to_string(name);
-        if s.is_null() {
-            continue;
-        }
-        let bytes =
-            std::slice::from_raw_parts(super::string_header_payload(s), (*s).byte_len as usize)
-                .to_vec();
+        let bytes = string_bytes(name.to_bits());
         if let Some(bits) = own_data(holder, &bytes) {
-            out.push((i, bytes, function_identity(bits)));
+            out.push((i, bytes, Born::of(bits)));
         }
     }
     SNAPSHOT.with(|s| s.borrow_mut().extend(out));

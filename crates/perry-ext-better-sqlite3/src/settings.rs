@@ -109,6 +109,7 @@ pub(crate) fn load_extension(db_handle: Handle, args: &[f64]) -> Result<(), Fail
             let entry_point = entry_point
                 .as_deref()
                 .map_or(std::ptr::null(), CStr::as_ptr);
+            crate::js_process_note_foreign_code();
             ffi::sqlite3_load_extension(conn.handle(), path.as_ptr(), entry_point, &mut error)
         };
         if code == ffi::SQLITE_OK {

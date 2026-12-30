@@ -53,6 +53,16 @@ class Cases(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bench.header(source)
 
+    def test_an_operation_counts_the_difference_of_the_sizes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "x.ts"
+            source.write_text("// sizes: 5 25\n// operation: one row, read, 1000 per unit\n// peer: hello\n", encoding="utf-8")
+            self.assertEqual(bench.header(source), ([5, 25], "hello", {"name": "one row, read", "count": 20_000}))
+            self.assertEqual(bench.operation([5, 25], "one request"), {"name": "one request", "count": 20})
+            source.write_text("// sizes: 5 25\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                bench.header(source)
+
 
 class TemporaryFiles(unittest.TestCase):
     def test_what_a_program_leaves_goes_with_its_run(self):
@@ -153,6 +163,24 @@ class Page(unittest.TestCase):
     def test_the_page_shows_every_case_and_its_trend(self):
         text = page.page([result(1, **{"s/a": 100e6}), result(2, **{"s/a": 150e6, "compile/x": {"status": "ok", "perry": {"compile_ms": 5}}})])
         self.assertIn("| a | 150 M | ▁█ |", text)
+
+    def test_the_cost_of_one_operation_worst_first(self):
+        def one(perry, node, name):
+            sides = {side: {"instructions": n, "ms": ms, "rss_kb": 1} for side, (n, ms) in (("perry", perry), ("node", node))}
+            return {"status": "ok", "operation": {"name": name, "count": 1000}, **sides}
+        now = result(1, **{
+            "a/fine": one((1e6, 1), (2e6, 2), "one call"), "b/good": one((1e6, 1), (1e6, 1), "one row"),
+            "b/bad": one((30e6, 4), (10e6, -1), "one request"), "b/plain": 5})
+        text = page.operations(now)
+        self.assertIn("| one request (`bad`) | 4.00 µs | - | - | 30.0 k | 10.0 k | 3.00 |", text)
+        self.assertIn("| one call (`fine`) | 1.00 µs | 2.00 µs | 0.50 | 1.00 k | 2.00 k | 0.50 |", text)
+        self.assertEqual(sorted(("### b", "`bad`", "`good`", "### a"), key=text.index), ["### b", "`bad`", "`good`", "### a"])
+        self.assertNotIn("plain", text)
+        now["cases"]["b/bad"]["perry"]["ms_spread_pct"] = 101
+        self.assertIn("| one request (`bad`) | - | - | - | 30.0 k |", page.operations(now))
+        text = page.operations(now)
+        self.assertIn(text, page.page([now]))
+        self.assertEqual(page.operations(result(1, a=5)), "")
 
     def test_the_second_measurement_decides(self):
         first, second = result(1, a=120e6)["cases"]["a"], result(1, a=100e6)["cases"]["a"]

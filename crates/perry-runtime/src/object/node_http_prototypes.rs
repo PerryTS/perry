@@ -491,6 +491,31 @@ pub unsafe extern "C" fn js_node_http_response_head_fields(response: f64, out: *
     on_layout
 }
 
+/// Whether every method and accessor the response inherits is the runtime's
+/// own: it is on its exact layout, and its prototype is the sealed
+/// `ServerResponse.prototype` with every prototype of its chain unwritten
+/// (`node_stream::http_incoming::pristine` is the same for a request). Then
+/// `this.writeHead(...)` can only be the runtime's. Nothing runs.
+///
+/// # Safety
+/// `response` is a live value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_node_http_response_inherits_unchanged(response: f64) -> bool {
+    use crate::node_stream::instance_birth::{instance_layout, sealed_chain};
+    let Some(obj) = crate::object::field_get_set::runtime_read_site::object_receiver(response)
+    else {
+        return false;
+    };
+    if (*obj).parent_class_id != layouts::SERVER_RESPONSE::WORD {
+        return false;
+    }
+    let Some(layout) = instance_layout(obj) else {
+        return false;
+    };
+    let proto = crate::object::shapes::object_prototype_word(obj);
+    sealed_chain(f64::from_bits(proto), layout)
+}
+
 unsafe fn captured_name(closure: *const ClosureHeader) -> (*const u8, usize) {
     (
         crate::closure::js_closure_get_capture_ptr(closure, 0) as *const u8,
@@ -1081,8 +1106,11 @@ fn socket_readable_hwm(socket: f64) -> f64 {
         // SAFETY: the live ordinary receiver and atom are used before
         // anything can collect. A declined getter has run no code.
         if let Some(value) = crate::string::atom_lookup(key.bytes, key.hash)
-            .and_then(|atom| unsafe { layout_probe::probe_accessor(obj, atom) })
-            .and_then(|accessor| unsafe { field_get_set::call_getter(obj, accessor) })
+            .filter(|atom| unsafe { crate::string::is_property_atom(*atom) })
+            .and_then(|atom| unsafe {
+                layout_probe::lookup::accessor(obj, layout_probe::lookup::Key::of_atom(atom))
+            })
+            .and_then(|accessor| unsafe { field_get_set::call_getter(socket, accessor) })
         {
             return value;
         }

@@ -35,12 +35,12 @@ pub(super) fn to_property_key(m: &mut Model, k: NodeId) {
 
 /// The call `Reflect.apply` / `Reflect.construct` makes for `call`: one per
 /// root of `call` (`Model::solver_call_keyed_id`); its arguments are the
-/// elements of `list` (CreateListFromArrayLike, 28.1.1 step 2, 28.1.2
-/// step 4), at positions no one knows, as `Function.prototype.apply`'s.
+/// elements of `list` in index order (CreateListFromArrayLike, 28.1.1 step 2,
+/// 28.1.2 step 4), as `Function.prototype.apply`'s (`ArgList::Listed`).
 fn made_call(m: &mut Model, call: CallId, mk: u8, this: ThisArg, list: NodeId) -> CallId {
     let c = m.calls[call as usize].clone();
     let cs = CallSite {
-        arg_list: crate::model::ArgList::Projected,
+        arg_list: crate::model::ArgList::Listed,
         ordered_spreads: Vec::new(),
         first_arg_fixed: false,
         spread_pos: None,
@@ -58,11 +58,31 @@ fn made_call(m: &mut Model, call: CallId, mk: u8, this: ThisArg, list: NodeId) -
     }
 }
 
+fn arg(m: &mut Model, call: CallId, i: usize) -> Option<NodeId> {
+    m.builtin_arg_at(call, i)
+}
+
+/// The optional receiver argument of `Reflect.get` / `Reflect.set` (28.1.5
+/// step 3, 28.1.12 step 3): `target` when the list ends before it, which a
+/// spread may.
+fn receiver(m: &mut Model, call: CallId, i: usize, target: NodeId) -> NodeId {
+    match arg(m, call, i) {
+        None => target,
+        Some(a) if m.calls[call as usize].spread.is_empty() => a,
+        Some(a) => {
+            let n = node(m, call, "reflect-receiver");
+            m.edge(a, n);
+            m.edge(target, n);
+            n
+        }
+    }
+}
+
 /// A call of one of the `Reflect` statics above as a value: true when
-/// modelled. A call with a spread argument keeps the unknown-code model
-/// (its argument positions are not nodes of the call).
+/// modelled. Every way of calling one reads its arguments by position
+/// (`Model::builtin_arg_at`).
 pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId) -> bool {
-    if ns != BuiltinNs::Reflect || !m.calls[call as usize].spread.is_empty() {
+    if ns != BuiltinNs::Reflect {
         return false;
     }
     match name {
@@ -107,7 +127,7 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
             let k = arg_or_undef(m, call, 1);
             to_property_key(m, k);
             // The Receiver only reaches target.[[Get]] (`Cons::SuperFrom`).
-            let rv = arg(m, call, 2).unwrap_or(t);
+            let rv = receiver(m, call, 2, t);
             let ret = m.calls[call as usize].ret;
             let out = node(m, call, "reflect.get");
             m.cons(
@@ -140,7 +160,7 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
             let k = arg_or_undef(m, call, 1);
             to_property_key(m, k);
             let v = arg_or_undef(m, call, 2);
-            let rv = arg(m, call, 3).unwrap_or(t);
+            let rv = receiver(m, call, 3, t);
             let region = m.thrown;
             // 10.1.9.2 step 2: a write on another receiver is a definition,
             // which no setter of its chain intercepts.

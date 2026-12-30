@@ -1,4 +1,5 @@
 // sizes: 5000 35000
+// operation: one value of a generator, 1000 per unit
 const N = Number(process.argv[2] ?? 1);
 function* count(n: number) { for (let i = 0; i < n; i++) yield i; }
 let sum = 0;

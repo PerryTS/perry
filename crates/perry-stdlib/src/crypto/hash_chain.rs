@@ -235,34 +235,51 @@ impl DigestEncoding {
 
     /// The third argument of `crypto.hash()`: the name of an encoding, or an
     /// options object with `outputEncoding` (default `hex`) and the XOF
-    /// `outputLength`.
+    /// `outputLength`. Checked in node's order.
     pub(super) unsafe fn from_hash_options(arg: f64) -> Self {
-        let bits = arg.to_bits();
-        if let Some(name) = string_from_jsvalue(bits) {
-            return Self::named(&name);
-        }
-        let addr = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
-        if (bits >> 48) as u16 == 0x7FFD && !perry_runtime::buffer::is_registered_buffer(addr) {
-            let scope = perry_runtime::gc::RuntimeHandleScope::new();
-            let options = scope.root_nanbox_f64(arg);
-            let encoding = object_field_bits(bits, b"outputEncoding");
-            if let Some(encoding) = encoding {
-                let encoding = f64::from_bits(encoding);
-                perry_runtime::validators::validate_string(encoding, "outputEncoding");
+        use perry_runtime::validators;
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let options = scope.root_nanbox_f64(arg);
+        let is_string = |value: f64| JSValue::from_bits(value.to_bits()).is_any_string();
+        let is_undefined = |value: f64| JSValue::from_bits(value.to_bits()).is_undefined();
+        let mut output_len = scope.root_nanbox_f64(f64::from_bits(JSValue::undefined().bits()));
+        let encoding = if is_string(arg) || is_undefined(arg) {
+            arg
+        } else {
+            validators::validate_object_or_exotic(arg, "options");
+            let length = object_field_value(options.get_nanbox_u64(), b"outputLength");
+            output_len = scope.root_nanbox_f64(f64::from_bits(length.bits()));
+            let encoding = object_field_value(options.get_nanbox_u64(), b"outputEncoding");
+            f64::from_bits(encoding.bits())
+        };
+        let is_absent = is_undefined(encoding) || JSValue::from_bits(encoding.to_bits()).is_null();
+        let kind = if is_absent {
+            DigestKind::Hex
+        } else {
+            validators::validate_string(encoding, "outputEncoding");
+            // A name with a lone surrogate is no Rust string, and no encoding.
+            let name = string_from_jsvalue(encoding.to_bits());
+            match name.as_deref().map(|name| (name, digest_kind(name))) {
+                Some(("", _)) => DigestKind::Utf8,
+                Some((name, kind))
+                    if kind != DigestKind::Buffer || name.eq_ignore_ascii_case("buffer") =>
+                {
+                    kind
+                }
+                _ => validators::throw_invalid_arg_value_inspected(
+                    "outputEncoding",
+                    "is invalid",
+                    encoding,
+                ),
             }
-            let kind = encoding
-                .and_then(|encoding| string_from_jsvalue(encoding))
-                .map_or(DigestKind::Hex, |name| digest_kind(&name));
-            let output_len =
-                uint32_option(options.get_nanbox_f64(), b"outputLength", "outputLength")
-                    .map(|length| length as usize);
-            return DigestEncoding {
-                kind,
-                text: true,
-                output_len,
-            };
+        };
+        let output_len = output_len.get_nanbox_f64();
+        DigestEncoding {
+            kind,
+            text: true,
+            output_len: (!is_undefined(output_len))
+                .then(|| validators::validate_uint32(output_len, "outputLength") as usize),
         }
-        Self::BUFFER
     }
 
     /// `digest(arg)` of an Hmac that is already finalized, which node answers

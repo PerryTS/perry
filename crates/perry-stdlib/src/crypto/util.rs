@@ -1,3 +1,5 @@
+pub(crate) use super::digest_kind::RsaDigestKind;
+use super::digest_kind::with_digest;
 use super::ec_sign::{EcPublicKey, EcSigningKey, parse_ec_public_key_pem};
 use super::ecdh_curve::{EcdhCurve, throw_invalid_curve};
 use super::key_encoding::{der_input_pem, der_labels, throw_invalid};
@@ -25,7 +27,6 @@ pub(super) use rsa::pss::{
     Signature as RsaPssSignature, SigningKey as RsaPssSigningKey,
     VerifyingKey as RsaPssVerifyingKey,
 };
-pub(super) use rsa::sha2::{Sha256 as RsaSha256, Sha384 as RsaSha384, Sha512 as RsaSha512};
 pub(super) use rsa::signature::{RandomizedSigner, SignatureEncoding, Verifier};
 pub(super) use rsa::traits::{PrivateKeyParts, PublicKeyParts};
 pub(super) use rsa::{BoxedUint, PrivateKey as RsaPrivateKey, PublicKey as RsaPublicKey};
@@ -175,86 +176,6 @@ pub(super) unsafe fn alloc_buffer_from_slice(
     )
     .as_pointer::<perry_runtime::buffer::BufferHeader>()
     .cast_mut()
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RsaDigestKind {
-    Sha1,
-    Sha224,
-    Sha256,
-    Sha384,
-    Sha512,
-}
-
-/// DER `DigestInfo` prefix for SHA-1 in an RSASSA-PKCS1-v1_5 signature. The
-/// `sha1` build the RSA helpers use has no `AssociatedOid`, so
-/// `Pkcs1v15Sign::new::<Sha1>()` is unavailable; spell the prefix out.
-const SHA1_DIGEST_INFO_PREFIX: [u8; 15] = [
-    0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14,
-];
-
-impl RsaDigestKind {
-    /// The message digest Node's `createSign(alg)` / `crypto.sign(alg, …)`
-    /// signs over.
-    pub(crate) fn digest(self, data: &[u8]) -> Vec<u8> {
-        use rsa::sha2::Digest as _;
-        match self {
-            RsaDigestKind::Sha1 => Sha1::digest(data).to_vec(),
-            RsaDigestKind::Sha224 => rsa::sha2::Sha224::digest(data).to_vec(),
-            RsaDigestKind::Sha256 => RsaSha256::digest(data).to_vec(),
-            RsaDigestKind::Sha384 => RsaSha384::digest(data).to_vec(),
-            RsaDigestKind::Sha512 => RsaSha512::digest(data).to_vec(),
-        }
-    }
-
-    fn output_len(self) -> usize {
-        match self {
-            RsaDigestKind::Sha1 => 20,
-            RsaDigestKind::Sha224 => 28,
-            RsaDigestKind::Sha256 => 32,
-            RsaDigestKind::Sha384 => 48,
-            RsaDigestKind::Sha512 => 64,
-        }
-    }
-
-    fn pkcs1v15_scheme(self) -> Pkcs1v15Sign {
-        match self {
-            RsaDigestKind::Sha1 => Pkcs1v15Sign {
-                hash_len: Some(20),
-                prefix: SHA1_DIGEST_INFO_PREFIX.to_vec().into_boxed_slice(),
-            },
-            RsaDigestKind::Sha224 => Pkcs1v15Sign::new::<rsa::sha2::Sha224>(),
-            RsaDigestKind::Sha256 => Pkcs1v15Sign::new::<RsaSha256>(),
-            RsaDigestKind::Sha384 => Pkcs1v15Sign::new::<RsaSha384>(),
-            RsaDigestKind::Sha512 => Pkcs1v15Sign::new::<RsaSha512>(),
-        }
-    }
-}
-
-pub(super) fn normalize_sign_algorithm(algorithm: &[u8]) -> Option<RsaDigestKind> {
-    let alg = std::str::from_utf8(algorithm)
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    match alg.as_str() {
-        // Node's `getHashes()` spellings, case-insensitive (#11447 follow-up:
-        // SHA-1 and SHA-224 returned `undefined` from `createSign`).
-        "rsa-sha1" | "rsa-sha1-2" | "sha1" | "sha-1" | "sha1withrsaencryption" => {
-            Some(RsaDigestKind::Sha1)
-        }
-        "rsa-sha224" | "sha224" | "sha-224" | "sha224withrsaencryption" => {
-            Some(RsaDigestKind::Sha224)
-        }
-        "rsa-sha256" | "sha256" | "sha-256" | "sha256withrsaencryption" => {
-            Some(RsaDigestKind::Sha256)
-        }
-        "rsa-sha384" | "sha384" | "sha-384" | "sha384withrsaencryption" => {
-            Some(RsaDigestKind::Sha384)
-        }
-        "rsa-sha512" | "sha512" | "sha-512" | "sha512withrsaencryption" => {
-            Some(RsaDigestKind::Sha512)
-        }
-        _ => None,
-    }
 }
 
 pub(crate) fn parse_rsa_private_key_pem(pem: &str) -> Option<RsaPrivateKey> {
@@ -1416,20 +1337,30 @@ pub(super) struct KeyArg {
     pub(super) name: &'static str,
     /// What it accepts besides text and bytes.
     kinds: &'static str,
+    /// Whether the call makes a KeyObject: it takes none, but for a private one
+    /// to make the public one of.
+    creates: bool,
 }
 
 impl KeyArg {
     pub(super) const CREATE_PRIVATE: Self = Self {
         name: "key",
         kinds: "or URL",
+        creates: true,
+    };
+    pub(super) const CREATE_PUBLIC: Self = Self {
+        creates: true,
+        ..Self::PUBLIC
     };
     pub(super) const PRIVATE: Self = Self {
         name: "key",
         kinds: "KeyObject, CryptoKey, or URL",
+        creates: false,
     };
     pub(super) const PUBLIC: Self = Self {
         name: "key",
         kinds: "KeyObject, or CryptoKey",
+        creates: false,
     };
 
     pub(super) const fn named(self, name: &'static str) -> Self {
@@ -1449,6 +1380,12 @@ impl KeyArg {
             value,
         )
     }
+}
+
+/// Throws a `TypeError` without a `code`, as the engine does.
+pub(super) unsafe fn throw_type_error(message: &str) -> ! {
+    let message = js_string_from_bytes(message.as_ptr(), message.len() as u32);
+    perry_runtime::exception::throw_core(perry_runtime::error::CoreError::type_error(message))
 }
 
 /// The message and code of a key OpenSSL refuses.
@@ -1597,13 +1534,20 @@ fn open_pem(
 
 /// Refuses a KeyObject of a kind the argument does not take: a secret one, or a
 /// public one where a private key is needed.
-unsafe fn check_key_object(value: f64, private: bool) {
+unsafe fn check_key_object(value: f64, arg: KeyArg, private: bool) {
     let secret = perry_runtime::key_object::is_secret_key(value);
     let public = matches!(
         perry_runtime::key_object::asymmetric_key_meta(value),
         Some((1, _))
     );
+    if arg.creates && private && perry_runtime::validators::is_key(value) {
+        arg.refuse("", value);
+    }
     let message = match (secret, private) {
+        (true, false) if arg.creates => "Invalid key object type secret, expected private.",
+        (false, false) if arg.creates && public => {
+            "Invalid key object type public, expected private."
+        }
         (true, true) => "Invalid key object type secret, expected private.",
         (true, false) => "Invalid key object type secret, expected private or public.",
         (false, true) if public => "Invalid key object type public, expected private.",
@@ -1632,7 +1576,7 @@ pub(super) unsafe fn key_input_pem_after(
     private: bool,
     check: impl FnOnce(),
 ) -> Zeroizing<String> {
-    check_key_object(value, private);
+    check_key_object(value, arg, private);
     let pem = if perry_runtime::key_object::asymmetric_key_meta(value).is_some() {
         check();
         Ok(key_object(value).map(|key| key.text))
@@ -1655,7 +1599,11 @@ unsafe fn key_options_pem(
     private: bool,
     check: impl FnOnce(),
 ) -> Result<Option<Zeroizing<String>>, KeyRefusal> {
-    if !JSValue::from_bits(value.to_bits()).is_pointer() {
+    let argument = JSValue::from_bits(value.to_bits());
+    if argument.is_null() {
+        throw_type_error("Cannot destructure property 'key' of 'key' as it is null.");
+    }
+    if !argument.is_pointer() {
         arg.refuse("", value);
     }
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
@@ -1671,17 +1619,13 @@ unsafe fn key_options_pem(
     let given = key.get_nanbox_f64();
     if perry_runtime::key_object::asymmetric_key_meta(given).is_some() {
         // Its encoding options are not read, as in node.
-        check_key_object(given, private);
+        check_key_object(given, arg, private);
         check();
         return Ok(key_object(key.get_nanbox_f64()).map(|key| key.text));
     }
-    let format = string_from_jsvalue(format.get_nanbox_f64().to_bits());
-    let is_jwk = format
-        .as_ref()
-        .is_some_and(|f| f.eq_ignore_ascii_case("jwk"));
-    let is_der = format.is_some_and(|format| format == "der");
-    if is_jwk {
-        check_key_object(key.get_nanbox_f64(), private);
+    let format_name = name_bytes(format.get_nanbox_f64());
+    if format_name.as_deref() == Some(b"jwk") {
+        check_key_object(key.get_nanbox_f64(), arg, private);
         let name = format!("{}.key", arg.name);
         perry_runtime::validators::validate_object(key.get_nanbox_f64(), &name);
         check();
@@ -1689,11 +1633,18 @@ unsafe fn key_options_pem(
     }
     let key_type = read(b"type");
     let passphrase = read(b"passphrase");
-    check_key_object(key.get_nanbox_f64(), private);
+    check_key_object(key.get_nanbox_f64(), arg, private);
     if !is_byte_source(key.get_nanbox_f64()) {
         arg.refuse(".key", key.get_nanbox_f64());
     }
     let key_encoding = string_encoding(key.get_nanbox_f64(), encoding.get_nanbox_f64());
+    let format = format.get_nanbox_f64();
+    let is_der = match format_name.as_deref() {
+        Some(b"der") => true,
+        Some(b"pem") => false,
+        None if JSValue::from_bits(format.to_bits()).is_undefined() => false,
+        _ => throw_invalid(&format!("{}.format", arg.name), format),
+    };
     let option = passphrase.get_nanbox_f64();
     let has_passphrase = !JSValue::from_bits(option.to_bits()).is_undefined();
     if has_passphrase && !is_byte_source(option) {
@@ -1722,8 +1673,17 @@ pub(super) unsafe fn crypto_key_input_to_private_pem(value: f64, arg: KeyArg) ->
 /// [`crypto_key_input_to_private_pem`] for the public key, which a private one
 /// also names.
 pub(super) unsafe fn crypto_key_input_to_public_pem(value: f64, arg: KeyArg) -> String {
+    crypto_key_input_to_public_pem_after(value, arg, || ())
+}
+
+/// [`crypto_key_input_to_public_pem`] with the `check` of [`key_input_pem_after`].
+pub(super) unsafe fn crypto_key_input_to_public_pem_after(
+    value: f64,
+    arg: KeyArg,
+    check: impl FnOnce(),
+) -> String {
     let public = {
-        let pem = key_input_pem(value, arg, false);
+        let pem = key_input_pem_after(value, arg, false, check);
         public_pem_from_text(&pem).ok_or_else(|| key_refusal(&pem))
     };
     public.unwrap_or_else(|refusal| throw_key_refusal(refusal))
@@ -1758,12 +1718,29 @@ pub(super) fn check_sign_key(key: f64) {
     }
 }
 
+/// OpenSSL's `RSA_PSS_SALTLEN_*`.
+const SALT_LEN_DIGEST: i32 = -1;
+const SALT_LEN_AUTO: i32 = -2;
+const SALT_LEN_MAX: i32 = -3;
+const SALT_LEN_AUTO_DIGEST_MAX: i32 = -4;
+const INVALID_SALT_LEN: KeyRefusal = (
+    "error:1C800070:Provider routines::invalid salt length",
+    "ERR_OSSL_INVALID_SALT_LENGTH",
+);
+
+/// The bytes of salt that a PSS signature of `key` has room for. `None` when
+/// the digest alone does not fit.
+pub(super) fn longest_salt(alg: RsaDigestKind, key: &impl PublicKeyParts) -> Option<usize> {
+    let encoded = (key.n().bit_width() as usize - 1).div_ceil(8);
+    encoded.checked_sub(alg.output_len() + 2)
+}
+
 /// The signature options of a key argument. They are read before the key, so
 /// that a getter that throws leaves no key text behind.
 pub(super) struct KeyOptions {
     pub(super) ieee_p1363: bool,
     pub(super) rsa_pss: bool,
-    salt_len: Option<usize>,
+    salt_len: Option<i32>,
 }
 
 impl KeyOptions {
@@ -1776,9 +1753,7 @@ impl KeyOptions {
         };
         Self {
             rsa_pss: number(b"padding", "options.padding") == Some(6.0),
-            salt_len: number(b"saltLength", "options.saltLength")
-                .filter(|&length| length > 0.0)
-                .map(|length| length as usize),
+            salt_len: number(b"saltLength", "options.saltLength").map(|length| length as i32),
             ieee_p1363: {
                 let encoding = f64::from_bits(option(b"dsaEncoding").bits());
                 match name_bytes(encoding).as_deref() {
@@ -1795,8 +1770,45 @@ impl KeyOptions {
         }
     }
 
-    pub(super) fn salt_len(&self, alg: RsaDigestKind) -> usize {
-        self.salt_len.unwrap_or_else(|| alg.output_len())
+    /// The bytes of salt of a new PSS signature. OpenSSL makes them as many as
+    /// fit unless `saltLength` says otherwise.
+    pub(super) fn signed_salt_len(
+        &self,
+        alg: RsaDigestKind,
+        key: &RsaPrivateKey,
+    ) -> Result<usize, KeyRefusal> {
+        if self
+            .salt_len
+            .is_some_and(|length| length < SALT_LEN_AUTO_DIGEST_MAX)
+        {
+            return Err(INVALID_SALT_LEN);
+        }
+        let most = longest_salt(alg, key).ok_or(super::key_material::TOO_LARGE_FOR_KEY)?;
+        let length = match self.salt_len {
+            None | Some(SALT_LEN_AUTO | SALT_LEN_MAX) => most,
+            Some(SALT_LEN_DIGEST) => alg.output_len(),
+            Some(SALT_LEN_AUTO_DIGEST_MAX) => most.min(alg.output_len()),
+            Some(length) => length as usize,
+        };
+        if length > most {
+            return Err(super::key_material::TOO_LARGE_FOR_KEY);
+        }
+        Ok(length)
+    }
+
+    /// The bytes of salt that a PSS signature must have, or `None` for any
+    /// number: the signature shows its own.
+    pub(super) fn verified_salt_len(
+        &self,
+        alg: RsaDigestKind,
+        key: &RsaPublicKey,
+    ) -> Result<Option<usize>, KeyRefusal> {
+        Ok(match self.salt_len {
+            None | Some(SALT_LEN_AUTO | SALT_LEN_AUTO_DIGEST_MAX) => None,
+            Some(SALT_LEN_DIGEST) => Some(alg.output_len()),
+            Some(SALT_LEN_MAX) => longest_salt(alg, key),
+            Some(length) => Some(usize::try_from(length).map_err(|_| INVALID_SALT_LEN)?),
+        })
     }
 }
 
@@ -1806,7 +1818,7 @@ pub(super) fn sign_rsa_data(
     data: &[u8],
 ) -> Option<Vec<u8>> {
     // Deterministic PKCS#1 v1.5 over the prehash: byte-identical to
-    // `SigningKey::<D>::sign`, and it covers SHA-1 without `AssociatedOid`.
+    // `SigningKey::<D>::sign`, and it needs no `AssociatedOid`.
     private_key
         .sign(alg.pkcs1v15_scheme(), &alg.digest(data))
         .ok()
@@ -1828,13 +1840,7 @@ pub(super) fn sign_rsa_pss_data(
             .ok()
             .map(|signature| signature.to_bytes().to_vec())
     }
-    match alg {
-        RsaDigestKind::Sha1 => sign::<Sha1>(private_key, data, salt_len),
-        RsaDigestKind::Sha224 => sign::<rsa::sha2::Sha224>(private_key, data, salt_len),
-        RsaDigestKind::Sha256 => sign::<RsaSha256>(private_key, data, salt_len),
-        RsaDigestKind::Sha384 => sign::<RsaSha384>(private_key, data, salt_len),
-        RsaDigestKind::Sha512 => sign::<RsaSha512>(private_key, data, salt_len),
-    }
+    with_digest!(alg, D => sign::<D>(private_key, data, salt_len))
 }
 
 pub(super) fn verify_rsa_data(
@@ -1857,28 +1863,24 @@ pub(super) fn verify_rsa_pss_data(
     public_key: RsaPublicKey,
     data: &[u8],
     signature: &RsaPssSignature,
-    salt_len: usize,
+    salt_len: Option<usize>,
 ) -> bool {
     fn verify<D>(
         public_key: RsaPublicKey,
         data: &[u8],
         signature: &RsaPssSignature,
-        salt_len: usize,
+        salt_len: Option<usize>,
     ) -> bool
     where
         D: rsa::sha2::Digest + rsa::sha2::digest::FixedOutputReset,
     {
-        RsaPssVerifyingKey::<D>::new_with_salt_len(public_key, salt_len)
-            .verify(data, signature)
-            .is_ok()
+        let key = match salt_len {
+            Some(length) => RsaPssVerifyingKey::<D>::new_with_salt_len(public_key, length),
+            None => RsaPssVerifyingKey::<D>::new_with_auto_salt_len(public_key),
+        };
+        key.verify(data, signature).is_ok()
     }
-    match alg {
-        RsaDigestKind::Sha1 => verify::<Sha1>(public_key, data, signature, salt_len),
-        RsaDigestKind::Sha224 => verify::<rsa::sha2::Sha224>(public_key, data, signature, salt_len),
-        RsaDigestKind::Sha256 => verify::<RsaSha256>(public_key, data, signature, salt_len),
-        RsaDigestKind::Sha384 => verify::<RsaSha384>(public_key, data, signature, salt_len),
-        RsaDigestKind::Sha512 => verify::<RsaSha512>(public_key, data, signature, salt_len),
-    }
+    with_digest!(alg, D => verify::<D>(public_key, data, signature, salt_len))
 }
 
 pub(crate) unsafe fn string_array(items: &[&str]) -> *mut perry_runtime::array::ArrayHeader {

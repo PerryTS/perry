@@ -1,0 +1,1 @@
+fix(compile): a CommonJS alias (`const x = require("./t")`) no longer reads `undefined` when `t` loads the requiring file again through a package name, an ES module import, a computed specifier or a `require` that is passed on. Such an alias reads `require` as a literal cycle does; where a file can load any module, a class bound this way is slower to construct.

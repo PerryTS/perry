@@ -323,6 +323,22 @@ class Verdicts(Repo):
         self.assertEqual(self.statuses(data), {"node-suite/globals/sloppy": "pass"})
         self.assertIn("sloppy.cts", [call.args[5].name for call in compiled.call_args_list])
 
+    def test_a_globals_script_on_which_node_runs_out_of_time_is_not_retried(self):
+        write(self.root / "tests/parity/node-suite/globals/plain.ts", "// node-out: ok\n// perry-out: ok\n")
+        sources, real = [], parity.run
+
+        def run(cmd, timeout, cwd, env, out_path, job=False):
+            if out_path.name != "node":
+                return real(cmd, timeout, cwd, env, out_path, job)
+            sources.append(Path(cmd[-1]).name)
+            write(out_path)
+            return 124 if len(sources) == 1 else 0
+
+        with mock.patch.object(parity, "run", run):
+            code, data = self.run_cli("--unpinned-oracle")
+        self.assertEqual((code, self.statuses(data), sources),
+                         (1, {"node-suite/globals/plain": "node_fail"}, ["plain.ts"]))
+
     def test_expected_output_replaces_node(self):
         write(self.root / "tests/fixtures/programs/test_x.ts", "// node-out: node\n// perry-out: perry\n// perry-exit: 2\n")
         write(self.root / "tests/parity/expected/test_x.txt", "perry\n")
@@ -405,7 +421,8 @@ class CappedOutput(Repo):
 
     def test_js_runtime_retry_reports_the_second_failure(self):
         source = write(self.root / "a.ts")
-        ctx = {"root": self.root, "mode": "fast", "perry": "perry", "scratch": str(self.root)}
+        ctx = {"root": self.root, "mode": "fast", "perry": "perry", "scratch": str(self.root),
+               "times": {}}
 
         def fail(cmd, timeout, root, env, log):
             write(log, "second failure" if "--enable-js-runtime" in cmd else "perry-jsruntime")
@@ -744,6 +761,44 @@ class SerialLane(Repo):
         self.assertEqual(sorted(cid for cid, lane in runs if lane == "alone"),
                          ["test_fixed", "test_new"])
 
+    def test_a_case_that_node_fails_is_not_repeated(self):
+        self.case("test_a", "node-signal")
+        code, statuses, runs, _ = self.logged_run()
+        self.assertEqual((code, statuses, runs), (1, {"test_a": "node_fail"}, [("test_a", "shared")]))
+
+    def test_second_runs_share_a_quiet_machine_and_only_an_unsteady_failure_runs_with_nothing_beside(self):
+        names = ["test_fixed", "test_moody", "test_red", "test_wild"]
+        # The second run of each case, by the verdicts of its runs beside others.
+        verdicts = {"test_fixed": ["parity_fail x", "pass "], "test_moody": ["parity_fail x", "parity_fail y"],
+                    "test_red": ["parity_fail x"] * 2, "test_wild": ["crash x", "parity_fail x"]}
+        for name in names:
+            self.case(name, "node-out: hi", "perry-out: hi")
+        lock, live, most, runs, compiles, real = threading.Lock(), [], [0, 0], [], [], parity.compile_case
+
+        def run_case(ctx, cid, path, built=None, keep=False):
+            with lock:
+                live.append(cid)
+                runs.append((cid, keep))
+                second = [c for c, _ in runs].count(cid) > 1
+                most[second] = max(most[second], len(live))
+            time.sleep(0.1)
+            with lock:
+                if not keep:
+                    self.assertEqual(live, [cid])
+                live.remove(cid)
+            return tuple(verdicts[cid].pop(0).split(" ")) if verdicts[cid] else ("pass", "")
+
+        def compile_case(ctx, cid, *rest):
+            compiles.append(cid)
+            return real(ctx, cid, *rest)
+
+        with mock.patch.object(parity, "run_case", run_case), \
+                mock.patch.object(parity, "compile_case", compile_case):
+            code, data = self.run_cli("--unpinned-oracle", "--jobs", "6")
+        self.assertEqual((code, self.statuses(data)), (1, {**dict.fromkeys(names, "pass"), "test_red": "parity_fail"}))
+        self.assertEqual(sorted(cid for cid, keep in runs if not keep), ["test_moody", "test_wild"])
+        self.assertEqual((most[True], sorted(compiles)), (2, names))
+
     def test_the_summary_tells_a_disturbed_case_from_an_improvement(self):
         self.case("test_fixed", "node-out: a", "perry-out: b")
         self.assertEqual(self.run_cli("--unpinned-oracle", "--update")[0], 0)
@@ -760,10 +815,12 @@ class SerialLane(Repo):
         names = [f"test_{n}" for n in range(6)]
         for name in names:
             self.case(name, "node-out: hi", "perry-out: hi")
-        code, statuses, runs, compiles = self.logged_run("--jobs", "1", disturbed=names)
-        self.assertEqual((code, set(statuses.values())), (0, {"pass"}))
-        self.assertEqual(sorted(runs[6:]), [(name, "alone") for name in names])
-        self.assertEqual(len(compiles), 6 + 2)  # One worker holds a batch of four.
+        for bound, again in ((parity.HELD_BUILDS, 0), (4, 2)):
+            with self.subTest(bound), mock.patch.object(parity, "HELD_BUILDS", bound):
+                code, statuses, runs, compiles = self.logged_run("--jobs", "1", disturbed=names)
+                self.assertEqual((code, set(statuses.values())), (0, {"pass"}))
+                self.assertEqual(sorted(runs[6:]), [(name, "alone") for name in names])
+                self.assertEqual(len(compiles), 6 + again)
 
     def test_held_builds_and_new_ones_share_one_batch(self):
         names = [f"test_{n}" for n in range(6)]
@@ -771,15 +828,24 @@ class SerialLane(Repo):
             self.case(name, "node-out: hi", "perry-out: hi")
         scratch, most, real = self.tmp / "scratch", 0, parity.wait
         scratch.mkdir()
+        failed, compile_case = [], parity.compile_case
 
-        def counted(futures):
+        def counted(futures, **kwargs):
             nonlocal most
-            real(futures)
+            done = real(futures, **kwargs)
             most = max(most, len(list(scratch.glob("*/*/case*"))))
+            return done
 
-        # The first cases to finish are held; the others would share a chunk with new builds.
+        # The first two leave no build at first, so the other four are held.
+        def first_fails(ctx, cid, *rest):
+            if cid in names[:2] and cid not in failed:
+                failed.append(cid)
+                return None, "compile_fail", ""
+            return compile_case(ctx, cid, *rest)
+
         with mock.patch.object(parity, "wait", counted), \
-                mock.patch.object(parity, "as_completed", lambda f: sorted(f, key=f.get, reverse=True)), \
+                mock.patch.object(parity, "compile_case", first_fails), \
+                mock.patch.object(parity, "HELD_BUILDS", 4), \
                 mock.patch.object(parity.tempfile, "tempdir", str(scratch)):
             code, _, _, _ = self.logged_run("--jobs", "1", disturbed=names)
         self.assertEqual((code, most), (0, 4))
@@ -889,18 +955,16 @@ class SerialLane(Repo):
         for name in ("test_a", "test_b"):
             write(self.root / "tests/fixtures/programs" / f"{name}.ts",
                   'import "node:timers";\n// node-out: hi\n// perry-out: hi\n')
-        scratch = self.tmp / "scratch"
+        scratch, real = self.tmp / "scratch", parity.wait
         scratch.mkdir()
 
-        def interrupted(futures):
-            if not futures:  # The parallel lane is empty.
-                return []
-            parity.wait(futures)
+        def interrupted(futures, **_):
+            real(futures)
             # Both finished cases still hold a build at this point.
             self.assertEqual(len(list(scratch.glob("*/*/case*"))), 2)
             raise KeyboardInterrupt
 
-        with mock.patch.object(parity, "as_completed", interrupted), \
+        with mock.patch.object(parity, "wait", interrupted), \
                 mock.patch.object(parity.tempfile, "tempdir", str(scratch)), \
                 self.assertRaises(KeyboardInterrupt):
             self.run_cli("--unpinned-oracle")
@@ -971,7 +1035,314 @@ class TemporaryFiles(Repo):
         self.assertIn(str(self.tmp), err.getvalue())
 
 
+class Joined(Repo):
+    def case(self, cid, text="", ext=".ts"):
+        return write(self.root / "tests/parity" / (cid + ext), text)
+
+    def joined_run(self, *argv):
+        """The CLI run, what it printed, and the cases of each compile."""
+        compiles, real = [], parity.compile_case
+
+        def compile_case(ctx, cid, path, *rest):
+            entry = path.read_text(encoding="utf-8")
+            compiles.append(sorted(re.findall(r'import\(".*/([^/]+)\.ts"\)', entry)) or [cid.split("/")[-1]])
+            return real(ctx, cid, path, *rest)
+
+        with mock.patch.object(parity, "compile_case", compile_case), \
+                mock.patch.object(parity, "print", create=True) as printed:
+            code, data = self.run_cli("--unpinned-oracle", *argv)
+        text = "\n".join(str(c.args[0]) for c in printed.call_args_list if c.args)
+        return code, self.statuses(data), sorted(compiles), text
+
+    def test_the_rule_of_what_needs_its_own_program(self):
+        own = [
+            'const fs = require("node:fs");', "module.exports = 1;", "console.log(__dirname);",
+            "console.log(import.meta.main);", "fork(process.execPath);",
+            'new Worker("./w.js");', "console.log(process.argv);", 'process.on("uncaughtException", f);', 'eval("1");',
+            'new Function("return 1");', 'import("./other.ts");', "server.listen(18993);",
+            "// parity-env: A=1", "// parity-argv: x", "// parity-compile-argv: --x", "// parity-skip: why",
+            "Array.prototype.map = f;", "(Array.prototype as any)[1] = 2;", "Object.prototype[key] = 1;",
+            'Object.defineProperty(Array.prototype, "x", {});', 'Object.defineProperty(globalThis, "x", {});',
+            "Object.setPrototypeOf(Map.prototype, null);", "delete (globalThis as any).fetch;",
+            "delete Object.prototype.x;", "(globalThis as any).fetch = f;", 'globalThis["x"] = 1;',
+            "Math.random = () => 1;", "console.log = f;", "syncBuiltinESMExports();", "Math.x += 1;",
+            # Written to through another name.
+            "patch(Uint8Array.prototype);", "const p = Map.prototype;", "const g = globalThis as any;",
+            "const m: any = Math;", "Object.getPrototypeOf([]).x = 1;", "[].__proto__.x = 1;",
+        ]
+        shared = [
+            'import fs from "node:fs";', 'import { fork } from "node:child_process";', 'import cluster from "node:cluster";',
+            'import { isMainThread } from "node:worker_threads";', "process.stdin.resume();", "const o = Object.assign({}, a);", "if (a.prototype.b === c) d();",
+            "// Array.prototype.map = f; with require() in a comment", "process.exitCode = 1;", "read(new URL('./a', import.meta.url));",
+            "const same = JSON.stringify(a) === b;", "this.console.x = 1;", "Array.prototype.map.call(a, f);",
+            "if (globalThis.fetch === f) g();", "console.log((globalThis as any).x);", "const s = String(1);", "class A { x = 1 }",
+        ]
+        for i, text in enumerate(own + shared):
+            with self.subTest(text):
+                kind = parity.joined_with(self.root, "node-suite/x/c", self.case(f"node-suite/x/{i}", text))
+                self.assertEqual(kind, None if text in own else ("node-suite", False))
+        for ext in (".cts", ".cjs", ".js", ".mjs"):
+            self.assertIsNone(parity.joined_with(self.root, "node-suite/x/c", self.case("node-suite/x/c", "", ext)))
+        self.assertIsNone(parity.joined_with(self.root, "node-suite/x/wasm-a", self.case("node-suite/x/wasm-a")))
+        for cid in ("node-suite/async_hooks/a", "node-suite/module/source-map/a"):
+            self.assertIsNone(parity.joined_with(self.root, cid, self.case(cid)))
+        write(self.root / "tests/parity/expected/node-suite/x/e.txt")
+        write(self.root / "tests/parity/expected-exit/node-suite/x/e.txt", "3")
+        self.assertIsNone(parity.joined_with(self.root, "node-suite/x/e", self.case("node-suite/x/e")))
+
+    def test_top_level_await_and_packages_share_programs_only_among_themselves(self):
+        waits = self.case("node-suite/x/a", "async function f() {\n  await 1;\n}\nconst x = await f();")
+        inner = self.case("node-suite/x/b", "async function f() {\n  await 1;\n}")
+        self.assertEqual(parity.joined_with(self.root, "node-suite/x/a", waits), ("node-suite", True))
+        self.assertEqual(parity.joined_with(self.root, "node-suite/x/b", inner), ("node-suite", False))
+        self.assertEqual(parity.joined_with(self.root, "npm/zod/b", inner), ("npm/zod", False))
+
+    def test_only_node_suite_is_joined_unless_asked_and_never_with_alone_or_update(self):
+        for root in ("node-suite", "language"):
+            for name in "ab":
+                self.case(f"{root}/x/{root[0]}{name}")
+        alone, node = [["la"], ["lb"], ["na"], ["nb"]], [["la"], ["lb"], ["na", "nb"]]
+        for argv, want in (((), node), (("--join-all",), [["la", "lb"], ["na", "nb"]]),
+                           (("--alone",), alone), (("--update",), alone), (("--mode", "auto"), alone)):
+            with self.subTest(argv):
+                code, statuses, compiles, _ = self.joined_run(*argv)
+                self.assertEqual((code, set(statuses.values()), compiles), (0, {"pass"}, want))
+        self.assertEqual(self.run_cli("--unpinned-oracle", "--join-all", "--mode", "auto")[0], 2)
+
+    def test_groups_are_bounded(self):
+        cases = [(f"node-suite/x/{i:02}", self.case(f"node-suite/x/{i:02}")) for i in range(parity.JOINED_CASES + 2)]
+        self.assertEqual([len(g) for g in parity.join_cases(self.root, cases, False)], [parity.JOINED_CASES, 2])
+        self.assertEqual([len(g) for g in parity.join_cases(self.root, cases[:-1], False)], [parity.JOINED_CASES])
+
+    def test_the_group_with_the_longest_file_starts_first(self):
+        cases = [(f"node-suite/x/{i:02}", self.case(f"node-suite/x/{i:02}", "/" * 9 if i == parity.JOINED_CASES else ""))
+                 for i in range(parity.JOINED_CASES * 2)]
+        self.assertEqual([g[0][0] for g in parity.join_cases(self.root, cases, False)],
+                         [cases[parity.JOINED_CASES][0], cases[0][0]])
+
+    def test_a_single_case_runs_while_a_joined_program_compiles(self):
+        for name, text in (("a", ""), ("b", ""), ("own", "console.log(__dirname);"),
+                           ("served", 'import "node:timers"; console.log(__dirname);')):
+            self.case(f"node-suite/x/{name}", text)
+        ran, real_compile, real_run = {"own": threading.Event(), "served": threading.Event()}, parity.compile_case, \
+            parity.run_case
+
+        def compile_case(ctx, cid, *rest):
+            if cid.endswith("/joined"):
+                for name, event in ran.items():
+                    self.assertTrue(event.wait(10), f"{name} waited for the joined program")
+            return real_compile(ctx, cid, *rest)
+
+        def run_case(ctx, cid, *rest):
+            result = real_run(ctx, cid, *rest)
+            if (name := cid.split("/")[-1]) in ran:
+                ran[name].set()
+            return result
+
+        with mock.patch.object(parity, "compile_case", compile_case), mock.patch.object(parity, "run_case", run_case):
+            code, data = self.run_cli("--unpinned-oracle")
+        self.assertEqual((code, len(self.statuses(data))), (0, 4))
+
+    def test_what_failed_in_a_joined_program_runs_before_the_other_single_cases(self):
+        for name in ("a", "b"):
+            self.case(f"node-suite/x/{name}", "// perry-joined-compile-signal")
+        for i in range(6):
+            self.case(f"node-suite/x/own{i}", "console.log(__dirname);")
+        order, real = [], parity.run_apart
+
+        def run_apart(ctx, cid, *rest):
+            order.append(cid.split("/")[-1])
+            return real(ctx, cid, *rest)
+
+        with mock.patch.object(parity, "run_apart", run_apart):
+            code, _ = self.run_cli("--unpinned-oracle", "--jobs", "1")
+        self.assertEqual((code, len(order)), (0, 8))
+        self.assertLess(max(order.index("a"), order.index("b")), order.index("own3"))
+
+    def test_a_joined_case_that_node_fails_is_not_repeated(self):
+        self.case("node-suite/x/a", "// node-signal")
+        self.case("node-suite/x/b")
+        code, statuses, _, text = self.joined_run()
+        self.assertEqual((code, statuses["node-suite/x/a"]), (1, "node_fail"))
+        self.assertIn("1 joined programs, 0 of them ran again alone", text)
+
+    def test_a_joined_failure_runs_again_alone_and_only_that_verdict_counts(self):
+        for name, module in (("a", ""), ("b", ""), ("timers", 'import "node:timers";\n')):
+            self.case(f"node-suite/x/{name}", module + "// node-out: hi\n// perry-out: hi\n"
+                      + ("" if name == "b" else "// perry-joined-out: other\n"))
+        self.case("node-suite/x/red", "// node-out: hi\n// perry-out: no\n")
+        code, statuses, compiles, text = self.joined_run()
+        self.assertEqual(code, 1)
+        self.assertEqual({c.split("/")[-1]: s for c, s in statuses.items()},
+                         {"a": "pass", "b": "pass", "timers": "pass", "red": "parity_fail"})
+        self.assertEqual(compiles, [["a"], ["a", "b", "red", "timers"], ["red"], ["timers"]])
+        self.assertIn("4 cases ran in 1 joined programs, 3 of them ran again alone, 2 of those passed only then", text)
+        self.assertIn("- node-suite/x/a: parity_fail (", text)
+
+    def test_a_crash_of_one_case_leaves_the_others_their_verdict(self):
+        for name in "abc":
+            self.case(f"node-suite/x/{name}", "// node-out: hi\n// perry-out: hi\n"
+                      + ("// perry-signal\n" if name == "a" else ""))
+        code, statuses, compiles, _ = self.joined_run()
+        self.assertEqual((code, statuses), (1, {"node-suite/x/a": "crash", "node-suite/x/b": "pass",
+                                                "node-suite/x/c": "pass"}))
+        self.assertEqual(compiles, [["a"], ["a", "b", "c"]])
+
+    def test_a_joined_program_that_does_not_compile_gives_every_case_its_own(self):
+        for directive, status in (("// perry-compile-fail", "compile_fail"), ("// perry-joined-compile-signal", "pass")):
+            with self.subTest(directive):
+                self.case("node-suite/x/a", directive)
+                self.case("node-suite/x/b")
+                _, statuses, compiles, _ = self.joined_run()
+                self.assertEqual(statuses, {"node-suite/x/a": status, "node-suite/x/b": "pass"})
+                self.assertEqual(compiles, [["a"], ["a", "b"], ["b"]])
+
+    def test_a_joined_compile_has_its_own_time_limit(self):
+        budgets, real = [], parity.run
+        for name in "ab":
+            self.case(f"node-suite/x/{name}")
+
+        def run(cmd, timeout, cwd, env, out_path, job=False):
+            if not job:
+                budgets.append(timeout)
+                if timeout == parity.JOINED_COMPILE_TIMEOUT:
+                    write(out_path)
+                    return 124
+            return real(cmd, timeout, cwd, env, out_path, job)
+
+        with mock.patch.object(parity, "run", run):
+            code, statuses, _, _ = self.joined_run()
+        self.assertEqual((code, set(statuses.values())), (0, {"pass"}))
+        self.assertEqual(budgets, [parity.JOINED_COMPILE_TIMEOUT, parity.COMPILE_TIMEOUT, parity.COMPILE_TIMEOUT])
+
+    def test_a_known_failure_keeps_its_own_program(self):
+        for name in "abc":
+            self.case(f"node-suite/x/{name}", "// node-out: hi\n// perry-out: hi\n")
+        self.case("node-suite/x/c", "// node-out: hi\n// perry-out: no\n// perry-joined-out: hi\n")
+        self.assertEqual(self.run_cli("--unpinned-oracle", "--update")[0], 0)
+        code, statuses, compiles, _ = self.joined_run()
+        self.assertEqual((code, statuses["node-suite/x/c"], compiles), (0, "parity_fail", [["a", "b"], ["c"]]))
+
+    def test_a_joined_program_is_deleted_after_its_last_case(self):
+        for i in range(parity.JOINED_CASES * 3):
+            self.case(f"node-suite/x/{i:02}")
+        scratch, most, real = self.tmp / "scratch", 0, parity.run_case
+        scratch.mkdir()
+
+        def run_case(*args):
+            nonlocal most
+            most = max(most, len(list(scratch.glob("*/*/case*"))))
+            return real(*args)
+
+        with mock.patch.object(parity, "run_case", run_case), \
+                mock.patch.object(parity.tempfile, "tempdir", str(scratch)):
+            code, _, compiles, _ = self.joined_run("--jobs", "1")
+        self.assertEqual((code, len(compiles), list(scratch.iterdir())), (0, 3, []))
+        self.assertLessEqual(most, 2)
+
+    def test_every_run_of_a_workflow_or_release_gives_each_case_its_own_program(self):
+        files = [*(ROOT / ".github").rglob("*.yml"), *(ROOT / "scripts/release").rglob("*.sh")]
+        calls = [call for file in files for call in re.findall(
+            r'python3? \S*parity\.py"? run (?:[^\n]*\\\n)*[^\n]*', file.read_text(encoding="utf-8"))]
+        self.assertGreaterEqual(len(calls), 9)
+        self.assertEqual([call for call in calls if "--alone" not in call], [])
+
+
 @unittest.skipIf(parity.WINDOWS, "POSIX signals")
+class Times(Repo):
+    def test_the_report_keeps_what_each_process_took(self):
+        write(self.root / "tests/fixtures/programs/a.ts")
+        write(self.root / "tests/fixtures/programs/b.ts")
+        write(self.root / "tests/parity/expected/b.txt")
+        code, data = self.run_cli("--alone")
+        a, b = data["results"]
+        for what in ("compile", "node", "perry"):
+            self.assertGreater(a[f"{what}_wall"], 0)
+            if os.name != "nt":
+                self.assertGreater(a[f"{what}_cpu"], 0)
+                self.assertGreater(a[f"{what}_mb"], 1)
+        self.assertNotIn("node_wall", b, "a kept output has no Node time")
+        self.assertIn("perry_wall", b)
+        self.assertIn("jobs", data)
+
+    def test_the_times_of_a_joined_case_are_marked_until_it_runs_alone(self):
+        ctx = {"times": {}}
+        ended = parity.Exit(0)
+        ended.spent = {"cpu": 1}
+        parity.note({**ctx, "run_env": {}}, "a", "perry", ended)
+        self.assertEqual(ctx["times"], {"a": {"joined": True, "perry_cpu": 1}})
+        parity.note(ctx, "a", "compile", ended)
+        self.assertEqual(ctx["times"], {"a": {"compile_cpu": 1}})
+
+    def test_only_passing_cases_that_ran_alone_are_compared_with_node(self):
+        slow = {"perry_cpu": 1.0, "node_cpu": 0.5}
+        times = {"slow": slow, "joined": {**slow, "joined": True}, "failed": slow, "kept": {"perry_cpu": 1.0},
+                 "tiny": {"perry_cpu": 0.09, "node_cpu": 0.06}, "near": {"perry_cpu": 1.1, "node_cpu": 1.0}}
+        results = {**dict.fromkeys(times, "pass"), "failed": "parity_fail"}
+        self.assertEqual(parity.slower_than_node(times, results), [(1.0, 0.5, "slow")])
+
+    def test_a_case_is_named_by_the_median_of_three_more_runs(self):
+        again = {"slow": [9, 2, 1.5], "once": [9, 0.5, 0.5], "breaks": [9, 9, 9], "long": [9, 9, 9]}
+        ctx = {"jobs": 1, "times": {cid: {"compile_wall": 1, "node_wall": 0.5, "perry_wall": 100 if cid == "long"
+                                          else 1} for cid in again}}
+        before = json.dumps(ctx)
+
+        def run_again(own, cid, path, built, keep):
+            own["times"][cid] = {"perry_cpu": again[cid].pop(), "node_cpu": 0.5}
+            return "crash" if cid == "breaks" else "pass", ""
+
+        with mock.patch.object(parity, "precompile", lambda ctx, cid, path: (str(self.root / cid),)), \
+                mock.patch.object(parity, "run_apart", run_again), \
+                parity.ThreadPoolExecutor(1) as pool:
+            found = [(9, 0.5, cid) for cid in again]
+            confirmed, left = parity.confirm_slow(ctx, dict.fromkeys(again), found, 60, pool)
+        self.assertEqual((confirmed, left), ([(2, 0.5, "slow")], [(9, 0.5, "long")]))
+        self.assertEqual(json.dumps(ctx), before, "the report keeps the times of the run itself")
+
+    def test_a_slow_case_is_printed_and_leaves_the_run_green(self):
+        write(self.root / "tests/fixtures/programs/a.ts")
+        row = [(2, 0.5, "a")]
+        with mock.patch.object(parity, "slower_than_node", lambda *_: row), \
+                mock.patch.object(parity, "confirm_slow", lambda *_: (row, [])), \
+                mock.patch.object(parity, "print_slow", wraps=parity.print_slow) as printed:
+            self.assertEqual(self.run_cli()[0], 0)
+        self.assertEqual(printed.call_args_list[0].args[1], row)
+        with mock.patch.object(parity, "confirm_slow", side_effect=OSError("full")):
+            self.assertEqual(self.run_cli()[0], 0)
+
+    def test_a_compile_is_measured_against_files_of_its_size(self):
+        paths = {str(n): write(self.root / f"{n}.ts", "x" * (n + 1) * 10) for n in range(40)}
+        times = {cid: {"compile_cpu": 1.0 if int(cid) < 20 else 8.0} for cid in paths}
+        self.assertEqual(parity.slow_compiles(times, paths), [])
+        times["3"] = {"compile_cpu": 8.0}
+        times["4"] = {"compile_cpu": 8.0, "joined": True}
+        self.assertEqual(parity.slow_compiles(times, paths), [(8.0, 1.0, "3")])
+
+    def test_compare_names_what_became_slower_than_the_other_cases(self):
+        def report(name, scale=1, compile_scale=1, mode="fast", **changed):
+            results = [{"id": f"c{n}", "status": "pass", "perry_cpu": 0.2 * scale, "compile_cpu": 2 * compile_scale}
+                       for n in range(5)]
+            for row in results:
+                row.update(changed.get(row["id"], {}))
+            write(self.root / name, json.dumps({"platform": "linux", "mode": mode, "results": results}))
+            return str(self.root / name)
+
+        def compare(new):
+            out = io.StringIO()
+            with mock.patch("sys.stdout", out), mock.patch("sys.stderr", out):
+                code = parity.main(["compare", old, new], self.root)
+            return code, re.findall(r"  (c\d)$", out.getvalue(), re.M), out.getvalue()
+
+        old = report("old")
+        self.assertEqual(compare(report("same", 3))[:2], (0, []))
+        self.assertEqual(compare(report("new", 1.4, c1={"perry_cpu": 0.9}, c2={"compile_cpu": 9},
+                                        c3={"perry_cpu": 9, "joined": True}))[:2], (0, ["c1", "c2"]))
+        code, named, text = compare(report("cached", 1, 0.5, c2={"compile_cpu": 9}))
+        self.assertEqual((code, named), (0, []))
+        self.assertIn("not compared", text)
+        self.assertEqual(compare(report("other", mode="auto"))[0], 2)
+
+
 class Interrupted(Repo):
     def test_a_stopped_run_leaves_no_process_or_directory(self):
         # The first run fails beside other cases, so the second one is the run alone.
@@ -1194,7 +1565,7 @@ class ReviewFixes(Repo):
                                                 "added": "2026-12-10", "category": "untriaged", "reason": ""}})
         self.assertNotIn(b"\r\n", snap.read_bytes())
         report = self.root / "report.json"
-        parity.write_report(report, "windows", "fast", "v1.0.0", False, {"test_a": "parity_fail"})
+        parity.write_report(report, "windows", {"mode": "fast", "jobs": 1, "load": 0, "times": {}}, "v1.0.0", False, {"test_a": "parity_fail"})
         self.assertNotIn(b"\r\n", report.read_bytes())
         write(self.root / "tests/fixtures/programs/test_utf8.ts", "// perry-out: ✔ ok → done\n")
         (self.root / "tests/parity/expected").mkdir(parents=True, exist_ok=True)

@@ -536,13 +536,15 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, method: &str, args: &[Expr]) -> Result<
             };
             let value = lower_expr(ctx, input)?;
             ctx.block().store_volatile(DOUBLE, &value, &r.fields[0]);
+            crate::expr::array_iteration::check_walk(ctx, &value, Some(*source));
             let counted = matches!(args.get(1), Some(Expr::Bool(true)));
             let mut flags = u32::from(counted) * perry_abi::RECORD_ENTER_COUNTED;
             if r.collection.as_ref().is_some_and(|slots| slots.of_view()) {
                 flags |= perry_abi::RECORD_ENTER_ITERATOR_KIND;
             }
             let flags = flags.to_string();
-            let writable = crate::expr::array_iteration_facts(&ctx.wpfacts).to_string();
+            let writable =
+                crate::expr::array_iteration::walk_facts(&ctx.wpfacts, Some(*source)).to_string();
             let enter = |ctx: &mut FnCtx<'_>| {
                 ctx.block().call(
                     I32,

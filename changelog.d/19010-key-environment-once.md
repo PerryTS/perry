@@ -1,0 +1,1 @@
+- Faster `perry dev` rebuilds: the compiler switches in every object key are read and hashed once per build.

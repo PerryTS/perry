@@ -1,4 +1,5 @@
 // sizes: 500 5000
+// operation: one number written to a DataView and read back, 2000 per unit
 const N = Number(process.argv[2] ?? 1);
 const view = new DataView(new ArrayBuffer(16000));
 let sum = 0;
