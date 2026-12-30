@@ -319,6 +319,27 @@ fn an_unsampled_batch_is_published_by_the_question() {
     assert!(test_debt().0 >= before + (8 << 10));
 }
 
+/// External bytes publish debt between the questions and leave the unsampled
+/// births out. What they leave out stays below one batch however often it
+/// happens, and the births do get charged.
+#[test]
+fn external_debt_does_not_hide_births_without_bound() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    super::super::allocation_pacing::checkpoint();
+    let first = crate::arena::allocation_totals().0;
+    let mut most = 0;
+    for _ in 0..64 {
+        std::hint::black_box(crate::buffer::buffer_alloc(100 << 10));
+        super::super::allocation_pacing::note_allocation(1 << 20, false);
+        super::super::allocation_pacing::due(0, false);
+        let left = super::super::allocation_pacing::test_unpublished();
+        assert!(left < 1 << 20, "{left} bytes are missing from the debt");
+        most = most.max(left);
+    }
+    assert!(crate::arena::allocation_totals().0 - first >= 6 << 20);
+    assert!(most > 0, "no question left a birth out: nothing was tested");
+}
+
 /// Sabotage: a bound that reads no birth leaves out a sample that publishes.
 #[test]
 #[should_panic(expected = "would have published debt")]

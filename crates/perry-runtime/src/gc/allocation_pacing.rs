@@ -452,6 +452,17 @@ pub(super) fn test_debt() -> (usize, usize) {
     ACCOUNT.with(|account| (account.0.get().allocated, account.0.get().large))
 }
 
+/// Bytes charged or born on this thread that `published` does not have, read
+/// without a sample.
+#[cfg(test)]
+pub(super) fn test_unpublished() -> usize {
+    let born = crate::arena::allocation_totals().0;
+    ACCOUNT.with(|account| {
+        let debt = account.0.get();
+        debt.allocated - debt.published + (born - debt.seen_arena)
+    })
+}
+
 /// `(allocated, large, burst, live_after_full, process debt)`, for fixture messages.
 #[cfg(test)]
 pub(super) fn test_debt_view() -> (usize, usize, usize, usize, usize) {
@@ -486,6 +497,12 @@ pub(super) fn checkpoint() {
 /// running count of the bytes it handed out, which is never below the bytes
 /// born: while even that count stays under one batch, neither `published` nor
 /// the process total moves, and the births wait in the count for the next sample.
+///
+/// The bound: after every question, `published` is less than one batch
+/// (`PUBLISH_BYTES`) below all bytes this thread ever charged or gave birth to.
+/// It does not add up. External bytes that publish between two questions leave
+/// the unsampled births out, but they stay in the difference tested here, so
+/// the question that finds a batch of them charges them all.
 #[inline]
 fn sample_would_publish() -> bool {
     let handed_out = if crate::pheap::sabotage_unsampled() {

@@ -374,7 +374,7 @@
           "crates/perry-runtime/src/gc/mod.rs": "3e08e7c6162de0be2b59ee95c04a810889bdcf4f590d5f1161a189b5f52580c6",
           "crates/perry-runtime/src/gc/policy.rs": "da49ed681b07ea38cb72f9f69f433c1e41f2979903424b3f0e4171bbefba2ef8",
           "crates/perry-runtime/src/gc/progress.rs": "86bc0c34efbf65208602437f2a327a2f8355b1de9c14c03897dd57cf44395354",
-          "crates/perry-runtime/src/gc/allocation_pacing.rs": "794a59c6c233cfcefa0316c3b330365ad902695f3543b143be7d6ae633a49651",
+          "crates/perry-runtime/src/gc/allocation_pacing.rs": "4ba68b16edfdaf7c21e15c6d2aa29597b6f1e6ede40f415959fb59052a26ebc7",
           "crates/perry-runtime/src/gc/ephemeron.rs": "dc79262faad8ad0ab3932ee9ba4664ebfe04103ad8d1df367ad2470c4cbde96f",
           "crates/perry-runtime/src/gc/cycle/weak_ephemerons.rs": "3e745077d48847cee3a8ae8cb362408dcf1597b29667ab465ed6f353a631e364",
           "crates/perry-runtime/src/gc/verify_honest.rs": "114284196edefe0a5ff627faa61bb269f4e430b16dc38d6951062abc524b0ddd",
