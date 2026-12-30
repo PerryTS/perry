@@ -194,7 +194,9 @@ impl<'a> Facts<'a> {
                 .and_modify(|b| b.heap &= heap)
                 .or_insert(Binding {
                     name: name.to_string(),
-                    heap,
+                    // Top-level await moved the declarator into a store of the
+                    // module's async body, which the loop below sees.
+                    heap: heap || init.is_none() && module.async_init_function.is_some(),
                     declared,
                 });
         });

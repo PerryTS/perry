@@ -27,6 +27,7 @@ pub(crate) struct ModuleGlobals {
     pub module_global_proven_types: HashMap<u32, perry_hir::types::Type>,
     pub static_field_globals: HashMap<(String, String), String>,
     pub module_global_transfers: HashMap<u32, super::global_transfer::GlobalTransfer>,
+    pub thread_readable_globals: std::collections::HashSet<u32>,
 }
 
 /// A slot that is a thread-local because the program starts Workers.
@@ -194,6 +195,51 @@ fn collect_init_lets<'a>(stmts: &'a [perry_hir::Stmt], out: &mut Vec<&'a perry_h
     }
 }
 
+/// The value of each file-level binding of a module with top-level await that is
+/// stored once. The declarator of such a module is a store in its async body
+/// (`perry_transform::async_module`), so the binding itself has no initializer.
+///
+/// Until that store the binding holds `undefined` or its dead zone: a value here
+/// says what a thread may load, and is no proof of the binding's type.
+fn stored_once(hir: &HirModule) -> HashMap<u32, &perry_hir::Expr> {
+    use perry_hir::Expr;
+    if hir.async_init_function.is_none() {
+        return HashMap::new();
+    }
+    let mut values = HashMap::new();
+    let mut other_writes = std::collections::HashSet::new();
+    perry_hir::tdz_check::for_each_module_expr(hir, &mut |expr| match expr {
+        Expr::LocalSet(id, value) => {
+            if values.insert(*id, value.as_ref()).is_some() {
+                other_writes.insert(*id);
+            }
+        }
+        Expr::Update { id, .. }
+        | Expr::WithSet {
+            fallback: perry_hir::WithSetFallback::Local(id),
+            ..
+        } => {
+            other_writes.insert(*id);
+        }
+        _ => {}
+    });
+    values.retain(|id, _| !other_writes.contains(id));
+    values
+}
+
+/// May a thread load the value of `init`, stored once by a module with top-level
+/// await, out of the binding's slot? A String or BigInt goes through its transfer
+/// plan, which publishes once: only a `const` is stored once in every run.
+fn stored_once_type(
+    init: &perry_hir::Expr,
+    mutable: bool,
+    shared_array_buffer_is_intrinsic: bool,
+) -> Option<perry_hir::types::Type> {
+    use perry_hir::types::Type;
+    module_global_runtime_type(init, shared_array_buffer_is_intrinsic)
+        .filter(|ty| !mutable || !matches!(ty, Type::String | Type::BigInt))
+}
+
 /// The file-level variables that the closure given to a perry/thread primitive
 /// may not read (`lower_call::hazardous_module_global_ids`), for the driver,
 /// which can name the source line.
@@ -201,14 +247,22 @@ pub fn thread_refused_variables(hir: &HirModule) -> std::collections::HashSet<u3
     let mut lets = Vec::new();
     collect_init_lets(&hir.init, &mut lets);
     let reassigned = crate::collectors::reassigned_locals_in_module(hir);
+    let stored_once = stored_once(hir);
     let mut allowed = HashMap::new();
     for stmt in lets {
-        if let perry_hir::Stmt::Let { id, init, .. } = stmt {
-            let plain = !reassigned.contains(id)
-                && init
-                    .as_ref()
-                    .and_then(|init| module_global_runtime_type(init, true))
-                    .is_some_and(|ty| crate::lower_call::is_thread_transferable_global_type(&ty));
+        if let perry_hir::Stmt::Let {
+            id, init, mutable, ..
+        } = stmt
+        {
+            let ty = match init {
+                Some(init) if !reassigned.contains(id) => module_global_runtime_type(init, true),
+                None => stored_once
+                    .get(id)
+                    .and_then(|init| stored_once_type(init, *mutable, true)),
+                Some(_) => None,
+            };
+            let plain =
+                ty.is_some_and(|ty| crate::lower_call::is_thread_transferable_global_type(&ty));
             allowed
                 .entry(*id)
                 .and_modify(|allowed| *allowed = false)
@@ -520,6 +574,8 @@ pub(crate) fn emit_module_globals(
         counts
     });
     let reassigned = crate::collectors::reassigned_locals_in_module(hir);
+    let stored_once = stored_once(hir);
+    let mut thread_readable_globals = std::collections::HashSet::new();
     let append_exports = crate::collectors::exported_append_targets(hir);
     #[cfg(test)]
     let admit_reassigned =
@@ -535,7 +591,12 @@ pub(crate) fn emit_module_globals(
         cjs_property_exports.values().map(|(id, _)| *id).collect();
     for s in init_lets {
         if let perry_hir::Stmt::Let {
-            id, name, ty, init, ..
+            id,
+            name,
+            ty,
+            init,
+            mutable,
+            ..
         } = s
         {
             // Always record the declared type for module-level lets
@@ -551,6 +612,19 @@ pub(crate) fn emit_module_globals(
                 .and_then(|init| module_global_runtime_type(init, shared_array_buffer_is_intrinsic))
             {
                 module_global_proven_types.insert(*id, proven);
+            }
+            let stored = stored_once
+                .get(id)
+                .filter(|_| init.is_none() && let_counts.get(id) == Some(&1));
+            let stored_type = stored.and_then(|init| {
+                stored_once_type(init, *mutable, shared_array_buffer_is_intrinsic)
+            });
+            if module_global_proven_types
+                .get(id)
+                .or(stored_type.as_ref())
+                .is_some_and(crate::lower_call::is_thread_transferable_global_type)
+            {
+                thread_readable_globals.insert(*id);
             }
             if hir.async_init_function.is_some()
                 || outlined_entry_globals.contains(id)
@@ -604,21 +678,22 @@ pub(crate) fn emit_module_globals(
                 module_globals.insert(*id, global_name.clone());
 
                 // Immutable-leaf transfer (perry/thread): exactly one
-                // initializer, no later write anywhere in the module (the same
+                // initializer (or the one store of a `const` that top-level
+                // await moved into the async body), no later write anywhere in the module (the same
                 // facts that gate `module_global_proven_types`), the ordinary
                 // `undefined` initial value, and an initializer that can
                 // structurally produce a String/BigInt.
                 let transfer = (thread_transfer
                     && let_counts.get(id) == Some(&1)
-                    && !reassigned.contains(id)
+                    && (!reassigned.contains(id) || stored.is_some() && !mutable)
                     && !compile_time_constants.contains_key(id)
                     && !tdz_seeded.contains(id)
                     && !cjs_live_ids.contains(id)
                     && !hir.classic_for_lexical_bindings.contains(id)
-                    && init.as_ref().is_some_and(|init| {
+                    && init.as_ref().or(stored.copied()).is_some_and(|init| {
                         super::global_transfer::may_hold_leaf(
                             init,
-                            module_global_proven_types.get(id),
+                            module_global_proven_types.get(id).or(stored_type.as_ref()),
                         )
                     }))
                 .then(|| {
@@ -630,9 +705,7 @@ pub(crate) fn emit_module_globals(
                 });
                 // A transferred leaf never comes out of the slot itself; what
                 // does is another heap kind.
-                let free = module_global_proven_types
-                    .get(id)
-                    .is_some_and(crate::lower_call::is_thread_transferable_global_type);
+                let free = thread_readable_globals.contains(id);
                 llmod.guard_slot(
                     &global_name,
                     &format!("file-level variable '{name}'"),
@@ -920,6 +993,7 @@ pub(crate) fn emit_module_globals(
         module_global_proven_types,
         static_field_globals,
         module_global_transfers,
+        thread_readable_globals,
     }
 }
 

@@ -380,6 +380,42 @@ run(async () => (await spawn(() => all())) + ' ' + (await spawn(() => any(all, 1
     );
 }
 
+/// The body of a file with a top-level await is a function that stores into
+/// the file's variables; their one initialization counts as such.
+#[test]
+fn variables_of_a_file_with_a_top_level_await() {
+    runs(
+        "await null;
+const N = 4, S = 'a ' + 'string', B = 12345678901234567890n;
+let later = 1; later = 5;
+const sab = new SharedArrayBuffer(4);
+function all() { return [N, S, B, later].join('|'); }
+await null;
+const late = 'late ' + 'string';
+await spawn(() => Atomics.add(new Int32Array(sab), 0, 3));
+run(async () => (await spawn(() => all() + late)) + ' ' + (await spawn(() => any(all, 1)())), () => new Int32Array(sab)[0]);",
+        None,
+        &[
+            "resolved 4|a string|12345678901234567890|5late string 4|a string|12345678901234567890|5",
+            "main 3",
+        ],
+    );
+    refused(
+        "await null;
+const list: any[] = [];
+await spawn(() => list.push(1));",
+        None,
+        &["`list`"],
+    );
+    runs(
+        "await null;
+const list: any[] = []; function add() { list.push({ w: 1 }); return list.length; }
+run(() => spawn(() => any(add, 1)()), () => list);",
+        None,
+        &["rejected true", "'list'", "main []"],
+    );
+}
+
 // ── A program that also starts Workers ───────────────────────────────────────
 
 /// There every agent has its own file-level variables, and a thread runs no

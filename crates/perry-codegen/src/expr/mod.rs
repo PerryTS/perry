@@ -566,6 +566,8 @@ pub(crate) struct FnCtx<'a> {
     /// such a binding goes through `codegen::global_transfer::emit_read`.
     pub module_global_transfers:
         &'a std::collections::HashMap<u32, crate::codegen::global_transfer::GlobalTransfer>,
+    /// `CrossModuleCtx::thread_readable_globals`.
+    pub thread_readable_globals: &'a std::collections::HashSet<u32>,
     /// Bindings assigned after declaration anywhere in this region.
     ///
     /// A TypeScript annotation describes the source-level contract, but an

@@ -1206,13 +1206,17 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// `scope_env::defaulted_params` of this module.
     pub defaulted_params: std::collections::HashSet<u32>,
     /// Module-global runtime kinds proven directly from their initializer and
-    /// invalidated by any module-wide write. Used by the worker-thread safety
-    /// check; declared module types are intentionally excluded (#7846).
+    /// invalidated by any module-wide write; declared module types are
+    /// intentionally excluded (#7846).
     pub module_global_proven_types: std::collections::HashMap<u32, perry_hir::types::Type>,
     /// Immutable String/BigInt candidates read through per-agent replicas
     /// (`codegen/global_transfer.rs`). Empty unless perry/thread agents exist.
     pub module_global_transfers:
         std::collections::HashMap<u32, super::global_transfer::GlobalTransfer>,
+    /// Module globals that a closure given to a perry/thread primitive may read
+    /// in place: every value they are given is an immediate, a leaf with a
+    /// transfer plan or a SharedArrayBuffer.
+    pub thread_readable_globals: std::collections::HashSet<u32>,
     /// FuncIds of locally-defined plain functions whose body reads the
     /// dynamic `this` binding (directly or via a this-capturing arrow).
     /// Bare `f()` call sites to these must reset the runtime IMPLICIT_THIS

@@ -368,7 +368,7 @@ pub(crate) fn lower_native_method_call(
                         } else {
                             let hazardous_ids = hazardous_module_global_ids(
                                 ctx.module_globals,
-                                ctx.module_global_proven_types,
+                                ctx.thread_readable_globals,
                             );
                             find_thread_hazard_in_body(
                                 body,

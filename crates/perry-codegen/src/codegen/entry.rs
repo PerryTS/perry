@@ -1234,6 +1234,7 @@ pub(super) fn compile_module_entry(
             guarded_discriminant_aliases: HashMap::new(),
             module_global_proven_types: &cross_module.module_global_proven_types,
             module_global_transfers: &cross_module.module_global_transfers,
+            thread_readable_globals: &cross_module.thread_readable_globals,
             reassigned_locals: crate::collectors::reassigned_locals_and_globals(
                 main_init,
                 cross_module

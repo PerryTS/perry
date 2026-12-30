@@ -838,7 +838,11 @@ fn lower_stmt_inner(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
             }
             // Object model step 1: a family prototype's birth.
             crate::layout_desc::create_families::lower_binding(ctx, *id)?;
-            crate::codegen::global_transfer::emit_publish(ctx, *id);
+            // Without an initializer the value comes with a later store
+            // (`bind_lowered_value_to_local`), and a plan publishes once.
+            if init.is_some() {
+                crate::codegen::global_transfer::emit_publish(ctx, *id);
+            }
             if ctx.suffix_cursor_locals.contains(id) {
                 crate::expr::suffix_cursor::initialize(ctx, *id);
             }
