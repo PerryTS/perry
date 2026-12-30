@@ -42,6 +42,7 @@ mod dead_owner_side_tables;
 mod debt_pacer;
 mod dirty_scan_custody;
 mod env_knob_parse;
+mod env_reads;
 mod error_own_props;
 mod evacuation;
 mod exact_edge;

@@ -3281,6 +3281,7 @@ js_process_listeners	ptr	i64
 js_process_load_env_file	void	f64
 js_process_memory_usage	f64	
 js_process_next_tick	void	i64,ptr
+js_process_note_foreign_code	void	
 js_process_off	f64	i64,i64
 js_process_on	f64	i64,i64
 js_process_once	f64	i64,i64

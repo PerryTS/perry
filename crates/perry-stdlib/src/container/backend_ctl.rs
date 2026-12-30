@@ -269,7 +269,7 @@ pub(crate) unsafe extern "C" fn js_container_setBackend(
             // Set the env var so detect_backend() honors it on next call,
             // then trigger detection now to return success/failure to the
             // caller synchronously.
-            std::env::set_var("PERRY_CONTAINER_BACKEND", &name);
+            perry_runtime::agent_state::env::std_set_var("PERRY_CONTAINER_BACKEND", &name);
             match get_global_backend().await {
                 Ok(b) => Ok(b.backend_name().to_string()),
                 Err(e) => Err(format!("backend probe failed: {}", e)),
@@ -364,7 +364,7 @@ pub(crate) unsafe extern "C" fn js_container_setBackends(
             // env-var path was extended to handle comma-separated lists
             // exactly for this — single-name backwards-compat preserved.)
             let joined = names.join(",");
-            std::env::set_var("PERRY_CONTAINER_BACKEND", &joined);
+            perry_runtime::agent_state::env::std_set_var("PERRY_CONTAINER_BACKEND", &joined);
 
             match get_global_backend().await {
                 Ok(b) => Ok(b.backend_name().to_string()),
