@@ -248,8 +248,15 @@ pub(crate) fn cmark_external_bytes() -> usize {
 /// R-CYCLE-BAND: is it time to start a marking cycle, so that it ends within
 /// the band an old reclaim is due at?
 pub(super) fn cycle_start_due(old_in_use: usize, baseline: usize) -> bool {
+    cycle_start_due_with(old_in_use, 0, baseline)
+}
+
+/// [`cycle_start_due`] before a young collection that is `expected` to promote so
+/// many bytes.
+fn cycle_start_due_with(old_in_use: usize, expected: usize, baseline: usize) -> bool {
     let due = crate::pheap::cmark::start_due(
-        old_in_use.saturating_sub(baseline),
+        old_in_use.saturating_add(expected).saturating_sub(baseline),
+        expected,
         old_reclaim_open_bytes(baseline),
     );
     if due {
@@ -259,25 +266,29 @@ pub(super) fn cycle_start_due(old_in_use: usize, baseline: usize) -> bool {
 }
 
 /// R-START-AHEAD: can the young collection that is about to run make a cycle due?
-/// It promotes at most the survivors of the last one. Asked after it, the start
-/// would take a second young collection over an empty window, which traces every
-/// survivor again.
+/// What it promotes is what R-ONE-TRACE expects ([`survivors_make_full_due`]), so
+/// the cycle starts in the place where the full would run with the marker off. Asked
+/// after it, the start would take a second young collection over an empty window,
+/// which traces every survivor again.
 pub(in crate::gc) fn promotions_make_start_due() -> bool {
     if crate::pheap::cmark::sabotaged(crate::pheap::cmark::SAB_NOSTARTAHEAD) {
         return false;
     }
-    let reading = || old_reclaim_in_use_bytes().saturating_add(crate::pheap::survivor_bytes());
+    let expected = crate::pheap::expected_old_bytes().unwrap_or_else(crate::pheap::survivor_bytes);
     let baseline = || GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(TriggerInput::get);
     // The last cycle's sweep is finished here, where the start would finish it
     // after a second young collection, and before the new cycle is priced.
     if crate::pheap::sweep::pending() {
-        let grown = reading().saturating_sub(baseline());
-        if !crate::pheap::cmark::start_due(grown, old_reclaim_open_bytes(baseline())) {
+        let grown = old_reclaim_in_use_bytes()
+            .saturating_add(expected)
+            .saturating_sub(baseline());
+        let band = old_reclaim_open_bytes(baseline());
+        if !crate::pheap::cmark::start_due(grown, expected, band) {
             return false;
         }
         super::super::pheap_cycle::finish_pending_sweep();
     }
-    cycle_start_due(reading(), baseline())
+    cycle_start_due_with(old_reclaim_in_use_bytes(), expected, baseline())
 }
 
 /// cmark: the band a cycle that starts now is measured in: that of the bytes it

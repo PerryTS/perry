@@ -72,6 +72,8 @@ fn noyoungholders_leaves_a_weak_word_onto_a_swept_cell() {
     bites("noyoungholders", cmark::SAB_NOYOUNGHOLDERS, |sab| {
         let _fixture = fixture();
         let target = old_bits();
+        // Born in the cycle: the start makes old whatever it reaches.
+        start(sab);
         let map = crate::weakref::js_weakmap_new();
         js_shadow_slot_set(A, ptr_bits(map as usize));
         crate::weakref::js_weakmap_set(
@@ -81,7 +83,6 @@ fn noyoungholders_leaves_a_weak_word_onto_a_swept_cell() {
         );
         // SAFETY: a live WeakMap that was written to.
         let table = unsafe { crate::weakref::storage::owned_storage(map) };
-        start(sab);
         end();
         assert!(!is_old(ptr_bits(table as usize)), "the holder is young");
         swept();

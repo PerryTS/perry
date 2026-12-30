@@ -479,6 +479,36 @@ pub(super) fn close_window() -> usize {
     handed_out
 }
 
+/// R-START-KEEPS, for the young collection that starts a marking cycle: every
+/// cell born before it gets the age of a survivor, so each one it reaches is old
+/// after it, as after the full the cycle stands for. The young cells are then
+/// traced once by the cycle, not here and by the next young collection again,
+/// and born marked for the marker, which is left with the cells old before.
+/// Work: the pages the window touched. The runs are closed, so `born` names the
+/// births; it is cut to those that are not old already, for the readings of
+/// [`finish_young`].
+pub(super) fn age_window(h: &mut Heap) {
+    for &run in &h.young_large {
+        unsafe { *run_state(run) |= L_AGE };
+    }
+    for s in h.regions.iter().filter(|s| s.n == 1) {
+        let r = Region(s.base);
+        for rw in 0..PAGES / 64 {
+            let mut touched = unsafe { *r.word(TOUCHED, rw) };
+            while touched != 0 {
+                let pg = Page(r.page_addr(rw * 64 + touched.trailing_zeros() as usize));
+                touched &= touched - 1;
+                for w in 0..pg.geom().bw as usize {
+                    unsafe {
+                        *pg.born(w) &= !(*pg.mark(w) & *pg.age(w));
+                        *pg.age(w) |= *pg.born(w);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Start a young collection: close the open runs.
 pub fn begin_young() {
     assert!(
@@ -578,6 +608,8 @@ pub fn finish_young() {
         super::poison::check_zombies();
     }
     let (mut new_live_bytes, mut new_live_cells) = (0usize, 0usize);
+    // R-START-KEEPS: the reached births that this collection made old.
+    let (keeps, mut kept) = (h.cm.keeps, Reached::default());
     let (mut pages_passed, mut pages_freed, mut large_new_bytes) = (0usize, 0usize, 0usize);
     for run in std::mem::take(&mut h.young_large) {
         let sp = run_state(run);
@@ -587,6 +619,10 @@ pub fn finish_young() {
             h.free_run(run, run_pages(run));
         } else if s & L_AGE != 0 {
             unsafe { *sp = (s & (L_FINALIZE | L_PINNED | super::large::L_FMARK)) | L_MARK | L_AGE };
+            if keeps && s & super::large::L_BORN != 0 {
+                kept.bytes += run_pages(run) * PAGE;
+                kept.cells += 1;
+            }
         } else {
             unsafe { *sp = (s & (L_FINALIZE | L_PINNED | super::large::L_FMARK)) | L_AGE };
             h.young_large.push(run);
@@ -617,9 +653,13 @@ pub fn finish_young() {
                 if h.poison {
                     super::poison::small_page(pg);
                 }
-                let cells_before = new_live_cells;
+                let (cells_before, kept_before) = (new_live_cells, kept.cells);
                 for w in 0..pg.geom().bw as usize {
                     unsafe {
+                        if keeps {
+                            let born = *pg.born(w) & *pg.mark(w) & *pg.age(w);
+                            kept.cells += born.count_ones() as usize;
+                        }
                         if *pg.born(w) != 0 {
                             *pg.born(w) = 0;
                         }
@@ -640,6 +680,7 @@ pub fn finish_young() {
                     }
                 }
                 new_live_bytes += (new_live_cells - cells_before) * pg.cell_words() * 8;
+                kept.bytes += (kept.cells - kept_before) * pg.cell_words() * 8;
                 if occupied == 0 {
                     if pg.flags() & F_QUEUED != 0 {
                         stale |= 1 << pg.state_id();
@@ -663,10 +704,13 @@ pub fn finish_young() {
     h.outcome.new_live_bytes = new_live_bytes;
     h.outcome.new_live_cells = new_live_cells;
     // R-YOUNG-TRACE: the reading of the window that just ended, and the one before it.
-    h.young_reads = [new_live_cells, h.young_reads[0]];
-    h.note_window_share(h.outcome.allocated_bytes, new_live_bytes);
+    // A collection that keeps its births reads them as a full does: they are in the
+    // window's share, and how many survivors stay again is not to be told from them.
+    h.young_reads = [new_live_cells + kept.cells, h.young_reads[0]];
+    h.note_window_share(h.outcome.allocated_bytes, new_live_bytes + kept.bytes);
     h.outcome.promoted_bytes = h.old_bytes.saturating_sub(h.old_at_begin);
-    if h.outcome.entry_survivor_bytes != 0 {
+    h.cm.promoted = h.cm.promoted.saturating_add(h.outcome.promoted_bytes);
+    if h.outcome.entry_survivor_bytes != 0 && !keeps {
         let again = h.outcome.promoted_bytes as f64 / h.outcome.entry_survivor_bytes as f64;
         h.stay_again = [Some(again.min(1.0)), h.stay_again[0]];
     }

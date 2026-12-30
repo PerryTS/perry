@@ -159,7 +159,7 @@ fn nostartahead_takes_a_second_young_collection() {
         // The largest growth that is not due yet: the survivors make it due.
         let old = policy::cmark_old_bytes();
         let due =
-            |grown: usize| cmark::start_due(grown, policy::old_reclaim_open_bytes(old - grown));
+            |grown: usize| cmark::start_due(grown, 0, policy::old_reclaim_open_bytes(old - grown));
         let (mut low, mut high) = (0, old);
         while high - low > 1 {
             let middle = (low + high) / 2;
@@ -195,6 +195,24 @@ fn large_old(bytes: usize, keep: bool) {
         let root = (js_shadow_slot_get(KEEP) & POINTER_MASK) as *mut crate::ObjectHeader;
         crate::object::js_object_set_field(root, 0, crate::JSValue::from_bits(next));
     }
+}
+
+/// Bytes that a young collection promotes are no growth that goes on during the
+/// marking: they start no cycle before the full would be due. Births are.
+#[test]
+fn leadall_starts_a_cycle_ahead_of_the_full() {
+    let on_time = |sab: u32| {
+        let _guards = fixture();
+        cmark::configure(true, 0, sab);
+        large_old(4 << 20, true);
+        let grown = policy::cmark_old_bytes();
+        assert!(cmark::start_due(grown, 0, grown + 1), "births lead");
+        let on_time = !cmark::start_due(grown, grown, grown + 1);
+        cmark::configure(false, 0, 0);
+        on_time
+    };
+    assert!(on_time(0), "promotions start it where the full is due");
+    assert!(!on_time(cmark::SAB_LEADALL), "the word changes nothing");
 }
 
 /// R-PACE-ROOM: a third of the band is handed out and all is marked, however many

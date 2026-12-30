@@ -60,14 +60,18 @@ pub const SAB_DEADNAMES: u32 = 1 << 25;
 pub const SAB_OLDROWNOTE: u32 = 1 << 26;
 /// `nostartahead`: the start is asked for after the young collection only.
 pub const SAB_NOSTARTAHEAD: u32 = 1 << 28;
+/// `startages`: the start keeps the ages, so its new survivors stay young.
+pub const SAB_STARTAGES: u32 = 1 << 27;
 /// `fullroom`: a cycle takes as many births as there are old bytes.
 pub const SAB_FULLROOM: u32 = 1 << 29;
 /// `nobirthsweep`: a large birth takes new pages beside the unswept ones.
 pub const SAB_NOBIRTHSWEEP: u32 = 1 << 30;
+/// `leadall`: promoted bytes count as growth that goes on during the marking.
+pub const SAB_LEADALL: u32 = 1 << 31;
 
 /// The marker's `PHEAP_SABOTAGE` words. `scan::SABOTAGE_WORDS` lists them too:
 /// a word that is not there ends the process.
-pub const WORDS: [(&str, u32); 31] = [
+pub const WORDS: [(&str, u32); 33] = [
     ("nostart", SAB_NOSTART),
     ("noyoungsnap", SAB_NOYOUNGSNAP),
     ("nobornmark", SAB_NOBORNMARK),
@@ -97,6 +101,8 @@ pub const WORDS: [(&str, u32); 31] = [
     ("deadnames", SAB_DEADNAMES),
     ("oldrownote", SAB_OLDROWNOTE),
     ("nostartahead", SAB_NOSTARTAHEAD),
+    ("startages", SAB_STARTAGES),
     ("fullroom", SAB_FULLROOM),
     ("nobirthsweep", SAB_NOBIRTHSWEEP),
+    ("leadall", SAB_LEADALL),
 ];

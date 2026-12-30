@@ -155,6 +155,26 @@ fn nopromoslots_loses_the_old_child_of_a_promoted_cell() {
     });
 }
 
+/// R-START-KEEPS: a cell born before the start is old after it, as after the full
+/// the cycle stands for: no later young collection traces it again. The old child
+/// that only it names is given by the start; its window is read as a full reads it.
+#[test]
+fn startages_leaves_the_new_survivors_to_the_next_young_collection() {
+    bites("startages", cmark::SAB_STARTAGES, |sab| {
+        let _fixture = fixture();
+        let child = old_bits();
+        let new = ptr_bits(crate::object::js_object_alloc(0, 1) as usize);
+        js_shadow_slot_set(A, new);
+        store(A, child);
+        start(0, sab);
+        assert!(alive(new) && crate::pheap::young_reads()[0] != 0);
+        let kept = is_old(new) && crate::pheap::survivor_bytes() == 0;
+        end();
+        assert!(alive(new) && alive(child));
+        kept
+    });
+}
+
 /// A large cell born in the cycle and promoted there, named by an old object
 /// the marker has scanned already: only its promotion marks it.
 #[test]

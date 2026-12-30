@@ -287,6 +287,12 @@ pub(super) struct Cm {
     pub phase: Phase,
     /// The starting young collection is tracing.
     pub starting: bool,
+    /// R-START-KEEPS: that collection makes every cell it reaches old
+    /// (`pass::age_window`).
+    pub keeps: bool,
+    /// Bytes promoted by young collections since the growth past the baseline
+    /// began (`out_base`).
+    pub promoted: usize,
     /// THE CLOSING STEP is running: the young collection at the cycle's end
     /// feeds the marker as the starting one did (`starting` is set with it).
     pub closing: bool,
@@ -340,7 +346,7 @@ pub(super) struct Cm {
     out_base: usize,
     /// What a cycle that ended says of its births ([`take_growth`]).
     growth: Option<(usize, usize)>,
-    /// At t0: that reading, and the old bytes of the page heap.
+    /// At t0: the bytes of the page heap that were old before.
     t0_old_bytes: usize,
     /// `PHEAP_CMARK_LOG`: the longest slice of the cycle.
     slice_max_us: u64,
@@ -412,6 +418,8 @@ impl Cm {
         inbox: Inbox::NEW,
         phase: Phase::Idle,
         starting: false,
+        keeps: false,
+        promoted: 0,
         closing: false,
         closing_pushed: 0,
         closing_cells: 0,
@@ -562,6 +570,7 @@ enum Target {
 /// reservation's descriptor of its region, as in the exact trace, the region's
 /// kind byte and the page's class byte. `strict`: only a cell start. What was
 /// mapped since t0 holds young cells and cells born marked: none is pushed.
+#[inline(always)]
 fn target(cm: &Cm, header: usize, strict: bool) -> Option<Target> {
     let base = cm.probe.paged_base(header)?;
     let large = |run: usize| {
@@ -601,11 +610,17 @@ fn target(cm: &Cm, header: usize, strict: bool) -> Option<Target> {
 
 /// M2, second half, and the mark: an OLD cell without `fmark` gets it and is
 /// pushed. Young and free slots are skipped.
+///
+/// Most words name a cell that has it: that test comes first, and is a plain read.
+#[inline(always)]
 fn shade(cm: &mut Cm, t: Target) -> bool {
     let validate = cm.sab & SAB_NOVALIDATE == 0;
     match t {
         Target::Small(pg, g, i) => {
             let (w, b) = (i >> 6, 1u64 << (i & 63));
+            if row(pg, g, 3, w).load(Relaxed) & b != 0 {
+                return false;
+            }
             if validate && row(pg, g, 0, w).load(Relaxed) & row(pg, g, 1, w).load(Relaxed) & b == 0
             {
                 return false;
@@ -619,6 +634,9 @@ fn shade(cm: &mut Cm, t: Target) -> bool {
         }
         Target::Large(run) => {
             let s = lstate(run).load(Relaxed);
+            if s & L_FMARK != 0 {
+                return false;
+            }
             if validate && (s & L_MARK == 0 || s & L_AGE == 0) {
                 return false;
             }
@@ -635,8 +653,13 @@ fn shade(cm: &mut Cm, t: Target) -> bool {
 
 /// A word read from a cell or taken from the log: followed only if it names
 /// the start of an old cell (the reference form is `header + GC_HEADER_SIZE`).
-#[inline]
+#[inline(never)]
 fn visit_word(cm: &mut Cm, word: u64) {
+    visit_word_in(cm, word);
+}
+/// [`visit_word`] expanded in the marker's word loop.
+#[inline(always)]
+fn visit_word_in(cm: &mut Cm, word: u64) {
     if cm.ids_on && crate::gc::is_provider_word(word) {
         push_id(cm, word);
         return;
@@ -781,6 +804,7 @@ fn extent(cm: &mut Cm, header: usize) -> usize {
     end
 }
 /// `(end, the run header claimed more than its mapping)`.
+#[inline(always)]
 fn cell_end(cm: &Cm, header: usize) -> (usize, bool) {
     if cm.probe.paged_base(header).is_none() {
         // The marker's stack holds page cells and rows of the malloc registry.
@@ -849,7 +873,7 @@ pub(super) fn step(cm: &mut Cm, mut budget: usize) -> bool {
         for at in (from..to).step_by(8) {
             let w = load_word(at);
             if may_name(w) || cm.ids_on {
-                visit_word(cm, w);
+                visit_word_in(cm, w);
             }
         }
         if cm.cur != cm.cur_end {
@@ -1030,9 +1054,11 @@ pub fn take_growth() -> (usize, usize) {
     if h.cm.sab & SAB_NOGROWTH != 0 {
         growth = growth.map(|_| (0, 0));
     }
+    // What was promoted since t0 is in the growth of the next cycle.
     h.cm.out_base = if growth.is_some() {
         h.cm.out_t0
     } else {
+        h.cm.promoted = 0;
         handed_out(h)
     };
     growth.unwrap_or((0, 0))
@@ -1053,9 +1079,11 @@ fn cycle_room(old: usize, band: usize) -> usize {
     old.min(band / 3).max(1)
 }
 
-/// What the reading grows by until a cycle started now is marked: it has grown by
-/// `grown` since the baseline, while `out` bytes were handed out, so by
-/// `room * grown / out`.
+/// What the reading grows by until a cycle started now is marked. Since the
+/// baseline `grown` bytes entered it by births (old cells, external bytes), while
+/// `out` bytes were handed out, so it is `room * grown / out`. Promoted bytes are
+/// no part of it: they enter in a young collection, and the one that starts the
+/// cycle has just emptied the window.
 fn meanwhile(h: &Heap, grown: usize) -> usize {
     let out = handed_out(h).saturating_sub(h.cm.out_base).max(1);
     (cycle_room(h.old_bytes, crate::gc::cmark_band()) as u128 * grown as u128 / out as u128)
@@ -1067,12 +1095,22 @@ fn meanwhile(h: &Heap, grown: usize) -> usize {
 /// many bytes can jump over that point, so the question is asked before it runs
 /// (`gc::policy::promotions_make_start_due`). A cycle that is due still waits for
 /// the sweep of the last one ([`request_start`]); the caller sees to that.
-pub fn start_due(grown: usize, band: usize) -> bool {
+///
+/// `expected`: the part of `grown` that the young collection about to run is yet to
+/// promote. Without births into the reading the cycle starts where the full it
+/// stands for would run, so there are as many cycles as fulls.
+pub fn start_due(grown: usize, expected: usize, band: usize) -> bool {
     if !on() || grown == 0 {
         return false;
     }
     let h = heap();
-    h.cm.phase == Phase::Idle && grown.saturating_add(meanwhile(h, grown)) >= band
+    let promoted = if h.cm.sab & SAB_LEADALL != 0 {
+        0
+    } else {
+        h.cm.promoted.saturating_add(expected)
+    };
+    let births = grown.saturating_sub(promoted);
+    h.cm.phase == Phase::Idle && grown.saturating_add(meanwhile(h, births)) >= band
 }
 
 /// A cycle is open and owes the reclaim of the old bytes, however far they grow:
@@ -1155,6 +1193,10 @@ pub(super) fn at_begin_young(h: &mut Heap) {
     h.cm.starting = true;
     h.cm.live = true;
     STARTING.fetch_add(1, Relaxed);
+    h.cm.keeps = h.cm.sab & SAB_STARTAGES == 0;
+    if h.cm.keeps {
+        super::pass::age_window(h);
+    }
 }
 
 /// `finish_young`: t0. The program resumes with the log open.
@@ -1171,12 +1213,14 @@ pub(super) fn at_finish_young(h: &mut Heap) {
     h.cm.pushed_at_start = h.cm.stack.len() as u64;
     h.cm.late_left = h.cm.late;
     h.cm.phase = Phase::Marking;
-    h.cm.t0_old_bytes = h.old_bytes;
-    h.cm.room = cycle_room(h.old_bytes, crate::gc::cmark_band());
+    h.cm.keeps = false;
+    // What the marker has to scan: the cells this collection made old are marked.
+    h.cm.t0_old_bytes = h.old_bytes - h.outcome.promoted_bytes.min(h.old_bytes);
+    h.cm.room = cycle_room(h.cm.t0_old_bytes, crate::gc::cmark_band());
     if h.cm.sab & SAB_FULLROOM != 0 {
-        h.cm.room = h.old_bytes.max(1);
+        h.cm.room = h.cm.t0_old_bytes.max(1);
     }
-    h.cm.old_born = 0;
+    (h.cm.old_born, h.cm.promoted) = (0, 0);
     h.cm.ext_t0 = crate::gc::cmark_external_bytes();
     h.cm.out_t0 = handed_out(h);
     h.cm.slice_max_us = 0;
