@@ -1,6 +1,4 @@
 use super::*;
-use crate::object::shapes::LaneFacts;
-use crate::object::shapes::LayoutFacts;
 
 /// Image run: the shape state at one point, for the exact begin-to-cut accounting
 /// (`snap_image_shape_delta`): every present record's identity and state bytes in id
