@@ -96,13 +96,13 @@ fn case_first_order(left: &str, right: &str, case_first: &str) -> Ordering {
 
 /// The CLDR collation algorithm (ICU4X: UCA root plus the locale tailorings),
 /// configured as V8 configures ICU for ECMA-402. Filled by the
-/// `string-collation` install, which the compiler selects for a program that
+/// `intl-collation` install, which the compiler selects for a program that
 /// names `localeCompare` or `Collator`; the data is about 1 MB.
 static COLLATE: Hook<fn(i32, &[u8], &[u8]) -> Ordering> = Hook::empty();
 
 /// Order two WTF-8 payloads by the packed configuration `id`
 /// ([`super::config::pack`]), 0 being the default collator. `None` without
-/// the `string-collation` install.
+/// the `intl-collation` install.
 #[inline]
 pub(crate) fn collate(id: i32, left: &[u8], right: &[u8]) -> Option<Ordering> {
     COLLATE.get().map(|f| f(id, left, right))
@@ -114,7 +114,7 @@ pub(super) fn with_tables(options: &CollatorCompareOptions, left: &[u8], right: 
     icu::with_tables(options, left, right)
 }
 
-/// The `string-collation` install.
+/// The `intl-collation` install.
 #[cfg(feature = "intl-collation")]
 pub(crate) fn install_collation() {
     COLLATE.set(icu::collate);
@@ -346,7 +346,7 @@ mod icu {
     }
 }
 
-/// The order without the `string-collation` install: letters by their base
+/// The order without the `intl-collation` install: letters by their base
 /// letter, then accents, then case. No rules of any language.
 pub(super) fn approximate_order(
     options: &CollatorCompareOptions,

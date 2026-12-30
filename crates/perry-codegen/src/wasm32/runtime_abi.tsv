@@ -3735,6 +3735,7 @@ js_runtime_install_global_url	void
 js_runtime_install_global_webcrypto	void	
 js_runtime_install_global_webfetch	void	
 js_runtime_install_global_websocket	void	
+js_runtime_install_intl_collation	void	
 js_runtime_install_intl_datetime	void	
 js_runtime_install_intl_display_names	void	
 js_runtime_install_intl_locale	void	
@@ -3761,7 +3762,6 @@ js_runtime_install_promise_api	void
 js_runtime_install_proxy	void	
 js_runtime_install_regex_engine	void	
 js_runtime_install_regex_unicode	void	
-js_runtime_install_string_collation	void	
 js_runtime_install_string_dispatch	void	
 js_runtime_install_string_normalize	void	
 js_runtime_install_temporal	void	

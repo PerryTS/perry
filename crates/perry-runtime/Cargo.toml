@@ -254,7 +254,7 @@ url-engine = ["dep:url", "dep:idna"]
 intl-namespace = ["dep:icu_decimal", "dep:icu_provider"]
 # The CLDR sorting rules of every language, for `localeCompare` and
 # `Intl.Collator`, reached only through the slot
-# `js_runtime_install_string_collation` fills. The compiler installs it on any
+# `js_runtime_install_intl_collation` fills. The compiler installs it on any
 # use of the two names, so other programs link none of it.
 intl-collation = ["dep:perry-intl-data", "perry-intl-data/collation", "dep:icu_provider", "dep:icu_collator", "dep:icu_normalizer"]
 # The CLDR and ICU4X name tables `Intl.DisplayNames.prototype.of` reads,
