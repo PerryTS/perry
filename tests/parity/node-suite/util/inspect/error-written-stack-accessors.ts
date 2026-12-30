@@ -93,7 +93,7 @@ for (const make of [() => new Error("old") as any, () => new Failure("old") as a
   hooked.stack = { child: { [inspect.custom]: thrower } };
   const parent: any[] = [hooked];
   parent.push(parent);
-  console.log(parent);
+  console.log(inspect(parent).startsWith("<ref *1>"));
 
   // Whether a revoked Proxy is an Array cannot be told.
   const proxied = make();
