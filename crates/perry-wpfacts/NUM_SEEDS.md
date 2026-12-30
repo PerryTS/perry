@@ -22,13 +22,17 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `gen_rest.rs:941` | seed | `+x` / ToNumber helper result: codegen unary lowering (fadd 0 / js_number_coerce, f64) |
 | `builtins/intrinsic/prototype_calls.rs:104` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
 | `builtins/namespace_calls/statics/timers.rs:55` | seed | timers: ret_tok(timer) + NUM, so NUM\|timer object, never NUM-only. The NUM bit is a spurious over-approximation (REVIEW-p3 D2.5) |
-| `builtins/namespace_calls/statics/array_from.rs:25` | seed | Array.from map-callback index: perry-runtime array iteration passes the index `as f64` |
-| `builtins/namespace_calls/statics/array_from.rs:65` | seed | Array.from `this` length: NUM\|UNDEF |
-| `builtins/namespace_calls/statics.rs:476` | seed | Math namespace calls: codegen math_simple.rs intrinsics; perry-runtime math.rs js_math_round/js_math_trunc/js_math_sign/js_math_log1p/js_math_random (f64 arithmetic). Split per member at B1 |
-| `builtins/namespace_calls/statics.rs:319` | seed | global parseInt/parseFloat/Number as a value call: as gen_rest.rs:924 (js_parse_int, js_parse_float, js_number_coerce) |
-| `builtins/namespace_calls/statics.rs:486` | seed | Number.parseFloat/Number.parseInt: as gen_rest.rs:924 (js_parse_float, js_parse_int) |
-| `builtins/namespace_calls/statics.rs:622` | seed | Date.now as a value call: as gen_rest.rs:824 (date.rs js_date_now) |
-| `builtins/namespace_calls/statics.rs:625` | seed | Date.parse/Date.UTC as a value call: as gen_rest.rs:828 and gen_rest.rs:835 (date.rs js_date_parse, js_date_utc) |
+| `builtins/namespace_calls/statics/array_from.rs:40` | seed | Array.from map-callback index: perry-runtime array iteration passes the index `as f64` |
+| `builtins/namespace_calls/statics/array_from.rs:91` | seed | Array.from constructor length argument: NUM\|UNDEF; an array length `as f64` |
+| `builtins/namespace_calls/statics/array_from.rs:140` | seed | Array.fromAsync map-callback index: perry-runtime promise/async_step.rs AFA_INDEX, an f64 counter |
+| `builtins/namespace_calls/statics.rs:247` | seed | process `exit`/`beforeExit` listener argument: perry-runtime os/os_process_emitter.rs js_process_emit_exit (f64 code), os_hook_slots.rs js_process_emit_before_exit_pending (i32 `as f64`) |
+| `builtins/namespace_calls/statics.rs:268` | seed | process `workerMessage` source thread: perry-stdlib worker_threads/direct_message.rs deliver_worker_message (`JSValue::number(u64 as f64)`) |
+| `builtins/namespace_calls/statics.rs:273` | seed | process signal listener number: perry-runtime os/signal.rs, the i32 of the signal slot as a double |
+| `builtins/namespace_calls/statics.rs:687` | seed | global parseInt/parseFloat/Number as a value call: perry-runtime builtins/numbers.rs js_parse_int, js_parse_float, js_number_coerce (f64) |
+| `builtins/namespace_calls/statics.rs:862` | seed | Math namespace calls: codegen math_simple.rs intrinsics; perry-runtime math.rs js_math_* (f64 arithmetic) |
+| `builtins/namespace_calls/statics.rs:872` | seed | Number.parseFloat/Number.parseInt: builtins/numbers.rs js_parse_float, js_parse_int (f64) |
+| `builtins/namespace_calls/statics.rs:1065` | seed | Date.now as a value call: perry-runtime date.rs js_date_now (f64 ms) |
+| `builtins/namespace_calls/statics.rs:1068` | seed | Date.parse/Date.UTC as a value call: date.rs js_date_parse, js_date_utc (f64) |
 | `builtins/namespace_calls/dispatch.rs:103` | seed | Number called as a function: ToNumeric, as gen_rest.rs:924 (js_number_coerce) |
 | `builtins/intrinsic/prototype_calls.rs:9` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
 | `builtins/intrinsic/prototype_calls.rs:38` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
@@ -36,42 +40,41 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `builtins/namespace_members/presence.rs:131` | read/map | read: tests or masks the fact, seeds nothing |
 | `gen.rs:745` | seed | the shared NUM constant node (prim_const[0]); values flowing into it are audited at their own seed rows |
 | `gen.rs:1374` | seed | `arguments.length`: codegen lowers the argument count `as f64` (sitofp) |
-| `gen_call.rs:404` | seed | native-library extern with a numeric result descriptor: codegen lower_call/extern_func.rs returns a double (i64/i32 results `sitofp`) |
-| `gen_call.rs:1406` | seed | js_iterator_delegate_kind (perry-runtime array/iterator_close.rs): returns a small kind code `as f64` |
+| `gen_call.rs:1591` | seed | js_iterator_delegate_kind (perry-runtime array/iterator_close.rs): returns a small kind code `as f64` |
 | `gen_expr/operators/arithmetic.rs:133` | seed | `>>>` result: codegen expr/binary.rs lshr + uitofp (f64) |
 | `gen_expr/operators/arithmetic.rs:143` | seed | unary `+`: codegen ToNumber (f64) |
 | `gen_expr/literals.rs:115` | seed | numeric enum member value: an HIR numeric literal, lowered as a double constant |
 | `solve.rs:78` | read/map | read: tests or masks the fact, seeds nothing |
 | `solve.rs:341` | read/map | read: tests or masks the fact, seeds nothing |
-| `bindings.rs:521` | read/map | read: tests or masks the fact, seeds nothing |
-| `bindings.rs:554` | read/map | read: tests or masks the fact, seeds nothing |
-| `bindings.rs:855` | read/map | read: tests or masks the fact, seeds nothing |
-| `bindings.rs:874` | read/map | read: `number_range_of` refuses an instance copy that may hold anything but a Number, seeds nothing (#14524, binding facts read off the shared node and its summary instance copies) |
-| `bindings.rs:1131` | read/map | read: tests or masks the fact, seeds nothing |
-| `bindings.rs:1132` | read/map | read: tests or masks the fact, seeds nothing |
-| `bindings.rs:1193` | read/map | read: tests or masks the fact, seeds nothing |
-| `bindings.rs:1220` | read/map | read: tests or masks the fact, seeds nothing |
-| `bindings.rs:1348` | read/map | read: tests or masks the fact, seeds nothing (I32 at rest: a Number field's rep) |
-| `bindings.rs:1501` | read/map | read: tests or masks the fact, seeds nothing (I32 at rest: the `# rest` probe) |
+| `bindings.rs:599` | read/map | read: tests or masks the fact, seeds nothing |
+| `bindings.rs:1041` | read/map | read: tests or masks the fact, seeds nothing |
+| `bindings.rs:1060` | read/map | read: tests or masks the fact, seeds nothing |
+| `bindings.rs:1344` | read/map | read: tests or masks the fact, seeds nothing |
+| `bindings.rs:1345` | read/map | read: tests or masks the fact, seeds nothing |
+| `bindings.rs:1413` | read/map | read: tests or masks the fact, seeds nothing |
+| `bindings.rs:1436` | read/map | read: tests or masks the fact, seeds nothing |
+| `bindings.rs:1573` | read/map | read: tests or masks the fact, seeds nothing |
+| `bindings.rs:1779` | read/map | read: tests or masks the fact, seeds nothing |
 | `signatures.rs:563` | read/map | read: tests or masks the fact, seeds nothing |
 | `dump.rs:640` | read/map | read: tests or masks the fact, seeds nothing |
 | `records.rs:557` | read/map | read: R3's immediate-field mask (value records), seeds nothing |
-| `solve/arr_len.rs:84` | seed | array or typed-array length node (birth `new Array(k)` or construction length): the header length `uitofp` / typedarray/access.rs js_typed_array_length, integer `as f64` |
-| `solve/arr_len.rs:520` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/arr_len.rs:96` | seed | array or typed-array length node (birth `new Array(k)`, rest or construction length): the header length `uitofp` / typedarray/access.rs js_typed_array_length, integer `as f64` |
+| `solve/arr_len.rs:393` | seed | array length below 2^32 (rule R-LEN): perry-runtime `ArrayHeader.length`, a u32 `uitofp` |
+| `solve/arr_len.rs:417` | seed | string or typed-array length without intervals: `StringHeader.utf16_len` / `BufferHeader.length`, a u32 `as f64` |
+| `solve/arr_len.rs:426` | seed | string or typed-array length in [0, 2^32 - 1]: as above |
+| `solve/arr_len.rs:753` | read/map | read: tests or masks the fact, seeds nothing |
 | `solve/chain.rs:297` | seed | array `.length` through the chain: header length `uitofp` (array/indexing.rs js_array_length -> u32) |
 | `solve/fields.rs:236` | seed | RegExp `lastIndex` at birth: the Number 0 |
 | `solve/fields.rs:1148` | read/map | read: tests or masks the fact, seeds nothing |
 | `solve/fields.rs:1358` | seed | REQLIT index literal node: a program's integer index literal, a double constant (`Iv::literal`) |
 | `solve/native_value.rs:496` | read/map | read: tests or masks the fact, seeds nothing |
-| `solve/apply/loads.rs:211` | seed | a String's own property values (Object.values/getOwnPropertyDescriptors): STR\|NUM, not NUM-only; its `length` is the string length `as f64` |
-| `solve/apply/loads.rs:224` | seed | a function's own `name`/`length` values: STR\|NUM, not NUM-only; `length` is the closure arity `as f64` |
-| `solve/apply/loads.rs:239` | seed | a RegExp's own `lastIndex` value: the Number 0 at birth, then the integer perry-runtime regex exec writes back `as f64` |
-| `solve/apply/keyed/indexed.rs:30` | read/map | read: an index store keeps no hole only when its key node is Number-only (`Cons::IndexKept` vs `Cons::IndexHole`), seeds nothing (#14504, in-bounds index stores) |
-| `solve/apply/keyed/indexed.rs:70` | read/map | read: tests or masks the fact, seeds nothing |
-| `solve/apply/keyed/indexed.rs:96` | read/map | read: tests or masks the fact, seeds nothing |
-| `solve/apply/keyed/indexed.rs:120` | read/map | read: tests or masks the fact, seeds nothing |
-| `solve/apply/keyed/indexed.rs:126` | read/map | read: tests or masks the fact, seeds nothing |
-| `solve/apply/keyed/indexed.rs:197` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/apply/keyed/indexed.rs:30` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/apply/keyed/indexed.rs:72` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/apply/keyed/indexed.rs:97` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/apply/keyed/indexed.rs:124` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/apply/keyed/indexed.rs:136` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/apply/keyed/indexed.rs:160` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/apply/keyed/indexed.rs:166` | read/map | read: tests or masks the fact, seeds nothing |
 | `solve/apply/keyed/idx_key.rs:86` | read/map | read: tests or masks the fact, seeds nothing |
 | `solve/apply/ops.rs:50` | read/map | read: tests or masks the fact, seeds nothing |
 | `solve/apply/ops.rs:51` | read/map | read: tests or masks the fact, seeds nothing |
@@ -91,23 +94,13 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `gen/primitives.rs:133` | seed | number literal with its point interval: a double constant |
 | `gen/primitives.rs:234` | seed | Math rule result (unary): codegen math intrinsic / js_math_* (f64) |
 | `gen/primitives.rs:241` | seed | Math rule result (n-ary min/max): codegen logical_collections.rs lower_math_minmax_n (llvm.minimum/maximum) |
-| `gen/narrow.rs:1513` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
-| `gen/narrow.rs:1638` | seed | narrowing bound node: an interval-only node over program Numbers; no runtime value |
 | `gen/glue.rs:205` | seed | `arrlazy` sabotage arm only (`PERRY_FACTS_SABOTAGE=arrlazy`): a deliberately false Array-of-Numbers claim for the S0 negative control; never seeded in a normal build |
 | `gen/glue.rs:302` | seed | arrayRecordIndex default: codegen array_record lowering, an i32 counter `sitofp` |
 | `gen/glue.rs:304` | seed | arrayRecordLength: codegen array_record payload length `uitofp` |
 | `gen/glue.rs:307` | seed | arrayRecordForUpdate: codegen `mode ? 0 : update` over program Numbers |
 | `gen/glue.rs:451` | seed | iteratorRestAppend key: the appended index `rest.length`; codegen js_array_push_f64 (array/push_pop.rs), length `as f64` |
-| `builtins/loads.rs:467` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
-| `builtins/loads.rs:1276` | seed | global `NaN`/`Infinity`/`undefined`: NUM\|UNDEF; the constants are canonical doubles |
-| `builtins/loads.rs:1384` | seed | global `NaN`/`Infinity` (non-writable, non-configurable): canonical doubles (perry-runtime global_this/populate.rs) |
-| `builtins/loads.rs:1671` | seed | function `length`: closure arity `as f64`; joined with own fields (REVIEW-p3 D2.1) |
-| `builtins/loads.rs:1722` | seed | class `length`: as above |
-| `builtins/loads.rs:1727` | seed | Array `length`: header length `uitofp` / array/indexing.rs js_array_length |
-| `builtins/loads.rs:1731` | seed | array computed key: UNDEF\|NUM plus a function token, not NUM-only |
-| `builtins/loads.rs:1790` | seed | Buffer `offset` getter: the byteOffset, typedarray/access.rs integer `as f64` |
-| `builtins/loads.rs:1812` | seed | `.byteOffset` (B1-exposed): typedarray/access.rs, integer `as f64` |
-| `builtins/loads.rs:1817` | seed | buffer `size`/`length`/`byteLength`/`byteOffset`: typedarray/access.rs js_typed_array_length, integer `as f64` |
+| `builtins/loads.rs:755` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
+| `builtins/loads.rs:1809` | read/map | read: tests or masks the fact, seeds nothing |
 | `builtins/members.rs:81` | seed | Function.prototype `length` member: as loads.rs:1671 |
 | `builtins/members.rs:114` | seed | Array.prototype `length` member: as loads.rs:1727 |
 | `builtins/members.rs:150` | seed | String.prototype `length`: string length `as f64` |
@@ -116,21 +109,25 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `builtins/members.rs:752` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
 | `builtins/members.rs:981` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
 | `builtins/members.rs:1733` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
-| `builtins/native_protocol.rs:109` | seed | EventEmitter `_` bookkeeping keys: NUM\|UNDEF |
-| `builtins/native_protocol.rs:2315` | seed | EventEmitter listenerCount/getMaxListeners: perry-runtime event emitter counts `as f64` |
-| `builtins/effects.rs:597` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
+| `builtins/native_protocol.rs:223` | seed | EventEmitter `_eventsCount`: 0 at init, then node_stream_event_emitter.rs adjust_events_count (f64 step); a value the program stored is an edge of its own |
+| `builtins/native_protocol.rs:227` | seed | EventEmitter `_maxListeners`: NUM\|UNDEF; the validated argument of setMaxListeners; a value the program stored is an edge of its own |
+| `builtins/native_protocol.rs:232` | seed | EventEmitter `_` bookkeeping keys without rule EE-INIT: NUM\|UNDEF joined with ⊤ |
+| `builtins/effects.rs:700` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
+| `builtins/effects.rs:1309` | seed | integer operand of a declared native effect (RealmOperand::Integer): an i32 literal of the realm manifest, stored as a double |
 | `builtins/constructors.rs:286` | seed | typed-array elements: NUM\|BIGINT, not NUM-only |
-| `builtins/string_methods.rs:144` | seed | String.raw segment index: modeled internal integer |
-| `builtins/string_methods.rs:223` | seed | replacer argument: STR\|NUM\|UNDEF, not NUM-only |
-| `builtins/string_methods.rs:283` | seed | string replacer offset, UTF-16 position as f64 in perry-runtime string/literal_replace.rs |
-| `builtins/string_methods.rs:251` | seed | match capture index: modeled internal integer |
-| `builtins/string_methods.rs:404` | seed | charCodeAt/indexOf/lastIndexOf: perry-runtime string/char_ops.rs js_string_char_code_at, string/slice_ops.rs js_string_index_of/js_string_last_index_of (i32/u16 `as f64`; NaN for charCodeAt out of range = canonical NaN) |
-| `builtins/string_methods.rs:405` | seed | codePointAt: NUM\|UNDEF; string/char_ops.rs js_string_code_point_at |
-| `builtins/string_methods.rs:601` | seed | localeCompare: string/compare.rs js_string_locale_compare (-1/0/1 `as f64`) |
-| `builtins/string_methods.rs:737` | seed | @@search: RegExp search index `as f64` (string regexp path) |
-| `builtins/string_methods.rs:748` | seed | match record `index`: regexp match index `as f64` |
-| `builtins/string_methods.rs:826` | seed | split lastIndex: a modeled internal value (spec step), integer |
-| `builtins/string_methods.rs:842` | seed | split capture index: modeled internal integer |
+| `builtins/string_methods.rs:176` | seed | String.raw segment index: string/raw.rs (`i as f64`) |
+| `builtins/string_methods.rs:263` | seed | replacer argument: STR\|NUM\|UNDEF, not NUM-only |
+| `builtins/string_methods.rs:287` | seed | string replacer offset, UTF-16 position as f64 in perry-runtime string/literal_replace.rs |
+| `builtins/string_methods.rs:326` | seed | match capture index: modeled internal integer |
+| `builtins/string_methods.rs:532` | seed | charCodeAt/indexOf/lastIndexOf: perry-runtime string/char_ops.rs js_string_char_code_at, string/slice_ops.rs js_string_index_of/js_string_last_index_of (i32/u16 `as f64`; NaN for charCodeAt out of range = canonical NaN) |
+| `builtins/string_methods.rs:533` | seed | codePointAt: NUM\|UNDEF; string/char_ops.rs js_string_code_point_at |
+| `builtins/string_methods.rs:743` | seed | localeCompare: string/compare.rs js_string_locale_compare (-1/0/1 `as f64`) |
+| `builtins/string_methods.rs:855` | seed | match `indices` pair: perry-runtime regex/perex_results.rs, span start and end `as f64` |
+| `builtins/string_methods.rs:1001` | seed | @@search: RegExp search index `as f64` (string regexp path) |
+| `builtins/string_methods.rs:1012` | seed | match record `index`: regex/perex_results.rs, span start `as f64` |
+| `builtins/string_methods.rs:1099` | seed | split lastIndex: a modeled internal value (spec step), integer |
+| `builtins/string_methods.rs:1115` | seed | split capture index: modeled internal integer |
+| `builtins/string_methods.rs:1182` | seed | matchAll lastIndex: a modeled internal value (spec step), integer |
 | `builtins/collections/function_proto.rs:341` | seed | generator resume op code: a small integer the codegen generator step passes `as f64` |
 | `builtins/collections/iteration.rs:113` | seed | entries() index field: the iteration index `as f64` |
 | `builtins/collections/iteration.rs:134` | seed | callback index: array/iter_methods.rs, `as f64` |
@@ -140,12 +137,13 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `builtins/collections/arrays.rs:295` | seed | index argument/result of the index-walking methods: array/search.rs js_array_indexOf_f64 -> i32, then codegen sitofp |
 | `builtins/collections/arrays.rs:369` | seed | unshift result (with or without spread arguments): the new length, array/push_pop.rs |
 | `builtins/collections/arrays.rs:523` | seed | lastIndexOf/findIndexOf: NUM\|BOOL, not NUM-only |
-| `builtins/collections/builtin_objects.rs:255` | seed | Date getters/valueOf: perry-runtime date.rs js_date_get_* (f64) |
-| `builtins/collections/builtin_objects.rs:283` | seed | Date setters' result: date.rs (f64 time value) |
-| `builtins/collections/builtin_objects.rs:388` | seed | TextEncoder.encode result elements: as gen_rest/web.rs:36 |
-| `builtins/collections/builtin_objects.rs:395` | seed | encodeInto read/written: as gen_rest/web.rs:51 |
-| `builtins/collections/builtin_objects.rs:413` | seed | Timer @@toPrimitive: the timer id `as f64` |
-| `builtins/collections/builtin_objects.rs:539` | seed | DataView get of a non-BigInt kind: perry-runtime buffer/dataview.rs js_data_view_get (f64) |
+| `builtins/collections/builtin_objects.rs:316` | seed | Date getters/valueOf: perry-runtime date.rs js_date_get_* (f64) |
+| `builtins/collections/builtin_objects.rs:344` | seed | Date setters' result: date.rs (f64 time value) |
+| `builtins/collections/builtin_objects.rs:453` | seed | TextEncoder.encode result elements: as gen_rest/web.rs TextEncoder.encode |
+| `builtins/collections/builtin_objects.rs:460` | seed | encodeInto read/written: as gen_rest/web.rs TextEncoder.encodeInto |
+| `builtins/collections/builtin_objects.rs:478` | seed | Timer @@toPrimitive: the timer id `as f64` |
+| `builtins/collections/builtin_objects.rs:657` | seed | DataView get of a non-BigInt kind: perry-runtime buffer/dataview.rs js_data_view_get (f64) |
+| `builtins/collections/builtin_objects.rs:962` | seed | worker.terminate() result: NUM\|UNDEF; perry-stdlib worker_threads/worker_pump.rs resolves with the i32 exit code `as f64` |
 | `builtins/typed_array_methods.rs:72` | seed | buffer length: typedarray/access.rs, integer `as f64` |
 | `builtins/typed_array_methods.rs:95` | seed | Buffer view elements: Uint8 integer `as f64` (typedarray/access.rs) |
 | `builtins/typed_array_methods.rs:130` | seed | fresh typed-array elements: NUM\|BIGINT, not NUM-only |
@@ -158,15 +156,16 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `derive/element.rs:145` | read/map | read: tests or masks the fact, seeds nothing |
 | `gen_rest/web.rs:36` | seed | TextEncoder.encode result elements: a Uint8Array; typed-array element reads canonicalize (perry-runtime typedarray/access.rs; REVIEW-p3 t4/t5) |
 | `gen_rest/web.rs:51` | seed | TextEncoder.encodeInto `read`/`written`: perry-runtime text.rs, counts `as f64` |
-| `gen_rest/builtin_objects.rs:544` | seed | typed-array view elements (shared buffer): typed-array reads canonicalize NaN (typedarray/access.rs; t4/t5) |
-| `gen_rest/builtin_objects.rs:585` | seed | typed-array elements: as above |
+| `gen_rest/builtin_objects.rs:713` | seed | typed-array view elements (shared buffer): typed-array reads canonicalize NaN (typedarray/access.rs; t4/t5) |
+| `gen_rest/builtin_objects.rs:757` | seed | typed-array elements: as above |
+| `gen_rest/builtin_objects.rs:871` | seed | scalar controls of a generator instance: NUM\|BOOL, not NUM-only; codegen boxed_vars.rs i32/i1 slots, compiler-owned |
+| `gen_rest/builtin_objects.rs:1100` | seed | crypto.subtle.digest bytes: a Uint8Array of perry-stdlib webcrypto/util.rs alloc_uint8array_from_slice, elements u8 `as f64` |
 | `gen_rest/nodes.rs:51` | seed | typed-array elements: NUM\|BIGINT, not NUM-only |
 | `gen_rest/collections.rs:44` | seed | push(...spread) new length: array/push_pop.rs, `as f64` |
 | `gen_rest/collections.rs:99` | seed | copyWithin operand ToNumber: operand conversion, not a value the program reads |
 | `gen_rest/collections.rs:104` | seed | copyWithin end operand ToNumber: as above |
-| `gen_rest/collections.rs:120` | seed | callback index argument: perry-runtime array/iter_methods.rs passes the index `as f64` |
-| `gen_rest/collections.rs:264` | seed | groupBy callback index: as above |
-| `gen_rest/collections.rs:325` | seed | callback index (from/forEach): as above |
+| `gen_rest/collections.rs:240` | seed | groupBy callback index: perry-runtime object/groupby.rs passes the index `as f64` |
+| `gen_rest/collections.rs:315` | seed | Array.from callback index: perry-runtime array iteration passes the index `as f64` |
 | `canonical_numbers.rs:92` | read/map | read: tests or masks the fact, seeds nothing (P3 B1's element-value test) |
 | `canonical_numbers.rs:93` | read/map | read: tests or masks the fact, seeds nothing (P3 B1's element-value test) |
 | `zero_sign.rs:482` | read/map | read: a node holding Numbers whose uses the generator does not see is a zero-sign seed; seeds nothing (PR D) |
@@ -177,7 +176,6 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `solve/fixpoint.rs:284` | read/map | read: tests or masks the fact, seeds nothing |
 | `solve/json_rt.rs:39` | read/map | read: tests or masks the fact, seeds nothing |
 | `solve/json_rt.rs:40` | seed | JSON round trip of a Number: NUM\|NULL (non-finite serializes as `null`), not NUM-only; the parsed number is built by perry-runtime json/parse_api.rs js_json_parse as `JSValue::number` (f64) |
-| `solve/lookup.rs:173` | seed | typed-array `length` getter: typedarray/access.rs js_typed_array_length, integer `as f64` |
 | `solve/own_read.rs:76` | seed | own `length` of a String primitive: string length `as f64` |
 | `solve/own_read.rs:254` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
 | `solve/range_inputs.rs:38` | read/map | read: tests or masks the fact, seeds nothing |
@@ -187,12 +185,11 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `solve/store.rs:472` | seed | non-BigInt typed-array element reads: typed-array reads canonicalize NaN (typedarray/access.rs; t4/t5) |
 | `solve/store.rs:473` | seed | typed-array element of an unknown kind: NUM\|BIGINT, not NUM-only |
 | `solve/store.rs:476` | seed | element of a template the model does not keep: NUM\|BIGINT, not NUM-only |
-| `solve/strs.rs:844` | read/map | read: tests or masks the fact, seeds nothing |
-| `solve/strs.rs:994` | read/map | read: tests or masks the fact, seeds nothing |
-| `solve/strs.rs:1313` | read/map | read: tests or masks the fact, seeds nothing |
-| `solve/strs.rs:1509` | read/map | read: tests or masks the fact, seeds nothing |
-| `solve/strs.rs:1512` | read/map | read: tests or masks the fact, seeds nothing |
-| `solve/strs.rs:1581` | seed | indexOf/lastIndexOf over constant ASCII strings: string/slice_ops.rs js_string_index_of/js_string_last_index_of (i32 `as f64`) |
+| `solve/strs.rs:1325` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/strs.rs:1734` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/strs.rs:1954` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/strs.rs:1957` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/strs.rs:2038` | seed | indexOf/lastIndexOf over constant ASCII strings: string/slice_ops.rs js_string_index_of/js_string_last_index_of (i32 `as f64`) |
 | `builtins/accessor_lookup.rs:110` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
 | `builtins/methods.rs:208` | read/map | read: tests or masks the fact, seeds nothing |
 | `builtins/methods.rs:258` | seed | primitive constructor called as a function: NUM\|STR\|BOOL\|BIGINT\|SYMBOL, not NUM-only |
@@ -210,6 +207,71 @@ There are no non-test callers of `JSValue::int32` in perry-runtime or perry-stdl
 | `summary/vals.rs:30` | read/map | read: tests or masks the fact, seeds nothing |
 | `trunc_locals.rs:71` | read/map | read: tests or masks the fact, seeds nothing |
 | `host/effects.rs:130` | seed | a provider global the host-surface manifest declares a Number data property (HOSTSURF §2.1): the provider runtime stores it as a plain double; NUM only under a loaded manifest |
+| `builtins/buffer_statics.rs:132` | seed | Buffer.byteLength/compare: perry-runtime buffer/query.rs js_buffer_byte_length_value (i32 `as f64`), buffer/cmp.rs js_buffer_compare_values (`f64::from(i32)`) |
+| `builtins/buffer_statics.rs:188` | seed | elements of a Buffer a static returns: Uint8 integer `as f64` (typedarray/access.rs) |
+| `builtins/intrinsic/receivers.rs:109` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
+| `builtins/loads_token_reads.rs:210` | seed | global `NaN`/`Infinity`/`undefined`: NUM\|UNDEF; the constants are canonical doubles |
+| `builtins/loads_token_reads.rs:311` | seed | global `NaN`/`Infinity` (non-writable, non-configurable): canonical doubles (perry-runtime global_this/populate.rs) |
+| `builtins/loads_token_reads.rs:608` | seed | function `length`: closure arity `as f64`; joined with own fields (REVIEW-p3 D2.1) |
+| `builtins/loads_token_reads.rs:637` | seed | class `length`: constructor arity `as f64` |
+| `builtins/loads_token_reads.rs:649` | seed | Array `length`: header length `uitofp` / array/indexing.rs js_array_length |
+| `builtins/loads_token_reads.rs:653` | seed | array computed key: UNDEF\|NUM plus the chain members, not NUM-only |
+| `builtins/loads_token_reads.rs:772` | seed | Buffer `offset` getter: the byteOffset, typedarray/access.rs integer `as f64` |
+| `builtins/loads_token_reads.rs:798` | seed | `.byteOffset` (B1-exposed): typedarray/access.rs, integer `as f64` |
+| `builtins/loads_token_reads.rs:803` | seed | buffer `size`/`length`/`byteLength`/`byteOffset`: typedarray/access.rs js_typed_array_length, integer `as f64` |
+| `builtins/namespace_calls/statics/typed_array_from.rs:50` | seed | TypedArray.from map-callback index: perry-runtime global_this/bigint_promise.rs typed_array_from_thunk (`k as f64`) |
+| `builtins/namespace_calls/statics/typed_array_from.rs:75` | seed | TypedArray.from/of elements: NUM\|BIGINT, not NUM-only |
+| `builtins/native_protocol/globals_ee.rs:1172` | seed | listenerCount: perry-runtime node_stream_event_emitter.rs, a count `as f64` |
+| `builtins/native_protocol/globals_ee.rs:1178` | seed | getMaxListeners default: node_stream_event_emitter.rs stream_max_listeners (f64); a defined `_maxListeners` of any type reaches the result apart (`program_events_max`) |
+| `builtins/program_events.rs:230` | seed | `_eventsCount` of a fresh map: the Number 0 |
+| `builtins/program_events.rs:462` | seed | `_eventsCount` step operand: the Number 1 of adjust_events_count |
+| `builtins/program_events.rs:859` | seed | `_eventsCount` after a removal: node_stream_event_emitter.rs adjust_events_count (f64 step) |
+| `builtins/program_events.rs:914` | seed | position of a removed listener: node_stream_event_emitter.rs remove_listener, an f64 index |
+| `builtins/program_events.rs:1101` | seed | once wrapper `length`: the Number 0 of node_stream_event_emitter.rs once_wrap's layout |
+| `builtins/stack.rs:143` | seed | CallSite getLineNumber/getColumnNumber/getPosition: perry-runtime error.rs callsite_zero (0.0) |
+| `derive/absence/ta_key.rs:50` | read/map | read: tests or masks the fact, seeds nothing |
+| `gen/narrow/typeof_da.rs:160` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
+| `gen/narrow_implications.rs:746` | seed | narrowing bound node: an interval-only node over program Numbers; no runtime value |
+| `gen/narrow_implications.rs:761` | seed | narrowing bound node: an interval-only node over program Numbers; no runtime value |
+| `gen/narrow_implications.rs:800` | seed | narrowing bound node: an interval-only node over program Numbers; no runtime value |
+| `gen/narrow_implications.rs:1271` | seed | indexOf/includes element index (rule R-IDX-MEMBER): modeled internal integer |
+| `gen_rest/ui_row.rs:92` | seed | perry/ui F64 row: NUM joined with native and held values, not NUM-only; codegen lower_call/ui_tables.rs returns the double unchanged |
+| `gen_rest/ui_row.rs:100` | seed | perry/ui I64AsF64 row: codegen lower_call/ui_tables.rs `sitofp` |
+| `gen_rest/ui_row.rs:102` | seed | perry/ui Void row: NUM\|UNDEF; codegen gives the literal 0.0 |
+| `gen_rest/ui_row.rs:245` | seed | Number argument of a perry/ui callback (CbArg::Num): the UI crates pass an f64 |
+| `host/instance_own.rs:79` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
+| `imported_consts.rs:45` | read/map | read: tests or masks the fact, seeds nothing |
+| `int_webs.rs:1301` | read/map | read: tests or masks the fact, seeds nothing |
+| `int_webs.rs:1326` | read/map | read: tests or masks the fact, seeds nothing |
+| `native_abi.rs:138` | seed | bytes a native library returns: a Uint8Array, elements u8 `as f64` (typedarray/access.rs) |
+| `native_abi.rs:169` | seed | index of a native write into a program's Number array: modeled internal integer |
+| `native_abi.rs:170` | seed | element of a native write: NUM\|BIGINT, not NUM-only |
+| `native_abi.rs:231` | seed | Number payload of a native promise: the scalar types of perry program_facts.rs native_signature, settled as a JS number |
+| `native_abi.rs:247` | seed | Number result of a native library: codegen lower_call/extern_func.rs, integers `sitofp`/`uitofp`, f32/f64 through canonicalize_lane_f32/canonicalize_lane_f64 |
+| `owner_writes.rs:71` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/apply/filters/narrow.rs:33` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/apply/filters/narrow.rs:126` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/apply/filters/narrow.rs:165` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/apply/filters/narrow.rs:173` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/apply/filters/narrow.rs:219` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/apply/filters/narrow.rs:225` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/apply/filters/narrow.rs:870` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
+| `solve/apply/filters/narrow.rs:1082` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
+| `solve/define.rs:609` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/descriptor.rs:41` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/descriptor.rs:98` | seed | own `length` of a function or class as a descriptor value: the arity `as f64` |
+| `solve/index_copy.rs:174` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/index_copy.rs:177` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/strs_keys.rs:242` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/strs_keys.rs:651` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/strs_keys.rs:959` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/strs_keys.rs:962` | read/map | read: tests or masks the fact, seeds nothing |
+| `solve/typed_stores.rs:75` | read/map | read: tests or masks the fact, seeds nothing |
+| `summary/for_in.rs:96` | read/map | read: tests or masks the fact, seeds nothing |
+| `summary/for_in.rs:105` | read/map | family/realm/const mapping: no value of its own; the seeds that use it are audited at their own rows |
+| `toint_uses.rs:51` | read/map | read: tests or masks the fact, seeds nothing |
+| `toint_uses.rs:52` | read/map | read: tests or masks the fact, seeds nothing |
+| `toint_uses.rs:53` | read/map | read: tests or masks the fact, seeds nothing |
 
 ## INT32-box producers claimed by code comments (CWN, P3 B1)
 Two runtime comments claimed live INT32-tagged Number producers. Neither is live: no code path writes an INT32 word for

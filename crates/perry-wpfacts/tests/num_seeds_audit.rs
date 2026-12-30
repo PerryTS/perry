@@ -42,9 +42,8 @@ fn source_counts(root: &Path) -> BTreeMap<String, usize> {
                 if s.starts_with("#[cfg(test)]") {
                     pending = true;
                 }
-                if pending && s.starts_with("mod ") && s.ends_with(';')
-                    || pending && s.starts_with("pub mod ") && s.ends_with(';')
-                {
+                // The attribute covers one statement: `mod x;`, a call.
+                if pending && s.ends_with(';') && !s.contains('{') {
                     pending = false;
                 }
                 if pending && line.contains('{') && test_depth.is_none() {
