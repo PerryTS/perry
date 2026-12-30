@@ -17,8 +17,6 @@
 //! frame so Node and compiled Perry children share the same byte stream.
 
 use super::*;
-use crate::child_process::reactor::ChildObjects;
-use crate::child_process::reactor::KillAfter;
 use std::process::Command;
 use std::time::Duration;
 
@@ -483,7 +481,7 @@ fn fork_launch(
             let sockets =
                 reactor::cp_attach_pipe_sockets(&scope, cp.get_nanbox_f64(), stdio_kinds, parents);
             let handle = reactor::cp_register_live_child(
-                ChildObjects {
+                reactor::ChildObjects {
                     cp: cp.get_nanbox_f64(),
                     stdout_obj: sockets.slot(1),
                     stderr_obj: sockets.slot(2),
@@ -493,7 +491,7 @@ fn fork_launch(
                 child,
                 Some(parent_sock),
                 advanced,
-                KillAfter {
+                reactor::KillAfter {
                     timeout,
                     kill_signal,
                 },
@@ -598,7 +596,7 @@ fn fork_launch(
     match command.spawn() {
         Ok(child) => {
             let handle = reactor::cp_register_live_child(
-                ChildObjects {
+                reactor::ChildObjects {
                     cp,
                     stdout_obj,
                     stderr_obj,
@@ -609,7 +607,7 @@ fn fork_launch(
                 child,
                 None,
                 false,
-                KillAfter {
+                reactor::KillAfter {
                     timeout,
                     kill_signal,
                 },
