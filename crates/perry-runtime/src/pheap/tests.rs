@@ -510,7 +510,7 @@ impl Model {
 fn model(seeds: std::ops::Range<u64>, gaps_first: bool) {
     for seed in seeds {
         let mut m = Model::new(seed);
-        set_gaps_first(gaps_first);
+        set_gaps_first(Some(gaps_first));
         m.run(6000);
         let (collections, promoted) = m.finish();
         assert!(
@@ -685,7 +685,7 @@ fn cells_age_new_survivor_old() {
 
 fn refill_stays_off_live_cells(gaps_first: bool) {
     let mut h = host(&[]);
-    set_gaps_first(gaps_first);
+    set_gaps_first(Some(gaps_first));
     let per_page = GEOM[class_of(48) as usize].nslots as usize;
     let mut live: HashSet<usize> = HashSet::new();
     let mut pages: HashSet<usize> = HashSet::new();
@@ -1077,7 +1077,7 @@ fn finalize_hooks_run_once_for_dead_cells() {
     assert_eq!(h.finalized.len(), 5);
     assert_eq!(generation_of(live), Some(Gen::Old));
     // The freed cells are handed out again with a zero header word.
-    set_gaps_first(true);
+    set_gaps_first(Some(true));
     for _ in 0..200 {
         let c = alloc_small(class_of(48), true) as usize;
         assert_eq!(unsafe { *(c as *const u64) }, 0);
@@ -1204,7 +1204,7 @@ fn old_births_during_a_collection_survive_it() {
     for kind in [Kind::Young, Kind::Full] {
         let keep = young(64, false);
         let mut h = host(&[keep]);
-        set_gaps_first(true);
+        set_gaps_first(Some(true));
         // Fill a page of the class the hook will allocate from, half of it live.
         for i in 0..60 {
             let c = young(64, false);
@@ -1555,6 +1555,9 @@ mod young_rule2_tests;
 /// R-ONE-TRACE: the window is bounded by the data held, and a full collection
 /// takes the readings of a young one.
 mod one_trace_tests;
+
+/// R-GAPS-NEED: which pages a window takes first.
+mod page_order_tests;
 
 /// Every callee-saved register of the ABI reaches the scan, on every host the
 /// tests run on. A trampoline puts a pattern of its own in each register and

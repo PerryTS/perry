@@ -99,7 +99,7 @@ fn a_loop_of_births_into_holes_reaches_the_trigger() {
             kind: GcTriggerKind::Direct,
             steps_before: Some(GcStepSnapshot::current()),
         });
-        crate::pheap::set_gaps_first(true);
+        crate::pheap::set_gaps_first(Some(true));
         // The cells of a hole page are two slots apart.
         let (a, b, c) = (birth(), birth(), birth());
         assert!(
@@ -118,6 +118,6 @@ fn a_loop_of_births_into_holes_reaches_the_trigger() {
             collections_with_a_full_owed(births) > 0,
             "2048 births into holes asked no trigger"
         );
-        crate::pheap::set_gaps_first(false);
+        crate::pheap::set_gaps_first(None);
     }
 }

@@ -148,7 +148,7 @@ fn reused_address(root_x: bool) -> (bool, bool, bool) {
     young_collection();
     let holder = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     let cleared = field0(holder) == crate::value::TAG_UNDEFINED;
-    crate::pheap::set_gaps_first(true);
+    crate::pheap::set_gaps_first(Some(true));
     let mut reused = false;
     for _ in 0..200_000 {
         if crate::object::js_object_alloc(0, 0) as usize == x {
@@ -156,7 +156,7 @@ fn reused_address(root_x: bool) -> (bool, bool, bool) {
             break;
         }
     }
-    crate::pheap::set_gaps_first(false);
+    crate::pheap::set_gaps_first(None);
     if reused {
         assert_eq!(
             field0(holder),

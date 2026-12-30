@@ -151,7 +151,11 @@ struct Heap {
     /// Exit report: at the collection start with the most mapped
     /// bytes: mapped, free-page, small-page and large-run bytes, young and old bytes.
     peak: [usize; 6],
+    /// The next window fills the gaps of used pages before free pages
+    /// ([`Heap::order_pages`]).
     gaps_first: bool,
+    #[cfg(test)]
+    gaps_forced: Option<bool>,
     verify: bool,
     env_read: bool,
     /// Calls of `region::map` / `region::unmap` and full collections
@@ -180,6 +184,9 @@ struct Heap {
     /// `PHEAP_SABOTAGE=runstart`: the search for a run does not go back to the
     /// pages freed since the last one (`PHEAP_VERIFY` must report it).
     sabotage_runstart: bool,
+    /// `PHEAP_SABOTAGE=freefirst`: births take free pages first, whatever the pool holds
+    /// (the control of R-GAPS-NEED, [`Heap::order_pages`]).
+    sabotage_freefirst: bool,
     /// `PHEAP_SABOTAGE=edge`: a young collection's mark stops at a survivor
     /// as if it were old (the cell is neither marked nor scanned). Read only
     /// where a survivor is promoted, never on the path of another edge.
@@ -492,19 +499,23 @@ pub fn young_outcome() -> YoungOutcome {
 }
 
 /// After a young collection, return the free regions the next
-/// window (nursery limit `limit_bytes`) cannot reach (`Heap::return_surplus`).
+/// window (nursery limit `limit_bytes`) cannot reach (`Heap::return_surplus`),
+/// and choose the pages that window takes first (`Heap::order_pages`).
 pub fn return_surplus(limit_bytes: usize) {
     let h = heap();
     h.read_env();
     h.return_surplus(limit_bytes);
+    h.order_pages(Some(limit_bytes));
 }
 
 /// After a full collection, unmap the empty regions the next window (nursery
 /// limit `next_limit`) cannot reach; None: all of them (`Heap::release_empty`).
+/// Then choose the pages that window takes first (`Heap::order_pages`).
 pub fn release_empty(next_limit: Option<usize>) {
     let h = heap();
     h.read_env();
     h.release_empty(next_limit);
+    h.order_pages(next_limit);
 }
 
 /// Regions returned to the system so far (`madvise` calls).
@@ -536,6 +547,8 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     committed: 0,
     peak: [0; 6],
     gaps_first: false,
+    #[cfg(test)]
+    gaps_forced: None,
     verify: false,
     env_read: false,
     map_calls: 0,
@@ -551,6 +564,7 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     sabotage_freerow: false,
     sabotage_unsampled: false,
     sabotage_runstart: false,
+    sabotage_freefirst: false,
     sabotage_edge: false,
     madvise_calls: 0,
     madvise_bytes: 0,
@@ -641,6 +655,7 @@ impl Heap {
             self.sabotage_freerow |= sabotage.contains(&"freerow");
             self.sabotage_unsampled |= sabotage.contains(&"unsampled");
             self.sabotage_runstart |= sabotage.contains(&"runstart");
+            self.sabotage_freefirst |= sabotage.contains(&"freefirst");
             self.sabotage_stay |= sabotage.contains(&"stay");
             self.sabotage_fullread |= sabotage.contains(&"fullread");
             self.sabotage_heldbound |= sabotage.contains(&"heldbound");
@@ -1315,11 +1330,13 @@ pub fn young_due() -> bool {
     h.young_bytes >= h.young_budget || (h.young_bytes > 0 && (h.stress_every_slow || stress_due(h)))
 }
 
-/// Refill order: free runs inside used pages before whole free pages
-/// (default: whole free pages first). A switch of the tests.
+/// Tests: free runs inside used pages before whole free pages (true), after
+/// them (false), or as each collection decides (None, `Heap::order_pages`).
 #[cfg(test)]
-pub fn set_gaps_first(on: bool) {
-    heap().gaps_first = on;
+pub fn set_gaps_first(order: Option<bool>) {
+    let h = heap();
+    h.gaps_forced = order;
+    h.gaps_first = order.unwrap_or(h.gaps_first);
 }
 
 /// Tests: switch the birth rule off (`PHEAP_SABOTAGE=births`).
@@ -1435,6 +1452,7 @@ pub fn thread_exit() {
     h.mode = Mode::Idle;
     h.pool_hint = 0;
     (h.run_starts, h.freed_from) = (Vec::new(), 0);
+    h.gaps_first = false;
     h.young_bytes = 0;
     h.young_reads = [0; 2];
     (h.stay_new, h.stay_again) = ([None; 2], [None; 2]);
