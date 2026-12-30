@@ -16,6 +16,7 @@ mod static_seeds;
 pub(crate) use static_seeds::AtomCensuses;
 mod staticlib;
 mod symbol_stubs;
+pub(crate) use symbol_stubs::KeptSymbols;
 #[cfg(feature = "target-wasi")]
 mod wasi;
 
@@ -712,7 +713,8 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
 
     if link_cache_status.stats().linked {
         link_cache_status.check_relinked(&exe_path)?;
-        write_link_cache_manifest(&link_cache_status, &exe_path);
+        let session = ctx.pass_results.as_deref().map(|kept| &kept.link);
+        keep_link(&link_cache_status, &exe_path, session);
     }
 
     let mut build_cache_runtime_inputs = Vec::new();

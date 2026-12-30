@@ -1840,6 +1840,7 @@ pub(crate) fn build_and_run_link(link: LinkInvocation<'_>) -> Result<LinkCacheSt
         obj_fingerprints,
         exe_path,
         super::super::post_link::keeps_debug_data(ctx, target, false),
+        ctx.pass_results.as_deref().map(|kept| &kept.link),
     );
     if !link_cache_status.linked {
         if let Some(path) = embedded_info_plist_path {

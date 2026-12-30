@@ -458,13 +458,13 @@ pub(crate) fn check_native_providers(ctx: &CompilationContext) -> anyhow::Result
 /// diagnostic. Return one deterministic message per missing archive.
 pub(crate) fn missing_ext_archive_diagnostics(
     emitted_undefined: &BTreeSet<String>,
-    linked_definitions: &HashSet<String>,
+    linked_definitions: &HashSet<&str>,
     resolved_ext_libs: &[PathBuf],
     target: Option<&str>,
 ) -> Vec<String> {
     let mut missing: BTreeMap<String, (&str, &str)> = BTreeMap::new();
     for symbol in emitted_undefined {
-        if linked_definitions.contains(symbol) {
+        if linked_definitions.contains(symbol.as_str()) {
             continue;
         }
         let Some(owner) = perry_codegen::ext_registry::well_known_owner_for_symbol(symbol) else {
