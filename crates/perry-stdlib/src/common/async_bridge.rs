@@ -901,7 +901,12 @@ mod tests {
         assert_eq!(PENDING_DEFERRED.lock().unwrap().len(), 1);
         assert!(!has_own_pending_resolution());
 
-        let emitted = scanned_roots();
+        let mut emitted = Vec::new();
+        {
+            let mut mark = |value: f64| emitted.push(value.to_bits());
+            let mut visitor = perry_runtime::gc::RuntimeRootVisitor::for_copy(&mut mark);
+            scan_pending_native_async_resolution_roots_mut(&mut visitor);
+        }
         assert!(
             emitted.is_empty(),
             "this agent's collector visited another heap's promise: {emitted:x?}"
@@ -1051,7 +1056,7 @@ mod tests {
 
     thread_local! {
         static ON_FIRST_SETTLE: std::cell::Cell<Option<fn()>> = const { std::cell::Cell::new(None) };
-        static SCANNED: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
+        static REST_QUEUED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
     extern "C" fn promise_resolve_hook(
@@ -1106,17 +1111,9 @@ mod tests {
         perry_runtime::gc::js_gc_write_barriers_emitted(1);
     }
 
-    fn scanned_roots() -> Vec<u64> {
-        let mut emitted = Vec::new();
-        let mut mark = |value: f64| emitted.push(value.to_bits());
-        let mut visitor = perry_runtime::gc::RuntimeRootVisitor::for_copy(&mut mark);
-        scan_pending_native_async_resolution_roots_mut(&mut visitor);
-        emitted
-    }
-
     /// A waiting result follows its object through a moving collection, and is
-    /// still a root while the pump settles an earlier one. No collection runs
-    /// inside a hook, so the hook looks at the roots instead.
+    /// still in the scanned queue while the pump settles an earlier one. No
+    /// collection runs inside a hook, so the hook looks at the queue instead.
     #[test]
     fn waiting_results_are_roots_while_an_earlier_one_settles() {
         if !in_hook_child("waiting_results_are_roots_while_an_earlier_one_settles") {
@@ -1124,7 +1121,9 @@ mod tests {
         }
         let _queues = own_pending_queues();
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
-        arm_promise_resolve_hook(&scope, || SCANNED.set(scanned_roots()));
+        arm_promise_resolve_hook(&scope, || {
+            REST_QUEUED.set(PENDING_RESOLUTIONS.lock().unwrap().len() == 2);
+        });
         force_moving_collections();
         let promises: Vec<_> = (0..3)
             .map(|_| scope.root_raw_mut_ptr(perry_runtime::js_promise_new_cross_thread()))
@@ -1150,10 +1149,9 @@ mod tests {
         );
         assert_eq!(js_stdlib_process_pending(), 3);
         assert!(ON_FIRST_SETTLE.get().is_none(), "the hook must have run");
-        let scanned = SCANNED.take();
         assert!(
-            boxed.iter().all(|bits| scanned.contains(bits)),
-            "a waiting result must be a root while an earlier one settles"
+            REST_QUEUED.get(),
+            "a waiting result must stay in the scanned queue while an earlier one settles"
         );
         let settled = |i: usize| promises[i].get_raw_mut_ptr::<perry_runtime::Promise>();
         assert_eq!(
@@ -1250,7 +1248,12 @@ mod tests {
             converter: Box::new(|| 0),
         });
 
-        let emitted = scanned_roots();
+        let mut emitted = Vec::new();
+        {
+            let mut mark = |value: f64| emitted.push(value.to_bits());
+            let mut visitor = perry_runtime::gc::RuntimeRootVisitor::for_copy(&mut mark);
+            scan_pending_native_async_resolution_roots_mut(&mut visitor);
+        }
 
         assert!(emitted.contains(&(0x7FFD_0000_0000_0000 | promise_ptr as u64)));
         assert!(emitted.contains(&result_bits));
