@@ -9,7 +9,6 @@
 //! one-line explanation instead of a silent broken binary.
 
 use crate::expr::record_value::AccessRecord;
-use crate::expr::record_value::FactsRecord;
 use crate::expr::record_value::ValueRecord;
 use anyhow::Result;
 use perry_hir::types::Type as HirType;
