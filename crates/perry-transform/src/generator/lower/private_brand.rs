@@ -456,7 +456,7 @@ mod tests {
         }
     }
 
-    fn assert_return_cleanup(body: &mut Vec<Stmt>) {
+    fn assert_return_cleanup(body: &mut [Stmt]) {
         for index in 0..body.len() {
             if matches!(body[index], Stmt::Return(_, _)) {
                 assert!(

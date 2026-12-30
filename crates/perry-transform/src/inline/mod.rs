@@ -45,7 +45,7 @@ pub(crate) use analysis::{
     find_max_local_id_in_module, is_inlinable, is_inlinable_method, method_lookup_is_unshadowed,
     scalar_aggregate_loop_param,
 };
-pub(crate) use call_inliner::{inline_calls_in_stmts, scalar_aggregate_call_len};
+pub(crate) use call_inliner::{InlineScope, inline_calls_in_stmts, scalar_aggregate_call_len};
 pub(crate) use clamp::{is_clamp_u8, is_clamp3};
 pub(crate) use closure_analysis::{
     body_contains_closure_capturing, body_contains_super_call, body_references_dynamic_this,
@@ -70,7 +70,9 @@ pub(crate) use super_detect::{enter_inline_expr_recursion, method_contains_lexic
 
 use crate::local_occurrences::WriteCensus;
 use perry_hir::source_positions::ForeignPositions;
-use perry_hir::types::{FuncId, LocalId, Type};
+#[cfg(test)]
+use perry_hir::types::Type;
+use perry_hir::types::{FuncId, LocalId};
 use perry_hir::{Class, Expr, Function, Module, Stmt};
 use std::collections::{HashMap, HashSet};
 
@@ -431,30 +433,11 @@ fn inline_functions_inner(
         }
     }
 
-    // Phases 2 + 3 fused (Tier 4.1): single iteration over
-    // module.classes builds both the inlinable-method map AND the
-    // class-name lookup. class_names is unconditional (covers every
-    // class regardless of native_extends), so it lives at the top of
-    // the loop body before the native_extends short-circuit for method
-    // collection.
     // A fresh exact receiver still observes later prototype replacement. The
     // receiver proof used by the call inliner therefore needs an independent,
     // module-wide stable-method-table proof (#9239).
     let prototype_facts = collect_module_prototype_facts(module);
     let mut method_candidates: HashMap<(String, String), MethodCandidate> = HashMap::new();
-    let mut class_names: HashMap<String, String> = HashMap::new();
-    // (class_name, field_name) → field's class type (when the field is
-    // declared as `Type::Named(class)`). Populated from this module's local
-    // classes. For the receiver-class resolver to decide whether to inline
-    // `someLocal.field.method(...)` chains, which no call site asks yet.
-    let mut class_field_types: HashMap<(String, String), String> = HashMap::new();
-    for class in &module.classes {
-        for f in &class.fields {
-            if let Type::Named(field_class) = &f.ty {
-                class_field_types.insert((class.name.clone(), f.name.clone()), field_class.clone());
-            }
-        }
-    }
     // An inlined body reads its imports by name alone, so a name that means
     // another binding here is renamed. A requirement the destination already
     // imports needs no new import.
@@ -502,12 +485,9 @@ fn inline_functions_inner(
         (k, candidate)
     }));
     for class in &module.classes {
-        class_names.insert(class.name.clone(), class.name.clone());
-
         // Don't inline methods from classes with native parents (e.g.,
         // EventEmitter) — the `this` reference needs special handling
-        // in those contexts. The class_name lookup above still records
-        // the type so other passes can reference it.
+        // in those contexts.
         if class.native_extends.is_some()
             || !prototype_facts.method_table_is_stable(&module.classes, &class.name)
         {
@@ -576,20 +556,17 @@ fn inline_functions_inner(
             .map(|(id, f)| (*id, f.clone()))
             .collect();
         let mut next_local_id = module_max_id + 1;
-        let mut local_types: HashMap<LocalId, String> = HashMap::new();
         let mut exact_receiver_facts = ExactReceiverFacts::new();
         inline_calls_in_stmts(
             &mut module.init,
-            &pure_func_candidates,
-            &method_candidates,
-            &class_names,
-            &mut local_types,
+            InlineScope {
+                func_candidates: &pure_func_candidates,
+                method_candidates: &method_candidates,
+                census,
+                preserve_loop_closures: false,
+            },
             &mut exact_receiver_facts,
             &mut next_local_id,
-            census,
-            None,
-            &class_field_types,
-            false,
         );
     }
 
@@ -607,14 +584,7 @@ fn inline_functions_inner(
             continue;
         }
         let mut local_id = next_module_id;
-        let mut local_types: HashMap<LocalId, String> = HashMap::new();
         let mut exact_receiver_facts = ExactReceiverFacts::new();
-        // Add function parameters to local_types
-        for param in &func.params {
-            if let Type::Named(class_name) = &param.ty {
-                local_types.insert(param.id, class_name.clone());
-            }
-        }
         let candidates = if func.is_async || func.is_generator {
             loop_helper::without_helpers(&func_candidates, census)
         } else {
@@ -622,29 +592,19 @@ fn inline_functions_inner(
         };
         inline_calls_in_stmts(
             &mut func.body,
-            &candidates,
-            &method_candidates,
-            &class_names,
-            &mut local_types,
+            InlineScope {
+                func_candidates: &candidates,
+                method_candidates: &method_candidates,
+                census,
+                preserve_loop_closures: false,
+            },
             &mut exact_receiver_facts,
             &mut local_id,
-            census,
-            None,
-            &class_field_types,
-            false,
         );
         next_module_id = local_id;
     }
 
-    // Phase 6: Inline calls in class method bodies. Pass the enclosing class
-    // name so `this.someMethod()` calls inside a method body (which the HIR
-    // represents as `Expr::Call { callee: PropertyGet { object: Expr::This,
-    // property } }`) can be resolved against `method_candidates` and inlined.
-    // This is the load-bearing case for the ECS perf workloads, where
-    // `World.set` calls `this.resolveSetOperation(...)` 10k times per round
-    // — without inlining each call goes through `js_native_call_method`
-    // dispatch + heap-allocates the returned `{entityId, componentType,
-    // component}` literal.
+    // Phase 6: Inline calls in class method bodies.
     // A method that is itself an inline candidate must not see the method
     // candidate map while its own body is optimized: a direct or mutual
     // method call could recursively expand without a stable fixed point.
@@ -664,13 +624,7 @@ fn inline_functions_inner(
                     &method_candidates
                 };
             let mut local_id = next_module_id;
-            let mut local_types: HashMap<LocalId, String> = HashMap::new();
             let mut exact_receiver_facts = ExactReceiverFacts::new();
-            for param in &method.params {
-                if let Type::Named(class_name) = &param.ty {
-                    local_types.insert(param.id, class_name.clone());
-                }
-            }
             let candidates = if method.is_async || method.is_generator {
                 loop_helper::without_helpers(&func_candidates, census)
             } else {
@@ -678,16 +632,14 @@ fn inline_functions_inner(
             };
             inline_calls_in_stmts(
                 &mut method.body,
-                &candidates,
-                method_candidates_for_body,
-                &class_names,
-                &mut local_types,
+                InlineScope {
+                    func_candidates: &candidates,
+                    method_candidates: method_candidates_for_body,
+                    census,
+                    preserve_loop_closures: false,
+                },
                 &mut exact_receiver_facts,
                 &mut local_id,
-                census,
-                Some(&class_name),
-                &class_field_types,
-                false,
             );
             next_module_id = local_id;
         }

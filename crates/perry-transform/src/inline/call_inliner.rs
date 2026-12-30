@@ -200,14 +200,6 @@ fn returns_only_anonymous_records(function: &Function) -> bool {
     inspect(&function.body, &mut saw_return) && saw_return
 }
 
-/// Inline function and method calls in a list of statements.
-///
-/// `enclosing_class`, when set, names the class whose method body these stmts
-/// belong to. It enables inlining of `this.someMethod()` calls — without it
-/// such calls fall through to runtime dispatch because the inliner only
-/// recognizes `Expr::LocalGet(obj_id)` as a method receiver. The Phase 6
-/// driver passes the class name; Phases 4 (init) and 5 (top-level functions)
-/// pass `None`.
 /// Exact-receiver facts that stay valid on *every* iteration of a loop body:
 /// the subset of `outer` whose receiver local is never reassigned anywhere in
 /// the loop (`body` plus any condition/update exprs in `extra_exprs`). A
@@ -347,22 +339,31 @@ fn loop_invariant_seed_facts(
         .collect()
 }
 
-// The preservation policy belongs to the current traversal. Numeric field
-// loops enable it and recursive inlining carries it into newly spliced blocks.
-// A kept call retains the normal effect boundary and region recheck.
+/// What an inlining traversal may use, and the facts it relies on.
+#[derive(Clone, Copy)]
+pub struct InlineScope<'a> {
+    pub func_candidates: &'a HashMap<FuncId, Function>,
+    pub method_candidates: &'a HashMap<(String, String), MethodCandidate>,
+    pub census: &'a WriteCensus,
+    /// Keep a call whose body introduces a closure. Numeric field loops set it
+    /// and recursive inlining carries it into newly spliced blocks. A kept call
+    /// retains the normal effect boundary and region recheck.
+    pub preserve_loop_closures: bool,
+}
+
+/// Inline function and method calls in a list of statements.
 pub fn inline_calls_in_stmts(
     stmts: &mut Vec<Stmt>,
-    func_candidates: &HashMap<FuncId, Function>,
-    method_candidates: &HashMap<(String, String), MethodCandidate>,
-    class_names: &HashMap<String, String>,
-    local_types: &mut HashMap<LocalId, String>,
+    scope: InlineScope<'_>,
     exact_receiver_facts: &mut ExactReceiverFacts,
     next_local_id: &mut LocalId,
-    census: &WriteCensus,
-    enclosing_class: Option<&str>,
-    class_field_types: &HashMap<(String, String), String>,
-    preserve_loop_closures: bool,
 ) {
+    let InlineScope {
+        func_candidates,
+        census,
+        preserve_loop_closures,
+        ..
+    } = scope;
     // Same cap as `inline_calls_in_expr`, sharing one thread-local depth
     // budget: the two functions are mutually recursive, and a stmts-side
     // chain (nested blocks, closure bodies, re-walks of freshly inlined
@@ -377,20 +378,6 @@ pub fn inline_calls_in_stmts(
     };
     let mut i = 0;
     while i < stmts.len() {
-        // Track local variable types from Let statements
-        if let Stmt::Let { id, ty, init, .. } = &stmts[i] {
-            if let Type::Named(class_name) = ty {
-                local_types.insert(*id, class_name.clone());
-            }
-            // Also check if init is a New expression
-            if let Some(class_name) = init
-                .as_ref()
-                .and_then(super::exact_receivers::constructed_class)
-            {
-                local_types.insert(*id, class_name.clone());
-            }
-        }
-
         let mut new_stmts: Option<Vec<Stmt>> = None;
         let mut exact_effect_handled = false;
 
@@ -402,34 +389,15 @@ pub fn inline_calls_in_stmts(
                 // last statement. When `discard_inlined_returns` declines,
                 // the call stays and only calls nested in its arguments are
                 // inlined, spliced BEFORE the (kept) call statement.
-                let inlined = try_inline_call(
-                    expr,
-                    func_candidates,
-                    method_candidates,
-                    local_types,
-                    exact_receiver_facts,
-                    next_local_id,
-                    census,
-                    enclosing_class,
-                    class_field_types,
-                    preserve_loop_closures,
-                )
-                .and_then(|(inlined_stmts, _result_expr)| discard_inlined_returns(inlined_stmts));
+                let inlined = try_inline_call(expr, scope, exact_receiver_facts, next_local_id)
+                    .and_then(|(inlined_stmts, _result_expr)| {
+                        discard_inlined_returns(inlined_stmts)
+                    });
                 if inlined.is_some() {
                     new_stmts = inlined;
                 } else {
-                    let hoisted = inline_calls_in_expr(
-                        expr,
-                        func_candidates,
-                        method_candidates,
-                        local_types,
-                        exact_receiver_facts,
-                        next_local_id,
-                        census,
-                        enclosing_class,
-                        class_field_types,
-                        preserve_loop_closures,
-                    );
+                    let hoisted =
+                        inline_calls_in_expr(expr, scope, exact_receiver_facts, next_local_id);
                     if !hoisted.is_empty() {
                         // Hoisted stmts from multi-stmt inlining inside expressions
                         // (e.g., `h = imul32(h, p)` → Let setup stmts + modified expr)
@@ -508,18 +476,8 @@ pub fn inline_calls_in_stmts(
                     _ => None,
                 };
                 if let Some(direct_call) = direct_call
-                    && let Some((mut inlined_stmts, _)) = try_inline_call(
-                        &direct_call,
-                        func_candidates,
-                        method_candidates,
-                        local_types,
-                        exact_receiver_facts,
-                        next_local_id,
-                        census,
-                        enclosing_class,
-                        class_field_types,
-                        preserve_loop_closures,
-                    )
+                    && let Some((mut inlined_stmts, _)) =
+                        try_inline_call(&direct_call, scope, exact_receiver_facts, next_local_id)
                 {
                     let has_nested_return = inlined_stmts
                         .iter()
@@ -553,22 +511,23 @@ pub fn inline_calls_in_stmts(
                         // a mutable seed initialized to undefined; the wrapper
                         // body then writes the result via LocalSet.
                         convert_returns_in_stmts(&mut inlined_stmts, let_id);
-                        let mut wrapped: Vec<Stmt> = Vec::with_capacity(2);
-                        wrapped.push(Stmt::Let {
-                            lexical: false,
-                            byte_offset: 0, /*HPOS*/
-                            id: let_id,
-                            name: let_name.clone(),
-                            ty: let_ty.clone(),
-                            // Force mutable — even though the source was a
-                            // const, we now write to it via LocalSet.
-                            mutable: true,
-                            init: Some(Expr::Undefined),
-                        });
-                        wrapped.push(Stmt::DoWhile {
-                            body: inlined_stmts,
-                            condition: Expr::Bool(false),
-                        });
+                        let wrapped: Vec<Stmt> = vec![
+                            Stmt::Let {
+                                lexical: false,
+                                byte_offset: 0, /*HPOS*/
+                                id: let_id,
+                                name: let_name.clone(),
+                                ty: let_ty.clone(),
+                                // Force mutable — even though the source was a
+                                // const, we now write to it via LocalSet.
+                                mutable: true,
+                                init: Some(Expr::Undefined),
+                            },
+                            Stmt::DoWhile {
+                                body: inlined_stmts,
+                                condition: Expr::Bool(false),
+                            },
+                        ];
                         new_stmts = Some(wrapped);
                         handled = true;
                     }
@@ -578,18 +537,7 @@ pub fn inline_calls_in_stmts(
                     let hoisted = match &mut stmts[i] {
                         Stmt::Let {
                             init: Some(expr), ..
-                        } => inline_calls_in_expr(
-                            expr,
-                            func_candidates,
-                            method_candidates,
-                            local_types,
-                            exact_receiver_facts,
-                            next_local_id,
-                            census,
-                            enclosing_class,
-                            class_field_types,
-                            preserve_loop_closures,
-                        ),
+                        } => inline_calls_in_expr(expr, scope, exact_receiver_facts, next_local_id),
                         _ => Vec::new(),
                     };
                     if !hoisted.is_empty() {
@@ -605,18 +553,8 @@ pub fn inline_calls_in_stmts(
                 }
             }
             Stmt::Return(Some(expr), _) | Stmt::Throw(expr) => {
-                let hoisted = inline_calls_in_expr(
-                    expr,
-                    func_candidates,
-                    method_candidates,
-                    local_types,
-                    exact_receiver_facts,
-                    next_local_id,
-                    census,
-                    enclosing_class,
-                    class_field_types,
-                    preserve_loop_closures,
-                );
+                let hoisted =
+                    inline_calls_in_expr(expr, scope, exact_receiver_facts, next_local_id);
                 if !hoisted.is_empty() {
                     let current = stmts.remove(i);
                     let hoisted_len = hoisted.len();
@@ -637,15 +575,9 @@ pub fn inline_calls_in_stmts(
                 let mut condition_facts = exact_receiver_facts.clone();
                 let hoisted = inline_calls_in_expr(
                     &mut condition_candidate,
-                    func_candidates,
-                    method_candidates,
-                    local_types,
+                    scope,
                     &mut condition_facts,
                     next_local_id,
-                    census,
-                    enclosing_class,
-                    class_field_types,
-                    preserve_loop_closures,
                 );
                 if hoisted.is_empty() {
                     *condition = condition_candidate;
@@ -665,32 +597,16 @@ pub fn inline_calls_in_stmts(
                 };
                 inline_calls_in_stmts(
                     then_branch,
-                    then_candidates,
-                    method_candidates,
-                    class_names,
-                    local_types,
+                    InlineScope {
+                        func_candidates: then_candidates,
+                        ..scope
+                    },
                     &mut then_facts,
                     next_local_id,
-                    census,
-                    enclosing_class,
-                    class_field_types,
-                    preserve_loop_closures,
                 );
                 let mut else_facts = after_condition_facts;
                 if let Some(else_b) = else_branch {
-                    inline_calls_in_stmts(
-                        else_b,
-                        func_candidates,
-                        method_candidates,
-                        class_names,
-                        local_types,
-                        &mut else_facts,
-                        next_local_id,
-                        census,
-                        enclosing_class,
-                        class_field_types,
-                        preserve_loop_closures,
-                    );
+                    inline_calls_in_stmts(else_b, scope, &mut else_facts, next_local_id);
                 }
                 *exact_receiver_facts = intersect_exact_receiver_facts(&then_facts, &else_facts);
                 exact_effect_handled = true;
@@ -700,15 +616,9 @@ pub fn inline_calls_in_stmts(
                 let mut condition_candidate = condition.clone();
                 let hoisted = inline_calls_in_expr(
                     &mut condition_candidate,
-                    func_candidates,
-                    method_candidates,
-                    local_types,
+                    scope,
                     &mut empty_facts,
                     next_local_id,
-                    census,
-                    enclosing_class,
-                    class_field_types,
-                    preserve_loop_closures,
                 );
                 if hoisted.is_empty() {
                     *condition = condition_candidate;
@@ -719,16 +629,12 @@ pub fn inline_calls_in_stmts(
                     preserve_loop_closures || super::numeric_loop::contains_field_arithmetic(body);
                 inline_calls_in_stmts(
                     body,
-                    func_candidates,
-                    method_candidates,
-                    class_names,
-                    local_types,
+                    InlineScope {
+                        preserve_loop_closures: loop_preserve_closures,
+                        ..scope
+                    },
                     &mut body_facts,
                     next_local_id,
-                    census,
-                    enclosing_class,
-                    class_field_types,
-                    loop_preserve_closures,
                 );
                 exact_receiver_facts.clear();
                 exact_effect_handled = true;
@@ -740,30 +646,20 @@ pub fn inline_calls_in_stmts(
                     preserve_loop_closures || super::numeric_loop::contains_field_arithmetic(body);
                 inline_calls_in_stmts(
                     body,
-                    func_candidates,
-                    method_candidates,
-                    class_names,
-                    local_types,
+                    InlineScope {
+                        preserve_loop_closures: loop_preserve_closures,
+                        ..scope
+                    },
                     &mut body_facts,
                     next_local_id,
-                    census,
-                    enclosing_class,
-                    class_field_types,
-                    loop_preserve_closures,
                 );
                 let mut empty_facts = ExactReceiverFacts::new();
                 let mut condition_candidate = condition.clone();
                 let hoisted = inline_calls_in_expr(
                     &mut condition_candidate,
-                    func_candidates,
-                    method_candidates,
-                    local_types,
+                    scope,
                     &mut empty_facts,
                     next_local_id,
-                    census,
-                    enclosing_class,
-                    class_field_types,
-                    preserve_loop_closures,
                 );
                 if hoisted.is_empty() {
                     *condition = condition_candidate;
@@ -780,19 +676,7 @@ pub fn inline_calls_in_stmts(
                 if let Some(init_stmt) = init {
                     let mut init_stmts = vec![*init_stmt.clone()];
                     let mut init_facts = ExactReceiverFacts::new();
-                    inline_calls_in_stmts(
-                        &mut init_stmts,
-                        func_candidates,
-                        method_candidates,
-                        class_names,
-                        local_types,
-                        &mut init_facts,
-                        next_local_id,
-                        census,
-                        enclosing_class,
-                        class_field_types,
-                        preserve_loop_closures,
-                    );
+                    inline_calls_in_stmts(&mut init_stmts, scope, &mut init_facts, next_local_id);
                     if init_stmts.len() == 1 {
                         **init_stmt = init_stmts.remove(0);
                     }
@@ -803,15 +687,9 @@ pub fn inline_calls_in_stmts(
                     let mut candidate = expr.clone();
                     let hoisted = inline_calls_in_expr(
                         &mut candidate,
-                        func_candidates,
-                        method_candidates,
-                        local_types,
+                        scope,
                         &mut ExactReceiverFacts::new(),
                         next_local_id,
-                        census,
-                        enclosing_class,
-                        class_field_types,
-                        preserve_loop_closures,
                     );
                     if hoisted.is_empty() {
                         *expr = candidate;
@@ -844,16 +722,12 @@ pub fn inline_calls_in_stmts(
                     preserve_loop_closures || super::numeric_loop::contains_field_arithmetic(body);
                 inline_calls_in_stmts(
                     body,
-                    func_candidates,
-                    method_candidates,
-                    class_names,
-                    local_types,
+                    InlineScope {
+                        preserve_loop_closures: loop_preserve_closures,
+                        ..scope
+                    },
                     &mut body_facts,
                     next_local_id,
-                    census,
-                    enclosing_class,
-                    class_field_types,
-                    loop_preserve_closures,
                 );
                 exact_receiver_facts.clear();
                 exact_effect_handled = true;
@@ -878,19 +752,7 @@ pub fn inline_calls_in_stmts(
             // known, so cyclic call chains either don't form or get filtered
             // out by other criteria). Phase 6's "skip if itself a candidate"
             // gate (line ~190) already prevents the most direct case.
-            inline_calls_in_stmts(
-                &mut inlined,
-                func_candidates,
-                method_candidates,
-                class_names,
-                local_types,
-                exact_receiver_facts,
-                next_local_id,
-                census,
-                enclosing_class,
-                class_field_types,
-                preserve_loop_closures,
-            );
+            inline_calls_in_stmts(&mut inlined, scope, exact_receiver_facts, next_local_id);
             stmts.remove(i);
             let inlined_len = inlined.len();
             for (j, stmt) in inlined.drain(..).enumerate() {
@@ -910,16 +772,15 @@ pub fn inline_calls_in_stmts(
 /// Returns setup statements that must be spliced before the enclosing statement.
 pub fn inline_calls_in_expr(
     expr: &mut Expr,
-    func_candidates: &HashMap<FuncId, Function>,
-    method_candidates: &HashMap<(String, String), MethodCandidate>,
-    local_types: &HashMap<LocalId, String>,
+    scope: InlineScope<'_>,
     exact_receiver_facts: &mut ExactReceiverFacts,
     next_local_id: &mut LocalId,
-    census: &WriteCensus,
-    enclosing_class: Option<&str>,
-    class_field_types: &HashMap<(String, String), String>,
-    preserve_loop_closures: bool,
 ) -> Vec<Stmt> {
+    let InlineScope {
+        func_candidates,
+        census,
+        ..
+    } = scope;
     let Some(_recursion_guard) = enter_inline_expr_recursion() else {
         // The inliner is an optimization pass. Very deeply nested generated
         // expression/closure trees can exceed Perry's compiler stack if we
@@ -931,31 +792,11 @@ pub fn inline_calls_in_expr(
     };
 
     // First try to inline this expression if it's a call
-    if let Some((stmts, mut result)) = try_inline_simple_call(
-        expr,
-        func_candidates,
-        method_candidates,
-        local_types,
-        exact_receiver_facts,
-        next_local_id,
-        census,
-        enclosing_class,
-        class_field_types,
-        preserve_loop_closures,
-    ) {
+    if let Some((stmts, mut result)) =
+        try_inline_simple_call(expr, scope, exact_receiver_facts, next_local_id)
+    {
         apply_exact_receiver_stmt_effects(&stmts, exact_receiver_facts);
-        let inner = inline_calls_in_expr(
-            &mut result,
-            func_candidates,
-            method_candidates,
-            local_types,
-            exact_receiver_facts,
-            next_local_id,
-            census,
-            enclosing_class,
-            class_field_types,
-            preserve_loop_closures,
-        );
+        let inner = inline_calls_in_expr(&mut result, scope, exact_receiver_facts, next_local_id);
         *expr = result;
         let mut all = stmts;
         all.extend(inner);
@@ -971,15 +812,9 @@ pub fn inline_calls_in_expr(
             inline_calls_in_ordered_operand(
                 $operand,
                 $earlier,
-                func_candidates,
-                method_candidates,
-                local_types,
+                scope,
                 exact_receiver_facts,
                 next_local_id,
-                census,
-                enclosing_class,
-                class_field_types,
-                preserve_loop_closures,
             )
         };
     }
@@ -994,32 +829,16 @@ pub fn inline_calls_in_expr(
         Expr::Logical { left, right, .. } => {
             hoisted.extend(inline_calls_in_expr(
                 left,
-                func_candidates,
-                method_candidates,
-                local_types,
+                scope,
                 exact_receiver_facts,
                 next_local_id,
-                census,
-                enclosing_class,
-                class_field_types,
-                preserve_loop_closures,
             ));
 
             let after_left_facts = exact_receiver_facts.clone();
             let mut right_candidate = (**right).clone();
             let mut right_facts = after_left_facts.clone();
-            let right_hoisted = inline_calls_in_expr(
-                &mut right_candidate,
-                func_candidates,
-                method_candidates,
-                local_types,
-                &mut right_facts,
-                next_local_id,
-                census,
-                enclosing_class,
-                class_field_types,
-                preserve_loop_closures,
-            );
+            let right_hoisted =
+                inline_calls_in_expr(&mut right_candidate, scope, &mut right_facts, next_local_id);
             if right_hoisted.is_empty() {
                 **right = right_candidate;
             } else {
@@ -1032,15 +851,9 @@ pub fn inline_calls_in_expr(
         Expr::Unary { operand, .. } => {
             hoisted.extend(inline_calls_in_expr(
                 operand,
-                func_candidates,
-                method_candidates,
-                local_types,
+                scope,
                 exact_receiver_facts,
                 next_local_id,
-                census,
-                enclosing_class,
-                class_field_types,
-                preserve_loop_closures,
             ));
         }
         Expr::Conditional {
@@ -1051,33 +864,17 @@ pub fn inline_calls_in_expr(
         } => {
             hoisted.extend(inline_calls_in_expr(
                 condition,
-                func_candidates,
-                method_candidates,
-                local_types,
+                scope,
                 exact_receiver_facts,
                 next_local_id,
-                census,
-                enclosing_class,
-                class_field_types,
-                preserve_loop_closures,
             ));
 
             let after_condition_facts = exact_receiver_facts.clone();
 
             let mut then_candidate = (**then_expr).clone();
             let mut then_facts = after_condition_facts.clone();
-            let then_hoisted = inline_calls_in_expr(
-                &mut then_candidate,
-                func_candidates,
-                method_candidates,
-                local_types,
-                &mut then_facts,
-                next_local_id,
-                census,
-                enclosing_class,
-                class_field_types,
-                preserve_loop_closures,
-            );
+            let then_hoisted =
+                inline_calls_in_expr(&mut then_candidate, scope, &mut then_facts, next_local_id);
             if then_hoisted.is_empty() {
                 **then_expr = then_candidate;
             } else {
@@ -1087,18 +884,8 @@ pub fn inline_calls_in_expr(
 
             let mut else_candidate = (**else_expr).clone();
             let mut else_facts = after_condition_facts.clone();
-            let else_hoisted = inline_calls_in_expr(
-                &mut else_candidate,
-                func_candidates,
-                method_candidates,
-                local_types,
-                &mut else_facts,
-                next_local_id,
-                census,
-                enclosing_class,
-                class_field_types,
-                preserve_loop_closures,
-            );
+            let else_hoisted =
+                inline_calls_in_expr(&mut else_candidate, scope, &mut else_facts, next_local_id);
             if else_hoisted.is_empty() {
                 **else_expr = else_candidate;
             } else {
@@ -1113,15 +900,9 @@ pub fn inline_calls_in_expr(
             let mut earlier = EarlierOperands::before_arguments_of(callee);
             hoisted.extend(inline_calls_in_expr(
                 callee,
-                func_candidates,
-                method_candidates,
-                local_types,
+                scope,
                 exact_receiver_facts,
                 next_local_id,
-                census,
-                enclosing_class,
-                class_field_types,
-                preserve_loop_closures,
             ));
             for arg in args.iter_mut() {
                 hoisted.extend(ordered!(arg, &mut earlier));
@@ -1189,15 +970,9 @@ pub fn inline_calls_in_expr(
             let mut earlier = EarlierOperands::before_arguments_of(callee);
             hoisted.extend(inline_calls_in_expr(
                 callee,
-                func_candidates,
-                method_candidates,
-                local_types,
+                scope,
                 exact_receiver_facts,
                 next_local_id,
-                census,
-                enclosing_class,
-                class_field_types,
-                preserve_loop_closures,
             ));
             for arg in args.iter_mut() {
                 match arg {
@@ -1249,15 +1024,9 @@ pub fn inline_calls_in_expr(
         Expr::PropertyGet { object, .. } => {
             hoisted.extend(inline_calls_in_expr(
                 object,
-                func_candidates,
-                method_candidates,
-                local_types,
+                scope,
                 exact_receiver_facts,
                 next_local_id,
-                census,
-                enclosing_class,
-                class_field_types,
-                preserve_loop_closures,
             ));
         }
         Expr::PropertySet { object, value, .. } => {
@@ -1269,15 +1038,9 @@ pub fn inline_calls_in_expr(
         Expr::LocalSet(id, value) => {
             hoisted.extend(inline_calls_in_expr(
                 value,
-                func_candidates,
-                method_candidates,
-                local_types,
+                scope,
                 exact_receiver_facts,
                 next_local_id,
-                census,
-                enclosing_class,
-                class_field_types,
-                preserve_loop_closures,
             ));
             exact_receiver_facts.remove(id);
             kill_referenced_exact_receivers(value.as_ref(), exact_receiver_facts);
@@ -1316,29 +1079,17 @@ pub fn inline_calls_in_expr(
         Expr::Uint8ArrayLength(arr) => {
             hoisted.extend(inline_calls_in_expr(
                 arr,
-                func_candidates,
-                method_candidates,
-                local_types,
+                scope,
                 exact_receiver_facts,
                 next_local_id,
-                census,
-                enclosing_class,
-                class_field_types,
-                preserve_loop_closures,
             ));
         }
         Expr::Uint8ArrayNew(Some(arg)) => {
             hoisted.extend(inline_calls_in_expr(
                 arg,
-                func_candidates,
-                method_candidates,
-                local_types,
+                scope,
                 exact_receiver_facts,
                 next_local_id,
-                census,
-                enclosing_class,
-                class_field_types,
-                preserve_loop_closures,
             ));
         }
         Expr::Sequence(exprs) => {
@@ -1359,10 +1110,7 @@ pub fn inline_calls_in_expr(
         // is a significant gap because test fixtures wrap their entire
         // workload in `describe(() => it(() => { ... }))` callbacks, and
         // the test loop's hot calls (e.g. `world.set(...)`) live exclusively
-        // inside those nested closures. Use the closure's HIR-recorded
-        // `enclosing_class` (Some(class) iff the closure captures `this`
-        // from a class method) so calls of the form `this.method(...)`
-        // inside an arrow inside a class method still resolve correctly.
+        // inside those nested closures.
         // Default-param expressions are NOT descended into here — they
         // execute in the closure's context but are evaluated at the call
         // site of the closure, where param types may differ.
@@ -1371,7 +1119,6 @@ pub fn inline_calls_in_expr(
             params,
             captures,
             mutable_captures,
-            enclosing_class: closure_enclosing,
             is_async,
             is_generator,
             ..
@@ -1383,32 +1130,21 @@ pub fn inline_calls_in_expr(
             } else {
                 func_candidates
             };
-            // Seed local_types entries for each param with a Named class
-            // type. Exact receiver facts intentionally do not flow into
-            // closures: the closure may run later, after aliases or own
-            // property writes have changed dispatch.
-            let mut closure_local_types = local_types.clone();
+            // Exact receiver facts intentionally do not flow into closures:
+            // the closure may run later, after aliases or own property writes
+            // have changed dispatch.
             let mut closure_exact_receiver_facts = ExactReceiverFacts::new();
-            for p in params.iter() {
-                if let Type::Named(class_name) = &p.ty {
-                    closure_local_types.insert(p.id, class_name.clone());
-                }
-            }
             // Hoist any setup stmts produced by inlining inside the body
             // up to the call-site context. For closures these typically
             // would be empty, but stay defensive.
             inline_calls_in_stmts(
                 body,
-                func_candidates,
-                method_candidates,
-                &HashMap::new(),
-                &mut closure_local_types,
+                InlineScope {
+                    func_candidates,
+                    ..scope
+                },
                 &mut closure_exact_receiver_facts,
                 next_local_id,
-                census,
-                closure_enclosing.as_deref(),
-                class_field_types,
-                preserve_loop_closures,
             );
             for id in captures.iter().chain(mutable_captures.iter()) {
                 exact_receiver_facts.remove(id);
@@ -1434,50 +1170,24 @@ pub fn inline_calls_in_expr(
 fn inline_calls_in_ordered_operand(
     operand: &mut Expr,
     earlier: &mut EarlierOperands,
-    func_candidates: &HashMap<FuncId, Function>,
-    method_candidates: &HashMap<(String, String), MethodCandidate>,
-    local_types: &HashMap<LocalId, String>,
+    scope: InlineScope<'_>,
     exact_receiver_facts: &mut ExactReceiverFacts,
     next_local_id: &mut LocalId,
-    census: &WriteCensus,
-    enclosing_class: Option<&str>,
-    class_field_types: &HashMap<(String, String), String>,
-    preserve_loop_closures: bool,
 ) -> Vec<Stmt> {
+    let InlineScope { census, .. } = scope;
     let order = operand_order(operand);
     let fixed =
         census.has_helpers() && (census.is_fixed(operand) || census.is_private_read(operand));
     // A closure literal never hands setup outward (its body is inlined in
     // place), so it needs no trial copy.
     let setup = if earlier.is_empty() || matches!(operand, Expr::Closure { .. }) {
-        inline_calls_in_expr(
-            operand,
-            func_candidates,
-            method_candidates,
-            local_types,
-            exact_receiver_facts,
-            next_local_id,
-            census,
-            enclosing_class,
-            class_field_types,
-            preserve_loop_closures,
-        )
+        inline_calls_in_expr(operand, scope, exact_receiver_facts, next_local_id)
     } else {
         let before_facts = exact_receiver_facts.clone();
         let mut candidate = operand.clone();
         let mut candidate_facts = before_facts.clone();
-        let setup = inline_calls_in_expr(
-            &mut candidate,
-            func_candidates,
-            method_candidates,
-            local_types,
-            &mut candidate_facts,
-            next_local_id,
-            census,
-            enclosing_class,
-            class_field_types,
-            preserve_loop_closures,
-        );
+        let setup =
+            inline_calls_in_expr(&mut candidate, scope, &mut candidate_facts, next_local_id);
         if earlier.admits(&setup, census.limit()) {
             *operand = candidate;
             *exact_receiver_facts = candidate_facts;
@@ -1673,16 +1383,16 @@ fn splice_loop_helper(
 /// 2. `[Let*, Return(expr)]` body — setup stmts + result expression
 pub fn try_inline_simple_call(
     expr: &Expr,
-    func_candidates: &HashMap<FuncId, Function>,
-    method_candidates: &HashMap<(String, String), MethodCandidate>,
-    _local_types: &HashMap<LocalId, String>,
+    scope: InlineScope<'_>,
     exact_receiver_facts: &ExactReceiverFacts,
     next_local_id: &mut LocalId,
-    census: &WriteCensus,
-    _enclosing_class: Option<&str>,
-    class_field_types: &HashMap<(String, String), String>,
-    preserve_loop_closures: bool,
 ) -> Option<(Vec<Stmt>, Expr)> {
+    let InlineScope {
+        func_candidates,
+        method_candidates,
+        census,
+        preserve_loop_closures,
+    } = scope;
     if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = expr {
         // Check for regular function call
         if let Expr::FuncRef(func_id) = callee.as_ref()
@@ -1842,9 +1552,6 @@ pub fn try_inline_simple_call(
                     .map(|fact| (fact.class_name.clone(), Some(*obj_id))),
                 _ => None,
             };
-            // Silence unused-warning for the resolver helper when this
-            // simple path doesn't reach it. The richer path below uses it.
-            let _ = class_field_types;
             if let Some((class_name, obj_id_opt)) = receiver {
                 // Look up the method candidate
                 if let Some(method_candidate) =
@@ -2143,16 +1850,16 @@ fn fold_scalar_aggregate_param_length(stmts: &mut [Stmt], param_id: LocalId, len
 /// Try to inline a call that may have multiple statements
 pub fn try_inline_call(
     expr: &Expr,
-    func_candidates: &HashMap<FuncId, Function>,
-    method_candidates: &HashMap<(String, String), MethodCandidate>,
-    _local_types: &HashMap<LocalId, String>,
+    scope: InlineScope<'_>,
     exact_receiver_facts: &ExactReceiverFacts,
     next_local_id: &mut LocalId,
-    census: &WriteCensus,
-    _enclosing_class: Option<&str>,
-    class_field_types: &HashMap<(String, String), String>,
-    preserve_loop_closures: bool,
 ) -> Option<(Vec<Stmt>, Option<Expr>)> {
+    let InlineScope {
+        func_candidates,
+        method_candidates,
+        census,
+        preserve_loop_closures,
+    } = scope;
     if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = expr {
         // Handle regular function calls
         if let Expr::FuncRef(func_id) = callee.as_ref()
@@ -2230,21 +1937,10 @@ pub fn try_inline_call(
             // own-property writes can shadow the prototype method.
             let mut setup_stmts: Vec<Stmt> = Vec::new();
             // Receiver resolution: only exact LocalGet receivers are inlined.
-            // PropertyGet chains (e.g. `world.commandBuffer.set(...)`) are
-            // technically resolvable via `class_field_types`, but when we
-            // tried inlining them by materializing the chain into a fresh
-            // `Let __recv = world.commandBuffer` followed by a substituted
-            // body, sync-hotpath regressed from 57 → 86 ms and the whole
-            // perf-comprehensive table widened. The runtime
-            // js_native_call_method dispatch (with the IC) ends up cheaper
-            // at scale than the emitted alloca + store + load + inlined
-            // body — likely because of the shadow-frame tracking the
-            // `Named`-typed materialization triggers, and how LLVM ends up
-            // handling the larger inlined body under register pressure.
-            // Left as a follow-up; `class_field_types` is plumbed through
-            // and `resolve_receiver_class` is defined so the next attempt
-            // can swap in here without re-threading the signatures.
-            let _ = class_field_types;
+            // A PropertyGet chain (`world.commandBuffer.set(...)`) costs more
+            // inlined than through the runtime dispatch and its IC: the
+            // materialized receiver adds shadow-frame tracking and register
+            // pressure.
             let receiver: Option<(String, Option<LocalId>)> = match object.as_ref() {
                 Expr::LocalGet(obj_id) => exact_receiver_facts
                     .get(obj_id)

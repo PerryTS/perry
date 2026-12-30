@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::types::Type;
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use swc_ecma_ast as ast;
 
 pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr) -> Result<Expr> {
@@ -408,10 +408,6 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
             Ok(Expr::Delete(operand))
         }
         ast::UnaryOp::Void => Ok(Expr::Void(operand)),
-        // #853: `ast::UnaryOp` is `#[non_exhaustive]` upstream — keep
-        // this catch-all as a forward-compat safety net.
-        #[allow(unreachable_patterns)]
-        _ => Err(anyhow!("Unsupported unary operator: {:?}", unary.op)),
     }
 }
 

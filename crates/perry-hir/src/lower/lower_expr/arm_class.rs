@@ -379,13 +379,13 @@ pub(crate) fn lower_class_expr(
             // initializers can read the self-binding before ClassExprFresh
             // returns. Empty entries materialize that local without emitting a
             // capture refresh.
-            ctx.body_class_expr_captures.push((
+            ctx.body_class_expr_captures.push(ClassExprCaptures {
                 owner,
-                ids,
-                synthetic_name.clone(),
-                env_class.clone(),
-                class_expr.class.span.lo.0,
-            ));
+                captured: ids,
+                template: synthetic_name.clone(),
+                env_class: env_class.clone(),
+                byte_offset: class_expr.class.span.lo.0,
+            });
             Some(owner)
         } else if ids.is_empty() {
             None
@@ -394,13 +394,13 @@ pub(crate) fn lower_class_expr(
                 format!("__perry_class_expr_capture_owner_{synthetic_name}"),
                 crate::types::Type::Any,
             );
-            ctx.body_class_expr_captures.push((
+            ctx.body_class_expr_captures.push(ClassExprCaptures {
                 owner,
-                ids,
-                synthetic_name.clone(),
-                env_class.clone(),
-                class_expr.class.span.lo.0,
-            ));
+                captured: ids,
+                template: synthetic_name.clone(),
+                env_class: env_class.clone(),
+                byte_offset: class_expr.class.span.lo.0,
+            });
             Some(owner)
         }
     } else {

@@ -755,10 +755,8 @@ fn remap_local_ids_in_stmt_propagating(
     fp: &std::collections::HashMap<LocalId, CaptureWriteTarget>,
 ) {
     match stmt {
-        Stmt::Let { init, .. } => {
-            if let Some(e) = init {
-                remap_with_propagation(e, map, fp);
-            }
+        Stmt::Let { init: Some(e), .. } => {
+            remap_with_propagation(e, map, fp);
         }
         Stmt::Expr(e) => remap_with_propagation(e, map, fp),
         Stmt::Return(Some(e), _) => remap_with_propagation(e, map, fp),
@@ -904,10 +902,8 @@ fn remap_with_propagation(
 
 fn remap_local_ids_in_stmt(stmt: &mut Stmt, map: &std::collections::HashMap<LocalId, LocalId>) {
     match stmt {
-        Stmt::Let { init, .. } => {
-            if let Some(e) = init {
-                remap_local_ids_in_expr(e, map);
-            }
+        Stmt::Let { init: Some(e), .. } => {
+            remap_local_ids_in_expr(e, map);
         }
         Stmt::Expr(e) => remap_local_ids_in_expr(e, map),
         Stmt::Return(Some(e), _) => remap_local_ids_in_expr(e, map),

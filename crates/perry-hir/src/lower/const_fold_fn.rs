@@ -583,7 +583,7 @@ fn resolve_fn_ctor_arg(
                 // A dynamic-function ctor VALUE used as a ToString-able arg
                 // isn't a constant string.
                 FnCtorShape::DynCtor(_)
-                | FnCtorShape::FnLiteral(_)
+                | FnCtorShape::FnLiteral
                 | FnCtorShape::IndirectEvalFactory { .. } => None,
             };
         }
@@ -1706,10 +1706,9 @@ fn build_eval_completion_iife(
 
     // Track completion values, then splice the tracked body before `return`.
     track_completion(&mut body_stmts, &reset_template);
-    let mut insert_at = 1; // after the `var __perry_cv` decl
-    for s in body_stmts {
+    // Starts after the `var __perry_cv` decl.
+    for (insert_at, s) in (1..).zip(body_stmts) {
         body.stmts.insert(insert_at, s);
-        insert_at += 1;
     }
 
     // Lower the wrapper and immediately call it: `(() => {…})()`. The wrapper

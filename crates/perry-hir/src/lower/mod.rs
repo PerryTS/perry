@@ -186,7 +186,8 @@ mod jump_targets;
 pub(crate) use jump_targets::{JumpFrameKind, jump_frame_kind, label_lowered_loop};
 mod lowering_context;
 pub(crate) use lowering_context::{
-    DeferredNamedImport, LoweringContext, MixinFn, PrivKind, PrivMember, PrivateScope, WithEnvFrame,
+    ClassExprCaptures, DeferredNamedImport, FuncDefaults, LoweringContext, MixinFn, PrivKind,
+    PrivMember, PrivateScope, WithEnvFrame,
 };
 
 mod locals;
@@ -205,10 +206,9 @@ mod module_assigned_bindings;
 mod module_strict;
 pub mod module_tdz;
 pub use lower_module_fn::{
-    lower_module, lower_module_full, lower_module_full_with_browser_context,
-    lower_module_full_with_class_ids, lower_module_full_with_platform_globals,
+    LowerOptions, lower_module, lower_module_full, lower_module_full_with_class_ids,
     lower_module_with_class_id, lower_module_with_class_id_and_types,
-    lower_module_with_class_id_types_and_seed, lower_module_with_class_id_types_seed_and_entry,
+    lower_module_with_class_id_types_and_seed,
 };
 pub(crate) use module_strict::{
     is_sloppy_commonjs_wrap_import, module_has_module_goal, module_has_strict_mode,

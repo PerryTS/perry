@@ -954,18 +954,20 @@ fn collect_module_one(
         &module_name,
         &source_file_path,
         &ctx.class_ids,
-        resolved_types,
-        imported_class_fields,
-        imported_class_accessors,
-        is_entry_module,
-        is_external_module,
-        if ctx.config.bun_platform {
-            &["Bun"]
-        } else {
-            &[]
+        perry_hir::LowerOptions {
+            resolved_types,
+            imported_class_fields,
+            imported_class_accessors,
+            is_entry_module,
+            is_external_module,
+            platform_globals: if ctx.config.bun_platform {
+                &["Bun"]
+            } else {
+                &[]
+            },
+            assign_class_fields,
+            browser_code_type: ctx.config.native_browser_code_type,
         },
-        assign_class_fields,
-        ctx.config.native_browser_code_type,
     );
     progress.heartbeat(ProgressSnapshot {
         stage: "lower",

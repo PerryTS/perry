@@ -51,15 +51,25 @@ pub(crate) fn lower_class_expression_declarator(
         &class_expr.class,
         own_name,
         display_name,
-        &bind_name,
-        mutable,
-        is_var,
+        ClassBinding {
+            name: &bind_name,
+            mutable,
+            is_var,
+        },
     )?;
     Ok(true)
 }
 
+/// The variable that a class expression initializes.
+#[derive(Clone, Copy)]
+pub(super) struct ClassBinding<'a> {
+    pub(super) name: &'a str,
+    pub(super) mutable: bool,
+    pub(super) is_var: bool,
+}
+
 /// One evaluation of `class` at module top (ClassDefinitionEvaluation,
-/// 15.7.14) whose value initializes the binding `bind_name`. The class is
+/// 15.7.14) whose value initializes `binding`. The class is
 /// registered under the binding's name, so `new BindName(..)` and `instanceof`
 /// resolve statically; `display_name` is its `.name` when that differs.
 /// `own_name` is the class's inner binding, visible only inside its body.
@@ -69,10 +79,13 @@ pub(super) fn lower_class_value_binding(
     class: &ast::Class,
     own_name: Option<String>,
     display_name: Option<String>,
-    bind_name: &str,
-    mutable: bool,
-    is_var: bool,
+    binding: ClassBinding<'_>,
 ) -> Result<()> {
+    let ClassBinding {
+        name: bind_name,
+        mutable,
+        is_var,
+    } = binding;
     if own_name.as_deref().is_some_and(|name| name != bind_name) {
         // Allocate the class id under the outer binding, so that
         // `lower_class_from_ast` picks up the same id. The inner name is not

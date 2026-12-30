@@ -298,7 +298,14 @@ mod tests {
         ] {
             let ast = perry_parser::parse_typescript(source, "/p/m.ts").unwrap();
             let (module, _) = perry_hir::lower_module_full(
-                &ast, "m", "/p/m.ts", 1, None, None, None, false, true,
+                &ast,
+                "m",
+                "/p/m.ts",
+                1,
+                perry_hir::LowerOptions {
+                    is_external_module: true,
+                    ..perry_hir::LowerOptions::default()
+                },
             )
             .unwrap();
             assert_eq!(visible_loader(&module).is_some(), shown, "{source}");

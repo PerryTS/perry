@@ -30,7 +30,7 @@ use crate::lower_types::hoisted_text_codec::{
     infer_hoisted_text_codec_var_type, require_literal_specifier,
 };
 
-use super::LoweringContext;
+use super::{ClassExprCaptures, LoweringContext};
 
 /// Independent original AST metadata. Never inferred from retained text.
 pub(crate) fn capture_native_function_source(
@@ -1656,7 +1656,7 @@ fn compute_closure_captures(
 /// mutate an object retained by an earlier factory call.
 pub(crate) fn apply_class_expr_capture_refreshes(
     body: &mut Vec<Stmt>,
-    entries: Vec<(LocalId, Vec<LocalId>, String, Option<String>, u32)>,
+    entries: Vec<ClassExprCaptures>,
 ) {
     if entries.is_empty() {
         return;
@@ -1666,7 +1666,14 @@ pub(crate) fn apply_class_expr_capture_refreshes(
     let mut refreshes = Vec::new();
     let mut refresh_capsets = Vec::new();
     let mut seen_owners = std::collections::HashSet::new();
-    for (owner, ids, template, env_class, byte_offset) in entries {
+    for entry in entries {
+        let ClassExprCaptures {
+            owner,
+            captured: ids,
+            template,
+            env_class,
+            byte_offset,
+        } = entry;
         if seen_owners.insert(owner) {
             owner_lets.push(Stmt::Let {
                 lexical: false,

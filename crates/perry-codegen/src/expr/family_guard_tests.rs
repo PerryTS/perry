@@ -490,18 +490,16 @@ for (const g of holders) console.log(probe(g, makeRepo()) !== undefined);
 /// guard calls and its compiled accessor calls, in order.
 fn accessor_sites(name: &str, define: bool) -> (Vec<String>, Vec<String>) {
     let ast = perry_parser::parse_typescript(LATE_STORED_ACCESSORS, name).unwrap();
-    let (m, _) = perry_hir::lower::lower_module_full_with_platform_globals(
+    let (m, _) = perry_hir::lower::lower_module_full(
         &ast,
         name,
         name,
         1,
-        None,
-        None,
-        None,
-        true,
-        false,
-        &[],
-        !define,
+        perry_hir::LowerOptions {
+            is_entry_module: true,
+            assign_class_fields: !define,
+            ..perry_hir::LowerOptions::default()
+        },
     )
     .unwrap();
     let mut opts = ir_opts();

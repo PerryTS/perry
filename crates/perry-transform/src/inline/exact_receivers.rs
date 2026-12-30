@@ -1,39 +1,9 @@
 use perry_hir::types::LocalId;
 use perry_hir::walker::walk_expr_children;
 use perry_hir::{Class, Expr, Module, Stmt};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use super::*;
-
-// #854: receiver-class resolver for the exact-receiver inliner; retained as a
-// pub helper of this pass, not wired into a call site on the current path.
-#[allow(dead_code)]
-pub fn resolve_receiver_class(
-    obj: &Expr,
-    local_types: &HashMap<LocalId, String>,
-    enclosing_class: Option<&str>,
-    class_field_types: &HashMap<(String, String), String>,
-) -> Option<(String, Option<LocalId>)> {
-    match obj {
-        Expr::LocalGet(id) => local_types.get(id).map(|cn| (cn.clone(), Some(*id))),
-        Expr::This => enclosing_class.map(|cn| (cn.to_string(), None)),
-        Expr::PropertyGet {
-            object, property, ..
-        } => {
-            // Recursive resolution: get the inner receiver's class, then
-            // look up the field on that class. Field-walking chains like
-            // `world.commandBuffer.set(...)` benefit — without this the
-            // inliner's receiver match bails at the first non-LocalGet.
-            let (inner_class, _) =
-                resolve_receiver_class(object, local_types, enclosing_class, class_field_types)?;
-            class_field_types
-                .get(&(inner_class, property.clone()))
-                .cloned()
-                .map(|cn| (cn, None))
-        }
-        _ => None,
-    }
-}
 
 /// Module-wide proof that a declared class's prototype chain keeps the method
 /// table recorded by its class declaration.

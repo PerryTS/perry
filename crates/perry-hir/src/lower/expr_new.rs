@@ -600,25 +600,24 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
             // `class e` does NOT beat a factory-local `let e`.
             let class_shadows_callee_local =
                 !force_global_intrinsic && ctx.forward_class_shadows_local(ident.sym.as_str());
-            let callee_local_at_entry: Option<LocalId> = if force_global_intrinsic {
-                None
-            } else if class_shadows_callee_local {
-                None
-            } else {
-                // Per-evaluation declarations bind C under its source name,
-                // even when the template key is C$0. A template-key lookup
-                // loses that evaluation and constructs the first prototype.
-                // Run-once block declarations retain their template-keyed
-                // local, which must keep shadowing an outer source-name local.
-                let binding_name = if ctx.per_evaluation_class_decls.contains(&class_name)
-                    || ctx.renamed_class_has_forward_cell(source_class_name)
-                {
-                    source_class_name
+            let callee_local_at_entry: Option<LocalId> =
+                if force_global_intrinsic || class_shadows_callee_local {
+                    None
                 } else {
-                    &class_name
+                    // Per-evaluation declarations bind C under its source name,
+                    // even when the template key is C$0. A template-key lookup
+                    // loses that evaluation and constructs the first prototype.
+                    // Run-once block declarations retain their template-keyed
+                    // local, which must keep shadowing an outer source-name local.
+                    let binding_name = if ctx.per_evaluation_class_decls.contains(&class_name)
+                        || ctx.renamed_class_has_forward_cell(source_class_name)
+                    {
+                        source_class_name
+                    } else {
+                        &class_name
+                    };
+                    ctx.lookup_local(binding_name)
                 };
-                ctx.lookup_local(binding_name)
-            };
             // #11160: class-expression metadata survives its block. Match the
             // identifier-read precedence: a visible function wins over that
             // metadata, unless a nearer local/class or class self-name wins.

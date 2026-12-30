@@ -212,9 +212,7 @@ pub(crate) fn infer_decl_type(
                 | "CloseEvent"
                 | "ErrorEvent"
                 | "DOMException"
-        ) {
-            ty = Type::Named(class_name.to_string());
-        } else if matches!(
+        ) || matches!(
             class_name,
             "Readable" | "Writable" | "Duplex" | "Transform" | "PassThrough"
         ) {

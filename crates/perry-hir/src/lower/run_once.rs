@@ -352,7 +352,9 @@ impl Visit for Walk<'_> {
 mod tests {
     use super::*;
 
-    fn spans_of(src: &str) -> (HashSet<(u32, u32)>, Vec<(String, (u32, u32))>) {
+    type Span = (u32, u32);
+
+    fn spans_of(src: &str) -> (HashSet<Span>, Vec<(String, Span)>) {
         let module = perry_parser::parse_typescript(src, "run-once.ts").expect("source parses");
         struct Names(Vec<(String, (u32, u32))>);
         impl Visit for Names {

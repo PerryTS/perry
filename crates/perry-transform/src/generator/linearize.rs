@@ -279,47 +279,25 @@ fn kind_is(kind_id: LocalId, kind: f64, byte_offset: u32) -> Expr {
 /// result. The read happens unconditionally even at statement level (where the
 /// value is discarded), because a `value` getter that throws must still fire and
 /// reject the generator (test262 yield-star-next-call-value-get-abrupt).
-fn emit_yield_star_loop(
-    inner: &Expr,
-    byte_offset: u32,
-    states: &mut Vec<State>,
-    current: &mut Vec<Stmt>,
-    state_num: &mut u32,
-    state_id: LocalId,
-    next_local_id: &mut u32,
-    sent_id: LocalId,
-    catches: &mut Vec<CatchRoute>,
-    finallys: &mut Vec<FinallyRoute>,
-) -> LocalId {
+fn emit_yield_star_loop(inner: &Expr, byte_offset: u32, m: &mut Linearizer<'_>) -> LocalId {
     if linearize_async_generator() {
-        let (value_id, delegation) = super::async_delegate::emit(
-            inner,
-            byte_offset,
-            states,
-            current,
-            state_num,
-            state_id,
-            next_local_id,
-            sent_id,
-            catches,
-            finallys,
-        );
+        let (value_id, delegation) = super::async_delegate::emit(inner, byte_offset, m);
         LINEARIZE_ASYNC_DELEGATIONS.with(|c| c.borrow_mut().push(delegation));
         return value_id;
     }
-    let del_iter_id = alloc_local(next_local_id);
-    let del_next_id = alloc_local(next_local_id);
-    let del_result_id = alloc_local(next_local_id);
+    let del_iter_id = alloc_local(m.next_local_id);
+    let del_next_id = alloc_local(m.next_local_id);
+    let del_result_id = alloc_local(m.next_local_id);
     // The pulled value's step kind. A fixed-state delegate hands back its raw
     // value, so no IteratorResult exists between the two generators.
-    let del_kind_id = alloc_local(next_local_id);
+    let del_kind_id = alloc_local(m.next_local_id);
 
-    current.push(Stmt::Expr(Expr::LocalSet(
+    m.current.push(Stmt::Expr(Expr::LocalSet(
         del_iter_id,
         Box::new(Expr::GetIterator(Box::new(inner.clone()))),
     )));
     // Capture `[[NextMethod]]` once (see `delegate_next_call`).
-    current.push(Stmt::Expr(Expr::LocalSet(
+    m.current.push(Stmt::Expr(Expr::LocalSet(
         del_next_id,
         Box::new(Expr::PropertyGet {
             byte_end: 0,
@@ -330,7 +308,7 @@ fn emit_yield_star_loop(
     )));
     // Initial pull: `received` starts as `NormalCompletion(undefined)`, so the
     // first inner `next()` gets an explicit `undefined` argument.
-    current.push(Stmt::Expr(Expr::LocalSet(
+    m.current.push(Stmt::Expr(Expr::LocalSet(
         del_result_id,
         Box::new(delegate_next_call(
             del_next_id,
@@ -339,7 +317,7 @@ fn emit_yield_star_loop(
             byte_offset,
         )),
     )));
-    current.push(delegate_kind_set(
+    m.current.push(delegate_kind_set(
         del_kind_id,
         del_next_id,
         del_iter_id,
@@ -355,7 +333,7 @@ fn emit_yield_star_loop(
             Box::new(delegate_next_call(
                 del_next_id,
                 del_iter_id,
-                Expr::LocalGet(sent_id),
+                Expr::LocalGet(m.sent_id),
                 byte_offset,
             )),
         )),
@@ -387,20 +365,10 @@ fn emit_yield_star_loop(
     // delegated iterator's `return` (spec `yield *` step 6.c) rather than
     // completing the outer generator outright. The loop's only suspendable state
     // is the inner `yield`, whose resume state lands in `(lo, hi]`.
-    let deleg_lo = *state_num;
-    linearize_body(
-        &[while_stmt],
-        states,
-        current,
-        state_num,
-        state_id,
-        next_local_id,
-        sent_id,
-        catches,
-        finallys,
-    );
+    let deleg_lo = m.state_num;
+    linearize_body(&[while_stmt], m);
     {
-        let deleg_hi = *state_num;
+        let deleg_hi = m.state_num;
         LINEARIZE_DELEGATIONS.with(|c| {
             c.borrow_mut().push(DelegationRoute {
                 suspend_state_lo: deleg_lo,
@@ -418,14 +386,14 @@ fn emit_yield_star_loop(
     // runs on the loop-exit (done) path, so a throwing `value` getter rejects the
     // generator here regardless of position — including bare statement-level
     // `yield* e`, where the value is otherwise discarded.
-    let del_value_id = alloc_local(next_local_id);
+    let del_value_id = alloc_local(m.next_local_id);
     let inner_value = Expr::PropertyGet {
         byte_end: 0,
         byte_offset,
         object: Box::new(Expr::LocalGet(del_result_id)),
         property: "value".to_string(),
     };
-    current.push(Stmt::Expr(Expr::LocalSet(
+    m.current.push(Stmt::Expr(Expr::LocalSet(
         del_value_id,
         // A raw completion value is the delegate's return value itself.
         Box::new(Expr::Conditional {
@@ -653,19 +621,38 @@ fn jumps_to_state(stmts: &[Stmt], state_id: LocalId) -> bool {
     })
 }
 
+/// The states built so far and the body of the next one.
+pub struct Linearizer<'a> {
+    pub states: Vec<State>,
+    /// Statements that no state holds yet.
+    pub current: Vec<Stmt>,
+    /// Number of the state that `current` becomes.
+    pub state_num: u32,
+    pub state_id: LocalId,
+    pub sent_id: LocalId,
+    pub next_local_id: &'a mut u32,
+    pub catches: Vec<CatchRoute>,
+    pub finallys: Vec<FinallyRoute>,
+}
+
+impl<'a> Linearizer<'a> {
+    pub fn new(state_id: LocalId, sent_id: LocalId, next_local_id: &'a mut u32) -> Self {
+        Self {
+            states: Vec::new(),
+            current: Vec::new(),
+            state_num: 0,
+            state_id,
+            sent_id,
+            next_local_id,
+            catches: Vec::new(),
+            finallys: Vec::new(),
+        }
+    }
+}
+
 /// Linearize the generator body into a sequence of states.
 /// Splits at yield points and handles for-loops with yields.
-pub fn linearize_body(
-    stmts: &[Stmt],
-    states: &mut Vec<State>,
-    current: &mut Vec<Stmt>,
-    state_num: &mut u32,
-    state_id: LocalId,
-    next_local_id: &mut u32,
-    sent_id: LocalId,
-    catches: &mut Vec<CatchRoute>,
-    finallys: &mut Vec<FinallyRoute>,
-) {
+pub fn linearize_body(stmts: &[Stmt], m: &mut Linearizer<'_>) {
     for stmt in stmts {
         match stmt {
             // yield* delegation: iterate the inner iterator and yield each value
@@ -683,18 +670,7 @@ pub fn linearize_body(
                 //     __del_result = __del_next.call(__del_iter, __sent);
                 //   }
                 // (see `emit_yield_star_loop` for the shared implementation).
-                emit_yield_star_loop(
-                    inner,
-                    *ys_off,
-                    states,
-                    current,
-                    state_num,
-                    state_id,
-                    next_local_id,
-                    sent_id,
-                    catches,
-                    finallys,
-                );
+                emit_yield_star_loop(inner, *ys_off, m);
             }
 
             // yield expr at statement level (non-delegate)
@@ -715,15 +691,15 @@ pub fn linearize_body(
                     Some((result, kind_id)) => (result, Some(kind_id)),
                     None => (yield_val, None),
                 };
-                let this_state = *state_num;
-                *state_num += 1;
-                states.push(State {
+                let this_state = m.state_num;
+                m.state_num += 1;
+                m.states.push(State {
                     num: this_state,
-                    body: std::mem::take(current),
+                    body: std::mem::take(&mut m.current),
                     exit: StateExit::Yield {
                         byte_offset: *byte_offset,
                         value: yield_val,
-                        next_state: *state_num,
+                        next_state: m.state_num,
                         passthrough,
                     },
                 });
@@ -742,15 +718,15 @@ pub fn linearize_body(
             // `await`→`yield` upstream, sync generators have no `await`).
             Stmt::Expr(Expr::Await(inner, off)) if linearize_async_generator() => {
                 let await_val = (**inner).clone();
-                let this_state = *state_num;
-                *state_num += 1;
-                states.push(State {
+                let this_state = m.state_num;
+                m.state_num += 1;
+                m.states.push(State {
                     num: this_state,
-                    body: std::mem::take(current),
+                    body: std::mem::take(&mut m.current),
                     exit: StateExit::Await {
                         byte_offset: *off,
                         value: await_val,
-                        next_state: *state_num,
+                        next_state: m.state_num,
                     },
                 });
                 // Bare `await x;` — result discarded, no continuation binding.
@@ -764,20 +740,20 @@ pub fn linearize_body(
                     unreachable!()
                 };
                 let await_val = (**inner).clone();
-                let this_state = *state_num;
-                *state_num += 1;
-                states.push(State {
+                let this_state = m.state_num;
+                m.state_num += 1;
+                m.states.push(State {
                     num: this_state,
-                    body: std::mem::take(current),
+                    body: std::mem::take(&mut m.current),
                     exit: StateExit::Await {
                         byte_offset: *off,
                         value: await_val,
-                        next_state: *state_num,
+                        next_state: m.state_num,
                     },
                 });
-                current.push(Stmt::Expr(Expr::LocalSet(
+                m.current.push(Stmt::Expr(Expr::LocalSet(
                     *id,
-                    Box::new(Expr::LocalGet(sent_id)),
+                    Box::new(Expr::LocalGet(m.sent_id)),
                 )));
             }
             Stmt::Let {
@@ -789,23 +765,23 @@ pub fn linearize_body(
                 ..
             } if linearize_async_generator() => {
                 let await_val = (**inner).clone();
-                let this_state = *state_num;
-                *state_num += 1;
-                states.push(State {
+                let this_state = m.state_num;
+                m.state_num += 1;
+                m.states.push(State {
                     num: this_state,
-                    body: std::mem::take(current),
+                    body: std::mem::take(&mut m.current),
                     exit: StateExit::Await {
                         byte_offset: *off,
                         value: await_val,
-                        next_state: *state_num,
+                        next_state: m.state_num,
                     },
                 });
                 // Resumed value (the settled await result) arrives via __sent.
-                current.push(Stmt::Let {
+                m.current.push(Stmt::Let {
                     lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id: *id,
-                    init: Some(Expr::LocalGet(sent_id)),
+                    init: Some(Expr::LocalGet(m.sent_id)),
                     mutable: *mutable,
                     ty: ty.clone(),
                     name: name.clone(),
@@ -813,45 +789,45 @@ pub fn linearize_body(
             }
             Stmt::Return(Some(Expr::Await(inner, off)), roff) if linearize_async_generator() => {
                 let await_val = (**inner).clone();
-                let this_state = *state_num;
-                *state_num += 1;
-                states.push(State {
+                let this_state = m.state_num;
+                m.state_num += 1;
+                m.states.push(State {
                     num: this_state,
-                    body: std::mem::take(current),
+                    body: std::mem::take(&mut m.current),
                     exit: StateExit::Await {
                         byte_offset: *off,
                         value: await_val,
-                        next_state: *state_num,
+                        next_state: m.state_num,
                     },
                 });
                 // `return await x` — the awaited value (__sent) is the return.
-                current.push(Stmt::Return(
-                    Some(make_iter_result(Expr::LocalGet(sent_id), true)),
+                m.current.push(Stmt::Return(
+                    Some(make_iter_result(Expr::LocalGet(m.sent_id), true)),
                     *roff,
                 ));
-                let cont_state = *state_num;
-                *state_num += 1;
-                states.push(State {
+                let cont_state = m.state_num;
+                m.state_num += 1;
+                m.states.push(State {
                     num: cont_state,
-                    body: std::mem::take(current),
+                    body: std::mem::take(&mut m.current),
                     exit: StateExit::Done,
                 });
             }
             Stmt::Throw(Expr::Await(inner, off)) if linearize_async_generator() => {
                 let await_val = (**inner).clone();
-                let this_state = *state_num;
-                *state_num += 1;
-                states.push(State {
+                let this_state = m.state_num;
+                m.state_num += 1;
+                m.states.push(State {
                     num: this_state,
-                    body: std::mem::take(current),
+                    body: std::mem::take(&mut m.current),
                     exit: StateExit::Await {
                         byte_offset: *off,
                         value: await_val,
-                        next_state: *state_num,
+                        next_state: m.state_num,
                     },
                 });
                 // `throw await x` — throw the awaited value (__sent).
-                current.push(Stmt::Throw(Expr::LocalGet(sent_id)));
+                m.current.push(Stmt::Throw(Expr::LocalGet(m.sent_id)));
             }
 
             // #34: `return yield* inner` — delegation in return position.
@@ -874,32 +850,21 @@ pub fn linearize_body(
                 }),
                 roff,
             ) => {
-                let del_value_id = emit_yield_star_loop(
-                    inner,
-                    *ys_off,
-                    states,
-                    current,
-                    state_num,
-                    state_id,
-                    next_local_id,
-                    sent_id,
-                    catches,
-                    finallys,
-                );
+                let del_value_id = emit_yield_star_loop(inner, *ys_off, m);
 
                 // The iterator's final `value` (read once by `emit_yield_star_loop`
                 // as spec `IteratorValue`) is the value of `yield* inner`, which is
                 // exactly what `return yield* inner` returns. Wrap it as the
                 // generator's terminal {value, done:true} and flush a Done state.
-                current.push(Stmt::Return(
+                m.current.push(Stmt::Return(
                     Some(make_iter_result(Expr::LocalGet(del_value_id), true)),
                     *roff,
                 ));
-                let cont_state = *state_num;
-                *state_num += 1;
-                states.push(State {
+                let cont_state = m.state_num;
+                m.state_num += 1;
+                m.states.push(State {
                     num: cont_state,
-                    body: std::mem::take(current),
+                    body: std::mem::take(&mut m.current),
                     exit: StateExit::Done,
                 });
             }
@@ -918,28 +883,28 @@ pub fn linearize_body(
                     unreachable!()
                 };
                 // Flush pre-return code as a yield state
-                let this_state = *state_num;
-                *state_num += 1;
-                states.push(State {
+                let this_state = m.state_num;
+                m.state_num += 1;
+                m.states.push(State {
                     num: this_state,
-                    body: std::mem::take(current),
+                    body: std::mem::take(&mut m.current),
                     exit: StateExit::Yield {
                         byte_offset: *byte_offset,
                         value: yield_val,
-                        next_state: *state_num,
+                        next_state: m.state_num,
                         passthrough: None,
                     },
                 });
                 // Continuation state: return { value: __sent, done: true }
-                current.push(Stmt::Return(
-                    Some(make_iter_result(Expr::LocalGet(sent_id), true)),
+                m.current.push(Stmt::Return(
+                    Some(make_iter_result(Expr::LocalGet(m.sent_id), true)),
                     *roff,
                 ));
-                let cont_state = *state_num;
-                *state_num += 1;
-                states.push(State {
+                let cont_state = m.state_num;
+                m.state_num += 1;
+                m.states.push(State {
                     num: cont_state,
-                    body: std::mem::take(current),
+                    body: std::mem::take(&mut m.current),
                     exit: StateExit::Done,
                 });
             }
@@ -948,16 +913,16 @@ pub fn linearize_body(
             Stmt::Return(val, roff) => {
                 // Add the return with {value: expr, done: true} wrapping
                 let return_val = val.clone().unwrap_or(Expr::Undefined);
-                current.push(Stmt::Return(
+                m.current.push(Stmt::Return(
                     Some(make_iter_result(return_val, true)),
                     *roff,
                 ));
                 // Flush current as a terminal state
-                let this_state = *state_num;
-                *state_num += 1;
-                states.push(State {
+                let this_state = m.state_num;
+                m.state_num += 1;
+                m.states.push(State {
                     num: this_state,
-                    body: std::mem::take(current),
+                    body: std::mem::take(&mut m.current),
                     exit: StateExit::Done,
                 });
             }
@@ -979,7 +944,7 @@ pub fn linearize_body(
             Stmt::While { condition, body }
                 if super::hoist_yields::expr_contains_yield(condition) =>
             {
-                let t = alloc_local(next_local_id);
+                let t = alloc_local(m.next_local_id);
                 let mut prefix = vec![Stmt::Let {
                     lexical: false,
                     byte_offset: 0, /*HPOS*/
@@ -989,7 +954,7 @@ pub fn linearize_body(
                     mutable: true,
                     init: Some(condition.clone()),
                 }];
-                normalize_loop_header_stmts(&mut prefix, next_local_id);
+                normalize_loop_header_stmts(&mut prefix, m.next_local_id);
                 prefix.push(Stmt::If {
                     condition: Expr::Unary {
                         op: UnaryOp::Not,
@@ -1003,17 +968,7 @@ pub fn linearize_body(
                     condition: Expr::Bool(true),
                     body: prefix,
                 };
-                linearize_body(
-                    std::slice::from_ref(&restructured),
-                    states,
-                    current,
-                    state_num,
-                    state_id,
-                    next_local_id,
-                    sent_id,
-                    catches,
-                    finallys,
-                );
+                linearize_body(std::slice::from_ref(&restructured), m);
             }
 
             // do-while with a yield in the condition: first-iteration-flag
@@ -1024,8 +979,8 @@ pub fn linearize_body(
             Stmt::DoWhile { body, condition }
                 if super::hoist_yields::expr_contains_yield(condition) =>
             {
-                let first_id = alloc_local(next_local_id);
-                current.push(Stmt::Expr(Expr::LocalSet(
+                let first_id = alloc_local(m.next_local_id);
+                m.current.push(Stmt::Expr(Expr::LocalSet(
                     first_id,
                     Box::new(Expr::Bool(true)),
                 )));
@@ -1044,17 +999,7 @@ pub fn linearize_body(
                     },
                     body: while_body,
                 };
-                linearize_body(
-                    std::slice::from_ref(&while_stmt),
-                    states,
-                    current,
-                    state_num,
-                    state_id,
-                    next_local_id,
-                    sent_id,
-                    catches,
-                    finallys,
-                );
+                linearize_body(std::slice::from_ref(&while_stmt), m);
             }
 
             // For-loop with a yield in the CONDITION or UPDATE slot: move
@@ -1087,7 +1032,7 @@ pub fn linearize_body(
                     && !stmts_have_continue_inside_try_finally(body);
                 let mut new_body = Vec::with_capacity(body.len() + 3);
                 if cond_yields {
-                    let t = alloc_local(next_local_id);
+                    let t = alloc_local(m.next_local_id);
                     let mut prefix = vec![Stmt::Let {
                         lexical: false,
                         byte_offset: 0, /*HPOS*/
@@ -1097,7 +1042,7 @@ pub fn linearize_body(
                         mutable: true,
                         init: condition.clone(),
                     }];
-                    normalize_loop_header_stmts(&mut prefix, next_local_id);
+                    normalize_loop_header_stmts(&mut prefix, m.next_local_id);
                     new_body.append(&mut prefix);
                     new_body.push(Stmt::If {
                         condition: Expr::Unary {
@@ -1111,7 +1056,7 @@ pub fn linearize_body(
                 let mut taken_body = body.clone();
                 if upd_yields {
                     let mut upd_stmts = vec![Stmt::Expr(update.clone().unwrap())];
-                    normalize_loop_header_stmts(&mut upd_stmts, next_local_id);
+                    normalize_loop_header_stmts(&mut upd_stmts, m.next_local_id);
                     prefix_loop_continues(&mut taken_body, &upd_stmts);
                     new_body.append(&mut taken_body);
                     new_body.extend(upd_stmts);
@@ -1124,17 +1069,7 @@ pub fn linearize_body(
                     update: if upd_yields { None } else { update.clone() },
                     body: new_body,
                 };
-                linearize_body(
-                    std::slice::from_ref(&new_for),
-                    states,
-                    current,
-                    state_num,
-                    state_id,
-                    next_local_id,
-                    sent_id,
-                    catches,
-                    finallys,
-                );
+                linearize_body(std::slice::from_ref(&new_for), m);
             }
 
             // For-loop containing yield(s) — in the body, or in an update the
@@ -1153,9 +1088,9 @@ pub fn linearize_body(
                     .is_some_and(super::hoist_yields::expr_contains_yield) =>
             {
                 // State N: pre-loop code + init, goto condition check
-                let init_state = *state_num;
-                *state_num += 1;
-                let mut init_body = std::mem::take(current);
+                let init_state = m.state_num;
+                m.state_num += 1;
+                let mut init_body = std::mem::take(&mut m.current);
                 // Add init statement (typically `let i = start`)
                 // But we need to convert it to an assignment since the var is hoisted
                 if let Some(init_stmt) = init {
@@ -1171,16 +1106,16 @@ pub fn linearize_body(
                         other => init_body.push(other.clone()),
                     }
                 }
-                let cond_state = *state_num;
-                states.push(State {
+                let cond_state = m.state_num;
+                m.states.push(State {
                     num: init_state,
                     body: init_body,
                     exit: StateExit::Goto(cond_state),
                 });
 
                 // State N+1: condition check
-                *state_num += 1;
-                let body_state = *state_num;
+                m.state_num += 1;
+                let body_state = m.state_num;
                 // Condition check: if true, fall through to body; if false, done
                 let cond_body = if let Some(cond) = condition {
                     // Build the done return as part of the else branch
@@ -1192,7 +1127,7 @@ pub fn linearize_body(
                         then_branch: vec![
                             // Loop ended - jump past the loop
                             Stmt::Expr(Expr::LocalSet(
-                                state_id,
+                                m.state_id,
                                 Box::new(Expr::Number(0.0)), // placeholder, fixed below
                             )),
                             // Continue the while(true) so the Goto exit doesn't overwrite state
@@ -1204,7 +1139,7 @@ pub fn linearize_body(
                     vec![]
                 };
                 // We'll fix the after-loop state number after processing body
-                states.push(State {
+                m.states.push(State {
                     num: cond_state,
                     body: cond_body,
                     exit: StateExit::Goto(body_state),
@@ -1223,32 +1158,22 @@ pub fn linearize_body(
                 // `AsyncStepChain(stale_promise, step)`, and the chain loops
                 // forever on a stale promise. Same shape covers `continue`
                 // skipping the body tail without going through the update.
-                let body_states_before = states.len();
-                let body_current_before = current.len();
-                let body_catches_before = catches.len();
+                let body_states_before = m.states.len();
+                let body_current_before = m.current.len();
+                let body_catches_before = m.catches.len();
                 let mut body_rewritten = body.clone();
-                rewrite_break_continue_in_stmts(&mut body_rewritten, state_id, next_local_id);
+                rewrite_break_continue_in_stmts(&mut body_rewritten, m.state_id, m.next_local_id);
 
                 // Process loop body (may contain yields)
-                linearize_body(
-                    &body_rewritten,
-                    states,
-                    current,
-                    state_num,
-                    state_id,
-                    next_local_id,
-                    sent_id,
-                    catches,
-                    finallys,
-                );
+                linearize_body(&body_rewritten, m);
 
                 // Body-tail state: contains the user body's residual stmts
                 // (everything after the last yield in the body). On fall-
                 // through it transitions to `update_state` so the for-loop
                 // semantics (run body, run update, re-check cond) hold.
-                let tail_state = *state_num;
-                *state_num += 1;
-                let tail_body = std::mem::take(current);
+                let tail_state = m.state_num;
+                m.state_num += 1;
+                let tail_body = std::mem::take(&mut m.current);
 
                 // `continue` target: a dedicated state that ONLY runs the
                 // update expression and then jumps back to cond. Distinct
@@ -1259,10 +1184,10 @@ pub fn linearize_body(
                 // would land back in the tail state, re-execute the body
                 // residual, and (depending on guard placement) loop forever
                 // on the same iteration.
-                let update_state = *state_num;
+                let update_state = m.state_num;
 
                 // Push tail_state pointing at update_state.
-                states.push(State {
+                m.states.push(State {
                     num: tail_state,
                     body: tail_body,
                     exit: StateExit::Goto(update_state),
@@ -1275,36 +1200,26 @@ pub fn linearize_body(
                 if let Some(upd) = update {
                     let mut upd_stmts = vec![Stmt::Expr(upd.clone())];
                     if super::hoist_yields::expr_contains_yield(upd) {
-                        normalize_loop_header_stmts(&mut upd_stmts, next_local_id);
-                        linearize_body(
-                            &upd_stmts,
-                            states,
-                            current,
-                            state_num,
-                            state_id,
-                            next_local_id,
-                            sent_id,
-                            catches,
-                            finallys,
-                        );
+                        normalize_loop_header_stmts(&mut upd_stmts, m.next_local_id);
+                        linearize_body(&upd_stmts, m);
                     } else {
-                        current.append(&mut upd_stmts);
+                        m.current.append(&mut upd_stmts);
                     }
                 }
-                let update_tail_state = *state_num;
-                *state_num += 1;
-                states.push(State {
+                let update_tail_state = m.state_num;
+                m.state_num += 1;
+                m.states.push(State {
                     num: update_tail_state,
-                    body: std::mem::take(current),
+                    body: std::mem::take(&mut m.current),
                     exit: StateExit::Goto(cond_state),
                 });
 
                 // Fix up the condition state's false branch to jump to after-loop state
-                let after_loop_state = *state_num;
+                let after_loop_state = m.state_num;
                 // Find the condition state and fix the placeholder
-                for state in states.iter_mut() {
+                for state in m.states.iter_mut() {
                     if state.num == cond_state {
-                        fix_placeholder_state(&mut state.body, state_id, after_loop_state);
+                        fix_placeholder_state(&mut state.body, m.state_id, after_loop_state);
                     }
                 }
                 // Fix break / continue placeholders that landed in the
@@ -1312,14 +1227,14 @@ pub fn linearize_body(
                 // the trailing `current` buffer (none for For — tail_state
                 // already drained it, but covered for symmetry).
                 fix_break_continue_sentinels(
-                    &mut states[body_states_before..],
-                    state_id,
+                    &mut m.states[body_states_before..],
+                    m.state_id,
                     after_loop_state,
                     update_state,
                 );
                 fix_break_continue_sentinels_in_stmts(
-                    &mut current[body_current_before..],
-                    state_id,
+                    &mut m.current[body_current_before..],
+                    m.state_id,
                     after_loop_state,
                     update_state,
                 );
@@ -1327,8 +1242,8 @@ pub fn linearize_body(
                 // verbatim; fix any break/continue sentinels they captured from
                 // this loop body (a user `continue`/`break` inside a `catch`).
                 fix_break_continue_sentinels_in_catches(
-                    &mut catches[body_catches_before..],
-                    state_id,
+                    &mut m.catches[body_catches_before..],
+                    m.state_id,
                     after_loop_state,
                     update_state,
                 );
@@ -1340,24 +1255,24 @@ pub fn linearize_body(
                 body: while_body,
             } if body_contains_yield(while_body) => {
                 // Pre-loop code gets its own state (if non-empty)
-                let pre_body = std::mem::take(current);
+                let pre_body = std::mem::take(&mut m.current);
                 if !pre_body.is_empty() {
-                    let pre_state = *state_num;
-                    *state_num += 1;
-                    let cond_target = *state_num; // will be the cond_state below
-                    states.push(State {
+                    let pre_state = m.state_num;
+                    m.state_num += 1;
+                    let cond_target = m.state_num; // will be the cond_state below
+                    m.states.push(State {
                         num: pre_state,
                         body: pre_body,
                         exit: StateExit::Goto(cond_target),
                     });
                 }
 
-                let cond_state = *state_num;
-                *state_num += 1;
+                let cond_state = m.state_num;
+                m.state_num += 1;
 
-                let body_state = *state_num;
+                let body_state = m.state_num;
                 // Condition check
-                states.push(State {
+                m.states.push(State {
                     num: cond_state,
                     body: vec![Stmt::If {
                         condition: Expr::Unary {
@@ -1366,7 +1281,7 @@ pub fn linearize_body(
                         },
                         then_branch: vec![
                             Stmt::Expr(Expr::LocalSet(
-                                state_id,
+                                m.state_id,
                                 Box::new(Expr::Number(0.0)), // placeholder
                             )),
                             Stmt::Continue,
@@ -1379,53 +1294,47 @@ pub fn linearize_body(
                 // Pre-rewrite while body's break/continue sentinels.
                 // For a while-loop, `continue` jumps back to the condition
                 // state (no separate update); `break` jumps to after_loop.
-                let while_states_before = states.len();
-                let while_current_before = current.len();
-                let while_catches_before = catches.len();
+                let while_states_before = m.states.len();
+                let while_current_before = m.current.len();
+                let while_catches_before = m.catches.len();
                 let mut while_body_rewritten = while_body.clone();
-                rewrite_break_continue_in_stmts(&mut while_body_rewritten, state_id, next_local_id);
-
-                // Process body
-                linearize_body(
-                    &while_body_rewritten,
-                    states,
-                    current,
-                    state_num,
-                    state_id,
-                    next_local_id,
-                    sent_id,
-                    catches,
-                    finallys,
+                rewrite_break_continue_in_stmts(
+                    &mut while_body_rewritten,
+                    m.state_id,
+                    m.next_local_id,
                 );
 
+                // Process body
+                linearize_body(&while_body_rewritten, m);
+
                 // After body, goto condition
-                let loop_back_state = *state_num;
-                *state_num += 1;
-                states.push(State {
+                let loop_back_state = m.state_num;
+                m.state_num += 1;
+                m.states.push(State {
                     num: loop_back_state,
-                    body: std::mem::take(current),
+                    body: std::mem::take(&mut m.current),
                     exit: StateExit::Goto(cond_state),
                 });
 
                 // Fix placeholder
-                let after_loop = *state_num;
-                for state in states.iter_mut() {
+                let after_loop = m.state_num;
+                for state in m.states.iter_mut() {
                     if state.num == cond_state {
-                        fix_placeholder_state(&mut state.body, state_id, after_loop);
+                        fix_placeholder_state(&mut state.body, m.state_id, after_loop);
                     }
                 }
                 // Fix break / continue sentinels inside the while-body states
                 // (`continue` here jumps to the cond_state; `break` jumps to
                 // after_loop).
                 fix_break_continue_sentinels(
-                    &mut states[while_states_before..],
-                    state_id,
+                    &mut m.states[while_states_before..],
+                    m.state_id,
                     after_loop,
                     cond_state,
                 );
                 fix_break_continue_sentinels_in_stmts(
-                    &mut current[while_current_before..],
-                    state_id,
+                    &mut m.current[while_current_before..],
+                    m.state_id,
                     after_loop,
                     cond_state,
                 );
@@ -1433,8 +1342,8 @@ pub fn linearize_body(
                 // verbatim; fix any break/continue sentinels they captured from
                 // this loop body (a user `continue`/`break` inside a `catch`).
                 fix_break_continue_sentinels_in_catches(
-                    &mut catches[while_catches_before..],
-                    state_id,
+                    &mut m.catches[while_catches_before..],
+                    m.state_id,
                     after_loop,
                     cond_state,
                 );
@@ -1465,16 +1374,16 @@ pub fn linearize_body(
                 // cleanly at the try body. Without this the pre-try code lands in
                 // the try's first state and a throw there is wrongly routed to
                 // THIS try's handler instead of an enclosing one.
-                if !current.is_empty() {
-                    let pre_state = *state_num;
-                    *state_num += 1;
-                    states.push(State {
+                if !m.current.is_empty() {
+                    let pre_state = m.state_num;
+                    m.state_num += 1;
+                    m.states.push(State {
                         num: pre_state,
-                        body: std::mem::take(current),
-                        exit: StateExit::Goto(*state_num),
+                        body: std::mem::take(&mut m.current),
+                        exit: StateExit::Goto(m.state_num),
                     });
                 }
-                let protected_start_state = *state_num;
+                let protected_start_state = m.state_num;
 
                 // Issue #256: widen the guard to also fire when yields live ONLY
                 // in the finally block. `await using` desugars to
@@ -1487,22 +1396,12 @@ pub fn linearize_body(
                 if body_contains_yield(body) {
                     // Linearize the try body directly (yields become normal states)
                     inside_handler(|| {
-                        linearize_body(
-                            body,
-                            states,
-                            current,
-                            state_num,
-                            state_id,
-                            next_local_id,
-                            sent_id,
-                            catches,
-                            finallys,
-                        );
+                        linearize_body(body, m);
                     });
                 } else {
                     // Body has no yields: push as-is to current state.
                     for s in body {
-                        current.push(s.clone());
+                        m.current.push(s.clone());
                     }
                 }
 
@@ -1521,12 +1420,12 @@ pub fn linearize_body(
                     // Flush the happy-path tail (post-last-yield-in-try code) as
                     // its own landing state. The last yield inside the try resumes
                     // here on a normal `.next()`; it must skip the catch states.
-                    let happy_state = *state_num;
-                    *state_num += 1;
-                    let happy_idx = states.len();
-                    states.push(State {
+                    let happy_state = m.state_num;
+                    m.state_num += 1;
+                    let happy_idx = m.states.len();
+                    m.states.push(State {
                         num: happy_state,
-                        body: std::mem::take(current),
+                        body: std::mem::take(&mut m.current),
                         exit: StateExit::Goto(0), // patched to post_catch below
                     });
                     // Throws while suspended in the try body (states
@@ -1536,53 +1435,40 @@ pub fn linearize_body(
                     let protected_end_state = happy_state;
 
                     // Linearize the catch body into states.
-                    let catch_entry_state = *state_num;
-                    let mut catch_current = Vec::new();
-                    if body_contains_yield(&catch_clause.body) {
-                        let mut linearize_catch = || {
-                            linearize_body(
-                                &catch_clause.body,
-                                states,
-                                &mut catch_current,
-                                state_num,
-                                state_id,
-                                next_local_id,
-                                sent_id,
-                                catches,
-                                finallys,
-                            );
-                        };
+                    let catch_entry_state = m.state_num;
+                    let catch_current = if body_contains_yield(&catch_clause.body) {
+                        let outer = std::mem::take(&mut m.current);
+                        let mut linearize_catch = || linearize_body(&catch_clause.body, m);
                         if finally.is_some() {
                             inside_handler(linearize_catch);
                         } else {
                             linearize_catch();
                         }
+                        std::mem::replace(&mut m.current, outer)
                     } else {
-                        for s in &catch_clause.body {
-                            catch_current.push(s.clone());
-                        }
-                    }
+                        catch_clause.body.clone()
+                    };
                     // The catch tail falls through to the code after try/catch.
-                    let catch_tail_state = *state_num;
-                    *state_num += 1;
-                    let catch_tail_idx = states.len();
-                    states.push(State {
+                    let catch_tail_state = m.state_num;
+                    m.state_num += 1;
+                    let catch_tail_idx = m.states.len();
+                    m.states.push(State {
                         num: catch_tail_state,
-                        body: std::mem::take(&mut catch_current),
+                        body: catch_current,
                         exit: StateExit::Goto(0), // patched below
                     });
 
-                    post_catch_state = *state_num;
-                    states[happy_idx].exit = StateExit::Goto(post_catch_state);
-                    states[catch_tail_idx].exit = StateExit::Goto(post_catch_state);
+                    post_catch_state = m.state_num;
+                    m.states[happy_idx].exit = StateExit::Goto(post_catch_state);
+                    m.states[catch_tail_idx].exit = StateExit::Goto(post_catch_state);
 
                     let (param_id, param_name) = catch_clause
                         .param
                         .as_ref()
                         .map(|(id, name)| (Some(*id), Some(name.clone())))
                         .unwrap_or((None, None));
-                    let seq = next_route_seq(catches, finallys);
-                    catches.push(CatchRoute {
+                    let seq = next_route_seq(&m.catches, &m.finallys);
+                    m.catches.push(CatchRoute {
                         seq,
                         param_id,
                         param_name,
@@ -1594,7 +1480,7 @@ pub fn linearize_body(
                         byte_offset: *try_offset,
                     });
                 } else {
-                    post_catch_state = *state_num;
+                    post_catch_state = m.state_num;
                 }
 
                 // Finally block.
@@ -1611,7 +1497,7 @@ pub fn linearize_body(
                     // A `break` or `continue` out of the finally replaces the
                     // completion that entered it, so it needs the dispatch
                     // loop, which only states have.
-                    if error_is_routed || suspends || jumps_to_state(fin, state_id) {
+                    if error_is_routed || suspends || jumps_to_state(fin, m.state_id) {
                         // #4438 B2-finally: the finally is linearized into
                         // states with a clean entry so abrupt completion can route
                         // INTO it (its `yield`s suspend) and re-raise the pending
@@ -1627,37 +1513,27 @@ pub fn linearize_body(
                         // is routed into them and finds the finally marked as
                         // run (`finally_inline`), so it only goes on outwards.
                         if !suspends {
-                            current.extend(fin.iter().cloned());
+                            m.current.extend(fin.iter().cloned());
                         }
-                        let tail_state = *state_num;
-                        *state_num += 1;
-                        let tail_idx = states.len();
-                        states.push(State {
+                        let tail_state = m.state_num;
+                        m.state_num += 1;
+                        let tail_idx = m.states.len();
+                        m.states.push(State {
                             num: tail_state,
-                            body: std::mem::take(current),
+                            body: std::mem::take(&mut m.current),
                             exit: StateExit::Goto(0), // patched to finally_entry below
                         });
-                        let finally_entry_state = *state_num;
-                        states[tail_idx].exit = StateExit::Goto(finally_entry_state);
+                        let finally_entry_state = m.state_num;
+                        m.states[tail_idx].exit = StateExit::Goto(finally_entry_state);
                         // Throws/returns while suspended in the try body (states
                         // protected_start..=tail_state) route into the finally.
                         // The finally's own states (> tail_state) are excluded.
                         let finally_protected_end = tail_state;
 
                         // Linearize the finally body into states.
-                        let nested = finallys.len();
-                        linearize_body(
-                            fin,
-                            states,
-                            current,
-                            state_num,
-                            state_id,
-                            next_local_id,
-                            sent_id,
-                            catches,
-                            finallys,
-                        );
-                        for route in &mut finallys[nested..] {
+                        let nested = m.finallys.len();
+                        linearize_body(fin, m);
+                        for route in &mut m.finallys[nested..] {
                             route.depth += 1;
                         }
 
@@ -1665,22 +1541,22 @@ pub fn linearize_body(
                         // `transform_generator_function` appends the re-raise of a
                         // pending throw/return to this state's body; on the normal
                         // path (no pending) it just falls through to post-finally.
-                        let completion_state = *state_num;
-                        *state_num += 1;
-                        let comp_idx = states.len();
-                        states.push(State {
+                        let completion_state = m.state_num;
+                        m.state_num += 1;
+                        let comp_idx = m.states.len();
+                        m.states.push(State {
                             num: completion_state,
-                            body: std::mem::take(current),
+                            body: std::mem::take(&mut m.current),
                             exit: StateExit::Goto(0), // patched to post_finally below
                         });
-                        let post_finally_state = *state_num;
-                        states[comp_idx].exit = StateExit::Goto(post_finally_state);
+                        let post_finally_state = m.state_num;
+                        m.states[comp_idx].exit = StateExit::Goto(post_finally_state);
                         if !suspends {
-                            states[tail_idx].exit = StateExit::Goto(post_finally_state);
+                            m.states[tail_idx].exit = StateExit::Goto(post_finally_state);
                         }
 
-                        let seq = next_route_seq(catches, finallys);
-                        finallys.push(FinallyRoute {
+                        let seq = next_route_seq(&m.catches, &m.finallys);
+                        m.finallys.push(FinallyRoute {
                             depth: 0,
                             seq,
                             body: fin.clone(),
@@ -1697,8 +1573,8 @@ pub fn linearize_body(
                         // #4374: any other finally is inlined into the
                         // .return()/.throw()/dispatch closures on abrupt
                         // completion (and pushed as-is for the happy path).
-                        let seq = next_route_seq(catches, finallys);
-                        finallys.push(FinallyRoute {
+                        let seq = next_route_seq(&m.catches, &m.finallys);
+                        m.finallys.push(FinallyRoute {
                             depth: 0,
                             seq,
                             body: fin.clone(),
@@ -1712,7 +1588,7 @@ pub fn linearize_body(
                             byte_offset: *try_offset,
                         });
                         for s in fin {
-                            current.push(s.clone());
+                            m.current.push(s.clone());
                         }
                     }
                 }
@@ -1727,15 +1603,15 @@ pub fn linearize_body(
                 || else_branch.as_ref().is_some_and(|e| body_contains_yield(e)) =>
             {
                 // Flush pre-if code as its own state
-                let pre_state = *state_num;
-                *state_num += 1;
-                let pre_body = std::mem::take(current);
+                let pre_state = m.state_num;
+                m.state_num += 1;
+                let pre_body = std::mem::take(&mut m.current);
 
-                let then_state = *state_num;
+                let then_state = m.state_num;
                 // else_state and after_state are fixed below.
                 let else_state_placeholder = 0u32; // fixed below
 
-                states.push(State {
+                m.states.push(State {
                     num: pre_state,
                     body: {
                         let mut b = pre_body;
@@ -1743,14 +1619,14 @@ pub fn linearize_body(
                             condition: condition.clone(),
                             then_branch: vec![
                                 Stmt::Expr(Expr::LocalSet(
-                                    state_id,
+                                    m.state_id,
                                     Box::new(Expr::Number(then_state as f64)),
                                 )),
                                 Stmt::Continue,
                             ],
                             else_branch: Some(vec![
                                 Stmt::Expr(Expr::LocalSet(
-                                    state_id,
+                                    m.state_id,
                                     Box::new(Expr::Number(else_state_placeholder as f64)),
                                 )),
                                 Stmt::Continue,
@@ -1762,59 +1638,39 @@ pub fn linearize_body(
                 });
 
                 // Linearize then-branch
-                linearize_body(
-                    then_branch,
-                    states,
-                    current,
-                    state_num,
-                    state_id,
-                    next_local_id,
-                    sent_id,
-                    catches,
-                    finallys,
-                );
+                linearize_body(then_branch, m);
                 // After then-branch, flush into a goto-after state
-                let then_end_state = *state_num;
-                *state_num += 1;
-                states.push(State {
+                let then_end_state = m.state_num;
+                m.state_num += 1;
+                m.states.push(State {
                     num: then_end_state,
-                    body: std::mem::take(current),
+                    body: std::mem::take(&mut m.current),
                     exit: StateExit::Goto(0), // placeholder for after_state
                 });
 
                 // Linearize else-branch
-                let else_state = *state_num;
+                let else_state = m.state_num;
                 if let Some(else_stmts) = else_branch {
-                    linearize_body(
-                        else_stmts,
-                        states,
-                        current,
-                        state_num,
-                        state_id,
-                        next_local_id,
-                        sent_id,
-                        catches,
-                        finallys,
-                    );
+                    linearize_body(else_stmts, m);
                 }
-                let else_end_state = *state_num;
-                *state_num += 1;
-                states.push(State {
+                let else_end_state = m.state_num;
+                m.state_num += 1;
+                m.states.push(State {
                     num: else_end_state,
-                    body: std::mem::take(current),
+                    body: std::mem::take(&mut m.current),
                     exit: StateExit::Goto(0), // placeholder for after_state
                 });
 
-                let after_state = *state_num;
+                let after_state = m.state_num;
 
                 // Fix else_state_placeholder in pre_state
-                for state in states.iter_mut() {
+                for state in m.states.iter_mut() {
                     if state.num == pre_state {
-                        fix_placeholder_state(&mut state.body, state_id, else_state);
+                        fix_placeholder_state(&mut state.body, m.state_id, else_state);
                     }
                 }
                 // Fix then_end → after and else_end → after
-                for state in states.iter_mut() {
+                for state in m.states.iter_mut() {
                     if (state.num == then_end_state || state.num == else_end_state)
                         && let StateExit::Goto(ref mut target) = state.exit
                         && *target == 0
@@ -1843,22 +1699,11 @@ pub fn linearize_body(
                 name,
                 ..
             } => {
-                let del_value_id = emit_yield_star_loop(
-                    inner,
-                    *ys_off,
-                    states,
-                    current,
-                    state_num,
-                    state_id,
-                    next_local_id,
-                    sent_id,
-                    catches,
-                    finallys,
-                );
+                let del_value_id = emit_yield_star_loop(inner, *ys_off, m);
 
                 // The iterator's final `value` (read once by `emit_yield_star_loop`
                 // as spec `IteratorValue`) becomes the value of `yield* expr`.
-                current.push(Stmt::Let {
+                m.current.push(Stmt::Let {
                     lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id: *id,
@@ -1887,24 +1732,24 @@ pub fn linearize_body(
                     .as_ref()
                     .map(|v| *v.clone())
                     .unwrap_or(Expr::Undefined);
-                let this_state = *state_num;
-                *state_num += 1;
-                states.push(State {
+                let this_state = m.state_num;
+                m.state_num += 1;
+                m.states.push(State {
                     num: this_state,
-                    body: std::mem::take(current),
+                    body: std::mem::take(&mut m.current),
                     exit: StateExit::Yield {
                         byte_offset: *byte_offset,
                         value: yield_val,
-                        next_state: *state_num,
+                        next_state: m.state_num,
                         passthrough: None,
                     },
                 });
                 // Assign __sent (the value from next(val)) to the target local
-                current.push(Stmt::Let {
+                m.current.push(Stmt::Let {
                     lexical: false,
                     byte_offset: 0, /*HPOS*/
                     id: *id,
-                    init: Some(Expr::LocalGet(sent_id)),
+                    init: Some(Expr::LocalGet(m.sent_id)),
                     mutable: *mutable,
                     ty: ty.clone(),
                     name: name.clone(),
@@ -1927,8 +1772,8 @@ pub fn linearize_body(
             // the first iteration (matching do-while, where C is not evaluated
             // before the first body run).
             Stmt::DoWhile { body, condition } if body_contains_yield(body) => {
-                let first_id = alloc_local(next_local_id);
-                current.push(Stmt::Expr(Expr::LocalSet(
+                let first_id = alloc_local(m.next_local_id);
+                m.current.push(Stmt::Expr(Expr::LocalSet(
                     first_id,
                     Box::new(Expr::Bool(true)),
                 )));
@@ -1947,17 +1792,7 @@ pub fn linearize_body(
                     },
                     body: while_body,
                 };
-                linearize_body(
-                    std::slice::from_ref(&while_stmt),
-                    states,
-                    current,
-                    state_num,
-                    state_id,
-                    next_local_id,
-                    sent_id,
-                    catches,
-                    finallys,
-                );
+                linearize_body(std::slice::from_ref(&while_stmt), m);
             }
 
             // `label: <loop>` containing yield(s): linearize the wrapped loop
@@ -1979,9 +1814,9 @@ pub fn linearize_body(
                         super::break_continue::desugar_labeled_escape_across_nested_loops(
                             body,
                             label,
-                            next_local_id,
+                            m.next_local_id,
                         );
-                        rewrite_labeled_bc_in_stmts(body, label, next_local_id);
+                        rewrite_labeled_bc_in_stmts(body, label, m.next_local_id);
                     }
                     // A statically-typed array `for...of` lowers to a runtime
                     // `ArrayIterationPatched` guard whose two branches contain
@@ -1995,8 +1830,16 @@ pub fn linearize_body(
                         then_branch,
                         else_branch: Some(else_branch),
                     } => {
-                        rewrite_labeled_bc_in_lowered_for_of_arm(then_branch, label, next_local_id);
-                        rewrite_labeled_bc_in_lowered_for_of_arm(else_branch, label, next_local_id);
+                        rewrite_labeled_bc_in_lowered_for_of_arm(
+                            then_branch,
+                            label,
+                            m.next_local_id,
+                        );
+                        rewrite_labeled_bc_in_lowered_for_of_arm(
+                            else_branch,
+                            label,
+                            m.next_local_id,
+                        );
                     }
                     // A `for...of` that holds an iterator record lowers to
                     // `try { <setup>; <loop> } finally { <release> }`, so the
@@ -2011,9 +1854,9 @@ pub fn linearize_body(
                             super::break_continue::desugar_labeled_escape_across_nested_loops(
                                 body,
                                 label,
-                                next_local_id,
+                                m.next_local_id,
                             );
-                            rewrite_labeled_bc_in_stmts(body, label, next_local_id);
+                            rewrite_labeled_bc_in_stmts(body, label, m.next_local_id);
                         }
                     }
                     // A labeled yielding SWITCH: `break label` at case-body
@@ -2025,24 +1868,14 @@ pub fn linearize_body(
                             super::break_continue::desugar_labeled_escape_across_nested_loops(
                                 &mut case.body,
                                 label,
-                                next_local_id,
+                                m.next_local_id,
                             );
-                            rewrite_labeled_bc_in_stmts(&mut case.body, label, next_local_id);
+                            rewrite_labeled_bc_in_stmts(&mut case.body, label, m.next_local_id);
                         }
                     }
                     _ => {}
                 }
-                linearize_body(
-                    std::slice::from_ref(&inner),
-                    states,
-                    current,
-                    state_num,
-                    state_id,
-                    next_local_id,
-                    sent_id,
-                    catches,
-                    finallys,
-                );
+                linearize_body(std::slice::from_ref(&inner), m);
             }
 
             // `switch` containing yield(s) — in a case body, a case test, or
@@ -2066,24 +1899,14 @@ pub fn linearize_body(
                     discriminant,
                     cases,
                     *byte_offset,
-                    next_local_id,
+                    m.next_local_id,
                 );
-                linearize_body(
-                    &desugared,
-                    states,
-                    current,
-                    state_num,
-                    state_id,
-                    next_local_id,
-                    sent_id,
-                    catches,
-                    finallys,
-                );
+                linearize_body(&desugared, m);
             }
 
             // Regular statement (no yield) - accumulate
             other => {
-                current.push(other.clone());
+                m.current.push(other.clone());
             }
         }
     }

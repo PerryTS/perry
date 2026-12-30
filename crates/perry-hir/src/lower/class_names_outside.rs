@@ -45,10 +45,13 @@ pub(super) fn find(module: &ast::Module) -> (HashSet<u32>, HashSet<String>) {
     (found, outside_names)
 }
 
+/// Start and end offsets.
+type Span = (u32, u32);
+
 #[derive(Default)]
 struct Names {
     /// By name: where the class is declared and the scope that sees it.
-    classes: HashMap<String, Vec<(u32, (u32, u32))>>,
+    classes: HashMap<String, Vec<(u32, Span)>>,
     uses: HashMap<String, Vec<u32>>,
     /// Names of the classes the whole module sees.
     everywhere: HashSet<String>,

@@ -534,7 +534,7 @@ pub(crate) mod relower_trace {
             let total = TOTAL.load(Ordering::Relaxed);
             let distinct = m.len();
             let mut v: Vec<_> = m.iter().map(|(k, c)| (*c, *k)).collect();
-            v.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+            v.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
             eprintln!(
                 "RELOWER[{tag}] total={total} distinct={distinct} ratio={:.2}",
                 total as f64 / distinct.max(1) as f64
