@@ -952,6 +952,7 @@ fn generate<'a>(
         Some("defkey-nowiden") => 5,
         Some("defkey-nosetter") => 6,
         Some("defkey-onerule") => 7,
+        Some("defkey-realm") => 8,
         _ => 0,
     };
     g.m.key_replay_sabotage = match cfg.sabotage.as_deref() {
