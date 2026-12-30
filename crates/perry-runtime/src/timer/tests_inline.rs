@@ -141,6 +141,28 @@ pub(crate) fn test_clear_timer_scanner_roots(promise_before: usize, promise_afte
 }
 
 #[test]
+fn a_nested_turn_keeps_the_phase_of_the_interval_that_runs_it() {
+    use crate::closure::{ClosureHeader, JsThis, js_closure_alloc};
+
+    extern "C" fn outer(_closure: *const ClosureHeader, _this: JsThis) -> f64 {
+        let before = store::with_current(|timers| timers.phase_state());
+        assert_ne!(before.1, 0, "an interval is firing");
+        js_await_loop_tick_timers();
+        assert_eq!(store::with_current(|timers| timers.phase_state()), before);
+        0.0
+    }
+
+    let _serial = crate::gc::global_side_table_test_lock();
+    test_clear_all_timer_scanner_roots();
+    let callback = js_closure_alloc(crate::fn_info!(outer, 0), 0);
+    // Long enough that the nested turn does not find it due again.
+    setInterval(callback as i64, 100.0);
+    std::thread::sleep(Duration::from_millis(105));
+    assert_eq!(js_event_loop_timers_phase(), 1);
+    test_clear_all_timer_scanner_roots();
+}
+
+#[test]
 fn nested_turn_dispatches_a_due_sibling_once_and_restores_the_guard() {
     use crate::closure::{ClosureHeader, JsThis, js_closure_alloc};
 

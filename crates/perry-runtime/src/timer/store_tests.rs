@@ -52,6 +52,98 @@ fn heap_drains_in_deadline_then_creation_order() {
     });
 }
 
+/// `Timeout._idleStart` moves the deadline, keeps creation order at the same
+/// deadline, and takes any finite number. An id that left the store has none.
+#[test]
+fn idle_start_moves_the_deadline() {
+    reset_for_test();
+    let base = Instant::now();
+    let ms = |ms: u64| base + Duration::from_millis(ms);
+    with_current(|timers| {
+        for (id, deadline) in [(1, 12), (2, 10), (3, 10)] {
+            let mut entry = entry_at(id, Class::Timeout, base, deadline);
+            entry.delay_ms = 10;
+            timers.insert_timer(entry);
+        }
+        assert_eq!(timers.idle_start(1, base), Some(2.0));
+        assert!(timers.set_idle_start(1, base, 0.0));
+        assert_eq!(timers.idle_start(1, base), Some(0.0));
+        let order: Vec<i64> =
+            std::iter::from_fn(|| timers.pop_due(ms(10), u64::MAX).map(|entry| entry.id)).collect();
+        assert_eq!(order, [1, 2, 3]);
+        assert_eq!(timers.idle_start(1, base), None);
+        assert!(!timers.set_idle_start(1, base, 0.0));
+
+        for (start, first_due) in [(-1e300, 0), (0.5, 11), (0.0, 10)] {
+            timers.insert_timer(entry_at(4, Class::Timeout, base, 10));
+            assert!(timers.set_idle_start(4, base, start));
+            if first_due > 0 {
+                assert!(timers.pop_due(ms(first_due - 1), u64::MAX).is_none());
+            }
+            assert!(timers.pop_due(ms(first_due), u64::MAX).is_some(), "{start}");
+        }
+        timers.insert_timer(entry_at(5, Class::Timeout, base, 10));
+        assert!(timers.set_idle_start(5, base, f64::MAX));
+        assert!(timers.pop_due(ms(1_000_000_000), u64::MAX).is_none());
+        assert_eq!(timers.refed_timers(), 1);
+    });
+    reset_for_test();
+}
+
+/// A start written in a phase makes nothing due in that phase that was armed
+/// in it, and does not reach the interval whose callback runs.
+#[test]
+fn idle_start_written_in_a_phase_waits_for_the_next() {
+    reset_for_test();
+    let base = Instant::now();
+    let now = base + Duration::from_millis(20);
+    with_current(|timers| {
+        timers.insert_timer(entry_at(1, Class::Interval, base, 5));
+        timers.insert_timer(entry_at(2, Class::Timeout, base, 6));
+        let horizon = timers.begin_phase(now);
+        assert_eq!(timers.next_of_phase(now, horizon).map(|e| e.id), Some(1));
+        assert!(!timers.set_idle_start(1, base, 0.0), "its own callback");
+        timers.insert_timer(entry_at(3, Class::Timeout, base, 60));
+        assert!(timers.set_idle_start(3, base, -1000.0));
+        assert_eq!(timers.next_of_phase(now, horizon).map(|e| e.id), Some(2));
+        assert!(timers.set_idle_start(1, base, 0.0), "another callback");
+        assert!(timers.next_of_phase(now, horizon).is_none());
+
+        let now = now + Duration::from_millis(1);
+        let horizon = timers.begin_phase(now);
+        let mut order = Vec::new();
+        while let Some(entry) = timers.next_of_phase(now, horizon) {
+            order.push(entry.id);
+        }
+        assert_eq!(order, [1, 3]);
+    });
+    reset_for_test();
+}
+
+/// A nested loop in an interval's callback runs phases of its own. The write
+/// that follows in the same callback is still the interval's own.
+#[test]
+fn a_nested_phase_leaves_the_firing_interval() {
+    reset_for_test();
+    let base = Instant::now();
+    let now = base + Duration::from_millis(20);
+    with_current(|timers| {
+        timers.insert_timer(entry_at(1, Class::Interval, base, 5));
+        let horizon = timers.begin_phase(now);
+        assert_eq!(timers.next_of_phase(now, horizon).map(|e| e.id), Some(1));
+
+        let outer = timers.phase_state();
+        let nested = timers.begin_phase(now);
+        while timers.next_of_phase(now, nested).is_some() {}
+        timers.restore_phase(outer);
+
+        assert!(!timers.set_idle_start(1, base, 0.0));
+        assert!(timers.next_of_phase(now, horizon).is_none());
+        assert!(timers.set_idle_start(1, base, 0.0), "after the callback");
+    });
+    reset_for_test();
+}
+
 /// An entry created during a phase carries a sequence number past the phase's
 /// horizon and must not run in it, even when its deadline is already due. That
 /// is Node's rule and it is also what stops a zero-delay timer scheduled from a

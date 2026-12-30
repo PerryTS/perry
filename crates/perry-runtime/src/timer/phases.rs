@@ -80,26 +80,15 @@ pub(crate) fn run_timers_phase() -> i32 {
     // into the same phase. Perry's interval re-arm depends on the same read.
     // On libuv's millisecond grid, like every timer's deadline (`loop_now`).
     let phase_now = super::loop_now(super::ensure_initialized());
-    let horizon = store::with_current(|timers| timers.seq_horizon());
+    let horizon = store::with_current(|timers| timers.begin_phase(phase_now));
 
     let mut fired = 0;
     let mut promise_fired = 0u64;
     let mut timeout_fired = 0u64;
     let mut interval_fired = 0u64;
     loop {
-        let Some(entry) = store::with_current(|timers| {
-            let mut entry = timers.pop_due(phase_now, horizon)?;
-            // libuv re-arms a repeating timer BEFORE calling its callback
-            // (`uv_timer_again` then `timer_cb`), which is what lets the
-            // callback's own `clearInterval` cancel it. Re-arming afterwards
-            // would resurrect an interval the callback had just cleared.
-            if entry.class == Class::Interval {
-                // `entry` is mutable so the #10447 pin can MOVE into the re-armed
-                // copy: that copy is the live timer from here on.
-                timers.rearm_interval(entry.duplicate_for_rearm(), phase_now);
-            }
-            Some(entry)
-        }) else {
+        let Some(entry) = store::with_current(|timers| timers.next_of_phase(phase_now, horizon))
+        else {
             break;
         };
         match entry.class {
