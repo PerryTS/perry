@@ -62,6 +62,10 @@ pub(super) fn open(session_handle: i64, args: &[f64]) -> f64 {
             ErrorKind::TypeError,
         );
     }
+    // A getter that throws leaves no stream behind.
+    let waits = JsValue::from_bits(options.get().to_bits());
+    let waits = perry_ffi::object_field_by_name(waits, "waitForTrailers");
+    let waits = server_stream::truthy(f64::from_bits(waits.bits()));
     let stream = create(session_handle, head.method);
     server_stream::set_sent_headers(stream, head.sent);
     if ends {
@@ -75,9 +79,7 @@ pub(super) fn open(session_handle: i64, args: &[f64]) -> f64 {
                 set_id(stream, id);
             }
             if !ends {
-                let waits = JsValue::from_bits(options.get().to_bits());
-                let waits = perry_ffi::object_field_by_name(waits, "waitForTrailers");
-                if server_stream::truthy(f64::from_bits(waits.bits())) {
+                if waits {
                     trailers::wait(stream);
                 }
                 server_stream::flush_later(stream);

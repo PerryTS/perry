@@ -1317,7 +1317,7 @@ fn inform(handle: i64, response: i64, headers: Option<f64>) {
     let scope = perry_ffi::TransientRootScope::enter();
     let (mut sent, mut fields) = super::headers::read(&scope, headers);
     if let Some((_, values)) = fields.iter_mut().find(|(name, _)| name == ":status") {
-        let status = super::headers::int32(&values.concat());
+        let status = super::headers::int32(values);
         if status == 101 {
             throw_with_code(
                 "HTTP status code 101 (Switching Protocols) is forbidden in HTTP/2",

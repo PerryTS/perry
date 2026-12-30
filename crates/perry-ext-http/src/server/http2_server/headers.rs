@@ -15,6 +15,7 @@ unsafe extern "C" {
     fn js_dyn_index_get(object: f64, key: f64) -> f64;
     fn js_object_keys_value(value: f64) -> *mut ArrayHeader;
     fn js_jsvalue_to_string(value: f64) -> *mut StringHeader;
+    fn js_number_coerce(value: f64) -> f64;
     fn js_object_alloc_null_proto_entries(
         keys: *const *const u8,
         key_lengths: *const usize,
@@ -463,12 +464,17 @@ pub(super) fn block(fields: &Fields) -> Vec<Header> {
     block
 }
 
-/// `value | 0` of a header's text.
-pub(super) fn int32(text: &str) -> i32 {
-    match text {
-        "true" => 1,
-        value => value.trim().parse::<f64>().unwrap_or(0.0) as i64 as i32,
+/// `value | 0` of a field, where an array is its items with commas between.
+pub(super) fn int32(values: &[String]) -> i32 {
+    let text = values.join(",");
+    if let Ok(status) = text.parse::<u16>() {
+        return i32::from(status);
     }
+    let number = match text.as_str() {
+        "true" => 1.0,
+        text => unsafe { js_number_coerce(string_value(text)) },
+    };
+    (number % 4_294_967_296.0) as i64 as i32
 }
 
 /// `options.endStream` of `session.request(headers, options)`: unset, it is
@@ -501,7 +507,7 @@ pub(super) struct ResponseHead {
 pub(super) fn response_head(scope: &TransientRootScope, source: f64) -> ResponseHead {
     let (mut sent, mut fields) = read(scope, source);
     let status = match fields.iter().position(|(name, _)| name == ":status") {
-        Some(at) => int32(&fields.remove(at).1.concat()),
+        Some(at) => int32(&fields.remove(at).1),
         None => 0,
     };
     let status = if status == 0 { 200 } else { status };

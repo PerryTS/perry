@@ -37,5 +37,8 @@ for (const [name, method, options, listen] of [
     if (!request.writableEnded) { request.write("a"); request.end("b"); }
   });
 }
+// A getter that throws opens no stream, so the session can close.
+trap("getter", () => client.request({}, { get waitForTrailers() { throw new Error("getter"); } } as any));
+client.on("close", () => log("client close"));
 client.close();
 server.close();

@@ -68,9 +68,10 @@ pub(super) fn send(handle: i64, response: i64, headers: Option<f64>) {
     if headers.to_bits() != TAG_UNDEFINED && !server_stream::is_plain_object(headers) {
         server_stream::throw_invalid_type("headers", "of type object", headers);
     }
-    server_stream::restart_timer(response);
     let scope = TransientRootScope::enter();
-    let (sent, fields) = headers::read(&scope, headers);
+    let headers = scope.root_nanbox(headers);
+    server_stream::restart_timer(response);
+    let (sent, fields) = headers::read(&scope, headers.get());
     headers::validate(&fields, &[]);
     let sent = sent.into_object();
     if let Some(stream) = get_handle_mut::<Http2StreamHandle>(handle) {

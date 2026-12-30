@@ -9,6 +9,7 @@ const trap = (name: string, run: () => any) => {
 const calls: any[] = [
   { ":status": 103, link: "</a>; rel=preload", "X-Up": 1 }, { ":status": 100 }, { ":status": 102, list: ["a", "b"] }, { ":status": "103" }, { ":status": 103.7 },
   { ":status": 101 }, { ":status": 99 }, { ":status": 200 }, { ":status": 0 }, { ":status": "x" }, { ":status": true },
+  { ":status": "0x67" }, { ":status": "1e2" }, { ":status": " 103 " }, { ":status": ["103"] }, { ":status": ["10", "3"] }, { ":status": "Infinity" },
   { ":path": "/" }, { ":status": 103, connection: "x" }, { ":status": 103, "a b": "1" }, null, [], "x", 5, () => {},
 ];
 const server = http2.createServer();
