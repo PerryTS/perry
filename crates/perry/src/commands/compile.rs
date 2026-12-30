@@ -178,8 +178,8 @@ use optimized_libs::{OptimizedLibs, build_optimized_libs};
 pub use parse_cache::ParseCache;
 use parse_cache::parse_cached;
 use post_link::{
-    cleanup_intermediates, emit_attestation_sidecar, print_binary_size, strip_final_binary,
-    summarize_codegen_cache_stats,
+    cleanup_intermediates, emit_attestation_sidecar, kept_symbol_table, print_binary_size,
+    strip_final_binary, summarize_codegen_cache_stats,
 };
 pub use resolve::find_perry_workspace_root;
 #[cfg(feature = "native-cli")]

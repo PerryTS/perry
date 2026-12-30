@@ -11,6 +11,7 @@ use std::time::SystemTime;
 
 use super::super::LinkCacheStats;
 use super::super::gc_effects_sidecar::known_archive_key;
+use super::super::post_link::KeptSymbolTable;
 use super::LinkInputs;
 
 const LINK_CACHE_MANIFEST_VERSION: u32 = 1;
@@ -50,6 +51,8 @@ pub(in crate::commands::compile) struct LinkCacheStatus {
     /// executable it must produce again.
     must_equal: Option<String>,
     pub(super) inputs: Option<LinkInputs>,
+    /// The linker wrote no symbols.
+    pub(in crate::commands::compile) stripped: bool,
 }
 
 impl LinkCacheStatus {
@@ -59,6 +62,7 @@ impl LinkCacheStatus {
             state,
             must_equal: None,
             inputs: None,
+            stripped: false,
         }
     }
 
@@ -68,6 +72,7 @@ impl LinkCacheStatus {
             state: Some(state),
             must_equal: None,
             inputs,
+            stripped: false,
         }
     }
 
@@ -286,7 +291,7 @@ pub(super) fn prepare_link_cache_status(
     obj_paths: &[PathBuf],
     obj_fingerprints: &[Option<String>],
     exe_path: &Path,
-    keeps_debug_data: bool,
+    kept_symbols: KeptSymbolTable,
     session: Option<&KeptLink>,
 ) -> LinkCacheStatus {
     if perry_codegen::fallback_diag::enabled()
@@ -301,7 +306,7 @@ pub(super) fn prepare_link_cache_status(
         obj_paths,
         obj_fingerprints,
         exe_path,
-        keeps_debug_data,
+        kept_symbols,
     ) else {
         return LinkCacheStatus::linked(None);
     };
@@ -345,7 +350,7 @@ fn compute_link_cache_state(
     obj_paths: &[PathBuf],
     obj_fingerprints: &[Option<String>],
     exe_path: &Path,
-    keeps_debug_data: bool,
+    kept_symbols: KeptSymbolTable,
 ) -> Option<LinkCacheState> {
     let cwd = command_cwd(cmd);
     let output_identity = absolute_output_identity_from(exe_path, &cwd);
@@ -354,8 +359,7 @@ fn compute_link_cache_state(
     feed_hash_field(&mut hasher, "target", target.unwrap_or("native"));
     feed_hash_field(&mut hasher, "output", &output_identity);
     // Nor is the executable the same: it is stripped after the link, or not.
-    let debug_data = if keeps_debug_data { "kept" } else { "left out" };
-    feed_hash_field(&mut hasher, "debug-data", debug_data);
+    feed_hash_field(&mut hasher, "kept-symbols", &format!("{kept_symbols:?}"));
 
     feed_effective_env(&mut hasher, cmd);
     feed_program_fingerprint(&mut hasher, cmd, &cwd)?;
@@ -394,7 +398,7 @@ fn compute_link_cache_state(
         lib_dirs: library_path_search_dirs(cmd, &cwd),
         framework_dirs: default_framework_search_dirs(cmd, &cwd),
         msvc_lib_dirs: msvc_lib_search_dirs(cmd, &cwd),
-        keeps_debug_data,
+        keeps_debug_data: kept_symbols.keeps_debug_data(target),
     };
     feed_command_args(&mut hasher, cmd, &mut ctx)?;
     let stats = ctx.stats;
@@ -1083,7 +1087,7 @@ mod tests {
             obj_paths,
             obj_fingerprints,
             output,
-            false,
+            KeptSymbolTable::Nothing,
             None,
         );
         assert!(first.stats().linked);
@@ -1096,8 +1100,16 @@ mod tests {
         output: &Path,
         obj_paths: &[PathBuf],
     ) -> LinkCacheStats {
-        let status =
-            prepare_link_cache_status(project, None, cmd, obj_paths, &[], output, false, None);
+        let status = prepare_link_cache_status(
+            project,
+            None,
+            cmd,
+            obj_paths,
+            &[],
+            output,
+            KeptSymbolTable::Nothing,
+            None,
+        );
         assert!(status.stats().skipped);
         assert!(!status.stats().linked);
         status.stats()
@@ -1109,8 +1121,16 @@ mod tests {
         output: &Path,
         obj_paths: &[PathBuf],
     ) -> LinkCacheStats {
-        let status =
-            prepare_link_cache_status(project, None, cmd, obj_paths, &[], output, false, None);
+        let status = prepare_link_cache_status(
+            project,
+            None,
+            cmd,
+            obj_paths,
+            &[],
+            output,
+            KeptSymbolTable::Nothing,
+            None,
+        );
         assert!(status.stats().linked);
         assert!(!status.stats().skipped);
         status.stats()
@@ -1130,7 +1150,7 @@ mod tests {
             obj_paths,
             obj_fingerprints,
             output,
-            false,
+            KeptSymbolTable::Nothing,
             None,
         );
         assert!(status.stats().skipped);
@@ -1152,7 +1172,7 @@ mod tests {
             obj_paths,
             obj_fingerprints,
             output,
-            false,
+            KeptSymbolTable::Nothing,
             None,
         );
         assert!(status.stats().linked);
@@ -1348,7 +1368,7 @@ mod tests {
             std::slice::from_ref(&input),
             &[],
             &output,
-            false,
+            KeptSymbolTable::Nothing,
             None,
         );
         assert!(first.stats().linked);
@@ -1376,7 +1396,7 @@ mod tests {
                 objects,
                 &[],
                 &output,
-                false,
+                KeptSymbolTable::Nothing,
                 Some(&kept),
             )
         };
@@ -1408,7 +1428,7 @@ mod tests {
             objects,
             &[],
             &output,
-            true,
+            KeptSymbolTable::Whole,
             Some(&kept),
         );
         assert!(unstripped.stats().linked);
@@ -1440,7 +1460,7 @@ mod tests {
                 objects,
                 &[],
                 &output,
-                false,
+                KeptSymbolTable::Nothing,
                 Some(&kept),
             )
         };
