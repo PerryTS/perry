@@ -22,6 +22,7 @@ use std::io::Cursor;
 
 mod dispatch;
 mod exports;
+mod metadata;
 mod resize;
 #[cfg(test)]
 mod test_async_shims;
@@ -119,6 +120,7 @@ unsafe fn decode_image_from_value(input_bits: i64) -> Option<DynamicImage> {
     }
 }
 
+pub use metadata::{InputFacts, js_sharp_metadata};
 pub use resize::js_sharp_resize;
 
 pub struct SharpHandle {
@@ -127,6 +129,8 @@ pub struct SharpHandle {
     pub quality: u8,
     /// EXIF orientation (1–8) read at load; 1 once consumed by autoOrient.
     pub orientation: u8,
+    /// What `.metadata()` reports.
+    pub input: InputFacts,
 }
 
 impl SharpHandle {
@@ -138,6 +142,7 @@ impl SharpHandle {
             format: self.format,
             quality: self.quality,
             orientation: self.orientation,
+            input: self.input,
         }
     }
 }
@@ -147,18 +152,22 @@ fn publish<T: Send + Sync + 'static>(value: T) -> Handle {
     register_handle(value)
 }
 
-/// EXIF orientation (1–8) from encoded image bytes, defaulting to 1 (normal)
-/// when absent or unreadable.
-fn read_exif_orientation(bytes: &[u8]) -> u8 {
-    let mut cursor = std::io::Cursor::new(bytes);
-    if let Ok(exif) = exif::Reader::new().read_from_container(&mut cursor)
+/// EXIF orientation (1–8) from encoded image bytes, `None` when absent or
+/// unreadable.
+fn read_exif_orientation(bytes: &[u8]) -> Option<u8> {
+    let reader = exif::Reader::new();
+    let exif = match metadata::webp_exif(bytes) {
+        Some(exif) => reader.read_raw(exif.to_vec()),
+        None => reader.read_from_container(&mut Cursor::new(bytes)),
+    };
+    if let Ok(exif) = exif
         && let Some(field) = exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY)
         && let Some(v) = field.value.get_uint(0)
         && (1..=8).contains(&v)
     {
-        return v as u8;
+        return Some(v as u8);
     }
-    1
+    None
 }
 
 /// Apply an EXIF orientation (1–8) so the pixels are upright.
@@ -226,30 +235,32 @@ pub unsafe extern "C" fn js_sharp_from_buffer(buffer_ptr: *const StringHeader) -
 }
 
 fn open_image_path(path: &str) -> Handle {
-    match std::fs::read(path) {
-        Ok(bytes) => match image::load_from_memory(&bytes) {
-            Ok(img) => publish(SharpHandle {
-                image: img,
-                format: ImageFormat::from_path(path).unwrap_or(ImageFormat::Png),
-                quality: 80,
-                orientation: read_exif_orientation(&bytes),
-            }),
-            Err(_) => -1,
-        },
-        Err(_) => -1,
-    }
+    let image = std::fs::read(path).ok().and_then(|b| decode_image(&b));
+    image.map_or(-1, publish)
 }
 
 fn decode_image_bytes(bytes: &[u8]) -> Handle {
-    match image::load_from_memory(bytes) {
-        Ok(img) => publish(SharpHandle {
-            image: img,
-            format: image::guess_format(bytes).unwrap_or(ImageFormat::Png),
-            quality: 80,
-            orientation: read_exif_orientation(bytes),
-        }),
-        Err(_) => -1,
+    match decode_image(bytes) {
+        Some(mut sharp) => {
+            sharp.input = sharp.input.with_size(bytes.len());
+            publish(sharp)
+        }
+        None => -1,
     }
+}
+
+/// The content decides the format; a file name may be wrong about it.
+fn decode_image(bytes: &[u8]) -> Option<SharpHandle> {
+    let format = image::guess_format(bytes).ok()?;
+    let image = image::load_from_memory_with_format(bytes, format).ok()?;
+    let input = InputFacts::of(&image, Some((format, bytes)));
+    Some(SharpHandle {
+        image,
+        format,
+        quality: 80,
+        orientation: read_exif_orientation(bytes).unwrap_or(1),
+        input,
+    })
 }
 
 const MAX_CREATE_DIMENSION: f64 = 100_000_000.0;
@@ -349,6 +360,7 @@ pub unsafe extern "C" fn js_sharp_from_input(input_bits: i64) -> Handle {
         if input.is_pointer() {
             return match create_image_from_input(f64::from_bits(input.bits())) {
                 Some(image) => register_handle(SharpHandle {
+                    input: InputFacts::of(&image, None),
                     image,
                     format: ImageFormat::Png,
                     quality: 80,
@@ -404,12 +416,7 @@ pub extern "C" fn js_sharp_auto_orient(handle: Handle) -> Handle {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_flip(handle: Handle) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
-        return register_handle(SharpHandle {
-            image: sharp.image.flipv(),
-            format: sharp.format,
-            quality: sharp.quality,
-            orientation: sharp.orientation,
-        });
+        return register_handle(sharp.with_image(sharp.image.flipv()));
     }
     -1
 }
@@ -417,12 +424,7 @@ pub extern "C" fn js_sharp_flip(handle: Handle) -> Handle {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_flop(handle: Handle) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
-        return register_handle(SharpHandle {
-            image: sharp.image.fliph(),
-            format: sharp.format,
-            quality: sharp.quality,
-            orientation: sharp.orientation,
-        });
+        return register_handle(sharp.with_image(sharp.image.fliph()));
     }
     -1
 }
@@ -430,12 +432,7 @@ pub extern "C" fn js_sharp_flop(handle: Handle) -> Handle {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_grayscale(handle: Handle) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
-        return register_handle(SharpHandle {
-            image: sharp.image.grayscale(),
-            format: sharp.format,
-            quality: sharp.quality,
-            orientation: sharp.orientation,
-        });
+        return register_handle(sharp.with_image(sharp.image.grayscale()));
     }
     -1
 }
@@ -443,12 +440,7 @@ pub extern "C" fn js_sharp_grayscale(handle: Handle) -> Handle {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_blur(handle: Handle, sigma: f64) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
-        return register_handle(SharpHandle {
-            image: sharp.image.blur(sigma as f32),
-            format: sharp.format,
-            quality: sharp.quality,
-            orientation: sharp.orientation,
-        });
+        return register_handle(sharp.with_image(sharp.image.blur(sigma as f32)));
     }
     -1
 }
@@ -456,12 +448,7 @@ pub extern "C" fn js_sharp_blur(handle: Handle, sigma: f64) -> Handle {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_sharpen(handle: Handle) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
-        return register_handle(SharpHandle {
-            image: sharp.image.unsharpen(1.0, 1),
-            format: sharp.format,
-            quality: sharp.quality,
-            orientation: sharp.orientation,
-        });
+        return register_handle(sharp.with_image(sharp.image.unsharpen(1.0, 1)));
     }
     -1
 }
@@ -475,14 +462,12 @@ pub extern "C" fn js_sharp_crop(
     height: f64,
 ) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
-        return register_handle(SharpHandle {
-            image: sharp
-                .image
-                .crop_imm(left as u32, top as u32, width as u32, height as u32),
-            format: sharp.format,
-            quality: sharp.quality,
-            orientation: sharp.orientation,
-        });
+        return register_handle(sharp.with_image(sharp.image.crop_imm(
+            left as u32,
+            top as u32,
+            width as u32,
+            height as u32,
+        )));
     }
     -1
 }
@@ -498,17 +483,12 @@ pub unsafe extern "C" fn js_sharp_extract(handle: Handle, opts: f64) -> Handle {
     unsafe {
         if let Some(sharp) = get_handle::<SharpHandle>(handle) {
             let field = |name: &str| opts_number_field(opts, name).unwrap_or(0.0).max(0.0) as u32;
-            return register_handle(SharpHandle {
-                image: sharp.image.crop_imm(
-                    field("left"),
-                    field("top"),
-                    field("width"),
-                    field("height"),
-                ),
-                format: sharp.format,
-                quality: sharp.quality,
-                orientation: sharp.orientation,
-            });
+            return register_handle(sharp.with_image(sharp.image.crop_imm(
+                field("left"),
+                field("top"),
+                field("width"),
+                field("height"),
+            )));
         }
         -1
     }
@@ -623,10 +603,9 @@ pub unsafe extern "C" fn js_sharp_composite(handle: Handle, layers: f64) -> Hand
 pub extern "C" fn js_sharp_jpeg(handle: Handle, quality: f64) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         return register_handle(SharpHandle {
-            image: sharp.image.clone(),
             format: ImageFormat::Jpeg,
             quality: if quality > 0.0 { quality as u8 } else { 80 },
-            orientation: sharp.orientation,
+            ..sharp.with_image(sharp.image.clone())
         });
     }
     -1
@@ -636,10 +615,9 @@ pub extern "C" fn js_sharp_jpeg(handle: Handle, quality: f64) -> Handle {
 pub extern "C" fn js_sharp_png(handle: Handle) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         return register_handle(SharpHandle {
-            image: sharp.image.clone(),
             format: ImageFormat::Png,
             quality: sharp.quality,
-            orientation: sharp.orientation,
+            ..sharp.with_image(sharp.image.clone())
         });
     }
     -1
@@ -649,10 +627,9 @@ pub extern "C" fn js_sharp_png(handle: Handle) -> Handle {
 pub extern "C" fn js_sharp_webp(handle: Handle, quality: f64) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         return register_handle(SharpHandle {
-            image: sharp.image.clone(),
             format: ImageFormat::WebP,
             quality: if quality > 0.0 { quality as u8 } else { 80 },
-            orientation: sharp.orientation,
+            ..sharp.with_image(sharp.image.clone())
         });
     }
     -1
@@ -662,10 +639,9 @@ pub extern "C" fn js_sharp_webp(handle: Handle, quality: f64) -> Handle {
 pub extern "C" fn js_sharp_avif(handle: Handle, quality: f64) -> Handle {
     if let Some(sharp) = get_handle::<SharpHandle>(handle) {
         return register_handle(SharpHandle {
-            image: sharp.image.clone(),
             format: ImageFormat::Avif,
             quality: if quality > 0.0 { quality as u8 } else { 50 },
-            orientation: sharp.orientation,
+            ..sharp.with_image(sharp.image.clone())
         });
     }
     -1
@@ -793,43 +769,6 @@ pub extern "C" fn js_sharp_to_buffer(handle: Handle) -> *mut Promise {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn js_sharp_metadata(handle: Handle) -> *mut Promise {
-    let promise = JsPromise::new();
-    let raw = promise.as_raw();
-
-    pool::run(move || {
-        if let Some(sharp) = get_handle::<SharpHandle>(handle) {
-            // sharp's metadata resolves a real object, not a string. Do the
-            // image inspection here (Send data), build the JS object on the
-            // main thread (#1824).
-            let (width, height) = sharp.image.dimensions();
-            let color = sharp.image.color();
-            let channels = color.channel_count();
-            let has_alpha = color.has_alpha();
-            let space: &str = if color.has_color() { "srgb" } else { "b-w" };
-            let format = fmt_name(sharp.format).to_string();
-            let space = space.to_string();
-            promise.resolve_with(move || {
-                let record_roots = perry_ffi::TransientRootScope::enter();
-                let obj = perry_ffi::runtime_layouts::RECORD_F31_0.rooted_record(&record_roots);
-                unsafe {
-                    obj.set(0, JsValue::from_string_ptr(alloc_string(&format).as_raw()));
-                    obj.set(1, JsValue::from_number(width as f64));
-                    obj.set(2, JsValue::from_number(height as f64));
-                    obj.set(3, JsValue::from_number(channels as f64));
-                    obj.set(4, JsValue::from_string_ptr(alloc_string(&space).as_raw()));
-                    obj.set(5, JsValue::from_bool(has_alpha));
-                }
-                JsValue::from_object_ptr(obj.get() as *mut perry_ffi::ObjectHeader)
-            });
-        } else {
-            promise.reject_string("Invalid sharp handle");
-        }
-    });
-    raw
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn js_sharp_width(handle: Handle) -> f64 {
     get_handle::<SharpHandle>(handle)
         .map(|s| s.image.width() as f64)
@@ -905,6 +844,7 @@ mod tests {
             ImageBuffer::from_pixel(w, h, Rgba([255, 0, 0, 255]));
         let img = DynamicImage::ImageRgba8(buf);
         register_handle(SharpHandle {
+            input: InputFacts::of(&img, None),
             image: img,
             format: ImageFormat::Png,
             quality: 80,
@@ -1086,9 +1026,8 @@ mod tests {
     }
 
     #[test]
-    fn no_exif_orientation_defaults_to_1() {
-        // Raw bytes with no EXIF container parse to orientation 1.
-        assert_eq!(read_exif_orientation(b"not an image"), 1);
+    fn bytes_without_exif_state_no_orientation() {
+        assert_eq!(read_exif_orientation(b"not an image"), None);
     }
 }
 

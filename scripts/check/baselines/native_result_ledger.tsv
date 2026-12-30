@@ -112,7 +112,7 @@ js_sharp_flop	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
 js_sharp_from_input	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
 js_sharp_grayscale	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
 js_sharp_jpeg	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
-js_sharp_metadata	NR_GCPTR	crates/perry-ext-sharp/src/lib.rs	*mut Promise
+js_sharp_metadata	NR_GCPTR	crates/perry-ext-sharp/src/metadata.rs	*mut Promise
 js_sharp_png	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
 js_sharp_resize	NR_HANDLE_ID	crates/perry-ext-sharp/src/resize.rs	Handle
 js_sharp_rotate	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle

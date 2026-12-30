@@ -1,0 +1,43 @@
+jpeg jpeg image/jpeg 60x40 srgb 3 uchar false
+  orientation undefined pages undefined upright {"width":60,"height":40}
+  own false false true
+jpeg, orientation 1 jpeg image/jpeg 60x40 srgb 3 uchar false
+  orientation 1 pages undefined upright {"width":60,"height":40}
+  own true false true
+jpeg, orientation 3 jpeg image/jpeg 60x40 srgb 3 uchar false
+  orientation 3 pages undefined upright {"width":60,"height":40}
+  own true false true
+jpeg, orientation 6 jpeg image/jpeg 60x40 srgb 3 uchar false
+  orientation 6 pages undefined upright {"width":40,"height":60}
+  own true false true
+jpeg, orientation 8 jpeg image/jpeg 60x40 srgb 3 uchar false
+  orientation 8 pages undefined upright {"width":40,"height":60}
+  own true false true
+png png image/png 60x40 srgb 3 uchar false
+  orientation undefined pages undefined upright {"width":60,"height":40}
+  own false false true
+png with alpha png image/png 60x40 srgb 4 uchar true
+  orientation undefined pages undefined upright {"width":60,"height":40}
+  own false false true
+webp webp image/webp 60x40 srgb 3 uchar false
+  orientation undefined pages undefined upright {"width":60,"height":40}
+  own false false true
+webp, orientation 6 webp image/webp 6x4 srgb 3 uchar false
+  orientation 6 pages undefined upright {"width":4,"height":6}
+  own true false true
+webp, turned 4x6 undefined
+animated webp webp image/webp 16x12 srgb 3 uchar false
+  orientation undefined pages 3 upright {"width":16,"height":12}
+  own false true true
+animated gif gif image/gif 16x12 srgb 4 uchar true
+  orientation undefined pages 3 upright {"width":16,"height":12}
+  own false true true
+still gif gif image/gif 16x12 srgb 4 uchar true
+  orientation undefined pages 1 upright {"width":16,"height":12}
+  own false true true
+after a pipeline jpeg image/jpeg 60x40 srgb 3 uchar false
+  orientation 6 pages undefined upright {"width":40,"height":60}
+  own true false true
+a file with a wrong name jpeg image/jpeg 60x40 srgb 3 uchar false
+  orientation 6 pages undefined upright {"width":40,"height":60}
+  own true false false
