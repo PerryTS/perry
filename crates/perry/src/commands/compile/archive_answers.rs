@@ -8,10 +8,12 @@
 use super::kept_digests::{FileId, digest_of, file_id, is_settled, store_root};
 use serde::{Serialize, de::DeserializeOwned};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
-/// The newest answers stay: a link with every extension asks about 40 archives.
+/// The answers used last stay: a link with every extension asks about 40 archives.
 const MOST: usize = 256;
+/// How old the time of an answer in use gets before it is renewed.
+const RENEWED: Duration = Duration::from_secs(24 * 60 * 60);
 /// A longer file is not one of ours.
 const MOST_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -51,6 +53,7 @@ fn kept_in<T: Serialize + DeserializeOwned>(
         return read().0;
     };
     if let Some(found) = load(&path, &head) {
+        renew(&path, now);
         return found;
     }
     let (found, whole) = read();
@@ -107,12 +110,31 @@ fn load<T: DeserializeOwned>(path: &Path, head: &str) -> Option<T> {
     serde_json::from_str(body).ok()
 }
 
+/// Say that an answer is in use: [`drop_oldest`] goes by the file's time.
+fn renew(path: &Path, now: SystemTime) {
+    let Ok(file) = std::fs::File::open(path) else {
+        return;
+    };
+    let written = file.metadata().and_then(|meta| meta.modified());
+    if written.is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > RENEWED)) {
+        let _ = file.set_modified(now);
+    }
+}
+
+/// Is it an answer, or a temporary file that a stopped run left of one?
+fn is_ours(name: &std::ffi::OsStr) -> bool {
+    let name = name.as_encoded_bytes();
+    let slot = name.strip_prefix(b".").unwrap_or(name);
+    slot.len() >= 64 && slot[..64].iter().all(u8::is_ascii_hexdigit)
+}
+
 fn drop_oldest(store: &Path) {
     let Ok(entries) = std::fs::read_dir(store) else {
         return;
     };
     let mut files: Vec<(SystemTime, PathBuf)> = entries
         .flatten()
+        .filter(|entry| is_ours(&entry.file_name()))
         .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
         .collect();
     let Some(surplus) = files.len().checked_sub(MOST).filter(|n| *n > 0) else {
@@ -255,17 +277,33 @@ mod tests {
     }
 
     #[test]
-    fn the_store_holds_the_newest_answers() {
+    fn the_store_holds_the_answers_used_last() {
         let bench = Bench::new();
-        std::fs::create_dir_all(bench.store()).unwrap();
-        for i in 0..MOST + 3 {
-            let file = std::fs::File::create(bench.store().join(i.to_string())).unwrap();
-            let age = Duration::from_secs((MOST + 10 - i) as u64);
-            file.set_modified(SystemTime::now() - age).unwrap();
-        }
         assert!(bench.reads("p", &bench.question()));
+        let used = bench.only_file();
+        let old = |path: &Path, days: u32| {
+            let mut file = std::fs::File::options();
+            let file = file.append(true).create(true).open(path).unwrap();
+            file.set_modified(SystemTime::now() - RENEWED * days)
+                .unwrap();
+        };
+        old(&used, 1000);
+        let slot = |i: usize| bench.store().join(format!("{i:064x}"));
+        for i in 0..MOST {
+            old(&slot(i), (MOST + 10 - i) as u32);
+        }
+        old(&bench.store().join("notes.txt"), 2000);
+        // In use, so no longer the oldest when another answer is written.
         assert!(!bench.reads("p", &bench.question()));
-        assert_eq!(std::fs::read_dir(bench.store()).unwrap().count(), MOST);
-        assert!(!bench.store().join("3").exists() && bench.store().join("4").exists());
+        let name = "other";
+        let other = Question {
+            name,
+            ..bench.question()
+        };
+        assert!(bench.reads("p", &other));
+        assert!(!bench.reads("p", &other) && used.exists());
+        assert!(!slot(1).exists() && slot(2).exists());
+        assert!(bench.store().join("notes.txt").exists());
+        assert_eq!(std::fs::read_dir(bench.store()).unwrap().count(), MOST + 1);
     }
 }
