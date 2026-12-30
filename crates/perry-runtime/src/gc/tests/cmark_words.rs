@@ -299,30 +299,28 @@ fn oldrownote_loses_the_prototype_in_the_second_cycle() {
     });
 }
 
-/// R-LEAF-IN-CYCLE: two young WeakMaps of one shape. The row of the second is
-/// carried already when the start meets it, so only its being a weak holder gets
-/// it to the end, which drops the entry whose key is dead.
+/// R-START-OWN-SLOTS: a starting cycle reads nothing in a remembered parent for the
+/// marker. The old child of a live one is found by the marker; the child of a dead one
+/// dies with it.
 #[test]
-fn noleafholder_leaves_a_weak_word_onto_a_swept_cell() {
-    bites("noleafholder", cmark::SAB_NOLEAFHOLDER, |sab| {
+fn a_remembered_parent_gives_the_start_nothing() {
+    for live in [true, false] {
         let _fixture = fixture();
-        let mut maps = [std::ptr::null_mut(); 2];
-        for (slot, map) in [A, KEEP].into_iter().zip(&mut maps) {
-            let target = old_bits();
-            *map = crate::weakref::js_weakmap_new();
-            js_shadow_slot_set(slot, ptr_bits(*map as usize));
-            crate::weakref::js_weakmap_set(
-                f64::from_bits(js_shadow_slot_get(slot)),
-                f64::from_bits(target),
-                1.0,
-            );
+        let child = old_bits();
+        let parent = unsafe { alloc_old_test_object(2).0 };
+        crate::object::js_object_set_field(parent, 0, crate::JSValue::from_bits(child));
+        // A young child lists the parent.
+        let young = ptr_bits(crate::object::js_object_alloc(0, 1) as usize);
+        crate::object::js_object_set_field(parent, 1, crate::JSValue::from_bits(young));
+        if live {
+            js_shadow_slot_set(A, ptr_bits(parent as usize));
         }
-        start(0, sab);
+        start(0, 0);
+        assert!(alive(young), "the parent was not listed");
         end();
-        crate::gc::pheap_cycle::finish_pending_sweep();
-        maps.iter()
-            .all(|&map| crate::weakref::test_support::raw_entry_keys(map).is_empty())
-    });
+        assert_eq!(alive(child), live);
+        assert_eq!(alive(ptr_bits(parent as usize)), live);
+    }
 }
 
 /// A name whose atom died in the cycle: between the end and the sweep of its

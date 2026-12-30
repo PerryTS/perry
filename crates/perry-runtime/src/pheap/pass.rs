@@ -20,6 +20,7 @@ use super::{
     GC_FLAG_TENURED, Heap, Host, Kind, Mode, contains, flags_of, for_each_remembered, heap,
     is_cell_start, remset, remset_keep, state,
 };
+use std::sync::atomic::Ordering::Relaxed;
 
 /// Result of [`set_mark`].
 #[derive(Clone, Copy)]
@@ -184,6 +185,21 @@ impl EdgeFacts {
     #[cold]
     pub unsafe fn give_row(&self, header: usize) {
         super::cmark::follow_row(&mut (*self.heap).cm, header);
+    }
+
+    /// The start rule for a slot (`cmark::start_edge`): an old cell, at the place the
+    /// edge step looked up. Most have been given already or are given here once.
+    #[inline(always)]
+    pub fn start_old(&self, start: Start, header: usize) {
+        let given = match start {
+            Start::Small { pg, slot, .. } => {
+                pg.fmark(slot >> 6).load(Relaxed) & (1u64 << (slot & 63)) != 0
+            }
+            Start::Large(run) => unsafe { *run_state(run) & L_FMARK != 0 },
+        };
+        if !given {
+            super::cmark::start_slot(start, header);
+        }
     }
 
     /// Does this young collection start a marking cycle or run inside one? The

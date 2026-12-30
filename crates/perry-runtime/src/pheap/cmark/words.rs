@@ -58,8 +58,6 @@ pub const SAB_NOFORGET: u32 = 1 << 24;
 pub const SAB_DEADNAMES: u32 = 1 << 25;
 /// `oldrownote`: the notes of one cycle's rows are still there in the next.
 pub const SAB_OLDROWNOTE: u32 = 1 << 26;
-/// `noleafholder`: the leaf rule passes over a weak holder.
-pub const SAB_NOLEAFHOLDER: u32 = 1 << 27;
 /// `nostartahead`: the start is asked for after the young collection only.
 pub const SAB_NOSTARTAHEAD: u32 = 1 << 28;
 /// `fullroom`: a cycle takes as many births as there are old bytes.
@@ -69,7 +67,7 @@ pub const SAB_NOBIRTHSWEEP: u32 = 1 << 30;
 
 /// The marker's `PHEAP_SABOTAGE` words. `scan::SABOTAGE_WORDS` lists them too:
 /// a word that is not there ends the process.
-pub const WORDS: [(&str, u32); 32] = [
+pub const WORDS: [(&str, u32); 31] = [
     ("nostart", SAB_NOSTART),
     ("noyoungsnap", SAB_NOYOUNGSNAP),
     ("nobornmark", SAB_NOBORNMARK),
@@ -98,7 +96,6 @@ pub const WORDS: [(&str, u32); 32] = [
     ("noforget", SAB_NOFORGET),
     ("deadnames", SAB_DEADNAMES),
     ("oldrownote", SAB_OLDROWNOTE),
-    ("noleafholder", SAB_NOLEAFHOLDER),
     ("nostartahead", SAB_NOSTARTAHEAD),
     ("fullroom", SAB_FULLROOM),
     ("nobirthsweep", SAB_NOBIRTHSWEEP),

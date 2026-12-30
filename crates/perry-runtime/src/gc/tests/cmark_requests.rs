@@ -168,7 +168,14 @@ fn nostartahead_takes_a_second_young_collection() {
         assert!(low != 0 && !due(low) && due(high));
         policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(old - low));
         young();
-        cmark::phase() == cmark::Phase::Marking
+        let started = cmark::phase() == cmark::Phase::Marking;
+        // The next run of the fixture begins without a cycle.
+        let _ = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
+            GcTriggerKind::Direct,
+        ));
+        pheap_cycle::finish_pending_sweep();
+        cmark::configure(false, 0, 0);
+        started
     };
     assert!(youngs(0), "the promoting collection starts the cycle");
     assert!(!youngs(cmark::SAB_NOSTARTAHEAD), "the word changes nothing");

@@ -387,7 +387,12 @@ pub(super) fn young_roots(valid_ptrs: &super::mark::ValidPointerSet) {
     let (skip_all, skip_large) = (sabotage(SABOTAGE_REMEMBERED), sabotage(SABOTAGE_DIRTY));
     let mut reached: Vec<*mut GcHeader> = Vec::new();
     // Read once for every remembered parent (see `mark::TraceFacts`).
-    let facts = super::mark::TraceFacts::read();
+    let mut facts = super::mark::TraceFacts::read();
+    // R-START-OWN-SLOTS: the slots of a remembered parent give a starting cycle
+    // nothing. The parent was old before this collection: if it is live, something
+    // that is scanned names it, and the marker reads its slots in the slices; a word
+    // taken out of one since is in the log. If it is dead, its children are garbage.
+    facts.edge.cm_start = false;
     crate::pheap::for_each_remembered(&mut |parent, lo, hi| unsafe {
         if skip_all || (skip_large && lo != 0) {
             return;

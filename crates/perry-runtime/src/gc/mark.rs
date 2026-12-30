@@ -611,7 +611,7 @@ pub(super) unsafe fn mark_decoded_field_edge_in(
             if start.marked() {
                 // cmark, the start rule: the starting young collection met an old cell.
                 if facts.cm_start && !stays_young {
-                    crate::pheap::cmark::start_edge(header as usize, false);
+                    facts.start_old(start, header as usize);
                 }
                 return EdgeMark {
                     newly_marked: false,

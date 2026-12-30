@@ -1192,6 +1192,24 @@ pub(super) fn at_finish_young(h: &mut Heap) {
 #[inline(never)]
 pub fn start_edge(header: usize, root: bool) {
     let h = heap();
+    if h.cm.starting
+        && let Some(t) = target(&h.cm, header, true)
+    {
+        start_target(h, t, header, root);
+    }
+}
+/// [`start_edge`] for a slot whose cell the edge step has looked up.
+#[inline(never)]
+pub(super) fn start_slot(start: super::pass::Start, header: usize) {
+    use super::pass::Start;
+    let t = match start {
+        Start::Small { pg, slot, .. } => Target::Small(pg, pg.geom(), slot),
+        Start::Large(run) => Target::Large(run),
+    };
+    start_target(heap(), t, header, false);
+}
+#[inline(always)]
+fn start_target(h: &mut Heap, t: Target, header: usize, root: bool) {
     if !h.cm.starting || h.cm.sab & (if root { SAB_NOSTART } else { SAB_NOYOUNGSNAP }) != 0 {
         return;
     }
@@ -1204,10 +1222,8 @@ pub fn start_edge(header: usize, root: bool) {
     {
         return;
     }
-    if let Some(t) = target(&h.cm, header, true) {
-        if shade(&mut h.cm, t) && h.cm.closing && root && h.cm.check >= 2 {
-            closing_stack_report(h, header);
-        }
+    if shade(&mut h.cm, t) && h.cm.closing && root && h.cm.check >= 2 {
+        closing_stack_report(h, header);
     }
 }
 
