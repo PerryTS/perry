@@ -306,6 +306,7 @@ fn parse_mock_timer_options(options: f64) -> (u32, f64) {
             "setTimeout" => mask |= crate::timer::MOCK_TIMERS_API_SET_TIMEOUT,
             "setInterval" => mask |= crate::timer::MOCK_TIMERS_API_SET_INTERVAL,
             "setImmediate" => mask |= crate::timer::MOCK_TIMERS_API_SET_IMMEDIATE,
+            "AbortSignal.timeout" => mask |= crate::timer::MOCK_TIMERS_API_ABORT_SIGNAL_TIMEOUT,
             _ => {
                 let message = format!(
                     "The property 'options.apis' option {name} is not supported. Received '{name}'"
