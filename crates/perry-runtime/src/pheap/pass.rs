@@ -977,6 +977,9 @@ pub fn for_each_dead_finalizable(f: &mut dyn FnMut(*mut u8)) {
             while pages != 0 {
                 let p = rw * 64 + pages.trailing_zeros() as usize;
                 pages &= pages - 1;
+                if r.kind(p) != K_SMALL {
+                    continue; // a large run: below
+                }
                 let pg = Page(r.page_addr(p));
                 for i in 0..pg.nslots() {
                     let c = pg.slot_addr(i) as *mut u64;

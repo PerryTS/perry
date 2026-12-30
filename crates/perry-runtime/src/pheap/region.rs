@@ -543,6 +543,7 @@ impl Heap {
         let r = Region(s.base);
         let p = Region::page_index(run);
         r.clear(PINNED, p);
+        r.clear(FINALIZE, p);
         for q in p..p + n {
             r.set_kind(q, K_FREE);
         }

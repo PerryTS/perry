@@ -6,6 +6,7 @@
 
 use super::classes::PAGE;
 use super::heap;
+use super::region::{FINALIZE, PAGES, Region};
 
 pub const LARGE_HDR: usize = 16;
 pub const L_MARK: u8 = 1;
@@ -116,6 +117,10 @@ pub fn alloc_large(total: usize, old: bool, finalize: bool) -> *mut u8 {
     }
     if finalize {
         s |= L_FINALIZE;
+        // The row the sweep asks which pages owe a hook (`sweep::next`).
+        if n < PAGES {
+            Region::of(run).set(FINALIZE, Region::page_index(run));
+        }
     }
     h.born += n * PAGE;
     h.born_large += super::large_share(n);

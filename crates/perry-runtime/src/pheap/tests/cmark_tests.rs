@@ -211,6 +211,33 @@ fn poison_overwrites_what_the_sweep_after_a_cycle_frees() {
     set_poison(false);
 }
 
+/// The row the sweep reads knows a large run that owes a hook from its birth on, so
+/// no birth visits it in vain, and small debts wait for a row word of pages.
+#[test]
+fn large_hooks_are_in_the_row_and_debts_are_paid_by_the_word() {
+    use crate::pheap::region::{FINALIZE, Region};
+    set_verify(false);
+    cmark::configure(true, 0, 0);
+    cmark::end_by_row_in_tests();
+    let mut h = CmHost::default();
+    let run = born_old(3 * PAGE, true);
+    let owes = |cell: usize| Region::of(cell).test(FINALIZE, Region::page_index(cell));
+    assert!(owes(run) && !owes(born_old(3 * PAGE, false)));
+    assert!(cmark::request_start());
+    collect_young(&mut h);
+    cmark::run_to_end(0);
+    collect_end(&mut h);
+    assert!(sweep::pending());
+    heap().sweep_owed = PAGE;
+    sweep::pay(&mut |_| {});
+    assert_eq!(heap().sweep_owed, PAGE, "one page is not worth a visit");
+    heap().sweep_owed = 64 * PAGE;
+    sweep::pay(&mut |_| {});
+    assert_eq!(heap().sweep_owed, 0);
+    sweep::finish(&mut |_| {});
+    assert!(!is_cell_start(run) && !owes(run));
+}
+
 /// An old array with young children on many separate pages: the ending
 /// collection does not scan it, and the next young collection finds each child.
 #[test]

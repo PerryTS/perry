@@ -116,11 +116,12 @@ fn large(h: &mut Heap, run: usize, hook: Option<Hook<'_>>) -> bool {
     true
 }
 
-/// The next unswept page of `base` this caller may sweep (`hooks`: one that
-/// owes hooks, else any other). None: the region has no such page left.
-fn next(base: usize, hooks: bool) -> Option<usize> {
+/// The next unswept page of `base`, from row word `from` on, this caller may sweep
+/// (`hooks`: one that owes hooks, else any other). None: there is no such page left.
+#[inline(always)]
+fn next(base: usize, from: usize, hooks: bool) -> Option<usize> {
     let r = Region(base);
-    for w in 0..PAGES / 64 {
+    for w in from..PAGES / 64 {
         let owed = unsafe { *r.word(FINALIZE, w) };
         let row = r.word(UNSWEPT, w);
         loop {
@@ -181,14 +182,18 @@ pub fn dead_in_unswept(header: usize) -> bool {
     pg.live_at_end(i >> 6) & (1u64 << (i & 63)) == 0
 }
 
-/// Sweep up to `n` pages or runs; a region that is done is released if it is
-/// empty, at most one per page swept. `hook`: finalize hooks may run here.
-fn pages(h: &mut Heap, mut n: usize, mut hook: Option<Hook<'_>>) {
+/// Sweep up to `n` pages or runs, and no more once [`Heap::sweep_given`] is
+/// `until`; a region that is done is released if it is empty, at most one per page
+/// swept. `hook`: finalize hooks may run here.
+fn pages(h: &mut Heap, mut n: usize, until: usize, mut hook: Option<Hook<'_>>) {
     let hooks = hook.is_some();
     if n == 0 || !names(h, n) {
         return;
     }
-    while n != 0 {
+    // The region of the last step, known to be mapped, and the row word its page was in:
+    // the pages below it are done.
+    let (mut known, mut word) = (0, 0);
+    while n != 0 && h.sweep_given < until {
         let list = if hooks {
             &mut h.sweep_hooks
         } else {
@@ -197,8 +202,17 @@ fn pages(h: &mut Heap, mut n: usize, mut hook: Option<Hook<'_>>) {
         let Some(&base) = list.last() else { return };
         n -= 1;
         // The region can have gone with its last cell (a mapping of its own).
-        let mapped = h.regions.binary_search_by_key(&base, |s| s.base).is_ok();
-        let Some(p) = (if mapped { next(base, hooks) } else { None }) else {
+        if known != base {
+            word = 0;
+        }
+        let mapped = known == base || h.regions.binary_search_by_key(&base, |s| s.base).is_ok();
+        let page = if mapped {
+            next(base, word, hooks)
+        } else {
+            None
+        };
+        known = 0;
+        let Some(p) = page else {
             if hooks {
                 h.sweep_hooks.pop();
                 if mapped {
@@ -213,11 +227,20 @@ fn pages(h: &mut Heap, mut n: usize, mut hook: Option<Hook<'_>>) {
             continue;
         };
         let r = Region(base);
+        word = p / 64;
         let hook = hook.as_mut().map(|f| &mut **f as Hook<'_>);
         if r.kind(p) == K_SMALL {
             small(h, r, p, hook);
-        } else if !large(h, r.page_addr(p), hook) {
-            r.set(FINALIZE, p);
+            known = base;
+        } else {
+            // A run of a whole region or more is a mapping of its own.
+            let shared = run_pages(r.page_addr(p)) < PAGES;
+            if !large(h, r.page_addr(p), hook) {
+                r.set(FINALIZE, p);
+            }
+            if shared {
+                known = base;
+            }
         }
     }
 }
@@ -225,9 +248,15 @@ fn pages(h: &mut Heap, mut n: usize, mut hook: Option<Hook<'_>>) {
 /// A birth needs `n` pages. The pages with hooks wait for a point where hooks
 /// run: a large birth owes for them ([`owe`]), a refill leads to a young
 /// collection ([`after_young`]).
-#[inline(never)]
+#[inline]
 pub(super) fn on_birth(h: &mut Heap, n: usize) {
-    pages(h, n * h.sweep_rate, None);
+    if h.names_unjudged || !h.sweep_plain.is_empty() {
+        sweep_for_birth(h, n);
+    }
+}
+#[inline(never)]
+fn sweep_for_birth(h: &mut Heap, n: usize) {
+    pages(h, n * h.sweep_rate, usize::MAX, None);
 }
 
 /// The end of a young collection: as many pages with hooks as it passed.
@@ -235,7 +264,7 @@ pub fn after_young(hook: Hook<'_>) {
     let h = heap();
     if h.sweeping() {
         let n = h.outcome.pages_passed;
-        pages(h, n, Some(&mut *hook));
+        pages(h, n, usize::MAX, Some(&mut *hook));
         pay(hook);
     }
 }
@@ -257,34 +286,45 @@ pub fn gave_back(bytes: usize) {
 /// bytes came back as they owe, or as many pages were swept as they are worth at
 /// the rate of the sweep, or nothing is left: a step follows from the births
 /// that owe it, not from the heap. Hooks may run.
+///
+/// Paid by the word of the page rows: from [`ROW`] bytes on. A visit finds the
+/// region and the word again, so one per birth would cost more than the page it
+/// sweeps; what stays unpaid is less than that word.
 pub fn pay(hook: Hook<'_>) {
     let h = heap();
     if h.cm.sab & super::cmark::SAB_NOPAY != 0 {
         return;
     }
+    if h.sweep_owed < ROW {
+        return;
+    }
     h.sweep_given = 0;
     let mut steps = h.sweep_owed.div_ceil(PAGE).saturating_mul(h.sweep_rate);
     while steps != 0 && h.sweeping() && h.sweep_given < h.sweep_owed {
-        steps -= 1;
-        pages(h, 1, None);
-        pages(h, 1, Some(&mut *hook));
+        let (n, owed) = (steps.min(64), h.sweep_owed);
+        steps -= n;
+        pages(h, n, owed, Some(&mut *hook));
+        pages(h, n, owed, None);
     }
     h.sweep_owed = 0;
 }
 
+/// The bytes of the pages one word of a region's page rows stands for.
+const ROW: usize = 64 * PAGE;
+
 /// A parked program sweeps: one page of either list.
 pub fn park_page(hook: Hook<'_>) {
     let h = heap();
-    pages(h, 1, None);
-    pages(h, 1, Some(hook));
+    pages(h, 1, usize::MAX, None);
+    pages(h, 1, usize::MAX, Some(hook));
 }
 
 /// Sweep everything that is left.
 pub fn finish(hook: Hook<'_>) {
     let h = heap();
     assert!(h.mode == Mode::Idle, "pheap: sweep inside a collection");
-    pages(h, usize::MAX, None);
-    pages(h, usize::MAX, Some(hook));
+    pages(h, usize::MAX, usize::MAX, None);
+    pages(h, usize::MAX, usize::MAX, Some(hook));
 }
 pub fn pending() -> bool {
     heap().sweeping()
