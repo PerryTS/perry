@@ -277,11 +277,11 @@ pub fn find_issuer<'a>(
         .or(latest)
 }
 
-/// OpenSSL's `X509_check_issued`: the issuer's name, then the authority key
-/// identifier and the kind of key, which tell apart two issuers with one name.
+/// The issuer's name fits, then the authority key identifier and the kind of
+/// key, which tell apart two issuers with one name. [`check_issued`] asks more.
 /// An identifier either certificate lacks does not count against the pair.
 pub fn names_as_issuer(certificate: &Certificate, issuer: &Certificate) -> bool {
-    if !certificate.readable || !issuer.readable || !may_be_signed_by(certificate, issuer) {
+    if !certificate.readable || !issuer.readable || !has_key_for_signature(certificate, issuer) {
         return false;
     }
     let authority = extension::<AuthorityKeyIdentifier>(certificate);
@@ -301,27 +301,10 @@ pub fn names_as_issuer(certificate: &Certificate, issuer: &Certificate) -> bool 
     same_key && authority.serial.is_none_or(|own| own == serial)
 }
 
-/// Whether the issuer's key is of the kind that makes such signatures. An
-/// algorithm that is not listed is left to the signature's own check.
-fn may_be_signed_by(certificate: &Certificate, issuer: &Certificate) -> bool {
-    const RSA: &str = "1.2.840.113549.1.1.";
-    let signature = certificate.signature_algorithm().oid.to_string();
-    let key = issuer.tbs_certificate().subject_public_key_info();
-    let key = key.algorithm.oid.to_string();
-    if signature.starts_with(RSA) {
-        key.starts_with(RSA)
-    } else if signature.starts_with("1.2.840.10045.4.") {
-        key == "1.2.840.10045.2.1"
-    } else {
-        // Ed25519 and Ed448 name the key and the signature alike.
-        !signature.starts_with("1.3.101.") || key == signature
-    }
-}
-
 /// What `X509Certificate.checkIssued` answers: OpenSSL's `X509_check_issued`.
 /// Besides [`names_as_issuer`], the issuer's key usage allows it to sign, which
-/// for a proxy certificate is what any signature needs, its key is of the kind the signature algorithm needs, and its own issuer is the
-/// one that the authority key identifier names. The signature is not checked.
+/// for a proxy certificate is what any signature needs, and its own issuer is
+/// the one that the authority key identifier names. The signature is not checked.
 pub fn check_issued(certificate: &Certificate, issuer: &Certificate) -> bool {
     names_as_issuer(certificate, issuer)
         && if is_proxy(certificate) {
@@ -329,7 +312,6 @@ pub fn check_issued(certificate: &Certificate, issuer: &Certificate) -> bool {
         } else {
             may_sign(issuer)
         }
-        && has_key_for_signature(certificate, issuer)
         && extension::<AuthorityKeyIdentifier>(certificate)
             .and_then(|authority| authority.issuer)
             .is_none_or(|name| names_match(&name, issuer.tbs_certificate().issuer()))

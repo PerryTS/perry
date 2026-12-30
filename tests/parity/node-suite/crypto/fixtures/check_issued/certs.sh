@@ -3,7 +3,9 @@
 # reads, in its order. Needs OpenSSL 3.5 or later. checkIssued() reads no dates.
 set -euo pipefail
 out=$(cd "$(dirname "$0")" && pwd)/certs.pem
-cd "$(mktemp -d)"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
 cat > ext.cnf <<'CNF'
 [req]
 distinguished_name=dn

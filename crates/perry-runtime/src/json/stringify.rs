@@ -330,9 +330,15 @@ pub(super) unsafe fn call_to_json(recv: f64) -> ToJson<*const u8> {
     let key = crate::string::canonical_key(b"toJSON");
     let key_handle = scope.root_string_ptr(key);
 
-    let method = key_handle.with_const_ptr(|key: *const crate::string::StringHeader| {
-        crate::object::native_get::get_by_canonical_key(recv_handle.get_nanbox_f64(), key)
-    });
+    let method = key_handle
+        .with_const_ptr(|key: *const crate::string::StringHeader| {
+            super::stringify_proxy::subclass_to_json(recv, key)
+        })
+        .unwrap_or_else(|| {
+            key_handle.with_const_ptr(|key: *const crate::string::StringHeader| {
+                crate::object::native_get::get_by_canonical_key(recv_handle.get_nanbox_f64(), key)
+            })
+        });
 
     // Only treat it as toJSON if it actually resolved to a callable closure
     // (POINTER_TAG + closure). A plain object with no `toJSON`, or a `toJSON`

@@ -171,6 +171,29 @@ pub(super) fn is_native_id(value: f64) -> bool {
     crate::value::JSValue::from_bits(value.to_bits()).is_handle()
 }
 
+/// The `toJSON` that the class of a native id gives it. The ordinary read of an
+/// id finds a native method before one that a subclass overrides it with.
+/// `None` for any other value, and for an id with an own `toJSON` or no class.
+pub(super) unsafe fn subclass_to_json(
+    value: f64,
+    key: *const crate::string::StringHeader,
+) -> Option<f64> {
+    if !is_native_id(value) {
+        return None;
+    }
+    let id = (value.to_bits() & POINTER_MASK) as usize;
+    if crate::object::handle_expando::handle_expando_has(id as i64, "toJSON") {
+        return None;
+    }
+    let prototype = crate::object::prototype_chain::object_static_prototype(id)?;
+    if !JSValue::from_bits(prototype).is_pointer() {
+        return None;
+    }
+    let key = f64::from_bits(crate::value::nanbox_string_key(key).to_bits());
+    let method = crate::proxy::js_reflect_get(f64::from_bits(prototype), key, value);
+    (!JSValue::from_bits(method.to_bits()).is_undefined()).then_some(method)
+}
+
 /// Write what the `toJSON` of the native id `value` returns. `false` when it has
 /// none or it has run: the caller writes `null`.
 unsafe fn stringify_native_id(value: f64, buf: &mut String, indent: &str, depth: usize) -> bool {
