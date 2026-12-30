@@ -437,8 +437,9 @@ pub(super) fn optimize_and_emit(
     };
     // A unit with inline chains writes its inline-frame section in the same
     // emission (`inline_frames::emit`: LLVM's own entry, plus a handler on its
-    // printer). Where that section is not written (a Windows host, wasm) the
-    // inlined frames are missing from a stack trace.
+    // printer). Where that section is not written (a Windows host or target,
+    // wasm) a body that can record a frame is not inlined at all
+    // (`closed_targets::inline_frames_target`): a stack trace loses nothing.
     // `PERRY_INLINE_FRAMES_STDPIPE` (measurement arm): such a unit is emitted
     // as every other unit, with no handler and no section; all else of its
     // object must be the same (`scripts/inline_frames/cmpobj.py`).

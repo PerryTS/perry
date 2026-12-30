@@ -434,8 +434,14 @@ define double @caller(double %x) {FRAME} "perry-inline-carrier" !dbg !9 {{
 
 // ---- The section as emitted (`inline_frames.cpp`) ----
 
+// The tests that emit an object with the section, or with LLVM's own passes,
+// call C++ of ours. `build.rs` does not build it on a Windows host, where
+// `section_applies` and `own_entry_applies` are false: these tests and their
+// helpers are not there either.
+#[cfg(not(windows))]
 use object::read::{Object, ObjectSection, ObjectSymbol, RelocationTarget};
 
+#[cfg(not(windows))]
 const LINUX: [&str; 2] = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"];
 
 /// The assembly of `caller` after the whole pipeline of a unit.
@@ -533,6 +539,7 @@ define double @caller(double %x) "perry-js-frame" "perry-inline-carrier" {
 
 /// `prepare`, `always-inline`, `stamp` over `ir` for `target_name`, then
 /// `then` on the stamped module.
+#[cfg(not(windows))]
 fn stamped<T>(
     ir: &str,
     target_name: &str,
@@ -583,6 +590,7 @@ fn stamped<T>(
 /// The records of an ELF object's `perry_inl` sections: (function holding
 /// the return address, offset of the return address in its section, the
 /// section's bytes, frame function).
+#[cfg(not(windows))]
 fn elf_records(bytes: &[u8]) -> Vec<(String, u64, Vec<u8>, String)> {
     let file = object::File::parse(bytes).expect("an object");
     let mut records = Vec::new();
@@ -639,6 +647,7 @@ fn elf_records(bytes: &[u8]) -> Vec<(String, u64, Vec<u8>, String)> {
 }
 
 /// Whether the instruction that ends at `offset` of `text` is a call.
+#[cfg(not(windows))]
 fn ends_a_call(target: &str, text: &[u8], offset: u64) -> bool {
     let at = offset as usize;
     if target.starts_with("x86_64") {
@@ -650,6 +659,7 @@ fn ends_a_call(target: &str, text: &[u8], offset: u64) -> bool {
     }
 }
 
+#[cfg(not(windows))]
 const SECTION_UNIT: &str = r#"
 declare void @may_collect()
 declare double @llvm.sin.f64(double)
@@ -688,6 +698,7 @@ end:
 /// records of `perry_inl`, keyed by the return address of the call.
 /// The two arms of `caller` call the same function with different chains:
 /// they stay two calls at every level (`nomerge`), each with its records.
+#[cfg(not(windows))]
 #[test]
 fn elf_chains_are_records_keyed_by_the_return_address() {
     for target in LINUX {
@@ -744,6 +755,7 @@ fn elf_chains_are_records_keyed_by_the_return_address() {
 
 /// Mach-O and COFF name the section their own way; no order is promised
 /// there (`error_inline_frames.rs` reads it whole).
+#[cfg(not(windows))]
 #[test]
 fn macho_and_coff_units_write_the_section() {
     for (target, name, atom) in [
@@ -791,6 +803,7 @@ fn macho_and_coff_units_write_the_section() {
 /// of its own: emission changes the module). The unit calls `sin`: a
 /// hand-built copy of the pipeline without the libcall names emitted a call
 /// through an undefined register (build p4b2).
+#[cfg(not(windows))]
 #[test]
 fn the_section_pipeline_emits_what_llvm_own_pipeline_emits() {
     for target in EMITTED {
@@ -823,6 +836,7 @@ fn the_section_pipeline_emits_what_llvm_own_pipeline_emits() {
 }
 
 /// One of each object format and architecture perry writes the section for.
+#[cfg(not(windows))]
 const EMITTED: [&str; 5] = [
     LINUX[0],
     LINUX[1],
@@ -837,6 +851,7 @@ const EMITTED: [&str; 5] = [
 /// objects and for text, at every level; an LLVM whose entry stops adding
 /// one fails here (and fails the compile of a unit with chains, never
 /// silently).
+#[cfg(not(windows))]
 #[test]
 fn llvm_own_entry_adds_exactly_one_printer() {
     use std::ffi::{CStr, c_char, c_void};
@@ -909,6 +924,7 @@ fn a_chain_table_past_the_carrier_width_fails_the_compile() {
     );
 }
 
+#[cfg(not(windows))]
 const DEBUG_TAIL: &str = r#"
 !llvm.dbg.cu = !{!0}
 !llvm.module.flags = !{!2}
@@ -922,6 +938,7 @@ const DEBUG_TAIL: &str = r#"
 /// A unit with its own debug info (`-g`): a call there that has a
 /// discriminator of its own and no chain gets no record, and the unit keeps
 /// its line table.
+#[cfg(not(windows))]
 #[test]
 fn a_discriminator_of_the_unit_own_debug_info_is_not_a_chain() {
     let ir = format!(
@@ -974,6 +991,7 @@ define double @caller(double %x) "perry-js-frame" "perry-inline-carrier" !dbg !9
 /// above); a location that is inside a carrier block without being a
 /// chain's own is what merging two chained calls leaves, and a chained call
 /// emitted as a jump has no return address: both fail the compile.
+#[cfg(not(windows))]
 #[test]
 fn a_call_that_lost_its_chain_fails_the_compile() {
     let unit = |call: &str, scope: &str| {
