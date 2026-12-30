@@ -41,6 +41,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use crate::agent::{AgentId, PRIMARY_AGENT};
+use crate::async_hook_slots::AsyncResourceIds;
 use crate::promise::Promise;
 
 /// Which JS API produced an entry. The class decides which phase runs it and
@@ -127,19 +128,31 @@ pub(super) struct Entry {
 // (`release_entries_in_freed_ranges`).
 unsafe impl Send for Entry {}
 
+/// Which timer it is and when it is due.
+pub(super) struct Due {
+    pub(super) id: i64,
+    pub(super) class: Class,
+    pub(super) deadline: Instant,
+    pub(super) delay_ms: u64,
+}
+
 impl Entry {
     /// A callback entry with everything but the scheduling fields filled in.
     pub(super) fn callback(
-        id: i64,
-        class: Class,
-        deadline: Instant,
-        delay_ms: u64,
+        Due {
+            id,
+            class,
+            deadline,
+            delay_ms,
+        }: Due,
         callback: i64,
         js_handle: f64,
         args: Vec<f64>,
         context: crate::async_context::AsyncContextSnapshot,
-        async_id: u64,
-        trigger_async_id: u64,
+        AsyncResourceIds {
+            async_id,
+            trigger_async_id,
+        }: AsyncResourceIds,
         scheduled: Option<super::ref_states::ScheduledTimerId>,
     ) -> Self {
         // SNAPK4 census: the entry names the init that queued it.

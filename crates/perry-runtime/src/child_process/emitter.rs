@@ -53,11 +53,7 @@ pub(crate) fn cp_emit(target: f64, event: &str, args: &[f64]) -> bool {
     let key = cp_listener_key(event);
     let mut i: u32 = 0;
     let mut fired = false;
-    loop {
-        let arr = match cp_array_ptr(cp_get_field(target.get_nanbox_f64(), &key)) {
-            Some(a) => a,
-            None => break,
-        };
+    while let Some(arr) = cp_array_ptr(cp_get_field(target.get_nanbox_f64(), &key)) {
         if i >= crate::array::js_array_length(arr) {
             break;
         }

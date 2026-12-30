@@ -587,7 +587,7 @@ unsafe fn invoke_record(
 /// matches the module's fail-closed same-thread contract and, critically,
 /// never sends a Perry unwind through an arbitrary third-party C frame.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn perry_ffi_callback_dispatch(
+pub(crate) unsafe extern "C" fn perry_ffi_callback_dispatch(
     index: usize,
     integer_registers: *const usize,
     float_registers: *const u64,

@@ -271,9 +271,7 @@ fn element_identity_of_bits(value_bits: u64) -> Option<(u32, LayoutWord)> {
         // implausible magnitudes BEFORE touching `addr - GC_HEADER_SIZE`, and
         // it also rejects small-buffer slab addresses, which are heap-plausible
         // but carry no `GcHeader` at all.
-        let Some(header) = crate::value::addr_class::try_read_gc_header(addr) else {
-            return None;
-        };
+        let header = crate::value::addr_class::try_read_gc_header(addr)?;
         if crate::gc_type_is_not_object!(header.obj_type)
             || header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
         {

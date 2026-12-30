@@ -174,7 +174,6 @@ fn perex_search_reborrows_relocated_original_wtf8_during_every_pause() {
             );
         })
         .unwrap();
-    drop(search);
     subject
         .into_storage()
         .with_subject(|subject| {
@@ -321,9 +320,11 @@ fn perex_window_reads_original_allocation_after_collection_during_search() {
         &subject,
         0,
         crate::regex::perex_runtime::CaptureMode::All,
-        &mut budget,
-        &memory,
-        1,
+        crate::regex::perex_runtime::SearchLimits {
+            budget: &mut budget,
+            memory: &memory,
+            quantum: 1,
+        },
         &mut || {
             polls += 1;
             gc_collect_minor();

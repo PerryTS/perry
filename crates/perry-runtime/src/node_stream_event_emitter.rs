@@ -1738,7 +1738,7 @@ fn remove_listener(stream: f64, event: f64, cb: f64) -> bool {
     let len = listener_array::length(list.get_nanbox_f64());
     let mut position = unsafe { crate::value::js_dynamic_sub(len, 1.0) };
     loop {
-        if !(position >= 0.0) {
+        if position.is_nan() || position < 0.0 {
             return false;
         }
         let item = listener_array::item(list.get_nanbox_f64(), position);

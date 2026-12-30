@@ -295,7 +295,7 @@ mod node_api_symbol_inventory_tests {
         ]
         .join("\n");
         let export_re = perry_perex::tooling::Regex::new(
-            r#"(?s)#\[unsafe\(no_mangle\)\]\s*pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+((?:napi|node_api)_[A-Za-z0-9_]+)"#,
+            r#"(?s)#\[unsafe\(no_mangle\)\]\s*pub(?:\([^)]*\))?\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+((?:napi|node_api)_[A-Za-z0-9_]+)"#,
         )
         .unwrap();
         let source_exports = export_re
@@ -312,7 +312,7 @@ mod node_api_symbol_inventory_tests {
     fn perry_c_inventory_matches_exported_runtime_functions() {
         let source = include_str!("../../../../../perry-runtime/src/embedded.rs");
         let export_re = perry_perex::tooling::Regex::new(
-            r#"(?s)#\[unsafe\(no_mangle\)\]\s*pub\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+(perry_[A-Za-z0-9_]+)"#,
+            r#"(?s)#\[unsafe\(no_mangle\)\]\s*pub(?:\([^)]*\))?\s+(?:unsafe\s+)?extern\s+"C"\s+fn\s+(perry_[A-Za-z0-9_]+)"#,
         )
         .unwrap();
         let source_exports = export_re

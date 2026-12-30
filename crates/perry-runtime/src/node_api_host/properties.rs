@@ -248,7 +248,7 @@ unsafe fn define_one(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_define_properties(
+pub(crate) unsafe extern "C" fn napi_define_properties(
     env: NapiEnv,
     object: NapiValue,
     property_count: usize,
@@ -270,7 +270,7 @@ pub unsafe extern "C" fn napi_define_properties(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_define_class(
+pub(crate) unsafe extern "C" fn napi_define_class(
     env: NapiEnv,
     utf8name: *const c_char,
     length: usize,
@@ -393,7 +393,7 @@ unsafe fn descriptor_matches_filter(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_get_all_property_names(
+pub(crate) unsafe extern "C" fn napi_get_all_property_names(
     env: NapiEnv,
     object: NapiValue,
     key_mode: NapiKeyCollectionMode,

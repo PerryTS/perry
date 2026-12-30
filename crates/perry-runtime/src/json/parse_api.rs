@@ -515,6 +515,8 @@ pub(crate) fn tape_route_eligible(len: usize, bytes: &[u8]) -> bool {
 }
 
 crate::cteval!(pure);
+/// # Safety
+/// `text_ptr` must be null or live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_json_parse(text_ptr: *const StringHeader) -> JSValue {
     if text_ptr.is_null() {
@@ -914,7 +916,7 @@ unsafe fn try_parse_via_tape(text_root: usize, len: usize) -> Option<JSValue> {
 /// objects), also falls through to the generic parser. No user-
 /// visible difference from `JSON.parse(blob) as T[]`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_json_parse_typed_array(
+pub(crate) unsafe extern "C" fn js_json_parse_typed_array(
     text_ptr: *const StringHeader,
     packed_keys: *const u8,
     packed_keys_len: u32,
@@ -1082,6 +1084,9 @@ pub(crate) fn shape_hash(bytes: &[u8]) -> u64 {
 mod tape_depth_tests;
 
 /// NaN-boxed facade for promise rejection and callback consumers.
+///
+/// # Safety
+/// `text` must be null or live.
 pub unsafe fn js_json_parse_result(text: *const StringHeader) -> Result<JSValue, f64> {
     js_json_parse_core_result(text).map_err(|error| error.value())
 }

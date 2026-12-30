@@ -269,8 +269,8 @@ pub unsafe extern "C" fn js_run_entry(evaluate: i64, esm: i32) {
     let evaluate: extern "C-unwind" fn() =
         unsafe { std::mem::transmute::<usize, _>(evaluate as usize) };
     if esm == 0 {
-        with_uncaught_trap(|| evaluate());
-    } else if trap(|| evaluate()).is_none() {
+        with_uncaught_trap(evaluate);
+    } else if trap(evaluate).is_none() {
         let error = js_get_exception();
         js_clear_exception();
         // A dependency that throws ends the evaluation before the entry marks

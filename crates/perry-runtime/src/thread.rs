@@ -505,10 +505,8 @@ mod transfer_list;
 pub use clone_read::{
     deserialize_message, deserialize_message_event, deserialize_nanbox_on_current_thread,
 };
-pub use clone_write::{
-    serialize_message, serialize_message_with_ports, serialize_nanbox_for_thread,
-    validate_message_buffer,
-};
+pub(crate) use clone_write::serialize_message_with_ports;
+pub use clone_write::{serialize_message, serialize_nanbox_for_thread, validate_message_buffer};
 pub(crate) use transfer_list::structured_clone_transfer_sequence;
 pub use transfer_list::{js_worker_transfer_sequence, worker_data_transfer_sequence};
 
@@ -1395,7 +1393,6 @@ mod global_guard;
 pub(crate) use global_guard::refuse_other_agent_capture;
 pub use global_guard::{js_thread_global_read_refused, js_thread_global_write_refused};
 mod global_transfer;
-pub use global_transfer::{js_thread_global_materialize, js_thread_global_publish};
 mod pending_results;
 pub(crate) use pending_results::purge_agent_thread_results;
 use pending_results::queue_thread_result_with_mode;

@@ -698,11 +698,8 @@ mod tests {
             monotone_rate > 0.50,
             "the monotone witness of the same size should be saturated, got {monotone_rate}"
         );
-        for i in (CHURN - RESIDENT)..CHURN {
-            assert!(
-                index.may_contain(addrs[i]),
-                "churn dropped a resident address"
-            );
+        for &addr in &addrs[CHURN - RESIDENT..CHURN] {
+            assert!(index.may_contain(addr), "churn dropped a resident address");
         }
     }
 

@@ -313,8 +313,10 @@ mod tests {
             bg: Color::Default,
             style: Style::default(),
         });
-        let mut row_style = BoxStyle::default();
-        row_style.flex_direction = FlexDirection::Row;
+        let row_style = BoxStyle {
+            flex_direction: FlexDirection::Row,
+            ..Default::default()
+        };
         let b = register(Node::Box {
             children: vec![],
             fg: Color::Default,
@@ -349,9 +351,11 @@ mod tests {
             bg: Color::Default,
             style: Style::default(),
         });
-        let mut s = BoxStyle::default();
-        s.flex_direction = FlexDirection::Row;
-        s.gap = 2;
+        let s = BoxStyle {
+            flex_direction: FlexDirection::Row,
+            gap: 2,
+            ..Default::default()
+        };
         let b = register(Node::Box {
             children: vec![],
             fg: Color::Default,
@@ -377,8 +381,10 @@ mod tests {
             bg: Color::Default,
             style: Style::default(),
         });
-        let mut s = BoxStyle::default();
-        s.padding = Edges::all(2);
+        let s = BoxStyle {
+            padding: Edges::all(2),
+            ..Default::default()
+        };
         let b = register(Node::Box {
             children: vec![],
             fg: Color::Default,
@@ -402,12 +408,14 @@ mod tests {
             bg: Color::Default,
             style: Style::default(),
         });
-        let mut s = BoxStyle::default();
-        s.padding = Edges {
-            top: 1,
-            right: 0,
-            bottom: 0,
-            left: 4,
+        let s = BoxStyle {
+            padding: Edges {
+                top: 1,
+                right: 0,
+                bottom: 0,
+                left: 4,
+            },
+            ..Default::default()
         };
         let b = register(Node::Box {
             children: vec![],

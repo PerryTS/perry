@@ -214,9 +214,7 @@ pub(crate) fn is_intl_instance(value: f64, kind: &str) -> bool {
 /// Returns `None` when `type_ref` is not an Intl constructor (caller keeps its
 /// existing resolution); `Some(bool)` otherwise.
 pub(crate) fn intl_instanceof(value: f64, type_ref: f64) -> Option<bool> {
-    let Some(expected_kind) = intl_constructor_kind(type_ref) else {
-        return None;
-    };
+    let expected_kind = intl_constructor_kind(type_ref)?;
     // OrdinaryHasInstance step 3: a non-Object left operand is never an
     // instance. Guard before any walk — primitives would either throw
     // (null/undefined) or climb a wrapper chain (string/symbol) and spuriously

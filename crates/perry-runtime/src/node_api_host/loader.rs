@@ -304,8 +304,10 @@ fn manifest_entry_for<'a>(
                 })
     });
     let first = suffix_matches.next();
-    if first.is_some() && suffix_matches.next().is_none() {
-        return Ok(first.unwrap());
+    if let Some(first) = first
+        && suffix_matches.next().is_none()
+    {
+        return Ok(first);
     }
     Err(format!(
         "Node-API addon `{request}` is not authorized by this executable's compile-time manifest"
@@ -544,7 +546,7 @@ fn end_legacy_capture() -> Result<Option<usize>, String> {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_module_register(module: *mut NapiModule) {
+pub(crate) unsafe extern "C" fn napi_module_register(module: *mut NapiModule) {
     LEGACY_CAPTURE.with(|capture| {
         let mut capture = capture.borrow_mut();
         if capture.active_path.is_none() || module.is_null() {
@@ -589,7 +591,10 @@ unsafe fn open_addon(
             .map(|version| std::mem::transmute::<usize, VersionFn>(version));
         let register: RegisterFn =
             if let Some(register) = find_symbol(handle, b"napi_register_module_v1") {
-                std::mem::transmute(register)
+                std::mem::transmute::<
+                    usize,
+                    unsafe extern "C" fn(*mut libc::c_void, *mut libc::c_void) -> *mut libc::c_void,
+                >(register)
             } else if let Some(legacy) = legacy {
                 let descriptor = &*(legacy as *const NapiModule);
                 if descriptor.nm_version != 1 {

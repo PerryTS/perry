@@ -3,6 +3,7 @@ use super::host_core_intrinsics::{
     completion, concat_strings, define_data, factory_function, intrinsic_default_prototype,
     protected,
 };
+use crate::regex::perex_runtime::Limits;
 use crate::regex::{native_intrinsics as native, perex_api as api, perex_dispatch as dispatch};
 use crate::{
     closure::{ClosureHeader, JsFunctionInfo, JsThis},
@@ -172,8 +173,10 @@ extern "C" fn test(c: *const ClosureHeader, t: JsThis, arg: f64) -> f64 {
             &receiver,
             &input,
             false,
-            &mut perex::Budget::new(api::WORK),
-            &crate::regex::perex_memory::MemoryBudget::new(api::SCRATCH_BYTES),
+            Limits {
+                budget: &mut perex::Budget::new(api::WORK),
+                memory: &crate::regex::perex_memory::MemoryBudget::new(api::SCRATCH_BYTES),
+            },
             &mut crate::regex::perex_runtime::poll,
             None,
             Some(&function),

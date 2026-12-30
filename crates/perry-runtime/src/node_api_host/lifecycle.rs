@@ -81,7 +81,7 @@ fn string_value(env: NapiEnv, value: NapiValue) -> Result<String, NapiStatus> {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_async_init(
+pub(crate) unsafe extern "C" fn napi_async_init(
     env: NapiEnv,
     async_resource: NapiValue,
     async_resource_name: NapiValue,
@@ -122,7 +122,10 @@ pub unsafe extern "C" fn napi_async_init(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_async_destroy(env: NapiEnv, context: NapiAsyncContext) -> NapiStatus {
+pub(crate) unsafe extern "C" fn napi_async_destroy(
+    env: NapiEnv,
+    context: NapiAsyncContext,
+) -> NapiStatus {
     let ids = with_env_mut(env, |env| env.take_async_context(context)).flatten();
     let Some(ids) = ids else {
         return set_status(env, NapiStatus::InvalidArg, "async context is not live");
@@ -195,7 +198,7 @@ unsafe fn make_contextless_callback(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_make_callback(
+pub(crate) unsafe extern "C" fn napi_make_callback(
     env: NapiEnv,
     context: NapiAsyncContext,
     recv: NapiValue,
@@ -233,7 +236,7 @@ pub unsafe extern "C" fn napi_make_callback(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_open_callback_scope(
+pub(crate) unsafe extern "C" fn napi_open_callback_scope(
     env: NapiEnv,
     resource_object: NapiValue,
     context: NapiAsyncContext,
@@ -269,7 +272,7 @@ pub unsafe extern "C" fn napi_open_callback_scope(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_close_callback_scope(
+pub(crate) unsafe extern "C" fn napi_close_callback_scope(
     env: NapiEnv,
     scope: NapiCallbackScope,
 ) -> NapiStatus {
@@ -307,7 +310,7 @@ pub unsafe extern "C" fn napi_close_callback_scope(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_set_instance_data(
+pub(crate) unsafe extern "C" fn napi_set_instance_data(
     env: NapiEnv,
     data: *mut c_void,
     finalize_cb: NapiFinalize,
@@ -327,7 +330,7 @@ pub unsafe extern "C" fn napi_set_instance_data(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_get_instance_data(
+pub(crate) unsafe extern "C" fn napi_get_instance_data(
     env: NapiEnv,
     result: *mut *mut c_void,
 ) -> NapiStatus {
@@ -343,7 +346,7 @@ pub unsafe extern "C" fn napi_get_instance_data(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_add_env_cleanup_hook(
+pub(crate) unsafe extern "C" fn napi_add_env_cleanup_hook(
     env: NapiEnv,
     callback: NapiCleanupHook,
     argument: *mut c_void,
@@ -367,7 +370,7 @@ pub unsafe extern "C" fn napi_add_env_cleanup_hook(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_remove_env_cleanup_hook(
+pub(crate) unsafe extern "C" fn napi_remove_env_cleanup_hook(
     env: NapiEnv,
     callback: NapiCleanupHook,
     argument: *mut c_void,
@@ -396,7 +399,7 @@ pub unsafe extern "C" fn napi_remove_env_cleanup_hook(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_add_async_cleanup_hook(
+pub(crate) unsafe extern "C" fn napi_add_async_cleanup_hook(
     env: NapiEnv,
     callback: NapiAsyncCleanupHook,
     argument: *mut c_void,
@@ -435,7 +438,7 @@ pub unsafe extern "C" fn napi_add_async_cleanup_hook(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_remove_async_cleanup_hook(
+pub(crate) unsafe extern "C" fn napi_remove_async_cleanup_hook(
     handle: NapiAsyncCleanupHookHandle,
 ) -> NapiStatus {
     let env = current_env();
@@ -456,7 +459,7 @@ pub unsafe extern "C" fn napi_remove_async_cleanup_hook(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_get_node_version(
+pub(crate) unsafe extern "C" fn napi_get_node_version(
     env: NapiEnv,
     result: *mut *const NapiNodeVersion,
 ) -> NapiStatus {
@@ -468,7 +471,7 @@ pub unsafe extern "C" fn napi_get_node_version(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_get_uv_event_loop(
+pub(crate) unsafe extern "C" fn napi_get_uv_event_loop(
     env: NapiEnv,
     result: *mut *mut c_void,
 ) -> NapiStatus {
@@ -484,7 +487,7 @@ pub unsafe extern "C" fn napi_get_uv_event_loop(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn napi_fatal_exception(env: NapiEnv, error: NapiValue) -> NapiStatus {
+pub(crate) unsafe extern "C" fn napi_fatal_exception(env: NapiEnv, error: NapiValue) -> NapiStatus {
     let bits = match value_bits(env, error) {
         Ok(bits) => bits,
         Err(status) => return set_status(env, status, "error is not a live handle"),

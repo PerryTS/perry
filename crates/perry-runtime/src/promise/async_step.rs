@@ -4,6 +4,7 @@
 //! transform calls per `await`.
 
 use super::*;
+use crate::async_hook_slots::AsyncResourceIds;
 
 // ── PERRY_TRACE_ASYNC: lost-continuation diagnostics ──────────────────────
 // Opt-in (`PERRY_TRACE_ASYNC=1`). Logs each `await`-SUSPEND on a *pending*
@@ -794,8 +795,10 @@ pub extern "C" fn js_async_step_chain(value: f64, step_closure: ClosurePtr) -> *
         is_error,
         context,
         trap.box_activation,
-        step_async_id,
-        step_trigger_id,
+        AsyncResourceIds {
+            async_id: step_async_id,
+            trigger_async_id: step_trigger_id,
+        },
     );
     crate::event_pump::js_notify_promise_progress();
     // A registered native host wake may re-enter before returning.

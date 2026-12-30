@@ -1,4 +1,5 @@
 use super::*;
+use crate::component::callback::ImportCall;
 use crate::gc::RuntimeHandle;
 
 pub(super) struct Batch<'a> {
@@ -126,12 +127,14 @@ pub(super) unsafe extern "C" fn invoke(
             callback::invoke_for(
                 frame,
                 Some(origin),
-                interface,
-                interface_len,
-                function,
-                function_len,
-                args,
-                args_len,
+                ImportCall {
+                    interface,
+                    interface_len,
+                    function,
+                    function_len,
+                    args,
+                    args_len,
+                },
                 out,
             )
         },

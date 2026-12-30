@@ -101,7 +101,7 @@ pub(crate) unsafe fn shape_template_for(obj_ptr: *const u8) -> Option<*const Sha
         if frame.len() >= SHAPE_CACHE_CAP {
             return None;
         }
-        frame.push(Box::new(template));
+        frame.push(Box::pin(template));
         Some(&**frame.last().unwrap() as *const ShapeTemplate)
     })
 }
@@ -579,7 +579,7 @@ pub(crate) unsafe fn try_emit_shape_element(
     // detection.
     if template.primitive_only {
         let mut called_out = false;
-        for f in 0..shape_fields as usize {
+        for (f, prefix) in prefixes.iter().enumerate().take(shape_fields as usize) {
             let Some(at) = position(f, moved) else {
                 continue;
             };
@@ -618,7 +618,7 @@ pub(crate) unsafe fn try_emit_shape_element(
                 buf.truncate(save_pos);
                 return false;
             }
-            buf.push_str(&prefixes[f]);
+            buf.push_str(prefix);
             let vtag = fb & 0xFFFF_0000_0000_0000;
             if fb == TAG_NULL {
                 buf.push_str("null");
@@ -646,7 +646,7 @@ pub(crate) unsafe fn try_emit_shape_element(
                 }
             } else if crate::value::is_reference_bits(vtag) {
                 before_call();
-                let start = buf.len() - prefixes[f].len();
+                let start = buf.len() - prefix.len();
                 emit_reference_field(cur_keys(), f, field_val, start, buf, depth + 1);
                 called_out = true;
                 reshaped = reshaped_now();
@@ -722,7 +722,7 @@ pub(crate) unsafe fn try_emit_shape_element(
     // The lookup of the element's own `toJSON` ran no user code: an element with a
     // getter is declined above, and one with a function by the pre-scan.
     let mut called_out = false;
-    for f in 0..shape_fields as usize {
+    for (f, prefix) in prefixes.iter().enumerate().take(shape_fields as usize) {
         let Some(at) = position(f, moved) else {
             continue;
         };
@@ -738,7 +738,7 @@ pub(crate) unsafe fn try_emit_shape_element(
         }
         let field_val = f64::from_bits(fb);
         let vtag = fb & 0xFFFF_0000_0000_0000;
-        buf.push_str(&prefixes[f]);
+        buf.push_str(prefix);
         if fb == TAG_NULL {
             buf.push_str("null");
         } else if fb == TAG_TRUE {
@@ -765,7 +765,7 @@ pub(crate) unsafe fn try_emit_shape_element(
             }
         } else if crate::value::is_reference_bits(vtag) {
             before_call();
-            let start = buf.len() - prefixes[f].len();
+            let start = buf.len() - prefix.len();
             emit_reference_field(cur_keys(), f, field_val, start, buf, depth + 1);
             called_out = true;
             reshaped = reshaped_now();

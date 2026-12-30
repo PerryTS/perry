@@ -290,8 +290,8 @@ pub(super) fn object_push(recv: f64, args_ptr: *const f64, args_len: usize) -> f
             "Pushing elements would exceed the maximum safe integer length",
         );
     }
-    for i in 0..args_len {
-        al_set(recv(), len + i as i64, args[i].get_nanbox_f64());
+    for (i, arg) in args.iter().enumerate() {
+        al_set(recv(), len + i as i64, arg.get_nanbox_f64());
     }
     let new_len = len + args_len as i64;
     al_set_length(recv(), new_len);

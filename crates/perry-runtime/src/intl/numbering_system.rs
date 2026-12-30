@@ -104,13 +104,16 @@ pub(super) fn numbering_system_from_locale(locale: &str) -> Option<String> {
     None
 }
 
+/// The `-u-` keywords of a locale tag, in order, with their values.
+type UnicodeKeywords = Vec<(String, Vec<String>)>;
+
 /// Split a locale tag into `(base, u_keywords, tail_after_u)`, where
 /// `u_keywords` is the ordered list of `(key, value)` pairs inside the `-u-`
 /// extension and `tail` is everything from the next singleton onward (e.g. a
 /// `-t-`/`-x-` sequence). Returns `None` when the tag has no `-u-` extension.
 /// The `base` keeps its original canonical casing (`en-US`); the extension /
 /// tail regions are lower-cased per UTS #35.
-fn split_u_extension(locale: &str) -> Option<(String, Vec<(String, Vec<String>)>, String)> {
+fn split_u_extension(locale: &str) -> Option<(String, UnicodeKeywords, String)> {
     // Preserve the base region's casing (`en-US` must not become `en-us`); only
     // the extension region is canonically lower-cased.
     let subtags: Vec<&str> = locale.split('-').collect();
@@ -118,7 +121,7 @@ fn split_u_extension(locale: &str) -> Option<(String, Vec<(String, Vec<String>)>
     let base = subtags[..u].join("-");
     let lower: Vec<String> = subtags.iter().map(|s| s.to_ascii_lowercase()).collect();
 
-    let mut keywords: Vec<(String, Vec<String>)> = Vec::new();
+    let mut keywords: UnicodeKeywords = Vec::new();
     let mut i = u + 1;
     let mut tail_start = subtags.len();
     while i < subtags.len() {

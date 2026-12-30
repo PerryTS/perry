@@ -121,7 +121,7 @@ mod tests {
             sort_by_key(&mut actual, |&(k, _)| k);
             assert_eq!(actual, expected, "len {len}");
             let mut rev_expected = items.clone();
-            rev_expected.sort_by(|a, b| b.0.cmp(&a.0));
+            rev_expected.sort_by_key(|a| std::cmp::Reverse(a.0));
             let mut rev_actual = items;
             sort_by(&mut rev_actual, |a, b| b.0.cmp(&a.0));
             assert_eq!(rev_actual, rev_expected, "len {len} reversed");

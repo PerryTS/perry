@@ -1,4 +1,7 @@
 use super::*;
+use crate::intl::date_collator::icu::CivilTime;
+use crate::intl::date_collator::icu::DateOptions;
+use crate::intl::date_collator::icu::StyleOptions;
 
 use crate::array::{js_array_alloc, js_array_push_f64};
 use crate::closure::ClosureHeader;
@@ -340,16 +343,20 @@ fn fallback_parts_with_dtf_obj(
         (ds, ts) => icu_style_parts(
             use_icu,
             &locale,
-            year,
-            month,
-            day,
-            hour,
-            minute,
-            second,
-            ds,
-            ts,
-            hour_cycle.as_deref(),
-            hour12_v,
+            CivilTime {
+                year,
+                month,
+                day,
+                hour,
+                minute,
+                second,
+            },
+            StyleOptions {
+                date_style: ds,
+                time_style: ts,
+                hour_cycle: hour_cycle.as_deref(),
+                hour12: hour12_v,
+            },
         ),
     };
     if let Some(parts) = styled {
@@ -549,33 +556,37 @@ fn fallback_parts_with_dtf_obj(
                 return parts;
             }
             build_parts_from_components(
-                year,
-                month,
-                day,
-                hour,
-                minute,
-                second,
-                secs,
-                ms,
-                mi,
-                year_opt.as_deref(),
-                month_opt.as_deref(),
-                day_opt.as_deref(),
-                hour_opt.as_deref(),
-                minute_opt.as_deref(),
-                second_opt.as_deref(),
-                weekday_opt.as_deref(),
-                era_opt.as_deref(),
-                day_period_opt.as_deref(),
-                fractional_digits,
-                hour_cycle_eff,
+                LocalTime {
+                    year,
+                    month,
+                    day,
+                    hour,
+                    minute,
+                    second,
+                    secs,
+                    ms,
+                    mi,
+                },
+                PartOptions {
+                    year_opt: year_opt.as_deref(),
+                    month_opt: month_opt.as_deref(),
+                    day_opt: day_opt.as_deref(),
+                    hour_opt: hour_opt.as_deref(),
+                    minute_opt: minute_opt.as_deref(),
+                    second_opt: second_opt.as_deref(),
+                    weekday_opt: weekday_opt.as_deref(),
+                    era_opt: era_opt.as_deref(),
+                    day_period_opt: day_period_opt.as_deref(),
+                    fractional_digits,
+                    hour_cycle: hour_cycle_eff,
+                },
             )
         }
     }
 }
 
-/// Build `formatToParts` parts from individual component options (no dateStyle/timeStyle).
-fn build_parts_from_components(
+/// The instant and its fields in the zone of the formatter.
+struct LocalTime {
     year: i32,
     month: u32,
     day: u32,
@@ -585,17 +596,49 @@ fn build_parts_from_components(
     secs: i64,
     ms: f64,
     mi: usize,
-    year_opt: Option<&str>,
-    month_opt: Option<&str>,
-    day_opt: Option<&str>,
-    hour_opt: Option<&str>,
-    minute_opt: Option<&str>,
-    second_opt: Option<&str>,
-    weekday_opt: Option<&str>,
-    era_opt: Option<&str>,
-    day_period_opt: Option<&str>,
+}
+
+/// The components a formatter asks for.
+struct PartOptions<'a> {
+    year_opt: Option<&'a str>,
+    month_opt: Option<&'a str>,
+    day_opt: Option<&'a str>,
+    hour_opt: Option<&'a str>,
+    minute_opt: Option<&'a str>,
+    second_opt: Option<&'a str>,
+    weekday_opt: Option<&'a str>,
+    era_opt: Option<&'a str>,
+    day_period_opt: Option<&'a str>,
     fractional_digits: Option<u8>,
-    hour_cycle: &str,
+    hour_cycle: &'a str,
+}
+
+/// Build `formatToParts` parts from individual component options (no dateStyle/timeStyle).
+fn build_parts_from_components(
+    LocalTime {
+        year,
+        month,
+        day,
+        hour,
+        minute,
+        second,
+        secs,
+        ms,
+        mi,
+    }: LocalTime,
+    PartOptions {
+        year_opt,
+        month_opt,
+        day_opt,
+        hour_opt,
+        minute_opt,
+        second_opt,
+        weekday_opt,
+        era_opt,
+        day_period_opt,
+        fractional_digits,
+        hour_cycle,
+    }: PartOptions<'_>,
 ) -> Vec<(&'static str, String)> {
     let use_24h = matches!(hour_cycle, "h23" | "h24");
     let mut parts: Vec<(&'static str, String)> = Vec::new();
@@ -622,11 +665,7 @@ fn build_parts_from_components(
                 _ => month.to_string(),
             };
             let is_named = matches!(month_s, "long" | "short" | "narrow");
-            if day_opt.is_some() || year_opt.is_some() {
-                parts.push(("month", month_str));
-            } else {
-                parts.push(("month", month_str));
-            }
+            parts.push(("month", month_str));
             // emit day (if requested) after month
             if let Some(day_s) = day_opt {
                 let sep = if is_named { " " } else { "/" };
@@ -640,11 +679,7 @@ fn build_parts_from_components(
             }
             if let Some(year_s) = year_opt {
                 let sep = if is_named { ", " } else { "/" };
-                if day_opt.is_some() {
-                    parts.push(("literal", sep.to_string()));
-                } else {
-                    parts.push(("literal", sep.to_string()));
-                }
+                parts.push(("literal", sep.to_string()));
                 let year_str = if year_s == "2-digit" {
                     format!("{:02}", year.rem_euclid(100))
                 } else {
@@ -1144,7 +1179,7 @@ fn fractional_seconds_str(ms: f64, digits: u8) -> String {
     // rem_euclid keeps the fraction non-negative and clock-aligned.
     let millis = (ms as i64).rem_euclid(1000) as u32;
     let three = format!("{:03}", millis);
-    let n = (digits as usize).min(3).max(1);
+    let n = (digits as usize).clamp(1, 3);
     three[..n].to_string()
 }
 
@@ -1195,10 +1230,12 @@ fn format_components(
             year,
             month,
             day,
-            year_opt,
-            month_opt,
-            day_opt,
-            weekday_opt,
+            DateOptions {
+                year_opt,
+                month_opt,
+                day_opt,
+                weekday_opt,
+            },
         )
     {
         return s;
@@ -1432,16 +1469,20 @@ fn fallback_format_with_dtf_obj(
         (Some(ds), Some(ts)) => icu_style(
             use_icu,
             &locale,
-            year,
-            month,
-            day,
-            hour,
-            minute,
-            second,
-            Some(ds),
-            Some(ts),
-            hour_cycle.as_deref(),
-            hour12_v,
+            CivilTime {
+                year,
+                month,
+                day,
+                hour,
+                minute,
+                second,
+            },
+            StyleOptions {
+                date_style: Some(ds),
+                time_style: Some(ts),
+                hour_cycle: hour_cycle.as_deref(),
+                hour12: hour12_v,
+            },
         )
         .unwrap_or_else(|| {
             format!(
@@ -1456,32 +1497,40 @@ fn fallback_format_with_dtf_obj(
             _ => icu_style(
                 use_icu,
                 &locale,
-                year,
-                month,
-                day,
-                hour,
-                minute,
-                second,
-                Some(ds),
-                None,
-                hour_cycle.as_deref(),
-                hour12_v,
+                CivilTime {
+                    year,
+                    month,
+                    day,
+                    hour,
+                    minute,
+                    second,
+                },
+                StyleOptions {
+                    date_style: Some(ds),
+                    time_style: None,
+                    hour_cycle: hour_cycle.as_deref(),
+                    hour12: hour12_v,
+                },
             )
             .unwrap_or_else(|| format_date_style(year, month, day, secs, ds)),
         },
         (None, Some(ts)) => icu_style(
             use_icu,
             &locale,
-            year,
-            month,
-            day,
-            hour,
-            minute,
-            second,
-            None,
-            Some(ts),
-            hour_cycle.as_deref(),
-            hour12_v,
+            CivilTime {
+                year,
+                month,
+                day,
+                hour,
+                minute,
+                second,
+            },
+            StyleOptions {
+                date_style: None,
+                time_style: Some(ts),
+                hour_cycle: hour_cycle.as_deref(),
+                hour12: hour12_v,
+            },
         )
         .unwrap_or_else(|| format_time_style(hour, minute, second, ts, use_24h)),
         (None, None) => {
