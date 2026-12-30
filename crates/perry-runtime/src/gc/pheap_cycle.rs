@@ -603,6 +603,14 @@ pub(super) fn sweep_before_young() {
     }
 }
 
+/// One step of the sweep, for a parked program.
+pub(super) fn sweep_page() {
+    if crate::pheap::sweep::pending() {
+        crate::pheap::sweep::park_page(&mut finalize_swept);
+        swept();
+    }
+}
+
 /// Sweep what the last marking cycle left unswept.
 pub(crate) fn finish_pending_sweep() {
     if crate::pheap::sweep::pending() {

@@ -239,16 +239,6 @@ pub(in crate::gc) fn survivors_make_full_due() -> bool {
 pub(crate) fn cmark_old_bytes() -> usize {
     old_reclaim_in_use_bytes()
 }
-/// cmark, at t0: how far that reading may grow while the marker works.
-pub(crate) fn cmark_growth_limit() -> usize {
-    let baseline = GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(TriggerInput::get);
-    baseline.saturating_add(old_reclaim_open_bytes(baseline))
-}
-/// cmark: the growth of that reading since its baseline.
-pub(crate) fn cmark_grown() -> usize {
-    old_reclaim_in_use_bytes()
-        .saturating_sub(GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(TriggerInput::get))
-}
 /// cmark: the external bytes held now, whoever owns them.
 pub(crate) fn cmark_external_bytes() -> usize {
     external_side_live_bytes()
@@ -265,6 +255,18 @@ pub(super) fn cycle_start_due(old_in_use: usize, baseline: usize) -> bool {
         note_old_reclaim_cycle_started();
     }
     due
+}
+
+/// R-START-AHEAD: can the young collection that is about to run make a cycle due?
+/// It promotes at most the survivors of the last one. Asked after it, the start
+/// would take a second young collection over an empty window, which traces every
+/// survivor again.
+pub(in crate::gc) fn promotions_make_start_due() -> bool {
+    let grown = old_reclaim_in_use_bytes().saturating_add(crate::pheap::survivor_bytes());
+    cycle_start_due(
+        grown,
+        GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(TriggerInput::get),
+    )
 }
 
 /// The sweep after a marking cycle released `bytes` external bytes of a dead

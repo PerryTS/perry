@@ -364,6 +364,13 @@ pub(crate) struct PagedProbe {
 }
 
 impl PagedProbe {
+    /// Nothing read yet: every probe asks [`paged_base`].
+    pub(crate) const UNREAD: Self = Self {
+        base: 0,
+        len: 0,
+        descriptors: 0,
+        owner: 0,
+    };
     #[inline(always)]
     pub(crate) fn read() -> Self {
         let owner = crate::tls_hot::thread_identity();

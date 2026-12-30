@@ -76,10 +76,6 @@ fn external_births_mark_the_open_cycle() {
     assert!(!cmark::step_words(8), "the chain is not marked yet");
     let (mut born, step) = (0, 1 << 10);
     while cmark::phase() == cmark::Phase::Marking {
-        assert!(
-            !cmark::outgrown(),
-            "the limit came before the marking ended"
-        );
         gc_note_external_side_alloc(step);
         born += step;
     }
@@ -88,16 +84,45 @@ fn external_births_mark_the_open_cycle() {
     gc_note_external_side_free(born);
 }
 
-/// The old bytes grew by a band during the marking: the reclaim runs now.
+/// However far the old bytes grow during the marking, the reclaim leaves it to the
+/// slices: finishing it at once would mark the rest of the heap in one stop.
 #[test]
-fn an_outgrown_cycle_is_finished_by_the_reclaim() {
+fn a_reclaim_asked_for_during_the_marking_finishes_nothing() {
     let _guards = fixture();
     marker_on();
     assert_eq!(old_reclaim(), (1, 0));
-    cmark::test_outgrow();
-    assert!(!cmark::is_the_old_reclaim());
-    assert_eq!(old_reclaim(), (0, 1));
-    assert!(cmark::phase() == cmark::Phase::Idle);
+    policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(0));
+    if cmark::phase() == cmark::Phase::Marking {
+        assert!(cmark::is_the_old_reclaim());
+        assert_eq!(old_reclaim(), (0, 0));
+        assert!(cmark::phase() == cmark::Phase::Marking);
+    }
+}
+
+/// A parked program's cycle: one page of words per step, and the end leaves the
+/// sweep to later steps.
+#[test]
+fn a_park_drives_a_cycle_page_by_page() {
+    use policy::park_marker;
+    let _guards = fixture();
+    marker_on();
+    cmark::end_by_row_in_tests();
+    let fulls = crate::pheap::test_collections().1;
+    assert!(park_marker::open(GcTriggerKind::IdleReclaim));
+    assert_eq!(
+        crate::pheap::test_collections().1,
+        fulls,
+        "no full in the start"
+    );
+    let mut steps = 0;
+    while park_marker::owes_work() {
+        park_marker::step();
+        steps += 1;
+        assert!(steps < 1_000_000, "the park never ends");
+    }
+    assert!(steps > 2, "mark, end and sweep in {steps} steps");
+    assert!(cmark::phase() == cmark::Phase::Idle && !crate::pheap::sweep::pending());
+    assert_eq!(crate::pheap::test_collections().1, fulls + 1);
 }
 
 #[test]

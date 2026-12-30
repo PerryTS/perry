@@ -270,7 +270,7 @@ mod heap_snapshot;
 mod heap_stats;
 mod pheap_cycle;
 pub(crate) use pheap_cycle::{cmark_log_flush, cmark_log_open};
-pub(crate) use policy::{cmark_external_bytes, cmark_grown, cmark_growth_limit, cmark_old_bytes};
+pub(crate) use policy::{cmark_external_bytes, cmark_old_bytes};
 mod noroots;
 pub(crate) use noroots::image_has_root_records;
 #[cfg(perry_gc_instruments)]
@@ -342,8 +342,8 @@ pub(super) enum FullEscalation {
 fn full_replaces_young(escalation: FullEscalation) -> bool {
     escalation == FullEscalation::Allowed
         && !policy::gc_budgeted_cycle_active()
-        && policy::survivors_make_full_due()
         && !cmark_takes_full()
+        && policy::survivors_make_full_due()
 }
 
 fn gc_collect_minor_with_trigger_inner(
@@ -751,15 +751,16 @@ fn cmark_takes_full() -> bool {
     if !cmark::BUILT || !cmark::on() {
         return false;
     }
-    let _ = cmark::request_start();
+    // R-START-AHEAD: the marker needs its cycle before the old bytes are there.
+    if policy::promotions_make_start_due() {
+        let _ = cmark::request_start();
+    }
     true
 }
 
 /// The growth of the old bytes asks for a full (`GcTriggerKind::OldGenBytes`).
 /// With the full marker on it is a marking cycle: a young collection starts one,
-/// and while one marks it is the full that was asked for. If the old bytes grow
-/// by a whole band more before its marking ends (it advances with the bytes the
-/// page heap hands out, and external bytes are none), it is finished here.
+/// and while one marks it is the full that was asked for.
 fn gc_collect_old_reclaim(trigger: GcTriggerSnapshot) -> GcCollectOutcome {
     use crate::pheap::cmark;
     if cmark::BUILT
@@ -774,7 +775,7 @@ fn gc_collect_old_reclaim(trigger: GcTriggerSnapshot) -> GcCollectOutcome {
         if cmark::request_start() || cmark::phase() == cmark::Phase::Starting {
             return gc_collect_minor_with_trigger_inner(trigger, FullEscalation::Refused);
         }
-        if cmark::phase() == cmark::Phase::Marking && !cmark::outgrown() {
+        if cmark::phase() == cmark::Phase::Marking {
             return GcCollectOutcome {
                 freed_bytes: 0,
                 malloc_swept: false,

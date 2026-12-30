@@ -65,8 +65,9 @@ pub(crate) use shapes_own_data::{own_data_shape, plain_receiver_miss_is_final};
 #[path = "shapes_carrier_notes.rs"]
 mod shapes_carrier_notes;
 pub(crate) use shapes_carrier_notes::{
-    note_cache_carrier, note_cache_carrier_record, note_external_carrier_of_word,
-    note_external_shape_carrier, note_full_trace_carrier, release_external_carrier_of_word,
+    clear_carried_notes_after_abort, note_cache_carrier, note_cache_carrier_record,
+    note_external_carrier_of_word, note_external_shape_carrier, note_full_trace_carrier,
+    release_external_carrier_of_word, rotate_old_carrier_epoch_after_full_trace,
 };
 
 #[path = "shapes_branded_birth.rs"]
@@ -3264,42 +3265,6 @@ pub(crate) fn clear_all_cache_carriers() {
         .for_each_handle(|_, record| {
             // SAFETY: live slab record, single-threaded agent.
             unsafe { (*record).set(RECORD_FLAG_CACHE_CARRIER, false) };
-        });
-}
-
-/// Recompute the old-carrier gate from the trace that just finished.
-///
-/// A FULL trace enumerates every live object, so the notes it accumulated are
-/// exactly the shapes old objects still carry; adopt them and clear both the
-/// old-carrier accumulator and the all-generation carried note. The latter is
-/// consumed by synchronous-full descriptor retirement immediately before this
-/// rotation. Budgeted full cycles clear it without retiring because their
-/// sliced trace is not a complete carrier census.
-pub(crate) fn rotate_old_carrier_epoch_after_full_trace() {
-    crate::state::state()
-        .shapes
-        .slab()
-        .for_each_handle(|_, record| {
-            // SAFETY: live slab record, single-threaded agent.
-            unsafe {
-                let seen = (*record).has(RECORD_FLAG_OLD_CARRIER_SEEN);
-                (*record).set(RECORD_FLAG_OLD_CARRIER, seen);
-                (*record).set(RECORD_FLAG_OLD_CARRIER_SEEN, false);
-                (*record).set(RECORD_FLAG_CARRIED_SEEN, false);
-                (*record).set(RECORD_FLAG_BIRTH_OWNER, false);
-            }
-        });
-}
-
-/// A full trace was abandoned: its carried notes say nothing about the next
-/// trace, which reads them as "the edges of this shape are discharged".
-pub(crate) fn clear_carried_notes_after_abort() {
-    crate::state::state()
-        .shapes
-        .slab()
-        .for_each_handle(|_, record| {
-            // SAFETY: live slab record, single-threaded agent.
-            unsafe { (*record).set(RECORD_FLAG_CARRIED_SEEN, false) };
         });
 }
 

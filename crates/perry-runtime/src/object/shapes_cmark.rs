@@ -36,9 +36,14 @@ pub(crate) unsafe fn cmark_row_words(ty: u8, user: usize, notes: bool, visit: &m
     } else {
         object_shape_record(user as *const crate::object::ObjectHeader)
     };
-    if record.is_none() {
+    let Some(row) = record else {
         return;
-    }
+    };
+    // R-ROW-ONCE: the note is made where the words are given to the marker, and
+    // no note is older than the cycle (the end of a full and an abandoned cycle
+    // clear them). A word overwritten since was logged, and a word stored since
+    // was reachable at t0 or names a cell born since.
+    let given = notes && row.carried_in_full_trace();
     if notes {
         note_full_trace_carrier(record);
         if !old_generation_carrier_already_noted(record) && !crate::arena::pointer_in_nursery(user)
@@ -46,7 +51,9 @@ pub(crate) unsafe fn cmark_row_words(ty: u8, user: usize, notes: bool, visit: &m
             note_old_generation_carrier(record);
         }
     }
-    for_each_row_word(record, visit);
+    if !given {
+        for_each_row_word(record, visit);
+    }
 }
 
 unsafe fn for_each_row_word(record: Option<ShapeRecordRef>, visit: &mut dyn FnMut(u64)) {

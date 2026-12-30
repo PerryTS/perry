@@ -217,6 +217,13 @@ pub fn pay(hook: Hook<'_>) {
     h.sweep_owed = 0;
 }
 
+/// A parked program sweeps: one page of either list.
+pub fn park_page(hook: Hook<'_>) {
+    let h = heap();
+    pages(h, 1, None);
+    pages(h, 1, Some(hook));
+}
+
 /// Sweep everything that is left.
 pub fn finish(hook: Hook<'_>) {
     let h = heap();

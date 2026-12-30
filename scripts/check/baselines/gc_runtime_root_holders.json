@@ -371,14 +371,14 @@
           "crates/perry-runtime/src/gc/cycle.rs": "e270f39ef686695eb3471873d78c9c1e7da924a0e53f1b54a57e12186a1be9a3",
           "crates/perry-runtime/src/gc/barrier/mod.rs": "cde3d622e6e922e0d422b52ed133f0dfa2b25526ad8c7a1fc9439b2b53d1a74b",
           "crates/perry-runtime/src/arena/inline.rs": "66e71db0dd43b383ac46e964c7b663e7290c16ee95be83ff6216ce9c9e729a5b",
-          "crates/perry-runtime/src/gc/mod.rs": "db0ffe8eb753be3d8da1df64df19f72949db1fa7190c3aeaa1bce451bd0fe5ea",
-          "crates/perry-runtime/src/gc/policy.rs": "78a75665b80cc8b542011bb2e8b12526f95d3b86e5c371fb16c0cfe1d94d2414",
+          "crates/perry-runtime/src/gc/mod.rs": "a1d6ce590aa4a81631d5415bf4c23152d6300b22c4929c0232335f7c145a6699",
+          "crates/perry-runtime/src/gc/policy.rs": "ca7aac25d2a43a55b38fbcdc7e0fd8205974e14a962566dfd02f3784dcdb1c36",
           "crates/perry-runtime/src/gc/progress.rs": "86bc0c34efbf65208602437f2a327a2f8355b1de9c14c03897dd57cf44395354",
           "crates/perry-runtime/src/gc/allocation_pacing.rs": "6f75a962ee695fc8fb9c21eb8449d731db1fb68620971d134b50e04a4339848d",
           "crates/perry-runtime/src/gc/ephemeron.rs": "dc79262faad8ad0ab3932ee9ba4664ebfe04103ad8d1df367ad2470c4cbde96f",
           "crates/perry-runtime/src/gc/cycle/weak_ephemerons.rs": "3e745077d48847cee3a8ae8cb362408dcf1597b29667ab465ed6f353a631e364",
           "crates/perry-runtime/src/gc/verify_honest.rs": "114284196edefe0a5ff627faa61bb269f4e430b16dc38d6951062abc524b0ddd",
-          "crates/perry-runtime/src/gc/policy/budgeted.rs": "41dd927b16c79ad5feb15514dc9561841f355261cbd8e4c97e8cfda8ab930eb1",
+          "crates/perry-runtime/src/gc/policy/budgeted.rs": "ca7019f3fd3c28c6ac51a9fd7dba4589b33a684731a75d459d025aab062d3d42",
           "crates/perry-runtime/src/gc/policy/due_trigger.rs": "41700752ecf3d7f119af66ca428b16d9571990d91e35cf2829d951b3d5a0740f",
           "crates/perry-runtime/src/gc/policy/external_side.rs": "526f2f74b943b8847a43cd949fb1d86d2e86650e009464fa12d1085235909eb2",
           "crates/perry-runtime/src/gc/policy/knobs.rs": "bfc8333d3978952aa3c13dbd9c2c6814895529550a33d5f8e1718277577e3997",
@@ -386,7 +386,7 @@
           "crates/perry-runtime/src/gc/policy/malloc_trigger.rs": "79ee99449f943d4772a6de0d2ef32f52a6d09cb75b75f34d70dac5a3389329c6",
           "crates/perry-runtime/src/gc/policy/manual_collect.rs": "616396a027d5dd3561f317b0a887ea40cf97bc128e93646995ef755cb10efb58",
           "crates/perry-runtime/src/gc/policy/nursery_cap.rs": "1a8675ed1b246d2c0d789b09b91a056b0d3a744df7dc9e597694a2fae16114d3",
-          "crates/perry-runtime/src/gc/policy/old_reclaim.rs": "bea74cd0f2d84dec1bd1d888a69b22fbde04de858d2988fca590ab449ec8df0d",
+          "crates/perry-runtime/src/gc/policy/old_reclaim.rs": "9d2e73e7ac33fadc2897c6b1c5d24ad853e2acf209966dde366502f4ba5d0967",
           "crates/perry-runtime/src/gc/policy/parse_pressure.rs": "72fa375ca3d3ce63f013fa2398e4ab9953abaaddd4688de067492baef86c2f65",
           "crates/perry-runtime/src/gc/policy/rebaseline.rs": "b48043a7d9ba93ac0ca17dc83444356a2bd8f8810d456e03c182c739ddadfdff",
           "crates/perry-runtime/src/gc/policy/safepoint.rs": "f113f33d3c14a02645325d537e82612dd71a946e3aa11548c097a333eee38f2b",
@@ -2160,7 +2160,7 @@
       "file": "crates/perry-runtime/src/gc/barrier/satb.rs",
       "name": "SATB_LOG",
       "verdict": "non_moving_snapshot",
-      "why": "Two windows arm the per-thread log. (1) An exact full arms it for its own trace and disarms it before its sweep; the program does not run in between. (2) pheap::cmark opens it at t0 (at_finish_young) and closes it at the end of the cycle (begin_end, close or thread_exit); the program and young collections run in between. satb_log_value drops every word on a thread whose log is not armed, although the marking byte is process-wide. It stores raw words, including pointer-width slots on wasm32. No object moves. A full chunk is read by the store that fills it, or queued inside a collection; a young collection does not drain it, so a logged word may name a young cell that is freed before the word is read. That is allowed: the marker reads no memory through a word before it has found the address in the mappings of t0 (a mapping that leaves is taken out first) or in the malloc registry copied at t0, and it marks only a slot that is the start of an allocated old cell then. Such a slot reused since holds a cell born or promoted in the cycle, which is marked already. No old and no malloc cell is freed before the cycle ends: only a full collection sweeps them. Reading a chunk allocates from the system only. Disarming clears the log.",
+      "why": "Two windows arm the per-thread log. (1) An exact full arms it for its own trace and disarms it before its sweep; the program does not run in between. (2) pheap::cmark opens it at t0 (at_finish_young) and closes it at the end of the cycle (begin_end, close or thread_exit); the program and young collections run in between. satb_log_value drops every word on a thread whose log is not armed, although the marking byte is process-wide. It stores raw words, including pointer-width slots on wasm32. No object moves. A full chunk is read by the store that fills it, or queued inside a collection; a young collection does not drain it, so a logged word may name a young cell that is freed before the word is read. That is allowed: the marker reads no memory through a word before the reservation's descriptor names its region as a mapping of this thread's page heap (a mapping that left has none), or it is found in the malloc registry copied at t0, and it marks only a slot that is the start of an allocated old cell then. Such a slot reused since holds a cell born or promoted in the cycle, which is marked already. No old and no malloc cell is freed before the cycle ends: only a full collection sweeps them. Reading a chunk allocates from the system only. Disarming clears the log.",
       "window": {
         "start": {
           "file": "crates/perry-runtime/src/gc/barrier/satb.rs",
@@ -2177,11 +2177,11 @@
         "sources": {
           "crates/perry-runtime/src/gc/barrier/satb.rs": "4e2163b9ca1a440bad21a9e9138330598f7133de3a97367dd57d018afade5016",
           "crates/perry-runtime/src/gc/barrier/mod.rs": "cde3d622e6e922e0d422b52ed133f0dfa2b25526ad8c7a1fc9439b2b53d1a74b",
-          "crates/perry-runtime/src/gc/policy/budgeted.rs": "41dd927b16c79ad5feb15514dc9561841f355261cbd8e4c97e8cfda8ab930eb1",
-          "crates/perry-runtime/src/gc/mod.rs": "db0ffe8eb753be3d8da1df64df19f72949db1fa7190c3aeaa1bce451bd0fe5ea",
+          "crates/perry-runtime/src/gc/policy/budgeted.rs": "ca7019f3fd3c28c6ac51a9fd7dba4589b33a684731a75d459d025aab062d3d42",
+          "crates/perry-runtime/src/gc/mod.rs": "a1d6ce590aa4a81631d5415bf4c23152d6300b22c4929c0232335f7c145a6699",
           "crates/perry-runtime/src/gc/minor_in_cycle.rs": "d40fc4168936cd630ca0048e090451277908d1a6ded22d9238d849b717684eb5",
-          "crates/perry-runtime/src/gc/pheap_cycle.rs": "6e08101ac818af966479259f2e9f3529ac3cf63e6fae0fa6329d929a6d4aa871",
-          "crates/perry-runtime/src/pheap/cmark.rs": "dbcfddd0c41ba0e20797eb469271dd97b023acdd5757306dfdf0d4357c141a73"
+          "crates/perry-runtime/src/gc/pheap_cycle.rs": "39b1ab1c8e560257897e64d821f4ef5f1a0fde0569ca0b5d00d9267dbe9c2dcb",
+          "crates/perry-runtime/src/pheap/cmark.rs": "3047016561d00bcb6e56b3a1e29fcf91617cb06bdf4f20dfd19b7068f351d8b7"
         }
       }
     },

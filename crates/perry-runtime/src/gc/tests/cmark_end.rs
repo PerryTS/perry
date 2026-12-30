@@ -382,7 +382,7 @@ fn a_cycle_started_past_its_band_is_not_marked_in_one_slice() {
         );
     }
     policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(0));
-    while policy::cmark_old_bytes() < policy::cmark_growth_limit() {
+    while policy::cmark_old_bytes() < policy::old_reclaim_open_bytes(0) {
         buffer(A);
     }
     start(0);

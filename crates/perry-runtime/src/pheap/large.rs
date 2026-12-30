@@ -95,7 +95,9 @@ pub fn alloc_large(total: usize, old: bool, finalize: bool) -> *mut u8 {
     }
     if old {
         super::cmark::born_large(h, run);
-    } else if h.cm.phase == super::cmark::Phase::Marking && h.mode == super::Mode::Idle {
+    }
+    // Old or young: a birth pays for the marker (R-PACE-ONE).
+    if h.cm.phase == super::cmark::Phase::Marking && h.mode == super::Mode::Idle {
         super::cmark::slice(h, n * PAGE);
     }
     (run + LARGE_HDR) as *mut u8
