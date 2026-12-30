@@ -45,22 +45,39 @@ unsafe fn statepoint_of(token: LLVMValueRef) -> Option<LLVMValueRef> {
     }
 }
 
-unsafe fn gc_live_operand(statepoint: LLVMValueRef, index: u32) -> Option<LLVMValueRef> {
+/// Call `each` with every live value of `statepoint` (none for another call).
+///
+/// # Safety
+/// `statepoint` is a live call or invoke.
+pub(super) unsafe fn each_gc_live(statepoint: LLVMValueRef, mut each: impl FnMut(LLVMValueRef)) {
     unsafe {
-        let mut found = None;
         for bundle in 0..LLVMGetNumOperandBundles(statepoint) {
             let bundle = LLVMGetOperandBundleAtIndex(statepoint, bundle);
             let mut len = 0usize;
             let tag = LLVMGetOperandBundleTag(bundle, &mut len);
-            if std::slice::from_raw_parts(tag.cast::<u8>(), len) == b"gc-live"
-                && index < LLVMGetNumOperandBundleArgs(bundle)
-            {
-                found = Some(LLVMGetOperandBundleArgAtIndex(bundle, index));
+            if std::slice::from_raw_parts(tag.cast::<u8>(), len) == b"gc-live" {
+                for index in 0..LLVMGetNumOperandBundleArgs(bundle) {
+                    each(LLVMGetOperandBundleArgAtIndex(bundle, index));
+                }
             }
             LLVMDisposeOperandBundle(bundle);
         }
-        found
     }
+}
+
+unsafe fn gc_live_operand(statepoint: LLVMValueRef, index: u32) -> Option<LLVMValueRef> {
+    let mut found = None;
+    let mut at = 0;
+    // SAFETY: the caller's statepoint.
+    unsafe {
+        each_gc_live(statepoint, |value| {
+            if at == index {
+                found = Some(value);
+            }
+            at += 1;
+        });
+    }
+    found
 }
 
 /// Replace every `gc.relocate` of a constant by the constant. A relocation can

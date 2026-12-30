@@ -408,6 +408,7 @@ pub(super) fn optimize_and_emit(
         // a register no one wrote.
         super::constant_relocates::fold(module);
         native_homes::publish(module)?;
+        super::sincos_spills::fence(module);
         module
             .verify()
             .map_err(|e| anyhow!("native root homes: {e}"))?;
