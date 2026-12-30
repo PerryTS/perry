@@ -784,15 +784,7 @@ fn compile_target(
         &target,
         verbose,
     )?;
-    let module_pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(module_jobs)
-        .thread_name(|index| format!("perry-module-{index}"))
-        // Large bundled modules can contain deeply nested generated bodies.
-        // Rayon defaults to a small worker stack, which overflowed while
-        // lowering T3 Code's package.js; use the same bounded stack reserved
-        // for LLVM codegen workers below.
-        .stack_size(64 * 1024 * 1024)
-        .build()
+    let module_pool = super::module_schedule::ModulePool::new(module_jobs)
         .map_err(|error| anyhow!("failed to create module codegen pool: {error}"))?;
     // One set for the program; every module's options share it.
     let program_deferred_module_prefixes: std::sync::Arc<std::collections::HashSet<String>> =
