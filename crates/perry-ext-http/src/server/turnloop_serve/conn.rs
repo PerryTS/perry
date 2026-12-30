@@ -59,6 +59,10 @@ use writes::{write_raw, write_raw_notified, write_two, write_two_notified};
 #[path = "body_feed_tests.rs"]
 mod body_feed_tests;
 
+#[path = "request_head.rs"]
+mod request_head;
+use request_head::{add_host, counted_bytes, request_decoder};
+
 /// The request being decoded, before it becomes an `IncomingMessage`.
 struct Building {
     method: String,
@@ -908,45 +912,6 @@ fn takes_over(c: &Conn, building: &Building) -> bool {
     tunnels(building)
         || building.websocket && perry_ext_ws::has_attached_server(server)
         || building.upgrade && has_listener(server, "upgrade")
-}
-
-/// The decoder's own limits count every byte of a line or a head, so they
-/// leave room for what [`counted_bytes`] does not count. They end a head that
-/// grows past `max_header_size` before it is whole. A small `max_header_size`
-/// lowers neither: the blanks ahead of a value do not count, and the line limit
-/// also holds for the size line of a chunk.
-fn request_decoder(max_header_size: usize) -> http1::Decoder {
-    let counted = max_header_size.max(limits::MAX_HEADER_SIZE);
-    let limits = http1::Limits {
-        head_bytes: counted.saturating_add(16 * 1024),
-        line_bytes: counted.saturating_add(64),
-        ..Default::default()
-    };
-    http1::Decoder::new(http1::Mode::Request, limits)
-}
-
-/// The bytes node counts against `maxHeaderSize`: the target and every field's
-/// name and value, without the method, the version and what separates them.
-fn counted_bytes(head: &http1::Head) -> usize {
-    let field = |h: &http1::Header| h.name.len() + h.value.len();
-    head.target.len() + head.headers.iter().map(field).sum::<usize>()
-}
-
-/// Make up the `Host` the decoder insists on, as the first field, for a head
-/// without one. False for a head that has it.
-fn add_host(input: &mut Vec<u8>) -> bool {
-    let is_host = |line: &[u8]| line.len() > 4 && line[..5].eq_ignore_ascii_case(b"host:");
-    // The decoder skips one empty line ahead of the request line.
-    let blank = if input.starts_with(b"\r\n") { 2 } else { 0 };
-    let mut lines = input[blank..].split_inclusive(|b| *b == b'\n');
-    let Some(first) = lines.next().map(|line| blank + line.len()) else {
-        return false;
-    };
-    if lines.take_while(|line| line.len() > 2).any(is_host) {
-        return false;
-    }
-    input.splice(first..first, *b"Host: -\r\n");
-    true
 }
 
 /// Whether `building` is handed to its handler before its body is complete.
