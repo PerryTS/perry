@@ -1,0 +1,5 @@
+- A local variable with the name of the class expression around it is the one that `new`, `extends`, `instanceof` and static reads use.
+- A closure given to `perry/thread` can read the numbers, constant strings and shared memory of a file with a top-level `await`.
+- A loop over `a.length` that reads `a[k - 1]` uses the fast copy for arrays of numbers again.
+- A component's UDP stream with a peer sends its datagrams on macOS.
+- A `URLSearchParams` method called without its receiver throws an error with the code `ERR_INVALID_THIS`.
