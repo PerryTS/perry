@@ -54,8 +54,8 @@ fn collect_full() {
 fn record_array_head_exposes_exactly_its_buffer_edge() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    assert!(!crate::gc_type_is_array!(GC_TYPE_RECORD_ARRAY));
-    assert!(!crate::gc_type_is_array!(GC_TYPE_RECORD_ELEMS));
+    const { assert!(!crate::gc_type_is_array!(GC_TYPE_RECORD_ARRAY)) };
+    const { assert!(!crate::gc_type_is_array!(GC_TYPE_RECORD_ELEMS)) };
     let arr = js_record_array_new(WORDS as u32, 3);
     js_shadow_slot_set(0, arr.to_bits());
     js_record_array_push(arr, record(0).as_ptr());
