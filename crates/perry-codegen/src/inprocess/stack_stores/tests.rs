@@ -210,7 +210,7 @@ fn a_function_that_calls_the_runtime_polls_at_its_entry() {
         let at = |what: &str| f.find(what).unwrap_or_else(|| panic!("{what}: {f}"));
         // The frame slot stays in the entry block, before the test of the word.
         let test = at("load volatile i32, ptr @PERRY_GC_POLL_ARMED");
-        assert!(at("%a = alloca i64") < test, "{f}");
+        assert!(at("= alloca i64") < test, "{f}");
         // Only a due collection takes the call, and the parameter is stored for it.
         assert!(test < at("gcpoll.due:"), "{f}");
         assert!(

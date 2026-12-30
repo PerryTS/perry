@@ -567,6 +567,7 @@ fn a_scan_without_runtime_frames_collects_in_compiled_code_only() {
     crate::pheap::scan::test_force_scan();
     let text = b"a cell only a runtime local holds, forty bytes";
     let make = || crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32) as usize;
+    let allocated = |cell: usize| crate::pheap::is_cell_start(cell - GC_HEADER_SIZE);
     let collections = progress::gc_total_collection_count;
     let allocate = || {
         let before = collections();
@@ -585,10 +586,10 @@ fn a_scan_without_runtime_frames_collects_in_compiled_code_only() {
     let cell = make();
     assert_eq!(allocate(), 0);
     assert!(!gc_try_emergency_reclaim());
-    assert!(crate::pheap::is_cell_start(cell));
+    assert!(allocated(cell));
     assert!(test_safepoint_owed());
     test_compiled_allocation_slow_path();
-    assert!(!crate::pheap::is_cell_start(cell));
+    assert!(!allocated(cell));
     assert!(!test_safepoint_owed());
     crate::pheap::scan::set_sabotage(before);
 }

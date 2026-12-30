@@ -60,6 +60,11 @@ fn string(tag: usize) -> usize {
     crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32) as usize
 }
 
+/// Is the object at `address` (behind its header) allocated?
+fn allocated(address: usize) -> bool {
+    is_cell_start(address - crate::gc::GC_HEADER_SIZE)
+}
+
 fn forms(word: u64, cell: usize) -> Vec<Form> {
     let mut seen = Vec::new();
     scan::named(word, &mut |c, form| {
@@ -107,7 +112,7 @@ fn lives_through(collect: fn()) -> bool {
     let held = [string(2) as u64];
     black_box(&held);
     collect();
-    is_cell_start(black_box(&held)[0] as usize)
+    allocated(black_box(&held)[0] as usize)
 }
 
 /// Run `f` with a scan that reads no stack word.
@@ -151,10 +156,10 @@ fn an_allocation_only_owes_a_collection() {
             black_box(crate::string::js_string_from_bytes(text.as_ptr(), 4000));
         }
         assert_eq!(heap().youngs + heap().fulls, before);
-        assert!(is_cell_start(cell));
+        assert!(allocated(cell));
         crate::gc::compiled_allocation_point();
         assert!(heap().youngs + heap().fulls > before);
-        assert!(!is_cell_start(cell));
+        assert!(!allocated(cell));
     });
 }
 
@@ -175,7 +180,7 @@ fn handles_and_remembered_stores() {
         let value = f64::from_bits(crate::value::STRING_TAG | child as u64);
         array.with_mut_ptr(|parent| crate::array::js_array_push_f64(parent, value));
         young();
-        assert!(is_cell_start(child), "an old cell's young child was freed");
+        assert!(allocated(child), "an old cell's young child was freed");
     });
 }
 
