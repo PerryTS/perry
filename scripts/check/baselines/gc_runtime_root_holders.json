@@ -2180,8 +2180,8 @@
           "crates/perry-runtime/src/gc/policy/budgeted.rs": "ca7019f3fd3c28c6ac51a9fd7dba4589b33a684731a75d459d025aab062d3d42",
           "crates/perry-runtime/src/gc/mod.rs": "750523dfaaae028908ad9ca717f772dabbccb05f80b32339586221fe38f2b20e",
           "crates/perry-runtime/src/gc/minor_in_cycle.rs": "d40fc4168936cd630ca0048e090451277908d1a6ded22d9238d849b717684eb5",
-          "crates/perry-runtime/src/gc/pheap_cycle.rs": "39b1ab1c8e560257897e64d821f4ef5f1a0fde0569ca0b5d00d9267dbe9c2dcb",
-          "crates/perry-runtime/src/pheap/cmark.rs": "abdfc791418cb7505bc5f41eb032088439291ffcd9c1053f6d519d6ab5b93c04"
+          "crates/perry-runtime/src/gc/pheap_cycle.rs": "b20f45dc4bd64f953b5d4a61c9bd959691195e8fb50711298f299ff47a93f0fb",
+          "crates/perry-runtime/src/pheap/cmark.rs": "491bc9f33802d8394cd0ff407f2cd508e0a4f9120408f219c299ba413e60a086"
         }
       }
     },

@@ -129,7 +129,7 @@ struct Heap {
     /// No page below this address is free.
     pool_hint: usize,
     /// By `n`: no run of `n` free pages started below this address at the last
-    /// search for a run ([`Heap::take_run`]; empty before the first one).
+    /// search for a run ([`Heap::take_run`]); as long as the longest run asked for.
     run_starts: Vec<usize>,
     /// The lowest region in which pages became free since that search.
     freed_from: usize,

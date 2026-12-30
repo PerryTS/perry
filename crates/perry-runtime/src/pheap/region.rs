@@ -330,6 +330,11 @@ impl Heap {
         if self.freed_from != usize::MAX {
             self.lower_run_starts();
         }
+        // As long as the longest run asked for: a sweep between two births frees pages
+        // each time, and lowers every bound there is.
+        if self.run_starts.len() <= n {
+            self.run_starts.resize(n + 1, 0);
+        }
         let start = self.run_starts[1..=n].iter().fold(0, |a, s| a.max(*s));
         start.max(self.pool_hint)
     }
@@ -337,7 +342,6 @@ impl Heap {
     /// The pages freed since the last search may start a run of any length.
     #[inline(never)]
     fn lower_run_starts(&mut self) {
-        self.run_starts.resize(PAGES, 0);
         if !self.sabotage_runstart {
             for s in &mut self.run_starts {
                 *s = (*s).min(self.freed_from);
@@ -467,8 +471,8 @@ impl Heap {
     /// 511 pages) a mapping of its own.
     ///
     /// The search starts where the last one for `n` pages ended, unless pages
-    /// were freed below that since. Only a collection frees pages, so between
-    /// two collections all births of one length pass over the heap once.
+    /// were freed below that since (a collection, or a sweep that births pay for), so
+    /// between two of those all births of one length pass over the heap once.
     pub fn take_run(&mut self, n: usize) -> usize {
         if n > PAGES - 1 {
             let k = (n + 1).div_ceil(PAGES);
