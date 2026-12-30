@@ -53,11 +53,12 @@ impl Inputs {
         self.field(name, &perry_codec::hex::encode(sink.0.finalize()))
     }
 
-    /// `paths` by content, in order. False when one cannot be read.
+    /// `paths` by content, in order. False when one cannot be read. No product
+    /// takes anything from an archive's debug sections.
     pub(super) fn files(&mut self, name: &str, paths: &[PathBuf]) -> bool {
         self.field(name, &paths.len().to_string());
         paths.iter().all(|path| {
-            let digest = super::super::super::link::input_file_digest(path);
+            let digest = super::super::super::link::input_file_digest(path, false);
             digest.is_some_and(|digest| {
                 self.field(name, &digest);
                 true

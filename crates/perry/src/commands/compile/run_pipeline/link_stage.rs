@@ -763,6 +763,8 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
             compiled_features: &compiled_features,
             object_fingerprints: &build_cache_object_fingerprints,
             runtime_inputs: &build_cache_runtime_inputs,
+            keeps_debug_data: is_dylib
+                || super::super::post_link::keeps_debug_data(&ctx, target.as_deref()),
             failed_modules: failed_modules.len(),
         },
     );
