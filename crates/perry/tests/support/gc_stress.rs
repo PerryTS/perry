@@ -43,6 +43,14 @@ pub fn assert_output_ran(out: &Output, label: &str) {
     assert_ran(&String::from_utf8_lossy(&out.stderr), label);
 }
 
+/// What the program itself wrote to stderr: `stderr` without the lines of the stress run.
+pub fn program_stderr(stderr: &str) -> String {
+    (stderr.lines())
+        .filter(|line| !line.starts_with("[poison] ") || line.starts_with("[poison] FATAL"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn tail(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
     lines[lines.len().saturating_sub(40)..].join("\n")
