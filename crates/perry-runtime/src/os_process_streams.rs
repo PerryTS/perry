@@ -1872,7 +1872,7 @@ pub fn scan_process_stream_singleton_roots_mut(visitor: &mut crate::gc::RuntimeR
 /// `scan_process_stream_singleton_roots_mut` borrows the slot: `birth` runs
 /// while the slot is not borrowed.
 fn stream_or_birth(
-    slot: &'static std::thread::LocalKey<RefCell<usize>>,
+    slot: &'static crate::tls_hot::LocalKey<RefCell<usize>>,
     birth: impl FnOnce() -> *mut crate::object::ObjectHeader,
 ) -> (*mut crate::object::ObjectHeader, bool) {
     let born = slot.with(|slot| *slot.borrow());
