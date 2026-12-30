@@ -351,44 +351,12 @@ fn x509_throw_certificate_arg(value: f64) -> ! {
     perry_runtime::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
 }
 
-fn x509_name_der(name: &x509_cert::name::Name) -> Option<Vec<u8>> {
-    use x509_cert::der::Encode;
-
-    name.to_der().ok()
-}
-
-fn x509_check_issued_value(cert: &x509_cert::Certificate, issuer: &x509_cert::Certificate) -> bool {
-    use x509_cert::der::Encode;
-
-    let Some(issuer_name) = x509_name_der(cert.tbs_certificate().issuer()) else {
+fn x509_check_issued_value(cert: &[u8], issuer: &[u8]) -> bool {
+    let read = perry_x509::Certificate::from_der;
+    let (Some(cert), Some(issuer)) = (read(cert), read(issuer)) else {
         return false;
     };
-    let Some(subject_name) = x509_name_der(issuer.tbs_certificate().subject()) else {
-        return false;
-    };
-    if issuer_name != subject_name {
-        return false;
-    }
-
-    let Some(alg) = x509_rsa_signature_digest(cert) else {
-        return false;
-    };
-    let Some((_, public_key)) = x509_rsa_public_key(issuer) else {
-        return false;
-    };
-    let Some(signature_bytes) = cert.signature().as_bytes() else {
-        return false;
-    };
-    let Ok(signature) =
-        RsaPkcs1v15Signature::from_bytes_with_max_len(signature_bytes, RSA_MAX_SIGNATURE_LEN)
-    else {
-        return false;
-    };
-    let Ok(tbs_der) = cert.tbs_certificate().to_der() else {
-        return false;
-    };
-
-    verify_rsa_data(alg, public_key, &tbs_der, &signature)
+    perry_x509::check_issued(&cert, &issuer)
 }
 
 fn x509_string_f64(s: &str) -> f64 {
@@ -812,13 +780,9 @@ pub unsafe fn dispatch_x509_method(handle: i64, method: &str, args: &[f64]) -> f
             let Some(other_handle) = x509_handle_arg(value) else {
                 x509_throw_certificate_arg(value);
             };
-            let cert = h.cert.clone();
-            let Some(other_cert) =
-                get_handle_mut::<X509Handle>(other_handle).map(|other| other.cert.clone())
-            else {
-                x509_throw_certificate_arg(value);
-            };
-            js_bool(x509_check_issued_value(&cert, &other_cert))
+            let issued = get_handle_mut::<X509Handle>(other_handle)
+                .map(|other| x509_check_issued_value(&h.der, &other.der));
+            js_bool(issued.unwrap_or_else(|| x509_throw_certificate_arg(value)))
         }
         _ => nanbox_undefined(),
     }

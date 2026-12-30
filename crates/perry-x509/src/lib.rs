@@ -107,10 +107,11 @@ impl<'a> Decode<'a> for KeyUsage {
     }
 }
 
-/// The issuer's name is only checked, as it decides nothing here.
 #[derive(Default)]
 struct AuthorityKeyIdentifier {
     key: Option<Vec<u8>>,
+    /// The first directory name among the names of the issuer's issuer.
+    issuer: Option<Name>,
     serial: Option<Vec<u8>>,
 }
 
@@ -135,7 +136,11 @@ impl<'a> Decode<'a> for AuthorityKeyIdentifier {
                         }
                         let mut names = SliceReader::new(&names)?;
                         while !names.is_finished() {
-                            GeneralName::decode(&mut names)?;
+                            if let GeneralName::DirectoryName(name) =
+                                GeneralName::decode(&mut names)?
+                            {
+                                found.issuer.get_or_insert(name);
+                            }
                         }
                     }
                     Some(2) => found.serial = Some(field.value().to_vec()),
@@ -270,6 +275,50 @@ fn may_be_signed_by(certificate: &Certificate, issuer: &Certificate) -> bool {
     } else {
         // Ed25519 and Ed448 name the key and the signature alike.
         !signature.starts_with("1.3.101.") || key == signature
+    }
+}
+
+/// What `X509Certificate.checkIssued` answers: OpenSSL's `X509_check_issued`.
+/// Besides [`names_as_issuer`], the issuer's key usage allows it to sign, its
+/// key is of the kind the signature algorithm needs, and its own issuer is the
+/// one that the authority key identifier names. The signature is not checked.
+pub fn check_issued(certificate: &Certificate, issuer: &Certificate) -> bool {
+    names_as_issuer(certificate, issuer)
+        && may_sign(issuer)
+        && has_key_for_signature(certificate, issuer)
+        && extension::<AuthorityKeyIdentifier>(certificate)
+            .and_then(|authority| authority.issuer)
+            .is_none_or(|name| names_match(&name, issuer.tbs_certificate().issuer()))
+}
+
+fn has_key_for_signature(certificate: &Certificate, issuer: &Certificate) -> bool {
+    const RSA: &str = "1.2.840.113549.1.1.1";
+    const RSA_PSS: &str = "1.2.840.113549.1.1.10";
+    const DSA: &str = "1.2.840.10040.4.1";
+    const EC: &str = "1.2.840.10045.2.1";
+    let signature = certificate.tbs_certificate().signature().oid.to_string();
+    let key = issuer.tbs_certificate().subject_public_key_info();
+    let key = key.algorithm.oid.to_string();
+    let nist = signature.strip_prefix("2.16.840.1.101.3.4.3.");
+    match nist.and_then(|last| last.parse::<u32>().ok()) {
+        Some(1..=4) => return key == DSA,
+        // DSA with SHA-3, which OpenSSL ties to no key.
+        Some(5..=8) => return false,
+        Some(9..=12) => return key == EC,
+        Some(13..=16) => return key == RSA,
+        _ => {}
+    }
+    if signature == RSA_PSS {
+        key == RSA || key == RSA_PSS
+    } else if signature.starts_with("1.2.840.113549.1.1.") {
+        key == RSA
+    } else if signature.starts_with("1.2.840.10045.4.") {
+        key == EC
+    } else if signature == "1.2.840.10040.4.3" {
+        key == DSA
+    } else {
+        // Ed25519, Ed448, ML-DSA and SLH-DSA name the key and the signature alike.
+        key == signature
     }
 }
 

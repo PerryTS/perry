@@ -137,7 +137,7 @@ unsafe fn apply_to_json_lookup(value: f64, has_replacer: bool) -> ToJson<f64> {
 }
 
 unsafe fn reference_or_bigint_to_json(value: f64, has_replacer: bool) -> ToJson<f64> {
-    if crate::proxy_hooks::proxy_is_proxy(value) != 0 {
+    if super::stringify_proxy::is_native_id(value) {
         return super::stringify_proxy::to_json(value);
     }
     let Some(ptr) = extract_pointer(value.to_bits()) else {
@@ -149,7 +149,7 @@ unsafe fn reference_or_bigint_to_json(value: f64, has_replacer: bool) -> ToJson<
             None => ToJson::Absent(value),
         };
     };
-    // The kind is 0 for a native id and for a word that is no heap address
+    // The kind is 0 for a word that is no heap address
     // (#5989). Buffers and typed arrays have kinds of their own.
     match gc_obj_type(ptr) {
         // An array can carry an own `toJSON` expando too (test262
