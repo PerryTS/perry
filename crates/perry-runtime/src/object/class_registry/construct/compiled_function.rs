@@ -355,12 +355,16 @@ pub(super) unsafe fn run_constructor_body(
 /// ([`ordinary_compiled_function_has_instance`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OrdinaryInstanceof {
-    /// `value`'s ShapeId names `F.prototype` as its [[Prototype]].
+    /// `F.prototype` is on `value`'s [[Prototype]] chain, by its shapes.
     Instance,
+    /// `value`'s shapes state its whole chain, without `F.prototype`.
+    NotInstance,
     /// OrdinaryHasInstance's prototype walk is the whole answer: `value` is an
-    /// ordinary object of no compiled class, whose [[Prototype]] chain is
-    /// exactly what its meta records and shapes say.
-    PrototypeWalk,
+    /// ordinary object of no compiled class, but some link of its chain is not
+    /// one its shape states (a Proxy, a function, an exotic object). The walk
+    /// can start at this address, `value` or a link of its chain: the links up
+    /// to it are not `F.prototype`.
+    PrototypeWalk(usize),
 }
 
 /// `value instanceof F` when `F` is an ordinary compiled function, or `None`
@@ -398,16 +402,73 @@ pub(crate) fn ordinary_compiled_function_has_instance(
             return None;
         }
         let meta = crate::meta_read!(crate::meta_obj_from_type!(proto as *mut _, header.obj_type));
-        if !meta.is_null() && (*meta).proto_serial != 0 {
-            let shape_id = crate::object::shapes::object_shape_stamp(obj as *const ObjectHeader);
-            if crate::object::shapes::shape_proto_id(shape_id) == Some((*meta).proto_serial) {
-                return Some(OrdinaryInstanceof::Instance);
-            }
+        let proto_id = crate::object::shapes::shape_proto_id(
+            crate::object::shapes::object_shape_stamp(obj as *const ObjectHeader),
+        );
+        if !meta.is_null() && (*meta).proto_serial != 0 && proto_id == Some((*meta).proto_serial) {
+            return Some(OrdinaryInstanceof::Instance);
         }
         let class_id = (*(obj as *const ObjectHeader)).class_id;
-        (class_id == 0 || class_id >= super::super::prototype_objects::SYNTHETIC_CLASS_ID_BASE)
-            .then_some(OrdinaryInstanceof::PrototypeWalk)
+        // An object literal can carry a compiled class id too; its default link
+        // is still its whole chain.
+        let classed =
+            class_id != 0 && class_id < super::super::prototype_objects::SYNTHETIC_CLASS_ID_BASE;
+        if classed && proto_id != Some(crate::object::shapes::PROTO_ID_DEFAULT) {
+            return None;
+        }
+        Some(match chain_by_shapes_has(obj, proto as usize) {
+            Ok(true) => OrdinaryInstanceof::Instance,
+            Ok(false) => OrdinaryInstanceof::NotInstance,
+            Err(_) if classed => return None,
+            Err(stop) => OrdinaryInstanceof::PrototypeWalk(stop),
+        })
     }
+}
+
+/// Is `target` a link of `obj`'s [[Prototype]] chain, when the shape of every
+/// link up to it (or to the null end) states the next one? Otherwise the
+/// first cell of the chain whose shape does not. Runs and allocates nothing.
+///
+/// # Safety
+/// `obj` is a live cell with a readable GC header.
+unsafe fn chain_by_shapes_has(mut obj: usize, target: usize) -> Result<bool, usize> {
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return Err(obj);
+    }
+    // Links that shapes state form no cycle; the bound is the complete walk's.
+    for _ in 0..100_000 {
+        let is_object = crate::value::addr_class::try_read_gc_header(obj)
+            .is_some_and(|header| crate::gc_type_is_object!(header.obj_type));
+        if !is_object {
+            return Err(obj);
+        }
+        let cell = obj as *const ObjectHeader;
+        let Some(record) = crate::object::shapes::object_shape_record(cell) else {
+            return Err(obj);
+        };
+        let Some(link) = crate::object::object_ops::structural_prototype_link_of(cell, record)
+        else {
+            return Err(obj);
+        };
+        let link = JSValue::from_bits(link.to_bits());
+        if link.is_null() {
+            return Ok(false);
+        }
+        if !link.is_pointer() {
+            return Err(obj);
+        }
+        let next = link.as_pointer::<ObjectHeader>() as usize;
+        if next == target {
+            return Ok(true);
+        }
+        // %Object.prototype% ends every chain: its own link is always null.
+        if record.proto_id() == crate::object::shapes::PROTO_ID_DEFAULT {
+            return Ok(false);
+        }
+        obj = next;
+    }
+    Err(obj)
 }
 
 #[cfg(test)]

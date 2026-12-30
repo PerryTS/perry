@@ -127,6 +127,36 @@ pub(super) fn instanceof_dynamic<const ASK_HOOK: bool>(value: f64, mut type_ref:
     if matches!(rhs.kind, RhsKind::Proxy) {
         return super::proxy_rhs::proxy_instanceof(value, type_ref);
     }
+    // An ordinary compiled function on its intrinsic chain owns no
+    // `@@hasInstance`, and no brand or native constructor probe below concerns
+    // it: OrdinaryHasInstance is the answer, from the shapes when they state
+    // the chain. A primitive and a Proxy have their own exits below, and with
+    // the hook already asked the terminal exit is the shorter one.
+    if matches!(rhs.kind, RhsKind::Ordinary)
+        && crate::value::addr_class::pointer_value_header(value.to_bits())
+            .is_some_and(|header| !crate::proxy_hooks::is_proxy_header(header))
+        && (ASK_HOOK || terminal_prototype_id(value).is_none())
+    {
+        use crate::object::class_registry::OrdinaryInstanceof;
+        let matched = match crate::object::class_registry::ordinary_compiled_function_has_instance(
+            value, type_ref,
+        ) {
+            Some(OrdinaryInstanceof::Instance) => Some(true),
+            Some(OrdinaryInstanceof::NotInstance) => Some(false),
+            Some(OrdinaryInstanceof::PrototypeWalk(from)) => {
+                let from = crate::value::js_nanbox_pointer(from as i64);
+                Some(ordinary_has_instance_prototype_walk(from, type_ref))
+            }
+            None => None,
+        };
+        if let Some(matched) = matched {
+            return f64::from_bits(if matched {
+                crate::value::TAG_TRUE
+            } else {
+                TAG_FALSE
+            });
+        }
+    }
     // The realm's typed-array constructor whose `@@hasInstance` is the default
     // one: OrdinaryHasInstance from structure, before every probe below (none
     // of which concerns this constructor).
@@ -415,28 +445,6 @@ pub(super) fn instanceof_dynamic<const ASK_HOOK: bool>(value: f64, mut type_ref:
             } else {
                 TAG_FALSE
             });
-        }
-    }
-    // Intrinsics and class values have completed their own dispatch. Only
-    // remaining function values need the compiled-function ancestry probe;
-    // ordinary native constructor checks no longer pay its failed validation.
-    // #10507: `x instanceof F` for an ordinary compiled function `F`: one
-    // shape compare when `x`'s ShapeId names `F.prototype`, else, for an
-    // object of no compiled class, OrdinaryHasInstance's prototype walk.
-    if matches!(rhs.kind, RhsKind::Ordinary) {
-        use crate::object::class_registry::OrdinaryInstanceof;
-        match crate::object::class_registry::ordinary_compiled_function_has_instance(
-            value, type_ref,
-        ) {
-            Some(OrdinaryInstanceof::Instance) => return f64::from_bits(crate::value::TAG_TRUE),
-            Some(OrdinaryInstanceof::PrototypeWalk) => {
-                return f64::from_bits(if ordinary_has_instance_prototype_walk(value, type_ref) {
-                    crate::value::TAG_TRUE
-                } else {
-                    crate::value::TAG_FALSE
-                });
-            }
-            None => {}
         }
     }
     if primitive && !matches!(rhs.kind, RhsKind::NonCallable) {
