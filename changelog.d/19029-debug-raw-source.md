@@ -1,0 +1,1 @@
+- Debug builds keep the source texts of functions uncompressed, which compiles faster.
