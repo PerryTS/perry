@@ -131,7 +131,21 @@ pub(super) fn known_archive_key(path: &Path) -> Result<ArchiveKey> {
         }
         return Ok(key);
     }
-    let key = archive_key(path)?;
+    let text = super::kept_digests::kept(path, "digest", || {
+        archive_key(path).map(|key| format!("{} {} {}", key.size, key.sha256, key.name))
+    })?;
+    let kept = || {
+        let mut fields = text.splitn(3, ' ');
+        Some(ArchiveKey {
+            size: fields.next()?.parse().ok()?,
+            sha256: fields.next()?.to_string(),
+            name: fields.next()?.to_string(),
+        })
+    };
+    let key = match kept() {
+        Some(key) => key,
+        None => archive_key(path)?,
+    };
     if let Some(stamp) = stamp {
         KNOWN.put(path, stamp, key.clone());
     }
