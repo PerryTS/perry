@@ -13,6 +13,7 @@ use crate::native_value::{LoweredValue, MaterializationReason};
 use crate::types::DOUBLE;
 
 mod array_pattern;
+pub(crate) mod walk_end;
 pub(crate) use array_pattern::{binds_elements_directly, is_private};
 #[cfg(test)]
 mod array_pattern_tests;
@@ -522,6 +523,10 @@ fn lower_return_expr(ctx: &mut FnCtx<'_>, expr: &perry_hir::Expr) -> Result<Stri
 }
 
 pub(crate) fn lower_stmt(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
+    walk_end::around(ctx, stmt, lower_stmt_unmarked)
+}
+
+fn lower_stmt_unmarked(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
     if let Some(border) = perry_hir::CopiedFrame::of(stmt) {
         match border {
             perry_hir::CopiedFrame::Start(func) => {

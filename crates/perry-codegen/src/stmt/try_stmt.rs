@@ -308,6 +308,7 @@ pub(crate) fn lower_try(
     ctx.try_depth += usize::from(counted);
     ctx.func.push_eh_scope_entry(scope);
     let homes_before = ctx.func.record_payload_homes.len();
+    let walks_before = ctx.func.walks;
     lower_stmts(ctx, body)?;
     ctx.func.pop_eh_scope();
     ctx.try_depth -= usize::from(counted);
@@ -330,6 +331,7 @@ pub(crate) fn lower_try(
     for home in &left {
         crate::array_record_stack::clear_home(ctx, home);
     }
+    super::walk_end::caught(ctx, walks_before);
     let outlined = catch
         .zip(finally)
         .filter(|_| !registered)

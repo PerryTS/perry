@@ -1044,14 +1044,16 @@ fn a_catch_empties_the_payload_homes_its_body_entered() {
                         .rfind(|l| l.trim().starts_with("store volatile double "));
                     entered.insert(home(store.expect("the store of the source")));
                 }
-                // The outer handler is the first one of the function's text.
-                let at = function.find("@js_catch_enter()").expect("a handler");
-                let start = function[..at].rfind("\n\n").unwrap();
-                let cleared: std::collections::BTreeSet<_> = function[start..at]
-                    .lines()
-                    .filter(|l| l.trim().starts_with(absent_store("").trim()))
-                    .map(home)
-                    .collect();
+                // This record has no handler of its own: the only one is the
+                // wrapping `try`'s.
+                let cleared = function.find("@js_catch_enter()").map(|at| {
+                    let start = function[..at].rfind("\n\n").unwrap();
+                    function[start..at]
+                        .lines()
+                        .filter(|l| l.trim().starts_with(absent_store("").trim()))
+                        .map(home)
+                        .collect::<std::collections::BTreeSet<_>>()
+                });
                 (entered, cleared, function.to_string())
             })
             .collect::<Vec<_>>()
@@ -1061,14 +1063,12 @@ fn a_catch_empties_the_payload_homes_its_body_entered() {
         assert!(!functions.is_empty());
         for (entered, cleared, function) in functions {
             assert!(!entered.is_empty(), "{function}");
-            if wrap {
-                assert_eq!(
-                    cleared, entered,
-                    "a throw skips the record's own release:\n{function}"
-                );
-            } else {
-                assert!(cleared.is_empty(), "the record is still open:\n{function}");
-            }
+            // Without the `try` there is no handler that could clear a home.
+            assert_eq!(
+                cleared,
+                wrap.then_some(entered),
+                "a throw skips the record's own release:\n{function}"
+            );
         }
     }
 }
