@@ -216,7 +216,7 @@ fn http2_compat_pump_keeps_unfinished_response_alive() {
         route: None,
         h2_stream_handle: 0,
         h2_stream_headers: Vec::new(),
-        is_check_continue: false,
+        expect: crate::server::http_server::Expect::Nothing,
     };
     crate::server::http2_server::process_pending_h2(pending);
     assert!(

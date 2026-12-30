@@ -394,7 +394,7 @@ fn recycled_pending_pairs_preserve_fifo_and_parked_words_across_reinitialization
             route: None,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
-            is_check_continue: false,
+            expect: crate::server::http_server::Expect::Nothing,
         });
     };
     let pop = |id: f64| {

@@ -1,0 +1,1 @@
+- **`node:http`: the server reads `Expect` as Node does.** A value other than `100-continue` goes to `'checkExpectation'` or is answered 417, HTTP/1.0 requests get no `100 Continue`, and every `Expect` line counts.
