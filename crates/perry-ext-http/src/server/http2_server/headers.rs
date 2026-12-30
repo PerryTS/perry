@@ -13,8 +13,10 @@ unsafe extern "C-unwind" {
 }
 unsafe extern "C" {
     fn js_dyn_index_get(object: f64, key: f64) -> f64;
+    fn js_object_is_plain_data(value: f64) -> i32;
     fn js_object_keys_value(value: f64) -> *mut ArrayHeader;
     fn js_jsvalue_to_string(value: f64) -> *mut StringHeader;
+    fn js_number_coerce(value: f64) -> f64;
     fn js_object_alloc_null_proto_entries(
         keys: *const *const u8,
         key_lengths: *const usize,
@@ -177,7 +179,14 @@ impl SentEntries {
 }
 
 impl Sent {
-    fn set(&mut self, name: &'static str, value: Value) {
+    pub(super) fn into_object(self) -> f64 {
+        match self {
+            Self::Object(object) => object.get(),
+            Self::Entries(entries) => entries.object(),
+        }
+    }
+
+    pub(super) fn set(&mut self, name: &'static str, value: Value) {
         match self {
             Self::Entries(SentEntries(entries)) => {
                 match entries.iter_mut().find(|(key, _)| key == name) {
@@ -217,20 +226,29 @@ pub(super) fn read(scope: &TransientRootScope, source: f64) -> (Sent, Fields) {
     if source.get().to_bits() == TAG_UNDEFINED {
         return (Sent::Entries(SentEntries(entries)), fields);
     }
-    if each_property(source.get(), |key, value| {
-        let plain = JsValue::from_bits(value.to_bits());
-        let entry = if crate::is_string_value(value) {
-            Value::Text(text(value))
-        } else if plain.is_number() || plain.is_undefined() || plain.is_null() || plain.is_bool() {
-            Value::Number(value)
-        } else {
-            // It lives in the heap, where the entries keep nothing alive.
-            return false;
-        };
-        entries.push((key.clone(), entry));
-        push_field(&mut fields, key, value);
-        true
-    }) {
+    // A getter or a trap must answer once, so only a source without one is read
+    // before it is known whether a copy is due.
+    let quick = unsafe { js_object_is_plain_data(source.get()) } != 0;
+    if quick
+        && each_property(source.get(), |key, value| {
+            let plain = JsValue::from_bits(value.to_bits());
+            let entry = if crate::is_string_value(value) {
+                Value::Text(text(value))
+            } else if plain.is_number()
+                || plain.is_undefined()
+                || plain.is_null()
+                || plain.is_bool()
+            {
+                Value::Number(value)
+            } else {
+                // It lives in the heap, where the entries keep nothing alive.
+                return false;
+            };
+            entries.push((key.clone(), entry));
+            push_field(&mut fields, key, value);
+            true
+        })
+    {
         return (Sent::Entries(SentEntries(entries)), fields);
     }
     let copy = scope.root_nanbox(object_of::<&str>(&[]));
@@ -432,6 +450,15 @@ pub(super) fn request_head(
     }
     let pseudo_headers = [":method", ":authority", ":scheme", ":path", ":protocol"];
     validate(&fields, &pseudo_headers);
+    RequestHead {
+        sent,
+        block: block(&fields),
+        method,
+    }
+}
+
+/// `fields` as they go on the wire, the pseudo-headers first.
+pub(super) fn block(fields: &Fields) -> Vec<Header> {
     let mut block = Vec::with_capacity(fields.len());
     for pseudo in [true, false] {
         for (name, values) in fields
@@ -444,11 +471,20 @@ pub(super) fn request_head(
             }));
         }
     }
-    RequestHead {
-        sent,
-        block,
-        method,
+    block
+}
+
+/// `value | 0` of a field, where an array is its items with commas between.
+pub(super) fn int32(values: &[String]) -> i32 {
+    let text = values.join(",");
+    if let Ok(status) = text.parse::<u16>() {
+        return i32::from(status);
     }
+    let number = match text.as_str() {
+        "true" => 1.0,
+        text => unsafe { js_number_coerce(string_value(text)) },
+    };
+    (number % 4_294_967_296.0) as i64 as i32
 }
 
 /// `options.endStream` of `session.request(headers, options)`: unset, it is
@@ -481,11 +517,7 @@ pub(super) struct ResponseHead {
 pub(super) fn response_head(scope: &TransientRootScope, source: f64) -> ResponseHead {
     let (mut sent, mut fields) = read(scope, source);
     let status = match fields.iter().position(|(name, _)| name == ":status") {
-        // `value | 0`
-        Some(at) => match fields.remove(at).1.concat().as_str() {
-            "true" => 1,
-            value => value.trim().parse::<f64>().unwrap_or(0.0) as i64 as i32,
-        },
+        Some(at) => int32(&fields.remove(at).1),
         None => 0,
     };
     let status = if status == 0 { 200 } else { status };

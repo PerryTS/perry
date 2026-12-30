@@ -2835,6 +2835,7 @@ js_object_has_property	f64	f64,f64
 js_object_is	f64	f64,f64
 js_object_is_extensible	f64	f64
 js_object_is_frozen	f64	f64
+js_object_is_plain_data	i32s	f64
 js_object_is_sealed	f64	f64
 js_object_keys	ptr	ptr
 js_object_keys_value	ptr	f64

@@ -407,6 +407,8 @@ unsafe fn prop_http_server(handle: i64, property_name: &str) -> Option<f64> {
                 | "rstCode"
                 | "headersSent"
                 | "sentHeaders"
+                | "sentTrailers"
+                | "sentInfoHeaders"
                 | "session"
                 | "state"
                 | "bufferSize"

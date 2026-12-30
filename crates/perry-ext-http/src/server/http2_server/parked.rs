@@ -63,7 +63,14 @@ impl perry_ffi::handle_lifecycle::ParkedPayloadOwner for H2Payloads {
             }
         });
         let _ = perry_ffi::with_handle::<Http2StreamHandle, _, _>(id, |stream| {
-            out.push(stream.sent_headers.to_bits());
+            out.extend(
+                [
+                    stream.sent_headers,
+                    stream.sent_trailers,
+                    stream.sent_info_headers,
+                ]
+                .map(f64::to_bits),
+            );
             out.push(handle_to_pointer_f64(stream.session_handle).to_bits());
             out.extend(stream.exchange.map(|exchange| exchange.error.to_bits()));
         });
@@ -107,6 +114,8 @@ pub(crate) fn scan(visitor: &mut GcRootVisitor<'_>) {
         }
         listeners(&mut stream.listeners, visitor);
         visitor.visit_nanbox_f64_slot(&mut stream.sent_headers);
+        visitor.visit_nanbox_f64_slot(&mut stream.sent_trailers);
+        visitor.visit_nanbox_f64_slot(&mut stream.sent_info_headers);
         if let Some(exchange) = stream.exchange.as_mut() {
             visitor.visit_nanbox_f64_slot(&mut exchange.error);
         }
