@@ -1,1 +1,1 @@
-`sign`, `verify`, `createSign` and `createVerify` take MD5, RIPEMD-160, SHA-512/224, SHA-512/256 and SHA-3, OAEP takes SHA-3, and the key functions of `node:crypto` refuse the arguments that Node refuses.
+`sign`, `verify`, `createSign` and `createVerify` take MD5, RIPEMD-160, SHA-512/224, SHA-512/256 and SHA-3, OAEP takes SHA-3, and the key functions of `node:crypto` refuse the arguments that Node refuses. An RSA-PSS signature has the salt length that Node gives it, without `saltLength` and with each of its special values, and one of any salt length verifies by default.
