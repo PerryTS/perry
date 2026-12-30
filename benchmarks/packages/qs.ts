@@ -1,4 +1,5 @@
 // sizes: 500 5000
+// operation: one query parsed and written
 import qs from "qs";
 const N = Number(process.argv[2] ?? 1);
 let sum = 0;

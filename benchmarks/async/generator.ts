@@ -1,4 +1,5 @@
 // sizes: 100 600
+// operation: one value of an async generator, 1000 per unit
 const N = Number(process.argv[2] ?? 1);
 async function* count(n: number) { for (let i = 0; i < n; i++) yield i; }
 async function main() {

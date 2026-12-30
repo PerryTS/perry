@@ -1,4 +1,5 @@
 // sizes: 8 64
+// operation: 1 MB of a file through a Transform
 import { createReadStream, createWriteStream, appendFileSync, writeFileSync, statSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { pipeline } from "node:stream/promises";

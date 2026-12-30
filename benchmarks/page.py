@@ -152,6 +152,43 @@ def top(results):
     return "\n\n".join(parts)
 
 
+def small(key, value):
+    """The cost of one operation, with three digits."""
+    if value is None:
+        return "-"
+    steps = ((1e9, " G"), (1e6, " M"), (1e3, " k"), (1, "")) if key == "instructions" else ((1e3, " s"), (1, " ms"), (1e-3, " µs"), (1e-6, " ns"))
+    size, unit = next((s for s in steps if value >= s[0]), steps[-1])
+    value /= size
+    return f"{value:,.{max(0, 2 - (value >= 10) - (value >= 100))}f}{unit}"
+
+
+def operations(result):
+    """What one operation costs in Perry and in Node: a table per subject, the worst on top."""
+    subjects = {}
+    for name in result["cases"]:
+        one = result["cases"][name].get("operation")
+        if not one or not (perry := ok(result, name)):
+            continue
+        node = result["cases"][name].get("node", {})
+        cells, ratios = [], []
+        for key in ("ms", "instructions"):
+            # Runs that differ by more than their median say nothing about one operation.
+            mine, theirs = (side[key] if (side.get(key) or 0) > 0 and side.get(key + "_spread_pct", 0) <= 100 else None for side in (perry, node))
+            ratios.append(mine / theirs if mine and theirs else None)
+            cells += [small(key, v and v / one["count"]) for v in (mine, theirs)] + [f"{ratios[-1]:.2f}" if ratios[-1] else "-"]
+        subject, case = name.split("/")
+        subjects.setdefault(subject, []).append((ratios[1] or ratios[0] or 0, (f"{one['name']} (`{case}`)", *cells)))
+    if not subjects:
+        return ""
+    parts = ["## What one operation costs\n\nWithout the start of the program. Perry / Node below 1: Perry needs less. The worst is on top, by "
+             "instructions; time also moves with the load of the machine, and in `http` with the other side of the connection. A dash: the runs differed too much."]
+    for subject, rows in sorted(subjects.items(), key=lambda s: -max(r[0] for r in s[1])):
+        rows.sort(key=lambda r: -r[0])
+        head = ("One operation", "Perry", "Node", "Perry / Node", "Perry, instructions", "Node, instructions", "Perry / Node")
+        parts.append(f"### {subject}\n\n" + table(head, *(cells for _, cells in rows)))
+    return "\n\n".join(parts)
+
+
 def page(results):
     now, earlier = results[-1], like(results, results[-1])
     known = [*earlier, now]
@@ -172,6 +209,8 @@ def page(results):
             for n in COMPILE_CASES if (p := ok(now, n))]
     if rows:
         parts += ["## Compiling", table(("Program", "Time", "Instructions", "Trend", "Peak memory", "Trend", "Program size"), *rows)]
+    if costs := operations(now):
+        parts.append(costs)
     subjects = {}
     for name in now["cases"]:
         if (p := ok(now, name)) and "ms" in p:

@@ -1,4 +1,5 @@
 // sizes: 2000 12000
+// operation: one HTTP/2 request
 // peer: h2
 import { createServer } from "node:http2";
 const N = Number(process.argv[2] ?? 1);
