@@ -91,7 +91,7 @@ fn range_endpoint_parts(
     )
 }
 
-pub(crate) fn date_time_format_range_value(
+pub(super) fn date_time_format_range_value(
     obj: &DtfSlots,
     method: &str,
     start: f64,
@@ -120,7 +120,7 @@ pub(crate) fn range_parts_to_js_array(parts: &[RangePart]) -> f64 {
     js_nanbox_pointer(arr as i64)
 }
 
-pub(crate) fn date_time_format_range_parts_value(
+pub(super) fn date_time_format_range_parts_value(
     obj: &DtfSlots,
     method: &str,
     start: f64,
