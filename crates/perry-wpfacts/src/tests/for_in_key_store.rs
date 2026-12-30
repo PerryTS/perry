@@ -410,6 +410,7 @@ fn both_hold(body: &str, subject: &str) {
          class K {{ x = 1; }}
          class L {{ y = 1; }}
          function id(v: any): any {{ return v; }}
+         function get(): any {{ return new K(); }}
          const a: any = {{}};
          const b: any = {{}};
          function put(o: any) {{ for (const k in o) {{ {body} }} }}
@@ -457,7 +458,7 @@ fn for_in_key_rules_shared_run() {
 fn for_in_key_rules_accessor() {
     both_hold(
         "Object.defineProperty(a, k, { get }); Object.defineProperty(b, k, { get });",
-        "{ p: 1 }); function get() { return new K(); } id(0",
+        "{ p: 1 }",
     );
 }
 
@@ -468,6 +469,6 @@ fn for_in_key_rules_define_order() {
     both_hold(
         "Object.defineProperty(a, k, { value: 1, configurable: true });
          Object.defineProperty(a, k, { get, configurable: true }); b[k] = get();",
-        "{ p: 1 }); function get() { return new K(); } id(0",
+        "{ p: 1 }",
     );
 }
