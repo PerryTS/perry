@@ -5,6 +5,7 @@ use perry_runtime::tls::certificate::{
 };
 
 pub struct X509Handle {
+    /// The bytes received. Encoding `cert` again need not give the same ones.
     der: Vec<u8>,
     cert: x509_cert::Certificate,
     issuer_certificate: Option<Handle>,
@@ -356,9 +357,32 @@ fn x509_name_der(name: &x509_cert::name::Name) -> Option<Vec<u8>> {
     name.to_der().ok()
 }
 
-fn x509_check_issued_value(cert: &x509_cert::Certificate, issuer: &x509_cert::Certificate) -> bool {
-    use x509_cert::der::Encode;
+/// The encoded TBSCertificate of `der`, which is what the issuer signed.
+fn x509_signed_part(mut der: &[u8]) -> Option<&[u8]> {
+    let mut fields = super::unsupported_key::next(&mut der)?.content;
+    Some(super::unsupported_key::next(&mut fields)?.encoded)
+}
 
+/// Whether `key` made the signature of `cert`, whose bytes are `der`.
+fn x509_is_signed_by(cert: &x509_cert::Certificate, der: &[u8], key: RsaPublicKey) -> bool {
+    let signature = cert.signature().as_bytes().and_then(|bytes| {
+        RsaPkcs1v15Signature::from_bytes_with_max_len(bytes, RSA_MAX_SIGNATURE_LEN).ok()
+    });
+    let (Some(alg), Some(signature), Some(signed)) = (
+        x509_rsa_signature_digest(cert),
+        signature,
+        x509_signed_part(der),
+    ) else {
+        return false;
+    };
+    verify_rsa_data(alg, key, signed, &signature)
+}
+
+fn x509_check_issued_value(
+    cert: &x509_cert::Certificate,
+    der: &[u8],
+    issuer: &x509_cert::Certificate,
+) -> bool {
     let Some(issuer_name) = x509_name_der(cert.tbs_certificate().issuer()) else {
         return false;
     };
@@ -369,25 +393,7 @@ fn x509_check_issued_value(cert: &x509_cert::Certificate, issuer: &x509_cert::Ce
         return false;
     }
 
-    let Some(alg) = x509_rsa_signature_digest(cert) else {
-        return false;
-    };
-    let Some((_, public_key)) = x509_rsa_public_key(issuer) else {
-        return false;
-    };
-    let Some(signature_bytes) = cert.signature().as_bytes() else {
-        return false;
-    };
-    let Ok(signature) =
-        RsaPkcs1v15Signature::from_bytes_with_max_len(signature_bytes, RSA_MAX_SIGNATURE_LEN)
-    else {
-        return false;
-    };
-    let Ok(tbs_der) = cert.tbs_certificate().to_der() else {
-        return false;
-    };
-
-    verify_rsa_data(alg, public_key, &tbs_der, &signature)
+    x509_rsa_public_key(issuer).is_some_and(|(_, key)| x509_is_signed_by(cert, der, key))
 }
 
 fn x509_string_f64(s: &str) -> f64 {
@@ -544,8 +550,6 @@ fn throw_x509_pkey_value_error_typed(kind: X509PkeyKind) -> ! {
 }
 
 unsafe fn x509_verify_value(handle: &X509Handle, args: &[f64]) -> f64 {
-    use x509_cert::der::Encode;
-
     let key_value = args
         .first()
         .copied()
@@ -557,26 +561,16 @@ unsafe fn x509_verify_value(handle: &X509Handle, args: &[f64]) -> f64 {
         throw_x509_pkey_value_error(kind);
     }
 
-    let alg = match x509_rsa_signature_digest(&handle.cert) {
-        Some(alg) => alg,
-        None => return js_bool(false),
-    };
+    // The signature does not cover the outer algorithm (RFC 5280, 4.1.1.2).
+    if handle.cert.tbs_certificate().signature() != handle.cert.signature_algorithm() {
+        return js_bool(false);
+    }
     let pem = crypto_key_input_to_public_pem(key_value, KeyArg::PUBLIC);
     let public_key = match parse_rsa_public_key_pem(&pem) {
         Some(key) => key,
         None => return js_bool(false),
     };
-    let tbs_der = match handle.cert.tbs_certificate().to_der() {
-        Ok(der) => der,
-        Err(_) => return js_bool(false),
-    };
-    let signature = match handle.cert.signature().as_bytes().and_then(|bytes| {
-        RsaPkcs1v15Signature::from_bytes_with_max_len(bytes, RSA_MAX_SIGNATURE_LEN).ok()
-    }) {
-        Some(signature) => signature,
-        None => return js_bool(false),
-    };
-    js_bool(verify_rsa_data(alg, public_key, &tbs_der, &signature))
+    js_bool(x509_is_signed_by(&handle.cert, &handle.der, public_key))
 }
 
 unsafe fn x509_check_private_key_value(handle: &X509Handle, args: &[f64]) -> f64 {
@@ -648,7 +642,6 @@ fn x509_handle_value(handle: Handle) -> f64 {
 /// `input` must be a live NaN-boxed value.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn js_crypto_x509_new(input: f64) -> f64 {
-    use x509_cert::der::Encode;
     perry_runtime::validators::validate_string_or_buffer_view(
         input,
         "buffer",
@@ -658,8 +651,7 @@ pub(crate) unsafe extern "C" fn js_crypto_x509_new(input: f64) -> f64 {
     let read = super::x509_pem::read_certificate(&bytes);
     // A throw skips destructors.
     drop(bytes);
-    let cert = read.unwrap_or_else(|error| error.throw());
-    let der = cert.to_der().unwrap_or_default();
+    let (cert, der) = read.unwrap_or_else(|error| error.throw());
     crate::crypto::install_at_birth();
     let handle: Handle = crate::common::register_reclaimable_handle(X509Handle {
         der,
@@ -810,13 +802,16 @@ pub unsafe fn dispatch_x509_method(handle: i64, method: &str, args: &[f64]) -> f
             let Some(other_handle) = x509_handle_arg(value) else {
                 x509_throw_certificate_arg(value);
             };
-            let cert = h.cert.clone();
             let Some(other_cert) =
                 get_handle_mut::<X509Handle>(other_handle).map(|other| other.cert.clone())
             else {
                 x509_throw_certificate_arg(value);
             };
-            js_bool(x509_check_issued_value(&cert, &other_cert))
+            // Read again: both arguments can be the same certificate.
+            let Some(h) = get_handle_mut::<X509Handle>(handle) else {
+                return nanbox_undefined();
+            };
+            js_bool(x509_check_issued_value(&h.cert, &h.der, &other_cert))
         }
         _ => nanbox_undefined(),
     }
