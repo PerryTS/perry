@@ -360,17 +360,15 @@ unsafe fn plain_bag_keys(source: f64) -> Option<(*mut crate::array::ArrayHeader,
 /// pass, so falling back cannot observe a partially copied target.
 ///
 /// `None` refuses. The answer has a bit for each of the first 64 source keys
-/// that the target holds.
+/// that the target holds in its layout. For a target with an overflow table
+/// with entries every bit is set: each key takes the general store, which
+/// asks the table as it is at that store.
 unsafe fn positional_assign_target_is_safe(
     target: *mut ObjectHeader,
     target_is_array: bool,
     plan: PositionalPlan,
 ) -> Option<u64> {
-    // A table with an entry decides by itself. An object that keeps index keys
-    // as elements is `OrdinaryIndexed`, which the check of the kind below
-    // refuses. In any other target the layout names every key.
-    let table = super::overflow::table(target);
-    if target_is_array || !table.is_null() && (*table).length != 0 {
+    if target_is_array {
         return None;
     }
     let header = crate::value::addr_class::try_read_gc_header(target as usize)?;
@@ -401,12 +399,18 @@ unsafe fn positional_assign_target_is_safe(
     } else {
         positional_prototype_shape_keys(target as usize, &mut prototype_keys)?
     };
+    // A table with an entry lists every own key, those in a slot of the layout
+    // too. An object that keeps index keys as elements is `OrdinaryIndexed`,
+    // which the check of the kind above refused. In any other target the
+    // layout names every key.
+    let table = super::overflow::table(target);
+    let in_table = !table.is_null() && (*table).length != 0;
     // A key a layout lists ahead of its first store is absent while its slot
     // holds the hole. Without a present key no source key is looked up here.
     let target_keys = super::object_keys(target);
     let view = super::key_view::KeyView::with_keys(target, target_keys);
     let holds_keys = table.is_null() && (0..target_keys.count()).any(|at| view.present(at));
-    let mut held = 0u64;
+    let mut held = if in_table { u64::MAX } else { 0 };
     for i in 0..key_count {
         let key = crate::object::ObjectKeys::new(source_keys, key_count as u32).get(i as u32);
         if !key.is_any_string() {
@@ -414,7 +418,7 @@ unsafe fn positional_assign_target_is_safe(
         }
         let intercepted =
             || default_chain && crate::proto_key_guard::key_is_proto(f64::from_bits(key.bits()));
-        if !holds_keys && prototype_count == 0 {
+        if !holds_keys && !in_table && prototype_count == 0 {
             if intercepted() {
                 return None;
             }
@@ -434,6 +438,13 @@ unsafe fn positional_assign_target_is_safe(
             }
             if i < 64 {
                 held |= 1 << i;
+            }
+            continue;
+        }
+        if in_table && let Some(at) = super::overflow::find_key(table, key.bits(), key_bytes) {
+            let entry = *super::overflow::attrs_at(table, at) as u8;
+            if !super::key_attrs::entry_is_plain_writable_data(entry) {
+                return None;
             }
             continue;
         }
@@ -1851,6 +1862,10 @@ unsafe fn copy_string_keys(
     }
     getter_ran
 }
+
+#[cfg(test)]
+#[path = "assign_table_tests.rs"]
+mod table_tests;
 
 #[cfg(test)]
 mod handle_tests {

@@ -8,6 +8,7 @@
 
 use super::to_string_class_ref::custom_to_primitive;
 use super::*;
+use crate::object::field_get_set::runtime_read_site::{self, Key};
 
 /// Re-entrancy bound for the user `toString`/`valueOf`/`@@toPrimitive` calls
 /// of a conversion. A method whose body coerces `this` back
@@ -261,14 +262,14 @@ pub(crate) unsafe fn ordinary_to_primitive_with_invoker(
     };
     for name in order {
         let recv = value_handle.get_nanbox_f64();
-        // #10510: a runtime-spelled literal — reuse the interned key instead
-        // of allocating a fresh string on every conversion.
-        let key_ptr = crate::string::canonical_key(name);
-        let key = f64::from_bits(crate::value::js_nanbox_string(key_ptr as i64).to_bits());
         // `Get(O, name)` — fires accessor getters and walks the prototype chain,
         // exactly like the spec's abstract `Get` (so `{ get valueOf() {…} }` is
         // observed and a getter throw propagates).
-        let method = crate::proxy::js_reflect_get(recv, key, recv);
+        let method = runtime_read_site::layout_data(recv, Key::Name(name)).unwrap_or_else(|| {
+            let key_ptr = crate::string::canonical_key(name);
+            let key = f64::from_bits(crate::value::js_nanbox_string(key_ptr as i64).to_bits());
+            crate::proxy::js_reflect_get(recv, key, recv)
+        });
         if !crate::collection_iter::is_callable(method) {
             // Non-callable (or absent) — skip to the next name.
             continue;
@@ -738,6 +739,13 @@ unsafe fn call_method_for_primitive(
     if !receiver_is_handle && (obj_ptr.is_null() || (obj_ptr as usize) < 0x10000) {
         return MethodOutcome::Absent;
     }
+    // A callable the layouts list is the method. Any other answer leaves
+    // presence open, which the complete read below decides.
+    if let Some(method) = runtime_read_site::layout_data(recv, Key::Name(method_name))
+        && crate::closure::is_closure_ptr(addr_class::object_ref_addr(method))
+    {
+        return call_for_primitive(value_handle, method.to_bits());
+    }
     let key = crate::string::canonical_key(method_name);
     let key_handle = scope.root_string_ptr(key);
     // Presence is independent from the value returned by Get. In particular,
@@ -777,6 +785,15 @@ unsafe fn call_method_for_primitive(
             MethodOutcome::Absent
         };
     }
+    call_for_primitive(value_handle, method_bits)
+}
+
+/// Call the closure `method_bits` on the receiver, for
+/// [`call_method_for_primitive`].
+unsafe fn call_for_primitive(
+    value_handle: &crate::gc::RuntimeHandle<'_>,
+    method_bits: u64,
+) -> MethodOutcome {
     // Rebind `this` to the receiver: an INHERITED object-literal method
     // (`Object.create(proto)`) bakes its reserved `this` slot to the
     // prototype at construction time, and a bound-method closure carries the

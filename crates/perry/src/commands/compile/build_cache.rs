@@ -10,7 +10,7 @@ use std::time::SystemTime;
 
 use super::compile_env::{COMPILE_ENV_VARS, compile_env_value};
 use super::dev_session::verify_requested;
-use super::link::{ByStamp, LinkInputState, LinkInputs, file_stamp};
+use super::link::{ByStamp, LinkInputState, LinkInputs, file_stamp, is_archive};
 
 use super::{
     BuildCacheStats, CompilationContext, CompileArgs, CompileResult,
@@ -20,7 +20,7 @@ use super::{
     },
 };
 
-const BUILD_CACHE_MANIFEST_VERSION: u32 = 4;
+const BUILD_CACHE_MANIFEST_VERSION: u32 = 5;
 
 #[derive(Debug)]
 pub(super) struct BuildCacheProbe {
@@ -153,6 +153,7 @@ pub(super) struct FinishedLink<'a> {
     pub(super) compiled_features: &'a [String],
     pub(super) object_fingerprints: &'a [String],
     pub(super) runtime_inputs: &'a [PathBuf],
+    pub(super) keeps_debug_data: bool,
     pub(super) failed_modules: usize,
 }
 
@@ -425,29 +426,14 @@ impl BuildCacheProbe {
         ctx: &CompilationContext,
         link: FinishedLink<'_>,
     ) -> Result<RestOfBuild, String> {
-        let FinishedLink {
-            output_path,
-            target,
-            compiled_features,
-            object_fingerprints,
-            runtime_inputs,
-            failed_modules,
-        } = link;
         if ctx.has_build_time_execution {
             // Source hashes cannot describe arbitrary build-time file reads.
             // Remove an older non-macro manifest as well as refusing a new one.
             let _ = fs::remove_file(&self.manifest_path);
         }
-        let manifest = match self.refusal(ctx, failed_modules) {
+        let manifest = match self.refusal(ctx, link.failed_modules) {
             Some(reason) => Err(reason),
-            None => self.build_manifest(
-                ctx,
-                output_path,
-                target,
-                compiled_features,
-                object_fingerprints,
-                runtime_inputs,
-            ),
+            None => self.build_manifest(ctx, link),
         };
         stats.reason = match &manifest {
             Err(reason) => reason.clone(),
@@ -524,12 +510,17 @@ impl BuildCacheProbe {
     fn build_manifest(
         &self,
         ctx: &CompilationContext,
-        output_path: &Path,
-        target: Option<&str>,
-        compiled_features: &[String],
-        object_fingerprints: &[String],
-        runtime_inputs: &[PathBuf],
+        link: FinishedLink<'_>,
     ) -> Result<BuildCacheManifest, String> {
+        let FinishedLink {
+            output_path,
+            target,
+            compiled_features,
+            object_fingerprints,
+            runtime_inputs,
+            keeps_debug_data,
+            failed_modules: _,
+        } = link;
         let mut source_paths = ctx.native_modules.keys().cloned().collect::<BTreeSet<_>>();
         source_paths.extend(ctx.resolve_inputs.iter().cloned());
         // Graph-discovered assets (including `/$bunfs/root/...` literals) are
@@ -578,7 +569,7 @@ impl BuildCacheProbe {
             .iter()
             .chain(&effects)
             .filter(|p| p.exists())
-            .map(|path| known_fingerprint(path.as_path()))
+            .map(|path| runtime_fingerprint(path, keeps_debug_data))
             .collect::<std::io::Result<Vec<_>>>()
             .map_err(|_| "runtime-fingerprint".to_string())?;
         let sidecar_outputs = if ctx.native_addons.is_empty() {
@@ -1012,7 +1003,14 @@ fn runtime_feature_fingerprint(
 
 fn current_perry_fingerprint() -> std::io::Result<FileFingerprint> {
     let exe = std::env::current_exe()?;
-    known_fingerprint(&exe)
+    let Some(id) = super::object_cache::linker_build_id() else {
+        return known_fingerprint(&exe);
+    };
+    Ok(FileFingerprint {
+        path: absolute_identity(&exe),
+        size: 0,
+        sha256: format!("build-id:{id}"),
+    })
 }
 
 fn config_inputs_for(
@@ -1070,9 +1068,27 @@ fn verify_files<'f>(files: impl Iterator<Item = &'f FileFingerprint>) -> Result<
 /// The same for the files a build is made with, which are large and stay.
 fn verify_runtime_files(files: &[FileFingerprint]) -> Result<(), ()> {
     let stands = |file: &FileFingerprint| {
-        known_fingerprint(Path::new(&file.path)).is_ok_and(|found| found == *file)
+        let whole = !file.sha256.starts_with(LINKED);
+        runtime_fingerprint(Path::new(&file.path), whole).is_ok_and(|found| found == *file)
     };
     files.iter().all(stands).then_some(()).ok_or(())
+}
+
+/// Starts the digest of an archive that leaves out its debug data.
+const LINKED: &str = "linked:";
+
+/// The fingerprint of an archive, or of a table beside it. Only an executable
+/// that keeps debug data depends on what the archive's debug sections hold.
+fn runtime_fingerprint(path: &Path, keeps_debug_data: bool) -> std::io::Result<FileFingerprint> {
+    if keeps_debug_data || !is_archive(path) {
+        return known_fingerprint(path);
+    }
+    let key = super::gc_effects_sidecar::known_archive_key(path).map_err(std::io::Error::other)?;
+    Ok(FileFingerprint {
+        path: absolute_identity(path),
+        size: key.size,
+        sha256: format!("{LINKED}{}", key.sha256),
+    })
 }
 
 /// The fingerprint of a compiler, linker or archive, read once per process:
@@ -1182,8 +1198,9 @@ mod tests {
         Answer, Ask, BUILD_CACHE_MANIFEST_VERSION, BuildCacheManifest, BuildCacheProbe, BuildLog,
         COMPILE_ENV_VARS, CompilationContext, FileRead, LinkInputs, RestOfBuild, absolute_identity,
         answers_beside, current_env, current_perry_fingerprint, file_fingerprint,
-        file_fingerprint_from_str,
+        file_fingerprint_from_str, runtime_fingerprint, verify_runtime_files,
     };
+    use crate::commands::compile::link::input_file_digest;
 
     #[test]
     fn current_env_fingerprints_runtime_features_in_isolated_processes() {
@@ -1355,7 +1372,9 @@ mod tests {
                     path: at("absent.ts"),
                     answer: Answer::Is(false),
                 }],
-                runtime_inputs: vec![print("libx.a")],
+                runtime_inputs: vec![
+                    runtime_fingerprint(&at("libx.a"), false).expect("fingerprint"),
+                ],
                 object_fingerprints: Vec::new(),
                 native_modules: 1,
                 js_modules: 0,
@@ -1420,6 +1439,80 @@ mod tests {
             ..probe
         };
         assert!(!refused.stands(&kept));
+    }
+
+    /// An archive of one ELF object with a code and a debug section.
+    fn archive(code: &[u8; 8], debug: &[u8; 8]) -> Vec<u8> {
+        let names = b"\0.text\0.debug_info\0.shstrtab\0\0\0";
+        let mut elf = b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0".to_vec();
+        // ET_REL, EM_AARCH64, version, entry, program headers, section headers.
+        elf.extend([1, 0, 183, 0, 1, 0, 0, 0]);
+        elf.extend([0; 16]);
+        let headers = 64 + 16 + names.len() as u64;
+        elf.extend(headers.to_le_bytes());
+        elf.extend([0, 0, 0, 0, 64, 0, 0, 0, 0, 0, 64, 0, 4, 0, 3, 0]);
+        elf.extend(code);
+        elf.extend(debug);
+        elf.extend(names);
+        elf.extend([0; 64]);
+        let sections = [
+            (1u32, 1u32, 6u64, 64u64, 8),
+            (7, 1, 0, 72, 8),
+            (19, 3, 0, 80, names.len()),
+        ];
+        for (name, kind, flags, offset, size) in sections {
+            elf.extend(name.to_le_bytes());
+            elf.extend(kind.to_le_bytes());
+            for field in [flags, 0, offset, size as u64, 0, 1, 0] {
+                elf.extend(field.to_le_bytes());
+            }
+        }
+        let head = format!(
+            "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
+            "a.o/",
+            0,
+            0,
+            0,
+            644,
+            elf.len()
+        );
+        [b"!<arch>\n", head.as_bytes(), &elf].concat()
+    }
+
+    #[test]
+    fn an_archive_counts_with_its_debug_data_only_where_the_output_keeps_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("libx.a");
+        let mut age = 0;
+        let mut write = |code, debug| {
+            std::fs::write(&path, archive(code, debug)).expect("write");
+            // Each write at a time of its own: one process trusts size and time.
+            age += 1;
+            let at = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(age);
+            let file = std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .expect("open");
+            file.set_modified(at).expect("set time");
+        };
+        write(b"code one", b"debug  1");
+        let stripped = [runtime_fingerprint(&path, false).expect("fingerprint")];
+        let kept = [runtime_fingerprint(&path, true).expect("fingerprint")];
+        let link = |keeps| input_file_digest(&path, keeps).expect("digest");
+        let (link_stripped, link_kept) = (link(false), link(true));
+        assert_ne!(link_stripped, link_kept);
+
+        write(b"code one", b"debug  2");
+        assert_eq!(verify_runtime_files(&stripped), Ok(()));
+        assert_eq!(link(false), link_stripped);
+        assert_eq!(verify_runtime_files(&kept), Err(()));
+        assert_ne!(link(true), link_kept);
+
+        write(b"code two", b"debug  1");
+        assert_eq!(verify_runtime_files(&stripped), Err(()));
+        assert_ne!(link(false), link_stripped);
+        assert_eq!(verify_runtime_files(&kept), Err(()));
+        assert_ne!(link(true), link_kept);
     }
 
     /// The expression test above pins the two comparisons in isolation, but it
@@ -1557,6 +1650,7 @@ mod tests {
                     compiled_features: &[],
                     object_fingerprints: &[],
                     runtime_inputs: &[],
+                    keeps_debug_data: false,
                     failed_modules: 0,
                 },
             );

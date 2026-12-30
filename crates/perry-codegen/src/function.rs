@@ -202,6 +202,8 @@ pub struct LlFunction {
     /// through, and the blocks made while it was lowered
     /// (`expr::stack_guard`).
     pub region_miss_paths: Vec<(usize, std::ops::Range<usize>)>,
+    /// How many sites the body has claimed so far ([`Self::next_site`]).
+    pub(crate) site_count: u32,
     /// The private resumption ABI denotes a protocol continuation. Optimize
     /// its dispatch/loops for execution, while honoring explicit minsize.
     pub private_resume_entry: bool,
@@ -417,6 +419,14 @@ struct ShadowFramePush {
 }
 
 impl LlFunction {
+    /// Claim the next site ordinal of this body: what tells the globals of its
+    /// sites apart (`FnCtx::site_global`). It counts this function's sites only.
+    pub(crate) fn next_site(&mut self) -> u32 {
+        let site = self.site_count;
+        self.site_count += 1;
+        site
+    }
+
     /// Mark this function as the lowering of a JS body ([`Self::js_frame`]):
     /// what every `FnCtx` is built over.
     pub(crate) fn owning_js_frame(&mut self) -> &mut Self {
@@ -463,6 +473,7 @@ impl LlFunction {
             hot_loop_callee: false,
             has_indexed_owner_region: false,
             region_miss_paths: Vec::new(),
+            site_count: 0,
             private_resume_entry: false,
             alloc_hot: false,
             personality: None,

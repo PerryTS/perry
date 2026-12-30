@@ -1,0 +1,1 @@
+- An object handed to a function of a native addon that is loaded through `createRequire` no longer reads as a wrong value after the call.

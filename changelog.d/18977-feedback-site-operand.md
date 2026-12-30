@@ -1,0 +1,1 @@
+- Faster `perry dev` rebuilds: a feedback site is keyed by its function, so an added `const` or property read in a large module recompiles a few codegen units instead of most of them.

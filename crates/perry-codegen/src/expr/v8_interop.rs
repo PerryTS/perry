@@ -66,10 +66,9 @@ pub(crate) fn emit_v8_export_call(
     export_name: &str,
     lowered_args: &[String],
 ) -> String {
-    let idx = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
-    let spec_global = format!("perry_v8_spec_{}", idx);
-    let name_global = format!("perry_v8_name_{}", idx);
+    let idx = ctx.next_site();
+    let spec_global = ctx.site_global("perry_v8_spec_", idx);
+    let name_global = ctx.site_global("perry_v8_name_", idx);
     let escape = |s: &str| -> String {
         let bytes = s.as_bytes();
         let mut lit = String::with_capacity(bytes.len() + 4);
@@ -159,11 +158,10 @@ pub(crate) fn emit_v8_member_method_call(
     method: &str,
     lowered_args: &[String],
 ) -> String {
-    let idx = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
-    let spec_global = format!("perry_v8_mspec_{}", idx);
-    let member_global = format!("perry_v8_mmember_{}", idx);
-    let method_global = format!("perry_v8_mmethod_{}", idx);
+    let idx = ctx.next_site();
+    let spec_global = ctx.site_global("perry_v8_mspec_", idx);
+    let member_global = ctx.site_global("perry_v8_mmember_", idx);
+    let method_global = ctx.site_global("perry_v8_mmethod_", idx);
     let escape = |s: &str| -> String {
         let bytes = s.as_bytes();
         let mut lit = String::with_capacity(bytes.len() + 4);

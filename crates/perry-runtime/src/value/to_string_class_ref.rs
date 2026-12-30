@@ -9,6 +9,7 @@ use super::to_string_primitive::{
     is_primitive_value, ordinary_to_primitive_for_toprimitive, throw_cannot_convert_to_primitive,
 };
 use super::*;
+use crate::object::field_get_set::runtime_read_site::{self, Key};
 
 /// `ToPrimitive` step 1.b (§7.1.1): the `@@toPrimitive` method's outcome.
 pub(crate) enum CustomToPrimitiveOutcome {
@@ -36,14 +37,22 @@ impl CustomToPrimitiveOutcome {
     }
 }
 pub(crate) unsafe fn custom_to_primitive(value: f64, hint: &[u8]) -> CustomToPrimitiveOutcome {
+    let to_primitive = crate::symbol::well_known_symbol("toPrimitive");
+    let is_absent = |method: f64| {
+        let method = JSValue::from_bits(method.to_bits());
+        method.is_undefined() || method.is_null()
+    };
+    let listed = runtime_read_site::layout_data(value, Key::Symbol(to_primitive as usize));
+    if listed.is_some_and(is_absent) {
+        return CustomToPrimitiveOutcome::Absent;
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let value_handle = scope.root_nanbox_f64(value);
-    let to_primitive = crate::symbol::well_known_symbol("toPrimitive");
-    let sym_value = f64::from_bits(POINTER_TAG | (to_primitive as u64 & POINTER_MASK));
-    let method =
-        crate::symbol::js_object_get_symbol_property(value_handle.get_nanbox_f64(), sym_value);
-    let method_jsv = JSValue::from_bits(method.to_bits());
-    if method_jsv.is_undefined() || method_jsv.is_null() {
+    let method = listed.unwrap_or_else(|| {
+        let sym_value = f64::from_bits(POINTER_TAG | (to_primitive as u64 & POINTER_MASK));
+        crate::symbol::js_object_get_symbol_property(value_handle.get_nanbox_f64(), sym_value)
+    });
+    if is_absent(method) {
         return CustomToPrimitiveOutcome::Absent;
     }
 

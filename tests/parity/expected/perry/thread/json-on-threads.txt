@@ -1,0 +1,3 @@
+main 0: 0 wrong 
+spawn 1: 0 wrong 
+parallelMap 2: 0 wrong ; 3: 0 wrong ; 4: 0 wrong 

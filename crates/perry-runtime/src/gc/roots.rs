@@ -733,6 +733,8 @@ pub extern "C" fn perry_ffi_gc_register_mutable_root_scanner(scanner: PerryFfiMu
 ///
 /// The `source` bytes are accepted for ABI compatibility with `perry-ffi`;
 /// current root-source telemetry groups these with other FFI mutable scanners.
+/// Registers for the calling thread; a repeated call on it does nothing, so a
+/// wrapper calls this before each store and needs no latch.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_gc_register_mutable_root_scanner_named(
     _source_ptr: *const u8,
@@ -741,7 +743,13 @@ pub extern "C" fn perry_ffi_gc_register_mutable_root_scanner_named(
     scanner: PerryFfiNamedMutableRootScanner,
 ) {
     FFI_NAMED_MUTABLE_ROOT_SCANNERS.with(|scanners| {
-        scanners.borrow_mut().push((scanner, scanner_id));
+        let mut scanners = scanners.borrow_mut();
+        let known = scanners
+            .iter()
+            .any(|&(known, id)| id == scanner_id && std::ptr::fn_addr_eq(known, scanner));
+        if !known {
+            scanners.push((scanner, scanner_id));
+        }
     });
 }
 

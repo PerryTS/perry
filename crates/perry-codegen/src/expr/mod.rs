@@ -23,8 +23,7 @@ use crate::block::LlBlock;
 /// (`js_tagged_template_get_or_init`); an image restore resets it. Returns
 /// the word's address operand.
 pub(crate) fn emit_template_site_word(ctx: &mut FnCtx<'_>) -> String {
-    let site = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
+    let site = ctx.next_site();
     let slot = format!("@{}_template", inline_cache_global_name(ctx, site));
     let tls = if ctx.program_has_worker || ctx.program_has_thread_agents {
         "thread_local "
@@ -42,8 +41,7 @@ pub(crate) fn emit_template_site_word(ctx: &mut FnCtx<'_>) -> String {
 /// is pinned for the agent's life, so the cached bits never go stale and the
 /// slot needs no root.
 pub(crate) fn emit_class_value_cached(ctx: &mut FnCtx<'_>, class_id: u32) -> String {
-    let site = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
+    let site = ctx.next_site();
     let slot = format!("@{}_classval", inline_cache_global_name(ctx, site));
     let tls = if ctx.program_has_worker || ctx.program_has_thread_agents {
         "thread_local "
@@ -2056,8 +2054,9 @@ pub(crate) struct FnCtx<'a> {
     /// manual SIMD = 310-320 ms vs with manual SIMD = 350-360 ms.
     pub was_unrolled: bool,
 
-    /// (Issue #51) Counter for per-site inline cache globals.
-    pub ic_site_counter: u32,
+    /// Module-wide number of the next closure birth table. Sites do not use it:
+    /// see `Self::next_site`.
+    pub birth_table_counter: u32,
 
     /// (Issue #51) Names of IC globals created during lowering. After
     /// the function is emitted, the caller emits one
@@ -2070,10 +2069,10 @@ pub(crate) struct FnCtx<'a> {
     /// `JsonParseTyped` codegen. Each entry is the full LLVM IR line
     /// `@<name> = private unnamed_addr constant [N x i8] c"..."` to
     /// append after the function finishes. Mirrors the `ic_globals`
-    /// drain pattern. Globals use `ic_site_counter` as their module-wide site
-    /// identity: function bodies can be emitted more than once (for example a
-    /// specialised ABI body plus its boxed body), so a per-function counter
-    /// would collide across those emissions.
+    /// drain pattern. A global is named by the emitted function and the
+    /// site's ordinal in it (`Self::site_global`): a body emitted more than
+    /// once (a specialised ABI body plus its boxed body) has a symbol per
+    /// emission.
     pub typed_parse_rodata: Vec<String>,
 
     /// The declaration being lowered whose closure a birth table already bore
@@ -2942,7 +2941,9 @@ pub(crate) fn element_shape_loop_fact_for_property_get<'f>(
 mod array_iteration;
 mod inline_cache_global;
 pub(crate) use array_iteration::{array_iteration_facts, array_program_facts};
-pub(crate) use inline_cache_global::{inline_cache_global_definition, inline_cache_global_name};
+pub(crate) use inline_cache_global::{
+    inline_cache_global_definition, inline_cache_global_name, site_operands,
+};
 
 /// Record a cold-arm bailout for a compiler-private versioned-loop callback.
 /// The stack context is `[counter_slot_ptr, original_bound, resume_index]` as
@@ -3586,13 +3587,9 @@ impl<'a> FnCtx<'a> {
             .expect("valid block index")
     }
 
-    fn typed_feedback_site_id(&self, local_site_id: u32) -> u64 {
-        let mut h = 0x811c9dc5u32;
-        for b in self.strings.module_prefix().bytes() {
-            h ^= b as u32;
-            h = h.wrapping_mul(0x0100_0193);
-        }
-        (((h & 0x7fff_ffff) as u64) << 32) | local_site_id as u64
+    /// The feedback key of `site` of this function (`site_operand`).
+    fn typed_feedback_site_id(&self, site: u32) -> u64 {
+        inline_cache_global::site_operand(self.strings.module_prefix(), &self.func.name, site)
     }
 
     pub fn current_block_label(&self) -> String {

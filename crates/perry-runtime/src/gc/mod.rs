@@ -976,6 +976,7 @@ pub fn gc_init() {
     if let Some(register) = crate::feature_hooks::FS_REGISTER_ROOTS.peek() {
         register();
     }
+    crate::json_hooks::register_installed_roots();
     // The rest of the runtime scanner table (plugin, geisterhand, ui text,
     // perry/tui hook + state slot pools).
     install_runtime_root_scanners_through(runtime_root_table::RUNTIME_ROOT_SCANNER_COUNT);

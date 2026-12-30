@@ -83,14 +83,8 @@ fn lower_performance_now(
     let key_handle_global = format!("@{}", ctx.strings.entry(key_idx).handle_global);
     // The site's (ShapeId, slot) word for the global's accessor slot, as
     // `layout_read::begin_global_accessor`'s: scalars, not a GC root.
-    let site_id = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
-    let prefix = ctx.strings.module_prefix();
-    let memo = if prefix.is_empty() {
-        format!("perry_gacc_site_{site_id}")
-    } else {
-        format!("perry_gacc_site_{prefix}__{site_id}")
-    };
+    let site_id = ctx.next_site();
+    let memo = ctx.site_global("perry_gacc_site_", site_id);
     let tls = if ctx.program_has_worker || ctx.program_has_thread_agents {
         "thread_local "
     } else {

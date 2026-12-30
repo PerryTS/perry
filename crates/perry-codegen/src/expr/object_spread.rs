@@ -608,8 +608,7 @@ fn emit_known(
 
 /// The constant that names one spread (`SpreadNames`).
 fn literal_global(ctx: &mut FnCtx<'_>, names: &str, counts: u64) -> String {
-    let site = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
+    let site = ctx.next_site();
     let name = format!("@{}_spread", inline_cache_global_name(ctx, site));
     ctx.typed_parse_rodata.push(format!(
         "{name} = private constant {{ ptr, i64 }} {{ ptr {names}, i64 {} }}, align 8",
