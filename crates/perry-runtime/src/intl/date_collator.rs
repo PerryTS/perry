@@ -1807,7 +1807,7 @@ pub(crate) fn resolve_collator_locale(
             if search {
                 "false"
             } else {
-                super::collator_locale::default_case_first(&base)
+                super::collator_locale::default_case_first(&base, &effective_collation)
             }
             .to_string()
         });
@@ -1858,8 +1858,10 @@ pub(crate) fn resolve_collator_locale(
 
 /// The collator's own `ignorePunctuation` default (alternate = shifted): only
 /// the Thai standard tailoring sets it; no search tailoring does.
-pub(crate) fn default_ignore_punctuation(locale: &str, usage: &str) -> bool {
-    usage != "search" && (locale == "th" || locale.starts_with("th-"))
+pub(crate) fn default_ignore_punctuation(locale: &str, usage: &str, collation: &str) -> bool {
+    usage != "search"
+        && !super::collator_locale::is_root(collation)
+        && (locale == "th" || locale.starts_with("th-"))
 }
 
 pub(crate) extern "C" fn collator_bound_compare_thunk(

@@ -363,10 +363,11 @@ fn initialize_collator_options(
         &["base", "accent", "case", "variant"],
         "variant",
     );
-    let ignore_punct = get_bool_option(current_options(), "ignorePunctuation")
-        .unwrap_or_else(|| date_collator::default_ignore_punctuation(locale, &usage));
+    let ignore_punct = get_bool_option(current_options(), "ignorePunctuation");
     let (resolved_locale, collation, numeric, case_first) =
         resolve_collator_locale(locale, collation_opt, numeric_opt, case_first_opt, &usage);
+    let ignore_punct = ignore_punct
+        .unwrap_or_else(|| date_collator::default_ignore_punctuation(locale, &usage, &collation));
     date_collator::CollatorCompareOptions {
         locale: resolved_locale,
         usage,
