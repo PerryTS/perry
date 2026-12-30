@@ -13,7 +13,8 @@ type Reaction = extern "C" fn(*const ClosureHeader, JsThis, f64) -> f64;
 
 pub(super) static RUN_COMBINATOR: Hook<fn(CombinatorKind, f64, f64) -> f64> = Hook::empty();
 pub(super) static NEW_CAPABILITY: Hook<fn(f64) -> Capability> = Hook::empty();
-pub(super) static EXECUTE_EXECUTOR: Hook<fn(f64, f64, bool, bool) -> *mut Promise> = Hook::empty();
+pub(super) type ExecuteExecutorFn = fn(f64, f64, bool, bool) -> *mut Promise;
+pub(super) static EXECUTE_EXECUTOR: Hook<ExecuteExecutorFn> = Hook::empty();
 pub(super) static RESOLVING_FUNCTIONS: Hook<fn(*mut Promise) -> Resolving> = Hook::empty();
 pub(super) static RESOLVE_ASSIMILATING: Hook<fn(*mut Promise, f64)> = Hook::empty();
 pub(super) static FINALLY_FULFILL: Hook<Reaction> = Hook::empty();
@@ -24,9 +25,11 @@ type InstallStatics = fn(&mut crate::object::global_this::ConstructorStatics);
 static CONSTRUCT: Hook<fn(&[f64]) -> f64> = Hook::empty();
 static STATICS: Hook<InstallStatics> = Hook::empty();
 static PROTOTYPE: Hook<fn(*mut crate::object::ObjectHeader)> = Hook::empty();
-static ARRAY_FROM_ASYNC: Hook<fn(f64, f64, f64, f64) -> f64> = Hook::empty();
+type ArrayFromAsyncFn = fn(f64, f64, f64, f64) -> f64;
+static ARRAY_FROM_ASYNC: Hook<ArrayFromAsyncFn> = Hook::empty();
+pub(crate) type UnbornMethodFn = fn(f64, &str, &[f64]) -> Option<f64>;
 /// `checked_dispatch::call_unborn_method`.
-pub(crate) static UNBORN_METHOD: Hook<fn(f64, &str, &[f64]) -> Option<f64>> = Hook::empty();
+pub(crate) static UNBORN_METHOD: Hook<UnbornMethodFn> = Hook::empty();
 
 /// `new P(executor)` where `P` holds the `Promise` constructor.
 pub(crate) fn construct(args: &[f64]) -> f64 {

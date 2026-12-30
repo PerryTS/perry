@@ -61,8 +61,10 @@ pub(crate) fn family_diag_pairs_on() -> bool {
         && *ON.get_or_init(|| std::env::var("PERRY_FAMILY_DIAG").as_deref() == Ok("2"))
 }
 
+type Pair = (u32, String, String);
+
 pub(super) static OUT_OF_ORDER_PAIRS: std::sync::Mutex<
-    Option<std::collections::HashMap<(u32, String, String), u64>>,
+    Option<std::collections::HashMap<Pair, u64>>,
 > = std::sync::Mutex::new(None);
 
 #[cold]
@@ -217,10 +219,12 @@ unsafe fn diag_count_install(obj: *const ObjectHeader) {
     }
 }
 
+type FamilyKey = (u32, String);
+
 /// (class id, key) -> (first installs, all stores) of keys a family layout
 /// does not name.
 pub(super) static OTHER_KEYS: std::sync::Mutex<
-    Option<std::collections::HashMap<(u32, String), (u64, u64)>>,
+    Option<std::collections::HashMap<FamilyKey, (u64, u64)>>,
 > = std::sync::Mutex::new(None);
 
 #[cold]

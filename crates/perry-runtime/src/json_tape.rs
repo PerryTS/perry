@@ -16,7 +16,7 @@ use crate::value::JSValue;
 use std::cell::Cell;
 
 mod cached_read;
-pub use cached_read::{js_lazy_array_index_probe, lazy_get};
+pub(crate) use cached_read::{js_lazy_array_index_probe, lazy_get};
 mod iterative;
 mod scan;
 pub(crate) use iterative::materialize_iterative;
@@ -525,7 +525,8 @@ unsafe fn with_built_tape_depth_impl<const CAPTURE_DEPTH: bool, R>(
 ///
 /// Returns `JSValue::null()` on empty tape (caller shouldn't invoke
 /// materialize on None tapes, but this keeps the function total).
-pub unsafe fn materialize(tape: &Tape, bytes: &[u8]) -> JSValue {
+#[cfg(test)]
+pub(crate) unsafe fn materialize(tape: &Tape, bytes: &[u8]) -> JSValue {
     let scope = crate::gc::RuntimeHandleScope::new();
     let source = TapeSource::Borrowed {
         tape: &tape.entries,
@@ -1142,7 +1143,7 @@ impl LazyArrayHeader {
     /// hole-filled front reserve, so the type test (not the field) is what
     /// makes a stale `TapeSource::Lazy` read safe rather than a wild read.
     #[inline]
-    pub unsafe fn tape_slice<'a>(this: *const LazyArrayHeader) -> &'a [TapeEntry] {
+    pub(crate) unsafe fn tape_slice<'a>(this: *const LazyArrayHeader) -> &'a [TapeEntry] {
         if !is_lazy_array(this) {
             return &[];
         }
@@ -1157,7 +1158,7 @@ impl LazyArrayHeader {
     /// `StringHeader`). Caller must keep `blob_str` alive. Empty once the
     /// value flipped to an ordinary array (the blob edge is gone).
     #[inline]
-    pub unsafe fn blob_bytes<'a>(this: *const LazyArrayHeader) -> &'a [u8] {
+    pub(crate) unsafe fn blob_bytes<'a>(this: *const LazyArrayHeader) -> &'a [u8] {
         if !is_lazy_array(this) {
             return &[];
         }
@@ -1213,7 +1214,8 @@ unsafe fn alloc_lazy_cluster_bytes(size: usize, obj_type: u8, old: bool) -> *mut
     }
 }
 
-pub unsafe fn alloc_lazy_array(
+#[cfg(test)]
+pub(crate) unsafe fn alloc_lazy_array(
     tape_entries: &[TapeEntry],
     root_idx: u32,
     cached_length: u32,
@@ -1864,7 +1866,11 @@ pub(crate) unsafe fn force_materialize_lazy_impl(
     flip_to_array(hdr, false)
 }
 
-pub unsafe fn materialize_from_idx(tape: &[TapeEntry], bytes: &[u8], start_idx: usize) -> JSValue {
+pub(crate) unsafe fn materialize_from_idx(
+    tape: &[TapeEntry],
+    bytes: &[u8],
+    start_idx: usize,
+) -> JSValue {
     let scope = crate::gc::RuntimeHandleScope::new();
     let source = TapeSource::Borrowed { tape, bytes };
     materialize_from_idx_source(&source, &scope, start_idx)
@@ -1879,5 +1885,5 @@ unsafe fn materialize_from_idx_source(
     materialize_value_source(source, scope, &mut idx)
 }
 
-pub use crate::json_hooks::force_materialize_lazy;
+pub(crate) use crate::json_hooks::force_materialize_lazy;
 use crate::json_hooks::lazy_get_rooted;

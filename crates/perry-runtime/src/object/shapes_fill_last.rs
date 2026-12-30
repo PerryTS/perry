@@ -40,6 +40,8 @@
 //! Anything else takes the overflow unchanged.
 
 use super::*;
+use crate::object::shapes::LaneFacts;
+use crate::object::shapes::LayoutFacts;
 
 use crate::codegen_abi::LayoutWord;
 
@@ -323,20 +325,24 @@ unsafe fn mint_fill_last_target(
     let (to, obj) = obj_h.across_mut::<crate::object::ObjectHeader, _>(|| {
         publish_shape_result(shape_descriptor_intern_with_special(
             keys.view(),
-            d.logical_key_count,
-            d.live_inline_slot_count,
-            d.semantic_generation,
-            d.object_kind,
-            d.hole_count,
-            d.proto_id,
-            obj_h.with_const_ptr(|o| receiver_extra_summary(o))
-                | crate::object::key_attrs::keys_summary_checked(
-                    keys.view().arr(),
-                    d.logical_key_count,
-                ),
-            d.rep,
-            &infos,
-            &brands,
+            LayoutFacts {
+                logical_key_count: d.logical_key_count,
+                live_inline_slot_count: d.live_inline_slot_count,
+                semantic_generation: d.semantic_generation,
+                object_kind: d.object_kind,
+                hole_count: d.hole_count,
+                proto_id: d.proto_id,
+            },
+            LaneFacts {
+                summary: obj_h.with_const_ptr(|o| receiver_extra_summary(o))
+                    | crate::object::key_attrs::keys_summary_checked(
+                        keys.view().arr(),
+                        d.logical_key_count,
+                    ),
+                rep: d.rep,
+                infos: &infos,
+                brands: &brands,
+            },
             None,
             0,
         ))

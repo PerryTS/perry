@@ -29,7 +29,8 @@ pub(crate) fn dynamic_import_data_url(specifier: &str) -> Option<f64> {
     DATA_URL_IMPORT.get().and_then(|f| f(specifier))
 }
 
-static CONSTRUCT_DERIVED_DEFAULT: Hook<fn(f64, &[f64], f64) -> Option<f64>> = Hook::empty();
+type ConstructDerivedDefaultFn = fn(f64, &[f64], f64) -> Option<f64>;
+static CONSTRUCT_DERIVED_DEFAULT: Hook<ConstructDerivedDefaultFn> = Hook::empty();
 
 /// `[[Construct]]` of a derived class the evaluator built with no constructor
 /// of its own; `None` for every other callee.

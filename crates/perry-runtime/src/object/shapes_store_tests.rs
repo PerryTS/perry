@@ -1,5 +1,7 @@
 use super::*;
 use crate::codegen_abi::{LayoutWord, ShapeId};
+use crate::object::shapes::LaneFacts;
+use crate::object::shapes::LayoutFacts;
 
 #[test]
 fn scalar_reverse_edges_do_not_allocate_or_masquerade_as_owned_extensions() {
@@ -434,55 +436,71 @@ fn special_body_identity_uses_record_owned_extension() {
     );
     assert!(special.facts_match_proto_with_special(
         0x40,
-        1,
-        1,
-        0,
-        ShapeObjectKind::Ordinary,
-        0,
-        0,
-        0,
-        rep,
-        &a,
-        &[]
+        LayoutFacts {
+            logical_key_count: 1,
+            live_inline_slot_count: 1,
+            semantic_generation: 0,
+            object_kind: ShapeObjectKind::Ordinary,
+            hole_count: 0,
+            proto_id: 0
+        },
+        LaneFacts {
+            summary: 0,
+            rep,
+            infos: &a,
+            brands: &[]
+        }
     ));
     assert!(!special.facts_match_proto_with_special(
         0x40,
-        1,
-        1,
-        0,
-        ShapeObjectKind::Ordinary,
-        0,
-        0,
-        0,
-        rep,
-        &b,
-        &[]
+        LayoutFacts {
+            logical_key_count: 1,
+            live_inline_slot_count: 1,
+            semantic_generation: 0,
+            object_kind: ShapeObjectKind::Ordinary,
+            hole_count: 0,
+            proto_id: 0
+        },
+        LaneFacts {
+            summary: 0,
+            rep,
+            infos: &b,
+            brands: &[]
+        }
     ));
     let hash_a = facts_key_proto_with_special(
         0x40,
-        1,
-        1,
-        0,
-        ShapeObjectKind::Ordinary,
-        0,
-        0,
-        0,
-        rep,
-        &a,
-        &[],
+        LayoutFacts {
+            logical_key_count: 1,
+            live_inline_slot_count: 1,
+            semantic_generation: 0,
+            object_kind: ShapeObjectKind::Ordinary,
+            hole_count: 0,
+            proto_id: 0,
+        },
+        LaneFacts {
+            summary: 0,
+            rep,
+            infos: &a,
+            brands: &[],
+        },
     );
     let hash_b = facts_key_proto_with_special(
         0x40,
-        1,
-        1,
-        0,
-        ShapeObjectKind::Ordinary,
-        0,
-        0,
-        0,
-        rep,
-        &b,
-        &[],
+        LayoutFacts {
+            logical_key_count: 1,
+            live_inline_slot_count: 1,
+            semantic_generation: 0,
+            object_kind: ShapeObjectKind::Ordinary,
+            hole_count: 0,
+            proto_id: 0,
+        },
+        LaneFacts {
+            summary: 0,
+            rep,
+            infos: &b,
+            brands: &[],
+        },
     );
     assert_ne!(hash_a, hash_b);
     // #11791: brands are identity too, and a brandless list keeps the old key.
@@ -494,49 +512,73 @@ fn special_body_identity_uses_record_owned_extension() {
     assert_eq!(branded.brands(), &[7, 1 << 63 | 3]);
     assert!(branded.facts_match_proto_with_special(
         0x40,
-        1,
-        1,
-        0,
-        ShapeObjectKind::Ordinary,
-        0,
-        0,
-        0,
-        0,
-        &[],
-        &[7, 1 << 63 | 3]
+        LayoutFacts {
+            logical_key_count: 1,
+            live_inline_slot_count: 1,
+            semantic_generation: 0,
+            object_kind: ShapeObjectKind::Ordinary,
+            hole_count: 0,
+            proto_id: 0
+        },
+        LaneFacts {
+            summary: 0,
+            rep: 0,
+            infos: &[],
+            brands: &[7, 1 << 63 | 3]
+        }
     ));
     assert!(!branded.facts_match_proto_with_special(
         0x40,
-        1,
-        1,
-        0,
-        ShapeObjectKind::Ordinary,
-        0,
-        0,
-        0,
-        0,
-        &[],
-        &[7]
+        LayoutFacts {
+            logical_key_count: 1,
+            live_inline_slot_count: 1,
+            semantic_generation: 0,
+            object_kind: ShapeObjectKind::Ordinary,
+            hole_count: 0,
+            proto_id: 0
+        },
+        LaneFacts {
+            summary: 0,
+            rep: 0,
+            infos: &[],
+            brands: &[7]
+        }
     ));
     let key = |brands: &[u64]| {
         facts_key_proto_with_special(
             0x40,
-            1,
-            1,
-            0,
-            ShapeObjectKind::Ordinary,
-            0,
-            0,
-            0,
-            0,
-            &[],
-            brands,
+            LayoutFacts {
+                logical_key_count: 1,
+                live_inline_slot_count: 1,
+                semantic_generation: 0,
+                object_kind: ShapeObjectKind::Ordinary,
+                hole_count: 0,
+                proto_id: 0,
+            },
+            LaneFacts {
+                summary: 0,
+                rep: 0,
+                infos: &[],
+                brands,
+            },
         )
     };
     assert_ne!(key(&[7]), key(&[8]));
     assert_eq!(
         key(&[]),
-        facts_key_proto(0x40, 1, 1, 0, ShapeObjectKind::Ordinary, 0, 0, 0, 0)
+        facts_key_proto(
+            0x40,
+            LayoutFacts {
+                logical_key_count: 1,
+                live_inline_slot_count: 1,
+                semantic_generation: 0,
+                object_kind: ShapeObjectKind::Ordinary,
+                hole_count: 0,
+                proto_id: 0
+            },
+            0,
+            0
+        )
     );
     assert!(!brands_are_sorted(&[3, 3]));
     // SAFETY: this synthetic record is the unique owner of its box.
@@ -559,7 +601,19 @@ fn an_all_any_rep_keeps_the_pre_rep_facts_key() {
             h = fold(h, word);
         }
         let pre_rep = h ^ (h >> 32);
-        let key = facts_key_proto(0x1111_2222_3333_4444, 7, 3, 9, kind, 2, 0x77, 0, 0);
+        let key = facts_key_proto(
+            0x1111_2222_3333_4444,
+            LayoutFacts {
+                logical_key_count: 7,
+                live_inline_slot_count: 3,
+                semantic_generation: 9,
+                object_kind: kind,
+                hole_count: 2,
+                proto_id: 0x77,
+            },
+            0,
+            0,
+        );
         assert_eq!(key, pre_rep, "an all-Any shape must keep its key");
     }
 }
@@ -571,8 +625,21 @@ fn facts_match_compares_the_rep_identity() {
     use crate::object::field_rep::{REP_F64, REP_F64_DEPRECATED, with_slot_rep};
     let f64_at_0 = with_slot_rep(0, 0, REP_F64);
     let record = ShapeRecord::new(0x40, 1, 1, 0, ShapeObjectKind::Ordinary, 0).with_rep(f64_at_0);
-    let facts =
-        |rep| record.facts_match_proto(0x40, 1, 1, 0, ShapeObjectKind::Ordinary, 0, 0, 0, rep);
+    let facts = |rep| {
+        record.facts_match_proto(
+            0x40,
+            LayoutFacts {
+                logical_key_count: 1,
+                live_inline_slot_count: 1,
+                semantic_generation: 0,
+                object_kind: ShapeObjectKind::Ordinary,
+                hole_count: 0,
+                proto_id: 0,
+            },
+            0,
+            rep,
+        )
+    };
     assert!(facts(f64_at_0));
     assert!(!facts(0), "same facts, all-Any rep: not this shape");
     assert!(
@@ -627,12 +694,14 @@ fn facts_key_folds_every_field() {
     }
     let rep = facts_key_proto(
         0x1111_2222_3333_4444,
-        7,
-        3,
-        9,
-        ShapeObjectKind::Ordinary,
-        0,
-        0,
+        LayoutFacts {
+            logical_key_count: 7,
+            live_inline_slot_count: 3,
+            semantic_generation: 9,
+            object_kind: ShapeObjectKind::Ordinary,
+            hole_count: 0,
+            proto_id: 0,
+        },
         0,
         crate::object::field_rep::REP_F64,
     );
@@ -1097,16 +1166,20 @@ fn empty_body_mask_proves_absence_and_nonempty_masks_keep_exact_identity() {
         assert!(record.constfn_infos().is_empty());
         assert!(record.facts_match_proto_with_special(
             0x40,
-            32,
-            32,
-            0,
-            ShapeObjectKind::Ordinary,
-            0,
-            0,
-            0,
-            0,
-            &[],
-            brands,
+            LayoutFacts {
+                logical_key_count: 32,
+                live_inline_slot_count: 32,
+                semantic_generation: 0,
+                object_kind: ShapeObjectKind::Ordinary,
+                hole_count: 0,
+                proto_id: 0
+            },
+            LaneFacts {
+                summary: 0,
+                rep: 0,
+                infos: &[],
+                brands
+            },
         ));
         unsafe { record.release_extras() };
     }
@@ -1128,16 +1201,20 @@ fn empty_body_mask_proves_absence_and_nonempty_masks_keep_exact_identity() {
         let matches = |bodies: &[ConstFnSlotInfo]| {
             record.facts_match_proto_with_special(
                 0x40,
-                32,
-                32,
-                0,
-                ShapeObjectKind::Ordinary,
-                0,
-                0,
-                0,
-                rep,
-                bodies,
-                &[],
+                LayoutFacts {
+                    logical_key_count: 32,
+                    live_inline_slot_count: 32,
+                    semantic_generation: 0,
+                    object_kind: ShapeObjectKind::Ordinary,
+                    hole_count: 0,
+                    proto_id: 0,
+                },
+                LaneFacts {
+                    summary: 0,
+                    rep,
+                    infos: bodies,
+                    brands: &[],
+                },
             )
         };
         assert!(matches(&infos));
@@ -1179,16 +1256,20 @@ fn constfn_lane_past_word_zero_is_identity_and_deprecates() {
     let matches = |bodies: &[ConstFnSlotInfo]| {
         record.facts_match_proto_with_special(
             0x40,
-            64,
-            64,
-            0,
-            ShapeObjectKind::Ordinary,
-            0,
-            0,
-            0,
-            0,
-            bodies,
-            &[],
+            LayoutFacts {
+                logical_key_count: 64,
+                live_inline_slot_count: 64,
+                semantic_generation: 0,
+                object_kind: ShapeObjectKind::Ordinary,
+                hole_count: 0,
+                proto_id: 0,
+            },
+            LaneFacts {
+                summary: 0,
+                rep: 0,
+                infos: bodies,
+                brands: &[],
+            },
         )
     };
     assert!(matches(&a));
@@ -1197,16 +1278,20 @@ fn constfn_lane_past_word_zero_is_identity_and_deprecates() {
     let key_of = |bodies: &[ConstFnSlotInfo]| {
         facts_key_proto_with_special(
             0x40,
-            64,
-            64,
-            0,
-            ShapeObjectKind::Ordinary,
-            0,
-            0,
-            0,
-            0,
-            bodies,
-            &[],
+            LayoutFacts {
+                logical_key_count: 64,
+                live_inline_slot_count: 64,
+                semantic_generation: 0,
+                object_kind: ShapeObjectKind::Ordinary,
+                hole_count: 0,
+                proto_id: 0,
+            },
+            LaneFacts {
+                summary: 0,
+                rep: 0,
+                infos: bodies,
+                brands: &[],
+            },
         )
     };
     assert_ne!(key_of(&a), key_of(&[]));

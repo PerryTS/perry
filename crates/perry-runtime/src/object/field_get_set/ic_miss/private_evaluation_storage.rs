@@ -77,8 +77,7 @@ pub extern "C" fn js_private_static_field_get(
         brand_owner.get_nanbox_f64(),
         class_id,
         name,
-        0,
-        2,
+        PrivateOp { kind: 0, op: 2 },
         false,
         0,
     );
@@ -106,8 +105,7 @@ pub extern "C" fn js_private_static_field_set(
         brand_owner.get_nanbox_f64(),
         class_id,
         name,
-        0,
-        3,
+        PrivateOp { kind: 0, op: 3 },
         false,
         0,
     );

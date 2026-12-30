@@ -34,10 +34,12 @@ pub(crate) enum WebGroup {
     Webfetch,
 }
 
+type ConstructFn = unsafe fn(BuiltinConstructorIdentity, f64, &[f64]) -> Option<f64>;
+
 struct Slots {
     proto_methods: Hook<fn(&str, *mut ObjectHeader)>,
     statics: Hook<fn(&str, &mut ConstructorStatics)>,
-    construct: Hook<unsafe fn(BuiltinConstructorIdentity, f64, &[f64]) -> Option<f64>>,
+    construct: Hook<ConstructFn>,
 }
 
 impl Slots {

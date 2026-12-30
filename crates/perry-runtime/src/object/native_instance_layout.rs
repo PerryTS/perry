@@ -14,11 +14,14 @@ use crate::object::ObjectHeader;
 use crate::object::layout_desc::{LAYOUT_PROTO_NULL, LAYOUT_PROTO_OBJECT, PerryLayoutDesc};
 use crate::value::JSValue;
 
+/// The layout word and the descriptor behind it.
+type InstanceLayout = (u32, fn() -> *mut PerryLayoutDesc);
+
 /// A runtime layout's fixed word and the descriptor a match reads. Identity
 /// is the word, never the descriptor: a program that does not reach a layout
 /// defines no descriptor for it, and naming one is a birth (`desc()` aborts).
 /// A matching word proves the layout was born, so `desc()` cannot abort there.
-type LayoutEntry = (u32, fn() -> *mut PerryLayoutDesc);
+type LayoutEntry = InstanceLayout;
 
 /// The declared layout of the sealed node prototype of intrinsic `serial`.
 fn prototype_layout(serial: u64) -> Option<LayoutEntry> {
@@ -305,7 +308,7 @@ pub(crate) unsafe fn hole_fills_in_place(obj: *const ObjectHeader, slot: u32) ->
 /// a program that does not reach a layout defines no descriptor for it, and
 /// naming one is a birth (`desc()` aborts). A matching word proves the layout
 /// was born, so its descriptor is defined and `desc()` cannot abort there.
-const INSTANCE_LAYOUTS: [(u32, fn() -> *mut PerryLayoutDesc); 9] = {
+const INSTANCE_LAYOUTS: [InstanceLayout; 9] = {
     use crate::object::runtime_layouts as rl;
     [
         (rl::EVENT_EMITTER::WORD, rl::EVENT_EMITTER::desc),

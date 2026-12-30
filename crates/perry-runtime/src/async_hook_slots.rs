@@ -181,8 +181,8 @@ pub fn init_resource(type_name: &str, resource: f64, force_allocate: bool) -> As
     )
 }
 
-static INIT_RESOURCE_WITH_TRIGGER: Hook<fn(&str, f64, bool, u64) -> AsyncResourceIds> =
-    Hook::empty();
+type InitResourceWithTriggerFn = fn(&str, f64, bool, u64) -> AsyncResourceIds;
+static INIT_RESOURCE_WITH_TRIGGER: Hook<InitResourceWithTriggerFn> = Hook::empty();
 #[inline]
 pub fn init_resource_with_trigger(
     type_name: &str,
@@ -199,8 +199,8 @@ pub fn init_resource_with_trigger(
     )
 }
 
-static INIT_SCHEDULED_RESOURCE: Hook<fn(&str, f64, Option<u64>) -> AsyncResourceIds> =
-    Hook::empty();
+type InitScheduledResourceFn = fn(&str, f64, Option<u64>) -> AsyncResourceIds;
+static INIT_SCHEDULED_RESOURCE: Hook<InitScheduledResourceFn> = Hook::empty();
 #[inline]
 pub fn init_scheduled_resource(
     type_name: &str,
@@ -268,7 +268,7 @@ pub extern "C" fn js_async_hooks_owned_provider_emit_init(resource: f64) {
 static JS_ASYNC_HOOKS_OWNED_PROVIDER_NEW: Hook<unsafe extern "C" fn(*const u8, usize, u64) -> f64> =
     Hook::empty();
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_async_hooks_owned_provider_new(
+pub(crate) unsafe extern "C" fn js_async_hooks_owned_provider_new(
     type_ptr: *const u8,
     type_len: usize,
     trigger_async_id: u64,
@@ -298,7 +298,10 @@ pub extern "C" fn js_async_hooks_provider_destroy(async_id: u64) {
 static JS_ASYNC_HOOKS_PROVIDER_INIT: Hook<unsafe extern "C" fn(*const u8, usize) -> u64> =
     Hook::empty();
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_async_hooks_provider_init(type_ptr: *const u8, type_len: usize) -> u64 {
+pub(crate) unsafe extern "C" fn js_async_hooks_provider_init(
+    type_ptr: *const u8,
+    type_len: usize,
+) -> u64 {
     JS_ASYNC_HOOKS_PROVIDER_INIT
         .get()
         .map_or(0, |f| unsafe { f(type_ptr, type_len) })
@@ -308,7 +311,7 @@ static JS_ASYNC_HOOKS_PROVIDER_INIT_WITH_TRIGGER: Hook<
     unsafe extern "C" fn(*const u8, usize, u64) -> u64,
 > = Hook::empty();
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_async_hooks_provider_init_with_trigger(
+pub(crate) unsafe extern "C" fn js_async_hooks_provider_init_with_trigger(
     type_ptr: *const u8,
     type_len: usize,
     trigger_async_id: u64,
@@ -334,7 +337,7 @@ static JS_ASYNC_HOOKS_PROVIDER_RUN_CATCHING: Hook<
     ) -> f64,
 > = Hook::empty();
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_async_hooks_provider_run_catching(
+pub(crate) unsafe extern "C" fn js_async_hooks_provider_run_catching(
     async_id: u64,
     callback: unsafe extern "C" fn(*mut std::ffi::c_void) -> f64,
     data: *mut std::ffi::c_void,
@@ -354,7 +357,7 @@ static JS_ASYNC_HOOKS_PROVIDER_RUN_CATCHING_DEFERRED_DESTROY: Hook<
     ) -> f64,
 > = Hook::empty();
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_async_hooks_provider_run_catching_deferred_destroy(
+pub(crate) unsafe extern "C" fn js_async_hooks_provider_run_catching_deferred_destroy(
     async_id: u64,
     check_turns: u32,
     callback: unsafe extern "C" fn(*mut std::ffi::c_void) -> f64,
@@ -377,7 +380,7 @@ static JS_ASYNC_HOOKS_PROVIDER_RUN_CATCHING_DEFERRED_DESTROY_ON_ERROR: Hook<
     ) -> f64,
 > = Hook::empty();
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_async_hooks_provider_run_catching_deferred_destroy_on_error(
+pub(crate) unsafe extern "C" fn js_async_hooks_provider_run_catching_deferred_destroy_on_error(
     async_id: u64,
     check_turns: u32,
     callback: unsafe extern "C" fn(*mut std::ffi::c_void) -> f64,
@@ -401,7 +404,7 @@ static JS_ASYNC_HOOKS_PROVIDER_RUN_CATCHING_WITH_THIS: Hook<
     ) -> f64,
 > = Hook::empty();
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_async_hooks_provider_run_catching_with_this(
+pub(crate) unsafe extern "C" fn js_async_hooks_provider_run_catching_with_this(
     async_id: u64,
     this_value: f64,
     destroy_after: i32,
@@ -578,7 +581,8 @@ pub fn resolve_async_resource_handle(receiver: i64) -> Option<i64> {
         .and_then(|f| f(receiver))
 }
 
-static SCAN_ASYNC_HOOKS_ROOTS: Hook<fn(&mut dyn FnMut(f64))> = Hook::empty();
+type ScanAsyncHooksRootsFn = fn(&mut dyn FnMut(f64));
+static SCAN_ASYNC_HOOKS_ROOTS: Hook<ScanAsyncHooksRootsFn> = Hook::empty();
 #[inline]
 pub fn scan_async_hooks_roots(mark: &mut dyn FnMut(f64)) {
     SCAN_ASYNC_HOOKS_ROOTS.get().map_or((), |f| f(mark))
@@ -590,9 +594,9 @@ pub fn scan_async_hooks_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_
     SCAN_ASYNC_HOOKS_ROOTS_MUT.get().map_or((), |f| f(visitor))
 }
 
-static TRY_ENTER_RESOURCE_SCOPE_AT: Hook<
-    fn(usize, AsyncResourceIds) -> Result<(), crate::exception::Caught>,
-> = Hook::empty();
+type TryEnterResourceScopeAtFn =
+    fn(usize, AsyncResourceIds) -> Result<(), crate::exception::Caught>;
+static TRY_ENTER_RESOURCE_SCOPE_AT: Hook<TryEnterResourceScopeAtFn> = Hook::empty();
 #[inline]
 pub fn try_enter_resource_scope_at(
     mark: usize,
@@ -638,9 +642,9 @@ fn with_callback<F: FnOnce() -> f64, R>(
     run((&mut callback as *mut Option<F>).cast(), invoke_once::<F>)
 }
 
-static OWNED_PROVIDER_SCOPE: Hook<
-    unsafe fn(f64, *mut (), Callback) -> Result<f64, crate::exception::Caught>,
-> = Hook::empty();
+type OwnedProviderScopeFn =
+    unsafe fn(f64, *mut (), Callback) -> Result<f64, crate::exception::Caught>;
+static OWNED_PROVIDER_SCOPE: Hook<OwnedProviderScopeFn> = Hook::empty();
 pub fn owned_provider_scope(
     resource: f64,
     callback: impl FnOnce() -> f64,
@@ -654,14 +658,13 @@ pub fn owned_provider_scope(
     })
 }
 
-static OWNED_PROVIDER_SCOPE_ROOTED: Hook<
-    unsafe fn(
-        &crate::gc::RuntimeHandleScope,
-        &crate::gc::RuntimeHandle<'_>,
-        *mut (),
-        Callback,
-    ) -> Result<f64, crate::exception::Caught>,
-> = Hook::empty();
+type OwnedProviderScopeRootedFn = unsafe fn(
+    &crate::gc::RuntimeHandleScope,
+    &crate::gc::RuntimeHandle<'_>,
+    *mut (),
+    Callback,
+) -> Result<f64, crate::exception::Caught>;
+static OWNED_PROVIDER_SCOPE_ROOTED: Hook<OwnedProviderScopeRootedFn> = Hook::empty();
 pub fn owned_provider_scope_rooted(
     scope: &crate::gc::RuntimeHandleScope,
     owner: &crate::gc::RuntimeHandle<'_>,

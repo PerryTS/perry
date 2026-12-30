@@ -113,13 +113,13 @@ pub fn scan_class_env_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>)
 
 /// Codegen FFI (module init): the class's state global.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_class_env_register_state(cid: u32, state: *mut f64) {
+pub(crate) unsafe extern "C" fn js_class_env_register_state(cid: u32, state: *mut f64) {
     with_env(cid, |env| env.state = state);
 }
 
 /// Codegen FFI (module init): slot global `index` of the class environment.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_class_env_register_slot(cid: u32, index: u32, slot: *mut f64) {
+pub(crate) unsafe extern "C" fn js_class_env_register_slot(cid: u32, index: u32, slot: *mut f64) {
     with_env(cid, |env| {
         let index = index as usize;
         if env.slots.len() <= index {
@@ -162,7 +162,7 @@ unsafe fn publish_array(cid: u32, caps: f64) {
 /// its captures into the slots; any other one only moves the class into the
 /// multi-evaluation state (its members then resolve per receiver).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_class_env_evaluate(cid: u32, class_value: f64, caps: f64) {
+pub(crate) unsafe extern "C" fn js_class_env_evaluate(cid: u32, class_value: f64, caps: f64) {
     let owner = with_env(cid, |env| {
         if env.owner == 0 {
             env.owner = class_value.to_bits();
@@ -185,7 +185,7 @@ pub unsafe extern "C" fn js_class_env_evaluate(cid: u32, class_value: f64, caps:
 /// binding was assigned after the class evaluated). Only the owner's refresh
 /// reaches the slots.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_class_env_refresh(cid: u32, class_value: f64, caps: f64) {
+pub(crate) unsafe extern "C" fn js_class_env_refresh(cid: u32, class_value: f64, caps: f64) {
     if with_env(cid, |env| env.owner == class_value.to_bits()) {
         publish_array(cid, caps);
     }
@@ -294,7 +294,7 @@ fn foreign_caps(receiver: f64, cid: u32) -> Option<*mut crate::array::ArrayHeade
 
 /// Codegen FFI: the slow read, taken once the class has several evaluations.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_class_env_get(receiver: f64, cid: u32, index: u32) -> f64 {
+pub(crate) unsafe extern "C" fn js_class_env_get(receiver: f64, cid: u32, index: u32) -> f64 {
     if let Some(array) = foreign_caps(receiver, cid) {
         return if index < crate::array::js_array_length(array) {
             crate::array::js_array_get_f64(array, index)
@@ -317,7 +317,7 @@ pub unsafe extern "C" fn js_class_env_get(receiver: f64, cid: u32, index: u32) -
 
 /// Codegen FFI: the slow write of a captured binding (see `js_class_env_get`).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_class_env_set(receiver: f64, cid: u32, index: u32, value: f64) {
+pub(crate) unsafe extern "C" fn js_class_env_set(receiver: f64, cid: u32, index: u32, value: f64) {
     if let Some(array) = foreign_caps(receiver, cid) {
         if index < crate::array::js_array_length(array) {
             crate::array::js_array_set_f64(array, index, value);
@@ -347,7 +347,11 @@ pub extern "C" fn js_class_env_current(receiver: f64, cid: u32) -> f64 {
 /// a static `new` of class `cid` while the class has several evaluations.
 /// Returns the instance (materializing the evaluation holder may move it).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_class_env_stamp(instance: f64, cid: u32, evaluation: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_class_env_stamp(
+    instance: f64,
+    cid: u32,
+    evaluation: f64,
+) -> f64 {
     if with_env(cid, |env| env.owner == evaluation.to_bits())
         || !super::class_registry::is_class_object_value(evaluation)
     {

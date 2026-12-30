@@ -209,7 +209,7 @@ fn set_ignoring_prototype(this: JsThis, key: f64, value: f64) -> f64 {
             "Iterator.prototype setter called on non-object",
         );
     }
-    if jv.as_pointer::<ObjectHeader>() as *mut ObjectHeader == iterator_prototype_object() {
+    if std::ptr::eq(jv.as_pointer::<ObjectHeader>(), iterator_prototype_object()) {
         return super::property_ops::throw_type_error(
             "Cannot assign to read only property of Iterator.prototype",
         );

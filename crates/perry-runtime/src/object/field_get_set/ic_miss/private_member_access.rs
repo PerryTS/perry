@@ -245,9 +245,11 @@ pub(crate) unsafe fn private_member_call_by_name(
             this,
             args_ptr,
             args_len,
-            param_count,
-            has_synthetic_arguments,
-            has_rest,
+            MethodParams {
+                param_count,
+                has_synthetic_arguments,
+                has_rest,
+            },
             private_brand,
         ),
     )

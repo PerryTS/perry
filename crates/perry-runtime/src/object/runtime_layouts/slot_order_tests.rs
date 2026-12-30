@@ -1,20 +1,28 @@
 use super::*;
 use crate::object::*;
 
-runtime_atom!(FIRST, "slotorder_first", "736c6f746f726465725f6669727374");
 runtime_atom!(
-    SECOND,
+    FIRST_KEY,
+    "slotorder_first",
+    "736c6f746f726465725f6669727374"
+);
+runtime_atom!(
+    SECOND_KEY,
     "slotorder_second",
     "736c6f746f726465725f7365636f6e64"
 );
-runtime_atom!(THIRD, "slotorder_third", "736c6f746f726465725f7468697264");
+runtime_atom!(
+    THIRD_KEY,
+    "slotorder_third",
+    "736c6f746f726465725f7468697264"
+);
 runtime_layout!(
     PERMUTED,
     untyped,
     0x7f000001,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
-    [FIRST @ 2, SECOND @ 0, THIRD @ 1]
+    [FIRST_KEY @ 2, SECOND_KEY @ 0, THIRD_KEY @ 1]
 );
 
 runtime_layout!(
@@ -23,7 +31,7 @@ runtime_layout!(
     0x7f000002,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
-    [FIRST, SECOND, THIRD]
+    [FIRST_KEY, SECOND_KEY, THIRD_KEY]
 );
 
 unsafe fn string(value: crate::JSValue) -> String {
@@ -110,15 +118,15 @@ fn static_layout_slot_order_registration_reflection_values_and_transitions() {
                 obj,
                 &["slotorder_first", "slotorder_second", "slotorder_third"],
             );
-            assert_eq!(js_object_get_field_by_name_f64(obj, FIRST.string), 11.0);
-            assert_eq!(js_object_get_field_by_name_f64(obj, SECOND.string), 22.0);
-            assert_eq!(js_object_get_field_by_name_f64(obj, THIRD.string), 33.0);
-            js_object_set_field_by_name(obj, SECOND.string, 44.0);
+            assert_eq!(js_object_get_field_by_name_f64(obj, FIRST_KEY.string), 11.0);
+            assert_eq!(js_object_get_field_by_name_f64(obj, SECOND_KEY.string), 22.0);
+            assert_eq!(js_object_get_field_by_name_f64(obj, THIRD_KEY.string), 33.0);
+            js_object_set_field_by_name(obj, SECOND_KEY.string, 44.0);
             assert_eq!(js_object_get_field(obj, 0).as_number(), 44.0);
             let value = crate::js_nanbox_pointer(obj as i64);
             crate::proxy::js_put_value_set(
                 value,
-                crate::js_nanbox_string(SECOND.string as i64),
+                crate::js_nanbox_string(SECOND_KEY.string as i64),
                 44.0,
                 value,
                 1,
@@ -134,7 +142,7 @@ fn static_layout_slot_order_registration_reflection_values_and_transitions() {
             assert!(second.write_existing(obj, 44.0));
             assert_eq!(js_object_get_field(obj, 0).as_number(), 44.0);
             assert_eq!(first.read_own(obj), Some(11.0));
-            assert_emitted_read(obj, SECOND.string, 44.0);
+            assert_emitted_read(obj, SECOND_KEY.string, 44.0);
             use crate::object::field_get_set::runtime_read_site as read;
             for _ in 0..3 { assert_eq!(read::get(obj, b"slotorder_second"), 44.0); }
             let answer = read::probe(obj, read::Key::Name(b"slotorder_second"));
@@ -178,11 +186,11 @@ fn static_layout_slot_order_registration_reflection_values_and_transitions() {
             &["slotorder_first", "slotorder_second", "slotorder_third"],
         );
         assert_eq!(
-            js_object_get_field_by_name_f64(clone_obj, FIRST.string),
+            js_object_get_field_by_name_f64(clone_obj, FIRST_KEY.string),
             11.0
         );
         assert_eq!(
-            js_object_get_field_by_name_f64(clone_obj, SECOND.string),
+            js_object_get_field_by_name_f64(clone_obj, SECOND_KEY.string),
             44.0
         );
         let assigned = scope.root_raw_mut_ptr(js_object_alloc_plain(0));
@@ -198,7 +206,7 @@ fn static_layout_slot_order_registration_reflection_values_and_transitions() {
             &["slotorder_first", "slotorder_second", "slotorder_third"],
         );
         assert_eq!(
-            js_object_get_field_by_name_f64(assigned_obj, FIRST.string),
+            js_object_get_field_by_name_f64(assigned_obj, FIRST_KEY.string),
             11.0
         );
         let spread = object.with_const_ptr(|obj: *const ObjectHeader| {
@@ -216,7 +224,7 @@ fn static_layout_slot_order_registration_reflection_values_and_transitions() {
             &["slotorder_first", "slotorder_second", "slotorder_third"],
         );
         assert_eq!(
-            js_object_get_field_by_name_f64(spread_obj, THIRD.string),
+            js_object_get_field_by_name_f64(spread_obj, THIRD_KEY.string),
             33.0
         );
         let extra = scope.root_string_ptr(crate::string::js_string_from_bytes(
@@ -234,7 +242,7 @@ fn static_layout_slot_order_registration_reflection_values_and_transitions() {
                     "slotorder_extra",
                 ],
             );
-            assert_eq!(js_object_get_field_by_name_f64(obj, FIRST.string), 11.0);
+            assert_eq!(js_object_get_field_by_name_f64(obj, FIRST_KEY.string), 11.0);
             assert_eq!(
                 js_object_get_field_by_name_f64(obj, extra.get_raw_mut_ptr()),
                 55.0
@@ -251,20 +259,20 @@ fn static_layout_slot_order_registration_reflection_values_and_transitions() {
                     "slotorder_extra",
                 ],
             );
-            assert_eq!(js_object_delete_field(obj, SECOND.string), 1);
+            assert_eq!(js_object_delete_field(obj, SECOND_KEY.string), 1);
             assert_order(
                 obj,
                 &["slotorder_first", "slotorder_third", "slotorder_extra"],
             );
-            assert_eq!(js_object_get_field_by_name_f64(obj, FIRST.string), 11.0);
-            assert_eq!(js_object_get_field_by_name_f64(obj, THIRD.string), 33.0);
+            assert_eq!(js_object_get_field_by_name_f64(obj, FIRST_KEY.string), 11.0);
+            assert_eq!(js_object_get_field_by_name_f64(obj, THIRD_KEY.string), 33.0);
             assert_eq!(
                 js_object_get_field_by_name_f64(obj, extra.get_raw_mut_ptr()),
                 55.0
             );
         });
         object.with_mut_ptr(|obj| {
-            js_object_set_field_by_name(obj, SECOND.string, 66.0);
+            js_object_set_field_by_name(obj, SECOND_KEY.string, 66.0);
             assert_order(
                 obj,
                 &[
@@ -274,8 +282,11 @@ fn static_layout_slot_order_registration_reflection_values_and_transitions() {
                     "slotorder_second",
                 ],
             );
-            assert_eq!(js_object_get_field_by_name_f64(obj, SECOND.string), 66.0);
-            assert_eq!(js_object_delete_field(obj, SECOND.string), 1);
+            assert_eq!(
+                js_object_get_field_by_name_f64(obj, SECOND_KEY.string),
+                66.0
+            );
+            assert_eq!(js_object_delete_field(obj, SECOND_KEY.string), 1);
         });
         crate::gc::js_gc_collect();
         object.with_mut_ptr(|obj| {
@@ -309,10 +320,10 @@ fn static_layout_slot_order_pointer_slot_survives_full_gc() {
                 obj,
                 &["slotorder_first", "slotorder_second", "slotorder_third"],
             );
-            let pointer = js_object_get_field_by_name(obj, FIRST.string);
+            let pointer = js_object_get_field_by_name(obj, FIRST_KEY.string);
             assert_eq!(string(pointer), "mapped-pointer-value");
-            assert_eq!(js_object_get_field_by_name_f64(obj, THIRD.string), 33.0);
-            assert_emitted_read(obj, THIRD.string, 33.0);
+            assert_eq!(js_object_get_field_by_name_f64(obj, THIRD_KEY.string), 33.0);
+            assert_emitted_read(obj, THIRD_KEY.string, 33.0);
             for _ in 0..3 {
                 assert_eq!(
                     crate::object::field_get_set::runtime_read_site::get(obj, b"slotorder_third"),
@@ -330,7 +341,7 @@ fn static_layout_slot_order_pointer_slot_survives_full_gc() {
         crate::gc::js_gc_collect();
         object.with_mut_ptr(|obj| {
             assert_eq!(
-                string(js_object_get_field_by_name(obj, FIRST.string)),
+                string(js_object_get_field_by_name(obj, FIRST_KEY.string)),
                 "mapped-pointer-value"
             );
         });
@@ -344,21 +355,21 @@ fn static_layout_slot_order_rejects_slots_that_are_not_a_permutation() {
     // A hole at slot 1 would leave the next position's slot taken.
     static mut KEYS: [PerryLayoutKey; 3] = [
         PerryLayoutKey {
-            atom: std::ptr::addr_of!(FIRST),
+            atom: std::ptr::addr_of!(FIRST_KEY),
             slot: 2,
             attrs: 0,
             _pad: 0,
             off: crate::object::layout_desc::layout_key_off(2_u32),
         },
         PerryLayoutKey {
-            atom: std::ptr::addr_of!(SECOND),
+            atom: std::ptr::addr_of!(SECOND_KEY),
             slot: 0,
             attrs: 0,
             _pad: 0,
             off: crate::object::layout_desc::layout_key_off(0_u32),
         },
         PerryLayoutKey {
-            atom: std::ptr::addr_of!(THIRD),
+            atom: std::ptr::addr_of!(THIRD_KEY),
             slot: 4,
             attrs: 0,
             _pad: 0,
@@ -403,7 +414,7 @@ runtime_layout!(
     0x7f000004,
     0,
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
-    [FIRST @ 1, ATOM_SYMBOL_ITERATOR @ 0]
+    [FIRST_KEY @ 1, ATOM_SYMBOL_ITERATOR @ 0]
 );
 
 #[test]
@@ -445,11 +456,11 @@ fn static_layout_slot_order_symbol_reads_writes_reflection_and_delete() {
                 (symbol & crate::value::POINTER_MASK) as usize
             ));
             assert_order(obj, &["slotorder_first"]);
-            assert_eq!(js_object_get_field_by_name_f64(obj, FIRST.string), 11.0);
+            assert_eq!(js_object_get_field_by_name_f64(obj, FIRST_KEY.string), 11.0);
         });
         crate::gc::js_gc_collect();
         object.with_mut_ptr(|obj| {
-            assert_eq!(js_object_get_field_by_name_f64(obj, FIRST.string), 11.0)
+            assert_eq!(js_object_get_field_by_name_f64(obj, FIRST_KEY.string), 11.0)
         });
     }
 }
@@ -465,10 +476,10 @@ fn static_layout_slot_order_holes_use_the_main_presence_readers() {
         object.with_mut_ptr(|obj| {
             js_object_set_field(obj, 2, crate::JSValue::number(11.0));
             js_object_set_field(obj, 1, crate::JSValue::number(33.0));
-            assert_eq!(js_object_delete_field(obj, SECOND.string), 1);
+            assert_eq!(js_object_delete_field(obj, SECOND_KEY.string), 1);
             assert_eq!(js_object_get_field(obj, 0).bits(), crate::value::TAG_HOLE);
             assert_order(obj, &["slotorder_first", "slotorder_third"]);
-            assert!(js_object_get_field_by_name(obj, SECOND.string).is_undefined());
+            assert!(js_object_get_field_by_name(obj, SECOND_KEY.string).is_undefined());
         });
     }
     unsafe {
@@ -484,7 +495,10 @@ fn static_layout_slot_order_holes_use_the_main_presence_readers() {
         }));
         let copied = (cloned.get_nanbox_u64() & crate::value::POINTER_MASK) as *mut ObjectHeader;
         assert_order(copied, &["slotorder_first", "slotorder_third"]);
-        assert_eq!(js_object_get_field_by_name_f64(copied, THIRD.string), 33.0);
+        assert_eq!(
+            js_object_get_field_by_name_f64(copied, THIRD_KEY.string),
+            33.0
+        );
         let spread = scope.root_nanbox_f64(object.with_const_ptr(|obj: *const ObjectHeader| {
             crate::object::spread::js_object_spread_fresh_leading(
                 f64::from_bits(crate::value::TAG_UNDEFINED),
@@ -494,7 +508,10 @@ fn static_layout_slot_order_holes_use_the_main_presence_readers() {
         }));
         let copied = (spread.get_nanbox_u64() & crate::value::POINTER_MASK) as *mut ObjectHeader;
         assert_order(copied, &["slotorder_first", "slotorder_third"]);
-        assert_eq!(js_object_get_field_by_name_f64(copied, FIRST.string), 11.0);
+        assert_eq!(
+            js_object_get_field_by_name_f64(copied, FIRST_KEY.string),
+            11.0
+        );
         let target = scope.root_raw_mut_ptr(js_object_alloc_plain(0));
         let assigned = object.with_const_ptr(|obj: *const ObjectHeader| {
             crate::object::js_object_assign_one(
@@ -504,7 +521,10 @@ fn static_layout_slot_order_holes_use_the_main_presence_readers() {
         });
         let copied = (assigned.to_bits() & crate::value::POINTER_MASK) as *mut ObjectHeader;
         assert_order(copied, &["slotorder_first", "slotorder_third"]);
-        assert_eq!(js_object_get_field_by_name_f64(copied, THIRD.string), 33.0);
+        assert_eq!(
+            js_object_get_field_by_name_f64(copied, THIRD_KEY.string),
+            33.0
+        );
     }
 }
 
@@ -576,8 +596,8 @@ fn the_probe_serves_a_holey_runtime_layout() {
             };
             let biased = (obj as usize).wrapping_sub(perry_abi::RECEIVER_HANDLE_FLOOR) as i64;
             let value = crate::js_nanbox_pointer(obj as i64).to_bits();
-            let (second, second_hash) = atom(SECOND.string);
-            let (first, first_hash) = atom(FIRST.string);
+            let (second, second_hash) = atom(SECOND_KEY.string);
+            let (first, first_hash) = atom(FIRST_KEY.string);
             assert_eq!(
                 crate::object::layout_probe::perry_probe_get(dir, biased, second, second_hash)
                     .to_bits(),
@@ -617,16 +637,16 @@ fn the_probe_serves_a_holey_runtime_layout() {
                 0,
                 "an out-of-order hole fill is the complete [[Set]]'s"
             );
-            js_object_set_field_by_name(obj, SECOND.string, 7.0);
+            js_object_set_field_by_name(obj, SECOND_KEY.string, 7.0);
         });
         let obj = object.get_raw_mut_ptr::<ObjectHeader>();
-        assert_eq!(js_object_get_field_by_name_f64(obj, SECOND.string), 7.0);
+        assert_eq!(js_object_get_field_by_name_f64(obj, SECOND_KEY.string), 7.0);
         assert_order(
             obj,
             &["slotorder_first", "slotorder_second", "slotorder_third"],
         );
         let value = crate::js_nanbox_pointer(obj as i64).to_bits();
-        let a = crate::string::existing_property_atom(SECOND.string).expect("program atom");
+        let a = crate::string::existing_property_atom(SECOND_KEY.string).expect("program atom");
         assert_eq!(
             crate::object::layout_probe::probe_has(
                 value,
@@ -665,7 +685,7 @@ fn a_probe_store_of_a_pointer_into_an_old_object_keeps_its_write_barrier() {
         );
         let child = crate::object::object_alloc_plain(0);
         let child_value = crate::js_nanbox_pointer(child as i64);
-        let a = crate::string::existing_property_atom(FIRST.string).expect("program atom");
+        let a = crate::string::existing_property_atom(FIRST_KEY.string).expect("program atom");
         let (key, hash) = (
             crate::value::STRING_TAG | a as u64,
             crate::string::property_atom_hash(a),

@@ -193,8 +193,13 @@ def function_body(source: str, name: str) -> str:
     match = re.search(rf"\bfn\s+{re.escape(name)}\b", blanked)
     if not match:
         raise CensusError(f"missing function body: {name}")
-    start = blanked.find("{", match.end())
-    if start < 0:
+    # A struct pattern in the parameter list has braces of its own.
+    parens = 0
+    for start in range(match.end(), len(blanked)):
+        parens += (blanked[start] == "(") - (blanked[start] == ")")
+        if blanked[start] == "{" and parens == 0:
+            break
+    else:
         raise CensusError(f"missing opening brace: {name}")
     depth = 0
     for i in range(start, len(blanked)):

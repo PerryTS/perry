@@ -103,9 +103,10 @@ pub(crate) unsafe fn own_position(
             return None;
         }
     } else if class_id != 0
-        && (crate::object::class_value::class_decl_prototype_link(class_id) as usize
-            == obj as usize
-            || super::super::class_evaluation_prototype_class_id(obj as usize).is_some())
+        && (std::ptr::eq(
+            crate::object::class_value::class_decl_prototype_link(class_id),
+            obj,
+        ) || super::super::class_evaluation_prototype_class_id(obj as usize).is_some())
     {
         // Declared prototype methods/constructor can be virtual own keys.
         return None;

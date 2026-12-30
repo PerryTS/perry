@@ -1,6 +1,7 @@
 //! Real serializer/rebuilder gates, not synthetic seed-id equality.
 use super::*;
 use crate::codegen_abi::LayoutWord;
+use crate::object::static_shapes::ConstFnEntries;
 use crate::object::{field_rep, shapes, static_shapes};
 
 const PACKED: &[u8] = b"cfwire_method\0cfwire_number\0";
@@ -27,8 +28,10 @@ fn seed_final() {
             2,
             2,
             REP,
-            entries.as_ptr(),
-            1
+            ConstFnEntries {
+                entries: entries.as_ptr(),
+                entry_count: 1
+            }
         ),
         FINAL
     );
@@ -472,8 +475,8 @@ fn constfn_worker_seed_owns_names_across_source_key_relocation() {
                     CLASS,
                     FINAL_ID,
                     REP,
-                    entries.as_ptr(),
-                    1,
+ConstFnEntries { entries: entries.as_ptr(),
+entry_count: 1 },
                 )
             }),
             FINAL_ID,
@@ -657,8 +660,10 @@ fn constfn_transfer_compiled_anon_header_preserves_actual_worker_wire() {
                 2,
                 2,
                 ANON_REP,
-                entries.as_ptr(),
-                1,
+                ConstFnEntries {
+                    entries: entries.as_ptr(),
+                    entry_count: 1
+                },
             ),
             ANON_FINAL,
         );

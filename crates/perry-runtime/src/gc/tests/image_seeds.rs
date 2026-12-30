@@ -12,6 +12,9 @@ use crate::array::ArrayHeader;
 use crate::codegen_abi::{LayoutWord, PerryStaticLayoutRequestV1, PerryStaticSeedV1};
 use crate::gc::*;
 use crate::object::layout_desc::PerryLayoutKey;
+use crate::object::shapes::LaneFacts;
+use crate::object::shapes::LayoutFacts;
+use crate::object::shapes::layout_registration::DeclaredRow;
 use crate::object::static_shapes::fixtures::fixture_word;
 use crate::object::{shapes, static_shapes};
 
@@ -515,7 +518,7 @@ fn born_seed_rows_walk(
             ck::seed_image_node_keys(&ck::SharedLayout::shape_cache_entry(), 1, list, 2, true);
         (
             born && !again,
-            seeded.node() == 2 && seeded.view().arr() as usize == list as usize,
+            seeded.node() == 2 && std::ptr::eq(seeded.view().arr(), list),
         )
     };
     let (born, published) = match sabotage {
@@ -983,16 +986,20 @@ fn born_constfn_seed_record(
             ck::seed_image_node_keys(&ck::SharedLayout::shape_cache_entry(), 1, list, 2, true);
         let got = shapes::intern_static_layout(
             keys.view(),
-            2,
-            2,
-            0,
-            shapes::ShapeObjectKind::Ordinary,
-            0,
-            shapes::PROTO_ID_DEFAULT,
-            0,
-            row.rep,
-            &infos,
-            &[],
+            LayoutFacts {
+                logical_key_count: 2,
+                live_inline_slot_count: 2,
+                semantic_generation: 0,
+                object_kind: shapes::ShapeObjectKind::Ordinary,
+                hole_count: 0,
+                proto_id: shapes::PROTO_ID_DEFAULT,
+            },
+            LaneFacts {
+                summary: 0,
+                rep: row.rep,
+                infos: &infos,
+                brands: &[],
+            },
             crate::codegen_abi::PublishedShape {
                 identity: crate::codegen_abi::ShapeId(seed.request.shape_id),
                 word,
@@ -1484,10 +1491,12 @@ fn born_desc_row_from(
             word,
             0,
             keys.view(),
-            2,
-            2,
-            shapes::PROTO_ID_DEFAULT,
-            0,
+            DeclaredRow {
+                key_count: 2,
+                slot_count: 2,
+                proto_id: shapes::PROTO_ID_DEFAULT,
+                rep: 0,
+            },
             &row,
             image.as_ref(),
         );

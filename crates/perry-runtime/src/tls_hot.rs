@@ -1425,10 +1425,10 @@ macro_rules! perry_thread_local {
 /// One declaration. Split out only so the two init forms share everything but
 /// the line that hands the initialiser to `std::thread_local!`.
 ///
-/// Three items per declaration: the static (value namespace), an empty `enum`
-/// of the same name (type namespace only) that names its resolver in the
-/// static's type, and an anonymous `const` holding the storage and the
-/// resolver impl. The enum and the const carry only the declaration's `cfg`
+/// Three items per declaration: the static (value namespace), a `union` of
+/// the same name (type namespace only) that names its resolver in the static's
+/// type, and an anonymous `const` holding the storage and the
+/// resolver impl. The union and the const carry only the declaration's `cfg`
 /// attributes; the other attributes (docs) stay on the static, whose section
 /// is the slot section's (see [`__perry_linked_slot`]).
 #[doc(hidden)]
@@ -1438,7 +1438,9 @@ macro_rules! __perry_thread_local_one {
         $crate::__perry_thread_local_cfg! { [$($attrs)*] []
             #[doc(hidden)]
             #[allow(non_camel_case_types, dead_code)]
-            $vis enum $name {}
+            $vis union $name {
+                _none: (),
+            }
         }
         $crate::__perry_thread_local_cfg! { [$($attrs)*] []
             const _: () = {

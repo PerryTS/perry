@@ -285,8 +285,9 @@ pub(crate) static HEAP_SNAPSHOT_JSON: Hook<fn(crate::gc::HeapSnapshotFormat) -> 
 pub(crate) static PROCESS_REPORT_JSON: Hook<fn(&str, Option<&str>) -> String> = Hook::empty();
 
 pub(crate) static NODE_API_ROOT_SCANNER: Hook<crate::gc::MutableRootScanner> = Hook::empty();
+pub(crate) type NodeApiWeakPruneFn = fn(&dyn Fn(usize) -> bool);
 /// Clears Node-API weak references whose targets died; set when the host installs.
-pub(crate) static NODE_API_WEAK_PRUNE: Hook<fn(&dyn Fn(usize) -> bool)> = Hook::empty();
+pub(crate) static NODE_API_WEAK_PRUNE: Hook<NodeApiWeakPruneFn> = Hook::empty();
 
 /// `gc::dead_owner` entry for Node-API weak references: a no-op until the
 /// Node-API host is installed (its TLS storage does not exist before that).

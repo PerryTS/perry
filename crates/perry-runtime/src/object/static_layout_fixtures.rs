@@ -1,6 +1,8 @@
 //! Explicit request fixtures: the input scalar is a template word, never a global identity.
 use super::*;
 use crate::codegen_abi::ShapeId;
+use crate::object::shapes::LayoutFacts;
+use crate::object::static_shapes::ConstFnEntries;
 
 pub(crate) const fn fixture_word(content: u32) -> u32 {
     0x8000_0000 | (512 + (content & 0x7ff))
@@ -35,8 +37,10 @@ pub(crate) fn fixture_shape_seed_plain_constfn(
     count: u32,
     live: u32,
     rep: u64,
-    entries: *const ConstFnStaticEntry,
-    entry_count: u32,
+    ConstFnEntries {
+        entries,
+        entry_count,
+    }: ConstFnEntries,
 ) -> u32 {
     if requested == 0 {
         let id = dynamic_plain_constfn(
@@ -46,8 +50,10 @@ pub(crate) fn fixture_shape_seed_plain_constfn(
             count,
             live,
             rep,
-            entries,
-            entry_count,
+            ConstFnEntries {
+                entries,
+                entry_count,
+            },
         );
         return shapes::handle_by_identity(ShapeId(id)).map_or(0, |w| w.0);
     }
@@ -59,8 +65,10 @@ pub(crate) fn fixture_shape_seed_plain_constfn(
         count,
         live,
         rep,
-        entries,
-        entry_count,
+        ConstFnEntries {
+            entries,
+            entry_count,
+        },
     )
 }
 
@@ -97,8 +105,10 @@ pub(crate) fn fixture_object_final_shape_id_for_class_keys_static_constfn(
     class_id: u32,
     requested: u32,
     rep: u64,
-    entries: *const ConstFnStaticEntry,
-    entry_count: u32,
+    ConstFnEntries {
+        entries,
+        entry_count,
+    }: ConstFnEntries,
 ) -> u32 {
     if requested == 0 {
         let id = super::js_object_final_shape_id_for_class_keys_static_constfn(
@@ -147,12 +157,14 @@ fn dynamic_plain(
     let keys = unsafe { canonical_keys_for_names(&names) };
     let id = shapes::publish_shape_result(shapes::shape_descriptor_ensure_with_rep(
         keys.arr(),
-        keys.count(),
-        live,
-        0,
-        shapes::ShapeObjectKind::Ordinary,
-        0,
-        shapes::PROTO_ID_DEFAULT,
+        LayoutFacts {
+            logical_key_count: keys.count(),
+            live_inline_slot_count: live,
+            semantic_generation: 0,
+            object_kind: shapes::ShapeObjectKind::Ordinary,
+            hole_count: 0,
+            proto_id: shapes::PROTO_ID_DEFAULT,
+        },
         shapes::ReceiverFacts::NONE,
         rep,
         Some(ShapeId(requested)),
@@ -171,8 +183,10 @@ fn dynamic_plain_constfn(
     count: u32,
     live: u32,
     rep: u64,
-    entries: *const ConstFnStaticEntry,
-    entry_count: u32,
+    ConstFnEntries {
+        entries,
+        entry_count,
+    }: ConstFnEntries,
 ) -> u32 {
     if requested == 0 || count == 0 || packed.is_null() || packed_len == 0 {
         super::invalid_constfn_static_seed();

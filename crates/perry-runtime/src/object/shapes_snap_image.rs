@@ -1,4 +1,6 @@
 use super::*;
+use crate::object::shapes::LaneFacts;
+use crate::object::shapes::LayoutFacts;
 
 /// Image run: the shape state at one point, for the exact begin-to-cut accounting
 /// (`snap_image_shape_delta`): every present record's identity and state bytes in id
@@ -397,12 +399,14 @@ pub(crate) fn snap_image_mint_check(
         if r.constfn.is_empty() {
             let found = shape_descriptor_find_with_rep(
                 r.keys as usize as *const ArrayHeader,
-                r.logical,
-                r.live,
-                r.generation,
-                shapes_store::snap_image_kind_of_code(r.kind),
-                r.holes,
-                r.proto_id,
+                LayoutFacts {
+                    logical_key_count: r.logical,
+                    live_inline_slot_count: r.live,
+                    semantic_generation: r.generation,
+                    object_kind: shapes_store::snap_image_kind_of_code(r.kind),
+                    hole_count: r.holes,
+                    proto_id: r.proto_id,
+                },
                 r.summary,
                 r.rep,
                 &r.brands,
@@ -468,12 +472,14 @@ pub(crate) fn snap_image_mint_dynamic(
     let word = if r.constfn.is_empty() {
         shape_descriptor_ensure_with_rep(
             keys as *const ArrayHeader,
-            r.logical,
-            r.live,
-            r.generation,
-            kind,
-            r.holes,
-            r.proto_id,
+            LayoutFacts {
+                logical_key_count: r.logical,
+                live_inline_slot_count: r.live,
+                semantic_generation: r.generation,
+                object_kind: kind,
+                hole_count: r.holes,
+                proto_id: r.proto_id,
+            },
             ReceiverFacts {
                 integrity_flags: r.integrity,
                 extra_summary: r.summary,
@@ -490,16 +496,20 @@ pub(crate) fn snap_image_mint_dynamic(
             .collect();
         shape_descriptor_intern_with_special(
             keys as *const ArrayHeader,
-            r.logical,
-            r.live,
-            r.generation,
-            kind,
-            r.holes,
-            r.proto_id,
-            r.summary,
-            r.rep,
-            &infos,
-            &r.brands,
+            LayoutFacts {
+                logical_key_count: r.logical,
+                live_inline_slot_count: r.live,
+                semantic_generation: r.generation,
+                object_kind: kind,
+                hole_count: r.holes,
+                proto_id: r.proto_id,
+            },
+            LaneFacts {
+                summary: r.summary,
+                rep: r.rep,
+                infos: &infos,
+                brands: &r.brands,
+            },
             requested,
             r.integrity,
         )

@@ -150,7 +150,7 @@ fn forwarded_object_descriptor_holder_resolves_reads_and_writes() {
         }
         let edit = HolderEdit::new(alias as usize).expect("alias normalizes to live holder");
         assert!(
-            matches!(edit.target, super::holder_edit::KeyTarget::Object(o) if o as usize == live as usize)
+            matches!(edit.target, super::holder_edit::KeyTarget::Object(o) if std::ptr::eq(o, live))
         );
         drop(edit);
         *alias.cast::<u64>() = alias_payload;
