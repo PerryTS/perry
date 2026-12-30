@@ -2523,6 +2523,7 @@ js_node_http_response_copy_request_limit	void	f64,f64
 js_node_http_response_enter_shape_mode	void	f64
 js_node_http_response_first_finish_listener	bool	f64,f64
 js_node_http_response_head_fields	bool	f64,ptr
+js_node_http_response_inherits_unchanged	bool	f64
 js_node_http_response_layout_receiver	i32s	f64
 js_node_http_response_lean_state	f64	f64
 js_node_http_response_mark_destroyed	void	f64,bool
