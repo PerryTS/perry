@@ -50,12 +50,13 @@ fn string_value_from_unit(unit: u16) -> f64 {
 }
 
 fn invalid_arg(name: &str, value: f64) -> ! {
-    let message = format!(
-        "The \"{}\" argument must be of type string. Received {}",
-        name,
-        crate::fs::validate::describe_received(value)
-    );
-    crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
+    crate::fs::validate::throw_received_type_error(
+        &format!(
+            "The \"{}\" argument must be of type string. Received ",
+            name
+        ),
+        value,
+    )
 }
 
 fn collect_input(value: f64, name: &str) -> DiffInput {

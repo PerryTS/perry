@@ -488,13 +488,13 @@ pub(crate) fn validate_function(arg_name: &str, value: f64) {
 mod received_diagnostic_tests;
 
 pub(crate) use crate::validators::received::{
-    build_type_error_with_code_value, describe_received_js, is_nullish, throw_received_type_error,
+    build_type_error_with_code_value, describe_received_js, is_nullish,
     type_error_with_registered_code,
 };
 pub use crate::validators::received::{
     describe_received, format_received_number, is_numeric, js_validate_event_listener,
     throw_error_with_code, throw_range_error_named, throw_range_error_with_code,
-    throw_type_error_with_code,
+    throw_received_type_error, throw_type_error_with_code,
 };
 
 pub use crate::validators::received::read_js_string_pub;
