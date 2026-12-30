@@ -1,0 +1,1 @@
+- Faster `perry dev` rebuilds of large programs: the passes over the finished program run on all cores.
