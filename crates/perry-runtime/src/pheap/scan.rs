@@ -318,10 +318,23 @@ pub(super) fn known_words(
     (named.split(',').filter(|word| !word.is_empty()))
         .map(|word| {
             let found = known.iter().find(|known| **known == word);
-            *found
-                .unwrap_or_else(|| fatal(&format!("{var}={word}: not one of {}", known.join("|"))))
+            *found.unwrap_or_else(|| unknown_word(var, word, known))
         })
         .collect()
+}
+
+/// Reached from the refill of an allocation, so from GC leaves: it formats
+/// nothing (`raw_stderr`).
+#[cold]
+#[inline(never)]
+fn unknown_word(var: &str, word: &str, known: &[&str]) -> ! {
+    use crate::raw_stderr::text;
+    text(&["[noroots] FATAL: ", var, "=", word, ": not one of "]);
+    for (i, known) in known.iter().enumerate() {
+        text(&[if i == 0 { "" } else { "|" }, known]);
+    }
+    text(&["\n"]);
+    std::process::abort();
 }
 // Cells seeded by a register word (read last: no stack word named them) and by a word of the upper half.
 #[thread_local]
@@ -543,7 +556,7 @@ pub fn set_sabotage(bits: u16) -> u16 {
 #[cold]
 #[inline(never)]
 pub fn fatal(what: &str) -> ! {
-    eprintln!("[noroots] FATAL: {what}");
+    crate::raw_stderr::text(&["[noroots] FATAL: ", what, "\n"]);
     std::process::abort();
 }
 
