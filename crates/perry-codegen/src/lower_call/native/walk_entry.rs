@@ -22,9 +22,9 @@ use crate::types::{DOUBLE, I32};
 /// also admits no own property beyond its elements.
 pub(super) fn lower(ctx: &mut FnCtx<'_>, value: &str, source: u32) -> (String, String) {
     use crate::types::{I1, I16, I64, PTR};
-    crate::expr::check_walk(ctx, value, Some(source));
-    let asks = crate::expr::walk_asks(&ctx.wpfacts, Some(source));
-    let writable = crate::expr::walk_facts(&ctx.wpfacts, Some(source)).to_string();
+    crate::expr::array_iteration::check_walk(ctx, value, Some(source));
+    let asks = crate::expr::array_iteration::walk_asks(&ctx.wpfacts, Some(source));
+    let writable = crate::expr::array_iteration::walk_facts(&ctx.wpfacts, Some(source)).to_string();
     let call = |ctx: &mut FnCtx<'_>| {
         let slot = ctx.func.alloca_entry(DOUBLE);
         let verdict = ctx.block().call(

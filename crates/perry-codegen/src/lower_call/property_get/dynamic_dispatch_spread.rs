@@ -153,12 +153,12 @@ fn admit(
     hit_idx: usize,
     miss_l: &str,
 ) -> (String, String, Option<String>) {
-    crate::expr::check_walk(ctx, src, source);
+    crate::expr::array_iteration::check_walk(ctx, src, source);
     let hit_l = ctx.block_label(hit_idx);
     if crate::expr::array_iteration_facts(&ctx.wpfacts) == 0
         && !crate::expr::typed_feedback_emission_enabled()
     {
-        let asks = crate::expr::walk_asks(&ctx.wpfacts, source);
+        let asks = crate::expr::array_iteration::walk_asks(&ctx.wpfacts, source);
         let (h, l, c) = crate::expr::emit_spread_stack_admission(ctx, src, asks, need, miss_l);
         ctx.block().br(&hit_l);
         ctx.current_block = hit_idx;

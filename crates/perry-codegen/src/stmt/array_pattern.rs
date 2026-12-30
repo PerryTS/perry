@@ -366,7 +366,7 @@ pub(super) fn try_lower(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) -> Result<Option<us
         pulls.filter_map(|(i, pull)| Some((i, pull, pull.read?)))
     };
     let positions: Vec<usize> = reads().map(|(i, ..)| i).collect();
-    let asks = crate::expr::walk_asks(&ctx.wpfacts, Some(p.source));
+    let asks = crate::expr::array_iteration::walk_asks(&ctx.wpfacts, Some(p.source));
     let proven = crate::expr::index_get::proven_array::in_floor_rep(ctx, &Expr::LocalGet(p.source))
         .filter(|_| !asks)
         .filter(|rep| rep.floor as usize >= p.pulls.len());

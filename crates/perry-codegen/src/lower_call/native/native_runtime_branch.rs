@@ -77,8 +77,8 @@
                 // the live head the proof resolves (bit 1); its loop consumes
                 // that bit instead of classifying the receiver again.
                 let counted = matches!(args.get(1), Some(Expr::Bool(true)));
-                crate::expr::check_walk(ctx, &values[0], Some(*source_id));
-                let writable = crate::expr::walk_facts(&ctx.wpfacts, Some(*source_id)).to_string();
+                crate::expr::array_iteration::check_walk(ctx, &values[0], Some(*source_id));
+                let writable = crate::expr::array_iteration::walk_facts(&ctx.wpfacts, Some(*source_id)).to_string();
                 let verdict = ctx.block().call(
                     I32,
                     if counted {
@@ -447,8 +447,8 @@
                         Some(Expr::LocalGet(id)) => Some(*id),
                         _ => None,
                     };
-                    crate::expr::check_walk(ctx, &source, local);
-                    let writable = crate::expr::walk_facts(&ctx.wpfacts, local).to_string();
+                    crate::expr::array_iteration::check_walk(ctx, &source, local);
+                    let writable = crate::expr::array_iteration::walk_facts(&ctx.wpfacts, local).to_string();
                     ctx.block().call(
                         I32,
                         "js_array_record_needs_iterator",
