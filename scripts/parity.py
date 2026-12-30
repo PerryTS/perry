@@ -90,8 +90,8 @@ EXT_ROUTED = re.compile(
     r"""(from|import|require\()\s*\(?["'](node:)?(http|https|http2|net|ws|zlib|events)["']""")
 WASM = re.compile(r"WebAssembly|\.wasm\b")
 # Port binding, process spawning and timer ordering can be corrupted by sharing
-# the machine, so an unexpected verdict on one of these cases counts only from a
-# run alone, after the pool drains.
+# the machine, so a case of these with an unexpected verdict runs again after the
+# pool drains, beside a few others at most.
 SERIAL_MODULES = (
     "http", "http2", "https", "net", "dgram", "tls", "cluster", "dns", "async_hooks",
     "child_process", "worker_threads", "inspector", "inspector-promises",
@@ -620,7 +620,8 @@ def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None,
                         work / "node", job=True)
         # A failed import-free globals script retries as CommonJS: the repo's
         # `"type": "module"` makes a plain `.ts` strict-mode ESM for both runtimes.
-        if (node_exit != 0 and cid.startswith("node-suite/globals/") and path.suffix == ".ts"
+        if (node_exit != 0 and not abnormal(node_exit)
+                and cid.startswith("node-suite/globals/") and path.suffix == ".ts"
                 and not re.search(r"^\s*(import|export)[\s{]", text, re.M)):
             source, compile_cmd = work / f"{path.stem}.cts", ["compile"]
             shutil.copy(path, source)

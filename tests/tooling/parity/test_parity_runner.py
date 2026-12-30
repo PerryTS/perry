@@ -323,6 +323,22 @@ class Verdicts(Repo):
         self.assertEqual(self.statuses(data), {"node-suite/globals/sloppy": "pass"})
         self.assertIn("sloppy.cts", [call.args[5].name for call in compiled.call_args_list])
 
+    def test_a_globals_script_on_which_node_runs_out_of_time_is_not_retried(self):
+        write(self.root / "tests/parity/node-suite/globals/plain.ts", "// node-out: ok\n// perry-out: ok\n")
+        sources, real = [], parity.run
+
+        def run(cmd, timeout, cwd, env, out_path, job=False):
+            if out_path.name != "node":
+                return real(cmd, timeout, cwd, env, out_path, job)
+            sources.append(Path(cmd[-1]).name)
+            write(out_path)
+            return 124 if len(sources) == 1 else 0
+
+        with mock.patch.object(parity, "run", run):
+            code, data = self.run_cli("--unpinned-oracle")
+        self.assertEqual((code, self.statuses(data), sources),
+                         (1, {"node-suite/globals/plain": "node_fail"}, ["plain.ts"]))
+
     def test_expected_output_replaces_node(self):
         write(self.root / "tests/fixtures/programs/test_x.ts", "// node-out: node\n// perry-out: perry\n// perry-exit: 2\n")
         write(self.root / "tests/parity/expected/test_x.txt", "perry\n")
