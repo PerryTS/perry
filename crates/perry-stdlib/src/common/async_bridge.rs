@@ -1070,7 +1070,7 @@ mod tests {
     }
 
     /// Run `run` from the async_hooks promiseResolve hook of the next promise
-    /// that settles, with evacuation forced on this thread.
+    /// that settles.
     fn arm_promise_resolve_hook(scope: &perry_runtime::gc::RuntimeHandleScope, run: fn()) {
         unsafe extern "C" {
             fn js_nm_install_async_hooks();
@@ -1102,25 +1102,33 @@ mod tests {
         perry_runtime::async_hooks::js_async_hook_enable(
             perry_runtime::value::js_nanbox_get_pointer(hook.get_nanbox_f64()),
         );
-        perry_runtime::gc::js_gc_force_evacuation_test_override(1);
-        perry_runtime::gc::js_gc_write_barriers_emitted(1);
         ON_FIRST_SETTLE.set(Some(run));
     }
 
-    fn collect_in_hook() {
-        perry_runtime::gc::gc_collect_minor();
+    fn force_moving_collections() {
+        perry_runtime::gc::js_gc_force_evacuation_test_override(1);
+        perry_runtime::gc::js_gc_write_barriers_emitted(1);
     }
 
-    /// Settling one result runs JS that can collect. The results still waiting
-    /// in the same pump must be roots at that point.
+    /// A waiting result follows its object through a moving collection, and is
+    /// still in the scanned queue while the pump settles an earlier one. No
+    /// collection runs inside a hook, so the hook looks at the queue instead.
     #[test]
     fn waiting_results_are_roots_while_an_earlier_one_settles() {
         if !in_hook_child("waiting_results_are_roots_while_an_earlier_one_settles") {
             return;
         }
+        static REST_QUEUED: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
         let _queues = own_pending_queues();
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
-        arm_promise_resolve_hook(&scope, collect_in_hook);
+        arm_promise_resolve_hook(&scope, || {
+            REST_QUEUED.store(
+                PENDING_RESOLUTIONS.lock().unwrap().len() == 2,
+                Ordering::Release,
+            );
+        });
+        force_moving_collections();
         let promises: Vec<_> = (0..3)
             .map(|_| scope.root_raw_mut_ptr(perry_runtime::js_promise_new_cross_thread()))
             .collect();
@@ -1136,12 +1144,18 @@ mod tests {
             );
         }
         let before = [address(1), address(2)];
+        perry_runtime::gc::gc_collect_minor();
+        let boxed = [address(1), address(2)]
+            .map(|ptr| perry_runtime::value::js_nanbox_pointer(ptr).to_bits());
+        assert!(
+            before[0] != address(1) && before[1] != address(2),
+            "the results must move, or this test proves nothing"
+        );
         assert_eq!(js_stdlib_process_pending(), 3);
         assert!(ON_FIRST_SETTLE.get().is_none(), "the hook must have run");
-        assert_ne!(
-            before,
-            [address(1), address(2)],
-            "the results must move, or this test proves nothing"
+        assert!(
+            REST_QUEUED.load(Ordering::Acquire),
+            "a waiting result must stay in the scanned queue while an earlier one settles"
         );
         let settled = |i: usize| promises[i].get_raw_mut_ptr::<perry_runtime::Promise>();
         assert_eq!(
@@ -1149,33 +1163,35 @@ mod tests {
                 perry_runtime::promise::js_promise_reason(settled(1)).to_bits(),
                 perry_runtime::promise::js_promise_value(settled(2)).to_bits(),
             ],
-            [address(1), address(2)]
-                .map(|ptr| perry_runtime::value::js_nanbox_pointer(ptr).to_bits()),
+            boxed,
             "a waiting result must follow its object"
         );
     }
 
-    /// The same for the promises of the deferred queue.
+    /// The converter of one deferred result can collect; the promises of the
+    /// rest of the batch must follow.
     #[test]
-    fn waiting_deferred_promises_are_roots_while_an_earlier_one_settles() {
-        if !in_hook_child("waiting_deferred_promises_are_roots_while_an_earlier_one_settles") {
+    fn waiting_deferred_promises_are_roots_while_an_earlier_one_converts() {
+        if !in_hook_child("waiting_deferred_promises_are_roots_while_an_earlier_one_converts") {
             return;
         }
         let _queues = own_pending_queues();
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
-        // Unpinned and allocated before the hook, so the second one can move.
+        force_moving_collections();
+        // Unpinned, so that it can move.
         let second = scope.root_raw_mut_ptr(perry_runtime::js_promise_new());
-        arm_promise_resolve_hook(&scope, collect_in_hook);
         let first = scope.root_raw_mut_ptr(perry_runtime::js_promise_new_cross_thread());
         let address =
             |promise: &perry_runtime::gc::RuntimeHandle<'_>| -> *mut perry_runtime::Promise {
                 promise.get_raw_mut_ptr()
             };
-        queue_deferred_resolution(address(&first) as usize, true, || 1.0f64.to_bits());
+        queue_deferred_resolution(address(&first) as usize, true, || {
+            perry_runtime::gc::gc_collect_minor();
+            1.0f64.to_bits()
+        });
         queue_deferred_resolution(address(&second) as usize, true, || 2.0f64.to_bits());
         let before = address(&second);
         assert_eq!(js_stdlib_process_pending(), 2);
-        assert!(ON_FIRST_SETTLE.get().is_none(), "the hook must have run");
         assert_ne!(before, address(&second), "the promise must move");
         assert_eq!(
             perry_runtime::promise::js_promise_value(address(&second)),

@@ -832,9 +832,29 @@ fn retained_source_ranges_preserve_registrations_and_ownership() {
 }
 
 /// The raw cutoff is on a function's own source length: 512 bytes stay raw,
-/// 513 go to the frames.
+/// 513 go to the frames, and in a debug build (a process of its own: the level
+/// is read from the environment) nothing does.
 #[test]
 fn retained_source_raw_cutoff_is_the_functions_own_length() {
+    const CHILD: &str = "PERRY_TEST_DEBUG_SOURCE_CHILD";
+    let debug = std::env::var_os(CHILD).is_some();
+    if !debug {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "retained_source_raw_cutoff_is_the_functions_own_length",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("PERRY_LL_OPT_LEVEL", "0")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && text.contains("1 passed"),
+            "{text}{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+    }
     let pad = |n: usize| format!("function f() {{ /*{}*/ }}", "x".repeat(n - 21));
     let (short, long) = (
         pad(perry_abi::RETAINED_SOURCE_RAW_MAX_BYTES),
@@ -871,10 +891,15 @@ fn retained_source_raw_cutoff_is_the_functions_own_length() {
         raw.contains(".perry.retained_source$") && raw.contains("i32 512, i16"),
         "{raw}"
     );
+    let pool = match debug {
+        true => ".perry.retained_source$",
+        false => ".perry.retained_source.deflate$",
+    };
     assert!(
-        framed.contains(".perry.retained_source.deflate$") && framed.contains("i32 513, i16"),
+        framed.contains(pool) && framed.contains("i32 513, i16"),
         "{framed}"
     );
+    assert_eq!(emitted.contains(".retained_source.deflate"), !debug);
 }
 
 /// #10574 Part 2: `--function-source=header` must drop the body and keep the

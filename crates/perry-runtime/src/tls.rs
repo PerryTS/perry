@@ -867,22 +867,22 @@ pub unsafe extern "C" fn js_tls_with_default_ca(
     unsafe { take(context, pem.as_ptr(), pem.len()) }
 }
 
+/// `%j` of an error message. A program without JSON has no serializer for objects.
+fn json_text(value: f64) -> String {
+    match crate::feature_hooks::JSON_FORMAT_ARG.get() {
+        Some(format) => unsafe { format(value) },
+        None => crate::builtins::format_primitive_json(value),
+    }
+}
+
 fn validate_protocol_version(value: f64, field: &str) {
     let js = JSValue::from_bits(value.to_bits());
     if js.is_undefined() || js.is_null() {
         return;
     }
-    let Some(version) = strict_string(value) else {
-        let message = format!(
-            "The \"options.{}\" property must be of type string. Received {}",
-            field,
-            crate::fs::validate::describe_received(value)
-        );
-        crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
-    };
     if !matches!(
-        version.as_str(),
-        "TLSv1" | "TLSv1.1" | "TLSv1.2" | "TLSv1.3"
+        strict_string(value).as_deref(),
+        Some("TLSv1" | "TLSv1.1" | "TLSv1.2" | "TLSv1.3")
     ) {
         let kind = if field == "minVersion" {
             "minimum"
@@ -890,8 +890,8 @@ fn validate_protocol_version(value: f64, field: &str) {
             "maximum"
         };
         let message = format!(
-            "\"{}\" is not a valid {} TLS protocol version",
-            version, kind
+            "{} is not a valid {kind} TLS protocol version",
+            json_text(value)
         );
         crate::fs::validate::throw_type_error_with_code(
             &message,
@@ -1154,12 +1154,31 @@ pub(crate) fn attach_secure_context_constructor_prototype(constructor_value: f64
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn js_tls_create_secure_context(options: f64) -> f64 {
-    js_tls_secure_context_new(options)
+pub extern "C" fn js_tls_secure_context_new(
+    secure_protocol: f64,
+    secure_options: f64,
+    min_version: f64,
+    max_version: f64,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let arguments = [
+        ("secureProtocol", secure_protocol),
+        ("secureOptions", secure_options),
+        ("minVersion", min_version),
+        ("maxVersion", max_version),
+    ]
+    .map(|(name, value)| (name, scope.root_nanbox_f64(value)));
+    let options = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
+    for (name, value) in &arguments {
+        unsafe { set_rooted_object_field(&options, name, value.get_nanbox_f64()) };
+    }
+    js_tls_create_secure_context(
+        options.with_mut_ptr(|options: *mut ObjectHeader| ptr_value(options)),
+    )
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn js_tls_secure_context_new(options: f64) -> f64 {
+pub extern "C" fn js_tls_create_secure_context(options: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(context_options::read_secure_context_options(options));
     let constructor =
@@ -1672,7 +1691,8 @@ static KEEP_JS_TLS_SET_DEFAULT_CA_CERTIFICATES: extern "C" fn(f64) -> f64 =
 static KEEP_JS_TLS_CREATE_SECURE_CONTEXT: extern "C" fn(f64) -> f64 = js_tls_create_secure_context;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
-static KEEP_JS_TLS_SECURE_CONTEXT_NEW: extern "C" fn(f64) -> f64 = js_tls_secure_context_new;
+static KEEP_JS_TLS_SECURE_CONTEXT_NEW: extern "C" fn(f64, f64, f64, f64) -> f64 =
+    js_tls_secure_context_new;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_JS_TLS_CHECK_SERVER_IDENTITY: extern "C" fn(f64, f64) -> f64 =

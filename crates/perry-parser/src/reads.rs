@@ -39,6 +39,8 @@ pub enum Ask {
     Bytes,
     /// The names in a directory, in the order the system lists them.
     Listing,
+    /// Does a name in the directory begin with the last part of the path?
+    NameStart,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -666,6 +668,9 @@ pub trait AskPath {
     /// The path without links, where that is another path. None as well for a
     /// file that is not there (yet).
     fn ask_other_name(&self) -> Option<PathBuf>;
+    /// Does the directory have a name that begins with the last part of this
+    /// path? Unlike a listing, other names do not change the answer.
+    fn ask_name_start(&self) -> bool;
 }
 
 impl AskPath for Path {
@@ -705,6 +710,27 @@ impl AskPath for Path {
         note(Ask::OtherName, self, || answer);
         other
     }
+
+    fn ask_name_start(&self) -> bool {
+        let begins = name_begins(self);
+        note(Ask::NameStart, self, || Answer::Is(begins));
+        begins
+    }
+}
+
+fn name_begins(path: &Path) -> bool {
+    let (Some(directory), Some(start)) = (path.parent(), path.file_name()) else {
+        return false;
+    };
+    std::fs::read_dir(directory).is_ok_and(|mut entries| {
+        entries.any(|entry| {
+            entry.is_ok_and(|entry| {
+                let name = entry.file_name();
+                name.as_encoded_bytes()
+                    .starts_with(start.as_encoded_bytes())
+            })
+        })
+    })
 }
 
 pub fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
@@ -797,6 +823,7 @@ impl FileRead {
             Ask::Listing => std::fs::read_dir(path).map_or(Answer::Failed, |entries| {
                 listing(&entries.collect::<Vec<_>>())
             }),
+            Ask::NameStart => Answer::Is(name_begins(path)),
         }
     }
 }
@@ -932,6 +959,24 @@ mod tests {
         std::fs::write(&file, "1").unwrap();
         std::fs::write(dir.join("b.ts"), "").unwrap();
         assert_eq!(agree(), [true, false, false, false]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn other_names_do_not_change_whether_one_begins_so() {
+        let dir = scratch("name-start");
+        let ((), log) = capture(|| {
+            assert!(!dir.join("card").ask_name_start());
+            assert!(!dir.join("gone/card").ask_name_start());
+        });
+        let [here, gone] = files(&log).try_into().unwrap();
+        std::fs::create_dir(dir.join(".cache")).unwrap();
+        std::fs::create_dir(dir.join("car")).unwrap();
+        std::fs::create_dir(dir.join("gone")).unwrap();
+        assert!(here.holds() && gone.holds());
+        std::fs::create_dir(dir.join("cardinal")).unwrap();
+        std::fs::create_dir(dir.join("gone/card")).unwrap();
+        assert!(!here.holds() && !gone.holds());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

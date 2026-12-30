@@ -16,6 +16,7 @@ mod dh_groups;
 mod dh_math;
 mod dh_params;
 mod dh_stateless;
+mod digest_kind;
 pub(crate) mod ec_sign;
 mod ecdh;
 mod ecdh_curve;

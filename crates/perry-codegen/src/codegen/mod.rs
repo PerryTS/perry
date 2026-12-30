@@ -166,8 +166,10 @@ mod method;
 mod method_registry;
 mod method_trampolines;
 mod module_globals_emit;
-pub(crate) use module_globals_emit::module_global_runtime_type;
 pub use module_globals_emit::thread_refused_variables;
+pub(crate) use module_globals_emit::{
+    module_bindings, module_global_runtime_type, slot_declarations,
+};
 pub(crate) mod namespace_value_getters;
 mod native_browser_entry;
 mod native_class_image;
