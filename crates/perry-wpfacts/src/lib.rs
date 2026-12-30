@@ -757,6 +757,8 @@ fn generate<'a>(
     };
     g.m.eq_presence_sabotage = cfg.sabotage.as_deref() == Some("eqpresence");
     g.m.absent_key_sabotage = cfg.sabotage.as_deref() == Some("absentkey");
+    g.m.escrows_sabotage = cfg.sabotage.as_deref() == Some("escrows");
+    g.m.escrow_top_sabotage = cfg.sabotage.as_deref() == Some("escrowtop");
     g.m.prim_eq_sabotage = cfg.sabotage.as_deref() == Some("primeq");
     g.m.prim_eq_sym_sabotage = cfg.sabotage.as_deref() == Some("primeqsym");
     g.m.switch_total_sabotage = cfg.sabotage.as_deref() == Some("switchtotal");
