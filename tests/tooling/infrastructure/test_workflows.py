@@ -195,7 +195,9 @@ done
               esac
             }
         """
-        for fast, verified in ((220, 220), (20, 220), (220, 20), (None, 220), (220, None)):
+        for fast, verified in (
+                (220, 220), (20, 220), (220, 20), (221, 220), (220, 221), (None, 220), (220, None)
+        ):
             with self.subTest(fast=fast, verified=verified):
                 result = subprocess.run(
                     ["bash", "-c", stub + checks, "bash",
