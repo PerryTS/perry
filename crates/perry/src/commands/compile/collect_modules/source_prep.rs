@@ -131,6 +131,7 @@ pub(super) fn route(canonical: &Path, inputs: &RouteInputs) -> Route {
 
 /// The settings source preparation reads. All are fixed before the walk.
 pub(super) struct PrepInputs<'a> {
+    pub(super) project_root: &'a Path,
     pub(super) target: Option<&'a str>,
     pub(super) compile_packages: &'a HashSet<String>,
     pub(super) package_wildcard: Option<&'a PackageWildcard>,
@@ -148,6 +149,7 @@ pub(super) struct PrepInputs<'a> {
 impl<'a> PrepInputs<'a> {
     pub(super) fn of(config: &WalkConfig<'a>, target: Option<&'a str>) -> Self {
         Self {
+            project_root: config.project_root,
             target,
             compile_packages: config.compile_packages,
             package_wildcard: config.package_wildcard,
@@ -169,6 +171,7 @@ impl<'a> PrepInputs<'a> {
 /// (never with `--bunfs-root`), taken when the walk starts.
 #[derive(PartialEq)]
 struct PrepConfig {
+    project_root: PathBuf,
     target: Option<String>,
     compile_packages: HashSet<String>,
     package_wildcard: Option<PackageWildcard>,
@@ -187,6 +190,7 @@ impl PrepConfig {
             return None;
         }
         Some(Self {
+            project_root: ctx.project_root.clone(),
             target: target.map(str::to_string),
             compile_packages: ctx.compile_packages.clone(),
             package_wildcard: ctx.package_wildcard.clone(),
@@ -204,7 +208,8 @@ impl PrepConfig {
     /// change only the modules they name, and the closed-world bit, which
     /// changes only the CommonJS-wrapped modules.
     fn same_except_demand(&self, other: &Self) -> bool {
-        self.target == other.target
+        self.project_root == other.project_root
+            && self.target == other.target
             && self.compile_packages == other.compile_packages
             && self.package_wildcard == other.package_wildcard
             && self.watcher_original == other.watcher_original
@@ -216,6 +221,7 @@ impl PrepConfig {
 
     fn inputs(&self) -> PrepInputs<'_> {
         PrepInputs {
+            project_root: &self.project_root,
             target: self.target.as_deref(),
             compile_packages: &self.compile_packages,
             package_wildcard: self.package_wildcard.as_ref(),
@@ -376,6 +382,8 @@ pub(super) fn prepare_from_raw(
                     listed: inputs.compile_packages,
                     wildcard: inputs.package_wildcard,
                     watcher_original: inputs.watcher_original,
+                    project_root: Some(inputs.project_root),
+                    bunfs_root: inputs.bunfs_root,
                 }),
                 native_addon_paths: Some(inputs.native_addon_paths),
                 demanded_exports: inputs.cjs_demanded_exports.get(canonical),
