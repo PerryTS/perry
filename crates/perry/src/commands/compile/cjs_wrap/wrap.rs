@@ -82,7 +82,7 @@ fn resolved_native_addon(
 /// is the addon itself. The import of the package stays in the wrapper: it is
 /// what makes the collector check the approval and ship the file.
 fn required_package_addon(specifier: &str, source_path: &Path) -> Option<PathBuf> {
-    if is_watcher_facade(specifier)
+    if is_watcher_facade(specifier, None)
         || perry_hir::is_node_builtin_module(specifier.strip_prefix("node:").unwrap_or(specifier))
         || perry_hir::is_bare_prefix_only_builtin(specifier)
         || super::super::resolve::is_relative_specifier(specifier)
@@ -114,7 +114,7 @@ fn resolve_compiled_require_target(
     {
         return Some(target);
     }
-    if is_watcher_facade(specifier)
+    if is_watcher_facade(specifier, compile_packages)
         || perry_hir::is_node_builtin_module(specifier.strip_prefix("node:").unwrap_or(specifier))
         || perry_hir::is_bare_prefix_only_builtin(specifier)
     {
@@ -1026,7 +1026,7 @@ fn wrap_form(
             // These registered facade entry points stay native even under an
             // explicit compilePackages opt-in. Resolving them to watcher.node
             // creates a compiled-module import whose body is intentionally absent.
-            let watcher_facade = is_watcher_facade(spec);
+            let watcher_facade = is_watcher_facade(spec, compile_packages);
             let resolved_require_path = if !watcher_facade
                 && import_spec == spec
                 && !spec.starts_with("./")
@@ -1441,7 +1441,9 @@ fn wrap_form(
             // identity is the package id, as for their import above: resolving
             // them to watcher.node names a module whose body is intentionally
             // absent (#11252).
-            let resolved = if builtin_requires.contains(spec) || is_watcher_facade(spec) {
+            let resolved = if builtin_requires.contains(spec)
+                || is_watcher_facade(spec, compile_packages)
+            {
                 Some(spec.clone())
             } else {
                 resolved_native_addon(source_path, spec, native_addon_paths)
