@@ -198,24 +198,19 @@ fn private_evaluation_field_get(
 ) -> Option<f64> {
     let (class_id, name) = unsafe { private_value_request(key) }?;
     let receiver = private_member_receiver(obj);
-    if private_static_receiver_is_constructor(receiver) {
-        // Static fields use explicit PrivateGet, never a property string.
-        return None;
-    }
-    if !private_template_may_be_evaluated(class_id) {
-        let receiver = private_member_receiver(obj);
+    let on_constructor = private_static_receiver_is_constructor(receiver);
+    if !on_constructor && !private_template_may_be_evaluated(class_id) {
         let name = intern_private_name(name.as_bytes()).unwrap();
         return private_storage_key_by_id(class_id, PRIVATE_TEMPLATE_EVALUATION_ID, name)
             .get_cached(receiver);
     }
-    let owner = take_private_field_owner(class_id, name, false);
-    let _owner = PrivateHintBrandScope::new(owner);
-    let receiver = private_member_receiver(obj);
-    if super::super::class_registry::is_class_object_value(receiver)
-        || super::super::native_module::class_ref_id(receiver).is_some()
-    {
+    let hint = take_private_field_hint(class_id, name, false);
+    if on_constructor && hint.is_none() {
+        // Static fields use explicit PrivateGet, never a property string.
         return None;
     }
+    let owner = hint.and_then(|hint| hint.brand_owner);
+    let _owner = PrivateHintBrandScope::new(owner);
     let name = intern_private_name(name.as_bytes()).unwrap();
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
@@ -274,24 +269,19 @@ fn private_evaluation_field_set(
         return false;
     };
     let receiver = private_member_receiver(obj);
-    if private_static_receiver_is_constructor(receiver) {
-        // Static fields use explicit PrivateSet, never a property string.
-        return false;
-    }
-    if !private_template_may_be_evaluated(class_id) {
-        let receiver = private_member_receiver(obj);
+    let on_constructor = private_static_receiver_is_constructor(receiver);
+    if !on_constructor && !private_template_may_be_evaluated(class_id) {
         let name = intern_private_name(name.as_bytes()).unwrap();
         return private_storage_key_by_id(class_id, PRIVATE_TEMPLATE_EVALUATION_ID, name)
             .set_cached(receiver, value);
     }
-    let owner = take_private_field_owner(class_id, name, true);
-    let _owner = PrivateHintBrandScope::new(owner);
-    let receiver = private_member_receiver(obj);
-    if super::super::class_registry::is_class_object_value(receiver)
-        || super::super::native_module::class_ref_id(receiver).is_some()
-    {
+    let hint = take_private_field_hint(class_id, name, true);
+    if on_constructor && hint.is_none() {
+        // Static fields use explicit PrivateSet, never a property string.
         return false;
     }
+    let owner = hint.and_then(|hint| hint.brand_owner);
+    let _owner = PrivateHintBrandScope::new(owner);
     let name = intern_private_name(name.as_bytes()).unwrap();
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
@@ -353,7 +343,12 @@ fn private_access_owner_of_receiver(brand_owner: f64, class_id: u32) -> Option<u
     private_evaluation_brand(owner, class_id)
 }
 
-fn take_private_field_owner(class_id: u32, name: &str, is_write: bool) -> Option<u64> {
+/// The hint that the guard of this instance field access left.
+fn take_private_field_hint(
+    class_id: u32,
+    name: &str,
+    is_write: bool,
+) -> Option<PrivateMemberAccessHint> {
     PRIVATE_MEMBER_ACCESS_HINTS.with(|hints| {
         let mut hints = hints.borrow_mut();
         let index = hints.iter().rposition(|hint| {
@@ -363,7 +358,7 @@ fn take_private_field_owner(class_id: u32, name: &str, is_write: bool) -> Option
                 && !hint.is_static
                 && hint.is_write == is_write
         })?;
-        hints.remove(index).brand_owner
+        Some(hints.remove(index))
     })
 }
 
