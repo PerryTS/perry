@@ -149,18 +149,15 @@ fn global_backed_roots_survive_evacuation_when_rematerialized() {
         remat_reads.join("\n")
     );
 
-    let forced: &[(&str, &str)] = &[
-        ("PERRY_GC_FORCE_EVACUATE", "1"),
-        ("PERRY_GC_VERIFY_EVACUATION", "1"),
-        ("PERRY_GC_DIAG", "1"),
-    ];
+    let mut forced = vec![("PERRY_GC_FORCE_EVACUATE", "1")];
+    forced.extend(gc_verify::RUN_ENV);
     type Arm<'a> = (String, Vec<(&'a str, &'a str)>, bool);
     let mut arms: Vec<Arm<'_>> = vec![
         ("default".into(), vec![], false),
-        ("forced-evacuation".into(), forced.to_vec(), true),
+        ("forced-evacuation".into(), forced.clone(), true),
     ];
     for mb in ["1", "2", "4"] {
-        let mut env = forced.to_vec();
+        let mut env = forced.clone();
         env.push(("PERRY_GC_SCAVENGE_NURSERY_MB", mb));
         arms.push((format!("forced-evacuation nursery={mb}MB"), env, true));
     }
@@ -191,6 +188,7 @@ fn global_backed_roots_survive_evacuation_when_rematerialized() {
              a stale address"
         );
         if *must_move {
+            gc_verify::assert_verified(&stderr, label);
             let moved = copy_minor_relocated_objects(&stderr);
             assert!(
                 moved > 0,

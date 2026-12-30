@@ -3,3 +3,6 @@
 - A loop over `a.length` that reads `a[k - 1]` uses the fast copy for arrays of numbers again.
 - A component's UDP stream with a peer sends its datagrams on macOS.
 - A `URLSearchParams` method called without its receiver throws an error with the code `ERR_INVALID_THIS`.
+- A WASI program can send UDP datagrams above 9 KB on macOS.
+- `emitter.getMaxListeners()` returns a value of any type that the program stored in `_maxListeners`; a `typeof` of it answered `"number"`.
+- `values[i] >>> 0` in a loop over an array of unsigned integers reads the element as an integer again.
