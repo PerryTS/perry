@@ -130,10 +130,10 @@ pub(super) unsafe fn construct(
             return Some(crate::builtins::js_boxed_boolean_new(value));
         }
         BuiltinConstructorIdentity::Number => {
+            // Converted here: `js_boxed_number_new` reads `undefined` as no argument.
             let value = args
                 .first()
-                .copied()
-                .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
+                .map_or(0.0, |&value| crate::builtins::js_number_from_value(value));
             return Some(crate::builtins::js_boxed_number_new(value));
         }
         BuiltinConstructorIdentity::String => {

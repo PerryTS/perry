@@ -200,11 +200,7 @@ extern "C" fn number_call(
     assert!(!args.is_null());
     let value = unsafe { *args };
     if !crate::gc::host_active() {
-        return if value.to_bits() == crate::value::TAG_UNDEFINED {
-            0.0
-        } else {
-            crate::builtins::js_number_coerce(value)
-        };
+        return crate::builtins::js_number_from_value(value);
     }
     to_number(value, true)
 }
