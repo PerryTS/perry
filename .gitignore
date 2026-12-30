@@ -267,6 +267,14 @@ tests/fixtures/programs/issue_652/node_modules/*
 tests/fixtures/programs/joi_url_v8_global/node_modules/*
 !tests/fixtures/programs/joi_url_v8_global/node_modules/url-init-pkg/
 !tests/fixtures/programs/joi_url_v8_global/node_modules/url-init-pkg/**
+!tests/parity/language/module/fixtures/require_back/node_modules/
+tests/parity/language/module/fixtures/require_back/node_modules/*
+!tests/parity/language/module/fixtures/require_back/node_modules/require-back-a/
+!tests/parity/language/module/fixtures/require_back/node_modules/require-back-a/**
+!tests/parity/language/module/fixtures/require_back/node_modules/require-back-b/
+!tests/parity/language/module/fixtures/require_back/node_modules/require-back-b/**
+!tests/parity/language/module/fixtures/require_back/node_modules/require-back-load/
+!tests/parity/language/module/fixtures/require_back/node_modules/require-back-load/**
 !tests/parity/node-suite/module/node_modules/
 tests/parity/node-suite/module/node_modules/*
 !tests/parity/node-suite/module/node_modules/parity-conditions/

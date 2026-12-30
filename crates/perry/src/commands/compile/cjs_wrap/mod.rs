@@ -50,6 +50,7 @@ pub(super) mod family_syntax;
 mod flat;
 mod hoist_classes;
 mod package_patches;
+mod require_edges;
 pub(super) mod required_esm;
 pub(super) mod run_once_syntax;
 mod strictness;
