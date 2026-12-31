@@ -1337,6 +1337,7 @@ unsafe fn compact_map_entries(map: *mut MapHeader) {
         out += 1;
     }
     debug_assert_eq!(out as u32, (*map).size);
+    crate::gc::clear_vacated_slots(entries.add(out * 2) as *mut u64, (used - out) * 2);
     (*map).used = out as u32;
     (*map).first_live = 0;
     (*(*map).store).used = (*map).used as usize;
@@ -2642,6 +2643,7 @@ pub extern "C" fn js_map_clear(map: *mut MapHeader) {
             // visited), so record it as a squeeze of the whole extent.
             // GCCONC slice 3 (SATB): the whole extent leaves the map.
             crate::gc::satb_log_range(entries_ptr_mut(map) as *const u64, used as usize * 2);
+            crate::gc::clear_vacated_slots(entries_ptr_mut(map) as *mut u64, used as usize * 2);
             (*map).used = 0;
             (*map).first_live = 0;
             (*(*map).store).used = (*map).used as usize;

@@ -124,6 +124,21 @@ pub(crate) unsafe fn satb_log_range(slots: *const u64, n: usize) {
     }
 }
 
+/// `n` slots a container keeps as room after their values left it (moved down or
+/// dropped; [`satb_log_range`] has logged them). The concurrent marker reads a cell to its
+/// end, not to the container's length: a word left there would keep a dead cell for as long
+/// as the container lives.
+///
+/// # Safety
+/// `slots..slots + n` are writable, aligned heap slots of one cell.
+#[inline]
+pub(crate) unsafe fn clear_vacated_slots(slots: *mut u64, n: usize) {
+    for i in 0..n {
+        // GC_STORE_AUDIT(NON_POINTER): `undefined` names no cell.
+        slots.add(i).write(crate::value::TAG_UNDEFINED);
+    }
+}
+
 #[cold]
 #[inline(never)]
 unsafe fn satb_log_slot(slot: *const u64) {
