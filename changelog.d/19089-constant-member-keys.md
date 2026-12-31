@@ -1,0 +1,1 @@
+A class method or accessor keyed by a constant string of the same statement list (`const TypeId = "~lib/Thing"; class Thing { get [TypeId]() {...} }`) is compiled as the one that string names. An accessor under such a key no longer makes every `this.x` of the class a lookup by name. (#14975)
