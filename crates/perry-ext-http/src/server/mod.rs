@@ -76,6 +76,7 @@ mod response_fast;
 pub(crate) mod response_lean;
 mod response_methods;
 pub(crate) mod response_payload;
+pub(crate) mod server_emitter;
 mod turnloop_h2;
 mod turnloop_route;
 mod turnloop_serve;
@@ -201,6 +202,7 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
         visitor.visit_i64_slot(&mut server.bun_error_handler);
         for listener in server.listeners.values_mut().flatten() {
             visitor.visit_i64_slot(&mut listener.callback);
+            visitor.visit_i64_slot(&mut listener.raw);
         }
         // #4903 — listen callbacks queued for the deferred `'listening'`
         // emit; a GC between `listen()` and the pump tick must not sweep
@@ -385,8 +387,7 @@ mod tests {
 
     fn young_gc_value() -> f64 {
         f64::from_bits(
-            crate::server::types::POINTER_TAG
-                | (young_gc_root() as u64 & crate::server::types::PTR_MASK),
+            crate::POINTER_TAG | (young_gc_root() as u64 & crate::server::types::PTR_MASK),
         )
     }
 
@@ -535,7 +536,7 @@ mod tests {
         assert_eq!(take(&mut server), [1, 2, 1]);
         assert_eq!(take(&mut server), [2, 1]);
         server.add_listener("x", 1, true, false);
-        assert!(server.remove_listener("x", 1));
+        assert!(server.remove_listener("x", 1).is_some());
         take(&mut server);
         assert_eq!(server.callbacks("x"), [2, 1], "`off` left the one-shot one");
     }
@@ -651,6 +652,8 @@ mod tests {
         let http_close_callback = young_gc_root();
         let mut http = http_server(http_handler, "request", http_listener);
         http.add_listener("connection", http_once_listener, true, false);
+        let http_raw_listener = young_gc_root();
+        http.listeners.get_mut("connection").unwrap()[0].raw = http_raw_listener;
         http_server::register_listen_callback(&mut http, http_listen_callback);
         http_server::deferred_events::register_close_callback(&mut http, http_close_callback);
         let http_handle = register_handle(http);
@@ -717,6 +720,7 @@ mod tests {
             assert_kept(http_handler, http.handler);
             assert_kept(http_listener, http.callbacks("request")[0]);
             assert_kept(http_once_listener, http.callbacks("connection")[0]);
+            assert_kept(http_raw_listener, http.listeners["connection"][0].raw);
             assert_kept(http_listen_callback, http.deferred_listen_cbs[0]);
             assert_kept(http_close_callback, http.deferred_close_cbs[0]);
 

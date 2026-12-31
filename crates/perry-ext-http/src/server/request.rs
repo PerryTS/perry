@@ -1075,6 +1075,19 @@ pub(crate) fn once_target(listener: i64) -> Option<i64> {
     }
 }
 
+/// `listener` as `rawListeners()` shows it: a [`create_im_once_wrapper`] has the
+/// callback of the program as its `listener`.
+pub(crate) fn raw_listener(listener: i64) -> f64 {
+    let Some(target) = once_target(listener) else {
+        return handle_to_pointer_f64(listener);
+    };
+    let scope = perry_ffi::TransientRootScope::enter();
+    let listener = scope.root_nanbox(handle_to_pointer_f64(listener));
+    // SAFETY: both are live closures.
+    unsafe { perry_ffi::runtime_set(listener.get(), b"listener", handle_to_pointer_f64(target)) };
+    listener.get()
+}
+
 /// `IncomingMessage#once` for both server requests and client responses.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_im_once(
@@ -1150,14 +1163,12 @@ pub(crate) fn create_im_once_wrapper(handle: i64, event: &str, callback: i64) ->
 pub(crate) const STREAM_TIMEOUT: &str = "stream timeout";
 
 static IM_ONCE_WRAPPER_INFO: perry_ffi::JsFunctionInfo =
-    perry_ffi::JsFunctionInfo::of(im_once_wrapper as perry_ffi::JsBody3);
+    perry_ffi::JsFunctionInfo::of(im_once_wrapper as perry_ffi::JsBody1).with_rest(0);
 
 extern "C" fn im_once_wrapper(
     closure: *const RawClosureHeader,
     this: perry_ffi::JsThis,
-    arg0: f64,
-    arg1: f64,
-    arg2: f64,
+    rest: f64,
 ) -> f64 {
     let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
     unsafe {
@@ -1171,12 +1182,12 @@ extern "C" fn im_once_wrapper(
         let scope = perry_ffi::TransientRootScope::enter();
         let callback = scope.root_addr(callback);
         let this = scope.root_nanbox(this.as_f64());
-        let args = [arg0, arg1, arg2].map(|arg| scope.root_nanbox(arg));
+        let rest = scope.root_nanbox(rest);
         let removed = remove_listener(handle, &event, wrapper)
-            || crate::server::http2_server::emitter::remove(handle, &event, wrapper);
+            || crate::server::http2_server::emitter::remove(handle, &event, wrapper)
+            || crate::server::server_emitter::remove_raw(handle, &event, wrapper);
         let callback = callback.get();
         let this = perry_ffi::JsThis::from_f64(this.get());
-        let [arg0, arg1, arg2] = args.map(|arg| arg.get());
         if !removed || callback == 0 {
             return undefined;
         }
@@ -1184,15 +1195,12 @@ extern "C" fn im_once_wrapper(
         if callback.is_null() {
             return undefined;
         }
-        match event.as_str() {
-            "end" | "close" | "drain" | "finish" | "timeout" | STREAM_TIMEOUT => {
-                callback.call0(this)
-            }
-            "response" | "headers" | "trailers" | "goaway" => {
-                callback.call3(this, arg0, arg1, arg2)
-            }
-            _ => callback.call1(this, arg0),
-        }
+        let array = JsValue::from_bits(rest.get().to_bits()).as_pointer::<perry_ffi::ArrayHeader>();
+        let count = if array.is_null() { 0 } else { (*array).length };
+        let args: Vec<f64> = (0..count)
+            .map(|index| f64::from_bits(perry_ffi::js_array_get(array, index).bits()))
+            .collect();
+        callback.call_slice(this, &args)
     }
 }
 
