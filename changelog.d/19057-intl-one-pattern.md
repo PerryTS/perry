@@ -1,0 +1,3 @@
+- `Intl.DateTimeFormat`: `format`, `formatToParts`, ranges, `toLocaleString` and Temporal values write one pattern, the one of the language. Months are named in the language when no day is asked for, `es` writes `0:00`, and `formatToParts` has no comma that `format` does not have.
+- `Intl.NumberFormat` keeps all digits of a BigInt or a decimal string also in a price, a percent and scientific notation, and writes the currency code where the region has no symbol (`de-CH` and EUR).
+- A write to `process.env.TZ` acts when it runs, also after dates were written, and not before the first statement.
