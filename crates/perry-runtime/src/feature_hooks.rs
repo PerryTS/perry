@@ -304,12 +304,11 @@ pub(crate) static NODE_TEST_ROOT_SCANNER: Hook<crate::gc::MutableRootScanner> = 
 
 /// Node-API addon hosting (#8523): `process.dlopen`, `require` of an
 /// allowlisted `.node` addon, and the addon environment's pump, roots and
-/// shutdown. perry installs it for a program with an approved native addon.
+/// shutdown. perry installs it for a program with an approved native addon, and
+/// what the addon reaches besides (BigInt, the stdio streams) on its own.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_node_api_host() {
-    js_runtime_install_bigint();
     js_runtime_install_turnloop();
-    js_runtime_install_process_stdio();
     perry_install_once!({
         crate::node_api_host::install();
     });

@@ -1514,7 +1514,7 @@ impl CompilationContext {
     }
 
     /// The Node-API symbols the host links and exports: what its addons
-    /// import. An open addon can look any export up at run time (`dlsym`, a
+    /// name. An open addon can look any export up at run time (`dlsym`, a
     /// library of its own), so with one the host exports its whole inventory.
     pub fn node_api_host_exports(&self) -> Vec<&'static str> {
         let open = self.native_addons_reach(perry_runtime_manifest::NodeApiReach::World);
@@ -1527,6 +1527,16 @@ impl CompilationContext {
                             .values()
                             .any(|addon| addon.node_api_imports.contains(*symbol)))
             })
+            .collect()
+    }
+
+    /// The rest of the inventory. On Windows the host exports these names as a
+    /// function that ends the program with a message: an addon can still ask
+    /// for one by a name that it builds at run time.
+    pub fn node_api_host_refusals(&self) -> Vec<&'static str> {
+        let exports = self.node_api_host_exports();
+        perry_runtime_manifest::node_api_host_symbols()
+            .filter(|symbol| !self.native_addons.is_empty() && !exports.contains(symbol))
             .collect()
     }
 
@@ -1804,7 +1814,8 @@ pub struct NativeAddonModule {
     /// marks of its Node-API imports (`node_api_host_symbols.txt`).
     /// `NodeApiReach::World` makes it open, a dynamic-code site.
     pub reach: BTreeSet<perry_runtime_manifest::NodeApiReach>,
-    /// The Node-API symbols the addon imports (`napi_*`, `node_api_*`).
+    /// The Node-API symbols the addon imports, or names in its text where it
+    /// can look them up (`napi_*`, `node_api_*`).
     pub node_api_imports: BTreeSet<String>,
     /// WASI: the addon's wasm32 archives, linked into the program; empty for
     /// a loaded (sidecar) addon.

@@ -50,8 +50,9 @@ changes them turns an ASCII literal into a Unicode pattern.
 - A member of a `prototype` read through a run-time name, unless it is only read from again or
   followed in a local.
 
-**Everything that hides code:** imports of built-in modules, IPC, workers, addons, plugins, native
-UI and dynamic code. The exceptions are the built-in modules that never compile a pattern
+**Everything that hides code:** imports of built-in modules, IPC, workers, plugins, native UI,
+dynamic code, and an addon that can reach any JavaScript value (`world` in
+`node_api_host_symbols.txt`). The exceptions are the built-in modules that never compile a pattern
 (`module_never_compiles_patterns`).
 
 What does not keep them: passing an ASCII literal around, `call`, `apply` or `bind` on a fresh
@@ -67,7 +68,8 @@ const P = String.prototype;
 [k].map(n => P[n])[0].call(subject, pattern);
 ```
 
-Such a program panics as described above.
+Such a program panics as described above. So does one that hands a RegExp to an addon that replaces
+its `flags`, `source` or `constructor`.
 
 ## Pages on the web
 

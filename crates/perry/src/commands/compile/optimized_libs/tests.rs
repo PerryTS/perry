@@ -966,11 +966,15 @@ fn node_api_host_exports_what_its_addons_import() {
         closed.node_api_host_exports(),
         ["napi_create_int32", "napi_set_named_property"]
     );
+    let refused = closed.node_api_host_refusals();
+    assert_eq!(refused.len() + 2, node_api_host_symbols().count());
+    assert!(!refused.contains(&"napi_create_int32"));
     let open = addon_context(dir.path(), &[NodeApiReach::World], &["napi_get_global"]);
     assert_eq!(
         open.node_api_host_exports(),
         node_api_host_symbols().collect::<Vec<_>>()
     );
+    assert!(open.node_api_host_refusals().is_empty());
 }
 
 #[test]
@@ -1026,6 +1030,8 @@ fn native_addons_install_what_their_imports_reach() {
         "perry-runtime/proc-ipc",
         "perry-runtime/diagnostics",
         "perry-runtime/global-json",
+        "perry-runtime/process-stdio",
+        "perry-runtime/regex-unicode",
     ];
     let values = [
         "perry-runtime/bigint",

@@ -660,6 +660,23 @@ fn bigint_views_select_the_bigint_producer() {
 }
 
 #[test]
+fn a_console_read_of_the_global_object_is_no_read_of_another_global() {
+    let named = |name: &str| {
+        format!("PropertyGet {{ object: GlobalThisExpr, property: \"{name}\", byte_offset: 0 }}")
+    };
+    let guarded = format!("{} {}", named("console"), named("Math"));
+    assert!(!super::module_scans::reads_global_object(&guarded));
+    for other in [
+        named("self"),
+        "Let { init: Some(GlobalThisExpr) }".to_string(),
+        "IndexGet { object: GlobalThisExpr, index: LocalGet(1) }".to_string(),
+    ] {
+        let hir = format!("{guarded} {other}");
+        assert!(super::module_scans::reads_global_object(&hir), "{other}");
+    }
+}
+
+#[test]
 fn the_64_bit_integers_of_perry_native_select_the_bigint_producer() {
     for source in [
         r#"import { u64 } from "perry/native"; console.log(typeof u64(process.argv.length));"#,
