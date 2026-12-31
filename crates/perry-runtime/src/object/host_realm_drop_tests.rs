@@ -28,7 +28,7 @@ crate::perry_thread_local! {
 /// literal site word and one module-global slot. The host resets the range
 /// at every restore.
 const IMAGE_WORDS: usize = 4;
-static mut IMAGE: [u64; IMAGE_WORDS] = [0; IMAGE_WORDS];
+static mut REALM_IMAGE: [u64; IMAGE_WORDS] = [0; IMAGE_WORDS];
 const TEMPLATE_WORD: usize = 0;
 const REGEX_WORD: usize = 1;
 const MODULE_GLOBAL: usize = 2;
@@ -37,11 +37,11 @@ const CLASS_BEGIN: u32 = 0x0B7E_D000;
 const CLASS_END: u32 = 0x0B7E_E000;
 
 fn image_range() -> (usize, usize) {
-    let begin = std::ptr::addr_of_mut!(IMAGE) as usize;
+    let begin = std::ptr::addr_of_mut!(REALM_IMAGE) as usize;
     (begin, begin + IMAGE_WORDS * 8)
 }
 fn image_word(index: usize) -> *mut u64 {
-    unsafe { (std::ptr::addr_of_mut!(IMAGE) as *mut u64).add(index) }
+    unsafe { (std::ptr::addr_of_mut!(REALM_IMAGE) as *mut u64).add(index) }
 }
 
 unsafe extern "C" {

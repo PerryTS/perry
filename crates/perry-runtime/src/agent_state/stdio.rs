@@ -94,9 +94,9 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 static FDS: RwLock<Vec<Option<File>>> = RwLock::new(Vec::new());
 /// Writers for fds 1 and 2: one lock per stream so a line is never
 /// interleaved with another write to the same stream.
-static OUT: Mutex<Option<File>> = Mutex::new(None);
-static ERR: Mutex<Option<File>> = Mutex::new(None);
-static IN: Mutex<Option<File>> = Mutex::new(None);
+static STDOUT: Mutex<Option<File>> = Mutex::new(None);
+static STDERR: Mutex<Option<File>> = Mutex::new(None);
+static STDIN: Mutex<Option<File>> = Mutex::new(None);
 
 pub(super) fn install(stdio: AgentStdio) {
     let clone = |fd: usize| {
@@ -106,9 +106,9 @@ pub(super) fn install(stdio: AgentStdio) {
             .and_then(|f| f.as_ref())
             .and_then(|f| f.try_clone().ok())
     };
-    *IN.lock().unwrap_or_else(|e| e.into_inner()) = clone(0);
-    *OUT.lock().unwrap_or_else(|e| e.into_inner()) = clone(1);
-    *ERR.lock().unwrap_or_else(|e| e.into_inner()) = clone(2);
+    *STDIN.lock().unwrap_or_else(|e| e.into_inner()) = clone(0);
+    *STDOUT.lock().unwrap_or_else(|e| e.into_inner()) = clone(1);
+    *STDERR.lock().unwrap_or_else(|e| e.into_inner()) = clone(2);
     *FDS.write().unwrap_or_else(|e| e.into_inner()) = stdio.fds;
     ACTIVE.store(true, Ordering::Release);
 }
@@ -116,9 +116,9 @@ pub(super) fn install(stdio: AgentStdio) {
 pub(super) fn uninstall() {
     ACTIVE.store(false, Ordering::Release);
     FDS.write().unwrap_or_else(|e| e.into_inner()).clear();
-    *IN.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    *OUT.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    *ERR.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *STDIN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *STDOUT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *STDERR.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 /// Whether descriptors come from an embedding host.
@@ -230,8 +230,12 @@ impl StdStream {
         match (self, is_agent()) {
             (StdStream::Out, false) => StdLock::Out(io::stdout().lock()),
             (StdStream::Err, false) => StdLock::Err(io::stderr().lock()),
-            (StdStream::Out, true) => StdLock::Agent(OUT.lock().unwrap_or_else(|e| e.into_inner())),
-            (StdStream::Err, true) => StdLock::Agent(ERR.lock().unwrap_or_else(|e| e.into_inner())),
+            (StdStream::Out, true) => {
+                StdLock::Agent(STDOUT.lock().unwrap_or_else(|e| e.into_inner()))
+            }
+            (StdStream::Err, true) => {
+                StdLock::Agent(STDERR.lock().unwrap_or_else(|e| e.into_inner()))
+            }
         }
     }
 
@@ -312,7 +316,7 @@ pub fn read_stdin(buf: &mut [u8]) -> io::Result<usize> {
         return io::stdin().lock().read(buf);
     }
     // Read from a duplicate so a blocked read never holds the lock.
-    let file = IN
+    let file = STDIN
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
@@ -328,7 +332,7 @@ pub fn read_stdin_to_end(out: &mut Vec<u8>) -> io::Result<usize> {
     if !is_agent() {
         return io::stdin().lock().read_to_end(out);
     }
-    let file = IN
+    let file = STDIN
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()

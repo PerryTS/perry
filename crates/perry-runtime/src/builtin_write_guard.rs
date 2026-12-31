@@ -29,13 +29,13 @@ use crate::value::{POINTER_MASK, POINTER_TAG};
 use std::sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 /// The direct calls of the program, one `holder.member` a line, in its image.
-static MEMBERS: AtomicPtr<u8> = AtomicPtr::new(std::ptr::null_mut());
+static PROGRAM_MEMBERS: AtomicPtr<u8> = AtomicPtr::new(std::ptr::null_mut());
 static MEMBERS_LEN: AtomicUsize = AtomicUsize::new(0);
 /// Bit `w % 4096` for the key word `w` (`key_word_of_hash`) of each member
 /// name: a store of any other key asks nothing else. All clear while the guard
 /// is not armed.
-static NAMES: [AtomicU64; 64] = [const { AtomicU64::new(0) }; 64];
-/// [`NAMES`] for the member names a short string holds, by [`short_bit`].
+static MEMBER_NAMES: [AtomicU64; 64] = [const { AtomicU64::new(0) }; 64];
+/// [`MEMBER_NAMES`] for the member names a short string holds, by [`short_bit`].
 static SHORT_NAMES: [AtomicU64; 64] = [const { AtomicU64::new(0) }; 64];
 /// Bit `n` for each member name of `n` bytes, 63 for the longer ones.
 static LENGTHS: AtomicU64 = AtomicU64::new(0);
@@ -47,12 +47,12 @@ static LENGTHS: AtomicU64 = AtomicU64::new(0);
 /// `members` names `len` bytes of UTF-8 that live as long as the process.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_builtin_write_guard_arm(members: *const u8, len: usize) {
-    MEMBERS.store(members as *mut u8, Relaxed);
+    PROGRAM_MEMBERS.store(members as *mut u8, Relaxed);
     MEMBERS_LEN.store(len, Relaxed);
     for (_, name) in members_of_program() {
         let hash = crate::object::key_bytes_hash(name.as_ptr(), name.len());
         let word = key_word_of_hash(hash);
-        NAMES[(word >> 6 & 63) as usize].fetch_or(1 << (word & 63), Relaxed);
+        MEMBER_NAMES[(word >> 6 & 63) as usize].fetch_or(1 << (word & 63), Relaxed);
         LENGTHS.fetch_or(1 << name.len().min(63), Relaxed);
         if let Some(short) = crate::JSValue::try_short_string(name.as_bytes()) {
             let bit = short_bit(short.bits());
@@ -63,7 +63,7 @@ pub unsafe extern "C" fn js_builtin_write_guard_arm(members: *const u8, len: usi
 
 /// `(holder, member)` of every direct call; the holder of a global is empty.
 fn members_of_program() -> impl Iterator<Item = (&'static str, &'static str)> {
-    let (members, len) = (MEMBERS.load(Relaxed), MEMBERS_LEN.load(Relaxed));
+    let (members, len) = (PROGRAM_MEMBERS.load(Relaxed), MEMBERS_LEN.load(Relaxed));
     let text = if members.is_null() {
         ""
     } else {
@@ -82,7 +82,7 @@ fn short_bit(bits: u64) -> usize {
 
 #[inline(always)]
 fn word_names(word: u32) -> bool {
-    NAMES[(word >> 6 & 63) as usize].load(Relaxed) >> (word & 63) & 1 != 0
+    MEMBER_NAMES[(word >> 6 & 63) as usize].load(Relaxed) >> (word & 63) & 1 != 0
 }
 
 /// May the property key with text hash `hash` be the name of a member some
