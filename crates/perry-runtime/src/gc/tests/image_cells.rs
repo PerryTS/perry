@@ -1641,3 +1641,6 @@ fn a_heal_into_an_image_holder_survives_every_collector() {
 
 #[path = "image_cells_program.rs"]
 mod program_cells;
+
+#[path = "image_cells_marker.rs"]
+mod marker;
