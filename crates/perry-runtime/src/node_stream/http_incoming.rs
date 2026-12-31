@@ -268,9 +268,10 @@ extern "C" fn im_read(
 /// node's `_destroy(err, cb)`: an incomplete message is aborted (`aborted`
 /// set, `'aborted'` emitted). An aborted message destroys its live socket and
 /// answers once `finished(socket)` does (the next tick, the socket being
-/// destroyed); otherwise it answers on the next tick. The answer is node's
-/// `onError`, one tick later: the error goes to `cb` only when an `'error'`
-/// listener is attached, else `cb()`.
+/// destroyed). A message that is not aborted and gets no error calls `cb()` at
+/// once; otherwise it answers on the next tick. That answer is node's
+/// `onError`: the error goes to `cb` only when an `'error'` listener is
+/// attached, else `cb()`.
 extern "C" fn im_destroy(
     closure: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -340,6 +341,15 @@ extern "C" fn im_destroy(
             ],
         );
         crate::builtins::js_queue_next_tick(tick as i64);
+    } else if matches!(err.get_nanbox_u64(), TAG_UNDEFINED | TAG_NULL)
+        && !truthy(own(s::ABORTED, b"aborted"))
+    {
+        // Destroyed cleanly: 'close' still comes on a later tick.
+        crate::object::property_ops::common::call_with_this_and_args(
+            cb.get_nanbox_f64(),
+            f64::from_bits(TAG_UNDEFINED),
+            &[],
+        );
     } else {
         let tick = destroy_tick(
             crate::fn_info!(im_destroy_on_error, 0),
@@ -348,6 +358,24 @@ extern "C" fn im_destroy(
         crate::builtins::js_queue_next_tick(tick as i64);
     }
     f64::from_bits(TAG_UNDEFINED)
+}
+
+/// [`im_destroy`] without an error for a complete request that emitted 'end':
+/// all it does is call back at once. `false`, having done nothing, when
+/// `destroy` is another function or the request is not as born.
+pub(super) fn destroy_if_finished(receiver: f64, destroy: f64) -> bool {
+    let own = crate::closure::closure_info(raw_ptr_from_value(destroy) as *const ClosureHeader)
+        .is_some_and(|info| std::ptr::eq(info, &IM_DESTROY_INFO));
+    let Some(obj) = pristine(receiver).filter(|_| own) else {
+        return false;
+    };
+    // SAFETY: a pristine request.
+    let (complete, aborted) = unsafe { (slot(obj, s::COMPLETE), slot(obj, s::ABORTED)) };
+    if !truthy(complete) || truthy(aborted) || !has_truthy_hidden(receiver, Slot::EndEmitted) {
+        return false;
+    }
+    destroy_state::destroyed_without_error(receiver);
+    true
 }
 
 fn boxed_closure(c: *mut ClosureHeader) -> f64 {
@@ -593,6 +621,34 @@ mod tests {
         assert_eq!(get(request, b"readCalled").to_bits(), TAG_TRUE);
         assert_eq!(get(request, b"readSize").to_bits(), 0.0f64.to_bits());
         assert_eq!(get(request, b"resumeCalled").to_bits(), TAG_UNDEFINED);
+    }
+
+    #[test]
+    fn only_a_finished_request_with_its_own_destroy_takes_the_short_way() {
+        extern "C" fn other(_: *const ClosureHeader, _: crate::closure::JsThis) -> f64 {
+            f64::from_bits(TAG_UNDEFINED)
+        }
+        let _lock = crate::gc::global_side_table_test_lock();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let own = box_pointer(js_closure_alloc(&IM_DESTROY_INFO, 0).cast());
+        let other = box_pointer(js_closure_alloc(crate::fn_info!(other, 0), 0).cast());
+        let finished = || {
+            let request = empty_request();
+            set(request, b"complete", flag(true));
+            set_hidden_value(request, Slot::EndEmitted, flag(true));
+            request
+        };
+        assert!(destroy_if_finished(finished(), own));
+        assert!(!destroy_if_finished(finished(), other));
+        let aborted = finished();
+        set(aborted, b"aborted", flag(true));
+        assert!(!destroy_if_finished(aborted, own));
+        let incomplete = finished();
+        set(incomplete, b"complete", flag(false));
+        assert!(!destroy_if_finished(incomplete, own));
+        let unread = finished();
+        set_hidden_value(unread, Slot::EndEmitted, flag(false));
+        assert!(!destroy_if_finished(unread, own));
     }
 
     #[test]
