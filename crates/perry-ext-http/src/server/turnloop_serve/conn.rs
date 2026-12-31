@@ -44,7 +44,7 @@ use crate::server::http_server::{
 use crate::server::request::{IncomingMessage, alloc_incoming_message, incoming_socket_assign};
 use crate::server::request_payload::ParsedRequest;
 use crate::server::response::{
-    ResponseShape, alloc_http1_server_response_for_turnloop, response_route,
+    ResponseShape, alloc_http1_server_response_for_turnloop, request_keeps_alive, response_route,
 };
 
 #[path = "body_delivery.rs"]
@@ -1268,8 +1268,9 @@ fn owns(c: &Conn, seq: u64) -> bool {
 }
 
 /// Decide the response's `Connection` / `Keep-Alive` headers and whether the
-/// connection survives it.
-fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> Prepared {
+/// connection survives it. Returns whether the body ends with the connection,
+/// whatever the head says.
+fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> bool {
     let (version, connection, method) = {
         let active = c.active.as_ref().expect("an active request");
         let method = active.method.clone();
@@ -1292,16 +1293,27 @@ fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> Prepared {
     let unframed = matches!(shape.status, 204 | 304)
         && header("transfer-encoding").is_some_and(|(_, v)| wire::names_chunked(v))
         || version == 0 && (shape.auto_content_length || header("content-length").is_none());
-    // With both framing headers removed the body has no end but the connection's.
+    // A body without framing has no end but the connection's: HTTP/1.0 has no
+    // chunks, and the handler can remove both framing headers.
     let framed = |name: &str| header(name).is_some();
-    let endless = shape.removed.transfer_encoding
-        && !framed("content-length")
-        && !framed("transfer-encoding")
-        && !wire::body_forbidden(shape.status, &method);
+    let endless = !framed("transfer-encoding")
+        && !wire::body_forbidden(shape.status, &method)
+        && if version == 0 {
+            shape.auto_content_length || !framed("content-length")
+        } else {
+            shape.removed.transfer_encoding && !framed("content-length")
+        };
     let default_connection = if server_closing || body_unasked || unframed {
         Some("close".to_string())
     } else {
-        connection
+        // `true` does not bring back what the request gave up: its parser
+        // takes no further request, in node too.
+        let refused = shape.should_keep_alive == Some(false);
+        if refused {
+            Some("close".to_string())
+        } else {
+            connection
+        }
     };
     let is_connection = |(name, _): &(String, String)| name.eq_ignore_ascii_case("connection");
     let explicit = shape.headers.iter().any(is_connection);
@@ -1333,17 +1345,7 @@ fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> Prepared {
     if let Some(active) = c.active.as_mut() {
         active.keep_alive = keep_alive && !endless;
     }
-    Prepared {
-        keep_alive,
-        endless,
-    }
-}
-
-struct Prepared {
-    /// What the head tells the client.
-    keep_alive: bool,
-    /// The connection closes after this response, whatever the head says.
-    endless: bool,
+    endless
 }
 
 /// A body of so many bytes is sent from where it is; copying a smaller one
@@ -1363,19 +1365,12 @@ pub(crate) fn send_response_notified(
         if !owns(c, seq) {
             return None;
         }
-        let Prepared {
-            keep_alive,
-            endless,
-        } = prepare_headers(c, &mut shape);
+        let endless = prepare_headers(c, &mut shape);
         let (method, version) = {
             let a = c.active.as_ref().expect("an active request");
             (a.method.clone(), a.version)
         };
         let body = std::mem::take(&mut shape.body);
-        // An HTTP/1.0 response that will close the connection is close-delimited
-        // in Node, with no length header — but only when the length was Perry's
-        // own synthesis; a handler that set `Content-Length` keeps it.
-        let eof_framed = version == 0 && !keep_alive && shape.auto_content_length || endless;
         let framing = wire::framing_for(
             &shape.headers,
             shape.status,
@@ -1384,17 +1379,8 @@ pub(crate) fn send_response_notified(
             // end() already synthesized a length if the headers were open.
             // A buffered body cannot change framing committed by writeHead().
             None,
-            eof_framed,
+            endless,
         );
-        if framing == Framing::UntilClose && !endless && !shape.removed.connection {
-            shape.headers.retain(|(name, _)| {
-                !name.eq_ignore_ascii_case("connection") && !name.eq_ignore_ascii_case("keep-alive")
-            });
-            shape.headers.push(("Connection".into(), "close".into()));
-            if let Some(active) = c.active.as_mut() {
-                active.keep_alive = false;
-            }
-        }
         wire::align_headers(&mut shape.headers, framing, shape.auto_content_length);
         let message = shape.status_message.as_deref();
         // A sized body that is whole follows its head as it is.
@@ -1578,7 +1564,7 @@ pub(crate) fn begin_stream(
         if !owns(c, seq) {
             return None;
         }
-        let endless = prepare_headers(c, &mut shape).endless;
+        let endless = prepare_headers(c, &mut shape);
         let (method, version) = {
             let a = c.active.as_ref().expect("an active request");
             (a.method.clone(), a.version)
@@ -1801,6 +1787,17 @@ pub(crate) fn begin_exchange(id: &RootedSocket, limits: &limits::RequestLimits) 
         past
     })
     .unwrap_or(false)
+}
+
+/// Whether the request being answered keeps the connection, and whether that
+/// is what its version alone says.
+pub(crate) fn connection_wish(id: &RootedSocket) -> Option<(bool, bool)> {
+    with_conn(id, |c| {
+        let active = c.active.as_ref()?;
+        let keep = request_keeps_alive(active.version, active.connection.as_deref());
+        Some((keep, keep == (active.version != 0)))
+    })
+    .flatten()
 }
 
 /// What [`begin_exchange`] said of the request being answered.

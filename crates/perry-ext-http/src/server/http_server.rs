@@ -1913,6 +1913,7 @@ pub(crate) fn synthesize_default_response_if_needed(response_handle: i64) {
             body,
             auto_content_length,
             removed: sr.removed,
+            should_keep_alive: None,
             first: FirstChunk::Other,
         };
         if let Some((conn, seq)) = sr.turnloop {
