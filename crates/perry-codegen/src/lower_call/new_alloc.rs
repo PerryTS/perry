@@ -212,6 +212,9 @@ pub(crate) fn birth_slack_in<'c>(
             .map_or(0, |keys| keys.len().min(8) as u32)
 }
 
+/// The most slots an allocation adds for the fields its birth keys leave out.
+pub(crate) const MAX_UNLISTED_SLOTS: u32 = 64;
+
 /// The fields construction claims on an instance of `class` that its birth
 /// keys leave out: private ones (#11791) and those with a computed key
 /// (#17828). Each takes the slot at its place in the definition order, so
@@ -239,7 +242,7 @@ pub(crate) fn unlisted_field_slot_count_in<'c>(
         depth += 1;
         current = c.extends_name.as_deref().and_then(lookup);
     }
-    count.min(64)
+    count.min(MAX_UNLISTED_SLOTS)
 }
 
 /// The slots of every field construction defines on an instance of `class`,

@@ -21,10 +21,7 @@ use perry_hir::{Class, Expr};
 use super::FnCtx;
 use super::wpfacts_access::{self, Access, FieldProof, K_NUM};
 use crate::codegen::{FactsArrRep, FactsField, FactsRep};
-
-/// The most fields whose room in the object is certain (the cap of
-/// `new_alloc::unlisted_field_slot_count_in`).
-const MAX_SLOT: usize = 64;
+use crate::lower_call::new_alloc::MAX_UNLISTED_SLOTS;
 
 /// The facts' row of private field `key` (its storage key) of class `cid`.
 pub(super) fn row<'a>(ctx: &'a FnCtx<'_>, cid: u32, key: &str) -> Option<&'a FactsField> {
@@ -119,7 +116,7 @@ fn present_from_the_start(class: &Class, name: &str) -> Option<usize> {
         .iter()
         .position(|f| f.is_private && f.name == name)?;
     let fields = &class.fields[..=at];
-    (at < MAX_SLOT
+    (at < MAX_UNLISTED_SLOTS as usize
         && fields.iter().enumerate().all(|(i, f)| {
             f.key_expr.is_none()
                 && f.origin == perry_hir::ClassFieldOrigin::Definition
