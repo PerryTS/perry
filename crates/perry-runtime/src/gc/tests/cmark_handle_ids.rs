@@ -15,6 +15,8 @@ use std::ffi::c_void;
 const KEEP: u32 = 0;
 const OTHER: u32 = 1;
 const ID: u64 = 7;
+/// Another id, of a record of its own.
+const NEXT: u64 = 0x2C71;
 const BOXED: u64 = crate::value::HANDLE_TAG | ID;
 const UNDEFINED: u64 = crate::value::TAG_UNDEFINED;
 
@@ -23,6 +25,8 @@ thread_local! {
     static ARMED: Cell<bool> = const { Cell::new(false) };
     /// What the record of `ID` names.
     static EDGE: Cell<u64> = const { Cell::new(0) };
+    /// What the record of `NEXT` names.
+    static NEXT_EDGE: Cell<u64> = const { Cell::new(0) };
 }
 extern "C" fn phase(phase: u32) -> bool {
     if phase == 0 {
@@ -34,6 +38,9 @@ extern "C" fn observe(bits: u64, mark: extern "C" fn(u64, *mut c_void), ctx: *mu
     SEEN.with(|seen| seen.borrow_mut().push(bits & POINTER_MASK));
     if bits & POINTER_MASK == ID && EDGE.with(Cell::get) != 0 {
         mark(EDGE.with(Cell::get), ctx);
+    }
+    if bits & POINTER_MASK == NEXT && NEXT_EDGE.with(Cell::get) != 0 {
+        mark(NEXT_EDGE.with(Cell::get), ctx);
     }
     true
 }
@@ -148,10 +155,15 @@ extern "C" fn scan_record(
     ctx: *mut c_void,
 ) {
     if !unsafe { perry_ffi_gc_root_visitor_is_full_mark(ctx) } {
-        let mut slot = EDGE.with(Cell::get);
-        let _edges = HandleRecordEdges::of(ID as usize, || true);
         const NANBOX_U64: u32 = 5;
-        visit(NANBOX_U64, (&mut slot as *mut u64).cast(), ctx);
+        for (id, edge) in [(ID, &EDGE), (NEXT, &NEXT_EDGE)] {
+            let mut slot = edge.with(Cell::get);
+            if slot == 0 {
+                continue;
+            }
+            let _edges = HandleRecordEdges::of(id as usize, || true);
+            visit(NANBOX_U64, (&mut slot as *mut u64).cast(), ctx);
+        }
     }
 }
 fn with_record(run: impl FnOnce() -> bool) -> bool {
@@ -159,6 +171,7 @@ fn with_record(run: impl FnOnce() -> bool) -> bool {
     perry_ffi_gc_register_mutable_root_scanner_named(name.as_ptr(), name.len(), 0, scan_record);
     let result = run();
     EDGE.with(|edge| edge.set(0));
+    NEXT_EDGE.with(|edge| edge.set(0));
     result
 }
 
@@ -219,6 +232,77 @@ fn what_a_named_record_named_at_the_start_outlives_the_cycle() {
     };
     assert!(lives(0), "the snapshot has the record's edge");
     assert!(!lives(cmark::S2_NOIDEDGES), "noidedges");
+}
+
+/// Two records, each with an old bag only its id leads to, in a cycle under the check.
+/// `held`: an old object holds the id `NEXT`; `scanned`: at the end, and only there, a
+/// register holds the number `ID`. Did the check report missed cells, and cells that the
+/// end's own scan gives?
+fn reported(word: u32, held: bool, scanned: bool) -> (bool, bool) {
+    let _guard = CopyingNurseryTestGuard::new(2);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _scan = ConservativeScanDisabledGuard::new();
+    perry_ffi_gc_register_pool_handle_trace(phase, observe);
+    super::super::full_trace::perry_ffi_gc_register_pool_handle_liveness(is_live);
+    ARMED.with(|armed| armed.set(true));
+    let (mut missed, mut given) = (0, 0);
+    with_record(|| {
+        js_shadow_slot_set(KEEP, old_bits());
+        EDGE.with(|edge| edge.set(old_bits()));
+        NEXT_EDGE.with(|edge| edge.set(old_bits()));
+        if held {
+            store(KEEP, crate::value::HANDLE_TAG | NEXT);
+        }
+        // 2: the check reports and goes on.
+        cmark::configure(true, 2, 0);
+        cmark::sabotage2_in_tests(word);
+        assert!(cmark::request_start());
+        let _ = gc_collect_minor();
+        cmark::run_to_end(0);
+        assert!(cmark::phase() == cmark::Phase::Done, "all is marked");
+        let before = cmark::checked_in_tests().0;
+        let end = || {
+            let _ = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot {
+                kind: GcTriggerKind::Direct,
+                steps_before: Some(GcStepSnapshot::current()),
+            });
+        };
+        if scanned {
+            crate::pheap::scan::test_with_registers(&[ID], end);
+        } else {
+            end();
+        }
+        let after = cmark::checked_in_tests();
+        (missed, given) = (after.0 - before, after.1);
+        pheap_cycle::finish_pending_sweep();
+        cmark::configure(false, 0, 0);
+        ARMED.with(|armed| armed.set(false));
+        true
+    });
+    (missed != 0, given != 0)
+}
+
+/// A number on the stack is the id of a record the marker never met. The end's own scan
+/// gives the bag, so it is no missed cell; without the question it is reported as one.
+#[test]
+fn a_bag_the_scan_of_the_end_gives_is_not_missed() {
+    assert_eq!(reported(0, false, true), (false, true));
+    assert_eq!(
+        reported(cmark::S2_STACKUNASKED, false, true),
+        (true, false),
+        "stackunasked"
+    );
+}
+
+/// The control. An id in an old object is offered to the end by the marker alone: a marker
+/// that loses the edges of its record is reported, also when a register names another id.
+#[test]
+fn a_bag_the_marker_loses_stays_missed() {
+    assert_eq!(reported(0, true, false), (false, false));
+    assert_eq!(reported(0, true, true), (false, true));
+    let lost = cmark::S2_NOIDEDGES;
+    assert_eq!(reported(lost, true, false), (true, false), "noidedges");
+    assert_eq!(reported(lost, true, true), (true, true), "noidedges");
 }
 
 /// A raw number in a slot may be an id. The words of a string are none, though its header

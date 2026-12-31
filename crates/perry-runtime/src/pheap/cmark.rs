@@ -93,7 +93,8 @@ mod stack;
 mod words;
 pub use check::check_after_trace;
 use check::{
-    closing_holders_report, closing_stack_report, judge_pairs, t0_cell, t0_check, t0_copy,
+    closing_holders_report, closing_stack_report, judge_pairs, judge_stack_ids, t0_cell, t0_check,
+    t0_copy,
 };
 use ids::push_id;
 pub use ids::{
@@ -393,6 +394,8 @@ pub(super) struct Cm {
     /// `PHEAP_CMARK_CHECK`, between `close` and the comparison: the old cells
     /// that had no `fmark` when marking ended, by address.
     old_unmarked: Vec<usize>,
+    /// Those of them only the end's own stack scan leads to ([`judge_stack_ids`]).
+    stack_ids: Vec<usize>,
     pub checking: bool,
     /// Check mode: where the exact trace is (root phase, scanner, the cell
     /// being scanned), how it first reached each cell of `old_unmarked`
@@ -502,6 +505,7 @@ impl Cm {
         t0_old_bytes: 0,
         slice_max_us: 0,
         old_unmarked: Vec::new(),
+        stack_ids: Vec::new(),
         checking: false,
         ctx: ("", "", 0),
         reach: Vec::new(),
@@ -1801,6 +1805,7 @@ pub(super) fn close(h: &mut Heap) {
     }
     if h.cm.check != 0 && h.cm.phase == Phase::Done && h.cm.sab2 & S2_ENDUNASKED == 0 {
         judge_pairs(h);
+        judge_stack_ids(h);
     }
     ids::forget(&mut h.cm);
     if matches!(h.cm.phase, Phase::Marking | Phase::Done) {
@@ -2039,6 +2044,13 @@ pub fn births_pay_nothing_in_tests() {
 #[cfg(test)]
 pub fn stray_in_tests() -> u64 {
     heap().cm.stray
+}
+/// Unit tests: the cells the checks reported as missed, and those the last one found to be
+/// given by the end's own stack scan.
+#[cfg(test)]
+pub fn checked_in_tests() -> (u64, usize) {
+    let cm = &heap().cm;
+    (cm.missed, cm.stack_ids.len())
 }
 /// Unit tests: `out` bytes were handed out since the growth began.
 #[cfg(test)]

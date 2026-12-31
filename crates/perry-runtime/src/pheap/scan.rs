@@ -300,7 +300,8 @@ pub const ALLWORDS: u16 = 16384;
 pub const LIVE_HANDLES: u16 = 4096;
 
 /// Every `PHEAP_SABOTAGE` word. The scan, the cycle and the heap each decode their own words from it.
-pub const SABOTAGE_WORDS: [&str; 92] = [
+pub const SABOTAGE_WORDS: [&str; 93] = [
+    "stackunasked",
     "raiselogs",
     "overflowall",
     "paddingwords",
@@ -635,6 +636,26 @@ pub fn test_blind_scan() {
     mode();
     // A fault planted by the environment stays planted.
     SABOTAGE.set(SABOTAGE.get() | NOSTACK | NOREGS);
+}
+
+/// Unit tests: the collections of `f` scan these register words and no word of the stack.
+#[cfg(test)]
+pub fn test_with_registers<R>(words: &[u64], f: impl FnOnce() -> R) -> R {
+    let before = (mode(), SABOTAGE.get());
+    let mut origin = ScanOrigin {
+        rsp: 0,
+        regs: [0; REGS],
+    };
+    origin.rsp = &raw const origin as usize & !7;
+    origin.regs[..words.len()].copy_from_slice(words);
+    MODE.set(SCAN);
+    SABOTAGE.set(before.1 | NOSTACK);
+    let published = OriginGuard::enter_early(&origin);
+    let result = f();
+    drop(published);
+    MODE.set(before.0);
+    SABOTAGE.set(before.1);
+    result
 }
 
 /// The words of this thread's stack from `sp` on.

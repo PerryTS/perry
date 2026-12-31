@@ -164,7 +164,10 @@ pub const S2_GROWSILENT: u32 = 1 << 23;
 pub const S2_DISPOSESILENT: u32 = 1 << 24;
 /// `raiselogs`: an entry added to an overflow table logs what its room held (unit tests only).
 pub const S2_RAISELOGS: u32 = 1 << 25;
-pub const WORDS2: [(&str, u32); 26] = [
+/// `stackunasked`: the check does not ask which ids the end's own stack scan offers.
+pub const S2_STACKUNASKED: u32 = 1 << 26;
+pub const WORDS2: [(&str, u32); 27] = [
+    ("stackunasked", S2_STACKUNASKED),
     ("unsweptall", S2_UNSWEPTALL),
     ("emptywalk", S2_EMPTYWALK),
     ("runslices", S2_RUNSLICES),

@@ -734,6 +734,79 @@ pub(super) fn judge_pairs(h: &mut Heap) {
         }
     }
 }
+/// The end scans the stack and the registers itself, and gives what the record of every
+/// id it finds there names (R-RECORD-EDGES). Such a word may be any small number, or an
+/// id left over from an earlier call, so the snapshot need not have it and the marker
+/// need not have met it. The old cells without `fmark` that these records lead to are
+/// put aside: the end reaches them itself, by the same words.
+///
+/// Only edges the marker withheld count. An id in a heap cell is offered to the end by
+/// the marker alone: if the marker loses it or its edges, the cells stay missed.
+///
+/// The marker's own loop finds the cells, then its marks on them are taken back: the
+/// row, and so the comparison, is what it was. No carrier note is made. (A malloc cell
+/// keeps its row bit until the malloc sweep, as all of the cycle do; the exact trace
+/// does not read it.)
+#[inline(never)]
+pub(super) fn judge_stack_ids(h: &mut Heap) {
+    use super::super::scan;
+    h.cm.stack_ids.clear();
+    if !h.cm.ids_on
+        || h.cm.id_edges.is_empty()
+        || h.cm.sab2 & S2_STACKUNASKED != 0
+        || !scan::scanning()
+        || scan::origin_rsp() == 0
+    {
+        return;
+    }
+    let mut words = Vec::new();
+    let cm = &h.cm;
+    scan::for_each_word(&mut |word, _| {
+        if crate::gc::is_provider_word(word) && ids::withheld(cm, word) {
+            words.push(word);
+        }
+    });
+    if words.is_empty() {
+        return;
+    }
+    let mut cells = Vec::new();
+    walk(h, &mut |old, fm, at| {
+        bits(old & !fm, &mut |b| cells.push(at(b)));
+    });
+    let cm = &mut h.cm;
+    let (sab, sab2) = (cm.sab, cm.sab2);
+    let sums = (cm.live_bytes, cm.live_large, cm.malloc_cells);
+    let (scanned, count) = (cm.scanned, cm.cells);
+    let (weak, listed) = (cm.weak.len(), cm.scanned_cells.len());
+    cm.sab |= SAB_NONOTES;
+    // The end asks the registry for the edges, not the marker.
+    cm.sab2 &= !S2_NOIDEDGES;
+    for word in words {
+        push_id(cm, word);
+    }
+    judge_pairs(h);
+    cells.retain(|&c| in_row(c));
+    for &c in &cells {
+        leave_row(c);
+    }
+    let cm = &mut h.cm;
+    (cm.sab, cm.sab2) = (sab, sab2);
+    (cm.live_bytes, cm.live_large, cm.malloc_cells) = sums;
+    (cm.scanned, cm.cells) = (scanned, count);
+    cm.weak.truncate(weak);
+    cm.scanned_cells.truncate(listed);
+    cm.stack_ids = cells;
+}
+/// Take the mark of the marker off the cell at `header` ([`in_row`]).
+fn leave_row(header: usize) {
+    if header & (PAGE - 1) == LARGE_HDR {
+        lstate(header - LARGE_HDR).fetch_and(!L_FMARK, Relaxed);
+        return;
+    }
+    let pg = Page::of(header);
+    let i = pg.slot_of(header);
+    pg.fmark(i >> 6).fetch_and(!(1u64 << (i & 63)), Relaxed);
+}
 /// Has the marker the cell `key` names, an array that grew where it is now?
 unsafe fn key_has_mark(cm: &Cm, key: u64) -> bool {
     let mut header = word_addr(key).wrapping_sub(HEADER);
@@ -769,10 +842,13 @@ pub fn check_after_trace() {
         return;
     }
     let unmarked = std::mem::take(&mut h.cm.old_unmarked);
+    h.cm.stack_ids
+        .retain(|&c| super::super::test_mark(c as *mut u8));
     let missed: Vec<usize> = unmarked
         .iter()
         .copied()
         .filter(|&c| super::super::test_mark(c as *mut u8))
+        .filter(|c| h.cm.stack_ids.binary_search(c).is_err())
         .collect();
     let mut floating = 0u64;
     walk(h, &mut |_, fm, at| {
@@ -800,11 +876,12 @@ pub fn check_after_trace() {
         h.cm.abandoned
     );
     eprintln!(
-        "[cmark-c2] cycle={} row_roots={} closing_refused={} owed={} stray={} lanes={} floating_share={:.3}",
+        "[cmark-c2] cycle={} row_roots={} closing_refused={} owed={} stack_ids={} stray={} lanes={} floating_share={:.3}",
         h.cm.cycles,
         h.cm.row_roots,
         h.cm.closing_refused,
         h.cm.owed,
+        h.cm.stack_ids.len(),
         h.cm.stray,
         h.cm.lanes,
         floating as f64 / (h.cm.marked as f64).max(1.0)

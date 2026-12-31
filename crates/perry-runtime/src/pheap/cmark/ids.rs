@@ -166,6 +166,15 @@ pub(super) fn open_edges(cm: &mut Cm) {
         give_edges(cm, id);
     }
 }
+/// Has the record the id `word` names edges the marker was not given?
+pub(super) fn withheld(cm: &Cm, word: u64) -> bool {
+    let record = crate::gc::handle_record_id(word & ADDRESS_BITS);
+    let first = cm.id_edges.partition_point(|edge| edge.0 < record);
+    cm.id_edges[first..]
+        .iter()
+        .take_while(|edge| edge.0 == record)
+        .any(|edge| edge.1 != 0)
+}
 /// The marker met `id`: what its record named at t0 is reachable. Once per id.
 fn give_edges(cm: &mut Cm, id: u64) {
     if cm.sab2 & S2_NOIDEDGES != 0 {
