@@ -124,9 +124,7 @@ fn hash_value(value: f64, insert: bool) -> Option<u32> {
     {
         let kind = header.obj_type;
         if kind == crate::gc::GC_TYPE_BIGINT {
-            hasher.write_u64(unsafe {
-                crate::bigint::BigIntHeader::value_hash(addr as *const crate::bigint::BigIntHeader)
-            });
+            hasher.write_u64(unsafe { crate::fast_hash::bigint_hash(addr as *const _) });
         } else if matches!(
             kind,
             crate::gc_object_type_pat!()

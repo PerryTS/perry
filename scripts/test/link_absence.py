@@ -45,6 +45,7 @@ NEGATIVES = {
     "without_json": ["global_json", "json_tape"],
     "bun_file_without_json": ["global_json", "json_tape"],
     "without_turnloop_net": ["turnloop_net"],
+    "net_without_tls_server": [],
     "without_turnloop": ["turnloop"],
     "without_bigint": ["bigint"],
     "without_proxy": ["proxy"],

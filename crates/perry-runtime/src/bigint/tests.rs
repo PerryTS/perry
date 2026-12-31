@@ -749,12 +749,7 @@ fn zero_dividend_and_wide_pow2_edges() {
 
 #[test]
 fn value_hash_is_that_of_the_value_not_of_its_limb_count() {
-    // `limb_count`, then the limbs, as `all_limbs` reads them.
-    let hash = |limbs: &[u64]| {
-        let mut words = vec![limbs.len() as u64];
-        words.extend_from_slice(limbs);
-        unsafe { BigIntHeader::value_hash(words.as_ptr().cast()) }
-    };
+    let hash = crate::fast_hash::signed_words_hash;
     let ones = u64::MAX;
     assert_eq!(hash(&[5]), hash(&[5, 0, 0, 0]));
     assert_eq!(hash(&[ones]), hash(&[ones, ones, ones]));
@@ -773,5 +768,19 @@ fn value_hash_is_that_of_the_value_not_of_its_limb_count() {
     ];
     for (i, a) in different.iter().enumerate() {
         assert!(different[i + 1..].iter().all(|b| a != b), "{i}");
+    }
+}
+
+#[test]
+fn a_saturating_string_is_exact_at_the_64_bit_bounds() {
+    let read = crate::bigint_hooks::string_to_bigint_saturating;
+    assert_eq!(read("18446744073709551615"), Some(i128::from(u64::MAX)));
+    assert_eq!(read("-9223372036854775809"), Some(i128::from(i64::MIN) - 1));
+    assert_eq!(read(" 0xff "), Some(255));
+    assert_eq!(read(""), Some(0));
+    assert_eq!(read(&"9".repeat(60)), Some(i128::MAX));
+    assert_eq!(read(&format!("-{}", "9".repeat(60))), Some(-i128::MAX));
+    for text in ["1.5", "1n", "-0x1", "+", "x"] {
+        assert_eq!(read(text), None, "{text}");
     }
 }

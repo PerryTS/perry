@@ -313,6 +313,33 @@ impl BuildHasher for AHashState {
     }
 }
 
+/// The hash of a BigInt for the indexes of Map and Set. Here and not in `bigint`,
+/// which a program without a BigInt does not link, while the indexes are in every
+/// program.
+///
+/// # Safety
+/// As [`crate::bigint::BigIntHeader::all_limbs`].
+pub(crate) unsafe fn bigint_hash(ptr: *const crate::bigint::BigIntHeader) -> u64 {
+    signed_words_hash(unsafe { crate::bigint::BigIntHeader::all_limbs(ptr) })
+}
+
+/// A hash of the value that two's-complement `limbs` hold: equal values have the
+/// same one, whatever their limb counts. Reads whole words and only those that say
+/// something: most values are one word and its sign.
+pub(crate) fn signed_words_hash(limbs: &[u64]) -> u64 {
+    let sign = |limb: u64| ((limb as i64) >> 63) as u64;
+    let mut n = limbs.len();
+    while n > 1 && limbs[n - 1] == sign(limbs[n - 2]) {
+        n -= 1;
+    }
+    let mut hash = n as u64; // not 0, which low limbs of 0 would leave as it is
+    for &limb in &limbs[..n] {
+        hash = (hash.rotate_left(27) ^ limb).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        hash ^= hash >> 32;
+    }
+    hash
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
