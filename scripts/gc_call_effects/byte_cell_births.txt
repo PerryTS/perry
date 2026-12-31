@@ -84,6 +84,7 @@ slot exact perry_runtime::typedarray_hook_slots::BUFFER_WRITTEN_DISPATCH -- inst
 slot exact perry_runtime::typedarray_hook_slots::UINT8_CODEC -- both byte installs store dispatch_builtin_buffer_body in it
 slot exact perry_runtime::typedarray_hook_slots::UINT8_DISPATCH -- install_byte_dispatch stores dispatch_installed_uint8_method in it
 caller exact perry_runtime::object::native_call_method::handle_methods::dispatch_handle -- calls call_buffer_method behind is_registered_buffer(raw_ptr) of its receiver
+caller exact perry_runtime::array::splice_slice::byte_cell_slice -- calls dispatch_buffer_method for slice, and returns before that unless is_registered_buffer(addr) holds for its receiver
 caller exact perry_runtime::object::native_call_method::native_call_method_tower_keyed -- the inlined try_plain_buffer_method: the receiver is a pointer whose byte_cell_type is GC_TYPE_BUFFER and is_node_buffer(addr)
 caller exact perry_runtime::array::buffer_receiver::buffer_receiver_dispatch -- it returns None unless is_typed_array_buffer(addr) of its receiver, before both calls
 caller exact js_array_copy_within -- calls dispatch_buffer_method behind is_registered_buffer(addr) of its receiver
