@@ -11,7 +11,6 @@ mod install_channel;
 #[cfg(test)]
 mod panic_profile_contract;
 mod release_source;
-mod shadow_layout_contract;
 mod telemetry;
 #[cfg(test)]
 mod test_env_lock;

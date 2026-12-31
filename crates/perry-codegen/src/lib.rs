@@ -275,7 +275,7 @@ pub fn method_supports_arguments_length_direct_abi(method: &perry_hir::Function)
 /// The shadow-stack field offsets generated code bakes into its inline root
 /// stores (#7088).
 ///
-/// Exported so `perry`'s `shadow_layout_contract` test can compare them with
+/// Exported so `perry-runtime-contract-tests`' `shadow_layout_contract` test can compare them with
 /// `perry-runtime`'s copy. `perry-codegen` does not depend on `perry-runtime`,
 /// so nothing else can catch the two drifting apart — and drift is silent:
 /// the emitted code would store live GC roots through the wrong offset rather

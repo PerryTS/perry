@@ -13,9 +13,9 @@
 //! would read a stale or bogus one — a silent wrong-answer bug of exactly the
 //! kind this campaign keeps finding.
 //!
-//! `perry` depends on both crates, so this is where the two copies can be
-//! compared. It runs in `cargo-test`, i.e. per PR, unlike the integration
-//! suites under `crates/*/tests/`.
+//! This crate's tests depend on both crates, so this is where the two copies
+//! can be compared. It runs in `cargo-test`, i.e. per PR, unlike the
+//! integration suites under `crates/*/tests/`.
 
 #[cfg(test)]
 mod tests {

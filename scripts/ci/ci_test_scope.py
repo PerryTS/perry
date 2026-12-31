@@ -66,9 +66,9 @@ def _runtime_link_augment(seeds):
     per-package `libperry_ext-*.a` archives into the *compiled output* at runtime,
     not as cargo dependencies — so the cargo dep graph does NOT capture that
     `perry`'s integration tests (which compile + run TS programs against those
-    archives) depend on them. `perry-runtime` already reaches `perry` through real
-    cargo edges (via perry-ffi); stdlib / ffi / ext crates need this explicit
-    edge so a change to them still runs perry's integration suite.
+    archives) depend on them. Stdlib / ffi / ext crates need this explicit edge
+    so a change to them still runs perry's integration suite; `perry-runtime` has
+    its edge in `_reverse_dep_closure`, for the crates below it.
     """
     augmented = set(seeds)
     for s in seeds:
@@ -102,6 +102,9 @@ def _reverse_dep_closure(md, seeds):
         for d in p.get("dependencies", []):
             if d["name"] in members:
                 revdeps.setdefault(d["name"], set()).add(p["name"])
+    # `perry` links the runtime's archive into programs; no cargo edge says so.
+    if "perry" in members:
+        revdeps.setdefault("perry-runtime", set()).add("perry")
     affected = set(seeds)
     stack = list(seeds)
     while stack:

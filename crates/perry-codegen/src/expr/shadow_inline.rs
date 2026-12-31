@@ -65,7 +65,7 @@ use crate::types::{I1, I32, I64, PTR};
 ///
 /// This block mirrors `perry_runtime::gc::roots::SHADOW_STATE_*`. `perry-codegen`
 /// deliberately does not depend on `perry-runtime`, so the two copies are
-/// pinned together by `perry`'s `shadow_layout_contract` test, which does
+/// pinned together by `perry-runtime-contract-tests`' `shadow_layout_contract` test, which does
 /// depend on both and fails if either moves.
 pub const SHADOW_STATE_PTR_OFFSET: u64 = 0;
 /// Byte offset of `ShadowStackState::len`.
