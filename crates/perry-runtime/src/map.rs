@@ -1900,6 +1900,9 @@ unsafe fn ensure_capacity(map: *mut MapHeader) -> bool {
         (*next).used * 2,
     );
     // GC_STORE_AUDIT(POINTER_FREE): Retired previous Map header entries alias is cleared to null; no new edge is introduced.
+    // SATB: the retired store stops naming its entries here, and the marker reads a store to
+    // `used`. The copy is a birth of the cycle, which is never read: log the entries first.
+    crate::gc::satb_log_range((*previous).entries as *const u64, (*previous).used * 2);
     (*previous).entries = ptr::null_mut();
     (*previous).used = 0;
     (*previous).capacity = 0;
