@@ -730,6 +730,8 @@ mod foreign_release_tests;
 #[cfg(test)]
 mod null_argument_tests;
 #[cfg(test)]
+mod record_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod v10_tests;
