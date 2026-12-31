@@ -530,15 +530,17 @@ fn wrapper_exports(
 /// when the prototype's is falsy), its two symbols included. A subclass's
 /// family layout leads with them; a birth that adds anything else gets the
 /// object's overflow, so this list decides speed only.
-fn event_emitter_init_keys() -> [FamilyKey; 5] {
+fn event_emitter_init_keys() -> [FamilyKey; perry_abi::emitter_init::KEYS] {
+    use perry_abi::emitter_init as order;
     let symbol = |number: u32| FamilyKey::Symbol(format!("@@rt:{number}"));
-    [
-        "_events".into(),
-        "_eventsCount".into(),
-        symbol(perry_abi::RUNTIME_SYMBOL_SHAPE_MODE),
-        "_maxListeners".into(),
-        symbol(perry_abi::RUNTIME_SYMBOL_K_CAPTURE),
-    ]
+    std::array::from_fn(|at| match at {
+        order::EVENTS => "_events".into(),
+        order::EVENTS_COUNT => "_eventsCount".into(),
+        order::SHAPE_MODE => symbol(perry_abi::RUNTIME_SYMBOL_SHAPE_MODE),
+        order::MAX_LISTENERS => "_maxListeners".into(),
+        order::CAPTURE => symbol(perry_abi::RUNTIME_SYMBOL_K_CAPTURE),
+        _ => unreachable!("a key of EventEmitter.init without a name"),
+    })
 }
 
 #[cfg(test)]

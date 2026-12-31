@@ -5,14 +5,7 @@
 use super::*;
 use crate::object::native_instance_layout::emitter_prototype_is_sealed;
 use crate::object::{ObjectHeader, key_attrs, shaped_symbols};
-
-/// The keys `EventEmitter.init` creates, in its order.
-const KEYS: u32 = 5;
-const EVENTS: usize = 0;
-const EVENTS_COUNT: usize = 1;
-const SHAPE_MODE: usize = 2;
-const MAX_LISTENERS: usize = 3;
-const CAPTURE: usize = 4;
+use perry_abi::emitter_init::{CAPTURE, EVENTS, EVENTS_COUNT, KEYS, MAX_LISTENERS, SHAPE_MODE};
 
 /// Initialize `target` as `init` does without options. `false`, having
 /// changed nothing, when the ordinary steps must decide. Can collect.
@@ -59,7 +52,7 @@ pub(crate) fn init_fresh_emitter(target: f64) -> bool {
 ///
 /// # Safety
 /// `target` holds a live value.
-unsafe fn absent_slots(target: &crate::gc::RuntimeHandle<'_>) -> Option<[u32; KEYS as usize]> {
+unsafe fn absent_slots(target: &crate::gc::RuntimeHandle<'_>) -> Option<[u32; KEYS]> {
     use crate::object::runtime_layouts::{
         NP_SYMBOL_K_CAPTURE, NP_SYMBOL_SHAPE_MODE, bound_runtime_symbol,
     };
@@ -80,14 +73,14 @@ unsafe fn absent_slots(target: &crate::gc::RuntimeHandle<'_>) -> Option<[u32; KE
     }
     let keys = crate::object::object_keys(obj);
     let count = keys.count();
-    if count < KEYS
+    if (count as usize) < KEYS
         || count > crate::object::object_inline_capacity(obj)
         || (0..count).any(|slot| slot_bits(obj, slot) != crate::value::TAG_HOLE)
     {
         return None;
     }
-    let mut slots = [0; KEYS as usize];
-    for (at, slot) in (0..KEYS).zip(&mut slots) {
+    let mut slots = [0; KEYS];
+    for (at, slot) in (0u32..).zip(&mut slots) {
         let key = keys.get(at);
         let expected = match at as usize {
             EVENTS => string_key_is(key, EVENTS_KEY),
