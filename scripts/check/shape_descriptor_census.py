@@ -500,6 +500,8 @@ def assert_authority_surfaces(sources: dict[str, str]) -> None:
     authority_paths = (
         "crates/perry-runtime/src/object/shapes.rs",
         "crates/perry-runtime/src/object/shapes_slot_list.rs",
+        "crates/perry-runtime/src/object/shapes_carrier_notes.rs",
+        "crates/perry-runtime/src/object/shapes_cmark.rs",
         "crates/perry-runtime/src/object/shapes_store.rs",
         "crates/perry-runtime/src/object/shapes_store/slab.rs",
         "crates/perry-runtime/src/object/shapes_store/flat.rs",
@@ -541,6 +543,8 @@ def assert_authority_surfaces(sources: dict[str, str]) -> None:
         clean["crates/perry-runtime/src/object/shapes.rs"]
         + "\n"
         + clean["crates/perry-runtime/src/object/shapes_slot_list.rs"]
+        + "\n"
+        + clean["crates/perry-runtime/src/object/shapes_carrier_notes.rs"]
         + "\n"
         + clean["crates/perry-runtime/src/object/shapes_store.rs"]
         + "\n"
@@ -687,9 +691,28 @@ def assert_authority_surfaces(sources: dict[str, str]) -> None:
         # A const-generic diagnostics turbofish is the same call.
         require_code(dispatch, rf"\b{callee}\s*(?:::<[^>]*>\s*)?\(header,\s*visit\)",
                      f"layout dispatcher reaches {callee}")
+    # The generic walk is two halves: the row a function names, and the slots of
+    # the cell itself with the row an object names.
+    generic = function_body(layout_visit, "visit_gc_layout_slot_descriptors_generic")
+    for callee in ("visit_closure_row", "visit_gc_layout_own_slots"):
+        require_code(generic, rf"\b{callee}\s*(?:::<[^>]*>\s*)?\(",
+                     f"generic layout walk reaches {callee}")
+    # The marker of a cycle reads rows through its own walk. It must give a row's
+    # words and make both carrier notes, or a prune after the cycle retires a row
+    # that a live cell names.
+    cmark_rows = clean["crates/perry-runtime/src/object/shapes_cmark.rs"]
+    cmark_row = function_body(cmark_rows, "cmark_row_words")
+    for callee in ("note_full_trace_carrier", "note_old_generation_carrier", "first_row_words"):
+        require_code(cmark_row, rf"\b{callee}\s*\(record\b", f"cycle marker's row walk calls {callee}")
+    require_code(function_body(cmark_rows, "first_row_words"), r"\bfor_each_row_word\s*\(record,\s*visit\)",
+                 "cycle marker's row walk reaches the words")
     for body_name, body in (
-        ("visit_gc_layout_slot_descriptors_generic",
-         function_body(layout_visit, "visit_gc_layout_slot_descriptors_generic")),
+        ("visit_gc_layout_own_slots",
+         function_body(layout_visit, "visit_gc_layout_own_slots")),
+        ("visit_closure_row",
+         function_body(layout_visit, "visit_closure_row")),
+        ("for_each_row_word",
+         function_body(cmark_rows, "for_each_row_word")),
         ("visit_object_layout_slots",
          function_body(layout_visit, "visit_object_layout_slots")),
     ):
@@ -1357,7 +1380,9 @@ def run_sabotage_selftests(sources: dict[str, str], baseline: dict[str, object])
     )
 
     for path, name in (
-        ("crates/perry-runtime/src/gc/layout_slot_visit.rs", "visit_gc_layout_slot_descriptors_generic"),
+        ("crates/perry-runtime/src/gc/layout_slot_visit.rs", "visit_gc_layout_own_slots"),
+        ("crates/perry-runtime/src/gc/layout_slot_visit.rs", "visit_closure_row"),
+        ("crates/perry-runtime/src/object/shapes_cmark.rs", "for_each_row_word"),
         ("crates/perry-runtime/src/gc/layout_slot_visit.rs", "visit_object_layout_slots"),
     ):
         missing_edge = dict(sources)
@@ -1380,6 +1405,24 @@ def run_sabotage_selftests(sources: dict[str, str], baseline: dict[str, object])
         missing_route[path] = sources[path].replace(call.group(0), "return;", 1)
         expect_rejected(f"dispatcher loses {name}",
                         lambda: assert_authority_surfaces(missing_route))
+
+    for path, name, call in (
+        ("crates/perry-runtime/src/gc/layout_slot_visit.rs",
+         "visit_gc_layout_slot_descriptors_generic", "visit_closure_row("),
+        ("crates/perry-runtime/src/gc/layout_slot_visit.rs",
+         "visit_gc_layout_slot_descriptors_generic", "visit_gc_layout_own_slots::"),
+        ("crates/perry-runtime/src/object/shapes_cmark.rs", "cmark_row_words", "note_full_trace_carrier("),
+        ("crates/perry-runtime/src/object/shapes_cmark.rs", "cmark_row_words", "note_old_generation_carrier("),
+        ("crates/perry-runtime/src/object/shapes_cmark.rs", "cmark_row_words", "first_row_words("),
+        ("crates/perry-runtime/src/object/shapes_cmark.rs", "first_row_words", "for_each_row_word("),
+    ):
+        missing_call = dict(sources)
+        body = function_body(sources[path], name)
+        changed = body.replace(call, "lost_" + call, 1)
+        assert changed != body, f"missing mutation subject: {name}"
+        missing_call[path] = sources[path].replace(body, changed, 1)
+        expect_rejected(f"{name} loses {call}",
+                        lambda: assert_authority_surfaces(missing_call))
 
     # Both reverse accelerators must remain downstream of the actual mint,
     # including after a wrapper refactor. Exercise each ordering separately.
