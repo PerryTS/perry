@@ -4,10 +4,11 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::Once;
 
 #[path = "support/gc_verify.rs"]
 mod gc_verify;
+#[path = "support/runtime_archive.rs"]
+mod runtime_archive;
 
 const GC_ENV_OVERRIDES: &[&str] = &[
     "PERRY_GEN_GC",
@@ -44,40 +45,6 @@ fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
 }
 
-fn target_debug_dir() -> PathBuf {
-    if let Some(runtime) = std::env::var_os("PERRY_TEST_RUNTIME_DIR") {
-        return PathBuf::from(runtime);
-    }
-    let target = std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| workspace_root().join("target"));
-    target.join("debug")
-}
-
-fn ensure_runtime_archive() {
-    static BUILD_RUNTIME: Once = Once::new();
-    BUILD_RUNTIME.call_once(|| {
-        let runtime_dir = target_debug_dir();
-        if runtime_dir.join("libperry_runtime.a").is_file()
-            && runtime_dir.join("libperry_stdlib.a").is_file()
-        {
-            return;
-        }
-        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-        let mut command = Command::new(cargo);
-        command
-            .current_dir(workspace_root())
-            .arg("build")
-            .arg("--profile=dev")
-            .arg("-p")
-            .arg("perry-runtime-static")
-            .arg("-p")
-            .arg("perry-stdlib-static");
-        let output = command.output().expect("build static runtime archives");
-        assert_success("static runtime build", &output);
-    });
-}
-
 fn assert_success(label: &str, output: &Output) {
     assert!(
         output.status.success(),
@@ -85,19 +52,6 @@ fn assert_success(label: &str, output: &Output) {
         output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
-    );
-    // The GC effects sidecar beside the archives just built: perry reads it
-    // before codegen and refuses archives without one in the workspace.
-    assert!(
-        std::process::Command::new("bash")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../scripts/gc_call_effects/sidecars.sh"
-            ))
-            .args(["--cargo-profile", "debug"])
-            .status()
-            .is_ok_and(|status| status.success()),
-        "scripts/gc_call_effects/sidecars.sh failed"
     );
 }
 
@@ -107,7 +61,6 @@ fn copy_fixture(dir: &Path, file: &str) {
 }
 
 fn compile(dir: &Path, entry: &str) -> PathBuf {
-    ensure_runtime_archive();
     let output = dir.join(format!("{entry}.bin"));
     let mut command = Command::new(perry_bin());
     command
@@ -122,7 +75,7 @@ fn compile(dir: &Path, entry: &str) -> PathBuf {
         .arg("--opt-report=json")
         .arg("--explain-lowering")
         .env("PERRY_NO_AUTO_OPTIMIZE", "1")
-        .env("PERRY_RUNTIME_DIR", target_debug_dir());
+        .env("PERRY_RUNTIME_DIR", runtime_archive::runtime_dir());
     remove_gc_env_overrides(&mut command);
     command.envs(gc_verify::COMPILE_ENV);
     let compiled = command.output().expect("compile fixture");
@@ -188,6 +141,7 @@ fn run_failure(binary: &Path, dir: &Path, moving_gc: bool) -> Output {
     output
 }
 
+/// The body of the function whose definition contains `fragment`.
 fn function_ir<'a>(ir: &'a str, fragment: &str) -> &'a str {
     let name = ir
         .find(fragment)
@@ -228,14 +182,25 @@ fn repro_spread_call_is_the_plain_tower_and_matches_node_under_moving_gc() {
 
     let ir = std::fs::read_to_string(temp.path().join(".perry-trace/llvm/main_ts.ll"))
         .expect("read main LLVM IR");
-    let invoke = function_ir(&ir, "__invoke(");
+    // `invoke` is inlined into the loop, its only caller; its own body never
+    // runs and is lowered small.
+    let invoke = function_ir(&ir, " @main(");
+    assert!(!invoke.contains("@perry_fn_main_ts__invoke"));
     // THR2: the spread call is the plain call's tower. The method is selected
     // before the arguments; one proven-array spread is read in place. With no
     // iteration write in the program, the admission is the element read's own
     // guard, inline: no runtime call before the direct arm or inside it.
     assert!(!invoke.contains("call i32 @js_array_destructure_needs_iterator("));
     assert!(invoke.contains("spread.adm.hit"));
-    let direct = named_blocks(invoke, &["sdispatch.case"]);
+    let direct = named_blocks(
+        invoke,
+        &[
+            "sdispatch.case",
+            "sdispatch.arg_read",
+            "sdispatch.arg_tail",
+            "sdispatch.arg_join",
+        ],
+    );
     assert!(direct.contains("call double @perry_method_") && direct.contains("__reset("));
     assert!(!direct.contains("@js_array_get_f64(") && !direct.contains("@js_array_length("));
     assert!(!direct.contains("js_native_call_method_apply"));

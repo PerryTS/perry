@@ -152,7 +152,7 @@ fn integer_literal(e: &Expr) -> Option<i64> {
         }
         _ => return None,
     };
-    (n.abs() <= EXACT).then_some(n)
+    (-EXACT..=EXACT).contains(&n).then_some(n)
 }
 
 /// One operation of the clone.

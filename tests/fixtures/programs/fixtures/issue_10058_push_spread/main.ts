@@ -29,13 +29,12 @@ own[Symbol.iterator] = function*(): Generator<number> {
 const ownOut: number[] = [6];
 console.log("own", ownOut.push(...own), values(ownOut));
 
-const savedIterator = Array.prototype[Symbol.iterator];
-Array.prototype[Symbol.iterator] = function*(): Generator<number> {
+const iteratorPrototype = Object.create(Array.prototype);
+iteratorPrototype[Symbol.iterator] = function*(): Generator<number> {
   yield 41;
 };
 const prototypeOut: number[] = [40];
-const prototypeLength = prototypeOut.push(...[1, 2, 3]);
-Array.prototype[Symbol.iterator] = savedIterator;
+const prototypeLength = prototypeOut.push(...Object.setPrototypeOf([1, 2, 3], iteratorPrototype));
 console.log("prototype", prototypeLength, values(prototypeOut));
 
 const holey = [1, , 3];

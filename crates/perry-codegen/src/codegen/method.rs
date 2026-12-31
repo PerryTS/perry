@@ -1094,6 +1094,7 @@ pub(super) fn compile_method(
             })
             .collect(),
         versioned_indexed_loop_facts: Vec::new(),
+        in_rare_loop_copy: false,
         stable_packed_loop_facts: Vec::new(),
         pshape_tower_routable: &cross_module.pshape_tower_routable,
         proven_this,
