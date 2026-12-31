@@ -40,11 +40,18 @@ pub(super) fn check_atoms() {
                 }
             }
             assert!(colours <= 1, "duplicate colour record for {bytes:?}");
-            assert_eq!(
-                copies, 1,
-                "weak_odr atom must have one program address: {:?}",
-                bytes
+            // None beside a colour record: no site of the program names the key, or the
+            // runtime declares it and has its record in its own list.
+            assert!(
+                copies <= 1,
+                "weak_odr atom must have one program address: {copies} of {bytes:?}"
             );
+            for other in image_atoms() {
+                assert!(
+                    atom_bytes(other) != Some(bytes) || (*other).string == (*atom).string,
+                    "the records of a name must share one string: {bytes:?}"
+                );
+            }
             if bytes == b"wrt2cSharedKey" {
                 eprintln!(
                     "wasm atom coalescing: wrt2cSharedKey atom={:p} string={:p} intern={:p} copies={copies}",
