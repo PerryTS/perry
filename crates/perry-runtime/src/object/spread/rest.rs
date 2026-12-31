@@ -119,24 +119,18 @@ unsafe fn first_rest(source: f64, keys: SpreadKeys) -> Option<*mut ObjectHeader>
     Some(rest)
 }
 
-/// [`js_object_rest`] with the names as the array it takes.
+/// The rest of a source no step answers. A primitive that is no string has no
+/// property to compare with the names.
 #[cold]
 #[inline(never)]
 #[optimize(size)]
 unsafe fn rest_by_name(source: f64, keys: SpreadKeys) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let source = scope.root_nanbox_f64(source);
-    let names: Vec<_> = keys
-        .names()
-        .into_iter()
-        .map(|name| {
-            let atom = crate::string::property_atom_from_bytes(name).cast_mut();
-            scope.root_nanbox_u64(JSValue::string_ptr(atom).bits())
-        })
-        .collect();
-    let array = crate::array::js_array_alloc_literal(names.len() as u32);
-    let values: Vec<f64> = names.iter().map(|name| name.get_nanbox_f64()).collect();
-    crate::array::fill_newborn_array(array, values.as_ptr(), values.len() as u32);
-    let rest = js_object_rest(source.get_nanbox_f64(), array);
+    let value = JSValue::from_bits(source.to_bits());
+    let names = if value.is_pointer() || value.is_any_string() {
+        keys.names()
+    } else {
+        Vec::new()
+    };
+    let rest = delete_rest::rest_without(source, assign::LeftOut::Names(&names));
     crate::value::js_nanbox_pointer(rest as i64)
 }
