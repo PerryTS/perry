@@ -685,17 +685,32 @@ pub extern "C" fn js_crypto_get_ciphers() -> *mut perry_runtime::array::ArrayHea
 
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn js_crypto_get_cipher_info(alg_bits: f64, options_bits: f64) -> f64 {
+    use perry_runtime::validators::{number_value, throw_invalid_arg_type};
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let alg = scope.root_nanbox_f64(alg_bits);
+    let options = scope.root_nanbox_f64(options_bits);
+    let has_options = !JSValue::from_bits(options_bits.to_bits()).is_undefined();
+    if has_options {
+        perry_runtime::validators::validate_object_or_exotic(options_bits, "options");
+    }
+    let length = |field: &[u8], name: &str| {
+        has_options
+            .then(|| uint32_option(options.get_nanbox_f64(), field, name))
+            .flatten()
+    };
+    let key_length = length(b"keyLength", "options.keyLength");
+    let iv_length = length(b"ivLength", "options.ivLength");
+    let alg_bits = alg.get_nanbox_f64();
     let info = if let Some(name) = string_from_jsvalue(alg_bits.to_bits()) {
         cipher_by_name(&name)
-    } else if alg_bits.fract() == 0.0 {
-        cipher_by_nid(alg_bits as i32)
+    } else if JSValue::from_bits(alg_bits.to_bits()).is_number() {
+        let nid = number_value(alg_bits);
+        (nid.fract() == 0.0)
+            .then(|| cipher_by_nid(nid as i32))
+            .flatten()
     } else {
-        None
+        throw_invalid_arg_type("nameOrNid", "one of type string or number", alg_bits)
     };
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let options = scope.root_nanbox_f64(options_bits);
-    let key_length = uint32_option(options.get_nanbox_f64(), b"keyLength", "options.keyLength");
-    let iv_length = uint32_option(options.get_nanbox_f64(), b"ivLength", "options.ivLength");
     let Some(info) = info else {
         return f64::from_bits(JSValue::undefined().bits());
     };

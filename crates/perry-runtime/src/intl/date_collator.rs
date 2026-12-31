@@ -859,6 +859,12 @@ pub(crate) fn date_range_parts_from_ms(ms: f64) -> Vec<(&'static str, String)> {
     ]
 }
 
+const BIT_YEAR: u8 = 0x01;
+const BIT_MONTH: u8 = 0x02;
+const BIT_DAY: u8 = 0x04;
+const BIT_TIME: u8 = 0x08;
+const BIT_WEEKDAY: u8 = 0x10;
+
 /// ECMA-402 §11.1.3: field-presence bitmask for the DTF object's *primary*
 /// date/time components. Only fields that directly indicate a date or time
 /// dimension contribute; supplementary fields (`era`, `timeZoneName`) do not
@@ -870,11 +876,6 @@ pub(crate) fn date_range_parts_from_ms(ms: f64) -> Vec<(&'static str, String)> {
 ///   bit 3 (0x08) — time dimension  (hour, minute, second, fractional, timeStyle)
 ///   bit 4 (0x10) — weekday, which a month and day without a year has not
 fn dtf_primary_mask(obj: &DtfSlots) -> u8 {
-    const BIT_YEAR: u8 = 0x01;
-    const BIT_MONTH: u8 = 0x02;
-    const BIT_DAY: u8 = 0x04;
-    const BIT_TIME: u8 = 0x08;
-    const BIT_WEEKDAY: u8 = 0x10;
     let mut mask = 0u8;
     if obj.text(KEY_DATE_STYLE).is_some() {
         mask |= BIT_YEAR | BIT_MONTH | BIT_DAY;
@@ -910,11 +911,6 @@ fn dtf_primary_mask(obj: &DtfSlots) -> u8 {
 /// with the fields the Temporal value actually carries.
 fn temporal_primary_mask(kind: crate::temporal::TemporalKind) -> u8 {
     use crate::temporal::TemporalKind::*;
-    const BIT_YEAR: u8 = 0x01;
-    const BIT_MONTH: u8 = 0x02;
-    const BIT_DAY: u8 = 0x04;
-    const BIT_TIME: u8 = 0x08;
-    const BIT_WEEKDAY: u8 = 0x10;
     match kind {
         PlainDate => BIT_YEAR | BIT_MONTH | BIT_DAY | BIT_WEEKDAY,
         PlainTime => BIT_TIME,
@@ -932,14 +928,15 @@ fn temporal_primary_mask(kind: crate::temporal::TemporalKind) -> u8 {
 /// DTFs created with *no* options (defaults applied) skip the check — the spec
 /// only applies to explicitly-constructed option sets.
 fn validate_temporal_dtf_overlap(kind: crate::temporal::TemporalKind, obj: &DtfSlots) {
-    if obj.is_default || plan::writes_era(Some(kind), obj) {
+    let type_mask = temporal_primary_mask(kind);
+    // An era is a field of every value with a year.
+    if obj.is_default || (type_mask & BIT_YEAR != 0 && obj.text(KEY_ERA).is_some()) {
         return;
     }
     let dtf_mask = dtf_primary_mask(obj);
     if dtf_mask == 0 {
         return;
     }
-    let type_mask = temporal_primary_mask(kind);
     if dtf_mask & type_mask == 0 {
         throw_type_error(
             "Intl.DateTimeFormat: the requested options have no overlap \

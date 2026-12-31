@@ -668,10 +668,12 @@ mod tests {
         }
     }
 
-    static RAN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    thread_local! {
+        static RAN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
 
     extern "C" fn count_disposal(_: *const ClosureHeader, _: JsThis) -> f64 {
-        RAN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        RAN.set(RAN.get() + 1);
         undefined()
     }
 
@@ -705,7 +707,7 @@ mod tests {
         let births: [extern "C" fn() -> *mut ObjectHeader; 2] =
             [js_disposable_stack_new, js_async_disposable_stack_new];
         for birth in births {
-            RAN.store(0, std::sync::atomic::Ordering::SeqCst);
+            RAN.set(0);
             let scope = crate::gc::RuntimeHandleScope::new();
             let stack = scope.root_raw_mut_ptr(birth());
             let ptr = || stack.get_raw_mut_ptr::<ObjectHeader>();
@@ -734,7 +736,7 @@ mod tests {
             assert_eq!(own_names(moved_ptr()), "[]");
             set_named(moved_ptr(), "y", 2.0);
             js_disposable_stack_dispose(moved_ptr());
-            assert_eq!(RAN.load(std::sync::atomic::Ordering::SeqCst), 2);
+            assert_eq!(RAN.get(), 2);
             assert_eq!(
                 js_disposable_stack_disposed(moved_ptr()).to_bits(),
                 TAG_TRUE
