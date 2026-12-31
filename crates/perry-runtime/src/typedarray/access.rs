@@ -348,17 +348,10 @@ unsafe fn classify_set_source(source_value: f64, dst_kind: u8) -> Option<SetSour
         );
         return Some(SetSource::CodeUnits(units.unwrap_or_default()));
     }
-    let bits = source_value.to_bits();
-    let top16 = bits >> 48;
-    let addr = if top16 == 0x7FFD {
-        (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else if top16 == 0 && bits >= 0x10000 && crate::buffer::header_is_owned(bits as usize) {
-        // A raw word must be vouched for by the allocator before the probes
-        // below read its header (#10694); a subnormal number has this shape.
-        bits as usize
-    } else {
+    let addr = crate::value::addr_class::object_ref_addr(source_value);
+    if addr == 0 {
         return Some(SetSource::Empty);
-    };
+    }
 
     // Source is another typed array (coercion-free).
     if lookup_typed_array_kind(addr).is_some() {

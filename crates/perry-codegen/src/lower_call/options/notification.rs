@@ -11,7 +11,7 @@ use perry_hir::Expr;
 use super::{
     branch_values, config_or, config_reads_of, extract_literal_options, with_config_reads,
 };
-use crate::expr::{FnCtx, lower_expr, unbox_to_i64};
+use crate::expr::{FnCtx, lower_expr, unbox_ffi_str_arg};
 use crate::nanbox::double_literal;
 use crate::types::{DOUBLE, I64, VOID};
 
@@ -136,15 +136,15 @@ pub(in crate::lower_call) fn lower_notification_schedule(
             ));
             let id_ptr = {
                 let v = note_group.reread(ctx, id_root)?;
-                unbox_to_i64(ctx.block(), &v)
+                unbox_ffi_str_arg(ctx.block(), &v)
             };
             let title_ptr = {
                 let v = note_group.reread(ctx, title_root)?;
-                unbox_to_i64(ctx.block(), &v)
+                unbox_ffi_str_arg(ctx.block(), &v)
             };
             let body_ptr = {
                 let v = note_group.reread(ctx, body_root)?;
-                unbox_to_i64(ctx.block(), &v)
+                unbox_ffi_str_arg(ctx.block(), &v)
             };
             ctx.block().call_void(
                 "perry_system_notification_schedule_interval",
@@ -175,15 +175,15 @@ pub(in crate::lower_call) fn lower_notification_schedule(
             ));
             let id_ptr = {
                 let v = note_group.reread(ctx, id_root)?;
-                unbox_to_i64(ctx.block(), &v)
+                unbox_ffi_str_arg(ctx.block(), &v)
             };
             let title_ptr = {
                 let v = note_group.reread(ctx, title_root)?;
-                unbox_to_i64(ctx.block(), &v)
+                unbox_ffi_str_arg(ctx.block(), &v)
             };
             let body_ptr = {
                 let v = note_group.reread(ctx, body_root)?;
-                unbox_to_i64(ctx.block(), &v)
+                unbox_ffi_str_arg(ctx.block(), &v)
             };
             ctx.block().call_void(
                 "perry_system_notification_schedule_calendar",
@@ -217,15 +217,15 @@ pub(in crate::lower_call) fn lower_notification_schedule(
             ));
             let id_ptr = {
                 let v = note_group.reread(ctx, id_root)?;
-                unbox_to_i64(ctx.block(), &v)
+                unbox_ffi_str_arg(ctx.block(), &v)
             };
             let title_ptr = {
                 let v = note_group.reread(ctx, title_root)?;
-                unbox_to_i64(ctx.block(), &v)
+                unbox_ffi_str_arg(ctx.block(), &v)
             };
             let body_ptr = {
                 let v = note_group.reread(ctx, body_root)?;
-                unbox_to_i64(ctx.block(), &v)
+                unbox_ffi_str_arg(ctx.block(), &v)
             };
             ctx.block().call_void(
                 "perry_system_notification_schedule_location",
@@ -306,7 +306,7 @@ fn lower_notification_schedule_runtime(ctx: &mut FnCtx<'_>, options: &Expr) -> R
                     let mut call_args: Vec<(crate::types::LlvmType, String)> = Vec::new();
                     for n in note {
                         let v = lower_expr(ctx, n)?;
-                        call_args.push((I64, unbox_to_i64(ctx.block(), &v)));
+                        call_args.push((I64, unbox_ffi_str_arg(ctx.block(), &v)));
                     }
                     call_args.extend(nums.into_iter().map(|n| (DOUBLE, n)));
                     ctx.pending_declares.push((

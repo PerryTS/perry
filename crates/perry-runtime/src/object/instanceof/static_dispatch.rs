@@ -651,17 +651,7 @@ fn native_instanceof(
     const CLASS_ID_ARRAY_BUFFER: u32 = 0xFFFF0025;
     const CLASS_ID_SHARED_ARRAY_BUFFER: u32 = 0xFFFF002E;
     if class_id == CLASS_ID_ARRAY_BUFFER || class_id == CLASS_ID_SHARED_ARRAY_BUFFER {
-        let addr = if jsval.is_pointer() {
-            (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-        } else {
-            let top16 = (bits >> 48) as u16;
-            // #10694: a raw word must be allocator-owned before the brand read.
-            if top16 == 0 && bits >= 0x1000 && crate::buffer::header_is_owned(bits as usize) {
-                bits as usize
-            } else {
-                0
-            }
-        };
+        let addr = crate::value::addr_class::object_ref_addr(value);
         let matches_brand = if class_id == CLASS_ID_SHARED_ARRAY_BUFFER {
             crate::buffer::is_shared_array_buffer(addr)
         } else {

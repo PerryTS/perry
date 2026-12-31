@@ -106,7 +106,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, receiver: &Expr, value: &Expr) -> Resul
         // descriptors, integrity and GC barriers. Expanding ArrayPush here
         // multiplies that machinery at every unrolled/specialized call site.
         // The captured builtin decision survives mutations in the argument.
-        let handle = super::unbox_to_i64(ctx.block(), &recv);
+        let handle = super::unbox_cell_or_zero(ctx.block(), &recv);
         ctx.block().call(
             I64,
             "js_array_push_f64_spec",

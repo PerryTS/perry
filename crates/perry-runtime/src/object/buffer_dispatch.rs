@@ -1081,13 +1081,9 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             }
             validate_buffer_target(args.at(0), "target", true);
             let dst_bits = args.at(0).to_bits();
-            let dst_addr = if (dst_bits >> 48) >= 0x7FF8 {
-                dst_bits & 0x0000_FFFF_FFFF_FFFF
-            } else {
-                dst_bits
-            };
+            let dst_addr = crate::value::addr_class::word_payload_addr(dst_bits);
             let dst_ptr = dst_addr as *mut crate::buffer::BufferHeader;
-            if crate::buffer::is_out_of_bounds_data_view(dst_addr as usize) {
+            if crate::buffer::is_out_of_bounds_data_view(dst_addr) {
                 crate::collection_iter::throw_type_error(
                     "Cannot perform get DataView.prototype.byteLength on a detached or out-of-bounds ArrayBuffer",
                 );
@@ -1221,11 +1217,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
                 false,
             );
             let other_bits = args.at(0).to_bits();
-            let other_addr = if (other_bits >> 48) >= 0x7FF8 {
-                other_bits & 0x0000_FFFF_FFFF_FFFF
-            } else {
-                other_bits
-            };
+            let other_addr = crate::value::addr_class::word_payload_addr(other_bits);
             let other = other_addr as *const crate::buffer::BufferHeader;
             i32_bool(crate::buffer::js_buffer_equals(buf_ptr, other))
         }
@@ -1237,11 +1229,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
                 false,
             );
             let other_bits = args.at(0).to_bits();
-            let other_addr = if (other_bits >> 48) >= 0x7FF8 {
-                other_bits & 0x0000_FFFF_FFFF_FFFF
-            } else {
-                other_bits
-            };
+            let other_addr = crate::value::addr_class::word_payload_addr(other_bits);
             let other = other_addr as *const crate::buffer::BufferHeader;
             if args.len() >= 2 {
                 let target_len = if other.is_null() {

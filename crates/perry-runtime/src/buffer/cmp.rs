@@ -4,13 +4,8 @@ use crate::bigint::compare::ordering;
 /// Strip POINTER_TAG NaN-box bits from a buffer-pointer-like u64. Returns
 /// the raw heap address as usize. Returns 0 if the input is below the heap.
 pub fn unbox_buffer_ptr(bits: u64) -> usize {
-    let top16 = bits >> 48;
-    let raw = if top16 >= 0x7FF8 {
-        bits & 0x0000_FFFF_FFFF_FFFF
-    } else {
-        bits
-    };
-    if raw < 0x1000 { 0 } else { raw as usize }
+    let raw = crate::value::addr_class::word_payload_addr(bits);
+    if raw < 0x1000 { 0 } else { raw }
 }
 
 /// Compare two buffers for equality
@@ -324,9 +319,6 @@ fn buffer_search_needle_with_encoding(
 
     let raw_ptr = if top16 >= 0x7FF8 && !is_number {
         (needle_bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else if top16 == 0 && needle_bits >= 0x1000 && super::header_is_owned(needle_bits as usize) {
-        // Raw word: the allocator vouches before the brand read (#10694).
-        needle_bits as usize
     } else {
         0
     };
@@ -379,12 +371,9 @@ pub(crate) fn buffer_index_of_in(
         return index;
     }
 
-    // Buffer needle (POINTER_TAG-boxed or raw)
+    // Buffer needle (POINTER_TAG-boxed)
     let raw_ptr = if top16 >= 0x7FF8 && !is_number {
         (needle_bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else if top16 == 0 && needle_bits >= 0x1000 && super::header_is_owned(needle_bits as usize) {
-        // Raw word: the allocator vouches before the brand read (#10694).
-        needle_bits as usize
     } else {
         0
     };

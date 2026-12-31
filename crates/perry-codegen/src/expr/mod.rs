@@ -158,7 +158,7 @@ pub(crate) mod collection_receiver;
 pub(crate) mod collection_records;
 pub(crate) mod facts_canonical;
 pub(crate) mod facts_number;
-mod helpers;
+pub(crate) mod helpers;
 pub(crate) mod i32_fast_path;
 mod index;
 pub(crate) mod loop_carried;
@@ -213,8 +213,8 @@ pub(crate) use helpers::{
     emit_all_pointer_array_declaration, emit_class_value, emit_string_addref_if_heap_string,
     expr_has_numeric_pointer_free_array_layout, expr_produces_fresh_heap_allocation,
     expr_produces_non_pointer_bits_by_construction, is_global_this_builtin_name, lend_str_handle,
-    lower_expr_with_expected_type, lower_js_args_array, unbox_ffi_str_arg, unbox_pointer_or_null,
-    unbox_str_handle, unbox_to_i64,
+    lower_expr_with_expected_type, lower_js_args_array, unbox_cell_or_zero, unbox_ffi_str_arg,
+    unbox_pointer_or_null, unbox_str_handle, unbox_to_i64,
 };
 pub(crate) use i32_fast_path::{
     bind_flat_const_row, can_lower_expr_as_i32, can_lower_expr_as_i32_in_current_region,

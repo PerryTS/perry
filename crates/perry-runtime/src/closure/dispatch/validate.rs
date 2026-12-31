@@ -120,6 +120,19 @@ pub fn get_valid_func_ptr(closure: *const ClosureHeader) -> *const u8 {
     unsafe { (*info).code }
 }
 
+/// The value behind a callee that [`get_valid_info`] rejected. A word with a
+/// bit above the 48 of an address is the value itself with POINTER_TAG removed
+/// by `xor`, as the call of a function-typed binding passes it. Any other is a
+/// stripped payload; the pointer constructor boxes a raw Proxy id under
+/// HANDLE_TAG.
+fn rejected_callee(closure: *const ClosureHeader) -> f64 {
+    let word = closure as u64;
+    if word > crate::value::POINTER_MASK {
+        return f64::from_bits(word ^ crate::value::POINTER_TAG);
+    }
+    crate::value::js_nanbox_pointer(closure as i64)
+}
+
 /// Last resort for a callee that [`get_valid_func_ptr`] rejected: it may be a
 /// **Proxy of a function**, not a broken pointer. Route it through the Proxy
 /// `[[Call]]` (apply trap, else forwarded to the target); otherwise throw
@@ -156,8 +169,7 @@ pub fn dispatch_proxy_callee_or_throw_named(
     args: &[f64],
     callee_text: *const std::ffi::c_char,
 ) -> f64 {
-    // The pointer constructor boxes a raw Proxy id under HANDLE_TAG.
-    let boxed = crate::value::js_nanbox_pointer(closure as i64);
+    let boxed = rejected_callee(closure);
     if crate::proxy_hooks::proxy_is_proxy(boxed) == 1 {
         return crate::proxy_hooks::call_proxy_value_with_this(boxed, this.as_f64(), args);
     }
@@ -194,7 +206,7 @@ fn throw_if_not_proxy_or_function_prototype(
     closure: *const ClosureHeader,
     callee_text: *const std::ffi::c_char,
 ) {
-    let boxed = crate::value::js_nanbox_pointer(closure as i64);
+    let boxed = rejected_callee(closure);
     #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
     if crate::web_ffi::members::is_function(boxed) {
         return;

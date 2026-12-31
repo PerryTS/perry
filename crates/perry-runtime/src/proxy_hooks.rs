@@ -60,8 +60,6 @@ pub fn proxy_target_class_id(value: f64) -> Option<u32> {
                 || top == (crate::value::HANDLE_TAG >> 48)
             {
                 bits & crate::value::POINTER_MASK
-            } else if top == 0 {
-                bits
             } else {
                 0
             };

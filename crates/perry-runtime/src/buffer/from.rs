@@ -334,10 +334,6 @@ pub extern "C" fn js_buffer_from_value(value: i64, encoding: i32) -> *mut Buffer
     let ptr = if bits >> 48 >= 0x7FF8 {
         // NaN-boxed pointer
         (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else if super::header_is_owned(bits as usize) {
-        // #10694: a raw word must be allocator-owned before a brand probe
-        // reads its header.
-        bits as usize
     } else {
         0
     };
@@ -1298,15 +1294,7 @@ fn js_buffer_concat_impl(
     requested_total_length: Option<usize>,
 ) -> *mut BufferHeader {
     // Strip NaN-boxing tags if present
-    let arr_ptr = {
-        let bits = arr_ptr as u64;
-        let top16 = (bits >> 48) as u16;
-        if top16 >= 0x7FF8 {
-            (bits & 0x0000_FFFF_FFFF_FFFF) as *const ArrayHeader
-        } else {
-            arr_ptr
-        }
-    };
+    let arr_ptr = crate::value::addr_class::word_payload_addr(arr_ptr as u64) as *const ArrayHeader;
     if !crate::value::addr_class::is_above_handle_band(arr_ptr as usize) {
         return buffer_alloc(0);
     }

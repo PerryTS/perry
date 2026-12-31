@@ -2980,17 +2980,9 @@ pub extern "C" fn js_map_from_array(arr: *const crate::array::ArrayHeader) -> *m
         let entry_val = crate::array::js_array_get_f64(arr, i);
         let entry_bits = entry_val.to_bits();
         // Extract the inner array pointer (strip NaN-box tag if present).
-        let upper = entry_bits >> 48;
         let inner_ptr = if crate::value::is_heap_ref_bits(entry_bits) {
             // NaN-boxed pointer
             (entry_bits & 0x0000_FFFF_FFFF_FFFF) as *const crate::array::ArrayHeader
-        } else if upper == 0x0000 {
-            let lower = entry_bits & 0x0000_FFFF_FFFF_FFFF;
-            if lower > 0x10000 {
-                lower as *const crate::array::ArrayHeader
-            } else {
-                continue;
-            }
         } else {
             continue;
         };

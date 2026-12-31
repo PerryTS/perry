@@ -95,99 +95,150 @@ pub extern "C" fn js_url_parse_with_base(
         .map_or(std::ptr::null_mut(), |p| href::new_url_object(&p))
 }
 
-/// A component getter's value; "" for a null receiver. The getters are
-/// written out one by one so the runtime ABI scan sees each export.
-fn component(url: *mut ObjectHeader, component: Component) -> f64 {
+/// Is the receiver of a getter a URL? The compiler picks these entries by the
+/// declared type and passes the payload of a `POINTER_TAG` value, so past the
+/// handle band the header answers.
+#[inline(always)]
+fn is_url(url: *mut ObjectHeader) -> bool {
+    let addr = url as usize;
+    // SAFETY: such a payload is the address of a live GC allocation.
+    crate::value::addr_class::is_above_handle_band(addr)
+        && unsafe {
+            crate::gc_type_is_object!(crate::value::addr_class::honest_header(addr).obj_type)
+                && (*url).class_id == crate::object::runtime_layouts::URL_CLASS_ID
+        }
+}
+
+/// An object that is no URL has its own slots, so its property is read by
+/// name; "" for a null receiver.
+#[cold]
+#[inline(never)]
+fn read_of_other_object(url: *mut ObjectHeader, name: &str) -> f64 {
     if url.is_null() {
         return create_string_f64("");
     }
-    href::component_value(url, component)
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let (name, url) = scope
+        .root_raw_mut_ptr(url)
+        .across_mut(|| crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32));
+    crate::object::js_object_get_field_by_name_f64(url, name)
+}
+
+/// A component getter's value. The getters are written out one by one so the
+/// runtime ABI scan sees each export.
+#[inline(always)]
+fn component(url: *mut ObjectHeader, name: &str, component: Component) -> f64 {
+    if is_url(url) {
+        href::component_value(url, component)
+    } else {
+        read_of_other_object(url, name)
+    }
+}
+
+/// Whether `url` is a URL whose setter `name` applies. An object that is no
+/// URL gets a property of that name, a null receiver nothing.
+fn takes_setter(url: *mut ObjectHeader, name: &str, value: f64) -> bool {
+    if url.is_null() {
+        return false;
+    }
+    if is_url_object_shape(url) {
+        return true;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let (name, url) = scope
+        .root_raw_mut_ptr(url)
+        .across_mut(|| crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32));
+    crate::object::js_object_set_field_by_name(url, name, value.get_nanbox_f64());
+    false
 }
 
 /// `url.href`: sliced from href.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_get_href(url: *mut ObjectHeader) -> f64 {
-    component(url, Component::Href)
+    component(url, "href", Component::Href)
 }
 
 /// `url.protocol`: sliced from href.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_get_protocol(url: *mut ObjectHeader) -> f64 {
-    component(url, Component::Protocol)
+    component(url, "protocol", Component::Protocol)
 }
 
 /// `url.username`: sliced from href. The compiler puts the names of these
 /// getters together (`try_lower_url_getter`), so a search for one finds no caller.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_get_username(url: *mut ObjectHeader) -> f64 {
-    component(url, Component::Username)
+    component(url, "username", Component::Username)
 }
 
 /// `url.password`: sliced from href.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_get_password(url: *mut ObjectHeader) -> f64 {
-    component(url, Component::Password)
+    component(url, "password", Component::Password)
 }
 
 /// `url.host`: sliced from href.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_get_host(url: *mut ObjectHeader) -> f64 {
-    component(url, Component::Host)
+    component(url, "host", Component::Host)
 }
 
 /// `url.hostname`: sliced from href.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_get_hostname(url: *mut ObjectHeader) -> f64 {
-    component(url, Component::Hostname)
+    component(url, "hostname", Component::Hostname)
 }
 
 /// `url.port`: sliced from href.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_get_port(url: *mut ObjectHeader) -> f64 {
-    component(url, Component::Port)
+    component(url, "port", Component::Port)
 }
 
 /// `url.pathname`: sliced from href.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_get_pathname(url: *mut ObjectHeader) -> f64 {
-    component(url, Component::Pathname)
+    component(url, "pathname", Component::Pathname)
 }
 
 /// `url.search`: sliced from href.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_get_search(url: *mut ObjectHeader) -> f64 {
-    component(url, Component::Search)
+    component(url, "search", Component::Search)
 }
 
 /// `url.hash`: sliced from href.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_get_hash(url: *mut ObjectHeader) -> f64 {
-    component(url, Component::Hash)
+    component(url, "hash", Component::Hash)
 }
 
 /// `url.origin`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_get_origin(url: *mut ObjectHeader) -> f64 {
-    if url.is_null() {
-        return create_string_f64("");
+    if is_url(url) {
+        href::origin_value(url)
+    } else {
+        read_of_other_object(url, "origin")
     }
-    href::origin_value(url)
 }
 
 /// `url.searchParams`: made on the first read, the same object after.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_get_search_params(url: *mut ObjectHeader) -> f64 {
-    if url.is_null() {
-        return create_string_f64("");
+    if is_url(url) {
+        super::search_params::url_search_params(url)
+    } else {
+        read_of_other_object(url, "searchParams")
     }
-    super::search_params::url_search_params(url)
 }
 
 /// `url.protocol = value`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_set_protocol(url: *mut ObjectHeader, value: f64) {
     // WHATWG setter: a rejected value leaves the URL unchanged.
-    if url.is_null() {
+    if !takes_setter(url, "protocol", value) {
         return;
     }
     let (value, url) = coerce_url_setter_value(url, value);
@@ -198,7 +249,7 @@ pub extern "C" fn js_url_set_protocol(url: *mut ObjectHeader, value: f64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_set_username(url: *mut ObjectHeader, value: f64) {
     // WHATWG setter: a rejected value leaves the URL unchanged.
-    if url.is_null() {
+    if !takes_setter(url, "username", value) {
         return;
     }
     let (value, url) = coerce_url_setter_value(url, value);
@@ -209,7 +260,7 @@ pub extern "C" fn js_url_set_username(url: *mut ObjectHeader, value: f64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_set_password(url: *mut ObjectHeader, value: f64) {
     // WHATWG setter: a rejected value leaves the URL unchanged.
-    if url.is_null() {
+    if !takes_setter(url, "password", value) {
         return;
     }
     let (value, url) = coerce_url_setter_value(url, value);
@@ -220,7 +271,7 @@ pub extern "C" fn js_url_set_password(url: *mut ObjectHeader, value: f64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_set_host(url: *mut ObjectHeader, value: f64) {
     // WHATWG setter: a rejected value leaves the URL unchanged.
-    if url.is_null() {
+    if !takes_setter(url, "host", value) {
         return;
     }
     let (value, url) = coerce_url_setter_value(url, value);
@@ -231,7 +282,7 @@ pub extern "C" fn js_url_set_host(url: *mut ObjectHeader, value: f64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_set_hostname(url: *mut ObjectHeader, value: f64) {
     // WHATWG setter: a rejected value leaves the URL unchanged.
-    if url.is_null() {
+    if !takes_setter(url, "hostname", value) {
         return;
     }
     let (value, url) = coerce_url_setter_value(url, value);
@@ -242,7 +293,7 @@ pub extern "C" fn js_url_set_hostname(url: *mut ObjectHeader, value: f64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_set_port(url: *mut ObjectHeader, value: f64) {
     // WHATWG setter: a rejected value leaves the URL unchanged.
-    if url.is_null() {
+    if !takes_setter(url, "port", value) {
         return;
     }
     let (value, url) = coerce_url_setter_value(url, value);
@@ -253,7 +304,7 @@ pub extern "C" fn js_url_set_port(url: *mut ObjectHeader, value: f64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_set_pathname(url: *mut ObjectHeader, value: f64) {
     // WHATWG setter: a rejected value leaves the URL unchanged.
-    if url.is_null() {
+    if !takes_setter(url, "pathname", value) {
         return;
     }
     let (value, url) = coerce_url_setter_value(url, value);
@@ -264,7 +315,7 @@ pub extern "C" fn js_url_set_pathname(url: *mut ObjectHeader, value: f64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_set_search(url: *mut ObjectHeader, value: f64) {
     // WHATWG setter: a rejected value leaves the URL unchanged.
-    if url.is_null() {
+    if !takes_setter(url, "search", value) {
         return;
     }
     let (value, url) = coerce_url_setter_value(url, value);
@@ -275,7 +326,7 @@ pub extern "C" fn js_url_set_search(url: *mut ObjectHeader, value: f64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_set_hash(url: *mut ObjectHeader, value: f64) {
     // WHATWG setter: a rejected value leaves the URL unchanged.
-    if url.is_null() {
+    if !takes_setter(url, "hash", value) {
         return;
     }
     let (value, url) = coerce_url_setter_value(url, value);
@@ -285,7 +336,7 @@ pub extern "C" fn js_url_set_hash(url: *mut ObjectHeader, value: f64) {
 /// `url.href = value`: parse a full replacement URL or throw.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_set_href(url: *mut ObjectHeader, value: f64) {
-    if url.is_null() {
+    if !takes_setter(url, "href", value) {
         return;
     }
     let (value, url) = coerce_url_setter_value(url, value);

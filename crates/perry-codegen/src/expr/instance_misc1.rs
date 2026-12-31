@@ -74,7 +74,7 @@ use super::{
     FnCtx, emit_root_nanbox_store_on_block, emit_shadow_slot_bind_for_local,
     emit_string_literal_global, extract_array_of_object_shape, i32_bool_to_nanbox,
     lower_array_literal, lower_expr, lower_js_args_array, nanbox_pointer_inline,
-    nanbox_string_inline, unbox_str_handle, unbox_to_i64,
+    nanbox_string_inline, unbox_cell_or_zero, unbox_str_handle, unbox_to_i64,
 };
 
 /// Reserved runtime class id for a built-in constructor usable as a class
@@ -949,9 +949,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                     Ok(blk.bitcast_i64_to_double(crate::nanbox::TAG_TRUE_I64))
                 }
                 Expr::EnvGetDynamic(name_expr) => {
-                    let key_box = lower_expr(ctx, name_expr)?;
+                    let key_handle = super::helpers::env_key_handle(ctx, name_expr)?;
                     let blk = ctx.block();
-                    let key_handle = unbox_str_handle(blk, &key_box);
                     blk.call_void("js_removeenv", &[(I64, &key_handle)]);
                     Ok(blk.bitcast_i64_to_double(crate::nanbox::TAG_TRUE_I64))
                 }
@@ -1188,7 +1187,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
         Expr::TemplateRaw(obj) => {
             let obj_box = lower_expr(ctx, obj)?;
             let blk = ctx.block();
-            let obj_handle = unbox_to_i64(blk, &obj_box);
+            let obj_handle = unbox_cell_or_zero(blk, &obj_box);
             let raw_handle = blk.call(I64, "js_template_raw", &[(I64, &obj_handle)]);
             // If the side-table missed (raw_handle == 0), return undefined;
             // otherwise NaN-box as a pointer.
@@ -1531,7 +1530,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                     None => (v.clone(), "0"),
                 };
                 let blk = ctx.block();
-                let arr_handle = unbox_to_i64(blk, &vals[0]);
+                let arr_handle = unbox_cell_or_zero(blk, &vals[0]);
                 // Use `js_array_includes_jsvalue` which does deep-value
                 // equality (string content, not pointer identity). The
                 // `*_f64` variant compares raw f64 bits which fails for

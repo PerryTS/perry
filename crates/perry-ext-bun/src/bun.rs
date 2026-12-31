@@ -45,12 +45,6 @@ use swc_ecma_transforms_typescript::{Config as TypeScriptConfig, TsxConfig, tsx,
 use swc_ecma_visit::{Visit, VisitWith};
 
 const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
-/// `perry_runtime::value::addr_class::HANDLE_BAND_MAX`, through perry-ffi's
-/// re-export of the shared ABI floor. #9219: a bare
-/// `>= 0x10000` floor admits the fetch/zlib/proxy handle bands, which are real
-/// addresses on Linux (macOS happens to hide it), so anything below the band
-/// top must not be treated as a heap pointer.
-const HANDLE_BAND_MAX: usize = perry_ffi::RECEIVER_HANDLE_FLOOR;
 const PLUGIN_FILE_PREFIX: &str = "perry-bun-plugin:";
 
 unsafe extern "C" {
@@ -705,8 +699,6 @@ fn raw_heap_address(value: f64) -> i64 {
     let bits = value.to_bits();
     if bits >> 48 == 0x7FFD {
         (bits & POINTER_MASK) as i64
-    } else if bits >> 48 == 0 && bits as usize >= HANDLE_BAND_MAX {
-        bits as i64
     } else {
         0
     }

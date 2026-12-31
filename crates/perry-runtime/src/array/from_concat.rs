@@ -207,11 +207,7 @@ pub extern "C" fn js_array_from_value(boxed: f64) -> *mut ArrayHeader {
     //  - strings → per-codepoint materialization.
     // Pointers (objects/arrays/iterables) materialize via js_array_clone.
     // Primitives were routed to the spec-complete algorithm above (#13486).
-    let ptr_bits = if (bits >> 48) >= 0x7FF8 {
-        (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else {
-        bits as usize
-    };
+    let ptr_bits = crate::value::addr_class::word_payload_addr(bits);
     let obj = ptr_bits as *const crate::object::ObjectHeader;
     if crate::object::is_arguments_object(obj) {
         if unsafe { super::iterator::arguments_walk_is_intrinsic(obj) }
