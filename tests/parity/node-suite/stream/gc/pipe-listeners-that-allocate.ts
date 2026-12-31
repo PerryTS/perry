@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_MOVING_LOOP_POLLS=1 PERRY_GC_SCHEDULE_SEED=12 PERRY_GC_SCHEDULE_RATE=1 PERRY_GC_SCHEDULE_ALLOC_KB=0 PERRY_GC_PROTECT_FROMSPACE=1
+// parity-gc: stress
 import { Readable, Writable } from "node:stream";
 
 // The listeners of a pipe allocate, so the streams move while the pipe pauses,
