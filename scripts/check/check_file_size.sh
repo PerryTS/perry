@@ -24,7 +24,7 @@ crates/perry-codegen/src/collectors/hir_facts.rs	2653
 # Representation-aware expression dispatch; further decomposition is tracked in #1435.
 crates/perry-codegen/src/expr/mod.rs	3087
 # Representation-aware map core; further decomposition is tracked in #1435.
-crates/perry-runtime/src/map.rs	2956
+crates/perry-runtime/src/map.rs	2958
 # Representation-aware set core; further decomposition is tracked in #1435.
 # Representation feedback core; further decomposition is tracked in #1435.
 crates/perry-runtime/src/typed_feedback.rs	2427
@@ -36,7 +36,7 @@ crates/perry-codegen/tests/native_proof_regressions.rs	16349
 crates/perry/src/commands/compile/lowering_report.rs	2329
 # Shape registry table and publication invariants require a coordinated split.
 # The count includes snapshot target guards and the shapes_fill_last sibling module declaration and export.
-crates/perry-runtime/src/object/shapes.rs	4867
+crates/perry-runtime/src/object/shapes.rs	4870
 # Generated upstream WinRT collections bindings; preserve the vendor snapshot.
 third_party/windows-winui/windows-collections/src/bindings.rs	3094
 # Generated upstream WinUI bindings; preserve the vendor snapshot.
