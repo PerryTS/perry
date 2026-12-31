@@ -641,20 +641,15 @@ unsafe fn generate_key_pair(
     let (Some(public), Some(private)) = (public, private.map(Zeroizing::new)) else {
         return Ok(std::ptr::null_mut());
     };
-    // Not left to `encode`, whose throw passes the callback form by.
-    if let Some(refusal) = private_encoding
-        .as_ref()
-        .and_then(super::key_encoding::KeyEncoding::refusal)
-    {
-        return Err(RsaKeygenError::refused(refusal));
-    }
     let pair = scope.root_raw_mut_ptr(js_object_alloc(0, 2));
     for (name, text, kind, encoding) in [
         (&b"publicKey"[..], &public, KeyKind::Public, public_encoding),
         (b"privateKey", &*private, KeyKind::Private, private_encoding),
     ] {
         let key = match encoding {
-            Some(encoding) => encoding.encode(text, kind, asym_type),
+            Some(encoding) => encoding
+                .encode(text, kind, asym_type)
+                .map_err(RsaKeygenError::refused)?,
             None => new_key_object(text, kind, asym_type),
         };
         set_object_value_field(pair.get_raw_mut_ptr(), name, key);

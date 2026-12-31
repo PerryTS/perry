@@ -5,7 +5,7 @@ use crate::crypto::util::{
     KeyKind as KeyObjectKind, KeyObject, Zeroizing, ed25519_private_surrogate,
     ed25519_public_surrogate, key_object, new_key_object, parse_ed25519_private_surrogate,
     parse_ed25519_public_surrogate, parse_rsa_private_key_pem, parse_rsa_public_key_pem,
-    parse_x25519_private_surrogate, parse_x25519_public_surrogate, with_key,
+    parse_x25519_private_surrogate, parse_x25519_public_surrogate, throw_key_refusal, with_key,
     x25519_private_surrogate, x25519_public_surrogate,
 };
 
@@ -152,6 +152,7 @@ pub(super) unsafe fn js_webcrypto_key_object_export_pem(key: f64, options: f64) 
     with_key((text, encoding), |(text, encoding)| {
         encoding.encode(text, kind, asym_type)
     })
+    .unwrap_or_else(|refusal| throw_key_refusal(refusal))
 }
 
 /// Re-encode an asymmetric CryptoKey's WebCrypto key material (SPKI/PKCS#8 DER

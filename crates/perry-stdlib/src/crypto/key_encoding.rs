@@ -124,28 +124,27 @@ unsafe fn value_is_object(value: f64) -> bool {
 }
 
 impl KeyEncoding {
-    /// The refusal that needs no key: OpenSSL writes no SEC1 PEM with an empty
-    /// passphrase.
-    pub(super) fn refusal(&self) -> Option<KeyRefusal> {
-        let encryption = self.encryption.as_ref()?;
-        (self.kind == "sec1" && encryption.has_empty_passphrase()).then_some(EMPTY_PASSPHRASE)
-    }
-
-    /// The key a KeyObject holds as `text`, in this encoding.
-    pub(crate) unsafe fn encode(&self, text: &str, key_kind: KeyKind, asym_type: u8) -> f64 {
+    /// The key a KeyObject holds as `text`, in this encoding. A refusal returns:
+    /// the callback form of `generateKeyPair` delivers it.
+    pub(crate) unsafe fn encode(
+        &self,
+        text: &str,
+        key_kind: KeyKind,
+        asym_type: u8,
+    ) -> Result<f64, KeyRefusal> {
         if self.format == KeyFormat::Jwk {
-            return crate::webcrypto::key_object_jwk(text, key_kind, asym_type);
+            return Ok(crate::webcrypto::key_object_jwk(text, key_kind, asym_type));
         }
         let kind = self.kind;
         if asym_type == ASYM_UNSUPPORTED
             && kind != "pkcs8"
             && (kind != "spki" || unsupported_public_key(text).is_none())
         {
-            throw_key_refusal(UNSUPPORTED_KEY_TYPE);
+            return Err(UNSUPPORTED_KEY_TYPE);
         }
         let encryption = self.encryption.as_ref();
-        if let Some(refusal) = self.refusal() {
-            throw_key_refusal(refusal);
+        if kind == "sec1" && encryption.is_some_and(KeyEncryption::has_empty_passphrase) {
+            return Err(EMPTY_PASSPHRASE);
         }
         let pem = key_pem(text, key_kind, asym_type, kind)
             .map(Zeroizing::new)
@@ -157,19 +156,17 @@ impl KeyEncoding {
                 }
                 .map(Zeroizing::new)
             });
-        let Some(pem) = pem else {
-            perry_runtime::fs::validate::throw_error_with_code(
-                "The key cannot be encoded",
-                "ERR_CRYPTO_UNSUPPORTED_OPERATION",
-            )
-        };
+        let pem = pem.ok_or((
+            "The key cannot be encoded",
+            "ERR_CRYPTO_UNSUPPORTED_OPERATION",
+        ))?;
         if self.format == KeyFormat::Pem {
-            return string_value(pem.as_bytes());
+            return Ok(string_value(pem.as_bytes()));
         }
         let der = pem::decode_vec(pem.as_bytes()).map(|(_, der)| der);
-        nanbox_ptr(alloc_buffer_from_slice(&Zeroizing::new(
+        Ok(nanbox_ptr(alloc_buffer_from_slice(&Zeroizing::new(
             der.unwrap_or_default(),
-        )))
+        ))))
     }
 }
 

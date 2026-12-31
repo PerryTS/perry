@@ -1455,7 +1455,7 @@ const PEM_WITHOUT_PASSPHRASE: KeyRefusal = (
     "ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED",
 );
 
-pub(super) fn throw_key_refusal((message, code): KeyRefusal) -> ! {
+pub(crate) fn throw_key_refusal((message, code): KeyRefusal) -> ! {
     perry_runtime::fs::validate::throw_error_with_code(message, code)
 }
 
@@ -1483,7 +1483,7 @@ fn private_key_block(
             None => None,
             Some(data) => match dek_info(block.clone().take_while(|line| !line.trim().is_empty()))?
             {
-                None => pem_block_der(block)?,
+                None => plain_block_der(block, data)?,
                 Some(info) => {
                     let passphrase = passphrase.ok_or(PEM_WITHOUT_PASSPHRASE)?;
                     let der = info.decrypt(data, passphrase).ok_or(BAD_DECRYPT)?;
@@ -1512,7 +1512,8 @@ pub(super) fn pem_block(text: &str, wanted: &str) -> Option<Zeroizing<Vec<u8>>> 
         let block = lines.clone().take_while(|line| !line.starts_with("-----"));
         let end = lines.clone().nth(block.clone().count());
         if end.and_then(|line| pem_line_label(line, "-----END ")) == Some(wanted)
-            && let Ok(Some(der)) = pem_block_der(block)
+            && let Some(der) = pem_block_data(block.clone())
+            && let Ok(Some(der)) = plain_block_der(block, der)
         {
             return Some(der);
         }
@@ -1553,15 +1554,13 @@ fn pem_block_data<'a>(block: impl Iterator<Item = &'a str> + Clone) -> Option<Ze
     decoded.then_some(der)
 }
 
-/// The DER of a PEM block that is not encrypted. As OpenSSL, it refuses a block
+/// The DER in `der`, the bytes of a PEM block that is not encrypted. As OpenSSL, it refuses a block
 /// with more than 10 characters of headers once its base64 is read, so no later
 /// block is used.
-fn pem_block_der<'a>(
+fn plain_block_der<'a>(
     block: impl Iterator<Item = &'a str> + Clone,
+    der: Zeroizing<Vec<u8>>,
 ) -> Result<Option<Zeroizing<Vec<u8>>>, KeyRefusal> {
-    let Some(der) = pem_block_data(block.clone()) else {
-        return Ok(None);
-    };
     let headers = block.clone().position(|line| line.trim().is_empty());
     let headers = block.take(headers.unwrap_or(0));
     if headers.map(|line| line.trim_end().len() + 1).sum::<usize>() > 10 {
