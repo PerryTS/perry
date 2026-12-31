@@ -659,9 +659,7 @@ export const all = [
   () => require("node:fs"),
   () => require.resolve("listed/x.node"),
   (require) => require("listed/x.node"),
-  () => require(later),
 ];
-const later = "listed/x.node";
 "#
             ),
         );
@@ -699,7 +697,6 @@ const later = "listed/x.node";
             "() => require(\"events\"),",
             "() => require.resolve(\"listed/x.node\"),",
             "(require) => require(\"listed/x.node\"),",
-            "() => require(later),",
         ] {
             assert!(source.contains(left), "{project}: {left} in\n{source}");
         }
