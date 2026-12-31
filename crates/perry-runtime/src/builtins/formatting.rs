@@ -1483,7 +1483,13 @@ unsafe fn format_object_as_json(
         match class_name_ref {
             Some(name) => Some(name.to_string()),
             None if boxed_base.is_none() && is_null_proto => {
-                Some("[Object: null prototype]".to_string())
+                let object = crate::value::js_nanbox_pointer(obj_ptr as i64);
+                let kind = if is_module_namespace(object) {
+                    "Module"
+                } else {
+                    "Object"
+                };
+                Some(format!("[{kind}: null prototype]"))
             }
             None => None,
         }
@@ -1925,12 +1931,36 @@ unsafe fn array_extra_names(arr: *const crate::array::ArrayHeader) -> Vec<(Strin
     named
 }
 
+/// Not the namespace of a builtin module, whose class is another one.
+fn is_module_namespace(value: f64) -> bool {
+    let value = crate::JSValue::from_bits(value.to_bits());
+    let object = value.as_pointer::<crate::object::ObjectHeader>();
+    value.is_pointer()
+        && crate::object::is_valid_obj_ptr(object.cast())
+        // SAFETY: a live object cell.
+        && unsafe { crate::object::member_class_id((*object).class_id) }
+            == crate::object::MODULE_NAMESPACE_CLASS_ID
+}
+
 /// `receiver` is the inspected object, the getter's `this` under `getters`.
 fn format_accessor_property(
     acc: crate::object::AccessorDescriptor,
     receiver: f64,
     depth: usize,
 ) -> String {
+    if is_module_namespace(receiver) {
+        // The accessor of an export is internal: the program sees a value.
+        let value = crate::exception::catch_js_throw(|| {
+            let _own_settings = InspectSettingsGuard::for_program_code();
+            f64::from_bits(
+                unsafe { crate::object::invoke_accessor_getter(acc.get, receiver) }.bits(),
+            )
+        });
+        return value.map_or_else(
+            |_| special("<uninitialized>"),
+            |value| format_jsvalue_for_json(value, depth + 1),
+        );
+    }
     let has_getter = acc.get != 0;
     let has_setter = acc.set != 0;
     let label = match (has_getter, has_setter) {

@@ -30,12 +30,15 @@ mod slots {
     pub const IMPORTS: u32 = 8;
     /// The linked modules, one for each request.
     pub const LINKED: u32 = 9;
-    /// Where each export lives: name, holder, name there, kind of holder.
-    pub const CELLS: u32 = 10;
+    /// The exports of a synthetic module, which only `setExport` writes.
+    pub const VALUES: u32 = 10;
     pub const EVALUATE: u32 = 11;
     pub const REQUESTS: u32 = 12;
     pub const SPECIFIERS: u32 = 13;
-    pub const COUNT: u32 = 14;
+    /// The text without its imports and exports.
+    pub const SCRIPT: u32 = 14;
+    pub const AWAITS: u32 = 15;
+    pub const COUNT: u32 = 16;
 }
 
 const UNLINKED: u8 = 0;
@@ -58,8 +61,8 @@ const STATUS_NAMES: [&str; 6] = [
 enum Holder {
     /// The scope of a source text module.
     Scope,
-    /// The namespace of a synthetic module.
-    Namespace,
+    /// The values of a synthetic module.
+    Values,
     /// The value is the namespace of the module that is the holder.
     Module,
 }
@@ -68,7 +71,7 @@ impl Holder {
     fn of(kind: f64) -> Self {
         match kind as u8 {
             0 => Holder::Scope,
-            1 => Holder::Namespace,
+            1 => Holder::Values,
             _ => Holder::Module,
         }
     }
@@ -131,8 +134,12 @@ fn linked_modules(module: f64) -> impl Iterator<Item = f64> {
 }
 
 fn text_of(module: f64) -> ModuleText {
-    let source = string_from_value(slot(module, slots::SOURCE)).unwrap_or_default();
-    de::module::parse(&source).unwrap_or_default()
+    let source = string_from_value(slot(module, slots::SOURCE)).expect("the text of a module");
+    de::module::parse(&source).expect("the constructor parsed this text")
+}
+
+fn awaits(module: f64) -> bool {
+    slot(module, slots::AWAITS) != 0.0
 }
 
 fn require_module(value: f64, class: &str) {
@@ -388,36 +395,41 @@ fn new_module(class: &str, context: &RuntimeHandle<'_>, identifier: &str) -> f64
     crate::object::brand_vm_instance(module.get_nanbox_f64(), class)
 }
 
-fn set_module_namespace_tag(namespace: &RuntimeHandle<'_>) {
+/// The namespace that has `cells` as its exports: each reads its holder when
+/// the program reads it.
+fn new_namespace(mut cells: Vec<(String, Cell)>) -> f64 {
+    crate::cold_sort::sort_by(&mut cells, |(a, _), (b, _)| a.cmp(b));
     let scope = crate::gc::RuntimeHandleScope::new();
-    let tag = scope.root_nanbox_f64(string_value("Module"));
-    let symbol = crate::symbol::well_known_symbol("toStringTag");
-    if symbol.is_null() {
-        return;
-    }
-    // SAFETY: a live object and the well-known symbol.
-    unsafe {
-        crate::symbol::js_object_set_symbol_property(
-            namespace.get_nanbox_f64(),
-            crate::value::js_nanbox_pointer(symbol as i64),
-            tag.get_nanbox_f64(),
-        );
-    }
+    let holders: Vec<_> = cells
+        .iter()
+        .map(|(_, cell)| scope.root_nanbox_f64(cell.holder))
+        .collect();
+    let getters: Vec<_> = cells
+        .iter()
+        .zip(&holders)
+        .map(|((_, cell), holder)| scope.root_nanbox_f64(cell_getter(cell, holder)))
+        .collect();
+    let names: Vec<*const u8> = cells.iter().map(|(name, _)| name.as_ptr()).collect();
+    let lengths: Vec<i32> = cells.iter().map(|(name, _)| name.len() as i32).collect();
+    let getters: Vec<f64> = getters.iter().map(RuntimeHandle::get_nanbox_f64).collect();
+    crate::object::js_create_namespace(
+        cells.len() as i32,
+        names.as_ptr(),
+        lengths.as_ptr(),
+        getters.as_ptr(),
+        vec![1u8; cells.len()].as_ptr(),
+    )
 }
 
-/// A namespace that has `names`, all of them undefined.
-fn new_namespace(mut names: Vec<String>) -> f64 {
-    crate::cold_sort::sort_by(&mut names, |a, b| a.cmp(b));
+/// The getter of the binding `cell`, whose holder is `holder`.
+fn cell_getter(cell: &Cell, holder: &RuntimeHandle<'_>) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let namespace = scope.root_nanbox_f64(object_value(crate::object::js_object_alloc_null_proto(
-        0,
-        names.len() as u32,
-    )));
-    set_module_namespace_tag(&namespace);
-    for name in &names {
-        set_value_field(namespace.get_nanbox_f64(), name, undefined_value());
-    }
-    namespace.get_nanbox_f64()
+    let name = scope.root_nanbox_f64(string_value(&cell.name));
+    let kind = scope.root_nanbox_f64(f64::from(cell.kind as u8));
+    closure(
+        crate::fn_info!(read_cell, 0; with_declared(0)),
+        &[holder, &name, &kind],
+    )
 }
 
 pub extern "C" fn js_vm_module_call() -> f64 {
@@ -489,6 +501,10 @@ pub extern "C" fn js_vm_source_text_module_new(code: f64, options: f64) -> f64 {
     let module = scope.root_nanbox_f64(new_module("SourceTextModule", &context, &identifier));
     let source = string_value(&source);
     set_slot(module.get_nanbox_f64(), slots::SOURCE, source);
+    let script = string_value(&text.script);
+    set_slot(module.get_nanbox_f64(), slots::SCRIPT, script);
+    let awaits = f64::from(u8::from(text.has_top_level_await));
+    set_slot(module.get_nanbox_f64(), slots::AWAITS, awaits);
     set_requests(&module, &text);
     if text.requests.is_empty() {
         let linked = array_value(crate::array::js_array_alloc(0));
@@ -535,7 +551,25 @@ pub extern "C" fn js_vm_synthetic_module_new(
     let context = scope.root_nanbox_f64(context);
     let module = scope.root_nanbox_f64(new_module("SyntheticModule", &context, &identifier));
     set_slot(module.get_nanbox_f64(), slots::SYNTHETIC, 1.0);
-    let namespace = new_namespace(names);
+    let values = crate::object::js_object_alloc_null_proto(0, names.len() as u32);
+    let values = scope.root_nanbox_f64(object_value(values));
+    for name in &names {
+        set_value_field(values.get_nanbox_f64(), name, undefined_value());
+    }
+    set_slot(
+        module.get_nanbox_f64(),
+        slots::VALUES,
+        values.get_nanbox_f64(),
+    );
+    let cells = names.into_iter().map(|name| {
+        let cell = Cell {
+            holder: values.get_nanbox_f64(),
+            name: name.clone(),
+            kind: Holder::Values,
+        };
+        (name, cell)
+    });
+    let namespace = new_namespace(cells.collect());
     set_slot(module.get_nanbox_f64(), slots::NAMESPACE, namespace);
     set_slot(
         module.get_nanbox_f64(),
@@ -575,34 +609,7 @@ pub extern "C" fn js_vm_module_namespace(module: f64) -> f64 {
     if status(module) < LINKED || JSValue::from_bits(namespace.to_bits()).is_undefined() {
         return throw_vm_status("Module status must not be unlinked or linking");
     }
-    namespace_value(module)
-}
-
-/// The namespace of a linked module, with the values its exports have now.
-fn namespace_value(module: f64) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let namespace = scope.root_nanbox_f64(slot(module, slots::NAMESPACE));
-    let cells = scope.root_nanbox_f64(slot(module, slots::CELLS));
-    for index in (0..list_len(cells.get_nanbox_f64())).step_by(4) {
-        let cell = |field: u32| list_get(cells.get_nanbox_f64(), index + field);
-        let name = string_from_value(cell(2)).unwrap_or_default();
-        let value = match Holder::of(cell(3)) {
-            Holder::Scope => de::module::initialized(cell(1), &name),
-            Holder::Namespace => object_ptr_from_value(cell(1)).map(|from| get_field(from, &name)),
-            // Not refreshed from here: two namespaces can hold each other.
-            Holder::Module => Some(slot(cell(1), slots::NAMESPACE)),
-        };
-        if let Some(value) = value {
-            let value = scope.root_nanbox_f64(value);
-            let exported = string_from_value(cell(0)).unwrap_or_default();
-            set_value_field(
-                namespace.get_nanbox_f64(),
-                &exported,
-                value.get_nanbox_f64(),
-            );
-        }
-    }
-    namespace.get_nanbox_f64()
+    namespace
 }
 
 // ── linking ────────────────────────────────────────────────────────────────
@@ -644,9 +651,14 @@ fn link_requests_of(module: &RuntimeHandle<'_>, linker: &RuntimeHandle<'_>) -> f
     // Also what a linker that throws leaves behind, as in Node.
     set_status(module.get_nanbox_f64(), LINKING);
     let answers = scope.root_nanbox_f64(array_value(crate::array::js_array_alloc(0)));
-    for request in text_of(module.get_nanbox_f64()).requests {
-        let specifier = scope.root_nanbox_f64(string_value(&request.specifier));
-        let attributes = scope.root_nanbox_f64(attributes_value(&request.attributes));
+    for index in 0..list_len(slot(module.get_nanbox_f64(), slots::REQUESTS)) {
+        let field = |name: &str| {
+            let request = list_get(slot(module.get_nanbox_f64(), slots::REQUESTS), index);
+            object_ptr_from_value(request)
+                .map_or_else(undefined_value, |from| get_field(from, name))
+        };
+        let specifier = scope.root_nanbox_f64(field("specifier"));
+        let attributes = scope.root_nanbox_f64(field("attributes"));
         let extra = scope.root_nanbox_f64(object_value(crate::object::js_object_alloc(0, 2)));
         for name in ["attributes", "assert"] {
             set_value_field(extra.get_nanbox_f64(), name, attributes.get_nanbox_f64());
@@ -732,7 +744,10 @@ extern "C" fn give_captured(closed: *const ClosureHeader, _this: JsThis, _value:
 extern "C" fn requests_answered(closed: *const ClosureHeader, _this: JsThis, modules: f64) -> f64 {
     let module = capture(closed, 0);
     set_slot(module, slots::LINKED, modules);
-    set_status(module, UNLINKED);
+    // One without requests can be linked by now, through another root.
+    if status(module) == LINKING {
+        set_status(module, UNLINKED);
+    }
     undefined_value()
 }
 
@@ -767,6 +782,9 @@ fn realm(module: f64) -> (de::module::Realm, f64) {
 /// Give every unlinked module that `root` reaches its scope, its imports and
 /// its namespace, or throw and leave them all unlinked.
 fn instantiate(root: f64) {
+    if status(root) != UNLINKED {
+        return;
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let root = scope.root_nanbox_f64(root);
     let graph = scope.root_nanbox_f64(array_value(crate::array::js_array_alloc(0)));
@@ -779,13 +797,20 @@ fn instantiate(root: f64) {
         if let Some(request) = text.requests.first()
             && list_len(slot(module.get_nanbox_f64(), slots::LINKED)) != text.requests.len() as u32
         {
-            throw_link_failure(&request.specifier, "is not yet fulfilled");
+            let why = if index == 0 {
+                "is not yet fulfilled".to_string()
+            } else {
+                let name = string_from_value(slot(module.get_nanbox_f64(), slots::IDENTIFIER));
+                let name = name.unwrap_or_default();
+                format!("can not be resolved on module '{name}' that is not linked")
+            };
+            throw_link_failure(&request.specifier, &why);
         }
         for index in 0..text.requests.len() as u32 {
             let linked = list_get(slot(module.get_nanbox_f64(), slots::LINKED), index);
             let known = (0..list_len(graph.get_nanbox_f64()))
                 .any(|at| list_get(graph.get_nanbox_f64(), at).to_bits() == linked.to_bits());
-            if status(linked) == UNLINKED && !known {
+            if status(linked) < LINKED && !known {
                 list_push(&graph, linked);
             }
         }
@@ -865,13 +890,13 @@ impl Resolver {
     /// Where the export `name` of `module` lives.
     fn resolve(&mut self, module: f64, name: &str, seen: &mut Vec<(u64, String)>) -> Found {
         if is_synthetic(module) {
-            let holder = slot(module, slots::NAMESPACE);
+            let holder = slot(module, slots::VALUES);
             let has = crate::object::js_object_has_own(holder, string_value(name));
             return if JSValue::from_bits(has.to_bits()).as_bool() {
                 Found::Cell(Cell {
                     holder,
                     name: name.to_string(),
-                    kind: Holder::Namespace,
+                    kind: Holder::Values,
                 })
             } else {
                 Found::Nothing
@@ -923,7 +948,7 @@ impl Resolver {
 
     fn export_names(&mut self, module: f64, seen: &mut Vec<u64>, names: &mut Vec<String>) {
         if is_synthetic(module) {
-            let keys = crate::object::js_object_keys_value(slot(module, slots::NAMESPACE));
+            let keys = crate::object::js_object_keys_value(slot(module, slots::VALUES));
             let keys = array_value(keys);
             names
                 .extend((0..list_len(keys)).filter_map(|at| string_from_value(list_get(keys, at))));
@@ -966,24 +991,14 @@ impl Resolver {
                     return Err(missing(import.request, name, &found));
                 }
             };
-            let captures = [
-                scope.root_nanbox_f64(cell.holder),
-                scope.root_nanbox_f64(string_value(&cell.name)),
-                scope.root_nanbox_f64(f64::from(cell.kind as u8)),
-            ];
-            let [holder, name, kind] = &captures;
-            let getter = closure(
-                crate::fn_info!(read_import, 0; with_declared(0)),
-                &[holder, name, kind],
-            );
+            let getter = cell_getter(&cell, &scope.root_nanbox_f64(cell.holder));
             install_accessor(&imports, &import.local, getter, true);
         }
         let mut names = Vec::new();
         self.export_names(module, &mut Vec::new(), &mut names);
         crate::cold_sort::sort_by(&mut names, |a, b| a.cmp(b));
         names.dedup();
-        let cells = scope.root_nanbox_f64(array_value(crate::array::js_array_alloc(0)));
-        let mut exported = Vec::new();
+        let mut cells = Vec::new();
         for name in names {
             let cell = match self.resolve(module, &name, &mut Vec::new()) {
                 Found::Cell(cell) => cell,
@@ -998,27 +1013,22 @@ impl Resolver {
                     }
                 }
             };
-            list_push(&cells, string_value(&name));
-            list_push(&cells, cell.holder);
-            list_push(&cells, string_value(&cell.name));
-            list_push(&cells, f64::from(cell.kind as u8));
-            exported.push(name);
+            cells.push((name, cell));
         }
-        set_slot(module, slots::CELLS, cells.get_nanbox_f64());
-        set_slot(module, slots::NAMESPACE, new_namespace(exported));
+        set_slot(module, slots::NAMESPACE, new_namespace(cells));
         Ok(())
     }
 }
 
 /// Captures: the holder of the value, its name there, the kind of holder.
-extern "C" fn read_import(closed: *const ClosureHeader, _this: JsThis) -> f64 {
+extern "C" fn read_cell(closed: *const ClosureHeader, _this: JsThis) -> f64 {
     let holder = capture(closed, 0);
     let name = string_from_value(capture(closed, 1)).unwrap_or_default();
     match Holder::of(capture(closed, 2)) {
         Holder::Scope => de::script_binding(holder, &name),
-        Holder::Namespace => object_ptr_from_value(holder)
+        Holder::Values => object_ptr_from_value(holder)
             .map_or_else(undefined_value, |from| get_field(from, &name)),
-        Holder::Module => namespace_value(holder),
+        Holder::Module => slot(holder, slots::NAMESPACE),
     }
 }
 
@@ -1052,53 +1062,83 @@ pub extern "C" fn js_vm_module_evaluate(module: f64, options: f64) -> f64 {
 
 /// Run `module` after the modules it imports, each once.
 fn evaluate(module: &RuntimeHandle<'_>) -> Result<(), f64> {
-    match status(module.get_nanbox_f64()) {
-        LINKED => {}
-        ERRORED => return Err(slot(module.get_nanbox_f64(), slots::ERROR)),
-        _ => return Ok(()),
-    }
-    set_status(module.get_nanbox_f64(), EVALUATING);
-    let outcome = run(module);
-    let status = match outcome {
-        Ok(()) => EVALUATED,
-        Err(error) => {
-            set_slot(module.get_nanbox_f64(), slots::ERROR, error);
-            ERRORED
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let open = scope.root_nanbox_f64(array_value(crate::array::js_array_alloc(0)));
+    let outcome = evaluate_graph(module, &open);
+    if let Err(error) = outcome {
+        for index in 0..list_len(open.get_nanbox_f64()) {
+            let module = list_get(open.get_nanbox_f64(), index);
+            set_slot(module, slots::ERROR, error);
+            set_status(module, ERRORED);
         }
-    };
-    set_status(module.get_nanbox_f64(), status);
-    outcome
+    }
+    outcome.map(|_| ())
 }
 
-fn run(module: &RuntimeHandle<'_>) -> Result<(), f64> {
+/// `open` has the modules whose import cycle still runs: a cycle ends, or
+/// fails, as one. The answer is the place there of the first module that
+/// `module` leads back to.
+fn evaluate_graph(module: &RuntimeHandle<'_>, open: &RuntimeHandle<'_>) -> Result<u32, f64> {
+    let this = module.get_nanbox_f64();
+    match status(this) {
+        LINKED => {}
+        ERRORED => return Err(slot(this, slots::ERROR)),
+        _ => {
+            let list = open.get_nanbox_f64();
+            let place =
+                (0..list_len(list)).find(|at| list_get(list, *at).to_bits() == this.to_bits());
+            return Ok(place.unwrap_or(u32::MAX));
+        }
+    }
+    set_status(this, EVALUATING);
+    let place = list_len(open.get_nanbox_f64());
+    list_push(open, this);
+    let mut first = place;
     if is_synthetic(module.get_nanbox_f64()) {
-        return crate::exception::js_call_catching(|| {
-            let this = module.get_nanbox_f64();
-            // SAFETY: the callable that the constructor checked, no arguments.
-            unsafe {
-                crate::closure::native_call_value_this(
-                    slot(this, slots::EVALUATE),
-                    JsThis::from_f64(this),
-                    std::ptr::null(),
-                    0,
-                )
-            }
-        })
-        .map(|_| ());
+        run_synthetic(module)?;
+    } else {
+        for index in 0..list_len(slot(module.get_nanbox_f64(), slots::LINKED)) {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let linked = list_get(slot(module.get_nanbox_f64(), slots::LINKED), index);
+            first = first.min(evaluate_graph(&scope.root_nanbox_f64(linked), open)?);
+        }
+        run_text(module)?;
     }
-    let count = list_len(slot(module.get_nanbox_f64(), slots::LINKED));
-    for index in 0..count {
-        let scope = crate::gc::RuntimeHandleScope::new();
-        let linked = list_get(slot(module.get_nanbox_f64(), slots::LINKED), index);
-        evaluate(&scope.root_nanbox_f64(linked))?;
+    if first == place {
+        for _ in place..list_len(open.get_nanbox_f64()) {
+            let list = crate::value::js_nanbox_get_pointer(open.get_nanbox_f64());
+            let module = crate::array::js_array_pop_f64(list as *mut ArrayHeader);
+            set_status(module, EVALUATED);
+        }
     }
+    Ok(first)
+}
+
+fn run_synthetic(module: &RuntimeHandle<'_>) -> Result<f64, f64> {
     crate::exception::js_call_catching(|| {
-        let text = text_of(module.get_nanbox_f64());
+        let this = module.get_nanbox_f64();
+        // SAFETY: the callable that the constructor checked, no arguments.
+        unsafe {
+            crate::closure::native_call_value_this(
+                slot(this, slots::EVALUATE),
+                JsThis::from_f64(this),
+                std::ptr::null(),
+                0,
+            )
+        }
+    })
+}
+
+fn run_text(module: &RuntimeHandle<'_>) -> Result<f64, f64> {
+    crate::exception::js_call_catching(|| {
+        let script = slot(module.get_nanbox_f64(), slots::SCRIPT);
+        let script = string_from_value(script).unwrap_or_default();
+        let awaits = awaits(module.get_nanbox_f64());
         let (realm, _) = realm(module.get_nanbox_f64());
-        de::module::run(&text, realm, slot(module.get_nanbox_f64(), slots::SCOPE));
+        let env = slot(module.get_nanbox_f64(), slots::SCOPE);
+        de::module::run(&script, awaits, realm, env);
         undefined_value()
     })
-    .map(|_| ())
 }
 
 // ── the members of one class ───────────────────────────────────────────────
@@ -1178,7 +1218,7 @@ pub extern "C" fn js_vm_source_text_module_instantiate(module: f64) -> f64 {
 
 pub extern "C" fn js_vm_source_text_module_has_top_level_await(module: f64) -> f64 {
     require_module(module, "SourceTextModule");
-    bool_value(text_of(module).has_top_level_await)
+    bool_value(awaits(module))
 }
 
 pub extern "C" fn js_vm_source_text_module_has_async_graph(module: f64) -> f64 {
@@ -1194,7 +1234,7 @@ pub extern "C" fn js_vm_source_text_module_has_async_graph(module: f64) -> f64 {
         if is_synthetic(module) {
             continue;
         }
-        if text_of(module).has_top_level_await {
+        if awaits(module) {
             return bool_value(true);
         }
         for linked in linked_modules(module) {
@@ -1217,14 +1257,14 @@ pub extern "C" fn js_vm_synthetic_module_set_export(module: f64, name: f64, valu
     crate::validators::validate_string(name, "name");
     let name = string_from_value(name).unwrap_or_default();
     let key = string_value(&name);
-    let namespace = slot(module.get_nanbox_f64(), slots::NAMESPACE);
+    let values = slot(module.get_nanbox_f64(), slots::VALUES);
     let known = is_synthetic(module.get_nanbox_f64())
-        && JSValue::from_bits(crate::object::js_object_has_own(namespace, key).to_bits()).as_bool();
+        && JSValue::from_bits(crate::object::js_object_has_own(values, key).to_bits()).as_bool();
     if !known {
         return throw_reference_error_no_code(&format!("Export '{name}' is not defined in module"));
     }
     set_value_field(
-        slot(module.get_nanbox_f64(), slots::NAMESPACE),
+        slot(module.get_nanbox_f64(), slots::VALUES),
         &name,
         value.get_nanbox_f64(),
     );

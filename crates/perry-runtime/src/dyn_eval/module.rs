@@ -333,7 +333,15 @@ fn with_module(
 /// The scope of a module inside `parent` and the live bindings of its
 /// imports: every function has its value, nothing else has run.
 pub(crate) fn instantiate(text: &ModuleText, realm: Realm, parent: f64, imports: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let global = scope.root_nanbox_f64(realm.global);
+    let intrinsics = scope.root_nanbox_f64(realm.intrinsics);
     let parent = env::env_new_object(Some(parent), imports);
+    let realm = Realm {
+        global: global.get_nanbox_f64(),
+        intrinsics: intrinsics.get_nanbox_f64(),
+        ..realm
+    };
     if text.has_top_level_await {
         return env::env_new(parent);
     }
@@ -351,16 +359,11 @@ pub(crate) fn instantiate(text: &ModuleText, realm: Realm, parent: f64, imports:
 }
 
 /// Run the statements of a module in its scope.
-pub(crate) fn run(text: &ModuleText, realm: Realm, env: f64) {
-    if text.has_top_level_await {
+pub(crate) fn run(script: &str, awaits: bool, realm: Realm, env: f64) {
+    if awaits {
         bridge::throw_unsupported("top-level await in a vm module");
     }
-    with_module(&text.script, realm, env, |ctx, statements, env_idx| {
+    with_module(script, realm, env, |ctx, statements, env_idx| {
         let _ = interp::exec_stmts(ctx, statements, env_idx);
     });
-}
-
-/// The value of `name` in the scope of a module, if it has one by now.
-pub(crate) fn initialized(env: f64, name: &str) -> Option<f64> {
-    env::own(env, name).filter(|value| value.to_bits() != env::UNINITIALIZED)
 }

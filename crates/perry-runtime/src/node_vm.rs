@@ -112,10 +112,7 @@ mod de {
         pub(crate) fn instantiate(_: &ModuleText, _: Realm, _: f64, _: f64) -> f64 {
             super::undef()
         }
-        pub(crate) fn run(_: &ModuleText, _: Realm, _: f64) {}
-        pub(crate) fn initialized(_: f64, _: &str) -> Option<f64> {
-            None
-        }
+        pub(crate) fn run(_: &str, _: bool, _: Realm, _: f64) {}
     }
 }
 
