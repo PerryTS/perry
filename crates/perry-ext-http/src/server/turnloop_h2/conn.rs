@@ -1259,12 +1259,23 @@ pub(crate) fn write_raw(conn: &mut H2Conn, frame: &[u8]) {
 /// connection closes.
 fn fail_connection(id: impl Into<Target>, code: &'static str) {
     let id = id.into();
-    if let Some(session) = peek(id, |conn| {
-        (conn.role == Role::Client).then_some(conn.session_handle)
-    })
-    .flatten()
-    {
-        crate::server::http2_server::queue_turnloop_protocol_error(session, code);
+    use crate::server::http2_server::{fail_server_session, nghttp_error};
+    match peek(id, |conn| {
+        (conn.role, conn.session_handle, conn.preface_done)
+    }) {
+        Some((Role::Client, session, _)) => {
+            crate::server::http2_server::queue_turnloop_protocol_error(session, code);
+        }
+        Some((Role::Server, session, false)) => fail_server_session(session, || {
+            nghttp_error("Received bad client magic byte string", -903.0)
+        }),
+        // Limits of our own, which no error of Node names.
+        Some((Role::Server, _, _)) if matches!(code, "INTERNAL_ERROR" | "SETTINGS_TIMEOUT") => {}
+        Some((Role::Server, session, _)) => fail_server_session(session, || match code {
+            "FLOW_CONTROL_ERROR" => nghttp_error("Flow control error", -524.0),
+            _ => nghttp_error("Protocol error", -505.0),
+        }),
+        None => {}
     }
     let terminated = with_owned(id, |conn| {
         if let Some(core) = conn.core.as_mut() {
@@ -1339,7 +1350,7 @@ pub(crate) fn destroy_connection(id: impl Into<Target>) {
         crate::server::http2_server::mark_turnloop_session_closed(session);
     }
     id.cancel_timer();
-    id.destroy();
+    id.fail();
 }
 
 /// End the write side and close once it has drained. turnloop orders a
@@ -1493,17 +1504,35 @@ pub(super) fn on_timer(id: impl Into<Target>) {
         if conn.timer != Timer::Settings {
             return false;
         }
-        conn.timer = Timer::None;
-        conn.core
-            .as_mut()
-            .and_then(|core| core.handle_timeout(Instant::now()))
-            .is_some()
+        let now = Instant::now();
+        let core = conn.core.as_mut();
+        let expired = core.and_then(|core| core.handle_timeout(now)).is_some();
+        // The one timer of a server's socket can have gone off for its idle
+        // timeout.
+        match settings_due(conn).filter(|_| !expired && conn.role == Role::Server) {
+            Some(at) => {
+                let left = at.saturating_duration_since(now).as_millis() as u64;
+                conn.deadline = Some(Some(left + 1));
+            }
+            None => conn.timer = Timer::None,
+        }
+        expired
     });
     if expired == Some(true) {
         // `handle_timeout` queued the SETTINGS_TIMEOUT GOAWAY.
         flush_id(id);
         fail_connection(id, "SETTINGS_TIMEOUT");
+    } else if let Target::Session(session) = id {
+        super::native_server::idle(session);
     }
+}
+
+/// When the peer has to have acknowledged our SETTINGS.
+pub(super) fn settings_due(conn: &H2Conn) -> Option<Instant> {
+    let core = conn.core.as_ref()?;
+    (conn.timer == Timer::Settings)
+        .then(|| core.next_timeout())
+        .flatten()
 }
 
 /// The TLS session failed: a client session's `'error'` carries the cause
@@ -1545,6 +1574,12 @@ pub(super) fn on_error(id: impl Into<Target>, code: Option<&str>, syscall: Optio
     if session != 0 {
         let code = code.unwrap_or("ECONNRESET");
         let syscall = syscall.unwrap_or("read");
+        if let Target::Session(_) = id {
+            crate::server::http2_server::fail_server_session(session, || {
+                perry_ext_net::socket_error_value(syscall, code, None)
+            });
+            return destroy_connection(id);
+        }
         let target = match id {
             Target::Client(client) if syscall == "connect" => connect_target(client),
             _ => None,

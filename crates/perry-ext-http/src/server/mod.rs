@@ -523,11 +523,11 @@ mod tests {
     #[test]
     fn server_once_listeners_are_drained_after_one_emit() {
         let mut server = HttpServer::with_handler(0);
-        server.listeners.insert("request".into(), vec![11]);
-        server.once_listeners.insert("request".into(), vec![22]);
+        server.add_listener("request", 11, false, false);
+        server.add_listener("request", 22, true, true);
         assert_eq!(
             crate::server::http_server::take_server_event_listeners(&mut server, "request"),
-            vec![11, 22]
+            vec![22, 11]
         );
         assert_eq!(
             crate::server::http_server::take_server_event_listeners(&mut server, "request"),
@@ -645,7 +645,7 @@ mod tests {
         let http_listen_callback = young_gc_root();
         let http_close_callback = young_gc_root();
         let mut http = http_server(http_handler, listener_map("request", http_listener));
-        http.once_listeners = listener_map("connection", http_once_listener);
+        http.add_listener("connection", http_once_listener, true, false);
         http_server::register_listen_callback(&mut http, http_listen_callback);
         http_server::deferred_events::register_close_callback(&mut http, http_close_callback);
         let http_handle = register_handle(http);
@@ -712,6 +712,7 @@ mod tests {
             assert_rewritten(http_handler, http.handler);
             assert_rewritten(http_listener, http.listeners["request"][0]);
             assert_rewritten(http_once_listener, http.once_listeners["connection"][0]);
+            assert_rewritten(http_once_listener, http.listeners["connection"][0]);
             assert_rewritten(http_listen_callback, http.deferred_listen_cbs[0]);
             assert_rewritten(http_close_callback, http.deferred_close_cbs[0]);
 

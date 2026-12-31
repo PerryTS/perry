@@ -233,20 +233,16 @@ unsafe fn event_arg(args: &[f64]) -> String {
         .unwrap_or_default()
 }
 
-/// node's `server.listeners(event)` over the server's listener maps: the
-/// persistent listeners, then the one-shot ones (detached when `take_once`,
-/// as `emit` does before it calls them); the `createServer` handler is the
-/// first `'request'` listener.
+/// node's `server.listeners(event)` over the server's listener maps, the
+/// one-shot ones detached when `take_once`, as `emit` does before it calls
+/// them; the `createServer` handler is the first `'request'` listener.
 fn server_listeners(handle: i64, is_h2: bool, event: &str, take_once: bool) -> Vec<i64> {
     let mut listeners = crate::server::http_server::with_base_server_mut(handle, |server| {
-        let mut listeners = server.listeners.get(event).cloned().unwrap_or_default();
-        let once = if take_once {
-            server.once_listeners.remove(event)
+        if take_once {
+            crate::server::http_server::take_server_event_listeners(server, event)
         } else {
-            server.once_listeners.get(event).cloned()
-        };
-        listeners.extend(once.unwrap_or_default());
-        listeners
+            server.listeners.get(event).cloned().unwrap_or_default()
+        }
     })
     .unwrap_or_default();
     if event == "request" {
@@ -273,6 +269,10 @@ fn http_server_method_bytes(name: &str) -> Option<&'static [u8]> {
         "on" => Some(b"on"),
         "addListener" => Some(b"addListener"),
         "once" => Some(b"once"),
+        "prependListener" => Some(b"prependListener"),
+        "prependOnceListener" => Some(b"prependOnceListener"),
+        "eventNames" => Some(b"eventNames"),
+        "rawListeners" => Some(b"rawListeners"),
         "listeners" => Some(b"listeners"),
         "listenerCount" => Some(b"listenerCount"),
         "emit" => Some(b"emit"),
@@ -403,9 +403,9 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                 let cb = closure_arg(args.first().copied());
                 if is_h2 {
                     js_node_http2_server_close(handle, cb);
-                } else {
-                    js_node_http_server_close(handle, cb);
+                    return undef;
                 }
+                js_node_http_server_close(handle, cb);
                 self_ref
             }
             "closeAllConnections" => {
@@ -453,31 +453,42 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                 }
                 self_ref
             }
-            "once" if args.len() >= 2 => {
-                let event = read_string_header(string_arg(args[0]) as *mut StringHeader)
-                    .unwrap_or_default();
+            "once" | "prependListener" | "prependOnceListener" if args.len() >= 2 => {
+                let event = event_arg(args);
                 let callback = closure_arg(Some(args[1]));
                 if !event.is_empty() && callback != 0 {
-                    if is_h2 {
-                        if let Some(server) = get_handle_mut::<Http2SecureServer>(handle) {
-                            server
-                                .base
-                                .once_listeners
-                                .entry(event)
-                                .or_default()
-                                .push(callback);
+                    let first = method != "once";
+                    // The `createServer` handler is a listener like the others
+                    // once another goes before it.
+                    let handler = get_handle_mut::<Http2SecureServer>(handle)
+                        .filter(|_| first && event == "request")
+                        .map_or(0, |server| std::mem::take(&mut server.handler));
+                    crate::server::http_server::with_base_server_mut(handle, |server| {
+                        if handler != 0 {
+                            server.add_listener(&event, handler, false, true);
                         }
-                    } else if let Some(server) = get_handle_mut::<HttpServer>(handle) {
-                        server
-                            .once_listeners
-                            .entry(event)
-                            .or_default()
-                            .push(callback);
-                    }
+                        server.add_listener(&event, callback, method != "prependListener", first);
+                    });
                 }
                 self_ref
             }
-            "listeners" => {
+            "eventNames" => {
+                let mut names = crate::server::http_server::with_base_server(handle, |server| {
+                    let live = server.listeners.iter().filter(|(_, list)| !list.is_empty());
+                    live.map(|(name, _)| name.clone()).collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+                let request = || "request".to_string();
+                if !names.contains(&request())
+                    && !server_listeners(handle, is_h2, "request", false).is_empty()
+                {
+                    names.push(request());
+                }
+                names.sort();
+                let names = serde_json::json!(names).to_string();
+                f64::from_bits(js_json_parse(alloc_string(&names).as_raw()))
+            }
+            "listeners" | "rawListeners" => {
                 let event = event_arg(args);
                 let listeners = server_listeners(handle, is_h2, &event, false);
                 let scope = perry_ffi::TransientRootScope::enter();
@@ -570,34 +581,11 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                     if let (Some(event), Some(server)) = (
                         read_string_header(event_ptr as *mut StringHeader),
                         get_handle_mut::<Http2SecureServer>(handle),
-                    ) {
-                        if let Some(listeners) = server.base.listeners.get_mut(&event) {
-                            if let Some(position) =
-                                listeners.iter().rposition(|listener| *listener == cb)
-                            {
-                                listeners.remove(position);
-                            } else if let Some(once) = server.base.once_listeners.get_mut(&event) {
-                                if let Some(position) =
-                                    once.iter().rposition(|listener| *listener == cb)
-                                {
-                                    once.remove(position);
-                                } else if event == "request" && server.handler == cb {
-                                    server.handler = 0;
-                                }
-                            } else if event == "request" && server.handler == cb {
-                                server.handler = 0;
-                            }
-                        } else if let Some(once) = server.base.once_listeners.get_mut(&event) {
-                            if let Some(position) =
-                                once.iter().rposition(|listener| *listener == cb)
-                            {
-                                once.remove(position);
-                            } else if event == "request" && server.handler == cb {
-                                server.handler = 0;
-                            }
-                        } else if event == "request" && server.handler == cb {
-                            server.handler = 0;
-                        }
+                    ) && !server.base.remove_listener(&event, cb)
+                        && event == "request"
+                        && server.handler == cb
+                    {
+                        server.handler = 0;
                     }
                 } else {
                     js_node_http_server_remove_listener(handle, event_ptr, cb);
@@ -608,7 +596,12 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                 let msecs = args.first().copied().unwrap_or(0.0);
                 let cb = closure_arg(args.get(1).copied());
                 if is_h2 {
-                    // Timeout storage is not surfaced separately on the HTTP/2 handle yet.
+                    crate::server::http_server::with_base_server_mut(handle, |server| {
+                        server.idle_timeout = msecs;
+                        if cb != 0 {
+                            server.add_listener("timeout", cb, false, false);
+                        }
+                    });
                 } else {
                     js_node_http_server_set_timeout_method(handle, msecs, cb);
                 }

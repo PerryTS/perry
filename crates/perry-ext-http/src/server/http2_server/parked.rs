@@ -45,7 +45,7 @@ impl perry_ffi::handle_lifecycle::ParkedPayloadOwner for H2Payloads {
                 .iter()
                 .chain(pings)
                 .chain(settings)
-                .chain([&session.timeout_callback, &session.identity_callback])
+                .chain([&session.identity_callback])
                 .for_each(|cb| closure(*cb));
         });
         let _ = perry_ffi::with_handle::<Http2StreamHandle, _, _>(id, |stream| {
@@ -105,7 +105,6 @@ pub(crate) fn scan(visitor: &mut GcRootVisitor<'_>) {
         for (_, _, callback) in session.settings_sent.iter_mut() {
             visitor.visit_i64_slot(callback);
         }
-        visitor.visit_i64_slot(&mut session.timeout_callback);
         visitor.visit_i64_slot(&mut session.identity_callback);
     });
     perry_ffi::iter_handle_entries_of_mut::<Http2StreamHandle, _>(|id, stream| {
@@ -147,13 +146,13 @@ mod tests {
         record
             .ping_sent
             .push_back((std::time::Instant::now(), 0x2000));
-        record.timeout_callback = 0x3000;
+        record.identity_callback = 0x3000;
         let mut edges = Vec::new();
         H2_PAYLOADS.edges(session, &mut edges);
         for callback in [0x1000, 0x2000, 0x3000] {
             assert!(edges.contains(&handle_to_pointer_f64(callback).to_bits()));
         }
-        record.timeout_callback = 0;
+        record.identity_callback = 0;
         perry_ffi::drop_handle(session);
     }
 }

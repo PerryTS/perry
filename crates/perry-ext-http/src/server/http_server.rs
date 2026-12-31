@@ -67,8 +67,8 @@ pub struct HttpServer {
     /// Server-level event listeners (`'request'`, `'connection'`,
     /// `'close'`, `'listening'`, `'error'`, `'upgrade'`).
     pub listeners: HashMap<String, Vec<i64>>,
-    /// One-shot server listeners. Drained before their first matching emit so
-    /// re-entrant emission cannot invoke them twice.
+    /// Which of `listeners` are one-shot. Drained before their first matching
+    /// emit so re-entrant emission cannot invoke them twice.
     pub once_listeners: HashMap<String, Vec<i64>>,
     /// Bound port — populated after `.listen()` resolves.
     pub bound_port: u16,
@@ -101,7 +101,9 @@ pub struct HttpServer {
     /// `close()` is asynchronous in Node. Keep the event pending until the
     /// next pump tick so `await once(server, 'close')` registered immediately
     /// after `close()` observes it.
-    pub pending_close_emit: bool,
+    /// How many `'close'` events are owed: each `close()` of a server without a
+    /// listener brings its own.
+    pub pending_close_emit: u32,
     pub deferred_close_cbs: Vec<i64>,
     /// A failed `listen()` waiting for its `'error'` emit on the pump's tick.
     pub pending_error_emit: Option<ListenError>,
@@ -228,7 +230,7 @@ impl HttpServer {
             deferred_listen_cbs: Vec::new(),
             listen_failed: false,
             closes: 0,
-            pending_close_emit: false,
+            pending_close_emit: 0,
             deferred_close_cbs: Vec::new(),
             pending_error_emit: None,
             headers_timeout: 60_000.0,
@@ -265,24 +267,51 @@ impl HttpServer {
     }
 }
 
+impl HttpServer {
+    pub(crate) fn add_listener(&mut self, event: &str, callback: i64, once: bool, first: bool) {
+        let listeners = self.listeners.entry(event.to_string()).or_default();
+        listeners.insert(if first { 0 } else { listeners.len() }, callback);
+        if once {
+            let once = self.once_listeners.entry(event.to_string()).or_default();
+            once.push(callback);
+        }
+    }
+
+    /// Remove the last registration of `callback`; whether there was one.
+    pub(crate) fn remove_listener(&mut self, event: &str, callback: i64) -> bool {
+        let Some(listeners) = self.listeners.get_mut(event) else {
+            return false;
+        };
+        let Some(position) = listeners.iter().rposition(|entry| *entry == callback) else {
+            return false;
+        };
+        listeners.remove(position);
+        let count = |list: &[i64]| list.iter().filter(|entry| **entry == callback).count();
+        let left = count(listeners);
+        if let Some(once) = self.once_listeners.get_mut(event)
+            && count(once) > left
+            && let Some(position) = once.iter().rposition(|entry| *entry == callback)
+        {
+            once.remove(position);
+        }
+        true
+    }
+}
+
 pub(crate) fn server_has_event_listener(server: &HttpServer, event: &str) -> bool {
     server
         .listeners
         .get(event)
         .is_some_and(|listeners| !listeners.is_empty())
-        || server
-            .once_listeners
-            .get(event)
-            .is_some_and(|listeners| !listeners.is_empty())
 }
 
 /// Snapshot persistent listeners and detach one-shot listeners before JS runs.
 /// This follows EventEmitter's re-entrancy rule: a once listener is already
 /// absent if its callback emits the same event recursively.
 pub(crate) fn take_server_event_listeners(server: &mut HttpServer, event: &str) -> Vec<i64> {
-    let mut listeners = server.listeners.get(event).cloned().unwrap_or_default();
-    if let Some(once) = server.once_listeners.remove(event) {
-        listeners.extend(once);
+    let listeners = server.listeners.get(event).cloned().unwrap_or_default();
+    for callback in server.once_listeners.remove(event).unwrap_or_default() {
+        server.remove_listener(event, callback);
     }
     listeners
 }
@@ -1306,27 +1335,8 @@ pub unsafe extern "C" fn js_node_http_server_remove_listener(
 ) -> f64 {
     let event = read_string_header(event_name_ptr as *mut _).unwrap_or_default();
     if let Some(s) = get_handle_mut::<HttpServer>(handle) {
-        let removed = if let Some(callbacks) = s.listeners.get_mut(&event) {
-            if let Some(position) = callbacks.iter().rposition(|entry| *entry == callback) {
-                callbacks.remove(position);
-                true
-            } else {
-                false
-            }
-        } else {
-            false
-        };
-        if !removed {
-            let mut removed_once = false;
-            if let Some(callbacks) = s.once_listeners.get_mut(&event)
-                && let Some(position) = callbacks.iter().rposition(|entry| *entry == callback)
-            {
-                callbacks.remove(position);
-                removed_once = true;
-            }
-            if !removed_once && event == "request" && s.handler == callback {
-                s.handler = 0;
-            }
+        if !s.remove_listener(&event, callback) && event == "request" && s.handler == callback {
+            s.handler = 0;
         }
     }
     handle_to_pointer_f64(handle)

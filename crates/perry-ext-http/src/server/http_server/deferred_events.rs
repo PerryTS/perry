@@ -89,9 +89,10 @@ pub(crate) fn register_close_callback(s: &mut HttpServer, callback: i64) {
     }
 }
 
+/// However many `close()` calls waited for the listener, it closes once.
 pub(crate) fn queue_deferred_close_emit(s: &mut HttpServer) {
     let was_active = server_is_active(s);
-    s.pending_close_emit = true;
+    s.pending_close_emit = s.pending_close_emit.max(1);
     s.finish_activity_change(was_active);
 }
 
@@ -115,7 +116,11 @@ pub(crate) fn close_server(server_handle: i64, callback: i64) {
             crate::server::turnloop_serve::close_listener(listener, server_handle);
         }
         None => {
-            let _ = super::with_base_server_mut(server_handle, queue_deferred_close_emit);
+            let _ = super::with_base_server_mut(server_handle, |s| {
+                let was_active = server_is_active(s);
+                s.pending_close_emit += 1;
+                s.finish_activity_change(was_active);
+            });
         }
     }
 }
@@ -204,9 +209,10 @@ where
             // its unanswered requests are what `'close'` waits for.
             let unanswered = !(base.pending.is_empty() && base.in_flight.is_empty())
                 && perry_ext_net::native_transport::server_link(base.transport_listener).is_err();
-            if unanswered || !std::mem::take(&mut base.pending_close_emit) {
+            if unanswered || base.pending_close_emit == 0 {
                 return 0;
             }
+            base.pending_close_emit -= 1;
             let callbacks = take_server_event_listeners(base, "close");
             let once = std::mem::take(&mut base.deferred_close_cbs);
             if let Some(listeners) = base.listeners.get_mut("close") {
@@ -254,7 +260,7 @@ pub(super) fn server_is_active(s: &HttpServer) -> bool {
     // loop alive until the pump fires it, even if `close()` already ran.
     if s.pending_listening_emit
         || (!s.deferred_listen_cbs.is_empty() && !s.listen_failed)
-        || s.pending_close_emit
+        || s.pending_close_emit > 0
         || s.pending_error_emit.is_some()
         || !s.pending_client_errors.is_empty()
     {

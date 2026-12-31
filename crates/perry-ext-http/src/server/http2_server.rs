@@ -56,6 +56,7 @@ mod pump;
 pub(crate) mod server_stream;
 mod session;
 pub(crate) mod stream_state;
+pub(crate) mod timeout;
 pub(crate) mod trailers;
 mod turnloop_glue;
 pub(crate) mod turnloop_listen;
@@ -76,12 +77,12 @@ pub(crate) use session::{
 };
 pub(crate) use turnloop_glue::{
     announce_session, bind_turnloop_client_port, bind_turnloop_session, complete_turnloop_ping,
-    complete_turnloop_settings, detach_turnloop_session, mark_turnloop_client_connected,
-    mark_turnloop_session_closed, mark_turnloop_session_ended, mark_turnloop_settings_acked,
-    mark_turnloop_stream_closed, queue_turnloop_goaway, queue_turnloop_identity,
-    queue_turnloop_protocol_error, queue_turnloop_remote_settings, queue_turnloop_session_error,
-    queue_turnloop_session_tls_error, queue_turnloop_stream_error, queue_turnloop_stream_reset,
-    register_turnloop_server_session, register_turnloop_stream_handle,
+    complete_turnloop_settings, detach_turnloop_session, error_of_session, fail_server_session,
+    mark_turnloop_client_connected, mark_turnloop_session_closed, mark_turnloop_session_ended,
+    mark_turnloop_settings_acked, mark_turnloop_stream_closed, nghttp_error, queue_turnloop_goaway,
+    queue_turnloop_identity, queue_turnloop_protocol_error, queue_turnloop_remote_settings,
+    queue_turnloop_session_error, queue_turnloop_session_tls_error, queue_turnloop_stream_error,
+    queue_turnloop_stream_reset, register_turnloop_server_session, register_turnloop_stream_handle,
     release_turnloop_session_socket, server_has_stream_listener, socket_of_session,
     turnloop_conn_of_session, turnloop_target_of_stream,
 };
@@ -212,7 +213,8 @@ pub struct Http2SessionHandle {
     /// each was sent, what it asks for and its callback, or zero.
     /// `local_settings` takes the values only when the peer acknowledges them.
     pub settings_sent: std::collections::VecDeque<(std::time::Instant, Http2SettingsState, i64)>,
-    pub timeout_callback: i64,
+    /// The timeout is the one of the server, whose listeners decide then.
+    pub(crate) server_timeout: bool,
     /// `options.checkServerIdentity`, until the handshake asked it.
     pub identity_callback: i64,
     /// The turnloop connection carrying this session, or zero when the
@@ -276,6 +278,10 @@ pub(crate) enum Http2PendingEvent {
         session_handle: i64,
     },
     ClientConnect {
+        session_handle: i64,
+    },
+    /// A server session failed; its error waits in `destroy_error`.
+    SessionFailed {
         session_handle: i64,
     },
     /// A header block, by the name of its event.
