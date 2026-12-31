@@ -35,18 +35,6 @@ fn secret_jwk_bytes(mat: CryptoKeyMaterial, key_bytes: &[u8]) -> Option<Vec<u8>>
     Some(bytes)
 }
 
-fn secret_jwk_key_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
-    let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
-    let obj = value.as_object()?;
-    if obj.get("kty")?.as_str()? != "oct" {
-        return None;
-    }
-    let k = obj.get("k")?.as_str()?;
-    perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(k.as_bytes())
-        .ok()
-}
-
 /// AES-KW wrap — RFC 3394. Returns the wrapped key (8 bytes longer
 /// than `plaintext_key`). `aes-kw` 0.3 ships
 /// `KwAes128/192/256`; we support all three lengths the WebCrypto
@@ -464,15 +452,12 @@ unsafe fn unwrap_key(
         |key| unwrap_bytes(&wrapped_bytes, unwrapping_mat, key, &unwrap_algo_bits),
     );
     let recovered = match recovered {
-        Ok(bytes) if format_lower == "jwk" => match secret_jwk_key_bytes(&bytes) {
-            Some(bytes) => zeroize::Zeroizing::new(bytes),
-            None => return reject_with_dom_exception("DataError", "Key data is invalid"),
-        },
         Ok(bytes) => bytes,
         Err(rejection) => return rejection,
     };
     with_key(recovered, |recovered| {
-        import_unwrapped(recovered, &unwrapped_algo_bits, extractable, usages)
+        let jwk = format_lower == "jwk";
+        import_unwrapped(recovered, jwk, &unwrapped_algo_bits, extractable, usages)
     })
 }
 
@@ -681,9 +666,10 @@ unsafe fn unwrap_bytes(
     Ok(zeroize::Zeroizing::new(recovered))
 }
 
-/// The CryptoKey of the bytes `unwrapKey` recovered.
+/// The CryptoKey of the bytes `unwrapKey` recovered, the JSON of a JWK if `jwk`.
 unsafe fn import_unwrapped(
     recovered: &[u8],
+    jwk: bool,
     unwrapped_algo_bits: &perry_runtime::gc::RuntimeHandle<'_>,
     extractable: bool,
     usages: u32,
@@ -712,19 +698,47 @@ unsafe fn import_unwrapped(
         "AES-OCB" => (KeyAlgo::AesOcb, HashAlgo::Sha256),
         _ => return reject_with_dom_exception("OperationError", "The operation failed"),
     };
+    let jwk = match jwk
+        .then(|| super::jwk_limits::SecretJwk::parse(recovered))
+        .transpose()
+    {
+        Ok(jwk) => jwk,
+        Err(message) => return reject_with_dom_exception("DataError", message),
+    };
+    let empty_message = "Usages cannot be empty when importing a secret key.";
     let usages = match validate_key_usages(
         key_algo,
         KeyKind::Secret,
         usages,
-        false,
-        "Usages cannot be empty when importing a secret key.",
+        // Refused last, as in Node.
+        true,
+        empty_message,
         "Unsupported key usage for the requested algorithm",
     ) {
         Ok(u) => u,
         Err((name, message)) => return reject_with_dom_exception(name, message),
     };
+    let mut key_bytes = match &jwk {
+        Some(jwk) => {
+            let request = super::jwk_limits::Request {
+                algo: key_algo,
+                hash,
+                kind: KeyKind::Secret,
+                extractable,
+                usages,
+            };
+            match jwk.key(request) {
+                Ok(bytes) => bytes,
+                Err(message) => return reject_with_dom_exception("DataError", message),
+            }
+        }
+        None => zeroize::Zeroizing::new(recovered.to_vec()),
+    };
+    if usages == 0 {
+        return reject_with_dom_exception("SyntaxError", empty_message);
+    }
     let key = make_crypto_key(
-        recovered.to_vec(),
+        std::mem::take(&mut *key_bytes),
         CryptoKeyMaterial::new(key_algo, hash, KeyKind::Secret, extractable, usages),
     );
     resolve_with_bits(key)
