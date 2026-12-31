@@ -4,8 +4,8 @@
 
 use super::{
     OP_DROP, OP_FILTER, OP_FLATMAP, OP_MAP, OP_TAKE, call, call_back, close_normal, close_quietly,
-    drain_to_array, get, get_iterator_direct, helper_step, is_object, new_helper, range_error,
-    truthy, type_error, undefined,
+    drain_to_array, get, get_iterator_direct, helper_step, new_helper, range_error, truthy,
+    type_error, undefined,
 };
 use crate::closure::{ClosureHeader, JsThis, is_closure_ptr};
 use crate::gc::RuntimeHandleScope;
@@ -294,7 +294,7 @@ pub(crate) fn install_prototype_methods(
 extern "C" fn helper_return_thunk(_closure: *const ClosureHeader, this: JsThis) -> f64 {
     let this = this.as_f64();
     let p = js_nanbox_get_pointer(this) as usize;
-    if !is_object(this)
+    if !super::statics::is_js_object(this)
         || !super::is_iterator_helper_addr(p)
         || !unsafe { super::is_helper_op(this) }
     {
@@ -305,7 +305,7 @@ extern "C" fn helper_return_thunk(_closure: *const ClosureHeader, this: JsThis) 
 
 /// `Iterator.prototype.<m>` called with `this` and `args`.
 unsafe fn run_iterator_method(m: Method, this: f64, args: &[f64]) -> f64 {
-    if !is_object(this) {
+    if !super::statics::is_js_object(this) {
         type_error(&format!(
             "Iterator.prototype.{} called on non-object",
             m.name()

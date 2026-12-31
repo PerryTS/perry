@@ -97,7 +97,7 @@ const GEN_RUNNING: f64 = 2.0;
 const GEN_DONE: f64 = 3.0;
 
 pub fn is_iterator_helper_addr(addr: usize) -> bool {
-    if crate::value::addr_class::is_handle_band(addr) || (addr as u64) >> 48 != 0 {
+    if !crate::value::addr_class::is_plausible_heap_addr(addr) {
         return false;
     }
     unsafe {

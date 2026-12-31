@@ -85,12 +85,18 @@ for (const [name, make] of [
   attempt(name + ": flatMap opens it", () => [1].values().flatMap(() => iterable).toArray());
   attempt(name + ": from opens it", () => Iterator.from(iterable).toArray());
   attempt(name + ": from takes it", () => Iterator.from(open()).toArray());
+  attempt(name + ": map of it", () =>
+    Iterator.prototype.map.call(open(), (x: any) => x * 2).toArray());
+  attempt(name + ": take of it", () => Iterator.prototype.take.call(open(), 1).toArray());
+  attempt(name + ": reduce of it", () =>
+    Iterator.prototype.reduce.call(open(), (a: any, b: any) => a + b));
   attempt(name + ": without next", () => (Iterator as any).concat({ [Symbol.iterator]: make }).next());
 }
 const form = new FormData();
 form.append("a", "b");
 attempt("form data: from", () => Iterator.from(form as any).toArray());
 attempt("form data: concat", () => (Iterator as any).concat(form).toArray());
+attempt("symbol: map of it", () => Iterator.prototype.map.call(Symbol() as any, (x) => x));
 attempt("symbol: concat opens it", () => (Iterator as any).concat({ [Symbol.iterator]: () => Symbol() }).next());
 
 async function attemptAsync(name: string, run: () => Promise<unknown>) {
