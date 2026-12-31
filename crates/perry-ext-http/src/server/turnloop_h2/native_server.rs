@@ -124,14 +124,24 @@ pub(crate) struct Handed {
     ended: bool,
 }
 
-/// Give a socket that the program accepted or opened itself to a server, as
-/// Node's own `'connection'` listener does. Only an open plaintext
-/// `net.Socket`, on a server without TLS. Throws for one that has a session.
-pub(crate) fn hand_over(server_handle: i64, socket: f64) -> Option<Handed> {
+/// Whether [`hand_over`] serves this kind of socket on this server, open or
+/// not: a `net.Socket` without TLS, on a server without TLS.
+pub(crate) fn serves(server_handle: i64, socket: f64) -> bool {
     let plaintext =
         perry_ffi::get_handle::<crate::server::http2_server::Http2SecureServer>(server_handle)
             .is_some_and(|server| server.plaintext);
-    if !plaintext || net::socket_link(socket).is_err() || !super::enabled() {
+    plaintext
+        && match net::socket_link(socket) {
+            Ok(_) => !net::tls_installed(socket),
+            Err(miss) => miss == np::PayloadMiss::Closed,
+        }
+}
+
+/// Give a socket that the program accepted or opened itself to a server, as
+/// Node's own `'connection'` listener does. Only an open one that the
+/// server [`serves`]. Throws for one that has a session.
+pub(crate) fn hand_over(server_handle: i64, socket: f64) -> Option<Handed> {
+    if !serves(server_handle, socket) || net::socket_link(socket).is_err() || !super::enabled() {
         return None;
     }
     let socket = RootedSocket::new(socket);

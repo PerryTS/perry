@@ -517,6 +517,9 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                 let handed = rest
                     .first()
                     .and_then(|socket| crate::server::turnloop_h2::hand_over(handle, socket.get()));
+                let is_served = rest
+                    .first()
+                    .is_some_and(|socket| crate::server::turnloop_h2::serves(handle, socket.get()));
                 let emitted = crate::server::bun_server::call_catching(emit);
                 let thrown = emitted.thrown.map(|error| scope.root_nanbox(error));
                 if let Some(handed) = &handed {
@@ -527,6 +530,10 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                     let error = error.get();
                     drop(handed);
                     perry_ffi::throw_program_value(error);
+                }
+                // One that nobody serves answers for the program's listeners only.
+                if !is_served {
+                    return emitted.value;
                 }
                 f64::from_bits(JsValue::TRUE.bits())
             }

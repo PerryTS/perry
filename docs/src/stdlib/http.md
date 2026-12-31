@@ -94,6 +94,10 @@ Fastify:
   `maxConcurrentStreams`; the next one is refused. `maxSessionMemory` bounds them, and the responses
   that wait for a client, as in Node.js. Request bodies that nobody reads stop the whole connection
   at that size, or at 100 full stream windows where that is more.
+- `emit('connection', socket)` of an `http2` server serves a `net.Socket` that the program accepted
+  itself, also after `unshift()` put its first bytes back. A TLS socket, another `Duplex` and a server
+  of `createSecureServer` are not served: the call returns `false` when no listener of the program
+  heard it, where Node.js returns `true`.
 - An `http2` server also takes its address from `listen({ port, hostname })`, where Node.js listens
   on every address.
 
