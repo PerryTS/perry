@@ -22,8 +22,12 @@ pub(crate) unsafe extern "C" fn js_webcrypto_import_key(
     extractable_bits: f64,
     usages_bits: f64,
 ) -> *mut Promise {
+    // Owned out here: a getter that throws in `import_key` runs no destructor
+    // there, and this holds the text of a private key.
+    let mut jwk = None;
     rejecting(|| {
         import_key(
+            &mut jwk,
             format_bits,
             key_bits,
             algo_bits,
@@ -34,6 +38,7 @@ pub(crate) unsafe extern "C" fn js_webcrypto_import_key(
 }
 
 unsafe fn import_key(
+    limits: &mut Option<Limits>,
     format_bits: f64,
     key_bits: f64,
     algo_bits: f64,
@@ -66,14 +71,13 @@ unsafe fn import_key(
         return reject_with_dom_exception("NotSupportedError", "Unsupported key format");
     }
     // Before the other arguments, whose getters could change it.
-    let limits = if format_lower == "jwk" {
+    if format_lower == "jwk" {
         match super::jwk_limits::read_import(&key_bits) {
-            Ok(limits) => Some(limits),
+            Ok(read) => *limits = Some(read),
             Err(rejection) => return rejection,
         }
-    } else {
-        None
-    };
+    }
+    let limits = &*limits;
     let usages = match key_usages_argument(&usages_bits, "importKey", "5th") {
         Ok(usages) => usages,
         Err(rejection) => return rejection,
@@ -288,7 +292,7 @@ unsafe fn import_key(
         Ok(u) => u,
         Err((name, message)) => return reject_with_dom_exception(name, message),
     };
-    if let Some(limits) = &limits {
+    if let Some(limits) = limits {
         let request = super::jwk_limits::Request {
             algo: key_algo,
             hash,
@@ -315,7 +319,7 @@ unsafe fn import_key(
         return super::encapsulation::reject_type_error_with_code(message, "ERR_INVALID_ARG_TYPE");
     }
 
-    let mut key_bytes = if let Some(jwk) = &limits {
+    let mut key_bytes = if let Some(jwk) = limits {
         match jwk_import_key_bytes(jwk, key_algo, kind) {
             Some(bytes) => bytes,
             None => return reject_with_dom_exception("DataError", "Invalid keyData"),
@@ -337,7 +341,7 @@ unsafe fn import_key(
     } else {
         bytes_from_jsvalue(key_bits.get_nanbox_u64())
     };
-    if let Some(limits) = &limits
+    if let Some(limits) = limits
         && let Err(message) = limits.check_secret(key_algo, key_bytes.len())
     {
         zeroize::Zeroize::zeroize(&mut key_bytes);

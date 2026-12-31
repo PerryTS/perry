@@ -197,6 +197,15 @@ await show("an algorithm that opens ext", () => {
   };
   return subtle.importKey("jwk", jwk, algorithm, true, ["encrypt"]);
 });
+await show("an algorithm that throws", () => {
+  const algorithm = {
+    name: "HMAC",
+    get hash() {
+      throw new RangeError("hash");
+    },
+  };
+  return subtle.importKey("jwk", closed, algorithm, false, ["sign"]);
+});
 for (const [name, member, usages] of [
   ["Ed25519", "d", ["sign", "verify"]],
   ["ECDSA", "d", ["sign", "verify"]],
