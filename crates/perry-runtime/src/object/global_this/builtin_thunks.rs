@@ -99,6 +99,7 @@ pub(crate) extern "C" fn global_this_structured_clone_thunk(
     argc: usize,
 ) -> f64 {
     let args = unsafe { super::array_error::native_args(args, argc) };
+    // Node passes the whole sentence as the name, so its message holds it twice.
     let value = required_argument(args, "The value argument must be specified");
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
     // The direct call's body (`js_structured_clone_with_options`): a value
