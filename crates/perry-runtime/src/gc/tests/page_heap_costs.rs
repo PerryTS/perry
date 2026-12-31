@@ -388,10 +388,11 @@ fn carried(young_source: bool, sabotaged: u16) -> (bool, Vec<usize>) {
     isolated(move || unsafe {
         let bytes = std::mem::size_of::<crate::array::ArrayHeader>() + SLOTS * 8;
         let (source, from) = if young_source {
-            let source =
-                crate::arena::arena_alloc_gc_large_young_no_collect(bytes, 8, GC_TYPE_ARRAY)
-                    as *mut crate::array::ArrayHeader;
+            let source = crate::arena::arena_alloc_gc_young_owing(bytes, 8, GC_TYPE_ARRAY)
+                as *mut crate::array::ArrayHeader;
             assert!(!source.is_null());
+            let header = header_from_user_ptr(source as *const u8);
+            assert_eq!((*header).gc_flags & GC_FLAG_TENURED, 0);
             (*source).length = SLOTS as u32;
             (*source).capacity = SLOTS as u32;
             (*source).named = std::ptr::null_mut();
