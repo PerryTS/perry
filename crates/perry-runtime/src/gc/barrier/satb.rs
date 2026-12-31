@@ -124,13 +124,15 @@ pub(crate) unsafe fn satb_log_range(slots: *const u64, n: usize) {
     }
 }
 
-/// [`satb_log_range`] for the store a growing Map or Set retires.
+/// [`satb_log_range`] for the store a growing Map or Set retires, which is empty after it:
+/// `used` entries of `words` slots.
 ///
 /// # Safety
 /// As [`satb_log_range`].
-pub(crate) unsafe fn satb_retire_run(slots: *const u64, n: usize) {
+pub(crate) unsafe fn satb_retire_run(slots: *const u64, used: &mut usize, words: usize) {
+    let used = std::mem::take(used);
     if !crate::pheap::cmark::sabotaged2(crate::pheap::cmark::S2_GROWSILENT) {
-        satb_log_range(slots, n);
+        satb_log_range(slots, used * words);
     }
 }
 

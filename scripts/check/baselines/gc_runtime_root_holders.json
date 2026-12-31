@@ -2271,7 +2271,7 @@
           "function": "begin_end"
         },
         "sources": {
-          "crates/perry-runtime/src/gc/barrier/satb.rs": "a546b7546945ef060eff6a960ec41b0d7fed74a9389f8ce74ff1572b5e0ffffb",
+          "crates/perry-runtime/src/gc/barrier/satb.rs": "ec5de010ad29e8aca0a8349fd3531372d02904a0ddac4eaf8444ee1e933cbd9e",
           "crates/perry-runtime/src/gc/barrier/mod.rs": "41f484bf7962cf03822d75ff97720c898c66a5a79dbc49a5993a53e33696d1c5",
           "crates/perry-runtime/src/gc/policy/budgeted.rs": "ca7019f3fd3c28c6ac51a9fd7dba4589b33a684731a75d459d025aab062d3d42",
           "crates/perry-runtime/src/gc/mod.rs": "4d1e36d890fddbc880e82ab34febf993ba32af1961a4c57c2eea5f7e08f71d81",
