@@ -50,15 +50,21 @@ use text_gates::{
 #[path = "feature_detect/computed_members.rs"]
 mod computed_members;
 
-/// Does this module import a value from `"bun"` or a `"bun:*"` module? The
+/// Does this module import a value from `"bun"` or a `"bun:*"` module, or
+/// export one from there (`export * as ns from "bun"` has no import)? The
 /// `Bun` global does not count: a module that also runs on Node names it
 /// behind a `typeof Bun` test, which is false without `--platform bun`.
 pub(crate) fn module_uses_bun(module: &perry_hir::Module) -> bool {
-    module.imports.iter().any(|import| {
-        !import.type_only
-            && !import.runtime_erased
-            && (import.source == "bun" || import.source.starts_with("bun:"))
-    })
+    let is_bun = |source: &str| source == "bun" || source.starts_with("bun:");
+    module
+        .imports
+        .iter()
+        .any(|import| !import.type_only && !import.runtime_erased && is_bun(&import.source))
+        || module
+            .exports
+            .iter()
+            .filter_map(crate::commands::compile::import_cycles::export_source)
+            .any(is_bun)
 }
 
 /// Select features after CJS open arms have been resolved, retaining the full

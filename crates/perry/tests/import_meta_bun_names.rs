@@ -89,6 +89,16 @@ fn an_import_and_the_platform_each_give_the_names() {
     }
 }
 
+/// A re-export of Bun's namespace is no import, but needs Bun as well.
+#[test]
+fn a_reexport_of_bun_gives_the_names() {
+    let main = format!("export * as runtime from \"bun\";\n{PRINT}");
+    assert_eq!(
+        compile_and_run(&[("src/main.ts", &main)], &[]),
+        present("/src", "main.ts")
+    );
+}
+
 /// A module for Bun and Node names the global behind a test that is false here.
 #[test]
 fn a_guarded_bun_global_does_not_use_bun() {
