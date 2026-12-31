@@ -2198,6 +2198,18 @@ pub struct Model {
     /// node misses the common node, so `get` under a constant key reads
     /// only the values `set` stored under that constant.
     pub map_get_key_sabotage: bool,
+    /// Rule R-MAP-GET-KEY also keeps values apart per key object, and
+    /// R-KEY-RUN is on (`map_vals::object_keys`).
+    pub map_obj_keys: bool,
+    /// The value node of a closed Map per key object (`Model::map_obj_vals`).
+    pub map_obj_vals: FxHashMap<(Tok, Tok), NodeId>,
+    /// The value node of a closed Map under every primitive key but a String.
+    pub map_prim_vals: FxHashMap<Tok, NodeId>,
+    /// The edges `Cons::MapKeyed` made for objects: (Map, key object, value
+    /// or result node, `get`).
+    pub map_obj_done: crate::pts::FxHashSet<(Tok, Tok, NodeId, bool)>,
+    /// Negative controls of the key object rules (tests only).
+    pub key_sabotage: crate::summary::KeySabotage,
     /// Store sites of `a[i] = v` whose element stores `Cons::LenIndex`
     /// judges against the birth length (`Model::arr_len_store`).
     pub indexed_store_sites: crate::pts::FxHashSet<SiteId>,
@@ -3514,8 +3526,13 @@ pub struct Model {
     pub ns_pairs: bool,
     /// Calls `Model::solver_call` made (`Stats::solver_calls`).
     pub solver_made: u64,
-    /// (bound value, `new`) → its merged call.
-    pub bound_merged: FxHashMap<(u32, u8), CallId>,
+    /// (bound value, use, the own intrinsic of a `Cons::NewProgram` use) →
+    /// its merged call.
+    pub bound_merged: FxHashMap<(u32, u8, Option<BuiltinNs>), CallId>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=speciesrealm`): a built-in
+    /// that makes its array with a constructor constructs program
+    /// constructors only (rule R-SPECIES-REALM off).
+    pub species_realm_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=nstag`): a module namespace
     /// is born without its `@@toStringTag` key (rule R-NS-TAG off).
     pub ns_tag_sabotage: bool,
@@ -4210,6 +4227,10 @@ pub struct Model {
     /// Negative control (`FactsConfig::sabotage` = `work`): the old work
     /// accounting, without the BOUND1 R-WORK charges (`charge_step`).
     pub work_sabotage: bool,
+    /// Negative control (`FactsConfig::sabotage` = `proxyfwd`): a Proxy's
+    /// forward names no root call, so a Proxy that reaches itself makes a class
+    /// per forward, without an end before `PROXY_FWD_CUT_CALLS`.
+    pub proxy_fwd_sabotage: bool,
     /// SKINROOT12: a copy's named `__proto__` stores (value node, site) into
     /// a receiver whose copy store has not reached `__proto__` yet.
     pub proto_copy_wait: crate::pts::FxHashMap<(SiteId, Tok), Vec<(NodeId, SiteId)>>,

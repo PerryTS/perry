@@ -123,15 +123,17 @@ pub(super) fn emit_public_receiverless_forwarder(
     blk.ret(DOUBLE, &value);
 }
 
-/// R-ARGC: the public `perry_fn_*` symbol of an argument-counting function.
-/// A caller that only knows the public ABI (another module, a spread call)
-/// passes the argument bundle; the body wants its length. The length read
-/// can collect, so the arguments cross it in rooted slots.
+/// R-ARGC, R-ARGV: the public `perry_fn_*` symbol of a function whose body
+/// takes no bundle. A caller that only knows the public ABI (another module, a
+/// spread call) passes the argument bundle; the body wants its length, or that
+/// and the leading elements. The bundle read can collect, so the arguments
+/// cross it in rooted slots.
 pub(super) fn emit_public_bundle_adapter(
     llmod: &mut LlModule,
     f: &Function,
     public_name: &str,
     counted_body: &str,
+    slot: Option<crate::codegen::arguments::ArgumentSlot>,
 ) {
     let names: Vec<String> = (0..f.params.len()).map(param_register).collect();
     let params = names.iter().map(|n| (DOUBLE, n.clone())).collect();
@@ -144,13 +146,23 @@ pub(super) fn emit_public_bundle_adapter(
         .map(|(i, name)| crate::call_entry::bind(wf, i, DOUBLE, name))
         .collect();
     let (bundle, declared) = slots.split_last().expect("a counting function has a slot");
+    let width = crate::codegen::arguments::value_roots(slot);
+    let buffer = (width > 0).then(|| wf.alloca_entry_array(DOUBLE, width as usize + 1));
     let blk = wf.block_mut(0).unwrap();
     let bundle = blk.load(DOUBLE, bundle);
-    let bundle = blk.bitcast_double_to_i64(&bundle);
-    let count = blk.call(I32, "js_array_length", &[(I64, &bundle)]);
-    let count = blk.uitofp(I32, &count, DOUBLE);
+    let trailing = if let Some(buffer) = buffer {
+        blk.call_void(
+            "js_arguments_bundle_values",
+            &[(DOUBLE, &bundle), (I32, &width.to_string()), (PTR, &buffer)],
+        );
+        crate::codegen::arguments::argument_values_slot(blk, &buffer)
+    } else {
+        let bundle = blk.bitcast_double_to_i64(&bundle);
+        let count = blk.call(I32, "js_array_length", &[(I64, &bundle)]);
+        blk.uitofp(I32, &count, DOUBLE)
+    };
     let mut values: Vec<String> = declared.iter().map(|s| blk.load(DOUBLE, s)).collect();
-    values.push(count);
+    values.push(trailing);
     let args: Vec<(LlvmType, &str)> = values.iter().map(|v| (DOUBLE, v.as_str())).collect();
     let value = blk.call(DOUBLE, counted_body, &args);
     blk.ret(DOUBLE, &value);

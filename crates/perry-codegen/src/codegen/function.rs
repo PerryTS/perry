@@ -741,12 +741,16 @@ pub(super) fn compile_function(
                 && !arena_threaded),
         "a this-reading function has no public variant but the plain body"
     );
-    // R-ARGC: the body takes the argument count in its trailing slot, behind
-    // a public adapter for callers that hold a bundle. Its value wrapper's
-    // entry and the direct calls of this module pass the count. No typed,
+    // R-ARGC, R-ARGV: the body takes the argument count, or the count and the
+    // leading arguments, in its trailing slot, behind a public adapter for callers that hold a bundle. Its value wrapper's
+    // entry and the direct calls of this module pass the same. No typed,
     // specialized or arena-threaded variant admits an `arguments` function.
-    let counts_arguments =
-        spec_entry.is_none() && cross_module.funcs_counting_arguments.contains(&f.id);
+    let argument_slot = cross_module
+        .funcs_counting_arguments
+        .get(&f.id)
+        .copied()
+        .filter(|_| spec_entry.is_none());
+    let counts_arguments = argument_slot.is_some();
     debug_assert!(
         !counts_arguments
             || (typed_public_trampoline.is_none()
@@ -879,6 +883,7 @@ pub(super) fn compile_function(
     // criterion is "shadow stack is built but not yet consumed").
     // #10663: decided before any statement is lowered.
     crate::codegen::helpers::decide_straight_line_store_outline(lf, &f.body);
+    let mut argument_root_base = 0;
     let mut shadow_slot_map = if precise_root_analysis_enabled() {
         let flat_const_ids: std::collections::HashSet<u32> =
             cross_module.flat_const_arrays.keys().copied().collect();
@@ -890,7 +895,8 @@ pub(super) fn compile_function(
         );
         // Root the entry `this` slot of a this-reading body.
         let this_root_slots = usize::from(reads_this);
-        lf.enable_shadow_frame((m.len() + this_root_slots) as u32);
+        argument_root_base = (m.len() + this_root_slots) as u32;
+        lf.enable_shadow_frame(argument_root_base + super::arguments::value_roots(argument_slot));
         m
     } else {
         std::collections::HashMap::new()
@@ -1396,6 +1402,13 @@ pub(super) fn compile_function(
             }
         }
     }
+    let argument_values = super::arguments::unpack_argument_values(
+        lf,
+        &f.params,
+        argument_slot,
+        &locals,
+        argument_root_base,
+    );
     // A parameter cell allocation can collect, and after a tail call nothing
     // but these bound slots roots the arguments (`inprocess::tail_calls`).
     let entry_param_cells = super::arguments::box_rooted_parameter_slots(
@@ -1901,6 +1914,7 @@ pub(super) fn compile_function(
         &f.params,
         Some(&f.body),
         super::arguments::ArgumentsCallee::FunctionWrapper(&wrapper_name),
+        argument_values,
     );
     for p in &f.params {
         crate::expr::int32_shadow::materialize(&mut ctx, p.id)?;
@@ -2242,11 +2256,11 @@ pub(super) fn compile_function(
         if let Some(forwarder) = llmod.function_named_mut(&counted) {
             keep_counted_frame(forwarder);
         }
-        emit_public_bundle_adapter(llmod, f, &public_llvm_name, &counted);
+        emit_public_bundle_adapter(llmod, f, &public_llvm_name, &counted, argument_slot);
     } else if receiver_body {
         emit_public_receiverless_forwarder(llmod, f, &public_llvm_name, &llvm_name);
     } else if counts_arguments {
-        emit_public_bundle_adapter(llmod, f, &public_llvm_name, &llvm_name);
+        emit_public_bundle_adapter(llmod, f, &public_llvm_name, &llvm_name, argument_slot);
     }
     Ok(())
 }

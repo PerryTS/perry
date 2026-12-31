@@ -26,8 +26,12 @@ fn transform_static_literal_requires(
         None,
         false,
     )
+    .0
 }
 
+/// The source, and the modules it now imports because a request for them stays
+/// a call at run time.
+///
 /// `replace_json_requires`: the module is one the CommonJS wrapper does not
 /// rewrite (its `require` is the ambient one, with no per-module shim).
 pub(super) fn transform_static_literal_requires_with_bunfs(
@@ -37,7 +41,7 @@ pub(super) fn transform_static_literal_requires_with_bunfs(
     source_path: &Path,
     bunfs_root: Option<&Path>,
     replace_json_requires: bool,
-) -> String {
+) -> (String, HashSet<std::path::PathBuf>) {
     let create_require_aliases = collect_create_require_aliases(source);
     let mut require_aliases =
         collect_create_require_aliases_from_decls(source, &create_require_aliases);
@@ -69,7 +73,7 @@ pub(super) fn transform_static_literal_requires_with_bunfs(
         .iter()
         .all(|(_, resolves, calls)| resolves.is_empty() && calls.is_empty())
     {
-        return source.to_string();
+        return (source.to_string(), HashSet::new());
     }
 
     let masked_source = strip_comments_and_strings(source);
@@ -301,7 +305,7 @@ pub(super) fn transform_static_literal_requires_with_bunfs(
     }
 
     if imports.is_empty() {
-        return source.to_string();
+        return (source.to_string(), HashSet::new());
     }
     replacements.sort_by_key(|(start, _, _)| *start);
     let mut transformed = source.to_string();
@@ -310,7 +314,10 @@ pub(super) fn transform_static_literal_requires_with_bunfs(
     }
     // Function declarations hoist: appended, they shift no source line.
     transformed.push_str(&edge_fns);
-    prepend_imports_preserving_shebang(&transformed, &imports)
+    (
+        prepend_imports_preserving_shebang(&transformed, &imports),
+        discovered_side_effects,
+    )
 }
 
 fn is_bare_call(masked_source: &str, start: usize, end: usize) -> bool {
@@ -366,6 +373,37 @@ pub(in crate::commands::compile) fn resolve_static_require(
         return resolve_require_path(&package_dir);
     }
     None
+}
+
+/// Each request that the `exports` map of the package at `package_dir` names in
+/// full, and the file a `require` of it loads. A pattern (`./*`) names none.
+pub(in crate::commands::compile) fn exported_requests(
+    package_dir: &Path,
+) -> Vec<(String, std::path::PathBuf)> {
+    let Some(PackageManifest {
+        name: Some(name),
+        exports: Some(exports),
+        ..
+    }) = reads::read_to_string(package_dir.join("package.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+    else {
+        return Vec::new();
+    };
+    let keys: Vec<&str> = match &exports {
+        OrderedJson::Object(map) if map.iter().any(|(key, _)| key.starts_with('.')) => {
+            map.iter().map(|(key, _)| key.as_str()).collect()
+        }
+        _ => vec!["."],
+    };
+    keys.into_iter()
+        .filter(|key| key.starts_with('.') && !key.contains('*'))
+        .filter_map(|key| {
+            let target = resolve_require_exports(&exports, key)?;
+            let file = require_file(&package_dir.join(target))?;
+            Some((format!("{name}{}", &key[1..]), file))
+        })
+        .collect()
 }
 
 fn package_subpath_is_blocked(module_dir: &Path, specifier: &str) -> bool {
@@ -445,6 +483,7 @@ fn require_index(dir: &Path) -> Option<std::path::PathBuf> {
 
 #[derive(Deserialize)]
 struct PackageManifest {
+    name: Option<String>,
     main: Option<serde_json::Value>,
     exports: Option<OrderedJson>,
 }
@@ -781,7 +820,7 @@ fn should_leave_runtime_require(specifier: &str, compile_packages: &HashSet<Stri
     !compile_packages.contains(&package_name)
 }
 
-fn is_relative_or_absolute_specifier(specifier: &str) -> bool {
+pub(super) fn is_relative_or_absolute_specifier(specifier: &str) -> bool {
     specifier.starts_with("./")
         || specifier.starts_with("../")
         || specifier.starts_with('/')
@@ -1133,7 +1172,8 @@ export const version = require("../../../package.json").version + marker;
             &module_dir.join("index.js"),
             None,
             true,
-        );
+        )
+        .0;
 
         assert!(
             got.contains(&format!(
@@ -1176,7 +1216,8 @@ console.log(cached.exports.version, req("../../../package.json").version);
             &module_dir.join("index.js"),
             None,
             true,
-        );
+        )
+        .0;
 
         assert!(
             got.contains(r#"req("../../../package.json")"#),
@@ -1258,7 +1299,8 @@ const { answer } = NodeModule.createRequire(import.meta.url)("demo-js");
             &dir.path().join("main.mjs"),
             None,
             false,
-        );
+        )
+        .0;
         // Both forms make the package part of the AOT graph.
         assert!(got.contains("import "), "got:\n{got}");
         assert!(
@@ -1535,7 +1577,8 @@ export default createParser();
             &parser,
             None,
             true,
-        );
+        )
+        .0;
         let target = dom.join("lib").join("index.js").canonicalize().unwrap();
         assert!(
             got.contains(&format!(
@@ -1569,7 +1612,8 @@ export default createParser();
             &parser,
             None,
             false,
-        );
+        )
+        .0;
         assert!(!wrapped.contains("__perry_require_static_"), "{wrapped}");
     }
 
@@ -1589,7 +1633,8 @@ export default load("fakedom");
             Path::new("/nonexistent-test-dir/parser.es.js"),
             None,
             true,
-        );
+        )
+        .0;
         assert_eq!(got, source);
         let census = crate::commands::compile::cjs_wrap::family_syntax::analyze(source);
         assert_eq!(census.module_capability_uses, 1);

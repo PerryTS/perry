@@ -47,7 +47,7 @@ fn bun_cli_utility_oracle_and_edge_cases() {
         r#"
 import {
   YAML, TOML, semver, deepEquals, stripANSI, wrapAnsi, which,
-  zstdDecompress, zstdDecompressSync, hash, JSONL, gc,
+  zstdDecompress, zstdDecompressSync, hash, plugin, JSONL, gc,
   generateHeapSnapshot,
 } from "bun";
 
@@ -74,7 +74,7 @@ async function main() {
   console.log(JSON.stringify(stripANSI("\x1b[31ma\x1b[0mb")));
   console.log(JSON.stringify(wrapAnsi("one two three", 7)));
   console.log(which("definitely-not-a-real-command-9600"));
-  console.log(hash.xxHash64("abc").toString());
+  console.log(hash.xxHash64("abc").toString(), typeof plugin.clearAll);
 
   const compressed = new Uint8Array([40,181,47,253,4,88,81,0,0,104,101,108,108,111,32,122,115,116,100,207,219,96,156]);
   console.log(new TextDecoder().decode(zstdDecompressSync(compressed)));
@@ -116,7 +116,7 @@ main();
             "\"ab\"\n",
             "\"one two\\nthree\"\n",
             "null\n",
-            "4952883123889572249\n",
+            "4952883123889572249 function\n",
             "hello zstd\n",
             "hello zstd\n",
             "{\"values\":[{\"a\":1},{\"b\":2}],\"read\":15,\"done\":true,\"error\":null}\n",
@@ -131,4 +131,26 @@ main();
             "TypeError true\n",
         )
     );
+}
+
+/// The named import, `require` and a computed read reach one function, whose
+/// members are made once.
+#[test]
+fn bun_function_members_keep_their_identity() {
+    let stdout = compile_and_run(
+        r#"
+import * as bun from "bun";
+import { hash, plugin } from "bun";
+const xx = hash.xxHash64;
+const clear = (plugin as any).clearAll;
+const again = require("bun");
+const key: any = ["hash", "plugin"];
+console.log(again.hash === hash, again.hash.xxHash64 === xx, hash.xxHash64 === xx);
+console.log((bun as any)[key[0]].xxHash64 === xx, hash.xxHash64 === xx);
+console.log(again.plugin.clearAll === clear, (bun as any)[key[1]].clearAll === clear);
+(hash as any).xxHash64 = () => "mine";
+console.log(again.hash.xxHash64("abc"), (bun as any)[key[0]].xxHash64("abc"));
+"#,
+    );
+    assert_eq!(stdout, "true true true\ntrue true\ntrue true\nmine mine\n");
 }

@@ -1,0 +1,1 @@
+Whole-program facts keep the values of a `Map` or `WeakMap` apart per key object, as they already did per string key: `m.get(a)` reads what was stored under `a`, what was stored under a key the analysis cannot name, and `undefined`. A method that looks up or stores under a parameter (`getData(node)`) is analyzed once per key object. `PERRY_FACTS_MAP_OBJECT_KEYS=0` turns both off.

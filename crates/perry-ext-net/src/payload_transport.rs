@@ -47,8 +47,11 @@ pub(crate) struct SocketFields {
     pub default_encoding: i32,
     pub timeout_ms: u64,
     /// The HTTP server runs its own limits on this socket's one timer, so
-    /// activity only records its time here ([`super::native_transport::inactivity_left`]).
+    /// activity only records its time here ([`super::native_transport::inactivity_due`]).
     pub shared_deadline: bool,
+    /// The limit the timer is set for ([`super::native_transport::deadline_arm_at`]).
+    /// `None` when that is not known: whoever moves the timer otherwise clears it.
+    pub timer_at: Option<std::time::Instant>,
     pub active_at: Option<std::time::Instant>,
     /// The timeout was set since [`super::native_transport::forget_timeout_set`].
     pub timeout_set: bool,

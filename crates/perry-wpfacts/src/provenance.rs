@@ -553,7 +553,7 @@ fn cons_call(c: &Cons) -> Option<u32> {
         | Cons::CallThis { call, .. }
         | Cons::New { call }
         | Cons::NewViewSpecies { call, .. }
-        | Cons::NewProgram { call }
+        | Cons::NewProgram { call, .. }
         | Cons::ReflectNew { call, .. }
         | Cons::ReflectNewTarget { call, .. }
         | Cons::NewNamed { call, .. }

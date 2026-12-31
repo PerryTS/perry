@@ -773,6 +773,7 @@ fn generate<'a>(
     g.m.thrown_call_sabotage = cfg.sabotage.as_deref() == Some("throwncall");
     g.m.protodef_sabotage = sabotage_names(cfg, "protodef");
     g.m.work_sabotage = cfg.sabotage.as_deref() == Some("work");
+    g.m.proxy_fwd_sabotage = cfg.sabotage.as_deref() == Some("proxyfwd");
     g.m.sets.stale_id_sabotage = matches!(
         cfg.sabotage.as_deref(),
         Some("submemo-stale" | "offered-stale")
@@ -1003,6 +1004,7 @@ fn generate<'a>(
     g.m.err_proto_sabotage = sabotage_names(cfg, "errproto");
     g.m.holder_written_sabotage = sabotage_names(cfg, "holderwritten");
     g.m.held_arrival_sabotage = sabotage_names(cfg, "heldarrival");
+    g.m.species_realm_sabotage = sabotage_names(cfg, "speciesrealm");
     g.m.ta_from_sabotage = cfg.sabotage.as_deref() == Some("tafrom");
     g.m.bytes_operand_off = !perry_hir::fact_flags::switch_on("PERRY_FACTS_BYTES_OPERAND");
     g.m.bytes_operand_sabotage = cfg.sabotage.as_deref() == Some("bytesoperand");
@@ -1083,6 +1085,8 @@ fn generate<'a>(
     g.m.map_values = solve::map_vals::enabled();
     g.m.map_values_sabotage = cfg.sabotage.as_deref() == Some("mapvals");
     g.m.map_get_key_sabotage = cfg.sabotage.as_deref() == Some("mapgetkey");
+    g.m.map_obj_keys = g.m.map_values && solve::map_vals::object_keys();
+    g.m.key_sabotage = summary::KeySabotage::named(cfg.sabotage.as_deref());
     booleans::configure(&mut g.m, cfg.sabotage.as_deref());
     g.m.rest_lane_sabotage = cfg.sabotage.as_deref() == Some("restlane");
     g.m.exact_rules = !cfg.no_exact_rules;
@@ -1109,6 +1113,7 @@ fn generate<'a>(
     g.cell_guard_on = std::env::var("PERRY_FACTS_CELL_GUARD").as_deref() != Ok("0");
     g.cell_guard_sabotage = cfg.sabotage.as_deref() == Some("cellguard");
     g.and_join_sabotage = cfg.sabotage.as_deref() == Some("andjoin");
+    g.lit_eq_sabotage = cfg.sabotage.as_deref() == Some("liteq");
     g.g1_sabotage = cfg.sabotage.as_deref() == Some("g1true");
     g.elem_guard_sabotage = cfg.sabotage.as_deref() == Some("elemguard");
     g.sum_guard_on =

@@ -213,6 +213,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons, ruled: &mut Ruled) -> Use {
  | Cons::EventsPart { dst, .. }
  | Cons::SpreadForeign { dst, .. }
         | Cons::TypeIs { dst, .. }
+        | Cons::StrEqual { dst, .. }
         | Cons::Objects { dst }
         | Cons::TypeofObject { dst, .. }
         | Cons::Brand { dst, .. }
@@ -246,6 +247,8 @@ fn classify(m: &Model, n: NodeId, c: &Cons, ruled: &mut Ruled) -> Use {
         | Cons::Raise { .. } | Cons::HandRaise { .. }
         | Cons::Identity { .. }
         | Cons::MapKeyed { .. }
+        // Objects only.
+        | Cons::KeySplit { .. }
         | Cons::Detached
         | Cons::HasProp { .. }
         | Cons::OwnProp { .. }

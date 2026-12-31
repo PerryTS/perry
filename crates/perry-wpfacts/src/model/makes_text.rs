@@ -36,6 +36,7 @@ impl Cons {
             | Cons::SameObject { .. }
             | Cons::IntegerEqual { .. }
             | Cons::PrimEqual { .. }
+            | Cons::StrEqual { .. }
             | Cons::PrimNoneOf { .. }
             | Cons::TypeofValue { .. }
             | Cons::GreaterThan { .. }
@@ -49,6 +50,7 @@ impl Cons {
             | Cons::OwnValues { .. }
             | Cons::MapEntryAt { .. }
             | Cons::MapKeyed { .. }
+            | Cons::KeySplit { .. }
             | Cons::OwnKeys { .. }
             | Cons::OwnNames { .. }
             | Cons::DescriptorKey { .. }

@@ -13,6 +13,13 @@
       "why": "OnceLock populated exactly once by iterating finite immutable facts_sections and parsing class claims; no writes after initialization (contracts.rs71-95). Keys are program class IDs, values owned claim data."
     },
     {
+      "file": "crates/perry-runtime/src/node_api_host/loader.rs",
+      "name": "REQUESTS",
+      "fn": "module_of_request",
+      "verdict": "bounded_by_program",
+      "why": "OnceLock filled once from the module_requests of the program's own sidecar manifest; no writes after that. Keys are the requests the compiler listed, values are paths of compiled modules."
+    },
+    {
       "file": "crates/perry-runtime/src/object/dynamic_key_read/census.rs",
       "name": "COUNTS",
       "verdict": "bounded_by_program",
