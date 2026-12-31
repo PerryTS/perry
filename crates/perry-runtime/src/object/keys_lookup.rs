@@ -181,6 +181,46 @@ pub(crate) unsafe fn keys_find_slot_by_bytes(
     None
 }
 
+/// The position of `name` among the first `count` keys of a record of the
+/// runtime or of a binding, whose names are all different. The runtime asks
+/// such records for the same few names again and again, so the position it
+/// found last is tried first. It only counts when the key there is `name`
+/// and no private field: a position from another record, or a race with
+/// another thread, costs a search and never gives a wrong answer.
+///
+/// # Safety
+/// As [`keys_find_slot_by_bytes`].
+#[inline]
+pub(crate) unsafe fn record_key_position(
+    keys: super::ObjectKeys,
+    count: u32,
+    name: &[u8],
+    search: impl FnOnce() -> Option<u32>,
+) -> Option<u32> {
+    use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+    static LAST_POSITION: [AtomicU8; 64] = [const { AtomicU8::new(0) }; 64];
+    let at = name.as_ptr() as usize;
+    let last = &LAST_POSITION[(at ^ (at >> 6)) % LAST_POSITION.len()];
+    let i = last.load(Relaxed);
+    let (slots, len) = keys.dense_slots();
+    if (i as usize) < (count as usize).min(len) {
+        let key = crate::JSValue::from_bits((*slots.add(i as usize)).to_bits());
+        if crate::string::js_string_key_matches_bytes(key, name)
+            && !super::key_attrs::entry_is_private(super::key_attrs::keys_entry(
+                keys.arr(),
+                i as u32,
+            ))
+        {
+            return Some(i as u32);
+        }
+    }
+    let found = search();
+    if let Some(Ok(i)) = found.map(u8::try_from) {
+        last.store(i, Relaxed);
+    }
+    found
+}
+
 /// [`keys_array_dense_slots`] for a keys array the caller read out of a LIVE
 /// `ShapeDescriptor`.
 ///
@@ -673,6 +713,80 @@ mod tests_10595 {
                 keys_find_slot_by_key_ptr(crate::object::ObjectKeys::new(keys, 1), 1, lookup),
                 None
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod record_position_tests {
+    use super::*;
+
+    unsafe fn record(names: &[&[u8]]) -> *mut ObjectHeader {
+        let obj = crate::object::js_object_alloc(0, 4);
+        for (i, name) in names.iter().enumerate() {
+            let key = crate::string::intern_ascii_literal(name);
+            crate::object::js_object_set_field_by_name(obj, key, i as f64);
+        }
+        obj
+    }
+
+    unsafe fn read(obj: *mut ObjectHeader, name: &[u8]) -> Option<f64> {
+        let value = crate::object::field_get_set::js_object_record_get_by_bytes(
+            obj,
+            name.as_ptr(),
+            name.len(),
+        );
+        (!value.is_undefined()).then(|| value.to_number())
+    }
+
+    /// The same name at another position, at none, and past what the table
+    /// remembers: the answer is the one a search gives.
+    #[test]
+    fn a_remembered_position_never_answers_for_another_record() {
+        crate::gc::initialize_runtime_fixture();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let name: &'static [u8] = b"wanted";
+        unsafe {
+            let first = record(&[b"wanted", b"a", b"b"]);
+            let last = record(&[b"a", b"b", b"wanted"]);
+            let without = record(&[b"a", b"b", b"c"]);
+            let empty = record(&[]);
+            for _ in 0..3 {
+                assert_eq!(read(first, name), Some(0.0));
+                assert_eq!(read(last, name), Some(2.0));
+                assert_eq!(read(last, name), Some(2.0));
+                assert_eq!(read(without, name), None);
+                assert_eq!(read(empty, name), None);
+            }
+            let names: Vec<String> = (0..300).map(|i| format!("key{i}")).collect();
+            let mut keys: Vec<&[u8]> = names.iter().map(|n| n.as_bytes()).collect();
+            keys.push(name);
+            let wide = record(&keys);
+            for _ in 0..2 {
+                assert_eq!(read(wide, name), Some(300.0));
+                assert_eq!(read(first, name), Some(0.0));
+            }
+        }
+    }
+
+    /// A name asked for again is found where it was, without a search.
+    #[test]
+    fn a_name_asked_for_again_needs_no_search() {
+        crate::gc::initialize_runtime_fixture();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        unsafe {
+            let obj = record(&[b"x", b"y", b"z"]);
+            let keys = crate::object::object_keys(obj);
+            let mut searches = 0;
+            // Another test may use the same entry in between: ask a few times.
+            for _ in 0..10 {
+                let found = record_key_position(keys, 3, b"y", || {
+                    searches += 1;
+                    Some(1)
+                });
+                assert_eq!(found, Some(1));
+            }
+            assert!(searches < 10);
         }
     }
 }
