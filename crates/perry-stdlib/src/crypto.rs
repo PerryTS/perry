@@ -30,6 +30,7 @@ pub(crate) mod key_encoding;
 mod key_material;
 mod keys;
 mod mac;
+mod pem_encryption;
 mod pkcs12;
 mod prime;
 mod random;
