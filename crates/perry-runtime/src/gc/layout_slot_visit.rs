@@ -869,6 +869,30 @@ pub(super) unsafe fn visit_gc_rewrite_slot_descriptors_shared<const DIAGNOSTICS:
     visit_gc_rewrite_slot_descriptors_with::<DIAGNOSTICS, true>(header, visit);
 }
 
+/// [`visit_gc_rewrite_slot_descriptors_shared`] for the marker's sink
+/// (`gc::cmark_slots`): the same slots in the same order, and every call of
+/// it is direct.
+#[inline(never)]
+pub(super) unsafe fn visit_gc_rewrite_slots_to_sink(
+    header: *mut GcHeader,
+    sink: &mut crate::pheap::cmark::CellSink<'_>,
+) {
+    #[cfg(test)]
+    if (*header).obj_type == crate::gc::GC_TYPE_NATIVE_HANDLE
+        && crate::native_payload::callback_sabotage("rewrite")
+    {
+        return;
+    }
+    #[cfg(target_family = "wasm")]
+    return object_support::visit_slot_descriptors(header, &mut |slot| {
+        super::cmark_slots::give(sink, slot)
+    });
+    #[cfg(not(target_family = "wasm"))]
+    visit_gc_rewrite_slot_descriptors_with::<false, true>(header, |slot| {
+        super::cmark_slots::give(sink, slot)
+    });
+}
+
 /// ObjectFields already proves the exact carrier. Enumerate its descriptor
 /// directly instead of constructing a general child iterator and unpacking
 /// it again at every prefix/payload boundary. Slot custody, ordering, full

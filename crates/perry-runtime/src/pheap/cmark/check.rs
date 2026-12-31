@@ -55,15 +55,7 @@ pub(super) fn decide(cm: &mut Cm, header: usize, run: (usize, usize)) {
         if (*(header as *const crate::gc::GcHeader)).gc_flags & crate::gc::GC_FLAG_FORWARDED != 0 {
             decided.extend((run.0..run.1).step_by(8).map(|slot| (slot, true)));
         }
-        crate::gc::cmark_cell_slots(header, &mut |slots| match slots {
-            crate::gc::CellSlots::One(slot, _) => decided.push((slot, true)),
-            crate::gc::CellSlots::Run(first, n) => {
-                decided.extend((0..n).map(|i| (first + i * 8, true)))
-            }
-            crate::gc::CellSlots::Numbers(first, n) => {
-                decided.extend((0..n).map(|i| (first + i * 8, false)))
-            }
-        });
+        crate::gc::cmark_cell_slots(header, &mut slots::CellSink::Decide(&mut decided));
         // An array may hold numbers among references: its descriptors name the others only.
         if crate::gc_type_is_array!(type_of(header))
             && let Some(range) = crate::array::gc_element_slot_range((header + HEADER) as *mut _)
@@ -109,7 +101,7 @@ pub(super) fn t0_copy(h: &mut Heap) {
         bits(old, &mut |b| {
             let header = at(b);
             let first = words.len();
-            slots::for_each(header, &mut |slot, word| words.push((slot, word)));
+            slots::copy(header, &mut words);
             cells.push((header, first, words.len() - first));
         });
     });
@@ -118,7 +110,7 @@ pub(super) fn t0_copy(h: &mut Heap) {
     malloc.clear();
     for &header in &h.cm.malloc {
         let first = words.len();
-        slots::for_each(header, &mut |slot, word| words.push((slot, word)));
+        slots::copy(header, &mut words);
         malloc.push((header, first, words.len() - first));
     }
     malloc.sort_unstable();
@@ -141,7 +133,7 @@ pub(super) fn t0_copy(h: &mut Heap) {
     young.clear();
     let mut copy = |header: usize| {
         let first = words.len();
-        slots::for_each(header, &mut |slot, word| words.push((slot, word)));
+        slots::copy(header, &mut words);
         young.push((header, first, words.len() - first));
     };
     for s in h.regions.iter() {

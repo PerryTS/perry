@@ -103,6 +103,7 @@ pub use ids::{
     take_ids,
 };
 pub use lap::lap;
+pub(crate) use slots::CellSink;
 pub use words::*;
 
 /// WHAT THE CLOSING STEP MAY FEED THE MARKER (`PHEAP_CMARK_OWED`, a list of
@@ -290,7 +291,7 @@ pub(super) fn reached(h: &mut Heap, header: usize) {
     }
 }
 
-pub(super) struct Cm {
+pub(crate) struct Cm {
     /// `PHEAP_CMARK`, `PHEAP_CMARK_CHECK` (1: fatal, 2: report and go on, 3: 2 and the t0 copy),
     /// `PHEAP_FULL_EVERY`, `PHEAP_CMARK_LOG`, the sabotage words.
     pub on: bool,
