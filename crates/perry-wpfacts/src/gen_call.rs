@@ -297,6 +297,9 @@ impl<'a> Gen<'a> {
                     && fused_fill_receiver(object);
                 self.new_array_site = None;
                 let o = self.expr(fx, object);
+                if let Some(getter) = self.private_getter_callee(fx.module, object) {
+                    return self.private_getter_value_call(getter, o, args, spread, lit);
+                }
                 if fused_fill {
                     // DESIGN-p4l1 §2.6: `new Array(k).fill(v)` is born
                     // hole-free. The receiver is the fresh array, with no
