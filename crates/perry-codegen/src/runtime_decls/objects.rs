@@ -527,6 +527,7 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     // Takes any source value and an array of NaN-boxed strings (the excluded keys),
     // returns a new object pointer.
     module.declare_function("js_object_rest", I64, &[DOUBLE, I64]);
+    module.declare_function("js_object_rest_keys", DOUBLE, &[DOUBLE, PTR]);
     // RequireObjectCoercible for object destructuring (throws on null/undefined).
     module.declare_function("js_require_object_coercible", DOUBLE, &[DOUBLE]);
     module.declare_function("js_require_object_coercible_at", DOUBLE, &[DOUBLE, PTR]);

@@ -1,0 +1,1 @@
+`const { a, ...rest } = source` copies the fields by slot to an object born with the shape that the source leaves without the named keys. It built a new key list and a new shape for every object before (`classes/object-spread`: 12.9 k instructions to 606).
