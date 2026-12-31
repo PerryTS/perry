@@ -264,15 +264,11 @@ fn weak_map_read_after_remark(key_only: bool) {
                 crate::value::TAG_TRUE
             );
             // Inspect without a read barrier: only the key was recovered.
-            let pairs = crate::weakref::weak_collection_entries(
+            crate::weakref::test_support::raw_entry_value(
                 (map_value.to_bits() & POINTER_MASK) as *const crate::ObjectHeader,
-            );
-            pairs
-                .into_iter()
-                .find(|(k, _)| k.to_bits() == key_bits)
-                .unwrap()
-                .1
-                .to_bits()
+                key_bits,
+            )
+            .unwrap()
         } else {
             crate::weakref::js_weakmap_get(map_value, f64::from_bits(key_bits)).to_bits()
         };
@@ -354,9 +350,11 @@ fn weak_map_growth_after_remark_does_not_shade_copied_weak_keys() {
     let map = f64::from_bits(js_shadow_slot_get(ENTRIES));
     let object = (map.to_bits() & POINTER_MASK) as *const crate::ObjectHeader;
     let before = unsafe { crate::weakref::storage::owned_storage(object) };
-    let white = crate::weakref::weak_collection_entries(object)
+    // Looked at without the read barrier: `weak_collection_entries` hands the
+    // keys to the program and shades them while a mark is open.
+    let white = crate::weakref::test_support::raw_entry_keys(object)
         .into_iter()
-        .map(|(key, _)| (key.to_bits() & POINTER_MASK) as usize)
+        .map(|key| (key & POINTER_MASK) as usize)
         .find(|&key| unsafe {
             crate::gc::mark_state::flags(header_from_user_ptr(key as *const u8)) & GC_FLAG_MARKED
                 == 0

@@ -6,6 +6,7 @@
 
 use super::classes::PAGE;
 use super::heap;
+use super::region::{FINALIZE, PAGES, Region};
 
 pub const LARGE_HDR: usize = 16;
 pub const L_MARK: u8 = 1;
@@ -15,6 +16,8 @@ pub const L_BORN: u8 = 4;
 pub const L_FINALIZE: u8 = 8;
 /// The run's cell was pinned (see `page::F_PINNED`).
 pub const L_PINNED: u8 = 16;
+/// The full marker's bit (`cmark`; 32 is `poison::L_ZOMBIE`). Set with `fetch_or`.
+pub const L_FMARK: u8 = 64;
 
 #[inline]
 pub fn run_pages(run: usize) -> usize {
@@ -38,6 +41,12 @@ pub fn dirty_words(run: usize) -> (*mut u64, usize) {
     } else {
         ((slot_words(run) as usize - count * 8) as *mut u64, count)
     }
+}
+
+/// An unswept run with this state byte is dead: old, and not in the marker's row.
+#[inline]
+pub(super) fn dead_unswept(state: u8) -> bool {
+    state & (L_MARK | L_FMARK) == L_MARK
 }
 
 /// The words of slot bits of one page: one bit per 8 bytes.
@@ -93,20 +102,30 @@ pub fn slots_started(run: usize) -> *mut u8 {
 pub fn alloc_large(total: usize, old: bool, finalize: bool) -> *mut u8 {
     let h = heap();
     let n = pages_for(total);
+    if h.sweeping() && h.mode == super::Mode::Idle && h.cm.sab & super::cmark::SAB_NOBIRTHSWEEP == 0
+    {
+        super::sweep::on_birth(h, n);
+        super::sweep::owe(h, n * PAGE);
+    }
     let run = h.take_run(n);
     let mut s = L_BORN;
     // THE BIRTH RULE: a run born while a collection runs is kept by its pass.
-    if h.mode != super::Mode::Idle && !h.sabotage_births {
+    // One born inside the end of a marking cycle stays young.
+    if h.mode != super::Mode::Idle && !h.judge && !h.sabotage_births {
         s |= L_MARK;
         h.births_in_gc += 1;
     }
     if finalize {
         s |= L_FINALIZE;
+        // The row the sweep asks which pages owe a hook (`sweep::next`).
+        if n < PAGES {
+            Region::of(run).set(FINALIZE, Region::page_index(run));
+        }
     }
     h.born += n * PAGE;
     h.born_large += super::large_share(n);
     if old {
-        s |= L_MARK | L_AGE;
+        s = (s & !L_FMARK) | L_MARK | L_AGE;
         h.old_bytes += n * PAGE;
     } else {
         h.young_large.push(run);
@@ -126,6 +145,13 @@ pub fn alloc_large(total: usize, old: bool, finalize: bool) -> *mut u8 {
         }
         // A finalize cell without a header yet reads as not allocated.
         *((run + LARGE_HDR) as *mut u64) = 0;
+    }
+    if old {
+        super::cmark::born_large(h, run);
+    }
+    // Old or young: a birth pays for the marker (R-PACE-ROOM).
+    if h.cm.phase == super::cmark::Phase::Marking && h.mode == super::Mode::Idle {
+        super::cmark::slice(h, n * PAGE);
     }
     (run + LARGE_HDR) as *mut u8
 }

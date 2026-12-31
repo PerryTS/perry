@@ -56,6 +56,8 @@ pub(super) fn finish_full(full_dead_owners_pruned: bool) -> PagedFullStats {
     if crate::pheap::verify_enabled() {
         verify_marks_after_trace();
     }
+    // cmark: the equality check, on the exact marks, before a pin is marked or a cell freed.
+    crate::pheap::cmark::check_after_trace();
     keep_unmarked_pins();
     #[cfg(perry_gc_instruments)]
     super::diagnostic_hooks::life_sweep(false);
@@ -71,9 +73,19 @@ pub(super) fn finish_full(full_dead_owners_pruned: bool) -> PagedFullStats {
         dead_objects += 1;
     });
     let before = crate::pheap::used_bytes();
-    #[cfg(feature = "pheap-audit")]
-    crate::pheap::audit::before_page_pass("full");
-    crate::pheap::finish_full();
+    if crate::pheap::sweep::judging() {
+        crate::pheap::cmark::lap("tables_and_hooks");
+        crate::pheap::sweep::finish_end();
+        crate::pheap::cmark::lap("lists");
+        // The verifier reads the rows of every page.
+        if crate::pheap::verify_enabled() {
+            finish_pending_sweep();
+        }
+    } else {
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::before_page_pass("full");
+        crate::pheap::finish_full();
+    }
     #[cfg(feature = "pheap-audit")]
     super::noroots::collection_ended();
     crate::pheap::verify_after_collection();
@@ -375,7 +387,12 @@ pub(super) fn young_roots(valid_ptrs: &super::mark::ValidPointerSet) {
     let (skip_all, skip_large) = (sabotage(SABOTAGE_REMEMBERED), sabotage(SABOTAGE_DIRTY));
     let mut reached: Vec<*mut GcHeader> = Vec::new();
     // Read once for every remembered parent (see `mark::TraceFacts`).
-    let facts = super::mark::TraceFacts::read();
+    let mut facts = super::mark::TraceFacts::read();
+    // R-START-OWN-SLOTS: the slots of a remembered parent give a starting cycle
+    // nothing. The parent was old before this collection: if it is live, something
+    // that is scanned names it, and the marker reads its slots in the slices; a word
+    // taken out of one since is in the log. If it is dead, its children are garbage.
+    facts.edge.cm_start = false;
     crate::pheap::for_each_remembered(&mut |parent, due| unsafe {
         if skip_all || (skip_large && due.lo != 0) {
             return;
@@ -459,6 +476,8 @@ fn finish_young(dead_owners_pruned: bool) -> PagedFullStats {
     #[cfg(feature = "pheap-audit")]
     crate::pheap::audit::before_page_pass("young");
     crate::pheap::finish_young();
+    crate::pheap::sweep::after_young(&mut finalize_swept);
+    swept();
     #[cfg(feature = "pheap-audit")]
     super::noroots::collection_ended();
     crate::pheap::verify_after_collection();
@@ -495,7 +514,23 @@ fn keep_unmarked_pins() {
 /// a marked object (page heap, image, malloc) holds into the page heap names
 /// a marked cell; an unmarked one is about to be freed under it.
 fn verify_marks_after_trace() {
-    let stats = super::verify::verify_marked_heap_stats(&|child| crate::pheap::contains(child));
+    verify_children_marked(&|child| crate::pheap::contains(child));
+}
+
+/// The same for malloc children, in the collection that ends a marking cycle,
+/// before its malloc sweep: an unmarked one is about to be freed.
+pub(super) fn verify_malloc_marks_at_end() {
+    if crate::pheap::verify_enabled() {
+        verify_children_marked(&|child| {
+            child > GC_HEADER_SIZE
+                && !crate::pheap::contains(child)
+                && super::gc_malloc_header_is_tracked((child - GC_HEADER_SIZE) as *const GcHeader)
+        });
+    }
+}
+
+fn verify_children_marked(freed_unmarked: &dyn Fn(usize) -> bool) {
+    let stats = super::verify::verify_marked_heap_stats(freed_unmarked);
     if let Some(m) = stats.first_missing {
         let word = |user: usize| unsafe { *((user - GC_HEADER_SIZE) as *const u64) };
         eprintln!(
@@ -511,5 +546,79 @@ fn verify_marks_after_trace() {
             crate::pheap::remset_len()
         );
         std::process::abort();
+    }
+}
+
+/// cmark: open (close) this thread's SATB log for a full marking cycle.
+pub(crate) fn cmark_log_open(on: bool) {
+    if on {
+        super::barrier::satb::satb_arm();
+    } else {
+        super::barrier::satb::satb_disarm();
+    }
+}
+
+/// cmark: hand the local log chunk to the marker (the termination test).
+pub(crate) fn cmark_log_flush() {
+    super::barrier::satb::satb_drain();
+}
+
+/// The hook of an old cell the sweep after a marking cycle found dead. The
+/// collection that ended the cycle pruned every table keyed by its address.
+fn finalize_swept(cell: *mut u8) {
+    let held = super::policy::cmark_external_bytes();
+    unsafe {
+        super::oldgen::finalize_dead_arena_payload(
+            cell as *mut GcHeader,
+            cell.add(GC_HEADER_SIZE),
+            true,
+        )
+    };
+    let released = held.saturating_sub(super::policy::cmark_external_bytes());
+    if released != 0 {
+        if !crate::pheap::cmark::sabotaged(crate::pheap::cmark::SAB_NOSWEPTBASE) {
+            super::policy::note_swept_external(released);
+        }
+        crate::pheap::sweep::gave_back(released);
+    }
+}
+
+/// A step of the sweep is over: was it the last one?
+fn swept() {
+    if !crate::pheap::sweep::pending() {
+        super::policy::note_cycle_swept();
+    }
+}
+
+/// A precise safepoint: hooks may run, so the external births since the last
+/// step pay for the sweep they owe.
+pub(super) fn pay_sweep_debt() {
+    if crate::pheap::sweep::pending() && !crate::pheap::collecting() {
+        crate::pheap::sweep::pay(&mut finalize_swept);
+        swept();
+    }
+}
+
+/// Sweep the pages of the last marking cycle that hold young cells.
+pub(super) fn sweep_before_young() {
+    if crate::pheap::sweep::pending() {
+        crate::pheap::sweep::before_young(&mut finalize_swept);
+        swept();
+    }
+}
+
+/// One step of the sweep, for a parked program.
+pub(super) fn sweep_page() {
+    if crate::pheap::sweep::pending() {
+        crate::pheap::sweep::park_page(&mut finalize_swept);
+        swept();
+    }
+}
+
+/// Sweep what the last marking cycle left unswept.
+pub(crate) fn finish_pending_sweep() {
+    if crate::pheap::sweep::pending() {
+        crate::pheap::sweep::finish(&mut finalize_swept);
+        swept();
     }
 }

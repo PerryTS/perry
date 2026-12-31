@@ -128,14 +128,19 @@ pub(in crate::gc) use nursery_cap::{
 use nursery_cap::{scavenge_nursery_cap_dueness_bytes, young_scavenge_cap_probe};
 
 mod old_reclaim;
+pub(in crate::gc) mod park_marker;
+#[cfg(test)]
+pub(crate) use old_reclaim::cmark_old_bytes;
 pub use old_reclaim::js_gc_old_reclaim_valve_test_override;
 pub(in crate::gc) use old_reclaim::{
     GC_OLD_GEN_RECLAIM_GROWTH_BYTES, GC_OLD_GEN_RECLAIM_THRESHOLD_BYTES,
     finish_full_old_reclaim_baseline, gc_old_reclaim_growth_band_bytes,
     maybe_schedule_old_reclaim_after_copied_minor, old_gen_reclaimable_pressure_bytes,
-    old_reclaim_pressure_due, survivors_make_full_due,
+    old_reclaim_pressure_due, promotions_make_start_due, survivors_make_full_due,
 };
 use old_reclaim::{OldReclaimReentryGuard, old_reclaim_at_allocation_point};
+pub(crate) use old_reclaim::{cmark_band, cmark_external_bytes, survivors_alone_make_full_due};
+pub(in crate::gc) use old_reclaim::{note_cycle_swept, note_swept_external};
 #[cfg(test)]
 pub(in crate::gc) use old_reclaim::{
     old_reclaim_defer_within_slack, old_reclaim_open_bytes, old_reclaim_pressure_due_inner,
@@ -510,6 +515,9 @@ crate::perry_thread_local! {
     /// since the last trigger decision (`note_young_leaf_born_old`).
     pub(super) static GC_YOUNG_LEAF_BORN_OLD: TriggerInput<bool> = const { TriggerInput::new(false) };
     pub(super) static GC_LAST_OLD_RECLAIM_IN_USE_BYTES: TriggerInput<usize> = const { TriggerInput::new(0) };
+    /// The priced reading a marking cycle left, until its sweep is over: what
+    /// the sweep gives back of it is not known before (`note_cycle_swept`).
+    pub(super) static GC_UNSWEPT_POST_BYTES: Cell<Option<usize>> = const { Cell::new(None) };
     /// Reclaimable old bytes measured right after the last FULL
     /// mark-sweep — the baseline for major-GC pacing
     /// (`arena_growth_full_escalation_due`).
@@ -716,7 +724,19 @@ pub(super) fn gc_check_trigger_inlined() {
         super::trigger_watermark::verify_nothing_due();
         return;
     }
-    gc_check_trigger_evaluate_from();
+    gc_check_trigger_evaluate_from(crate::pheap::scan::from_entry);
+}
+
+/// [`gc_check_trigger`] for an entry only compiled code calls: `origin` is what it saw
+/// there (`pheap::scan::from_compiled`).
+#[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+#[cold]
+#[inline(never)]
+pub(crate) fn gc_check_trigger_of(origin: &crate::pheap::scan::ScanOrigin) {
+    if super::trigger_watermark::nothing_due() {
+        return;
+    }
+    gc_check_trigger_evaluate_from(|f| crate::pheap::scan::from_compiled(origin, f));
 }
 
 #[cfg(test)]
@@ -775,8 +795,8 @@ fn allocation_point_may_collect() -> bool {
 /// trigger, the idle hint). The frames of the trigger evaluation and of the
 /// collection lie below the scan origin.
 #[inline(always)]
-fn gc_check_trigger_evaluate_from() {
-    let evaluated = crate::pheap::scan::from_entry(gc_check_trigger_evaluate);
+fn gc_check_trigger_evaluate_from(enter: impl FnOnce(fn() -> bool) -> bool) {
+    let evaluated = enter(gc_check_trigger_evaluate);
     // Scan targets: this slow path is where the runtime serves what is owed to
     // the precise safepoint (no compiled poll will), after and outside the
     // evaluation's own collection.
@@ -794,6 +814,8 @@ fn gc_check_trigger_evaluate() -> bool {
     if crate::pheap::scan::compiled_points_only() {
         owe_to_compiled_code();
     } else {
+        // A program that grows by large births alone may reach no other point.
+        super::pheap_cycle::pay_sweep_debt();
         gc_check_trigger_ladder(scheduled_at_allocation_point());
     }
     true

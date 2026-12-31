@@ -1,0 +1,434 @@
+//! The end of a full marking cycle (`pheap::cmark::begin_end`) judges old cells
+//! only: what it owes the young cells it does not read, the remembered list it
+//! keeps, and the baseline it leaves. Each fixture is wrong with its
+//! `PHEAP_SABOTAGE` word.
+use super::super::*;
+use super::support::*;
+use crate::object::shapes;
+use crate::pheap::cmark;
+
+/// Shadow slots: an old object, and two places of the fixture.
+const KEEP: u32 = 0;
+const A: u32 = 1;
+const B: u32 = 2;
+const UNDEFINED: u64 = crate::value::TAG_UNDEFINED;
+const MIB: usize = 1024 * 1024;
+
+fn old_bits() -> u64 {
+    ptr_bits(unsafe { alloc_old_test_object(1).0 } as usize)
+}
+fn young(width: u32) -> u64 {
+    ptr_bits(crate::object::js_object_alloc(0, width) as usize)
+}
+fn object(bits: u64) -> *mut crate::ObjectHeader {
+    (bits & POINTER_MASK) as *mut crate::ObjectHeader
+}
+fn header(bits: u64) -> usize {
+    (bits & POINTER_MASK) as usize - GC_HEADER_SIZE
+}
+fn alive(bits: u64) -> bool {
+    crate::pheap::is_cell_start(header(bits))
+}
+fn is_old(bits: u64) -> bool {
+    crate::pheap::is_old(header(bits) as *mut u8)
+}
+fn row_lives(id: u32) -> bool {
+    shapes::shape_record_of_receiver(id).is_some()
+}
+fn fixture() -> impl Sized {
+    let guard = CopyingNurseryTestGuard::new(3);
+    let triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let scan = ConservativeScanDisabledGuard::new();
+    js_shadow_slot_set(KEEP, old_bits());
+    (scan, triggers, guard)
+}
+fn start(sab: u32) {
+    cmark::configure(true, 0, sab);
+    cmark::end_by_row_in_tests();
+    assert!(cmark::request_start());
+    let _ = gc_collect_minor();
+    assert!(cmark::phase() == cmark::Phase::Marking, "the cycle started");
+}
+/// The end alone; the sweep and the words stay for the fixture.
+fn end() {
+    cmark::run_to_end(0);
+    let _ = gc_collect_old_reclaim(GcTriggerSnapshot::capture(GcTriggerKind::OldGenBytes));
+    assert!(cmark::phase() == cmark::Phase::Idle);
+}
+fn swept() {
+    pheap_cycle::finish_pending_sweep();
+    cmark::configure(false, 0, 0);
+}
+fn bites(word: &str, sab: u32, right: fn(u32) -> bool) {
+    assert!(right(0), "{word}: wrong without the word");
+    assert!(!right(sab), "{word}: the fixture does not depend on it");
+}
+
+/// A WeakMap grows in the cycle: its new table is young and has the old one's keys,
+/// one of them an old object that is dead at t0. The sweep frees that key before the
+/// table's own collection, so the end drops the entry. (A key that is set in the
+/// cycle is a strong argument of the call and lives. A WeakRef proves nothing here:
+/// its registry names it to every collection.)
+#[test]
+fn noyoungholders_leaves_a_weak_word_onto_a_swept_cell() {
+    bites("noyoungholders", cmark::SAB_NOYOUNGHOLDERS, |sab| {
+        let _fixture = fixture();
+        let target = old_bits();
+        let map = crate::weakref::js_weakmap_new();
+        js_shadow_slot_set(A, ptr_bits(map as usize));
+        let set = |key: u64| {
+            let map = f64::from_bits(js_shadow_slot_get(A));
+            crate::weakref::js_weakmap_set(map, f64::from_bits(key), 1.0);
+        };
+        // SAFETY: a live WeakMap that was written to.
+        let table = || unsafe { crate::weakref::storage::owned_storage(map) };
+        set(target);
+        start(sab);
+        let first = table();
+        while table() == first {
+            set(young(1));
+        }
+        let table = table();
+        end();
+        assert!(!is_old(ptr_bits(table as usize)), "the holder is young");
+        swept();
+        assert!(!alive(target), "the target is dead");
+        !crate::weakref::test_support::raw_entry_keys(map).contains(&target)
+    });
+}
+
+/// The row of an old keyed object that is about to die.
+fn dying_keyed_row() -> u32 {
+    js_shadow_slot_set(A, young(2));
+    for name in [&b"cmark_end_a"[..], b"cmark_end_b"] {
+        let key = crate::string::intern_ascii_literal(name);
+        crate::object::js_object_set_field_by_name(object(js_shadow_slot_get(A)), key, 1.0);
+    }
+    for _ in 0..4 {
+        let _ = gc_collect_minor();
+    }
+    // SAFETY: a live object of this heap.
+    let id = unsafe { shapes::object_shape_stamp(object(js_shadow_slot_get(A))) }.0;
+    js_shadow_slot_set(A, UNDEFINED);
+    id
+}
+/// A birth as compiled code makes it: the shape word is stored, nothing noted.
+fn raw_birth(slot: u32, id: u32) {
+    let born = young(2);
+    // SAFETY: a young newborn of two slots.
+    unsafe { (*object(born)).parent_class_id = id };
+    js_shadow_slot_set(slot, born);
+}
+
+#[test]
+fn nocopies_retires_the_row_of_a_spread_copy() {
+    let kept: fn(u32) -> bool = |sab| {
+        let _fixture = fixture();
+        let id = dying_keyed_row();
+        start(sab);
+        crate::object::test_spread_row(id);
+        raw_birth(B, id);
+        end();
+        let kept = row_lives(id);
+        js_shadow_slot_set(B, UNDEFINED);
+        swept();
+        kept
+    };
+    // The first round keeps the row with the word on too: it proves nothing.
+    let _ = kept(cmark::SAB_NOCOPIES);
+    bites("nocopies", cmark::SAB_NOCOPIES, kept);
+}
+
+#[test]
+fn a_replaced_spread_row_notes_the_row_it_named() {
+    bites("norawnote", cmark::SAB_NORAWNOTE, |sab| {
+        let _fixture = fixture();
+        let id = dying_keyed_row();
+        start(sab);
+        crate::object::test_spread_row(id);
+        raw_birth(B, id);
+        crate::object::test_spread_row(0);
+        end();
+        let kept = row_lives(id);
+        js_shadow_slot_set(B, UNDEFINED);
+        swept();
+        kept
+    });
+}
+
+#[test]
+fn a_replaced_birth_memo_notes_the_row_it_named() {
+    bites("norawnote", cmark::SAB_NORAWNOTE, |sab| {
+        let _fixture = fixture();
+        // SAFETY: a live newborn.
+        let id = unsafe { shapes::object_shape_stamp(object(young(5))) }.0;
+        start(sab);
+        // The memo's row, stamped raw; then another width takes the memo.
+        js_shadow_slot_set(B, young(5));
+        let stamped = unsafe { shapes::object_shape_stamp(object(js_shadow_slot_get(B))) }.0;
+        assert_eq!(stamped, id, "the memo's row");
+        let _ = young(6);
+        end();
+        let kept = row_lives(id);
+        js_shadow_slot_set(B, UNDEFINED);
+        swept();
+        kept
+    });
+}
+
+#[test]
+fn a_raw_keyless_birth_notes_its_row() {
+    bites("norawnote", cmark::SAB_NORAWNOTE, |sab| {
+        let _fixture = fixture();
+        // SAFETY: a live newborn.
+        let id = unsafe { shapes::object_shape_stamp(object(young(5))) }.0;
+        // The memo names another row from here on.
+        let _ = young(6);
+        start(sab);
+        unsafe { shapes::note_keyless_stamp(id) };
+        raw_birth(B, id);
+        end();
+        let kept = row_lives(id);
+        js_shadow_slot_set(B, UNDEFINED);
+        swept();
+        kept
+    });
+}
+
+#[test]
+fn a_large_young_run_crosses_the_end() {
+    bites("noyounglarge", cmark::SAB_NOYOUNGLARGE, |sab| {
+        let _fixture = fixture();
+        start(sab);
+        let run = young((LARGE_OBJECT_THRESHOLD_BYTES / 8 + 64) as u32);
+        js_shadow_slot_set(B, run);
+        end();
+        assert!(crate::pheap::is_large_cell(header(run) as *mut u8) && !is_old(run));
+        swept();
+        let kept = alive(run);
+        js_shadow_slot_set(B, UNDEFINED);
+        let _ = gc_collect_minor();
+        assert!(!alive(run), "its own collection judges it");
+        kept
+    });
+}
+
+/// `parent` gets a young child inside the cycle; is the child there after the
+/// end and the next young collection?
+fn child_kept(sab: u32, parent: fn(u64) -> u64) -> bool {
+    let _fixture = fixture();
+    start(sab);
+    cmark::run_to_end(0);
+    let child = young(1);
+    js_shadow_slot_set(B, child);
+    let holder = parent(child);
+    assert!(
+        crate::pheap::listed_parents().contains(&header(holder)),
+        "SUBJECT: a remembered parent"
+    );
+    // Only the list leads a young collection to the child from here on.
+    js_shadow_slot_set(B, UNDEFINED);
+    end();
+    assert!(alive(child));
+    let _ = gc_collect_minor();
+    let kept = alive(child);
+    swept();
+    kept
+}
+
+#[test]
+fn the_remembered_list_crosses_the_end() {
+    bites("noendlist", cmark::SAB_NOENDLIST, |sab| {
+        child_kept(sab, |child| {
+            let keep = js_shadow_slot_get(KEEP);
+            crate::object::js_object_set_field(object(keep), 0, crate::JSValue::from_bits(child));
+            keep
+        })
+    });
+}
+
+/// The malloc sweep of the same collection clears the marks of its live cells
+/// before the list is read. The parent is born in the cycle and dropped there: it
+/// lives to the next one, and no root names it.
+#[test]
+fn a_remembered_malloc_parent_crosses_the_end() {
+    bites("noendlist", cmark::SAB_NOENDLIST, |sab| {
+        child_kept(sab, |child| {
+            let mut captures = vec![UNDEFINED; LARGE_OBJECT_THRESHOLD_BYTES / 8 + 64];
+            captures[0] = child;
+            let count = captures.len() as u32;
+            let closure =
+                crate::closure::js_closure_alloc_init(std::ptr::null(), count, captures.as_ptr());
+            let parent = ptr_bits(closure as usize);
+            assert!(!crate::pheap::contains(header(parent)), "SUBJECT: malloc");
+            parent
+        })
+    });
+}
+
+fn external() -> usize {
+    policy::cmark_external_bytes()
+}
+fn baseline() -> usize {
+    policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.get())
+}
+/// A buffer whose bytes lie outside the heap, in `slot`.
+fn buffer(slot: u32) {
+    let before = external();
+    let made = crate::buffer::js_buffer_alloc(4 * MIB as i32, 0);
+    js_shadow_slot_set(slot, ptr_bits(made as usize));
+    assert!(external() >= before + 4 * MIB, "SUBJECT: external bytes");
+}
+fn grow_old() {
+    for _ in 0..4 {
+        let _ = gc_collect_minor();
+    }
+}
+
+/// An old buffer dead at t0 is in the reading at the end and leaves the
+/// baseline with the sweep that releases it.
+#[test]
+fn a_buffer_dropped_before_a_cycle_leaves_the_baseline() {
+    bites("nosweptbase", cmark::SAB_NOSWEPTBASE, |sab| {
+        let _fixture = fixture();
+        buffer(A);
+        grow_old();
+        js_shadow_slot_set(A, UNDEFINED);
+        start(sab);
+        end();
+        let (held, before) = (external(), baseline());
+        pheap_cycle::finish_pending_sweep();
+        assert!(external() + 4 * MIB <= held, "the sweep releases it");
+        let left = baseline();
+        swept();
+        left + 4 * MIB <= before
+    });
+}
+
+/// Two cycles, each with a buffer born and dropped inside it: neither baseline
+/// holds one.
+#[test]
+fn two_cycles_in_a_row_do_not_raise_the_baseline() {
+    bites("nogrowth", cmark::SAB_NOGROWTH, |sab| {
+        let _fixture = fixture();
+        let mut left = [0; 2];
+        for left in &mut left {
+            start(sab);
+            buffer(B);
+            js_shadow_slot_set(B, UNDEFINED);
+            end();
+            pheap_cycle::finish_pending_sweep();
+            *left = baseline();
+            grow_old();
+        }
+        swept();
+        left.iter().all(|&left| left < 2 * MIB)
+    });
+}
+
+/// Buffers born after the end pay for the sweep of the dead ones at the next
+/// safepoint, with no young collection between.
+#[test]
+fn births_after_the_end_release_dead_buffers() {
+    bites("nopay", cmark::SAB_NOPAY, |sab| {
+        let _fixture = fixture();
+        buffer(A);
+        grow_old();
+        js_shadow_slot_set(A, UNDEFINED);
+        start(sab);
+        end();
+        let held = external();
+        buffer(B);
+        pheap_cycle::pay_sweep_debt();
+        let released = external() <= held;
+        js_shadow_slot_set(B, UNDEFINED);
+        swept();
+        released
+    });
+}
+
+/// Only the cache of closures with captures reaches an old object: the start
+/// forgets the cache as a full does, so this cycle frees the object.
+#[test]
+fn noforget_keeps_what_a_cached_closure_captured() {
+    extern "C" fn literal(
+        _: *const crate::closure::ClosureHeader,
+        _: crate::closure::JsThis,
+    ) -> f64 {
+        0.0
+    }
+    static LITERAL: crate::closure::JsFunctionInfo = crate::closure::JsFunctionInfo::of(
+        literal as crate::codegen_abi::JsBody0<crate::closure::ClosureHeader>,
+    );
+    bites("noforget", cmark::SAB_NOFORGET, |sab| {
+        let _fixture = fixture();
+        let _scanners = ScopedRootScannerRegistryGuard::new();
+        gc_register_mutable_root_scanner(crate::closure::scan_singleton_closure_roots_mut);
+        let old = old_bits();
+        let captures = [old];
+        crate::closure::js_closure_alloc_with_captures_singleton(&LITERAL, 1, captures.as_ptr());
+        start(sab);
+        end();
+        swept();
+        !alive(old)
+    });
+}
+
+/// The band is used up before the cycle starts (a young collection promoted past
+/// it): the births after t0 still pay for the marking bit by bit, and the first
+/// one does not mark the whole heap.
+#[test]
+fn a_cycle_started_past_its_band_is_not_marked_in_one_slice() {
+    const CELLS: usize = 4096;
+    let _fixture = fixture();
+    for _ in 0..CELLS {
+        let link = old_bits();
+        let next = crate::object::js_object_get_field(object(js_shadow_slot_get(KEEP)), 0);
+        crate::object::js_object_set_field(object(link), 0, next);
+        crate::object::js_object_set_field(
+            object(js_shadow_slot_get(KEEP)),
+            0,
+            crate::JSValue::from_bits(link),
+        );
+    }
+    policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(0));
+    while policy::cmark_old_bytes() < policy::old_reclaim_open_bytes(0) {
+        buffer(A);
+    }
+    start(0);
+    let _ = young(1);
+    assert!(cmark::phase() == cmark::Phase::Marking, "one birth");
+    let mut births = 1;
+    while cmark::phase() == cmark::Phase::Marking {
+        let _ = young(1);
+        births += 1;
+    }
+    assert!(births > CELLS / 8, "marked by {births} births");
+    js_shadow_slot_set(A, UNDEFINED);
+    end();
+    swept();
+}
+
+/// The stress schedule (`PHEAP_STRESS=everyalloc`) turns a young request into a
+/// full. The full asks for a young collection of its own when a cycle is open or
+/// starts with it, and the schedule must not turn that one into a full again.
+#[test]
+fn the_stress_schedule_leaves_the_young_collections_of_a_full_alone() {
+    let _fixture = fixture();
+    for open in [false, true] {
+        cmark::configure(true, 0, 0);
+        cmark::end_by_row_in_tests();
+        if open {
+            start(0);
+        }
+        let cycles = cmark::stats().0;
+        cmark::test_stress_full_now(true);
+        let _ = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
+            GcTriggerKind::Manual,
+        ));
+        cmark::test_stress_full_now(false);
+        assert_eq!(cmark::stats().0, cycles + 1);
+        assert!(cmark::phase() == cmark::Phase::Idle);
+        swept();
+    }
+}

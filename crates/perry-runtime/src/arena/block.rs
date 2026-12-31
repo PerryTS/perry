@@ -763,6 +763,7 @@ impl Drop for Arena {
         }
         if self.space == HeapSpace::NurseryEden {
             // This thread's cells live in the page heap.
+            crate::pheap::sweep::forget_pending();
             crate::pheap::for_each_finalize_cell(&mut |cell| unsafe {
                 thread_exit_cell(cell.header.cast())
             });

@@ -316,10 +316,10 @@ fn a_request_during_a_full_outlives_it() {
     begin_full_trace();
     perry_ffi_gc_request_handle_collection();
     finish_full_trace();
-    finish_full_old_reclaim_baseline(0);
+    finish_full_old_reclaim_baseline(0, 0);
     assert!(pending(), "the running full answers no request");
     begin_full_trace();
     finish_full_trace();
-    finish_full_old_reclaim_baseline(0);
+    finish_full_old_reclaim_baseline(0, 0);
     assert!(!pending(), "the next one does");
 }

@@ -6,7 +6,16 @@ use crate::object::shapes;
 
 /// Would the scan of `header`, a page-heap cell this trace has just marked,
 /// find nothing that is not already discharged? The caller has excluded
-/// forwarding stubs and an active handle observer.
+/// forwarding stubs and an active handle observer. The collection that ends a
+/// marking cycle queues every cell: the carried notes are the marker's there and
+/// say nothing about its own marks. A young collection that starts a cycle or runs
+/// inside one (R-LEAF-IN-CYCLE) hands the marker two things of a cell it scans
+/// (`cmark::young_scanned`): the words of its shape row, given already when the
+/// row is carried and else given here, and the cell itself when it is a weak
+/// holder. One that is not queued names no cell, so the end of the cycle has
+/// nothing to judge in it: a target it gets later was reachable at t0 or is born
+/// since. The row must not wait for a first carrier to be
+/// scanned: the elements of an array are all marked before one of them is.
 ///
 /// The scan of an object follows these edges and makes these notes
 /// (`visit_object_layout_slots`):
@@ -30,7 +39,8 @@ pub(super) unsafe fn owes_no_scan(
     header: *mut GcHeader,
     stays_young: bool,
 ) -> bool {
-    if !crate::gc_type_is_object!((*header).obj_type)
+    if facts.judge
+        || !crate::gc_type_is_object!((*header).obj_type)
         || (*header)._reserved & OBJ_FLAG_ARGUMENTS != 0
     {
         return false;
@@ -57,6 +67,9 @@ pub(super) unsafe fn owes_no_scan(
             return false;
         }
         lanes &= lanes - 1;
+    }
+    if facts.marker_open() && !record.carried_in_full_trace() {
+        facts.give_row(header as usize);
     }
     shape_discharged(facts, record, stays_young)
 }

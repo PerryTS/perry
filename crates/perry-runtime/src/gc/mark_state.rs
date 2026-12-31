@@ -13,6 +13,56 @@
 //! header that still says so is ignored for an arena object.
 
 use super::{GC_FLAG_ARENA, GC_FLAG_MARKED, GcHeader};
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+
+/// THE FULL MARKER'S MARK OF A MALLOC CELL (`pheap::cmark`), beside the mark of
+/// the running collection: a young collection inside a marking cycle sets and
+/// clears `GC_FLAG_MARKED`, and this one stays until the cycle's end. The bit is
+/// `GC_FLAG_TENURED`, which a malloc cell never has for its age; every barrier
+/// gate treats both forms alike (`flags & (TENURED | ARENA) != ARENA`).
+///
+/// The marker sets it with an atomic or; when a helper thread is the marker,
+/// every program write of a malloc cell's flag byte has to be one too.
+pub(crate) const MALLOC_ROW: u8 = super::GC_FLAG_TENURED;
+
+#[inline(always)]
+unsafe fn flag_byte(header: *mut GcHeader) -> &'static AtomicU8 {
+    AtomicU8::from_ptr(std::ptr::addr_of_mut!((*header).gc_flags))
+}
+
+/// Mark a malloc cell for the marking cycle; true when it was marked.
+///
+/// # Safety
+/// `header` is a live malloc cell of this heap.
+#[inline]
+pub(crate) unsafe fn set_malloc_row(header: *mut GcHeader) -> bool {
+    flag_byte(header).fetch_or(MALLOC_ROW, Relaxed) & MALLOC_ROW != 0
+}
+
+/// Has the marking cycle marked the malloc cell?
+///
+/// # Safety
+/// `header` is a readable header outside the page heap.
+#[inline]
+pub(crate) unsafe fn in_malloc_row(header: *const GcHeader) -> bool {
+    (*header).gc_flags & MALLOC_ROW != 0
+}
+
+/// The collection that ends a marking cycle counts the marker's mark as its
+/// own, as it does for a page-heap cell (`Page::reached`).
+#[inline(always)]
+fn row_marks(flags: u8) -> bool {
+    flags & (MALLOC_ROW | GC_FLAG_MARKED) == MALLOC_ROW && crate::pheap::sweep::judging()
+}
+
+/// The full's malloc sweep keeps the cell: both marks are cleared.
+///
+/// # Safety
+/// `header` is a live malloc cell of this heap.
+#[inline]
+pub(crate) unsafe fn clear_malloc_marks(header: *mut GcHeader) {
+    flag_byte(header).fetch_and(!(GC_FLAG_MARKED | MALLOC_ROW), Relaxed);
+}
 
 /// The block mark bits of `header` when it is an arena object.
 #[inline(always)]
@@ -34,9 +84,15 @@ unsafe fn arena_bits(header: *const GcHeader) -> Option<crate::arena::MarkBits> 
 #[inline(always)]
 pub(crate) unsafe fn is_marked(header: *const GcHeader) -> bool {
     if (*header).gc_flags & GC_FLAG_ARENA != 0 {
-        return crate::pheap::test_mark(header as *mut u8);
+        let marked = crate::pheap::test_mark(header as *mut u8);
+        // cmark, the start rule: a root scan of the starting young collection met an old cell.
+        if marked && crate::pheap::cmark::starting_anywhere() {
+            crate::pheap::cmark::start_edge(header as usize, true);
+        }
+        return marked;
     }
-    (*header).gc_flags & GC_FLAG_MARKED != 0
+    let flags = (*header).gc_flags;
+    flags & GC_FLAG_MARKED != 0 || row_marks(flags)
 }
 
 /// The header flags with `GC_FLAG_MARKED` reflecting the object's mark.
@@ -44,9 +100,16 @@ pub(crate) unsafe fn is_marked(header: *const GcHeader) -> bool {
 pub(crate) unsafe fn flags(header: *const GcHeader) -> u8 {
     let flags = (*header).gc_flags;
     if flags & GC_FLAG_ARENA == 0 {
-        return flags;
+        return if row_marks(flags) {
+            flags | GC_FLAG_MARKED
+        } else {
+            flags
+        };
     }
     if crate::pheap::test_mark(header as *mut u8) {
+        if crate::pheap::cmark::starting_anywhere() {
+            crate::pheap::cmark::start_edge(header as usize, true);
+        }
         flags | GC_FLAG_MARKED
     } else {
         flags & !GC_FLAG_MARKED
@@ -66,11 +129,22 @@ pub(crate) unsafe fn set_marked(header: *mut GcHeader) -> bool {
         if crate::pheap::collection_off() {
             crate::pheap::collector_only("mark_state::set_marked");
         }
-        return !crate::pheap::set_mark(header as *mut u8).was_set;
+        let was_set = crate::pheap::set_mark(header as *mut u8).was_set;
+        if was_set && crate::pheap::cmark::starting_anywhere() {
+            crate::pheap::cmark::start_edge(header as usize, true);
+        }
+        return !was_set;
     }
-    let flags = (*header).gc_flags;
-    (*header).gc_flags = flags | GC_FLAG_MARKED;
-    flags & GC_FLAG_MARKED == 0
+    let flags = flag_byte(header).fetch_or(GC_FLAG_MARKED, Relaxed);
+    if flags & GC_FLAG_MARKED != 0 || row_marks(flags) {
+        return false;
+    }
+    // cmark, the start rule: a malloc cell reachable at t0, scanned by the
+    // starting collection.
+    if crate::pheap::cmark::starting_anywhere() {
+        crate::pheap::cmark::start_malloc(header);
+    }
+    true
 }
 
 /// A page-heap cell's mark is cleared by the page pass, never per object.
@@ -79,7 +153,7 @@ pub(crate) unsafe fn clear_marked(header: *mut GcHeader) {
     if (*header).gc_flags & GC_FLAG_ARENA != 0 {
         crate::pheap::collector_only("mark_state::clear_marked");
     }
-    (*header).gc_flags &= !GC_FLAG_MARKED;
+    flag_byte(header).fetch_and(!GC_FLAG_MARKED, Relaxed);
 }
 
 #[inline(always)]

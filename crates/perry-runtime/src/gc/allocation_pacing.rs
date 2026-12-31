@@ -287,6 +287,16 @@ pub(super) fn finish_full(
     });
 }
 
+/// The sweep after a marking cycle released external bytes the full counted live.
+pub(super) fn note_swept_external(bytes: usize) {
+    ACCOUNT.with(|account| {
+        let mut debt = account.0.get();
+        debt.live_after_full = debt.live_after_full.saturating_sub(bytes);
+        debt.park_mature = debt.park_mature.saturating_sub(bytes);
+        account.0.set(debt);
+    });
+}
+
 /// R-ARM-OWNS (TRIGFULL1 v2): the one reading `R` an open old full is paced
 /// and limited by: old reclaimable, live external and malloc-resident bytes.
 pub(in crate::gc) fn mature_resident_bytes() -> usize {

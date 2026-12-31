@@ -208,6 +208,17 @@ fn header_is_marked(header: *const GcHeader) -> bool {
     unsafe { crate::gc::mark_state::is_marked_or_pinned(header) }
 }
 
+/// A census is armed: the next full collection has to be an exact one. The marks at
+/// the end of a marking cycle (`pheap::cmark`) name every young cell and every
+/// old cell that died since t0 as well.
+#[inline]
+pub(super) fn census_needs_exact_marks() -> bool {
+    #[cfg(perry_gc_instruments)]
+    return ARMED.with(|c| c.get());
+    #[cfg(not(perry_gc_instruments))]
+    false
+}
+
 /// Pass 1: end of mark propagation of a SYNCHRONOUS full cycle. Snapshots
 /// the reachable set so the sweep-entry pass can tell reachability from
 /// block-persistence retention. No-op unless armed.

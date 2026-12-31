@@ -285,6 +285,8 @@ pub(super) unsafe fn construct_ordinary_compiled_function(
         // GC_STORE_AUDIT(POINTER_FREE): the existing weak class-id-zero / ShapeId pair.
         (*crate::meta_read!(crate::meta_obj_runtime_born!(ptr as *mut _))).instance_birth =
             u64::from(shape.0) << 32;
+        // The birth word is a second carrier, on a record that may be young.
+        crate::object::shapes::log_stamped_shape_keys(shape.0);
         crate::object::shapes::note_old_generation_carrier(
             crate::object::shapes::shape_record_for_word(shape),
         );

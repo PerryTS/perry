@@ -67,8 +67,9 @@ pub(crate) use shapes_own_data::{own_data_shape, plain_receiver_miss_is_final};
 #[path = "shapes_carrier_notes.rs"]
 mod shapes_carrier_notes;
 pub(crate) use shapes_carrier_notes::{
-    note_cache_carrier, note_cache_carrier_record, note_external_carrier_of_word,
-    note_external_shape_carrier, note_full_trace_carrier, release_external_carrier_of_word,
+    clear_carried_notes_after_abort, note_cache_carrier, note_cache_carrier_record,
+    note_external_carrier_of_word, note_external_shape_carrier, note_full_trace_carrier,
+    release_external_carrier_of_word, rotate_old_carrier_epoch_after_full_trace,
 };
 
 #[path = "shapes_branded_birth.rs"]
@@ -98,8 +99,12 @@ pub(crate) use shapes_last_key_rollback::{
     note_last_key_parent, publish_object_shape_last_key_rollback,
 };
 pub(crate) use shapes_runtime_base::{payload_slot_of_word, runtime_base_of_word};
+#[path = "shapes_cmark.rs"]
+mod shapes_cmark;
 #[path = "shapes_linked_birth.rs"]
 mod shapes_linked_birth;
+use shapes_cmark::log_stamped_shape_keys_marking;
+pub(crate) use shapes_cmark::{cmark_row_given, cmark_row_word_kind, cmark_row_words};
 #[path = "shapes_prototype.rs"]
 mod shapes_prototype;
 #[cfg(test)]
@@ -3248,14 +3253,6 @@ pub(crate) unsafe fn log_stamped_shape_keys(id: u32) {
     }
 }
 
-#[cold]
-#[inline(never)]
-unsafe fn log_stamped_shape_keys_marking(id: u32) {
-    if let Some(record) = shape_record_of_receiver(id) {
-        crate::gc::satb_pre_store(record.keys_slot());
-    }
-}
-
 /// A raw birth stamp that logs nothing because its record has no keys array:
 /// the site's own keyless predicate decided it, checked here in debug builds.
 #[inline(always)]
@@ -3264,6 +3261,26 @@ pub(crate) fn debug_assert_keyless_stamp(id: u32) {
         shape_record_of_receiver(id).is_none_or(|record| record.keys() == 0),
         "a raw stamp that does not log names a keyed record: {id:#x}"
     );
+}
+
+/// A raw birth stamp of a keyless row that nothing else need carry. The
+/// newborn is young and the end of a marking cycle reads no young cell, so
+/// the row is noted at the stamp while a cycle is open.
+#[inline(always)]
+pub(crate) unsafe fn note_keyless_stamp(id: u32) {
+    debug_assert_keyless_stamp(id);
+    note_raw_stamps_of(id);
+}
+
+/// A row that raw stamps name without a note loses its other holder, or is
+/// stamped raw now: it is noted while a cycle is open.
+#[inline(always)]
+pub(crate) unsafe fn note_raw_stamps_of(id: u32) {
+    if crate::gc::satb_marking()
+        && !crate::pheap::cmark::sabotaged(crate::pheap::cmark::SAB_NORAWNOTE)
+    {
+        log_stamped_shape_keys_marking(id);
+    }
 }
 
 /// How a stamp publishes the layout word's shadow bit.
@@ -3356,42 +3373,6 @@ pub(crate) fn clear_all_cache_carriers() {
         .for_each_handle(|_, record| {
             // SAFETY: live slab record, single-threaded agent.
             unsafe { (*record).set(RECORD_FLAG_CACHE_CARRIER, false) };
-        });
-}
-
-/// Recompute the old-carrier gate from the trace that just finished.
-///
-/// A FULL trace enumerates every live object, so the notes it accumulated are
-/// exactly the shapes old objects still carry; adopt them and clear both the
-/// old-carrier accumulator and the all-generation carried note. The latter is
-/// consumed by synchronous-full descriptor retirement immediately before this
-/// rotation. Budgeted full cycles clear it without retiring because their
-/// sliced trace is not a complete carrier census.
-pub(crate) fn rotate_old_carrier_epoch_after_full_trace() {
-    crate::state::state()
-        .shapes
-        .slab()
-        .for_each_handle(|_, record| {
-            // SAFETY: live slab record, single-threaded agent.
-            unsafe {
-                let seen = (*record).has(RECORD_FLAG_OLD_CARRIER_SEEN);
-                (*record).set(RECORD_FLAG_OLD_CARRIER, seen);
-                (*record).set(RECORD_FLAG_OLD_CARRIER_SEEN, false);
-                (*record).set(RECORD_FLAG_CARRIED_SEEN, false);
-                (*record).set(RECORD_FLAG_BIRTH_OWNER, false);
-            }
-        });
-}
-
-/// A full trace was abandoned: its carried notes say nothing about the next
-/// trace, which reads them as "the edges of this shape are discharged".
-pub(crate) fn clear_carried_notes_after_abort() {
-    crate::state::state()
-        .shapes
-        .slab()
-        .for_each_handle(|_, record| {
-            // SAFETY: live slab record, single-threaded agent.
-            unsafe { (*record).set(RECORD_FLAG_CARRIED_SEEN, false) };
         });
 }
 

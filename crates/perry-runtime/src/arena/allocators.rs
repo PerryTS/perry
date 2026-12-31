@@ -322,14 +322,6 @@ unsafe fn arena_alloc_gc_slow_offering(
     arena_alloc_gc_slow(size, 8, crate::gc::GC_TYPE_OBJECT, total)
 }
 
-#[cfg(test)]
-thread_local! {
-    /// Sabotage for the R-LARGE-BIRTH-LIVE fixture: a young-large extent born
-    /// while a cycle marks loses its birth colour.
-    pub(crate) static YOUNG_LARGE_BIRTH_COLOUR_SABOTAGED: std::cell::Cell<bool> =
-        const { std::cell::Cell::new(false) };
-}
-
 /// The current live birth color is read at the allocation, never cached
 /// across a poll. Black births still seed the existing marking worklist,
 /// and kinds requiring exact starts still update the R2 region bitmap.
@@ -416,12 +408,18 @@ fn hook_kind(obj_type: u8) -> bool {
 /// block was full. The ladder reads the page heap (`old_gen_in_use_bytes`).
 #[inline(always)]
 pub(super) fn small_collecting(class: u8, finalize: bool) -> *mut u8 {
+    small_collecting_with(class, finalize, refill_trigger)
+}
+
+/// [`small_collecting`], the trigger asked by `trigger`.
+#[inline(always)]
+pub(super) fn small_collecting_with(class: u8, finalize: bool, trigger: impl FnOnce()) -> *mut u8 {
     if crate::pheap::needs_page(class, finalize) {
         #[cfg(test)]
         if super::sabotage::skipping(super::sabotage::PAGE_TRIGGER) {
             return crate::pheap::alloc_small(class, finalize);
         }
-        refill_trigger();
+        trigger();
     }
     crate::pheap::alloc_small(class, finalize)
 }

@@ -1,0 +1,128 @@
+//! The marker's `PHEAP_SABOTAGE` words: each takes one protection away.
+
+pub const SAB_NOSTART: u32 = 1;
+pub const SAB_NOYOUNGSNAP: u32 = 2;
+pub const SAB_NOBORNMARK: u32 = 4;
+pub const SAB_EARLYEND: u32 = 8;
+pub const SAB_NOVALIDATE: u32 = 16;
+/// The starting collection keeps the young-only scope of the logged root tables.
+pub const SAB_YOUNGSCOPE: u32 = 32;
+/// No closing step.
+pub const SAB_NOCLOSE: u32 = 64;
+/// A young collection inside a cycle closes the log (as before the fix).
+pub const SAB_MINORDISARM: u32 = 128;
+/// The hand-over drops every logged word.
+pub const SAB_NOLOG: u32 = 256;
+/// The marker does not follow the shape row a live cell names.
+pub const SAB_NOROWS: u32 = 512;
+/// `noweakread`: no weak read hands the marker its value ([`weak_read`]).
+pub const SAB_NOWEAKLOG: u32 = 1024;
+/// The starting collection does not report the slots of a cell it promotes.
+/// The marker never scans such a cell (it is born marked), so the old cells
+/// only it names stay white.
+pub const SAB_NOPROMOSLOTS: u32 = 2048;
+
+/// Malloc cells are ignored: not marked when named, at birth or by the
+/// starting collection.
+pub const SAB_NOMALLOC: u32 = 4096;
+
+/// `noids`: the marker drops the handle ids it meets.
+pub const SAB_NOIDS: u32 = 8192;
+
+/// `nonotes`: the marker follows a row's words but leaves no carrier note.
+pub const SAB_NONOTES: u32 = 16384;
+
+/// `nocopies`: the end does not note the layouts the table of spread copies names.
+pub const SAB_NOCOPIES: u32 = 1 << 15;
+/// `noyoungholders`: the end judges old weak holders only.
+pub const SAB_NOYOUNGHOLDERS: u32 = 1 << 16;
+/// `noyoungpages`: a young collection ages pages the last cycle left unswept.
+pub const SAB_NOYOUNGPAGES: u32 = 1 << 17;
+
+/// `noyounglarge`: the sweep takes a young large run for dead.
+pub const SAB_NOYOUNGLARGE: u32 = 1 << 18;
+/// `noendlist`: the end forgets the remembered parents.
+pub const SAB_NOENDLIST: u32 = 1 << 19;
+/// `norawnote`: a raw birth, a replaced memo and a replaced spread row note nothing.
+pub const SAB_NORAWNOTE: u32 = 1 << 20;
+/// `nosweptbase`: external bytes the sweep releases stay in the baseline.
+pub const SAB_NOSWEPTBASE: u32 = 1 << 21;
+/// `nogrowth`: the baseline holds the births of the cycle.
+pub const SAB_NOGROWTH: u32 = 1 << 22;
+/// `nopay`: external births do not pay for the sweep.
+pub const SAB_NOPAY: u32 = 1 << 23;
+/// `noforget`: the cached closures with captures are roots of the start.
+pub const SAB_NOFORGET: u32 = 1 << 24;
+
+/// `deadnames`: a look-up hands out a name whose cell the sweep will free.
+pub const SAB_DEADNAMES: u32 = 1 << 25;
+/// `oldrownote`: the notes of one cycle's rows are still there in the next.
+pub const SAB_OLDROWNOTE: u32 = 1 << 26;
+/// `nostartahead`: the start is asked for after the young collection only.
+pub const SAB_NOSTARTAHEAD: u32 = 1 << 28;
+/// `startages`: the start keeps the ages, so its new survivors stay young.
+pub const SAB_STARTAGES: u32 = 1 << 27;
+/// `fullroom`: a cycle takes as many births as there are old bytes.
+pub const SAB_FULLROOM: u32 = 1 << 29;
+/// `nobirthsweep`: a large birth takes new pages beside the unswept ones.
+pub const SAB_NOBIRTHSWEEP: u32 = 1 << 30;
+/// `leadall`: promoted bytes count as growth that goes on during the marking.
+pub const SAB_LEADALL: u32 = 1 << 31;
+
+/// The marker's `PHEAP_SABOTAGE` words. `scan::SABOTAGE_WORDS` lists them too:
+/// a word that is not there ends the process.
+pub const WORDS: [(&str, u32); 33] = [
+    ("nostart", SAB_NOSTART),
+    ("noyoungsnap", SAB_NOYOUNGSNAP),
+    ("nobornmark", SAB_NOBORNMARK),
+    ("earlyend", SAB_EARLYEND),
+    ("novalidate", SAB_NOVALIDATE),
+    ("youngscope", SAB_YOUNGSCOPE),
+    ("noclose", SAB_NOCLOSE),
+    ("minordisarm", SAB_MINORDISARM),
+    ("nolog", SAB_NOLOG),
+    ("norows", SAB_NOROWS),
+    ("noweakread", SAB_NOWEAKLOG),
+    ("noweaklog", SAB_NOWEAKLOG),
+    ("nopromoslots", SAB_NOPROMOSLOTS),
+    ("nomalloc", SAB_NOMALLOC),
+    ("noids", SAB_NOIDS),
+    ("nonotes", SAB_NONOTES),
+    ("nocopies", SAB_NOCOPIES),
+    ("noyoungholders", SAB_NOYOUNGHOLDERS),
+    ("noyoungpages", SAB_NOYOUNGPAGES),
+    ("noyounglarge", SAB_NOYOUNGLARGE),
+    ("noendlist", SAB_NOENDLIST),
+    ("norawnote", SAB_NORAWNOTE),
+    ("nosweptbase", SAB_NOSWEPTBASE),
+    ("nogrowth", SAB_NOGROWTH),
+    ("nopay", SAB_NOPAY),
+    ("noforget", SAB_NOFORGET),
+    ("deadnames", SAB_DEADNAMES),
+    ("oldrownote", SAB_OLDROWNOTE),
+    ("nostartahead", SAB_NOSTARTAHEAD),
+    ("startages", SAB_STARTAGES),
+    ("fullroom", SAB_FULLROOM),
+    ("nobirthsweep", SAB_NOBIRTHSWEEP),
+    ("leadall", SAB_LEADALL),
+];
+
+/// More words, in a byte of their own (`Cm::sab2`). None of them turns the plain word loop off.
+///
+/// `runslices`: a slice at every run (R-SLICE-PAGE taken away).
+pub const S2_RUNSLICES: u8 = 1;
+/// `hookslast`: a region's pages with hooks are swept after its others (R-HOOKS-FIRST).
+pub const S2_HOOKSLAST: u8 = 2;
+/// `bandofall`: the room is measured in the band of all bytes held (R-ROOM-BAND).
+pub const S2_BANDOFALL: u8 = 4;
+/// `dueheld`: a window before a full that is due already may double the heap (R-DUE-WINDOW).
+pub const S2_DUEHELD: u8 = 8;
+/// `plainrows`: the plain word loop takes every shape row for given.
+pub const S2_PLAINROWS: u8 = 16;
+pub const WORDS2: [(&str, u8); 5] = [
+    ("runslices", S2_RUNSLICES),
+    ("hookslast", S2_HOOKSLAST),
+    ("bandofall", S2_BANDOFALL),
+    ("dueheld", S2_DUEHELD),
+    ("plainrows", S2_PLAINROWS),
+];

@@ -240,6 +240,24 @@ pub fn from_entry<R>(f: impl FnOnce() -> R) -> R {
     below_entry(f)
 }
 
+/// RULE NP-5 for an entry only compiled code calls. The entry took `origin` before it had a
+/// frame: its caller's stack pointer at the call, and the callee-saved registers as that
+/// caller left them. Between there and `f` lie only allocator frames, which hold no cell. A
+/// word of one that this call did not write (padding, a slot of another path) is what an
+/// earlier call left at that depth: read as a root, it keeps a dead cell, and through the
+/// forwarding pointers of a grown array every buffer that came after it.
+#[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+pub fn from_compiled<R>(origin: &ScanOrigin, f: impl FnOnce() -> R) -> R {
+    if !scanning() {
+        return below_entry(f);
+    }
+    if sabotage() & OWNFRAMES != 0 {
+        return from_entry(f);
+    }
+    let _published = OriginGuard::enter_early(origin);
+    below_entry(f)
+}
+
 /// Its own frame, so that nothing of `f` is inlined into [`from_entry`]'s.
 #[inline(never)]
 fn below_entry<R>(f: impl FnOnce() -> R) -> R {
@@ -265,13 +283,22 @@ pub const NOGPREG: u16 = 512;
 /// The collection does not visit the runtime handle stack / the shadow slots.
 pub const NOHANDLES: u16 = 1024;
 pub const NOSHADOW: u16 = 2048;
+/// A collection asked for by an allocation entry of compiled code reads the entry's own
+/// frames too ([`from_compiled`]).
+pub const OWNFRAMES: u16 = 128;
 /// Not a fault: `gc::testing::rooted_only` leaves the stack out and names the
 /// live handles instead (`test_visits_handles`).
 #[cfg(any(test, feature = "gc-test-hooks"))]
 pub const LIVE_HANDLES: u16 = 4096;
 
 /// Every `PHEAP_SABOTAGE` word. The scan, the cycle and the heap each decode their own words from it.
-pub const SABOTAGE_WORDS: [&str; 28] = [
+pub const SABOTAGE_WORDS: [&str; 68] = [
+    "runslices",
+    "hookslast",
+    "bandofall",
+    "dueheld",
+    "plainrows",
+    "ownframes",
     "noregs",
     "halfstack",
     "noheader",
@@ -298,7 +325,42 @@ pub const SABOTAGE_WORDS: [&str; 28] = [
     "deadparent",
     "freerow",
     "unsampled",
+    // The marker (`cmark::Cm::read_env`).
+    "nostart",
+    "noyoungsnap",
+    "nobornmark",
+    "earlyend",
+    "novalidate",
+    "youngscope",
+    "noclose",
+    "minordisarm",
+    "nolog",
+    "norows",
+    "noweakread",
+    "noweaklog",
+    "nopromoslots",
+    "nomalloc",
+    "noids",
+    "nonotes",
+    "nocopies",
+    "noyoungholders",
+    "noyoungpages",
+    "noyounglarge",
+    "noendlist",
+    "norawnote",
+    "nosweptbase",
+    "nogrowth",
+    "nopay",
+    "noforget",
+    "deadnames",
+    "oldrownote",
+    "nostartahead",
+    "startages",
+    "fullroom",
+    "nobirthsweep",
+    "leadall",
     "runstart",
+    "sweepcursor",
     "freefirst",
 ];
 
@@ -397,6 +459,7 @@ fn read_env() -> u8 {
             "noheader" => NOHEADER,
             "nobias" => NOBIAS,
             "noend" => NOEND,
+            "ownframes" => OWNFRAMES,
             "nostack" => NOSTACK,
             "lowhalf" => LOWHALF,
             "nofpreg" => NOFPREG,
@@ -540,6 +603,12 @@ pub fn test_blind_scan() {
     SABOTAGE.set(SABOTAGE.get() | NOSTACK | NOREGS);
 }
 
+/// The words of this thread's stack from `sp` on.
+#[cfg(test)]
+pub(crate) fn test_words_from(sp: usize) -> u64 {
+    ((stack_top() - sp) / 8) as u64
+}
+
 #[inline]
 pub fn sabotage() -> u16 {
     mode();
@@ -625,6 +694,16 @@ pub(crate) fn on_this_stack(address: usize) -> bool {
         top = find_stack_top();
     }
     address >= here && address < top
+}
+
+/// The lowest stack address the scan of this collection reads (0: no origin).
+pub fn origin_rsp() -> usize {
+    let origin = ORIGIN.get();
+    if origin.is_null() {
+        0
+    } else {
+        unsafe { (*origin).rsp }
+    }
 }
 
 /// Call `f(word, where)` for the captured registers (`where` = 0..REGS) and

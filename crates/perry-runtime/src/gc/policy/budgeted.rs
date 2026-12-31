@@ -537,7 +537,7 @@ fn gc_budgeted_start_blocked() -> bool {
 
 /// The start guards alone (what a synchronous full at
 /// the park must also respect).
-fn gc_start_guards_hold() -> bool {
+pub(super) fn gc_start_guards_hold() -> bool {
     GC_FLAGS.with(|f| f.get()) & (GC_FLAG_IN_ALLOC | GC_FLAG_SUPPRESSED) != 0
         || gc_blocked_by_unsafe_zone()
         || GC_ROOT_LOCK_DEPTH.with(|depth| depth.get() != 0)
@@ -1156,6 +1156,10 @@ pub(in crate::gc) fn gc_park_try_start_old_reclaim() -> Option<&'static str> {
     };
     let _boundary = super::allocation_pacing::BurstBoundaryGuard::enter();
     let headroom = owed.headroom;
+    // With the full marker on the owed reclaim is its cycle, driven by the park.
+    if paged_sync && park_marker::open(GcTriggerKind::OldGenBytes) {
+        return Some(why);
+    }
     if paged_sync || !park_opens_ahead(owed) {
         return park_sync_full(why).then_some(why);
     }

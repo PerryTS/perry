@@ -131,10 +131,10 @@ pub(crate) use allocators::{
 };
 
 // walk.rs
-#[cfg(test)]
-pub(crate) use allocators::YOUNG_LARGE_BIRTH_COLOUR_SABOTAGED;
 #[cfg(any(perry_diagnostics, test))]
 pub(crate) use walk::ArenaRegionTelemetry;
+#[cfg(test)]
+pub(crate) use walk::young_judged_for_tests;
 pub(crate) use walk::{
     ArenaBlockSnapshot, ArenaIndexBases, ArenaObjectCursor, ArenaTelemetrySnapshot, ArenaWalkOrder,
     arena_block_snapshots, arena_index_bases, arena_telemetry_snapshot, clear_cycle_tams,
@@ -147,8 +147,6 @@ pub use walk::{
     arena_walk_objects_with_block_index, general_block_count, longlived_end,
     old_arena_walk_objects,
 };
-#[cfg(test)]
-pub(crate) use walk::{YOUNG_CLEAN_END_SABOTAGED, young_judged_for_tests};
 
 // reset.rs
 pub(crate) use reset::{

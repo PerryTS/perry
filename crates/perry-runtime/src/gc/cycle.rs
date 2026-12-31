@@ -364,7 +364,6 @@ impl RootScanCycleState {
         }
     }
 
-    #[cfg(perry_gc_instruments)]
     fn life_why_name(&self) -> &'static str {
         match self.subphase {
             RootScanSubphase::ConservativeStack => "conservative_stack",
@@ -737,13 +736,22 @@ impl GcCycleState {
         // mark and forgets its remembered parents. From here to the page pass
         // (`pheap_cycle::finish_full`, in the sweep step) a mark bit means
         // "reached by this trace".
-        crate::pheap::begin_full();
+        let seeds = if crate::pheap::cmark::ends_by_row() {
+            crate::pheap::cmark::begin_end()
+        } else {
+            super::pheap_cycle::finish_pending_sweep();
+            crate::pheap::begin_full();
+            Vec::new()
+        };
         // #10182: promoted page runs are NOT expanded here any more. The sweep
         // expands a run only on a page where it is about to invalidate a dead
         // header (`PendingOldUnregister::defer`), and a block it reclaims whole
         // drops its runs unexpanded (`unregister_old_block_pages`). A page on
         // which every object survives keeps its run: nothing reshapes it.
         clear_mark_seeds();
+        for header in seeds {
+            super::mark::push_mark_seed(header as *mut GcHeader);
+        }
         // Allocate-black for the WHOLE cycle, from the first build slice on:
         // the mark barrier only engages at the END of BuildValidPointerSet
         // (the longest phase), so an object born during a build slice and
@@ -807,6 +815,7 @@ impl GcCycleState {
         // marked leaf and a mark on any other cell means "reached". A young
         // collection never sweeps malloc objects (their marks are cleared).
         super::pheap_cycle::verify_remembered();
+        super::pheap_cycle::sweep_before_young();
         crate::pheap::begin_young();
         let trigger_kind = trigger.kind;
         // Allocate-black for the WHOLE cycle — see `new_full` above for why the
@@ -1148,6 +1157,14 @@ impl GcCycleState {
         self.valid_ptrs = Some(ValidPointerSet::for_cycle(malloc_swept));
         if self.minor.is_none() {
             begin_full_trace();
+            if crate::pheap::sweep::judging() {
+                // The ids the marker met: this trace does not read the old
+                // cells that hold them.
+                let valid_ptrs = self.valid_ptrs.as_ref().expect("valid pointer set built");
+                for id in crate::pheap::cmark::take_ids() {
+                    super::full_trace::observe_handle(id, valid_ptrs);
+                }
+            }
         }
         if DIAGNOSTICS {
             trace_phase_record(&mut self.trace, "build_valid_pointer_set", phase_start)
@@ -1223,6 +1240,11 @@ impl GcCycleState {
                 .trace_phase_name();
             #[cfg(perry_gc_instruments)]
             super::life_why::phase(self.root_scan.as_ref().map_or("", |r| r.life_why_name()));
+            if crate::pheap::cmark::checking() || crate::pheap::cmark::starting_anywhere() {
+                crate::pheap::cmark::ctx_phase(
+                    self.root_scan.as_ref().map_or("", |r| r.life_why_name()),
+                );
+            }
             let phase_start = if DIAGNOSTICS {
                 trace_phase_start(&self.trace)
             } else {
@@ -1244,6 +1266,9 @@ impl GcCycleState {
             };
             if done {
                 self.root_scan = None;
+                if crate::pheap::sweep::judging() {
+                    crate::pheap::cmark::lap("roots");
+                }
                 self.phase = GcCyclePhase::MarkPropagation;
                 break;
             }
@@ -1256,6 +1281,9 @@ impl GcCycleState {
     fn step_mark_propagation<const DIAGNOSTICS: bool>(&mut self, budget: GcWorkBudget) {
         #[cfg(perry_gc_instruments)]
         super::life_why::phase("propagation");
+        if crate::pheap::cmark::checking() || crate::pheap::cmark::starting_anywhere() {
+            crate::pheap::cmark::ctx_phase("propagation");
+        }
         let valid_ptrs = self.valid_ptrs.as_ref().expect("valid pointer set built");
         let phase_start = if DIAGNOSTICS {
             trace_phase_start(&self.trace)
@@ -1294,6 +1322,9 @@ impl GcCycleState {
                 .marked_objects
                 .saturating_add(trace_worklist.cursor as u64);
             self.trace_worklist = None;
+            if crate::pheap::sweep::judging() {
+                crate::pheap::cmark::lap("trace");
+            }
             self.phase = GcCyclePhase::BlockPersistence;
             // `PERRY_GC_CENSUS` pass 1: reachability is complete for a
             // synchronous full cycle (block persistence has not run yet).
@@ -1468,6 +1499,10 @@ impl GcCycleState {
             }
             if full_trace {
                 finish_full_trace();
+            }
+            if crate::pheap::sweep::judging() {
+                crate::pheap::cmark::lap("weak");
+                super::pheap_cycle::verify_malloc_marks_at_end();
             }
             if self.trace_is_receiver_census(full_trace) {
                 // `PERRY_GC_CENSUS` pass 2: marks are final and nothing is
@@ -1918,13 +1953,16 @@ impl GcCycleState {
             // held and the mark kept, not the occupancy at completion. Old
             // bytes born since the snapshot (above a TAMS, below one with a
             // bit, after the sweep's snapshot) are growth toward the next band.
-            let born_old = born_old_since_snapshot(born_old_late as usize);
-            finish_full_old_reclaim_baseline(born_old);
+            // A marking cycle's snapshot is its t0.
+            let (cycle_old, cycle_external) = crate::pheap::cmark::take_growth();
+            let born_old =
+                born_old_since_snapshot(born_old_late as usize).saturating_add(cycle_old);
+            finish_full_old_reclaim_baseline(born_old, cycle_external);
             super::allocation_pacing::finish_full(
                 arena_live_bytes.saturating_add(super::policy::external_side_live_bytes()),
                 self.freed_bytes as usize,
                 arena_large_live,
-                born_old,
+                born_old.saturating_add(cycle_external),
             );
         }
 

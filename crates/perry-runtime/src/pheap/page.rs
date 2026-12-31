@@ -101,6 +101,15 @@ impl Page {
         }
     }
 
+    /// The cells of word `w` that the end of a marking cycle takes for live: an
+    /// old one the marker has, and every young one, whose own collection judges
+    /// it. For allocated cells; a free slot reads as set.
+    #[inline(always)]
+    pub fn live_at_end(self, w: usize) -> u64 {
+        self.fmark(w).load(std::sync::atomic::Ordering::Relaxed)
+            | !unsafe { *self.mark(w) & *self.age(w) }
+    }
+
     #[inline(always)]
     pub fn mark(self, w: usize) -> *mut u64 {
         (self.0 + 8 + 8 * w) as *mut u64
@@ -112,6 +121,28 @@ impl Page {
     #[inline(always)]
     pub fn born(self, w: usize) -> *mut u64 {
         (self.0 + 8 + 8 * (2 * self.geom().bw as usize + w)) as *mut u64
+    }
+    /// The row a collection marks in: `mark`, or in the collection that ends a
+    /// marking cycle (`Heap::judge`) the marker's own row, which already holds
+    /// the old cells.
+    #[inline(always)]
+    pub fn reached(self, w: usize, judge: bool) -> *mut u64 {
+        let r = if judge {
+            3 * self.geom().bw as usize
+        } else {
+            0
+        };
+        (self.0 + 8 + 8 * (r + w)) as *mut u64
+    }
+    /// The full marker's row (`cmark`), an atomic view: written with
+    /// `fetch_or` by the marker and by the program (old births, promotions).
+    #[inline]
+    pub fn fmark(self, w: usize) -> &'static std::sync::atomic::AtomicU64 {
+        unsafe {
+            std::sync::atomic::AtomicU64::from_ptr(
+                (self.0 + 8 + 8 * (3 * self.geom().bw as usize + w)) as *mut u64,
+            )
+        }
     }
     /// Slot holding `addr`. `addr` must lie at or after the first cell.
     #[inline(always)]

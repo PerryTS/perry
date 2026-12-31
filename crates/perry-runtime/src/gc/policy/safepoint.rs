@@ -302,6 +302,7 @@ fn gc_safepoint_moving_minor_collect(due: impl FnOnce() -> Option<BudgetedGcTrig
     // flag is mirrored into the poll arming word, and clearing it behind the
     // mirror would leave the back-edge poll armed forever.
     set_safepoint_pending(false);
+    super::super::pheap_cycle::pay_sweep_debt();
     let _declared = DeclaredSafepointGuard::enter();
     if super::hook_window::run_request_owed_to_safepoint() {
         return true;
@@ -349,10 +350,8 @@ fn gc_safepoint_moving_minor_collect(due: impl FnOnce() -> Option<BudgetedGcTrig
             super::diagnostic_hooks::site_trigger_decision("safepoint", "OldReclaim");
             super::diagnostic_hooks::site_set_full_site("safepoint_old_reclaim");
             // No `force_full_scan`: roots are precise at this safepoint.
-            gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
-                GcTriggerKind::OldGenBytes,
-            ))
-            .emit_after_current();
+            gc_collect_old_reclaim(GcTriggerSnapshot::capture(GcTriggerKind::OldGenBytes))
+                .emit_after_current();
             super::record_safepoint_drain(super::SafepointDrainKind::OldReclaim);
             return true;
         }
@@ -469,7 +468,7 @@ pub(crate) fn test_sabotage_release_kind(on: bool) {
 #[cfg(test)]
 pub(crate) fn test_compiled_allocation_slow_path() {
     compiled_allocation_point();
-    super::gc_check_trigger_evaluate_from();
+    super::gc_check_trigger_evaluate_from(crate::pheap::scan::from_entry);
 }
 
 /// Fixtures: is work owed to the precise safepoint on this thread?
@@ -490,7 +489,7 @@ pub(crate) fn test_owe_full_to_safepoint() {
 /// the way).
 #[cfg(test)]
 pub(crate) fn test_allocation_slow_path() {
-    super::gc_check_trigger_evaluate_from();
+    super::gc_check_trigger_evaluate_from(crate::pheap::scan::from_entry);
 }
 
 /// Scan targets (`pheap::scan::any_point()`: the scan reads every frame whole
@@ -725,7 +724,7 @@ pub(crate) fn evaluate_at_external_birth() {
     if SCAN_SERVICE_SABOTAGED.with(Cell::get) {
         return;
     }
-    super::gc_check_trigger_evaluate_from();
+    super::gc_check_trigger_evaluate_from(crate::pheap::scan::from_entry);
 }
 
 /// The poll of a runtime loop that allocates without returning to compiled

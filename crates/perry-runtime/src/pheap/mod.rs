@@ -19,6 +19,7 @@ mod alloc;
 #[cfg(feature = "pheap-audit")]
 pub mod audit;
 mod classes;
+pub mod cmark;
 mod large;
 pub(crate) mod os;
 mod page;
@@ -27,6 +28,7 @@ mod poison;
 mod region;
 mod remset;
 pub mod scan;
+pub mod sweep;
 #[cfg(test)]
 mod tests;
 mod verify;
@@ -47,9 +49,9 @@ pub use pass::{for_each_pinned_candidate, note_pinned};
 /// Bytes of one region (one slot of the reservation).
 pub const REGION_BYTES: usize = region::REGION;
 pub use pass::{
-    EdgeFacts, Marked, Place, Start, begin_full, begin_young, collect_full, collect_full_before,
-    collect_young, died, finish_full, finish_young, for_each_dead_finalizable, place_of,
-    place_of_in, set_mark, test_mark,
+    EdgeFacts, Marked, Place, Start, begin_full, begin_young, collect_end, collect_full,
+    collect_full_before, collect_young, died, finish_full, finish_young, for_each_dead_finalizable,
+    place_of, place_of_in, set_mark, test_mark,
 };
 pub(crate) use remset::listed_parents;
 pub use remset::{
@@ -127,7 +129,7 @@ struct Heap {
     /// No page below this address is free.
     pool_hint: usize,
     /// By `n`: no run of `n` free pages started below this address at the last
-    /// search for a run ([`Heap::take_run`]; empty before the first one).
+    /// search for a run ([`Heap::take_run`]); as long as the longest run asked for.
     run_starts: Vec<usize>,
     /// The lowest region in which pages became free since that search.
     freed_from: usize,
@@ -191,6 +193,9 @@ struct Heap {
     /// `PHEAP_SABOTAGE=runstart`: the search for a run does not go back to the
     /// pages freed since the last one (`PHEAP_VERIFY` must report it).
     sabotage_runstart: bool,
+    /// `PHEAP_SABOTAGE=sweepcursor`: the sweep takes the cursor of a page with cells of
+    /// the open window back to its start (`PHEAP_VERIFY` must report it).
+    sabotage_sweepcursor: bool,
     /// `PHEAP_SABOTAGE=freefirst`: births take free pages first, whatever the pool holds
     /// (the control of R-GAPS-NEED, [`Heap::order_pages`]).
     sabotage_freefirst: bool,
@@ -210,6 +215,8 @@ struct Heap {
     stay_new: [Option<f64>; 2],
     stay_again: [Option<f64>; 2],
     window_at_full: usize,
+    /// Bytes of the resident free pages when the open window began ([`due_window_bound`]).
+    free_at_window: usize,
     /// `PHEAP_SABOTAGE` words of R-ONE-TRACE: `stay` (every young byte is expected to stay),
     /// `fullread` (a full collection records no reading), `heldbound` (the young window is not
     /// bounded by the data held), `committed` (the committed-bytes trigger stays on).
@@ -233,6 +240,21 @@ struct Heap {
     stress_runs: u64,
     stress_runs_since: u64,
     zombies: Vec<usize>,
+    /// This collection ends a marking cycle: a cell is reached when the
+    /// marker's row says so ([`Page::reached`]).
+    judge: bool,
+    /// Bases of the regions with unswept pages, and of those left with only
+    /// pages whose dead cells owe a finalize hook (`sweep.rs`).
+    sweep_plain: Vec<usize>,
+    /// The name table still holds names of dead cells ([`sweep::names`]).
+    names_unjudged: bool,
+    sweep_hooks: Vec<usize>,
+    /// External and large bytes born since the last step that could pay for them
+    /// ([`sweep::pay`]), and the bytes the sweep gave back in that step.
+    sweep_owed: usize,
+    /// Pages swept per page born ([`sweep::finish_end`]).
+    sweep_rate: usize,
+    sweep_given: usize,
     /// Quarantined memory in the order it was freed, `(first page, pages, large)`,
     /// and how many pages of it are kept (`poison::release_oldest`).
     quarantined: std::collections::VecDeque<(usize, usize, bool)>,
@@ -241,6 +263,8 @@ struct Heap {
     poison_stats: [u64; 7],
     /// Bytes `PHEAP_POISON` made inaccessible (whole OS pages).
     poison_protected: u64,
+    /// The full marker (`cmark`).
+    cm: cmark::Cm,
 }
 
 /// What a young collection measured (the readings
@@ -402,11 +426,9 @@ pub fn young_window_bytes() -> Option<usize> {
                 return Some(window);
             }
             let ceiling = crate::gc::gc_trigger_absolute_ceiling_bytes();
-            Some(
-                window
-                    .min(held_bound_bytes(held, ceiling))
-                    .max(region::REGION),
-            )
+            let bound = held_bound_bytes(held, ceiling);
+            let bound = due_window_bound(h).map_or(bound, |free| free.min(bound));
+            Some(window.min(bound).max(region::REGION))
         }
         YoungRule::Inherited => None,
         YoungRule::Regions(n) => Some(n * region::REGION),
@@ -419,6 +441,26 @@ pub fn young_window_bytes() -> Option<usize> {
 /// also what a wrong [`trace3_window_bytes`] guess can cost: one such window of garbage.
 pub fn held_bound_bytes(held: usize, ceiling: usize) -> usize {
     held.max(ceiling.saturating_sub(held))
+}
+
+/// R-DUE-WINDOW: the free memory the heap held when this window began, where the survivors
+/// of the last collection alone make the next one a full. A window is sized by the young
+/// collection at its end; that full comes whatever the window holds, and until it runs
+/// what died old is held beside it. So such a window takes no new memory.
+/// With the marker only: without it the rule was measured to save no memory in any
+/// program, and the server paid 0.6 % for it.
+fn due_window_bound(h: &Heap) -> Option<usize> {
+    let survivors = h.outcome.new_live_bytes;
+    // In an open cycle the full is under way, and ends by its own pace.
+    if !h.cm.on
+        || survivors == 0
+        || h.cm.phase != cmark::Phase::Idle
+        || cmark::sabotaged2(cmark::S2_DUEHELD)
+    {
+        return None;
+    }
+    let again = survivors as f64 * smaller_reading(h.stay_again).unwrap_or(1.0);
+    crate::gc::survivors_alone_make_full_due(again as usize).then_some(h.free_at_window)
 }
 
 /// Does this heap's own rule size the young window and leave no part to the
@@ -579,6 +621,7 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     sabotage_freerow: false,
     sabotage_unsampled: false,
     sabotage_runstart: false,
+    sabotage_sweepcursor: false,
     sabotage_freefirst: false,
     sabotage_edge: false,
     madvise_calls: 0,
@@ -592,6 +635,7 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     stay_new: [None; 2],
     stay_again: [None; 2],
     window_at_full: 0,
+    free_at_window: 0,
     sabotage_stay: false,
     sabotage_fullread: false,
     sabotage_heldbound: false,
@@ -603,11 +647,19 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     stress_runs: 0,
     stress_runs_since: 0,
     zombies: Vec::new(),
+    judge: false,
+    sweep_plain: Vec::new(),
+    names_unjudged: false,
+    sweep_hooks: Vec::new(),
+    sweep_owed: 0,
+    sweep_rate: 1,
+    sweep_given: 0,
     quarantined: std::collections::VecDeque::new(),
     quarantined_pages: 0,
     quarantine_limit: poison::QUARANTINE_PAGES,
     poison_stats: [0; 7],
     poison_protected: 0,
+    cm: cmark::Cm::NEW,
 }));
 
 /// This thread's heap. Callers keep the borrow short: never across a callback.
@@ -651,7 +703,10 @@ fn state(id: usize) -> *mut ClassState {
 
 /// The bump state generated code uses for `class`, for tests that place births
 /// the way it does.
-#[cfg(all(test, perry_gc_instruments))]
+#[cfg(all(
+    test,
+    any(perry_gc_instruments, all(target_arch = "x86_64", target_os = "linux"))
+))]
 pub(crate) fn class_state(class: u8) -> *mut ClassState {
     state(class as usize)
 }
@@ -665,6 +720,7 @@ impl Heap {
     fn read_env(&mut self) {
         if !self.env_read {
             self.env_read = true;
+            self.cm.read_env();
             self.verify |= crate::gc::env_flag_enabled("PHEAP_VERIFY");
             let sabotage = scan::sabotage_words();
             self.sabotage_births |= sabotage.contains(&"births");
@@ -677,6 +733,7 @@ impl Heap {
             self.sabotage_freerow |= sabotage.contains(&"freerow");
             self.sabotage_unsampled |= sabotage.contains(&"unsampled");
             self.sabotage_runstart |= sabotage.contains(&"runstart");
+            self.sabotage_sweepcursor |= sabotage.contains(&"sweepcursor");
             self.sabotage_freefirst |= sabotage.contains(&"freefirst");
             self.sabotage_stay |= sabotage.contains(&"stay");
             self.sabotage_fullread |= sabotage.contains(&"fullread");
@@ -1097,7 +1154,9 @@ fn walk_cells<const FINALIZE: bool>(f: &mut dyn FnMut(Cell)) {
         let r = Region(s.base);
         if s.n > 1 {
             let state = unsafe { *run_state(s.base + PAGE) };
-            if state & poison::L_ZOMBIE == 0 && (!FINALIZE || state & L_FINALIZE != 0) {
+            let swept_out = r.test(region::UNSWEPT, 1) && large::dead_unswept(state);
+            let asked = !FINALIZE || state & L_FINALIZE != 0;
+            if state & poison::L_ZOMBIE == 0 && !swept_out && asked {
                 f(large_cell(s.base + PAGE));
             }
             continue;
@@ -1115,6 +1174,10 @@ fn walk_cells<const FINALIZE: bool>(f: &mut dyn FnMut(Cell)) {
                     let g = pg.geom();
                     for w in 0..g.bw as usize {
                         let mut bits = unsafe { *pg.mark(w) | *pg.age(w) | *pg.born(w) };
+                        // Of an unswept page's old cells the marker's row names the live ones.
+                        if r.test(region::UNSWEPT, p) {
+                            bits &= pg.live_at_end(w);
+                        }
                         while bits != 0 {
                             let i = w * 64 + bits.trailing_zeros() as usize;
                             bits &= bits - 1;
@@ -1131,7 +1194,9 @@ fn walk_cells<const FINALIZE: bool>(f: &mut dyn FnMut(Cell)) {
                 }
                 K_LHEAD => {
                     let run = r.page_addr(p);
-                    if !FINALIZE || unsafe { *run_state(run) } & L_FINALIZE != 0 {
+                    let st = unsafe { *run_state(run) };
+                    let dead = r.test(region::UNSWEPT, p) && large::dead_unswept(st);
+                    if !dead && (!FINALIZE || st & L_FINALIZE != 0) {
                         f(large_cell(run));
                     }
                     p += run_pages(run) - 1;
@@ -1490,6 +1555,12 @@ pub fn thread_exit() {
     h.quarantined_pages = 0;
     h.remset = Vec::new();
     h.mode = Mode::Idle;
+    h.judge = false;
+    (h.sweep_plain, h.sweep_hooks) = (Vec::new(), Vec::new());
+    if std::mem::take(&mut h.names_unjudged) {
+        crate::string::forget_name_judging();
+    }
+    cmark::thread_exit(h);
     h.pool_hint = 0;
     (h.run_starts, h.freed_from) = (Vec::new(), 0);
     h.gaps_first = false;

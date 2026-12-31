@@ -97,7 +97,7 @@
   "crates/perry-runtime/src/gc/idle_reclaim.rs::COMPLETIONS": {
     "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. This private reducer counter is asserted by no test; the hits read the thread_local Cell named COMPLETIONS of fs/stream/write_file_input/deferred/relocation_tests.rs. Re-audited 2026-12-09 against 777244c494..9869880e02: work_capped returns the time left in the window and a PARK_OWED_STARTS counter with a park-owed start path is added; COMPLETIONS is untouched, still a private reducer counter no test asserts. Re-audited for the page heap: the idle compaction call is gone and a full-only path calls the same note functions; still asserted by no test.",
     "source_sha256": {
-      "crates/perry-runtime/src/gc/idle_reclaim.rs": "845455c52e7417fdd06ee81ba379722868dd12ac59aba514ed76566247b441f4"
+      "crates/perry-runtime/src/gc/idle_reclaim.rs": "fd367d1548a27b2d5f7fd286a48041a9d24ab485f5361b0f4db21abad33affb5"
     }
   },
   "crates/perry-runtime/src/turnloop_net/census.rs::COMPLETIONS": {
@@ -256,7 +256,7 @@
   "crates/perry-runtime/src/gc/idle_reclaim.rs::EPOCH": {
     "claim": "Reviewed 2026-12-02: a lexical name collision, not a reader. This EPOCH is a fn-local OnceLock<Instant> clock origin, set once and only read; the asserted EPOCH is the thread_local! Cell<u64> in gc/external.rs (c9a964acf6), a different static. Re-audited 2026-12-09 against 777244c494..9869880e02: work_capped returns the time left in the window and a PARK_OWED_STARTS counter with a park-owed start path is added; EPOCH is untouched, still the fn-local OnceLock<Instant> clock origin. Re-audited for the page heap: the idle compaction call is gone and a full-only path is added; EPOCH is untouched.",
     "source_sha256": {
-      "crates/perry-runtime/src/gc/idle_reclaim.rs": "845455c52e7417fdd06ee81ba379722868dd12ac59aba514ed76566247b441f4"
+      "crates/perry-runtime/src/gc/idle_reclaim.rs": "fd367d1548a27b2d5f7fd286a48041a9d24ab485f5361b0f4db21abad33affb5"
     }
   },
   "crates/perry-runtime/src/gc/instruments.rs::EPOCH": {
@@ -363,7 +363,7 @@
   "crates/perry-runtime/src/pheap/mod.rs::OFF": {
     "claim": "A lexical name collision, not a reader: a fn-local OnceLock of the PHEAP_NO_YOUNG switch; the hits are the word OFF in assertion messages. Re-audited for the page heap: OFF is still the fn-local switch.",
     "source_sha256": {
-      "crates/perry-runtime/src/pheap/mod.rs": "3f3c634d5919c9ccb3e99d6670608f2a50aea8c30fa5075f539fe4d2c611bec4"
+      "crates/perry-runtime/src/pheap/mod.rs": "22490150e7f84a21316245f1d1720de5681b30fcfe98a500cbada925e2401c29"
     }
   },
   "crates/perry-runtime/src/gc/tests/scan_service.rs::DROPS": {

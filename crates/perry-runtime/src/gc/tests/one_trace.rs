@@ -117,3 +117,29 @@ fn the_watermark_and_the_ladder_agree_on_the_bounded_window() {
     );
     crate::pheap::test_set_young_bytes(0);
 }
+
+/// R-ROOM-BAND: a cycle that starts inside the band of the baseline is measured in it,
+/// whatever garbage is held beside the baseline; one that starts past it in what it holds.
+#[test]
+fn a_cycle_is_measured_in_the_band_it_was_started_by() {
+    use crate::pheap::cmark::{S2_BANDOFALL, sabotage2_in_tests};
+    let _isolation = GcTestIsolationGuard::new();
+    let _pacing = force_moving_gc_pacing();
+    test_rule_on();
+    let baseline = 512 << 20;
+    GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(baseline));
+    let external = policy::external_side_old_reclaim_pressure_bytes();
+    let band = gc_old_reclaim_growth_band_bytes(baseline);
+    test_set_bytes(baseline + band - 1 - external, 0);
+    assert_eq!(policy::cmark_band(), band, "inside the band");
+    sabotage2_in_tests(S2_BANDOFALL);
+    assert!(policy::cmark_band() > band, "the sabotage word");
+    sabotage2_in_tests(0);
+    test_set_bytes(baseline + band - external, 0);
+    assert_eq!(
+        policy::cmark_band(),
+        gc_old_reclaim_growth_band_bytes(baseline + band),
+        "past it"
+    );
+    test_set_bytes(0, 0);
+}

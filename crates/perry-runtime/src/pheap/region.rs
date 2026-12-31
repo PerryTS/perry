@@ -41,6 +41,11 @@ const OFF_COUNTS: usize = 1800;
 /// Pages that carry a pin note (`page::F_PINNED`, `large::L_PINNED` on a
 /// run's first page): the row `pass::for_each_pinned_candidate` reads.
 pub const PINNED: usize = 1816;
+/// The page (a run: its first page) was in use when a marking cycle ended and
+/// was not swept since: its `mark` row still holds the old cells that died,
+/// `fmark` holds the live ones (`sweep.rs`).
+pub const UNSWEPT: usize = PINNED + PAGES / 8;
+const _: () = assert!(UNSWEPT + PAGES / 8 <= PAGE);
 const _: () = assert!(PINNED == OFF_COUNTS + 16 && PINNED + PAGES / 8 <= PAGE);
 pub const C_FREE: usize = 0;
 pub const C_SMALL: usize = 1;
@@ -94,6 +99,11 @@ impl Region {
     #[inline]
     pub fn kind(self, p: usize) -> u8 {
         unsafe { *((self.0 + OFF_KIND + p) as *const u8) }
+    }
+    /// The kind byte of page `p`, for the full marker's atomic read.
+    #[inline]
+    pub fn kind_ptr(self, p: usize) -> *mut u8 {
+        (self.0 + OFF_KIND + p) as *mut u8
     }
     #[inline]
     pub fn set_kind(self, p: usize, k: u8) {
@@ -321,6 +331,11 @@ impl Heap {
         if self.freed_from != usize::MAX {
             self.lower_run_starts();
         }
+        // As long as the longest run asked for: a sweep between two births frees pages
+        // each time, and lowers every bound there is.
+        if self.run_starts.len() <= n {
+            self.run_starts.resize(n + 1, 0);
+        }
         let start = self.run_starts[1..=n].iter().fold(0, |a, s| a.max(*s));
         start.max(self.pool_hint)
     }
@@ -328,7 +343,6 @@ impl Heap {
     /// The pages freed since the last search may start a run of any length.
     #[inline(never)]
     fn lower_run_starts(&mut self) {
-        self.run_starts.resize(PAGES, 0);
         if !self.sabotage_runstart {
             for s in &mut self.run_starts {
                 *s = (*s).min(self.freed_from);
@@ -466,6 +480,7 @@ impl Heap {
     fn claim_run(r: Region, p: usize, n: usize) -> usize {
         r.set_free(p, n, false);
         r.set_kind(p, K_LHEAD);
+        r.clear(UNSWEPT, p);
         for q in p + 1..p + n {
             r.set_kind(q, K_LTAIL);
             r.set_head(q, p);
@@ -483,8 +498,8 @@ impl Heap {
     /// 511 pages) a mapping of its own.
     ///
     /// The search starts where the last one for `n` pages ended, unless pages
-    /// were freed below that since. Only a collection frees pages, so between
-    /// two collections all births of one length pass over the heap once.
+    /// were freed below that since (a collection, or a sweep that births pay for), so
+    /// between two of those all births of one length pass over the heap once.
     pub fn take_run(&mut self, n: usize) -> usize {
         if n > PAGES - 1 {
             let k = (n + 1).div_ceil(PAGES);
@@ -551,6 +566,7 @@ impl Heap {
         let r = Region(s.base);
         let p = Region::page_index(run);
         r.clear(PINNED, p);
+        r.clear(FINALIZE, p);
         for q in p..p + n {
             r.set_kind(q, K_FREE);
         }
@@ -596,6 +612,17 @@ impl Heap {
                 self.madvise_bytes += returned as u64;
             }
             below += free;
+        }
+    }
+
+    /// Unmap one region if no page of it is in use.
+    pub fn release_region(&mut self, base: usize) {
+        let i = self.regions.partition_point(|x| x.base < base);
+        let s = self.regions[i];
+        if s.n == 1 && Region(base).free() == PAGES - 1 && !self.poison {
+            self.regions.remove(i);
+            self.committed -= REGION;
+            unmap(base, 1);
         }
     }
 

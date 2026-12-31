@@ -105,6 +105,7 @@ pub(crate) fn gc_note_external_side_alloc(bytes: usize) {
     }
     super::allocation_pacing::note_allocation(bytes, bytes >= 16 * 1024);
     GC_EXTERNAL_SIDE_LIVE_BYTES.with(|c| c.set(c.get().saturating_add(bytes)));
+    crate::pheap::cmark::external_born(bytes);
     let due = GC_EXTERNAL_SIDE_ALLOC_PENDING.with(|c| {
         let now = c.get().saturating_add(bytes);
         if now >= GC_EXTERNAL_SIDE_ALLOC_STEP {

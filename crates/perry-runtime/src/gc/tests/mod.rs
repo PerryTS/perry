@@ -25,6 +25,14 @@ pub(super) mod canonical_keys_minor_prune;
 mod census;
 mod cjs_main_module;
 mod classifier_membership;
+mod cmark_end;
+mod cmark_handle_ids;
+mod cmark_malloc_cells;
+mod cmark_requests;
+mod cmark_weak_reads;
+mod cmark_words;
+#[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+mod compiled_entry;
 mod concat_site;
 mod conservative_resolve;
 mod contract;

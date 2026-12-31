@@ -265,19 +265,6 @@ fn names_minted_while_marking_are_found_during_and_after_the_cycle() {
     });
 }
 
-#[test]
-#[ignore = "needs the concurrent marker: a cycle closed early at thread exit"]
-fn an_aborted_mark_gives_the_index_back() {
-    on_fresh_agent(|| unsafe {
-        let name = b"zzab";
-        let (mut window, names) = Window::open(|| atom(name));
-        assert!(short_indexed(name).is_null());
-        window.state = None;
-        assert!(!satb_marking());
-        assert_eq!(short_indexed(name) as usize, names[0]);
-    });
-}
-
 /// The index is the agent's: another thread's mark does not hide it.
 #[test]
 fn another_agents_mark_leaves_this_index_answering() {

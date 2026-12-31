@@ -365,21 +365,3 @@ fn an_event_target_born_by_realm_setup_after_the_roots_were_traced_keeps_its_pro
         false
     ));
 }
-
-#[test]
-#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: pheap sabotage_nobornmark_is_caught_by_an_old_birth and _by_a_promotion"]
-fn with_the_birth_colour_and_log_sabotaged_a_post_remark_lazy_birth_is_lost() {
-    assert!(
-        !lazy_birth_during_full(Id::Map, When::AfterRemark, true),
-        "with no black birth and no log nothing keeps a prototype born after the last root observation"
-    );
-}
-
-#[test]
-#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: pheap sabotage_nobornmark_is_caught_by_an_old_birth and _by_a_promotion"]
-fn with_the_birth_colour_and_log_sabotaged_a_post_remark_int32_array_birth_is_lost() {
-    assert!(
-        !lazy_birth_during_full(Id::Int32Array, When::AfterRemark, true),
-        "with no black birth and no log nothing keeps a kind prototype born after the last root observation"
-    );
-}

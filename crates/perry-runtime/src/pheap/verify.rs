@@ -2,7 +2,8 @@
 //!
 //! (a) every reference reached from the roots and the remembered parents
 //!     names the start of an allocated cell;
-//! (b) no allocation state's free run holds a cell with a mark or age bit;
+//! (b) no allocation state's free run holds a cell, be it old, a survivor or born in
+//!     the open window, and no listed page has a cell of that window past its cursor;
 //! (c) after a collection, a cell with an age bit has `GC_FLAG_TENURED`
 //!     exactly when it is old;
 //! (d) every old cell that holds a reference to a young cell is remembered
@@ -178,9 +179,9 @@ fn states_and_lists(h: &Heap) {
         );
         let (s, e) = ((st.offset - hb) / bytes, (st.limit - hb) / bytes);
         for i in s..e {
-            let (m, a, _) = pg.bits(i);
+            let (m, a, b) = pg.bits(i);
             check!(
-                !m && !a,
+                !m && !a && !b,
                 "(b) state {id}: free run holds live cell {:#x}",
                 pg.slot_addr(i)
             );
@@ -204,6 +205,12 @@ fn states_and_lists(h: &Heap) {
             check!(
                 matches!(h.locate(a), Some(Loc::Small(pg)) if pg.0 == a && pg.state_id() == id && pg.flags() & F_QUEUED != 0),
                 "(e) partial list {id}: stale page {a:#x}"
+            );
+            let pg = Page(a);
+            check!(
+                (pg.scan()..pg.nslots()).all(|i| !pg.bits(i).2),
+                "(b) partial page {a:#x}: a cell of the open window lies past the cursor {}",
+                pg.scan()
             );
         }
     }

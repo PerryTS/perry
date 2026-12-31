@@ -12,7 +12,7 @@
 
 use super::alloc::retire_all;
 use super::classes::PAGE;
-use super::large::{L_AGE, L_FINALIZE, L_MARK, L_PINNED, LARGE_HDR, run_pages, run_state};
+use super::large::{L_AGE, L_FINALIZE, L_FMARK, L_MARK, L_PINNED, LARGE_HDR, run_pages, run_state};
 use super::page::{F_BIRTHS, F_PINNED, F_QUEUED, Page};
 use super::region::{FINALIZE, K_LHEAD, K_SMALL, PAGES, PINNED, REGION, Region, SURVIVOR, TOUCHED};
 use super::verify::{When, verify};
@@ -20,6 +20,7 @@ use super::{
     GC_FLAG_TENURED, Heap, Host, Kind, Mode, contains, flags_of, for_each_remembered, heap,
     is_cell_start, remset, remset_keep, state,
 };
+use std::sync::atomic::Ordering::Relaxed;
 
 /// Result of [`set_mark`].
 #[derive(Clone, Copy)]
@@ -31,6 +32,13 @@ pub struct Marked {
     pub aged: bool,
 }
 
+/// The end of a marking cycle meets a young cell: live, and not scanned
+/// (R-END-OLD-ONLY, `cmark::begin_end`).
+const YOUNG_AT_END: Marked = Marked {
+    was_set: true,
+    aged: false,
+};
+
 /// [`set_mark`] for a large run.
 #[inline]
 fn mark_large(run: usize, header: *mut u8) -> Marked {
@@ -38,7 +46,11 @@ fn mark_large(run: usize, header: *mut u8) -> Marked {
     unsafe {
         let sp = run_state(run);
         let s = *sp;
-        let (was_set, aged) = (s & L_MARK != 0, s & L_AGE != 0);
+        let lmark = h.lmark();
+        if h.judge && s & L_MARK == 0 {
+            return YOUNG_AT_END;
+        }
+        let (was_set, aged) = (s & lmark != 0, s & L_AGE != 0);
         if !was_set {
             if aged && h.sabotage_edge && h.mode == Mode::Young {
                 return Marked {
@@ -46,13 +58,22 @@ fn mark_large(run: usize, header: *mut u8) -> Marked {
                     aged,
                 };
             }
-            *sp = s | L_MARK;
+            *sp = s | lmark;
+            if h.judge {
+                h.cm.live_bytes += run_pages(run) * PAGE;
+                h.cm.live_large += super::large_share(run_pages(run));
+                h.cm.end_cells += 1;
+            }
             if aged || h.mode == Mode::Full {
                 *flags_of(header) |= GC_FLAG_TENURED;
+                if h.cm.checking {
+                    super::cmark::reached(h, header as usize);
+                }
             }
             if aged && h.mode == Mode::Young {
                 h.old_bytes += run_pages(run) * PAGE;
                 h.outcome.promoted_cells += 1;
+                super::cmark::born_large(h, run);
                 h.outcome.large_promoted_bytes += run_pages(run) * PAGE;
             }
         }
@@ -66,7 +87,11 @@ fn mark_small(pg: Page, i: usize, header: *mut u8) -> Marked {
     let h = heap();
     unsafe {
         let (w, b) = (i >> 6, 1u64 << (i & 63));
-        let m = *pg.mark(w);
+        let judge = h.judge;
+        if judge && *pg.mark(w) & *pg.age(w) & b == 0 {
+            return YOUNG_AT_END;
+        }
+        let m = *pg.reached(w, judge);
         let (was_set, aged) = (m & b != 0, *pg.age(w) & b != 0);
         if !was_set {
             if aged && h.sabotage_edge && h.mode == Mode::Young {
@@ -75,13 +100,23 @@ fn mark_small(pg: Page, i: usize, header: *mut u8) -> Marked {
                     aged,
                 };
             }
-            *pg.mark(w) = m | b;
+            *pg.reached(w, judge) = m | b;
+            if judge {
+                h.cm.live_bytes += pg.cell_words() * 8;
+                h.cm.end_cells += 1;
+            }
             if aged || h.mode == Mode::Full {
                 *flags_of(header) |= GC_FLAG_TENURED;
+                if h.cm.checking {
+                    super::cmark::reached(h, header as usize);
+                }
             }
             if aged && h.mode == Mode::Young {
                 h.old_bytes += pg.cell_words() * 8;
                 h.outcome.promoted_cells += 1;
+                if !h.cm.keeps {
+                    super::cmark::born_small(h, pg, i);
+                }
             }
         }
         Marked { was_set, aged }
@@ -112,16 +147,68 @@ pub struct EdgeFacts {
     heap: *mut Heap,
     /// [`super::collection_off`].
     pub collection_off: bool,
+    /// cmark, the start rule: this young collection starts a full cycle.
+    pub cm_start: bool,
+    /// cmark, check mode: the exact trace records the cell it scans.
+    pub cm_check: bool,
+    /// cmark: a young collection inside a marking cycle ([`super::cmark::young_scanned`]).
+    pub cm_young: bool,
+    /// cmark: this collection ends a marking cycle ([`Page::reached`]).
+    pub judge: bool,
 }
 
 impl EdgeFacts {
+    #[inline(always)]
+    pub fn cm_parent(&self, header: usize) {
+        if self.cm_check {
+            super::cmark::ctx_parent(self.heap, header);
+        }
+        if self.cm_young && header != 0 {
+            super::cmark::young_scanned(self.heap, header);
+        }
+    }
     #[inline(always)]
     pub fn read() -> Self {
         Self {
             probe: crate::arena::PagedProbe::read(),
             heap: heap(),
             collection_off: super::collection_off(),
+            cm_start: heap().cm.starting,
+            judge: heap().judge,
+            cm_check: super::cmark::wants_parent(heap()),
+            cm_young: super::cmark::BUILT
+                && heap().cm.live
+                && (heap().mode == Mode::Young || heap().judge),
         }
+    }
+
+    /// The marker is given the shape row of `header`, a cell that will not be
+    /// scanned (`gc::mark::leaf_objects`).
+    #[cold]
+    pub unsafe fn give_row(&self, header: usize) {
+        super::cmark::follow_row(&mut (*self.heap).cm, header);
+    }
+
+    /// The start rule for a slot (`cmark::start_edge`): an old cell, at the place the
+    /// edge step looked up. Most have been given already or are given here once.
+    #[inline(always)]
+    pub fn start_old(&self, start: Start, header: usize) {
+        let given = match start {
+            Start::Small { pg, slot, .. } => {
+                pg.fmark(slot >> 6).load(Relaxed) & (1u64 << (slot & 63)) != 0
+            }
+            Start::Large(run) => unsafe { *run_state(run) & L_FMARK != 0 },
+        };
+        if !given {
+            super::cmark::start_slot(start, header);
+        }
+    }
+
+    /// Does this young collection start a marking cycle or run inside one? The
+    /// cells it scans then owe the marker what `cmark::young_scanned` hands over.
+    #[inline(always)]
+    pub fn marker_open(&self) -> bool {
+        self.cm_young || self.cm_start
     }
 
     /// Is a full collection running?
@@ -182,7 +269,7 @@ impl Start {
     pub fn marked(self) -> bool {
         match self {
             Start::Small { marked, .. } => marked,
-            Start::Large(run) => unsafe { *run_state(run) & L_MARK != 0 },
+            Start::Large(run) => large_marked(run),
         }
     }
 
@@ -206,13 +293,23 @@ impl Start {
                                 aged,
                             };
                         }
-                        *pg.mark(slot >> 6) |= 1u64 << (slot & 63);
+                        *pg.reached(slot >> 6, facts.judge) |= 1u64 << (slot & 63);
+                        if facts.judge {
+                            (*h).cm.live_bytes += pg.cell_words() * 8;
+                            (*h).cm.end_cells += 1;
+                        }
                         if aged || (*h).mode == Mode::Full {
                             *flags_of(header) |= GC_FLAG_TENURED;
+                            if (*h).cm.checking {
+                                super::cmark::reached(&mut *h, header as usize);
+                            }
                         }
                         if aged && (*h).mode == Mode::Young {
                             (*h).old_bytes += pg.cell_words() * 8;
                             (*h).outcome.promoted_cells += 1;
+                            if !(*h).cm.keeps {
+                                super::cmark::born_small(&mut *h, pg, slot);
+                            }
                         }
                     }
                 }
@@ -288,6 +385,9 @@ pub fn place_of_in(facts: &EdgeFacts, header: usize) -> Place {
                 let row = (pg.0 + 8 + 8 * w) as *const u64;
                 (*row, *row.add(bw), *row.add(2 * bw))
             };
+            let reached = if facts.judge { pg.live_at_end(w) } else { mark };
+            // At the end of a cycle a survivor stays the survivor it is.
+            let age_now = if facts.judge { mark & age } else { age };
             if (mark | age | born) & b == 0 {
                 // Without a bit only a cell of the open run is allocated.
                 let st = state(pg.state_id());
@@ -301,12 +401,23 @@ pub fn place_of_in(facts: &EdgeFacts, header: usize) -> Place {
             Place::Cell(Start::Small {
                 pg,
                 slot: i,
-                marked: mark & b != 0,
-                aged: age & b != 0,
+                marked: reached & b != 0,
+                aged: age_now & b != 0,
             })
         }
         K_LHEAD => large_place(header & !(PAGE - 1), header),
         _ => Place::NoCell,
+    }
+}
+
+/// Is this large run marked? At the end of a marking cycle a young one is.
+#[inline(always)]
+fn large_marked(run: usize) -> bool {
+    let s = unsafe { *run_state(run) };
+    if heap().judge {
+        s & L_FMARK != 0 || s & L_MARK == 0
+    } else {
+        s & L_MARK != 0
     }
 }
 
@@ -316,11 +427,17 @@ pub fn test_mark(header: *mut u8) -> bool {
     let a = header as usize;
     unsafe {
         if a & (PAGE - 1) == LARGE_HDR {
-            return *run_state(a - LARGE_HDR) & L_MARK != 0;
+            return large_marked(a - LARGE_HDR);
         }
         let pg = Page::of(a);
         let i = pg.slot_of(a);
-        *pg.mark(i >> 6) & (1u64 << (i & 63)) != 0
+        let w = i >> 6;
+        let row = if heap().judge {
+            pg.live_at_end(w)
+        } else {
+            *pg.mark(w)
+        };
+        row & (1u64 << (i & 63)) != 0
     }
 }
 
@@ -328,6 +445,19 @@ pub fn test_mark(header: *mut u8) -> bool {
 #[inline]
 pub fn died(header: *mut u8) -> bool {
     !test_mark(header)
+}
+
+/// Old between collections, and at the end of a marking cycle: marked and aged.
+pub(super) fn is_old(header: *mut u8) -> bool {
+    let a = header as usize;
+    unsafe {
+        if a & (PAGE - 1) == LARGE_HDR {
+            return *run_state(a - LARGE_HDR) & L_MARK != 0;
+        }
+        let pg = Page::of(a);
+        let (mark, age, _) = pg.bits(pg.slot_of(a));
+        mark && age
+    }
 }
 
 #[inline]
@@ -346,11 +476,48 @@ pub(super) fn age_bit(header: *mut u8) -> bool {
 /// The window a collection ends: the bytes handed out since the last one, the
 /// unused tails of the open runs included, which is what the trigger compared.
 /// Closes the open runs.
-fn close_window() -> usize {
+pub(super) fn close_window() -> usize {
     super::note_peak();
     let handed_out = heap().young_bytes;
     retire_all();
     handed_out
+}
+
+/// R-START-KEEPS, for the young collection that starts a marking cycle: every
+/// cell born before it gets the age of a survivor, so each one it reaches is old
+/// after it, as after the full the cycle stands for. The young cells are then
+/// traced once by the cycle, not here and by the next young collection again,
+/// and born marked for the marker, which is left with the cells old before.
+/// Work: the pages the window touched. The runs are closed, so `born` names the
+/// births; it is cut to those that are not old already, for the readings of
+/// [`finish_young`].
+///
+/// R-ROW-MARKS: every young cell gets the marker's bit here, by the word, and
+/// [`finish_young`] takes it back from those that were not reached. All that become
+/// old in between are born marked so, without a step per cell.
+pub(super) fn age_window(h: &mut Heap) {
+    for &run in &h.young_large {
+        unsafe { *run_state(run) |= L_AGE };
+    }
+    for s in h.regions.iter().filter(|s| s.n == 1) {
+        let r = Region(s.base);
+        for rw in 0..PAGES / 64 {
+            let mut visit = unsafe { *r.word(TOUCHED, rw) | *r.word(SURVIVOR, rw) };
+            while visit != 0 {
+                let pg = Page(r.page_addr(rw * 64 + visit.trailing_zeros() as usize));
+                visit &= visit - 1;
+                for w in 0..pg.geom().bw as usize {
+                    unsafe {
+                        *pg.born(w) &= !(*pg.mark(w) & *pg.age(w));
+                        *pg.age(w) |= *pg.born(w);
+                        if h.cm.marks_births() {
+                            pg.fmark(w).fetch_or(*pg.age(w) & !*pg.mark(w), Relaxed);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Start a young collection: close the open runs.
@@ -370,6 +537,9 @@ pub fn begin_young() {
     };
     h.old_at_begin = h.old_bytes;
     h.remset_max = h.remset_max.max(h.remset.len());
+    if h.cm.on {
+        super::cmark::at_begin_young(h);
+    }
     h.mode = Mode::Young;
 }
 
@@ -383,8 +553,10 @@ pub fn begin_full() {
     let window = close_window();
     remset::clear_all();
     let h = heap();
+    assert!(!h.sweeping(), "pheap: a full collection over unswept pages");
     h.read_env();
     h.window_at_full = window;
+    super::cmark::close(h);
     h.mode = Mode::Full;
     for s in h.regions.iter() {
         let r = Region(s.base);
@@ -415,10 +587,17 @@ pub fn begin_full() {
 
 /// A page that stays in use: back to the start for the next refill, and into
 /// its class's list of partial pages if it has a free cell.
-fn keep_page(h: &mut Heap, pg: Page, occupied: usize) {
-    pg.set_scan(0);
+pub(super) fn keep_page(h: &mut Heap, pg: Page, occupied: usize) {
+    keep_page_from(h, pg, occupied, 0);
+}
+
+/// [`keep_page`] with the cursor at `from`: every cell born in the window that is
+/// open lies below it.
+pub(super) fn keep_page_from(h: &mut Heap, pg: Page, occupied: usize, from: usize) {
+    pg.set_scan(from);
+    let room = occupied < pg.nslots() && (from == 0 || pg.next_run(from).is_some());
     // With PHEAP_POISON no page is refilled.
-    if occupied < pg.nslots() && pg.flags() & F_QUEUED == 0 && !h.poison {
+    if room && pg.flags() & F_QUEUED == 0 && !h.poison {
         pg.set_flags(pg.flags() | F_QUEUED);
         h.queues[pg.state_id()].push(pg.0);
     }
@@ -447,6 +626,8 @@ pub fn finish_young() {
         super::poison::check_zombies();
     }
     let (mut new_live_bytes, mut new_live_cells) = (0usize, 0usize);
+    // R-START-KEEPS: the reached births that this collection made old.
+    let (keeps, mut kept) = (h.cm.keeps, Reached::default());
     let (mut pages_passed, mut pages_freed, mut large_new_bytes) = (0usize, 0usize, 0usize);
     for run in std::mem::take(&mut h.young_large) {
         let sp = run_state(run);
@@ -455,9 +636,13 @@ pub fn finish_young() {
             pages_freed += run_pages(run);
             h.free_run(run, run_pages(run));
         } else if s & L_AGE != 0 {
-            unsafe { *sp = (s & (L_FINALIZE | L_PINNED)) | L_MARK | L_AGE };
+            unsafe { *sp = (s & (L_FINALIZE | L_PINNED | super::large::L_FMARK)) | L_MARK | L_AGE };
+            if keeps && s & super::large::L_BORN != 0 {
+                kept.bytes += run_pages(run) * PAGE;
+                kept.cells += 1;
+            }
         } else {
-            unsafe { *sp = (s & (L_FINALIZE | L_PINNED)) | L_AGE };
+            unsafe { *sp = (s & (L_FINALIZE | L_PINNED | super::large::L_FMARK)) | L_AGE };
             h.young_large.push(run);
             new_live_bytes += run_pages(run) * PAGE;
             large_new_bytes += run_pages(run) * PAGE;
@@ -486,9 +671,13 @@ pub fn finish_young() {
                 if h.poison {
                     super::poison::small_page(pg);
                 }
-                let cells_before = new_live_cells;
+                let (cells_before, kept_before) = (new_live_cells, kept.cells);
                 for w in 0..pg.geom().bw as usize {
                     unsafe {
+                        if keeps {
+                            let born = *pg.born(w) & *pg.mark(w) & *pg.age(w);
+                            kept.cells += born.count_ones() as usize;
+                        }
                         if *pg.born(w) != 0 {
                             *pg.born(w) = 0;
                         }
@@ -504,11 +693,15 @@ pub fn finish_young() {
                         if new_mark != m {
                             *pg.mark(w) = new_mark;
                         }
+                        if keeps {
+                            pg.fmark(w).fetch_and(new_mark, Relaxed);
+                        }
                         occupied += new_age.count_ones() as usize;
                         survivors |= new_age & !new_mark;
                     }
                 }
                 new_live_bytes += (new_live_cells - cells_before) * pg.cell_words() * 8;
+                kept.bytes += (kept.cells - kept_before) * pg.cell_words() * 8;
                 if occupied == 0 {
                     if pg.flags() & F_QUEUED != 0 {
                         stale |= 1 << pg.state_id();
@@ -532,10 +725,13 @@ pub fn finish_young() {
     h.outcome.new_live_bytes = new_live_bytes;
     h.outcome.new_live_cells = new_live_cells;
     // R-YOUNG-TRACE: the reading of the window that just ended, and the one before it.
-    h.young_reads = [new_live_cells, h.young_reads[0]];
-    h.note_window_share(h.outcome.allocated_bytes, new_live_bytes);
+    // A collection that keeps its births reads them as a full does: they are in the
+    // window's share, and how many survivors stay again is not to be told from them.
+    h.young_reads = [new_live_cells + kept.cells, h.young_reads[0]];
+    h.note_window_share(h.outcome.allocated_bytes, new_live_bytes + kept.bytes);
     h.outcome.promoted_bytes = h.old_bytes.saturating_sub(h.old_at_begin);
-    if h.outcome.entry_survivor_bytes != 0 {
+    h.cm.promoted = h.cm.promoted.saturating_add(h.outcome.promoted_bytes);
+    if h.outcome.entry_survivor_bytes != 0 && !keeps {
         let again = h.outcome.promoted_bytes as f64 / h.outcome.entry_survivor_bytes as f64;
         h.stay_again = [Some(again.min(1.0)), h.stay_again[0]];
     }
@@ -547,19 +743,24 @@ pub fn finish_young() {
     h.outcome.pages_freed = pages_freed;
     h.outcome.large_new_bytes = large_new_bytes;
     h.pool_taken = 0;
+    if h.cm.young_log {
+        super::cmark::young_log_line(h);
+    }
     crate::gc::trigger_watermark::retire_trigger_watermark(); // old bytes moved (promotions)
     h.youngs += 1;
     h.young_bytes = 0;
+    h.free_at_window = h.resident_free() * PAGE;
     h.mode = Mode::Idle;
     if h.poison {
         super::poison::release_oldest();
     }
+    super::cmark::at_finish_young(h);
 }
 
 impl Heap {
     /// R-ONE-TRACE: `survived` of the `window` bytes handed out since the
     /// previous collection were reached by the one that ends now.
-    fn note_window_share(&mut self, window: usize, survived: usize) {
+    pub(super) fn note_window_share(&mut self, window: usize, survived: usize) {
         if window != 0 {
             let share = survived as f64 / window as f64;
             self.stay_new = [Some(share.min(1.0)), self.stay_new[0]];
@@ -584,7 +785,7 @@ fn keep_large(run: usize, old: &mut usize, new: &mut Reached) -> bool {
     if s & L_MARK == 0 {
         return false;
     }
-    unsafe { *sp = (s & (L_FINALIZE | L_PINNED)) | L_MARK | L_AGE };
+    unsafe { *sp = (s & (L_FINALIZE | L_PINNED | super::large::L_FMARK)) | L_MARK | L_AGE };
     if s & super::large::L_BORN != 0 {
         // Born during this collection (or reached: then it has the flag already).
         let c = (run + LARGE_HDR) as *mut u8;
@@ -808,7 +1009,7 @@ pub fn for_each_pinned_candidate(f: &mut dyn FnMut(*mut u8) -> bool) {
 fn dead_large(run: usize, f: &mut dyn FnMut(*mut u8)) {
     let s = unsafe { *run_state(run) };
     let c = (run + LARGE_HDR) as *mut u64;
-    if s & L_FINALIZE != 0 && s & L_MARK == 0 && unsafe { *c } != 0 {
+    if s & L_FINALIZE != 0 && s & heap().lmark() == 0 && unsafe { *c } != 0 {
         f(c as *mut u8);
         unsafe { *c = 0 };
     }
@@ -818,6 +1019,11 @@ fn dead_large(run: usize, f: &mut dyn FnMut(*mut u8)) {
 /// young collection: of the visited pages and the young large runs), then
 /// zero its header word, so no cell is reported twice.
 pub fn for_each_dead_finalizable(f: &mut dyn FnMut(*mut u8)) {
+    // The end of a marking cycle finds dead old cells only; the sweep meets
+    // them, page by page (`sweep.rs`).
+    if heap().judge {
+        return;
+    }
     let full = heap().mode == Mode::Full;
     let spans = heap().regions.clone();
     if !full {
@@ -843,10 +1049,13 @@ pub fn for_each_dead_finalizable(f: &mut dyn FnMut(*mut u8)) {
             while pages != 0 {
                 let p = rw * 64 + pages.trailing_zeros() as usize;
                 pages &= pages - 1;
+                if r.kind(p) != K_SMALL {
+                    continue; // a large run: below
+                }
                 let pg = Page(r.page_addr(p));
                 for i in 0..pg.nslots() {
                     let c = pg.slot_addr(i) as *mut u64;
-                    if unsafe { *c } != 0 && !pg.bits(i).0 {
+                    if unsafe { *c != 0 && *pg.mark(i >> 6) & (1u64 << (i & 63)) == 0 } {
                         f(c as *mut u8);
                         unsafe { *c = 0 };
                     }
@@ -877,6 +1086,11 @@ pub fn for_each_dead_finalizable(f: &mut dyn FnMut(*mut u8)) {
 /// when it was not marked. True when it is a cell that is still young after
 /// a young collection.
 fn reach(value: usize, work: &mut Vec<usize>) -> bool {
+    reach_from(value, work, false)
+}
+
+/// [`reach`]; `root`: `value` is a root word (cmark, the start rule).
+fn reach_from(value: usize, work: &mut Vec<usize>, root: bool) -> bool {
     if !contains(value) {
         return false;
     }
@@ -887,16 +1101,19 @@ fn reach(value: usize, work: &mut Vec<usize>) -> bool {
     let m = set_mark(value as *mut u8);
     if !m.was_set {
         work.push(value);
+    } else if m.aged && heap().cm.starting {
+        super::cmark::start_edge(value, root);
     }
     !m.aged
 }
 
 /// A whole young collection for a host that leaves the trace to the heap.
 pub fn collect_young(host: &mut dyn Host) {
+    super::sweep::before_young(&mut |c| host.finalize(c));
     begin_young();
     let mut work: Vec<usize> = Vec::new();
     host.roots(Kind::Young, &mut |v| {
-        reach(v, &mut work);
+        reach_from(v, &mut work, true);
     });
     for_each_remembered(&mut |parent, due| {
         due.for_each_range(&mut |lo, hi| {
@@ -929,6 +1146,21 @@ pub fn collect_young(host: &mut dyn Host) {
     }
 }
 
+/// The collection that ends a marking cycle, for a host that leaves the trace
+/// to the heap (`cmark::begin_end`). The sweep is left pending.
+pub fn collect_end(host: &mut dyn Host) {
+    let mut work = super::cmark::begin_end();
+    host.roots(Kind::Full, &mut |v| {
+        reach(v, &mut work);
+    });
+    while let Some(cell) = work.pop() {
+        host.trace(cell as *mut u8, 0, usize::MAX, &mut |_, v| {
+            reach(v, &mut work);
+        });
+    }
+    super::sweep::finish_end();
+}
+
 /// A whole full collection for a host that leaves the trace to the heap.
 /// Every empty region is unmapped.
 pub fn collect_full(host: &mut dyn Host) {
@@ -952,6 +1184,7 @@ pub fn collect_full_before(host: &mut dyn Host, next_limit: Option<usize>) {
     if check {
         verify(When::AfterTrace, Some(host));
     }
+    super::cmark::check_after_trace();
     for_each_dead_finalizable(&mut |c| host.finalize(c));
     finish_full();
     super::release_empty(next_limit);

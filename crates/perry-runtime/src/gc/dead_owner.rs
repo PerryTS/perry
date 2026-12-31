@@ -223,8 +223,9 @@ pub(super) fn prune_dead_owner_side_tables_post_trace(
     }
     let probe = PostTraceProbe::new(full_trace, malloc_swept);
     // The atom table names no young string (atoms are minted old), so only a
-    // full trace can find one of its entries dead.
-    if full_trace {
+    // full trace can find one of its entries dead. The end of a marking cycle
+    // leaves that to the sweep (`pheap::sweep::names`).
+    if full_trace && !crate::pheap::sweep::judging() {
         crate::string::prune_property_atoms(&|addr| {
             probe.owner_is_dead(addr, Some(GC_TYPE_STRING))
         });

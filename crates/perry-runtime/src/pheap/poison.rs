@@ -196,6 +196,33 @@ unsafe fn check_free(c: *mut u64, words: usize, finalize: bool) {
     }
 }
 
+/// A page of an ended marking cycle is about to be swept: overwrite the dead
+/// old cells, check the free slots.
+pub(super) fn swept_page(pg: Page) {
+    let g = pg.geom();
+    let (words, fin) = (g.words as usize, pg.finalize());
+    let kept = (0..g.bw as usize)
+        .any(|w| unsafe { (*pg.mark(w) | *pg.age(w) | *pg.born(w)) & pg.live_at_end(w) != 0 });
+    let (mut freed, mut checked) = (0u64, 0u64);
+    for i in 0..g.nslots as usize {
+        let (m, a, b) = pg.bits(i);
+        let c = pg.slot_addr(i) as *mut u64;
+        if !(m || a || b) {
+            checked += 1;
+            unsafe { check_free(c, words, fin) };
+        } else if pg.live_at_end(i >> 6) & (1u64 << (i & 63)) == 0 {
+            freed += 1;
+            // A page without a kept cell is quarantined whole.
+            if kept || !alone() || !forever() {
+                unsafe { fill(c, words, fin) };
+            }
+        }
+    }
+    let st = &mut heap().poison_stats;
+    st[0] += freed;
+    st[1] += checked;
+}
+
 /// The page pass is about to age `pg` (the trace is over, the bits are those
 /// of the collection's end): overwrite the cells it frees, check the cells
 /// freed before and the reached ones.
