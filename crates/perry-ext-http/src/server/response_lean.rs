@@ -452,17 +452,12 @@ fn implicit_head(
         || !is_true(fields[Field::SendDate as usize])
         || !is_true(fields[Field::ShouldKeepAlive as usize])
         || !(max.is_undefined() || (max.is_number() && max.to_number() == 0.0))
-        || !(status.is_number() || status.is_undefined())
+        || !status.is_number()
     {
         return None;
     }
-    // A response has no `statusCode` of its own until a program sets one: 200
-    // is the prototype's, which the last check below proves unchanged.
-    let status = if status.is_undefined() {
-        200.0
-    } else {
-        status.to_number()
-    };
+    // The last check below proves the prototype's `statusCode` unchanged.
+    let status = status.to_number();
     if !(200.0..1000.0).contains(&status)
         || status.fract() != 0.0
         || status == 204.0
