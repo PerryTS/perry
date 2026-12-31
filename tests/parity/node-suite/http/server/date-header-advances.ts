@@ -16,7 +16,8 @@ let got = "";
 let wake = () => {};
 socket.on("data", (part) => { got += part.toString("latin1"); wake(); });
 
-/** The Date line of one answer on the one connection, and whether it is now. */
+/** The Date line of one answer on the one connection, and whether it is now. Node keeps the text
+ * until a timer runs at the next second, so it may be one second behind. */
 async function ask(path: string) {
   got = "";
   const before = Math.floor(Date.now() / 1000);
@@ -25,7 +26,7 @@ async function ask(path: string) {
   const line = /^date: (.*)$/im.exec(got)?.[1];
   const at = Date.parse(line ?? "") / 1000;
   const valid = line === new Date(at * 1000 || 0).toUTCString();
-  return { line, at, now: valid && at >= before && at <= Math.floor(Date.now() / 1000) };
+  return { line, at, now: valid && at >= before - 1 && at <= Math.floor(Date.now() / 1000) };
 }
 
 const first: Record<string, number> = {};
@@ -35,7 +36,8 @@ for (const path of ["/end", "/head", "/stream"]) {
   console.log(path, now);
 }
 for (const path of ["/own", "/none"]) console.log(path, (await ask(path)).line);
-await new Promise((done) => setTimeout(done, 1100));
+// Two seconds, so that a Date one second behind has moved as well.
+await new Promise((done) => setTimeout(done, 2100));
 for (const path of ["/end", "/head", "/stream"]) {
   const { at, now } = await ask(path);
   console.log(path, now, at > first[path]);
