@@ -142,6 +142,7 @@ pub(super) struct PrepInputs<'a> {
     pub(super) cjs_demanded_exports: &'a BTreeMap<PathBuf, BTreeSet<String>>,
     /// R-CJS-FLAT: the program is CommonJS-closed (the first walk's bit).
     pub(super) cjs_wrap_closed: bool,
+    pub(super) cjs_wrap_reloads: bool,
     /// Defines that decide which `require` branches are dead.
     pub(super) defines: BranchDefines<'a>,
 }
@@ -159,6 +160,7 @@ impl<'a> PrepInputs<'a> {
             debug_symbols: config.debug_symbols || config.strict_eval || config.checks_stdlib_uses,
             cjs_demanded_exports: config.cjs_demanded_exports,
             cjs_wrap_closed: config.cjs_wrap_closed,
+            cjs_wrap_reloads: config.cjs_wrap_reloads,
             defines: BranchDefines {
                 expressions: Some(config.parsed_defines),
                 literals: Some(config.define),
@@ -180,6 +182,7 @@ struct PrepConfig {
     debug_symbols: bool,
     cjs_demanded_exports: BTreeMap<PathBuf, BTreeSet<String>>,
     cjs_wrap_closed: bool,
+    cjs_wrap_reloads: bool,
     expression_defines: perry_parser::defines::Defines,
     literal_defines: HashMap<String, DefineValue>,
 }
@@ -199,14 +202,15 @@ impl PrepConfig {
             debug_symbols: ctx.debug_symbols || ctx.strict_eval || ctx.checks_stdlib_uses(),
             cjs_demanded_exports: ctx.cjs_demanded_exports.clone(),
             cjs_wrap_closed: ctx.cjs_wrap_closed,
+            cjs_wrap_reloads: ctx.cjs_wrap_reloads,
             expression_defines: ctx.parsed_defines.clone(),
             literal_defines: ctx.define.clone(),
         })
     }
 
     /// Same settings except, possibly, the demanded CommonJS exports, which
-    /// change only the modules they name, and the closed-world bit, which
-    /// changes only the CommonJS-wrapped modules.
+    /// change only the modules they name, and the closed-world and reload bits,
+    /// which change only the CommonJS-wrapped modules.
     fn same_except_demand(&self, other: &Self) -> bool {
         self.project_root == other.project_root
             && self.target == other.target
@@ -231,6 +235,7 @@ impl PrepConfig {
             debug_symbols: self.debug_symbols,
             cjs_demanded_exports: &self.cjs_demanded_exports,
             cjs_wrap_closed: self.cjs_wrap_closed,
+            cjs_wrap_reloads: self.cjs_wrap_reloads,
             defines: BranchDefines {
                 expressions: Some(&self.expression_defines),
                 literals: Some(&self.literal_defines),
@@ -368,6 +373,11 @@ pub(super) fn prepare_from_raw(
     } else {
         Vec::new()
     };
+    let raw_source = if cfg!(windows) && was_cjs_wrapped {
+        super::super::cjs_wrap::slash_relative_requires(raw_source)
+    } else {
+        raw_source
+    };
     let class_family_syntax = Some(super::super::cjs_wrap::family_syntax::analyze_path(
         &raw_source,
         canonical,
@@ -397,6 +407,7 @@ pub(super) fn prepare_from_raw(
                 native_addon_paths: Some(inputs.native_addon_paths),
                 demanded_exports: inputs.cjs_demanded_exports.get(canonical),
                 closed_program: inputs.cjs_wrap_closed,
+                reloads: inputs.cjs_wrap_reloads,
                 defines: inputs.defines,
             },
             &mut messages,
@@ -927,9 +938,10 @@ impl WalkSources<'_> {
                     (Some(new), Some(old)) if new.same_except_demand(old) => {
                         // Re-prepare only the modules whose demanded exports
                         // changed, and every CommonJS-wrapped one when the
-                        // closed-world bit changed; every other kept source
+                        // closed-world or reload bit changed; every other kept source
                         // still applies.
-                        let bit_changed = new.cjs_wrap_closed != old.cjs_wrap_closed;
+                        let bit_changed = new.cjs_wrap_closed != old.cjs_wrap_closed
+                            || new.cjs_wrap_reloads != old.cjs_wrap_reloads;
                         sources.modules.retain(|path, phase| {
                             matches!(phase, KeptSource::Normalized { .. })
                                 || (new.cjs_demanded_exports.get(path)

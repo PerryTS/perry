@@ -189,9 +189,80 @@ pub(super) fn descriptor_capability_uses(module: &ast::Module) -> u32 {
     module.visit_with(&mut candidates);
     candidates.count
 }
+/// Whether the source names the cache of the CommonJS loader: `Module._cache`,
+/// or the `cache` of `require` or of a name declared with it or with a
+/// `createRequire` call.
+pub(super) fn names_module_cache(module: &ast::Module) -> bool {
+    #[derive(Default)]
+    struct Cache {
+        requires: std::collections::HashSet<String>,
+        found: bool,
+    }
+    impl Cache {
+        fn is_require(&self, e: &ast::Expr) -> bool {
+            match e {
+                ast::Expr::Ident(i) => i.sym == *"require" || self.requires.contains(&*i.sym),
+                ast::Expr::Call(c) => c.callee.as_expr().is_some_and(|f| match f.as_ref() {
+                    ast::Expr::Ident(i) => i.sym == *"createRequire",
+                    ast::Expr::Member(m) => name(m).as_deref() == Some("createRequire"),
+                    _ => false,
+                }),
+                _ => false,
+            }
+        }
+    }
+    impl Visit for Cache {
+        fn visit_var_declarator(&mut self, d: &ast::VarDeclarator) {
+            if d.init.as_deref().is_some_and(|e| self.is_require(e)) {
+                match &d.name {
+                    ast::Pat::Ident(i) => {
+                        self.requires.insert(i.id.sym.to_string());
+                    }
+                    ast::Pat::Object(_) => self.found = true,
+                    _ => {}
+                }
+            }
+            d.visit_children_with(self);
+        }
+        fn visit_member_expr(&mut self, m: &ast::MemberExpr) {
+            self.found |= match name(m).as_deref() {
+                Some("_cache") => true,
+                Some("cache") => self.is_require(&m.obj),
+                _ => false,
+            };
+            m.visit_children_with(self);
+        }
+    }
+    // Two passes: a function can name a `require` that a later line declares.
+    let mut cache = Cache::default();
+    module.visit_with(&mut cache);
+    module.visit_with(&mut cache);
+    cache.found
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_cache_of_the_loader_is_no_other_cache() {
+        let names =
+            |s: &str| names_module_cache(&perry_parser::parse_typescript(s, "cache.cjs").unwrap());
+        for source in [
+            "delete require.cache[require.resolve('./m')];",
+            "function f(p) { delete r['cache'][p]; } const r = createRequire(import.meta.url);",
+            "const load = module.createRequire(p); load.cache = {};",
+            "const { cache } = require;",
+            "delete require('module')._cache[p];",
+        ] {
+            assert!(names(source), "{source}");
+        }
+        for source in [
+            "class K { constructor() { this.cache = {}; } }",
+            "const c = require('./lru'); delete c.cache[k];",
+            "require('./m'); require.resolve('./m');",
+        ] {
+            assert!(!names(source), "{source}");
+        }
+    }
     fn uses(s: &str) -> u32 {
         module_capability_uses(&perry_parser::parse_typescript(s, "proof.cjs").unwrap())
     }

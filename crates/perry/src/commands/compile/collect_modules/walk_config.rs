@@ -62,6 +62,7 @@ pub(crate) struct WalkConfig<'a> {
     // What the first walk found; empty during it.
     pub(crate) cjs_demanded_exports: &'a BTreeMap<PathBuf, BTreeSet<String>>,
     pub(crate) cjs_wrap_closed: bool,
+    pub(crate) cjs_wrap_reloads: bool,
     pub(crate) cross_module_class_field_types: &'a perry_hir::ImportedClassFields,
     pub(crate) cross_module_class_accessors: &'a perry_hir::ImportedClassAccessors,
     pub(crate) export_prunes: Option<&'a BTreeMap<PathBuf, Prune>>,
@@ -133,6 +134,7 @@ impl<'a> WalkConfig<'a> {
             precompile_results: &ctx.precompile_results,
             cjs_demanded_exports: &ctx.cjs_demanded_exports,
             cjs_wrap_closed: ctx.cjs_wrap_closed,
+            cjs_wrap_reloads: ctx.cjs_wrap_reloads,
             cross_module_class_field_types: &ctx.cross_module_class_field_types,
             cross_module_class_accessors: &ctx.cross_module_class_accessors,
             export_prunes: ctx.export_demand.plan.as_ref(),

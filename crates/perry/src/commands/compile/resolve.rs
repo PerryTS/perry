@@ -446,10 +446,8 @@ const IMPORT_EXTENSIONS: [&str; 8] = [
 ];
 
 /// The same for `require`: Node appends `.js` and `.json` there and never
-/// `.mjs` or `.cjs`, which must not win over a file Node loads.
-const REQUIRE_EXTENSIONS: [&str; 8] = [
-    ".ts", ".tsx", ".mts", ".cts", ".js", ".json", ".mjs", ".cjs",
-];
+/// `.mjs` or `.cjs`.
+const REQUIRE_EXTENSIONS: [&str; 6] = [".ts", ".tsx", ".mts", ".cts", ".js", ".json"];
 
 /// Try to resolve a path with common extensions
 /// Prefers TypeScript source files over JavaScript for native compilation

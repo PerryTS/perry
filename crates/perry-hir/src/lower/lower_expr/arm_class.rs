@@ -2,6 +2,7 @@
 //! extracted to a helper. Pure code move — no behavior change.
 
 use super::*;
+use crate::lower_decl::{define_static_over_accessor, static_accessor_can_own};
 use anyhow::Result;
 use swc_ecma_ast as ast;
 
@@ -600,6 +601,10 @@ fn template_static_init(
                 let Some((name, value)) = named_statics.get(index as usize).cloned() else {
                     continue;
                 };
+                if static_accessor_can_own(&class.body, &name) {
+                    seq.push(define_static_over_accessor(&synthetic_name, &name, value));
+                    continue;
+                }
                 seq.push(Expr::StaticFieldSet {
                     byte_offset: named_static_offsets[index as usize],
                     class_name: synthetic_name.clone(),

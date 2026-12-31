@@ -20,16 +20,16 @@ pub(crate) fn resolve_path_to_file_url_posix(path: &str) -> String {
     resolved
 }
 
-/// Percent-encode a file-URL path component (after separator normalization),
-/// keeping the WHATWG path-safe set plus `/` and `:` (drive-letter colon).
+/// Percent-encode a file-URL path (after separator normalization) as Node's
+/// `pathToFileURL`: the WHATWG path percent-encode set, and the characters that
+/// a URL parser would read as a query, a fragment, an escape or a separator.
 pub(crate) fn encode_file_url_path(path: &str) -> String {
     let mut encoded = String::new();
     for b in path.bytes() {
         match b {
-            b'/' | b':' => encoded.push(b as char),
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                encoded.push(b as char)
-            }
+            b'"' | b'#' | b'%' | b'<' | b'>' | b'?' | b'[' | b'\\' | b']' | b'^' | b'`' | b'{'
+            | b'|' | b'}' | b'~' => encoded.push_str(&format!("%{b:02X}")),
+            b'!'..=b'}' => encoded.push(b as char),
             _ => encoded.push_str(&format!("%{b:02X}")),
         }
     }

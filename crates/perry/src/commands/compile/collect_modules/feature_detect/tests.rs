@@ -653,6 +653,8 @@ fn bigint_views_select_the_bigint_producer() {
         "const b = new BigInt64Array(2)[0]; console.log(String(b));",
         "const b = BigUint64Array.from([]); console.log(b.length);",
         "const v = new DataView(new ArrayBuffer(8)); console.log(String(v.getBigUint64(0)));",
+        "export const read = (raw: any) => typeof raw.readBigUInt64LE(0);",
+        "import { hrtime } from 'node:process'; const k: any = process.argv[2]; console.log(typeof (hrtime as any)[k]());",
     ] {
         assert!(detect_for_source(source).uses_bigint, "{source}");
     }

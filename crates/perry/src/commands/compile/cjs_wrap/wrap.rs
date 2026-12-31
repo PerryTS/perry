@@ -210,6 +210,13 @@ fn required_file_an_import_misses(specifier: &str, source_path: &Path) -> Option
     .then_some(target)
 }
 
+/// Whether a relative `require` finds no file where an `import` finds one, such
+/// as a folder that has only `index.cjs`.
+fn only_an_import_finds(specifier: &str, source_path: &Path) -> bool {
+    super::super::resolve::resolve_relative_require_path(specifier, source_path).is_none()
+        && super::super::resolve::resolve_relative_import_path(specifier, source_path).is_some()
+}
+
 /// The ES module file a relative or absolute `require(specifier)` names.
 fn required_es_module_file(specifier: &str, source_path: &Path) -> Option<PathBuf> {
     let absolute = Path::new(specifier);
@@ -486,6 +493,9 @@ pub(in crate::commands::compile) struct WrapOptions<'a> {
     pub(in crate::commands::compile) demanded_exports:
         Option<&'a std::collections::BTreeSet<String>>,
     pub(in crate::commands::compile) closed_program: bool,
+    /// The program can remove a module from the CommonJS cache, so the factory
+    /// can run again.
+    pub(in crate::commands::compile) reloads: bool,
     pub(in crate::commands::compile) defines: BranchDefines<'a>,
 }
 
@@ -506,6 +516,7 @@ fn wrap_form(
         native_addon_paths,
         demanded_exports,
         closed_program,
+        reloads,
         defines,
     } = options;
     // Equal-length compiler-owned aliases preserve source offsets and class
@@ -596,7 +607,12 @@ fn wrap_form(
         computed_require_warnings,
     );
     let mut require_specs = all_require_specs.clone();
-    let dead_specs = require_sites.dead;
+    let mut dead_specs = require_sites.dead;
+    dead_specs.extend(
+        (all_require_specs.iter())
+            .filter(|spec| only_an_import_finds(spec, source_path))
+            .cloned(),
+    );
     require_specs.retain(|spec| !dead_specs.contains(spec));
     // Literal builtins use ordinary hoisted ESM default bindings. The
     // synthetic require returns that binding; only computed specifiers need
@@ -1716,6 +1732,14 @@ fn wrap_form(
         (lines, ranges)
     };
 
+    let reloaded_classes: Vec<(&str, std::ops::Range<usize>)> = if reloads && !flat {
+        (top_level.classes.iter())
+            .filter(|class| hoisted_class_names.contains(&class.name))
+            .map(|class| (&*class.name, class.range.clone()))
+            .collect()
+    } else {
+        Vec::new()
+    };
     // Start from the source (with hoisted classes already blanked when there
     // are any), then blank the `<kw> alias = require(...)` lines collected in
     // `alias_strip_ranges` so they don't shadow the module-scope import/alias
@@ -1780,12 +1804,35 @@ fn wrap_form(
                 .collect();
             edits.push((at, *end, format!("__perry_require_static_{i}();{newlines}")));
         }
+        for (name, range) in &reloaded_classes {
+            // The `;` that the hoist left stays before it.
+            let class = &source[range.clone()];
+            edits.push((
+                range.start + 1,
+                range.end,
+                format!("let {name} = __perry_cjs_again ? {class} : __perry_cjs_first_{name};"),
+            ));
+        }
         edits.sort_by_key(|(start, _, _)| std::cmp::Reverse(*start));
         let mut body = body_for_iife;
         for (start, end, text) in edits {
             body.replace_range(start..end, &text);
         }
         body
+    };
+    // A class outside the factory is the class of the first evaluation only.
+    let (first_classes, count_evaluation) = if reloaded_classes.is_empty() {
+        (String::new(), "")
+    } else {
+        let firsts = (reloaded_classes.iter())
+            .map(|(name, _)| format!("const __perry_cjs_first_{name} = {name};\n"));
+        (
+            format!(
+                "var __perry_cjs_ran = false;\n{}",
+                firsts.collect::<String>()
+            ),
+            "const __perry_cjs_again = __perry_cjs_ran; __perry_cjs_ran = true;",
+        )
     };
     // Rule CJS-END (`end_exports`): the inert statements before the body's
     // top-level `module.exports = E;` and `E` run before the record's birth,
@@ -1834,6 +1881,7 @@ fn wrap_form(
     // call detected above. A JSON file has no names to declare.
     let export_star_decls = export_star_specs
         .iter()
+        .filter(|spec| !dead_specs.contains(*spec))
         .filter(|spec| required_file_an_import_misses(spec, source_path).is_none())
         .map(|spec| format!("export * from '{}';", spec))
         .collect::<Vec<_>>()
@@ -2274,11 +2322,11 @@ const _cjs = __cjs_module.exports;
 {cjs_link_decls}
 {import_aliases}
 {hoisted_class_block}
-const _cjs = (function() {{
+{first_classes}const _cjs = (function() {{
 function __perry_cjs_factory() {{
 {end_prelude}{cjs_preamble}
 
-    {body_open}{body_for_iife}{body_close}
+    {count_evaluation}{body_open}{body_for_iife}{body_close}
 
     {path_register}
     return __cjs_module.exports;

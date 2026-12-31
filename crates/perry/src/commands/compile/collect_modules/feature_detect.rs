@@ -636,6 +636,10 @@ fn module_features(
         || hir_debug.contains("bigint")
         || hir_debug.contains("Buffer")
         || hir_debug.contains("BigUint64")
+        // The name that the methods of a Buffer have: `readBigUInt64LE`.
+        || hir_debug.contains("BigUInt64")
+        // `hrtime[k]()` can be `hrtime.bigint()`.
+        || (computed.opaque_members && hir_debug.contains("hrtime"))
         || hir_debug.contains("GlobalThisExpr")
         || module_uses_bigint_typed_array(hir_module)
         || hir_debug.contains("property: \"globalThis\"")
