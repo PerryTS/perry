@@ -311,9 +311,6 @@ fn compile(
     let platform = perry_codegen::platform_number(&triple) as u32;
     let module = native_mode::lower_program(&sources(ctx), library, platform)
         .map_err(|error| located_in(ctx, error))?;
-    if module.has_threads && triple.contains("windows") {
-        bail!("`thread` and `join` of native files are not available for Windows yet");
-    }
     let sanitizer = sanitizer(ctx);
     let target = target.and(Some(triple.as_str()));
     let has_crc32c = module.has_crc32c && perry_codegen::linker::has_crc32c(target)?;
@@ -530,8 +527,14 @@ const C_FUNCTIONS: [&str; 21] = [
 /// What the memory of a debug build needs as well.
 const DEBUG_FUNCTIONS: [&str; 5] = ["realloc", "atexit", "exit", "dprintf", "sched_yield"];
 
-/// What `thread` and `join` need.
-const THREAD_FUNCTIONS: [&str; 2] = ["pthread_create", "pthread_join"];
+/// What `thread` and `join` need, on Windows the last three.
+const THREAD_FUNCTIONS: [&str; 5] = [
+    "pthread_create",
+    "pthread_join",
+    "CreateThread",
+    "WaitForSingleObject",
+    "CloseHandle",
+];
 
 /// Whether an object of native files may need this name from outside.
 fn is_known_symbol(name: &str, is_debug: bool, has_threads: bool) -> bool {
@@ -614,7 +617,7 @@ mod tests {
 
     #[test]
     fn only_a_program_with_threads_may_need_the_functions_for_them() {
-        for name in ["pthread_create", "pthread_join"] {
+        for name in super::THREAD_FUNCTIONS {
             assert!(is_known_symbol(name, false, true), "{name}");
             assert!(!is_known_symbol(name, false, false), "{name}");
             assert!(!is_known_symbol(name, true, false), "{name}");

@@ -223,6 +223,7 @@ pub fn emit_for(
             convention: Convention::Native,
             has_jsconv,
             joins_bytes: sanitizer.is_none() && is_little_endian(triple),
+            is_windows: triple.contains("-windows"),
             to_int32: false,
             hides_zero: false,
             has_arenas: false,
@@ -255,6 +256,9 @@ pub fn emit_for(
         Some(sites) => debug::emit(sites, &mut out),
         None if has_arenas => out.push_str(ARENAS),
         None => {}
+    }
+    if module.has_threads && triple.contains("-windows") {
+        out.push_str(WINDOWS_THREADS);
     }
     external::declare(module, Convention::of_c(triple), &mut out);
     out.push_str(DECLARATIONS);
@@ -366,6 +370,29 @@ declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @free(ptr) #1
 declare i32 @pthread_create(ptr, ptr, ptr, ptr) #1
 declare i32 @pthread_join(ptr, ptr) #1
+";
+
+/// `pthread_create` and `pthread_join` as Windows has them. The name of a thread
+/// is its handle, which stays open until the thread is joined. The system reads
+/// 32 bits of what a thread returns, and they are 0 here too.
+const WINDOWS_THREADS: &str = "
+define internal i32 @perry.start_thread(ptr %name, ptr %run, ptr %job) #0 {
+  %thread = call ptr @CreateThread(ptr null, i64 0, ptr %run, ptr %job, i32 0, ptr null)
+  store ptr %thread, ptr %name
+  %has_none = icmp eq ptr %thread, null
+  %error = zext i1 %has_none to i32
+  ret i32 %error
+}
+
+define internal void @perry.join_thread(ptr %thread) #0 {
+  %waited = call i32 @WaitForSingleObject(ptr %thread, i32 -1)
+  %closed = call i32 @CloseHandle(ptr %thread)
+  ret void
+}
+
+declare ptr @CreateThread(ptr, i64, ptr, ptr, i32, ptr) #1
+declare i32 @WaitForSingleObject(ptr, i32) #1
+declare i32 @CloseHandle(ptr) #1
 ";
 
 /// Up to LLVM 23.1.4, `0.0 / x * y` loses the NaN of `0 / 0` when `x` comes
@@ -523,6 +550,8 @@ struct Emitter<'a> {
     has_jsconv: bool,
     /// Neighbouring bytes are read together. A sanitizer names each access.
     joins_bytes: bool,
+    /// Threads are those of Windows, not of POSIX.
+    is_windows: bool,
     to_int32: bool,
     hides_zero: bool,
     has_arenas: bool,
@@ -1074,9 +1103,11 @@ impl Emitter<'_> {
                     Some((job, site)) if self.module.sites.is_some() => (job, Some(site)),
                     _ => (texts.as_str(), None),
                 };
-                let call = format!(
-                    "call i32 @pthread_create(ptr %thread, ptr null, ptr @perry.thread.{symbol}, {job})"
-                );
+                let run = format!("ptr @perry.thread.{symbol}, {job}");
+                let call = match self.is_windows {
+                    true => format!("call i32 @perry.start_thread(ptr %thread, {run})"),
+                    false => format!("call i32 @pthread_create(ptr %thread, ptr null, {run})"),
+                };
                 self.threads.insert(index);
                 let error = self.set(&call);
                 let is_started = self.set(&format!("icmp eq i32 {error}, 0"));
@@ -1103,7 +1134,11 @@ impl Emitter<'_> {
                     }
                     None => texts,
                 };
-                self.set(&format!("call i32 @pthread_join({thread}, ptr null)"));
+                if self.is_windows {
+                    self.line(&format!("call void @perry.join_thread({thread})"));
+                } else {
+                    self.set(&format!("call i32 @pthread_join({thread}, ptr null)"));
+                }
                 return String::new();
             }
             Callee::Free | Callee::FreeArena | Callee::Move => {
@@ -1697,6 +1732,27 @@ mod tests {
             "{plain}"
         );
         assert_eq!(plain.matches("pthread_").count(), 2, "{plain}");
+    }
+
+    #[test]
+    fn windows_has_threads_of_its_own() {
+        for triple in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"] {
+            let ir = emit(&with_threads(), triple);
+            let start =
+                "call i32 @perry.start_thread(ptr %thread, ptr @perry.thread.work, ptr %v0)";
+            assert!(ir.contains(start), "{ir}");
+            assert_eq!(ir.matches("call i32 @perry.start_thread(").count(), 2);
+            assert_eq!(ir.matches("call void @perry.join_thread(").count(), 1);
+            // POSIX threads are declared for every system and called by none.
+            assert!(!ir.contains("call i32 @pthread_"), "{ir}");
+            for name in ["CreateThread", "WaitForSingleObject", "CloseHandle"] {
+                assert_eq!(ir.matches(&format!(" @{name}(")).count(), 2, "{name}");
+            }
+            let plain = emit(&module(true), triple);
+            assert!(!plain.contains("CreateThread"), "{plain}");
+        }
+        let linux = emit(&with_threads(), "x86_64-unknown-linux-gnu");
+        assert!(!linux.contains("CreateThread"), "{linux}");
     }
 
     /// The lines of `f(at, x, y)` that does one atomic operation on the
