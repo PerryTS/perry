@@ -53,7 +53,10 @@ for (const kind of ["gzip", "br"] as const) {
     await closed;
     const [packed, rest] = unchunk(wire.subarray(wire.indexOf("\r\n\r\n") + 4));
     const text = kinds[kind][1](packed).toString();
-    console.log(kind, name, text === input.join(""), text.length, "behind the end", rest, events.join());
+    // A decoder stops at the end of its stream, so it would not see bytes sent twice.
+    const alone: Buffer[] = [];
+    for await (const part of Readable.from(input, { objectMode: false }).pipe(kinds[kind][0]())) alone.push(part);
+    console.log(kind, name, text === input.join(""), text.length, packed.equals(Buffer.concat(alone)), "behind the end", rest, events.join());
   }
 }
 server.close();
