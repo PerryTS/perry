@@ -463,6 +463,39 @@ pub(crate) fn record_set(record: f64, key: &str, value: f64) {
     }
 }
 
+/// The fields a kind of record is born with: one added later costs a layout of
+/// its own and a generic store.
+pub(crate) struct RecordShape {
+    /// In groups, so that a caller can name one of them.
+    keys: &'static [&'static [&'static str]],
+    packed: std::sync::OnceLock<(Vec<u8>, u32)>,
+}
+
+impl RecordShape {
+    pub(crate) const fn new(keys: &'static [&'static [&'static str]]) -> Self {
+        Self {
+            keys,
+            packed: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// A record of this shape, each field `undefined`. The caller roots it.
+    pub(crate) fn birth(&self) -> f64 {
+        let (packed, id) = self
+            .packed
+            .get_or_init(|| perry_ffi::build_object_shape(&self.keys.concat()));
+        // SAFETY: the packed names live as long as the shape.
+        boxed_addr(unsafe {
+            perry_ffi::js_object_alloc_with_shape(
+                *id,
+                self.keys.iter().map(|keys| keys.len()).sum::<usize>() as u32,
+                packed.as_ptr(),
+                packed.len() as u32,
+            )
+        } as i64)
+    }
+}
+
 /// JS state follows the owner through moving collections and survives release.
 /// Callers root the result before any later allocation.
 pub(crate) unsafe fn socket_state(link: OwnerLink, create: bool) -> f64 {

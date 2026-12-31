@@ -359,6 +359,18 @@ unsafe fn keys_find_slot_by_bytes_dense_resolved(
         if key_word != 0 && bits == key_word {
             return Some(i as u32);
         }
+        // Names of one family differ in their length or at their end: most
+        // are told apart here, without a comparison of their text.
+        if crate::value::is_heap_string_bits(bits) && bits & crate::value::POINTER_MASK != 0 {
+            let stored = (bits & crate::value::POINTER_MASK) as *const crate::StringHeader;
+            let len = (*stored).byte_len as usize;
+            if len != key_bytes.len()
+                || (len != 0
+                    && *crate::string::string_data(stored).add(len - 1) != key_bytes[len - 1])
+            {
+                continue;
+            }
+        }
         let v = crate::JSValue::from_bits(bits);
         if let Some(stored) = crate::string::js_string_key_bytes(v, &mut sso)
             && crate::string::key_bytes_equal(stored, key_bytes)

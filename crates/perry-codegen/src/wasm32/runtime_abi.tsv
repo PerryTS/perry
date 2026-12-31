@@ -3120,6 +3120,7 @@ js_perry_payload_get_attached	ptr	f64,ptr
 js_perry_payload_has_attached	i32s	f64,ptr
 js_perry_payload_js_state	f64	f64,ptr,i32s
 js_perry_payload_lifecycle	i32s	f64,ptr
+js_perry_payload_link_born_state	i32s	usize,ptr,f64
 js_perry_payload_link_close	i32s	usize,ptr
 js_perry_payload_link_event_owner	i32s	usize,ptr
 js_perry_payload_link_external_bytes	void	usize,ptr,usize
