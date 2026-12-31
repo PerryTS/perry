@@ -1585,7 +1585,7 @@ pub(crate) fn js_fs_promises_glob_iterator(pattern_value: f64, options_value: f6
     let (entries, with_file_types, validation_error) =
         match run_fs_glob_result(pattern_value, options_value) {
             Ok(run) => (run.matches, run.with_file_types, None),
-            Err(err) => (Vec::new(), false, Some(err)),
+            Err(err) => failed_glob(err),
         };
     let id = next_glob_iterator_id();
     GLOB_ITERATORS.with(|iterators| {
@@ -1607,7 +1607,7 @@ pub(crate) fn js_bun_glob_async_iterator(pattern_value: f64, options_value: f64)
     let (entries, with_file_types, validation_error) =
         match run_bun_glob_result(pattern_value, options_value) {
             Ok(run) => (run.matches, run.with_file_types, None),
-            Err(err) => (Vec::new(), false, Some(err)),
+            Err(err) => failed_glob(err),
         };
     let id = next_glob_iterator_id();
     GLOB_ITERATORS.with(|iterators| {
@@ -1971,6 +1971,26 @@ pub(crate) fn scan_fs_watcher_roots_mut(visitor: &mut crate::gc::RuntimeRootVisi
             }
         }
     });
+}
+
+/// The error a glob ended with waits in its state for the first `next()`.
+fn scan_glob_iterator_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
+    GLOB_ITERATORS.with(|iterators| {
+        for state in iterators.borrow_mut().values_mut() {
+            if let Some(error) = &mut state.validation_error {
+                visitor.visit_nanbox_f64_slot(error);
+            }
+        }
+    });
+}
+
+/// The state of a glob that ended with `error`.
+fn failed_glob(error: f64) -> (Vec<FsGlobMatch>, bool, Option<f64>) {
+    crate::gc::gc_register_mutable_root_scanner_named_once(
+        "crate::fs::scan_glob_iterator_roots_mut",
+        scan_glob_iterator_roots_mut,
+    );
+    (Vec::new(), false, Some(error))
 }
 
 pub(crate) fn promise_value_fs(value: f64) -> f64 {
