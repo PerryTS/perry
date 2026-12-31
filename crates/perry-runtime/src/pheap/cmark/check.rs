@@ -26,7 +26,8 @@ fn outside(cm: &Cm, header: usize) -> bool {
 fn t0_marked(cm: &Cm, header: usize) -> bool {
     if outside(cm, header) {
         // SAFETY: a malloc cell of t0 is allocated until the cycle ends.
-        return unsafe { crate::gc::mark_state::in_malloc_row(header as *const _) };
+        return unsafe { crate::gc::mark_state::in_malloc_row(header as *const _) }
+            && cm.stack_malloc.binary_search(&header).is_err();
     }
     has_fmark(cm, header)
 }
@@ -790,11 +791,12 @@ pub(super) fn judge_pairs(h: &mut Heap) {
 /// The marker's own loop finds the cells, then its marks on them are taken back: the
 /// row, and so the comparison, is what it was. No carrier note is made. (A malloc cell
 /// keeps its row bit until the malloc sweep, as all of the cycle do; the exact trace
-/// does not read it.)
+/// does not read it, and [`t0_check`] leaves out those marked here.)
 #[inline(never)]
 pub(super) fn judge_stack_ids(h: &mut Heap) {
     use super::super::scan;
     h.cm.stack_ids.clear();
+    h.cm.stack_malloc.clear();
     if !h.cm.ids_on
         || h.cm.id_edges.is_empty()
         || h.cm.sab2 & S2_STACKUNASKED != 0
@@ -804,10 +806,12 @@ pub(super) fn judge_stack_ids(h: &mut Heap) {
         return;
     }
     let mut words = Vec::new();
+    let mut slots = Vec::new();
     let cm = &h.cm;
-    scan::for_each_word(&mut |word, _| {
+    scan::for_each_word(&mut |word, at| {
         if crate::gc::is_provider_word(word) && ids::withheld(cm, word) {
             words.push(word);
+            slots.push(at);
         }
     });
     if words.is_empty() {
@@ -819,13 +823,17 @@ pub(super) fn judge_stack_ids(h: &mut Heap) {
     });
     let cm = &mut h.cm;
     let (sab, sab2) = (cm.sab, cm.sab2);
+    let row = |c: &usize| unsafe { crate::gc::mark_state::in_malloc_row(*c as *const _) };
+    // SAFETY (`row`): a malloc cell of t0 is allocated until the cycle ends.
+    let mut malloc: Vec<usize> = cm.t0_malloc.iter().map(|c| c.0).collect();
+    malloc.retain(|c| !row(c));
     let sums = (cm.live_bytes, cm.live_large, cm.malloc_cells);
     let (scanned, count) = (cm.scanned, cm.cells);
     let (weak, listed) = (cm.weak.len(), cm.scanned_cells.len());
     cm.sab |= SAB_NONOTES;
     // The end asks the registry for the edges, not the marker.
     cm.sab2 &= !S2_NOIDEDGES;
-    for word in words {
+    for &word in &words {
         push_id(cm, word);
     }
     judge_pairs(h);
@@ -840,6 +848,46 @@ pub(super) fn judge_stack_ids(h: &mut Heap) {
     cm.weak.truncate(weak);
     cm.scanned_cells.truncate(listed);
     cm.stack_ids = cells;
+    malloc.retain(row);
+    cm.stack_malloc = malloc;
+    if cm.check == 3 && !cm.stack_malloc.is_empty() {
+        stack_id_report(h, &words, &slots);
+    }
+}
+/// `check=3`: the ids of the stack that lead to a malloc cell the marker did not mark: what
+/// their slots and the heap held at t0, and who named the cell.
+#[cold]
+#[inline(never)]
+fn stack_id_report(h: &mut Heap, words: &[u64], slots: &[usize]) {
+    let cm = &h.cm;
+    let (from, stack) = (cm.t0_stack.0, &cm.t0_stack.1);
+    eprintln!(
+        "[cmark-stack-id] cycle={} malloc_cells={:x?} t0_stack_from={from:#x}",
+        cm.cycles + 1,
+        cm.stack_malloc
+    );
+    for (&word, &at) in words.iter().zip(slots).take(4) {
+        let record = crate::gc::handle_record_id(word & ADDRESS_BITS);
+        let old = (at >= from).then(|| stack.get((at - from) / 8)).flatten();
+        let live = |list: &[(usize, usize, usize)]| {
+            let cells = list.iter().filter(|c| {
+                (cm.t0_words[c.1..c.1 + c.2].iter()).any(|w| {
+                    crate::gc::is_provider_word(w.1)
+                        && crate::gc::handle_record_id(w.1 & ADDRESS_BITS) == record
+                })
+            });
+            cells.count()
+        };
+        eprintln!(
+            "[cmark-stack-id]   word={word:#x} record={record:#x} slot={at:#x} at_t0={old:x?} same_word_in_t0_stack={} t0 cells with the id: old={} malloc={} young={}",
+            stack.iter().filter(|w| **w == word).count(),
+            live(&cm.t0_cells),
+            live(&cm.t0_malloc),
+            live(&cm.t0_young)
+        );
+    }
+    let cell = cm.stack_malloc[0];
+    closing_stack_report(h, cell, "stack id");
 }
 /// Take the mark of the marker off the cell at `header` ([`in_row`]).
 fn leave_row(header: usize) {

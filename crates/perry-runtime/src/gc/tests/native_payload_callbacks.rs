@@ -84,7 +84,7 @@ fn owner() -> f64 {
     np::alloc(&FAMILY, Probe::default(), 0, &[])
 }
 fn cell(link: OwnerLink) -> *mut crate::native_handle::NativeHandleHeader {
-    link.0 as *mut crate::native_handle::NativeHandleHeader
+    link.as_raw() as *mut crate::native_handle::NativeHandleHeader
 }
 fn full() {
     // Manual GC uses complete precise roots and skips register-conservative
@@ -1077,3 +1077,65 @@ fn thrown(result: Result<(), CallEnd>) -> f64 {
 
 #[path = "native_payload_callbacks/lifecycle.rs"]
 mod lifecycle;
+
+/// R-LINK-READ: at a cycle's start only a link names a payload cell. Native code follows the
+/// link inside the cycle and the owner goes into an old object the marker is done with. The
+/// owner must be there after the cycle; with `noweakread` it is freed while that object
+/// names it.
+fn owner_survives_a_followed_link(silent: bool, follow: fn(OwnerLink) -> f64) -> bool {
+    use crate::pheap::cmark;
+    let _guard = CopyingNurseryTestGuard::new(2);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _reset = Reset::new();
+    js_shadow_slot_set(0, ptr_bits(unsafe { alloc_old_test_object(1).0 } as usize));
+    let value = owner();
+    js_shadow_slot_set(1, value.to_bits());
+    let link = np::owner_link(value, &FAMILY).unwrap();
+    for _ in 0..4 {
+        let _ = gc_collect_minor();
+    }
+    js_shadow_slot_set(1, TAG_UNDEFINED);
+    cmark::configure(true, 0, if silent { cmark::SAB_NOWEAKLOG } else { 0 });
+    cmark::end_by_row_in_tests();
+    assert!(cmark::request_start());
+    let _ = gc_collect_minor();
+    assert!(cmark::phase() == cmark::Phase::Marking, "the cycle started");
+    assert!(cmark::step_words(usize::MAX));
+    let owner = follow(link).to_bits();
+    let keep = (js_shadow_slot_get(0) & crate::value::POINTER_MASK) as *mut crate::ObjectHeader;
+    crate::object::js_object_set_field(keep, 0, crate::JSValue::from_bits(owner));
+    cmark::run_to_end(0);
+    assert!(cmark::ends_by_row());
+    gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot {
+        kind: GcTriggerKind::Direct,
+        steps_before: Some(GcStepSnapshot::current()),
+    });
+    pheap_cycle::finish_pending_sweep();
+    cmark::configure(false, 0, 0);
+    let address = (owner & crate::value::POINTER_MASK) as usize;
+    let alive = crate::pheap::is_cell_start(address - GC_HEADER_SIZE);
+    crate::object::js_object_set_field(keep, 0, crate::JSValue::from_bits(TAG_UNDEFINED));
+    run_owed_releases();
+    alive
+}
+
+#[test]
+fn a_followed_link_reaches_the_marker() {
+    let ways: [(&str, fn(OwnerLink) -> f64); 3] = [
+        ("owner", |link| unsafe { np::link_owner(link) }.unwrap()),
+        ("event owner", |link| {
+            unsafe { np::link_event_owner(link) }.unwrap()
+        }),
+        ("borrowed owner", |link| unsafe {
+            np::borrowed_link_owner(link)
+        }),
+    ];
+    for (way, follow) in ways {
+        assert!(owner_survives_a_followed_link(false, follow), "{way}");
+        assert!(
+            !owner_survives_a_followed_link(true, follow),
+            "{way}: noweakread"
+        );
+    }
+}

@@ -78,7 +78,7 @@ crate::perry_thread_local! {
 /// holds the ref that pins the cell. A handle already waiting keeps its entry,
 /// which only learns that the payload is released.
 pub(super) fn queue(link: OwnerLink, route: u8, handle: Option<Handle>, released: bool) -> bool {
-    queue_owner(Owner::Cell(link.0), route, handle, released)
+    queue_owner(Owner::Cell(link.as_raw()), route, handle, released)
 }
 
 /// Owe id `id`'s `Closed` for `handle` to the close-callbacks phase, which
@@ -222,7 +222,7 @@ pub(crate) fn run() {
             // SAFETY: the entry's ref pins the cell until this call.
             Owner::Cell(cell) => unsafe {
                 transport::deliver_closed(
-                    OwnerLink(cell),
+                    OwnerLink::of_token(cell),
                     entry.route,
                     entry.handle,
                     entry.released,
