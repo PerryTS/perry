@@ -248,6 +248,7 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
             visitor.visit_nanbox_f64_slot(&mut im.socket_value);
         });
     });
+    let names_ids = visitor.is_full_mark() || visitor.is_cycle_start();
     // Transport and OutgoingMessage handles only. Standalone ServerResponse
     // objects are never registered here; GC traces their object-owned JS state.
     iter_handles_of_mut::<ServerResponse, _>(|sr| {
@@ -274,9 +275,9 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
             visitor.visit_i64_slot(cb);
         }
         // The ids are not reissued while the response has them, which only a
-        // full mark decides.
+        // full mark decides; the start of a marking cycle notes them for it.
         if let Some((turnloop_route::ResponseConnection::H2Session(session), _)) =
-            sr.turnloop.filter(|_| full_mark)
+            sr.turnloop.filter(|_| names_ids)
         {
             for handle in [session, sr.h2_stream]
                 .into_iter()
