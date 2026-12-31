@@ -292,6 +292,7 @@ pub extern "C" fn js_readline_raw_listeners(handle: i64, event: *const StringHea
         listeners.map(|l| (root(l), l.once)).collect()
     })
     .unwrap_or_default();
+    let mut wrappers = perry_runtime::gc::RootedSlice::new();
     for (listener, _) in listeners.iter().filter(|(_, once)| *once) {
         let event = scope.root_nanbox_f64(boxed_str(name.as_bytes()));
         let wrapper = js_closure_alloc(perry_runtime::fn_info!(once_wrapper, 1; with_rest(0)), 3);
@@ -299,7 +300,9 @@ pub extern "C" fn js_readline_raw_listeners(handle: i64, event: *const StringHea
         js_closure_set_capture_f64(wrapper, 0, handle_value(handle));
         js_closure_set_capture_f64(wrapper, WRAPPED, own);
         js_closure_set_capture_f64(wrapper, 2, event.get_nanbox_f64());
-        let wrapper = scope.root_raw_const_ptr(wrapper as *const u8);
+        let wrapper = scope
+            .root_raw_const_ptr(wrapper as *const u8)
+            .held(&mut wrappers);
         let addr = wrapper.get_raw_const_ptr::<u8>() as usize;
         perry_runtime::closure::closure_set_dynamic_prop(addr, "listener", own);
         listener.set_raw_const_ptr(wrapper.get_raw_const_ptr::<u8>());

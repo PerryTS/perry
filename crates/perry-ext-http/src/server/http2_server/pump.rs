@@ -153,13 +153,14 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
         // An HTTP/1.1 request's body reaches its stream after the `'request'`
         // callbacks run, as on the HTTP path (`server::process_pending`).
         crate::server::http_server::deliver_heap_body(req_root.get(), connection.as_ref());
+        // A once-listener has left the session: only this list names it.
         let of_session = own_stream_listeners(pending.response_handle());
+        let of_session = exchange_roots.root_addrs(&of_session);
         if !of_session.is_empty() && pending.h2_stream_handle == 0 {
             super::server_stream::of_compat(pending.response_handle());
             pending.h2_stream_handle = attached(pending.response_handle());
         }
         if announces || !of_session.is_empty() {
-            let of_session = exchange_roots.root_addrs(&of_session);
             let block = &pending.h2_stream_headers;
             let headers = exchange_roots.root_nanbox(headers::headers_object(block));
             let raw = exchange_roots.root_nanbox(headers::raw_headers(block));

@@ -1452,7 +1452,7 @@ fn worker_new_started(
         async_id: 0,
         trigger_async_id: 0,
     }; 3];
-    let mut resource_handles = Vec::with_capacity(3);
+    let mut resource_handles = perry_runtime::gc::RootedSlice::with_capacity(3);
     for (index, type_name) in ["WORKER", "MESSAGEPORT", "MESSAGEPORT"]
         .into_iter()
         .enumerate()

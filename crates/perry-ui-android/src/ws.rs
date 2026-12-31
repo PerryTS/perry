@@ -376,6 +376,13 @@ pub extern "C" fn js_ws_process_pending() -> i32 {
     };
 
     let count = pending.len() as i32;
+    // The queue no longer names them, and a resolution allocates.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let mut held = perry_runtime::gc::RootedSlice::new();
+    for (SendPromise(promise), value) in &pending {
+        held.push(scope.root_raw_mut_ptr(*promise));
+        held.push(scope.root_nanbox_f64(*value));
+    }
     for (SendPromise(promise), value) in pending {
         perry_runtime::js_promise_resolve(promise, value);
     }
