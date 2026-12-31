@@ -139,7 +139,7 @@ pub fn sent_tls13(records: &[u8]) -> bool {
     };
     let versions = extension(&body, EXTENSION_SUPPORTED_VERSIONS);
     let versions = versions.and_then(|bytes| Reader { bytes }.vec8());
-    versions.is_some_and(|it| it.chunks_exact(2).any(|version| version == [3, 4]))
+    versions.is_some_and(|it| it.as_chunks().0.contains(&[3, 4]))
 }
 
 /// The host name in a ClientHello body's `server_name` extension, in the case
