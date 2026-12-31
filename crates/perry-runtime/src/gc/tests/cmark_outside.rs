@@ -85,7 +85,8 @@ fn fixture(kind: Kind) -> (impl Sized, u64, Stores) {
     ((scan, triggers, guard), cell, stores)
 }
 
-/// A cycle has started; the marker has read nothing yet.
+/// A cycle has started; the marker has read nothing yet, and reads only what a test steps:
+/// in a heap this small the first birth would pay for the whole marking.
 fn start(check: u8, sab: u32, sab2: u32) {
     cmark::configure(true, check, sab);
     cmark::sabotage2_in_tests(sab2);
@@ -93,6 +94,12 @@ fn start(check: u8, sab: u32, sab2: u32) {
     assert!(cmark::request_start());
     let _ = gc_collect_minor();
     assert!(cmark::phase() == cmark::Phase::Marking, "the cycle started");
+    cmark::births_pay_nothing_in_tests();
+}
+/// Bytes and cells the marker has read.
+fn read() -> (usize, u64) {
+    let (_, bytes, cells) = cmark::sums_in_tests();
+    (bytes, cells)
 }
 fn end() {
     cmark::run_to_end(0);
@@ -121,6 +128,7 @@ fn moved(kind: Kind, cut: usize, sab: u32, sab2: u32) -> usize {
     let (_fixture, cell, stores) = fixture(kind);
     start(0, sab, sab2);
     cmark::step_words(cut);
+    let before = read();
     js_shadow_slot_set(STASH, old_object(STORES as u32));
     for (field, store) in stores.iter().enumerate() {
         put(STASH, field as u32, *store);
@@ -129,6 +137,7 @@ fn moved(kind: Kind, cut: usize, sab: u32, sab2: u32) -> usize {
         Kind::Snapshot => put(KEEP, 0, crate::value::TAG_UNDEFINED),
         Kind::State => crate::async_hooks::destroy_scheduled(address(cell) as u64),
     }
+    assert_eq!(read(), before, "premise: the marker read while they moved");
     end();
     alive(&stores)
 }
@@ -139,8 +148,10 @@ fn replaced(kind: Kind, cut: usize) -> usize {
     let (_fixture, _, stores) = fixture(kind);
     start(0, 0, 0);
     cmark::step_words(cut);
+    let before = read();
     let next = cell(kind, &stores);
     put(KEEP, 0, next);
+    assert_eq!(read(), before, "premise: the marker read meanwhile");
     end();
     alive(&stores)
 }
@@ -159,6 +170,26 @@ fn a_marker_that_reads_only_words_loses_a_snapshot() {
 #[test]
 fn a_marker_that_reads_only_words_loses_a_resource_state() {
     assert_eq!(held(Kind::State, 0, cmark::S2_OUTSIDEWORDS), 0);
+}
+/// The premise of the schedules: the cuts stop the marker before it has read a cell, between
+/// two cells, and when it has read all.
+#[test]
+fn the_cuts_stop_the_marker_before_between_and_after_the_cells() {
+    for kind in KINDS {
+        let at = |cut| {
+            let (_fixture, _, _) = fixture(kind);
+            start(0, 0, 0);
+            let done = cmark::step_words(cut);
+            let (_, cells) = read();
+            end();
+            (cells, done)
+        };
+        assert_eq!(at(0), (0, false), "{kind:?}");
+        let (all, done) = at(CUTS - 1);
+        assert!(done, "{kind:?}: {CUTS} cuts are too few");
+        let between = (0..CUTS).filter(|&cut| (1..all).contains(&at(cut).0));
+        assert!(between.count() > 0, "{kind:?}");
+    }
 }
 #[test]
 fn stores_moved_out_at_any_time_of_a_cycle_stay() {
