@@ -4,7 +4,8 @@ use super::perex_api as api;
 use super::perex_dispatch as dispatch;
 use super::perex_memory::MemoryBudget;
 use super::perex_owner::HeapSubject;
-use super::perex_runtime::{self as host, EngineError};
+use super::perex_replace_storage::List;
+use super::perex_runtime::{self as host, CaptureMode, EngineError};
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::regex::perex_runtime::Limits;
 use crate::string::StringHeader;
@@ -266,10 +267,21 @@ fn matches(
     }
     dispatch::set_last_index(receiver, 0.0)?;
     let scope = RuntimeHandleScope::new();
-    let array = scope.root_raw_mut_ptr(api::caught(|| crate::array::js_array_alloc(0))?);
     let subject = subject(*input)?;
     let reuse = api::Reuse::new(&scope, receiver, *input, &subject, budget);
     let length = input.with_const_ptr::<StringHeader, _>(|s| unsafe { (*s).utf16_len as usize });
+    // An `owner` also records the legacy statics of each match.
+    if owner.is_none() && super::perex_replace_direct::admissible(receiver, &reuse) {
+        return direct_matches(
+            &scope,
+            &subject,
+            &reuse,
+            length,
+            unicode,
+            Limits { budget, memory },
+        );
+    }
+    let array = scope.root_raw_mut_ptr(api::caught(|| crate::array::js_array_alloc(0))?);
     let mut count = 0u32;
     loop {
         // A fresh scope per iteration bounds roots regardless of match count.
@@ -329,6 +341,45 @@ fn matches(
         }
         host::poll()?;
     }
+}
+
+/// The matches of a global RegExp whose every step is the builtin one: no code
+/// runs between two searches, so nothing can see the `lastIndex` each would
+/// leave. The caller stored 0, which is also what the last, failing one leaves
+/// (see `perex_replace_direct`).
+fn direct_matches(
+    scope: &RuntimeHandleScope,
+    subject: &BoundSubject<HeapSubject<'_>>,
+    reuse: &api::Reuse<'_, '_>,
+    length: usize,
+    unicode: bool,
+    Limits { budget, memory }: Limits<'_, '_>,
+) -> Result<f64, EngineError> {
+    let mut found = None;
+    let mut copies = super::perex_strings::SpanCopies::new(subject)?;
+    let mut slots = None;
+    let mut start = 0;
+    while start <= length {
+        host::charge(budget, 1)?;
+        let Some(full) = reuse.find(start, CaptureMode::Full, budget, memory, &mut slots)? else {
+            break;
+        };
+        start = if full.is_empty() {
+            advance(subject, full.end() as f64, length, unicode, budget)? as usize
+        } else {
+            full.end()
+        };
+        let text = copies.copy_value(full.start(), full.end(), budget)?;
+        if found.is_none() {
+            let text = scope.root_nanbox_f64(text);
+            let mut list = List::new(scope)?;
+            list.push(text.get_nanbox_f64(), budget)?;
+            found = Some(list);
+        } else if let Some(list) = &mut found {
+            list.push_unseen(text, budget)?;
+        }
+    }
+    Ok(found.map_or(f64::from_bits(TAG_NULL), |list| list.value()))
 }
 
 pub(crate) fn string(
