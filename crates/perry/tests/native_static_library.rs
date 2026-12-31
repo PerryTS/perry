@@ -307,7 +307,12 @@ fn the_archive_is_made_for_another_system_too() {
         assert_eq!(found, kind, "{target}");
         let file = object::File::parse(object).expect("an object");
         assert_eq!(file.format(), format, "{target}");
-        assert_eq!(defined(object), EXPORTS, "{target}");
+        let mut names = defined(object);
+        if format == object::BinaryFormat::Coff {
+            // Constants such as `__real@3ff0000000000000`, which the linker merges.
+            names.retain(|name| !name.contains('@'));
+        }
+        assert_eq!(names, EXPORTS, "{target}");
         let prefix = if format == object::BinaryFormat::MachO {
             "_"
         } else {

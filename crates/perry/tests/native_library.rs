@@ -766,9 +766,17 @@ fn a_library_compiles_for_another_system() {
         };
         let mut expected = EXPORTS.to_vec();
         expected.sort();
-        assert_eq!(defined(object::SymbolScope::Dynamic), expected, "{target}");
+        let mut exported = defined(object::SymbolScope::Dynamic);
+        let mut hidden = defined(object::SymbolScope::Linkage);
+        if target.starts_with("windows") {
+            // An object for Windows does not say which names a DLL exports, and
+            // it has constants such as `__real@3ff0000000000000`, which the
+            // linker merges.
+            hidden.retain(|name| !name.contains('@'));
+            std::mem::swap(&mut exported, &mut hidden);
+        }
+        assert_eq!(exported, expected, "{target}");
         // Nothing is left for a linker to find by name.
-        let hidden = defined(object::SymbolScope::Linkage);
         assert_eq!(hidden, Vec::<&str>::new(), "{target}");
     }
 }
