@@ -1,0 +1,1 @@
+Methods that use private fields run faster: `recv.#x` and `recv.#m()` need no check when the compiler can prove which class `recv` has. A call that reads and writes private fields takes less than half the instructions, and `lru-cache` lookups 8 % fewer.
