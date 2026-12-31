@@ -6,6 +6,7 @@ import { exec } from "node:child_process";
 import { createHook } from "node:async_hooks";
 
 const kept: unknown[] = [];
+const lines: string[] = [];
 let filled = 0;
 
 function fill(): void {
@@ -14,15 +15,17 @@ function fill(): void {
   filled++;
 }
 
-function start(name: string, ...next: string[]): void {
+function start(name: string): void {
   const told = { name, words: [name, name + "!"] };
   const { signal } = new AbortController();
   exec("echo " + name, { signal }, (error, stdout) => {
-    console.log(told.words.join(" "), error, stdout.trim());
-    if (next.length) start(next[0], ...next.slice(1));
+    lines.push([told.words.join(" "), String(error), stdout.trim()].join(" "));
   });
 }
 
 createHook({ before: fill, after: fill }).enable();
-start("one", "two", "three");
-process.on("exit", () => console.log("filled", filled > 0));
+start("one");
+setTimeout(() => start("two"), 300);
+setTimeout(() => start("three"), 600);
+// The children may end in any order.
+process.on("exit", () => console.log(lines.sort().join("\n"), "filled", filled > 0));
