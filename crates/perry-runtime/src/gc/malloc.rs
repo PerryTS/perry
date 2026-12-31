@@ -614,6 +614,16 @@ pub(crate) fn gc_malloc_header_is_tracked(header: *const GcHeader) -> bool {
     })
 }
 
+/// Which of `headers` are exact malloc-tracked headers? [`gc_malloc_header_is_tracked`] for
+/// all the readings of one stack word, with one look at the registry.
+pub(crate) fn gc_malloc_headers_tracked<const N: usize>(headers: [usize; N]) -> [bool; N] {
+    MALLOC_STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        ensure_set_built(&mut s);
+        headers.map(|header| header != 0 && s.set.contains(&header))
+    })
+}
+
 /// Is `header` one of this agent's live malloc allocations? For cold
 /// paths only: precise-root verification, and the dirty-coverage repair that
 /// must prove a possibly stale external entry dereference-safe before touching

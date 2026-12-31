@@ -25,6 +25,7 @@
 //! AArch64), a raw word is read without it ([`address_bits`]). The biased candidate
 //! names a cell only when it is that cell's exact start (header + header
 //! size): a biased receiver is a handle, and a handle is a cell start.
+//! The objects of `gc_malloc` answer to the same forms (`gc::noroots`).
 //!
 //! Where a pointer has 32 bits (wasm32), values keep their 8 bytes on 8-byte
 //! boundaries and raw words have 4 on 4-byte boundaries: each aligned 8-byte

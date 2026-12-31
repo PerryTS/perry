@@ -10,6 +10,8 @@ mod assign_old_target;
 mod barrier;
 mod barrier_arming;
 mod barrier_decoded_parent;
+#[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+mod biased_malloc;
 mod block_persist_precise_point;
 mod block_persist_scan_window;
 mod block_pool_pressure;

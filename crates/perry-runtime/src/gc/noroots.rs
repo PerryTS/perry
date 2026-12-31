@@ -94,25 +94,51 @@ pub(crate) fn image_has_root_records() -> bool {
     roots::image_has_stack_map_sections()
 }
 
-/// The malloc object a word names: a tracked start (boxed or raw), or, raw
-/// only, a tracked header address.
-fn malloc_named(word: u64) -> Option<*mut GcHeader> {
-    let at_start = |a: usize| {
-        let header = a.wrapping_sub(GC_HEADER_SIZE) as *mut GcHeader;
-        (a >= GC_HEADER_SIZE + 0x1000 && gc_malloc_header_is_tracked(header)).then_some(header)
-    };
+/// Call `f` for every malloc object a word names, by rule NP-3 of the page heap: a tracked
+/// start, boxed, raw, or raw without the receiver bias (compiled code may keep a receiver
+/// only so); or, raw only, a tracked header address. A raw word may name two.
+fn malloc_named(word: u64, f: &mut dyn FnMut(*mut GcHeader)) {
+    let mut boxed = 0;
     if crate::value::is_heap_ref_bits(word) {
-        let named = at_start(crate::value::heap_ref_addr(word));
+        let a = crate::value::heap_ref_addr(word);
+        let header = a.saturating_sub(GC_HEADER_SIZE);
+        if gc_malloc_headers_tracked([header])[0] {
+            f(header as *mut GcHeader);
+            boxed = a;
+        }
         // With 32-bit pointers the same bits may be two raw words.
-        if named.is_some() || cfg!(target_pointer_width = "64") {
-            return named;
+        if cfg!(target_pointer_width = "64") {
+            return;
         }
     }
-    scan::raw_addresses(word).find_map(|a| {
-        at_start(a).or_else(|| {
-            gc_malloc_header_is_tracked(a as *const GcHeader).then_some(a as *mut GcHeader)
-        })
-    })
+    let biased = scan::sabotage() & scan::NOBIAS == 0;
+    for a in scan::raw_addresses(word) {
+        // `gc_malloc` aligns a header to 8 bytes; header size and bias are multiples.
+        if a % 8 != 0 || a == boxed {
+            continue;
+        }
+        let start = a - GC_HEADER_SIZE;
+        let receiver = match start.checked_add(perry_abi::RECEIVER_HANDLE_FLOOR) {
+            Some(header) if biased => header,
+            _ => 0,
+        };
+        let headers = [start, a, receiver];
+        for (header, tracked) in headers.into_iter().zip(gc_malloc_headers_tracked(headers)) {
+            if tracked {
+                f(header as *mut GcHeader);
+            }
+        }
+    }
+}
+
+/// The malloc objects of a word that names a cell of the page heap (`hit`) or not. A boxed
+/// word names one thing. A raw one is two addresses, a bias apart, and each may lie in
+/// another heap: the cell says nothing about the malloc object.
+fn malloc_beside(word: u64, hit: bool, f: &mut dyn FnMut(*mut GcHeader)) {
+    let one = cfg!(target_pointer_width = "64") && crate::value::is_heap_ref_bits(word);
+    if !(hit && one) {
+        malloc_named(word, f);
+    }
 }
 
 /// `[header, header + size)` of every malloc object, by address (fulls only:
@@ -157,25 +183,27 @@ unsafe fn seed_cell(h: usize) -> Seed {
     Seed::Seeded
 }
 
-/// Mark and seed the malloc object `word` names, if any. True: it names one.
-fn seed_malloc(word: u64, roots: &mut u64) -> bool {
-    let Some(header) = malloc_named(word) else {
-        return false;
-    };
-    unsafe {
-        if mark_state::meet(header) & GC_FLAG_MARKED == 0
-            && !pin::pinned_counts_as_marked((*header).gc_flags)
-        {
-            mark_state::set_marked(header);
-            mark::push_mark_seed(header);
-            *roots += 1;
+/// Mark and seed the malloc objects `word` names, which names a cell too (`hit`) or not.
+/// True: it names something.
+fn seed_malloc(word: u64, hit: bool, roots: &mut u64) -> bool {
+    let mut any = hit;
+    malloc_beside(word, hit, &mut |header| {
+        any = true;
+        unsafe {
+            if mark_state::meet(header) & GC_FLAG_MARKED == 0
+                && !pin::pinned_counts_as_marked((*header).gc_flags)
+            {
+                mark_state::set_marked(header);
+                mark::push_mark_seed(header);
+                *roots += 1;
+            }
         }
-    }
-    true
+    });
+    any
 }
 
 /// What one scanned word keeps alive: every cell of this thread's page heap
-/// it names (while that heap is being collected), else the malloc object it
+/// it names (while that heap is being collected), and every malloc object it
 /// names. `seeded` sees the outcome of each named cell. True: the word names
 /// something. The one resolver of a word that may be a boxed value or a raw
 /// address, wherever the word was read: the thread stack, a register, or a
@@ -193,7 +221,7 @@ fn seed_word(
             seeded(unsafe { seed_cell(cell.header as usize) }, form);
         });
     }
-    hit || seed_malloc(word, malloc_roots)
+    seed_malloc(word, hit, malloc_roots)
 }
 
 /// A word of a handle buffer on the Rust heap. A handle is a value that would
@@ -224,11 +252,7 @@ pub(super) fn held_word_starts(word: u64, f: &mut dyn FnMut(usize)) {
         hit = true;
         f(cell.header as usize + GC_HEADER_SIZE);
     });
-    if !hit {
-        if let Some(header) = malloc_named(word) {
-            f(header as usize + GC_HEADER_SIZE);
-        }
-    }
+    malloc_beside(word, hit, &mut |header| f(header as usize + GC_HEADER_SIZE));
 }
 
 /// `PHEAP_ROOTS=scan`: the stack roots of this collection are the
@@ -369,7 +393,7 @@ pub(super) fn after_trace(valid_ptrs: &ValidPointerSet) -> bool {
         scan::named(word, &mut |cell, form| {
             named.push((cell.header as usize, form as u8))
         });
-        if named.len() != had || seed_malloc(word, &mut malloc_roots) {
+        if seed_malloc(word, named.len() != had, &mut malloc_roots) {
             cand += 1;
             return;
         }
