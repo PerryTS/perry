@@ -15,6 +15,7 @@ members = [
     "crates/perry-runtime-manifest",
     "crates/perry-abi",
     "crates/perry-runtime",
+    "crates/perry-runtime-contract-tests",
     "crates/perry-math",
     "crates/perry-x509",
     "crates/perry-intl-data",
