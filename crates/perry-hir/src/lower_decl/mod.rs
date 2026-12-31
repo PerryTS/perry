@@ -16,6 +16,7 @@ mod class_decl;
 pub(crate) mod class_field_assign;
 mod class_members;
 mod class_validation;
+pub(crate) mod constant_member_keys;
 mod enum_decl;
 mod fn_decl;
 mod helpers;
