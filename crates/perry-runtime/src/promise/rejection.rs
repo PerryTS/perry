@@ -97,7 +97,7 @@ pub extern "C" fn js_promise_mark_internally_handled(promise: *mut Promise) {
     // A bit on the promise, not a set of addresses: a collection that moves
     // the promise carries the mark with it.
     unsafe {
-        (*promise).internally_handled = 1;
+        (*promise).marks |= super::MARK_HANDLED;
     }
     #[cfg(feature = "native-host-rejections")]
     if super::host_rejections::notify(4, promise) {
@@ -119,7 +119,7 @@ pub(super) fn is_internally_handled(promise: *mut Promise) -> bool {
     if promise.is_null() {
         return false;
     }
-    if unsafe { (*promise).internally_handled != 0 } {
+    if unsafe { (*promise).marks & super::MARK_HANDLED != 0 } {
         return true;
     }
     #[cfg(feature = "native-host-rejections")]

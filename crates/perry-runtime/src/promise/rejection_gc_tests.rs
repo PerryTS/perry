@@ -30,3 +30,27 @@ fn internally_handled_mark_moves_with_the_promise() {
         "a promise marked handled before it moved must not be tracked as an unhandled rejection"
     );
 }
+
+/// The mark of a promise that an instance of a subclass holds moves with the
+/// promise too, and leaves it no more handled than it was.
+#[test]
+fn of_instance_mark_moves_with_the_promise() {
+    let _gc = moving_gc();
+    let scope = RuntimeHandleScope::new();
+    let promise = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(js_promise_new() as i64));
+    let live = || crate::value::js_nanbox_get_pointer(promise.get_nanbox_f64()) as *mut Promise;
+    // SAFETY: a live promise, read from its root.
+    unsafe { (*live()).marks |= MARK_OF_INSTANCE };
+    let before = promise.get_nanbox_f64().to_bits();
+
+    crate::gc::gc_collect_minor();
+
+    assert_ne!(
+        before,
+        promise.get_nanbox_f64().to_bits(),
+        "the promise must actually move in the collection"
+    );
+    // SAFETY: as above, at its new address.
+    assert_eq!(unsafe { (*live()).marks }, MARK_OF_INSTANCE);
+    assert!(!rejection::is_internally_handled(live()));
+}

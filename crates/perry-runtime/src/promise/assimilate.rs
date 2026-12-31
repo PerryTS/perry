@@ -17,7 +17,7 @@ use crate::object::field_get_set::runtime_read_site::object_receiver;
 /// `Get(value, "then")` (27.2.1.3.2 step 8): the runtime read for an ordinary
 /// object, the generic dynamic getter for every other value. Can run a
 /// getter and throw; callers catch.
-fn get_then_collecting(value: f64) -> f64 {
+pub(super) fn get_then_collecting(value: f64) -> f64 {
     match object_receiver(value) {
         Some(obj) => unsafe { then_key().read_object(obj) },
         None => unsafe {
@@ -216,6 +216,18 @@ pub(crate) fn promise_resolve_assimilating(promise: *mut Promise, value: f64) {
     super::api_hooks::RESOLVE_ASSIMILATING.installed()(promise, value)
 }
 
+/// 27.2.1.3.2 step 7: a promise resolved with itself is rejected with a
+/// TypeError.
+#[cold]
+pub(super) fn reject_self_resolution(promise: *mut Promise, class_name: &str) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let promise = scope.root_raw_mut_ptr(promise);
+    let msg = format!("Chaining cycle detected for promise #<{class_name}>");
+    let msg = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
+    let error = crate::value::js_nanbox_pointer(crate::error::js_typeerror_new(msg) as i64);
+    promise.with_mut_ptr(|p: *mut Promise| js_promise_reject(p, error));
+}
+
 pub(super) fn promise_resolve_installed(promise: *mut Promise, value: f64) {
     if promise.is_null() {
         return;
@@ -233,6 +245,10 @@ pub(super) fn promise_resolve_installed(promise: *mut Promise, value: f64) {
     let p = || crate::value::js_nanbox_get_pointer(promise.get_nanbox_f64()) as *mut Promise;
     let value = scope.root_nanbox_f64(adapt_foreign_promise_value(value));
     if js_value_is_promise(value.get_nanbox_f64()) != 0 {
+        if value.get_nanbox_u64() == promise.get_nanbox_u64() {
+            reject_self_resolution(p(), "Promise");
+            return;
+        }
         // #5590: branch on a user-installed own `then` before the native
         // promise→promise fast-path (spec reads `Get(resolution, "then")` and
         // switches on `IsCallable(then)`).
@@ -270,7 +286,16 @@ pub(super) fn promise_resolve_installed(promise: *mut Promise, value: f64) {
         }
     }
 
-    match get_then_action(value.get_nanbox_f64()) {
+    let resolution = value.get_nanbox_f64();
+    if is_definitely_primitive(resolution) || super::then_probe::definitely_no_then(resolution) {
+        js_promise_resolve(p(), resolution);
+        return;
+    }
+    if super::subclass::is_instance_over(resolution, p()) {
+        reject_self_resolution(p(), &super::subclass::instance_class_name(resolution));
+        return;
+    }
+    match get_then_action_read(resolution) {
         Ok(Some(then_action)) => enqueue_thenable_job(p(), value.get_nanbox_f64(), then_action),
         Ok(None) => js_promise_resolve(p(), value.get_nanbox_f64()),
         Err(reason) => js_promise_reject(p(), reason),

@@ -47,22 +47,58 @@ pub(crate) fn subclass_backing_promise(value: f64) -> Option<*mut Promise> {
     }
     unsafe {
         let obj = instance_object_ptr(value)?;
-        let backing = crate::runtime_state_key!(BACKING_KEY).read_object(obj);
-        let bjs = JSValue::from_bits(backing.to_bits());
-        if !bjs.is_pointer() {
-            return None;
-        }
-        let raw = (backing.to_bits() & POINTER_MASK) as usize;
-        if raw < crate::gc::GC_HEADER_SIZE + 0x1000 {
-            return None;
-        }
-        // Confirm the stashed pointer is a genuine Promise cell before handing it
-        // back as one.
-        if crate::promise::js_value_is_promise(f64::from_bits(bjs.bits())) != 0 {
-            return Some(raw as *mut Promise);
-        }
-        None
+        promise_cell(crate::runtime_state_key!(BACKING_KEY).read_object(obj))
     }
+}
+
+/// IsPromise of `value`, an object that is no `Promise` cell: the cell in its
+/// own hidden field. An object that inherits from an instance is no promise,
+/// and no proxy in the prototype chain sees the read. Allocates nothing and
+/// runs no code of the program.
+pub(crate) fn own_backing_promise(value: f64) -> Option<*mut Promise> {
+    if !PROMISE_SUBCLASS_EVER.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    // SAFETY: `instance_object_ptr` answers a live object only.
+    unsafe {
+        let obj = instance_object_ptr(value)?;
+        promise_cell(crate::runtime_state_key!(BACKING_KEY).read_own(obj)?)
+    }
+}
+
+/// The `Promise` cell that the value of the hidden field names.
+unsafe fn promise_cell(backing: f64) -> Option<*mut Promise> {
+    let bjs = JSValue::from_bits(backing.to_bits());
+    if !bjs.is_pointer() {
+        return None;
+    }
+    let raw = (backing.to_bits() & POINTER_MASK) as usize;
+    if raw < crate::gc::GC_HEADER_SIZE + 0x1000 {
+        return None;
+    }
+    // Confirm the stashed pointer is a genuine Promise cell before handing it
+    // back as one.
+    (crate::promise::js_value_is_promise(backing) != 0).then_some(raw as *mut Promise)
+}
+
+/// Whether `value` is the subclass instance whose promise is `backing`. A
+/// promise that no instance holds answers from its own mark.
+#[inline]
+pub(super) fn is_instance_over(value: f64, backing: *mut Promise) -> bool {
+    // SAFETY: the caller passes a live promise.
+    let held = unsafe { (*backing).marks & super::MARK_OF_INSTANCE != 0 };
+    held && own_backing_promise(value) == Some(backing)
+}
+
+/// The class name in an error message about the subclass instance `instance`.
+#[cold]
+pub(super) fn instance_class_name(instance: f64) -> String {
+    // SAFETY: the caller proved that `instance` is a subclass instance.
+    unsafe { instance_object_ptr(instance) }
+        .map(|obj| crate::object::object_member_class_id(obj))
+        .and_then(crate::object::class_name_for_id)
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "Promise".to_string())
 }
 
 /// `super(executor)` for a `class X extends Promise`. Runs ECMA-262 27.2.3.1
@@ -130,6 +166,11 @@ pub extern "C" fn js_promise_subclass_init(this: f64, executor: f64) -> f64 {
     let obj = unsafe { instance_object_ptr(this.get_nanbox_f64()) }
         .expect("rooted Promise subclass receiver must remain an object");
     let backing_bits = promise.get_nanbox_f64().to_bits();
+    // SAFETY: the promise made above, read from its root.
+    unsafe {
+        let backing = crate::value::js_nanbox_get_pointer(promise.get_nanbox_f64()) as *mut Promise;
+        (*backing).marks |= super::MARK_OF_INSTANCE;
+    }
     // SAFETY: the live receiver, read from its root after the executor ran.
     unsafe {
         crate::runtime_state_key!(BACKING_KEY).put_object(obj, f64::from_bits(backing_bits));

@@ -954,7 +954,11 @@ fn resolve_trap_next_with_adoption(target: *mut Promise, value: f64) {
     // `enqueue_native_adoption_job`).
     if js_value_is_promise(value) != 0 {
         let inner = crate::value::js_nanbox_get_pointer(value) as *mut Promise;
-        if !inner.is_null() && inner != target {
+        if inner == target {
+            super::assimilate::reject_self_resolution(target, "Promise");
+            return;
+        }
+        if !inner.is_null() {
             super::assimilate::enqueue_native_adoption_job(target, inner);
             return;
         }
