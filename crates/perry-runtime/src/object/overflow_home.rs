@@ -471,6 +471,14 @@ pub(crate) unsafe fn reserve_in<const META: bool>(owner: usize) -> *mut Table {
                 out += 1;
             }
         }
+        // The vacated entries leave the extent with their remembered-slot bits
+        // still set, and a minor collection reads them whatever `length` says:
+        // they hold no reference.
+        for i in out..(*t).length {
+            // GC_STORE_AUDIT(POINTER_FREE): the hole and undefined are no pointers.
+            *key_at(t, i) = TAG_HOLE;
+            *value_at(t, i) = crate::value::TAG_UNDEFINED;
+        }
         (*t).length = out;
         (*t).deleted = 0;
         for i in 0..2 * (*t).capacity as usize {
