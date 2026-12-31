@@ -79,10 +79,11 @@ fn compile_and_run(entry: &Path, extra: &[&str], env: &[(&str, &str)]) -> String
 }
 
 fn expected(base: &str) -> String {
+    let url = base.replace(' ', "%20");
     format!(
         "dirname={base}/src\n\
          filename={base}/src/main.ts\n\
-         meta.url=file://{base}/src/main.ts\n\
+         meta.url=file://{url}/src/main.ts\n\
          meta.dirname={base}/src\n\
          meta.filename={base}/src/main.ts\n\
          sibling.answer=42\n\
@@ -186,4 +187,75 @@ fn entry_target_follows_the_image_at_run_time() {
             expected(base.to_str().unwrap())
         );
     }
+}
+
+const MOVED: &str = r#"import { createRequire } from "node:module";
+import { join } from "node:path";
+console.log(__dirname);
+console.log(__filename);
+console.log(import.meta.url);
+const require = createRequire(import.meta.url);
+const sibling = require("./lib/sibling.cjs");
+console.log(sibling.filename);
+const name = ["sib", "ling.cjs"].join("");
+console.log(require(join(__dirname, "lib", name)) === sibling);
+const joined = __dirname + "/lib/x";
+const note = `${__dirname} (see https://example.com/a)`;
+console.log(joined);
+console.log(note);
+"#;
+
+/// A moved `@entry` program has the paths Node shows for that folder: on
+/// Windows with `\`, so a compiled module is found by a path the program joins.
+#[test]
+fn entry_target_has_the_paths_of_the_platform() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (project, entry) = write_project(tmp.path());
+    std::fs::write(&entry, MOVED).expect("write main");
+    let binary = project.join("app.exe");
+    let compile = Command::new(perry_bin())
+        .current_dir(&project)
+        .arg("compile")
+        .arg(&entry)
+        .arg("-o")
+        .arg(&binary)
+        .arg("--source-root")
+        .arg(&project)
+        .args(["--source-root-target", "@entry"])
+        .output()
+        .expect("run perry compile");
+    assert!(
+        compile.status.success(),
+        "perry compile failed\n{}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    let dir = tmp.path().join("moved here");
+    std::fs::create_dir_all(&dir).expect("create install dir");
+    let dir = dir.canonicalize().expect("canonical install dir");
+    let dir = PathBuf::from(dir.to_str().unwrap().trim_start_matches(r"\\?\"));
+    let installed = dir.join("app.exe");
+    std::fs::rename(&binary, &installed).expect("move the program");
+    std::fs::remove_dir_all(&project).expect("remove the build directory");
+
+    let run = Command::new(&installed)
+        .output()
+        .expect("run moved program");
+    let src = dir.join("src");
+    let main = src.join("main.ts");
+    let url = main.to_str().unwrap().replace('\\', "/");
+    let url = format!(
+        "file:///{}",
+        url.trim_start_matches('/').replace(' ', "%20")
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        format!(
+            "{0}\n{1}\n{url}\n{2}\ntrue\n{0}/lib/x\n{0} (see https://example.com/a)\n",
+            src.display(),
+            main.display(),
+            src.join("lib").join("sibling.cjs").display()
+        ),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
 }

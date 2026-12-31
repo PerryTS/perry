@@ -609,10 +609,7 @@ pub(crate) fn import_meta_resolve_value(ctx: &LoweringContext, byte_offset: u32)
 pub(crate) fn import_meta_paths(ctx: &LoweringContext) -> (String, String, String) {
     let filename = ctx.baked_source_path().into_owned();
     let windows = crate::source_remap::is_windows_path(&filename);
-    let url = {
-        use perry_abi::source_path::{file_url, plain_path};
-        file_url(&plain_path(&filename))
-    };
+    let url = crate::source_remap::baked_url(&filename);
     let dirname = match filename.rfind(if windows { '\\' } else { '/' }) {
         // The separator belongs to the root itself: `/` or `C:\`.
         Some(i) if i == 0 || (windows && i == 2) => filename[..=i].to_string(),

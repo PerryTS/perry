@@ -212,15 +212,14 @@ fn lower_dynamic_require(ctx: &mut FnCtx<'_>, paths: &[String], arg: &Expr) -> R
         .collect();
 
     for (i, (path_str, target_prefix)) in resolved.iter().enumerate() {
-        let key_idx = ctx
-            .strings
-            .intern(&perry_hir::source_remap::baked_path(path_str));
+        let baked = perry_hir::source_remap::baked_path(path_str);
+        let key_idx = ctx.strings.intern(&baked);
         let key_entry = ctx.strings.entry(key_idx);
         let key_handle_global = format!("@{}", key_entry.handle_global);
 
         let blk = ctx.block();
         let mut key_box = blk.load(DOUBLE, &key_handle_global);
-        if perry_hir::source_remap::is_install_relative(path_str) {
+        if perry_hir::source_remap::is_install_relative(&baked) {
             key_box = blk.call(DOUBLE, "js_install_path_literal", &[(DOUBLE, &key_box)]);
         }
         let key_handle = blk.call(I64, "js_get_string_pointer_unified", &[(DOUBLE, &key_box)]);
