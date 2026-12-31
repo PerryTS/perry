@@ -402,6 +402,8 @@ pub(super) struct Cm {
     old_unmarked: Vec<usize>,
     /// Those of them only the end's own stack scan leads to ([`judge_stack_ids`]).
     stack_ids: Vec<usize>,
+    /// The cells of `t0_malloc` that question alone marked: not the marker's.
+    stack_malloc: Vec<usize>,
     pub checking: bool,
     /// Check mode: where the exact trace is (root phase, scanner, the cell
     /// being scanned), how it first reached each cell of `old_unmarked`
@@ -518,6 +520,7 @@ impl Cm {
         slice_max_us: 0,
         old_unmarked: Vec::new(),
         stack_ids: Vec::new(),
+        stack_malloc: Vec::new(),
         checking: false,
         ctx: ("", "", 0),
         reach: Vec::new(),
