@@ -452,8 +452,7 @@ pub extern "C" fn js_text_encoder_encode_llvm(value: f64) -> i64 {
     };
 
     crate::value::JSValue::from_bits(
-        crate::buffer::bytes::from_slice(crate::buffer::bytes::Brand::Uint8Array, &bytes)
-            .to_bits(),
+        crate::buffer::bytes::from_slice(crate::buffer::bytes::Brand::Uint8Array, &bytes).to_bits(),
     )
     .as_pointer::<BufferHeader>() as i64
 }
