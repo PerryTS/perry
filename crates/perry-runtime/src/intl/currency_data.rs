@@ -134,8 +134,13 @@ pub(crate) fn currency_pattern(
     let loc = data_locale(locale)?;
     let currency = CurrencyType::try_from_str(&code.to_ascii_lowercase()).ok()?;
     // ICU4X has no symbol where it is the code, and gives a parent's (`de-CH` `EUR`).
+    let row = if display == "narrowSymbol" {
+        "narrowCodes"
+    } else {
+        "codes"
+    };
     let is_code = super::cldr::PERCENT
-        .get(&super::cldr::chain(locale), "codes")
+        .get(&super::cldr::chain(locale), row)
         .is_some_and(|codes| codes.split(' ').any(|own| own.eq_ignore_ascii_case(code)));
     let mut buffer = tinystr::TinyAsciiStr::EMPTY;
     let mut load_symbol = |width| {
@@ -153,7 +158,7 @@ pub(crate) fn currency_pattern(
     };
     let (symbol, starts_alpha, ends_alpha) = match display {
         "code" => None,
-        "symbol" if is_code => None,
+        _ if is_code => None,
         "narrowSymbol" => {
             load_symbol(CurrencySymbolsV1::NARROW).or_else(|| load_symbol(CurrencySymbolsV1::SHORT))
         }

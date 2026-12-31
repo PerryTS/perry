@@ -866,13 +866,15 @@ pub(crate) fn date_range_parts_from_ms(ms: f64) -> Vec<(&'static str, String)> {
 ///
 ///   bit 0 (0x01) — year dimension  (year, dateStyle)
 ///   bit 1 (0x02) — month dimension (month, dateStyle)
-///   bit 2 (0x04) — day dimension   (day, weekday, dateStyle)
+///   bit 2 (0x04) — day dimension   (day, dateStyle)
 ///   bit 3 (0x08) — time dimension  (hour, minute, second, fractional, timeStyle)
+///   bit 4 (0x10) — weekday, which a month and day without a year has not
 fn dtf_primary_mask(obj: &DtfSlots) -> u8 {
     const BIT_YEAR: u8 = 0x01;
     const BIT_MONTH: u8 = 0x02;
     const BIT_DAY: u8 = 0x04;
     const BIT_TIME: u8 = 0x08;
+    const BIT_WEEKDAY: u8 = 0x10;
     let mut mask = 0u8;
     if obj.text(KEY_DATE_STYLE).is_some() {
         mask |= BIT_YEAR | BIT_MONTH | BIT_DAY;
@@ -890,7 +892,7 @@ fn dtf_primary_mask(obj: &DtfSlots) -> u8 {
         mask |= BIT_DAY;
     }
     if obj.text(KEY_WEEKDAY).is_some() {
-        mask |= BIT_DAY;
+        mask |= BIT_WEEKDAY;
     }
     if obj.text(KEY_HOUR).is_some()
         || obj.text(KEY_MINUTE).is_some()
@@ -912,13 +914,15 @@ fn temporal_primary_mask(kind: crate::temporal::TemporalKind) -> u8 {
     const BIT_MONTH: u8 = 0x02;
     const BIT_DAY: u8 = 0x04;
     const BIT_TIME: u8 = 0x08;
+    const BIT_WEEKDAY: u8 = 0x10;
     match kind {
-        PlainDate => BIT_YEAR | BIT_MONTH | BIT_DAY,
+        PlainDate => BIT_YEAR | BIT_MONTH | BIT_DAY | BIT_WEEKDAY,
         PlainTime => BIT_TIME,
-        PlainDateTime => BIT_YEAR | BIT_MONTH | BIT_DAY | BIT_TIME,
         PlainYearMonth => BIT_YEAR | BIT_MONTH,
         PlainMonthDay => BIT_MONTH | BIT_DAY,
-        Instant | ZonedDateTime => BIT_YEAR | BIT_MONTH | BIT_DAY | BIT_TIME,
+        PlainDateTime | Instant | ZonedDateTime => {
+            BIT_YEAR | BIT_MONTH | BIT_DAY | BIT_TIME | BIT_WEEKDAY
+        }
         Duration => 0,
     }
 }
@@ -928,8 +932,7 @@ fn temporal_primary_mask(kind: crate::temporal::TemporalKind) -> u8 {
 /// DTFs created with *no* options (defaults applied) skip the check — the spec
 /// only applies to explicitly-constructed option sets.
 fn validate_temporal_dtf_overlap(kind: crate::temporal::TemporalKind, obj: &DtfSlots) {
-    let is_default = obj.is_default;
-    if is_default {
+    if obj.is_default || plan::writes_era(Some(kind), obj) {
         return;
     }
     let dtf_mask = dtf_primary_mask(obj);

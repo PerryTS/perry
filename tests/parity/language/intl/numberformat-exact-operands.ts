@@ -19,6 +19,17 @@ for (const locale of ["en-US", "de", "de-CH", "de-AT", "fr", "es", "it", "ja", "
   }
   console.log(locale, big.toLocaleString(locale, { style: "currency", currency: "EUR" }));
 }
+// The code stands for the symbol in every notation, and a region can have none
+// of the narrow symbols either.
+for (const locale of ["de-CH", "de", "bg", "fr-CA", "en-US"]) {
+  for (const currencyDisplay of ["symbol", "narrowSymbol", "code"] as const) {
+    for (const notation of ["standard", "compact", "scientific", "engineering"] as const) {
+      const row = ["EUR", "USD", "CAD"].map((currency) =>
+        new Intl.NumberFormat(locale, { style: "currency", currency, currencyDisplay, notation }).format(-5));
+      console.log(locale, currencyDisplay, notation, row.join(" | "));
+    }
+  }
+}
 const english = new Intl.NumberFormat("en-US");
 for (const value of ["1e400", "-0", "1e-7", "  12.50 ", "abc", "", "+5", "-.5", "Infinity", "0b11"]) {
   console.log(JSON.stringify(value), english.format(value as any).length, english.format(value as any).slice(0, 30));

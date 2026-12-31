@@ -111,7 +111,7 @@ pub(super) fn pieces(pattern: &str) -> Vec<Piece<'_>> {
 
 /// The fields a pattern has or a format asks for, whatever their order.
 #[derive(Clone, Default, PartialEq, Debug)]
-struct Skeleton {
+pub(super) struct Skeleton {
     /// ICU's distances, 0 for an absent field.
     kinds: [i32; FIELDS],
     /// Letter and width.
@@ -119,10 +119,12 @@ struct Skeleton {
     /// Letters and widths of the kinds, by which ICU looks for another
     /// pattern with the same fields.
     base: [Option<(char, usize)>; FIELDS],
+    /// The hour is written as wide as the pattern found has it.
+    pub(super) own_hour: bool,
 }
 
 impl Skeleton {
-    fn new(fields: impl IntoIterator<Item = (char, usize)>) -> Self {
+    pub(super) fn new(fields: impl IntoIterator<Item = (char, usize)>) -> Self {
         let mut skeleton = Self::default();
         for (letter, width) in fields {
             if let Some((field, kind, least)) = field_of(letter, width) {
@@ -350,6 +352,7 @@ impl Generator {
             }
             // CLDR wrote the width of a listed skeleton's field on purpose.
             let keeps = matches!(field, MINUTE | SECOND)
+                || (field == HOUR && wanted.own_hour)
                 || listed.is_some_and(|own| {
                     own.fields[field].is_some_and(|own| own.1 == asked_width)
                         || (kind > 0) != (wanted.kinds[field] > 0)
@@ -396,15 +399,18 @@ impl Generator {
 
     /// The pattern of the fields `letters`.
     pub(super) fn pattern(&self, letters: &[(char, usize)]) -> Option<String> {
-        let wanted = Skeleton::new(letters.iter().copied());
-        let (entry, missing, extra) = self.closest(&wanted, ALL)?;
+        self.pattern_of(&Skeleton::new(letters.iter().copied()))
+    }
+
+    pub(super) fn pattern_of(&self, wanted: &Skeleton) -> Option<String> {
+        let (entry, missing, extra) = self.closest(wanted, ALL)?;
         if missing == 0 && extra == 0 {
-            return Some(self.adjust(&wanted, entry.pattern, entry.listed(), false));
+            return Some(self.adjust(wanted, entry.pattern, entry.listed(), false));
         }
         let mask = wanted.mask();
         match (
-            self.appended(&wanted, mask & DATE),
-            self.appended(&wanted, mask & !DATE),
+            self.appended(wanted, mask & DATE),
+            self.appended(wanted, mask & !DATE),
         ) {
             (Some(date), Some(time)) => {
                 let length = match (wanted.base[MONTH], wanted.base[WEEKDAY]) {

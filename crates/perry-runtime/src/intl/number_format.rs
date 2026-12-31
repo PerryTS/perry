@@ -1004,19 +1004,13 @@ fn number_parts_builtin(r: &NfResolved, operand: &Operand) -> Vec<(&'static str,
     out
 }
 
-/// A standard-notation currency format on the locale's CLDR currency pattern
-/// and symbol, around the decimal rendering of the same digits options.
-/// `None` keeps [`currency_instance_parts`]: `name`, compact and scientific
-/// forms.
+/// A currency format on the locale's CLDR currency pattern and symbol, around
+/// the decimal rendering of the same digits options. `None` keeps
+/// [`currency_instance_parts`], for `name`.
 #[cfg(feature = "intl-display-names")]
 fn cldr_currency_parts(r: &NfResolved, value: &Operand) -> Option<Vec<(&'static str, String)>> {
     let code = r.currency.as_deref()?;
-    if r.notation != "standard"
-        || !matches!(
-            r.currency_display.as_str(),
-            "symbol" | "narrowSymbol" | "code"
-        )
-    {
+    if r.currency_display == "name" {
         return None;
     }
     let pattern = r

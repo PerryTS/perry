@@ -3,7 +3,7 @@
 //! ICU4X writes the names and digits. `format`, `formatToParts` and
 //! `toLocaleString` all read these parts.
 
-use super::generator::{Generator, Piece, letters_of, pieces};
+use super::generator::{Generator, Piece, Skeleton, letters_of, pieces};
 use super::kept::{self, Kept};
 use super::*;
 use std::rc::Rc;
@@ -29,6 +29,8 @@ pub(crate) struct Fields<'a> {
     pub only: Option<&'static str>,
     /// The date fields that an endpoint of a range writes besides.
     pub added: &'static str,
+    /// See `Skeleton::own_hour`.
+    pub own_hour: bool,
 }
 
 /// What a value writes in a pattern, all of the wall clock of its zone.
@@ -108,7 +110,9 @@ impl Fields<'_> {
                 letters.push((added, 1));
             }
         }
-        let pattern = Generator::of(locale)?.pattern(&letters)?;
+        let mut wanted = Skeleton::new(letters);
+        wanted.own_hour = true;
+        let pattern = Generator::of(locale)?.pattern_of(&wanted)?;
         Some(on_clock(&pattern, hour))
     }
 
@@ -116,7 +120,9 @@ impl Fields<'_> {
         let hour = hour_letter(cycle);
         let generator = Generator::of(locale)?;
         if self.date_style.is_none() && self.time_style.is_none() {
-            let pattern = on_clock(&generator.pattern(&self.letters(hour))?, hour);
+            let mut wanted = Skeleton::new(self.letters(hour));
+            wanted.own_hour = self.own_hour;
+            let pattern = on_clock(&generator.pattern_of(&wanted)?, hour);
             return match self.only {
                 Some(only) => again(&generator, &pattern, hour, only),
                 None => Some(pattern),
@@ -158,12 +164,9 @@ impl Fields<'_> {
 fn again(generator: &Generator, pattern: &str, hour: char, only: &str) -> Option<String> {
     let mut letters = letters_of(pattern, hour);
     letters.retain(|(letter, _)| only.contains(*letter));
-    for (letter, width) in &mut letters {
-        if "hHKkms".contains(*letter) {
-            *width = 1;
-        }
-    }
-    Some(on_clock(&generator.pattern(&letters)?, hour))
+    let mut wanted = Skeleton::new(letters);
+    wanted.own_hour = true;
+    Some(on_clock(&generator.pattern_of(&wanted)?, hour))
 }
 
 fn hour_letter(cycle: &str) -> char {
@@ -198,12 +201,13 @@ fn on_clock(pattern: &str, hour: char) -> String {
 /// `None` when the locale formats in another calendar than the Gregorian one.
 pub(crate) fn plan(locale: &str, fields: &Fields, cycle: &'static str) -> Option<Rc<Plan>> {
     let key = format!(
-        "{locale} {cycle} {:?} {:?} {:?} {:?} {}",
+        "{locale} {cycle} {:?} {:?} {:?} {:?} {} {}",
         fields.letters('H'),
         fields.date_style,
         fields.time_style,
         fields.only,
-        fields.added
+        fields.added,
+        fields.own_hour
     );
     kept::PLANS.with(|all| {
         kept::of_locale(all, &key, || {

@@ -204,13 +204,14 @@ emit("numbers.txt", numbers)
 PLAIN = ("/percent", "/sym/percentSign", "/sym/nan", "/sym/exponential")
 percent = {loc: {k: v for k, v in e.items() if k.endswith(PLAIN)}
            for loc, e in numbers.items()}
-symbols = {loc: {k[6:]: v for k, v in e.items() if k.startswith("cur/s/")} for loc, e in numbers.items()}
-for loc, own in symbols.items():
-    above, tag = set(), parent(loc)
-    while tag is not None:
-        above |= {code for code, v in symbols.get(tag, {}).items() if v != code}
-        tag = parent(tag)
-    percent[loc]["codes"] = " ".join(sorted(c for c in above if own.get(c, c) == c))
+for row, prefix in [("codes", "cur/s/"), ("narrowCodes", "cur/n/")]:
+    symbols = {loc: {k[6:]: v for k, v in e.items() if k.startswith(prefix)} for loc, e in numbers.items()}
+    for loc, own in symbols.items():
+        above, tag = set(), parent(loc)
+        while tag is not None:
+            above |= {code for code, v in symbols.get(tag, {}).items() if v != code}
+            tag = parent(tag)
+        percent[loc][row] = " ".join(sorted(c for c in above if own.get(c, c) == c))
 emit("percent.txt", percent)
 
 # ------------------------------------------------------------------ units

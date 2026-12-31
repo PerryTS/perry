@@ -21,15 +21,23 @@ fn letters_of(kind: Option<TemporalKind>) -> Option<&'static str> {
     })
 }
 
+/// Whether a Temporal value of this kind writes the era that the format asks for.
+pub(super) fn writes_era(kind: Option<TemporalKind>, obj: &DtfSlots) -> bool {
+    obj.text(KEY_ERA).is_some() && letters_of(kind).is_some_and(|all| all.contains('G'))
+}
+
 fn find(obj: &DtfSlots, kind: Option<TemporalKind>, added: &'static str) -> Option<Rc<Plan>> {
-    // A Temporal value without a field of its own writes all that it has.
-    let defaults = kind.is_some() && (obj.is_default || dtf_primary_mask(obj) == 0);
+    // A Temporal value without a field of its own writes all that it has. An
+    // era is such a field, also beside the fields a format has by default.
+    let own_era = writes_era(kind, obj);
+    let defaults = kind.is_some() && !own_era && (obj.is_default || dtf_primary_mask(obj) == 0);
     let only = letters_of(kind).filter(|_| !defaults);
     let has = |letter: char| letters_of(kind).is_none_or(|all| all.contains(letter));
     let field = |letter: char, key: &str| {
         obj.text(key)
             .or_else(|| (defaults && "yMdhms".contains(letter)).then_some("numeric"))
             .filter(|_| !defaults || has(letter))
+            .filter(|_| !(own_era && obj.is_default && "yMdhms".contains(letter)))
     };
     let locale = obj.format_locale.as_str();
     let (date_style, time_style) = (obj.text(KEY_DATE_STYLE), obj.text(KEY_TIME_STYLE));
@@ -68,7 +76,12 @@ fn find(obj: &DtfSlots, kind: Option<TemporalKind>, added: &'static str) -> Opti
         temporal_hour_options(locale, obj.hour12, obj.text(KEY_HOUR_CYCLE), kind.is_some())
     };
     let cycle = icu_dtf::resolve_hour_cycle(locale, hour12, hour_cycle);
-    icu_dtf::plan(locale, &Fields { added, ..fields }, cycle)
+    let fields = Fields {
+        added,
+        own_hour: defaults,
+        ..fields
+    };
+    icu_dtf::plan(locale, &fields, cycle)
 }
 
 /// The pattern that a value is written with.

@@ -19,6 +19,7 @@ as	codes	PHP
 as	latn/percent	#,##,##0%
 ast	codes	PHP
 ast	latn/sym/nan	ND
+ast	narrowCodes	DKK HRK ISK NOK PLN SEK
 az	codes	PHP
 az-Arab	arabext/percent	#,##0%
 az-Arab	arabext/sym/exponential	×۱۰^
@@ -28,6 +29,7 @@ bas	latn/percent	#,##0 %
 be	codes	BRL CAD NZD PHP
 be	latn/percent	#,##0 %
 bg	codes	AUD BRL CAD CNY GBP HKD ILS INR JPY KRW MXN NZD PHP TWD VND XCD
+bg	narrowCodes	AMD ARS AUD AZN BBD BDT BMD BND BRL BSD BZD CAD CLP CNY COP CRC CUP DOP FJD FKP GHS GIP GYD HKD ILS INR JMD KHR KRW KYD KZT LAK LRD MNT MXN NAD NGN NZD PHP PYG RON SBD SGD SRD SSP TRY TTD TWD UAH UYU VND
 bgc	deva/percent	#,##0%
 bgc	deva/sym/exponential	E
 bgc	deva/sym/nan	NaN
@@ -87,12 +89,15 @@ cs	latn/percent	#,##0 %
 cv	latn/percent	#,##0 %
 cv	latn/sym/nan	хисеп мар
 cy	codes	KRW PHP
+cy	narrowCodes	BWP ZAR ZMW
 da	codes	PHP
 da	latn/percent	#,##0 %
 de	codes	PHP
 de	latn/percent	#,##0 %
+de	narrowCodes	SYP
 de-CH	codes	EUR PHP
 de-CH	latn/percent	#,##0%
+de-CH	narrowCodes	EUR SYP
 de-LI	codes	EUR PHP
 de-LI	latn/percent	#,##0%
 doi	deva/percent	#,##0%
@@ -130,8 +135,10 @@ en-SK	latn/sym/exponential	e
 eo	codes	AUD BRL CAD CNY GBP HKD ILS INR JPY KRW MXN NZD PHP TWD USD VND XAF XCD XCG XOF XPF
 es	codes	AUD BRL CAD CNY GBP HKD ILS INR JPY KRW MXN NZD PHP TWD XAF XCD XOF
 es	latn/percent	#,##0 %
+es	narrowCodes	EGP
 es-419	codes	AUD BRL CAD CNY EUR GBP HKD ILS INR JPY KRW MXN NZD PHP THB TWD USD VND XAF XCD XOF
 es-419	latn/percent	#,##0%
+es-419	narrowCodes	
 es-AR	codes	AUD BRL CAD CNY EUR GBP HKD ILS INR JPY KRW MXN NZD PHP THB TWD VND XAF XCD XOF
 es-BR	codes	AUD CAD CNY EUR GBP HKD ILS INR JPY KRW MXN NZD PHP THB TWD USD VND XAF XCD XOF
 es-CL	codes	AUD BRL CAD CNY EUR GBP HKD ILS INR JPY KRW MXN NZD PHP THB TWD VND XAF XCD XOF
@@ -174,11 +181,13 @@ ff-Adlm-SN	codes	GNF
 fi	codes	AUD BRL CAD CNY HKD ILS INR KRW MXN NZD PHP TWD VND XCD XPF
 fi	latn/percent	#,##0 %
 fi	latn/sym/nan	epäluku
+fi	narrowCodes	AOA ARS AUD BAM BBD BDT BMD BND BOB BRL BSD BWP BZD CAD CLP CNY COP CRC CUC CUP CZK DKK DOP EGP ESP FJD FKP GEL GIP GNF GTQ GYD HKD HNL HRK HUF IDR ILS INR ISK JMD KHR KMF KPW KRW KYD KZT LAK LBP LKR LRD LTL LVL MGA MMK MNT MUR MXN MYR NAD NGN NIO NOK NPR NZD PHP PKR PLN PYG RON RWF SBD SEK SGD SHP SRD SSP SYP THB TOP TRY TTD TWD UAH UYU VEF VND XCD ZAR ZMW
 fo	codes	PHP
 fo	latn/percent	#,##0 %
 fr	codes	CNY HKD JPY PHP TWD XCD
 fr	latn/percent	#,##0 %
 fr-CA	codes	ARS BMD BND BZD CLP COP FJD FKP GIP ILS INR KRW LBP MXN NAD PHP SBD SRD TTD TWD UYU VND WST XAF XCD XOF XPF
+fr-CA	narrowCodes	GEL
 fr-CH	latn/percent	#,##0%
 fr-LU	codes	CNY FRF HKD JPY PHP TWD XCD
 fy	codes	XPF
@@ -283,8 +292,10 @@ lrc	arabext/sym/percentSign	٪
 lt	codes	AUD BRL CAD CNY GBP HKD ILS INR JPY KRW MXN NZD PHP TWD USD VND XAF XCD XOF XPF
 lt	latn/percent	#,##0 %
 lt	latn/sym/exponential	×10^
+lt	narrowCodes	BDT ILS INR KHR LAK MNT VND
 lv	codes	PHP
 lv	latn/sym/nan	NS
+lv	narrowCodes	GHS
 mai	deva/percent	#,##0%
 mai	deva/sym/exponential	E
 mai	deva/sym/nan	NaN
@@ -386,6 +397,7 @@ root	latn/percent	#,##0%
 root	latn/sym/exponential	E
 root	latn/sym/nan	NaN
 root	latn/sym/percentSign	%
+root	narrowCodes	
 ru	codes	PHP
 ru	latn/percent	#,##0 %
 ru	latn/sym/nan	не число
@@ -426,11 +438,13 @@ smn	latn/percent	#,##0 %
 smn	latn/sym/nan	epiloho
 so	latn/sym/nan	MaL
 sq	codes	BRL PHP
+sq	narrowCodes	AFN AMD AOA ARS AUD AZN BAM BBD BDT BMD BND BOB BRL BSD BWP BZD CAD CLP CNY COP CRC CUC CUP CZK DKK DOP EGP FJD FKP GBP GEL GIP GNF GTQ GYD HNL HRK HUF IDR ILS INR ISK JMD JPY KHR KMF KPW KRW KYD KZT LAK LBP LKR LRD MGA MMK MNT MUR MXN MYR NAD NGN NIO NOK NPR NZD PHP PKR PLN PYG RON RUB RWF SBD SEK SGD SHP SRD SSP STN SYP THB TOP TRY TTD TWD UAH USD UYU VND XCD ZAR ZMW
 sr	codes	AUD KRW NZD PHP VND
 sr-Latn	codes	AUD KRW NZD PHP VND
 sv	codes	AUD CNY GBP HKD INR JPY KRW NZD PHP TWD VND XCG
 sv	latn/percent	#,##0 %
 sv	latn/sym/exponential	×10^
+sv	narrowCodes	ESP
 sw	codes	PHP
 syr	latn/sym/nan	ܠܝܬ ܡܢܝܢܐ
 ta	codes	PHP
@@ -496,6 +510,7 @@ xnr	deva/sym/nan	NaN
 xnr	deva/sym/percentSign	%
 xnr	latn/percent	#,##,##0%
 yrl	codes	PHP
+yrl	narrowCodes	COP
 yue	codes	PHP
 yue	hanidec/percent	#,##0%
 yue	hanidec/sym/exponential	E

@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::temporal::TemporalKind::{
-    PlainDate, PlainDateTime, PlainMonthDay, PlainTime, PlainYearMonth,
+    Instant, PlainDate, PlainDateTime, PlainMonthDay, PlainTime, PlainYearMonth,
 };
 
 /// Context tag for [`temporal_locale_string`] — which Temporal type is being formatted.
@@ -36,17 +36,13 @@ pub(crate) fn temporal_locale_string(
 ) -> f64 {
     // An Instant has no zone of its own: its wall clock is in the `timeZone`
     // option or the host zone, as a Date's is.
-    let epoch_ms = if matches!(ctx, TemporalLocaleCtx::Instant) {
-        let tz = crate::intl::resolved_date_time_zone(opts_arg);
-        let secs = (epoch_ms as i64).div_euclid(1000);
-        epoch_ms + crate::date::zone_offset_seconds(&tz, secs) as f64 * 1000.0
-    } else {
-        epoch_ms
-    };
-    temporal_locale_string_at(epoch_ms, locale_arg, opts_arg, ctx, None)
+    let zone = matches!(ctx, TemporalLocaleCtx::Instant)
+        .then(|| crate::intl::resolved_date_time_zone(opts_arg));
+    let instant = zone.as_deref().map(|zone| (epoch_ms, zone));
+    temporal_locale_string_at(epoch_ms, locale_arg, opts_arg, ctx, instant)
 }
 
-/// [`temporal_locale_string`] for a `Date`: `instant` is the value's UTC
+/// [`temporal_locale_string`] of a point in time, a `Date` too: `instant` is its UTC
 /// epoch milliseconds and its resolved time zone, which let the locale's CLDR
 /// patterns (hour cycle, `timeZoneName`) format it like
 /// `new Intl.DateTimeFormat(locales, options).format(date)`.
@@ -171,14 +167,28 @@ pub(crate) fn temporal_locale_string_at(
         || minute_opt.is_some()
         || second_opt.is_some()
         || fractional_digits.is_some();
-    let other_only = match ctx {
-        TemporalLocaleCtx::PlainTime => has_date_field && !has_time_field,
-        _ => !want_time && has_time_field && !has_date_field,
-    };
-    if instant.is_none() && other_only {
+    // An era is a field of a Temporal value with a year, and none of a Date.
+    let of_date = instant.is_some()
+        && !matches!(
+            ctx,
+            TemporalLocaleCtx::Instant | TemporalLocaleCtx::ZonedDateTime
+        );
+    let own_era = era_opt.is_some()
+        && !of_date
+        && !matches!(
+            ctx,
+            TemporalLocaleCtx::PlainTime | TemporalLocaleCtx::PlainMonthDay
+        );
+    let own_field = match ctx {
+        TemporalLocaleCtx::PlainMonthDay => month_opt.is_some() || day_opt.is_some(),
+        TemporalLocaleCtx::PlainYearMonth => year_opt.is_some() || month_opt.is_some(),
+        _ => want_date && has_date_field,
+    } || (want_time && has_time_field)
+        || own_era;
+    if instant.is_none() && !own_field && (has_date_field || has_time_field) {
         throw_type_error("the options have no field of this Temporal type");
     }
-    let defaults = !has_style && !(want_date && has_date_field) && !(want_time && has_time_field);
+    let defaults = !has_style && !own_field;
     let pick = |given: Option<String>, on: bool, style: &str| {
         given.or_else(|| (defaults && on).then(|| style.to_string()))
     };
@@ -192,6 +202,12 @@ pub(crate) fn temporal_locale_string_at(
     let eff_hour = pick(hour_opt, want_time, "numeric");
     let eff_min = pick(minute_opt, want_time, "numeric");
     let eff_sec = pick(second_opt, want_time, "numeric");
+
+    let tz_name_opt = pick(
+        tz_name_opt,
+        ctx == TemporalLocaleCtx::ZonedDateTime,
+        "short",
+    );
 
     let locale = crate::intl::locale_or_default(locale_arg, crate::intl::KIND_DATE_TIME);
     let locale = match get_opt("numberingSystem") {
@@ -210,12 +226,11 @@ pub(crate) fn temporal_locale_string_at(
     // A `calendar` option that names the calendar of the locale changes nothing.
     let calendar = get_opt("calendar");
     let (ms, kind, time_zone) = match (instant, ctx) {
-        (Some((utc_ms, zone)), _) => (utc_ms, None, zone),
+        (Some((utc_ms, zone)), _) => (utc_ms, (!of_date).then_some(Instant), zone),
         (None, TemporalLocaleCtx::PlainDate) => (epoch_ms, Some(PlainDate), "UTC"),
         (None, TemporalLocaleCtx::PlainTime) => (epoch_ms, Some(PlainTime), "UTC"),
         (None, TemporalLocaleCtx::PlainYearMonth) => (epoch_ms, Some(PlainYearMonth), "UTC"),
         (None, TemporalLocaleCtx::PlainMonthDay) => (epoch_ms, Some(PlainMonthDay), "UTC"),
-        // An Instant and a ZonedDateTime come as the wall clock of their zone.
         (None, _) => (epoch_ms, Some(PlainDateTime), "UTC"),
     };
     let texts = [
