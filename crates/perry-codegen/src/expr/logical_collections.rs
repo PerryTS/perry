@@ -1024,7 +1024,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
             // Evaluate the receiver once, brand+kind check it, and return it
             // unchanged (or throw TypeError). The enclosing PropertyGet /
             // PropertySet / method-call lowering then operates on the result.
+            let holds = super::private_facts::guard_holds(ctx, expr);
             let obj = lower_expr(ctx, object)?;
+            if holds {
+                return Ok(obj);
+            }
             emit_private_guard(ctx, expr, &obj)
         }
 

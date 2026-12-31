@@ -544,7 +544,7 @@ fn inert(e: &Expr, params: &BTreeSet<u32>) -> bool {
 
 /// Does `e` (closures included) mention the receiver: `this`, or a `super`
 /// form, which reads it implicitly?
-fn mentions_receiver(e: &Expr) -> bool {
+pub(crate) fn mentions_receiver(e: &Expr) -> bool {
     let mut found = false;
     visit_expr(e, &mut |_| {}, &mut |x| found |= names_receiver(x));
     found

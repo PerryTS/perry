@@ -212,6 +212,9 @@ pub(crate) fn birth_slack_in<'c>(
             .map_or(0, |keys| keys.len().min(8) as u32)
 }
 
+/// The most slots an allocation adds for the fields its birth keys leave out.
+pub(crate) const MAX_UNLISTED_SLOTS: u32 = 64;
+
 /// The fields construction claims on an instance of `class` that its birth
 /// keys leave out: private ones (#11791) and those with a computed key
 /// (#17828). Each takes the slot at its place in the definition order, so
@@ -239,7 +242,29 @@ pub(crate) fn unlisted_field_slot_count_in<'c>(
         depth += 1;
         current = c.extends_name.as_deref().and_then(lookup);
     }
-    count.min(64)
+    count.min(MAX_UNLISTED_SLOTS)
+}
+
+/// The slots of every field construction defines on an instance of `class`,
+/// when some of them are missing from its birth keys
+/// ([`unlisted_field_slot_count_in`]), else 0. A birth that does not come from
+/// a compiled `new` (`Reflect.construct`) learns the width from the class's
+/// declaration.
+pub(crate) fn unlisted_inline_width_in<'c>(
+    class: &'c perry_hir::Class,
+    lookup: &dyn Fn(&str) -> Option<&'c perry_hir::Class>,
+) -> u32 {
+    if unlisted_field_slot_count_in(class, lookup) == 0 {
+        return 0;
+    }
+    let mut count = 0;
+    let mut current = Some(class);
+    for _ in 0..=32 {
+        let Some(c) = current else { break };
+        count += c.fields.len() as u32;
+        current = c.extends_name.as_deref().and_then(lookup);
+    }
+    count
 }
 
 /// [`constructor_added_key_count`] over any class table: module init

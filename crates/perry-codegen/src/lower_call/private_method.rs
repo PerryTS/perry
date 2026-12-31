@@ -77,6 +77,8 @@ pub(super) fn try_lower_private_method_call(
     // exactly that class (the clone's call-site guard matched its class id
     // and a shape it accepts), so `this.#m()` calls `#m`'s own clone when one
     // was emitted, as `this.m()` does.
+    let brand_holds = crate::expr::private_facts::brand_holds(ctx, receiver, class_id);
+    let body = direct_target.as_ref().map(|(symbol, _)| symbol.clone());
     let direct_target = direct_target.map(|(symbol, params)| {
         let proven = matches!(receiver.as_ref(), Expr::This)
             && ctx
@@ -102,8 +104,10 @@ pub(super) fn try_lower_private_method_call(
             crate::expr::this_super_call::load_private_brand_owner(ctx)
         };
         let name_label = emit_string_literal_global(ctx, field_name);
-        let guard_site = emit_private_site_cache(ctx, 1);
-        let guarded =
+        let guarded = if brand_holds {
+            recv.clone()
+        } else {
+            let guard_site = emit_private_site_cache(ctx, 1);
             emit_private_site_guard(ctx, &recv, class_id, &guard_site, static_id, |ctx| {
                 ctx.block().call(
                     DOUBLE,
@@ -117,7 +121,8 @@ pub(super) fn try_lower_private_method_call(
                         (PTR, &guard_site),
                     ],
                 )
-            });
+            })
+        };
         // Root the guarded receiver across the arguments, each argument
         // across the ones after it, then re-read everything below the last
         // collection point.
@@ -172,6 +177,19 @@ pub(super) fn try_lower_private_method_call(
         let Some((direct_fn, param_count)) = direct_target else {
             return Ok(Some(runtime_call(ctx)));
         };
+        let undefined = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+        let mut call_args: Vec<(crate::types::LlvmType, &str)> = vec![(DOUBLE, &recv)];
+        for i in 0..param_count {
+            call_args.push((DOUBLE, lowered_args.get(i).unwrap_or(&undefined)));
+        }
+        // Whichever evaluation of the class runs, `#m` is this source body.
+        let body = body.unwrap_or_default();
+        if brand_holds {
+            crate::codegen::closed_targets::note_closed_call(ctx.func, &direct_fn, 1);
+            let value = ctx.block().call(DOUBLE, &direct_fn, &call_args);
+            super::method_override::publish_constructive_method_truthy(ctx, &body, &value);
+            return Ok(Some(value));
+        }
         // The guard above proved the receiver carries the class's brand. While
         // the template has no fresh evaluation (re-tested here: an argument may
         // have evaluated the class again), the method `#m` resolves to is the
@@ -187,18 +205,7 @@ pub(super) fn try_lower_private_method_call(
         ctx.block().cond_br(&inert, &direct_l, &slow_l);
 
         ctx.current_block = direct_idx;
-        let undefined = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-        let mut call_args: Vec<(crate::types::LlvmType, String)> = vec![(DOUBLE, recv.clone())];
-        for i in 0..param_count {
-            let value = lowered_args
-                .get(i)
-                .cloned()
-                .unwrap_or_else(|| undefined.clone());
-            call_args.push((DOUBLE, value));
-        }
-        let call_args_ref: Vec<(crate::types::LlvmType, &str)> =
-            call_args.iter().map(|(t, v)| (*t, v.as_str())).collect();
-        let direct = ctx.block().call(DOUBLE, &direct_fn, &call_args_ref);
+        let direct = ctx.block().call(DOUBLE, &direct_fn, &call_args);
         let direct_end = ctx.block_label(ctx.current_block);
         ctx.block().br(&join_l);
 
@@ -208,10 +215,11 @@ pub(super) fn try_lower_private_method_call(
         ctx.block().br(&join_l);
 
         ctx.current_block = join_idx;
-        Ok(Some(ctx.block().phi(
-            DOUBLE,
-            &[(&direct, &direct_end), (&slow, &slow_end)],
-        )))
+        let value = ctx
+            .block()
+            .phi(DOUBLE, &[(&direct, &direct_end), (&slow, &slow_end)]);
+        super::method_override::publish_constructive_method_truthy(ctx, &body, &value);
+        Ok(Some(value))
     })
 }
 

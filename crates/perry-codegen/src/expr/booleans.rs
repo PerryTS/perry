@@ -50,7 +50,10 @@ fn proven(ctx: &FnCtx<'_>, expr: &Expr) -> Option<(String, bool)> {
             // Only a receiver that can have a field proof at all is asked.
             if (ctx.wpfacts.boolean_fields.is_empty()
                 && ctx.wpfacts.nullish_boolean_fields.is_empty())
-                || !matches!(object.as_ref(), Expr::LocalGet(_) | Expr::This)
+                || !matches!(
+                    object.as_ref(),
+                    Expr::LocalGet(_) | Expr::This | Expr::PrivateGuard { .. }
+                )
             {
                 return None;
             }

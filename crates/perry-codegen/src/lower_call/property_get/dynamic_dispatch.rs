@@ -152,6 +152,32 @@ fn build_direct_method_args(
     direct_args
 }
 
+/// The proven-`this` clone of `class.property` for a call whose every receiver
+/// is an instance of `class` itself at its birth layout, when the public body
+/// has to test its `this`: some other call gives it a receiver the facts do
+/// not know. A body whose every call is proven has no test, and is the entry.
+fn proven_this_entry(
+    ctx: &FnCtx<'_>,
+    object: &Expr,
+    class: &str,
+    property: &str,
+    offset: u32,
+    public: &str,
+) -> Option<String> {
+    let key = (class.to_string(), property.to_string());
+    let (cid, fid, ..) = ctx
+        .wpfacts
+        .method_calls
+        .get(&(offset, property.to_string()))?;
+    let tests_this = ctx.wpfacts.this_of.get(fid).is_none_or(|r| r.checked);
+    let (receivers, _) = crate::expr::wpfacts_access::proven_receiver_classes(ctx, object)?;
+    (tests_this
+        && receivers == [*cid]
+        && ctx.pshape_methods.contains_key(&key)
+        && tower_layout_proven(ctx, class, *cid))
+    .then(|| crate::collectors::pshape_method_name(public))
+}
+
 /// ONCHANGE2: `object.property( args )` the facts prove runs one class
 /// method body (`wpfacts_access::proven_method_fn`): the receiver is
 /// evaluated first, then the arguments (13.3.6.1: the member's value is
@@ -253,8 +279,12 @@ pub(crate) fn try_lower_proven_method_call(
     // The facts close this site over exactly one body, as they close a
     // tower arm (`closed_targets`): that body joins the early inliner when it
     // fits the budget, so the call does not become a statepoint first.
-    crate::codegen::closed_targets::note_closed_call(ctx.func, &fname, 1);
-    let value = ctx.block().call(DOUBLE, &fname, &slices);
+    let entry = class
+        .as_deref()
+        .and_then(|class| proven_this_entry(ctx, object, class, property, offset, &fname))
+        .unwrap_or_else(|| fname.clone());
+    crate::codegen::closed_targets::note_closed_call(ctx.func, &entry, 1);
+    let value = ctx.block().call(DOUBLE, &entry, &slices);
     super::super::method_override::publish_constructive_method_truthy(ctx, &fname, &value);
     roots.release(ctx);
     if std::env::var_os("PERRY_FACTS_REPORT").is_some() {
