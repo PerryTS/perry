@@ -610,7 +610,7 @@ pub extern "C" fn js_url_search_params_new(
             let len = (*init_str).byte_len as usize;
             let data_ptr = (init_str as *const u8).add(std::mem::size_of::<crate::StringHeader>());
             let slice = std::slice::from_raw_parts(data_ptr, len);
-            String::from_utf8_lossy(slice).into_owned()
+            crate::string::to_owned_utf8(slice)
         }
     };
 

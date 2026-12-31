@@ -73,6 +73,7 @@ use turnloop_http::http2::{self, Event, HeadersKind, Role};
 
 use crate::server::http2_session_settings::Http2SettingsState;
 
+use super::budget::PeerBudget;
 use super::stream::{self, H2Stream};
 use super::target::Target;
 
@@ -263,6 +264,8 @@ pub(crate) struct H2Conn {
     /// SETTINGS frames this module wrote out of band (`session.settings()`)
     /// whose acknowledgement has not arrived. See the module docs.
     pub(crate) owed_settings_acks: u32,
+    /// Our preface and first SETTINGS, which leave with the first flush.
+    pub(crate) opening: Vec<u8>,
     /// GOAWAY opaque data captured by the pre-scan, for the `'goaway'` event.
     /// `Event::Goaway` gained a `debug` field in turnloop-http alpha.7; this
     /// remains the source (see the module docs' pre-scan note).
@@ -281,55 +284,12 @@ pub(crate) struct H2Conn {
     /// finished connecting puts it on the wire **before the client preface**,
     /// and the peer answers a connection error.
     pub(crate) pending_controls: Vec<PendingControl>,
-    /// What the peer of a server may still reset.
-    pub(crate) resets: ResetBudget,
+    /// What the peer of a server may still take.
+    pub(crate) budget: PeerBudget,
     /// The peer broke a limit that the core does not enforce: the pump stops
     /// here, and the connection ends with this error.
     pub(crate) broken: Option<Broken>,
     pub(super) file_reads: super::file_body::FileReads,
-}
-
-/// nghttp2's `stream_reset_rate_limit`: a peer opens and resets streams at
-/// almost no cost, and each one is a request to the program.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ResetBudget {
-    burst: u64,
-    /// Given back each second.
-    rate: u64,
-    left: u64,
-    since: Option<Instant>,
-}
-
-impl ResetBudget {
-    pub(crate) fn new(burst: u64, rate: u64) -> Self {
-        Self {
-            burst,
-            rate,
-            left: burst,
-            since: None,
-        }
-    }
-
-    /// Take one reset; whether there was one.
-    pub(crate) fn take(&mut self, now: Instant) -> bool {
-        let since = *self.since.get_or_insert(now);
-        let seconds = now.saturating_duration_since(since).as_secs();
-        if seconds > 0 {
-            let back = self.rate.saturating_mul(seconds);
-            self.left = self.left.saturating_add(back).min(self.burst);
-            self.since = Some(since + Duration::from_secs(seconds));
-        }
-        let had = self.left > 0;
-        self.left = self.left.saturating_sub(1);
-        had
-    }
-}
-
-impl Default for ResetBudget {
-    /// Node's defaults of `streamResetBurst` and `streamResetRate`.
-    fn default() -> Self {
-        Self::new(1000, 33)
-    }
 }
 
 /// A GOAWAY code and its name.
@@ -475,24 +435,36 @@ pub(crate) fn intercept(c: &tl::NetCompletion) -> bool {
 /// HTTP/2's, which P5's `on_error` would otherwise treat as a connection.
 /// Build the protocol core and queue our own preface + SETTINGS.
 pub(super) fn start_core(c: &mut H2Conn) -> bool {
+    let most = c.settings.max_concurrent_streams.min(MOST_STREAMS);
     let limits = http2::Limits {
-        // `Limits::streams` is both the SETTINGS_MAX_CONCURRENT_STREAMS we
-        // advertise and the size of the core's stream table, so it is clamped to
-        // something a connection can actually hold rather than Node's `u32::MAX`
-        // default. 128 is Node's own effective server default.
-        streams: clamp_streams(c.settings.max_concurrent_streams),
+        // The core makes room for so many streams at once, and takes more when
+        // its own SETTINGS name more.
+        streams: most.clamp(1, 100) as usize,
         frame_size: c.settings.max_frame_size.clamp(16_384, 0xff_ffff) as usize,
         header_list: c.settings.max_header_list_size.max(4_096) as usize,
         ..Default::default()
     };
     let mut named = http2::Settings::new();
-    for (id, value) in advertised_settings(&c.settings, c.role).named() {
+    let advertised = advertised_settings(&c.settings, c.role);
+    for (id, value) in advertised.named() {
         named.set(id, value);
     }
+    named.set(http2::Settings::MAX_CONCURRENT_STREAMS, most);
     match http2::Connection::with_settings(c.role, limits, &named) {
         Ok(mut core) => {
             // Node fails the session on a PING ack it never asked for.
             core.set_reject_unsolicited_ping_ack(true);
+            // The peer hears only of the limits that the program named.
+            let _ = core.consume_output(core.output().len());
+            let mut head = match c.role {
+                Role::Client => http2::PREFACE.to_vec(),
+                Role::Server => Vec::new(),
+            };
+            let settings = super::control::settings_payload(c.role == Role::Client, &advertised);
+            if http2::encode_frame(4, 0, 0, &settings, &mut head).is_err() {
+                return false;
+            }
+            c.opening = head;
             c.core = Some(core);
             // Only a server reads a client preface; a client goes straight to
             // frames, so the pre-scan may start immediately.
@@ -512,7 +484,9 @@ pub(crate) fn advertised_settings(
     role: Role,
 ) -> Http2SettingsState {
     let mut out = requested.clone();
-    out.max_concurrent_streams = clamp_streams(requested.max_concurrent_streams) as u32;
+    if requested.names(3) {
+        out.max_concurrent_streams = requested.max_concurrent_streams.min(MOST_STREAMS);
+    }
     out.max_frame_size = requested.max_frame_size.clamp(16_384, 0xff_ffff);
     out.max_header_list_size = requested.max_header_list_size.max(4_096);
     out.max_header_size = out.max_header_list_size;
@@ -571,13 +545,9 @@ fn decode_settings(payload: &[u8]) -> Http2SettingsState {
     out
 }
 
-fn clamp_streams(requested: u32) -> usize {
-    if requested == 0 || requested == u32::MAX {
-        128
-    } else {
-        requested.min(10_000) as usize
-    }
-}
+/// The core searches its streams one by one, so a connection holds no more than
+/// this, whatever limit it advertises.
+pub(super) const MOST_STREAMS: u32 = 10_000;
 
 fn arm_settings_timeout(c: &mut H2Conn) {
     let Some(core) = c.core.as_mut() else { return };
@@ -677,10 +647,11 @@ pub(crate) fn connect_client(
         preface_done: false,
         core_settings_acked: false,
         owed_settings_acks: 0,
+        opening: Vec::new(),
         goaway_opaque: Vec::new(),
         peer_settings: None,
         pending_controls: Vec::new(),
-        resets: ResetBudget::default(),
+        budget: PeerBudget::default(),
         broken: None,
         file_reads: Default::default(),
     });
@@ -990,7 +961,7 @@ fn prescan(conn: &mut H2Conn) -> Prescan {
         }
         // RST_STREAM. The core's own event also tells of a stream it refused.
         // Each is counted once: the core takes a whole frame in one step.
-        3 if conn.role == Role::Server && !conn.resets.take(Instant::now()) => {
+        3 if conn.role == Role::Server && !conn.budget.resets.take(Instant::now()) => {
             conn.broken = Some((stream::INTERNAL_ERROR, "INTERNAL_ERROR"));
         }
         // GOAWAY: everything past the 8-byte header is Node's `opaqueData`.
@@ -1005,8 +976,13 @@ fn prescan(conn: &mut H2Conn) -> Prescan {
 
 fn pump(id: impl Into<Target>) {
     let id = id.into();
+    let in_socket = match id {
+        Target::Session(_) => id.queued_bytes(),
+        Target::Client(_) => 0,
+    };
     let outcome = with_owned(id, |conn| {
         let mut fatal = None;
+        conn.budget.memory.in_socket = in_socket;
         loop {
             if conn.destroyed {
                 return Outcome::Gone;
@@ -1118,11 +1094,10 @@ fn apply(conn: &mut H2Conn, event: Owned) {
         // itself, and before alpha.7 made this an event the decoder stepped
         // over it silently. Ignoring it keeps that exact behaviour.
         Owned::SettingsAck => {}
-        // A peer window opened: retry whatever stalled. Which window — the
-        // connection's or one stream's — does not matter, because
-        // `pump_outbox` walks every stream and `send_data` answers zero for
-        // any that is still shut.
-        Owned::WindowUpdate => stream::pump_outbox(conn),
+        // The pump retries whatever stalled once it has read every frame: a
+        // walk over the streams for each update would let a peer buy a lot of
+        // work with a few bytes.
+        Owned::WindowUpdate => {}
         // A client may decline any promise with RST_STREAM(CANCEL) (RFC 9113
         // section 8.4.2). Until pushed streams have a JS surface, that is the
         // whole answer; the core has already kept HPACK in step.
@@ -1185,6 +1160,9 @@ fn stage(conn: &mut H2Conn) {
     let Some(core) = conn.core.as_mut() else {
         return;
     };
+    if !conn.opening.is_empty() {
+        conn.wire.push(std::mem::take(&mut conn.opening));
+    }
     let bytes = core.output().to_vec();
     if !bytes.is_empty() {
         let n = bytes.len();
@@ -1647,10 +1625,11 @@ mod prescan_tests {
             preface_done: true,
             core_settings_acked: core_acked,
             owed_settings_acks: owed,
+            opening: Vec::new(),
             goaway_opaque: Vec::new(),
             peer_settings: None,
             pending_controls: Vec::new(),
-            resets: ResetBudget::default(),
+            budget: PeerBudget::default(),
             broken: None,
             file_reads: Default::default(),
         }
@@ -1741,7 +1720,7 @@ mod prescan_tests {
     fn a_reset_budget_refills_each_second_up_to_its_burst() {
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
-        let mut budget = ResetBudget::new(3, 2);
+        let mut budget = crate::server::turnloop_h2::budget::ResetBudget::new(3, 2);
         let mut taken = |ms, n| (0..n).filter(|_| budget.take(at(ms))).count();
         assert_eq!(taken(0, 5), 3);
         assert_eq!(taken(900, 1), 0);

@@ -29,7 +29,7 @@ fn arg_text(s: *mut crate::StringHeader) -> std::borrow::Cow<'static, str> {
             // The argument string outlives the parse, which allocates nothing
             // on the JS heap.
             Ok(text) => std::borrow::Cow::Borrowed(&*(text as *const str)),
-            Err(_) => std::borrow::Cow::Owned(String::from_utf8_lossy(bytes).into_owned()),
+            Err(_) => std::borrow::Cow::Owned(crate::string::to_owned_utf8(bytes)),
         }
     }
 }

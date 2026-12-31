@@ -12,7 +12,7 @@ use perry_ffi::{file::FileReader, pool};
 
 use super::conn::{self, H2Conn, flush};
 use super::stream::{
-    HIGH_WATER_MARK, INTERNAL_ERROR, index_of, maybe_drain, on_reset, pump_outbox,
+    HIGH_WATER_MARK, INTERNAL_ERROR, index_of, maybe_drain, on_reset, pump_stream,
 };
 use super::target::Target;
 
@@ -68,7 +68,7 @@ pub(crate) fn send_file(
             None => fail(conn, h2_id),
             Some(_) if left == Some(0) => {
                 conn.streams[i].outbox_end = true;
-                pump_outbox(conn);
+                pump_stream(conn, i);
             }
             Some(source) => {
                 conn.streams[i].file = Some(FileBody::new(source, position, left));
@@ -187,7 +187,7 @@ fn arrived(target: Target, h2_id: u32, source: &Arc<FileReader>, piece: io::Resu
         match piece {
             Ok(piece) => {
                 take_piece(conn, i, piece);
-                pump_outbox(conn);
+                pump_stream(conn, i);
             }
             Err(_) => fail(conn, h2_id),
         }

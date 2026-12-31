@@ -9,7 +9,7 @@ use perry_ffi::{get_handle, get_handle_mut};
 use perry_ext_net::listen_args::ListenTarget;
 use perry_ffi::turnloop_net::BindOptions;
 
-use crate::server::turnloop_h2::conn::ResetBudget;
+use crate::server::turnloop_h2::budget::{PeerBudget, ResetBudget, SessionMemory};
 
 use super::{Http2SecureServer, Http2SettingsState};
 
@@ -147,22 +147,16 @@ pub(super) fn listen_posted(server_handle: i64, target: &H2Target, closes: Optio
     }
 }
 
-/// `options.settings`, `options.allowHTTP1` and the two `streamReset` limits on
+/// `options.settings`, `options.allowHTTP1` and the limits of one peer on
 /// `createServer` / `createSecureServer`, read once at construction because the
 /// options object is not kept until `listen()`.
 ///
 /// `settings` merges over the RFC 9113 defaults the same way
 /// `session.settings()` merges.
-pub(super) fn server_options(opts: f64) -> (Http2SettingsState, bool, ResetBudget) {
-    let mut settings = Http2SettingsState {
-        // Node's own server default for MAX_CONCURRENT_STREAMS is 100; the
-        // unlimited `u32::MAX` in `Http2SettingsState::default` is the *protocol*
-        // default, which is not what a server advertises.
-        max_concurrent_streams: 100,
-        ..Default::default()
-    };
+pub(super) fn server_options(opts: f64) -> (Http2SettingsState, bool, PeerBudget) {
+    let mut settings = Http2SettingsState::default();
     let mut allow_http1 = false;
-    let mut resets = ResetBudget::default();
+    let mut budget = PeerBudget::default();
     let value = perry_ffi::JsValue::from_bits(opts.to_bits());
     if value.is_pointer()
         && let Some(json) = perry_ffi::json_stringify(value)
@@ -178,10 +172,14 @@ pub(super) fn server_options(opts: f64) -> (Http2SettingsState, bool, ResetBudge
         // As in Node, one without the other has no effect.
         let limit = |name| Some(parsed.get(name)?.as_f64()?.max(1.0) as u64);
         if let Some((burst, rate)) = limit("streamResetBurst").zip(limit("streamResetRate")) {
-            resets = ResetBudget::new(burst, rate);
+            budget.resets = ResetBudget::new(burst, rate);
         }
+        let number = |name| parsed.get(name).and_then(|value| value.as_f64());
+        let megabytes = number("maxSessionMemory").map_or(10.0, |mb| mb.max(1.0));
+        let refusals = number("maxSessionRejectedStreams").map_or(100, |n| n as u32);
+        budget.memory = SessionMemory::new(megabytes, refusals);
     }
-    (settings, allow_http1, resets)
+    (settings, allow_http1, budget)
 }
 
 #[cfg(test)]

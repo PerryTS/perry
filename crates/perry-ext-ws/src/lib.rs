@@ -101,7 +101,7 @@ unsafe fn read_str(ptr: *const StringHeader) -> Option<String> {
             return None;
         }
         let h = JsString::from_raw(ptr as *mut StringHeader);
-        perry_ffi::read_string(h).map(String::from)
+        perry_ffi::read_utf8(h).map(|text| String::from_utf8_lossy(&text).into_owned())
     }
 }
 

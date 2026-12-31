@@ -299,9 +299,21 @@ pub fn read_bytes(handle: JsString) -> Option<&'static [u8]> {
     }
 }
 
+pub use perry_abi::wtf8::to_utf8;
+
+/// The text of a `JsString` as it leaves the program: UTF-8, with U+FFFD for
+/// half a surrogate pair. The borrow has the limits of [`read_bytes`].
+pub fn read_utf8(handle: JsString) -> Option<std::borrow::Cow<'static, [u8]>> {
+    let bytes = read_bytes(handle)?;
+    // SAFETY: `read_bytes` found a live header.
+    let (flags, units) = unsafe { ((*handle.0).flags, (*handle.0).utf16_len) };
+    Some(perry_abi::wtf8::payload_to_utf8(flags, units, bytes))
+}
+
 /// Copy a runtime string payload into GC-independent Rust storage.
 ///
-/// A null pointer is treated as an empty string. Invalid UTF-8 is replaced
+/// A null pointer is treated as an empty string. Half a surrogate pair is one
+/// U+FFFD. Other invalid UTF-8 is replaced
 /// with the Unicode replacement character, matching
 /// [`String::from_utf8_lossy`]. Unlike [`read_string`], the returned value
 /// remains valid if a later Perry runtime allocation moves the source object.
@@ -322,7 +334,8 @@ pub unsafe fn copy_string_from_raw<T>(ptr: *const T) -> String {
     let header = unsafe { &*(ptr.cast::<StringHeader>()) };
     let data = unsafe { ptr.add(std::mem::size_of::<StringHeader>()) };
     let bytes = unsafe { std::slice::from_raw_parts(data, header.byte_len as usize) };
-    String::from_utf8_lossy(bytes).into_owned()
+    let bytes = perry_abi::wtf8::payload_to_utf8(header.flags, header.utf16_len, bytes);
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 #[cfg(test)]

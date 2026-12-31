@@ -1458,6 +1458,7 @@ pub mod component_host;
 pub mod component_io;
 pub mod native_class_ids;
 pub mod wasm_host;
+pub mod wtf8;
 
 /// Slot 3: address of the existing compiled-class function directory.
 pub const AGENT_PTR_CLASS_VALUES: usize = 3;

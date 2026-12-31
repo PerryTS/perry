@@ -22,6 +22,24 @@ pub unsafe fn utf8_payload(s: *const StringHeader, bytes: &[u8]) -> Option<&str>
         .then(|| unsafe { std::str::from_utf8_unchecked(bytes) })
 }
 
+/// `bytes`, the payload of the string at `s`, as they leave the program: half a
+/// surrogate pair is U+FFFD. Only text without a proof is scanned.
+///
+/// # Safety
+/// `s` is a live string and `bytes` its payload.
+#[inline]
+pub unsafe fn wire_payload(s: *const StringHeader, bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    // SAFETY: the caller's.
+    let (flags, units) = unsafe { ((*s).flags, (*s).utf16_len) };
+    perry_abi::wtf8::payload_to_utf8(flags, units, bytes)
+}
+
+/// The text of a string's payload, with U+FFFD for half a surrogate pair and
+/// for each other sequence that is not UTF-8.
+pub fn to_owned_utf8(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(&perry_abi::wtf8::to_utf8(bytes)).into_owned()
+}
+
 /// The UTF-16 length of `text`.
 pub(crate) fn utf16_len_of(text: &str) -> u32 {
     utf16_count::count(text) as u32
