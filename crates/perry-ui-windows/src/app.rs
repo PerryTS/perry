@@ -1146,65 +1146,6 @@ unsafe extern "system" fn wnd_proc(
     }
 }
 
-#[cfg(test)]
-mod dpi_tests {
-    use super::{
-        dpi_scale_from_dpi, frame_loop_sleep_duration, maintenance_service_due,
-        runtime_wait_timeout_ms, scale_logical_px_by,
-    };
-    use std::time::Duration;
-
-    #[test]
-    fn converts_logical_window_sizes_at_common_scales() {
-        assert_eq!(dpi_scale_from_dpi(96), 1.0);
-        assert_eq!(dpi_scale_from_dpi(144), 1.5);
-        assert_eq!(dpi_scale_from_dpi(192), 2.0);
-        assert_eq!(scale_logical_px_by(800.0, 1.5), 1200);
-        assert_eq!(scale_logical_px_by(600.0, 1.5), 900);
-        assert_eq!(scale_logical_px_by(100.9, 1.5), 151);
-    }
-
-    #[test]
-    fn invalid_or_sub_96_dpi_values_do_not_shrink_ui() {
-        assert_eq!(dpi_scale_from_dpi(0), 1.0);
-        assert_eq!(dpi_scale_from_dpi(72), 1.0);
-        assert_eq!(scale_logical_px_by(100.0, 0.0), 100);
-    }
-
-    #[test]
-    fn message_pump_wait_tracks_runtime_deadlines_and_keeps_maintenance_cap() {
-        assert_eq!(runtime_wait_timeout_ms(-1.0), 50);
-        assert_eq!(runtime_wait_timeout_ms(f64::NAN), 50);
-        assert_eq!(runtime_wait_timeout_ms(0.0), 0);
-        assert_eq!(runtime_wait_timeout_ms(0.1), 1);
-        assert_eq!(runtime_wait_timeout_ms(16.1), 17);
-        assert_eq!(runtime_wait_timeout_ms(500.0), 50);
-    }
-
-    #[test]
-    fn continuous_input_cannot_starve_the_maintenance_heartbeat() {
-        assert!(!maintenance_service_due(Duration::from_millis(49)));
-        assert!(maintenance_service_due(Duration::from_millis(50)));
-        assert!(maintenance_service_due(Duration::from_millis(500)));
-    }
-
-    #[test]
-    fn frame_loop_keeps_a_floor_when_dwm_flush_returns_quickly() {
-        assert_eq!(
-            frame_loop_sleep_duration(true, Duration::from_millis(1)),
-            Some(Duration::from_millis(15))
-        );
-        assert_eq!(
-            frame_loop_sleep_duration(true, Duration::from_millis(16)),
-            None
-        );
-        assert_eq!(
-            frame_loop_sleep_duration(false, Duration::from_millis(1)),
-            Some(Duration::from_millis(16))
-        );
-    }
-}
-
 /// Register a system-wide global hotkey. Uses Win32 `RegisterHotKey` API.
 /// `key_ptr` is a StringHeader pointer to the key (e.g., "s").
 /// `modifiers` is a bitfield: 1=Cmd(->Ctrl), 2=Shift, 4=Option(->Alt), 8=Control(->Ctrl).
@@ -1264,4 +1205,63 @@ pub fn register_global_hotkey(key_ptr: *const u8, modifiers: f64, callback: f64)
 pub fn get_app_icon(_path_ptr: *const u8) -> i64 {
     // TODO: Full implementation with SHGetFileInfo + HICON -> bitmap conversion
     0
+}
+
+#[cfg(test)]
+mod dpi_tests {
+    use super::{
+        dpi_scale_from_dpi, frame_loop_sleep_duration, maintenance_service_due,
+        runtime_wait_timeout_ms, scale_logical_px_by,
+    };
+    use std::time::Duration;
+
+    #[test]
+    fn converts_logical_window_sizes_at_common_scales() {
+        assert_eq!(dpi_scale_from_dpi(96), 1.0);
+        assert_eq!(dpi_scale_from_dpi(144), 1.5);
+        assert_eq!(dpi_scale_from_dpi(192), 2.0);
+        assert_eq!(scale_logical_px_by(800.0, 1.5), 1200);
+        assert_eq!(scale_logical_px_by(600.0, 1.5), 900);
+        assert_eq!(scale_logical_px_by(100.9, 1.5), 151);
+    }
+
+    #[test]
+    fn invalid_or_sub_96_dpi_values_do_not_shrink_ui() {
+        assert_eq!(dpi_scale_from_dpi(0), 1.0);
+        assert_eq!(dpi_scale_from_dpi(72), 1.0);
+        assert_eq!(scale_logical_px_by(100.0, 0.0), 100);
+    }
+
+    #[test]
+    fn message_pump_wait_tracks_runtime_deadlines_and_keeps_maintenance_cap() {
+        assert_eq!(runtime_wait_timeout_ms(-1.0), 50);
+        assert_eq!(runtime_wait_timeout_ms(f64::NAN), 50);
+        assert_eq!(runtime_wait_timeout_ms(0.0), 0);
+        assert_eq!(runtime_wait_timeout_ms(0.1), 1);
+        assert_eq!(runtime_wait_timeout_ms(16.1), 17);
+        assert_eq!(runtime_wait_timeout_ms(500.0), 50);
+    }
+
+    #[test]
+    fn continuous_input_cannot_starve_the_maintenance_heartbeat() {
+        assert!(!maintenance_service_due(Duration::from_millis(49)));
+        assert!(maintenance_service_due(Duration::from_millis(50)));
+        assert!(maintenance_service_due(Duration::from_millis(500)));
+    }
+
+    #[test]
+    fn frame_loop_keeps_a_floor_when_dwm_flush_returns_quickly() {
+        assert_eq!(
+            frame_loop_sleep_duration(true, Duration::from_millis(1)),
+            Some(Duration::from_millis(15))
+        );
+        assert_eq!(
+            frame_loop_sleep_duration(true, Duration::from_millis(16)),
+            None
+        );
+        assert_eq!(
+            frame_loop_sleep_duration(false, Duration::from_millis(1)),
+            Some(Duration::from_millis(16))
+        );
+    }
 }

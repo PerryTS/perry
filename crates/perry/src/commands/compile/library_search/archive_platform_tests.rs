@@ -1,7 +1,6 @@
-//! A cross link takes only archives built for its target, and needs the one
-//! its program's stdlib calls resolve against.
+//! A cross link takes only archives built for its target.
 
-use super::{check_missing_stdlib, locate_among, searched_report};
+use super::{locate_among, searched_report};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -126,20 +125,5 @@ fn a_host_link_takes_any_archive() {
     assert_eq!(
         locate_among(vec![path.clone()], LIB, None).unwrap().link,
         path
-    );
-}
-
-#[test]
-fn a_missing_stdlib_fails_only_a_cross_link() {
-    check_missing_stdlib(None).unwrap();
-    // A triple no host perry is published for.
-    let error = check_missing_stdlib(Some("android"))
-        .unwrap_err()
-        .to_string();
-    assert!(
-        error.starts_with(
-            "this program links `libperry_stdlib.a`, which was not found for target `android` (aarch64-linux-android)."
-        ),
-        "{error}"
     );
 }

@@ -79,6 +79,27 @@ pub(crate) fn current_active_module() -> Option<u32> {
     NODE_API_ENV.with(|cell| cell.try_borrow().ok()?.as_deref()?.active_module)
 }
 
+/// What a Windows program exports under each Node-API name that it does not
+/// link (`node_api_host_refusals`). It gives no status back: an addon that
+/// ignored one would go on with unset results.
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn perry_node_api_unlinked() -> ! {
+    let addon = NODE_API_ENV.with(|cell| {
+        let env = cell.try_borrow().ok()?;
+        let env = env.as_deref()?;
+        let module = env.modules.get(env.active_module? as usize)?;
+        Some(module.file_url.to_string_lossy().into_owned())
+    });
+    eprintln!(
+        "Perry: the native addon {} called a Node-API function that this program does not contain. \
+         Perry links the functions that an addon imports or names in its file, and this one was \
+         looked up by a name built at run time.",
+        addon.as_deref().unwrap_or("(unknown)")
+    );
+    std::process::exit(1)
+}
+
 /// Run addon code attributed to `module`, restoring the previous attribution
 /// afterwards. `None` (a record created outside any addon) keeps the current
 /// attribution.

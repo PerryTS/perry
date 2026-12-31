@@ -584,3 +584,102 @@ fn a_surplus_uncork_loses_no_chunk() {
     .join()
     .unwrap();
 }
+
+thread_local! {
+    static REFUSED: Cell<u32> = const { Cell::new(0) };
+}
+
+/// The ways of a whole answer that need no native state.
+const SHORT_WAYS: u32 = 5;
+
+/// Refuses a request before its body was asked for, each time in the next of
+/// [`SHORT_WAYS`].
+unsafe extern "C" fn refuse(
+    _: *const RawClosureHeader,
+    _: JsThis,
+    _request: f64,
+    response: f64,
+) -> f64 {
+    use crate::server::response_methods;
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let response = scope.root_nanbox(response);
+        let handle = || (response.get().to_bits() & crate::server::types::PTR_MASK) as i64;
+        let string = |text: &str| {
+            let text = perry_ffi::alloc_string(text).as_raw();
+            f64::from_bits(JsValue::from_string_ptr(text).bits())
+        };
+        let way = REFUSED.with(|n| n.replace(n.get() + 1));
+        if way == 0 {
+            let headers =
+                scope.root_nanbox(boxed(perry_runtime::object::js_object_alloc_plain(1) as i64));
+            net::own_set(headers.get(), "Content-Length", 2.0);
+            response_methods::write_head(handle(), &[401.0, headers.get()]);
+        } else {
+            crate::server::response::js_node_http_res_set_status(handle(), 401.0);
+        }
+        if way == 2 || way == 4 {
+            let name = scope.root_nanbox(string("x-refused"));
+            response_methods::set_header(handle(), &[name.get(), 1.0]);
+        }
+        if way == 3 || way == 4 {
+            let name = scope.root_nanbox(string("Content-Length"));
+            response_methods::set_header(handle(), &[name.get(), 2.0]);
+        }
+        let body = string("no");
+        response_methods::end(handle(), &[body]);
+        undefined()
+    }
+}
+
+/// As in node, such an answer ends the connection.
+#[test]
+fn an_answer_instead_of_100_continue_closes_the_connection() {
+    std::thread::spawn(|| {
+        crate::test_runtime::install();
+        let agent = perry_runtime::agent::enter_worker_agent();
+        crate::server::ensure_gc_scanner_registered();
+        let scope = TransientRootScope::enter();
+        let info = perry_ffi::js_function_info!(refuse, 2; with_flags(perry_ffi::FN_BUILTIN));
+        let callback = scope.root_addr(perry_ffi::alloc_closure(info, 0) as i64);
+        let server = scope.root_addr(crate::server::http_server::js_node_http_create_server(0));
+        let call = |name: &'static [u8], args: &[f64]| unsafe {
+            perry_ffi::runtime_call(boxed(server.get()), name, args)
+        };
+        let string = |text: &str| {
+            let text = perry_ffi::alloc_string(text).as_raw();
+            f64::from_bits(JsValue::from_string_ptr(text).bits())
+        };
+        let event = string("checkContinue");
+        call(b"on", &[event, boxed(callback.get())]);
+        let host = string("127.0.0.1");
+        call(b"listen", &[0.0, host]);
+        turn_until(|| net::server_link(boxed(server.get())).is_ok_and(net::is_listening));
+        let port = net::own_get(call(b"address", &[]), "port");
+        let port = JsValue::from_bits(port.to_bits()).to_number() as u16;
+        for way in 0..SHORT_WAYS {
+            let peer = std::thread::spawn(move || {
+                let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(10)))
+                    .unwrap();
+                stream
+                    .write_all(b"POST / HTTP/1.1\r\nHost: localhost\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\n")
+                    .unwrap();
+                let mut answer = String::new();
+                stream.read_to_string(&mut answer).unwrap();
+                answer
+            });
+            turn_until(|| peer.is_finished());
+            let answer = peer.join().unwrap();
+            assert!(answer.starts_with("HTTP/1.1 401 "), "way {way}: {answer}");
+            assert!(answer.contains("\r\nConnection: close\r\n"), "way {way}: {answer}");
+            assert!(answer.contains("\r\nContent-Length: 2\r\n"), "way {way}: {answer}");
+            assert!(answer.ends_with("\r\n\r\nno"), "way {way}: {answer}");
+        }
+        call(b"close", &[]);
+        perry_runtime::agent::retire_agent(agent);
+    })
+    .join()
+    .unwrap();
+}

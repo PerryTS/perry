@@ -1286,4 +1286,6 @@ if __name__ == "__main__":
     stop_on_sigterm()
     if WINDOWS:
         end_children_with_this_run()
+        for stream in (sys.stdout, sys.stderr):  # A code page lacks some characters of a diff.
+            stream.reconfigure(errors="backslashreplace")
     sys.exit(main())

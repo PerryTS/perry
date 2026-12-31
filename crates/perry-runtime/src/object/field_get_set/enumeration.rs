@@ -1585,13 +1585,7 @@ pub(crate) unsafe fn own_key_hidden_bytes(obj: *const ObjectHeader, key: &[u8]) 
 ///
 #[inline]
 pub(crate) fn is_internal_runtime_key_bytes(b: &[u8]) -> bool {
-    matches!(
-        b,
-        b"#<perry:array-buffer>"
-            | b"#<perry:view-owner>"
-            | b"#<perry:pin-overflow>"
-            | b"#<perry:prototype>"
-    ) || b == crate::object::map_set_subclass::BACKING_KEY
+    b == crate::object::map_set_subclass::BACKING_KEY
         || b == crate::promise::subclass::BACKING_KEY
         || b == crate::object::parent_static::CLASS_OBJECT_PARENT_KEY.as_bytes()
         || b == b"__perry_ctor_caps"

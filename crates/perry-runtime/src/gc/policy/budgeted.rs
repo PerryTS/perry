@@ -977,11 +977,6 @@ fn gc_finish_budgeted_cycle(mut cycle: BudgetedGcCycle) -> GcStepReport {
     )
 }
 
-enum BudgetedStepOutcome {
-    Result(GcStepReport),
-    Completed(BudgetedGcCycle),
-}
-
 /// Finish any parked budgeted cycle through its own machinery before a
 /// synchronous (direct/manual/emergency) collection constructs a fresh
 /// `GcCycleState`. Two cycles must never be alive at once: they share
@@ -1508,11 +1503,12 @@ fn gc_budgeted_start_or_step(
         return gc_budgeted_skipped_result();
     }
 
-    let outcome = GC_BUDGETED_CYCLE.with(|slot| {
+    // `None`: the step completed the cycle, which is still in its slot.
+    let result = GC_BUDGETED_CYCLE.with(|slot| {
         let mut slot = slot.borrow_mut();
         let Some(cycle) = slot.as_mut() else {
             GC_BUDGETED_CYCLE_ACTIVE.with(|active| active.set(false));
-            return BudgetedStepOutcome::Result(gc_idle_step_result());
+            return Some(gc_idle_step_result());
         };
 
         // #7903: the step's own wall duration, not the budget that was asked
@@ -1599,9 +1595,9 @@ fn gc_budgeted_start_or_step(
         super::instruments::note_incremental_step();
         if step.completed {
             super::instruments::note_incremental_completion();
-            BudgetedStepOutcome::Completed(slot.take().expect("active budgeted GC cycle exists"))
+            None
         } else {
-            BudgetedStepOutcome::Result(gc_cycle_step_result(
+            Some(gc_cycle_step_result(
                 JS_GC_STEP_STATUS_ACTIVE,
                 cycle,
                 false,
@@ -1609,14 +1605,17 @@ fn gc_budgeted_start_or_step(
         }
     });
 
-    match outcome {
-        BudgetedStepOutcome::Result(result) => {
+    match result {
+        Some(result) => {
             // R-ASSIST-QUANTUM: `q` follows `goal - R*` and `U_rem` after
             // every step (an assist, a park slice, the open).
             crate::arena::refresh_inline_allocation_limit();
             result
         }
-        BudgetedStepOutcome::Completed(cycle) => gc_finish_budgeted_cycle(cycle),
+        None => {
+            let cycle = GC_BUDGETED_CYCLE.with(|slot| slot.borrow_mut().take());
+            gc_finish_budgeted_cycle(cycle.expect("active budgeted GC cycle exists"))
+        }
     }
 }
 

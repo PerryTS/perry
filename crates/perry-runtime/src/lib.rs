@@ -729,7 +729,7 @@ pub(crate) mod stdlib_pump {
         }
     }
 
-    #[cfg(any(test, target_os = "wasi"))]
+    #[cfg(any(target_os = "wasi", all(test, not(windows))))]
     pub(crate) fn pump_depth_restore_depth(keep: usize) {
         let emptied = PUMP_DEPTH.with(|depth| {
             let mut depth = depth.borrow_mut();

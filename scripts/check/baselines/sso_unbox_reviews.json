@@ -525,7 +525,7 @@
     "crates/perry-runtime/src/dgram/listeners.rs": "926230bb1d69e31fb51a579930c99cff2df195814584c8d3f91a6a0b39a67a4a",
     "crates/perry-codegen/src/expr/rest_fields.rs": "24091eaad7503a41772c030590e0db04235be4d99aa7ed73969ad934e0cc067c",
     "crates/perry-runtime/src/object/layout_probe/computed.rs": "13bc4928b29b57f8edcf6a791a06cee33754b6a08c9a8d08de90029be318b517",
-    "crates/perry-runtime/src/object/property_key.rs": "fcd8efb511fc8db7e73d9e6b49c8063726297f660de922497fd2e6ed097a55fd",
+    "crates/perry-runtime/src/object/property_key.rs": "c8b9c6dd4ae653a397eaa0d81dbe94d0f4c39a90c43d055a64c7b4089724df00",
     "crates/perry-runtime/src/object/key_add_edge.rs": "bf72ea3ad60f2ea7d4462eea637b847d0ccd4f43311d8a0375a7332e5739cb8a",
     "crates/perry-runtime/src/object/layout_probe.rs": "37dce816253799c2d43a5d7c24bdf1a7ead0ac298934b519a786c5aa5c211273",
     "crates/perry-runtime/src/object/layout_probe/write.rs": "02b592b2e79dc539ca00159a1226d54b5318999ee7edce801432554680041e23",

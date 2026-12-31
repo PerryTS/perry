@@ -393,8 +393,10 @@ pub(super) fn walk(
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[derive(Default)]
     struct Paths(Vec<String>);
+    #[cfg(unix)]
     impl Visitor for Paths {
         fn found(&mut self, found: Found) -> Result<(), f64> {
             self.0.push(found.path);
@@ -402,6 +404,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn run(cwd: &str, pattern: &str) -> Vec<String> {
         let options = WalkOptions {
             cwd,

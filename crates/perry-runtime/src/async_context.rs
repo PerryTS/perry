@@ -764,7 +764,7 @@ pub(crate) fn test_snapshot_token_lifetime(
 }
 
 /// Apply every displaced context above the lexical prefix, newest first.
-#[cfg(any(test, target_os = "wasi"))]
+#[cfg(any(target_os = "wasi", all(test, not(windows))))]
 pub(crate) fn restore_context_guard_depth(depth: usize) {
     debug_assert!(depth <= context_guard_depth());
     loop {

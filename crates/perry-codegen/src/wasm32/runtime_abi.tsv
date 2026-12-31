@@ -2246,8 +2246,7 @@ js_native_module_esm_export_value	f64	f64,f64
 js_native_module_named_esm_export_value	f64	f64,f64
 js_native_module_property_by_name	f64	ptr,usize,ptr,usize
 js_native_namespace_member	f64	f64,ptr,usize,ptr,usize,ptr
-js_native_number_array_data	i64	f64,i32s,i32s
-js_native_number_array_length	i32u	f64
+js_native_number_array	i64	f64,i32s,i32s,ptr
 js_native_object_address	i64	f64,i64,i32s
 js_native_object_handle	f64	i64,i64,ptr,i64
 js_native_pod_view	ptr	i64,i64,i64,i64,i64,i64
@@ -2935,6 +2934,7 @@ js_path_format	ptr	f64
 js_path_is_absolute	i32s	ptr
 js_path_join_values	ptr	ptr,i32u
 js_path_matches_glob	i32s	ptr,ptr
+js_path_matches_glob_value	i32s	f64,f64
 js_path_normalize	ptr	ptr
 js_path_parse	ptr	ptr
 js_path_relative	ptr	ptr,ptr
@@ -2952,6 +2952,7 @@ js_path_win32_format	ptr	f64
 js_path_win32_is_absolute	i32s	ptr
 js_path_win32_join_values	ptr	ptr,i32u
 js_path_win32_matches_glob	i32s	ptr,ptr
+js_path_win32_matches_glob_value	i32s	f64,f64
 js_path_win32_normalize	ptr	ptr
 js_path_win32_parse	ptr	ptr
 js_path_win32_relative	ptr	ptr,ptr
@@ -5457,6 +5458,7 @@ perry_media_set_volume	void	f64,f64
 perry_media_stop	void	f64
 perry_module_registry_forget_guarded_inits_v1	usize	usize,usize
 perry_next_wake_ms	f64	
+perry_node_api_unlinked	void	
 perry_object_header_abi_revision	i32u	
 perry_overflow_delete	bool	ptr,ptr
 perry_overflow_get	i64	ptr,ptr

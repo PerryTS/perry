@@ -190,22 +190,24 @@ pub(crate) fn parse_rsa_private_key_pem(pem: &str) -> Option<RsaPrivateKey> {
 pub(super) const PRIVATE_KEY_LABEL: &str = "PRIVATE KEY";
 const ENCRYPTED_PRIVATE_KEY_LABEL: &str = "ENCRYPTED PRIVATE KEY";
 
-/// The PKCS#8 PEM inside an `ENCRYPTED PRIVATE KEY` PEM, or `None` when the
-/// passphrase does not open it.
-fn decrypt_private_pem(pem: &str, passphrase: &[u8]) -> Option<String> {
+/// The PKCS#8 PEM inside an `ENCRYPTED PRIVATE KEY` PEM.
+fn decrypt_private_pem(pem: &str, passphrase: &[u8]) -> Result<String, KeyRefusal> {
     use pkcs8::der::pem;
-    let (_, der) = pem::decode_vec(pem.as_bytes()).ok()?;
+    let (_, der) = pem::decode_vec(pem.as_bytes()).map_err(|_| BAD_DECRYPT)?;
     decrypt_private_der(&der, passphrase)
 }
 
-/// The PKCS#8 PEM inside encrypted PKCS#8 DER.
-pub(super) fn decrypt_private_der(der: &[u8], passphrase: &[u8]) -> Option<String> {
+/// The PKCS#8 PEM inside encrypted PKCS#8 DER, whose key derivation has
+/// OpenSSL's limits.
+pub(super) fn decrypt_private_der(der: &[u8], passphrase: &[u8]) -> Result<String, KeyRefusal> {
     use pkcs8::der::pem;
-    let key = rsa::pkcs8::EncryptedPrivateKeyInfoRef::try_from(der)
-        .ok()?
-        .decrypt(passphrase)
-        .ok()?;
-    pem::encode_string(PRIVATE_KEY_LABEL, pem::LineEnding::LF, key.as_bytes()).ok()
+    let key = rsa::pkcs8::EncryptedPrivateKeyInfoRef::try_from(der).map_err(|_| BAD_DECRYPT)?;
+    if let Some(pbes2) = key.encryption_algorithm.pbes2() {
+        perry_x509::kdf_limits::check_kdf(&pbes2.kdf)?;
+    }
+    let key = key.decrypt(passphrase).map_err(|_| BAD_DECRYPT)?;
+    pem::encode_string(PRIVATE_KEY_LABEL, pem::LineEnding::LF, key.as_bytes())
+        .map_err(|_| BAD_DECRYPT)
 }
 
 /// The passphrase an encoding option bag encrypts a private key with, `None`
@@ -1545,7 +1547,7 @@ fn open_pem(
         return Ok(Some(pem));
     }
     let passphrase = passphrase.ok_or(PEM_WITHOUT_PASSPHRASE)?;
-    let pem = decrypt_private_pem(&pem, &passphrase).ok_or(BAD_DECRYPT)?;
+    let pem = decrypt_private_pem(&pem, &passphrase)?;
     Ok(Some(Zeroizing::new(pem)))
 }
 
@@ -1941,3 +1943,7 @@ mod string_decoding_tests {
 #[cfg(test)]
 #[path = "key_input_tests.rs"]
 mod key_input_tests;
+
+#[cfg(test)]
+#[path = "key_kdf_limits_tests.rs"]
+mod key_kdf_limits_tests;

@@ -426,7 +426,7 @@ mod tests {
             ("body".into(), Value::String(body.into())),
             (
                 "source".into(),
-                Value::String("perry-runtime-manifest/src/bodies.rs".into()),
+                Value::String("perry-realm-gen/src/bodies.rs".into()),
             ),
             ("function_info".into(), Value::Object(facts)),
         ]))
@@ -541,7 +541,7 @@ mod tests {
             .unwrap();
         let error = exports.link(&mut declarations).unwrap_err();
         assert!(error.contains("without owning fn_info exports (1)"));
-        assert!(error.contains("perry_runtime_manifest::bodies::member"));
+        assert!(error.contains("perry_realm_gen::bodies::member"));
     }
 
     #[test]

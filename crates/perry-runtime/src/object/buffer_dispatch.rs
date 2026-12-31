@@ -902,7 +902,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
         [
             method_name.as_bytes(),
             b"constructor",
-            crate::buffer::store::PROTOTYPE_KEY.as_bytes(),
+            crate::buffer::store::PROTOTYPE_KEY,
         ],
     );
     if own_method && own_lookup {

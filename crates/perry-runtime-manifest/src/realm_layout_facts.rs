@@ -91,8 +91,17 @@ pub struct RuntimeLayoutVariant {
     /// (`runtime_layout!` `chain_image = ROW`: `perry_chain_image_<ROW>`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chain_image: Option<String>,
+    /// Where the layout is declared; left out of the compiler table like
+    /// [`super::RealmDeclaration::source`].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub source: String,
+    #[serde(default, skip_serializing_if = "no_line")]
     pub line: usize,
+}
+
+/// Whether a declaration names no line (serde's `skip_serializing_if`).
+pub(super) fn no_line(line: &usize) -> bool {
+    *line == 0
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -147,9 +156,6 @@ impl RuntimeLayoutFacts {
             return Err("invalid runtime layout export".into());
         }
         for variant in &self.variants {
-            if variant.source.is_empty() || variant.line == 0 {
-                return Err("runtime layout lacks declaration provenance".into());
-            }
             if matches!(
                 variant.prototype,
                 RuntimeLayoutPrototype::Serial { serial: 0 }

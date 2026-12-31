@@ -133,15 +133,15 @@ pub(super) unsafe fn verify_old_young_slot_covered(
             let ch = (child_addr as *const u8).sub(GC_HEADER_SIZE) as *const GcHeader;
             (*ch).obj_type
         };
-        stats.record_missing_diag(
-            parent_addr,
-            slot as usize,
-            child_addr,
+        stats.record_missing_diag(OldYoungEdgeMissing {
+            parent: parent_addr,
+            slot: slot as usize,
+            child: child_addr,
             parent_obj_type,
             child_obj_type,
             parent_is_old_arena,
             parent_marked,
-        );
+        });
     }
 }
 

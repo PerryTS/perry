@@ -844,29 +844,46 @@ pub(super) struct StatFsFields {
     ffree: u64,
 }
 
+const STATFS_CLASS_ID: u32 = 0xFFFF_0098;
+const STATFS_KEYS: &[u8] = b"type\0bsize\0frsize\0blocks\0bfree\0bavail\0files\0ffree\0";
+
+/// An instance of Node's internal class `StatFs`, which `fs` does not export.
 unsafe fn build_statfs_object(fields: StatFsFields, bigint: bool) -> f64 {
-    let obj = crate::object::js_object_alloc(0, 8);
-    let set = |name: &str, v: f64| {
-        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-        crate::object::js_object_set_field_by_name(obj, key, v);
-    };
-    for (name, value) in [
-        ("type", fields.fs_type),
-        ("bsize", fields.bsize),
-        ("frsize", fields.frsize),
-        ("blocks", fields.blocks),
-        ("bfree", fields.bfree),
-        ("bavail", fields.bavail),
-        ("files", fields.files),
-        ("ffree", fields.ffree),
-    ] {
-        if bigint {
-            set(name, bigint_u64_value(value));
+    static NAME: std::sync::Once = std::sync::Once::new();
+    NAME.call_once(|| {
+        let name = "StatFs";
+        crate::object::js_register_class_name(STATFS_CLASS_ID, name.as_ptr(), name.len() as u32);
+    });
+    // In the order of `STATFS_KEYS`.
+    let values = [
+        fields.fs_type,
+        fields.bsize,
+        fields.frsize,
+        fields.blocks,
+        fields.bfree,
+        fields.bavail,
+        fields.files,
+        fields.ffree,
+    ];
+    let obj = crate::object::js_object_alloc_class_with_keys(
+        STATFS_CLASS_ID,
+        0,
+        values.len() as u32,
+        STATFS_KEYS.as_ptr(),
+        (STATFS_KEYS.len() - 1) as u32,
+    );
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let obj = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(obj as i64));
+    for (index, value) in values.into_iter().enumerate() {
+        let value = if bigint {
+            bigint_u64_value(value)
         } else {
-            set(name, value as f64);
-        }
+            value as f64
+        };
+        let record = crate::value::js_nanbox_get_pointer(obj.get_nanbox_f64());
+        crate::object::js_object_set_field_f64(record as *mut _, index as u32, value);
     }
-    f64::from_bits(crate::value::JSValue::pointer(obj as *const u8).bits())
+    obj.get_nanbox_f64()
 }
 
 #[cfg(any(
@@ -896,7 +913,8 @@ unsafe fn statfs_type(c_path: *const libc::c_char) -> u64 {
     target_os = "linux",
     target_os = "macos",
     target_os = "tvos",
-    target_os = "watchos"
+    target_os = "watchos",
+    windows
 )))]
 unsafe fn statfs_type(_c_path: *const libc::c_char) -> u64 {
     0

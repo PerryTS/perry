@@ -20,14 +20,14 @@ pub(super) fn all_ascii(bytes: &[u8]) -> bool {
 #[target_feature(enable = "avx2")]
 unsafe fn avx2(bytes: &[u8]) -> bool {
     use std::arch::x86_64::*;
-    let mut blocks = bytes.chunks_exact(128);
+    let (blocks, rest) = bytes.as_chunks::<128>();
     let (mut a, mut b, mut c, mut d) = (
         _mm256_setzero_si256(),
         _mm256_setzero_si256(),
         _mm256_setzero_si256(),
         _mm256_setzero_si256(),
     );
-    for block in &mut blocks {
+    for block in blocks {
         let p = block.as_ptr().cast::<__m256i>();
         // All four loads are inside a complete block. Independent reductions
         // avoid a serial sign-mask/exit dependency in each iteration.
@@ -37,16 +37,16 @@ unsafe fn avx2(bytes: &[u8]) -> bool {
         d = _mm256_or_si256(d, _mm256_loadu_si256(p.add(3)));
     }
     let bits = _mm256_or_si256(_mm256_or_si256(a, b), _mm256_or_si256(c, d));
-    _mm256_movemask_epi8(bits) == 0 && blocks.remainder().is_ascii()
+    _mm256_movemask_epi8(bits) == 0 && rest.is_ascii()
 }
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f,avx512bw")]
 unsafe fn avx512(bytes: &[u8]) -> bool {
     use std::arch::x86_64::*;
-    let mut blocks = bytes.chunks_exact(512);
+    let (blocks, rest) = bytes.as_chunks::<512>();
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = [_mm512_setzero_si512(); 8];
-    for block in &mut blocks {
+    for block in blocks {
         let p = block.as_ptr().cast::<__m512i>();
         // Eight independent reductions overlap load latency. Every load is
         // inside this complete block and the initialized input slice.
@@ -61,7 +61,7 @@ unsafe fn avx512(bytes: &[u8]) -> bool {
     }
     let lo = _mm512_or_si512(_mm512_or_si512(a, b), _mm512_or_si512(c, d));
     let hi = _mm512_or_si512(_mm512_or_si512(e, f), _mm512_or_si512(g, h));
-    _mm512_movepi8_mask(_mm512_or_si512(lo, hi)) == 0 && blocks.remainder().is_ascii()
+    _mm512_movepi8_mask(_mm512_or_si512(lo, hi)) == 0 && rest.is_ascii()
 }
 
 #[cfg(test)]

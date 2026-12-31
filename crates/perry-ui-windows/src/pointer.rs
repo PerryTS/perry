@@ -240,21 +240,6 @@ pub fn set_on_click(handle: i64, callback: f64) {
     install_subclass(handle);
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn click_registration_replaces_the_previous_callback() {
-        let handle = i64::MAX - 6614;
-        let registered = || CLICK_CB.with_borrow(|callbacks| callbacks.len());
-        let before = registered();
-        set_on_click(handle, 1.25);
-        set_on_click(handle, 2.5);
-        assert_eq!(registered(), before + 1);
-    }
-}
-
 // Wheel and pointer lock are not wired on this platform yet: the callbacks are kept but never
 // called, and the pointer cannot be locked (`lock_pointer` gives false).
 
@@ -275,4 +260,19 @@ pub fn set_on_pointer_delta(callback: f64) {
 /// Not wired on this platform yet: the callback is kept but never called.
 pub fn set_on_resize(handle: i64, callback: f64) {
     perry_ui::resize::listen(handle, callback);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn click_registration_replaces_the_previous_callback() {
+        let handle = i64::MAX - 6614;
+        let registered = || CLICK_CB.with_borrow(|callbacks| callbacks.len());
+        let before = registered();
+        set_on_click(handle, 1.25);
+        set_on_click(handle, 2.5);
+        assert_eq!(registered(), before + 1);
+    }
 }

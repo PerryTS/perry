@@ -60,10 +60,7 @@ impl ImplFileTypeExt {
 
     #[inline]
     pub(crate) fn is_symlink(&self) -> bool {
-        match self {
-            Self::SymlinkUnknown => true,
-            _ => false,
-        }
+        matches!(self, Self::SymlinkUnknown)
     }
 }
 

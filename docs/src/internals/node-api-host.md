@@ -108,6 +108,11 @@ touches no JavaScript state.
 `crates/perry-runtime-manifest/src/node_api_host_symbols.txt` lists the exported functions. The
 linker's export list comes from the same file: only an addon build exports them, by name.
 
+A program contains only the functions that its addons import. An addon that can reach any JavaScript
+value, or that looks symbols up at run time with `dlsym`, gets all of them. Nearly every Windows library
+imports `GetProcAddress`, so there Perry counts the names that it finds in the text of the addon instead.
+The other names lead to a function that ends the program with a message.
+
 ## Loading an addon
 
 `require()` and `process.dlopen()` share one loader. The list of addons is fixed at compile time,

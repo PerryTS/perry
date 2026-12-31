@@ -18,9 +18,6 @@
 //! [`js_path_arg_header`] is deliberately NOT that helper. `unified` coerces
 //! non-strings — a number arrives back as `"5"` — which would silently turn
 //! `path.isAbsolute(5)` from Node's `ERR_INVALID_ARG_TYPE` throw into `false`.
-//! This one changes the SSO case and NOTHING else: a heap string and every
-//! non-string reproduce the old mask bit for bit, so each entry point keeps its
-//! own established non-string behaviour (`js_path_join` throws) unchanged.
 //!
 //! # Why the two-operand entries exist
 //!
@@ -41,11 +38,12 @@ use crate::value::{JSValue, POINTER_MASK};
 /// Resolve a NaN-boxed `path.*` operand to the `*const StringHeader` the
 /// pointer-ABI entry points expect.
 ///
-/// SSO operands are materialised onto the heap; everything else — heap strings
-/// AND non-strings — reproduces the `unbox_to_i64` mask exactly (#7621). See
-/// the module docs for why that asymmetry is the point.
+/// SSO operands are materialised onto the heap, and a heap string is its own
+/// header. Every compiled call that has this one operand names it `path`, so a
+/// non-string throws here, while the value that the message describes is known.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_path_arg_header(value: f64) -> i64 {
+    crate::validators::validate_string(value, "path");
     path_arg_header(value) as i64
 }
 
@@ -109,15 +107,25 @@ pub(crate) fn with_two_headers<R>(
     f(a_ptr, b_ptr)
 }
 
+/// Node validates the suffix of `basename` before the path; `undefined` is none.
+pub(crate) fn validate_basename_operands(path: f64, suffix: f64) {
+    if suffix.to_bits() != crate::value::TAG_UNDEFINED {
+        crate::validators::validate_string(suffix, "suffix");
+    }
+    crate::validators::validate_string(path, "path");
+}
+
+fn validate_glob_operands(path: f64, pattern: f64) {
+    crate::validators::validate_string(path, "path");
+    crate::validators::validate_string(pattern, "pattern");
+}
+
 macro_rules! two_operand_value_entry {
-    ($(#[$meta:meta])* $value_fn:ident => $ptr_fn:path, $ret:ty, $keep:ident $(, strings($a:literal, $b:literal))?) => {
+    ($(#[$meta:meta])* $value_fn:ident => $ptr_fn:path, $ret:ty, $keep:ident, $validate:path) => {
         $(#[$meta])*
         #[unsafe(no_mangle)]
         pub extern "C" fn $value_fn(a: f64, b: f64) -> $ret {
-            $(
-                crate::validators::validate_string(a, $a);
-                crate::validators::validate_string(b, $b);
-            )?
+            $validate(a, b);
             with_two_headers(a, b, |x, y| $ptr_fn(x, y))
         }
 
@@ -132,27 +140,29 @@ two_operand_value_entry!(
     /// `path.basename(path, ext)` over NaN-boxed operands.
     js_path_basename_ext_value => super::js_path_basename_ext,
     *mut StringHeader,
-    KEEP_PATH_BASENAME_EXT_VALUE
+    KEEP_PATH_BASENAME_EXT_VALUE,
+    validate_basename_operands
 );
 two_operand_value_entry!(
     /// `path.win32.basename(path, ext)` over NaN-boxed operands.
     js_path_win32_basename_ext_value => super::js_path_win32_basename_ext,
     *mut StringHeader,
-    KEEP_PATH_WIN32_BASENAME_EXT_VALUE
+    KEEP_PATH_WIN32_BASENAME_EXT_VALUE,
+    validate_basename_operands
 );
 two_operand_value_entry!(
     /// `path.matchesGlob(path, pattern)` over NaN-boxed operands.
     js_path_matches_glob_value => super::js_path_matches_glob,
     i32,
     KEEP_PATH_MATCHES_GLOB_VALUE,
-    strings("path", "pattern")
+    validate_glob_operands
 );
 two_operand_value_entry!(
     /// `path.win32.matchesGlob(path, pattern)` over NaN-boxed operands.
     js_path_win32_matches_glob_value => super::js_path_win32_matches_glob,
     i32,
     KEEP_PATH_WIN32_MATCHES_GLOB_VALUE,
-    strings("path", "pattern")
+    validate_glob_operands
 );
 
 #[cfg(test)]

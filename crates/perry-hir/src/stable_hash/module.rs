@@ -130,6 +130,7 @@ impl SH for Module {
                 }
                 syntax.module_capability_uses.hash(h);
                 syntax.descriptor_capability_uses.hash(h);
+                syntax.names_module_cache.hash(h);
             }
         }
         imports.hash(h);
@@ -435,7 +436,14 @@ mod family_syntax_tests {
             .as_mut()
             .unwrap()
             .module_capability_uses += 1;
-        assert_ne!(once, crate::stable_hash::hash_module(&module));
+        let used = crate::stable_hash::hash_module(&module);
+        assert_ne!(once, used);
+        module
+            .class_family_syntax
+            .as_mut()
+            .unwrap()
+            .names_module_cache = true;
+        assert_ne!(used, crate::stable_hash::hash_module(&module));
         assert_eq!(
             crate::stable_hash::hash_module(&module),
             crate::stable_hash::hash_module(&module.clone())

@@ -80,6 +80,8 @@ const RUNTIME_BUILD_INPUTS: &[&str] = &[
     "crates/perry-math/src",
     "crates/perry-parser/Cargo.toml",
     "crates/perry-parser/src",
+    "crates/perry-realm-gen/Cargo.toml",
+    "crates/perry-realm-gen/src",
     "crates/perry-runtime-manifest/Cargo.toml",
     "crates/perry-runtime-manifest/src",
     "crates/perry-runtime/Cargo.toml",
@@ -668,8 +670,8 @@ fn write_worker_shape(out: &Path) {
 /// `prototype`, in its realm source's own-key order
 /// (`phase_rows::constructor_statics`): the declared statics of a lazy
 /// constructor come from the one realm declaration, not a hand list.
-fn write_constructor_statics(realm: &perry_runtime_manifest::realm_json::Value, out: &Path) {
-    use perry_runtime_manifest::realm_json::Value;
+fn write_constructor_statics(realm: &perry_realm_gen::realm_json::Value, out: &Path) {
+    use perry_realm_gen::realm_json::Value;
     let declarations = realm
         .get("declarations")
         .and_then(Value::array)
@@ -706,8 +708,8 @@ fn write_constructor_statics(realm: &perry_runtime_manifest::realm_json::Value, 
 /// DEC 250: the prototypes whose realm row declares `lock`, by constructor
 /// name, with their members whose rows declare `member = replaceable`
 /// (`phase_rows::prototype_lock`, read at compile time beside each installer).
-fn write_prototype_locks(realm: &perry_runtime_manifest::realm_json::Value, out: &Path) {
-    use perry_runtime_manifest::realm_json::Value;
+fn write_prototype_locks(realm: &perry_realm_gen::realm_json::Value, out: &Path) {
+    use perry_realm_gen::realm_json::Value;
     let declarations = realm
         .get("declarations")
         .and_then(Value::array)
@@ -762,8 +764,14 @@ fn write_prototype_locks(realm: &perry_runtime_manifest::realm_json::Value, out:
 fn main() {
     static_exports_build::emit(Path::new(&std::env::var("OUT_DIR").unwrap()));
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-    let realm = perry_runtime_manifest::realm_source::generate(std::path::Path::new("src"), &out)
-        .expect("emit runtime realm manifest");
+    let src = Path::new("src");
+    let realm =
+        perry_realm_gen::realm_source::generate(src, &out).expect("emit runtime realm manifest");
+    // The compiler's tables of these sources, for their id alone: the archive's
+    // build stamp names the tables a compiler must have to link it.
+    let tables = perry_realm_gen::realm_codegen::tables(&realm, src)
+        .expect("derive the compiler realm tables from the runtime's declarations");
+    println!("cargo:rustc-env=PERRY_REALM_TABLE_ID={}", tables.id());
     realm_info_exports::write(&realm, &out).expect("emit realm info export link test");
     write_family_table(&out);
     write_family_bits(&out);

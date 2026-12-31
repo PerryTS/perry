@@ -348,16 +348,6 @@ mod tests {
 pub mod cteval;
 pub mod families;
 pub mod realm;
-pub mod realm_codegen;
-mod realm_exports;
-#[cfg(test)]
-mod realm_identity_audit;
-pub mod realm_json;
 /// Shared ABI for typed manifest consumers, including build scripts.
 pub use perry_abi as abi;
-pub mod realm_layouts;
-#[cfg(test)]
-mod realm_owners;
-pub mod realm_source;
-mod realm_storage;
 pub mod worker_shape;

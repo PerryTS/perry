@@ -540,6 +540,19 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     } else {
         stdlib_lib_resolved.clone()
     };
+    if let Some(stdlib) = &stdlib_lib {
+        ensure_runtime_library_compatible(stdlib)?;
+    }
+    // Where the UI library brings the runtime, that copy links instead.
+    if super::super::link::ui_lib_provides_runtime(ctx.needs_ui, target.as_deref()) {
+        let ui_lib = match &geisterhand_libs {
+            Some(libs) => Some(libs.ui.clone()),
+            None => find_ui_library(target.as_deref()),
+        };
+        if let Some(ui_lib) = &ui_lib {
+            super::super::runtime_compat::ensure_ui_library_compatible(ui_lib)?;
+        }
+    }
 
     // Issue #76 — locate the wasmi-based host library when WebAssembly runtime
     // support is requested. Absence is

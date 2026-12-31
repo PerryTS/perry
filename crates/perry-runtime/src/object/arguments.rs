@@ -1585,10 +1585,9 @@ pub extern "C" fn js_array_like_to_array(value: f64) -> *mut ArrayHeader {
     }
     if JSValue::from_bits(value.to_bits()).is_pointer()
         && crate::array::js_array_is_array(value).to_bits() == crate::value::TAG_TRUE
+        && let Some(arr) = crate::array::dense_spread_source(value)
     {
-        if let Some(arr) = crate::array::dense_spread_source(value) {
-            return arr as *mut ArrayHeader;
-        }
+        return arr as *mut ArrayHeader;
     }
     crate::array::spread_values(value)
 }

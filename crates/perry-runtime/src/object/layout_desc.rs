@@ -665,10 +665,7 @@ unsafe fn image_atom_symbol(atom: *const StaticAtom) -> Option<*mut crate::symbo
 
 mod atoms;
 pub use atoms::StaticAtom;
-#[cfg(any(
-    all(feature = "wasm-image-selftest", target_family = "wasm"),
-    all(test, target_os = "windows")
-))]
+#[cfg(all(feature = "wasm-image-selftest", target_family = "wasm"))]
 use atoms::atom_bounds;
 pub(crate) use atoms::image_atoms;
 pub(crate) use atoms::{atom_bytes, coloured_atoms, seed_static_atoms, shadow_name_descriptor};

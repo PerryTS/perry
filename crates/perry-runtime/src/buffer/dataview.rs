@@ -437,7 +437,7 @@ fn data_view_direct_receiver(recv: f64, method_name: &str) -> Option<usize> {
         let bag = super::store::bag(addr);
         if !bag.is_null()
             && (super::store::bag_holds(bag, method_name.as_bytes())
-                || super::store::bag_holds(bag, super::store::PROTOTYPE_KEY.as_bytes()))
+                || super::store::bag_holds(bag, super::store::PROTOTYPE_KEY))
         {
             return None;
         }

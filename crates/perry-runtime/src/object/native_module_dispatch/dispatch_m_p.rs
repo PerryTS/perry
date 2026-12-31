@@ -411,14 +411,8 @@ pub(crate) unsafe fn nm_dispatch_path(ctx: &NmCtx, module_name: &str, method_nam
         typed_kind
     );
     let require_path_str_ptr = |n: usize| -> *const crate::StringHeader {
-        if n < args_len {
-            let v = arg(n);
-            let ptr = crate::string::js_string_materialize_to_heap(v);
-            if !ptr.is_null() {
-                return ptr;
-            }
-        }
-        crate::path::throw_invalid_path_arg_type()
+        crate::validators::validate_string(arg(n), "path");
+        crate::string::js_string_materialize_to_heap(arg(n))
     };
     let matches_glob = |f: fn(*const crate::StringHeader, *const crate::StringHeader) -> i32| {
         crate::validators::validate_string(arg(0), "path");
@@ -465,8 +459,8 @@ pub(crate) unsafe fn nm_dispatch_path(ctx: &NmCtx, module_name: &str, method_nam
         ("path", "resolve") => str_to_f64(crate::path::path_resolve_args(path_args, cfg!(windows))),
         ("path", "join") => str_to_f64(crate::path::path_join_args(path_args, cfg!(windows))),
         ("path", "relative") => str_to_f64(crate::path::js_path_relative(
-            require_path_str_ptr(0),
-            require_path_str_ptr(1),
+            crate::path::require_relative_arg(arg(0), "from"),
+            crate::path::require_relative_arg(arg(1), "to"),
         )),
         ("path", "isAbsolute") => {
             bool_to_f64(crate::path::js_path_is_absolute(require_path_str_ptr(0)))
@@ -503,8 +497,8 @@ pub(crate) unsafe fn nm_dispatch_path(ctx: &NmCtx, module_name: &str, method_nam
         ("path.win32", "resolve") => path_resolve_value(true),
         ("path.win32", "join") => str_to_f64(crate::path::path_win32_join_args(path_args)),
         ("path.win32", "relative") => str_to_f64(crate::path::js_path_win32_relative(
-            require_path_str_ptr(0),
-            require_path_str_ptr(1),
+            crate::path::require_relative_arg(arg(0), "from"),
+            crate::path::require_relative_arg(arg(1), "to"),
         )),
         ("path.win32", "toNamespacedPath") => {
             crate::path::js_path_win32_to_namespaced_path_value(arg(0))
@@ -533,8 +527,8 @@ pub(crate) unsafe fn nm_dispatch_path(ctx: &NmCtx, module_name: &str, method_nam
         ("path.posix", "resolve") => path_resolve_value(false),
         ("path.posix", "join") => str_to_f64(crate::path::path_posix_join_args(path_args)),
         ("path.posix", "relative") => str_to_f64(crate::path::js_path_posix_relative(
-            require_path_str_ptr(0),
-            require_path_str_ptr(1),
+            crate::path::require_relative_arg(arg(0), "from"),
+            crate::path::require_relative_arg(arg(1), "to"),
         )),
         ("path.posix", "toNamespacedPath") => {
             crate::path::js_path_posix_to_namespaced_path_value(arg(0))

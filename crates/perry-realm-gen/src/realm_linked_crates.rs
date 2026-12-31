@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::Path;
 
-pub(super) fn linked_crates(crates: &Path) -> Result<BTreeSet<OsString>, String> {
+pub(crate) fn linked_crates(crates: &Path) -> Result<BTreeSet<OsString>, String> {
     // Not `crates` itself: cargo watches a directory by scanning every file in it.
     println!(
         "cargo:rerun-if-changed={}",

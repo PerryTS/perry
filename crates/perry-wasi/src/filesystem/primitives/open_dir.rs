@@ -3,9 +3,9 @@
 //! path as a directory.
 
 use crate::filesystem::primitives::open_unchecked;
-use crate::filesystem::primitives::{
-    FollowSymlinks, dir_options, open, open_ambient_dir_impl, readdir_options,
-};
+#[cfg(not(windows))]
+use crate::filesystem::primitives::{FollowSymlinks, readdir_options};
+use crate::filesystem::primitives::{dir_options, open, open_ambient_dir_impl};
 use std::path::Path;
 use std::{fs, io};
 
@@ -26,6 +26,7 @@ pub(crate) fn open_dir_unchecked(start: &fs::File, path: &Path) -> io::Result<fs
 
 /// Like `open_dir_unchecked`, but additionally request the ability to read the
 /// directory entries.
+#[cfg(not(windows))]
 #[inline]
 pub(crate) fn open_dir_for_reading_unchecked(
     start: &fs::File,

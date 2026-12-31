@@ -90,7 +90,7 @@ pub(crate) fn active_class_evaluations_unwind_to(sp: usize) {
     });
 }
 
-#[cfg(any(test, target_os = "wasi"))]
+#[cfg(any(target_os = "wasi", all(test, not(windows))))]
 pub(crate) fn active_class_evaluations_restore_depth(depth: usize) {
     ACTIVE_CLASS_EVALUATIONS.with(|stack| stack.borrow_mut().restore_depth(depth));
 }

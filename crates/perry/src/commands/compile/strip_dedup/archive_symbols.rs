@@ -133,6 +133,13 @@ fn indexed_symbols(archive: &Path, keep: impl Fn(&str) -> bool) -> Option<Member
     indexed.then_some(by_member)
 }
 
+/// Whether the archive's symbol index lists `name`, with or without Mach-O's
+/// leading underscore. `None` without a readable, non-empty index.
+pub(in crate::commands::compile) fn index_defines(archive: &Path, name: &str) -> Option<bool> {
+    let is_name = |symbol: &str| symbol == name || symbol.strip_prefix('_') == Some(name);
+    indexed_symbols(archive, is_name).map(|found| !found.is_empty())
+}
+
 /// Every symbol each member defines, local ones included. `None` when neither
 /// reader can read the archive, so callers can fall back to the legacy
 /// name-pattern path.

@@ -320,44 +320,18 @@ impl Default for OldYoungEdgeVerifyStats {
 }
 
 impl OldYoungEdgeVerifyStats {
-    #[allow(dead_code)]
-    // GC old→young edge-verify telemetry hook; simple companion to record_missing_diag for diagnostic call sites
     #[inline]
-    pub(super) fn record_missing(&mut self, parent: usize, slot: usize, child: usize) {
-        self.record_missing_diag(parent, slot, child, 0, 0, false, false);
-    }
-
-    #[inline]
-    pub(super) fn record_missing_diag(
-        &mut self,
-        parent: usize,
-        slot: usize,
-        child: usize,
-        parent_obj_type: u8,
-        child_obj_type: u8,
-        parent_is_old_arena: bool,
-        parent_marked: bool,
-    ) {
+    pub(super) fn record_missing_diag(&mut self, edge: OldYoungEdgeMissing) {
         self.missing_edges = self.missing_edges.saturating_add(1);
-        self.missing_by_parent_type[(parent_obj_type.min(GC_TYPE_MAX)) as usize] += 1;
-        self.missing_by_child_type[(child_obj_type.min(GC_TYPE_MAX)) as usize] += 1;
-        if !parent_is_old_arena {
+        self.missing_by_parent_type[(edge.parent_obj_type.min(GC_TYPE_MAX)) as usize] += 1;
+        self.missing_by_child_type[(edge.child_obj_type.min(GC_TYPE_MAX)) as usize] += 1;
+        if !edge.parent_is_old_arena {
             self.missing_parent_malloc += 1;
         }
-        if !parent_marked {
+        if !edge.parent_marked {
             self.missing_parent_unmarked += 1;
         }
-        if self.first_missing.is_none() {
-            self.first_missing = Some(OldYoungEdgeMissing {
-                parent,
-                slot,
-                child,
-                parent_obj_type,
-                child_obj_type,
-                parent_is_old_arena,
-                parent_marked,
-            });
-        }
+        self.first_missing.get_or_insert(edge);
     }
 }
 

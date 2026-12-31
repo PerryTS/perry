@@ -417,7 +417,7 @@ macro_rules! runtime_layout {
     (@preset $($other:tt)*) => {};
     // `kind`: the layout's `ShapeObjectKind` code (an ordinary-family kind).
     // The declaration is the one source of the layout's facts. The compiler
-    // reads it (perry-runtime-manifest) and emits the descriptor and its key
+    // reads it (perry-realm-gen) and emits the descriptor and its key
     // list into each program whose realm reaches the layout, under the
     // direct symbol `perry_runtime_layout_<NAME>` (DESIGN §3.2 item 9). The
     // runtime retains no descriptor: a birth reaches its layout through

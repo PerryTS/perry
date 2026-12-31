@@ -174,6 +174,15 @@ pub(crate) fn class_dynamic_prop_root_store(class_id: u32, name: &str, value: f6
     class_static_alias_sync(class_id, name);
 }
 
+/// DefineField of a static field: it replaces an accessor of the class, where
+/// the value store alone would leave a property that is still one.
+pub(crate) fn class_static_field_define(class_id: u32, name: &str, value: f64) {
+    if crate::object::class_value::class_static_has_own_accessor(class_id, name) {
+        crate::object::class_value::class_static_remove(class_id, name);
+    }
+    class_dynamic_prop_root_store(class_id, name, value);
+}
+
 /// Keep a declared static field's compiled alias (its `@perry_static_*`
 /// global, which statically lowered `C.x` reads and writes) coherent with the
 /// class function object's own property: the global holds the value while

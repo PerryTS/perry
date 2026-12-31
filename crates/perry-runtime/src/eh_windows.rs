@@ -146,7 +146,7 @@ pub struct ExceptionRecord {
 /// image base it gives the function start the LSDA's offsets are relative to,
 /// the COFF equivalent of `_Unwind_GetRegionStart`.
 #[repr(C)]
-struct RuntimeFunction {
+pub(crate) struct RuntimeFunction {
     begin_address: u32,
     end_address: u32,
     unwind_data: u32,
@@ -273,40 +273,60 @@ pub unsafe extern "system" fn perry_eh_personality(
 // targets, over the OS decoder).
 // ---------------------------------------------------------------------------
 
-/// x64 `CONTEXT` (winnt.h): 1232 bytes, 16-byte aligned. Only rsp/rip are
-/// read or written here; the rest is restored verbatim by
-/// `RtlRestoreContext`, which is why it must be the whole, real layout
-/// (`RtlVirtualUnwind` keeps xmm6..xmm15 in the tail up to date).
+/// x64 `CONTEXT` (winnt.h): 1232 bytes, 16-byte aligned. The throw writes only
+/// `rip` and the root walk reads the integer registers; the rest is restored
+/// verbatim by `RtlRestoreContext`, which is why it must be the whole, real
+/// layout (`RtlVirtualUnwind` keeps xmm6..xmm15 in the tail up to date).
 #[repr(C, align(16))]
 #[derive(Clone, Copy)]
-struct Context {
+pub(crate) struct Context {
     p_home: [u64; 6],
     context_flags: u32,
     mx_csr: u32,
     seg: [u16; 6],
     e_flags: u32,
     dr: [u64; 6],
-    gpr: [u64; 4], // rax rcx rdx rbx
-    rsp: u64,
-    gpr2: [u64; 11], // rbp rsi rdi r8..r15
-    rip: u64,
+    rax: u64,
+    rcx: u64,
+    rdx: u64,
+    pub(crate) rbx: u64,
+    pub(crate) rsp: u64,
+    pub(crate) rbp: u64,
+    pub(crate) rsi: u64,
+    pub(crate) rdi: u64,
+    r8: u64,
+    r9: u64,
+    r10: u64,
+    r11: u64,
+    pub(crate) r12: u64,
+    pub(crate) r13: u64,
+    pub(crate) r14: u64,
+    pub(crate) r15: u64,
+    pub(crate) rip: u64,
+    /// XMM_SAVE_AREA32 (512) + 26 `M128A` vector registers (416) +
+    /// VectorControl/DebugControl/LastBranch and LastException pairs (48).
     tail: [u8; 512 + 26 * 16 + 6 * 8],
 }
 
+// A drifted field offset would hand every walk garbage registers, so pin
+// the layout at compile time rather than trusting the declaration above.
 const _: () = assert!(core::mem::size_of::<Context>() == 1232);
+const _: () = assert!(core::mem::offset_of!(Context, rax) == 0x78);
 const _: () = assert!(core::mem::offset_of!(Context, rsp) == 0x98);
+const _: () = assert!(core::mem::offset_of!(Context, rbp) == 0xA0);
 const _: () = assert!(core::mem::offset_of!(Context, rip) == 0xF8);
+const _: () = assert!(core::mem::offset_of!(Context, tail) == 0x100);
 
 const UNW_FLAG_EHANDLER: u32 = 1;
 
 unsafe extern "system" {
-    fn RtlCaptureContext(context: *mut Context);
-    fn RtlLookupFunctionEntry(
+    pub(crate) fn RtlCaptureContext(context: *mut Context);
+    pub(crate) fn RtlLookupFunctionEntry(
         control_pc: u64,
         image_base: *mut u64,
         history_table: *mut c_void,
     ) -> *const RuntimeFunction;
-    fn RtlVirtualUnwind(
+    pub(crate) fn RtlVirtualUnwind(
         handler_type: u32,
         image_base: u64,
         control_pc: u64,
@@ -317,7 +337,7 @@ unsafe extern "system" {
         context_pointers: *mut c_void,
     ) -> *mut c_void;
     fn RtlRestoreContext(context: *mut Context, exception_record: *mut ExceptionRecord) -> !;
-    fn GetCurrentThreadStackLimits(low_limit: *mut usize, high_limit: *mut usize);
+    pub(crate) fn GetCurrentThreadStackLimits(low_limit: *mut usize, high_limit: *mut usize);
 }
 
 per_test_global! {
@@ -388,8 +408,7 @@ pub(crate) fn try_fast_transport() {
                 core::ptr::null_mut(),
             )
         };
-        if handler as usize == perry_eh_personality as *const () as usize && !handler_data.is_null()
-        {
+        if std::ptr::eq(handler, perry_eh_personality as *const c_void) && !handler_data.is_null() {
             let func_start = image_base.wrapping_add(unsafe { (*entry).begin_address } as u64);
             if !handoff || func_start as usize == crate::exception::worker_base_shim_addr() {
                 // Return address minus one, as the personality biases it.

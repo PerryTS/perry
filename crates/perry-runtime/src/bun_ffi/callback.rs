@@ -57,7 +57,7 @@ macro_rules! callback_symbol {
         concat!("_", $name)
     };
 }
-#[cfg(not(target_vendor = "apple"))]
+#[cfg(all(unix, not(target_vendor = "apple")))]
 macro_rules! callback_symbol {
     ($name:literal) => {
         $name

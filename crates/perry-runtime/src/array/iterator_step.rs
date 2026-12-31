@@ -263,6 +263,9 @@ crate::cteval!(pure);
 /// Entry proof for the array representation of an IteratorRecord. Own array
 /// keys/reparenting are already described by the array's header shape word.
 /// The prototype shape describes the iteration member and its ConstFn body.
+///
+/// # Safety
+/// Called by compiled code, on the thread that runs the program, with live values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_array_record_needs_iterator(
     value: f64,
@@ -684,6 +687,8 @@ pub unsafe extern "C-unwind" fn js_array_walk_is_born(value: f64) -> i32 {
     )
 }
 
+/// # Safety
+/// Called by compiled code, on the thread that runs the program.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_array_record_close_absent() -> i32 {
     i32::from(crate::object::array_record_close_is_absent())

@@ -610,9 +610,11 @@ pub(super) fn invoke(closure: f64, this: f64, constructed: Option<f64>, args: &[
         }
     }
     // The code of the parameters does not see the lexical names of the body.
-    let names: Vec<_> = by_pattern
-        .then(|| fun.prologue.lexical_names().collect())
-        .unwrap_or_default();
+    let names: Vec<_> = if by_pattern {
+        fun.prologue.lexical_names().collect()
+    } else {
+        Vec::new()
+    };
     let body_env_idx = if names.is_empty() {
         env_idx
     } else {

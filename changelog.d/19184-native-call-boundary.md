@@ -1,0 +1,1 @@
+**Performance:** calls from ordinary TypeScript into `"use native"` functions are cheaper. A native object that was proven once is recognised at once, a literal number is checked when compiling, and a typed array is proven once instead of twice. All checks stay.

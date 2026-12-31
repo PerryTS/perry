@@ -65,7 +65,7 @@ pub(crate) fn static_private_owner_unwind_to(sp: usize) {
     });
 }
 
-#[cfg(any(test, target_os = "wasi"))]
+#[cfg(any(target_os = "wasi", all(test, not(windows))))]
 pub(crate) fn static_private_owner_restore_depth(depth: usize) {
     STATIC_PRIVATE_OWNER_STACK.with(|stack| {
         stack.borrow_mut().restore_depth(depth);
@@ -511,7 +511,7 @@ pub(crate) fn derived_super_binding_unwind_to(sp: usize) {
     });
 }
 
-#[cfg(any(test, target_os = "wasi"))]
+#[cfg(any(target_os = "wasi", all(test, not(windows))))]
 pub(crate) fn derived_super_binding_restore_depth(depth: usize) {
     DERIVED_SUPER_BINDING_STACK.with(|stack| {
         stack.borrow_mut().restore_depth(depth);

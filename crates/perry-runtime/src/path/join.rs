@@ -28,7 +28,7 @@ const STACK_OUT: usize = 512;
 /// `ERR_INVALID_ARG_TYPE`, in argument order.
 fn arg_len(value: f64) -> usize {
     with_string_value_bytes(value, |b| b.len())
-        .unwrap_or_else(|| super::throw_invalid_path_arg_type())
+        .unwrap_or_else(|| super::reject_operand(value, "path"))
 }
 
 /// Node's `normalizeString` for `/`, fed one segment at a time. `out[..len]`

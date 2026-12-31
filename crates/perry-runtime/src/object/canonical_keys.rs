@@ -1290,17 +1290,19 @@ unsafe fn probe(
 #[inline(always)]
 pub(crate) unsafe fn probe_born_layout(
     _proof: &SharedLayout,
-    entries: &[(&str, f64)],
+    entries: &[(impl crate::object::key_attrs::BirthKey, f64)],
     attrs: &[u8],
 ) -> Option<CanonicalKeys> {
-    if entries.is_empty() || entries.iter().any(|(key, _)| !key.is_ascii()) {
+    let known =
+        |key: &[u8]| key.is_ascii() || key.first() == Some(&crate::buffer::store::ENGINE_KEY_LEAD);
+    if entries.is_empty() || !entries.iter().all(|(key, _)| known(key.as_ref())) {
         return None;
     }
     debug_assert!(crate::gc::gc_is_suppressed());
     with_table_or(None, |t| {
         let mut parent = ROOT_NODE;
         for (i, (key, _)) in entries.iter().enumerate() {
-            let bytes = key.as_bytes();
+            let bytes = key.as_ref();
             let entry = attrs.get(i).copied().unwrap_or(0) as u64;
             let h = crate::object::key_bytes_hash(bytes.as_ptr(), bytes.len());
             let h = edge_hash_with_entry(h, entry);

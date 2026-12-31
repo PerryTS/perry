@@ -108,7 +108,7 @@ pub enum Question {
 pub enum Asked {
     /// Nothing yet: the hello is incomplete, or the answer is missing.
     Wait,
-    /// Ask the program, then go on with [`Asking::next`].
+    /// Ask the program, then go on with [`Asking::proceed`].
     Ask(Question),
     /// Nothing left to ask: hand these bytes to the session.
     Start(Vec<u8>),
@@ -142,13 +142,13 @@ impl Asking {
                 self.sent.splice(..hello.read, hello.records());
             }
             // The session tells what is wrong with it.
-            Err(()) => return self.next(),
+            Err(()) => return self.proceed(),
         }
         // A session that gets a hello nobody was asked about fails as well.
         if let Some(accepted) = accept(&self.sent) {
             self.ask(&accepted);
         }
-        self.next()
+        self.proceed()
     }
 
     fn ask(&mut self, hello: &rustls::server::Accepted) {
@@ -174,7 +174,7 @@ impl Asking {
     }
 
     /// What follows the hello or an answer.
-    pub fn next(&mut self) -> Asked {
+    pub fn proceed(&mut self) -> Asked {
         self.hello = None;
         let question = self.questions.pop_front();
         self.owes_name = matches!(question, Some(Question::Name(_)));

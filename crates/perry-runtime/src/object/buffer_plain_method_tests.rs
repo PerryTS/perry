@@ -56,7 +56,7 @@ fn names_that_are_not_builtin_buffer_members_decline() {
 #[test]
 fn an_own_property_or_a_relinked_prototype_declines() {
     let own = crate::buffer::js_buffer_alloc(4, 0);
-    unsafe { crate::buffer::store::bag_set(own as usize, "unrelated", 1.0, false) };
+    unsafe { crate::buffer::store::bag_set(own as usize, b"unrelated", 1.0, false) };
     assert_eq!(call(boxed(own), "readUInt8", &[0.0]), None);
 
     let relinked = crate::buffer::js_buffer_alloc(4, 0);

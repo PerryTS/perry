@@ -444,10 +444,7 @@ pub(crate) extern "C" fn cp_method_stdin_write(
 ) -> f64 {
     let this = cp_this(_this, closure);
     let scope = crate::gc::RuntimeHandleScope::new();
-    let callback = match cp_stream_callback(arg2, arg3) {
-        Some(cb) => Some(scope.root_nanbox_f64(cb)),
-        None => None,
-    };
+    let callback = cp_stream_callback(arg2, arg3).map(|cb| scope.root_nanbox_f64(cb));
     let mut result = TAG_TRUE_F64;
     let mut callback_queued = false;
     crate::validators::refuse_key_chunk(chunk);
@@ -649,12 +646,9 @@ pub(crate) extern "C" fn cp_method_stdin_end(
 ) -> f64 {
     let this = cp_this(_this, closure);
     let scope = crate::gc::RuntimeHandleScope::new();
-    let callback = match cp_stream_callback(arg2, arg3)
+    let callback = cp_stream_callback(arg2, arg3)
         .or_else(|| (!crate::fs::extract_closure_ptr(chunk).is_null()).then_some(chunk))
-    {
-        Some(cb) => Some(scope.root_nanbox_f64(cb)),
-        None => None,
-    };
+        .map(|cb| scope.root_nanbox_f64(cb));
     let first_end = cp_get_field(this, b"writableEnded").to_bits() != TAG_TRUE_F64.to_bits();
     let handle = cp_handle_of(this);
     let mut close_pending_on = None;

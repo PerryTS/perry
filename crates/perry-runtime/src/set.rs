@@ -73,7 +73,7 @@ pub(crate) fn set_foreach_unwind_to(sp: usize) {
     });
 }
 
-#[cfg(any(test, target_os = "wasi"))]
+#[cfg(any(target_os = "wasi", all(test, not(windows))))]
 pub(crate) fn set_foreach_restore_depth(depth: usize) {
     SET_FOREACH_STACK.with(|stack| {
         stack.borrow_mut().restore_depth(depth);

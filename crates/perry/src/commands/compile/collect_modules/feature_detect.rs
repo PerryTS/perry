@@ -38,7 +38,7 @@ use module_scans::{
     module_reads_process_by_value, module_registers_computed_process_event,
     module_uses_bigint_typed_array, module_uses_global_math, module_uses_json_format,
     module_uses_process_object, module_uses_webassembly_namespace, performance_now_calls,
-    stmts_any_expr,
+    reads_global_object, stmts_any_expr,
 };
 use std::path::Path;
 use text_gates::{
@@ -623,7 +623,7 @@ fn module_features(
         found.uses_global_webfetch = true;
     }
     if hir_debug.contains("Proxy")
-        || hir_debug.contains("GlobalThisExpr")
+        || reads_global_object(&hir_debug)
         || hir_debug.contains("property: \"globalThis\"")
     {
         found.uses_proxy = true;
@@ -635,6 +635,10 @@ fn module_features(
         || hir_debug.contains("bigint")
         || hir_debug.contains("Buffer")
         || hir_debug.contains("BigUint64")
+        // The name that the methods of a Buffer have: `readBigUInt64LE`.
+        || hir_debug.contains("BigUInt64")
+        // `hrtime[k]()` can be `hrtime.bigint()`.
+        || (computed.opaque_members && hir_debug.contains("hrtime"))
         || hir_debug.contains("GlobalThisExpr")
         || module_uses_bigint_typed_array(hir_module)
         || hir_debug.contains("property: \"globalThis\"")

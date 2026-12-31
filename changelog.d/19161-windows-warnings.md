@@ -1,0 +1,1 @@
+Windows builds of the workspace print far fewer compiler and clippy warnings. `perry-component-host` compiles on Windows: its files are `std::fs::File`, which `system-interface` reads and writes at an offset on every system.

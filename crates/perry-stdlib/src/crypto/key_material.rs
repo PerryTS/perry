@@ -13,6 +13,10 @@ pub(super) const TOO_LARGE_FOR_KEY: KeyRefusal = (
     "error:0200006E:rsa routines::data too large for key size",
     "ERR_OSSL_RSA_DATA_TOO_LARGE_FOR_KEY_SIZE",
 );
+pub(super) const CONTEXT_UNSUPPORTED: KeyRefusal = (
+    "Context parameter is unsupported",
+    "ERR_CRYPTO_OPERATION_FAILED",
+);
 const DIGEST_TOO_BIG: KeyRefusal = (
     "error:02000070:rsa routines::digest too big for rsa key",
     "ERR_OSSL_RSA_DIGEST_TOO_BIG_FOR_RSA_KEY",
@@ -77,6 +81,15 @@ impl PrivateKeyMaterial {
             Self::Ed25519(_) => 3,
             Self::X25519(_) => 4,
             Self::Pq(algorithm, _) => algorithm.asym_type(),
+        }
+    }
+
+    /// Whether the key signs with a context string.
+    pub(super) fn takes_context(&self) -> bool {
+        match self {
+            Self::Ed25519(_) => true,
+            Self::Pq(algorithm, _) => algorithm.is_signature(),
+            _ => false,
         }
     }
 
@@ -148,6 +161,15 @@ impl PublicKeyMaterial {
             Self::Ed25519(_) => 3,
             Self::X25519(_) => 4,
             Self::Pq(algorithm, _) => algorithm.asym_type(),
+        }
+    }
+
+    /// Whether the key signs with a context string.
+    pub(super) fn takes_context(&self) -> bool {
+        match self {
+            Self::Ed25519(_) => true,
+            Self::Pq(algorithm, _) => algorithm.is_signature(),
+            _ => false,
         }
     }
 

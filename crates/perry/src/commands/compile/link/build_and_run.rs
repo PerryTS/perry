@@ -102,7 +102,7 @@ pub(crate) fn build_and_run_link(link: LinkInvocation<'_>) -> Result<LinkCacheSt
     // inherits the gate from one chokepoint.
     super::super::run_lock_verify_for_compile(ctx, target)?;
     if ctx.needs_stdlib && stdlib_lib.is_none() {
-        super::super::library_search::check_missing_stdlib(target)?;
+        super::super::library_search::report_missing_stdlib(target)?;
     }
 
     let platform = LinkPlatform::of(target);
@@ -614,16 +614,7 @@ pub(crate) fn build_and_run_link(link: LinkInvocation<'_>) -> Result<LinkCacheSt
                     cmd.arg(dedup_runtime_for_tier3(target, &runtime_for_link, stdlib));
                 }
             } else {
-                if ctx.needs_stdlib {
-                    perry_parser::say!(
-                        "Warning: stdlib required but {} not found, using runtime-only",
-                        if is_windows {
-                            "perry_stdlib.lib"
-                        } else {
-                            "libperry_stdlib.a"
-                        }
-                    );
-                }
+                // No stdlib beside the runtime: reported above when it is needed.
                 cmd.arg(runtime_lib);
             }
         } else {
@@ -678,8 +669,6 @@ pub(crate) fn build_and_run_link(link: LinkInvocation<'_>) -> Result<LinkCacheSt
             for wk in &well_known_libs {
                 cmd.arg(wk);
             }
-        } else {
-            perry_parser::say!("Warning: stdlib required but libperry_stdlib.a not found");
         }
     }
     // Optional archives can provide runtime-level services (for example the
@@ -1832,8 +1821,10 @@ pub(crate) fn build_and_run_link(link: LinkInvocation<'_>) -> Result<LinkCacheSt
         &ctx.cache_dir,
         target,
         &cmd,
-        obj_paths,
-        obj_fingerprints,
+        LinkObjects {
+            paths: obj_paths,
+            fingerprints: obj_fingerprints,
+        },
         exe_path,
         kept_symbols,
         ctx.pass_results.as_deref().map(|kept| &kept.link),

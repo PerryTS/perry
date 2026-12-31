@@ -44,7 +44,7 @@ pub(crate) unsafe extern "C" fn js_class_register_static_field(
         return;
     };
     class_register_declared_static_global_slot(class_id, name, global_slot);
-    class_dynamic_prop_root_store(class_id, name, value);
+    class_static_field_define(class_id, name, value);
     // DefineField: a static field is an ordinary writable, enumerable,
     // configurable own property — also when it replaces the class's
     // intrinsic `name` / `length`.

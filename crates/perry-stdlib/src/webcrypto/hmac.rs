@@ -2,13 +2,37 @@ use super::*;
 
 /// The byte member of a signature algorithm, empty when it is not given. It is
 /// read before the key is copied: it can throw, which skips destructors.
+/// Ed25519 has no such member, so a `context` given with it is ignored, as in
+/// node.
 unsafe fn signature_member(algo_bits: u64, algo_upper: &str) -> Vec<u8> {
-    let member: &[u8] = match algo_upper {
-        "KMAC128" | "KMAC256" => b"customization",
-        "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87" => b"context",
-        _ => return Vec::new(),
-    };
-    object_field_bytes(algo_bits, member).unwrap_or_default()
+    match algo_upper {
+        "KMAC128" | "KMAC256" => {
+            object_field_bytes(algo_bits, b"customization").unwrap_or_default()
+        }
+        "ED448" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87" => {
+            let Some(context) = object_field_source(algo_bits, b"context") else {
+                return Vec::new();
+            };
+            // A detached context is empty, as in node.
+            perry_runtime::buffer::bytes::no_gc(|scope| {
+                perry_runtime::buffer::bytes::bytes(context, scope)
+                    .map(<[u8]>::to_vec)
+                    .unwrap_or_default()
+            })
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The rejection of a context above 255 bytes, after the checks of the key, as
+/// in node. `ed448_goldilocks` leaves this check to its caller.
+unsafe fn reject_long_context(context: &[u8]) -> Option<*mut Promise> {
+    (context.len() > 255).then(|| {
+        reject_with_dom_exception(
+            "OperationError",
+            "ContextParams.context must be at most 255 bytes",
+        )
+    })
 }
 
 /// `crypto.subtle.sign(algorithm, key, data)` → Promise<Uint8Array>
@@ -174,6 +198,9 @@ unsafe fn sign(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise {
         {
             return reject_with_dom_exception(name, message);
         }
+        if let Some(rejection) = reject_long_context(&extra) {
+            return rejection;
+        }
         match ml_dsa_sign(key_algo, &key_bytes, &data_bytes, &extra) {
             Some(signature) => signature,
             None => return reject_with_dom_exception("OperationError", "The operation failed"),
@@ -190,11 +217,17 @@ unsafe fn sign(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise {
         {
             return reject_with_dom_exception(name, message);
         }
+        if let Some(rejection) = reject_long_context(&extra) {
+            return rejection;
+        }
         let signing_key = match ed448_goldilocks::SigningKey::try_from(key_bytes.as_slice()) {
             Ok(k) => k,
             Err(_) => return reject_with_dom_exception("OperationError", "The operation failed"),
         };
-        signing_key.sign_raw(&data_bytes).to_bytes().to_vec()
+        match signing_key.sign_ctx(&extra, &data_bytes) {
+            Ok(signature) => signature.to_bytes().to_vec(),
+            Err(_) => return reject_with_dom_exception("OperationError", "The operation failed"),
+        }
     } else if algo_upper == "RSASSA-PKCS1-V1_5" {
         if mat.algo != KeyAlgo::RsassaPkcs1 || mat.kind != KeyKind::Private {
             return reject_with_dom_exception(
@@ -465,6 +498,9 @@ unsafe fn verify(algo_bits: f64, key_bits: f64, sig_bits: f64, data_bits: f64) -
         {
             return reject_with_dom_exception(name, message);
         }
+        if let Some(rejection) = reject_long_context(&extra) {
+            return rejection;
+        }
         match ml_dsa_verify(key_algo, &key_bytes, &data_bytes, &extra, &provided_sig) {
             Some(ok) => ok,
             None => return reject_with_dom_exception("OperationError", "The operation failed"),
@@ -481,6 +517,9 @@ unsafe fn verify(algo_bits: f64, key_bits: f64, sig_bits: f64, data_bits: f64) -
         {
             return reject_with_dom_exception(name, message);
         }
+        if let Some(rejection) = reject_long_context(&extra) {
+            return rejection;
+        }
         let public: [u8; 57] = match key_bytes.as_slice().try_into() {
             Ok(p) => p,
             Err(_) => return reject_with_dom_exception("OperationError", "The operation failed"),
@@ -493,7 +532,9 @@ unsafe fn verify(algo_bits: f64, key_bits: f64, sig_bits: f64, data_bits: f64) -
             Ok(sig) => sig,
             Err(_) => return resolve_with_bool_provider(false, "SIGNREQUEST"),
         };
-        verifying_key.verify_raw(&signature, &data_bytes).is_ok()
+        verifying_key
+            .verify_ctx(&signature, &extra, &data_bytes)
+            .is_ok()
     } else if algo_upper == "RSASSA-PKCS1-V1_5" {
         if mat.algo != KeyAlgo::RsassaPkcs1 || mat.kind != KeyKind::Public {
             return reject_with_dom_exception(

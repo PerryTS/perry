@@ -633,6 +633,25 @@ fn measure_text_height(hwnd: HWND, width: i32, vertical: bool) -> i32 {
     }
 }
 
+/// Force-invalidate all widgets with a background brush so WM_PAINT fires.
+pub fn force_paint_backgrounds(handle: i64) {
+    if let Some(hwnd) = widgets::get_hwnd_safe(handle)
+        && widgets::get_bg_brush(handle).is_some()
+    {
+        unsafe {
+            let _ = InvalidateRect(Some(hwnd), None, true);
+            let _ = UpdateWindow(hwnd);
+        }
+    }
+    if let Some(info) = widgets::get_widget_info(handle)
+        && !info.hidden
+    {
+        for &child in &info.children {
+            force_paint_backgrounds(child);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::scale_by;
@@ -657,24 +676,5 @@ mod tests {
         assert_eq!(scale_by(30, 2.0), 60);
         assert_eq!(scale_by(2, 1.5), 3); // Divider stays visible
         assert_eq!(scale_by(28, 1.75), 49);
-    }
-}
-
-/// Force-invalidate all widgets with a background brush so WM_PAINT fires.
-pub fn force_paint_backgrounds(handle: i64) {
-    if let Some(hwnd) = widgets::get_hwnd_safe(handle)
-        && widgets::get_bg_brush(handle).is_some()
-    {
-        unsafe {
-            let _ = InvalidateRect(Some(hwnd), None, true);
-            let _ = UpdateWindow(hwnd);
-        }
-    }
-    if let Some(info) = widgets::get_widget_info(handle)
-        && !info.hidden
-    {
-        for &child in &info.children {
-            force_paint_backgrounds(child);
-        }
     }
 }

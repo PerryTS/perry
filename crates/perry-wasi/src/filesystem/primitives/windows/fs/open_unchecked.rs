@@ -125,7 +125,6 @@ fn open_at(start: &fs::File, path: &Path, opts: &OpenOptions) -> io::Result<fs::
                 opts.ext.security_attributes,
                 get_creation_mode(opts)?,
                 get_flags_and_attributes(opts),
-                0 as HANDLE,
             )
         };
 
@@ -195,10 +194,8 @@ fn handle_open_result(
             // is expected to always succeed for normal files, but this will
             // fail if a directory was opened as directories don't support
             // truncation.
-            if manually_trunc {
-                if let Err(e) = f.set_len(0) {
-                    return Err(OpenUncheckedError::Other(e));
-                }
+            if manually_trunc && let Err(e) = f.set_len(0) {
+                return Err(OpenUncheckedError::Other(e));
             }
             Ok(f)
         }

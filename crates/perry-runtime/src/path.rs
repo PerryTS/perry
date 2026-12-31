@@ -88,39 +88,31 @@ fn throw_invalid_arg_type(msg: &[u8]) -> ! {
     crate::exception::throw_core(crate::error::CoreError::type_error(s))
 }
 
+/// Node's `validateString(value, name)` for an operand that is no string.
+pub(crate) fn reject_operand(value: f64, name: &str) -> ! {
+    crate::validators::throw_invalid_arg_type(name, "of type string", value)
+}
+
 /// `path.resolve`'s rejection of operand `index`: Node's
-/// `validateString(paths[i], \`paths[${i}]\`)` names the operand. The message
-/// is built on the stack, so nothing is left allocated across the throw.
-pub(crate) fn throw_invalid_paths_arg_type(index: usize) -> ! {
-    use std::io::Write;
-    let mut buf = [0u8; 80];
-    let mut cursor = std::io::Cursor::new(&mut buf[..]);
-    let _ = write!(
-        cursor,
-        "The \"paths[{index}]\" argument must be of type string."
-    );
-    let len = cursor.position() as usize;
-    throw_invalid_arg_type(&buf[..len])
+/// `validateString(paths[i], \`paths[${i}]\`)` names the operand.
+pub(crate) fn reject_paths_operand(value: f64, index: usize) -> ! {
+    reject_operand(value, &format!("paths[{index}]"))
 }
 
 // The operands of a `path` method call (the dispatch arms of
 // native_module_dispatch/dispatch_m_p.rs). A string operand is read as its
 // text only (`js_string_materialize_to_heap`, `join::with_string_value_bytes`);
-// another value throws a fresh TypeError ERR_INVALID_ARG_TYPE that names the
-// operand only by position (`"path"`, or `"paths[i]"` for `resolve`), because
-// no property of an operand is read and none is coerced. Nothing is kept,
-// nothing else is called and `this` is not read; `resolve` also reads the
-// host's working directory.
+// another value throws a fresh TypeError ERR_INVALID_ARG_TYPE that names and
+// describes the operand (`describe_received`); none is coerced. Nothing is kept
+// and `this` is not read; `resolve` also reads the host's working directory.
 
-/// Operand `n` as a string header; a missing or non-string one throws.
+/// Operand `n` as a string header; a missing or non-string one throws as
+/// Node's `validateString(operand, "path")`.
 pub(crate) fn path_arg_str(args: &[f64], n: usize) -> *const StringHeader {
-    if let Some(&v) = args.get(n) {
-        let ptr = js_string_materialize_to_heap(v);
-        if !ptr.is_null() {
-            return ptr;
-        }
-    }
-    throw_invalid_path_arg_type()
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let value = args.get(n).copied().unwrap_or(undefined);
+    crate::validators::validate_string(value, "path");
+    js_string_materialize_to_heap(value)
 }
 
 crate::realm_decl! { "node:path/posix.join", effects = { stores(fresh); returns(prim(str)) } }
@@ -164,19 +156,23 @@ pub(crate) fn path_resolve_args(args: &[f64], win32: bool) -> *mut StringHeader 
 crate::realm_decl! { "node:path.basename", effects = { stores(fresh); returns(prim(str)) } }
 /// `path.basename(path[, suffix])`: an undefined or missing suffix is none.
 pub(crate) fn path_basename_args(args: &[f64], win32: bool) -> *mut StringHeader {
-    let path = path_arg_str(args, 0);
-    let ext = match args.get(1) {
-        None => std::ptr::null(),
-        Some(&v) if crate::value::JSValue::from_bits(v.to_bits()).is_undefined() => {
-            std::ptr::null()
+    let suffix = args
+        .get(1)
+        .copied()
+        .filter(|v| v.to_bits() != crate::value::TAG_UNDEFINED);
+    match (win32, suffix) {
+        (true, None) => js_path_win32_basename(path_arg_str(args, 0)),
+        (false, None) => js_path_posix_basename(path_arg_str(args, 0)),
+        (win32, Some(suffix)) => {
+            value_args::validate_basename_operands(args[0], suffix);
+            value_args::with_two_headers(args[0], suffix, |path, suffix| {
+                if win32 {
+                    js_path_win32_basename_ext(path, suffix)
+                } else {
+                    js_path_posix_basename_ext(path, suffix)
+                }
+            })
         }
-        Some(_) => path_arg_str(args, 1),
-    };
-    match (win32, ext.is_null()) {
-        (true, true) => js_path_win32_basename(path),
-        (true, false) => js_path_win32_basename_ext(path, ext),
-        (false, true) => js_path_posix_basename(path),
-        (false, false) => js_path_posix_basename_ext(path, ext),
     }
 }
 
@@ -200,7 +196,7 @@ pub(crate) fn posix_cwd() -> String {
     #[cfg(windows)]
     {
         let cwd = cwd.replace('\\', "/");
-        return cwd[cwd.find('/').unwrap_or(cwd.len())..].to_string();
+        cwd[cwd.find('/').unwrap_or(cwd.len())..].to_string()
     }
     #[cfg(not(windows))]
     cwd
@@ -754,7 +750,7 @@ pub(crate) fn js_path_posix_normalize(path_ptr: *const StringHeader) -> *mut Str
 /// Validate that a `path.relative` operand is a string, materializing it to a
 /// heap `StringHeader`. Throws `TypeError [ERR_INVALID_ARG_TYPE]` naming the
 /// offending argument (`from` / `to`) for non-string values, matching Node.
-fn require_relative_arg(value: f64, arg_name: &str) -> *const StringHeader {
+pub(crate) fn require_relative_arg(value: f64, arg_name: &str) -> *const StringHeader {
     let jv = crate::value::JSValue::from_bits(value.to_bits());
     if jv.is_any_string() {
         let ptr = js_string_materialize_to_heap(value);
@@ -895,16 +891,6 @@ pub(crate) fn js_path_posix_parse(
     obj.finish()
 }
 
-/// Throw `TypeError [ERR_INVALID_ARG_TYPE]` for a `path.format` descriptor that
-/// is not an object (Node validates the top-level `pathObject` argument).
-fn throw_invalid_path_object(value: f64) -> ! {
-    let message = format!(
-        "The \"pathObject\" argument must be of type object. Received {}",
-        crate::fs::validate::describe_received(value)
-    );
-    crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
-}
-
 /// A single descriptor field read from a `path.format` argument: its
 /// Node-`ToString`-coerced text and whether the raw value is truthy.
 /// Node's `_format` uses `pathObject.field || ''`, so falsy fields (including
@@ -944,17 +930,8 @@ fn read_format_field(obj_ptr: *mut crate::object::ObjectHeader, name: &str) -> F
 fn format_descriptor(obj_f64: f64, sep: char) -> String {
     use crate::value::js_nanbox_get_pointer;
 
-    let jv = crate::value::JSValue::from_bits(obj_f64.to_bits());
-    // Node: typeof pathObject !== 'object' || pathObject === null throws.
-    // Objects and arrays are POINTER_TAG values; strings/numbers/bool/null/
-    // undefined are not.
-    if !jv.is_pointer() {
-        throw_invalid_path_object(obj_f64);
-    }
+    crate::validators::validate_object_or_exotic(obj_f64, "pathObject");
     let obj_ptr = js_nanbox_get_pointer(obj_f64) as *mut crate::object::ObjectHeader;
-    if obj_ptr.is_null() {
-        throw_invalid_path_object(obj_f64);
-    }
 
     let dir_f = read_format_field(obj_ptr, "dir");
     let root_f = read_format_field(obj_ptr, "root");

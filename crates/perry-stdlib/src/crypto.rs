@@ -20,6 +20,7 @@ mod digest_kind;
 pub(crate) mod ec_sign;
 mod ecdh;
 mod ecdh_curve;
+mod ed25519ctx;
 mod handles;
 mod hash;
 mod hash_chain;

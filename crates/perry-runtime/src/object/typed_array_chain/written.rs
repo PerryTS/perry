@@ -339,7 +339,7 @@ pub(in crate::object) unsafe fn view_state(recv: f64, name: &str) -> ViewState {
         return ViewState::Ask;
     }
     let bag = bag(addr);
-    let bare = bag.is_null() || bag_lacks_each(bag, [name.as_bytes(), PROTOTYPE_KEY.as_bytes()]);
+    let bare = bag.is_null() || bag_lacks_each(bag, [name.as_bytes(), PROTOTYPE_KEY]);
     #[cfg(test)]
     let bare = bare || decl_call_sabotaged("skip-own");
     if bare {
@@ -367,7 +367,7 @@ pub(in crate::object) struct OwnState {
 pub(in crate::object) unsafe fn own_state(addr: usize, name: &str) -> OwnState {
     use crate::buffer::store::{PROTOTYPE_KEY, bag, bag_holds, bag_lacks_each};
     let bag = bag(addr);
-    let keys = [name.as_bytes(), PROTOTYPE_KEY.as_bytes()];
+    let keys = [name.as_bytes(), PROTOTYPE_KEY];
     let [name, relinked] = if bag.is_null() || bag_lacks_each(bag, keys) {
         [false; 2]
     } else {

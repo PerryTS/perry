@@ -102,22 +102,6 @@ fn field_get(local: u32, field: &str) -> Expr {
     }
 }
 
-fn console_log(args: Vec<Expr>) -> Stmt {
-    Stmt::Expr(Expr::Call {
-        byte_end: 0,
-        callee: Box::new(Expr::PropertyGet {
-            byte_end: 0,
-            object: Box::new(Expr::GlobalGet(0)),
-            property: "log".to_string(),
-            byte_offset: 0,
-        }),
-        args,
-        type_args: Vec::new(),
-        byte_offset: 0,
-        callee_text: None,
-    })
-}
-
 fn method_module(name: &str, property: &str, args: Vec<Expr>) -> Module {
     let mut module = crate::temp_root_coverage::module_with_init(name, Vec::new());
     let receiver = Expr::Binary {

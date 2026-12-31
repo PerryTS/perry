@@ -31,6 +31,28 @@ pub fn extract_require_specifiers(source: &str) -> Vec<String> {
     specs
 }
 
+/// Node on Windows takes a backslash in a relative path. Each written `\\` of
+/// a literal `require("./…")` becomes `//`, which names the same file and keeps
+/// every offset.
+pub fn slash_relative_requires(source: String) -> String {
+    let calls: Vec<_> = (require_text_calls(&source).into_iter())
+        .filter(|call| call.spec.starts_with('.') && call.spec.contains(r"\\"))
+        .map(|call| (call.start, call.end, call.spec.to_string()))
+        .collect();
+    if calls.is_empty() {
+        return source;
+    }
+    let masked = super::detect::strip_comments_and_strings(&source);
+    let mut out = source;
+    for (start, end, spec) in calls {
+        if masked.as_bytes()[start..].starts_with(b"require") {
+            let call = out[start..end].replace(&spec, &spec.replace(r"\\", "//"));
+            out.replace_range(start..end, &call);
+        }
+    }
+    out
+}
+
 /// The quoted names of Node builtins without the `node:` prefix in a source that
 /// uses `getBuiltinModule`: its id is a run-time string, which can come from a
 /// constant or a list. An unrelated literal is in the list too.
