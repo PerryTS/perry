@@ -397,8 +397,7 @@ mod tests {
 
     fn young_gc_value() -> f64 {
         f64::from_bits(
-            crate::server::types::POINTER_TAG
-                | (young_gc_root() as u64 & crate::server::types::PTR_MASK),
+            crate::POINTER_TAG | (young_gc_root() as u64 & crate::server::types::PTR_MASK),
         )
     }
 
