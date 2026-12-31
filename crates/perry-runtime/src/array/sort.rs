@@ -270,6 +270,8 @@ pub(crate) unsafe fn sort_lanes(
 /// Sort indices into the rooted source instead of moving GC values during
 /// comparisons. The source is private to this sort, so callbacks can move its
 /// objects but cannot mutate its slots. No copied heap value survives a call.
+/// Part of the sort that calls it, which is what the check of the byte-cell births names.
+#[inline(always)]
 unsafe fn with_sorted_indices<R>(
     data: &RootedArrayElems<'_>,
     n: usize,
