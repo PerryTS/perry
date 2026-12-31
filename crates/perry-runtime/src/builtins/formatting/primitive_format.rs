@@ -37,14 +37,11 @@ fn as_number(v: JSValue) -> Option<f64> {
 /// `util.inspect(value)`: a string is quoted. `inspect.defaultOptions` and
 /// `inspect.styles` are objects: to read them would link the object support.
 fn inspected(value: f64) -> String {
-    use super::array_layout::{
-        BREAK_LENGTH, STRING_PIECE_SEPARATOR, inspect_wtf8_pieces, shown_text,
-    };
+    use super::array_layout::{BREAK_LENGTH, inspect_wtf8_with};
     let Some(bytes) = super::jsvalue_string_wtf8(value) else {
         return text(value);
     };
-    let (shown, more) = shown_text(&bytes);
-    inspect_wtf8_pieces(&shown, 0, BREAK_LENGTH).join(STRING_PIECE_SEPARATOR) + &more
+    inspect_wtf8_with(&bytes, 0, BREAK_LENGTH, |piece| piece)
 }
 
 /// `util.format(...args)`.

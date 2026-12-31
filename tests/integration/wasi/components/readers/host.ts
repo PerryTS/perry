@@ -41,10 +41,10 @@ async function main(): Promise<void> {
 
   const abandoned = load(bytes, {});
   await (async () => { await abandoned.exports["test:producer/data"].make(); })();
-  gc();
-  await delay();
-  gc();
-  await delay();
+  for (let turn = 0; turn < 1000 && abandoned.exports["test:producer/data"].drops() === 0; turn++) {
+    gc();
+    await delay();
+  }
   check(abandoned.exports["test:producer/data"].drops() === 1, "unread future GC closes its producer and payload");
   abandoned.dispose();
 

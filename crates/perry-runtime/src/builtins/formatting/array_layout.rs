@@ -346,13 +346,22 @@ fn quote_inspect(bytes: &[u8], codes: impl Iterator<Item = u32>) -> String {
 /// a string longer than 16 that does not fit the line is printed as one
 /// quoted piece per source line, joined with ` +`.
 pub(crate) fn inspect_wtf8_value(bytes: &[u8], depth: usize) -> String {
+    inspect_wtf8_with(bytes, depth, super::settings::break_length(), |piece| {
+        styled(piece, "string")
+    })
+}
+
+/// [`inspect_wtf8_value`] with the settings of its caller.
+pub(super) fn inspect_wtf8_with(
+    bytes: &[u8],
+    depth: usize,
+    break_length: f64,
+    style: impl Fn(String) -> String,
+) -> String {
     let (bytes, more) = shown_text(bytes);
-    let text = inspect_wtf8_pieces(&bytes, depth, super::settings::break_length())
-        .into_iter()
-        .map(|piece| styled(piece, "string"))
-        .collect::<Vec<_>>()
-        .join(STRING_PIECE_SEPARATOR);
-    text + &more
+    let pieces = inspect_wtf8_pieces(&bytes, depth, break_length);
+    let styled: Vec<String> = pieces.into_iter().map(style).collect();
+    styled.join(STRING_PIECE_SEPARATOR) + &more
 }
 
 /// `util.inspect(text)`.
@@ -400,7 +409,7 @@ pub(super) fn inspect_string_pieces(s: &str, depth: usize, break_length: f64) ->
     inspect_wtf8_pieces(s.as_bytes(), depth, break_length)
 }
 
-pub(super) fn inspect_wtf8_pieces(bytes: &[u8], depth: usize, break_length: f64) -> Vec<String> {
+fn inspect_wtf8_pieces(bytes: &[u8], depth: usize, break_length: f64) -> Vec<String> {
     // A lone surrogate is one UTF-16 unit, as the U+FFFD in its place is.
     let len = utf16_len(&crate::util_usv::printable_text(bytes));
     let indentation = indentation_for_depth(depth);
