@@ -51,7 +51,7 @@ console.log(run(300000));
 /// `node --experimental-strip-types` output of `SOURCE`.
 const EXPECTED: &str = "kept 200000 2\nkept 300000 2\n";
 
-fn compile_and_run(dir: &Path, name: &str) -> String {
+fn compile_and_run(dir: &Path, name: &str, sabotage: Option<&str>) -> String {
     let entry = dir.join(format!("{name}.ts"));
     std::fs::write(&entry, SOURCE).expect("write fixture");
     let output = dir.join(format!("{name}_bin"));
@@ -75,15 +75,29 @@ fn compile_and_run(dir: &Path, name: &str) -> String {
         String::from_utf8_lossy(&compiled.stderr)
     );
     // Two regions of young cells: the loop in `each` reaches many collections.
-    let run = Command::new(&output)
-        .env("PHEAP_YOUNG", "2")
-        .output()
-        .expect("run binary");
+    let mut run = Command::new(&output);
+    run.env("PHEAP_YOUNG", "2");
+    if let Some(value) = sabotage {
+        run.env("PHEAP_SABOTAGE", value);
+    }
+    let run = run.output().expect("run binary");
     String::from_utf8_lossy(&run.stdout).into_owned()
 }
 
 #[test]
 fn a_native_frame_closure_keeps_its_captures_across_loop_poll_minors() {
     let dir = tempfile::tempdir().expect("tempdir");
-    assert_eq!(compile_and_run(dir.path(), "rooted"), EXPECTED);
+    assert_eq!(compile_and_run(dir.path(), "rooted", None), EXPECTED);
+}
+
+/// The negative control: collections that leave the stack out
+/// (`PHEAP_SABOTAGE=nostack`) must break the program. The stack is what holds
+/// the frame closure and its captures, and the loop does collect.
+#[test]
+fn an_unread_stack_loses_the_captures() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    assert_ne!(
+        compile_and_run(dir.path(), "unread", Some("nostack")),
+        EXPECTED
+    );
 }

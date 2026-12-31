@@ -740,8 +740,28 @@ fn elf_chains_are_records_keyed_by_the_return_address() {
                 records[1].1, records[2].1,
                 "{target} {level:?}: one call, two frames"
             );
-            // No stack map, no debug info: the scopes are the carrier only.
             let file = object::File::parse(&*object).expect("an object");
+            // The holder's section names its records (R_*_NONE, no bytes), so
+            // a linker that marks from the roots reaches the frames' functions.
+            let naming: Vec<&str> = (file.sections())
+                .filter(|text| {
+                    text.relocations().any(|(_, r)| {
+                        let RelocationTarget::Symbol(symbol) = r.target() else {
+                            return false;
+                        };
+                        let records = file
+                            .symbol_by_index(symbol)
+                            .ok()
+                            .and_then(|s| s.section_index())
+                            .and_then(|home| file.section_by_index(home).ok());
+                        r.flags() == object::RelocationFlags::Elf { r_type: 0 }
+                            && records.is_some_and(|s| s.name() == Ok("perry_inl"))
+                    })
+                })
+                .map(|text| text.name().expect("a name"))
+                .collect();
+            assert_eq!(naming.len(), 1, "{target} {level:?}: {naming:?}");
+            // No stack map, no debug info: the scopes are the carrier only.
             for section in file.sections() {
                 let name = section.name().expect("a name");
                 assert!(
@@ -792,6 +812,13 @@ fn macho_and_coff_units_write_the_section() {
                         .filter_map(|s| s.name().ok())
                         .collect::<Vec<_>>()
                 );
+                // The function names its atom: the linker reaches the frames'
+                // functions before it asks which live-support atoms stay.
+                let named = file.section_by_name("__text").expect("code").relocations().any(
+                    |(_, r)| matches!(r.target(), RelocationTarget::Symbol(to)
+                        if file.symbol_by_index(to).is_ok_and(|s| s.name().is_ok_and(|n| n.starts_with(atom)))),
+                );
+                assert!(named, "{target} {level:?}: the code names its records");
             }
         }
     }
