@@ -35,8 +35,9 @@ enum Field {
     Finished,
     MaxRequests,
     Req,
+    ShouldKeepAlive,
 }
-const FIELDS: usize = Field::Req as usize + 1;
+const FIELDS: usize = Field::ShouldKeepAlive as usize + 1;
 
 fn value(handle: i64) -> f64 {
     super::request::handle_to_pointer_f64(handle)
@@ -130,6 +131,7 @@ pub(crate) fn write_head(handle: i64, status: f64, arg2: i64, arg3: i64) -> Opti
     if !fields[Field::Header as usize].is_null()
         || is_true(fields[Field::StrictContentLength as usize])
         || !is_true(fields[Field::SendDate as usize])
+        || !is_true(fields[Field::ShouldKeepAlive as usize])
         || !(max.is_undefined() || (max.is_number() && max.to_number() == 0.0))
         || !(200.0..1000.0).contains(&status)
         || status.fract() != 0.0
@@ -448,6 +450,7 @@ fn implicit_head(
     if !fields[Field::Header as usize].is_null()
         || !fields[Field::StatusMessage as usize].is_undefined()
         || !is_true(fields[Field::SendDate as usize])
+        || !is_true(fields[Field::ShouldKeepAlive as usize])
         || !(max.is_undefined() || (max.is_number() && max.to_number() == 0.0))
         || !(status.is_number() || status.is_undefined())
     {

@@ -169,6 +169,9 @@ pub struct ResponseState {
     pub send_date: bool,
     /// What `removeHeader()` keeps the head from getting by itself.
     pub removed: RemovedHeaders,
+    /// `res.shouldKeepAlive` as the head read it; `None` for a response that
+    /// has no such field, which goes by its request.
+    pub(crate) should_keep_alive: Option<bool>,
     pub strict_content_length: bool,
     /// The body bytes that `strict_content_length` has let through.
     pub strict_written: u64,
@@ -267,6 +270,7 @@ pub struct ResponseShape {
     /// rather than the application setting it explicitly.
     pub auto_content_length: bool,
     pub removed: RemovedHeaders,
+    pub should_keep_alive: Option<bool>,
     pub first: FirstChunk,
 }
 
@@ -336,6 +340,7 @@ impl ResponseState {
             writable_finished: false,
             send_date: true,
             removed: RemovedHeaders::default(),
+            should_keep_alive: None,
             strict_content_length: false,
             strict_written: 0,
             req_handle: 0,
@@ -1527,6 +1532,7 @@ pub(crate) fn finalize_buffered_end(
         body,
         auto_content_length,
         removed: sr.removed,
+        should_keep_alive: sr.should_keep_alive,
         first: sr.first,
     };
     let turnloop = sr.turnloop;
@@ -1651,6 +1657,7 @@ pub(crate) fn begin_streaming_head(handle: i64, defer_head: bool) -> bool {
         body: Vec::new(),
         auto_content_length: false,
         removed: sr.removed,
+        should_keep_alive: sr.should_keep_alive,
         first: sr.first,
     };
     let conn = conn.root(response_socket(response_root.get()));
@@ -2216,7 +2223,7 @@ pub(crate) mod turnloop_shape;
 pub(crate) use turnloop_shape::{
     ResponseRoute, alloc_h2_writer, alloc_http1_server_response_for_turnloop,
     alloc_server_response_for_turnloop, exchange_response, limit_exchange, req_handle_of,
-    response_route, stream_receiver_gone,
+    request_keeps_alive, response_route, stream_receiver_gone,
 };
 pub(crate) use turnloop_shape::{retire_h2, write_interim};
 

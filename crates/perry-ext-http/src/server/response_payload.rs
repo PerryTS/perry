@@ -25,6 +25,7 @@ unsafe extern "C" {
     fn js_node_http_response_mark_destroyed(response: f64, closed: bool);
     fn js_node_http_response_clear_send_date(response: f64);
     fn js_node_http_response_set_max_requests_per_socket(response: f64, n: f64);
+    fn js_node_http_response_set_should_keep_alive(response: f64, keep: bool);
 }
 fn value(handle: i64) -> f64 {
     f64::from_bits(perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits())
@@ -378,6 +379,12 @@ pub(crate) fn set_max_requests_per_socket(handle: i64, n: f64) {
         unsafe { js_node_http_response_set_max_requests_per_socket(value(handle), n) };
     }
 }
+/// `res.shouldKeepAlive = keep`.
+pub(crate) fn set_should_keep_alive(handle: i64, keep: bool) {
+    if is_response(handle) {
+        unsafe { js_node_http_response_set_should_keep_alive(value(handle), keep) };
+    }
+}
 pub(crate) fn truthy(v: f64) -> bool {
     unsafe { js_is_truthy(v) != 0 }
 }
@@ -497,6 +504,7 @@ pub(crate) fn sync_head_fields(handle: i64) {
     let message = JsValue::from_bits(get(b"statusMessage").to_bits()).to_owned_string();
     let send_date = truthy(get(b"sendDate"));
     let strict = truthy(get(b"strictContentLength"));
+    let keep_alive = truthy(get(b"shouldKeepAlive"));
     if let Some(s) = unsafe { state((owner.get().to_bits() & PTR_MASK) as i64) } {
         if code.is_finite() && code > 0.0 && !s.header_committed {
             s.status_code = code as u16;
@@ -506,6 +514,7 @@ pub(crate) fn sync_head_fields(handle: i64) {
         }
         s.send_date = send_date;
         s.strict_content_length = strict;
+        s.should_keep_alive = Some(keep_alive);
     }
 }
 /// Explicit writeHead supplies the status and reads its current message in
@@ -518,9 +527,11 @@ pub(crate) fn sync_head_options(handle: i64) {
     let owner = roots.root_nanbox(value(handle));
     let send_date = truthy(unsafe { perry_ffi::runtime_get(owner.get(), b"sendDate") });
     let strict = truthy(unsafe { perry_ffi::runtime_get(owner.get(), b"strictContentLength") });
+    let keep_alive = truthy(unsafe { perry_ffi::runtime_get(owner.get(), b"shouldKeepAlive") });
     if let Some(s) = unsafe { state((owner.get().to_bits() & PTR_MASK) as i64) } {
         s.send_date = send_date;
         s.strict_content_length = strict;
+        s.should_keep_alive = Some(keep_alive);
     }
 }
 /// node's `writeHead(statusCode[, reason])` field writes: `statusMessage`
