@@ -1229,7 +1229,7 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// or it and the leading arguments, and no bundle
     /// (`arguments::argument_slot`), by FuncId. The public symbol adapts a
     /// caller's bundle to it.
-    pub funcs_counting_arguments: std::collections::HashMap<u32, super::arguments::ArgumentSlot>,
+    pub funcs_counting_arguments: super::arguments::ArgumentSlots,
     /// #10906: closed-shape object-literal method closure `func_id` ->
     /// the `__AnonShape_*` class its literal allocates. A guarded-candidate
     /// class for `this` in that method body (see

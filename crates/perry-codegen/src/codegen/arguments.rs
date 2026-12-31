@@ -39,6 +39,9 @@ pub enum ArgumentSlot {
     Values(u32),
 }
 
+/// The plain functions whose body takes no bundle, by FuncId.
+pub(crate) type ArgumentSlots = std::collections::HashMap<u32, ArgumentSlot>;
+
 /// The most leading arguments a call hands over by value.
 const MAX_ARGUMENT_VALUES: u32 = 8;
 
@@ -647,6 +650,11 @@ pub(crate) struct DeferredArguments {
 /// Parameter defaults are scanned with the body: they evaluate in the
 /// function's scope and see the same binding.
 pub(crate) fn arguments_elision(params: &[Param], body: &[Stmt]) -> Option<ArgumentsElision> {
+    classify_arguments(params, body).map(|(elision, _)| elision)
+}
+
+/// [`arguments_elision`] with the uses it rests on.
+fn classify_arguments(params: &[Param], body: &[Stmt]) -> Option<(ArgumentsElision, LocalUses)> {
     if crate::codegen::helpers::body_has_fixed_generator_state(body) {
         return None;
     }
@@ -657,7 +665,7 @@ pub(crate) fn arguments_elision(params: &[Param], body: &[Stmt]) -> Option<Argum
         return None;
     }
     if uses.index_reads == 0 && uses.spread_reads == 0 {
-        return Some(ArgumentsElision::LengthOnly);
+        return Some((ArgumentsElision::LengthOnly, uses));
     }
     if uses.captured {
         return None;
@@ -671,7 +679,7 @@ pub(crate) fn arguments_elision(params: &[Param], body: &[Stmt]) -> Option<Argum
             }
         }
     }
-    Some(ArgumentsElision::Reads)
+    Some((ArgumentsElision::Reads, uses))
 }
 
 /// Syntactic uses of one local, as [`arguments_elision`] classifies them.
@@ -1095,14 +1103,7 @@ pub(crate) fn method_supports_arguments_length_direct_abi(method: &perry_hir::Fu
 /// array, a closure that captures the binding can outlive the call, and any
 /// other use needs the arguments: those bodies keep the bundle.
 pub(crate) fn reads_only_argument_count(params: &[Param], body: &[Stmt]) -> bool {
-    let Some(synth_param) = params.last().filter(|p| p.arguments_object.is_some()) else {
-        return false;
-    };
-    !params
-        .iter()
-        .any(|p| p.is_rest && p.arguments_object.is_none())
-        && arguments_elision(params, body) == Some(ArgumentsElision::LengthOnly)
-        && !LocalUses::scan(body, params, synth_param.id).captured
+    argument_slot(params, body) == Some(ArgumentSlot::Count)
 }
 
 /// The form in which a body takes `arguments` when its trailing slot needs no
@@ -1110,18 +1111,17 @@ pub(crate) fn reads_only_argument_count(params: &[Param], body: &[Stmt]) -> bool
 /// `arguments[k]` it reads names one of them by a literal. A user rest
 /// parameter keeps its own array, and `...arguments` needs all of them.
 pub(crate) fn argument_slot(params: &[Param], body: &[Stmt]) -> Option<ArgumentSlot> {
-    if reads_only_argument_count(params, body) {
-        return Some(ArgumentSlot::Count);
-    }
-    let synth_param = params.last().filter(|p| p.arguments_object.is_some())?;
+    params.last().filter(|p| p.arguments_object.is_some())?;
     if params
         .iter()
         .any(|p| p.is_rest && p.arguments_object.is_none())
-        || arguments_elision(params, body) != Some(ArgumentsElision::Reads)
     {
         return None;
     }
-    let uses = LocalUses::scan(body, params, synth_param.id);
+    let (elision, uses) = classify_arguments(params, body)?;
+    if elision == ArgumentsElision::LengthOnly {
+        return (!uses.captured).then_some(ArgumentSlot::Count);
+    }
     let width = uses.indexed.filter(|_| uses.spread_reads == 0)?;
     (width <= MAX_ARGUMENT_VALUES).then_some(ArgumentSlot::Values(width))
 }

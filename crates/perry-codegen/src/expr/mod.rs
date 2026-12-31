@@ -1096,8 +1096,7 @@ pub(crate) struct FnCtx<'a> {
     /// `CrossModuleCtx::funcs_reading_dynamic_this` (#3576).
     pub funcs_reading_dynamic_this: &'a std::collections::HashSet<u32>,
     /// `CrossModuleCtx::funcs_counting_arguments`.
-    pub funcs_counting_arguments:
-        &'a std::collections::HashMap<u32, crate::codegen::arguments::ArgumentSlot>,
+    pub funcs_counting_arguments: &'a crate::codegen::arguments::ArgumentSlots,
     /// Type alias map (name → Type) aggregated from all modules. Used
     /// to resolve `Named` types in function signatures and dispatch.
     pub type_aliases: &'a crate::TypeAliases,

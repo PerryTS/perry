@@ -614,8 +614,7 @@ fn lower_module(
         std::collections::HashSet::new();
     let mut funcs_reading_dynamic_this: std::collections::HashSet<u32> =
         std::collections::HashSet::new();
-    let mut funcs_counting_arguments: std::collections::HashMap<u32, arguments::ArgumentSlot> =
-        std::collections::HashMap::new();
+    let mut funcs_counting_arguments = arguments::ArgumentSlots::new();
     for f in &hir.functions {
         // Include both truly-async functions and those transformed from
         // async to generator (was_plain_async=true, is_async=false after
