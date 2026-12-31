@@ -375,6 +375,8 @@ fn pinned_promise_reaction_runs(cross_thread: bool, fulls: usize) -> bool {
         churn_garbage(16 << 20);
         crate::gc::js_gc_collect();
     }
+    // The regions the fulls emptied are free again, not still on their way to the system.
+    crate::gc::give_back::all_now();
     // A freed reaction cell is handed back to a closure that records -1.
     for _ in 0..4096 {
         let fresh = crate::closure::js_closure_alloc(crate::fn_info!(overwrite_cb, 1), 0);
