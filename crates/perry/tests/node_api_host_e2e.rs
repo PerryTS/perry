@@ -476,7 +476,7 @@ module.exports = addon
         host_bytes.len(),
         control_bytes.len()
     );
-    // 596184 bytes on macOS arm64 and 686592 on Windows x64, plus about 8 %.
+    // 596184 bytes on macOS arm64 and 686592 on Windows x64, plus 7 to 10 %.
     let budget = if cfg!(target_os = "macos") { 640 } else { 720 } * 1024;
     assert!(
         host_delta <= budget,
