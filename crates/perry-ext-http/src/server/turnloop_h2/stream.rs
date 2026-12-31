@@ -62,7 +62,7 @@ const REFUSED_STREAM: u32 = 7;
 const CANCEL: u32 = 8;
 
 /// `res.write()`'s boolean, and Node's default stream high-water mark.
-const HIGH_WATER_MARK: usize = 16 * 1024;
+pub(super) const HIGH_WATER_MARK: usize = 16 * 1024;
 
 /// Headers a peer must never see on an HTTP/2 stream. `validate_headers`
 /// rejects every one of them as a **connection** error, so a handler that sets
@@ -124,6 +124,8 @@ pub(crate) struct H2Stream {
     pub(crate) outbox: Outbox,
     /// Once `outbox` drains, END_STREAM goes with the last frame.
     pub(crate) outbox_end: bool,
+    /// What of the body is still in a file.
+    pub(crate) file: Option<super::file_body::FileBody>,
     /// Trailers to send instead of END_STREAM on the last DATA frame.
     pub(crate) send_trailers: Vec<Header>,
     /// The program names the trailers once the body left: the end waits.
@@ -164,6 +166,7 @@ impl H2Stream {
             response_handle: 0,
             outbox: Outbox::default(),
             outbox_end: false,
+            file: None,
             send_trailers: Vec::new(),
             awaits_trailers: false,
             trailers_asked: false,
@@ -186,7 +189,7 @@ impl H2Stream {
 /// The placeholder ids of streams that are not open: no stream has the top bit.
 const PENDING_ID: u32 = 0x8000_0000;
 
-fn index_of(conn: &H2Conn, h2_id: u32) -> Option<usize> {
+pub(super) fn index_of(conn: &H2Conn, h2_id: u32) -> Option<usize> {
     conn.streams.iter().position(|s| s.h2_id == h2_id)
 }
 
@@ -1085,7 +1088,7 @@ pub(crate) fn writable_below_watermark(conn: &H2Conn, h2_id: u32) -> bool {
 }
 
 /// After a stream ends, a connection that was asked to close may now be drained.
-fn maybe_drain(conn_id: impl Into<Target>) {
+pub(super) fn maybe_drain(conn_id: impl Into<Target>) {
     let conn_id = conn_id.into();
     let drained = super::conn::peek(conn_id, |conn| {
         conn.core.as_ref().is_some_and(|core| core.is_drained())

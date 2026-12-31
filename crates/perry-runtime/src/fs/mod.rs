@@ -36,6 +36,7 @@ pub use dir_glob_watch::*;
 mod fd_entry;
 use fd_entry::FdEntry;
 mod fd_ops;
+mod fd_source;
 pub(crate) mod io_args;
 pub use fd_ops::*;
 pub(crate) use io_args::*;

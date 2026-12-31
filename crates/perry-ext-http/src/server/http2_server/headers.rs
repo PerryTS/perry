@@ -505,7 +505,7 @@ pub(super) fn ends_stream(method: &str, options: f64) -> bool {
     truthy(f64::from_bits(explicit.bits()))
 }
 
-/// What `stream.respond(headers)` sends.
+/// What `stream.respond(headers)` sends, once it is [`ResponseHead::validated`].
 pub(super) struct ResponseHead {
     pub(super) sent: Sent,
     pub(super) status: u16,
@@ -513,8 +513,16 @@ pub(super) struct ResponseHead {
     pub(super) fields: Fields,
 }
 
+impl ResponseHead {
+    /// The fields may go on the wire, or it throws.
+    pub(super) fn validated(self) -> Self {
+        validate(&self.fields, &[]);
+        self
+    }
+}
+
 /// Node's `prepareResponseHeadersObject`: the status and the date it adds.
-pub(super) fn response_head(scope: &TransientRootScope, source: f64) -> ResponseHead {
+pub(super) fn prepare_head(scope: &TransientRootScope, source: f64) -> ResponseHead {
     let (mut sent, mut fields) = read(scope, source);
     let status = match fields.iter().position(|(name, _)| name == ":status") {
         Some(at) => int32(&fields.remove(at).1),
@@ -534,7 +542,6 @@ pub(super) fn response_head(scope: &TransientRootScope, source: f64) -> Response
             ErrorKind::RangeError,
         );
     }
-    validate(&fields, &[]);
     ResponseHead {
         sent,
         status: status as u16,
@@ -620,7 +627,7 @@ mod tests {
             ("X-A", Value::Text("1".into())),
             ("date", Value::Text("now".into())),
         ]);
-        let Sent::Entries(sent) = response_head(&scope, source).sent else {
+        let Sent::Entries(sent) = prepare_head(&scope, source).sent else {
             panic!("no value here has an identity");
         };
         assert_eq!(

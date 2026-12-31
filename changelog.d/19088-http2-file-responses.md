@@ -1,0 +1,1 @@
+- `stream.respondWithFile()` and `stream.respondWithFD()` of `node:http2` send a file, with `statCheck`, `onError`, `offset`, `length` and `waitForTrailers`. The file is read in pieces of 64 KiB as fast as the peer takes them, and opened away from the JavaScript thread. Both methods used to fail with `ERR_METHOD_NOT_IMPLEMENTED`.

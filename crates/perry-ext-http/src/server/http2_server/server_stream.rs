@@ -351,14 +351,9 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option
             ErrorKind::Error,
         ),
         "respondWithFile" | "respondWithFD" => {
-            // The peer must not take an unsent file for an empty one.
-            transition(handle, StreamState::error);
-            close(handle, INTERNAL_ERROR);
-            throw_with_code(
-                &format!("The {method}() method is not implemented"),
-                "ERR_METHOD_NOT_IMPLEMENTED",
-                ErrorKind::Error,
-            )
+            let from_path = method == "respondWithFile";
+            file_response::respond(handle, exchange.response, from_path, args);
+            undefined
         }
         _ => return None,
     })
@@ -956,12 +951,16 @@ pub(crate) fn drained(handle: i64) {
 /// The transport has all that `end()` left to send, and the peer's side is open.
 pub(super) fn sent(handle: i64) {
     let response = exchange_of(handle).map_or(0, |exchange| exchange.response);
+    let sending = transition(handle, |state| std::mem::take(&mut state.sending));
     if state_of(handle).is_some_and(|state| state.writable() == Writable::Flushing) {
         finish(handle, response);
+    } else if sending == Some(true) {
+        close_unread(handle);
     }
 }
 
-/// End the writable side of a request that ends with its head.
+/// End the writable side of a request that ends with its head, or of a response
+/// whose body the transport has.
 pub(super) fn end_request(handle: i64) {
     let response = exchange_of(handle).map_or(0, |exchange| exchange.response);
     if let Some(response) = get_handle_mut::<ServerResponse>(response) {
@@ -987,7 +986,7 @@ fn finish(handle: i64, response: i64) {
     // The `close()` of a client, or of a stream that nothing else ends, let the
     // body go out first.
     if state_of(handle).is_some_and(|state| {
-        (state.client || state.awaits_trailers()) && state.life() == Life::Closed
+        (state.client || state.awaits_trailers() || state.sending) && state.life() == Life::Closed
     }) {
         let code = get_handle::<Http2StreamHandle>(handle).map_or(0, |stream| stream.rst_code);
         reset(handle, code as u32);
@@ -1019,6 +1018,7 @@ fn is_unread(handle: i64) -> bool {
     let waits = |state: StreamState| {
         !state.client
             && !state.awaits_trailers()
+            && !state.sending
             && state.life() == Life::Open
             && state.transport() == Transport::Live
     };
@@ -1219,20 +1219,7 @@ pub(super) fn is_plain_object(value: f64) -> bool {
 /// `stream.respond([headers[, options]])`: send the head now. Node ends the
 /// stream itself when the response has no body.
 fn respond(handle: i64, response: i64, args: &[f64]) {
-    if get_handle::<Http2StreamHandle>(handle).is_none_or(|stream| stream.closed) {
-        throw_with_code(
-            "The stream has been destroyed",
-            "ERR_HTTP2_INVALID_STREAM",
-            ErrorKind::Error,
-        );
-    }
-    if headers_sent(handle, response) {
-        throw_with_code(
-            "Response has already been initiated.",
-            "ERR_HTTP2_HEADERS_SENT",
-            ErrorKind::Error,
-        );
-    }
+    check_unanswered(handle, response);
     let undefined = f64::from_bits(TAG_UNDEFINED);
     let options = args.get(1).copied().unwrap_or(undefined);
     if !is_undefined(options) && !is_plain_object(options) {
@@ -1254,19 +1241,37 @@ fn respond(handle: i64, response: i64, args: &[f64]) {
     };
     let end_stream = option("endStream");
     let waits = option("waitForTrailers");
-    let head = super::headers::response_head(&scope, headers.get());
+    let head = super::headers::prepare_head(&scope, headers.get()).validated();
     let status = head.status;
 
+    let bodyless = end_stream || matches!(status, 204 | 205 | 304) || is_head_request(handle);
+    take_head(handle, response, head);
+    if bodyless {
+        return end_with_head(handle, response);
+    }
+    send_head(handle, response, waits);
+}
+
+/// One frame is the head and the end of the stream.
+pub(super) fn end_with_head(handle: i64, response: i64) {
+    end_writable(handle, false);
+    let end = b"end";
+    unsafe { response_method(response, end.as_ptr(), end.len(), std::ptr::null(), 0) };
+}
+
+pub(super) fn is_head_request(handle: i64) -> bool {
+    get_handle::<IncomingMessage>(reader(handle)).is_some_and(|im| im.method == "HEAD")
+}
+
+/// The response has this head now.
+pub(super) fn take_head(handle: i64, response: i64, head: super::headers::ResponseHead) {
     let Some(stream) = get_handle_mut::<Http2StreamHandle>(handle) else {
         return;
     };
     stream.headers_sent = true;
-    let bodyless = end_stream
-        || matches!(status, 204 | 205 | 304)
-        || get_handle::<IncomingMessage>(reader(handle)).is_some_and(|im| im.method == "HEAD");
     set_sent_headers(handle, head.sent);
     if let Some(state) = response_state_mut(response) {
-        state.status_code = status;
+        state.status_code = head.status;
     }
     for (name, values) in head.fields {
         for value in values {
@@ -1274,13 +1279,10 @@ fn respond(handle: i64, response: i64, args: &[f64]) {
         }
     }
     restart_timer(response);
-    if bodyless {
-        // One frame ends the stream with the head.
-        end_writable(handle, false);
-        let end = b"end";
-        unsafe { response_method(response, end.as_ptr(), end.len(), std::ptr::null(), 0) };
-        return;
-    }
+}
+
+/// Send the head of a response with a body.
+pub(super) fn send_head(handle: i64, response: i64, waits: bool) {
     if waits {
         trailers::wait(handle);
     }
@@ -1290,6 +1292,24 @@ fn respond(handle: i64, response: i64, args: &[f64]) {
         tick(handle, Step::Flush, None);
     } else {
         js_node_http_res_flush_headers(response);
+    }
+}
+
+/// A stream has one response, while it is open.
+pub(super) fn check_unanswered(handle: i64, response: i64) {
+    if get_handle::<Http2StreamHandle>(handle).is_none_or(|stream| stream.closed) {
+        throw_with_code(
+            "The stream has been destroyed",
+            "ERR_HTTP2_INVALID_STREAM",
+            ErrorKind::Error,
+        );
+    }
+    if headers_sent(handle, response) {
+        throw_with_code(
+            "Response has already been initiated.",
+            "ERR_HTTP2_HEADERS_SENT",
+            ErrorKind::Error,
+        );
     }
 }
 

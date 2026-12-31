@@ -1,0 +1,164 @@
+//! What `perry-ffi` reads a file of the program with (its `FileReader`).
+use super::*;
+use crate::turnloop_pool::Delivery;
+
+/// `fs.open(path, "r", callback)` with the wait for the file on the blocking
+/// pool: a pipe opens only when somebody writes to it.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_fs_open_on_pool(path: f64, callback: f64) -> f64 {
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    crate::fs::validate::validate_path("path", path);
+    let Some(name) = (unsafe { decode_path_value(path) }) else {
+        return undefined;
+    };
+    if crate::embedded::lookup(&name).is_some() || crate::embedded::is_virtual_path(&name) {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let path = scope.root_nanbox_f64(path);
+        let callback = scope.root_nanbox_f64(callback);
+        let flags = crate::value::JSValue::try_short_string(b"r")
+            .map_or(undefined, |flags| f64::from_bits(flags.bits()));
+        return js_fs_open_callback(
+            path.get_nanbox_f64(),
+            flags,
+            callback.get_nanbox_f64(),
+            undefined,
+        );
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let callback = scope.root_nanbox_f64(callback);
+    let snapshot = crate::async_hook_slots::async_local_storage_static_snapshot_value();
+    let file = crate::agent_state::os_path(name.as_path()).into_owned();
+    crate::turnloop_pool::submit_or_run_inline_rooted(
+        vec![callback.get_nanbox_f64().to_bits(), snapshot.to_bits()],
+        move || {
+            let mut options = fs::OpenOptions::new();
+            options.read(true);
+            // A directory opens too, as in Node.
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+                options.custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+            }
+            options.open(file)
+        },
+        move |delivery, roots| {
+            let result = match delivery {
+                Delivery::Done(result) => result,
+                Delivery::Cancelled | Delivery::Failed(_) => {
+                    Err(std::io::Error::from(std::io::ErrorKind::Other))
+                }
+            };
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let callback = scope.root_nanbox_f64(f64::from_bits(roots[0]));
+            let snapshot = crate::value::js_nanbox_get_pointer(f64::from_bits(roots[1]))
+                as *const ClosureHeader;
+            crate::async_hook_slots::run_with_context_snapshot(snapshot, || {
+                let answer = match result {
+                    Ok(file) => {
+                        let fd = fd_ops::register_opened_file(file, &name, false);
+                        vec![f64::from_bits(crate::value::TAG_NULL), f64::from(fd)]
+                    }
+                    Err(error) => vec![unsafe { build_fs_error_value(&error, "open", &name) }],
+                };
+                let callback = extract_closure_ptr(callback.get_nanbox_f64());
+                callbacks::defer_fs_callback(callback, &answer);
+                undefined
+            });
+        },
+    );
+    undefined
+}
+
+/// One kind of source; the other fields stay as they were.
+#[repr(C)]
+pub struct FileSource {
+    handle: isize,
+    bytes: *const u8,
+    len: usize,
+    position: u64,
+}
+
+/// The descriptor of a `FileHandle`, or NaN for another value.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_fs_filehandle_fd(value: f64) -> f64 {
+    filehandle_object_fd(value).map_or(f64::NAN, f64::from)
+}
+
+/// Fill `out` with a duplicate of `fd` that the caller closes (1), or with the
+/// bytes of an embedded asset and where `fd` stands in them (2). 0 when `fd` is not open.
+///
+/// # Safety
+/// `out` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_fs_fd_source(fd: f64, out: *mut FileSource) -> i32 {
+    FD_REGISTRY.with(|registry| {
+        let registry = registry.borrow();
+        let Some(entry) = registry.get(&(fd as i32)) else {
+            return 0;
+        };
+        if let FdEntry::Embedded(asset) = entry {
+            let bytes: &'static [u8] = *asset.get_ref();
+            unsafe {
+                (*out).bytes = bytes.as_ptr();
+                (*out).len = bytes.len();
+                (*out).position = asset.position();
+            }
+            return 2;
+        }
+        #[cfg(any(unix, windows))]
+        if let Some(Ok(file)) = entry.os_file().map(fs::File::try_clone) {
+            #[cfg(unix)]
+            let handle = std::os::fd::IntoRawFd::into_raw_fd(file) as isize;
+            #[cfg(windows)]
+            let handle = std::os::windows::io::IntoRawHandle::into_raw_handle(file) as isize;
+            unsafe { (*out).handle = handle };
+            return 1;
+        }
+        0
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_source_outlives_the_descriptor_of_the_program() {
+        let path = std::env::temp_dir().join(format!("perry-fd-source-{}", std::process::id()));
+        fs::write(&path, "text").unwrap();
+        let fd = fs_open_path_str_mode_result(path.to_str().unwrap(), "r", None).unwrap();
+        let mut out = FileSource {
+            handle: 0,
+            bytes: std::ptr::null(),
+            len: 0,
+            position: 0,
+        };
+        assert_eq!(unsafe { js_fs_fd_source(fd as f64, &mut out) }, 1);
+        js_fs_close_sync(fd as f64);
+        #[cfg(unix)]
+        {
+            use std::os::fd::FromRawFd;
+            let file = unsafe { fs::File::from_raw_fd(out.handle as i32) };
+            assert_eq!(std::io::read_to_string(file).unwrap(), "text");
+        }
+        assert_eq!(unsafe { js_fs_fd_source(fd as f64, &mut out) }, 0);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn an_embedded_source_starts_where_the_descriptor_stands() {
+        let mut cursor = std::io::Cursor::new(&b"abc"[..]);
+        cursor.set_position(2);
+        let fd = register_opened_file(FdEntry::Embedded(cursor), "embedded", false);
+        let mut out = FileSource {
+            handle: 0,
+            bytes: std::ptr::null(),
+            len: 0,
+            position: 0,
+        };
+        assert_eq!(unsafe { js_fs_fd_source(fd as f64, &mut out) }, 2);
+        assert_eq!((out.len, out.position), (3, 2));
+        js_fs_close_sync(fd as f64);
+    }
+}
