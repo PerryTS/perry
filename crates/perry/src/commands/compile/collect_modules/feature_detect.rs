@@ -623,9 +623,8 @@ fn module_features(
         found.uses_global_webcrypto = true;
         found.uses_global_webfetch = true;
     }
-    let global_object_read = reads_global_object(&hir_debug);
     if hir_debug.contains("Proxy")
-        || global_object_read
+        || reads_global_object(&hir_debug)
         || hir_debug.contains("property: \"globalThis\"")
     {
         found.uses_proxy = true;
@@ -637,7 +636,7 @@ fn module_features(
         || hir_debug.contains("bigint")
         || hir_debug.contains("Buffer")
         || hir_debug.contains("BigUint64")
-        || global_object_read
+        || hir_debug.contains("GlobalThisExpr")
         || module_uses_bigint_typed_array(hir_module)
         || hir_debug.contains("property: \"globalThis\"")
         // `u64` and `i64` of `perry/native`, as a field type or a conversion.

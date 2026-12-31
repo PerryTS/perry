@@ -1031,7 +1031,6 @@ fn native_addons_install_what_their_imports_reach() {
         "perry-runtime/diagnostics",
         "perry-runtime/global-json",
         "perry-runtime/process-stdio",
-        "perry-runtime/regex-unicode",
     ];
     let values = [
         "perry-runtime/bigint",
@@ -1040,6 +1039,7 @@ fn native_addons_install_what_their_imports_reach() {
     ];
     let closed = with_addon(&[]);
     assert!(has(&closed, "perry-runtime/node-api-host"), "{closed:?}");
+    assert!(has(&closed, "perry-runtime/regex-unicode"), "{closed:?}");
     for feature in world.iter().chain(&values) {
         assert!(!has(&closed, feature), "closed addon selected {feature}");
     }

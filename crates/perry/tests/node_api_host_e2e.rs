@@ -477,8 +477,8 @@ module.exports = addon
         control_bytes.len()
     );
     assert!(
-        host_delta <= 600 * 1024,
-        "Node-API host executable delta is {host_delta} bytes; budget is 614400 bytes"
+        host_delta <= 720 * 1024,
+        "Node-API host executable delta is {host_delta} bytes; budget is 737280 bytes"
     );
 
     let sidecar = executable.with_file_name(format!(
@@ -2131,6 +2131,8 @@ watcher.writeSnapshot(root, snapshot, {{ backend: "brute-force" }}).then(() => {
 #[path = "fixtures/node_api_host/addon_handed_values.rs"]
 mod addon_handed_values;
 
+#[path = "fixtures/node_api_host/closed_addon.rs"]
+mod closed_addon;
 #[path = "fixtures/node_api_host/computed_require.rs"]
 mod computed_require;
 #[path = "fixtures/node_api_host/exported_loader.rs"]

@@ -381,8 +381,8 @@ pub(crate) fn auto_optimized_cross_features(
         || ctx.uses_worker_threads
         || (ctx.needs_ui && !ctx.web_dom_is_closed)
         || ctx.needs_plugins
-        // A closed addon makes no RegExp and calls nothing that does.
-        || ctx.native_addons_reach(NodeApiReach::World)
+        // Also a closed one: it can replace `flags` of a RegExp it is handed.
+        || !ctx.native_addons.is_empty()
         || ctx
             .native_module_imports
             .iter()
