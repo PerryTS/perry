@@ -56,9 +56,23 @@
 //! call: with the mark that includes the root. [`drop_marks`] removes them
 //! there.
 //!
+//! # Why the owner is made ahead of every place that reads it
+//!
+//! The owners of a word are ahead of the word: those of an instruction are the
+//! owners of its operands, and a phi takes over an owner only if every way in
+//! brings that same one. Otherwise it has a phi of owners in its own block,
+//! null on a way that brings none; `undef` brings none, and there the address
+//! is `undef` too, so nothing can be read through it. [`Function::nearest`]
+//! goes from operand to operand and ends at a phi. A mark lies on a way from
+//! the owner to a use of the word that does not pass the owner again. Were
+//! there a way from the entry to the mark around the owner, it would go on to
+//! the use, and the owner would not be ahead of the use. [`apply`] has LLVM
+//! verify each function it changed.
+//!
 //! `owner_check.cpp` reads the machine code and knows nothing of this pass.
 
 use inkwell::module::Module;
+use llvm_sys::analysis::{LLVMVerifierFailureAction, LLVMVerifyFunction};
 use llvm_sys::core::*;
 use llvm_sys::prelude::*;
 use llvm_sys::target::{
@@ -315,14 +329,21 @@ pub(super) fn apply(module: &Module<'_>) -> usize {
         for function in module.get_functions() {
             let function = inkwell::values::AsValueRef::as_value_ref(&function);
             if LLVMCountBasicBlocks(function) != 0 {
-                marks += keep_in(module.as_mut_ptr(), function, layout);
+                let made = keep_in(module.as_mut_ptr(), function, layout);
+                // Later passes take a broken function as it is, so it stops
+                // the compile here, in every build.
+                let action = LLVMVerifierFailureAction::LLVMReturnStatusAction;
+                if made != 0 && LLVMVerifyFunction(function, action) != 0 {
+                    let why = module.verify().err().map(|e| e.to_string());
+                    panic!(
+                        "internal error: the owner marks broke `{}`: {}",
+                        name_of(function),
+                        why.unwrap_or_default()
+                    );
+                }
+                marks += made;
             }
         }
-    }
-    if std::env::var_os("PERRY_OWNER_CHECK").is_some()
-        && let Err(wrong) = module.verify()
-    {
-        panic!("owner words: {}", wrong.to_string());
     }
     marks
 }
@@ -715,7 +736,14 @@ impl Function {
             let (mut named, mut same, mut equal, mut any) = (true, true, true, false);
             for i in 0..LLVMCountIncoming(inst) {
                 let value = LLVMGetIncomingValue(inst, i);
-                if value == inst || LLVMIsUndef(value) != 0 || LLVMIsPoison(value) != 0 {
+                if value == inst {
+                    continue;
+                }
+                // No owner on this way in, so that of the others is not ahead
+                // of the phi: the unroller makes such phis.
+                if LLVMIsUndef(value) != 0 || LLVMIsPoison(value) != 0 {
+                    any = true;
+                    same = false;
                     continue;
                 }
                 let word = self.word(value);

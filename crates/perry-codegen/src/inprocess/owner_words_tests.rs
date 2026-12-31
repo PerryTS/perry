@@ -124,6 +124,31 @@ exit:\n  ret i64 %v\n}}"
     assert!(kept, "{ir}");
 }
 
+/// A phi with no word on one way in: the owner of the others is made on their
+/// way only, and a phi of owners stands for it (`marked` verifies the module).
+#[test]
+fn a_way_without_a_word_has_no_owner() {
+    for none in ["undef", "poison"] {
+        let ir = marked(&format!(
+            "define i64 @f(i1 %c, i1 %d) {{\nentry:\n  br i1 %c, label %made, label %meet\n\
+made:\n  %o = call double @make()\n  %b = bitcast double %o to i64\n\
+  %out = add i64 %b, {OUTSIDE}\n  br label %meet\n\
+meet:\n  %at = phi i64 [ {none}, %entry ], [ %out, %made ]\n  call void @collects()\n\
+  br i1 %d, label %read, label %exit\n\
+read:\n  %p = inttoptr i64 %at to ptr\n  %v = load i64, ptr %p\n  ret i64 %v\n\
+exit:\n  ret i64 0\n}}"
+        ));
+        let owner = ir.lines().find(|l| l.trim().starts_with("%owner"));
+        assert!(
+            owner.is_some_and(|l| l.contains("null, %entry")
+                || l.contains("0, %entry")
+                || l.contains("0.000000e+00, %entry")),
+            "{ir}"
+        );
+        assert!(!marks(&ir).is_empty(), "{ir}");
+    }
+}
+
 /// The address of a cell outside itself goes into a call that may unwind. The
 /// owner has to live over the call on the way out of it.
 #[test]
