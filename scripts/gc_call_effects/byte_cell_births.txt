@@ -4,11 +4,19 @@
 #   <kind> <exact|prefix|contains|regex> <pattern> -- <reason>
 #
 # birth    the one allocation of every byte cell that is a JavaScript value.
+# carrier  what makes a thing whose later work allocates byte cells (a native
+#          stream). The walk starts here as it does from the birth: a native
+#          that reaches it must be covered in the same way. A cut may then
+#          have such a thing in hand instead of a byte cell.
 # in-hand  a function the backward walk does not enter: it runs only when a
-#          byte cell already exists (its receiver or an argument is one), or
-#          it dispatches on a value the program holds, so a member of the
-#          typed-array family is reached only with the family live and a
-#          member of core is a row of the check itself.
+#          byte cell (or what a carrier made) already exists.
+# caller   stands below an in-hand rule and names a function that can call the
+#          cut function, with the reason why the cell exists THERE. A caller
+#          of a cut without such a line fails the check: read it, then write
+#          its line, or declare the birth. A line that names no caller fails.
+# slot     stands below an in-hand rule and names a hook slot (a static) an
+#          install stores the cut function in: every function that names the
+#          slot counts as a caller.
 # origin   a function that can reach the birth and that the walk cannot
 #          attribute to a caller. The walk follows calls and, like calls,
 #          whoever takes a function's address (in code, or by naming data
@@ -20,6 +28,7 @@
 #          says what calls it, hence why the family is live whenever it runs.
 #          The takers of a function with an origin rule are not followed (the
 #          rule answers for them). Such a function without a rule fails.
+#          Not allowed for a function that runs from a job, timer or stored callback unless the reason names every native that can store it.
 # before-claim  a function that runs before an image's family claim is set
 #          (the claim is the first call of the generated installer, which
 #          js_gc_init runs last). It must not reach the birth: the claim
@@ -34,21 +43,20 @@
 
 birth exact perry_runtime::buffer::store::store_alloc -- the one allocation of every byte cell that is a JavaScript value (typed arrays, Buffer, ArrayBuffer, SharedArrayBuffer); the two private index cells of a comparator sort come from store_alloc_scratch and are no values
 
+carrier regex ^js_perry_payload_(alloc|attach|attach_http_transport|reopen|link_reopen)$ -- the entry points through which a perry-ffi binding attaches a native payload, stream hooks included: the steps of such a stream allocate its output, long after the native that made it returned
+carrier regex ^perry_runtime::node_stream::state_record::(initialize_slots|create_incoming_record)$ -- the two functions that mark an object as a readable stream (Slot::ReadableFlag): the constructor of every stream runs one of them, also of one with a native payload (alloc_stream, then init_transform_in_place or init_writable_payload_in_place)
+
 before-claim regex ^js_gc_init(_with_layouts)?$ -- the runtime's initialization, the first runtime call of a compiled main: everything it does (collector setup, stack maps, the installs themselves) runs before or while the generated installer sets the image's claim; module initialization and user code come after it
 in-hand exact perry_runtime::buffer::store::store_alloc_scratch -- the comparator sort's two private index cells: zeroed Uint32 cells that never take the pool or shared placement (which allocate an owner through store_alloc) and are never handed to JavaScript
-in-hand exact js_native_call_value -- calls a function value: program code, or a built-in function value the solve holds as an observed entry
-in-hand prefix js_closure_call -- calls a closure's body: program code, or a built-in function value the solve holds as an observed entry
-in-hand exact js_promise_run_microtasks -- drains the microtask queue: a reaction is program code or a built-in function value
-in-hand exact perry_runtime::array::buffer_receiver::buffer_receiver_dispatch -- an Array method called on a Buffer receiver: the Buffer exists
+caller regex ^perry_runtime::array::sort::sort_(array_receiver|lanes|numbers|rooted_values)$ -- the copies of with_sort_workspace, which rooted both cells and gives the comparator none of them (only array::sort can build the ScratchWorkspace argument)
 in-hand exact perry_runtime::array::header::buffer_receiver_as_uint8_typed_array -- views a Buffer receiver as a Uint8Array: the Buffer exists
-in-hand exact perry_runtime::object::typed_array_proto_thunks::dispatch_uint8_buffer_method -- a method called on a Uint8Array or Buffer receiver: it exists
-in-hand exact perry_runtime::object::class_registry::construct::builtin::construct -- `new` of a built-in constructor value: a typed-array or Buffer arm runs only when the callee is that constructor, an observed entry of the family
-in-hand exact perry_runtime::object::buffer_dispatch::dispatch_buffer_method -- a method called on a live Buffer or buffer view (its first argument): the Buffer exists
-in-hand exact perry_runtime::object::http_handle_prototype::field -- a property read on a live HTTP handle (kind_of(handle) answers first): the handle was made by an http native, a family row
+caller regex ^js_array_(to_reversed|to_sorted_default|to_sorted_with_comparator|with)$ -- an Array method that hands over its receiver; the function itself answers None unless is_registered_buffer(receiver), before it allocates
+in-hand exact perry_runtime::buffer::resizable::buffer_new_with_options -- `new ArrayBuffer` and `new SharedArrayBuffer`: it runs for a callee that is one of these two constructors, entries of the family the program has observed
+caller exact perry_runtime::object::class_registry::construct::builtin::construct -- the arm of the identities ArrayBuffer and SharedArrayBuffer: the callee is that constructor
+caller regex ^js_(shared_)?array_buffer_new_with_options$ -- the entry points of a `new` whose callee the compiler resolved to the constructor: the solve observes it
 fills regex (^js_(runtime|nm|node_submod)_install_|feature_hooks::(js_runtime_)?install_|_hook_slots::install) -- an install: it stores its group operations in the hook slots and its module dispatch function in the registry and runs none of them
-in-hand exact perry_runtime::child_process::exec::make_promisified_child_process -- util.promisify of child_process.exec or execFile: the arm runs only when the argument is one of those two function values, entries of child_process (a family row)
 origin regex ::nm_dispatch_[a-z0-9_]+$ -- the dispatch function of a native module: it runs for a call of a bound-method member of the module, and each member is a realm native checked above on its export body (the same call with the module and the key constant)
-origin regex ^(js_typed_array_(new|new_empty|new_from_array|slice|subarray|to_reversed|to_sorted_default|to_sorted_with_comparator|with)|perry_runtime::typedarray::iterate::typed_array_(map|filter)_this|perry_runtime::object::buffer_dispatch::dispatch_written_buffer_lookup)$ -- an operation of the typed-array install group: only js_runtime_install_typedarray stores it, and an image that claims the family does not link that install; the empty arm of its slot aborts (the constructors, the method dispatch) or needs a byte cell in hand
+origin regex ^(js_typed_array_(new|new_empty|new_from_array|slice|subarray|to_reversed|to_sorted_default|to_sorted_with_comparator|with)|perry_runtime::typedarray::iterate::typed_array_(map|filter)_this)$ -- an operation of the typed-array install group: only js_runtime_install_typedarray stores it, and an image that claims the family does not link that install; the empty arm of its slot aborts (the constructors, the method dispatch) or needs a byte cell in hand
 origin prefix perry_ffi:: -- the API of perry-ffi, called only by a native library linked into the program (perry-ext-*): the module such a library implements is a row of the family or an open module, and every family is live for an open module
 origin exact js_bigint_to_buffer -- the bigint install stores it; its slot is called only by the v8 serializer (child_process::v8_serde), which runs for v8.serialize and for process IPC: v8 and child_process are rows of the family
 origin exact js_url_file_url_to_path_buffer -- the url install stores it; its slot is called only by the dispatch arm of url.fileURLToPathBuffer: url is a row of the family
@@ -63,3 +71,29 @@ origin regex ^perry_runtime::(dgram_reactor::pump|module_hooks::dgram_create_soc
 origin regex ^(js_webassembly_(instance_new|instantiate|memory_grow|memory_new|module_custom_sections)|perry_runtime::webassembly::table::js_webassembly_table_(get|grow|set))$ -- the wasm_host install stores it; its slot is called only by the WebAssembly constructors and methods: entries of wasm_host, which requires the family
 origin regex ^perry_runtime::node_stream::(\w+::)*ns_\w+$ -- a thunk of the stream implementation (ns_*): a method on a stream prototype, or a callback or microtask a stream registers for itself (the resume after a data listener is added). It is called as a function value with its stream, and a stream is made by a native of stream, fs, net, http, child_process or by process.stdin, all rows of the family
 origin regex ::nm_ctors::nm_ctor_(fs|readline|stream|vm)$ -- the constructor arm of a native module, stored by js_nm_install_<module> and called through the registry only for new of a class the module exports: fs, readline, stream and vm are rows of the family
+in-hand exact perry_runtime::typedarray_hook_slots::dispatch_typed_array_method -- the method dispatch of a typed array: its first argument is the receiver
+slot exact perry_runtime::typedarray_hook_slots::TYPED_ARRAY_METHOD_DISPATCH -- install stores typed_array_method_tower in it, which this function calls through the slot: it is the one reader
+caller exact perry_runtime::object::native_call_method::handle_methods::dispatch_handle -- behind lookup_typed_array_kind(receiver).is_some()
+caller exact perry_runtime::object::typed_array_proto_thunks::brand_then_dispatch -- behind ta_receiver_or_throw, the brand check of %TypedArray%.prototype
+caller exact perry_runtime::object::typed_array_chain::declared_chain_call -- its address and kind come from bagless_typed_array(receiver) in try_declared_chain_call, its one caller
+caller exact perry_runtime::object::typed_array_chain::written::written_call -- its address and kind come from bagless_typed_array or view_kind of the receiver (bagless_call, bagged_call)
+caller exact js_method_call_split_text -- the inlined looked_up_builtin_call: behind view_receiver(receiver), which tests for a typed array or Buffer
+in-hand regex ^perry_runtime::object::(buffer_dispatch::(dispatch_installed_buffer_method|dispatch_builtin_buffer_(body|method)|dispatch_buffer_method|call_buffer_method|dispatch_written_buffer_lookup)|typed_array_proto_thunks::dispatch_(installed_uint8|uint8_buffer)_method)$ -- the builtin methods of a Buffer or Uint8Array by name, and the forwarders that pass on the address they are given: the first argument is the address of the receiver, and each caller below tests it
+slot exact perry_runtime::typedarray_hook_slots::BUFFER_DISPATCH -- install_byte_dispatch stores dispatch_installed_buffer_method in it
+slot exact perry_runtime::typedarray_hook_slots::BUFFER_WRITTEN_DISPATCH -- install stores dispatch_written_buffer_lookup in it; dispatch_installed_buffer_method, a function of this cut, reads it and passes its own receiver on
+slot exact perry_runtime::typedarray_hook_slots::UINT8_CODEC -- both byte installs store dispatch_builtin_buffer_body in it
+slot exact perry_runtime::typedarray_hook_slots::UINT8_DISPATCH -- install_byte_dispatch stores dispatch_installed_uint8_method in it
+caller exact perry_runtime::object::native_call_method::handle_methods::dispatch_handle -- calls call_buffer_method behind is_registered_buffer(raw_ptr) of its receiver
+caller exact perry_runtime::object::native_call_method::native_call_method_tower_keyed -- the inlined try_plain_buffer_method: the receiver is a pointer whose byte_cell_type is GC_TYPE_BUFFER and is_node_buffer(addr)
+caller exact perry_runtime::array::buffer_receiver::buffer_receiver_dispatch -- it returns None unless is_typed_array_buffer(addr) of its receiver, before both calls
+caller exact js_array_copy_within -- calls dispatch_buffer_method behind is_registered_buffer(addr) of its receiver
+caller exact perry_runtime::object::native_module::callable_exports::buffer_prototype_method_thunk -- it throws unless `this` is a pointer and is_uint8_view_buffer(addr)
+caller exact perry_runtime::object::typed_array_proto_thunks::uint8_codec_body -- reads UINT8_CODEC after uint8_receiver_or_throw(this), which throws unless `this` is a Uint8Array
+caller exact perry_runtime::object::typed_array_proto_thunks::brand_then_dispatch -- the inlined dispatch_uint8_buffer_method reads UINT8_DISPATCH in the arm Uint8Buffer of ta_receiver_or_throw, which throws for every other receiver
+caller exact perry_runtime::object::typed_array_chain::declared_chain_call -- the inlined builtin_body reads BUFFER_DISPATCH behind is_registered_buffer(addr)
+caller exact perry_runtime::object::typed_array_chain::written::written_call -- the inlined builtin_body reads BUFFER_DISPATCH behind is_registered_buffer(addr)
+caller exact js_method_call_split_text -- the inlined looked_up_builtin_call: view_receiver(receiver) tests for a typed array or Buffer, and builtin_body reads BUFFER_DISPATCH behind is_registered_buffer(addr)
+in-hand exact perry_runtime::node_stream::readable_from_iterator::update_readable_listening -- the tick after a listener was removed from a readable stream: the stream in its capture can resume and allocate, and what makes a readable stream is a carrier above
+caller exact perry_runtime::node_stream::readable_from_iterator::readable_listener_removed -- it returns before it makes the tick unless the emitter has Slot::ReadableFlag, which only the carriers set
+in-hand regex ^<?perry_runtime::thread::clone_read::(Reader>::)?(rebuilt_byte_cell|view|view_backing)$ -- the byte-cell arms of the message reader: a message holds a byte form only when the writer read it from a byte cell of this process (thread/clone_write.rs is its only maker, held by the test byte_forms_come_from_byte_cells), and the claim speaks of the whole process
+caller regex ^<perry_runtime::thread::clone_read::Reader>::(value|resolve)$ -- the arms of the byte forms, and the backing of a view the same message holds

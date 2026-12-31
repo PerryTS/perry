@@ -73,6 +73,23 @@ enum Command {
         /// no family (sabotage runs: the check must then fail for it).
         #[arg(long = "undeclare")]
         undeclared: Vec<String>,
+        /// `Realm.path`: prove that the check can fail. After it passed, run
+        /// it again on the same graph with this native undeclared; the
+        /// native must then fail, or this run does.
+        #[arg(long = "must-fail-undeclared")]
+        must_fail_undeclared: Vec<String>,
+        /// The pattern of an `in-hand` rule: the same proof with that cut
+        /// removed; a native must then fail.
+        #[arg(long = "must-fail-without-cut")]
+        must_fail_without_cut: Vec<String>,
+        /// A function of the runtime: the same proof with a birth placed in
+        /// it. For a job, a reaction or a callback that no native calls.
+        #[arg(long = "must-fail-with-birth")]
+        must_fail_with_birth: Vec<String>,
+        /// `<function>=<slot>`: the same proof with this function as one more
+        /// reader of a slot that a `slot` line names.
+        #[arg(long = "must-fail-with-slot-reader")]
+        must_fail_with_slot_reader: Vec<String>,
         #[arg(long = "archive", required = true)]
         archives: Vec<PathBuf>,
     },
@@ -287,9 +304,13 @@ fn run() -> Result<()> {
             roots,
             strict,
             undeclared,
+            must_fail_undeclared,
+            must_fail_without_cut,
+            must_fail_with_birth,
+            must_fail_with_slot_reader,
             archives,
         } => {
-            let (g, res) = analyze(&archives, &rules, &root)?;
+            let (mut g, res) = analyze(&archives, &rules, &root)?;
             let text = std::fs::read_to_string(&manifest)?;
             let natives = perry_gc_effects::births::bodies(&text)?;
             let births = perry_gc_effects::births::declared_births(&text)?;
@@ -298,8 +319,8 @@ fn run() -> Result<()> {
                 .map(std::fs::read_to_string)
                 .transpose()?
                 .unwrap_or_else(|| perry_gc_effects::births::RULES.into());
-            let birth_rules = load_rules(&birth_text)?;
-            for name in &undeclared {
+            let mut birth_rules = load_rules(&birth_text)?;
+            for name in undeclared.iter().chain(&must_fail_undeclared) {
                 if !natives.iter().any(|n| &n.name == name) {
                     bail!("--undeclare {name}: no such realm native");
                 }
@@ -323,9 +344,89 @@ fn run() -> Result<()> {
             }
             if strict && report.failures != 0 {
                 bail!(
-                    "{} realm native(s) can bear a byte cell the facts do not know of",
+                    "the byte-cell births check has {} failure(s): a native can bear a byte cell \
+                     the facts do not know of, or a rule no longer holds",
                     report.failures
                 );
+            }
+            for pair in must_fail_with_slot_reader {
+                let Some((function, slot)) = pair.split_once('=') else {
+                    bail!("--must-fail-with-slot-reader wants <function>=<slot>");
+                };
+                let Some(reader) = (0..g.nodes.len()).find(|&i| g.spellings(i).contains(&function))
+                else {
+                    bail!("--must-fail-with-slot-reader {function}: no such function");
+                };
+                let Some(users) = g.users_of_data.get_mut(slot) else {
+                    bail!("--must-fail-with-slot-reader {slot}: no function names such data");
+                };
+                users.push(reader);
+                let report = perry_gc_effects::births::check(
+                    &g,
+                    &res.indirect_pred,
+                    &birth_rules,
+                    &natives,
+                    &births,
+                    &undeclared,
+                )?;
+                g.users_of_data.get_mut(slot).unwrap().pop();
+                let found = report
+                    .lines
+                    .iter()
+                    .find(|l| l.contains("NEW CALLER of a cut") && l.contains(function));
+                let Some(found) = found else {
+                    bail!("the check cannot fail: {function} reads {slot} unnoticed");
+                };
+                println!("births-proof: one more reader of {slot}: {found}");
+            }
+            let again = |rules: &[perry_gc_effects::Rule], undeclared: &[String]| {
+                perry_gc_effects::births::check(
+                    &g,
+                    &res.indirect_pred,
+                    rules,
+                    &natives,
+                    &births,
+                    undeclared,
+                )
+            };
+            for name in must_fail_undeclared {
+                let failed = again(&birth_rules, std::slice::from_ref(&name))?.failed_natives;
+                if failed != [name.clone()] {
+                    bail!("the check cannot fail: {name} undeclared, failing natives {failed:?}");
+                }
+                println!("births-proof: {name} undeclared: the check fails for it");
+            }
+            for pattern in must_fail_without_cut {
+                let Some(at) = birth_rules
+                    .iter()
+                    .position(|r| r.kind == "in-hand" && r.pattern == pattern)
+                else {
+                    bail!("--must-fail-without-cut {pattern}: no such in-hand rule");
+                };
+                let cut = birth_rules.remove(at);
+                let failed = again(&birth_rules, &undeclared)?.failed_natives.len();
+                birth_rules.insert(at, cut);
+                if failed == 0 {
+                    bail!("the check cannot fail: no native fails without the cut {pattern}");
+                }
+                println!("births-proof: without the cut {pattern}: {failed} natives fail");
+            }
+            for function in must_fail_with_birth {
+                let text =
+                    format!("{birth_text}\nbirth exact {function} -- a birth nobody declared\n");
+                let report = again(&load_rules(&text)?, &undeclared)?;
+                // Red is enough: nothing need attribute a job to a native. The
+                // failure must be the one of a path to this birth, not of a
+                // rule that matches nothing.
+                let found = report
+                    .lines
+                    .iter()
+                    .filter(|l| l.contains("reach a byte-cell birth") && l.contains(&function))
+                    .count();
+                if found == 0 {
+                    bail!("the check cannot fail: a birth in {function} goes unnoticed");
+                }
+                println!("births-proof: a birth in {function}: {found} failures");
             }
         }
         Command::Why { archives, symbols } => {
