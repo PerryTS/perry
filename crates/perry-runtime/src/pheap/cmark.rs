@@ -87,6 +87,7 @@ pub enum Phase {
 mod check;
 mod lap;
 mod plain;
+mod stack;
 mod words;
 pub use check::check_after_trace;
 use check::{closing_holders_report, closing_stack_report, t0_cell, t0_check, t0_copy};
@@ -325,7 +326,7 @@ pub(super) struct Cm {
     /// and promotions set it.
     pub live: bool,
     /// Headers of cells with `fmark` that are still to be scanned.
-    stack: Vec<u64>,
+    stack: stack::MarkStack,
     /// The partly scanned cell: next word and end. Equal: none.
     cur: usize,
     cur_end: usize,
@@ -450,7 +451,7 @@ impl Cm {
         closing_cells: 0,
         closing_cells_max: 0,
         live: false,
-        stack: Vec::new(),
+        stack: stack::MarkStack::new(),
         cur: 0,
         cur_end: 0,
         probe: crate::arena::PagedProbe::UNREAD,
@@ -1252,7 +1253,7 @@ pub(super) fn at_begin_young(h: &mut Heap) {
     copy_malloc_registry(&mut h.cm);
     note_ids(&mut h.cm);
     h.cm.malloc_cells = 0;
-    h.cm.stack.clear();
+    h.cm.stack = stack::MarkStack::new();
     h.cm.scanned_cells.clear();
     h.cm.weak.clear();
     (h.cm.live_bytes, h.cm.live_large, h.cm.end_cells) = (0, 0, 0);
@@ -1768,7 +1769,7 @@ pub(super) fn close(h: &mut Heap) {
     h.cm.live = false;
     // The malloc marks go with the exact full's malloc sweep.
     forget_malloc(&mut h.cm);
-    h.cm.stack.clear();
+    h.cm.stack = stack::MarkStack::new();
     drop(h.cm.inbox.take());
     (h.cm.cur, h.cm.cur_end) = (0, 0);
     if !complete {

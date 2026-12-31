@@ -17,16 +17,16 @@ use std::ptr::null_mut;
 pub(crate) const CELLS: usize = crate::pheap::PAGE / size_of::<u64>() - 1;
 
 #[repr(C)]
-struct Block<T> {
-    /// The block filled after this one.
-    link: *mut Block<T>,
+pub(crate) struct Block<T> {
+    /// [`TraceList`]: the block filled after this one. The marker's stack: the one below it.
+    pub(crate) link: *mut Block<T>,
     cells: [MaybeUninit<T>; CELLS],
 }
 
 impl<T: Copy> Block<T> {
     #[cold]
     #[inline(never)]
-    fn new(link: *mut Self) -> *mut Self {
+    pub(crate) fn new(link: *mut Self) -> *mut Self {
         #[cfg(test)]
         counts::born();
         let block = Box::into_raw(Box::<Self>::new_uninit()).cast::<Self>();
@@ -37,7 +37,7 @@ impl<T: Copy> Block<T> {
 
     /// # Safety
     /// `block` came from [`Block::new`] and is named by nothing else.
-    unsafe fn free(block: *mut Self) {
+    pub(crate) unsafe fn free(block: *mut Self) {
         #[cfg(test)]
         {
             if counts::keeps() {
@@ -51,7 +51,7 @@ impl<T: Copy> Block<T> {
     /// # Safety
     /// `block` is allocated.
     #[inline(always)]
-    unsafe fn cells(block: *mut Self) -> *mut T {
+    pub(crate) unsafe fn cells(block: *mut Self) -> *mut T {
         unsafe { (&raw mut (*block).cells).cast() }
     }
 }
