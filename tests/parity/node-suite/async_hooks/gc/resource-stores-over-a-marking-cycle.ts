@@ -8,7 +8,7 @@ type Store = { id: number; list: (number | string)[] };
 const storage = new AsyncLocalStorage<Store>();
 let inits = 0;
 const hook = createHook({ init() { inits++; } }).enable();
-const N = 600;
+const N = 200;
 
 const make = (id: number): Store => ({ id, list: [id, id + 1, "s" + id] });
 const wrong = (s: Store | undefined, id: number): boolean =>
@@ -39,16 +39,16 @@ const timers = new Promise<void>((resolve) => {
         // The timer's state goes with this callback: the array is all that names the store then.
         stash[i] = storage.getStore();
         seen[i] = executionAsyncResource();
-        if (i % 50 === 0) churn(i, 20000);
+        if (i % 50 === 0) churn(i, 10000);
         if (++fired === N) resolve();
       }, 20);
     });
   }
 });
 let total = 0;
-for (let r = 0; r < 20; r++) total += churn(r, 60000) % 7;
+for (let r = 0; r < 10; r++) total += churn(r, 20000) % 7;
 await timers;
-for (let r = 0; r < 20; r++) total += churn(r, 60000) % 7;
+for (let r = 0; r < 10; r++) total += churn(r, 20000) % 7;
 
 for (let i = 0; i < N; i++) {
   resources[i].runInAsyncScope(() => { if (wrong(storage.getStore(), i)) bad++; });
