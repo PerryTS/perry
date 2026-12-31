@@ -90,11 +90,22 @@ unsafe fn import_key(
         format_lower.as_str(),
         "raw" | "raw-public" | "spki" | "pkcs8" | "jwk"
     );
+    // The member that makes a JWK a private one.
+    let private_member = match algo_upper.as_str() {
+        _ if format_lower != "jwk" => None,
+        "ECDSA" | "ECDH" | "ED25519" | "ED448" | "X25519" | "X448" | "RSA-OAEP"
+        | "RSASSA-PKCS1-V1_5" | "RSA-PSS" => Some("d"),
+        _ => akp_key_algo_from_name(&algo_upper).map(|_| "priv"),
+    };
+    let private_member = match private_member {
+        Some(name) => match super::jwk_limits::private_member(&key_bits, name) {
+            Ok(member) => member,
+            Err(rejection) => return rejection,
+        },
+        None => None,
+    };
     let bare_material_kind = || {
-        let private = format_lower == "pkcs8"
-            || format_lower == "jwk"
-                && !object_field_value(key_bits.get_nanbox_u64(), b"d").is_undefined();
-        if private {
+        if format_lower == "pkcs8" || private_member.is_some() {
             KeyKind::Private
         } else {
             KeyKind::Public
@@ -200,13 +211,7 @@ unsafe fn import_key(
                 let message = format!("Unable to import {name} using {format_lower} format");
                 return reject_with_dom_exception("NotSupportedError", &message);
             } else if format_lower == "jwk" {
-                let public = object_field_value(key_bits.get_nanbox_u64(), b"priv").is_undefined();
-                let kind = if public {
-                    KeyKind::Public
-                } else {
-                    KeyKind::Private
-                };
-                (key_algo, HashAlgo::Sha256, kind)
+                (key_algo, HashAlgo::Sha256, bare_material_kind())
             } else {
                 return reject_with_dom_exception(
                     "NotSupportedError",
@@ -219,14 +224,7 @@ unsafe fn import_key(
             && (format_lower == "spki" || format_lower == "pkcs8" || format_lower == "jwk")
         {
             let hash = extract_algorithm_hash(algo_bits.get_nanbox_u64(), HashAlgo::Sha1);
-            let kind = if format_lower == "pkcs8"
-                || (format_lower != "spki"
-                    && !object_field_value(key_bits.get_nanbox_u64(), b"d").is_undefined())
-            {
-                KeyKind::Private
-            } else {
-                KeyKind::Public
-            };
+            let kind = bare_material_kind();
             let key_algo = match algo_upper.as_str() {
                 "RSA-OAEP" => KeyAlgo::RsaOaep,
                 "RSASSA-PKCS1-V1_5" => KeyAlgo::RsassaPkcs1,
@@ -294,7 +292,7 @@ unsafe fn import_key(
             extractable,
             usages,
         };
-        match super::jwk_limits::check_import(&key_bits, request) {
+        match super::jwk_limits::check_import(&key_bits, request, private_member) {
             Ok(limits) => Some(limits),
             Err(rejection) => return rejection,
         }
@@ -341,6 +339,7 @@ unsafe fn import_key(
     if let Some(limits) = &limits
         && let Err(message) = limits.check_secret(key_algo, key_bytes.len())
     {
+        zeroize::Zeroize::zeroize(&mut key_bytes);
         return reject_with_dom_exception("DataError", message);
     }
     if is_akp_key_algo(key_algo) && key_bytes.is_empty() {
@@ -785,12 +784,9 @@ fn jwk_akp_bytes(jwk: &Limits, key_algo: KeyAlgo, kind: KeyKind) -> Option<Vec<u
     }
     let seed_bytes = zeroize::Zeroizing::new(jwk.bytes("priv")?);
     let (private_der, public_der) = akp_der_pair_from_seed(key_algo, &seed_bytes)?;
+    let mut private_der = zeroize::Zeroizing::new(private_der);
     let derived_public = akp_public_bytes_from_der(key_algo, &public_der)?;
-    if derived_public == public_bytes {
-        Some(private_der)
-    } else {
-        None
-    }
+    (derived_public == public_bytes).then(|| std::mem::take(&mut *private_der))
 }
 
 /// The key of a checked JWK, in the encoding a CryptoKey of `key_algo` stores.
@@ -810,7 +806,10 @@ fn jwk_import_key_bytes(jwk: &Limits, key_algo: KeyAlgo, kind: KeyKind) -> Optio
     if kind == KeyKind::Secret {
         return jwk.bytes("k");
     }
-    let number = |name| Some(RsaBigUint::from_bytes_be(&jwk.bytes(name)?));
+    let number = |name| {
+        let bytes = zeroize::Zeroizing::new(jwk.bytes(name)?);
+        Some(RsaBigUint::from_bytes_be(&bytes))
+    };
     let (n, e) = (number("n")?, number("e")?);
     if kind == KeyKind::Private {
         let (d, p, q) = (number("d")?, number("p")?, number("q")?);

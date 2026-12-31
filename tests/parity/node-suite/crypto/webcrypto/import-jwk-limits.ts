@@ -167,6 +167,35 @@ const changing = {
 };
 const once = await subtle.importKey("jwk", changing, "AES-GCM", true, ["encrypt"]);
 console.log("k of a getter", reads, Buffer.from(await subtle.exportKey("raw", once)).toString("hex"));
+for (const [name, member, usages] of [
+  ["Ed25519", "d", ["sign", "verify"]],
+  ["ECDSA", "d", ["sign", "verify"]],
+  ["RSA-PSS", "d", ["sign", "verify"]],
+  ["ML-DSA-44", "priv", ["sign", "verify"]],
+] as [string, string, string[]][]) {
+  const algorithm = { ...rsa, name, namedCurve: "P-256" };
+  const pair = await subtle.generateKey(algorithm, true, usages);
+  const jwk = await subtle.exportKey("jwk", pair.privateKey);
+  if (member === "priv") jwk.alg = name;
+  delete jwk.key_ops;
+  for (const [label, later] of [["is gone", undefined], ["is another", "AQAB"]]) {
+    let reads = 0;
+    const from = Object.defineProperty({ ...jwk }, member, {
+      get: () => (++reads === 1 ? jwk[member] : later),
+    });
+    await show(`${name} ${member} that ${label} later`, () =>
+      subtle.importKey("jwk", from, algorithm, true, ["sign"]));
+    console.log("reads", reads);
+  }
+  await show(`${name} ${member} that throws`, () => {
+    const from = Object.defineProperty({ ...jwk }, member, {
+      get: () => {
+        throw new RangeError(member);
+      },
+    });
+    return subtle.importKey("jwk", from, algorithm, true, ["sign"]);
+  });
+}
 await show("a getter that throws", () => {
   const jwk = {
     ...text,

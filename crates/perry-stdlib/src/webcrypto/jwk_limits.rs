@@ -19,7 +19,7 @@ pub(super) struct Limits {
     ext: Option<bool>,
     crv: Option<String>,
     /// The members of the key itself that an import needs.
-    material: Vec<(&'static str, Zeroizing<String>)>,
+    material: Vec<Member>,
 }
 
 /// What `importKey` or `unwrapKey` is asked for.
@@ -109,7 +109,8 @@ fn json_text(value: &serde_json::Value) -> String {
 }
 
 impl Limits {
-    /// Reads the members of an object, each once. A getter or a conversion can
+    /// Reads the members of an object, each once and without the one that
+    /// [`private_member`] has read. A getter or a conversion can
     /// throw, which runs no destructor on its way, so nothing is owned here.
     /// `ops` names `key_ops` in the message of a TypeError.
     pub(super) unsafe fn read(
@@ -136,16 +137,7 @@ impl Limits {
         self.ext =
             member("ext").map(|bits| perry_runtime::value::js_is_truthy(f64::from_bits(bits)) != 0);
         self.crv = text("crv");
-        let private = match key_type(request.algo) {
-            _ if request.kind != KeyKind::Private => None,
-            "AKP" => Some("priv"),
-            _ => Some("d"),
-        };
-        for name in required(request.algo, request.kind)
-            .iter()
-            .copied()
-            .chain(private)
-        {
+        for &name in required(request.algo, request.kind) {
             if let Some(value) = text(name) {
                 self.material.push((name, Zeroizing::new(value)));
             }
@@ -289,13 +281,39 @@ impl Limits {
     }
 }
 
-/// Reads and checks the JWK given to `importKey`; an error is the rejection.
+/// A member of the key itself that has been read, with its name.
+pub(super) type Member = (&'static str, Zeroizing<String>);
+
+/// The member `name`, `d` or `priv`, which tells a private JWK from a public
+/// one; an error is the rejection. It is read once, here.
+pub(super) unsafe fn private_member(
+    jwk: &perry_runtime::gc::RuntimeHandle<'_>,
+    name: &'static str,
+) -> Result<Option<Member>, *mut Promise> {
+    perry_runtime::exception::catch_js_throw(|| {
+        let value = object_field_value(jwk.get_nanbox_u64(), name.as_bytes());
+        (!value.is_undefined()).then(|| {
+            (
+                name,
+                Zeroizing::new(super::public_key::js_string(value.bits())),
+            )
+        })
+    })
+    .map_err(perry_runtime::js_promise_rejected)
+}
+
+/// Reads and checks the JWK given to `importKey`, whose `private` member has
+/// been read; an error is the rejection.
 pub(super) unsafe fn check_import(
     jwk: &perry_runtime::gc::RuntimeHandle<'_>,
     request: Request,
+    private: Option<Member>,
 ) -> Result<Limits, *mut Promise> {
     let ops = "Failed to execute 'importKey' on 'SubtleCrypto': key_ops in 2nd argument";
-    let mut limits = Limits::default();
+    let mut limits = Limits {
+        material: private.into_iter().collect(),
+        ..Limits::default()
+    };
     // A throw ends here, above what it would skip.
     match perry_runtime::exception::catch_js_throw(|| limits.read(jwk, request, ops)) {
         Ok(Ok(())) => {}
