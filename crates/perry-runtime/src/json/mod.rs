@@ -663,24 +663,35 @@ pub(crate) fn json_string_from_output_bytes(bytes: &[u8]) -> *mut StringHeader {
     }
 }
 
-/// Publish a completed JSON buffer whose bytes live in native Rust storage.
+/// Publish completed JSON text that lives in native Rust storage. Its type
+/// proves it is UTF-8, so the bytes are counted and not validated again.
 ///
 /// Large transient stringify results are individually sweepable leaves rather
 /// than old-generation arena residents. The source must not point into the GC
 /// heap: servicing accumulated output debt may collect before the destination
-/// allocation, while the caller's `String`/`Vec` remains stable.
+/// allocation, while the caller's `String` remains stable.
 #[inline]
-pub(crate) fn json_string_from_native_output_bytes(bytes: &[u8]) -> *mut StringHeader {
+pub(crate) fn json_string_from_native_output(text: &str) -> *mut StringHeader {
+    let bytes = text.as_bytes();
+    debug_assert!(std::str::from_utf8(bytes).is_ok());
     let len = bytes.len() as u32;
-    if len < crate::string::JSON_MALLOC_OUTPUT_THRESHOLD {
-        return json_string_from_output_bytes(bytes);
-    }
-
-    // The encoding proof the small arm's constructor derives for the same
-    // bytes. Without it every ASCII-fast-path reader (`charCodeAt`, string
+    let utf16_len = if bytes.is_ascii() {
+        len
+    } else {
+        crate::string::utf16_len_of(text)
+    };
+    // Without the proof every ASCII-fast-path reader (`charCodeAt`, string
     // indexing, the inline codegen arm) re-scans the whole payload on each
     // call, so a loop over a large stringify result was quadratic.
-    let (utf16_len, encoding_flags) = crate::string::raw_string_metadata(bytes.as_ptr(), len);
+    let encoding_flags = crate::string::STRING_FLAG_WTF8_VALIDATED;
+    if len < crate::string::JSON_MALLOC_OUTPUT_THRESHOLD {
+        return crate::string::js_string_from_bytes_known_utf16(
+            bytes.as_ptr(),
+            len,
+            utf16_len,
+            encoding_flags,
+        );
+    }
     stringify_flat::service_json_output_sweep_boundary();
     let (ptr, data, malloc_tracked) = crate::string::json_output_storage_alloc(len);
     unsafe {
@@ -988,12 +999,7 @@ pub(crate) unsafe fn bytes_from_header<'a>(ptr: *const StringHeader) -> Option<&
 
 #[inline]
 pub(crate) unsafe fn str_from_header<'a>(ptr: *const StringHeader) -> Option<&'a str> {
-    let bytes = bytes_from_header(ptr)?;
-    if crate::string::header_proves_utf8(ptr) {
-        Some(std::str::from_utf8_unchecked(bytes))
-    } else {
-        std::str::from_utf8(bytes).ok()
-    }
+    crate::string::utf8_payload(ptr, bytes_from_header(ptr)?)
 }
 
 #[inline]

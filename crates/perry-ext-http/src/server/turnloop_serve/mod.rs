@@ -381,3 +381,15 @@ pub(crate) fn listener_for_server(server_handle: i64) -> Option<f64> {
     crate::server::http_server::with_base_server(server_handle, |server| server.transport_listener)
         .filter(|owner| net::server_link(*owner).is_ok())
 }
+
+/// node writes the length it adds itself after the connection fields.
+fn length_last(headers: &mut Vec<(String, String)>, added: bool) {
+    if added
+        && let Some(at) = headers
+            .iter()
+            .rposition(|(name, _)| name == "Content-Length")
+    {
+        let length = headers.remove(at);
+        headers.push(length);
+    }
+}

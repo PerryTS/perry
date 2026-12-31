@@ -1367,6 +1367,7 @@ pub(crate) fn send_response_notified(
             return None;
         }
         let endless = prepare_headers(c, &mut shape);
+        super::length_last(&mut shape.headers, shape.auto_content_length);
         let (method, version) = {
             let a = c.active.as_ref().expect("an active request");
             (a.method.clone(), a.version)

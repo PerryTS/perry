@@ -855,7 +855,7 @@ pub(crate) unsafe extern "C" fn js_json_stringify_with_replacer(
         });
     }
 
-    let result = json_string_from_native_output_bytes(buf.as_bytes());
+    let result = json_string_from_native_output(&buf);
     restore_stringify_buf(buf);
     stringify_exit();
     result
@@ -1888,9 +1888,8 @@ pub unsafe extern "C" fn js_json_stringify_full(
         end_to_json_verdict();
     }
 
-    let result = super::stringify_small::inline_ascii_output(buf.as_bytes()).unwrap_or_else(|| {
-        JSValue::string_ptr(json_string_from_native_output_bytes(buf.as_bytes()))
-    });
+    let result = super::stringify_small::inline_ascii_output(buf.as_bytes())
+        .unwrap_or_else(|| JSValue::string_ptr(json_string_from_native_output(&buf)));
     restore_stringify_buf(buf);
     stringify_exit();
     result.bits() as i64
