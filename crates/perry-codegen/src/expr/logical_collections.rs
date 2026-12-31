@@ -98,30 +98,19 @@ pub(crate) fn emit_private_template_inert(
     blk.icmp_eq(I64, &tpl_bit, "0")
 }
 
-/// Inline hit of a private-access site word (#11791): the receiver is a real
-/// POINTER-tagged object, its template has no fresh evaluation
-/// (`PERRY_PRIVATE_TEMPLATE_EVALUATED`), and its ShapeId equals the last one
-/// the site proved, or `static_id`, the declaring class's completed static
-/// shape (`codegen::static_private_class`), which carries every private
-/// element of the class. The element's presence is a fact of that ShapeId,
-/// and a POINTER-tagged payload's `+4` word equals a live object ShapeId only
-/// for an ordinary object carrying it (the property IC's rule 3), so a hit
-/// returns `obj` unchanged. Anything else runs `miss`, the runtime guard,
-/// which is the only source of a verdict, a throw, or a new site word.
-pub(crate) fn emit_private_site_guard(
+/// The test of [`emit_private_site_guard`] alone: branches to `hit_l` or
+/// `miss_l`, and gives the label of the block that reaches `hit_l`.
+pub(crate) fn emit_private_site_probe(
     ctx: &mut FnCtx<'_>,
     obj: &str,
     class_id: u32,
     site: &str,
     static_id: Option<crate::layout_ordinals::StaticWord>,
-    miss: impl FnOnce(&mut FnCtx<'_>) -> String,
+    hit_l: &str,
+    miss_l: &str,
 ) -> String {
     let probe_idx = ctx.new_block("psite.shape");
-    let miss_idx = ctx.new_cold_block("psite.miss");
-    let join_idx = ctx.new_block("psite.join");
     let probe_l = ctx.block_label(probe_idx);
-    let miss_l = ctx.block_label(miss_idx);
-    let join_l = ctx.block_label(join_idx);
     let blk = ctx.block();
     let word = blk.load_atomic_monotonic(I64, site, 8);
     let bits = blk.bitcast_double_to_i64(obj);
@@ -141,7 +130,7 @@ pub(crate) fn emit_private_site_guard(
     } else {
         blk.and(crate::types::I1, &ready, &primed)
     };
-    blk.cond_br(&ready, &probe_l, &miss_l);
+    blk.cond_br(&ready, &probe_l, miss_l);
 
     ctx.current_block = probe_idx;
     let blk = ctx.block();
@@ -164,7 +153,33 @@ pub(crate) fn emit_private_site_guard(
         }
         None => hit,
     };
-    blk.cond_br(&hit, &join_l, &miss_l);
+    blk.cond_br(&hit, hit_l, miss_l);
+    probe_l
+}
+
+/// Inline hit of a private-access site word (#11791): the receiver is a real
+/// POINTER-tagged object, its template has no fresh evaluation
+/// (`PERRY_PRIVATE_TEMPLATE_EVALUATED`), and its ShapeId equals the last one
+/// the site proved, or `static_id`, the declaring class's completed static
+/// shape (`codegen::static_private_class`), which carries every private
+/// element of the class. The element's presence is a fact of that ShapeId,
+/// and a POINTER-tagged payload's `+4` word equals a live object ShapeId only
+/// for an ordinary object carrying it (the property IC's rule 3), so a hit
+/// returns `obj` unchanged. Anything else runs `miss`, the runtime guard,
+/// which is the only source of a verdict, a throw, or a new site word.
+pub(crate) fn emit_private_site_guard(
+    ctx: &mut FnCtx<'_>,
+    obj: &str,
+    class_id: u32,
+    site: &str,
+    static_id: Option<crate::layout_ordinals::StaticWord>,
+    miss: impl FnOnce(&mut FnCtx<'_>) -> String,
+) -> String {
+    let miss_idx = ctx.new_cold_block("psite.miss");
+    let join_idx = ctx.new_block("psite.join");
+    let miss_l = ctx.block_label(miss_idx);
+    let join_l = ctx.block_label(join_idx);
+    let probe_l = emit_private_site_probe(ctx, obj, class_id, site, static_id, &join_l, &miss_l);
 
     ctx.current_block = miss_idx;
     let slow = miss(ctx);
