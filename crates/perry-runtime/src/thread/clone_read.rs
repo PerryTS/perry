@@ -203,6 +203,16 @@ impl<'s, 'm> Reader<'s, 'm> {
     /// ArrayBuffer now and remember it.
     #[optimize(size)]
     unsafe fn resolve(&mut self, slot: usize) -> u64 {
+        if let Made::Value = self.made[slot].1 {
+            return self.get(slot);
+        }
+        self.view_backing(slot)
+    }
+
+    /// The ArrayBuffer of the view in `slot`, which owns its bytes.
+    #[inline(never)]
+    #[optimize(size)]
+    unsafe fn view_backing(&mut self, slot: usize) -> u64 {
         let buffer = match self.made[slot].1 {
             Made::Value => return self.get(slot),
             Made::BytesOfUint8Array => {
@@ -307,16 +317,11 @@ impl<'s, 'm> Reader<'s, 'm> {
                 return POINTER_TAG | crate::r#box::js_box_alloc_bits(value as i64) as u64;
             }
             SerializedValue::ScopeCapture(slots) => return self.scope_capture(slots),
-            SerializedValue::Uint8Array(bytes) => owned_uint8array(bytes),
-            SerializedValue::ArrayBuffer(bytes) => array_buffer(bytes),
-            SerializedValue::ResizableArrayBuffer(bytes, max) => {
-                let buffer =
-                    crate::buffer::alloc_resizable_array_buffer(bytes.len() as i32, *max as i32);
-                fill_bytes(buffer.cast(), bytes)
-            }
-            SerializedValue::TransferredArrayBuffer(store) => {
-                JSValue::pointer(store.take_buffer().cast()).bits()
-            }
+            SerializedValue::Uint8Array(_)
+            | SerializedValue::ArrayBuffer(_)
+            | SerializedValue::ResizableArrayBuffer(..)
+            | SerializedValue::TransferredArrayBuffer(_)
+            | SerializedValue::SharedArrayBuffer { .. } => rebuilt_byte_cell(sv),
             SerializedValue::View {
                 kind,
                 buffer,
@@ -351,12 +356,6 @@ impl<'s, 'm> Reader<'s, 'm> {
                 // Set before the first key exists, process-wide.
                 None => TAG_UNDEFINED,
             },
-            SerializedValue::SharedArrayBuffer { addr } => {
-                // Same process-global store (#4913), no copy. Its header
-                // carries the SharedArrayBuffer brand (#10694), so this
-                // thread's checks recognise it without registering it.
-                JSValue::pointer(crate::shared_sab::wrap_shared_sab(*addr).cast::<u8>()).bits()
-            }
             // The boundary rejects these before anything is read.
             SerializedValue::Unsupported(_) => TAG_UNDEFINED,
         };
@@ -680,6 +679,7 @@ impl<'s, 'm> Reader<'s, 'm> {
         rooted.with_mut_ptr(|base: *mut u8| POINTER_TAG | base as u64)
     }
 
+    #[inline(never)]
     #[optimize(size)]
     unsafe fn view(
         &mut self,
@@ -836,6 +836,37 @@ unsafe fn heap_string(bytes: &[u8]) -> *mut crate::string::StringHeader {
         },
         bytes.len() as u32,
     )
+}
+
+/// The byte cell a message holds, in this thread's arena. The writer makes
+/// these forms only from a byte cell (`clone_write.rs`), so one exists.
+///
+/// This function, [`Reader::view`] and [`Reader::view_backing`] hold every
+/// allocation of a byte cell the reader makes. Never inlined: the byte-cell
+/// births check cuts its walk at the three
+/// (`scripts/gc_call_effects/byte_cell_births.txt`).
+#[inline(never)]
+#[optimize(size)]
+unsafe fn rebuilt_byte_cell(sv: &SerializedValue) -> u64 {
+    match sv {
+        SerializedValue::Uint8Array(bytes) => owned_uint8array(bytes),
+        SerializedValue::ArrayBuffer(bytes) => array_buffer(bytes),
+        SerializedValue::ResizableArrayBuffer(bytes, max) => {
+            let buffer =
+                crate::buffer::alloc_resizable_array_buffer(bytes.len() as i32, *max as i32);
+            fill_bytes(buffer.cast(), bytes)
+        }
+        SerializedValue::TransferredArrayBuffer(store) => {
+            JSValue::pointer(store.take_buffer().cast()).bits()
+        }
+        SerializedValue::SharedArrayBuffer { addr } => {
+            // Same process-global store (#4913), no copy. Its header
+            // carries the SharedArrayBuffer brand (#10694), so this
+            // thread's checks recognise it without registering it.
+            JSValue::pointer(crate::shared_sab::wrap_shared_sab(*addr).cast::<u8>()).bits()
+        }
+        _ => unreachable!(),
+    }
 }
 
 /// Perry's Uint8Array is a `BufferHeader` plus a brand; restore both (#10103).
