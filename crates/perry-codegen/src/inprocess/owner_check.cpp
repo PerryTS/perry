@@ -444,8 +444,16 @@ public:
           return root(reg);
       }
 
+    // The address that a store writes back.
+    if (arm && name.starts_with("STR") && (name.ends_with("pre") || name.ends_with("post")))
+      return plus(read(at(2)), at(3).getImm());
+
     // A word as memory holds it. The address may be written back.
     if (mi.mayLoad() && !mi.mayStore()) {
+      // The address that a load writes back, beside what it loads.
+      if (arm && name.starts_with("LDR") && (name.ends_with("pre") || name.ends_with("post")) &&
+          at(0).getReg() == reg)
+        return plus(read(at(2)), at(3).getImm());
       if (ofLoader(mi) && (name.starts_with("MOV") || name.starts_with("VMOV") ||
                            name.starts_with("LDR") || name.contains("BROADCAST")))
         return number();
@@ -614,10 +622,42 @@ public:
           return masks(read(at(1)), *mask);
         }
       }
+      if (name == "ORRXrr" || name == "EORXrr")
+        for (unsigned i : {1u, 2u})
+          if (auto c = constant(at(i)))
+            return tagged(read(at(3 - i)), *c, reg);
+      if (name == "ORRXri" || name == "EORXri")
+        if (auto c = armMask(at(2).getImm()))
+          return tagged(read(at(1)), int64_t(*c), reg);
+      // A tag over the low 48 bits of a word.
+      if (name == "BFMXri" && at(3).getImm() == 0 && at(4).getImm() == 47)
+        if (auto c = constant(at(1)); c && isTag(uint64_t(*c)))
+          return root(reg);
+      // max(x, 0): `x` or nothing.
+      if (name == "BICXrs" && at(3).getImm() == 191 && at(1).getReg() == at(2).getReg())
+        return read(at(1));
+      // copysign: the size of the first, the sign of the second.
+      if (name == "BSPv16i8")
+        if (const MachineInstr *neg = MRI->getVRegDef(at(1).getReg());
+            neg && TII->getName(neg->getOpcode()) == "FNEGv2f64")
+          if (const MachineInstr *ones = MRI->getVRegDef(neg->getOperand(1).getReg());
+              ones && TII->getName(ones->getOpcode()) == "MOVIv2d_ns" &&
+              ones->getOperand(1).getImm() == 255)
+            return read(at(2));
       if (name == "UBFMXri") {
         const int64_t r = at(2).getImm(), s = at(3).getImm();
         if (r == 0 && s == 47)
           return low48(read(at(1)));
+        // Half of the pair that clears the tag, and the pair.
+        if (r == 48 && s == 47)
+          return mix({read(at(1))});
+        if (r == 16 && s == 63 && at(1).getReg().isVirtual())
+          if (const MachineInstr *up = MRI->getVRegDef(at(1).getReg()))
+            if (TII->getName(up->getOpcode()) == "UBFMXri" && up->getOperand(2).getImm() == 48 &&
+                up->getOperand(3).getImm() == 47)
+              return low48(read(up->getOperand(1)));
+        if (r > 0 && s >= r && s - r < 32)
+          return number();
         if (r >= 48 && s >= r)
           return number();
         if (s < r) // a shift to the left: an index
