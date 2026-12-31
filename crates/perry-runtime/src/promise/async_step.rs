@@ -963,27 +963,9 @@ fn resolve_trap_next_with_adoption(target: *mut Promise, value: f64) {
             return;
         }
     }
-    // User thenable (e.g. Drizzle QueryPromise, #586): assimilate, then
-    // chain the wrapper promise into `target`.
-    //
-    // #7497: `js_assimilate_thenable` runs the user `then` getter and allocates,
-    // and `target` is the RECEIVER of both settlements below. Root it (and the
-    // value) across the call and re-read.
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let target_h = scope.root_nanbox_f64(boxed_promise_or_undef(target));
-    let value_h = scope.root_nanbox_f64(value);
-    let assim = js_assimilate_thenable(value_h.get_nanbox_f64());
-    let target = unboxed_promise(&target_h);
-    let value = value_h.get_nanbox_f64();
-    if assim.to_bits() != value.to_bits() && js_value_is_promise(assim) != 0 {
-        let inner = crate::value::js_nanbox_get_pointer(assim) as *mut Promise;
-        if !inner.is_null() && inner != target {
-            super::assimilate::enqueue_native_adoption_job(target, inner);
-            return;
-        }
-    }
-    // Plain object / non-thenable value: store as-is.
-    js_promise_resolve(target, value);
+    // Any other object: its `then` runs from a job, which settles `target`
+    // itself. A wrapper promise in between would be seen one tick later.
+    super::assimilate::promise_resolve_assimilating(target, value);
 }
 
 /// #691 Phase 2 helper. Returns the currently-dispatching step
