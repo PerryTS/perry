@@ -295,9 +295,9 @@ pub(crate) fn old_rose(bytes: usize) {
     });
 }
 
-/// Unit tests leave one event out to show that its test can fail.
 #[cfg(test)]
 thread_local! {
+    /// Unit tests leave one event out to show that its test can fail.
     pub(crate) static SILENCED: Cell<u8> = const { Cell::new(0) };
 }
 pub(crate) const EV_OLD: u8 = 1;
