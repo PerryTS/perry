@@ -730,6 +730,8 @@ pub(crate) fn reset_env_for_test() {
 }
 
 #[cfg(test)]
+mod async_shutdown_tests;
+#[cfg(test)]
 mod foreign_release_tests;
 #[cfg(test)]
 mod null_argument_tests;

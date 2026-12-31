@@ -17,6 +17,11 @@ use super::*;
 /// The bytes of a `BufferSource` member of an algorithm object, `None` when it
 /// is not given. A value of any other kind throws, as in Web IDL.
 pub(super) unsafe fn object_field_bytes(obj_bits: u64, name: &[u8]) -> Option<Vec<u8>> {
+    object_field_source(obj_bits, name).map(|value| bytes_from_jsvalue(value.to_bits()))
+}
+
+/// The value that [`object_field_bytes`] reads. It can be detached.
+pub(super) unsafe fn object_field_source(obj_bits: u64, name: &[u8]) -> Option<f64> {
     let value = object_field_value(obj_bits, name);
     if value.is_undefined() {
         return None;
@@ -29,7 +34,7 @@ pub(super) unsafe fn object_field_bytes(obj_bits: u64, name: &[u8]) -> Option<Ve
         );
         perry_runtime::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
     }
-    Some(bytes_from_jsvalue(value.bits()))
+    Some(f64::from_bits(value.bits()))
 }
 
 /// [`object_field_bytes`] of a member that `dictionary` requires.

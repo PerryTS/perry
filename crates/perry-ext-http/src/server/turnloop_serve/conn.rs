@@ -1468,6 +1468,8 @@ pub(crate) fn commit_sized_head(conn_id: f64, seq: u64, len: u64) -> Option<(Roo
         let active = c.active.as_mut()?;
         if active.version != 1
             || active.head_sent
+            // This answer closes the connection: see `prepare_headers`.
+            || active.awaits_continue
             || active.method == "HEAD"
             || active
                 .connection

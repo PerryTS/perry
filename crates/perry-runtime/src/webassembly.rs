@@ -28,8 +28,8 @@
 //! `new WebAssembly.Module(bytes)`, `WebAssembly.compile(bytes)`, and
 //! `WebAssembly.Module.{exports,imports,customSections}`.
 //!
-//! Export calls support the four numeric types, while imported callbacks also
-//! preserve `externref` JavaScript values and shared `funcref` table entries.
+//! Export calls and imported callbacks support the four numeric types and
+//! `externref` JavaScript values; `funcref`s are shared as table entries only.
 
 use std::ffi::{c_char, c_void};
 
@@ -42,6 +42,9 @@ use host::*;
 mod calls;
 pub(crate) use calls::js_to_wasm_i64_bits;
 use calls::*;
+#[path = "webassembly_externref.rs"]
+mod externref;
+use externref::*;
 #[path = "webassembly_memory.rs"]
 mod memory;
 use memory::*;
@@ -622,6 +625,7 @@ fn import_exception() -> Option<ImportException> {
 struct ActiveInstanceGuard;
 impl ActiveInstanceGuard {
     fn enter(context: f64) -> Self {
+        release_externrefs_if_idle();
         ACTIVE_WASM_INSTANCES.with(|stack| {
             stack.borrow_mut().push(ActiveWasmCall {
                 context: crate::wasm_instance_state::token(context) as usize,
@@ -637,6 +641,16 @@ impl Drop for ActiveInstanceGuard {
             stack.borrow_mut().pop();
         });
     }
+}
+fn release_externrefs_if_idle() {
+    if ACTIVE_WASM_INSTANCES.with(|stack| stack.borrow().is_empty()) {
+        release_unheld_externrefs();
+    }
+}
+/// The payload of a value that JS stores in a table or global itself.
+fn stored_externref(value: f64) -> u64 {
+    release_externrefs_if_idle();
+    to_externref(value)
 }
 /// The name the active-call root scanner is registered under.
 pub(crate) const ROOT_SCANNER_NAME: &str = "crate::webassembly::scan_active_wasm_call_roots_mut";
@@ -694,6 +708,12 @@ pub(crate) fn scan_active_wasm_call_roots_mut(visitor: &mut crate::gc::RuntimeRo
             }
         }
     });
+    // Between calls nothing is on its way into or out of wasm.
+    let idle = ACTIVE_WASM_INSTANCES.with(|stack| stack.borrow().is_empty());
+    if idle {
+        release_externrefs_for_collection();
+    }
+    scan_externref_roots(visitor);
 }
 
 fn wasm_import_value(
@@ -866,52 +886,72 @@ unsafe extern "C" fn call_wasm_import(
         }
         return 1;
     }
-    let args: Vec<f64> = kinds
+    // An i64 becomes a BigInt, whose allocation can move the values before it.
+    let args: Vec<_> = kinds
         .iter()
         .zip(bits.iter())
-        .map(|(kind, bits)| match *kind {
-            WASM_VAL_KIND_EXTERNREF => f64::from_bits(*bits),
-            kind => decode_wasm_value(kind, *bits),
-        })
+        .map(|(kind, bits)| scope.root_nanbox_f64(decode_wasm_value(*kind, *bits)))
         .collect();
-    let result = match crate::exception::catch_thrown(|| {
-        crate::closure::js_native_call_value(
-            callback.get_nanbox_f64(),
-            crate::closure::plain_call_receiver(),
-            args.as_ptr(),
-            args.len(),
-        )
-    }) {
-        Ok(result) => result,
-        Err(error) => {
-            record_import_exception(ImportException::Caught(error));
-            if crate::wasi_hook_slots::is_exit_marker(error.value())
-                && let Some(code) = crate::wasi_hook_slots::pending_exit_code()
-            {
-                *result_bits = code as u32 as u64;
-                return perry_abi::wasi::IMPORT_EXIT;
-            }
-            return perry_abi::wasi::IMPORT_TRAP;
-        }
-    };
-
+    let args: Vec<f64> = args.iter().map(|arg| arg.get_nanbox_f64()).collect();
     let result_kinds = if result_count == 0 {
         &[]
     } else {
         std::slice::from_raw_parts(result_kinds, result_count)
     };
-    let result_bits = if result_count == 0 {
-        &mut []
-    } else {
-        std::slice::from_raw_parts_mut(result_bits, result_count)
-    };
-    for (kind, bits) in result_kinds.iter().zip(result_bits.iter_mut()) {
-        *bits = match *kind {
-            WASM_VAL_KIND_EXTERNREF => result.to_bits(),
-            kind => js_to_wasm_numeric_bits(kind, result).unwrap_or(0),
-        };
+    let outcome = crate::exception::catch_thrown(|| {
+        let result = crate::closure::js_native_call_value(
+            callback.get_nanbox_f64(),
+            crate::closure::plain_call_receiver(),
+            args.as_ptr(),
+            args.len(),
+        );
+        // One word is there even for a void import.
+        let bits = std::slice::from_raw_parts_mut(result_bits, result_count.max(1));
+        encode_import_results(result, result_kinds, bits);
+        nanbox_undefined()
+    });
+    if let Err(error) = outcome {
+        record_import_exception(ImportException::Caught(error));
+        if crate::wasi_hook_slots::is_exit_marker(error.value())
+            && let Some(code) = crate::wasi_hook_slots::pending_exit_code()
+        {
+            *result_bits = code as u32 as u64;
+            return perry_abi::wasi::IMPORT_EXIT;
+        }
+        return perry_abi::wasi::IMPORT_TRAP;
     }
     1
+}
+
+/// What an import returned, as the wasm results it declares: several come from
+/// an iterable of as many values. Throws as the WebAssembly JS API does.
+fn encode_import_results(result: f64, kinds: &[u8], bits: &mut [u64]) {
+    let encode = |kind: u8, value: f64| match kind {
+        WASM_VAL_KIND_EXTERNREF => to_externref(value),
+        kind => js_to_wasm_numeric_bits(kind, value).unwrap_or(0),
+    };
+    match kinds {
+        [] => {}
+        [kind] => bits[0] = encode(*kind, result),
+        kinds => {
+            let list = crate::promise::combinators::combinator_iterable_to_array(result)
+                .unwrap_or_else(|error| crate::exception::throw_open(error));
+            if crate::array::js_array_length(list) as usize != kinds.len() {
+                crate::exception::throw_core(wasm_type_error("multi-return length mismatch"));
+            }
+            // A conversion can run code that collects, so the list is rooted
+            // and each value is read when its turn comes.
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let list = scope.root_nanbox_f64(array_value(list));
+            for (index, (kind, bits)) in kinds.iter().zip(bits).enumerate() {
+                let list = JSValue::from_bits(list.get_nanbox_f64().to_bits());
+                *bits = encode(
+                    *kind,
+                    crate::array::js_array_get_f64(list.as_pointer(), index as u32),
+                );
+            }
+        }
+    }
 }
 
 fn call_captured_wasm_export(closure: *const crate::closure::ClosureHeader, args: &[f64]) -> f64 {
@@ -920,6 +960,7 @@ fn call_captured_wasm_export(closure: *const crate::closure::ClosureHeader, args
     let name = scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(closure, 1));
     let instance = scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(closure, 3));
     let imports = scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(closure, 4));
+    let externref_params = crate::closure::js_closure_get_capture_f64(closure, 2) as u32;
     let handle = crate::closure::js_closure_get_capture_f64(closure, 5) as usize;
     let external_owner =
         scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(closure, 6));
@@ -930,10 +971,10 @@ fn call_captured_wasm_export(closure: *const crate::closure::ClosureHeader, args
     let _active = ActiveInstanceGuard::enter(imports.get_nanbox_f64());
     let outcome = crate::exception::catch_thrown(|| {
         if inst.is_null() && !external.is_null() {
-            call_external_function(external, args)
+            call_external_function(external, args, externref_params)
         } else {
             if handle != 0 {
-                call_export_by_handle(inst, handle, args)
+                call_export_by_handle(inst, handle, args, externref_params)
             } else {
                 call_export_n(nanbox_pointer_raw(inst), name.get_nanbox_f64(), args)
             }
@@ -1001,6 +1042,7 @@ fn make_export_function(
     let external = unsafe {
         perry_wasm_host_instance_export_extern(inst, name.as_ptr() as *const c_char, name.len())
     };
+    let externref_params = unsafe { perry_wasm_host_func_externref_params(external) };
     let closure = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(info, 7));
     if closure
         .get_raw_mut_ptr::<crate::closure::ClosureHeader>()
@@ -1013,7 +1055,7 @@ fn make_export_function(
     let closure_ptr = closure.get_raw_mut_ptr::<crate::closure::ClosureHeader>();
     crate::closure::js_closure_set_capture_f64(closure_ptr, 0, inst as usize as f64);
     crate::closure::js_closure_set_capture_f64(closure_ptr, 1, name_value.get_nanbox_f64());
-    crate::closure::js_closure_set_capture_f64(closure_ptr, 2, nanbox_undefined());
+    crate::closure::js_closure_set_capture_f64(closure_ptr, 2, externref_params as f64);
     crate::closure::js_closure_set_capture_f64(closure_ptr, 3, instance.get_nanbox_f64());
     crate::closure::js_closure_set_capture_f64(closure_ptr, 4, imports.get_nanbox_f64());
     crate::closure::js_closure_set_capture_f64(closure_ptr, 5, handle as f64);
@@ -1068,8 +1110,12 @@ extern "C" fn js_wasm_global_set(
     if unsafe { perry_wasm_host_global_get(handle, &mut kind, &mut previous) } == 0 {
         return nanbox_undefined();
     }
-    let Some(bits) = js_to_wasm_numeric_bits(kind, value) else {
-        return nanbox_undefined();
+    let bits = match kind {
+        WASM_VAL_KIND_EXTERNREF => stored_externref(value),
+        kind => match js_to_wasm_numeric_bits(kind, value) {
+            Some(bits) => bits,
+            None => return nanbox_undefined(),
+        },
     };
     let _ = unsafe { perry_wasm_host_global_set(handle, kind, bits) };
     nanbox_undefined()
@@ -1144,12 +1190,13 @@ fn descriptor_string(object: *mut crate::object::ObjectHeader, name: &[u8]) -> O
     Some(unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec())
 }
 
-fn wasm_numeric_kind(name: &[u8]) -> Option<u8> {
+fn wasm_global_kind(name: &[u8]) -> Option<u8> {
     match name {
         b"i32" => Some(WASM_VAL_KIND_I32),
         b"i64" => Some(WASM_VAL_KIND_I64),
         b"f32" => Some(WASM_VAL_KIND_F32),
         b"f64" => Some(WASM_VAL_KIND_F64),
+        b"externref" => Some(WASM_VAL_KIND_EXTERNREF),
         _ => None,
     }
 }
@@ -1193,13 +1240,42 @@ pub extern "C" fn js_webassembly_table_new(descriptor: f64, receiver: f64) -> f6
         }
         maximum.trunc() as u32
     };
-    let external = unsafe { perry_wasm_host_table_new(element, initial.trunc() as u32, maximum) };
+    // `ref.null` is JavaScript's null, but an externref defaults to undefined,
+    // so such a table is born empty and grown.
+    let is_externref = element == 1;
+    let born_len = if is_externref {
+        0
+    } else {
+        initial.trunc() as u32
+    };
+    let external = unsafe { perry_wasm_host_table_new(element, born_len, maximum) };
     if external.is_null() {
         crate::exception::throw_core(wasm_error_from_host(
             b"RuntimeError",
             std::ptr::null_mut(),
             "WebAssembly.Table(): allocation failed",
         ));
+    }
+    if is_externref {
+        let mut old_len = 0;
+        let grown = unsafe {
+            perry_wasm_host_table_grow(
+                external,
+                initial.trunc() as usize,
+                stored_externref(nanbox_undefined()),
+                0,
+                std::ptr::null_mut(),
+                &mut old_len,
+            )
+        };
+        if grown == 0 {
+            drop_host_extern_handle(external as usize);
+            crate::exception::throw_core(wasm_error_from_host(
+                b"RuntimeError",
+                std::ptr::null_mut(),
+                "WebAssembly.Table(): allocation failed",
+            ));
+        }
     }
     let table = scope.root_nanbox_f64(make_table_object(
         external,
@@ -1218,21 +1294,26 @@ pub extern "C" fn js_webassembly_table_new(descriptor: f64, receiver: f64) -> f6
 pub extern "C" fn js_webassembly_global_new(descriptor: f64, initial: f64, receiver: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let descriptor = scope.root_nanbox_f64(descriptor);
+    let initial = scope.root_nanbox_f64(initial);
     let receiver = scope.root_nanbox_f64(receiver);
     let Some(object) = descriptor_object(descriptor.get_nanbox_f64()) else {
         crate::exception::throw_core(wasm_type_error(
             "WebAssembly.Global(): argument must be a global descriptor object",
         ));
     };
-    let Some(kind) = descriptor_string(object, b"value").and_then(|name| wasm_numeric_kind(&name))
+    let Some(kind) = descriptor_string(object, b"value").and_then(|name| wasm_global_kind(&name))
     else {
         crate::exception::throw_core(wasm_type_error(
-            "WebAssembly.Global(): descriptor property 'value' must be a numeric value type",
+            "WebAssembly.Global(): descriptor property 'value' must be a numeric value type or externref",
         ));
     };
     let mutable = crate::value::js_is_truthy(descriptor_field(object, b"mutable")) != 0;
-    // An absent initial value is the type's default, 0, not ToNumber(undefined).
-    let bits = if JSValue::from_bits(initial.to_bits()).is_undefined() {
+    // An absent initial value is the type's default: undefined for externref,
+    // else 0, not ToNumber(undefined).
+    let initial = initial.get_nanbox_f64();
+    let bits = if kind == WASM_VAL_KIND_EXTERNREF {
+        stored_externref(initial)
+    } else if JSValue::from_bits(initial.to_bits()).is_undefined() {
         0
     } else {
         js_to_wasm_numeric_bits(kind, initial).unwrap_or(0)

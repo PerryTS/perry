@@ -107,11 +107,11 @@ impl OneShotError {
             ),
             Self::Refused(refusal) => throw_key_refusal(*refusal),
             Self::ContextTooLong => {
-                let message = "context string must be at most 255 bytes";
-                let message = js_string_from_bytes(message.as_ptr(), message.len() as u32);
-                perry_runtime::exception::throw_core(perry_runtime::error::CoreError::range_error(
-                    message,
-                ))
+                let error = perry_runtime::error::CoreError::range_error_with_own_strings(
+                    b"context string must be at most 255 bytes",
+                    &[("code", "ERR_OUT_OF_RANGE")],
+                );
+                perry_runtime::exception::throw_core(error)
             }
         }
     }
@@ -169,26 +169,33 @@ impl NamedDigest {
         }
     }
 
-    /// For a key that signs the message itself.
-    fn none(&self) -> Result<(), OneShotError> {
+    /// For a key that signs the message itself. With a context, node drops the
+    /// digest that the call names.
+    fn none(&self, context: &[u8]) -> Result<(), OneShotError> {
         match self.0 {
-            None => Ok(()),
-            Some(_) => Err(OneShotError::Refused((
+            Some(_) if context.is_empty() => Err(OneShotError::Refused((
                 "error:1C80007A:Provider routines::invalid digest",
                 "ERR_OSSL_INVALID_DIGEST",
             ))),
+            _ => Ok(()),
         }
     }
 }
 
-/// The checked bytes of [`ml_dsa_context`]; none when it was not given.
-unsafe fn context_bytes(context: f64) -> Result<Vec<u8>, OneShotError> {
+/// The checked bytes of [`context_argument`], none when it was not given. An
+/// empty context is none. A key that signs without one (`taken` false) refuses
+/// any other.
+unsafe fn context_bytes(context: f64, taken: bool) -> Result<Vec<u8>, OneShotError> {
     if JSValue::from_bits(context.to_bits()).is_undefined() {
         return Ok(Vec::new());
     }
-    let context = argument_bytes(context);
+    // Its type is checked, so only a detached one has no bytes: empty, as in node.
+    let context = bytes_from_value_bits(context.to_bits()).unwrap_or_default();
     if context.len() > 255 {
         return Err(OneShotError::ContextTooLong);
+    }
+    if !context.is_empty() && !taken {
+        return Err(OneShotError::Refused(CONTEXT_UNSUPPORTED));
     }
     Ok(context)
 }
@@ -206,9 +213,10 @@ unsafe fn sign_one_shot(
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let [algorithm, data, key] = [algorithm, data, key_val].map(|v| scope.root_nanbox_f64(v));
     let options = KeyOptions::read(&key);
-    let context = scope.root_nanbox_f64(ml_dsa_context(&key));
+    let context = scope.root_nanbox_f64(context_argument(&key));
     let key = PrivateKeyMaterial::from_argument(key.get_nanbox_f64(), KeyArg::PRIVATE);
     let digest = NamedDigest::new(js_string_bytes(algorithm.get_nanbox_f64().to_bits()))?;
+    let context = context_bytes(context.get_nanbox_f64(), key.takes_context())?;
     if !key.signs() {
         return Err(OneShotError::Refused(NOT_FOR_THIS_KEY));
     }
@@ -216,12 +224,15 @@ unsafe fn sign_one_shot(
     let signature = match key {
         PrivateKeyMaterial::Ed25519(key) => {
             use ed25519_dalek::Signer as _;
-            digest.none()?;
-            key.sign(&data).to_bytes().to_vec()
+            digest.none(&context)?;
+            if context.is_empty() {
+                key.sign(&data).to_bytes().to_vec()
+            } else {
+                ed25519ctx::sign(&key, &context, &data).to_vec()
+            }
         }
         PrivateKeyMaterial::Pq(algorithm, der) => {
-            digest.none()?;
-            let context = context_bytes(context.get_nanbox_f64())?;
+            digest.none(&context)?;
             pq_sign(algorithm, &der, &data, &context)
                 .ok_or(OneShotError::Refused(UNSUPPORTED_OPERATION))?
         }
@@ -233,8 +244,9 @@ unsafe fn sign_one_shot(
 }
 
 /// The `context` of a one-shot call's `{ key, context }` key argument: bytes,
-/// or `undefined`. Only an ML-DSA key uses it, as its FIPS 204 context string.
-unsafe fn ml_dsa_context(key: &perry_runtime::gc::RuntimeHandle) -> f64 {
+/// or `undefined`. An Ed25519 key signs with it as Ed25519ctx, an ML-DSA key
+/// with its FIPS 204 context string.
+unsafe fn context_argument(key: &perry_runtime::gc::RuntimeHandle) -> f64 {
     let context = object_field_value(key.get_nanbox_f64().to_bits(), b"context");
     let value = f64::from_bits(context.bits());
     if !context.is_undefined()
@@ -310,10 +322,11 @@ unsafe fn verify_one_shot(
         ));
     }
     let options = KeyOptions::read(&key);
-    let context = scope.root_nanbox_f64(ml_dsa_context(&key));
+    let context = scope.root_nanbox_f64(context_argument(&key));
     check_bytes_argument(signature.get_nanbox_f64(), "signature");
     let key = PublicKeyMaterial::from_argument(key.get_nanbox_f64(), KeyArg::PUBLIC);
     let digest = NamedDigest::new(js_string_bytes(algorithm.get_nanbox_f64().to_bits()))?;
+    let context = context_bytes(context.get_nanbox_f64(), key.takes_context())?;
     if !key.verifies() {
         return Err(OneShotError::Refused(NOT_FOR_THIS_KEY));
     }
@@ -321,13 +334,16 @@ unsafe fn verify_one_shot(
     let signature = argument_bytes(signature.get_nanbox_f64());
     let valid = match key {
         PublicKeyMaterial::Ed25519(key) => {
-            digest.none()?;
-            ed25519_dalek::Signature::try_from(signature.as_slice())
-                .is_ok_and(|signature| key.verify_strict(&data, &signature).is_ok())
+            digest.none(&context)?;
+            if context.is_empty() {
+                ed25519_dalek::Signature::try_from(signature.as_slice())
+                    .is_ok_and(|signature| key.verify_strict(&data, &signature).is_ok())
+            } else {
+                ed25519ctx::verify(&key, &context, &data, &signature)
+            }
         }
         PublicKeyMaterial::Pq(algorithm, der) => {
-            digest.none()?;
-            let context = context_bytes(context.get_nanbox_f64())?;
+            digest.none(&context)?;
             pq_verify(algorithm, &der, &data, &context, &signature)
         }
         key => key

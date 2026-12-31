@@ -332,6 +332,12 @@ pub(crate) fn get_property_attrs_bytes(obj: usize, key: &[u8]) -> Option<Propert
                 std::ptr::null_mut()
             }
         };
+        // A byte cell's engine-owned links are no properties.
+        if key.first() == Some(&crate::buffer::store::ENGINE_KEY_LEAD)
+            && crate::buffer::header::is_owned_byte_cell(obj)
+        {
+            return None;
+        }
         if !bag.is_null() {
             let entry = super::key_attrs::object_key_entry(bag, key);
             let keys = super::object_keys(bag);

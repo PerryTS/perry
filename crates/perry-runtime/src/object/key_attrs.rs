@@ -295,6 +295,19 @@ impl AttributeKey for &str {
     }
 }
 
+impl AttributeKey for &[u8] {
+    #[inline]
+    fn bloom_bit(self) -> u16 {
+        bloom_bit_of_bytes(self)
+    }
+}
+
+/// A key an object is born with: a property name, or the bytes of an
+/// engine-owned bag key, which are no text.
+pub(crate) trait BirthKey: AttributeKey + AsRef<[u8]> + Copy {}
+impl BirthKey for &str {}
+impl BirthKey for &[u8] {}
+
 // A declared key's hash is already static data. Registration uses the
 // same Bloom bit as every dynamic writer without hashing its bytes again.
 impl AttributeKey for &super::layout_desc::StaticAtom {
