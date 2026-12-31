@@ -163,3 +163,13 @@ mod tests {
         );
     }
 }
+
+/// Is this the end of the process's main thread?
+pub(super) fn process_ends() -> bool {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    return unsafe { libc::syscall(libc::SYS_gettid) == libc::c_long::from(libc::getpid()) };
+    #[cfg(target_vendor = "apple")]
+    return unsafe { libc::pthread_main_np() != 0 };
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+    false
+}

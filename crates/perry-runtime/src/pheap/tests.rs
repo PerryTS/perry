@@ -1367,6 +1367,37 @@ fn only_regions_beyond_the_next_window_are_returned() {
     thread_exit();
 }
 
+/// The helper has not come to a region a young collection handed over: the next
+/// births take it back with its pages, and what they write stays.
+pub(crate) fn test_region_taken_back(portion: fn()) {
+    let mut h = host(&[]);
+    for _ in 0..120_000 {
+        young(64, false);
+    }
+    let mapped = committed_bytes();
+    collect_young(&mut h);
+    for _ in 0..10 {
+        young(64, false);
+    }
+    collect_young(&mut h);
+    let given = returned_regions();
+    return_surplus(0);
+    assert!(returned_regions() > given);
+    for _ in 0..100_000 {
+        let cell = young(64, false);
+        unsafe { *((cell + 56) as *mut usize) = cell };
+        h.roots.push(cell);
+    }
+    assert_eq!(committed_bytes(), mapped, "no region was mapped");
+    for _ in 0..mapped / REGION {
+        portion();
+    }
+    for cell in &h.roots {
+        assert_eq!(unsafe { *((cell + 56) as *const usize) }, *cell);
+    }
+    thread_exit();
+}
+
 /// A full collection unmaps only the empty regions the next window cannot
 /// reach: a window as large as the last one maps nothing again, and after a
 /// small window the regions of the large one go.

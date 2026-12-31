@@ -17,6 +17,7 @@
 use super::Heap;
 use super::classes::PAGE;
 use super::page::Page;
+use std::sync::atomic::{AtomicU32, Ordering::*};
 
 pub const REGION: usize = 2 << 20;
 pub const PAGES: usize = REGION / PAGE;
@@ -50,9 +51,15 @@ const _: () = assert!(PINNED == OFF_COUNTS + 16 && PINNED + PAGES / 8 <= PAGE);
 pub const C_FREE: usize = 0;
 pub const C_SMALL: usize = 1;
 pub const C_LARGE: usize = 2;
-/// 1 while the region's pages have been returned to the system
-/// (`Heap::return_surplus`) and none was claimed since.
+/// Where the region's free pages are (`Heap::return_surplus`): [`RESIDENT`] from
+/// the first claim on, else on their way to the system or there.
 pub const C_RETURNED: usize = 3;
+const RESIDENT: u32 = 0;
+const RETURNED: u32 = 1;
+/// Handed over (`gc::give_back`), not touched yet: a claim takes the region back.
+const HANDED: u32 = 2;
+/// The system takes the pages at this moment: a claim goes to the next region.
+const LEAVING: u32 = 3;
 const _: () = assert!(OFF_COUNTS + 16 <= PAGE);
 const _: () = assert!(OFF_COUNTS + 12 <= PAGE && OFF_HEAD == OFF_KIND + PAGES);
 const _: () = assert!(SURVIVOR + 64 == FREE && FREE + 64 == FINALIZE);
@@ -240,15 +247,43 @@ impl Region {
     fn returnable(self) -> (usize, usize) {
         (self.0 + PAGE, REGION - PAGE)
     }
+    fn returned(&self) -> &AtomicU32 {
+        unsafe { AtomicU32::from_ptr(self.count(C_RETURNED)) }
+    }
+    /// May a page of this region be claimed now? A region that is only handed
+    /// over stays with the heap.
+    #[inline]
+    fn claimable(self) -> bool {
+        self.returned().load(Relaxed) < HANDED || self.take_back()
+    }
+    #[cold]
+    fn take_back(self) -> bool {
+        self.returned()
+            .compare_exchange(HANDED, RESIDENT, Acquire, Relaxed)
+            .is_ok()
+    }
+    /// `gc::give_back`, on any thread: the free pages of a region that was
+    /// handed over go to the system, unless the heap took it back.
+    pub fn give_pages(self) {
+        let state = self.returned();
+        if state
+            .compare_exchange(HANDED, LEAVING, Acquire, Relaxed)
+            .is_ok()
+        {
+            let (a, len) = self.returnable();
+            unsafe { super::os::discard(a, len) };
+            state.store(RETURNED, Release);
+        }
+    }
     /// A page of this region was claimed: it no longer counts as returned.
     #[inline]
     unsafe fn claimed(self) {
         unsafe {
-            if super::os::REUSE_HOOK && *self.count(C_RETURNED) != 0 {
+            if super::os::REUSE_HOOK && self.returned().load(Acquire) != RESIDENT {
                 let (a, len) = self.returnable();
                 super::os::reuse(a, len);
             }
-            *self.count(C_RETURNED) = 0;
+            self.returned().store(RESIDENT, Relaxed);
         }
     }
 }
@@ -260,6 +295,7 @@ impl Region {
 pub fn map(n: usize) -> usize {
     super::heap().map_calls += 1;
     crate::gc::trigger_watermark::retire_trigger_watermark(); // the mapped bytes moved
+    crate::gc::give_back::before_growth(n);
     let base = crate::arena::map_paged(n);
     assert!(
         base != 0,
@@ -378,7 +414,7 @@ impl Heap {
         while i < self.regions.len() {
             let s = self.regions[i];
             let r = Region(s.base);
-            if s.n == 1 && r.free() > 0 {
+            if s.n == 1 && r.free() > 0 && r.claimable() {
                 let from = if hint > s.base {
                     Region::page_index(hint)
                 } else {
@@ -532,7 +568,7 @@ impl Heap {
         for i in self.regions.partition_point(|s| s.base + REGION <= start)..self.regions.len() {
             let s = self.regions[i];
             let r = Region(s.base);
-            if s.n != 1 || r.free() < n {
+            if s.n != 1 || r.free() < n || !r.claimable() {
                 continue;
             }
             let from = if start > r.0 {
@@ -622,14 +658,11 @@ impl Heap {
             }
             let r = Region(s.base);
             let free = r.free();
-            if free == PAGES - 1 && below >= keep && unsafe { *r.count(C_RETURNED) } == 0 {
-                let (a, len) = r.returnable();
-                let returned = unsafe {
-                    *r.count(C_RETURNED) = 1;
-                    super::os::discard(a, len)
-                };
+            if free == PAGES - 1 && below >= keep && r.returned().load(Relaxed) == RESIDENT {
+                r.returned().store(HANDED, Relaxed);
+                crate::gc::give_back::hand_over(s.base, 0);
                 self.madvise_calls += 1;
-                self.madvise_bytes += returned as u64;
+                self.madvise_bytes += r.returnable().1 as u64;
             }
             below += free;
         }
@@ -673,7 +706,7 @@ impl Heap {
         let regions = self.regions.iter().filter(|s| s.n == 1);
         regions
             .map(|s| Region(s.base))
-            .filter(|r| unsafe { *r.count(C_RETURNED) } == 0)
+            .filter(|r| r.returned().load(Relaxed) == RESIDENT)
             .map(Region::free)
             .sum()
     }

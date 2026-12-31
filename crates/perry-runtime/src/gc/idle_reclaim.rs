@@ -673,6 +673,22 @@ fn park_purge(after: &'static str) {
     }
 }
 
+/// Memory owed to the system where no helper thread runs (`give_back`): a region
+/// at a time, as [`drive_marker`] sweeps. None: nothing is owed here.
+fn pay_give_back(deadline_ms: u64) -> Option<ParkVerdict> {
+    super::give_back::settle();
+    if !super::give_back::owed_here() {
+        return None;
+    }
+    while super::give_back::owed_here()
+        && !crate::event_pump::main_thread_wake_pending()
+        && now_ms() < deadline_ms
+    {
+        super::give_back::portion();
+    }
+    Some(ParkVerdict::Resume)
+}
+
 /// The park-site hook. `budget_ms` is how long the caller was about to park;
 /// the verdict says whether to park at all, and for how much of that budget.
 pub(crate) fn park_hook(budget_ms: u64) -> ParkVerdict {
@@ -681,6 +697,9 @@ pub(crate) fn park_hook(budget_ms: u64) -> ParkVerdict {
     }
     let mut now = now_ms();
     let deadline = now.saturating_add(budget_ms);
+    if let Some(verdict) = pay_give_back(deadline) {
+        return verdict;
+    }
     if !policy::gc_budgeted_cycle_active() && super::cycle_malloc_trim::park_purge_owed() {
         // R-COMPLETION-OWES-PURGE: a full completed outside a park (assists, a
         // safepoint step, a limit drain) left its pages to the allocator's

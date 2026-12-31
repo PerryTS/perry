@@ -175,6 +175,8 @@ pub use pin::{
 // `regex` prefetches its owner-table walks through this too.
 pub(crate) mod prefetch;
 
+pub(crate) mod give_back;
+mod helper;
 mod idle_reclaim;
 #[cfg(test)]
 mod minor_in_cycle;

@@ -26,6 +26,9 @@ const MAX_PAYLOAD: usize = match 1usize.checked_shl(40) {
 const MIN_PAYLOAD: usize = 16 * ALIGN;
 const MAPPED: u64 = 1;
 const UPDATING: u64 = 2;
+/// Retired, but its memory is still owed to the system (`gc::give_back`): no
+/// mapping may take the slot yet.
+const LEAVING: u64 = 4;
 #[repr(C, align(128))]
 struct Descriptor {
     publication: AtomicU64,
@@ -156,7 +159,7 @@ impl Reservation {
         let mut run = 0;
         for slot in 0..self.len / ALIGN {
             let d = self.descriptor(slot);
-            if d.publication.load(SeqCst) & MAPPED != 0 || !Self::holds(d) {
+            if d.publication.load(SeqCst) & (MAPPED | LEAVING) != 0 || !Self::holds(d) {
                 run = 0;
                 continue;
             }
@@ -208,6 +211,25 @@ impl Reservation {
         // this prefix: publication and incarnation must survive reuse.
         unsafe {
             &*((self.descriptors + slot * std::mem::size_of::<Descriptor>()) as *const Descriptor)
+        }
+    }
+    /// No lookup finds the slots of the mapping at `data` any more. Under the
+    /// allocation lock. `bits`: [`LEAVING`] or 0.
+    unsafe fn retire(&self, data: usize, mapped: usize, bits: u64) {
+        let first = self.slot(data).expect("foreign region free");
+        assert!(
+            mapped / ALIGN <= self.len / ALIGN - first,
+            "region free outside reservation"
+        );
+        for index in first..first + mapped / ALIGN {
+            let d = self.descriptor(index);
+            assert_eq!(d.base.load(SeqCst), data);
+            #[cfg(test)]
+            if sabotaged("retire") {
+                continue;
+            }
+            d.remembered.store(0, SeqCst);
+            d.publication.store(serial() | bits, SeqCst);
         }
     }
     fn slot(&self, addr: usize) -> Option<usize> {
@@ -440,9 +462,37 @@ pub(crate) fn map_paged(n: usize) -> usize {
     unsafe { map_with(PAGED_KIND | space_bits(HeapSpace::Paged), 0, n * ALIGN) as usize }
 }
 
-/// Counterpart of [`map_paged`].
+/// Counterpart of [`map_paged`]. No lookup finds the slots any more; their
+/// memory goes back beside the program ([`release_retired`]).
 pub(crate) fn unmap_paged(base: usize, n: usize) {
-    unsafe { unmap_with(base as *mut u8, 0, n * ALIGN) }
+    let r = existing().expect("region reservation missing");
+    {
+        let _guard = r.allocation.lock().unwrap_or_else(|e| e.into_inner());
+        unsafe { r.retire(base, n * ALIGN, LEAVING) };
+    }
+    crate::gc::give_back::hand_over(base, n);
+}
+
+/// The memory of slots [`unmap_paged`] retired goes back to the system, and the
+/// slots are free. Any thread; the caller took them from `gc::give_back`.
+///
+/// `mmap` over a range drops its pages with the address space locked for
+/// writing, and a page fault or a mapping of the program waits for that. So the
+/// pages go first, a region at a time, under the lock that page faults share.
+pub(crate) fn release_retired(base: usize, n: usize) {
+    let r = existing().expect("region reservation missing");
+    #[cfg(unix)]
+    for i in 0..n {
+        unsafe { os::discard(base + i * ALIGN, ALIGN) };
+    }
+    assert!(
+        unsafe { os::decommit(base, n * ALIGN) },
+        "region retirement failed"
+    );
+    let first = r.slot(base).expect("foreign region free");
+    for index in first..first + n {
+        r.descriptor(index).publication.store(serial(), SeqCst);
+    }
 }
 
 #[inline(always)]
@@ -655,7 +705,11 @@ unsafe fn map_with(bits: u64, meta: usize, mapped: usize) -> *mut u8 {
         return std::ptr::null_mut();
     }
     // Fresh slots (wasm) are zeroed and accessible.
-    let (first, fresh) = match r.free_run(count) {
+    let mut found = r.free_run(count);
+    if found.is_none() && crate::gc::give_back::regions_now() {
+        found = r.free_run(count);
+    }
+    let (first, fresh) = match found {
         Some(first) => (first, false),
         None => match r.grow(count) {
             Some(first) => (first, true),
@@ -749,21 +803,7 @@ pub(super) unsafe fn unmap(data: *mut u8, mapped: usize) {
 unsafe fn unmap_with(data: *mut u8, meta: usize, mapped: usize) {
     let r = existing().expect("region reservation missing");
     let _guard = r.allocation.lock().unwrap_or_else(|e| e.into_inner());
-    let first = r.slot(data as usize).expect("foreign region free");
-    assert!(
-        mapped / ALIGN <= r.len / ALIGN - first,
-        "region free outside reservation"
-    );
-    for index in first..first + mapped / ALIGN {
-        let d = r.descriptor(index);
-        assert_eq!(d.base.load(SeqCst), data as usize);
-        #[cfg(test)]
-        if sabotaged("retire") {
-            continue;
-        }
-        d.remembered.store(0, SeqCst);
-        d.publication.store(serial(), SeqCst);
-    }
+    r.retire(data as usize, mapped, 0);
     let base = data.sub(meta);
     assert!(
         os::decommit(base as usize, mapped),
