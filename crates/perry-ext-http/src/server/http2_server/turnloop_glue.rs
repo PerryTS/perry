@@ -51,7 +51,7 @@ pub(crate) fn register_turnloop_server_session(
         close_emitted: false,
         ping_sent: Default::default(),
         settings_sent: Default::default(),
-        timeout_callback: 0,
+        server_timeout: false,
         identity_callback: 0,
         turnloop_conn: 0,
         destroy_error: f64::from_bits(TAG_UNDEFINED),
@@ -188,6 +188,39 @@ pub(crate) fn detach_turnloop_session(session_handle: i64) {
     if let Some(session) = get_handle_mut::<Http2SessionHandle>(session_handle) {
         session.turnloop_conn = 0;
     }
+}
+
+/// A server session failed. Its streams end with the error; the socket has it
+/// next, and `'sessionError'` and the session's `'error'` precede its
+/// `'close'`. A session has one error, also when that was the peer's goodbye.
+pub(crate) fn fail_server_session(session_handle: i64, error: impl FnOnce() -> f64) {
+    let session = get_handle::<Http2SessionHandle>(session_handle);
+    if session.is_none_or(|it| it.destroyed || it.destroy_error.to_bits() != TAG_UNDEFINED) {
+        return;
+    }
+    let error = error();
+    if let Some(session) = get_handle_mut::<Http2SessionHandle>(session_handle) {
+        session.mark_destroyed();
+        session.destroy_error = error;
+    }
+    push_h2_event(Http2PendingEvent::SessionFailed { session_handle });
+}
+
+/// What the socket of a failed session is destroyed with.
+pub(crate) fn error_of_session(session_handle: i64) -> Option<f64> {
+    let error = get_handle::<Http2SessionHandle>(session_handle)?.destroy_error;
+    perry_ffi::JsValue::from_bits(error.to_bits())
+        .is_pointer()
+        .then_some(error)
+}
+
+/// Node's `NghttpError` for what a peer of a server did.
+pub(crate) fn nghttp_error(message: &str, errno: f64) -> f64 {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let error = scope.root_nanbox(server_stream::stream_error(message, "ERR_HTTP2_ERROR"));
+    // SAFETY: the rooted error is a live object.
+    unsafe { perry_ffi::runtime_set(error.get(), b"errno", errno) };
+    error.get()
 }
 
 /// The session's socket failed. `target` is the peer a failed `connect` was
