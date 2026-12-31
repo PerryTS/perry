@@ -420,28 +420,39 @@ pub(crate) fn store_int(
     true
 }
 
+/// A counter that [`narrow`] moved: its i64 slot, and the i32 slot it has now.
+pub(crate) struct Narrowed {
+    wide: IntSlot,
+    slot: String,
+}
+
 /// Hold counter `id` in an i32 slot instead of its i64 slot, for a loop copy
 /// whose proof keeps the counter inside int32. [`widen`] ends it on the normal
 /// exit and before the slow copy. A `return` or a jump to an outer label leaves
 /// the i64 slot stale: the counter must be the loop's own `let`, dead there.
 /// `None` when the local has no i64 slot.
-pub(crate) fn narrow(ctx: &mut FnCtx<'_>, id: u32) -> Option<IntSlot> {
+pub(crate) fn narrow(ctx: &mut FnCtx<'_>, id: u32) -> Option<Narrowed> {
     let low = load_low32(ctx, id)?;
     let ptr = ctx.func.alloca_entry(I32);
     ctx.block().store(I32, &low, &ptr);
-    ctx.i32_counter_slots.insert(id, ptr);
+    ctx.i32_counter_slots.insert(id, ptr.clone());
     ctx.local_slot_reps.insert(id, SlotRep::I32);
-    ctx.i64_local_slots.remove(&id)
+    let wide = ctx.i64_local_slots.remove(&id)?;
+    Some(Narrowed { wide, slot: ptr })
 }
 
 /// Give counter `id` its i64 slot back and store the value of its i32 slot
-/// `narrowed` there.
-pub(crate) fn widen(ctx: &mut FnCtx<'_>, id: u32, wide: &IntSlot, narrowed: &str) {
+/// there. Nothing for a counter that [`narrow`] did not move. A check build ends
+/// the current block here: go on in the one this leaves.
+pub(crate) fn widen(ctx: &mut FnCtx<'_>, id: u32, narrowed: Option<&Narrowed>) {
+    let Some(Narrowed { wide, slot }) = narrowed else {
+        return;
+    };
     ctx.i32_counter_slots.remove(&id);
     ctx.i64_local_slots.insert(id, wide.clone());
     ctx.local_slot_reps.insert(id, SlotRep::I64);
     if !ctx.block().is_terminated() {
-        let value = ctx.block().load(I32, narrowed);
+        let value = ctx.block().load(I32, slot);
         store_int(ctx, id, I32, &value);
     }
 }

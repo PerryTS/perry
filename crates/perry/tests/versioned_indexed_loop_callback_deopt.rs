@@ -138,6 +138,9 @@ fn cold_callback_arms_resume_once_at_the_next_index() {
     std::fs::write(
         &entry,
         r#"
+// Enough for a minor collection: forced evacuation moves objects only in one.
+const CHURN = 100_000;
+
 class Reader {
   entities: number[] = [];
 
@@ -244,7 +247,7 @@ let objectCount: any = {
   valueOf() {
     valueOfCalls++;
     const churn: any[] = [];
-    for (let i = 0; i < 2048; i++) churn.push({ i });
+    for (let i = 0; i < CHURN; i++) churn.push({ i });
     return 5;
   },
 };
@@ -256,7 +259,7 @@ const throwingUpdateReader = makeReader(2);
 let throwingCount: any = {
   valueOf() {
     const churn: any[] = [];
-    for (let i = 0; i < 2048; i++) churn.push({ i });
+    for (let i = 0; i < CHURN; i++) churn.push({ i });
     throw new Error("cold update");
   },
 };
@@ -280,7 +283,7 @@ const throwingValue: any = {};
 Object.defineProperty(throwingValue, "n", {
   get() {
     const churn: any[] = [];
-    for (let i = 0; i < 2048; i++) churn.push({ i });
+    for (let i = 0; i < CHURN; i++) churn.push({ i });
     throw new Error("cold getter");
   },
 });
