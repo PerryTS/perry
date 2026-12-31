@@ -188,54 +188,12 @@ pub extern "C" fn js_child_process_fork(module_ptr: i64, args: f64, options: f64
     cp_install_dispose(cp.get_nanbox_f64());
 
     #[cfg(not(unix))]
-    let extra_streams = {
-        for (key, kind, object) in [
-            (&b"stdout"[..], stdio_kinds[1], &stdout_obj),
-            (b"stderr", stdio_kinds[2], &stderr_obj),
-            (b"stdin", stdio_kinds[0], &stdin_obj),
-        ] {
-            let value = cp_stdio_js_value(kind, object.get_nanbox_f64());
-            cp_set_field(cp.get_nanbox_f64(), key, value);
-        }
-        let mut stdio = crate::array::js_array_alloc(stdio_count as u32);
-        stdio = crate::array::js_array_push_f64(
-            stdio,
-            cp_stdio_js_value(stdio_kinds[0], stdin_obj.get_nanbox_f64()),
-        );
-        stdio = crate::array::js_array_push_f64(
-            stdio,
-            cp_stdio_js_value(stdio_kinds[1], stdout_obj.get_nanbox_f64()),
-        );
-        stdio = crate::array::js_array_push_f64(
-            stdio,
-            cp_stdio_js_value(stdio_kinds[2], stderr_obj.get_nanbox_f64()),
-        );
-        let mut extra_streams = Vec::new();
-        for (fd, kind) in stdio_kinds.iter().copied().enumerate().skip(3) {
-            let stream = if fd != ipc_fd && kind == CpStdio::Pipe {
-                cp_build_readable()
-            } else {
-                TAG_NULL_F64
-            };
-            if fd != ipc_fd && kind == CpStdio::Pipe {
-                extra_streams.push((fd, stream));
-            }
-            stdio = crate::array::js_array_push_f64(
-                stdio,
-                if fd == ipc_fd {
-                    TAG_NULL_F64
-                } else {
-                    cp_stdio_js_value(kind, stream)
-                },
-            );
-        }
-        cp_set_field(
-            cp.get_nanbox_f64(),
-            b"stdio",
-            cp_box_ptr(stdio as *const u8),
-        );
-        extra_streams
-    };
+    reactor::cp_publish_stdio(
+        &cp,
+        &stdio_kinds,
+        [&stdin_obj, &stdout_obj, &stderr_obj],
+        Some(ipc_fd),
+    );
     cp_set_field(cp.get_nanbox_f64(), b"exitCode", TAG_NULL_F64);
     cp_set_field(cp.get_nanbox_f64(), b"signalCode", TAG_NULL_F64);
     cp_set_field(cp.get_nanbox_f64(), b"killed", TAG_FALSE_F64);
@@ -289,21 +247,12 @@ pub extern "C" fn js_child_process_fork(module_ptr: i64, args: f64, options: f64
             &stdio_kinds,
         ),
         #[cfg(not(unix))]
-        Ok(extra_readers) => fork_launch(
+        Ok(_) => fork_launch(
             cp.get_nanbox_f64(),
             ForkStdio {
                 stdout_obj: stdout_obj.get_nanbox_f64(),
                 stderr_obj: stderr_obj.get_nanbox_f64(),
                 stdin_obj: stdin_obj.get_nanbox_f64(),
-                extra_pipes: extra_readers
-                    .into_iter()
-                    .filter_map(|(fd, pipe)| {
-                        extra_streams
-                            .iter()
-                            .find(|(stream_fd, _)| *stream_fd == fd)
-                            .map(|(_, stream)| (fd, *stream, pipe))
-                    })
-                    .collect(),
             },
             command,
             ForkOptions {
@@ -321,6 +270,7 @@ pub extern "C" fn js_child_process_fork(module_ptr: i64, args: f64, options: f64
     if let Err((error, pipes)) = launch {
         // Spawn failure: emit a deferred `error`, leave `connected` false.
         let code = cp_io_error_code(&error);
+        super::cp_throw_refused_launch(code);
         let syscall = format!("spawn {exec_path}");
         let err = cp_make_launch_error(
             &format!("{syscall} {code}"),
@@ -385,14 +335,12 @@ fn current_entry_path() -> Option<String> {
 }
 
 /// The stdio a fork's launch hands the reactor, built before the spawn:
-/// readable/writable stream objects and the extra pipe readers (unix builds
-/// pipe sockets after the spawn from the parent ends instead).
+/// readable/writable stream objects (unix builds pipe sockets after the spawn from the parent ends instead).
 #[cfg(not(unix))]
 struct ForkStdio {
     stdout_obj: f64,
     stderr_obj: f64,
     stdin_obj: f64,
-    extra_pipes: Vec<(usize, f64, std::fs::File)>,
 }
 
 /// A failed launch's error, with the pipe parent ends it made (unix: Node
@@ -527,7 +475,6 @@ fn fork_launch(
         stdout_obj,
         stderr_obj,
         stdin_obj,
-        extra_pipes,
     } = stdio;
     let clear_environment = cp_object_ptr(cp_get_field(opts_val, b"env")).is_some()
         || crate::process::private_environment_snapshot().is_some();
@@ -540,7 +487,14 @@ fn fork_launch(
         clear_environment,
         detached,
     ) {
-        Ok((child, parent_pipe)) => {
+        Ok((mut child, parent_pipe)) => {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let root = |value| scope.root_nanbox_f64(value);
+            let (rooted, signal) = (root(cp), abort_signal.map(root));
+            let [stdout_obj, stderr_obj, stdin_obj] = [stdout_obj, stderr_obj, stdin_obj].map(root);
+            let opts = root(opts_val);
+            let extra = reactor::cp_attach_extra_sockets(&rooted, std::mem::take(&mut child.extra));
+            let cp = rooted.get_nanbox_f64();
             cp_set_field(cp, b"connected", TAG_TRUE_F64);
             let channel = cp_build_object(
                 &[
@@ -555,12 +509,12 @@ fn fork_launch(
             cp_set_field(cp, b"channel", cp_box_ptr(channel as *const u8));
             let handle = reactor::cp_register_windows_live_child(
                 reactor::ChildObjects {
-                    cp,
-                    stdout_obj,
-                    stderr_obj,
-                    stdin_obj,
+                    cp: rooted.get_nanbox_f64(),
+                    stdout_obj: stdout_obj.get_nanbox_f64(),
+                    stderr_obj: stderr_obj.get_nanbox_f64(),
+                    stdin_obj: stdin_obj.get_nanbox_f64(),
                 },
-                extra_pipes,
+                extra.len() as u32,
                 child,
                 parent_pipe.expect("fork requested an IPC pipe"),
                 advanced,
@@ -569,7 +523,12 @@ fn fork_launch(
                     kill_signal,
                 },
             );
-            reactor::cp_install_abort_signal(handle, abort_signal, opts_val);
+            reactor::cp_watch_extra_closes(handle, &rooted, &extra);
+            reactor::cp_install_abort_signal(
+                handle,
+                signal.map(|signal| signal.get_nanbox_f64()),
+                opts.get_nanbox_f64(),
+            );
             Ok(())
         }
         Err(error) => Err((error, ())),
@@ -595,7 +554,6 @@ fn fork_launch(
         stdout_obj,
         stderr_obj,
         stdin_obj,
-        extra_pipes,
     } = stdio;
     match command.spawn() {
         Ok(child) => {
@@ -606,7 +564,6 @@ fn fork_launch(
                     stderr_obj,
                     stdin_obj,
                 },
-                extra_pipes,
                 0,
                 child,
                 None,

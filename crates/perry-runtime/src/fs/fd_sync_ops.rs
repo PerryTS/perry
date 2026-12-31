@@ -321,7 +321,7 @@ pub(crate) fn fstat_stats_value(fd: i32, bigint: bool) -> Result<f64, crate::err
         };
         let file = match file {
             FdEntry::Owned(file) => file,
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             FdEntry::Adopted(file) => file,
             FdEntry::Embedded(cursor) => {
                 return Ok(unsafe { embedded_file_stats(cursor.get_ref().len(), bigint) });

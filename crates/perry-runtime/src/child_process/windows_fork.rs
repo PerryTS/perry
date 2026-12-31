@@ -1,7 +1,8 @@
-//! Windows process creation for `child_process.fork()`.
+//! Windows process creation for `child_process.fork()` and for a child with
+//! descriptors above stderr.
 //!
 //! Rust's `std::process::Command` only populates the three Win32 standard
-//! handles. Node/libuv additionally passes fd 3 (or the selected IPC slot) in
+//! handles. Node/libuv additionally passes the others in
 //! the Microsoft CRT descriptor table at `STARTUPINFO.lpReserved2`. This module
 //! mirrors that ABI so `NODE_CHANNEL_FD` resolves in both Node and Perry child
 //! processes.
@@ -12,14 +13,14 @@ use std::fs::File;
 use std::io;
 use std::mem::{size_of, zeroed};
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle, OwnedHandle, RawHandle};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_IO_PENDING, ERROR_PIPE_CONNECTED,
-    GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
-    SetHandleInformation,
+    CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_INVALID_HANDLE, ERROR_IO_PENDING,
+    ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE, HANDLE_FLAG_INHERIT,
+    INVALID_HANDLE_VALUE, SetHandleInformation,
 };
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::{
@@ -56,6 +57,8 @@ pub(super) struct WindowsForkChild {
     pub(super) stdin: Option<File>,
     pub(super) stdout: Option<File>,
     pub(super) stderr: Option<File>,
+    /// The parent's end of each pipe above stderr, by descriptor.
+    pub(super) extra: Vec<(usize, File)>,
     /// Set when an embedding host claimed the spawn (`agent_state::spawn`):
     /// `process` is then a duplicate of the host's wait handle and the exit
     /// code comes from the host.
@@ -76,35 +79,7 @@ pub(super) fn offer_to_host(
     if !crate::agent_state::active() {
         return Ok(None);
     }
-    let count = stdio.len().max(ipc_fd.map_or(3, |fd| fd + 1)).max(3);
-    let mut child_handles: Vec<Option<OwnedHandle>> =
-        std::iter::repeat_with(|| None).take(count).collect();
-    let mut parents: [Option<File>; 3] = [None, None, None];
-    for (fd, slot) in child_handles.iter_mut().enumerate() {
-        if Some(fd) == ipc_fd {
-            continue;
-        }
-        let kind = stdio.get(fd).copied().unwrap_or(if fd < 3 {
-            CpStdio::Pipe
-        } else {
-            CpStdio::Ignore
-        });
-        if fd >= 3 && kind == CpStdio::Ignore {
-            continue;
-        }
-        let (child, parent) = child_stdio(fd, kind)?;
-        *slot = Some(child);
-        if fd < 3 {
-            parents[fd] = parent;
-        }
-    }
-    let parent_ipc = if let Some(fd) = ipc_fd {
-        let (parent, child) = create_ipc_pair()?;
-        child_handles[fd] = Some(child);
-        Some(parent)
-    } else {
-        None
-    };
+    let mut slots = open_slots(stdio, ipc_fd)?;
     let program = command.get_program().to_string_lossy().into_owned();
     let mut argv = vec![argv0.map_or_else(|| program.clone(), str::to_string)];
     argv.extend(command.get_args().map(|a| a.to_string_lossy().into_owned()));
@@ -124,10 +99,11 @@ pub(super) fn offer_to_host(
     // An in-process child inherits nothing: keep its ends out of every OS
     // process this process starts later (a stray inherited write end would
     // keep the claimed child's pipes open).
-    for handle in child_handles.iter().flatten() {
+    for handle in slots.children.iter().flatten() {
         unsafe { SetHandleInformation(handle.as_raw_handle() as HANDLE, HANDLE_FLAG_INHERIT, 0) };
     }
-    let raw: Vec<isize> = child_handles
+    let raw: Vec<isize> = slots
+        .children
         .iter()
         .map(|h| h.as_ref().map_or(0, |h| h.as_raw_handle() as isize))
         .collect();
@@ -135,7 +111,7 @@ pub(super) fn offer_to_host(
         crate::agent_state::spawn::HostAnswer::Declined => Ok(None),
         crate::agent_state::spawn::HostAnswer::Claimed(hosted) => {
             let process = duplicate_handle(hosted.wait as HANDLE)?;
-            let [stdin, stdout, stderr] = parents;
+            let [stdin, stdout, stderr] = [0, 1, 2].map(|fd| slots.take_parent(fd));
             Ok(Some((
                 WindowsForkChild {
                     process,
@@ -143,9 +119,10 @@ pub(super) fn offer_to_host(
                     stdin,
                     stdout,
                     stderr,
+                    extra: slots.parents,
                     hosted: Some(hosted),
                 },
-                parent_ipc,
+                slots.ipc,
             )))
         }
     }
@@ -162,46 +139,9 @@ pub(super) fn spawn(
     if let Some(claimed) = offer_to_host(command, stdio, ipc_fd, argv0, clear_environment)? {
         return Ok(claimed);
     }
-    let count = stdio.len().max(ipc_fd.map_or(3, |fd| fd + 1)).max(3);
-    if count > u8::MAX as usize {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "Windows child stdio supports at most 255 descriptors",
-        ));
-    }
-
-    let mut child_handles: Vec<Option<OwnedHandle>> =
-        std::iter::repeat_with(|| None).take(count).collect();
-    let mut parent_stdin = None;
-    let mut parent_stdout = None;
-    let mut parent_stderr = None;
-
-    for (fd, slot) in child_handles.iter_mut().enumerate().take(3) {
-        if Some(fd) == ipc_fd {
-            continue;
-        }
-        let kind = stdio.get(fd).copied().unwrap_or(CpStdio::Pipe);
-        let (child, parent) = child_stdio(fd, kind)?;
-        *slot = Some(child);
-        match fd {
-            0 => parent_stdin = parent,
-            1 => parent_stdout = parent,
-            2 => parent_stderr = parent,
-            _ => unreachable!(),
-        }
-    }
-
-    let parent_ipc = if let Some(fd) = ipc_fd {
-        let (parent, child) = create_ipc_pair()?;
-        child_handles[fd] = Some(child);
-        Some(parent)
-    } else {
-        None
-    };
-
-    // Descriptors above stderr are otherwise ignored today. Keep their CRT
-    // slots invalid, matching libuv's UV_IGNORE representation.
-    let mut crt = crt_descriptor_table(&child_handles);
+    let mut slots = open_slots(stdio, ipc_fd)?;
+    let child_handles = &slots.children;
+    let mut crt = crt_descriptor_table(child_handles);
     let inherited: Vec<HANDLE> = child_handles
         .iter()
         .filter_map(|handle| handle.as_ref().map(|h| h.as_raw_handle() as HANDLE))
@@ -224,8 +164,10 @@ pub(super) fn spawn(
     startup.lpAttributeList = attributes.as_mut_ptr();
 
     let mut command_line = command_line_with_argv0(command, argv0)?;
-    let application = argv0
-        .map(|_| resolve_application(command))
+    // `fork` names the running executable or a path; the rest is looked up as
+    // libuv does.
+    let application = (argv0.is_some() || ipc_fd.is_none())
+        .then(|| resolve_application(command))
         .transpose()?
         .map(|path| wide_nul(path.as_os_str()))
         .transpose()?;
@@ -266,30 +208,91 @@ pub(super) fn spawn(
         CloseHandle(info.hThread);
     }
     let process = unsafe { OwnedHandle::from_raw_handle(info.hProcess as RawHandle) };
+    let [stdin, stdout, stderr] = [0, 1, 2].map(|fd| slots.take_parent(fd));
     Ok((
         WindowsForkChild {
             process,
             pid: info.dwProcessId,
-            stdin: parent_stdin,
-            stdout: parent_stdout,
-            stderr: parent_stderr,
+            stdin,
+            stdout,
+            stderr,
+            extra: slots.parents,
             hosted: None,
         },
-        parent_ipc,
+        slots.ipc,
     ))
 }
 
-fn child_stdio(fd: usize, kind: CpStdio) -> io::Result<(OwnedHandle, Option<File>)> {
-    match kind {
-        CpStdio::Pipe => create_stdio_pipe(fd == 0),
-        CpStdio::Inherit => duplicate_std_handle(fd)
-            .or_else(|_| open_nul(fd == 0))
-            .map(|handle| (handle, None)),
-        CpStdio::Fd(source) => duplicate_fd(source)
-            .or_else(|_| open_nul(fd == 0))
-            .map(|handle| (handle, None)),
-        CpStdio::Ignore => open_nul(fd == 0).map(|handle| (handle, None)),
+/// Both ends of a child's descriptors.
+struct Slots {
+    /// The child's end by number; `None` is a descriptor that is not open.
+    children: Vec<Option<OwnedHandle>>,
+    /// The parent's end of each pipe.
+    parents: Vec<(usize, File)>,
+    ipc: Option<IpcStream>,
+}
+
+impl Slots {
+    fn take_parent(&mut self, fd: usize) -> Option<File> {
+        let at = self.parents.iter().position(|(slot, _)| *slot == fd)?;
+        Some(self.parents.remove(at).1)
     }
+}
+
+fn open_slots(stdio: &[CpStdio], ipc_fd: Option<usize>) -> io::Result<Slots> {
+    let count = stdio.len().max(ipc_fd.map_or(3, |fd| fd + 1)).max(3);
+    if count > u8::MAX as usize {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Windows child stdio supports at most 255 descriptors",
+        ));
+    }
+    let mut slots = Slots {
+        children: Vec::with_capacity(count),
+        parents: Vec::new(),
+        ipc: None,
+    };
+    for fd in 0..count {
+        if Some(fd) == ipc_fd {
+            let (parent, child) = create_ipc_pair()?;
+            slots.ipc = Some(parent);
+            slots.children.push(Some(child));
+            continue;
+        }
+        let missing = if fd < 3 {
+            CpStdio::Pipe
+        } else {
+            CpStdio::Ignore
+        };
+        let (child, parent) = child_stdio(fd, stdio.get(fd).copied().unwrap_or(missing))?;
+        slots.children.push(child);
+        slots.parents.extend(parent.map(|parent| (fd, parent)));
+    }
+    Ok(slots)
+}
+
+fn child_stdio(fd: usize, kind: CpStdio) -> io::Result<(Option<OwnedHandle>, Option<File>)> {
+    let handle = match kind {
+        CpStdio::Pipe if fd < 3 => {
+            return create_stdio_pipe(fd == 0).map(|(child, parent)| (Some(child), parent));
+        }
+        CpStdio::Pipe => {
+            // Both directions, as a socket pair on unix. The child's end is not
+            // overlapped: `read` and `write` of its CRT must work on it.
+            let (parent, child) = create_pipe_pair(0)?;
+            return Ok((Some(child), Some(File::from(parent))));
+        }
+        CpStdio::Ignore if fd >= 3 => return Ok((None, None)),
+        CpStdio::Inherit if fd >= 3 => duplicate_fd(fd as i32)?,
+        CpStdio::Inherit => duplicate_std_handle(fd).or_else(|_| open_nul(fd == 0))?,
+        // Like libuv, only a missing standard stream is not an error.
+        CpStdio::Fd(source) => match duplicate_fd(source) {
+            Err(_) if fd < 3 && source < 3 => open_nul(fd == 0)?,
+            handle => handle?,
+        },
+        CpStdio::Ignore => open_nul(fd == 0)?,
+    };
+    Ok((Some(handle), None))
 }
 
 fn inheritable_attributes() -> SECURITY_ATTRIBUTES {
@@ -341,13 +344,23 @@ fn duplicate_std_handle(fd: usize) -> io::Result<OwnedHandle> {
     duplicate_handle(handle)
 }
 
+/// The registry has every descriptor of the program: those of `fs.openSync` and
+/// those it was started with.
 fn duplicate_fd(fd: i32) -> io::Result<OwnedHandle> {
-    // A descriptor of `fs.openSync` is an entry of the registry, not of the CRT.
-    if let Some(file) = crate::fs::try_clone_registered_fd(fd) {
-        return duplicate_handle(file.as_raw_handle() as HANDLE);
+    match crate::fs::try_clone_registered_fd(fd) {
+        Some(file) => duplicate_handle(file.as_raw_handle() as HANDLE),
+        None => Err(io::Error::from_raw_os_error(ERROR_INVALID_HANDLE as i32)),
     }
-    let handle = unsafe { libc::get_osfhandle(fd) } as HANDLE;
-    duplicate_handle(handle)
+}
+
+/// Whether every descriptor number in `stdio` can be given to a child.
+pub(super) fn check_sources(stdio: &[CpStdio]) -> io::Result<()> {
+    for kind in stdio {
+        if let CpStdio::Fd(source @ 3..) = *kind {
+            duplicate_fd(source)?;
+        }
+    }
+    Ok(())
 }
 
 fn duplicate_handle(handle: HANDLE) -> io::Result<OwnedHandle> {
@@ -401,10 +414,28 @@ fn open_nul(readable: bool) -> io::Result<OwnedHandle> {
 }
 
 fn create_ipc_pair() -> io::Result<(IpcStream, OwnedHandle)> {
+    let (server, client) = create_pipe_pair(FILE_FLAG_OVERLAPPED)?;
+    // SAFETY: the stream takes the only owner of the handle.
+    let parent = unsafe { IpcStream::from_raw_handle(server.into_raw_handle().cast(), true, true) };
+    Ok((parent, client))
+}
+
+/// The two ends of a connected pipe that carries bytes both ways: the parent's,
+/// which is overlapped, and the child's, which is inheritable and opened with
+/// `child_flags`.
+fn create_pipe_pair(child_flags: u32) -> io::Result<(OwnedHandle, OwnedHandle)> {
     let id = NEXT_PIPE_ID.fetch_add(1, Ordering::Relaxed);
     let name = format!(r"\\.\pipe\perry-ipc-{}-{id}", std::process::id());
     let wide_name = wide_nul(OsStr::new(&name))?;
-    let server = unsafe {
+    let owned = |handle: HANDLE| {
+        if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+            Err(io::Error::last_os_error())
+        } else {
+            // SAFETY: the call that made the handle gave its only owner to us.
+            Ok(unsafe { OwnedHandle::from_raw_handle(handle as RawHandle) })
+        }
+    };
+    let server = owned(unsafe {
         CreateNamedPipeW(
             wide_name.as_ptr(),
             PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
@@ -415,72 +446,38 @@ fn create_ipc_pair() -> io::Result<(IpcStream, OwnedHandle)> {
             0,
             std::ptr::null(),
         )
-    };
-    if server == INVALID_HANDLE_VALUE {
-        return Err(io::Error::last_os_error());
-    }
-
+    })?;
     let attributes = inheritable_attributes();
-    let client = unsafe {
+    let client = owned(unsafe {
         CreateFileW(
             wide_name.as_ptr(),
             GENERIC_READ | GENERIC_WRITE,
             0,
             &attributes,
             OPEN_EXISTING,
-            FILE_FLAG_OVERLAPPED,
+            child_flags,
             std::ptr::null_mut(),
         )
-    };
-    if client == INVALID_HANDLE_VALUE {
-        unsafe {
-            CloseHandle(server);
-        }
-        return Err(io::Error::last_os_error());
-    }
-    let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
-    if event.is_null() {
-        unsafe {
-            CloseHandle(server);
-            CloseHandle(client);
-        }
-        return Err(io::Error::last_os_error());
-    }
+    })?;
+    let event = owned(unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) })?;
     let mut overlapped = OVERLAPPED {
-        hEvent: event,
+        hEvent: event.as_raw_handle() as HANDLE,
         ..Default::default()
     };
-    let connected = unsafe { ConnectNamedPipe(server, &mut overlapped) };
-    let connect_error = if connected != 0 {
-        None
-    } else {
+    let pipe = server.as_raw_handle() as HANDLE;
+    if unsafe { ConnectNamedPipe(pipe, &mut overlapped) } == 0 {
         match unsafe { GetLastError() } {
-            ERROR_PIPE_CONNECTED => None,
+            ERROR_PIPE_CONNECTED => {}
             ERROR_IO_PENDING => {
                 let mut transferred = 0u32;
-                if unsafe { GetOverlappedResult(server, &overlapped, &mut transferred, 1) } != 0 {
-                    None
-                } else {
-                    Some(io::Error::last_os_error())
+                if unsafe { GetOverlappedResult(pipe, &overlapped, &mut transferred, 1) } == 0 {
+                    return Err(io::Error::last_os_error());
                 }
             }
-            _ => Some(io::Error::last_os_error()),
+            code => return Err(io::Error::from_raw_os_error(code as i32)),
         }
-    };
-    unsafe {
-        CloseHandle(event);
     }
-    if let Some(error) = connect_error {
-        unsafe {
-            CloseHandle(server);
-            CloseHandle(client);
-        }
-        return Err(error);
-    }
-
-    let parent = unsafe { IpcStream::from_raw_handle(server, true, true) };
-    let child = unsafe { OwnedHandle::from_raw_handle(client as RawHandle) };
-    Ok((parent, child))
+    Ok((server, client))
 }
 
 fn raw_handle(handle: &Option<OwnedHandle>) -> HANDLE {
@@ -505,6 +502,24 @@ fn crt_descriptor_table(handles: &[Option<OwnedHandle>]) -> Vec<u8> {
         table[start..start + handle_size].copy_from_slice(&raw.to_ne_bytes());
     }
     table
+}
+
+/// The open descriptors of a table as [`crt_descriptor_table`] writes it.
+pub(crate) fn crt_descriptors(table: &[u8]) -> Vec<(i32, RawHandle)> {
+    let Some((count, rest)) = table.split_first_chunk() else {
+        return Vec::new();
+    };
+    let count = u32::from_ne_bytes(*count) as usize;
+    let Some((flags, handles)) = rest.split_at_checked(count) else {
+        return Vec::new();
+    };
+    flags
+        .iter()
+        .zip(handles.as_chunks::<{ size_of::<HANDLE>() }>().0)
+        .enumerate()
+        .filter(|(_, (flags, _))| **flags & FOPEN != 0)
+        .map(|(fd, (_, raw))| (fd as i32, isize::from_ne_bytes(*raw) as RawHandle))
+        .collect()
 }
 
 fn crt_flags(handle: HANDLE) -> u8 {
@@ -605,6 +620,14 @@ fn command_line_with_argv0(command: &Command, argv0: Option<&str>) -> io::Result
 
 fn resolve_application(command: &Command) -> io::Result<std::path::PathBuf> {
     let program = std::path::Path::new(command.get_program());
+    // `CreateProcessW` would hand a batch file to cmd.exe, which reads the
+    // arguments as commands. Node refuses one without `shell`.
+    if program
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("bat") || ext.eq_ignore_ascii_case("cmd"))
+    {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
     let parent_cwd = crate::agent_state::cwd()?;
     let cwd = command
         .get_current_dir()
@@ -776,6 +799,38 @@ mod tests {
         );
         assert_eq!(command.get_program(), "node");
         assert!(command_line_with_argv0(&command, Some("bad\0name")).is_err());
+    }
+
+    #[test]
+    fn a_child_reads_the_descriptors_of_the_table_its_parent_wrote() {
+        use CpStdio::{Ignore, Inherit, Pipe};
+        let slots = open_slots(&[Ignore, Ignore, Ignore, Pipe, Ignore, Pipe], None).unwrap();
+        let read = crt_descriptors(&crt_descriptor_table(&slots.children));
+        let made: Vec<_> = (0..)
+            .zip(&slots.children)
+            .filter_map(|(fd, child)| Some((fd, child.as_ref()?.as_raw_handle())))
+            .collect();
+        assert_eq!(read, made);
+        assert_eq!(
+            read.iter().map(|(fd, _)| *fd).collect::<Vec<_>>(),
+            [0, 1, 2, 3, 5]
+        );
+        assert!(crt_descriptors(&[]).is_empty());
+        assert!(crt_descriptors(&[9, 0, 0, 0, 1]).is_empty());
+
+        for closed in [Inherit, CpStdio::Fd(987_654)] {
+            let error = open_slots(&[Ignore, Ignore, Ignore, closed], None)
+                .err()
+                .unwrap();
+            assert_eq!(crate::io_error::io_error_code(&error), "EBADF");
+        }
+        assert!(check_sources(&[CpStdio::Fd(987_654)]).is_err());
+    }
+
+    #[test]
+    fn a_batch_file_is_refused_without_a_shell() {
+        let error = resolve_application(&Command::new("run.CMD")).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     }
 
     #[test]

@@ -81,11 +81,18 @@ fn cp_sync_result(run: &sync_run::CpRun, cmd: &str, mode: &CpOutput) -> Result<f
     if run.success() {
         return Ok(stdout_box.get_nanbox_f64());
     }
+    let output = cp_output_array(
+        stdout_box.get_nanbox_f64(),
+        stderr_box.get_nanbox_f64(),
+        &run.extra,
+        mode,
+    )?;
     Err(CpSyncThrow::Error(cp_sync_error(
         run,
         cmd,
         stdout_box.get_nanbox_f64(),
         stderr_box.get_nanbox_f64(),
+        output,
     )))
 }
 
@@ -169,7 +176,7 @@ fn spawn_sync(
     } else {
         let stdout_box = f64::from_bits(result.get(slot::STDOUT).bits());
         let stderr_box = f64::from_bits(result.get(slot::STDERR).bits());
-        cp_output_array(stdout_box, stderr_box)
+        cp_output_array(stdout_box, stderr_box, &run.extra, &mode)?
     };
     set(slot::OUTPUT, output);
     let status = match run.code {

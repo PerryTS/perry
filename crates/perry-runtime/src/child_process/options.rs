@@ -283,14 +283,6 @@ pub(crate) fn cp_read_stdio(opts_val: f64, fds: usize) -> Vec<CpStdio> {
     out
 }
 
-#[cfg(not(unix))]
-pub(crate) fn cp_stdio_js_value(kind: CpStdio, pipe_obj: f64) -> f64 {
-    match kind {
-        CpStdio::Pipe => pipe_obj,
-        CpStdio::Ignore | CpStdio::Inherit | CpStdio::Fd(_) => TAG_NULL_F64,
-    }
-}
-
 /// The parent end of a child's stdio pipe slot.
 #[cfg(unix)]
 pub(crate) type CpParentPipe = std::os::fd::OwnedFd;

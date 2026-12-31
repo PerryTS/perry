@@ -167,7 +167,9 @@ pub(crate) fn cp_io_error_code(e: &std::io::Error) -> &'static str {
 pub(crate) fn cp_errno_number(_code: &str) -> f64 {
     #[cfg(unix)]
     return crate::util_syserr::system_error_code_for_name(_code).map_or(0.0, |n| n as f64);
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    return crate::util_syserr::uv_windows_errno(_code).map_or(0.0, |n| n as f64);
+    #[cfg(not(any(unix, windows)))]
     return 0.0;
 }
 
@@ -270,6 +272,23 @@ pub(crate) fn cp_make_launch_error(
     err.get_nanbox_f64()
 }
 
+/// Node's `ChildProcess.spawn` throws a failure that is not about the program:
+/// a descriptor of `stdio` that is not open, a batch file without a shell.
+pub(crate) fn cp_throw_refused_launch(code: &str) {
+    if !matches!(code, "EBADF" | "EINVAL") {
+        return;
+    }
+    let error = cp_make_error(
+        &format!("spawn {code}"),
+        &[
+            ("errno", CpErrField::Value(cp_errno_number(code))),
+            ("code", CpErrField::Str(code)),
+            ("syscall", CpErrField::Str("spawn")),
+        ],
+    );
+    crate::exception::throw_open(error)
+}
+
 fn cp_make_range_error(message: &str, extra: &[(&str, CpErrField)]) -> f64 {
     cp_make_error_with_class(
         crate::error::CLASS_ID_RANGE_ERROR,
@@ -314,19 +333,35 @@ pub(crate) fn cp_abort_error(signal: f64, cmd: Option<&str>) -> f64 {
     obj.with_const_ptr(cp_box_ptr)
 }
 
-/// `[null, stdout, stderr]` — the Node `output` array shared by spawnSync and
-/// the execSync throw error.
-pub(crate) fn cp_output_array(stdout: f64, stderr: f64) -> f64 {
-    // The array allocates and may collect: both outputs are rooted across it
-    // and pushed from the roots (three slots fit, so the pushes do not grow).
+/// `[null, stdout, stderr, ...]` — the Node `output` array shared by spawnSync
+/// and the execSync throw error. `extra` is what was read from slots 3 and up.
+pub(crate) fn cp_output_array(
+    stdout: f64,
+    stderr: f64,
+    extra: &[Option<Vec<u8>>],
+    mode: &CpOutput,
+) -> Result<f64, StringTooLong> {
+    // The outputs and the array allocate and may collect: every output is
+    // rooted across them and pushed from its root (the slots fit, so the
+    // pushes do not grow).
     let scope = crate::gc::RuntimeHandleScope::new();
-    let stdout = scope.root_nanbox_f64(stdout);
-    let stderr = scope.root_nanbox_f64(stderr);
-    let mut arr = crate::array::js_array_alloc(3);
-    arr = crate::array::js_array_push_f64(arr, TAG_NULL_F64);
-    arr = crate::array::js_array_push_f64(arr, stdout.get_nanbox_f64());
-    arr = crate::array::js_array_push_f64(arr, stderr.get_nanbox_f64());
-    cp_box_ptr(arr as *const u8)
+    let mut slots = vec![
+        scope.root_nanbox_f64(TAG_NULL_F64),
+        scope.root_nanbox_f64(stdout),
+        scope.root_nanbox_f64(stderr),
+    ];
+    for bytes in extra {
+        let value = match bytes {
+            Some(bytes) => cp_try_box_output(bytes, mode)?,
+            None => TAG_NULL_F64,
+        };
+        slots.push(scope.root_nanbox_f64(value));
+    }
+    let mut arr = crate::array::js_array_alloc(slots.len() as u32);
+    for slot in &slots {
+        arr = crate::array::js_array_push_f64(arr, slot.get_nanbox_f64());
+    }
+    Ok(cp_box_ptr(arr as *const u8))
 }
 
 /// The callback error of an exec/execFile child that ran and failed, with
@@ -372,11 +407,10 @@ pub(crate) fn cp_exec_callback_error(run: &CpRun, killed: bool, exceeded: &str, 
 
 /// The error Node throws from a failed execSync/execFileSync — carries
 /// `status`/`signal`/`pid`/`output`/`stdout`/`stderr`/`cmd`. #1938.
-pub(crate) fn cp_sync_error(run: &CpRun, cmd: &str, stdout: f64, stderr: f64) -> f64 {
+pub(crate) fn cp_sync_error(run: &CpRun, cmd: &str, stdout: f64, stderr: f64, output: f64) -> f64 {
     use CpErrField::{Str, Value};
-    // The output array and the error allocate and may collect: both outputs
-    // are rooted from entry and the array as it is made; the signal and code
-    // strings are made by the error builder at their stores.
+    // The error allocates and may collect: the outputs are rooted from entry;
+    // the signal and code strings are made by the error builder at their stores.
     let scope = crate::gc::RuntimeHandleScope::new();
     let stdout = scope.root_nanbox_f64(stdout);
     let stderr = scope.root_nanbox_f64(stderr);
@@ -392,10 +426,7 @@ pub(crate) fn cp_sync_error(run: &CpRun, cmd: &str, stdout: f64, stderr: f64) ->
         Some(p) => p as f64,
         None => TAG_NULL_F64,
     };
-    let output = scope.root_nanbox_f64(cp_output_array(
-        stdout.get_nanbox_f64(),
-        stderr.get_nanbox_f64(),
-    ));
+    let output = scope.root_nanbox_f64(output);
     if let Some(run_error) = run.run_error {
         let code = run_error.code();
         let syscall = format!("spawnSync {cmd}");

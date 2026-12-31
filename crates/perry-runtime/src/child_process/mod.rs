@@ -131,8 +131,6 @@ pub(crate) use builder::{cp_build_readable, cp_build_writable};
 // options.rs — command option application (cwd/env/uid/gid/argv0/detached/stdio).
 #[cfg(unix)]
 pub(crate) use options::cp_resolve_program_path;
-#[cfg(not(unix))]
-pub(crate) use options::cp_stdio_js_value;
 pub(crate) use options::{
     CpStdio, cp_apply_argv0, cp_apply_detached, cp_apply_live_stdio, cp_apply_options,
     cp_build_command, cp_read_abort_signal, cp_read_stdio, cp_spawnargs_argv0, cp_stdio_from_fd,
@@ -144,7 +142,7 @@ pub(crate) use output::{
     CpErrField, CpExit, CpOutput, CpSyncThrow, cp_abort_error, cp_box_output, cp_box_run_output,
     cp_decode_status, cp_errno_number, cp_exec_callback_error, cp_exit_code_number,
     cp_file_cmd_display, cp_io_error_code, cp_make_error, cp_make_launch_error, cp_output_array,
-    cp_read_output_mode, cp_sync_error, cp_sync_settle, cp_try_box_output,
+    cp_read_output_mode, cp_sync_error, cp_sync_settle, cp_throw_refused_launch, cp_try_box_output,
 };
 
 // exec.rs — exec / execFile / spawnSync / execSync FFI + promisify wrappers.

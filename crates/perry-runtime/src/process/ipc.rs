@@ -74,6 +74,16 @@ pub(super) fn initialize_unix_ipc(fd_var: Option<String>, serialization_mode: &s
 }
 
 #[cfg(windows)]
+static CHANNEL_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+/// The descriptor this process was given its fork channel on, now closed.
+#[cfg(windows)]
+pub(crate) fn ipc_channel_fd() -> Option<i32> {
+    let fd = CHANNEL_FD.load(std::sync::atomic::Ordering::Acquire);
+    (fd >= 0).then_some(fd)
+}
+
+#[cfg(windows)]
 pub(super) fn initialize_windows_ipc(fd_var: Option<String>, serialization_mode: &str) {
     use windows_sys::Win32::Foundation::{
         DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, INVALID_HANDLE_VALUE,
@@ -106,6 +116,7 @@ pub(super) fn initialize_windows_ipc(fd_var: Option<String>, serialization_mode:
     {
         return;
     }
+    CHANNEL_FD.store(fd, std::sync::atomic::Ordering::Release);
     // The CRT owns the inherited descriptor. Close that entry after duplicating
     // so only the transport's shared handle remains live.
     unsafe {

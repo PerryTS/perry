@@ -1,13 +1,13 @@
-//! Windows child ownership shared by std launches and launches with custom argv0.
-//! Only the latter use CreateProcessW: std cannot select argv[0] independently.
+//! Windows child ownership shared by std launches and those that need
+//! CreateProcessW: std cannot select argv[0] independently, nor pass a
+//! descriptor above stderr.
 use std::fs::File;
 use std::io;
 use std::os::windows::io::{AsRawHandle, OwnedHandle, RawHandle};
 use std::os::windows::process::ExitStatusExt;
 use std::process::{Command, ExitStatus};
-use windows_sys::Win32::System::Threading::{
-    GetExitCodeProcess, INFINITE, TerminateProcess, WaitForSingleObject,
-};
+pub(super) use windows_sys::Win32::System::Threading::TerminateProcess;
+use windows_sys::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
 
 use super::{CpStdio, windows_fork};
 
@@ -16,6 +16,7 @@ pub(crate) struct Child {
     pub(crate) stdin: Option<File>,
     pub(crate) stdout: Option<File>,
     pub(crate) stderr: Option<File>,
+    pub(crate) extra: Vec<(usize, File)>,
 }
 
 enum Process {
@@ -121,17 +122,12 @@ pub(super) fn spawn(
     clear_environment: bool,
     detached: bool,
 ) -> io::Result<Child> {
-    if let Some(argv0) = argv0 {
-        let (child, _) = windows_fork::spawn(
-            command,
-            stdio,
-            None,
-            Some(argv0),
-            clear_environment,
-            detached,
-        )?;
+    if argv0.is_some() || stdio.len() > 3 {
+        let (child, _) =
+            windows_fork::spawn(command, stdio, None, argv0, clear_environment, detached)?;
         Ok(from_fork_child(child))
     } else {
+        windows_fork::check_sources(stdio)?;
         // An embedded agent offers the spawn to its host first (the argv0
         // arm's `windows_fork::spawn` does the same).
         if let Some((claimed, _)) =
@@ -154,6 +150,7 @@ pub(super) fn spawn(
             stdin,
             stdout,
             stderr,
+            extra: Vec::new(),
         })
     }
 }
@@ -165,6 +162,7 @@ fn from_fork_child(child: windows_fork::WindowsForkChild) -> Child {
         stdin,
         stdout,
         stderr,
+        extra,
         hosted,
     } = child;
     let process = match hosted {
@@ -182,5 +180,6 @@ fn from_fork_child(child: windows_fork::WindowsForkChild) -> Child {
         stdin,
         stdout,
         stderr,
+        extra,
     }
 }
