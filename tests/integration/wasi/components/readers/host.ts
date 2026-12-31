@@ -9,7 +9,11 @@ declare function gc(): void;
 function check(ok: boolean, message: string): void { if (!ok) throw new Error(message); }
 const bytes = readFileSync(process.argv[2]);
 const context = new AsyncLocalStorage<object>();
-async function delay(): Promise<void> { await new Promise<void>(resolve => setTimeout(resolve, 1)); }
+// A turn of the event loop runs due timers, then polls the components, then runs the immediates. A slow
+// run finds the timer due before the first poll; the immediate waits for the poll that follows it.
+async function delay(): Promise<void> {
+  await new Promise<void>(resolve => setTimeout(() => setImmediate(resolve), 1));
+}
 async function main(): Promise<void> {
   const first = load(bytes, {});
   const data = first.exports["test:producer/data"];
