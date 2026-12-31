@@ -6,10 +6,9 @@
 //! thread" is the class libuv calls threadpool work: password hashing, image
 //! processing, compression, key derivation, name resolution and an addon's
 //! `napi_queue_async_work`. Perry ran each of those on a *different* mechanism
-//! — tokio's blocking pool for bcrypt and every `perry_ffi::spawn_blocking`
-//! caller, one fresh `std::thread` per N-API async work item, and, for argon2,
-//! the KDFs, the zlib one-shots and `dns.lookup`, no offloading at all: the
-//! work ran inline on the thread that owns the JS heap and only the *callback*
+//! — tokio's blocking pool for every `perry_ffi::spawn_blocking` caller, one
+//! fresh `std::thread` per N-API async work item, and, for the KDFs, the zlib
+//! one-shots and `dns.lookup`, no offloading at all: the work ran inline on the thread that owns the JS heap and only the *callback*
 //! was deferred.
 //!
 //! This module is the one mechanism that replaces all of them:
@@ -284,8 +283,8 @@ pub fn refused_total() -> u64 {
 /// Whether any accepted job is still outstanding anywhere in this process.
 ///
 /// The event loop's keep-alive gate reads this: a program whose `main` has
-/// returned while a bcrypt hash is still on a pool thread must not exit before
-/// the hash's promise settles (the shape #591 fixed for the tokio pool).
+/// returned while a key derivation is still on a pool thread must not exit before
+/// its promise settles (the shape #591 fixed for the tokio pool).
 #[inline]
 pub fn has_pending_jobs() -> bool {
     OUTSTANDING.load(Ordering::Acquire) != 0
@@ -450,7 +449,7 @@ where
     // The job completes into this agent's loop, and only a turn of that loop
     // dispatches it; the event pump turns the loop only through the turnloop
     // hooks. A pool job can be a program's only async source (an ext binding's
-    // `bcrypt.hash`), so the hooks go in before the job is accepted, as
+    // `JsPromise`), so the hooks go in before the job is accepted, as
     // `turnloop_net::install` does before a socket submits. Without them the
     // pump's condvar park never turns the loop and the process waits forever.
     crate::feature_hooks::js_runtime_install_turnloop();

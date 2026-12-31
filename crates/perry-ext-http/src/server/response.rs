@@ -28,7 +28,7 @@ use crate::server::types::{
 /// terminate instead of spinning forever (#4909).
 const DEFAULT_HIGH_WATER_MARK: usize = 16 * 1024;
 /// node's `OutgoingMessage` `writableHighWaterMark` (`getDefaultHighWaterMark()`).
-pub(crate) const WRITABLE_HIGH_WATER_MARK: usize = 65_536;
+pub(crate) const WRITABLE_HIGH_WATER_MARK: usize = perry_ffi::STREAM_HIGH_WATER_MARK;
 
 // ------------------------------------------------------------------
 // #4907 — Node-compatible header / argument validation.

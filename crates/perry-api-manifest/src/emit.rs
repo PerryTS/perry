@@ -749,31 +749,6 @@ mod tests {
         );
     }
 
-    /// #512 acceptance contract: `bcrypt.hash` must declare its first
-    /// param as `string` so a `bcrypt.hash(123, "salt")` call site is
-    /// rejected by `tsc`. Untyped (`...args: any[]`) signatures pass
-    /// such calls silently — that's exactly what #512 carves out.
-    #[test]
-    fn dts_bcrypt_hash_has_real_signature() {
-        let dts = emit_dts("test");
-        let block_start = dts.find("declare module \"bcrypt\"").expect("bcrypt block");
-        let after = &dts[block_start..];
-        let block_end = after.find("\n}\n").expect("block end");
-        let block = &after[..block_end];
-        assert!(
-            block.contains("export function hash(password: string"),
-            "bcrypt.hash should declare password: string\nblock: {}",
-            block
-        );
-        // Defense-in-depth: the loose fallback shape must NOT appear
-        // for hash — that would mean the backfill regressed.
-        assert!(
-            !block.contains("export function hash(...args: any[]): any"),
-            "bcrypt.hash regressed to loose any signature\nblock: {}",
-            block
-        );
-    }
-
     /// Defense-in-depth for #526: every reserved word the emitter
     /// recognizes should round-trip through the alias pattern, so
     /// future manifest additions (e.g. `axios.try`, `axios.new`) don't

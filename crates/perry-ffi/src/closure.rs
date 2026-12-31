@@ -3,7 +3,7 @@
 //! Many wrappers need to call back into TypeScript-side
 //! functions:
 //!
-//! - `db.transaction(fn)` (better-sqlite3) — wrap user code in
+//! - `db.transaction(fn)` (a database) — wrap user code in
 //!   BEGIN/COMMIT;
 //! - `events.on('change', listener)` (events) — invoke listeners
 //!   with an event object;
@@ -31,9 +31,7 @@
 //!
 //! When wrappers need to construct a *new* closure that captures
 //! state (e.g. db.transaction's BEGIN/COMMIT wrapper), they use
-//! [`alloc_closure_with_captures`] + the per-slot setters. See
-//! the better-sqlite3 wrapper's transaction support for a
-//! reference example (added under #466 Phase 5 followup).
+//! [`alloc_closure_with_captures`] + the per-slot setters.
 
 use crate::ClosureHeader;
 

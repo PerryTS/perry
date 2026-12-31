@@ -210,15 +210,15 @@ pub fn is_closure_ptr(ptr: usize) -> bool {
 }
 
 /// [`is_closure_ptr`] for a NaN-boxed value. A `POINTER_TAG` word names a
-/// GC-headed object (honest pointers), so the header type byte decides; raw
-/// untagged words keep the allocator proof.
+/// GC-headed object (honest pointers), so the header type byte decides; no
+/// other word names one.
 #[inline]
 pub fn is_closure_bits(bits: u64) -> bool {
     if let Some(header) = crate::value::addr_class::pointer_value_header(bits) {
         return header.obj_type == crate::gc::GC_TYPE_CLOSURE
             && header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0;
     }
-    bits >> 48 == 0 && is_closure_ptr(bits as usize)
+    false
 }
 
 /// C-ABI predicate: returns 1 when `value_bits` (a NaN-boxed JSValue passed as

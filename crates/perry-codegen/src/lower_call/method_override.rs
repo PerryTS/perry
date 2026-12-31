@@ -195,7 +195,7 @@ fn constructive_truthy(
 /// Publish a native truthiness result for a call site that has already proved
 /// exact method identity (for example Phase 3b's containment route). Unlike
 /// the guarded diamond, no arbitrary fallback arm exists here.
-pub(super) fn publish_constructive_method_truthy(
+pub(crate) fn publish_constructive_method_truthy(
     ctx: &mut FnCtx<'_>,
     direct_fn: &str,
     boxed: &str,

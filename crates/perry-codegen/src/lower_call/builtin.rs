@@ -182,23 +182,6 @@ fn blob_literal_parts_endings(
     Ok((group.reread_emitted(ctx, prepared), native))
 }
 
-pub(super) fn lower_sqlite_database_ctor<'a>(
-    ctx: &mut FnCtx<'_>,
-    args: &'a [Expr],
-    group: &mut RootedGroup<'a>,
-) -> Result<String> {
-    let (filename, options) = adopt_two_leading_args_discard_rest(ctx, args, group)?;
-    let blk = ctx.block();
-    let handle = blk.call(
-        I64,
-        "js_better_sqlite3_open",
-        &[(DOUBLE, &filename), (DOUBLE, &options)],
-    );
-    Ok(crate::expr::nanbox_inline::nanbox_handle_inline(
-        blk, &handle,
-    ))
-}
-
 /// `binding` is the local name in the source, which an import may have given.
 pub(super) fn lower_builtin_new<'a>(
     ctx: &mut FnCtx<'_>,
@@ -209,7 +192,7 @@ pub(super) fn lower_builtin_new<'a>(
 ) -> Result<Option<String>> {
     // Issue #602: ambiguously-named built-in constructors (Client / Pool /
     // Database / Decimal) collide with bindings from
-    // unrelated packages — `import Client from "better-sqlite3"` would
+    // unrelated packages — `import Client from "bun:sqlite"` would
     // otherwise dispatch through pg's Client arm and emit an undefined
     // `js_pg_client_new` reference at link time. None of these names is a
     // Node global, so the arm fires ONLY on positive evidence: a recorded
@@ -225,7 +208,6 @@ pub(super) fn lower_builtin_new<'a>(
         .get(class_name)
         .map(|s| s.as_str());
     let required_sources: Option<&[&str]> = match class_name {
-        "Database" => Some(&["better-sqlite3"]),
         "DatabaseSync" | "Session" | "StatementSync" => Some(&["sqlite", "node:sqlite"]),
         "Transpiler" => Some(&["bun"]),
         _ => None,
@@ -756,9 +738,9 @@ pub(super) fn lower_builtin_new<'a>(
             let result = ctx.block().call(DOUBLE, runtime_fn, &[(DOUBLE, &opts_box)]);
             Ok(Some(result))
         }
-        // bun:sqlite Database — distinct internal name avoids colliding with
-        // better-sqlite3's exported `Database` while preserving full JS values
-        // for Bun's optional filename and flags object.
+        // bun:sqlite Database — the internal name cannot collide with a class
+        // of the program. Full JS values reach the runtime for Bun's optional
+        // filename and flags object.
         "BunSqliteDatabase" => {
             let path_idx = adopt_optional_arg(ctx, args, 0, group)?;
             let options_idx = adopt_optional_arg(ctx, args, 1, group)?;
@@ -780,9 +762,6 @@ pub(super) fn lower_builtin_new<'a>(
             Ok(Some(crate::expr::nanbox_inline::nanbox_handle_inline(
                 blk, &handle,
             )))
-        }
-        "Database" if !perry_hir::bs3_owner() => {
-            lower_sqlite_database_ctor(ctx, args, group).map(Some)
         }
         // node:sqlite DatabaseSync — keep full NaN-boxed values for path and
         // options so the runtime can preserve Node-shaped validation errors.

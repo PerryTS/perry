@@ -234,27 +234,6 @@ pub use sqlite::*;
 #[cfg(feature = "database-sqlite")]
 pub mod bun_sql;
 
-// Unconditional sqlite-handle existence shims — referenced by
-// `perry-jsruntime::bridge` to decide whether a small-handle pointer
-// crossing the native→V8 boundary is a SqliteDbHandle / SqliteStmtHandle
-// (drizzle's BetterSQLiteSession reads `this.client.prepare(...)` from
-// session.js; without a real proxy object the call lands on `null`).
-// Defined here as 0-returning stubs when the `database-sqlite` feature
-// is OFF so the bridge's extern declarations always link. When the
-// feature is ON, `sqlite::js_sqlite_is_*_handle` are the real impls
-// (this stub is `#[cfg(not(...))]`'d out to avoid duplicate symbols).
-// Refs #1022.
-#[cfg(not(feature = "database-sqlite"))]
-#[unsafe(no_mangle)]
-pub extern "C" fn js_sqlite_is_db_handle(_handle: i64) -> i32 {
-    0
-}
-#[cfg(not(feature = "database-sqlite"))]
-#[unsafe(no_mangle)]
-pub extern "C" fn js_sqlite_is_stmt_handle(_handle: i64) -> i32 {
-    0
-}
-
 // === Crypto ===
 #[cfg(feature = "crypto")]
 pub mod crypto;
@@ -269,23 +248,6 @@ pub use crypto::*;
 pub mod webcrypto;
 #[cfg(feature = "crypto")]
 pub use webcrypto::*;
-
-// bcrypt + argon2 split out from the broad `crypto` feature in
-// v0.5.537 so the well-known flip can swap each one out
-// individually. The `crypto` umbrella still pulls them both in
-// (`crypto = [..., "bundled-bcrypt", "bundled-argon2"]`) so legacy
-// `--features crypto` builds keep producing byte-identical archives.
-#[cfg(feature = "bundled-bcrypt")]
-pub mod bcrypt;
-#[cfg(feature = "bundled-bcrypt")]
-pub use bcrypt::*;
-
-#[cfg(feature = "bundled-argon2")]
-pub use perry_ext_argon2::*;
-
-// for the same reason as bcrypt/argon2 — well-known flip
-// independence. The `crypto` umbrella still pulls it in for
-// backwards compat.
 
 #[cfg(feature = "crypto")]
 pub mod crypto_e2e;

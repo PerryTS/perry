@@ -8,17 +8,12 @@
 //! route registration throws and the server can't boot.
 //!
 //! This module makes those sites work: the generated source is parsed with
-//! the compiler's own parser (perry-parser → SWC; no second parser) and run
-//! by a scoped tree-walking interpreter over the SWC AST. The interpreter
-//! covers the pragmatic subset those code generators emit (see `interp.rs` /
-//! `expr.rs`); anything outside the subset throws a diagnostic TypeError
-//! naming the unsupported construct, so real-world gaps surface as clear
-//! errors instead of silent miscomputation. #10661: `generate-function`
-//! (mysql2's row parsers, and others beyond mysql2) emits a **class
-//! expression** as the returned value — `interp::eval_class_expr` supports a
-//! deliberately narrow subset of that (constructor + plain methods, no
-//! `extends`/decorators/getters/setters/fields/private members/computed
-//! keys); see its doc comment for the exact boundary.
+//! the compiler's own parser (`perry_parser::run_time_text`, which also decides
+//! what is a SyntaxError) and run by a scoped tree-walking interpreter over the
+//! SWC AST. What it does not run (generators, async code, tagged templates,
+//! BigInt literals, decorators) throws a diagnostic TypeError that names the
+//! construct, so gaps surface as clear errors instead of silent
+//! miscomputation.
 //!
 //! Bridging is the crux and it is bidirectional:
 //!  * interpreted code calls REAL runtime values (schema refs, format
@@ -49,17 +44,23 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU8, Ordering};
 
+use perry_parser::run_time_text::{
+    LexicalName, TextPlace, has_use_strict, lexical_names, parse_run_time_text,
+};
 use perry_parser::swc_ecma_ast as ast;
 
 mod bridge;
+mod class;
 mod env;
 mod expr;
 pub(crate) mod function_cell;
 mod function_owner;
 mod interp;
-pub(crate) use interp::construct_derived_default;
+mod iterate;
+mod target;
+pub(crate) use class::construct_derived;
+pub(crate) use interp::function_text;
 #[cfg(test)]
 mod interp_ns_tests;
 #[cfg(test)]
@@ -82,6 +83,29 @@ pub(crate) struct InterpFn {
     pub node_functions: RefCell<HashMap<usize, Rc<InterpFn>>>,
     /// What a call has to set up before the first statement runs.
     pub prologue: Prologue,
+    pub kind: interp::FnKind,
+    /// What the constructor of a class does besides running its body.
+    pub class: Option<class::ClassParts>,
+    /// The whole text this was parsed from, and where the function lies in it.
+    pub source: Rc<str>,
+    pub range: std::ops::Range<usize>,
+}
+
+impl Default for InterpFn {
+    fn default() -> Self {
+        InterpFn {
+            params: Vec::new(),
+            body: InterpBody::Block(Vec::new()),
+            hoisted_vars: Vec::new(),
+            strict: false,
+            node_functions: Default::default(),
+            prologue: Prologue::default(),
+            kind: Default::default(),
+            class: None,
+            source: "".into(),
+            range: 0..0,
+        }
+    }
 }
 
 /// The part of a call's set-up that the text decides (prepass).
@@ -90,20 +114,37 @@ pub(crate) struct Prologue {
     /// Nested functions count, so an arrow finds the object of its owner.
     /// Not so when a plain parameter has that name and hides the object.
     pub reads_arguments: bool,
-    /// The text may hold a direct `eval`.
-    pub may_eval: bool,
+    pub mentions: interp::Mentions,
     /// When every parameter is a plain name: the names a call binds, each
     /// once, with the parameter that gives its value (`None`: `undefined`).
     /// `None` when a parameter runs code (a pattern or a default).
     pub names: Option<Vec<(String, Option<usize>)>>,
+    /// Otherwise the names the parameters declare.
+    pub pattern_names: Vec<String>,
+    /// The body's own `let`, `const` and `class` names, and which are `const`.
+    pub lexical: Vec<(String, bool)>,
+}
+
+impl Prologue {
+    pub(crate) fn lexical_names(&self) -> impl Iterator<Item = LexicalName<'_>> + Clone {
+        self.lexical.iter().map(|(name, constant)| LexicalName {
+            name,
+            constant: *constant,
+        })
+    }
 }
 
 impl Default for Prologue {
     fn default() -> Self {
         Prologue {
             reads_arguments: true,
-            may_eval: true,
+            mentions: interp::Mentions {
+                eval: true,
+                ..Default::default()
+            },
             names: None,
+            pattern_names: Vec::new(),
+            lexical: Vec::new(),
         }
     }
 }
@@ -136,7 +177,7 @@ thread_local! {
     /// compiles re-`new Function` identical bodies; distinct bodies simply
     /// miss (no slower than before). Bounded so a pathological distinct-source
     /// stream cannot grow it without limit.
-    static SOURCE_FN_CACHE: RefCell<HashMap<String, Rc<InterpFn>>> = RefCell::new(HashMap::new());
+    static SOURCE_FN_CACHE: RefCell<HashMap<Rc<str>, Rc<InterpFn>>> = RefCell::new(HashMap::new());
 
     /// Aggregate byte size of the source strings currently held in
     /// `SOURCE_FN_CACHE`. The entry-count cap alone doesn't bound memory —
@@ -154,32 +195,6 @@ const SOURCE_FN_CACHE_MAX: usize = 4096;
 /// Aggregate byte cap on cached source strings (defense-in-depth alongside the
 /// entry-count cap). Past this, new distinct sources still run — just uncached.
 const SOURCE_FN_CACHE_MAX_BYTES: usize = 32 * 1024 * 1024;
-
-// ── #6693 runtime toggle ────────────────────────────────────────────────────
-// Read once per process, then a relaxed atomic load on the hot path. 0 =
-// unresolved, 1 = on, 2 = off. `PERRY_DYN_FAST_SCOPE=1` enables the lean
-// plain-scope env accessor (the prototype surgical fix).
-static FAST_SCOPE_ON: AtomicU8 = AtomicU8::new(0);
-
-fn env_toggle(slot: &AtomicU8, var: &str) -> bool {
-    match slot.load(Ordering::Relaxed) {
-        1 => true,
-        2 => false,
-        _ => {
-            let on = std::env::var_os(var)
-                .map(|v| v != "0" && !v.is_empty())
-                .unwrap_or(false);
-            slot.store(if on { 1 } else { 2 }, Ordering::Relaxed);
-            on
-        }
-    }
-}
-
-/// Whether the lean plain-scope env accessor is active (default off; enabled by
-/// `PERRY_DYN_FAST_SCOPE=1`). #6693 prototype.
-pub(crate) fn fast_scope_enabled() -> bool {
-    env_toggle(&FAST_SCOPE_ON, "PERRY_DYN_FAST_SCOPE")
-}
 
 /// Cap on interpreter recursion. Each interpreted call consumes native stack
 /// via the recursive tree-walker, so the guard must fire well before the OS
@@ -388,13 +403,6 @@ pub fn dyn_function_from_strings(args: &[String]) -> f64 {
     let fn_id = prepare_function_args(args);
     // Keep the prepared AST alive across environment/closure allocations.
     let prepared = function_owner::pin_function(fn_id).expect("just prepared function");
-    let function_length = prepared
-        .params
-        .iter()
-        .take_while(|pat| !matches!(pat, ast::Pat::Assign(_) | ast::Pat::Rest(_)))
-        .count();
-    // Preserve Function-constructor semantics: each instance owns a private
-    // sloppy-assignment root, while universal globals resolve in this realm.
     let base = roots_len();
     // Root the global BEFORE env_new_root() allocates. A copying minor
     // triggered by that allocation evacuates the global singleton —
@@ -411,27 +419,35 @@ pub fn dyn_function_from_strings(args: &[String]) -> f64 {
     let global_idx = root_push(global);
     let root_env = env::env_new_root();
     let root_idx = root_push(root_env);
-    let closure = interp::alloc_interp_closure(
-        fn_id,
-        root_get(root_idx),
-        None,
-        root_get(global_idx),
-        root_get(global_idx),
-        true,
-        true,
-    );
+    let ctx = realm_ctx(global_idx, global_idx, fn_id, (true, true));
+    let closure = interp::alloc_interp_closure(fn_id, root_get(root_idx), None, &ctx);
     let closure_idx = root_push(closure);
-    let closure_ptr = crate::value::js_nanbox_get_pointer(root_get(closure_idx))
-        as *mut crate::closure::ClosureHeader;
-    if !closure_ptr.is_null() {
-        crate::object::set_bound_native_closure_name(closure_ptr, "anonymous");
-        let closure_ptr = crate::value::js_nanbox_get_pointer(root_get(closure_idx))
-            as *mut crate::closure::ClosureHeader;
-        crate::object::set_builtin_closure_length(closure_ptr as usize, function_length as u32);
-    }
+    interp::name_closure(closure_idx, "anonymous", prepared.length());
     let closure = root_get(closure_idx);
     roots_truncate(base);
     closure
+}
+
+/// The context a closure that belongs to no running frame is made in.
+fn realm_ctx(
+    global_idx: usize,
+    intrinsics_idx: usize,
+    owner_fn: f64,
+    (strings_allowed, wasm_allowed): (bool, bool),
+) -> interp::Ctx {
+    interp::Ctx {
+        this_idx: global_idx,
+        ret_idx: global_idx,
+        global_idx,
+        intrinsics_idx,
+        variable_env_idx: global_idx,
+        strict: false,
+        strings_allowed,
+        wasm_allowed,
+        owner_fn,
+        may_eval: false,
+        makes_closures: false,
+    }
 }
 
 /// Build a persistent script lexical environment over a live global/object
@@ -492,15 +508,9 @@ pub(crate) fn function_from_strings_in_with_codegen(
         .collect::<Vec<_>>();
     let chain = object_environment_chain(root_get(global_idx), &rooted_object_envs);
     let chain_idx = root_push(chain);
-    let closure = interp::alloc_interp_closure(
-        fn_id,
-        root_get(chain_idx),
-        None,
-        root_get(global_idx),
-        root_get(intrinsics_idx),
-        strings_allowed,
-        wasm_allowed,
-    );
+    let policy = (strings_allowed, wasm_allowed);
+    let ctx = realm_ctx(global_idx, intrinsics_idx, fn_id, policy);
+    let closure = interp::alloc_interp_closure(fn_id, root_get(chain_idx), None, &ctx);
     roots_truncate(base);
     closure
 }
@@ -554,7 +564,7 @@ fn eval_script_in_entered(
     let global_idx = root_push(global_this);
     let intrinsics_idx = root_push(intrinsics);
     let env_idx = root_push(lexical_env);
-    let (script_id, script) = register_script(parse_script_statements(source));
+    let (script_id, script) = register_script(source, TextPlace::Global);
     let statements = script_statements(&script);
     let variable_env_idx = root_push(env::variable_environment(root_get(env_idx)));
     let ret_idx = root_push(bridge::undefined());
@@ -569,6 +579,7 @@ fn eval_script_in_entered(
         wasm_allowed,
         owner_fn: script_id,
         may_eval: true,
+        makes_closures: true,
     };
     let _ = interp::exec_script_stmts(&ctx, statements, env_idx);
     let result = root_get(ret_idx);
@@ -576,27 +587,20 @@ fn eval_script_in_entered(
     result
 }
 
-pub(crate) fn eval_direct_in(
-    source: &str,
-    global_this: f64,
-    intrinsics: f64,
-    caller_env: f64,
-    caller_variable_env: f64,
-    strings_allowed: bool,
-    wasm_allowed: bool,
-) -> f64 {
+/// A direct eval of interpreted code.
+fn eval_direct_in(ctx: &interp::Ctx, source: &str, env_idx: usize) -> f64 {
     eval_direct_in_context(
         source,
-        global_this,
-        intrinsics,
+        root_get(ctx.global_idx),
+        root_get(ctx.intrinsics_idx),
         CallerScope {
-            caller_env,
-            caller_variable_env,
-            strings_allowed,
-            wasm_allowed,
-            inherited_strict: false,
+            caller_env: root_get(env_idx),
+            caller_variable_env: root_get(ctx.variable_env_idx),
+            strings_allowed: ctx.strings_allowed,
+            wasm_allowed: ctx.wasm_allowed,
+            inherited_strict: ctx.strict,
         },
-        global_this,
+        root_get(ctx.this_idx),
     )
 }
 
@@ -667,12 +671,14 @@ fn eval_direct_in_entered(
     } else {
         source
     };
-    let (script_id, script) = register_script(parse_script_statements(source));
+    let (script_id, script) = register_script(source, TextPlace::DirectEval);
     // The directive added above is no statement of the source: `eval("")` has
     // no completion value.
     let statements = &script_statements(&script)[usize::from(inherited_strict)..];
     let strict = inherited_strict || script.strict;
-    let lexical_env_idx = root_push(env::env_new(root_get(caller_env_idx)));
+    let mut names = Vec::new();
+    lexical_names(statements, &mut names);
+    let lexical_env_idx = root_push(env::env_new_block(root_get(caller_env_idx), &names));
     let ret_idx = root_push(bridge::undefined());
     let variable_env_idx = if strict {
         lexical_env_idx
@@ -690,6 +696,7 @@ fn eval_direct_in_entered(
         wasm_allowed,
         owner_fn: script_id,
         may_eval: true,
+        makes_closures: true,
     };
     let _ = interp::exec_direct_eval_stmts(&ctx, statements, lexical_env_idx, variable_env_idx);
     let result = root_get(ret_idx);
@@ -704,15 +711,14 @@ fn eval_direct_in_entered(
 /// script's roots are truncated, including by
 /// a throw). A local `Vec` freed on return would let the next script's parse
 /// reuse an address and resolve to this script's function.
-fn register_script(statements: Vec<ast::Stmt>) -> (f64, function_owner::FunctionPin) {
-    let strict = interp::has_use_strict_directive(&statements);
+fn register_script(source: &str, place: TextPlace) -> (f64, function_owner::FunctionPin) {
+    let statements = parse_statements(source, place);
+    let strict = has_use_strict(&statements);
     let id = register_fn(InterpFn {
-        params: Vec::new(),
         body: InterpBody::Block(statements),
-        hoisted_vars: Vec::new(),
         strict,
-        node_functions: RefCell::new(HashMap::new()),
-        prologue: Prologue::default(),
+        source: source.into(),
+        ..Default::default()
     });
     let pin = function_owner::pin_function(id).expect("just registered script");
     (id, pin)
@@ -725,29 +731,13 @@ fn script_statements(script: &InterpFn) -> &[ast::Stmt] {
     }
 }
 
-fn parse_script_statements(source: &str) -> Vec<ast::Stmt> {
+fn parse_statements(source: &str, place: TextPlace) -> Vec<ast::Stmt> {
     crate::snap_funnel!(Parse);
-    let mut cache = perry_diagnostics_cache();
-    let parsed =
-        perry_parser::parse_typescript_with_cache(source, "perry-vm-script.cjs", &mut cache)
-            .unwrap_or_else(|e| {
-                bridge::throw_syntax_error(&format!("invalid node:vm script source: {e}"))
-            });
-    parsed
-        .module
-        .body
-        .into_iter()
-        .map(|item| match item {
-            ast::ModuleItem::Stmt(stmt) => stmt,
-            ast::ModuleItem::ModuleDecl(_) => {
-                bridge::throw_syntax_error("module syntax is not valid in a vm.Script")
-            }
-        })
-        .collect()
+    parse_run_time_text(source, place).unwrap_or_else(|error| bridge::throw_syntax_error(&error))
 }
 
 pub(crate) fn validate_script_source(source: &str) -> f64 {
-    let _ = parse_script_statements(source);
+    let _ = parse_statements(source, TextPlace::Global);
     bridge::undefined()
 }
 
@@ -778,15 +768,17 @@ fn prepare_function_args(args: &[String]) -> f64 {
     // V8's exact assembly shape: the wrapper turns the body into a function
     // expression so top-level `return` (which every ajv/fjs/fmw body uses)
     // parses, and the parameter text is validated by the same parse.
-    let source = format!("(function anonymous({params}\n) {{\n{body}\n}})");
+    let head = format!("(function anonymous({params}\n) ");
+    let source = format!("{head}{{\n{body}\n}})");
     // Parse cache: an identical assembled source reuses the already-prepared
     // `InterpFn` (same native AST, same stable AST-node addresses that
     // the nested-function cache keys on) — skipping SWC parse + subset scan +
     // hoist prepass. A cache hit still builds a fresh root env + closure below.
-    match SOURCE_FN_CACHE.with(|c| c.borrow().get(&source).cloned()) {
+    match SOURCE_FN_CACHE.with(|c| c.borrow().get(source.as_str()).cloned()) {
         Some(function) => function_cell::new(function),
         None => {
-            let id = prepare_source(&source);
+            let source: Rc<str> = source.into();
+            let id = prepare_source(&source, head.len());
             SOURCE_FN_CACHE.with(|c| {
                 let mut c = c.borrow_mut();
                 let bytes = SOURCE_FN_CACHE_BYTES.with(|b| b.get());
@@ -802,68 +794,56 @@ fn prepare_function_args(args: &[String]) -> f64 {
     }
 }
 
-/// Parse an assembled `(function anonymous(…){…})` source, reject
-/// out-of-subset constructs eagerly, run the hoist prepass, and register the
-/// resulting `InterpFn`. Returns its collecting cell. Throws SyntaxError on a
-/// parse failure and TypeError on an unsupported construct — the same
-/// diagnostics as before the parse cache existed; only a cache MISS runs this.
-fn prepare_source(source: &str) -> f64 {
-    // `.cjs` pins script (sloppy, non-module) parsing: generated bodies rely
-    // on sloppy semantics (find-my-way assigns the undeclared `value`), and
-    // module auto-detection must not kick in on `import(`-looking substrings.
-    let mut cache = perry_diagnostics_cache();
-    crate::snap_funnel!(Parse);
-    let parsed =
-        match perry_parser::parse_typescript_with_cache(source, "perry-dyn-fn.cjs", &mut cache) {
-            Ok(p) => p,
-            Err(e) => bridge::throw_syntax_error(&format!(
-                "invalid or unsupported source in runtime `new Function` body: {e}"
-            )),
-        };
-    let func = match extract_wrapper_fn(parsed.module) {
-        Some(f) => f,
-        None => bridge::throw_syntax_error(
-            "runtime `new Function` source did not parse to a single function",
-        ),
+/// Parse an assembled `(function anonymous(…){…})` source whose body starts at
+/// `body_start`, reject out-of-subset constructs eagerly, run the hoist
+/// prepass, and register the resulting `InterpFn`. Returns its collecting
+/// cell. Throws SyntaxError on a parse failure and TypeError on an unsupported
+/// construct; only a cache MISS runs this.
+fn prepare_source(source: &Rc<str>, body_start: usize) -> f64 {
+    let function = wrapper_function(parse_statements(source, TextPlace::Global));
+    // Each argument has to be complete by itself: the braces and parentheses
+    // of the wrapper pair with one another, not with those of an argument.
+    let body = function
+        .as_deref()
+        .and_then(|function| function.body.as_ref());
+    let expected = body_start..source.len() - 1;
+    let (Some(function), true) = (
+        function.as_deref(),
+        body.is_some_and(|body| interp::text_range(body, body) == expected),
+    ) else {
+        bridge::throw_syntax_error("Arg string terminates parameters early")
     };
     // Eager subset scan: reject statically-known-unsupported constructs at
     // construction time (like a SyntaxError would surface in Node), so
     // feature-probing callers take their fallback immediately instead of
     // failing on first invocation.
-    interp::scan_function_supported(&func);
-    let interp_fn = interp::build_interp_fn(
-        perry_parser::into_function_parameter_patterns(func.this_param, func.params).collect(),
-        InterpBody::Block(func.body.map(|b| b.stmts).unwrap_or_default()),
-        false,
-    );
-    register_fn(interp_fn)
+    interp::scan_function_supported(function);
+    let mut prepared = interp::build_interp_fn(interp::InterpFnParts {
+        params: perry_parser::function_parameter_patterns(function)
+            .map(std::borrow::Cow::into_owned)
+            .collect(),
+        body: InterpBody::Block(body.map(|b| b.stmts.clone()).unwrap_or_default()),
+        inherited_strict: false,
+        kind: interp::FnKind::Function,
+        class: None,
+        // Without the parentheses around the function.
+        range: 1..source.len() - 1,
+    });
+    prepared.source = source.clone();
+    register_fn(prepared)
 }
 
-fn perry_diagnostics_cache() -> perry_diagnostics::SourceCache {
-    perry_diagnostics::SourceCache::new()
-}
-
-/// Unwrap `(function anonymous(…) {…})` from the parsed module.
-fn extract_wrapper_fn(module: ast::Module) -> Option<ast::Function> {
-    let mut body = module.body;
-    if body.len() != 1 {
+/// Unwrap `(function anonymous(…) {…})` from the parsed text.
+fn wrapper_function(mut stmts: Vec<ast::Stmt>) -> Option<Box<ast::Function>> {
+    let (Some(ast::Stmt::Expr(stmt)), true) = (stmts.pop(), stmts.is_empty()) else {
         return None;
-    }
-    let stmt = match body.pop()? {
-        ast::ModuleItem::Stmt(s) => s,
-        ast::ModuleItem::ModuleDecl(_) => return None,
     };
-    let expr_stmt = match stmt {
-        ast::Stmt::Expr(e) => e,
-        _ => return None,
-    };
-    let mut expr = *expr_stmt.expr;
-    loop {
-        match expr {
-            ast::Expr::Paren(p) => expr = *p.expr,
-            ast::Expr::Fn(fn_expr) => return Some(*fn_expr.function),
-            _ => return None,
-        }
+    match *stmt.expr {
+        ast::Expr::Paren(paren) => match *paren.expr {
+            ast::Expr::Fn(function) => Some(function.function),
+            _ => None,
+        },
+        _ => None,
     }
 }
 

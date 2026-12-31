@@ -54,8 +54,8 @@ pub(crate) use descriptor_helpers::{
     desc_has_field, desc_read_field, describe_value_for_type_error,
     descriptor_compatible_with_current, descriptor_object_from_view,
     enforce_define_property_invariants, nonconfigurable_redefine_allowed,
-    normalize_descriptor_operand, registered_buffer_index_own_property_present,
-    throw_object_type_error, throw_object_type_error_with_suffix, value_is_object_like,
+    registered_buffer_index_own_property_present, throw_object_type_error,
+    throw_object_type_error_with_suffix, value_is_object_like,
 };
 // The rooted-decode tests prove the fast path itself runs.
 #[cfg(test)]
@@ -71,8 +71,8 @@ pub(crate) use prototype::native_export_prototype_value;
 pub(crate) use keys_array::{
     ensure_key_in_keys_array, ensure_key_in_keys_array_for_value,
     ensure_key_in_keys_array_with_entry, install_builtin_accessor,
-    install_builtin_accessor_with_attrs, install_builtin_getter, install_own_accessor,
-    install_own_builtin_accessor, own_key_present, own_key_present_via_index, own_property_present,
+    install_builtin_accessor_with_attrs, install_builtin_getter, install_own_builtin_accessor,
+    own_key_present, own_key_present_via_index, own_property_present,
     own_property_present_via_index,
 };
 

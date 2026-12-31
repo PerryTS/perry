@@ -34,7 +34,7 @@ pub(super) fn admit_inputs(
             ctx.local_slot_reps.get(id),
             Some(crate::expr::SlotRep::I32 | crate::expr::SlotRep::U32)
         ) || ctx.numeric_accumulator_f64_slots.contains_key(id);
-        if !native_number && (ctx.wpfacts_off || !ctx.wpfacts.number_inputs.contains(id)) {
+        if !native_number && !number_fact(ctx, *id) {
             branch_guard(ctx, &number, slow);
         } else if !native_number {
             crate::verify_facts::consumed(
@@ -82,7 +82,7 @@ fn proof_only(
             ctx.local_slot_reps.get(id),
             Some(SlotRep::I32 | SlotRep::U32)
         ) || ctx.numeric_accumulator_f64_slots.contains_key(id)
-            || ctx.wpfacts.number_inputs.contains(id)
+            || number_fact(ctx, *id)
     });
     let fact = |id: u32| p.arrays.get(&id).and_then(|k| owner_fact(ctx, id, *k));
     if !inputs_proven || p.arrays.keys().any(|id| fact(*id).is_none()) {

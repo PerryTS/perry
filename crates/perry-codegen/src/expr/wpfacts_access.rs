@@ -57,7 +57,7 @@ pub(crate) const WPF_RAW_F64: u32 = 4;
 pub(crate) const WPF_MAYBE_ABSENT: u32 = 8;
 
 /// Kind-mask bits (`perry_wpfacts::KindFact::mask`).
-const K_NUM: u16 = 1;
+pub(super) const K_NUM: u16 = 1;
 /// The contract section's one Boolean bit (`KindFact::mask` folds `false`
 /// into it).
 const K_TRUE: u16 = 4;
@@ -191,7 +191,10 @@ fn trace_enabled() -> bool {
 }
 
 /// The receiver facts of `object`, when it is a binding the facts answer for.
-fn receiver(ctx: &FnCtx<'_>, object: &Expr) -> Option<(crate::codegen::FactsRecv, String)> {
+pub(super) fn receiver(
+    ctx: &FnCtx<'_>,
+    object: &Expr,
+) -> Option<(crate::codegen::FactsRecv, String)> {
     if ctx.wpfacts.is_empty() || ctx.wpfacts_off {
         return None;
     }
@@ -235,17 +238,32 @@ fn receiver(ctx: &FnCtx<'_>, object: &Expr) -> Option<(crate::codegen::FactsRecv
             property,
             ..
         } => {
-            if property.starts_with('#') {
-                return None;
-            }
-            let (r, binding) = receiver(ctx, inner)?;
+            let private = property.starts_with('#');
+            let (r, binding) = if private {
+                let p = super::private_facts::prove(ctx, inner, property, Access::Get)?;
+                let class_ids = p.class_ids;
+                (
+                    crate::codegen::FactsRecv {
+                        class_ids,
+                        nullable: false,
+                        checked: false,
+                    },
+                    p.binding,
+                )
+            } else {
+                receiver(ctx, inner)?
+            };
             if r.checked || r.class_ids.is_empty() {
                 return None;
             }
             let mut class_ids: Vec<u32> = Vec::new();
             let mut nullable = false;
             for &cid in &r.class_ids {
-                let f = ctx.wpfacts.field(cid, property)?;
+                let f = if private {
+                    super::private_facts::row(ctx, cid, property)
+                } else {
+                    ctx.wpfacts.field(cid, property)
+                }?;
                 crate::verify_facts::consumed(
                     crate::verify_facts::Fact::HolderClasses,
                     || serde_json::json!({"holder":cid,"key":property,"classes":f.classes,"nullable":f.nullable}),
@@ -327,7 +345,7 @@ pub(crate) fn field_array(
     property: &str,
 ) -> Option<crate::codegen::FactsArrRep> {
     if property.starts_with('#') {
-        return None;
+        return super::private_facts::prove(ctx, object, property, Access::Get)?.array;
     }
     let (r, _) = receiver(ctx, object)?;
     if r.checked {
@@ -696,7 +714,9 @@ pub(crate) fn family_slot(
         return Ok(None);
     };
     let at = |keys: &[(crate::layout_families::FamilyKey, u32)]| {
-        keys.iter().find(|(k, _)| *k == property).map(|(_, s)| *s)
+        keys.iter()
+            .find(|(k, _)| *k == property || k.is_private() && k.spelling() == property)
+            .map(|(_, s)| *s)
     };
     if !facts_chain_is_family_chain(ctx, cid) {
         return Err("the facts' parent chain differs from the family's");
@@ -778,8 +798,7 @@ pub(crate) fn prove(
     access: Access,
 ) -> Option<FieldProof> {
     if property.starts_with('#') {
-        crate::fallback_diag::refuse("private key requires private-element semantics");
-        return None;
+        return super::private_facts::prove(ctx, object, property, access);
     }
     // Inside an element-shape fast clone a tracked read belongs to its loop
     // fact (`element_shape_loop_fact_for_property_get`). The clone's element

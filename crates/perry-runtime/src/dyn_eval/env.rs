@@ -2,7 +2,7 @@
 //!
 //! A scope is a runtime object (null prototype, class_id 0). Its first two
 //! fields are the parent scope and the object-environment bindings
-//! (`undefined` when it has none), under keys that can never collide with a JS
+//! ([`OBJECT_BINDINGS_KEY`]), under keys that can never collide with a JS
 //! identifier; every further field is a variable. Environments therefore live
 //! in the normal GC object graph — an interpreted closure keeps its whole
 //! defining chain alive through one traced capture slot, and moving
@@ -13,19 +13,28 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use perry_parser::run_time_text::LexicalName;
+
+use crate::fast_hash::FastKeyHasher;
+
 use super::{root_get, root_push, root_set, roots_truncate};
 
 /// Parent-scope key. Contains a space, so no declared identifier can ever
 /// shadow or collide with it (interpreted code only reaches environments via
-/// identifier resolution, never via computed access).
-const PARENT_KEY: &str = "perry dyn parent";
+/// identifier resolution, never via computed access). Short, as is
+/// [`OBJECT_BINDINGS_KEY`]: the birth of a scope hashes it.
+const PARENT_KEY: &str = " parent";
 /// The field of [`PARENT_KEY`]: every scope is born with it first.
 const PARENT_FIELD: u32 = 0;
-/// Optional ObjectEnvironmentRecord bindings for this scope. The space keeps
-/// the slot unreachable through interpreted identifiers, like `PARENT_KEY`.
-const OBJECT_BINDINGS_KEY: &str = "perry dyn object bindings";
+/// Optional ObjectEnvironmentRecord bindings for this scope, or `null` when no
+/// assignment changes its names ([`make_immutable`]), or a number: how many of
+/// the names it was born with, the first ones, are `const`. The space keeps the
+/// slot unreachable through interpreted identifiers, like `PARENT_KEY`.
+const OBJECT_BINDINGS_KEY: &str = " object";
 /// The field of [`OBJECT_BINDINGS_KEY`]: every scope is born with it second.
 const OBJECT_BINDINGS_FIELD: u32 = 1;
+/// The position of the first name of a scope.
+const FIRST_NAME: u32 = 2;
 /// Inline fields a scope is born with beyond its first names, for the names
 /// its statements declare later.
 const LATER_NAMES: u32 = 4;
@@ -33,6 +42,16 @@ const LATER_NAMES: u32 = 4;
 /// honor `Symbol.unscopables`, a call they resolve gets the binding object as
 /// `this`, and it is never a variable environment.
 const WITH_MARKER_KEY: &str = "perry dyn with";
+
+/// `new.target` of the running function. No name below can be an identifier
+/// either; [`hidden`] reads them.
+pub(crate) const NEW_TARGET: &str = "new.target";
+/// `this` of a derived constructor: uninitialized until `super()` returns.
+pub(crate) const DERIVED_THIS: &str = "perry dyn this";
+/// The running derived constructor, whose prototype `super()` constructs.
+pub(crate) const DERIVED_CONSTRUCTOR: &str = "perry dyn constructor";
+/// The home object of a method, whose prototype `super.x` reads.
+pub(crate) const HOME: &str = "perry dyn home";
 
 thread_local! {
     /// identifier name → its cached `StringHeader`, so a scope-chain read / write does not
@@ -43,8 +62,8 @@ thread_local! {
     /// never swept/moved — issue #179, the `PARSE_KEY_CACHE` precedent) and reuse
     /// the pointer. Rooted by `scan_env_key_cache_mut` (called from
     /// `scan_dyn_eval_roots_mut`).
-    static ENV_KEY_CACHE: RefCell<HashMap<Box<str>, *const crate::string::StringHeader>> =
-        RefCell::new(HashMap::new());
+    static ENV_KEY_CACHE: RefCell<HashMap<Box<str>, *const crate::string::StringHeader, FastKeyHasher>> =
+        const { RefCell::new(HashMap::with_hasher(FastKeyHasher)) };
 }
 
 /// Upper bound on distinct interned env keys. Real bodies reuse a tiny
@@ -109,31 +128,94 @@ fn env_born(entries: &[(&str, f64)]) -> f64 {
     env
 }
 
-/// Allocate a fresh scope with no parent (a Function instance's root scope —
-/// also the target of sloppy assignments to undeclared names).
+/// Allocate a fresh scope with no parent (a Function instance's root scope).
 pub(crate) fn env_new_root() -> f64 {
     env_new(super::bridge::undefined())
 }
 
 /// Allocate a fresh scope chained to `parent`.
 pub(crate) fn env_new(parent: f64) -> f64 {
-    env_born(&[
-        (PARENT_KEY, parent),
-        (OBJECT_BINDINGS_KEY, super::bridge::undefined()),
-    ])
+    env_new_object(Some(parent), super::bridge::undefined())
 }
 
 /// Allocate the scope of a call: chained to `parent`, with the names every
-/// call of the function binds before its first statement runs.
+/// call of the function binds before its first statement runs, and the
+/// uninitialized names of its body.
 pub(crate) fn env_new_call<'a>(
     parent: f64,
-    names: impl ExactSizeIterator<Item = (&'a str, f64)>,
+    names: impl Iterator<Item = (&'a str, f64)>,
+    lexical: impl Iterator<Item = LexicalName<'a>> + Clone,
 ) -> f64 {
-    let mut entries = Vec::with_capacity(2 + names.len());
+    let entry = |name: LexicalName<'a>| (name.name, f64::from_bits(UNINITIALIZED));
+    let mut entries = Vec::with_capacity(8);
     entries.push((PARENT_KEY, parent));
     entries.push((OBJECT_BINDINGS_KEY, super::bridge::undefined()));
+    entries.extend(lexical.clone().filter(|name| name.constant).map(entry));
+    let constants = entries.len() - FIRST_NAME as usize;
+    if constants != 0 {
+        entries[OBJECT_BINDINGS_FIELD as usize].1 = constants as f64;
+    }
     entries.extend(names);
+    entries.extend(lexical.filter(|name| !name.constant).map(entry));
     env_born(&entries)
+}
+
+/// Allocate the scope of a block, whose own `names` are uninitialized.
+pub(crate) fn env_new_block(parent: f64, names: &[LexicalName<'_>]) -> f64 {
+    env_new_call(parent, std::iter::empty(), names.iter().copied())
+}
+
+/// Allocate the scope of a call whose parameters run code: their `names` are
+/// uninitialized.
+pub(crate) fn env_new_parameters(parent: f64, names: &[String]) -> f64 {
+    let lexical = names.iter().map(|name| LexicalName::from(name.as_str()));
+    env_new_call(parent, std::iter::empty(), lexical)
+}
+
+/// Allocate the scope of the next iteration of a `let` loop: the same `names`
+/// with the values they have now.
+pub(crate) fn env_copy(env: f64, names: &[LexicalName<'_>]) -> f64 {
+    let scope = Scope::of(env);
+    env_new_call(
+        scope.parent().unwrap_or_else(super::bridge::undefined),
+        names.iter().map(|LexicalName { name, .. }| {
+            let value = scope.slot(name).map(|slot| scope.read(slot));
+            (*name, value.unwrap_or_else(super::bridge::undefined))
+        }),
+        std::iter::empty(),
+    )
+}
+
+/// No assignment changes the names of this scope: a class or a function
+/// expression named for itself.
+pub(crate) fn make_immutable(env: f64) {
+    Scope::of(env).write(OBJECT_BINDINGS_FIELD, super::bridge::null());
+}
+
+/// Read one of the hidden names. No object environment is asked for it.
+pub(crate) fn hidden(env: f64, name: &str) -> Option<f64> {
+    let mut cur = env;
+    loop {
+        if let Some(value) = own(cur, name) {
+            return Some(value);
+        }
+        cur = env_parent(cur)?;
+    }
+}
+
+/// The scope that binds the hidden `name`.
+pub(crate) fn hidden_scope(env: f64, name: &str) -> Option<f64> {
+    let mut cur = env;
+    while own(cur, name).is_none() {
+        cur = env_parent(cur)?;
+    }
+    Some(cur)
+}
+
+/// The value `name` has in exactly this scope.
+pub(crate) fn own(env: f64, name: &str) -> Option<f64> {
+    let scope = Scope::of(env);
+    scope.slot(name).map(|slot| scope.read(slot))
 }
 
 /// Allocate an object-environment scope. Identifier reads and writes delegate
@@ -192,7 +274,17 @@ fn object_read_binding(bindings: f64, name: &str) -> f64 {
 
 fn object_write_binding(bindings: f64, name: &str, value: f64, strict: bool) {
     let key = crate::value::js_nanbox_string(key_string(name) as i64);
-    crate::proxy::js_put_value_set(bindings, key, value, bindings, strict as i32);
+    super::bridge::set_index(bindings, key, value, strict);
+}
+
+/// What the field of [`OBJECT_BINDINGS_KEY`] says of the names of a scope.
+enum Names {
+    /// The first ones, as many as this, are `const`.
+    Own { constants: u32 },
+    /// Of a class or a function expression: no assignment changes them.
+    Immutable,
+    /// This object binds names too.
+    Object(f64),
 }
 
 /// One scope as its shape record describes it: names, parent and object
@@ -216,6 +308,20 @@ impl Scope {
     }
 
     fn slot(&self, name: &str) -> Option<u32> {
+        self.position(name)
+            .map(|position| self.storage_slot(position))
+    }
+
+    /// The storage slot of a key position of this scope.
+    fn storage_slot(&self, position: u32) -> u32 {
+        // SAFETY: as in `position`.
+        unsafe { self.keys.storage_slot(position) }
+    }
+
+    fn position(&self, name: &str) -> Option<u32> {
+        if self.keys.count() == FIRST_NAME {
+            return None;
+        }
         // SAFETY: the key list was read from the live shape record in `of`,
         // and nothing allocated since.
         unsafe {
@@ -224,8 +330,18 @@ impl Scope {
                 self.keys.count(),
                 name.as_bytes(),
             )
-            .map(|position| self.keys.storage_slot(position))
         }
+    }
+
+    fn is_constant(&self, position: u32) -> bool {
+        if let Names::Own { constants } = self.names()
+            && position - FIRST_NAME < constants
+        {
+            return true;
+        }
+        // SAFETY: as in `position`.
+        let entry = unsafe { crate::object::key_attrs::keys_entry(self.keys.arr(), position) };
+        entry & CONSTANT != 0
     }
 
     fn read(&self, slot: u32) -> f64 {
@@ -236,17 +352,29 @@ impl Scope {
         f64::from_bits(value.bits())
     }
 
-    fn defined(&self, slot: u32) -> Option<f64> {
-        let value = self.read(slot);
+    fn parent(&self) -> Option<f64> {
+        let value = self.read(PARENT_FIELD);
         (!super::bridge::is_undefined(value)).then_some(value)
     }
 
-    fn parent(&self) -> Option<f64> {
-        self.defined(PARENT_FIELD)
+    fn names(&self) -> Names {
+        let value = self.read(OBJECT_BINDINGS_FIELD);
+        match value.to_bits() {
+            crate::value::TAG_UNDEFINED => Names::Own { constants: 0 },
+            crate::value::TAG_NULL => Names::Immutable,
+            // Every boxed value is a NaN, so a number is the count.
+            _ if !value.is_nan() => Names::Own {
+                constants: value as u32,
+            },
+            _ => Names::Object(value),
+        }
     }
 
     fn object_bindings(&self) -> Option<f64> {
-        self.defined(OBJECT_BINDINGS_FIELD)
+        match self.names() {
+            Names::Object(bindings) => Some(bindings),
+            _ => None,
+        }
     }
 
     fn write(&self, slot: u32, value: f64) {
@@ -328,10 +456,35 @@ pub(crate) fn define(env: f64, name: &str, value: f64) {
 /// The value of a binding in its temporal dead zone; reads and writes throw.
 const UNINITIALIZED: u64 = crate::value::TAG_HOLE;
 
+/// The key attribute of a `const` of the scope that vm scripts share, which
+/// gets its names script by script. Only [`assign`] asks for it: a declaration
+/// writes the field.
+const CONSTANT: u8 = crate::object::key_attrs::ENTRY_NON_WRITABLE;
+
 /// Declare `name` in this scope before its initializer runs (a class name
 /// while its heritage evaluates); [`define`] initializes it.
 pub(crate) fn define_uninitialized(env: f64, name: &str) {
     env_write(env, name, f64::from_bits(UNINITIALIZED));
+}
+
+/// Declare `names` in the scope that vm scripts share.
+pub(crate) fn declare_uninitialized(env_idx: usize, names: &[LexicalName<'_>]) {
+    for &LexicalName { name, constant } in names {
+        if constant && !env_has_own(root_get(env_idx), name) {
+            let key = key_string(name);
+            let no_move = crate::gc::GcSuppressScope::new();
+            // SAFETY: a live scope and key, which nothing moves.
+            unsafe {
+                crate::object::object_ops::ensure_key_in_keys_array_with_entry(
+                    env_object_ptr(root_get(env_idx)),
+                    key,
+                    CONSTANT,
+                );
+            }
+            drop(no_move);
+        }
+        define_uninitialized(root_get(env_idx), name);
+    }
 }
 
 fn throw_if_uninitialized(value: f64, name: &str) {
@@ -378,8 +531,10 @@ pub(crate) fn lookup_with_this(env: f64, name: &str) -> Option<(f64, f64)> {
             }
             cur = root_get(cur_idx);
             roots_truncate(cur_idx);
+            cur = env_parent(cur)?;
+        } else {
+            cur = scope.parent()?;
         }
-        cur = env_parent(cur)?;
     }
 }
 
@@ -434,19 +589,25 @@ pub(crate) fn is_global(env: f64, name: &str, global: f64) -> bool {
     found
 }
 
-/// Assign `name = value`: writes the nearest binding scope, or — sloppy-mode
-/// semantics, which `new Function` bodies get in Node and which find-my-way's
-/// generated matcher relies on (`value = derivedConstraints.version` with
-/// `value` never declared) — creates the binding on the chain's ROOT scope
-/// (the Function instance's private "global").
-pub(crate) fn assign(env: f64, name: &str, value: f64, strict: bool) {
+/// Assign `name = value`: writes the nearest binding scope, or the property of
+/// the global at root index `global_idx`. Without either, strict code throws and sloppy code makes the
+/// property (find-my-way's generated matcher never declares its `value`).
+pub(crate) fn assign(env: f64, name: &str, value: f64, strict: bool, global_idx: usize) {
     let mut cur = env;
     let mut value = value;
     loop {
         let scope = Scope::of(cur);
-        if let Some(slot) = scope.slot(name) {
+        if let Some(position) = scope.position(name) {
+            let slot = scope.storage_slot(position);
             throw_if_uninitialized(scope.read(slot), name);
-            scope.write(slot, value);
+            if scope.is_constant(position) {
+                super::bridge::throw_type_error("Assignment to constant variable.");
+            }
+            if !matches!(scope.names(), Names::Immutable) {
+                scope.write(slot, value);
+            } else if strict {
+                super::bridge::throw_type_error("Assignment to constant variable.");
+            }
             return;
         }
         if let Some(bindings) = scope.object_bindings() {
@@ -466,19 +627,24 @@ pub(crate) fn assign(env: f64, name: &str, value: f64, strict: bool) {
             value = root_get(value_idx);
             roots_truncate(value_idx);
         }
-        let Some(parent) = env_parent(cur) else {
-            if strict {
-                super::bridge::throw_reference_error(&format!("{name} is not defined"));
-            }
-            if let Some(bindings) = env_object_bindings(cur) {
-                object_write_binding(bindings, name, value, strict);
-            } else {
-                env_write(cur, name, value);
-            }
-            return;
-        };
+        let Some(parent) = env_parent(cur) else { break };
         cur = parent;
     }
+    let value_idx = root_push(value);
+    // The root of a script's chain is the object environment of its global.
+    let holder_idx = root_push(env_object_bindings(cur).unwrap_or_else(|| root_get(global_idx)));
+    if matches!(name, "undefined" | "NaN" | "Infinity") {
+        if strict {
+            super::bridge::throw_type_error(&format!(
+                "Cannot assign to read only property '{name}' of object '#<Object>'"
+            ));
+        }
+    } else if strict && !super::bridge::global_has_property(root_get(holder_idx), name) {
+        super::bridge::throw_reference_error(&format!("{name} is not defined"));
+    } else {
+        object_write_binding(root_get(holder_idx), name, root_get(value_idx), strict);
+    }
+    roots_truncate(value_idx);
 }
 
 #[cfg(test)]
@@ -488,6 +654,7 @@ mod tests {
     #[test]
     fn private_scope_slots_keep_undefined_shadowing_overflow_and_assignment() {
         let roots = root_push(super::super::bridge::undefined());
+        let global = root_push(crate::object::js_get_global_this());
         let outer = root_push(env_new_root());
         define(root_get(outer), "shadow", 42.0);
         define(root_get(outer), "counter", 1.0);
@@ -502,8 +669,8 @@ mod tests {
         );
         assert_eq!(lookup(root_get(inner), "local63"), Some(63.0));
         assert_eq!(lookup(root_get(inner), "local64"), None);
-        assign(root_get(inner), "counter", 2.0, false);
-        assign(root_get(inner), "local63", 99.0, false);
+        assign(root_get(inner), "counter", 2.0, false, global);
+        assign(root_get(inner), "local63", 99.0, false, global);
         assert_eq!(lookup(root_get(outer), "counter"), Some(2.0));
         assert_eq!(lookup(root_get(inner), "local63"), Some(99.0));
         assert!(is_bound(root_get(inner), "shadow"));

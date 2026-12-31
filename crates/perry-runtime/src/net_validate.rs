@@ -236,15 +236,7 @@ pub extern "C" fn js_net_validate_create_server_options(value: f64) {
 }
 
 fn pointer_addr(value: f64) -> Option<usize> {
-    let bits = value.to_bits();
-    let jv = JSValue::from_bits(bits);
-    if jv.is_pointer() {
-        Some(jv.as_pointer::<u8>() as usize)
-    } else if (bits >> 48) == 0 {
-        Some(bits as usize)
-    } else {
-        None
-    }
+    Some(crate::value::addr_class::object_ref_addr(value)).filter(|&addr| addr != 0)
 }
 
 unsafe fn array_from_value(value: f64) -> *const crate::array::ArrayHeader {

@@ -12,7 +12,7 @@ use crate::types::{DOUBLE, I32, I64};
 
 use super::{
     FnCtx, lower_array_literal, lower_expr, lower_math_operand, nanbox_pointer_inline,
-    nanbox_string_inline, unbox_to_i64,
+    nanbox_string_inline, unbox_cell_or_zero,
 };
 
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
@@ -306,7 +306,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         Expr::ArrayFlat { array } => {
             let arr_box = lower_expr(ctx, array)?;
             let blk = ctx.block();
-            let arr_handle = unbox_to_i64(blk, &arr_box);
+            let arr_handle = unbox_cell_or_zero(blk, &arr_box);
             let result = blk.call(I64, "js_array_flat", &[(I64, &arr_handle)]);
             Ok(nanbox_pointer_inline(blk, &result))
         }
@@ -317,7 +317,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let arr_box = rooted_values[0].clone();
             let cb_box = rooted_values[1].clone();
             let blk = ctx.block();
-            let arr_handle = unbox_to_i64(blk, &arr_box);
+            let arr_handle = unbox_cell_or_zero(blk, &arr_box);
             // #4091: throw TypeError for a non-callable callback before iterating.
             let cb_handle = blk.call(I64, "js_validate_array_callback", &[(DOUBLE, &cb_box)]);
             let result = blk.call(

@@ -41,5 +41,3 @@ imagePickerPick(5, true, (paths) => {   // at most 5, several allowed
 `paths` holds full file paths that `node:fs` can read, and is empty if the user cancelled. No permission is
 needed on iOS, macOS and Android 13 or later. On Android the images are copied into the cache folder of the
 app; the photo picker there takes at most 10.
-
-To make an image smaller before you send it, use [`sharp`](../stdlib/other.md#sharp-image-processing).

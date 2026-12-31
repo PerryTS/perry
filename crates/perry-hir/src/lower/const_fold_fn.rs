@@ -38,16 +38,20 @@ use eval_body_scan::{
     eval_body_declares_bindings, eval_body_iife_foldable, eval_body_no_var_initializers,
 };
 use param_early_error::fn_ctor_kind_param_early_error;
+use perry_parser::run_time_text::{TextPlace, parse_run_time_text};
+
+/// The message of an error whose cause the parser does not name.
+const INVALID_BODY: &str = "Function constructor: invalid function body";
 
 /// Lower an expression that throws a `SyntaxError` when the enclosing call
 /// site is evaluated — a throwing IIFE in value position. Used when a folded
 /// `new Function(...)` / `Function(...)` body is not syntactically valid JS,
 /// matching Node's runtime `SyntaxError` (Test262 catches it via
-/// `assert.throws`). The message is generic — Test262 only checks the error's
-/// *constructor*, not its text.
+/// `assert.throws`).
 fn synth_function_syntax_error(
     ctx: &mut LoweringContext,
     surface: EvalSurface,
+    message: &str,
     span: swc_common::Span,
 ) -> Result<Expr> {
     if eval_diag_enabled() {
@@ -56,11 +60,8 @@ fn synth_function_syntax_error(
             surface.label()
         );
     }
-    synth_throwing_iife(
-        ctx,
-        "throw new SyntaxError(\"Function constructor: invalid function body\");",
-        span,
-    )
+    let throw = format!("throw new SyntaxError({});", json_string_literal(message));
+    synth_throwing_iife(ctx, &throw, span)
 }
 
 /// Lower an IIFE-in-value-position that executes `throw_stmt` — used both
@@ -258,7 +259,6 @@ pub(crate) fn try_const_fold_function_construct_kind(
         "{} anonymous({params_src}\n) {{\n{body_src}\n}}",
         kind.prefix()
     );
-    let synth = format!("({assembled});\n");
     // A `new Function(...)` / `Function(...)` whose params+body don't form a
     // syntactically valid function is a *runtime* `SyntaxError` in JS — the
     // parse happens inside the constructor call, not at our compile time.
@@ -268,24 +268,21 @@ pub(crate) fn try_const_fold_function_construct_kind(
     // throws `SyntaxError`, exactly as Node does. (A body that parses but
     // can't be *lowered* — an unsupported Perry feature, below — stays a
     // genuine compile-time gap.)
-    let module = match perry_parser::parse_typescript(&synth, "<new Function body>.cjs") {
-        Ok(m) => m,
-        Err(_) => return synth_function_syntax_error(ctx, surface, span).map(Some),
+    // `perry_parser::run_time_text` decides what is an error, as it does for a
+    // text the compiler does not see.
+    let stmts = match parse_run_time_text(&format!("({assembled})"), TextPlace::Global) {
+        Ok(stmts) => stmts,
+        Err(message) => {
+            return synth_function_syntax_error(ctx, surface, &message, span).map(Some);
+        }
     };
 
-    let Some(fn_expr) = extract_fn_expr(&module) else {
-        return synth_function_syntax_error(ctx, surface, span).map(Some);
+    let Some(fn_expr) = extract_fn_expr(&stmts) else {
+        return synth_function_syntax_error(ctx, surface, INVALID_BODY, span).map(Some);
     };
 
-    // Early errors SWC's parser doesn't surface: a `"use strict"` directive
-    // prologue makes duplicate or `eval`/`arguments` parameter names a
-    // SyntaxError, and a private name (`o.#f`) outside any class body is a
-    // SyntaxError regardless of mode (AllPrivateIdentifiersValid).
-    if fn_ctor_kind_param_early_error(fn_expr, kind)
-        || fn_ctor_strict_param_early_error(fn_expr)
-        || fn_body_has_stray_private_name(fn_expr)
-    {
-        return synth_function_syntax_error(ctx, surface, span).map(Some);
+    if fn_ctor_kind_param_early_error(fn_expr, kind) {
+        return synth_function_syntax_error(ctx, surface, INVALID_BODY, span).map(Some);
     }
 
     // CSP capability-probe handling (`PERRY_EVAL_CSP`). A trivial no-op
@@ -370,7 +367,7 @@ pub(crate) fn try_const_fold_function_construct_kind(
                     body_src,
                 );
             }
-            return synth_function_syntax_error(ctx, surface, span).map(Some);
+            return synth_function_syntax_error(ctx, surface, INVALID_BODY, span).map(Some);
         }
     };
 
@@ -402,141 +399,6 @@ pub(crate) fn try_const_fold_function_construct_kind(
         );
     }
     Ok(Some(lowered))
-}
-
-/// A `"use strict"` directive prologue in a dynamic function's body makes
-/// duplicate parameter names and parameters named `eval` / `arguments`
-/// SyntaxErrors — early errors SWC's parser accepts in sloppy mode.
-fn fn_ctor_strict_param_early_error(fn_expr: &ast::FnExpr) -> bool {
-    let Some(body) = &fn_expr.function.body else {
-        return false;
-    };
-    let mut strict = false;
-    for stmt in &body.stmts {
-        let Some(directive) = super::string_directive_stmt_lit(stmt) else {
-            break;
-        };
-        if super::is_raw_use_strict_directive(directive) {
-            strict = true;
-            break;
-        }
-    }
-    if !strict {
-        return false;
-    }
-    let mut seen = std::collections::HashSet::new();
-    for p in &fn_expr.function.params {
-        if let ast::Pat::Ident(b) = &p.pat {
-            let name = b.id.sym.to_string();
-            if name == "eval" || name == "arguments" || !seen.insert(name) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-/// AllPrivateIdentifiersValid: a private name (`o.#f`, `#f in o`) outside
-/// any class body is a SyntaxError. SWC parses it without complaint, so walk
-/// the synthesized body — skipping class expressions/declarations, where
-/// private names are legal — and report any stray use.
-fn fn_body_has_stray_private_name(fn_expr: &ast::FnExpr) -> bool {
-    fn expr_has(e: &ast::Expr) -> bool {
-        match e {
-            ast::Expr::Member(m) => {
-                matches!(m.prop, ast::MemberProp::PrivateName(_)) || expr_has(&m.obj)
-            }
-            ast::Expr::Bin(b) => {
-                matches!(b.left.as_ref(), ast::Expr::PrivateName(_))
-                    || expr_has(&b.left)
-                    || expr_has(&b.right)
-            }
-            ast::Expr::PrivateName(_) => true,
-            ast::Expr::Paren(p) => expr_has(&p.expr),
-            ast::Expr::Unary(u) => expr_has(&u.arg),
-            ast::Expr::Update(u) => expr_has(&u.arg),
-            ast::Expr::Assign(a) => expr_has(&a.right),
-            ast::Expr::Cond(c) => expr_has(&c.test) || expr_has(&c.cons) || expr_has(&c.alt),
-            ast::Expr::Seq(s) => s.exprs.iter().any(|e| expr_has(e)),
-            ast::Expr::Call(c) => {
-                let callee = match &c.callee {
-                    ast::Callee::Expr(e) => expr_has(e),
-                    _ => false,
-                };
-                callee || c.args.iter().any(|a| expr_has(&a.expr))
-            }
-            ast::Expr::New(n) => {
-                expr_has(&n.callee)
-                    || n.args
-                        .as_ref()
-                        .map(|args| args.iter().any(|a| expr_has(&a.expr)))
-                        .unwrap_or(false)
-            }
-            ast::Expr::Array(arr) => arr.elems.iter().flatten().any(|elem| expr_has(&elem.expr)),
-            ast::Expr::Object(obj) => obj.props.iter().any(|p| match p {
-                ast::PropOrSpread::Spread(s) => expr_has(&s.expr),
-                ast::PropOrSpread::Prop(p) => match p.as_ref() {
-                    ast::Prop::KeyValue(kv) => expr_has(&kv.value),
-                    _ => false,
-                },
-            }),
-            ast::Expr::Fn(f) => f
-                .function
-                .body
-                .as_ref()
-                .map(|b| b.stmts.iter().any(stmt_has))
-                .unwrap_or(false),
-            ast::Expr::Arrow(a) => match a.body.as_ref() {
-                ast::ArrowFunctionBody::FunctionBody(b) => b.stmts.iter().any(stmt_has),
-                ast::ArrowFunctionBody::Expr(e) => expr_has(e),
-            },
-            // Private names are legal inside class bodies.
-            ast::Expr::Class(_) => false,
-            _ => false,
-        }
-    }
-    fn stmt_has(s: &ast::Stmt) -> bool {
-        match s {
-            ast::Stmt::Expr(e) => expr_has(&e.expr),
-            ast::Stmt::Return(r) => r.arg.as_deref().map(expr_has).unwrap_or(false),
-            ast::Stmt::Throw(t) => expr_has(&t.arg),
-            ast::Stmt::If(i) => {
-                expr_has(&i.test)
-                    || stmt_has(&i.cons)
-                    || i.alt.as_deref().map(stmt_has).unwrap_or(false)
-            }
-            ast::Stmt::Block(b) => b.stmts.iter().any(stmt_has),
-            ast::Stmt::Decl(ast::Decl::Var(v)) => v
-                .decls
-                .iter()
-                .any(|d| d.init.as_deref().map(expr_has).unwrap_or(false)),
-            ast::Stmt::Decl(ast::Decl::Fn(f)) => f
-                .function
-                .body
-                .as_ref()
-                .map(|b| b.stmts.iter().any(stmt_has))
-                .unwrap_or(false),
-            ast::Stmt::While(w) => expr_has(&w.test) || stmt_has(&w.body),
-            ast::Stmt::Try(t) => {
-                t.block.stmts.iter().any(stmt_has)
-                    || t.handler
-                        .as_ref()
-                        .map(|h| h.body.stmts.iter().any(stmt_has))
-                        .unwrap_or(false)
-                    || t.finalizer
-                        .as_ref()
-                        .map(|f| f.stmts.iter().any(stmt_has))
-                        .unwrap_or(false)
-            }
-            _ => false,
-        }
-    }
-    fn_expr
-        .function
-        .body
-        .as_ref()
-        .map(|b| b.stmts.iter().any(stmt_has))
-        .unwrap_or(false)
 }
 
 /// Resolve one `Function(...)` argument to the string `ToString` would
@@ -595,52 +457,6 @@ fn resolve_fn_ctor_arg(
         }
     }
     None
-}
-
-/// Fold the indirect-eval `globalThis` idiom — `(0, eval)('this')` /
-/// `(0, eval)('globalThis')` (and parenthesized variants) — to
-/// [`Expr::GlobalThisExpr`], the same singleton `Function('return this')()`
-/// folds to (#957/#959). Indirect `eval` runs in global scope, so
-/// `eval('this')` yields the global object.
-///
-/// Conservative: requires the comma-sequence callee whose last element is
-/// the *unshadowed* `eval` builtin, a single non-spread argument, and a
-/// constant body that trims to exactly `this` / `globalThis`. Anything
-/// else returns `None`.
-/// Re-parse a direct-eval body that failed the plain script parse inside an
-/// object-method wrapper so SuperProperty forms parse, and return the method
-/// body statements. Only used when the eval call site provides a super
-/// capability (class member / object method); returns None otherwise so the
-/// caller keeps the parse-failure SyntaxError.
-fn reparse_eval_body_with_super(ctx: &LoweringContext, body_src: &str) -> Option<Vec<ast::Stmt>> {
-    let super_capable = ctx.current_class.is_some()
-        || ctx.in_constructor_class.is_some()
-        || !ctx.object_super_home_stack.is_empty();
-    if !super_capable || !body_src.contains("super") {
-        return None;
-    }
-    let wrapped = format!("({{ __perry_eval_m() {{\n{body_src}\n}} }});");
-    let module = perry_parser::parse_typescript(&wrapped, "<eval body>.cjs").ok()?;
-    let ast::ModuleItem::Stmt(ast::Stmt::Expr(expr_stmt)) = module.body.into_iter().next()? else {
-        return None;
-    };
-    let mut e = *expr_stmt.expr;
-    loop {
-        match e {
-            ast::Expr::Paren(p) => e = *p.expr,
-            ast::Expr::Object(obj) => {
-                let prop = obj.props.into_iter().next()?;
-                let ast::PropOrSpread::Prop(prop) = prop else {
-                    return None;
-                };
-                let ast::Prop::Method(method) = *prop else {
-                    return None;
-                };
-                return Some(method.function.body?.stmts);
-            }
-            _ => return None,
-        }
-    }
 }
 
 /// Match the `(0, eval)('<const>')` indirect-eval shape and return the
@@ -725,32 +541,13 @@ pub(crate) fn try_indirect_eval_general(
     let Some(body_src) = indirect_eval_const_body(ctx, call) else {
         return Ok(None);
     };
-    let body_module = match perry_parser::parse_typescript(&body_src, "<eval body>.cjs") {
-        Ok(m) => m,
-        Err(_) => {
-            return Ok(Some(
-                super::eval_super_scan::throw_eval_syntax_error_public(
-                    "Unexpected end of input",
-                    call.span.lo.0,
-                ),
-            ));
-        }
+    let throws = |message: &str| {
+        super::eval_super_scan::throw_eval_syntax_error_public(message, call.span.lo.0)
     };
-    let mut body_stmts: Vec<ast::Stmt> = Vec::with_capacity(body_module.body.len());
-    for item in body_module.body {
-        match item {
-            ast::ModuleItem::Stmt(s) => body_stmts.push(s),
-            // `import` / `export` is illegal in eval (global) code.
-            _ => {
-                return Ok(Some(
-                    super::eval_super_scan::throw_eval_syntax_error_public(
-                        "Cannot use import/export statements in eval code",
-                        call.span.lo.0,
-                    ),
-                ));
-            }
-        }
-    }
+    let body_stmts = match parse_run_time_text(&body_src, TextPlace::Global) {
+        Ok(stmts) => stmts,
+        Err(message) => return Ok(Some(throws(&message))),
+    };
     if let Some(throw) =
         super::eval_super_scan::check_eval_illegal_abrupt(&body_stmts, call.span.lo.0)
     {
@@ -838,6 +635,16 @@ pub(crate) fn try_indirect_eval_general(
     Ok(None)
 }
 
+/// Fold the indirect-eval `globalThis` idiom — `(0, eval)('this')` /
+/// `(0, eval)('globalThis')` (and parenthesized variants) — to
+/// [`Expr::GlobalThisExpr`], the same singleton `Function('return this')()`
+/// folds to (#957/#959). Indirect `eval` runs in global scope, so
+/// `eval('this')` yields the global object.
+///
+/// Conservative: requires the comma-sequence callee whose last element is
+/// the *unshadowed* `eval` builtin, a single non-spread argument, and a
+/// constant body that trims to exactly `this` / `globalThis`. Anything
+/// else returns `None`.
 pub(crate) fn try_indirect_eval_globalthis(
     ctx: &LoweringContext,
     call: &ast::CallExpr,
@@ -1353,8 +1160,8 @@ pub(crate) fn try_eval_function_member_call_fold(
 /// Pull the `FnExpr` out of a synthesized `(function (...) { ... });`
 /// module (a single expression statement wrapping a parenthesized
 /// function expression).
-fn extract_fn_expr(module: &ast::Module) -> Option<&ast::FnExpr> {
-    let ast::ModuleItem::Stmt(ast::Stmt::Expr(expr_stmt)) = module.body.first()? else {
+fn extract_fn_expr(stmts: &[ast::Stmt]) -> Option<&ast::FnExpr> {
+    let ast::Stmt::Expr(expr_stmt) = stmts.first()? else {
         return None;
     };
     let mut e = expr_stmt.expr.as_ref();
@@ -1522,36 +1329,12 @@ fn try_const_fold_eval(
         return Ok(None);
     };
 
-    // Parse the eval body as sloppy-mode statements (`.cjs` → script, not
-    // module, so `with` is allowed). A parse failure is a runtime SyntaxError.
-    let mut body_stmts: Vec<ast::Stmt>;
-    match perry_parser::parse_typescript(&body_src, "<eval body>.cjs") {
-        Ok(body_module) => {
-            body_stmts = Vec::with_capacity(body_module.body.len());
-            for item in body_module.body {
-                match item {
-                    ast::ModuleItem::Stmt(s) => body_stmts.push(s),
-                    // `import` / `export` inside eval is a SyntaxError.
-                    _ => {
-                        return synth_function_syntax_error(ctx, EvalSurface::Eval, span).map(Some);
-                    }
-                }
-            }
+    let body_stmts = match parse_run_time_text(&body_src, TextPlace::DirectEval) {
+        Ok(stmts) => stmts,
+        Err(message) => {
+            return synth_function_syntax_error(ctx, EvalSurface::Eval, &message, span).map(Some);
         }
-        Err(_) => {
-            // SWC rejects SuperProperty at script top level, but direct eval
-            // inside a class member may legally contain `super.x` (PerformEval
-            // runs the eval code with the member's home object). Re-parse the
-            // body inside an object-method wrapper — which admits super — and
-            // splice the method body out; the super-scan below still rejects
-            // SuperCall. Contexts with no super capability keep the plain
-            // parse-failure SyntaxError.
-            match reparse_eval_body_with_super(ctx, &body_src) {
-                Some(stmts) => body_stmts = stmts,
-                None => return synth_function_syntax_error(ctx, EvalSurface::Eval, span).map(Some),
-            }
-        }
-    }
+    };
 
     // PerformEval early errors: `super()` / `super.x` outside a context that
     // provides them, and private names with no declaring class in scope, are
@@ -1582,7 +1365,7 @@ fn try_const_fold_eval(
     // diagnostics at the eval call. Modern `0o` literals remain valid, and the
     // parser keeps comment/string contents out of the diagnostic stream.
     if eval_strict && strict_eval_has_legacy_numeric_literal(&body_src) {
-        return synth_function_syntax_error(ctx, EvalSurface::Eval, span).map(Some);
+        return synth_function_syntax_error(ctx, EvalSurface::Eval, INVALID_BODY, span).map(Some);
     }
 
     // Annex B.3.3.3: a *sloppy global* direct eval routes the `var`/`function`
@@ -1722,7 +1505,10 @@ fn build_eval_completion_iife(
     ctx.current_strict = outer_strict;
     let closure = match lowered {
         Ok(l) => l,
-        Err(_) => return synth_function_syntax_error(ctx, EvalSurface::Eval, span).map(Some),
+        Err(_) => {
+            return synth_function_syntax_error(ctx, EvalSurface::Eval, INVALID_BODY, span)
+                .map(Some);
+        }
     };
     Ok(Some(Expr::Call {
         byte_end: 0,

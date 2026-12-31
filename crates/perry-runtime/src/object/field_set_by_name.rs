@@ -489,7 +489,7 @@ pub extern "C" fn js_object_set_field_by_name(
                     let name =
                         String::from_utf8_lossy(std::slice::from_raw_parts(name_ptr, name_len))
                             .into_owned();
-                    let receiver = f64::from_bits(obj as u64);
+                    let receiver = crate::value::js_nanbox_pointer(addr as i64);
                     let _ = super::exotic_expando::exotic_set_property(
                         addr, kind, &name, value, receiver,
                     );
@@ -497,9 +497,7 @@ pub extern "C" fn js_object_set_field_by_name(
             }
             return;
         }
-        if let Some(addr) =
-            crate::typedarray_props::typed_array_addr_from_value(f64::from_bits(obj as u64))
-        {
+        if let Some(addr) = crate::typedarray_props::typed_array_addr_from_word(obj as u64) {
             unsafe {
                 crate::typedarray_props::typed_array_set_own_property(
                     addr as *mut crate::typedarray_hook_slots::TypedArrayHeader,
@@ -668,7 +666,7 @@ pub extern "C" fn js_object_set_field_by_name(
         let top16 = bits >> 48;
         if top16 == 0x7FFD || top16 >= 0x7FF8 {
             // NaN-boxed value — extract lower 48 bits as pointer
-            let raw = (bits & 0x0000_FFFF_FFFF_FFFF) as *mut ObjectHeader;
+            let raw = crate::value::addr_class::word_payload_addr(bits) as *mut ObjectHeader;
             if raw.is_null() || top16 == 0x7FFC {
                 return;
             }

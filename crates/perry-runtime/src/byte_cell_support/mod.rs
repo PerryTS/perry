@@ -255,12 +255,7 @@ pub(crate) fn typed_array_has_shared_backing(ptr: *const TypedArrayHeader) -> bo
 
 #[inline]
 pub(crate) fn strip_nanbox(p: u64) -> usize {
-    let top16 = p >> 48;
-    if top16 >= 0x7FF8 {
-        (p & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else {
-        p as usize
-    }
+    crate::value::addr_class::word_payload_addr(p)
 }
 
 #[inline]
@@ -643,11 +638,13 @@ pub(crate) fn to_uint8_clamp(value: f64) -> u8 {
 /// Extract the low 64 bits to write into a `BigInt64`/`BigUint64` slot. The
 /// element-set path hands us an already-`ToBigInt`-coerced, NaN-boxed BigInt
 /// (so reads round-trip the raw bits); internal `load_at`→`store_at` copies do
-/// the same. The value must not be a bare Number: a positive one would truncate through
-/// `as i64`, but a negative one has tag-range top bits and would be read as a pointer.
+/// the same. A bare Number truncates through `as i64`; its bits are never a pointer.
 pub(crate) fn bigint_slot_bits(value: f64) -> u64 {
     let bits = value.to_bits();
-    if (bits >> 48) >= 0x7FF8 {
+    if matches!(
+        bits & crate::value::TAG_MASK,
+        crate::value::BIGINT_TAG | crate::value::POINTER_TAG
+    ) {
         let ptr = (bits & 0x0000_FFFF_FFFF_FFFF) as *const crate::bigint::BigIntHeader;
         let cleaned = crate::bigint::clean_bigint_ptr(ptr);
         if cleaned.is_null() {

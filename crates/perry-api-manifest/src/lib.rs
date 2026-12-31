@@ -164,7 +164,7 @@ pub enum ParamSpec {
 /// TypeScript types (it's a Rust-ABI table); the manifest's job is to
 /// say "this slot is a string vs. a number vs. opaque" with enough
 /// fidelity that the `.d.ts` catches obvious mismatches like
-/// `bcrypt.hash(123, "salt")`.
+/// `zlib.crc32({})`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(tag = "kind", rename_all = "camelCase"))]
@@ -521,8 +521,8 @@ mod tests {
 
     #[test]
     fn module_lacks_member_only_on_covered_modules() {
-        assert!(module_lacks_member("argon2", "derive"));
-        assert!(!module_lacks_member("argon2", "verify"));
+        assert!(module_lacks_member("node-pty", "derive"));
+        assert!(!module_lacks_member("node-pty", "spawn"));
         assert!(!module_lacks_member("no-such-package", "anything"));
     }
 

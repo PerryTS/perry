@@ -169,7 +169,7 @@ pub extern "C" fn js_node_stream_uint8_array_to_buffer(value: f64) -> f64 {
 }
 
 /// #1537: `stream.getDefaultHighWaterMark(objectMode)` returns the current
-/// platform-default highWaterMark — 65536 for byte streams, 16 for
+/// platform-default highWaterMark — `STREAM_HIGH_WATER_MARK` for byte streams, 16 for
 /// objectMode (both settable via `setDefaultHighWaterMark`).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_get_default_hwm(object_mode: f64) -> f64 {

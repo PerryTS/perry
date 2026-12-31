@@ -180,6 +180,17 @@ pub fn const_string_of(expr: &ast::Expr) -> Option<String> {
     }
 }
 
+/// A direct `eval` whose constant text names `super`: its code needs the home
+/// object of the method around it, as an arrow with `super` does.
+pub(crate) fn is_eval_of_super(call: &ast::CallExpr) -> bool {
+    matches!(&call.callee, ast::Callee::Expr(callee)
+        if callee.as_ident().is_some_and(|name| name.sym == "eval"))
+        && call
+            .args
+            .iter()
+            .any(|arg| const_string_of(&arg.expr).is_some_and(|text| text.contains("super")))
+}
+
 /// Truncate a body preview so `--diag` lines stay readable.
 fn preview(body: &str) -> String {
     const MAX: usize = 48;

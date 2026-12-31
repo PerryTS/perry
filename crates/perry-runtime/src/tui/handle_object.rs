@@ -166,10 +166,11 @@ fn state_word(id: i64) -> u64 {
 /// anything else. `raw` is what codegen passes a native: the receiver and every
 /// `NA_PTR` argument arrive already stripped of the NaN-box tag.
 pub(crate) fn tui_handle_parts_raw(raw: i64) -> Option<(TuiKind, i64)> {
-    if raw <= 0 {
+    let addr = raw as usize;
+    // Only a cell the runtime owns has a header.
+    if raw <= 0 || !crate::buffer::header_is_owned(addr) {
         return None;
     }
-    let addr = raw as usize;
     let header = unsafe { crate::value::addr_class::try_read_gc_header(addr)? };
     if crate::gc_type_is_not_object!(header.obj_type) {
         return None;
@@ -205,7 +206,7 @@ pub(crate) fn tui_handle_id(raw: i64, kind: TuiKind) -> Option<i64> {
 /// arrives as a boxed `f64` rather than as a native argument: elements of the
 /// children array, and the value a `run()` component returns.
 pub(crate) fn tui_widget_id_from_bits(bits: u64) -> i64 {
-    let raw = (bits & crate::value::POINTER_MASK) as i64;
+    let raw = crate::value::addr_class::object_ref_addr(f64::from_bits(bits)) as i64;
     tui_handle_id(raw, TuiKind::Widget).unwrap_or(0)
 }
 

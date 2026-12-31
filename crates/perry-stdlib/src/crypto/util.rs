@@ -911,13 +911,6 @@ pub(super) unsafe fn argument_bytes(value: f64) -> Vec<u8> {
     bytes_from_value_bits(value.to_bits()).unwrap_or_else(|| throw_not_bytes(value, "data"))
 }
 
-pub(crate) fn b64u_decode_uint(s: &str) -> Option<RsaBigUint> {
-    let bytes = perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(s.as_bytes())
-        .ok()?;
-    Some(RsaBigUint::from_bytes_be(&bytes))
-}
-
 pub(crate) fn b64u_uint(value: &RsaBigUint) -> String {
     perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(value.to_bytes_be())
 }
@@ -1099,8 +1092,11 @@ impl JwkMember<'_> {
         string_from_jsvalue(self.0.get_nanbox_f64().to_bits()).map(Zeroizing::new)
     }
 
+    /// The number of an RSA member, in any base64 that `Buffer.from()` reads.
     unsafe fn uint(&self) -> Option<RsaBigUint> {
-        b64u_decode_uint(&self.text()?)
+        let text = Zeroizing::new(name_bytes(self.0.get_nanbox_f64())?);
+        let bytes = Zeroizing::new(perry_runtime::buffer::decode_base64(&text));
+        Some(RsaBigUint::from_bytes_be(&bytes))
     }
 
     /// The text of the private `d`: `None` when absent, empty when not a string.
@@ -1110,22 +1106,46 @@ impl JwkMember<'_> {
     }
 }
 
-unsafe fn jwk_rsa_private_to_pem(jwk: &Jwk) -> Option<String> {
+/// The PEM of an RSA JWK, or the message of node's error. With a `d`, the
+/// private part must be whole and belong to `n`, also for a public key.
+unsafe fn jwk_rsa_pem(jwk: &Jwk, private: bool) -> Result<String, &'static str> {
     use rsa::pkcs8::EncodePrivateKey;
-    let [n, e, d, p, q] = jwk.read([b"n", b"e", b"d", b"p", b"q"]);
-    let primes = [&p.uint()?, &q.uint()?];
-    let key = rsa_private_key_from_components(&n.uint()?, &e.uint()?, &d.uint()?, &primes)?;
-    key.to_pkcs8_pem(pkcs8::LineEnding::LF)
-        .ok()
+    let absent =
+        |member: &JwkMember| JSValue::from_bits(member.0.get_nanbox_f64().to_bits()).is_undefined();
+    let number = |member: &JwkMember| member.uint().ok_or(INVALID_RSA_JWK);
+    let [n, e, d, oth] = jwk.read([b"n", b"e", b"d", b"oth"]);
+    let secret = (!absent(&d)).then(|| jwk.read([b"p", b"q", b"dp", b"dq", b"qi"]));
+    let (n, e) = (number(&n)?, number(&e)?);
+    if !absent(&oth) {
+        return Err(INVALID_RSA_JWK);
+    }
+    let Some([p, q, dp, dq, qi]) = secret else {
+        if private {
+            return Err(NO_PRIVATE_MATERIAL);
+        }
+        return jwk_rsa_public_pem(n, e);
+    };
+    let (d, p, q) = (number(&d)?, number(&p)?, number(&q)?);
+    let crt = [number(&dp)?, number(&dq)?, number(&qi)?];
+    if &p * &q != n || crt.iter().chain([&d]).any(|part| part.bits() > n.bits()) {
+        return Err(INVALID_RSA_JWK);
+    }
+    if !private {
+        return jwk_rsa_public_pem(n, e);
+    }
+    rsa_private_key_from_components(&n, &e, &d, &[&p, &q])
+        .and_then(|key| key.to_pkcs8_pem(pkcs8::LineEnding::LF).ok())
         .map(|pem| pem.to_string())
+        .ok_or(INVALID_RSA_JWK)
 }
 
-unsafe fn jwk_rsa_public_to_pem(jwk: &Jwk) -> Option<String> {
-    let [n, e] = jwk.read([b"n", b"e"]);
-    let key = rsa_public_key(n.uint()?, e.uint()?)?;
-    rsa_public_key_to_pem(&key)
+fn jwk_rsa_public_pem(n: RsaBigUint, e: RsaBigUint) -> Result<String, &'static str> {
+    rsa_public_key(n, e)
+        .and_then(|key| rsa_public_key_to_pem(&key))
+        .ok_or(INVALID_RSA_JWK)
 }
 
+const INVALID_RSA_JWK: &str = "Invalid JWK RSA key";
 const NO_PRIVATE_MATERIAL: &str = "JWK does not contain private key material";
 const INVALID_EC_JWK: &str = "Invalid JWK EC key";
 
@@ -1318,16 +1338,13 @@ unsafe fn jwk_pem(jwk: f64, private: bool) -> Option<Zeroizing<String>> {
     if is("EC") {
         return Some(jwk_ec_pem(&jwk, private));
     }
-    let (pem, message) = match (is("RSA"), private) {
-        (true, true) => (jwk_rsa_private_to_pem(&jwk), "Invalid JWK RSA key"),
-        (true, false) => (jwk_rsa_public_to_pem(&jwk), "Invalid JWK RSA key"),
-        _ => {
-            let kty = kty.text()?;
-            throw_invalid_jwk(&format!("{} is not a supported JWK key type", *kty))
-        }
-    };
+    if !is("RSA") {
+        let kty = kty.text()?;
+        throw_invalid_jwk(&format!("{} is not a supported JWK key type", *kty))
+    }
+    let pem = jwk_rsa_pem(&jwk, private);
     Some(Zeroizing::new(
-        pem.unwrap_or_else(|| throw_invalid_jwk(message)),
+        pem.unwrap_or_else(|message| throw_invalid_jwk(message)),
     ))
 }
 

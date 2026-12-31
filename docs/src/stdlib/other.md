@@ -1,7 +1,7 @@
 # Other modules
 
-This page shows modules that have no page of their own: child processes, images, pseudo-terminals
-and file watching.
+This page shows modules that have no page of their own: child processes and
+pseudo-terminals.
 
 ## Child processes
 
@@ -26,21 +26,6 @@ file. They do not exist in Node.js:
 {{#include ../../examples/stdlib/other/snippets.ts:child-process}}
 ```
 
-## Images (`sharp`) {#sharp-image-processing}
-
-Perry has its own version of `sharp`, with the common part of its functions:
-
-```typescript,no-test
-import sharp from "sharp";
-
-await sharp("input.png").resize(300, 200).toFile("output.png");
-const small = await sharp("input.jpg").resize(1600).jpeg({ quality: 80 }).toBuffer();
-```
-
-It has `resize`, `extract`, `extend`, `trim`, `rotate`, `autoOrient`, `flip`, `flop`, `blur`, `sharpen`,
-`grayscale`, `composite`, `metadata`, `jpeg`, `png`, `webp`, `avif`, `toBuffer` and `toFile`.
-**Other functions of `sharp` are missing.**
-
 ## Pseudo-terminals (`node-pty`)
 
 Runs a program that expects a terminal, on macOS, Linux and Windows. The names `@lydell/node-pty` and
@@ -61,24 +46,10 @@ terminal.kill();           // SIGHUP, or the signal that you name
 
 On other systems `spawn` throws an error.
 
-## Watching files (`@parcel/watcher`)
-
-```typescript,no-test
-import watcher from "@parcel/watcher";
-
-const subscription = await watcher.subscribe(process.cwd(), (error, events) => {
-  for (const event of events) console.log(event.type, event.path);
-}, { ignore: ["node_modules"] });
-
-await subscription.unsubscribe();
-```
-
-Renaming a file gives a `delete` and a `create`. If you ask for a `backend` that is not there, the
-usual one of the system is used.
-
 ## Packages from npm
 
 Packages written in JavaScript are compiled as they are, see [npm packages](../packages/porting.md).
+`sharp`, `@parcel/watcher` and others bring [a native addon](../packages/native-addons.md).
 The [folder of comparisons](https://github.com/PerryTS/perry/tree/main/tests/parity/npm) names those
 whose output is compared with Node.js in every nightly test, such as `zod`, `lodash`, `dayjs`,
 `nodemailer`, `ws` and `uuid`.

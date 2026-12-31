@@ -944,7 +944,7 @@ fn default_output_path(args: &CompileArgs) -> PathBuf {
         return super::output_path::c_library_path(args.target.as_deref(), &stem);
     }
     if args.output_type == "cstaticlib" {
-        return super::output_path::c_archive_path(&stem);
+        return super::output_path::c_archive_path(args.target.as_deref(), &stem);
     }
     super::output_path::default_output_path(
         args.output_type == "dylib",
@@ -1705,11 +1705,6 @@ mod tests {
 
     #[test]
     fn binding_policy_switches_are_build_cache_inputs() {
-        for name in [
-            "PERRY_ALLOW_PERRY_FEATURES",
-            "PERRY_REQUIRE_FAITHFUL_BINDINGS",
-        ] {
-            assert!(COMPILE_ENV_VARS.contains(&name), "missing {name}");
-        }
+        assert!(COMPILE_ENV_VARS.contains(&"PERRY_ALLOW_PERRY_FEATURES"));
     }
 }

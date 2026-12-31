@@ -53,13 +53,17 @@ perry compile calc.ts --output-type cdylib      # libcalc.so or libcalc.dylib, a
 perry compile calc.ts --output-type cstaticlib  # libcalc.a, and calc.h
 ```
 
+On Windows the first makes `calc.dll` and `calc.dll.lib`, the import library that a
+program links to call the DLL, and the second `calc.lib`.
+
 `cdylib` makes a shared library and `cstaticlib` a static one. Both hold the same
 code and get the same header. A program that links the static library needs
 nothing else but the C library.
 
 On Linux the shared library has the soname `libcalc.so`. On macOS its install
 name is `@rpath/libcalc.dylib`, so the program that links it says where it is
-with `-Wl,-rpath,<folder>`.
+with `-Wl,-rpath,<folder>`. On Windows the DLL lies beside the program or in a
+folder of `PATH`. It needs Windows 10 or later and no Visual C++ Redistributable.
 
 ## What is exported
 
@@ -405,10 +409,11 @@ compares the two.
   A library with a regular file in it would need the runtime, so the compiler
   stops and names the file. Imports of types only are fine.
 - **An array as a result**, as described above.
-- **Windows.** `--target windows` is refused.
 - WebAssembly and 32-bit systems, which have no native mode.
 
 ## Systems
 
-C libraries are for macOS and Linux on 64-bit ARM and x86. They are tested on
-Linux x86-64 and on macOS with Apple silicon.
+C libraries are for macOS, Linux and Windows on 64-bit ARM and x86. They are
+tested on Linux x86-64, on macOS with Apple silicon and on Windows x86-64. A DLL
+is linked on Windows only; elsewhere `--target windows` makes the static library,
+or with `--no-link` the object file.

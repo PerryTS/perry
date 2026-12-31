@@ -371,14 +371,10 @@ pub extern "C" fn js_array_length(arr: *const ArrayHeader) -> u32 {
     unsafe {
         let bits = arr as u64;
         let top16 = bits >> 48;
-        let raw_ptr = if top16 >= 0x7FF8 {
-            if top16 == 0x7FFC {
-                return 0;
-            }
-            (bits & 0x0000_FFFF_FFFF_FFFF) as *const ArrayHeader
-        } else {
-            arr
-        };
+        if top16 == 0x7FFC {
+            return 0;
+        }
+        let raw_ptr = crate::value::addr_class::word_payload_addr(bits) as *const ArrayHeader;
         if !raw_ptr.is_null() && (raw_ptr as usize) >= crate::gc::GC_HEADER_SIZE + 0x1000 {
             let gc_header =
                 (raw_ptr as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
@@ -597,14 +593,10 @@ pub extern "C" fn js_array_get_f64(arr: *const ArrayHeader, index: u32) -> f64 {
     let raw_ptr = {
         let bits = arr as u64;
         let top16 = bits >> 48;
-        if top16 >= 0x7FF8 {
-            if top16 == 0x7FFC {
-                return f64::NAN;
-            }
-            (bits & 0x0000_FFFF_FFFF_FFFF) as *const ArrayHeader
-        } else {
-            arr
+        if top16 == 0x7FFC {
+            return f64::NAN;
         }
+        crate::value::addr_class::word_payload_addr(bits) as *const ArrayHeader
     };
     unsafe {
         // #11875: the floor is the handle band, not one page. A Proxy held in

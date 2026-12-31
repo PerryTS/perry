@@ -74,22 +74,7 @@ pub extern "C" fn js_console_log_dynamic(value: f64) {
     } else if is_array_hole(value) {
         println!("{}undefined", p);
     } else {
-        // Must be a regular number — but first check for a raw (non-NaN-boxed)
-        // heap pointer. The codegen returns Buffer pointers as
-        // raw `i64` bitcast to `f64` (no POINTER_TAG), so `is_pointer()` is
-        // false yet the bit pattern is a valid buffer address. Detect by
-        // looking up the raw bits in the thread-local BUFFER_REGISTRY.
-        let raw_bits = value.to_bits();
-        if raw_bits > 0x1000
-            && (raw_bits >> 48) == 0
-            // #10694: allocator-owned before the brand probes read the header.
-            && crate::buffer::header_is_owned(raw_bits as usize)
-            && (crate::typedarray_hook_slots::lookup_typed_array_kind(raw_bits as usize).is_some()
-                || crate::buffer::is_registered_buffer(raw_bits as usize))
-        {
-            println!("{}{}", p, format_jsvalue(value, 0));
-            return;
-        }
+        // A regular number.
         let n = value;
         if n.is_nan() {
             println!("{}NaN", p);
@@ -1778,6 +1763,7 @@ pub unsafe extern "C" fn js_console_dir_with_options(value: f64, options_value: 
     let default = InspectSettings::DEFAULT;
     let settings = InspectSettings {
         max_array_length: super::formatting::max_array_length_option(options_value),
+        max_string_length: super::formatting::max_string_length_option(options_value),
         break_length: super::formatting::break_length_option(options_value),
         depth: max_depth,
         colors,

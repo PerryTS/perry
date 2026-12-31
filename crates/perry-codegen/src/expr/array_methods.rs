@@ -52,7 +52,7 @@ use crate::types::{DOUBLE, I32, I64};
 
 use super::{
     FnCtx, i32_bool_to_nanbox, lower_expr, nanbox_pointer_inline, nanbox_string_inline,
-    unbox_str_handle, unbox_to_i64,
+    unbox_cell_or_zero, unbox_to_i64,
 };
 
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
@@ -244,7 +244,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     double_literal(i32::MAX as f64)
                 };
                 let blk = ctx.block();
-                let buf_handle = unbox_to_i64(blk, &buf_box);
+                let buf_handle = unbox_cell_or_zero(blk, &buf_box);
                 let start_i32 = blk.fptosi(DOUBLE, &start_box, I32);
                 let end_i32 = blk.fptosi(DOUBLE, &end_box, I32);
                 let result = blk.call(
@@ -264,7 +264,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         Expr::BufferIsBuffer(operand) => {
             let v_box = lower_expr(ctx, operand)?;
             let blk = ctx.block();
-            let v_handle = unbox_to_i64(blk, &v_box);
+            let v_handle = unbox_cell_or_zero(blk, &v_box);
             let i32_result = blk.call(I32, "js_buffer_is_node_buffer", &[(I64, &v_handle)]);
             Ok(i32_bool_to_nanbox(blk, &i32_result))
         }
@@ -447,12 +447,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 .call(DOUBLE, "js_getenv_value", &[(I64, &key_handle)]))
         }
         Expr::EnvGetDynamic(name_expr) => {
-            let key_box = lower_expr(ctx, name_expr)?;
-            let blk = ctx.block();
-            // SSO-safe key unbox — name comes from a runtime expr (e.g.
-            // `process.env[shortName]`); `js_getenv` dereferences it as
-            // `*StringHeader`. #214 SSO bug class.
-            let key_handle = unbox_str_handle(blk, &key_box);
+            let key_handle = super::helpers::env_key_handle(ctx, name_expr)?;
             super::snap_env_site::emit(ctx, expr);
             // `undefined` for unset vars — see EnvGet above (#1312).
             Ok(ctx

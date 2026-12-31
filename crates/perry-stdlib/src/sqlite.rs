@@ -1,5 +1,4 @@
-//! SQLite modules: `node:sqlite`, `bun:sqlite` / `Bun.SQL` and the stdlib
-//! copy of `better-sqlite3`.
+//! SQLite modules: `node:sqlite` and `bun:sqlite` / `Bun.SQL`.
 //!
 //! `node:sqlite` (`DatabaseSync`, `StatementSync`, `StatementSyncIterator`,
 //! `SQLTagStore`, `Session`, `db.limits`) is ordinary objects that own a
@@ -15,9 +14,7 @@ use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
 mod backup;
-mod better;
 mod bind;
-pub(crate) mod bs3;
 mod bun;
 mod connection;
 mod database_sync;
@@ -46,11 +43,6 @@ pub(crate) use session::*;
 pub(crate) use sqlite_callbacks::*;
 pub(crate) use statement_sync::*;
 pub(crate) use tag_store::*;
-
-/// SQLite database handle
-pub struct SqliteDbHandle {
-    pub conn: Mutex<Connection>,
-}
 
 /// `bun:sqlite` `Database` / `Bun.SQL` handle (registry-backed; no JS
 /// callbacks can be registered on it).
@@ -150,18 +142,3 @@ pub(crate) const TAG_UNDEFINED_BITS: u64 = 0x7FFC_0000_0000_0001;
 pub(crate) const TAG_NULL_BITS: u64 = 0x7FFC_0000_0000_0002;
 pub(crate) const JS_SAFE_INTEGER_MAX: i64 = 9_007_199_254_740_991;
 pub(crate) const JS_SAFE_INTEGER_MIN: i64 = -9_007_199_254_740_991;
-
-/// SQLite statement handle
-pub struct SqliteStmtHandle {
-    pub sql: String,
-    pub db_handle: Handle,
-    /// Per-statement raw mode flag — `stmt.raw([toggle])` enables this.
-    /// In raw mode, `stmt.all(...)` returns array-of-arrays (one inner
-    /// array per row, column values in declared order) and
-    /// `stmt.get(...)` returns a single column-value array. drizzle's
-    /// `PreparedQuery.values()` chains `this.stmt.raw().all(...)` to
-    /// feed `mapResultRow(fields, row, joinsNotNullableMap)`. Without
-    /// this method `stmt.raw` is undefined and the call surfaces as
-    /// `(number).all is not a function` deeper in the chain. Refs #643.
-    pub raw_mode: AtomicBool,
-}

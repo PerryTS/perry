@@ -1,0 +1,1 @@
+`perry compile --output-type cdylib` and `cstaticlib` work on Windows: a DLL with its import library, or a static library, each with the C header. The DLL needs Windows 10 or later and no Visual C++ Redistributable.

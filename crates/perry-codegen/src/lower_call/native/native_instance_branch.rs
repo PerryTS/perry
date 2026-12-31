@@ -128,7 +128,7 @@
     if module == "perry/plugin" {
         let recv_val = lower_expr(ctx, recv)?;
         let blk = ctx.block();
-        let handle = unbox_to_i64(blk, &recv_val);
+        let handle = crate::expr::unbox_cell_or_zero(blk, &recv_val);
         if let Some(sig) = perry_plugin_instance_method_lookup(method) {
             let mut llvm_args: Vec<(crate::types::LlvmType, String)> =
                 Vec::with_capacity(1 + args.len());
@@ -300,7 +300,7 @@
         // alloca; `blk.alloca` here grew the stack on every loop iteration.
         let length_slot = u31_value.as_ref().map(|_| ctx.func.alloca_entry(I32));
         let blk = ctx.block();
-        let mut arr_handle = unbox_to_i64(blk, &arr_box);
+        let mut arr_handle = crate::expr::unbox_cell_or_zero(blk, &arr_box);
         let orig_handle = arr_handle.clone();
         let fused_length_slot = if let Some((value, length_slot)) = u31_value.zip(length_slot) {
             let fast_handle = blk.call(
@@ -440,9 +440,7 @@
         ));
     }
 
-    // Generic native module dispatch (with receiver): fastify instance
-    // methods (app.get, app.listen, conn.query, etc.), mysql2, ws, pg,
-    // mongodb, better-sqlite3, etc.
+    // Generic native module dispatch (with receiver).
     if let Some(sig) = native_module_lookup(module, true, method, class_name) {
         return lower_native_module_dispatch(ctx, sig, Some(recv), args);
     }

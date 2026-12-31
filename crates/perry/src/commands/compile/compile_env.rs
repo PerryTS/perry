@@ -37,7 +37,6 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_ATOMICS_REGION",
     "PERRY_B4_SABOTAGE",
     "PERRY_BIRTH_IMAGE",
-    "PERRY_BS3_OWNER",
     "PERRY_BYTE_STORE_TONUMBER",
     "PERRY_BYTE_VIEW_LOOP",
     "PERRY_CANONICAL_I32_LOCALS",
@@ -422,7 +421,6 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_REGION_VAR",
     "PERRY_REGION_VIEWS",
     "PERRY_REP_DEFAULT",
-    "PERRY_REQUIRE_FAITHFUL_BINDINGS",
     "PERRY_REST_CAPACITY",
     "PERRY_REST_DEFAULT",
     "PERRY_REST_DEFAULT_NUMBER_KEY",
@@ -549,7 +547,6 @@ pub(super) fn options_for_helper() -> Vec<&'static str> {
 pub(super) fn compile_env_value(name: &str) -> Option<String> {
     use std::fmt::Write;
     let value = match name {
-        "PERRY_BS3_OWNER" => perry_hir::bs3_owner().then(|| std::ffi::OsString::from("1")),
         COMPILE_OPTIONS => Some(perry_hir::compile_settings::get().cache_key().into()),
         _ => std::env::var_os(name),
     };
@@ -747,7 +744,7 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     ),
     (
         "PERRY_BUILD_GIT_SHA",
-        "Baked into diagnostic rodata by build.rs; verification bypasses caches, and OFF does not read it.",
+        "Baked into perry by its build.rs for the reports of checked builds; verification bypasses caches, and OFF does not read it.",
     ),
     (
         "PERRY_TEST_DEBUG_SOURCE_CHILD",

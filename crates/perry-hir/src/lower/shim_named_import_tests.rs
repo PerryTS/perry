@@ -25,9 +25,9 @@ fn lower(src: &str, strict: bool) -> Result<String, String> {
         .expect("lower thread panicked")
 }
 
-const NAMED: &str = "import { derive } from \"argon2\"; derive(\"x\");";
-const MEMBER: &str = "import argon2 from \"argon2\"; argon2.derive(\"x\");";
-const GATE: &str = "`argon2.derive` is not implemented in Perry";
+const NAMED: &str = "import { derive } from \"node-pty\"; derive(\"x\");";
+const MEMBER: &str = "import pty from \"node-pty\"; pty.derive(\"x\");";
+const GATE: &str = "`node-pty.derive` is not implemented in Perry";
 
 #[test]
 fn named_and_member_forms_report_the_same_refusal_in_strict_mode() {
@@ -42,24 +42,27 @@ fn named_and_member_forms_report_the_same_refusal_in_strict_mode() {
 fn named_form_defers_to_a_runtime_error_by_default() {
     let hir = lower(NAMED, false).expect("the default mode must compile");
     assert!(
-        hir.contains("argon2.derive is not implemented in Perry"),
+        hir.contains("node-pty.derive is not implemented in Perry"),
         "{hir}"
     );
 }
 
 #[test]
 fn aliased_named_import_reports_the_imported_name() {
-    let err = lower("import { derive as ft } from \"argon2\"; ft(\"x\");", true)
-        .expect_err("the alias must be refused");
+    let err = lower(
+        "import { derive as ft } from \"node-pty\"; ft(\"x\");",
+        true,
+    )
+    .expect_err("the alias must be refused");
     assert!(err.contains(GATE), "{err}");
 }
 
 #[test]
 fn implemented_type_only_and_shadowed_imports_are_not_gated() {
     for src in [
-        "import { verify } from \"argon2\"; console.log(verify);",
-        "import { derive } from \"argon2\"; type T = typeof derive; const n: number = 1;",
-        "import { derive } from \"argon2\"; function f(derive: number) { return derive; } f(1);",
+        "import { spawn } from \"node-pty\"; console.log(spawn);",
+        "import { derive } from \"node-pty\"; type T = typeof derive; const n: number = 1;",
+        "import { derive } from \"node-pty\"; function f(derive: number) { return derive; } f(1);",
     ] {
         lower(src, true).unwrap_or_else(|e| panic!("{src}\nmust compile in strict mode: {e}"));
     }

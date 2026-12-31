@@ -17,7 +17,7 @@ use crate::types::{DOUBLE, I1, I32, I64, PTR};
 use super::{
     FnCtx, i32_bool_to_nanbox, lower_expr, lower_expr_native, lower_expr_value,
     lower_js_args_array, lower_math_operand, nanbox_pointer_inline, nanbox_string_inline,
-    unbox_str_handle, unbox_to_i64,
+    unbox_cell_or_zero, unbox_to_i64,
 };
 
 fn is_definite_bool_iter_result_payload(value: &Expr) -> bool {
@@ -650,7 +650,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 None => (v.clone(), "0"),
             };
             let blk = ctx.block();
-            let arr_handle = unbox_to_i64(blk, &arr_box);
+            let arr_handle = unbox_cell_or_zero(blk, &arr_box);
             let i64_v = blk.call(
                 I64,
                 "js_array_indexOf_jsvalue",
@@ -687,7 +687,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 None => (v.clone(), "0"),
             };
             let blk = ctx.block();
-            let arr_handle = unbox_to_i64(blk, &arr_box);
+            let arr_handle = unbox_cell_or_zero(blk, &arr_box);
             let i64_v = blk.call(
                 I64,
                 "js_array_last_index_of_jsvalue",
@@ -717,7 +717,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let arr_box = rooted_values[0].clone();
             let cb_box = rooted_values[1].clone();
             let blk = ctx.block();
-            let arr_handle = unbox_to_i64(blk, &arr_box);
+            let arr_handle = unbox_cell_or_zero(blk, &arr_box);
             // #4091: throw TypeError for a non-callable callback before iterating
             // (validated up front so even an empty array throws, per spec).
             let cb_handle = blk.call(I64, "js_validate_array_callback", &[(DOUBLE, &cb_box)]);
@@ -788,8 +788,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         // -------- process.on(event, handler) — EventEmitter listener
         // registration on the process singleton.
         // #8258: root `event` across `handler`'s lowering (closure creation
-        // allocates) and across `unbox_str_handle` (SSO materialization
-        // allocates). Root `handler` across `unbox_str_handle` for the same
+        // allocates) and across `unbox_str_handle_or_null` (SSO materialization
+        // allocates). Root `handler` across `unbox_str_handle_or_null` for the same
         // reason. Without rooting, the event string held in a bare register
         // across the closure allocation becomes stale after a copying minor,
         // and the stale NaN-box is read as undefined/null by the runtime.
@@ -799,11 +799,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let _handler_idx = group.lower(ctx, handler, true)?;
             // Re-read event after handler's lowering (closure creation).
             let event_box = group.reread(ctx, event_idx)?;
-            // unbox_str_handle can allocate (SSO materialization).
-            let event_handle = unbox_str_handle(ctx.block(), &event_box);
-            // Re-read handler after unbox_str_handle's potential allocation.
+            // unbox_str_handle_or_null can allocate (SSO materialization).
+            let event_handle = super::helpers::unbox_str_handle_or_null(ctx.block(), &event_box);
+            // Re-read handler after unbox_str_handle_or_null's potential allocation.
             let handler_box = group.reread(ctx, _handler_idx)?;
-            let handler_handle = unbox_to_i64(ctx.block(), &handler_box);
+            let handler_handle = crate::expr::unbox_pointer_or_null(ctx.block(), &handler_box);
             let result = ctx.block().call(
                 DOUBLE,
                 "js_process_on",
@@ -821,9 +821,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let event_idx = group.lower(ctx, event, true)?;
             let _handler_idx = group.lower(ctx, handler, true)?;
             let event_box = group.reread(ctx, event_idx)?;
-            let event_handle = unbox_str_handle(ctx.block(), &event_box);
+            let event_handle = super::helpers::unbox_str_handle_or_null(ctx.block(), &event_box);
             let handler_box = group.reread(ctx, _handler_idx)?;
-            let handler_handle = unbox_to_i64(ctx.block(), &handler_box);
+            let handler_handle = crate::expr::unbox_pointer_or_null(ctx.block(), &handler_box);
             let result = ctx.block().call(
                 DOUBLE,
                 "js_process_once",
@@ -845,7 +845,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
 
         // -------- process.stdin.on(event, handler) — register a callback
         // for raw-mode 'data' / 'keypress' events or 'end'/'close' EOF
-        // (#347 Phase 2). Event string goes through unbox_str_handle so
+        // (#347 Phase 2). Event string goes through unbox_str_handle_or_null so
         // SSO operands resolve to a real heap StringHeader; handler is
         // unboxed to its closure pointer via the standard mask.
         Expr::ProcessStdinOn { event, handler } => {
@@ -855,8 +855,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let event_box = rooted_values[0].clone();
             let handler_box = rooted_values[1].clone();
             let blk = ctx.block();
-            let event_handle = unbox_str_handle(blk, &event_box);
-            let handler_handle = unbox_to_i64(blk, &handler_box);
+            let event_handle = super::helpers::unbox_str_handle_or_null(blk, &event_box);
+            let handler_handle = crate::expr::unbox_pointer_or_null(blk, &handler_box);
             blk.call_void(
                 "js_readline_stdin_on",
                 &[(I64, &event_handle), (I64, &handler_handle)],
@@ -873,8 +873,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let event_box = rooted_values[0].clone();
             let handler_box = rooted_values[1].clone();
             let blk = ctx.block();
-            let event_handle = unbox_str_handle(blk, &event_box);
-            let handler_handle = unbox_to_i64(blk, &handler_box);
+            let event_handle = super::helpers::unbox_str_handle_or_null(blk, &event_box);
+            let handler_handle = crate::expr::unbox_pointer_or_null(blk, &handler_box);
             let rooted_result = blk.call(
                 DOUBLE,
                 "js_readline_stdin_remove_listener",
@@ -1343,8 +1343,8 @@ pub(crate) fn lower_process_stdout_on(
     let event_box = rooted_values[0].clone();
     let handler_box = rooted_values[1].clone();
     let blk = ctx.block();
-    let event_handle = unbox_str_handle(blk, &event_box);
-    let handler_handle = unbox_to_i64(blk, &handler_box);
+    let event_handle = super::helpers::unbox_str_handle_or_null(blk, &event_box);
+    let handler_handle = crate::expr::unbox_pointer_or_null(blk, &handler_box);
     let entry = if discarded {
         "js_process_stdout_on_discard"
     } else {

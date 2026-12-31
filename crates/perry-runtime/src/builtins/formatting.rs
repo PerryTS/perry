@@ -56,7 +56,7 @@ use settings::past_depth;
 mod sorting;
 pub(crate) use settings::{
     Getters, InspectSettings, InspectSettingsGuard, Sorted, break_length_option, inspect_settings,
-    is_compact_true, max_array_length_option, retire_inspect_settings,
+    is_compact_true, max_array_length_option, max_string_length_option, retire_inspect_settings,
 };
 mod strip_vt;
 mod tag;
@@ -803,30 +803,6 @@ pub(crate) fn format_jsvalue(value: f64, depth: usize) -> String {
             // `NaN` the raw-double tail below would produce (#9415).
             styled("undefined", "undefined")
         } else {
-            // Regular number — but first check for raw (non-NaN-boxed) heap
-            // pointers. The codegen sometimes returns a raw
-            // i64 buffer pointer bitcast directly to f64 (no POINTER_TAG), so
-            // `jsval.is_pointer()` is false yet the bit pattern is a valid
-            // buffer address. Detect this case by looking up the raw bits
-            // in the thread-local BUFFER_REGISTRY.
-            let raw_bits = value.to_bits();
-            // #10694: a raw word must be allocator-owned before a brand probe
-            // reads its header (a subnormal number has this shape too).
-            if raw_bits > 0x1000
-                && (raw_bits >> 48) == 0
-                && crate::buffer::header_is_owned(raw_bits as usize)
-            {
-                if crate::typedarray_hook_slots::lookup_typed_array_kind(raw_bits as usize)
-                    .is_some()
-                {
-                    let ta = raw_bits as *const crate::typedarray_hook_slots::TypedArrayHeader;
-                    return crate::typedarray_hook_slots::format_typed_array(ta, depth);
-                }
-                if crate::buffer::is_registered_buffer(raw_bits as usize) {
-                    let buf_ptr = raw_bits as *const crate::buffer::BufferHeader;
-                    return format_buffer_value(buf_ptr, depth);
-                }
-            }
             styled(format_util_number(value), "number")
         }
     }

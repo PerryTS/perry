@@ -37,7 +37,7 @@ use crate::native_value::{
 };
 use crate::type_analysis::{
     is_array_expr, is_map_expr, is_set_expr, is_url_search_params_expr,
-    is_url_search_params_subclass_expr, receiver_class_name, receiver_is_error_type,
+    is_url_search_params_subclass_expr, receiver_class_name,
 };
 use crate::types::{DOUBLE, I1, I8, I32, I64, PTR};
 
@@ -76,7 +76,7 @@ use super::{
     FnCtx, TypedFeedbackContract, TypedFeedbackKind, emit_string_literal_global,
     emit_typed_feedback_register_site, import_origin_suffix_ns, is_global_this_builtin_name,
     lower_expr, nanbox_pointer_inline, nanbox_string_inline, raw_f64_layout_fact,
-    try_lower_pod_field_get, unbox_to_i64,
+    try_lower_pod_field_get,
 };
 
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
@@ -106,6 +106,21 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     // Step 4b: a planned-bare read inside a region's F-body.
     if let Some(v) =
         crate::try_lower!(ctx, crate::stmt::region_loop::try_lower_bare_get(ctx, expr))?
+    {
+        return Ok(v);
+    }
+    // A private field every receiver has: the slot load alone.
+    if let Expr::PropertyGet {
+        object,
+        property,
+        byte_offset,
+        ..
+    } = expr
+        && matches!(object.as_ref(), Expr::PrivateGuard { kind: 0, .. })
+        && let Some(v) = crate::try_lower!(
+            ctx,
+            super::wpfacts_access::try_lower_get(ctx, object, property, *byte_offset)
+        )?
     {
         return Ok(v);
     }
@@ -233,45 +248,6 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             }
             unreachable!("POD field guard should imply a lowered field")
         }
-        Expr::PropertyGet {
-            object, property, ..
-        } if property == "length"
-            && matches!(
-                object.as_ref(),
-                Expr::PropertyGet { property: p, .. } if p == "errors"
-            ) =>
-        {
-            let recv_box = lower_expr(ctx, object)?;
-            let blk = ctx.block();
-            let recv_bits = blk.bitcast_double_to_i64(&recv_box);
-            let recv_handle = blk.and(I64, &recv_bits, POINTER_MASK_I64);
-            let len_i32 = blk.safe_load_i32_from_ptr(&recv_handle);
-            Ok(blk.uitofp(I32, &len_i32, DOUBLE))
-        }
-
-        // Phase H err: `agg.errors` — AggregateError.errors field.
-        // Routes through js_error_get_errors which pulls the raw
-        // ArrayHeader pointer from the ErrorHeader struct. Returns a
-        // NaN-boxed pointer so downstream length / index operations
-        // see an array.
-        //
-        // Gated on a statically-known Error receiver (#6588): the helper's
-        // `ArrayHeader*` return can't represent a stored `null`, so applying
-        // it to a function/plain-object `.errors` expando that holds `null`
-        // produced a bogus pointer sentinel (`f.errors === null` → false,
-        // `String(f.errors)` → "[object Object]"). Non-error receivers fall
-        // through to the generic property read below, which returns the
-        // stored value — including `null` — correctly.
-        Expr::PropertyGet {
-            object, property, ..
-        } if property == "errors" && receiver_is_error_type(ctx, object) => {
-            let recv_box = lower_expr(ctx, object)?;
-            let blk = ctx.block();
-            let recv_handle = unbox_to_i64(blk, &recv_box);
-            let arr_handle = blk.call(I64, "js_error_get_errors", &[(I64, &recv_handle)]);
-            Ok(nanbox_pointer_inline(blk, &arr_handle))
-        }
-
         Expr::PropertyGet {
             object, property, ..
         } if property == "length" && promise_static_function_length_expr(object).is_some() => {
@@ -692,7 +668,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         } if property == "size" && is_url_search_params_expr(ctx, object) => {
             let recv_box = lower_expr(ctx, object)?;
             let blk = ctx.block();
-            let recv_handle = unbox_to_i64(blk, &recv_box);
+            let recv_handle = crate::expr::unbox_pointer_or_null(blk, &recv_box);
             let i32_v = blk.call(I32, "js_url_search_params_size", &[(I64, &recv_handle)]);
             Ok(blk.sitofp(I32, &i32_v, DOUBLE))
         }
@@ -705,7 +681,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         } if property == "size" && is_url_search_params_subclass_expr(ctx, object) => {
             let recv_box = lower_expr(ctx, object)?;
             let blk = ctx.block();
-            let recv_handle = unbox_to_i64(blk, &recv_box);
+            let recv_handle = crate::expr::unbox_pointer_or_null(blk, &recv_box);
             let i32_v = blk.call(I32, "js_url_search_params_size", &[(I64, &recv_handle)]);
             Ok(blk.sitofp(I32, &i32_v, DOUBLE))
         }
@@ -1393,8 +1369,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     let key_handle_global =
                         format!("@{}", ctx.strings.entry(key_idx).handle_global);
                     let blk = ctx.block();
-                    let obj_bits = blk.bitcast_double_to_i64(&recv_box);
-                    let obj_handle = blk.and(I64, &obj_bits, POINTER_MASK_I64);
+                    let obj_handle = super::unbox_cell_or_zero(blk, &recv_box);
                     let key_box = blk.load(DOUBLE, &key_handle_global);
                     let key_bits = blk.bitcast_double_to_i64(&key_box);
                     let key_handle = blk.and(I64, &key_bits, POINTER_MASK_I64);

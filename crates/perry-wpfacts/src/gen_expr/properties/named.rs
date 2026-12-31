@@ -170,6 +170,11 @@ impl<'a> Gen<'a> {
                         });
                     }
                 }
+                // A private setter is its declaring class's, never one the
+                // receiver's chain holds, as a private getter is.
+                if self.private_setter_call(mi, object, o, v) {
+                    return v;
+                }
                 let owner = self.phase_owner(fx, e, object);
                 self.store_phased(
                     fx,
@@ -197,7 +202,7 @@ impl<'a> Gen<'a> {
             } => {
                 let o = self.expr(fx, object);
                 let a = self.member_atom(object, property);
-                let cur = self.load(o, Key::Named(a));
+                let cur = self.private_getter_or_load(mi, object, o, a);
                 self.field_reads.push(cur);
                 let r = self.m.reason("ToNumeric");
                 let ext = self.sync_region();
@@ -225,6 +230,9 @@ impl<'a> Gen<'a> {
                     1
                 };
                 self.range_rule(crate::model::RangeOp::Step(step), cur, None, nv2);
+                if self.private_setter_call(mi, object, o, nv2) {
+                    return nv2;
+                }
                 let owner = self.phase_owner(fx, e, object);
                 self.store_phased(
                     fx,

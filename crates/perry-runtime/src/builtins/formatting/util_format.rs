@@ -159,7 +159,7 @@ unsafe fn date_has_a_user_conversion(date: f64) -> bool {
 fn inspect_format_arg(val: f64) -> String {
     if crate::validators::is_string(val) {
         let s = super::jsvalue_string_wtf8(val).unwrap_or_default();
-        styled(super::array_layout::quote_inspect_wtf8(&s), "string")
+        super::array_layout::inspect_text(&s)
     } else {
         format_jsvalue(val, 0)
     }
@@ -172,6 +172,7 @@ pub(crate) fn inspect_table_cell(value: f64, collapse: bool) -> String {
     let _settings = InspectSettingsGuard::new(InspectSettings {
         depth: 0,
         max_array_length: Some(3.0),
+        max_string_length: Some(10_000.0),
         break_length: Some(f64::INFINITY),
         ..InspectSettings::DEFAULT
     });
@@ -471,6 +472,7 @@ pub extern "C" fn js_util_format_with_options(
         .unwrap_or(false);
     let settings = InspectSettings {
         max_array_length: max_array_length_option(options),
+        max_string_length: max_string_length_option(options),
         break_length: break_length_option(options),
         depth: max_depth,
         colors,
@@ -528,6 +530,8 @@ pub extern "C" fn js_util_inspect(value: f64, options: f64) -> f64 {
     let settings = InspectSettings {
         max_array_length: max_array_length_option(options)
             .or_else(|| max_array_length_option(default_options)),
+        max_string_length: max_string_length_option(options)
+            .or_else(|| max_string_length_option(default_options)),
         break_length: break_length_option(options).or_else(|| break_length_option(default_options)),
         depth: max_depth,
         colors,
@@ -544,7 +548,7 @@ pub extern "C" fn js_util_inspect(value: f64, options: f64) -> f64 {
     let value = value.get_nanbox_f64();
     let out = if crate::validators::is_string(value) {
         let s = super::jsvalue_string_wtf8(value).unwrap_or_default();
-        styled(super::array_layout::quote_inspect_wtf8(&s), "string")
+        super::array_layout::inspect_text(&s)
     } else {
         format_jsvalue(value, 0)
     };

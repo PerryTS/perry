@@ -833,13 +833,13 @@ pub(crate) fn writev_result(
 }
 
 #[derive(Default, Clone, Copy)]
-struct StatFsFields {
+pub(super) struct StatFsFields {
     fs_type: u64,
-    bsize: u64,
-    frsize: u64,
-    blocks: u64,
-    bfree: u64,
-    bavail: u64,
+    pub(super) bsize: u64,
+    pub(super) frsize: u64,
+    pub(super) blocks: u64,
+    pub(super) bfree: u64,
+    pub(super) bavail: u64,
     files: u64,
     ffree: u64,
 }
@@ -902,6 +902,72 @@ unsafe fn statfs_type(_c_path: *const libc::c_char) -> u64 {
     0
 }
 
+/// The volume that holds `path`, a file or a directory. Windows has no file
+/// system type number and no count of file nodes, so those fields stay 0.
+#[cfg(windows)]
+pub(super) fn windows_statfs(path: &std::path::Path) -> std::io::Result<StatFsFields> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Foundation::{HANDLE, NTSTATUS, RtlNtStatusToDosError};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES,
+    };
+    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+
+    /// `FILE_FS_FULL_SIZE_INFORMATION`
+    #[repr(C)]
+    #[derive(Default)]
+    struct FullSize {
+        total_units: i64,
+        caller_available_units: i64,
+        actual_available_units: i64,
+        sectors_per_unit: u32,
+        bytes_per_sector: u32,
+    }
+    const FILE_FS_FULL_SIZE_INFORMATION_CLASS: i32 = 7;
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtQueryVolumeInformationFile(
+            file: HANDLE,
+            io_status: *mut IO_STATUS_BLOCK,
+            information: *mut std::ffi::c_void,
+            length: u32,
+            class: i32,
+        ) -> NTSTATUS;
+    }
+
+    let file = fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    let mut size = FullSize::default();
+    // SAFETY: the handle is open for the whole call, and both out pointers are
+    // writable for the lengths that the call is given.
+    let status = unsafe {
+        let mut io_status: IO_STATUS_BLOCK = std::mem::zeroed();
+        NtQueryVolumeInformationFile(
+            file.as_raw_handle(),
+            &mut io_status,
+            (&raw mut size).cast(),
+            std::mem::size_of::<FullSize>() as u32,
+            FILE_FS_FULL_SIZE_INFORMATION_CLASS,
+        )
+    };
+    if status < 0 {
+        // SAFETY: takes a number and gives a number.
+        let code = unsafe { RtlNtStatusToDosError(status) };
+        return Err(std::io::Error::from_raw_os_error(code as i32));
+    }
+    let unit = u64::from(size.sectors_per_unit) * u64::from(size.bytes_per_sector);
+    Ok(StatFsFields {
+        bsize: unit,
+        frsize: unit,
+        blocks: size.total_units as u64,
+        bfree: size.actual_available_units as u64,
+        bavail: size.caller_available_units as u64,
+        ..StatFsFields::default()
+    })
+}
+
 // node statfsSync: getValidatedPath, options.bigint, the StatFs record.
 crate::realm_decl! { "node:fs.statfsSync", effects = { path(arg(0)); reads(field(arg(1), bigint)); stores(fresh); returns(fresh(Object.prototype, fields = {type: prim(num | bigint), bsize: prim(num | bigint), frsize: prim(num | bigint), blocks: prim(num | bigint), bfree: prim(num | bigint), bavail: prim(num | bigint), files: prim(num | bigint), ffree: prim(num | bigint)})) } }
 #[unsafe(no_mangle)]
@@ -912,6 +978,12 @@ pub extern "C" fn js_fs_statfs_sync_options(path_value: f64, options_value: f64)
     // OS error (`ENOENT`, …) with syscall `statfs`.
     crate::fs::validate::validate_path("path", path_value);
     let bigint = unsafe { options_bool_field(options_value, b"bigint") };
+    statfs_record(path_value, bigint)
+}
+
+/// `path_value` has passed `validate_path`: every throw is the error of the
+/// file system, which the callback form hands to its callback.
+pub(super) fn statfs_record(path_value: f64, bigint: bool) -> f64 {
     unsafe {
         let path = match decode_path_value(path_value) {
             Some(s) => s,
@@ -959,7 +1031,12 @@ pub extern "C" fn js_fs_statfs_sync_options(path_value: f64, options_value: f64)
             let err = std::io::Error::last_os_error();
             crate::exception::throw_core(fs_error(&err, "statfs", &path))
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        match windows_statfs(&crate::agent_state::os_path(path.as_path())) {
+            Ok(fields) => build_statfs_object(fields, bigint),
+            Err(err) => crate::exception::throw_core(fs_error(&err, "statfs", &path)),
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = path;
             build_statfs_object(StatFsFields::default(), bigint)

@@ -1,12 +1,4 @@
 # runtime_symbol	result_kind	provider_source	provider_return
-js_argon2_hash	NR_GCPTR	crates/perry-ext-argon2/src/lib.rs	*mut Promise
-js_argon2_verify	NR_GCPTR	crates/perry-ext-argon2/src/lib.rs	*mut Promise
-js_bcrypt_compare	NR_GCPTR	crates/perry-ext-bcrypt/src/lib.rs	*mut Promise
-js_bcrypt_gen_salt	NR_GCPTR	crates/perry-ext-bcrypt/src/lib.rs	*mut Promise
-js_bcrypt_hash	NR_GCPTR	crates/perry-ext-bcrypt/src/lib.rs	*mut Promise
-js_better_sqlite3_close	NR_HANDLE_ID	crates/perry-ext-better-sqlite3/src/database.rs	Handle
-js_better_sqlite3_exec	NR_HANDLE_ID	crates/perry-ext-better-sqlite3/src/database.rs	Handle
-js_better_sqlite3_open	NR_HANDLE_ID	crates/perry-ext-better-sqlite3/src/database.rs	Handle
 js_buffer_alloc_unsafe_slow	NR_GCPTR	crates/perry-runtime/src/buffer/from.rs	*mut BufferHeader
 js_buffer_copy_bytes_from	NR_GCPTR	crates/perry-runtime/src/buffer/copy_bytes.rs	*mut BufferHeader
 js_buffer_transcode	NR_GCPTR	crates/perry-runtime/src/buffer/transcode.rs	*mut BufferHeader
@@ -101,30 +93,6 @@ js_readline_prepend_once	NR_HANDLE_ID	crates/perry-stdlib/src/readline/events.rs
 js_readline_remove_all_listeners	NR_HANDLE_ID	crates/perry-stdlib/src/readline/events.rs	i64
 js_readline_resume	NR_HANDLE_ID	crates/perry-stdlib/src/readline/events.rs	i64
 js_readline_set_max_listeners	NR_HANDLE_ID	crates/perry-stdlib/src/readline/emitter.rs	i64
-js_sharp_auto_orient	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
-js_sharp_avif	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
-js_sharp_blur	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
-js_sharp_composite	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
-js_sharp_extend	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
-js_sharp_extract	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
-js_sharp_flip	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
-js_sharp_flop	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
-js_sharp_from_input	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
-js_sharp_grayscale	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
-js_sharp_jpeg	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
-js_sharp_metadata	NR_GCPTR	crates/perry-ext-sharp/src/lib.rs	*mut Promise
-js_sharp_png	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
-js_sharp_resize	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
-js_sharp_rotate	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
-js_sharp_sharpen	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
-js_sharp_to_buffer	NR_GCPTR	crates/perry-ext-sharp/src/lib.rs	*mut Promise
-js_sharp_to_file	NR_GCPTR	crates/perry-ext-sharp/src/lib.rs	*mut Promise
-js_sharp_trim	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
-js_sharp_webp	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
-js_sqlite_prepare	NR_HANDLE_ID	crates/perry-ext-better-sqlite3/src/lib.rs	Handle
-js_sqlite_stmt_all	NR_GCPTR	crates/perry-ext-better-sqlite3/src/lib.rs	*mut ArrayHeader
-js_sqlite_stmt_columns	NR_GCPTR	crates/perry-ext-better-sqlite3/src/lib.rs	*mut ArrayHeader
-js_sqlite_stmt_run	NR_GCPTR	crates/perry-ext-better-sqlite3/src/lib.rs	*mut ObjectHeader
 js_tls_create_server	NR_HANDLE_ID	crates/perry-stdlib/src/tls.rs	i64
 js_tls_server_close	NR_HANDLE_ID	crates/perry-stdlib/src/tls.rs	i64
 js_tls_server_event_names	NR_GCPTR	crates/perry-stdlib/src/tls/listeners.rs	*mut perry_runtime::ArrayHeader

@@ -52,7 +52,7 @@ pub fn alloc_bigint_from_str(decimal: &str) -> *mut BigIntHeader {
 /// `typeof` is `"bigint"`.
 ///
 /// ```ignore
-/// // an INTEGER column read under better-sqlite3's safeIntegers():
+/// // an integer that a Number cannot hold:
 /// let v = perry_ffi::bigint_value(perry_ffi::alloc_bigint_from_str("9007199254740993"));
 /// ```
 pub fn bigint_value(ptr: *mut BigIntHeader) -> JsValue {

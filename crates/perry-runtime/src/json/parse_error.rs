@@ -9,6 +9,8 @@
 //! Positions, the line/column pair and the context excerpt are in UTF-16 code
 //! units; the source and the returned message are WTF-8.
 
+use crate::string::wtf8::push_wtf8;
+
 /// V8's `kMaxContextCharacters`.
 const CONTEXT: usize = 10;
 /// Sources up to this length are quoted whole (V8's
@@ -274,40 +276,6 @@ fn utf16_units(bytes: &[u8]) -> Vec<u16> {
         }
     }
     units
-}
-
-/// UTF-16 code units to WTF-8 (an unpaired surrogate is encoded alone).
-fn push_wtf8(out: &mut Vec<u8>, units: &[u16]) {
-    let mut i = 0;
-    while i < units.len() {
-        let unit = u32::from(units[i]);
-        let code = if (0xD800..0xDC00).contains(&unit)
-            && units
-                .get(i + 1)
-                .is_some_and(|&low| (0xDC00..0xE000).contains(&low))
-        {
-            i += 1;
-            0x1_0000 + ((unit - 0xD800) << 10) + (u32::from(units[i]) - 0xDC00)
-        } else {
-            unit
-        };
-        i += 1;
-        match code {
-            0..=0x7F => out.push(code as u8),
-            0x80..=0x7FF => out.extend([0xC0 | (code >> 6) as u8, 0x80 | (code & 0x3F) as u8]),
-            0x800..=0xFFFF => out.extend([
-                0xE0 | (code >> 12) as u8,
-                0x80 | ((code >> 6) & 0x3F) as u8,
-                0x80 | (code & 0x3F) as u8,
-            ]),
-            _ => out.extend([
-                0xF0 | (code >> 18) as u8,
-                0x80 | ((code >> 12) & 0x3F) as u8,
-                0x80 | ((code >> 6) & 0x3F) as u8,
-                0x80 | (code & 0x3F) as u8,
-            ]),
-        }
-    }
 }
 
 /// V8's CalculateFileLocation: 1-based line and column; CR, LF and CRLF each

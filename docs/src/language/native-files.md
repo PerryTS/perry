@@ -69,7 +69,6 @@ that was never freed.
   says where a thread started that was never joined, and stops at a `join` of a
   thread that was joined before. It does not find two threads that use the same
   memory at the same time; [`--native-sanitize thread`](#sanitizers) does.
-- On Windows, native files have no threads.
 
 ## Sanitizers
 

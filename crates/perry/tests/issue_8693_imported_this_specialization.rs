@@ -348,8 +348,8 @@ fn imported_clone_guards_preserve_all_method_semantics_under_moving_gc() {
         })
         .expect("adapter method definition");
     assert!(
-        adapter.contains("call double @perry_method_barrel_js__TowerRegistry__cycle(")
+        adapter.contains("call double @perry_method_barrel_js__TowerRegistry__cycle$pshape(")
             && !adapter.contains("js_native_call_method"),
-        "stable adapter field must call the imported method directly:\n{adapter}"
+        "a stable adapter field enters the body that does not test `this` again:\n{adapter}"
     );
 }

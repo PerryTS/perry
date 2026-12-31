@@ -629,13 +629,41 @@ pub fn tcp_listen(
     .unwrap_or_else(|| Err(no_loop()))
 }
 
-/// libuv answers a missing directory of a local endpoint with EACCES.
+/// libuv answers a missing directory of a local endpoint with EACCES, and on
+/// Windows also a name that is no pipe. A pipe with an owner denies access there.
 fn pipe_listen_error(error: Error) -> NodeError {
     let error = map_error(error, "listen");
     #[cfg(unix)]
     if error.code == "ENOENT" {
         return errors::from_os(libc::EACCES, "listen");
     }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Networking::WinSock::{WSAEACCES, WSAEADDRINUSE};
+        match error.code {
+            "EINVAL" | "ENOENT" => return errors::from_os(WSAEACCES, "listen"),
+            "EACCES" => return errors::from_os(WSAEADDRINUSE, "listen"),
+            _ => {}
+        }
+    }
+    error
+}
+
+/// The loop refuses a name that is no pipe before it asks Windows, where such a
+/// file is no socket or is not there.
+fn pipe_connect_error(error: Error, path: &Path) -> NodeError {
+    let error = map_error(error, "connect");
+    #[cfg(windows)]
+    if error.code == "EINVAL" {
+        use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+        use windows_sys::Win32::Networking::WinSock::WSAENOTSOCK;
+        let os = match path.exists() {
+            true => WSAENOTSOCK,
+            false => ERROR_FILE_NOT_FOUND.cast_signed(),
+        };
+        return errors::from_os(os, "connect");
+    }
+    let _ = path;
     error
 }
 
@@ -760,7 +788,7 @@ pub fn pipe_connect(id: i64, subsystem: u8, path: &Path) -> NetResult<()> {
         let name = PipeName(path.to_path_buf());
         let handle = driver
             .pipe_connect(&name, token(OP_CONNECT, id))
-            .map_err(|e| map_error(e, "connect"))?;
+            .map_err(|e| pipe_connect_error(e, path))?;
         let mut entry = Entry::new(handle, subsystem, false);
         entry.path = Some(path.into());
         entry.connecting = true;

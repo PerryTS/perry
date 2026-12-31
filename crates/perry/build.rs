@@ -7,6 +7,9 @@ mod archive_kinds;
 #[path = "build/embedded_wasm_ld.rs"]
 mod embedded_wasm_ld;
 
+#[path = "build/git_commit.rs"]
+mod git_commit;
+
 use std::{env, fs, io, path::Path};
 
 fn main() {
@@ -20,6 +23,7 @@ fn main() {
     let workspace = workspace.canonicalize().expect("Perry workspace root");
     archive_kinds::emit(&workspace);
     embedded_wasm_ld::emit();
+    git_commit::emit(&workspace);
     println!(
         "cargo:rerun-if-changed={}",
         workspace.join("Cargo.toml").display()

@@ -12,6 +12,7 @@
 - [What does not work](language/limitations.md)
 - [Node.js modules](stdlib/node-modules.md)
 - [npm packages](packages/porting.md)
+  - [Packages with a native addon](packages/native-addons.md)
 - [Bun programs](cli/bun-platform.md)
 - [Standard library](stdlib/overview.md)
   - [Files](stdlib/fs.md)

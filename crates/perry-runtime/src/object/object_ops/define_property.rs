@@ -161,10 +161,8 @@ pub extern "C" fn js_object_define_property(obj: f64, key: f64, bag: f64) -> f64
             throw_object_type_error(b"Object.defineProperty called on non-object");
         }
         let scope = crate::gc::RuntimeHandleScope::new();
-        // This entry also admits legacy module raw object operands. Normalize
-        // before any collecting key conversion, then keep JSValue roots only.
-        let receiver = scope.root_nanbox_f64(normalize_descriptor_operand(obj));
-        let bag = scope.root_nanbox_f64(normalize_descriptor_operand(bag));
+        let receiver = scope.root_nanbox_f64(obj);
+        let bag = scope.root_nanbox_f64(bag);
         // A string key is already its own property key; only other values
         // run the (possibly user-observable, collecting) ToPropertyKey.
         let key = scope.root_nanbox_f64(if super::super::property_key_coercion_is_inert(key) {

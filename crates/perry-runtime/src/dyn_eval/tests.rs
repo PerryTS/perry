@@ -416,21 +416,6 @@ fn parse_error_throws_syntax_error() {
 }
 
 #[test]
-fn unsupported_construct_diagnostic_names_the_construct() {
-    // A class getter is outside the interpreted class subset.
-    let result = catch_throw(|| {
-        let f = dyn_fn(&["return class { get x() { return 1; } }"]);
-        call(f, &[])
-    });
-    let exc = result.expect_err("class getter must be rejected");
-    let msg = error_message(exc);
-    assert!(
-        msg.contains("unsupported construct") && msg.contains("class"),
-        "diagnostic must name the construct; got: {msg}"
-    );
-}
-
-#[test]
 fn generator_body_rejected_at_construction() {
     let result = catch_throw(|| dyn_fn(&["return function* g() { yield 1; }"]));
     // Lazy or eager, it must throw with the construct named. (Nested fn
@@ -789,17 +774,14 @@ fn parse_cache_distinct_sources_do_not_collide() {
 
 #[test]
 fn parse_cache_hit_keeps_independent_instance_environments() {
-    // Sloppy assignment to an undeclared name lands on THIS `new Function`
-    // instance's private root env and persists across its own calls. Two
-    // instances of the SAME source (2nd is a cache hit — same `InterpFn`) must
-    // NOT share that env; the cache reuses the parsed body, never the scope.
-    let src = "count = (typeof count === 'undefined' ? 0 : count) + 1; return count";
-    let f1 = dyn_fn(&[src]);
-    let f2 = dyn_fn(&[src]); // parse-cache hit
-    assert_eq!(as_num(call(f1, &[])), 1.0);
-    assert_eq!(as_num(call(f1, &[])), 2.0); // f1's own root env accumulates
-    assert_eq!(as_num(call(f2, &[])), 1.0); // f2 is independent → starts fresh
-    assert_eq!(as_num(call(f1, &[])), 3.0); // f1 unaffected by f2
+    // The cache reuses the parsed body, never the scope.
+    let src = "var count = 0; return function () { return ++count }";
+    let c1 = call(dyn_fn(&[src]), &[]);
+    let c2 = call(dyn_fn(&[src]), &[]); // parse-cache hit
+    assert_eq!(as_num(call(c1, &[])), 1.0);
+    assert_eq!(as_num(call(c1, &[])), 2.0);
+    assert_eq!(as_num(call(c2, &[])), 1.0);
+    assert_eq!(as_num(call(c1, &[])), 3.0);
 }
 
 #[test]
@@ -1346,50 +1328,6 @@ fn class_expression_extends_non_constructor_throws() {
     );
 }
 
-#[test]
-fn derived_class_expression_constructor_is_unsupported() {
-    let f = dyn_fn(&["return class D extends Array { constructor() { super(); } };"]);
-    let err = catch_throw(|| call(f, &[])).expect_err("derived constructor must throw");
-    assert!(
-        error_message(err).contains("derived class constructor"),
-        "unexpected message: {}",
-        error_message(err)
-    );
-}
-
-#[test]
-fn class_expression_getter_is_unsupported() {
-    let f = dyn_fn(&["return class G { get x() { return 1; } };"]);
-    let err = catch_throw(|| call(f, &[])).expect_err("getter must throw");
-    assert!(error_message(err).contains("getter/setter in class body"));
-}
-
-#[test]
-fn class_expression_field_is_unsupported() {
-    let f = dyn_fn(&["return class F { x = 1; };"]);
-    let err = catch_throw(|| call(f, &[])).expect_err("class field must throw");
-    assert!(error_message(err).contains("class field"));
-}
-
-#[test]
-fn class_expression_computed_key_is_unsupported() {
-    let f = dyn_fn(&[r#"
-        const k = "m";
-        return class C { [k]() { return 1; } };
-    "#]);
-    let err = catch_throw(|| call(f, &[])).expect_err("computed key must throw");
-    assert!(error_message(err).contains("computed method name in class body"));
-}
-
-#[test]
-fn class_declaration_statement_remains_unsupported() {
-    // Only the class EXPRESSION form is in scope for #10661; a class
-    // declaration statement is untouched.
-    let f = dyn_fn(&["class D {} return D;"]);
-    let err = catch_throw(|| call(f, &[])).expect_err("class declaration must throw");
-    assert!(error_message(err).contains("class declaration"));
-}
-
 #[path = "block_scope_tests.rs"]
 mod block_scope_tests;
 
@@ -1421,13 +1359,22 @@ fn the_text_decides_what_a_call_sets_up() {
     };
     let plain = prologue(&["a", "b", "var c = a, a; return o.arguments + b"]);
     assert!(!plain.prologue.reads_arguments);
-    assert!(!plain.prologue.may_eval);
+    assert!(!plain.prologue.mentions.eval);
     assert_eq!(
         plain.prologue.names.as_deref().unwrap(),
         [
             ("a".to_string(), Some(0)),
             ("b".to_string(), Some(1)),
             ("c".to_string(), None)
+        ]
+    );
+    let lexical = prologue(&["a", "var b; let c; const { d } = a; { let e } class F {}"]);
+    assert_eq!(
+        lexical.prologue.lexical,
+        [
+            ("c".to_string(), false),
+            ("d".to_string(), true),
+            ("F".to_string(), false)
         ]
     );
     let twice = prologue(&["a", "a", "return a"]);
@@ -1444,7 +1391,7 @@ fn the_text_decides_what_a_call_sets_up() {
     ] {
         let reads = prologue(&[text]);
         assert!(reads.prologue.reads_arguments, "{text}");
-        assert!(!reads.prologue.may_eval, "{text}");
+        assert!(!reads.prologue.mentions.eval, "{text}");
     }
     assert!(
         !prologue(&["arguments", "return arguments"])
@@ -1457,7 +1404,7 @@ fn the_text_decides_what_a_call_sets_up() {
             .reads_arguments
     );
     let eval = prologue(&["return (() => eval('arguments'))()"]);
-    assert!(eval.prologue.reads_arguments && eval.prologue.may_eval);
+    assert!(eval.prologue.reads_arguments && eval.prologue.mentions.eval);
     // A default runs code before later parameters are bound.
     assert!(prologue(&["a = b", "b", ""]).prologue.names.is_none());
 }

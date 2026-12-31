@@ -1172,7 +1172,7 @@ fn a_native_class_name_from_another_package_is_not_native() {
             .map(|method| dump.contains("NativeMethodCall") && dump.contains(method))
     };
     assert_eq!(
-        native_calls(r#"import Database from "better-sqlite3"; import { Transpiler } from "bun";"#),
+        native_calls(r#"import { Database } from "bun:sqlite"; import { Transpiler } from "bun";"#),
         [true, true]
     );
     assert_eq!(
@@ -1333,6 +1333,7 @@ mod nested_class_name_outside_its_scope;
 
 mod capture_stash;
 mod class_member_var_captures;
+mod constant_eval_texts;
 mod function_ctor_runtime_routing;
 mod mixin_parent_chain;
 mod native_module_sync;
