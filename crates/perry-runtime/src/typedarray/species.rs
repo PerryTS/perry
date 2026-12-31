@@ -205,13 +205,8 @@ pub(crate) unsafe fn prototype_constructor_patch(kind: u8, owner: usize) -> Opti
             return Some(f64::from_bits(TAG_UNDEFINED));
         }
         let owner_value = f64::from_bits(JSValue::pointer(owner as *const u8).bits());
-        let bound = crate::closure::clone_closure_rebind_this(desc.get, owner_value);
-        return Some(crate::closure::js_native_call_value(
-            f64::from_bits(bound),
-            crate::closure::plain_call_receiver(),
-            std::ptr::null(),
-            0,
-        ));
+        let value = crate::object::invoke_accessor_getter(desc.get, owner_value);
+        return Some(f64::from_bits(value.bits()));
     }
     // Plain data overwrite (`TA.prototype.constructor = X`).
     let key = crate::string::static_key_atom(b"constructor");

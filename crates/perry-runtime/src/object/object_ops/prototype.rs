@@ -846,6 +846,12 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
                         return proto;
                     }
                 }
+                // A Date cell inherits from the realm's `%Date.prototype%` (a
+                // relinked one returned above), whatever stands there under
+                // `constructor`: the probe below would run a getter.
+                if (*gc).obj_type == crate::gc::GC_TYPE_DATE_CELL {
+                    return super::super::builtin_prototype_value("Date");
+                }
                 // A promise cell inherits from the realm's `%Promise.prototype%`
                 // (a relinked one returned above), never from whatever the
                 // `constructor` probe below finds under `globalThis.Promise`.
@@ -1111,6 +1117,9 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
                 if let Some(proto) = error_kind_prototype_value((*err).error_kind) {
                     return proto;
                 }
+            }
+            if (*gc).obj_type == crate::gc::GC_TYPE_DATE_CELL {
+                return super::super::builtin_prototype_value("Date");
             }
             if (*gc).obj_type == crate::gc::GC_TYPE_PROMISE
                 && let Some(proto) = promise_intrinsic_prototype()

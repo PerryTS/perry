@@ -4,6 +4,18 @@
 use super::*;
 use crate::codegen_abi::LayoutWord;
 
+/// `constructor` of an ordinary function whose own read and chain read gave
+/// `undefined`: `%Function%`, unless the program put an accessor under that key
+/// on `%Function.prototype%`, whose answer was that `undefined`.
+unsafe fn function_inherited_constructor() -> JSValue {
+    let proto = crate::object::builtin_prototype_value("Function");
+    let holder = crate::value::js_nanbox_get_pointer(proto) as usize;
+    if holder != 0 && get_accessor_descriptor(holder, "constructor").is_some() {
+        return JSValue::undefined();
+    }
+    JSValue::from_bits(super::super::builtin_constructor_value("Function").to_bits())
+}
+
 /// Object-deref tail of `js_object_get_field_by_name`.
 pub(crate) fn get_field_by_name_object_tail(
     obj: *const ObjectHeader,
@@ -249,13 +261,10 @@ pub(crate) fn get_field_by_name_object_tail(
                         return JSValue::from_bits(ctor.to_bits());
                     }
                     // Ordinary functions inherit `constructor` from
-                    // `Function.prototype` → the global `Function`. (Generator /
-                    // async-generator functions are handled just above with
-                    // their own intrinsic constructors.)
-                    let ctor = super::super::builtin_constructor_value("Function");
-                    if !JSValue::from_bits(ctor.to_bits()).is_undefined() {
-                        return JSValue::from_bits(ctor.to_bits());
-                    }
+                    // `Function.prototype`. (Generator / async-generator
+                    // functions are handled just above with their own
+                    // intrinsic constructors.)
+                    return function_inherited_constructor();
                 }
                 if name_str == "length" {
                     let closure_value = crate::value::js_nanbox_pointer(obj as i64);
@@ -557,10 +566,7 @@ pub(crate) fn get_field_by_name_object_tail(
                         {
                             return JSValue::from_bits(ctor.to_bits());
                         }
-                        let ctor = super::super::builtin_constructor_value("Function");
-                        if !JSValue::from_bits(ctor.to_bits()).is_undefined() {
-                            return JSValue::from_bits(ctor.to_bits());
-                        }
+                        return function_inherited_constructor();
                     }
                     // #3664: `g.prototype` for a generator/async-generator
                     // function is a lazily-created object whose [[Prototype]] is
@@ -680,17 +686,11 @@ pub(crate) fn get_field_by_name_object_tail(
                         let s = crate::error::js_error_get_stack(err_ptr);
                         return JSValue::from_bits(crate::js_nanbox_string(s as i64).to_bits());
                     }
-                    b"cause" => {
+                    b"cause" if own => {
                         let v = crate::error::js_error_get_cause(err_ptr);
                         return JSValue::from_bits(v.to_bits());
                     }
-                    b"constructor" => {
-                        let v = super::super::builtin_constructor_value(
-                            crate::error::error_kind_constructor_name((*err_ptr).error_kind),
-                        );
-                        return JSValue::from_bits(v.to_bits());
-                    }
-                    b"errors" => {
+                    b"errors" if own => {
                         // AggregateError.errors — return the errors array
                         // NaN-boxed with POINTER_TAG so callers can index
                         // into it.
@@ -701,33 +701,51 @@ pub(crate) fn get_field_by_name_object_tail(
                         return JSValue::from_bits(crate::js_nanbox_pointer(errs as i64).to_bits());
                     }
                     _ => {
-                        // Inherited members: user-defined props/accessors on
-                        // `Error.prototype` (or the kind-specific prototype)
-                        // resolve through the prototype object — e.g.
-                        // `Object.defineProperty(Error.prototype, "prop",
-                        // {value}); new Error().prop`.
+                        // An inherited member. A recorded [[Prototype]] was
+                        // walked above; the kind's own prototype
+                        // (`%TypeError.prototype%`, then `%Error.prototype%`)
+                        // is walked here once, and an accessor on it runs on
+                        // the error (10.1.8.1 step 8).
                         let kind_name =
                             crate::error::error_kind_constructor_name((*err_ptr).error_kind);
-                        // A prototype's getter can answer `undefined` after
-                        // moving the key the next prototype is asked for.
-                        let scope = crate::gc::RuntimeHandleScope::new();
-                        let key = scope.root_string_ptr(key);
-                        for proto_name in [kind_name, "Error"] {
-                            let proto = crate::object::builtin_prototype_value(proto_name);
-                            let pv = JSValue::from_bits(proto.to_bits());
-                            if pv.is_pointer() {
-                                let proto_ptr = pv.as_pointer::<ObjectHeader>();
-                                if !proto_ptr.is_null() {
-                                    let v = key.with_const_ptr(|key| {
-                                        js_object_get_field_by_name(proto_ptr, key)
-                                    });
-                                    if !v.is_undefined() {
-                                        return JSValue::from_bits(v.bits());
-                                    }
-                                }
+                        if super::super::prototype_chain::object_static_prototype(err_ptr as usize)
+                            .is_none()
+                        {
+                            let scope = crate::gc::RuntimeHandleScope::new();
+                            let key = scope.root_string_ptr(key);
+                            let error = scope.root_raw_const_ptr(err_ptr as *const u8);
+                            let proto = crate::object::builtin_prototype_value(kind_name);
+                            // The prototype's layouts answer in one walk; the
+                            // complete read is for what they decline, and for
+                            // a read that already carries a receiver.
+                            if !super::accessors::accessor_receiver_override_armed()
+                                && let Some(holder) =
+                                    super::runtime_read_site::object_receiver(proto)
+                                && let Some(value) = key.with_const_ptr(|key| {
+                                    super::runtime_read_site::get_with_receiver(
+                                        holder,
+                                        std::slice::from_raw_parts(
+                                            crate::string::string_data(key),
+                                            (*key).byte_len as usize,
+                                        ),
+                                        key,
+                                        error.with_const_ptr(|error: *const u8| {
+                                            crate::value::js_nanbox_pointer(error as i64)
+                                        }),
+                                    )
+                                })
+                            {
+                                return JSValue::from_bits(value.to_bits());
                             }
-                            if proto_name == "Error" {
-                                break;
+                            let found = key.with_const_ptr(|key| {
+                                super::super::prototype_chain::resolve_inherited_field_from_prototype(
+                                    error.with_const_ptr(|error: *const u8| error as usize),
+                                    proto.to_bits(),
+                                    key,
+                                )
+                            });
+                            if let Some(value) = found {
+                                return value;
                             }
                         }
                         return JSValue::undefined();

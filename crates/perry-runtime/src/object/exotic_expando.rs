@@ -232,28 +232,43 @@ pub(crate) unsafe fn exotic_set_property(
         value_store(kind, addr, name, value.to_bits());
         return true;
     }
-    // A Map/Set with no own property: OrdinarySet continues on the
-    // receiver's real [[Prototype]] chain (its recorded prototype, a subclass
-    // prototype or a relinked one, else `%Map.prototype%` / `%Set.prototype%`)
-    // and every hop above it: an inherited setter runs with the receiver, an
-    // inherited getter-only accessor (`size`) or read-only data property
-    // rejects; otherwise the own expando is created below.
-    if matches!(kind, ExoticKind::Map | ExoticKind::Set) {
+    // No own property: OrdinarySet continues on the receiver's real
+    // [[Prototype]] chain (its recorded prototype, a subclass prototype or a
+    // relinked one, else the family's own: `%Map.prototype%`,
+    // `%TypeError.prototype%` ..) and every hop above it: an inherited setter
+    // runs with the receiver, an inherited getter-only accessor (`size`) or
+    // read-only data property rejects; otherwise the own expando is created
+    // below. A Temporal cell's accessors are served by its brand dispatch and
+    // not by one named prototype.
+    if !matches!(kind, ExoticKind::Temporal) {
         let recorded = super::prototype_chain::object_static_prototype(addr);
         let proto_bits = recorded.unwrap_or_else(|| {
-            let name = if matches!(kind, ExoticKind::Map) {
-                "Map"
-            } else {
-                "Set"
+            let name = match kind {
+                ExoticKind::Map => "Map",
+                ExoticKind::Set => "Set",
+                ExoticKind::Date => "Date",
+                ExoticKind::Promise => "Promise",
+                ExoticKind::Error => crate::error::error_kind_constructor_name(
+                    (*(addr as *const crate::error::ErrorHeader)).error_kind,
+                ),
+                ExoticKind::Temporal => return crate::value::TAG_UNDEFINED,
             };
             super::builtin_prototype_value(name).to_bits()
         });
-        if (proto_bits >> 48) == 0x7FFD && proto_bits & crate::value::POINTER_MASK != 0 {
+        if (proto_bits >> 48) == 0x7FFD
+            && proto_bits & crate::value::POINTER_MASK != 0
+            && !super::field_get_set::runtime_read_site::proven_absent(
+                f64::from_bits(proto_bits),
+                name.as_bytes(),
+            )
+        {
             let scope = crate::gc::RuntimeHandleScope::new();
             let cell = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(addr as i64));
             let recv = scope.root_nanbox_f64(receiver);
             let val = scope.root_nanbox_f64(value);
             let proto = scope.root_nanbox_f64(f64::from_bits(proto_bits));
+            // `name` can borrow a heap key, and the walk can collect.
+            let name = &name.to_owned();
             let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
             let key = scope.root_nanbox_f64(crate::value::js_nanbox_string(key as i64));
             if let Some(done) = crate::proxy::set_interceptor(
@@ -272,48 +287,6 @@ pub(crate) unsafe fn exotic_set_property(
             }
             value_store(kind, addr, name, val.get_nanbox_f64().to_bits());
             return true;
-        }
-    }
-    // No own property: an accessor inherited from the builtin prototype
-    // (`Object.defineProperty(Date.prototype, "prop", {set})`) consumes the
-    // write — the setter runs with the instance receiver and NO own expando
-    // is created (spec OrdinarySetWithOwnDescriptor walking the chain).
-    {
-        // Temporal values have 8 distinct prototypes (resolved via brand
-        // dispatch, not a single named builtin prototype), and their built-in
-        // accessors are served by the Temporal getter path, not the generic
-        // accessor side table — so there is no prototype-accessor setter to
-        // consult here. Skip straight to the own-property store.
-        let proto_name = match kind {
-            ExoticKind::Date => "Date",
-            ExoticKind::Error => "Error",
-            ExoticKind::Temporal => "",
-            // Promise.prototype's `then`/`catch`/`finally` are methods, not
-            // generic accessors in the side table, so there is no
-            // prototype-accessor setter to consult; store the own expando.
-            ExoticKind::Promise => "",
-            // Map/Set prototype members are methods + the `size` accessor,
-            // all served by their native dispatch paths — store the own
-            // expando directly.
-            ExoticKind::Map | ExoticKind::Set => "",
-        };
-        let proto = if proto_name.is_empty() {
-            f64::from_bits(crate::value::TAG_UNDEFINED)
-        } else {
-            super::builtin_prototype_value(proto_name)
-        };
-        let proto_bits = proto.to_bits();
-        if (proto_bits >> 48) == 0x7FFD {
-            let proto_addr = (proto_bits & crate::value::POINTER_MASK) as usize;
-            if proto_addr != 0
-                && let Some(acc) = super::get_accessor_descriptor(proto_addr, name)
-            {
-                if acc.set == 0 {
-                    return false;
-                }
-                super::invoke_accessor_setter(acc.set, receiver, value);
-                return true;
-            }
         }
     }
     // New property: reject when the instance was made non-extensible.

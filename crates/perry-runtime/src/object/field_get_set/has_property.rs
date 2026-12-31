@@ -736,6 +736,9 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
     // bit-cast the cell as an `ObjectHeader`.
     if let Some(kind) = super::super::exotic_expando::exotic_expando_kind(obj_addr as usize) {
         use super::super::exotic_expando::ExoticKind;
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let obj_h = scope.root_nanbox_f64(obj);
+        let key_h = scope.root_nanbox_f64(key);
         let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         let Some(kb) = (unsafe { crate::string::js_string_key_bytes(key_val, &mut sso) }) else {
             return nanbox_false;
@@ -769,31 +772,12 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
         if builtin_own {
             return nanbox_true;
         }
-        // An Error whose [[Prototype]] is a Proxy: HasProperty asks the
-        // proxy's `has` trap and reads no value (the value read below would
-        // run its `get` trap instead).
-        if matches!(kind, ExoticKind::Error) {
-            let proto = crate::object::js_object_get_prototype_of(obj);
-            if crate::proxy_hooks::proxy_is_proxy(proto) != 0 {
-                let present = crate::proxy_hooks::proxy_has(proto, key);
-                return if crate::value::js_is_truthy(present) != 0 {
-                    nanbox_true
-                } else {
-                    nanbox_false
-                };
-            }
-        }
-        // Inherited prototype members (`"getTime" in date`, `"exec" in re`,
-        // `"name" in err`, `"toString" in any`): the per-kind get arms in
-        // `js_object_get_field_by_name` already resolve prototype methods,
-        // so reuse them via a value-level read.
-        let key_hdr =
-            crate::value::js_get_string_pointer_unified(key) as *const crate::StringHeader;
-        if !key_hdr.is_null() {
-            let v = js_object_get_field_by_name(obj_addr as *const ObjectHeader, key_hdr);
-            if !v.is_undefined() {
-                return nanbox_true;
-            }
+        // The rest of the walk is the [[Prototype]]'s own [[HasProperty]]
+        // (10.1.7.1 step 5): a proxy there runs its `has` trap, and no getter
+        // on the way runs.
+        let proto = crate::object::js_object_get_prototype_of(obj_h.get_nanbox_f64());
+        if JSValue::from_bits(proto.to_bits()).is_pointer() {
+            return js_object_has_property(proto, key_h.get_nanbox_f64());
         }
         return nanbox_false;
     }
@@ -1058,13 +1042,6 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
                 // Issue #233: resolve a grow forwarding pointer so `index in arr`
                 // / `arr.hasOwnProperty(i)` stay correct after `arr.length = N`.
                 let arr = crate::array::clean_arr_ptr(obj_ptr as *const crate::array::ArrayHeader);
-                // Named keys still need Proxy dispatch below. Indexed keys use
-                // array_spec_has_index, which owns the complete prototype walk.
-                let proxy_proto =
-                    super::super::prototype_chain::object_static_prototype(obj_ptr as usize)
-                        .filter(|&b| (b >> 48) == 0x7FFD)
-                        .map(f64::from_bits)
-                        .filter(|&v| crate::proxy_hooks::proxy_is_proxy(v) != 0);
                 // Numeric key: extract the index. Accept both NaN-boxed i32
                 // and plain f64 (e.g. literal `1`) provided it's a
                 // non-negative integer in range.
@@ -1092,32 +1069,31 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
                         && let Some(key_name) =
                             super::super::has_own_helpers::str_from_string_header(key_str)
                     {
-                        if super::super::has_own_helpers::array_own_key_present(arr, key_str) {
-                            return nanbox_true;
-                        }
                         if let Some(idx) = super::super::canonical_array_index(key_name) {
                             return if crate::array::array_spec_has_index(arr, idx) {
                                 nanbox_true
                             } else {
                                 nanbox_false
                             };
-                        } else if super::accessors::array_prototype_property_value_key(
-                            key_str,
-                            obj_ptr as usize,
-                        )
-                        .is_some()
-                        {
+                        }
+                        if super::super::has_own_helpers::array_own_key_present(arr, key_str) {
                             return nanbox_true;
                         }
-                        if let Some(proxy) = proxy_proto {
-                            return if crate::value::js_is_truthy(crate::proxy_hooks::proxy_has(
-                                proxy, key,
-                            )) != 0
-                            {
-                                nanbox_true
-                            } else {
-                                nanbox_false
-                            };
+                        // Any other name is the [[Prototype]]'s own
+                        // [[HasProperty]] (10.1.7.1 step 5): presence alone,
+                        // no getter runs.
+                        let scope = crate::gc::RuntimeHandleScope::new();
+                        let key = scope.root_nanbox_f64(key);
+                        let proto =
+                            super::super::prototype_chain::object_static_prototype(arr as usize)
+                                .map(f64::from_bits)
+                                .or_else(|| {
+                                    super::super::array_get_prototype_of_addr(arr as usize)
+                                });
+                        if let Some(proto) = proto
+                            && JSValue::from_bits(proto.to_bits()).is_pointer()
+                        {
+                            return js_object_has_property(proto, key.get_nanbox_f64());
                         }
                     }
                 }
@@ -1532,6 +1508,21 @@ unsafe fn ordinary_has_property(
                     if !synth_proto.is_null() && !std::ptr::eq(synth_proto, cur) {
                         cur = synth_proto as *const ObjectHeader;
                         continue;
+                    }
+                } else {
+                    // An Array with no recorded link inherits from
+                    // `%Array.prototype%`, which answers the rest of the walk.
+                    let scope = crate::gc::RuntimeHandleScope::new();
+                    let key = scope.root_string_ptr(key);
+                    let proto = crate::object::js_object_get_prototype_of(
+                        crate::value::js_nanbox_pointer(cur as i64),
+                    );
+                    let proto = JSValue::from_bits(proto.to_bits());
+                    if proto.is_pointer() {
+                        let holder = proto.as_pointer::<ObjectHeader>();
+                        if !holder.is_null() && holder != cur {
+                            return key.with_const_ptr(|key| ordinary_has_property(holder, key));
+                        }
                     }
                 }
                 break;

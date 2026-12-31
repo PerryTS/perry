@@ -408,7 +408,11 @@ pub(crate) fn closure_get_dynamic_prop_keyed(
     // installed via `Object.defineProperty(Function.prototype, k, {...})`,
     // must be readable through any closure (`fn.property`, `boundFn.property`,
     // `Function.indicator`).
-    let receiver = f64::from_bits(crate::value::js_nanbox_pointer(ptr as i64).to_bits());
+    // An accessor there runs on the object whose read reached this function
+    // (`Object.create(fn).k`), else on the function.
+    let receiver = crate::object::field_get_set::accessor_receiver_or(
+        crate::value::js_nanbox_pointer(ptr as i64),
+    );
     // An async or generator function's [[Prototype]] is its kind's intrinsic:
     // the read is that object's [[Get]].
     if kind_prototype_continues(ptr, prop) {

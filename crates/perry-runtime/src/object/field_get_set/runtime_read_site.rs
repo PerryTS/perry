@@ -214,6 +214,27 @@ pub(crate) unsafe fn get(obj: *mut ObjectHeader, key: &[u8]) -> f64 {
     get_with_memo(obj, key, std::ptr::null_mut())
 }
 
+/// Whether the layouts prove that neither the ordinary object `value` nor
+/// anything on its chain has `name`: no setter and no read-only property can
+/// answer a store of it. `false` when only the complete walk can tell. Runs
+/// and allocates nothing.
+///
+/// # Safety
+/// `value` is a live JS value.
+pub(crate) unsafe fn proven_absent(value: f64, name: &[u8]) -> bool {
+    use crate::object::layout_probe::lookup;
+    let Some(obj) = object_receiver(value) else {
+        return false;
+    };
+    let Some((bits, hash)) = key_word(Key::Name(name)) else {
+        return false;
+    };
+    matches!(
+        lookup::find(obj, lookup::Key { bits, hash }),
+        lookup::Own::Absent
+    )
+}
+
 /// [`get`] for a fixed-key Rust site that owns a shape/slot memo, read as an
 /// emitted site that owns one: an own hit never reads the memo; an own miss
 /// asks it; only the collecting entrance derives it.
