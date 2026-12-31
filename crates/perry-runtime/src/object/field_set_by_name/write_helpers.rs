@@ -201,10 +201,31 @@ pub(crate) unsafe fn nm_field_set_override(
             property_name,
             false,
         );
-        super::native_module::native_namespace_prop_override_store(
-            &module_name,
-            property_name,
-            value,
+        if !super::native_module::native_namespace_has_attrs(obj) {
+            super::native_module::native_namespace_prop_override_store(
+                &module_name,
+                property_name,
+                value,
+            );
+            return true;
+        }
+        // The store populates the global of `console`, which can collect:
+        // the slot is written with the operands read again.
+        let property_name = property_name.to_owned();
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let obj = scope.root_raw_mut_ptr(obj);
+        let value = scope.root_nanbox_f64(value);
+        let (_, obj) = obj.across_mut::<ObjectHeader, _>(|| {
+            super::native_module::native_namespace_prop_override_store(
+                &module_name,
+                &property_name,
+                value.get_nanbox_f64(),
+            )
+        });
+        super::nm_namespace_hooks::nm_store_defined_slot(
+            obj,
+            &property_name,
+            value.get_nanbox_f64(),
         );
         return true;
     }
