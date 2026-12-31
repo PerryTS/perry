@@ -2,27 +2,30 @@
 
 use anyhow::{Context, Result};
 use object::Object;
+use object::endian::LittleEndian as LE;
 use object::read::elf::{Dyn, ElfFile, FileHeader};
 use object::read::macho::{MachHeader, MachOFile, Nlist};
-use perry_runtime_manifest::{NodeApiReach, node_api_import_reach};
+use object::read::pe::{ImageNtHeaders, ImageThunkData, PeFile};
+use perry_runtime_manifest::{NodeApiReach, node_api_host_symbols, node_api_import_reach};
 use std::collections::BTreeSet;
 
 /// What an addon binary reaches: a native addon reaches what its Node-API
 /// imports reach (the marks of `node_api_host_symbols.txt`). Its import
 /// table is its complete reach unless it can find code the table does not
 /// name, so it is also open ([`NodeApiReach::World`]) when it
-/// - imports a run-time symbol lookup or library load (`dlsym`, `dlopen`,
-///   `GetProcAddress`, `LoadLibrary*`): any host export is one call away;
+/// - imports a run-time symbol lookup or library load (`dlsym`, `dlopen`):
+///   any host export is one call away. A PE file imports `GetProcAddress` for
+///   its C runtime alone, so there the names in its text count instead
+///   ([`node_api_imports`]), and the host refuses every other name;
 /// - links a library that is neither the host nor the system's: that
 ///   library's own imports are not read here.
 pub fn addon_reach(file: &object::File<'_>) -> Result<BTreeSet<NodeApiReach>> {
-    let mut reach = BTreeSet::new();
-    for name in plain_import_names(file)? {
-        if is_node_api(&name) {
-            reach.extend(node_api_import_reach(&name));
-        } else if runtime_symbol_lookup(&name) {
-            reach.insert(NodeApiReach::World);
-        }
+    let mut reach = node_api_imports(file)?
+        .iter()
+        .filter_map(|name| node_api_import_reach(name))
+        .collect::<BTreeSet<_>>();
+    if pe_data(file).is_none() && looks_symbols_up(file)? {
+        reach.insert(NodeApiReach::World);
     }
     if links_foreign_library(file)? {
         reach.insert(NodeApiReach::World);
@@ -30,13 +33,45 @@ pub fn addon_reach(file: &object::File<'_>) -> Result<BTreeSet<NodeApiReach>> {
     Ok(reach)
 }
 
-/// The Node-API symbols the addon imports. For a closed addon they are all
-/// the host has to export (an open one can look any export up at run time).
+/// The Node-API symbols the addon imports, and for a PE file that can look a
+/// symbol up also those its text names. For a closed addon they are all the
+/// host has to export (an open one can look any export up at run time).
 pub fn node_api_imports(file: &object::File<'_>) -> Result<BTreeSet<String>> {
-    Ok(plain_import_names(file)?
+    let mut names = plain_import_names(file)?
         .into_iter()
         .filter(|name| is_node_api(name))
-        .collect())
+        .collect::<BTreeSet<_>>();
+    if let Some(data) = pe_data(file)
+        && looks_symbols_up(file)?
+    {
+        names.extend(node_api_names_in(data));
+    }
+    Ok(names)
+}
+
+fn looks_symbols_up(file: &object::File<'_>) -> Result<bool> {
+    Ok(plain_import_names(file)?
+        .iter()
+        .any(|name| runtime_symbol_lookup(name)))
+}
+
+fn pe_data<'data>(file: &object::File<'data>) -> Option<&'data [u8]> {
+    match file {
+        object::File::Pe32(file) => Some(file.data()),
+        object::File::Pe64(file) => Some(file.data()),
+        _ => None,
+    }
+}
+
+/// The inventory names that occur in `data`. Rust puts texts next to each
+/// other without a terminator, so a name need not end where the text does.
+fn node_api_names_in(data: &[u8]) -> BTreeSet<String> {
+    (0..data.len())
+        .map(|at| &data[at..])
+        .filter(|text| text.starts_with(b"napi_") || text.starts_with(b"node_api_"))
+        .flat_map(|text| node_api_host_symbols().filter(|name| text.starts_with(name.as_bytes())))
+        .map(str::to_string)
+        .collect()
 }
 
 fn is_node_api(name: &str) -> bool {
@@ -208,7 +243,8 @@ pub fn imported_symbol_names<'data>(file: &object::File<'data>) -> Result<Vec<&'
     }
 }
 
-/// `(library, name)` of every import made by name; ordinal imports are skipped.
+/// `(library, name)` of every import made by name, a PE file's delay-loaded
+/// ones too: node-gyp delay-loads the host. Ordinal imports are skipped.
 fn named_imports<'data>(file: &object::File<'data>) -> Result<Vec<(&'data [u8], &'data [u8])>> {
     let mut imports = Vec::new();
     for import in file.imports()? {
@@ -217,7 +253,35 @@ fn named_imports<'data>(file: &object::File<'data>) -> Result<Vec<(&'data [u8], 
             imports.push((import.library(), name));
         }
     }
+    match file {
+        object::File::Pe32(file) => delayed_imports(file, &mut imports)?,
+        object::File::Pe64(file) => delayed_imports(file, &mut imports)?,
+        _ => {}
+    }
     Ok(imports)
+}
+
+fn delayed_imports<'data, Pe: ImageNtHeaders>(
+    file: &PeFile<'data, Pe>,
+    imports: &mut Vec<(&'data [u8], &'data [u8])>,
+) -> Result<()> {
+    let Some(table) = file
+        .data_directories()
+        .delay_load_import_table(file.data(), &file.section_table())?
+    else {
+        return Ok(());
+    };
+    let mut libraries = table.descriptors()?;
+    while let Some(library) = libraries.next()? {
+        let name = table.name(library.dll_name_rva.get(LE))?;
+        let mut thunks = table.thunks(library.import_name_table_rva.get(LE))?;
+        while let Some(thunk) = thunks.next::<Pe>()? {
+            if !thunk.is_ordinal() {
+                imports.push((name, table.hint_name(thunk.address())?.1));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn macho_import_names<'data, M: MachHeader>(

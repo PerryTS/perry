@@ -178,6 +178,9 @@ pub(super) const PLUGIN_HOST_SYMBOLS: &[&str] = &[
     "perry_plugin_init",
 ];
 
+/// Runtime function behind the Node-API names a Windows host does not link.
+const NODE_API_REFUSAL: &str = "perry_node_api_unlinked";
+
 fn add_node_api_host_link_args(
     cmd: &mut Command,
     ctx: &CompilationContext,
@@ -200,6 +203,9 @@ fn add_node_api_host_link_args(
         for symbol in &exports {
             cmd.arg(format!("/INCLUDE:{symbol}"));
             cmd.arg(format!("/EXPORT:{symbol}"));
+        }
+        for symbol in ctx.node_api_host_refusals() {
+            cmd.arg(format!("/EXPORT:{symbol}={NODE_API_REFUSAL}"));
         }
     } else if is_linux || is_android || is_harmonyos {
         for symbol in &exports {
