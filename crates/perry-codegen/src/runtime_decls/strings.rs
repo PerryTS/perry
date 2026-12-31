@@ -1065,6 +1065,23 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // the source-level argc, forwarded for the generic-dispatch fallback).
     module.declare_function("js_buffer_numeric_plain", I32, &[DOUBLE]);
     module.declare_function("js_buffer_read_direct", DOUBLE, &[DOUBLE, DOUBLE, I32]);
+    module.declare_function("js_buffer_read_big_direct", DOUBLE, &[DOUBLE, DOUBLE, I32]);
+    module.declare_function(
+        "js_buffer_write_big_direct",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, DOUBLE, I32],
+    );
+    module.declare_function(
+        "js_buffer_text_direct",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, I32],
+    );
+    module.declare_function("js_buffer_view_direct", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE]);
+    module.declare_function(
+        "js_buffer_member_builtin",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, I32, I32],
+    );
     module.declare_function(
         "js_buffer_write_direct",
         DOUBLE,

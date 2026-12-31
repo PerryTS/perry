@@ -24,6 +24,8 @@ pub(crate) const ARRAY_BUFFER_KEY: &str = "#<perry:array-buffer>";
 pub(crate) const VIEW_OWNER_KEY: &str = "#<perry:view-owner>";
 pub(crate) const PIN_OVERFLOW_KEY: &str = "#<perry:pin-overflow>";
 pub(crate) const PROTOTYPE_KEY: &str = "#<perry:prototype>";
+/// What each of the keys above starts with.
+const ENGINE_KEY_PREFIX: &[u8] = b"#<perry:";
 
 const _: () = assert!(std::mem::size_of::<BufferHeader>() == crate::codegen_abi::BYTES_STORE);
 const _: () = assert!(std::mem::offset_of!(BufferHeader, link) == crate::codegen_abi::BYTES_LINK);
@@ -125,6 +127,37 @@ pub(crate) unsafe fn bag_lacks_each<const N: usize>(
                 .any(|k| crate::string::key_bytes_equal(stored, k)),
             None => true,
         }
+    })
+}
+
+/// Whether every string key of `bag` (non-null) is one of the engine's, and
+/// none of them a `[[Prototype]]`: the cell then reads its members as one
+/// without a bag. A Buffer whose `.buffer` was read has such a bag.
+/// Allocation-free.
+///
+/// # Safety
+/// `bag` is a live property bag.
+unsafe fn bag_is_engine_only(bag: *const ObjectHeader) -> bool {
+    if crate::object::overflow::has_overflow(bag) {
+        return false;
+    }
+    let Some(d) = crate::object::shapes::object_shape_descriptor(bag) else {
+        return false;
+    };
+    if d.keys == 0 || d.logical_key_count == 0 {
+        return true;
+    }
+    let (slots, len) =
+        crate::object::keys_array_dense_slots(d.keys as usize as *const crate::array::ArrayHeader);
+    if slots.is_null() || len < d.logical_key_count as usize {
+        return false;
+    }
+    let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    (0..d.logical_key_count as usize).all(|i| {
+        let key = JSValue::from_bits((*slots.add(i)).to_bits());
+        crate::string::js_string_key_bytes(key, &mut sso).is_none_or(|stored| {
+            stored.starts_with(ENGINE_KEY_PREFIX) && stored != PROTOTYPE_KEY.as_bytes()
+        })
     })
 }
 
@@ -672,21 +705,25 @@ pub(crate) fn store_alloc_scratch(
     )
 }
 
-/// The bytes of the cell at `addr` when it has no property bag and its owner
-/// is unshared JavaScript memory of a fixed length that is still attached.
+/// The bytes of the cell at `addr` when it owns no property a program can see
+/// and its owner is unshared JavaScript memory of a fixed length that is still
+/// attached.
 #[inline(always)]
 pub(super) unsafe fn plain_span(addr: usize) -> Option<(*mut u8, usize)> {
     use crate::codegen_abi::{BYTES_DETACHED, BYTES_RESIZABLE, BYTES_TYPE_BASE};
     let cell = &*(addr as *const BufferHeader);
-    let (owner, offset) = if !is_view(addr) {
-        if cell.link != 0 {
+    let view = is_view(addr);
+    let mut owner = if view { cell.link } else { addr };
+    // The link is a view's owner cell, or a property bag.
+    if cell.link != 0 && crate::gc_type_is_object!((*header(cell.link)).obj_type) {
+        if !bag_is_engine_only(cell.link as *const ObjectHeader) {
             return None;
         }
-        (addr, 0)
-    } else {
-        (cell.link, cell.capacity as usize)
-    };
-    // The link is a view's owner cell, or a property bag, which is no byte cell.
+        if view {
+            owner = view_bag_owner(cell.link);
+        }
+    }
+    let offset = if view { cell.capacity as usize } else { 0 };
     let owner_header = &*header(owner);
     let plain = owner_header.obj_type & 0xe0 == BYTES_TYPE_BASE
         && owner_header._reserved & (BYTES_RESIZABLE | BYTES_DETACHED) == 0

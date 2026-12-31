@@ -1386,12 +1386,21 @@ pub const BYTES_DETACHED: u16 = 1 << 14;
 pub const BYTES_ELEMENT_SHIFT: [u8; 19] = [0, 0, 0, 1, 1, 2, 2, 1, 2, 3, 3, 3, 0, 0, 0, 0, 0, 0, 0];
 
 /// The accessor code of the `js_buffer_*_direct` entries: the byte width, the
-/// byte order, how the bytes become a Number, and the direction.
+/// byte order, how the bytes become a Number, and the direction. Eight bytes
+/// that are no float are a BigInt.
 pub const BUFFER_NUMERIC_WIDTH: i32 = 0xf;
 pub const BUFFER_NUMERIC_BIG_ENDIAN: i32 = 1 << 4;
 pub const BUFFER_NUMERIC_SIGNED: i32 = 1 << 5;
 pub const BUFFER_NUMERIC_FLOAT: i32 = 1 << 6;
 pub const BUFFER_NUMERIC_WRITE: i32 = 1 << 7;
+/// The `readUIntBE(offset, byteLength)` family, which has no default offset.
+pub const BUFFER_NUMERIC_VARIABLE: i32 = 1 << 8;
+
+/// The member codes of `js_buffer_text_direct` and `js_buffer_member_builtin`.
+/// 0 to 6 are the encoding tags of `utf8Slice`, `hexSlice`, `base64Slice`,
+/// `base64urlSlice`, `latin1Slice`, `asciiSlice` and `ucs2Slice`.
+pub const BUFFER_MEMBER_TO_STRING: i32 = 7;
+pub const BUFFER_MEMBER_SUBARRAY: i32 = 8;
 
 /// The class ids of the built-in iterator objects that compiled loops step in
 /// place.
