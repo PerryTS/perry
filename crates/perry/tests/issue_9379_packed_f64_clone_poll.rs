@@ -103,6 +103,36 @@ fn packed_clone_region(ir: &str) -> String {
     lines[start..end].join("\n")
 }
 
+/// The LLVM IR of `source` compiled for WASI, compile only. There an
+/// allocation only notes that collector work is due, so loops keep their poll.
+#[cfg(feature = "target-wasi")]
+fn wasi_ir(source: &str) -> String {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("main.ts"), source).expect("write entry");
+    let out = Command::new(perry_bin())
+        .current_dir(dir.path())
+        .args(["compile", "main.ts", "--target", "wasi", "--no-link"])
+        .args(["--no-auto-optimize", "--no-cache", "--trace", "llvm"])
+        .args(["-o", "main.o"])
+        .env_remove("PERRY_GC_MOVING_LOOP_POLLS")
+        .output()
+        .expect("run compile-only WASI");
+    assert!(
+        out.status.success(),
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut ir = String::new();
+    for entry in std::fs::read_dir(dir.path().join(".perry-trace/llvm")).expect("traced IR") {
+        let path = entry.expect("dir entry").path();
+        if path.extension().is_some_and(|x| x == "ll") {
+            ir.push_str(&std::fs::read_to_string(path).expect("read traced IR"));
+        }
+    }
+    ir
+}
+
 fn run(bin: &Path, dir: &Path, gc_stress: bool) -> Output {
     let mut command = Command::new(bin);
     command.current_dir(dir);
@@ -176,41 +206,96 @@ fn packed_f64_clone_emits_no_poll_and_stays_correct() {
     }
 }
 
-/// A loop the clone does NOT claim keeps its poll: the skip is scoped to the
-/// fact, not applied to loops generally. Here the body calls out, so the
-/// matcher refuses it and `loop_may_allocate` is right to demand a safepoint.
-#[test]
-fn a_calling_loop_still_polls() {
-    const CALLING: &str = r#"
+/// A loop the clone does NOT claim and that allocates on every turn. `{n}` is
+/// the number of turns. The pushed strings are long enough to be heap cells.
+const CALLING: &str = r#"
 const arr: number[] = [];
 for (let i = 0; i < 512; i++) arr.push(i);
 const box: string[] = [];
-for (let i = 0; i < arr.length; i++) {
-  arr[i] = arr[i] + 1;
-  box.push("g" + (i % 3));      // allocates: the clone must not claim this
+for (let i = 0; i < {n}; i++) {
+  arr[i % 512] = arr[i % 512] + 1;
+  box.push("a-longer-boxed-entry-" + i);      // allocates: the clone must not claim this
   if (box.length > 16) box.length = 0;
 }
-console.log("n:" + arr[0] + "," + arr[511] + "," + box.length);
+console.log("n:" + arr[0] + "," + arr[511] + "," + box.length + "," + box[0]);
 "#;
-    let dir = tempfile::tempdir().expect("tempdir");
-    let (bin, stderr) = compile(dir.path(), CALLING);
-    let ir = kept_ir(&stderr);
+
+/// The number after `key` on the `[pheap-exit]` line of `stderr`.
+fn exit_report(stderr: &str, key: &str) -> u64 {
+    stderr
+        .lines()
+        .filter(|line| line.starts_with("[pheap-exit]"))
+        .flat_map(str::split_whitespace)
+        .find_map(|word| word.strip_prefix(key)?.strip_prefix('='))
+        .unwrap_or_else(|| panic!("no {key} in the exit report\n{stderr}"))
+        .parse()
+        .expect("a number in the exit report")
+}
+
+/// On native targets the allocating loop holds no poll: its allocations serve
+/// the due collector work, so it collects and its memory stays bounded.
+#[test]
+fn a_calling_loop_collects_at_its_allocations_without_a_poll() {
+    // The stress run collects at every small birth; the plain run is long
+    // enough to fill the young space many times over.
+    for (turns, stress) in [(512u64, true), (2_000_000, false)] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (bin, stderr) = compile(dir.path(), &CALLING.replace("{n}", &turns.to_string()));
+        let ir = kept_ir(&stderr);
+        assert!(
+            !ir.contains("call void @js_gc_loop_safepoint"),
+            "a native loop polls although every allocation serves due collector work"
+        );
+        let node = Command::new("node")
+            .current_dir(dir.path())
+            .arg("--experimental-strip-types")
+            .arg(dir.path().join("main.ts"))
+            .output()
+            .expect("run node");
+        assert!(node.status.success(), "node failed on the oracle fixture");
+        let out = if stress {
+            run(&bin, dir.path(), true)
+        } else {
+            Command::new(&bin)
+                .current_dir(dir.path())
+                .env_remove("PHEAP_STRESS")
+                .env_remove("PHEAP_POISON")
+                .env_remove("PERRY_GC_HEAP_LIMIT")
+                .env("PHEAP_EXIT_REPORT", "1")
+                .output()
+                .expect("run compiled binary")
+        };
+        let run_stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "binary failed\n{run_stderr}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&node.stdout)
+        );
+        if stress {
+            // At least one collection for every string the loop creates.
+            let collections = gc_stress::collections(&run_stderr);
+            assert!(
+                collections >= turns,
+                "{collections} collections in {turns} allocating turns"
+            );
+        } else {
+            // Nothing before the loop allocates enough to collect. The loop
+            // creates well over 64 MiB of strings and keeps at most 17.
+            let youngs = exit_report(&run_stderr, "youngs");
+            assert!(youngs >= 10, "the loop collected {youngs} times");
+            let peak = exit_report(&run_stderr, "peak_mapped");
+            assert!(peak <= 32 << 20, "the loop's heap grew to {peak} bytes");
+        }
+    }
+}
+
+/// On WASI an allocation only notes that work is due: the loop keeps its poll.
+#[cfg(feature = "target-wasi")]
+#[test]
+fn a_calling_loop_still_polls_on_wasi() {
+    let ir = wasi_ir(&CALLING.replace("{n}", "512"));
     assert!(
-        ir.contains("PERRY_GC_POLL_ARMED"),
-        "an allocating loop body must keep its GC poll — the #9379 skip is \
-         scoped to the packed-f64 fact, not a general licence"
-    );
-    let node = Command::new("node")
-        .current_dir(dir.path())
-        .arg("--experimental-strip-types")
-        .arg(dir.path().join("main.ts"))
-        .output()
-        .expect("run node");
-    assert!(node.status.success(), "node failed on the oracle fixture");
-    let out = run(&bin, dir.path(), true);
-    assert!(out.status.success(), "binary failed under gc stress");
-    assert_eq!(
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&node.stdout)
+        ir.contains("PERRY_GC_POLL_ARMED") && ir.contains("call void @js_gc_loop_safepoint"),
+        "an allocating loop body must keep its GC poll on WASI"
     );
 }
