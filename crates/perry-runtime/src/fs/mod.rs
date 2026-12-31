@@ -261,6 +261,8 @@ mod fd_sync_error_tests;
 mod file_mode_tests;
 #[cfg(test)]
 mod options_value_tests;
+#[cfg(all(test, windows))]
+mod statfs_windows_tests;
 
 pub(crate) fn scan_fs_handle_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     scan_filehandle_roots_mut(visitor);
