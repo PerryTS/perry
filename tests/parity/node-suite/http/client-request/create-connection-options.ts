@@ -6,8 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // The options a createConnection function gets are the socket's: the path of the request is not there.
-const local = join(tmpdir(), `create-connection-${process.pid}.sock`);
-rmSync(local, { force: true });
+const pipe = process.platform === "win32";
+const local = pipe
+  ? `\\\\.\\pipe\\create-connection-${process.pid}`
+  : join(tmpdir(), `create-connection-${process.pid}.sock`);
+if (!pipe) rmSync(local, { force: true });
 
 const KEYS = "path socketPath localAddress family host servername ALPNProtocols rejectUnauthorized ca".split(" ");
 const show = (options: any) =>
