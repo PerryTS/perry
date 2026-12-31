@@ -12,7 +12,8 @@ use crate::types::{DOUBLE, I1, I8, I32, I64, PTR};
 
 use super::{
     FnCtx, attach_buffer_view_facts, buffer_access_materialization_reason,
-    buffer_view_lowered_value, effective_alias_state_for_access, lower_expr_native, unbox_to_i64,
+    buffer_view_lowered_value, effective_alias_state_for_access, lower_expr_native,
+    unbox_cell_or_zero,
 };
 
 #[derive(Clone)]
@@ -138,7 +139,7 @@ fn lower_fill_u32_fallback(ctx: &mut FnCtx<'_>, view: &Expr, value: &Expr) -> Re
         crate::lower_call::lower_operand_list_rooted(ctx, &rooted_operands)?;
     let view_value = rooted_values[0].clone();
     let value = rooted_values[1].clone();
-    let handle = unbox_to_i64(ctx.block(), &view_value);
+    let handle = unbox_cell_or_zero(ctx.block(), &view_value);
     ctx.block().call_void(
         "js_native_memory_fill_u32",
         &[(I64, &handle), (DOUBLE, &value)],
@@ -160,8 +161,8 @@ fn lower_copy_fallback(ctx: &mut FnCtx<'_>, dst: &Expr, src: &Expr) -> Result<St
         crate::lower_call::lower_operand_list_rooted(ctx, &rooted_operands)?;
     let dst_value = rooted_values[0].clone();
     let src_value = rooted_values[1].clone();
-    let dst_handle = unbox_to_i64(ctx.block(), &dst_value);
-    let src_handle = unbox_to_i64(ctx.block(), &src_value);
+    let dst_handle = unbox_cell_or_zero(ctx.block(), &dst_value);
+    let src_handle = unbox_cell_or_zero(ctx.block(), &src_value);
     ctx.block().call_void(
         "js_native_memory_copy",
         &[(I64, &dst_handle), (I64, &src_handle)],

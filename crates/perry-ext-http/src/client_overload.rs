@@ -9,7 +9,7 @@
 
 use perry_ffi::{ArrayHeader, JsValue};
 
-use super::{POINTER_TAG, PTR_MASK, TAG_UNDEFINED, is_string_value};
+use super::{PTR_MASK, TAG_UNDEFINED, is_string_value};
 
 // ------------------------------------------------------------------
 // Client factory overload normalization (#3226 / #3227 / #3228)
@@ -80,16 +80,11 @@ pub(crate) unsafe fn parse_client_args(args_array: i64) -> ClientArgs {
                 // falls through to `parse_options_object`, which JSON-stringifies
                 // the URL and throws `Converting circular structure to JSON` on the
                 // URL's `searchParams` ↔ owner back-reference.
-                // HIR varargs can carry heap objects either POINTER_TAG-boxed or
-                // as their legacy bare pointer. The URL runtime probe deliberately
-                // accepts only the boxed form, so normalize a raw pointer before
-                // asking for `href` (#4975, `https.get(new URL(...))`).
-                let url_value = if v.is_pointer() {
-                    f
-                } else {
-                    f64::from_bits(POINTER_TAG | (bits & PTR_MASK))
-                };
-                let href = js_url_href_if_url(url_value);
+                // `https.get(new URL(...))` (#4975).
+                if !v.is_pointer() {
+                    continue;
+                }
+                let href = js_url_href_if_url(f);
                 if is_string_value(href) {
                     if out.url.to_bits() == TAG_UNDEFINED {
                         out.url = href;

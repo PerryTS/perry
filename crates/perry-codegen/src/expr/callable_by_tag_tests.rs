@@ -2,6 +2,9 @@
 //! callable as an object address decoded by its tag alone (`unbox_pointer_or_null`):
 //! the payload of a POINTER_TAG value, 0 for any other word. The plain mask kept
 //! a Number's low 48 bits (a denormal's bits, `1.1`'s mantissa) as an address.
+//!
+//! The receiver of a `URLSearchParams` method is decoded the same way: a
+//! declared type is no proof.
 
 use perry_hir::types::Type;
 use perry_hir::{Expr, Module, Stmt};
@@ -112,4 +115,13 @@ fn json_reviver_is_decoded_by_its_tag() {
             "js_json_parse_with_reviver",
         );
     }
+}
+
+#[test]
+fn url_search_params_receiver_is_decoded_by_its_tag() {
+    let m = module_with(
+        "search_params_receiver",
+        Expr::UrlSearchParamsToString(Box::new(Expr::LocalGet(0))),
+    );
+    assert_decoded_by_tag(&ir_of(&m), "js_url_search_params_to_string");
 }

@@ -57,8 +57,10 @@ unsafe fn start_writable(
     hwm: f64,
     size: perry_runtime::gc::RuntimeHandle<'_>,
 ) -> f64 {
-    let [write_cb, close_cb, abort_cb] =
-        [write, close, abort].map(|bits| closure_from_bits(bits.get_nanbox_f64().to_bits()));
+    let [write_cb, close_cb, abort_cb] = callback_closures(
+        [write, close, abort],
+        ["sink.write", "sink.close", "sink.abort"],
+    );
     let id = alloc_writable_with_strategy(
         write_cb,
         close_cb,
@@ -69,7 +71,7 @@ unsafe fn start_writable(
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let _pinned = idalloc::pin(&scope, id);
     with_ws(WsRef(id), |s| s.sink = sink.get_nanbox_u64());
-    let start_cb = closure_from_bits(start.get_nanbox_f64().to_bits());
+    let start_cb = callback_closure(start.get_nanbox_f64(), "sink.start");
     let result = if start_cb != 0 {
         js_closure_call1(
             start_cb as *const ClosureHeader,

@@ -116,28 +116,15 @@ pub(crate) fn build_optimized_libs(
             // `compute_required_features` consulted above, so we
             // know exactly what to remove.
             for feat in crate::commands::stdlib_features::module_to_features(module_normalized) {
-                // Refs #643: keep `database-sqlite` enabled even when
-                // `better-sqlite3` routes to perry-ext-better-sqlite3.
-                // perry-stdlib's `dispatch_sqlite_stmt` (the dynamic
-                // receiver path used by drizzle's
-                // `this.stmt.raw().all(...)` chain) is gated on this
-                // feature; stripping it removes the dispatch arm
-                // entirely and the `.raw()` / `.all()` call falls
-                // through to the no-such-method sentinel. The
-                // dispatch arm calls `js_sqlite_*` via extern "C", so it
-                // reaches the same provider as the typed calls.
-                if *feat == "database-sqlite" {
-                    continue;
-                }
                 features.remove(*feat);
             }
             // perry-ffi's async surface (#466 Phase 1.1 / Phase 5
             // step 5+) is gated behind perry-stdlib's
             // `async-bridge` feature — the `perry_ffi_*` shim
-            // module that wrappers like bcrypt / argon2 / ws / db
+            // module that wrappers like ws / net
             // pull through linking lives in
             // `crates/perry-stdlib/src/perry_ffi_async.rs`.
-            // Stripping `bundled-bcrypt` (etc.) without
+            // Stripping `bundled-net` (etc.) without
             // re-asserting the bridge would leave the
             // wrapper's `.a` carrying unresolved `perry_ffi_*`
             // references. Detect async wrappers by checking
@@ -152,12 +139,7 @@ pub(crate) fn build_optimized_libs(
             if original_features.iter().any(|f| {
                 matches!(
                     *f,
-                    "bundled-bcrypt"
-                        | "bundled-argon2"
-                        | "bundled-streams"
-                        | "bundled-ws"
-                        | "bundled-net"
-                        | "http-client"
+                    "bundled-streams" | "bundled-ws" | "bundled-net" | "http-client"
                 )
             }) {
                 features.insert("async-bridge");
@@ -296,8 +278,8 @@ pub(crate) fn build_optimized_libs(
     // perry-updater verifies in-crate via ed25519-dalek, so `crypto` is not force-inserted
     // here. The crypto entry points are covered by three detection layers
     // (non-crypto programs save the whole crypto surface:
-    // RSA/EC/Ed25519/Ed448/ML-KEM/x509/JWT/bcrypt/argon2):
-    //   1. `import 'node:crypto'` / bcrypt / jsonwebtoken / … →
+    // RSA/EC/Ed25519/Ed448/ML-KEM/x509/JWT):
+    //   1. `import 'node:crypto'` / jsonwebtoken / … →
     //      `module_to_features` (compute_required_features above);
     //   2. bare `crypto.*` builtins and the WebCrypto namespace →
     //      `ctx.uses_crypto_builtins` (collect_modules/feature_detect.rs);

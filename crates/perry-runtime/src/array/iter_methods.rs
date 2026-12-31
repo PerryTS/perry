@@ -590,6 +590,15 @@ pub extern "C" fn js_array_find_last(
     arr: *const ArrayHeader,
     callback: *const ClosureHeader,
 ) -> f64 {
+    if super::header::non_array_receiver_addr(arr).is_some()
+        && let Some(result) = crate::array::buffer_receiver_dispatch(
+            arr,
+            "findLast",
+            &[crate::array::callback_arg(callback)],
+        )
+    {
+        return result;
+    }
     let arr = normalize_array_receiver(arr);
     if arr.is_null() {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
@@ -645,6 +654,16 @@ pub extern "C" fn js_array_find_last_index(
     arr: *const ArrayHeader,
     callback: *const ClosureHeader,
 ) -> i32 {
+    if super::header::non_array_receiver_addr(arr).is_some()
+        && let Some(result) = crate::array::buffer_receiver_dispatch(
+            arr,
+            "findLastIndex",
+            &[crate::array::callback_arg(callback)],
+        )
+    {
+        // A raw f64 index or `-1.0`, never a NaN-box.
+        return result as i32;
+    }
     let arr = normalize_array_receiver(arr);
     if arr.is_null() {
         return -1;

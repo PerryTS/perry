@@ -86,12 +86,7 @@ fn is_b64_whitespace(b: u8) -> bool {
 
 #[inline]
 fn unbox_ptr(raw: u64) -> usize {
-    let top16 = raw >> 48;
-    if top16 >= 0x7FF8 {
-        (raw & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else {
-        raw as usize
-    }
+    crate::value::addr_class::word_payload_addr(raw)
 }
 
 unsafe fn buffer_from_addr(addr: usize) -> *mut BufferHeader {

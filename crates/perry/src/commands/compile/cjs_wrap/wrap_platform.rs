@@ -1,7 +1,5 @@
 //! Target-dependent CommonJS platform and native-watcher resolution.
 
-use super::super::super::package_wildcard::RequirePackages;
-
 pub(super) fn target_node_platform(target: Option<&str>) -> Option<&'static str> {
     if crate::commands::compile::is_windows_target(target) {
         return Some("win32");
@@ -72,16 +70,11 @@ fn host_node_arch() -> Option<&'static str> {
     }
 }
 
-/// The registered `@parcel/watcher` facade entry points. They stay native even
-/// under an explicit `compilePackages` opt-in, so both the generated import and
-/// the generated `require.resolve` identity keep the package specifier instead
-/// of resolving it to `watcher.node`. Only `@parcel/watcher` itself gives way,
-/// to an approved npm original.
-pub(super) fn is_watcher_facade(spec: &str, packages: Option<RequirePackages<'_>>) -> bool {
-    perry_hir::is_native_module(spec)
-        && (spec.starts_with("@parcel/watcher-")
-            || (spec == "@parcel/watcher"
-                && !packages.is_some_and(|packages| packages.watcher_original)))
+/// `process.platform` and `process.arch` of a program built for `target`.
+pub(in crate::commands::compile) fn target_node_platform_and_arch(
+    target: Option<&str>,
+) -> Option<(&'static str, &'static str)> {
+    Some((target_node_platform(target)?, target_node_arch(target)?))
 }
 
 /// Fold OpenCode's target-dependent @parcel/watcher sidecar require before
@@ -92,8 +85,7 @@ pub(super) fn fold_parcel_watcher_template_require(
     source: &str,
     target: Option<&str>,
 ) -> Option<String> {
-    let platform = target_node_platform(target)?;
-    let arch = target_node_arch(target)?;
+    let (platform, arch) = target_node_platform_and_arch(target)?;
     let suffix = if platform == "linux" {
         if target.is_some_and(|value| value.contains("musl")) {
             "-musl"

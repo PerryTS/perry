@@ -1705,11 +1705,6 @@ mod tests {
 
     #[test]
     fn binding_policy_switches_are_build_cache_inputs() {
-        for name in [
-            "PERRY_ALLOW_PERRY_FEATURES",
-            "PERRY_REQUIRE_FAITHFUL_BINDINGS",
-        ] {
-            assert!(COMPILE_ENV_VARS.contains(&name), "missing {name}");
-        }
+        assert!(COMPILE_ENV_VARS.contains(&"PERRY_ALLOW_PERRY_FEATURES"));
     }
 }

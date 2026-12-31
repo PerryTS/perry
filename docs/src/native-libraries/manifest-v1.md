@@ -252,8 +252,8 @@ Only static frameworks work. Perry does not copy a dynamic one into the app.
 
 ## Which package an import finds
 
-1. A package that Perry [has built in](overview.md#packages-that-perry-has-built-in), unless
-   `compilePackages` names it.
+1. `node-pty`, `bun-pty` or `@lydell/node-pty`, which Perry has built in, unless `compilePackages`
+   names it.
 2. An installed package with `perry.nativeLibrary`: its native library.
 3. Another installed package: [its source is compiled](../packages/porting.md).
 4. Otherwise the build stops.

@@ -163,16 +163,6 @@ pub extern "C" fn js_nanbox_get_handle(value: f64) -> i64 {
     }
 }
 
-#[inline]
-pub(crate) fn value_addr(value: f64) -> usize {
-    let bits = value.to_bits();
-    if (bits >> 48) >= 0x7FF8 {
-        (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else {
-        bits as usize
-    }
-}
-
 pub(crate) fn bool_value(value: bool) -> f64 {
     f64::from_bits(if value { TAG_TRUE } else { TAG_FALSE })
 }
@@ -441,13 +431,19 @@ crate::perry_thread_local! {
 }
 
 /// Unbox `value` to the raw pointer a native entry expects, copying an SSO
-/// string into a scratch `StringHeader` first (see [`FFI_SSO_SLOTS`]). Every
-/// other value unboxes exactly as `bits & POINTER_MASK` does.
+/// string into a scratch `StringHeader` first (see [`FFI_SSO_SLOTS`]). A value
+/// that names no heap cell (a Number, `undefined`, `null`, a boolean) gives 0.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_ffi_arg_ptr(value: f64) -> i64 {
     let jsval = JSValue::from_bits(flat_string_bits(value.to_bits()));
     if !jsval.is_short_string() {
-        return (jsval.bits() & 0x0000_FFFF_FFFF_FFFF) as i64;
+        let tag = jsval.bits() & crate::value::TAG_MASK;
+        let special = crate::value::TAG_UNDEFINED & crate::value::TAG_MASK;
+        return if jsval.is_number() || tag == special || tag == crate::value::INTERNAL_WORD_TAG {
+            0
+        } else {
+            (jsval.bits() & 0x0000_FFFF_FFFF_FFFF) as i64
+        };
     }
     let mut buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     let n = jsval.short_string_to_buf(&mut buf);
@@ -472,6 +468,16 @@ pub extern "C" fn js_ffi_arg_ptr(value: f64) -> i64 {
         };
         &slot.header as *const crate::string::StringHeader as i64
     })
+}
+
+/// The string `value` holds, as [`js_ffi_arg_ptr`] unboxes it for a native entry
+/// that reads a `StringHeader`; null for any other value.
+pub fn string_arg_ptr(value: f64) -> *const crate::string::StringHeader {
+    if JSValue::from_bits(value.to_bits()).is_any_string() {
+        js_ffi_arg_ptr(value) as *const crate::string::StringHeader
+    } else {
+        std::ptr::null()
+    }
 }
 
 #[cfg(test)]

@@ -143,7 +143,7 @@
                     let frames = runtime_config::or_default(&r[1], Expr::Number(0.0));
                     let interval = lower_expr(ctx, &interval)?;
                     let frames = lower_expr(ctx, &frames)?;
-                    let frames_h = unbox_to_i64(ctx.block(), &frames);
+                    let frames_h = unbox_pointer_or_null(ctx.block(), &frames);
                     ctx.pending_declares.push((
                         "js_perry_tui_animated_spinner".to_string(),
                         I64,
@@ -163,7 +163,7 @@
             Some(e) => lower_expr(ctx, &e)?,
             None => double_literal(0.0),
         };
-        let frames_h = unbox_to_i64(ctx.block(), &frames);
+        let frames_h = unbox_pointer_or_null(ctx.block(), &frames);
         ctx.pending_declares.push((
             "js_perry_tui_animated_spinner".to_string(),
             I64,
@@ -223,8 +223,8 @@
                 let selected = it.next().expect("selected operand");
                 // Unbox the array pointers (NaN-boxed POINTER) into raw i64.
                 let blk = ctx.block();
-                let headers_h = unbox_to_i64(blk, &headers);
-                let rows_h = unbox_to_i64(blk, &rows);
+                let headers_h = unbox_pointer_or_null(blk, &headers);
+                let rows_h = unbox_pointer_or_null(blk, &rows);
                 ctx.pending_declares.push((
                     "js_perry_tui_table".to_string(),
                     I64,
@@ -307,8 +307,8 @@
                     double_literal(0.0)
                 };
                 let blk = ctx.block();
-                let tabs_h = unbox_to_i64(blk, &tabs);
-                let body_h = unbox_to_i64(blk, &body);
+                let tabs_h = unbox_pointer_or_null(blk, &tabs);
+                let body_h = unbox_pointer_or_null(blk, &body);
                 ctx.pending_declares.push((
                     "js_perry_tui_tabs".to_string(),
                     I64,
@@ -422,7 +422,7 @@
                 for child in &elements {
                     let child_box = lower_expr(ctx, child)?;
                     let blk = ctx.block();
-                    let child_handle = unbox_to_i64(blk, &child_box);
+                    let child_handle = unbox_pointer_or_null(blk, &child_box);
                     let parent_reload = blk.load(I64, &parent_slot);
                     blk.call_void(
                         "js_perry_tui_box_add_child",
@@ -435,7 +435,7 @@
                 // to `js_perry_tui_box_add_children_array`.
                 let children_box = lower_expr(ctx, children_expr)?;
                 let blk = ctx.block();
-                let children_handle = unbox_to_i64(blk, &children_box);
+                let children_handle = unbox_pointer_or_null(blk, &children_box);
                 ctx.pending_declares.push((
                     "js_perry_tui_box_add_children_array".to_string(),
                     DOUBLE,
@@ -528,7 +528,7 @@
                 let arr_d = lower_expr(ctx, children_expr)?;
                 let arr_ptr = {
                     let blk = ctx.block();
-                    unbox_to_i64(blk, &arr_d)
+                    unbox_pointer_or_null(blk, &arr_d)
                 };
                 ctx.pending_declares
                     .push(("js_array_get_length".to_string(), I64, vec![I64]));

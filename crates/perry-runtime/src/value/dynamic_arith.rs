@@ -658,7 +658,7 @@ unsafe extern "C" fn dynamic_add_non_plain(a: f64, b: f64) -> f64 {
     // same way the static fallback path did. An int32 must be DECODED to its
     // plain-double value, not passed through as its NaN-boxed bits: the bits
     // are a NaN, so `a_num + b_num` would propagate the int32 tag through fadd
-    // and return the boxed operand (a better-sqlite3 integer column `n` made
+    // and return the boxed operand (an integer column of a database `n` made
     // `n + 100 === n`). Plain numbers already hold their value in the f64.
     let a_num = if a_val.is_number() {
         a_prim_handle.get_nanbox_f64()
@@ -1185,7 +1185,7 @@ mod tests {
         f64::from(n)
     }
 
-    // An int32-tagged operand (e.g. a better-sqlite3 integer column) must be
+    // An int32-tagged operand (e.g. an integer column of a database) must be
     // decoded to its value before the f64 op; otherwise its NaN-boxed bits
     // propagate through the FPU and the op returns the boxed operand. Pre-fix,
     // `n + 100 === n` for an integer DB column.

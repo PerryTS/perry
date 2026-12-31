@@ -69,12 +69,14 @@ static ANY_BACKING: crate::registry_latch::RegistryLatch =
 /// own list holder and is returned unchanged; any other receiver yields the
 /// backing it carries as an OWN data property (the only place
 /// `js_url_search_params_subclass_init` stores it), read by its static bytes:
-/// no key string, no prototype-chain [[Get]].
+/// no key string, no prototype-chain [[Get]]. Null when it carries none: the
+/// slots of an object that is no params object are its own.
 pub(crate) fn resolve_search_params_receiver(params: *mut ObjectHeader) -> *mut ObjectHeader {
     if params.is_null() || shape_is_url_search_params(params) {
         return params;
     }
-    url_search_params_backing_of(crate::value::js_nanbox_pointer(params as i64)).unwrap_or(params)
+    url_search_params_backing_of(crate::value::js_nanbox_pointer(params as i64))
+        .unwrap_or(std::ptr::null_mut())
 }
 
 /// The native backing params for a `class X extends URLSearchParams` instance,
@@ -217,6 +219,10 @@ pub extern "C" fn js_url_search_params_throw_missing_args(kind: i32) -> f64 {
 /// it the owning URL's query (an empty list clears the query). No-op when the
 /// params object has no owner URL.
 pub(crate) unsafe fn maybe_sync_params_to_owner(params: *mut ObjectHeader) {
+    let params = resolve_search_params_receiver(params);
+    if params.is_null() {
+        return;
+    }
     let owner_f = crate::object::js_object_get_field_f64(params, URL_SEARCH_PARAMS_OWNER);
     let Some(owner) = object_from_f64(owner_f) else {
         return;
@@ -276,10 +282,12 @@ pub(crate) fn reset_url_search_params(url: *mut ObjectHeader) {
 
 /// Replace the list of `params` with `entries` (no owner sync).
 fn store_entries(params: *mut ObjectHeader, entries: Vec<(String, String)>) {
+    let params = resolve_search_params_receiver(params);
+    if params.is_null() {
+        return;
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
-    let params_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
-        resolve_search_params_receiver(params) as i64,
-    ));
+    let params_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(params as i64));
     let array = entries_array_from(entries);
     let params =
         crate::value::js_nanbox_get_pointer(params_h.get_nanbox_f64()) as *mut ObjectHeader;
@@ -431,11 +439,11 @@ fn params_over_entries(entries: f64) -> *mut ObjectHeader {
 
 /// Get entries from a URLSearchParams object
 pub(crate) fn get_url_search_params_entries(params: *mut ObjectHeader) -> Vec<(String, String)> {
+    // Subclass instances carry the native params under a hidden backing field.
+    let params = resolve_search_params_receiver(params);
     if params.is_null() {
         return Vec::new();
     }
-    // Subclass instances carry the native params under a hidden backing field.
-    let params = resolve_search_params_receiver(params);
 
     let entries_f64 = crate::object::js_object_get_field_f64(params, URL_SEARCH_PARAMS_ENTRIES);
     let entries_ptr = entries_array_of(entries_f64);
@@ -466,10 +474,10 @@ pub(crate) fn get_url_search_params_entries(params: *mut ObjectHeader) -> Vec<(S
 
 /// The entries array of `params` (a subclass instance reads its backing).
 fn entries_array(params: *mut ObjectHeader) -> *mut ArrayHeader {
+    let params = resolve_search_params_receiver(params);
     if params.is_null() {
         return std::ptr::null_mut();
     }
-    let params = resolve_search_params_receiver(params);
     entries_array_of(crate::object::js_object_get_field_f64(
         params,
         URL_SEARCH_PARAMS_ENTRIES,
@@ -1130,10 +1138,10 @@ pub extern "C" fn js_url_search_params_delete2(
 /// returns 0.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_search_params_size(params: *mut ObjectHeader) -> i32 {
+    let params = resolve_search_params_receiver(params);
     if params.is_null() {
         return 0;
     }
-    let params = resolve_search_params_receiver(params);
     let entries_f64 = crate::object::js_object_get_field_f64(params, URL_SEARCH_PARAMS_ENTRIES);
     let entries_ptr = entries_array_of(entries_f64);
     if entries_ptr.is_null() {
@@ -1355,21 +1363,11 @@ pub(crate) fn shape_is_url_search_params(obj: *const ObjectHeader) -> bool {
 /// The native params a URLSearchParams receiver carries: the object itself
 /// when it has the native shape, or the hidden backing of a
 /// `class X extends URLSearchParams` instance (#6710). Only a pointer-shaped
-/// receiver (NaN-boxed pointer above the handle band, or a raw untagged heap
-/// address) is shape-probed. A plain double must NOT have its low 48 bits read
-/// as an address: a Web Streams handle id (`1049102.0`) extracts to
-/// `(id - 2^20) * 2^32`, which passes the macOS 2 TB heap floor once ~512
-/// stream ids are live and the probe then dereferences unmapped memory (the
-/// gscmaster request-12 SIGSEGV; Linux's 0x1000 floor probes low memory from
-/// id 1).
+/// receiver (NaN-boxed pointer above the handle band) is shape-probed; a plain
+/// double, such as a Web Streams handle id, carries none.
 fn search_params_of(object: f64) -> Option<*mut ObjectHeader> {
-    let bits = object.to_bits();
-    let top16 = bits >> 48;
-    let payload = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
-    let pointer_shaped = (top16 == 0x7FFD
-        && crate::value::addr_class::is_above_handle_band(payload))
-        || (top16 == 0 && payload >= 0x10000);
-    if !pointer_shaped {
+    let payload = crate::value::addr_class::object_ref_addr(object);
+    if !crate::value::addr_class::is_above_handle_band(payload) {
         return None;
     }
     let recv_ptr = payload as *mut ObjectHeader;

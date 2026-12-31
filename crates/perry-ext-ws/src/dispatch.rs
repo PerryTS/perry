@@ -6,6 +6,8 @@ unsafe extern "C" {
         f: unsafe extern "C" fn(i64, *const u8, usize, *const f64, usize, *mut f64) -> i32,
     );
     fn js_class_method_bind(receiver: f64, name: *const u8, len: usize) -> f64;
+    fn js_value_is_closure(value_bits: i64) -> i32;
+    fn js_validate_event_listener(value_bits: i64, name: *const u8, name_len: u32) -> i64;
 }
 
 pub(super) unsafe fn register_method_dispatch() {
@@ -90,13 +92,13 @@ unsafe extern "C" fn method(
         let value = match name {
             "address" => js_ws_server_address(handle),
             "handleUpgrade" => {
-                js_ws_handle_upgrade(
-                    handle,
-                    arg(0),
-                    arg(1),
-                    arg(2),
-                    (arg(3).to_bits() & POINTER_MASK) as i64,
-                );
+                let callback = arg(3).to_bits();
+                let callback = if js_value_is_closure(callback as i64) != 0 {
+                    (callback & POINTER_MASK) as i64
+                } else {
+                    0
+                };
+                js_ws_handle_upgrade(handle, arg(0), arg(1), arg(2), callback);
                 undefined()
             }
             "emit" => {
@@ -108,7 +110,9 @@ unsafe extern "C" fn method(
             }
             "on" | "addListener" => {
                 let event = string_arg(arg(0));
-                js_ws_on(handle, event, (arg(1).to_bits() & POINTER_MASK) as i64);
+                let listener =
+                    js_validate_event_listener(arg(1).to_bits() as i64, std::ptr::null(), 0);
+                js_ws_on(handle, event, listener);
                 f64::from_bits(perry_ffi::JsValue::from_handle(handle as u64).bits())
             }
             "send" => {

@@ -184,67 +184,30 @@ fn a_required_npm_package_does_not_link_our_version_of_it() {
     let root = dir.path();
     write(
         root,
-        "node_modules/better-sqlite3/package.json",
-        r#"{"name":"better-sqlite3","version":"1.0.0","main":"index.js"}"#,
+        "node_modules/node-pty/package.json",
+        r#"{"name":"node-pty","version":"1.0.0","main":"index.js"}"#,
     );
     write(
         root,
-        "node_modules/better-sqlite3/index.js",
-        "module.exports = class Database {};",
+        "node_modules/node-pty/index.js",
+        "exports.spawn = () => {};",
     );
     for source in [
-        "const Database = require('better-sqlite3'); console.log(Database);",
+        "const pty = require('node-pty'); pty.spawn('sh');",
         "import { createRequire } from 'node:module';\n\
-         console.log(createRequire(import.meta.url)('better-sqlite3'));",
+         createRequire(import.meta.url)('node-pty').spawn('sh');",
     ] {
         write(root, "main.js", source);
         for listed in [false, true] {
             let mut ctx = fixture_ctx(root, 0);
             if listed {
-                ctx.compile_packages.insert("better-sqlite3".into());
-            }
-            render_with(root, &mut ctx);
-            assert_eq!(
-                ctx.native_module_imports.contains("better-sqlite3"),
-                !listed,
-                "listed: {listed}, {source}"
-            );
-        }
-    }
-}
-
-/// `@parcel/watcher` is Perry's facade until `perry.nativeAddons` approves the
-/// npm original: listing it in `compilePackages` alone changes nothing.
-#[test]
-fn an_approved_watcher_is_the_npm_original() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let root = dir.path();
-    write(
-        root,
-        "node_modules/@parcel/watcher/package.json",
-        r#"{"name":"@parcel/watcher","version":"1.0.0","main":"index.js"}"#,
-    );
-    write(
-        root,
-        "node_modules/@parcel/watcher/index.js",
-        "exports.subscribe = function original() {};",
-    );
-    for source in [
-        "import watcher from '@parcel/watcher'; watcher.subscribe('.', () => {});",
-        "const watcher = require('@parcel/watcher'); watcher.subscribe('.', () => {});",
-    ] {
-        write(root, "main.js", source);
-        for approved in [false, true] {
-            let mut ctx = fixture_ctx(root, 0);
-            ctx.compile_packages.insert("@parcel/watcher".into());
-            if approved {
-                ctx.native_addon_packages.insert("@parcel/watcher".into());
+                ctx.compile_packages.insert("node-pty".into());
             }
             let rendered = render_with(root, &mut ctx);
             assert_eq!(
-                rendered.contains("module: \"@parcel/watcher\""),
-                !approved,
-                "approved: {approved}, {source}"
+                rendered.contains("module: \"node-pty\""),
+                !listed,
+                "listed: {listed}, {source}"
             );
         }
     }

@@ -84,18 +84,6 @@ is raw bytes owned by the payload: never traced, never a JS value or a GC pointe
   are boxed inside miniz_oxide and zstd allocates in C without a hook here, so those stay on their
   own allocators with their sizes stated as before.
 
-## Private classes with properties of their own
-
-For a private class, call `native_payload::private_prototype` before allocating the first instance.
-The family holds the original prototype in the realm's traced prototype slots. Reassigning the
-constructor's writable `prototype` property leaves that root intact.
-
-Each `BirthProperty` holds a runtime handle for its getter or data value. `alloc_with_descriptors`
-roots the payload cell across instance allocation. `define_birth_properties` reads each handle while
-installing the keys in order. After publication the ordinary property slots trace the values. A
-fresh getter belongs to its instance. A shared getter needs a traced owner between births. Use
-`require_brand` in methods that require the receiver's native payload.
-
 ## Not this shape
 
 * Families with no native state (EventEmitter, Headers metadata): plain fields on an ordinary

@@ -1,77 +1,21 @@
-# Well-known native bindings registry (#466 Phase 4).
+# Native bindings registry (#466 Phase 4).
 #
-# Maps bare npm package names that Perry natively supports to the
-# bundled wrapper crate that ships with the compiler. When a user
-# writes `import { config } from 'dotenv'` and there's no
-# `node_modules/dotenv/` on disk, this table is what Perry consults
-# to find the implementation.
-#
-# Resolution precedence (see docs/src/native-libraries/manifest-v1.md):
-#   1. node_modules/<name>/  with  perry.nativeLibrary  →  use it
-#   2. node_modules/<name>/  without manifest           →  hard compile
-#      error naming the package and pointing at
-#      `perry.compilePackages` (Perry ships no JS runtime — see
-#      `enforce_js_runtime_gate` in
-#      crates/perry/src/commands/compile/bootstrap.rs)
-#   3. well_known_bindings.toml (this file)             →  bundled crate
-#   4. nothing matches                                  →  resolution error
+# Maps the native modules that Perry itself carries, the builtins of Node and
+# Perry's own `perry/...` modules, to the wrapper crate that ships with the
+# compiler. No npm package has a row: a program compiles the package it
+# installed, and a Node-API addon runs through `perry.nativeAddons`
+# (docs/src/packages/native-addons.md).
 #
 # Adding an entry here:
 #   - the `crate` value is the workspace member crate name (e.g.
-#     `perry-ext-dotenv`); Perry derives the staticlib path as
-#     `target/release/lib<crate-name-with-dashes-underscored>.a`.
-#   - the wrapper crate must export the same `js_<package>_*`
-#     symbols that perry-stdlib's existing implementation does, so
-#     codegen-side dispatch keeps working unchanged.
-#   - users can override an entry by installing their own wrapper
-#     in `node_modules/<name>/` — that always wins.
+#     `perry-ext-net`); `lib` is the basename of its staticlib.
+#   - the wrapper crate must export the `js_<module>_*` symbols that the
+#     codegen dispatch tables name.
 #
-# Migration order tracks #466 Phase 5 (smallest first). Each entry
-# is gated on the bundled crate actually existing in the workspace
-# — wrappers that haven't been ported yet have no entry.
-#
-# This file describes current resolver behavior, not permission to keep a
-# package-specific Rust rewrite indefinitely. Before adding or removing a
-# bundled crate, update its `migration` in `workspace-architecture.json`; CI
-# requires every ext crate and package mapping to have an explicit decision
-# (#5716).
+# Before adding or removing a bundled crate, update its `migration` in
+# `workspace-architecture.json`; CI requires every ext crate and mapping to
+# have an explicit decision (#5716).
 
-[bindings.bcrypt]
-crate = "perry-ext-bcrypt"
-lib = "perry_ext_bcrypt"
-archive = "perry_stdlib"
-tracking = "#466"
-
-[bindings.bcrypt.upstream]
-version = "6.0.0"
-sha256 = "3b2478cda06f066c744e06cd0b68f55e14cc546c19ee2b80be600dfc65b5ae20"
-repo = "https://github.com/kelektiv/node.bcrypt.js"
-ported-at = "6.0.0"
-date = "2026-07-30"
-[bindings.argon2]
-crate = "perry-ext-argon2"
-lib = "perry_ext_argon2"
-tracking = "#466"
-
-[bindings.argon2.upstream]
-version = "0.45.1"
-sha256 = "4acffbd5e5a87fe8fad926afc9a9ac450d69b7082686dd2836be0d8309dbd8aa"
-repo = "https://github.com/ranisalt/node-argon2"
-ref = "786de7152f95881b0683aea1d2ca60ed0d6d9e2f"
-ported-at = "0.45.1"
-date = "2026-07-30"
-[bindings.better-sqlite3]
-crate = "perry-ext-better-sqlite3"
-lib = "perry_ext_better_sqlite3"
-tracking = "#466"
-
-[bindings.better-sqlite3.upstream]
-version = "13.0.2"
-sha256 = "785493c44913bd6415eb4ef244f97b4774a8ba1ee7c45137f05c3ad09282bc75"
-repo = "https://github.com/WiseLibs/better-sqlite3"
-ref = "569e85ad031515d665c18c601da20d1915675ee5"
-ported-at = "13.0.2"
-date = "2026-07-30"
 [bindings.zlib]
 crate = "perry-ext-zlib"
 lib = "perry_ext_zlib"
@@ -79,30 +23,6 @@ archive = "perry_stdlib"
 tracking = "#466"
 node-builtin = true
 
-# NOTE: tursodb (#424) and iroh (#425) lived here through v0.5.556 but
-# were moved out to standalone third-party repositories in v0.5.557:
-#   - https://github.com/PerryTS/tursodb-bindings  → `bun add @perryts/tursodb`
-#   - https://github.com/PerryTS/iroh-bindings     → `bun add @perryts/iroh`
-# They were the demonstration cases of the "third-party native binding"
-# hypothesis from #466. Now that the package.json `perry.nativeLibrary`
-# resolution path is wired through (and the surface required is stable
-# in perry-ffi v0.5), they belong outside the perry monorepo as separate
-# npm packages users install on demand. The well-known table here keeps
-# its job: bundling the wrappers that *port* perry-stdlib's existing
-# in-tree implementations, not net-new functionality.
-
-[bindings.sharp]
-crate = "perry-ext-sharp"
-lib = "perry_ext_sharp"
-tracking = "#466"
-
-[bindings.sharp.upstream]
-version = "0.35.3"
-sha256 = "53637f5503f81d10b02097eca6f94c44e69d92ba7ef759f268a0c4ea1d06ae54"
-repo = "https://github.com/lovell/sharp"
-ref = "1018449164723ba0203c1beffaba0e21f7829c18"
-ported-at = "0.35.3"
-date = "2026-07-30"
 # `fetch` has no row: its `js_fetch_*`, `js_headers_*`, `js_response_*`,
 # `js_request_*`, `js_blob_*` and `js_form_data_*` symbols belong to
 # perry-stdlib. A second archive with the same names and another encoding of the
@@ -151,79 +71,6 @@ archive = "perry_stdlib"
 tracking = "#577"
 node-builtin = true
 
-# `@perryts/google-auth` is no longer bundled — extracted to a
-# standalone repo (https://github.com/PerryTS/google-auth) and
-# published as an npm package starting v0.5.1015. The previous
-# in-tree binding (perry-ext-google-auth) only shipped a
-# `not-yet-implemented` stub; the standalone package carries the
-# real GoogleSignIn iOS bridge + CredentialManager Android bridge.
-# Users now `npm install @perryts/google-auth`; perry resolves the
-# native lib through the standard `perry.nativeLibrary` lookup.
-# `@parcel/watcher` 2.5.1 ships a pure-JS option wrapper plus one platform
-# package whose `main` is a Node-API `.node` file. Perry serves the binding
-# object natively from one notify-backed static archive; all published sidecar
-# names are aliases so a target-folded dynamic require reaches the same facade.
-[bindings."@parcel/watcher"]
-crate = "perry-ext-parcel-watcher"
-lib = "perry_ext_parcel_watcher"
-tracking = "#8513"
-compat = "partial"
-
-[bindings."@parcel/watcher".upstream]
-version = "2.5.1"
-sha256 = "bf7a6b5577a287153c9a6bf7be953556b998f2a57706eb7a5371ec7eb0088d41"
-repo = "https://github.com/parcel-bundler/watcher"
-ref = "119f1ff04bb41c2369929e37274900c61b0a9f49"
-ported-at = "2.5.1"
-date = "2026-08-21"
-
-[bindings."@parcel/watcher-darwin-x64"]
-crate = "perry-ext-parcel-watcher"
-lib = "perry_ext_parcel_watcher"
-tracking = "#8513"
-alias-of = "@parcel/watcher"
-
-[bindings."@parcel/watcher-darwin-arm64"]
-crate = "perry-ext-parcel-watcher"
-lib = "perry_ext_parcel_watcher"
-tracking = "#8513"
-alias-of = "@parcel/watcher"
-
-[bindings."@parcel/watcher-linux-x64-glibc"]
-crate = "perry-ext-parcel-watcher"
-lib = "perry_ext_parcel_watcher"
-tracking = "#8513"
-alias-of = "@parcel/watcher"
-
-[bindings."@parcel/watcher-linux-x64-musl"]
-crate = "perry-ext-parcel-watcher"
-lib = "perry_ext_parcel_watcher"
-tracking = "#8513"
-alias-of = "@parcel/watcher"
-
-[bindings."@parcel/watcher-linux-arm64-glibc"]
-crate = "perry-ext-parcel-watcher"
-lib = "perry_ext_parcel_watcher"
-tracking = "#8513"
-alias-of = "@parcel/watcher"
-
-[bindings."@parcel/watcher-linux-arm64-musl"]
-crate = "perry-ext-parcel-watcher"
-lib = "perry_ext_parcel_watcher"
-tracking = "#8513"
-alias-of = "@parcel/watcher"
-
-[bindings."@parcel/watcher-win32-x64"]
-crate = "perry-ext-parcel-watcher"
-lib = "perry_ext_parcel_watcher"
-tracking = "#8513"
-alias-of = "@parcel/watcher"
-
-[bindings."@parcel/watcher-win32-arm64"]
-crate = "perry-ext-parcel-watcher"
-lib = "perry_ext_parcel_watcher"
-tracking = "#8513"
-alias-of = "@parcel/watcher"
 # perry-ext-bun is Perry's own `Bun.Transpiler` / in-memory `Bun.build`
 # (#9602), over the compiler's pinned SWC generation. It is not an npm
 # binding: nothing imports `perry/bun-transpiler`; the codegen symbol registry

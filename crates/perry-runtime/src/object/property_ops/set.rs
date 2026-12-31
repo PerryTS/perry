@@ -1027,9 +1027,7 @@ pub(crate) fn create_data_property(receiver: f64, key: f64, value: f64) -> bool 
             reflect_non_object_typeerror("defineProperty");
         }
         let scope = crate::gc::RuntimeHandleScope::new();
-        let receiver = scope.root_nanbox_f64(
-            crate::object::object_ops::normalize_descriptor_operand(receiver),
-        );
+        let receiver = scope.root_nanbox_f64(receiver);
         let value = scope.root_nanbox_f64(value);
         let key = scope.root_nanbox_f64(crate::object::js_to_property_key(key));
         let descriptor =

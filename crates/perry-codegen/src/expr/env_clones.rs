@@ -10,7 +10,9 @@ use perry_hir::Expr;
 use crate::nanbox::double_literal;
 use crate::types::{DOUBLE, I32, I64};
 
-use super::{FnCtx, lower_expr, nanbox_pointer_inline, nanbox_string_inline, unbox_to_i64};
+use super::{
+    FnCtx, lower_expr, nanbox_pointer_inline, nanbox_string_inline, unbox_pointer_or_null,
+};
 
 /// `Buffer.from(data, second, length?)`, resolved by the runtime.
 fn lower_buffer_from_args(
@@ -113,8 +115,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let url_box = rooted_values[0].clone();
             let auth_box = rooted_values[1].clone();
             let blk = ctx.block();
-            let url_ptr = blk.call(I64, "js_get_string_pointer_unified", &[(DOUBLE, &url_box)]);
-            let auth_ptr = blk.call(I64, "js_get_string_pointer_unified", &[(DOUBLE, &auth_box)]);
+            let url_ptr = super::helpers::unbox_str_handle_or_null(blk, &url_box);
+            let auth_ptr = super::helpers::unbox_str_handle_or_null(blk, &auth_box);
             let promise = blk.call(
                 I64,
                 "js_fetch_get_with_auth",
@@ -139,9 +141,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let auth_box = rooted_values[1].clone();
             let body_box = rooted_values[2].clone();
             let blk = ctx.block();
-            let url_ptr = blk.call(I64, "js_get_string_pointer_unified", &[(DOUBLE, &url_box)]);
-            let auth_ptr = blk.call(I64, "js_get_string_pointer_unified", &[(DOUBLE, &auth_box)]);
-            let body_ptr = blk.call(I64, "js_get_string_pointer_unified", &[(DOUBLE, &body_box)]);
+            let url_ptr = super::helpers::unbox_str_handle_or_null(blk, &url_box);
+            let auth_ptr = super::helpers::unbox_str_handle_or_null(blk, &auth_box);
+            let body_ptr = super::helpers::unbox_str_handle_or_null(blk, &body_box);
             let promise = blk.call(
                 I64,
                 "js_fetch_post_with_auth",
@@ -163,8 +165,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         // object pointer (or `0` for omitted — the runtime tolerates a null
         // options ptr); the second slot is the connection-listener
         // closure pointer (or `0` for omitted, same tolerance). Closures
-        // arrive NaN-boxed with POINTER_TAG; strip the tag with
-        // `unbox_to_i64` before handing to the FFI signature. Options
+        // arrive NaN-boxed with POINTER_TAG; `unbox_pointer_or_null` strips the
+        // tag, and any other value reaches the FFI as `0`. Options
         // here are an optional plain object — pass the value through
         // after stripping the NaN-box tag so the runtime sees the raw
         // `*ObjectHeader`. The returned `f64` is a raw handle (positive
@@ -196,14 +198,14 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let options_i64 = match &options_box {
                 Some(opts_box) => {
                     let blk = ctx.block();
-                    unbox_to_i64(blk, opts_box)
+                    unbox_pointer_or_null(blk, opts_box)
                 }
                 None => "0".to_string(),
             };
             let listener_i64 = match &listener_box {
                 Some(cb_box) => {
                     let blk = ctx.block();
-                    unbox_to_i64(blk, cb_box)
+                    unbox_pointer_or_null(blk, cb_box)
                 }
                 None => "0".to_string(),
             };

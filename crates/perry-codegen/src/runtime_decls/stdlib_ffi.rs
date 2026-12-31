@@ -23,7 +23,7 @@ use web::declare_web;
 
 /// Stdlib / FFI runtime functions. Without these declarations, user code
 /// that touches any of the third-party stdlib modules (http,
-/// redis, bcrypt, jsonwebtoken, sharp, cron, WebSocket,
+/// redis, jsonwebtoken, cron, WebSocket,
 /// zlib, etc.) emits `use of undefined value '@js_*'` at clang -c time
 /// because the IR references the name without a preceding `declare`.
 ///
@@ -34,7 +34,7 @@ pub fn declare_stdlib_ffi(module: &mut LlModule) {
     declare_net_http(module);
     // PostgreSQL, SQLite, OS, Crypto, Nanoid.
     declare_data_stores(module);
-    // bcrypt/argon2, perry/thread, JWT, sharp, cron,
+    // perry/thread, JWT, cron,
     // async_hooks/AsyncLocalStorage, DisposableStack, zlib, Buffer,
     // child_process.
     declare_third_party(module);

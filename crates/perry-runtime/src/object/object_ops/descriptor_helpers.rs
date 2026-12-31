@@ -95,22 +95,7 @@ pub(crate) unsafe fn registered_buffer_index_own_property_present(
     obj_value: f64,
     key_str: *const crate::StringHeader,
 ) -> Option<bool> {
-    let obj_js = crate::JSValue::from_bits(obj_value.to_bits());
-    let raw_buffer_addr = if obj_js.is_pointer() {
-        obj_js.as_pointer::<u8>() as usize
-    } else {
-        let bits = obj_value.to_bits();
-        // #10694: a raw word must be allocator-owned before the brand read.
-        if bits != 0
-            && bits <= 0x0000_FFFF_FFFF_FFFF
-            && bits > 0x10000
-            && crate::buffer::header_is_owned(bits as usize)
-        {
-            bits as usize
-        } else {
-            0
-        }
-    };
+    let raw_buffer_addr = crate::value::addr_class::object_ref_addr(obj_value);
     if raw_buffer_addr == 0 || !crate::buffer::is_registered_buffer(raw_buffer_addr) {
         return None;
     }
@@ -284,39 +269,6 @@ impl DescView<'_> {
     pub(crate) fn flag(&self, name: &[u8]) -> Option<bool> {
         self.has_named(name)
             .then(|| self.read_named(name).bits() == crate::value::TAG_TRUE)
-    }
-}
-
-/// Public descriptor entry points also admit legacy raw object operands.
-/// Normalize those allocation-free BEFORE rooting or calling collecting code.
-/// This is an ABI admission step, never a precise-root address decoder. Saved
-/// descriptor fields are JSValues at rest and must not use this conversion: a
-/// Number whose bits equal a heap address must remain a Number.
-pub(crate) unsafe fn normalize_descriptor_operand(value: f64) -> f64 {
-    let bits = value.to_bits();
-    // Already boxed operands (including class refs/handles) keep their exact
-    // producer encoding. No saved field value is sent through this ABI helper.
-    if bits >> 48 >= 0x7FF8 {
-        return value;
-    }
-    // This existing receiver decoder explicitly admits allocator-owned typed
-    // arrays in raw-bit AND numeric-address form. Use its positive family proof,
-    // never the magnitude of the f64 word, before publishing a JSValue root.
-    if let Some(addr) = crate::typedarray_props::typed_array_addr_from_value(value) {
-        return crate::value::js_nanbox_pointer(crate::value::resolve_forwarding(addr) as i64);
-    }
-    if bits >> 48 != 0
-        || crate::value::addr_class::try_read_tracked_gc_header(bits as usize).is_none()
-    {
-        return value;
-    }
-    let current = crate::value::resolve_forwarding(bits as usize);
-    let candidate = crate::value::js_nanbox_pointer(current as i64);
-    if value_is_object_like(candidate) {
-        candidate
-    } else {
-        // Primitive cells must still fail descriptor/receiver object admission.
-        value
     }
 }
 
@@ -649,27 +601,9 @@ pub(crate) unsafe fn desc_has_field(descriptor_value: f64, name: &[u8]) -> bool 
         == TAG_TRUE
 }
 
-/// If `value` is a closure (function object), return its heap pointer. Mirrors
-/// the closure-pointer recovery used elsewhere in `js_object_define_property`:
-/// closures arrive either NaN-boxed with `POINTER_TAG` (function-local) or as a
-/// raw in-range I64 (module-level), and `is_closure_ptr` confirms the magic.
+/// If `value` is a closure (function object), return its heap pointer.
 pub(crate) unsafe fn closure_ptr_from_value(value: f64) -> Option<usize> {
-    let jv = crate::value::JSValue::from_bits(value.to_bits());
-    let raw = if jv.is_pointer() {
-        jv.as_pointer::<u8>() as usize
-    } else {
-        let bits = value.to_bits();
-        // #10694: a raw word must be allocator-owned before the brand read.
-        if bits != 0
-            && bits <= 0x0000_FFFF_FFFF_FFFF
-            && bits > 0x10000
-            && crate::buffer::header_is_owned(bits as usize)
-        {
-            bits as usize
-        } else {
-            0
-        }
-    };
+    let raw = crate::value::addr_class::object_ref_addr(value);
     if raw >= 0x10000 && crate::closure::is_closure_ptr(raw) {
         Some(raw)
     } else {

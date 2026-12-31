@@ -46,10 +46,6 @@ pub(super) fn emit(
                 &optimized_libs.stdlib_installs,
                 ctx.crypto_names_open || objects_reach_crypto_by_name(obj_paths),
             );
-            if crate::commands::stdlib_features::reaches_bs3_owner(ctx.native_module_imports.iter())
-            {
-                crate::commands::stdlib_installs::install_bs3_owner(&mut callees);
-            }
             let imports_readline =
                 |name: &String| name.strip_prefix("node:").unwrap_or(name) == "readline";
             if ctx.native_module_imports.iter().any(imports_readline) {

@@ -65,8 +65,14 @@ unsafe fn new_transform_stream<'s>(
             r_size.get_raw_mut_ptr::<ClosureHeader>() as i64,
         ),
     );
-    let [transform_cb, flush_cb, cancel_cb] =
-        callbacks.map(|bits| closure_from_bits(bits.get_nanbox_f64().to_bits()));
+    let [transform_cb, flush_cb, cancel_cb] = callback_closures(
+        callbacks,
+        [
+            "transformer.transform",
+            "transformer.flush",
+            "transformer.cancel",
+        ],
+    );
     with_ts(id, |t| {
         t.transformer = transformer.get_nanbox_u64();
         t.transform_cb = transform_cb;
@@ -76,7 +82,7 @@ unsafe fn new_transform_stream<'s>(
     start_transform(
         id,
         transformer,
-        closure_from_bits(start.get_nanbox_f64().to_bits()),
+        present_callback_closure(start.get_nanbox_f64(), "transformer.start"),
     );
     id.value()
 }

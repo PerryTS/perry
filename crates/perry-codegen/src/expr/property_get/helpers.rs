@@ -61,10 +61,9 @@ pub(crate) fn lower_runtime_property_get_by_name(
     let key_idx = ctx.strings.intern(property);
     let dispatch_global = ctx.strings.static_dispatch_global(key_idx);
     let blk = ctx.block();
-    let obj_bits = blk.bitcast_double_to_i64(&recv_box);
-    // The helper takes a raw `*const ObjectHeader`, so strip the NaN-box
-    // POINTER_TAG to a canonical pointer.
-    let obj_handle = blk.and(I64, &obj_bits, crate::nanbox::POINTER_MASK_I64);
+    // The helper takes a raw `*const ObjectHeader`, and the receiver's class
+    // may be known by declaration only.
+    let obj_handle = crate::expr::unbox_cell_or_zero(blk, &recv_box);
     let property_id = crate::strings::emit_static_dispatch_id(blk, &dispatch_global);
     Ok(blk.call(
         DOUBLE,

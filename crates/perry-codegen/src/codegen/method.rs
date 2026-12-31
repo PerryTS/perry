@@ -828,7 +828,7 @@ pub(super) fn compile_method(
         inline_ctor_return: Vec::new(),
         recv_run: None,
         recv_run_store_member: false,
-        fn_ctor_run: None,
+        this_run: Default::default(),
         new_target_stack: Vec::new(),
         class_stack: vec![class.name.clone()],
         in_static_member: false,
@@ -1176,7 +1176,7 @@ pub(super) fn compile_method(
             continue;
         };
         let source_box = ctx.block().load(DOUBLE, &source_slot);
-        let source_handle = crate::expr::unbox_to_i64(ctx.block(), &source_box);
+        let source_handle = crate::expr::unbox_pointer_or_null(ctx.block(), &source_box);
         let fn_ptr = ctx.block().call(
             PTR,
             "js_closure_resolve_plain_direct_call",
@@ -1882,7 +1882,6 @@ pub(super) fn compile_method(
                 || class.extends_name.is_some()
                 || class.native_extends.is_some()
                 || class.extends_expr.is_some(),
-            family_run: None,
             this_replaced: false,
             bind_watch: None,
         };

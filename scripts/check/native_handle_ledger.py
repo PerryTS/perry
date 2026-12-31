@@ -11,8 +11,8 @@ test-only items and comments, then records two kinds of migration debt:
   fields are hidden behind a named struct.
 * ``producers``: production calls to register_handle /
   register_reclaimable_handle plus every private handle-family minting shape
-  (fetch, streams, zlib, net, TLS, Proxy, EventEmitter, container, PDF,
-  parcel-watcher and media).
+  (fetch, streams, zlib, net, TLS, Proxy, EventEmitter, container, PDF
+  and media).
 
 Precision matters.  Comments, tests/ directories, *tests.rs files,
 ``#[cfg(test)]`` items and ``#[test]`` functions are removed before matching.
@@ -155,7 +155,6 @@ PRODUCER_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     # Proxy.revocable is a second producer surface which delegates to new.
     ("crates/perry-runtime/src/proxy.rs", re.compile(r"(?m)^\s*let proxy = js_proxy_new\s*\(")),
     ("crates/perry-stdlib/src/container/types.rs", re.compile(r"NEXT_HANDLE_ID\.fetch_add\s*\(")),
-    ("crates/perry-ext-parcel-watcher/src/lib.rs", re.compile(r"NEXT_ID\.fetch_add\s*\(")),
     ("crates/perry-runtime/src/media_playback.rs", re.compile(r"HANDLE_SEQ\.fetch_add\s*\(")),
 )
 
@@ -264,9 +263,6 @@ def scan(root: Path = ROOT) -> tuple[dict[str, int], dict[str, int], set[tuple[s
 # that file is now only a re-export. Each pair of paths shares ONE existing budget.
 # Sum both sides: restoring a registry in the old file cannot mint headroom.
 LEDGER_PATH_MOVES = {
-    # eb580e9b3f extracts the SQLite database constructor from lib.rs.
-    "crates/perry-ext-better-sqlite3/src/database.rs":
-        "crates/perry-ext-better-sqlite3/src/lib.rs",
     "crates/perry-runtime/src/buffer/header.rs":
         "crates/perry-runtime/src/buffer/store/layout.rs",
     # The shared pool lifecycle (its one orphan queue) moved from perry-stdlib into
@@ -474,7 +470,7 @@ fn test_only() { register_handle(2_u8); }
         "crates/perry-stdlib/src/worker_threads.rs",
         "crates/perry-ext-http/src/lib.rs",
     )
-    if (len(seen) < 2500 or sum(producers.values()) < 80
+    if (len(seen) < 2500 or sum(producers.values()) < 50
             or any(tables.get(path, 0) == 0 for path in witness_paths)):
         print("native_handle_ledger self-test FAILED: incomplete real-tree traversal or missing table witness")
         return 1

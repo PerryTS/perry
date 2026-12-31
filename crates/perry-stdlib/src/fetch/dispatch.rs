@@ -222,23 +222,9 @@ pub(crate) unsafe fn body_bytes_from_header(ptr: *const StringHeader) -> Option<
 /// so `new Response(new Uint8Array([1,2,3]))` came back all zeroes (#5435).
 /// Materializing the real bytes here lets the body round-trip byte-for-byte.
 pub(crate) unsafe fn body_value_buffer_bytes(value: f64) -> Option<Vec<u8>> {
-    let jsval = JSValue::from_bits(value.to_bits());
-    // A typed array / Buffer / ArrayBuffer body is a POINTER_TAG value; decode
-    // it via the shared `JSValue` accessors rather than reconstructing the tag
-    // mask here. A raw untagged heap pointer (no NaN-box tag) is also accepted.
-    // A string body is STRING_TAG, so `is_pointer()` is false and it falls
-    // through to the ordinary string coercion.
-    let addr = if jsval.is_pointer() {
-        jsval.as_pointer::<u8>() as usize
-    } else {
-        let bits = value.to_bits();
-        if (bits >> 48) == 0 && bits >= 0x10000 {
-            bits as usize
-        } else {
-            return None;
-        }
-    };
-    body_addr_buffer_bytes(addr)
+    // A typed array / Buffer / ArrayBuffer body is a POINTER_TAG value. A
+    // string body is STRING_TAG and falls through to the string coercion.
+    body_addr_buffer_bytes(perry_runtime::value::addr_class::object_ref_addr(value))
 }
 
 /// Registry-probe core shared by `body_value_buffer_bytes` (which first decodes

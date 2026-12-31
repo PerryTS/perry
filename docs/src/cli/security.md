@@ -11,7 +11,7 @@ rights, a firewall.
 | You want to | Use |
 |---|---|
 | choose which packages are compiled | [`compilePackages` and `allow`](#packages) |
-| choose which packages may link native code | [`allow.nativeLibrary`](#packages), [`nativeAddons`](../packages/porting.md#native-addons) |
+| choose which packages may link native code | [`allow.nativeLibrary`](#packages), [`nativeAddons`](../packages/native-addons.md) |
 | notice programs that start other programs | [`lockdown`](#lockdown) |
 | notice code that is run from a text | [`perry.eval = "error"`](../language/limitations.md#refusing-eval) |
 | notice what each package calls | [`permissions`](#permissions) |
@@ -95,7 +95,7 @@ you to notice a package that starts to do something new; it is no barrier.
 | `net:fetch` | `fetch()` |
 | `net:connect` | connections of `http`, `https`, `http2`, `net` and `tls`, `WebSocket`, `EventSource`, `dns`; `dgram` needs both |
 | `net:listen` | servers of `http`, `https`, `http2`, `net` and `tls` |
-| `crypto` | `node:crypto`, `bcrypt`, `argon2` |
+| `crypto` | `node:crypto` |
 | `*` | everything |
 
 Databases need `fs:read` and `fs:write`. What can do anything needs `*`: `node:vm`,

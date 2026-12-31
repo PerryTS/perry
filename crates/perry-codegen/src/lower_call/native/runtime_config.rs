@@ -7,7 +7,7 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::expr::{FnCtx, lower_expr, unbox_to_i64};
+use crate::expr::{FnCtx, lower_expr, unbox_pointer_or_null, unbox_to_i64};
 use crate::nanbox::double_literal;
 use crate::types::{DOUBLE, I1, I32, I64, VOID};
 
@@ -27,7 +27,7 @@ fn string_or_null(ctx: &mut FnCtx<'_>, value: &Expr) -> Result<String> {
     let defined = config_defined(ctx, value)?;
     let v = lower_expr(ctx, value)?;
     let blk = ctx.block();
-    let ptr = crate::expr::unbox_str_handle(blk, &v);
+    let ptr = crate::expr::helpers::unbox_str_handle_or_null(blk, &v);
     Ok(blk.select(I1, &defined, I64, &ptr, "0"))
 }
 
@@ -147,7 +147,7 @@ pub(super) fn webview(ctx: &mut FnCtx<'_>, config: &Expr) -> Result<String> {
         let ua = get("userAgent");
         if_config_defined(ctx, &ua, |ctx| {
             let v = lower_expr(ctx, &ua)?;
-            let p = crate::expr::unbox_str_handle(ctx.block(), &v);
+            let p = crate::expr::helpers::unbox_str_handle_or_null(ctx.block(), &v);
             ctx.block().call_void(
                 "perry_ui_webview_set_user_agent",
                 &[(I64, &handle), (I64, &p)],
@@ -158,7 +158,7 @@ pub(super) fn webview(ctx: &mut FnCtx<'_>, config: &Expr) -> Result<String> {
         if_config_defined(ctx, &domains, |ctx| {
             let v = lower_expr(ctx, &domains)?;
             let blk = ctx.block();
-            let d = unbox_to_i64(blk, &v);
+            let d = unbox_pointer_or_null(blk, &v);
             blk.call_void(
                 "perry_ui_webview_set_allowed_domains",
                 &[(I64, &handle), (I64, &d)],
@@ -233,7 +233,7 @@ pub(super) fn app(ctx: &mut FnCtx<'_>, config: &Expr) -> Result<String> {
         let icon = get("icon");
         if_config_defined(ctx, &icon, |ctx| {
             let v = lower_expr(ctx, &icon)?;
-            let p = crate::expr::unbox_str_handle(ctx.block(), &v);
+            let p = crate::expr::helpers::unbox_str_handle_or_null(ctx.block(), &v);
             ctx.block().call_void("perry_ui_app_set_icon", &[(I64, &p)]);
             Ok(())
         })?;
@@ -264,7 +264,10 @@ pub(super) fn app(ctx: &mut FnCtx<'_>, config: &Expr) -> Result<String> {
             if_config_defined(ctx, &opt, |ctx| {
                 let v = lower_expr(ctx, &opt)?;
                 let value = match is_string {
-                    true => (I64, crate::expr::unbox_str_handle(ctx.block(), &v)),
+                    true => (
+                        I64,
+                        crate::expr::helpers::unbox_str_handle_or_null(ctx.block(), &v),
+                    ),
                     false => (DOUBLE, v),
                 };
                 ctx.block()

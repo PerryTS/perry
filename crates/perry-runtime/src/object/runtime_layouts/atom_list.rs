@@ -171,8 +171,6 @@ atoms! {
     perry_atom_6361707475726552656a656374696f6e53796d626f6c
     perry_atom_6361707475726552656a656374696f6e73
     perry_atom_63666c616773
-    perry_atom_6368616e676573
-    perry_atom_6368616e6e656c73
     perry_atom_6368756e6b6564456e636f64696e67
     perry_atom_63697068657274657874
     perry_atom_636c656172
@@ -182,7 +180,6 @@ atoms! {
     perry_atom_636c6f736564
     perry_atom_636f6465
     perry_atom_636f6c73
-    perry_atom_636f6c756d6e
     perry_atom_636f6d6d616e644c696e65
     perry_atom_636f6d70616374
     perry_atom_636f6d70696c65
@@ -206,7 +203,6 @@ atoms! {
     perry_atom_64617461
     perry_atom_64617461456d6974746564
     perry_atom_646174615f73697a655f6b6279746573
-    perry_atom_6461746162617365
     perry_atom_6465627567
     perry_atom_6465636f6465
     perry_atom_6465636f6465537472696e6773
@@ -309,7 +305,6 @@ atoms! {
     perry_atom_676964
     perry_atom_67726f757073
     perry_atom_686173
-    perry_atom_686173416c706861
     perry_atom_686173486561646572
     perry_atom_686173496e6469636573
     perry_atom_6861734f776e50726f7065727479
@@ -379,7 +374,6 @@ atoms! {
     perry_atom_6b65726e656c4370755365636f6e6473
     perry_atom_6b657973
     perry_atom_6c617374496e6465784f66
-    perry_atom_6c617374496e73657274526f776964
     perry_atom_6c656674
     perry_atom_6c656e677468
     perry_atom_6c696255726c
@@ -554,7 +548,6 @@ atoms! {
     perry_atom_736f7274
     perry_atom_736f75726365
     perry_atom_736f7572636555726c
-    perry_atom_7370616365
     perry_atom_7370656564
     perry_atom_73706c696365
     perry_atom_737461636b
@@ -578,7 +571,6 @@ atoms! {
     perry_atom_73797374656d4672616d655769647468
     perry_atom_73797374656d4672616d6558
     perry_atom_73797374656d4672616d6559
-    perry_atom_7461626c65
     perry_atom_74616b65
     perry_atom_7461726765745f61726368
     perry_atom_7461726765745f64656661756c7473

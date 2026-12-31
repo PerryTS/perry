@@ -125,9 +125,6 @@ def group_for(source: str) -> str:
                 "crypto.rs",
                 "crypto_e2e.rs",
                 "jsonwebtoken.rs",
-                "bcrypt.rs",
-                "argon2.rs",
-                "sharp.rs",
                 "cheerio.rs",
                 "webcrypto.rs",
             )

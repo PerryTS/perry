@@ -43,17 +43,7 @@ fn closure_ptr(value: f64) -> usize {
 }
 
 fn object_ptr(value: f64) -> *mut ObjectHeader {
-    let jv = JSValue::from_bits(value.to_bits());
-    let ptr = if jv.is_pointer() {
-        jv.as_pointer::<ObjectHeader>() as *mut ObjectHeader
-    } else {
-        let bits = value.to_bits();
-        if bits != 0 && bits <= crate::value::POINTER_MASK && bits > 0x10000 {
-            bits as *mut ObjectHeader
-        } else {
-            std::ptr::null_mut()
-        }
-    };
+    let ptr = crate::value::addr_class::object_ref_addr(value) as *mut ObjectHeader;
     if ptr.is_null() || crate::closure::is_closure_ptr(ptr as usize) {
         return std::ptr::null_mut();
     }

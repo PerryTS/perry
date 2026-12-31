@@ -74,14 +74,7 @@ fn nanbox_pointer_raw(ptr: *const c_void) -> f64 {
 
 #[inline]
 fn unbox_pointer(v: f64) -> *mut c_void {
-    let bits = v.to_bits();
-    let upper = bits >> 48;
-    let raw = if upper >= 0x7FF8 {
-        bits & POINTER_MASK
-    } else {
-        bits
-    };
-    raw as *mut c_void
+    crate::value::addr_class::word_payload_addr(v.to_bits()) as *mut c_void
 }
 
 /// Define the engine-owned buffer without invoking ordinary assignment. The

@@ -8,7 +8,7 @@ use perry_hir::Expr;
 use perry_hir::folded_call::{NativeRowMember, NativeRowReceiver};
 use perry_hir::folded_call::{native_row_member, native_row_receiver};
 
-use crate::expr::{FnCtx, nanbox_string_inline, unbox_to_i64};
+use crate::expr::{FnCtx, nanbox_string_inline, unbox_cell_or_zero};
 use crate::nanbox::double_literal;
 use crate::native_value::{
     LoweredValue, MaterializationReason, materialize_native_handle_to_js_value,
@@ -156,7 +156,7 @@ pub fn lower_native_module_dispatch(
 
         // Receiver handle
         let rooted_args = if has_receiver {
-            let handle = unbox_to_i64(ctx.block(), &all_values[0]);
+            let handle = unbox_cell_or_zero(ctx.block(), &all_values[0]);
             llvm_args.push((I64, handle));
             arg_types.push(I64);
             &all_values[1..]

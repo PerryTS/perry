@@ -10,7 +10,6 @@ crates/perry-runtime/src/fs/mod.rs|let (stdin, stdout, stderr) = (std::io::stdin
 crates/perry-runtime/src/os_process_streams.rs|match std::io::stdin().lock().read(&mut buf) {|wasm32-wasip1 only (no embedded agents there)
 crates/perry-runtime/src/pty/native.rs|io::stderr().lock(),|#[cfg(test)] diagnostic inside a macro
 crates/perry-runtime/src/fs/dir_glob_watch/watch_backend.rs|std::env::var_os(FORCE_POLL_ENV)|PERRY_FS_WATCH_POLL tuning switch (const name)
-crates/perry-runtime/src/dyn_eval/mod.rs|std::env::var_os(var)|PERRY_* dyn-eval knobs (names passed in)
 crates/perry-runtime/src/gc/mod.rs|std::env::var_os("RUST_MIN_STACK")|runtime thread stack floor for std's thread spawns (process-wide by nature)
 crates/perry-runtime/src/gc/mod.rs|std::env::set_var("RUST_MIN_STACK"|runtime thread stack floor for std's thread spawns (process-wide by nature)
 crates/perry-runtime/src/gc/mod.rs|env_flag_from_value(std::env::var(name)|PERRY_GC_* knobs (names passed in; scripts/check/check_gc_env_knobs.py)

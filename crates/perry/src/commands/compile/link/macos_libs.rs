@@ -22,18 +22,6 @@ pub(super) fn add_system_libs(cmd: &mut Command, ctx: &CompilationContext) {
         }
         cmd.args(["-liconv", "-lresolv", "-lobjc"]);
     }
-    // #8513: notify's macOS backend references FSEventStream*. Cargo
-    // normally propagates fsevent-sys's CoreServices link metadata to a
-    // final Rust binary, but a perry-ext static archive crosses Perry's
-    // custom linker boundary, where that metadata is no longer present.
-    // Restore it only for binaries that selected the watcher facade.
-    if ctx
-        .native_module_imports
-        .iter()
-        .any(|module| module == "@parcel/watcher" || module.starts_with("@parcel/watcher-"))
-    {
-        cmd.arg("-framework").arg("CoreServices");
-    }
 }
 
 pub(super) fn add_ui_frameworks(cmd: &mut Command) {
