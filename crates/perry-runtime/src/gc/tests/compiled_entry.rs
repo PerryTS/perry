@@ -59,10 +59,11 @@ fn birth(held: bool, sabotage: u16) -> (bool, u64) {
         gc_init();
         scan::test_force_scan();
         scan::set_sabotage(scan::sabotage() | sabotage);
+        // The next birth collects when one was made since the last collection: this one.
+        scan::test_every_birth_collects(true);
         let d = string_cell();
         let state = crate::pheap::class_state(crate::pheap::class_of(TOTAL)).cast();
         let before = (scan::stats().collections, scan::stats().words_sum);
-        scan::test_every_birth_collects(true);
         wipe();
         let mut sp = 0;
         let word = if held { d } else { MASK };
@@ -80,7 +81,8 @@ fn birth(held: bool, sabotage: u16) -> (bool, u64) {
         let stats = scan::stats();
         assert_eq!(stats.collections, before.0 + 1, "premise: one collection");
         let own = scan::test_words_from(sp) + REGS as u64;
-        let kept = cell_generation(d ^ MASK).is_some();
+        // Not "is a cell there": the page of the freed cell may already hold `raw`, a new one.
+        let kept = collection_reached(d ^ MASK);
         (kept, stats.words_sum - before.1 - own)
     };
     std::thread::Builder::new()
