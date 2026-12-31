@@ -79,6 +79,16 @@ impl ArenaObjectCursorBuilder {
     }
 
     pub(crate) fn step(&mut self, remaining: &mut usize) -> Option<ArenaObjectCursor> {
+        if !super::BLOCKS {
+            return Some(ArenaObjectCursor {
+                blocks: ArenaObjectCursorBlocks::BlockIndex(Vec::new()),
+                current_block: None,
+                block_pos: 0,
+                offset: 0,
+                finished: true,
+                skip_blocks: Vec::new(),
+            });
+        }
         if *remaining == 0 {
             return None;
         }
@@ -237,6 +247,9 @@ impl ArenaObjectCursor {
     }
 
     pub(crate) fn next_budgeted(&mut self, remaining: &mut usize) -> Option<(*mut u8, usize)> {
+        if !crate::arena::BLOCKS {
+            return None;
+        }
         use crate::gc::GcHeader;
 
         while self.ensure_current_block() {
@@ -368,6 +381,9 @@ impl ArenaObjectCursor {
 /// full's sweep never walked it, so no bit set in it during the cycle was
 /// consumed, and a stale one would read "already traced" to the next full.
 pub(crate) fn clear_cycle_tams(young_out: bool) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     #[cfg(test)]
     let young_out = young_out && !YOUNG_CLEAN_END_SABOTAGED.with(std::cell::Cell::get);
     let clear = |arena: &Arena, young: bool| {
@@ -397,6 +413,9 @@ pub(crate) fn clear_cycle_tams(young_out: bool) {
 /// `clear_cycle_tams`. Young blocks hold their TAMS for R-YOUNG-OUT and are
 /// not old bytes.
 pub(crate) fn old_bytes_above_tams() -> usize {
+    if !crate::arena::BLOCKS {
+        return 0;
+    }
     sync_inline_arena_state();
     let mut born = 0usize;
     let mut walk = |arena: &Arena| {
@@ -457,6 +476,9 @@ fn block_is_young(block: &ArenaBlock) -> bool {
 /// and the full neither marks, traces nor sweeps it. Old blocks and the
 /// longlived arena stay inside the full. One word per young block.
 pub(crate) fn young_out_of_cycle() {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     sync_inline_arena_state();
     let out = |arena: &Arena| {
         for block in &arena.blocks {
@@ -488,6 +510,9 @@ pub(crate) fn for_each_header_born_after(
     live: &[bool],
     mut visit: impl FnMut(*mut crate::gc::GcHeader),
 ) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     sync_inline_arena_state();
     let snapshotted: std::collections::HashMap<usize, (usize, bool)> = snapshots
         .iter()
@@ -536,6 +561,9 @@ pub(crate) fn for_each_header_born_after(
 }
 
 pub(crate) fn arena_block_snapshots() -> Vec<ArenaBlockSnapshot> {
+    if !crate::arena::BLOCKS {
+        return Vec::new();
+    }
     sync_inline_arena_state();
 
     let mut snapshots = Vec::with_capacity(arena_block_count());
@@ -578,6 +606,9 @@ pub fn arena_in_use_bytes() -> usize {
     // The page heap's bytes: old cells, survivors, and what the allocation
     // states were handed since the last collection.
     let mut used: usize = crate::pheap::occupied_bytes();
+    if !super::BLOCKS {
+        return used;
+    }
     ARENA.with(|arena| {
         let arena = unsafe { &*arena.get() };
         for block in &arena.blocks {
@@ -739,6 +770,9 @@ pub(crate) fn arena_telemetry_snapshot() -> ArenaTelemetrySnapshot {
 /// ECS bench); the saved sort work over 1.6 M user pointers is on the
 /// order of N · log K cache-line-sized comparisons.
 pub fn arena_walk_objects_addr_sorted(mut callback: impl FnMut(*mut u8)) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     use crate::gc::GcHeader;
 
     sync_inline_arena_state();
@@ -800,6 +834,9 @@ pub fn arena_walk_objects(mut callback: impl FnMut(*mut u8)) {
             callback(cell.header);
         }
     });
+    if !super::BLOCKS {
+        return;
+    }
 
     // Sync inline state's offset back to the underlying block first,
     // so the walk sees objects that the inline allocator has emitted
@@ -874,6 +911,9 @@ pub fn arena_walk_objects(mut callback: impl FnMut(*mut u8)) {
 pub(crate) fn for_each_young_region_header(
     mut callback: impl FnMut(*mut crate::gc::GcHeader, bool),
 ) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     sync_inline_arena_state();
     let callback = &mut callback;
     ARENA.with(|arena| {
@@ -910,6 +950,9 @@ pub fn old_arena_walk_objects(mut callback: impl FnMut(*mut u8)) {
             callback(cell.header);
         }
     });
+    if !super::BLOCKS {
+        return;
+    }
 }
 
 /// Like `arena_walk_objects` but also passes the block's global index
@@ -921,6 +964,9 @@ pub fn old_arena_walk_objects(mut callback: impl FnMut(*mut u8)) {
 /// for the general arena, `general_block_count()..arena_block_count()`
 /// for the longlived arena (issue #179).
 pub fn arena_walk_objects_with_block_index(mut callback: impl FnMut(*mut u8, usize)) {
+    if !super::BLOCKS {
+        return;
+    }
     sync_inline_arena_state();
 
     let general_n = ARENA.with(|a| unsafe { (*a.get()).blocks.len() });
@@ -978,6 +1024,9 @@ pub(crate) fn for_each_block_header(
     block: &ArenaBlock,
     mut callback: impl FnMut(*mut crate::gc::GcHeader),
 ) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     let mut offset = 0usize;
     while offset < block.offset {
         let aligned = (offset + 7) & !7;
@@ -1002,6 +1051,9 @@ pub fn arena_walk_objects_filtered(
     mut block_filter: impl FnMut(usize) -> bool,
     mut callback: impl FnMut(*mut u8, usize),
 ) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     sync_inline_arena_state();
 
     let general_n = ARENA.with(|a| unsafe { (*a.get()).blocks.len() });
@@ -1067,6 +1119,9 @@ pub fn arena_walk_objects_filtered(
 /// `..longlived_end()` for longlived, the rest for old-gen
 /// (gen-GC Phase B).
 pub fn arena_block_count() -> usize {
+    if !crate::arena::BLOCKS {
+        return 0;
+    }
     let g = ARENA.with(|arena| unsafe { (*arena.get()).blocks.len() });
     let s0 = SURVIVOR_ARENA_0.with(|arena| unsafe { (*arena.get()).blocks.len() });
     let s1 = SURVIVOR_ARENA_1.with(|arena| unsafe { (*arena.get()).blocks.len() });
@@ -1082,6 +1137,9 @@ pub fn arena_block_count() -> usize {
 /// regions; only the nursery resets).
 #[inline]
 pub fn general_block_count() -> usize {
+    if !crate::arena::BLOCKS {
+        return 0;
+    }
     ARENA.with(|arena| unsafe { (*arena.get()).blocks.len() })
 }
 
@@ -1089,6 +1147,9 @@ pub fn general_block_count() -> usize {
 /// window used by `arena_reset_empty_blocks`.
 #[inline]
 pub(crate) fn general_block_in_recent_window(block_idx: usize) -> bool {
+    if !crate::arena::BLOCKS {
+        return false;
+    }
     ARENA.with(|arena| unsafe {
         let arena = &*arena.get();
         if block_idx >= arena.blocks.len() {
@@ -1128,6 +1189,13 @@ pub(crate) struct ArenaIndexBases {
 }
 
 pub(crate) fn arena_index_bases() -> ArenaIndexBases {
+    if !super::BLOCKS {
+        return ArenaIndexBases {
+            survivor0: 0,
+            survivor1: 0,
+            old: 0,
+        };
+    }
     let g = ARENA.with(|arena| unsafe { (*arena.get()).blocks.len() });
     let s0 = SURVIVOR_ARENA_0.with(|arena| unsafe { (*arena.get()).blocks.len() });
     let s1 = SURVIVOR_ARENA_1.with(|arena| unsafe { (*arena.get()).blocks.len() });
@@ -1186,6 +1254,9 @@ pub(crate) fn old_arena_walk_all_headers_listing_holes(
     mut block_filter: impl FnMut(usize) -> bool,
     mut callback: impl FnMut(*mut u8, usize) -> bool,
 ) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     use crate::gc::GcHeader;
     OLD_ARENA.with(|arena| {
         let arena = unsafe { &mut *arena.get() };

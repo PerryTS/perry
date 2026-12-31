@@ -299,6 +299,9 @@ fn register_old_block_pages(base: usize, size: usize) {
 }
 
 pub(crate) fn unregister_old_block_pages(pages: &[usize]) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     if pages.is_empty() {
         return;
     }
@@ -331,6 +334,9 @@ pub(crate) fn unregister_old_block_pages(pages: &[usize]) {
 /// constructing a page-number vector. Preserve the deferred-entry ordering
 /// and discard promoted runs without parsing the retired backing.
 pub(crate) fn unregister_old_block_range(first: usize, last: usize) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     if first > last {
         return;
     }
@@ -597,6 +603,9 @@ fn expand_promoted_run(page: usize, run: PromotedPageRun) {
 /// registration buffer. `promoted_page_run_materialization_sites` enumerates
 /// the obligation from the source so a new reader cannot silently skip it.
 pub(crate) fn materialize_promoted_page_runs(pages: impl IntoIterator<Item = usize>) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     if !OLD_GEN_PAGE_PROMOTED_RUNS_NONEMPTY.with(Cell::get) {
         return;
     }
@@ -622,6 +631,9 @@ pub(crate) fn materialize_promoted_page_runs(pages: impl IntoIterator<Item = usi
 /// whole discards its runs unexpanded (`unregister_old_block_pages`).
 #[inline]
 pub(crate) fn materialize_promoted_page_runs_for_object(header: usize, total_size: usize) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     if !OLD_GEN_PAGE_PROMOTED_RUNS_NONEMPTY.with(Cell::get) || header == 0 || total_size == 0 {
         return;
     }
@@ -635,6 +647,9 @@ pub(crate) fn materialize_promoted_page_runs_for_object(header: usize, total_siz
 }
 
 pub(crate) fn unregister_block_generation(base: usize, size: usize) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     if base == 0 || size == 0 {
         return;
     }
@@ -708,6 +723,9 @@ pub(crate) fn unregister_block_generation(base: usize, size: usize) {
 #[cfg(any(not(target_os = "linux"), test))]
 #[inline(always)]
 fn legacy_classify_heap_generation(addr: usize) -> HeapGeneration {
+    if !crate::arena::BLOCKS {
+        return HeapGeneration::Unknown;
+    }
     if addr == 0 {
         return HeapGeneration::Unknown;
     }
@@ -733,6 +751,9 @@ fn legacy_classify_heap_generation(addr: usize) -> HeapGeneration {
 /// object on it.
 #[cfg(any(not(target_os = "linux"), test))]
 fn legacy_uniform_heap_generation(base: usize, end: usize) -> Option<HeapGeneration> {
+    if !crate::arena::BLOCKS {
+        return None;
+    }
     if base == 0 || end <= base {
         return None;
     }
@@ -792,6 +813,9 @@ pub(crate) fn classify_heap_space(addr: usize) -> HeapSpace {
 #[cfg(any(not(target_os = "linux"), test))]
 #[inline(always)]
 fn legacy_classify_heap_space_in_range(addr: usize) -> Option<(HeapSpace, usize, *mut u64)> {
+    if !crate::arena::BLOCKS {
+        return None;
+    }
     if addr == 0 {
         return None;
     }
@@ -851,7 +875,7 @@ pub(crate) fn record_arena_object_start(header_addr: usize, obj_type: u8) {
     // The cell is a page-heap cell. Its page records the start
     // (`pheap::is_cell_start`) and whether the kind has a hook (FINALIZE
     // pages), so the block's start bitmap and facts word are not written.
-    if crate::pheap::contains(header_addr) {
+    if !crate::arena::BLOCKS || crate::pheap::contains(header_addr) {
         return;
     }
     if facts & BIRTH_SWEEPS_PER_OBJECT != 0 {
@@ -927,6 +951,9 @@ const fn records_object_start(obj_type: u8) -> bool {
 /// inside the hole would name an interior word of whatever is later placed
 /// across it as an allocation boundary.
 pub(crate) fn clear_arena_object_starts(addr: usize, len: usize) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     if len == 0 {
         return;
     }
@@ -1027,6 +1054,9 @@ fn update_old_page_meta_for_object(page_updates: &[(usize, usize)], adding: bool
 }
 
 pub(crate) fn register_old_object_pages(header_addr: usize, total_size: usize) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     if header_addr == 0 || total_size == 0 {
         return;
     }
@@ -1095,6 +1125,9 @@ const DEFERRED_MARKS: usize = 7;
 /// nothing is pending, which is the case at all but a handful of GC-time calls.
 #[inline]
 pub(crate) fn flush_deferred_old_page_registrations() {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     if DEFERRED_OLD_PAGE_REGISTRATIONS.with(|buf| buf.borrow().is_empty()) {
         return;
     }
@@ -1208,6 +1241,9 @@ fn flush_deferred_old_page_registrations_batch() {
 }
 
 pub(crate) fn unregister_old_object_pages(header_addr: usize, total_size: usize) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     if header_addr == 0 || total_size == 0 {
         return;
     }
@@ -1265,6 +1301,9 @@ pub(crate) fn unregister_old_objects_batch(
     dead: &[(usize, usize)],
     scratch: &mut Vec<(usize, usize, usize)>,
 ) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     if dead.is_empty() {
         return;
     }
@@ -1349,6 +1388,9 @@ pub(crate) fn unregister_old_objects_batch(
 }
 
 pub(crate) fn old_pages_begin_gc_cycle() {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     // #7624 CYCLE START: all three cycle constructors route through here
     // (`gc/mod.rs`'s minor, `gc/cycle.rs`'s `new_full`, `gc/policy.rs`'s
     // budgeted), so every collection begins with a complete page-objects index
@@ -1360,6 +1402,9 @@ pub(crate) fn old_pages_begin_gc_cycle() {
 }
 
 pub(crate) fn old_pages_reset_sweep_accounting() {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     // #7624 READER (`OLD_GEN_PAGE_META`): closes the promote → sweep window
     // inside a full cycle. The per-object accounting that follows calls
     // `refresh_policy_bits`, which reads `allocated_bytes`; flushing here means
@@ -1379,6 +1424,9 @@ pub(crate) fn old_page_account_swept_object(
     live: bool,
     pinned: bool,
 ) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     if header_addr == 0 || total_size == 0 {
         return;
     }
@@ -1414,6 +1462,9 @@ pub(crate) fn old_page_account_swept_object(
 /// now on, like a pinned object, until the next sweep recounts the page with
 /// the same rule (`old_page_account_swept_object`).
 pub(crate) fn old_page_account_became_never_move(header_addr: usize, total_size: usize) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     if header_addr == 0 || total_size == 0 {
         return;
     }

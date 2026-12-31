@@ -383,6 +383,9 @@ impl RememberedBits {
 /// `None` for young, longlived, foreign, malloc and unregistered memory.
 #[inline(always)]
 pub(crate) fn remembered_bits_for_old(addr: usize) -> Option<RememberedBits> {
+    if !crate::arena::BLOCKS {
+        return None;
+    }
     {
         if let Some((base, words, rs)) = super::region::reservation::owned_remembered(addr) {
             return Some(unsafe { RememberedBits::from_parts(base, words, rs) });
@@ -431,6 +434,9 @@ pub(crate) fn remembered_slot_is_set(slot: usize) -> bool {
 /// Drop the bits of the old words in `[addr, addr + len)`: the range is being
 /// freed (a hole of the old free list, an evacuated source).
 pub(crate) fn remembered_range_clear(addr: usize, len: usize) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     clear_run(&mut None, addr, addr.saturating_add(len));
 }
 
@@ -438,6 +444,9 @@ pub(crate) fn remembered_range_clear(addr: usize, len: usize) {
 /// sweep's dead objects). Adjacent ranges are cleared as one run, and the
 /// block's bitmap is found once for the runs it holds, not once per range.
 pub(crate) fn remembered_runs_clear(runs: &[(usize, usize)]) {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     let mut held = None;
     let (mut start, mut end) = (0usize, 0usize);
     for &(addr, len) in runs {
@@ -565,6 +574,9 @@ pub(crate) fn remembered_range_copy(
 /// the block list may grow under the walk. A block added after the capture
 /// holds only bits the walk itself set, for slots it already fixed.
 pub(crate) fn old_block_bits() -> Vec<RememberedBits> {
+    if !crate::arena::BLOCKS {
+        return Vec::new();
+    }
     super::OLD_ARENA.with(|arena| {
         let arena = unsafe { &*arena.get() };
         arena
@@ -584,6 +596,9 @@ pub(crate) fn old_block_bits() -> Vec<RememberedBits> {
 
 /// Total set bits over the old arena (diagnostics, census, tests).
 pub(crate) fn remembered_slot_count() -> usize {
+    if !crate::arena::BLOCKS {
+        return 0;
+    }
     old_block_bits()
         .into_iter()
         .map(|bits| unsafe { bits.count() })
@@ -593,6 +608,9 @@ pub(crate) fn remembered_slot_count() -> usize {
 /// Drop every recorded slot (the young generation was promoted whole).
 #[cfg(test)]
 pub(crate) fn remembered_clear_all() {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     for bits in old_block_bits() {
         unsafe { bits.clear_all() };
     }

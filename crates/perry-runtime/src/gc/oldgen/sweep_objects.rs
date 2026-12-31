@@ -156,6 +156,9 @@ impl ArenaSweepObjectsState {
     /// A reclaimed block contributes nothing to `block_has_live`, which is the
     /// only liveness the cleanup reads.
     fn skip_dead_blocks(&mut self) {
+        if !crate::arena::BLOCKS {
+            return;
+        }
         let survivors = crate::arena::survivor_block_index_range();
         #[cfg(test)]
         let forget = super::dead_blocks::sabotage::get()
@@ -214,6 +217,9 @@ impl ArenaSweepObjectsState {
     /// A budgeted full never takes `skip_dead_blocks` (synchronous fulls only),
     /// so this is the cursor's only skip set.
     pub(super) fn skip_young_blocks(&mut self) {
+        if !crate::arena::BLOCKS {
+            return;
+        }
         debug_assert!(!self.full_dead_owners_pruned);
         let mut skip = vec![false; self.block_snapshots.len()];
         let mut any = false;
@@ -261,6 +267,9 @@ impl ArenaSweepObjectsState {
     /// keeps one promoted JSON tree, the rebuild otherwise re-parses the whole
     /// tree to find no hole.
     pub(super) fn push_live_block_holes(&mut self) {
+        if !crate::arena::BLOCKS {
+            return;
+        }
         if self.reclaim_dead_old_blocks {
             let old_block_start = self.index_bases().old;
             let block_has_live = &self.block_has_live;
@@ -289,6 +298,9 @@ impl ArenaSweepObjectsState {
     }
 
     pub(super) fn step(&mut self, budget: usize) -> bool {
+        if !crate::arena::BLOCKS {
+            return true;
+        }
         let mut remaining = budget;
         let mut done = false;
         if budget == usize::MAX && self.cursor.at_block_boundary() {
@@ -459,6 +471,9 @@ impl ArenaSweepObjectsState {
     }
 
     fn apply_old_page_tally(&mut self) {
+        if !crate::arena::BLOCKS {
+            return;
+        }
         if self.old_page_tally_page != usize::MAX {
             crate::arena::old_page_account_swept_tally(
                 self.old_page_tally_page,
@@ -857,6 +872,9 @@ impl SweepBirthWindow {
     /// the sweep's snapshot. The third is R-BASELINE-MARKED's share of them:
     /// old births `arena::old_bytes_above_tams` does not already count.
     pub(in crate::gc) fn walk_births(&self) -> (u64, u64, u64) {
+        if !crate::arena::BLOCKS {
+            return (0, 0, 0);
+        }
         let (mut live, mut large, mut old) = (0u64, 0u64, 0u64);
         crate::arena::for_each_header_born_after(
             &self.snapshots,

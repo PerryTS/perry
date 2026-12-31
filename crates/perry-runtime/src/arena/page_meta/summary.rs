@@ -1,6 +1,9 @@
 use super::*;
 
 pub(crate) fn old_page_summary() -> OldPageSummary {
+    if !crate::arena::BLOCKS {
+        return Default::default();
+    }
     // #7624 READER (`OLD_GEN_PAGE_META`): a deferred registration also owes
     // this table an `allocated_bytes`/`object_count` update, so the summary
     // would under-report a mid-cycle promotion burst without the flush.
