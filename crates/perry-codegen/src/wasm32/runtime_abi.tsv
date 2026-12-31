@@ -409,11 +409,13 @@ js_async_local_storage_static_bind_direct	f64	f64,i64
 js_async_local_storage_static_snapshot_direct	f64	i64
 js_async_local_storage_subclass_init	f64	f64
 js_async_module_configure	void	i64,i64,i64,i64,i64
+js_async_module_deferred_evaluate	f64	i64
 js_async_module_entry	void	i64
 js_async_module_entry_reporting	void	i64,i32s
 js_async_module_import	f64	i64
+js_async_module_import_defer	f64	i64,f64
+js_async_module_request	void	i64,i64,i32s
 js_async_module_require	void	i64
-js_async_module_visit	void	i64,i64,i64
 js_async_resource_async_id	f64	i64
 js_async_resource_bind	i64	i64,f64,f64
 js_async_resource_emit_destroy	f64	i64
@@ -653,9 +655,11 @@ js_buffer_keys	f64	f64
 js_buffer_last_index_of	i64	f64,f64,i64
 js_buffer_last_index_of_enc	i64	f64,f64,i64,i32s
 js_buffer_length	i32s	ptr
+js_buffer_member_builtin	f64	f64,f64,f64,f64,i32s,i32s
 js_buffer_numeric_builtin	f64	f64,f64,f64,i32s
 js_buffer_numeric_plain	i32s	f64
 js_buffer_print	void	ptr
+js_buffer_read_big_direct	f64	f64,f64,i32s
 js_buffer_read_bigint64_be	f64	f64,i32s
 js_buffer_read_bigint64_le	f64	f64,i32s
 js_buffer_read_biguint64_be	f64	f64,i32s
@@ -687,6 +691,7 @@ js_buffer_slice	ptr	ptr,i32s,i32s
 js_buffer_swap16	void	f64
 js_buffer_swap32	void	f64
 js_buffer_swap64	void	f64
+js_buffer_text_direct	f64	f64,f64,f64,f64,i32s
 js_buffer_to_json	f64	f64
 js_buffer_to_string	ptr	ptr,i32s
 js_buffer_to_string_range	ptr	ptr,i32s,i32s,i32s
@@ -694,7 +699,9 @@ js_buffer_transcode	ptr	f64,f64,f64
 js_buffer_validate_concat_list	i64	f64
 js_buffer_validate_size	i32s	f64
 js_buffer_values	f64	f64
+js_buffer_view_direct	f64	f64,f64,f64
 js_buffer_write	i32s	ptr,ptr,i32s,i32s
+js_buffer_write_big_direct	f64	f64,f64,f64,i32s
 js_buffer_write_bigint64_be	void	f64,f64,i32s
 js_buffer_write_bigint64_le	void	f64,f64,i32s
 js_buffer_write_direct	f64	f64,f64,f64,i32s
@@ -1232,7 +1239,7 @@ js_declared_map_get	f64	f64,f64
 js_decode_uri	i64	f64
 js_decode_uri_component	i64	f64
 js_decompression_stream_new	f64	
-js_deferred_module_ready	i32s	i64,i64,i32s
+js_deferred_module_ready	i32s	i64,i64
 js_deferred_namespace_not_ready	f64	
 js_delete_result	f64	i32s,i32s
 js_derived_super_bind_current	f64	f64,i32u,f64

@@ -426,7 +426,7 @@ fn a_module_is_prepared_before_its_dependencies_run() {
         emit_ir_only: true,
         is_entry_module: false,
         module_init_deps: vec!["consumer_ts".into()],
-        module_deferred_init_deps: vec!["consumer_ts".into()],
+        module_requests: Vec::new(),
         module_deferred_readiness: vec!["consumer_ts".into()],
         program_has_tla: false,
         program_may_register_loader_hooks: false,

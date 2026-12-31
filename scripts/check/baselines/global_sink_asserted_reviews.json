@@ -151,7 +151,7 @@
   "crates/perry-runtime/src/object/deferred_namespace_tests.rs::TARGET": {
     "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. This TARGET belongs to deferred_namespace_tests.rs and none of its tests asserts on it; the hits are `state::TARGET` in event_target/broadcast_channel_tests.rs and a local constant TARGET in object/transition_ic_tests.rs.",
     "source_sha256": {
-      "crates/perry-runtime/src/object/deferred_namespace_tests.rs": "22fe5cc4678bbf373dfbcfadd96f7b69f75f63ae8f88d0002df48d743c009e33"
+      "crates/perry-runtime/src/object/deferred_namespace_tests.rs": "7d459c81286439b701667413b2d6b27604bf32867a7a32496dacfa465a8ca851"
     }
   },
   "crates/perry-runtime/src/eh_walker.rs::FUNCTION_START_GIMLI_FALLBACKS": {
@@ -171,7 +171,7 @@
   "crates/perry-runtime/src/object/deferred_namespace_tests.rs::CALLS": {
     "claim": "Reviewed 2026-11-15: private to deferred_namespace_tests.rs (the other hits read other statics named CALLS); incremented only by this file's evaluate(), and fixture() stores 0 before every test's assertions. Independently, the workspace builds tests with panic-abort-tests (.cargo/config.toml), so libtest runs every test in a fresh process of its own (test_support.rs, current_test_name): no sibling test shares the process.",
     "source_sha256": {
-      "crates/perry-runtime/src/object/deferred_namespace_tests.rs": "22fe5cc4678bbf373dfbcfadd96f7b69f75f63ae8f88d0002df48d743c009e33"
+      "crates/perry-runtime/src/object/deferred_namespace_tests.rs": "7d459c81286439b701667413b2d6b27604bf32867a7a32496dacfa465a8ca851"
     }
   },
   "crates/perry-runtime/src/thread/error_cause_clone_tests.rs::CAUSE_GETS": {

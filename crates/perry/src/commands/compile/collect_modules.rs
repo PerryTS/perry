@@ -2323,11 +2323,11 @@ fn collect_module_one(
     if !ctx.config.package_aliases.is_empty() {
         // Request identities must match rewritten edges to preserve ESM evaluation order.
         let mut seen = HashSet::new();
-        hir_module.requested_modules.retain_mut(|source| {
-            if let Some(alias) = ctx.config.package_aliases.get(source.as_str()) {
-                *source = alias.clone();
+        hir_module.requested_modules.retain_mut(|request| {
+            if let Some(alias) = ctx.config.package_aliases.get(request.specifier.as_str()) {
+                request.specifier = alias.clone();
             }
-            seen.insert(source.clone())
+            seen.insert(request.clone())
         });
     }
 

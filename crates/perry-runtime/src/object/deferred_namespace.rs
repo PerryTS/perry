@@ -214,45 +214,41 @@ pub extern "C" fn js_deferred_namespace_not_ready() -> f64 {
 }
 
 crate::perry_thread_local! {
-    // Only compiler-owned guard addresses for the current pure readiness walk.
-    // No JS heap pointers or persistent module state are cached here.
-    static READY_STACK: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+    // The guard addresses the current readiness walk has seen, sorted; empty
+    // between walks. No JS heap pointers or module state are cached here.
+    static READY_SEEN: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Cycle-safe ReadyForSyncExecution over generated, non-evaluating callbacks.
+/// ReadyForSyncExecution over generated, non-evaluating callbacks, in a program
+/// without top-level await. A module is asked once in a walk: a repeat is a
+/// cycle or a module that several others request.
 ///
 /// # Safety
 /// guard is a live generated per-heap byte and dependencies is an extern C
 /// function returning i32, containing only calls to this readiness protocol.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_deferred_module_ready(
-    guard: i64,
-    dependencies: i64,
-    has_tla: i32,
-) -> i32 {
-    // A zero guard means the program has no per-module init byte to inspect.
-    match if guard == 0 { 0 } else { *(guard as *const u8) } {
+pub unsafe extern "C" fn js_deferred_module_ready(guard: i64, dependencies: i64) -> i32 {
+    match *(guard as *const u8) {
         2 => return 1,
         1 => return 0,
-        _ if has_tla != 0 => return 0,
         _ => {}
     }
-    let entered = READY_STACK.with(|stack| {
-        let mut stack = stack.borrow_mut();
-        if stack.contains(&(guard as usize)) {
-            return false;
+    let (outermost, first) = READY_SEEN.with(|seen| {
+        let mut seen = seen.borrow_mut();
+        let outermost = seen.is_empty();
+        let place = seen.binary_search(&(guard as usize));
+        if let Err(at) = place {
+            seen.insert(at, guard as usize);
         }
-        stack.push(guard as usize);
-        true
+        (outermost, place.is_err())
     });
-    if !entered {
+    if !first {
         return 1;
     }
     let callback: extern "C" fn() -> i32 = std::mem::transmute(dependencies as usize);
     let ready = callback();
-    READY_STACK.with(|stack| {
-        let popped = stack.borrow_mut().pop();
-        debug_assert_eq!(popped, Some(guard as usize));
-    });
+    if outermost {
+        READY_SEEN.with(|seen| std::mem::take(&mut *seen.borrow_mut()));
+    }
     ready
 }

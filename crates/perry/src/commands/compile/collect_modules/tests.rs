@@ -1713,6 +1713,15 @@ fn package_aliases_apply_to_every_reexport_form() {
     }
 }
 
+/// The specifiers of the module's requests, none of them an `import defer`.
+fn requested(module: &perry_hir::Module) -> Vec<&str> {
+    let requests = module.requested_modules.iter();
+    requests
+        .inspect(|request| assert!(!request.deferred))
+        .map(|request| request.specifier.as_str())
+        .collect()
+}
+
 #[test]
 fn package_aliases_preserve_reexport_initialization_order() {
     for aliased in [false, true] {
@@ -1784,7 +1793,7 @@ fn package_aliases_preserve_reexport_initialization_order() {
         .unwrap();
         let hub_module = &ctx.native_modules[&hub.canonicalize().unwrap()];
         let expected = if aliased { "to" } else { "./a" };
-        assert_eq!(hub_module.requested_modules, [expected, "./b"]);
+        assert_eq!(requested(hub_module), [expected, "./b"]);
         assert!(hub_module.exports.iter().any(|e| matches!(
             e, perry_hir::Export::ExportAll { source } if source == expected
         )));
@@ -1857,7 +1866,7 @@ fn package_aliases_keep_first_request_and_erase_type_only_requests() {
     )
     .unwrap();
     let module = &ctx.native_modules[&entry.canonicalize().unwrap()];
-    assert_eq!(module.requested_modules, ["to", "./b"]);
+    assert_eq!(requested(module), ["to", "./b"]);
     assert_eq!(
         module
             .imports

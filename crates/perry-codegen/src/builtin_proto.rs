@@ -527,7 +527,7 @@ pub(crate) const ARRAY_FAMILY: u8 = 2;
 /// (runtime `object/builtin_method.rs`): `(name, argc, families)`, where
 /// `families` is the set of builtin kinds whose intrinsic prototype holds
 /// `name` as that builtin ([`STRING_FAMILY`], [`ARRAY_FAMILY`], 4 Map, 8 Set,
-/// 32 a Buffer or `Uint8Array` byte cell; 16 is unused: a `call`/`apply` site
+/// 32 a Buffer or `Uint8Array` byte cell, 64 a Buffer alone; 16 is unused: a `call`/`apply` site
 /// reads its member value and calls it, `js_call_value*`).
 /// `js_bm_<name><argc>(site, recv, key, method_id, args…, callee_text)` proves
 /// the receiver's kind and `Pristine` of its family and calls the body; any
@@ -611,8 +611,8 @@ pub(crate) const BUILTIN_METHODS: &[(&str, usize, u8)] = &[
     ("set", 2, 4),
     ("shift", 0, 2),
     ("slice", 0, 1),
-    ("slice", 1, 3),
-    ("slice", 2, 3),
+    ("slice", 1, 67),
+    ("slice", 2, 67),
     ("some", 1, 2),
     ("sort", 1, 2),
     ("split", 0, 1),

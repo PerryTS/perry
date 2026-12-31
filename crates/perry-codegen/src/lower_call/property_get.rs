@@ -121,6 +121,11 @@ fn try_lower_tag_guarded_string_method(
             .map(Some);
     }
 
+    // `toString` with a range is a Buffer's: its call answers one first.
+    if property == "toString" && args.len() > 1 {
+        return Ok(None);
+    }
+
     let recv_box = crate::lower_string_method::lower_string_receiver(ctx, object, property, args)?;
     crate::expr::member_base::test_before_observing_args(ctx, &recv_box, property, args);
     let proof = crate::lower_string_method::string_proof_for(ctx, property, args);

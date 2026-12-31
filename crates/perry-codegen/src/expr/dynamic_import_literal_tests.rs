@@ -13,6 +13,17 @@ const NOT_FOUND: &str = "@js_module_dynamic_import_not_found(";
 /// The IR of `source` with each `import()` site's `paths` set to `paths`
 /// and the dispatch map `targets` (specifier -> target prefix).
 fn ir_of(source: &str, paths: &[&str], targets: &[(&str, &str)], hooks: bool) -> String {
+    ir_in(source, paths, targets, hooks, false)
+}
+
+/// The same in a program with top-level await when `program_has_tla`.
+fn ir_in(
+    source: &str,
+    paths: &[&str],
+    targets: &[(&str, &str)],
+    hooks: bool,
+    program_has_tla: bool,
+) -> String {
     let ast = perry_parser::parse_typescript(source, "main.ts").expect("parses");
     let mut module = perry_hir::lower_module(&ast, "main", "main.ts").expect("lowers");
     let mut sites = 0;
@@ -36,6 +47,7 @@ fn ir_of(source: &str, paths: &[&str], targets: &[(&str, &str)], hooks: bool) ->
                 target: Some("x86_64-unknown-linux-gnu".into()),
                 dynamic_import_path_to_prefix,
                 program_may_register_loader_hooks: hooks,
+                program_has_tla,
                 ..Default::default()
             },
         )
@@ -137,4 +149,18 @@ fn the_match_arm_evaluates_its_target_inside_the_promise() {
         "{target:#?}"
     );
     assert!(!calls(&ir, "@ui_ts__init()"), "{target:#?}");
+}
+
+/// `import.defer()` evaluates the asynchronous dependencies of its target, so
+/// with top-level await in the program it goes through the module record.
+#[test]
+fn a_deferred_import_awaits_only_in_a_program_with_top_level_await() {
+    let source = "import.defer(\"./ui.ts\").then((m: any) => m.Ui);\n";
+    for (program_has_tla, awaits) in [(false, false), (true, true)] {
+        let targets = [("./ui.ts", "ui_ts")];
+        let ir = ir_in(source, &["./ui.ts"], &targets, false, program_has_tla);
+        assert!(calls(&ir, "@ui_ts__deferred_namespace()"));
+        assert_eq!(calls(&ir, "@js_async_module_import_defer("), awaits);
+        assert!(!calls(&ir, "@js_async_module_import("));
+    }
 }
