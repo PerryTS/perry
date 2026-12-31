@@ -477,6 +477,9 @@ pub(crate) fn owned_cell_base(addr: usize) -> Option<usize> {
 /// or PromotedYoung space with metadata), and the owner thread.
 #[inline(always)]
 pub(crate) fn owned_remembered(addr: usize) -> Option<(usize, usize, *mut u64)> {
+    if !crate::arena::BLOCKS {
+        return None;
+    }
     let r = existing()?;
     let d = r.descriptor(r.slot(addr)?);
     let rs = d.remembered.load(SeqCst);

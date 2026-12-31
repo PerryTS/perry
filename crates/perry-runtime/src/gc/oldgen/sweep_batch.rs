@@ -39,6 +39,9 @@ impl PendingOldUnregister {
     ///
     /// `header` must be a dead old-gen arena header of `total_size` bytes.
     pub(super) unsafe fn defer(&mut self, header: *mut GcHeader, total_size: usize) {
+        if !crate::arena::BLOCKS {
+            return;
+        }
         // #10182: a described promoted page is re-parsed by header type when it
         // is expanded, so it must be expanded BEFORE this header stops parsing
         // as an object. Expanded after, the list would silently lack the dead
@@ -80,6 +83,9 @@ impl PendingOldUnregister {
 
     /// Remove every queued header from the page index.
     pub(super) fn flush(&mut self) {
+        if !crate::arena::BLOCKS {
+            return;
+        }
         if self.dead.is_empty() {
             return;
         }

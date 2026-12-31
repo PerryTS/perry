@@ -234,6 +234,9 @@ fn pick_page(h: &mut Heap, id: usize) -> Page {
 /// would be freed by the page pass under its owner. `begin_*` closed every
 /// run, so the open part of a run was all handed out during the collection.
 unsafe fn verify_births_marked(st: *mut ClassState) {
+    if !crate::pheap::SWITCHES {
+        return;
+    }
     unsafe {
         if (*st).data.is_null() {
             return;
@@ -256,6 +259,9 @@ unsafe fn verify_births_marked(st: *mut ClassState) {
 
 /// [`verify_births_marked`] for every state: the end of a collection.
 pub(super) fn verify_all_births_marked() {
+    if !crate::pheap::SWITCHES {
+        return;
+    }
     for id in 0..STATES {
         unsafe { verify_births_marked(state(id)) };
     }

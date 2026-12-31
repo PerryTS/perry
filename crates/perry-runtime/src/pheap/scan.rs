@@ -401,6 +401,9 @@ pub const SABOTAGE_WORDS: [&str; 95] = [
 
 /// The words `PHEAP_SABOTAGE` names.
 pub fn sabotage_words() -> Vec<&'static str> {
+    if !crate::pheap::SWITCHES {
+        return Vec::new();
+    }
     let named = std::env::var("PHEAP_SABOTAGE").unwrap_or_default();
     known_words("PHEAP_SABOTAGE", &named, &SABOTAGE_WORDS)
 }
@@ -513,6 +516,9 @@ fn read_env() -> u8 {
 
 #[inline]
 fn mode() -> u8 {
+    if !crate::pheap::SWITCHES {
+        return SCAN;
+    }
     match MODE.get() {
         0 => read_env(),
         m => m,
@@ -563,6 +569,9 @@ pub fn deferred() -> bool {
 /// Whether `PHEAP_SABOTAGE=nohandles` drops the buffers of handles.
 #[inline]
 pub(crate) fn handles_dropped() -> bool {
+    if !crate::pheap::SWITCHES {
+        return false;
+    }
     mode();
     SABOTAGE.get() & NOHANDLES != 0
 }
@@ -668,6 +677,9 @@ pub(crate) fn test_words_from(sp: usize) -> u64 {
 
 #[inline]
 pub fn sabotage() -> u16 {
+    if !crate::pheap::SWITCHES {
+        return 0;
+    }
     mode();
     SABOTAGE.get()
 }

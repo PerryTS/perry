@@ -284,6 +284,9 @@ pub(super) fn block_pool_take(size: usize) -> Option<*mut u8> {
 /// independent and can release the allocation without waiting for this window.
 /// Returns kernel-accepted bytes for live-subject residency tests.
 pub(crate) fn advance_block_pool_reuse_window() -> usize {
+    if !crate::arena::BLOCKS {
+        return 0;
+    }
     BLOCK_POOL.with(|pool| {
         let mut released = 0usize;
         for block in &mut pool.borrow_mut().blocks {
@@ -326,6 +329,9 @@ pub(crate) fn release_arena_block(data: *mut u8, size: usize) -> ArenaBlockRelea
 /// deallocation in production. Logical removal is still performed under
 /// `cfg(test)`; #4665 suppresses the final `dealloc` there.
 pub(crate) fn drain_block_pool() -> BlockPoolDrainStats {
+    if !crate::arena::BLOCKS {
+        return BlockPoolDrainStats::default();
+    }
     let entries = BLOCK_POOL.with(|pool| std::mem::take(&mut pool.borrow_mut().blocks));
     let bytes = entries
         .iter()
@@ -355,6 +361,9 @@ pub(crate) fn drain_block_pool() -> BlockPoolDrainStats {
 }
 
 pub(crate) fn request_block_pool_drain() {
+    if !crate::arena::BLOCKS {
+        return;
+    }
     BLOCK_POOL.with(|pool| pool.borrow_mut().drain_requested = true);
 }
 
@@ -363,6 +372,9 @@ pub(crate) fn request_block_pool_drain() {
 /// collection has completed all arena reclamation. `None`: nobody requested
 /// the drain, so nobody is owed the memory back now.
 pub(crate) fn drain_block_pool_if_requested() -> Option<BlockPoolDrainStats> {
+    if !crate::arena::BLOCKS {
+        return None;
+    }
     let requested = BLOCK_POOL.with(|pool| {
         let mut pool = pool.borrow_mut();
         std::mem::replace(&mut pool.drain_requested, false)
@@ -867,7 +879,7 @@ impl ArenaCell {
 
     #[cold]
     fn initialize(arena: &mut Arena) {
-        if arena.space == HeapSpace::NurseryEden {
+        if super::BLOCKS && arena.space == HeapSpace::NurseryEden {
             let initial = ArenaBlock::new(arena.generation);
             register_block_space_with_object_starts(
                 initial.data as usize,

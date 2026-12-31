@@ -331,7 +331,7 @@ pub(super) fn scan_roots(valid_ptrs: &ValidPointerSet) {
     s.no_header += no_header;
     s.scan_ns += scan_ns;
     s.scan_ns_max = s.scan_ns_max.max(scan_ns);
-    if telemetry::gc_log_enabled() {
+    if crate::pheap::SWITCHES && telemetry::gc_log_enabled() {
         let f = by_form;
         eprintln!(
             "[noroots] mode=scan kind={} point={} cells={} words={words} cand={cand} roots={} \
@@ -380,6 +380,9 @@ pub(super) fn collection_ended() {
 /// seeded, the trace must run again. True: the comparison of this collection
 /// is finished.
 pub(super) fn after_trace(valid_ptrs: &ValidPointerSet) -> bool {
+    if !crate::pheap::SWITCHES {
+        return true;
+    }
     if let Some(pending) = PENDING.with(|p| p.borrow_mut().take()) {
         finish(pending);
         return true;
@@ -520,7 +523,7 @@ fn finish(p: Pending) {
     s.scan_ns_max = s.scan_ns_max.max(p.scan_ns);
     s.maps_ns += p.maps_ns;
     s.maps_ns_max = s.maps_ns_max.max(p.maps_ns);
-    if telemetry::gc_log_enabled() {
+    if crate::pheap::SWITCHES && telemetry::gc_log_enabled() {
         let f = p.by_form;
         eprintln!(
             "[noroots] kind={} point={} words={} cand={} named={} precise_slots={} precise_cells={} extra_roots={} \

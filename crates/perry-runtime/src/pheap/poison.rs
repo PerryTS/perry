@@ -99,6 +99,9 @@ fn alone() -> bool {
 /// `[lo, lo + len)` is what the caller found may become inaccessible now
 /// (`Heap::quarantined_range`).
 pub(super) fn quarantine(a: usize, n: usize, lo: usize, len: usize, large: bool) {
+    if !crate::pheap::SWITCHES {
+        return;
+    }
     let st = &mut heap().poison_stats;
     if st[2] + st[3] == 0 && !cfg!(test) {
         eprintln!("[poison] on: first quarantined page {a:#x}");
@@ -129,6 +132,9 @@ fn remember(a: usize, n: usize, large: bool) {
 /// The end of a collection: give back the memory that was quarantined first
 /// until no more than the limit is kept. Its cells must still hold the pattern.
 pub(super) fn release_oldest() {
+    if !crate::pheap::SWITCHES {
+        return;
+    }
     let h = heap();
     while h.quarantined_pages > h.quarantine_limit {
         let (a, n, large) = h.quarantined.pop_front().expect("the pages are listed");
@@ -199,6 +205,9 @@ unsafe fn check_free(c: *mut u64, words: usize, finalize: bool) {
 /// A page of an ended marking cycle is about to be swept: overwrite the dead
 /// old cells, check the free slots.
 pub(super) fn swept_page(pg: Page) {
+    if !crate::pheap::SWITCHES {
+        return;
+    }
     let g = pg.geom();
     let (words, fin) = (g.words as usize, pg.finalize());
     let kept = (0..g.bw as usize)
@@ -227,6 +236,9 @@ pub(super) fn swept_page(pg: Page) {
 /// of the collection's end): overwrite the cells it frees, check the cells
 /// freed before and the reached ones.
 pub(super) fn small_page(pg: Page) {
+    if !crate::pheap::SWITCHES {
+        return;
+    }
     let g = pg.geom();
     let (n, words, fin) = (g.nslots as usize, g.words as usize, pg.finalize());
     let mut kept = false;
@@ -266,6 +278,9 @@ pub(super) fn small_page(pg: Page) {
 /// A large run with a mapping of its own died: `len` bytes after its first
 /// page become inaccessible, the first page holds the pattern.
 pub(super) fn zombify(run: usize, len: usize) {
+    if !crate::pheap::SWITCHES {
+        return;
+    }
     unsafe {
         *run_state(run) = L_ZOMBIE;
         let overwritten = if forever() { PAGE } else { PAGE + len };
@@ -284,6 +299,9 @@ pub(super) fn zombify(run: usize, len: usize) {
 
 /// Start of a page pass: no zombie was reached or written.
 pub(super) fn check_zombies() {
+    if !crate::pheap::SWITCHES {
+        return;
+    }
     let runs = heap().zombies.clone();
     for run in runs {
         let s = unsafe { *run_state(run) };

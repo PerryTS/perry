@@ -57,6 +57,9 @@ pub(crate) use super::stats::copying_from_space_in_use_bytes;
 /// Global block indices of both survivor arenas (the region between the
 /// general arena and the longlived arena).
 pub(crate) fn survivor_block_index_range() -> std::ops::Range<usize> {
+    if !crate::arena::BLOCKS {
+        return 0..0;
+    }
     let general_n = ARENA.with(|a| unsafe { (*a.get()).blocks.len() });
     let survivor0_n = SURVIVOR_ARENA_0.with(|a| unsafe { (*a.get()).blocks.len() });
     let survivor1_n = SURVIVOR_ARENA_1.with(|a| unsafe { (*a.get()).blocks.len() });
@@ -69,6 +72,9 @@ pub(crate) fn survivor_block_index_range() -> std::ops::Range<usize> {
 /// Advice keeps mappings, bitmaps, age and allocator accounting unchanged.
 /// Call once at collection entry, never at each budgeted slice.
 pub(crate) fn discard_previously_idle_eden_pages() -> usize {
+    if !crate::arena::BLOCKS {
+        return 0;
+    }
     sync_inline_arena_state();
     ARENA.with(|cell| unsafe {
         let arena = &mut *cell.get();
