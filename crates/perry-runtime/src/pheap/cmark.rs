@@ -53,7 +53,7 @@ use super::region::{K_LHEAD, K_LTAIL, K_SMALL, PAGES, REGION, Region};
 use super::{Heap, Mode, heap};
 
 /// THE COMPILE WORD. False: no `fmark` row (the three-row page geometry) and
-/// every hook below is dead code. The run-time word is `PHEAP_CMARK=1`.
+/// every hook below is dead code. The run-time word is `PHEAP_CMARK` (0: off).
 ///
 /// Not on wasm32. The marker reads a cell by its eight-byte words and takes the low
 /// 48 bits of each for one address ([`word_addr`]); there such a word can hold two
@@ -511,7 +511,13 @@ impl Cm {
     pub fn read_env(&mut self) {
         let word = |n: &str| std::env::var(n).ok().filter(|v| !v.is_empty() && v != "0");
         self.young_log |= word("PHEAP_YOUNG_LOG").is_some();
-        self.on |= BUILT && word("PHEAP_CMARK").is_some();
+        // On by default; `PHEAP_CMARK=0` leaves the full to one stop. Unit tests ask for
+        // a cycle themselves ([`configure`]): most of them count fulls.
+        self.on |= BUILT
+            && match std::env::var("PHEAP_CMARK") {
+                Ok(v) if !v.is_empty() => v != "0",
+                _ => !cfg!(test),
+            };
         if let Some(v) = word("PHEAP_CMARK_CHECK") {
             self.check = match v.as_str() {
                 "2" => 2,
