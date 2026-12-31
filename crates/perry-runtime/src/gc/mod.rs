@@ -720,6 +720,16 @@ fn cmark_before_full(trigger: GcTriggerSnapshot) {
         cmark::abandon();
         return;
     }
+    if matches!(trigger.kind, GcTriggerKind::Manual)
+        && matches!(cmark::phase(), cmark::Phase::Marking | cmark::Phase::Done)
+    {
+        // R-GC-NOW: `gc()` judges what is reachable at the call. The open cycle would
+        // answer for its start: what the program let go since then would stay. The exact
+        // trace answers instead. A cycle that is only asked for has no snapshot yet, and
+        // one that starts below has it from now.
+        cmark::abandon();
+        return;
+    }
     if cmark::phase() == cmark::Phase::Idle
         && crate::pheap::young_enabled()
         && gen_gc_enabled()
