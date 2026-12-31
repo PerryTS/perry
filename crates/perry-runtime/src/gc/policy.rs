@@ -120,12 +120,15 @@ mod nursery_cap;
 use nursery_cap::GC_NURSERY_CAP_TEST_SUPPRESSED;
 #[cfg(test)]
 pub(in crate::gc) use nursery_cap::ScavengeNurseryCapTestGuard;
+#[cfg(test)]
+pub(in crate::gc) use nursery_cap::dueness_limit;
+pub(in crate::gc) use nursery_cap::scavenge_nursery_cap_dueness_bytes;
 pub(crate) use nursery_cap::young_generation_holds_a_nursery;
+use nursery_cap::young_scavenge_cap_probe;
 pub(in crate::gc) use nursery_cap::{
     committed_trigger_base, effective_next_arena_trigger, gc_scavenge_nursery_cap_bytes,
-    next_arena_trigger_base, young_scavenge_cap_due,
+    next_arena_trigger_base, set_arena_trigger, young_scavenge_cap_due,
 };
-use nursery_cap::{scavenge_nursery_cap_dueness_bytes, young_scavenge_cap_probe};
 
 mod old_reclaim;
 pub(in crate::gc) mod park_marker;
@@ -734,6 +737,9 @@ pub(super) fn gc_check_trigger_inlined() {
 #[inline(never)]
 pub(crate) fn gc_check_trigger_of(origin: &crate::pheap::scan::ScanOrigin) {
     if super::trigger_watermark::nothing_due() {
+        if crate::pheap::verifying() {
+            old_reclaim::verify_quiet();
+        }
         return;
     }
     gc_check_trigger_evaluate_from(|f| crate::pheap::scan::from_compiled(origin, f));

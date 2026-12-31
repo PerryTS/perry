@@ -23,6 +23,19 @@ pub(in crate::gc) fn next_arena_trigger_base() -> usize {
     }
 }
 
+/// Set and arm the arena-bytes trigger. Where the page heap's window rules
+/// ([`committed_trigger_base`]) the ladder does not read it, and an answer it
+/// gave stands: each `JSON.parse` sets it.
+pub(in crate::gc) fn set_arena_trigger(bytes: usize) {
+    if committed_trigger_base().is_none() {
+        GC_NEXT_TRIGGER_BYTES.with(|c| c.set_unread(bytes));
+        GC_TRIGGER_ARMED.with(|a| a.set_unread(true));
+    } else {
+        GC_NEXT_TRIGGER_BYTES.with(|c| c.set(bytes));
+        GC_TRIGGER_ARMED.with(|a| a.set(true));
+    }
+}
+
 /// [`next_arena_trigger_base`] where committed bytes ask for a young
 /// collection, `None` where the page heap's young window alone does.
 ///
@@ -55,6 +68,10 @@ pub(in crate::gc) fn committed_trigger_base() -> Option<usize> {
 /// (near-zero infant mortality), a saturated survivor space, and 1427
 /// collections for a run that allocates ~1.4 GB.
 pub(in crate::gc) fn young_scavenge_cap_due() -> bool {
+    // The published answer covers this rung too.
+    if super::trigger_watermark::nothing_due() {
+        return false;
+    }
     young_scavenge_cap_probe().due
 }
 
@@ -89,7 +106,7 @@ pub(super) fn young_scavenge_cap_probe() -> YoungScavengeCapProbe {
             (!inline.data.is_null()).then_some(inline.offset)
         }
     };
-    let cap = scavenge_nursery_cap_dueness_bytes();
+    let cap = dueness_limit(from_space_in_use);
     YoungScavengeCapProbe {
         due: from_space_in_use >= cap,
         reading: Some(super::trigger_watermark::YoungArmReading {
@@ -113,6 +130,25 @@ pub(crate) fn young_generation_holds_a_nursery() -> bool {
         && crate::arena::copying_from_space_in_use_bytes() >= gc_scavenge_nursery_cap_bytes()
 }
 
+/// R-WINDOW-FLOOR: a limit `in_use` can be compared with in place of the cap. No window
+/// of the page heap's rule is below its floor, so below the floor nothing is due whatever
+/// the window is, and the window is not worked out: a program of large and external
+/// births asks at each of them. The watermark gets the floor then, and the first
+/// question past it reads the window.
+pub(in crate::gc) fn dueness_limit(in_use: usize) -> usize {
+    #[cfg(test)]
+    if let Some(bytes) = GC_NURSERY_CAP_TEST_DUE_BYTES.with(TriggerInput::get) {
+        return bytes;
+    }
+    if crate::pheap::ALL_CELLS_PAGED
+        && let Some(floor) = crate::pheap::young_window_floor()
+        && in_use < floor
+    {
+        return floor;
+    }
+    scavenge_nursery_cap_dueness_bytes()
+}
+
 /// The cap value [`young_scavenge_cap_due`] compares against.
 ///
 /// Split out only so a test can make the cap due without allocating the real
@@ -121,7 +157,7 @@ pub(crate) fn young_generation_holds_a_nursery() -> bool {
 /// which is shared by every libtest thread; see #7946). It deliberately does
 /// NOT feed `effective_next_arena_trigger`: this is about *dueness*, and a test
 /// that also moved the trigger clamp would be changing two things at once.
-pub(super) fn scavenge_nursery_cap_dueness_bytes() -> usize {
+pub(in crate::gc) fn scavenge_nursery_cap_dueness_bytes() -> usize {
     #[cfg(test)]
     if let Some(bytes) = GC_NURSERY_CAP_TEST_DUE_BYTES.with(TriggerInput::get) {
         return bytes;

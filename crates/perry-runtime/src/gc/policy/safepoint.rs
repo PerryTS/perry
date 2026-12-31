@@ -712,6 +712,15 @@ pub(crate) fn external_birth_point() {
 pub(crate) fn old_birth_point() {
     if crate::pheap::trigger_owed() && crate::pheap::scan::any_point() {
         crate::pheap::trigger_asked();
+        // The birth counted itself against the published answer (`old_rose`).
+        if super::trigger_watermark::nothing_due() {
+            #[cfg(test)]
+            super::trigger_watermark::verify_nothing_due();
+            if crate::pheap::verifying() {
+                super::old_reclaim::verify_quiet();
+            }
+            return;
+        }
         evaluate_at_external_birth();
     }
 }

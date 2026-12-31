@@ -110,6 +110,21 @@ pub(in crate::gc) fn owing_arm(burst_boundary: bool) -> Option<(&'static str, us
     due_arm(pressure, burst_boundary, Lead::default())
 }
 
+/// R-OLD-ROOM: how far the old reading may rise from `old_pressure` before the pacing arm
+/// can be due. It wants mature growth, of which malloc bytes are a part that moves without
+/// the old reading: by less than one batch until their births publish it and retire the
+/// watermark ([`note_allocation`]). Where the growth is there already the arm waits for
+/// debt, which a birth publishes only when it asks: no room.
+pub(super) fn old_room(old_pressure: usize) -> usize {
+    let debt = ACCOUNT.with(|account| account.0.get());
+    let band = LARGE_BAND_FLOOR.max(debt.live_after_full);
+    let threshold = debt
+        .live_after_full
+        .saturating_add(band.saturating_mul(1 << debt.backoff));
+    let mature = old_pressure.saturating_add(super::malloc::malloc_resident_bytes());
+    threshold.saturating_sub(mature.saturating_add(PUBLISH_BYTES))
+}
+
 /// Which arm of the byte-pacing policy asks for a full, if any.
 ///
 /// `pacing` pays total allocation once the mature heap has also grown. The two

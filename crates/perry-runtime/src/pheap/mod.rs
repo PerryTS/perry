@@ -215,14 +215,15 @@ struct Heap {
     stay_new: [Option<f64>; 2],
     stay_again: [Option<f64>; 2],
     window_at_full: usize,
-    /// Bytes of the resident free pages when the open window began ([`due_window_bound`]).
-    free_at_window: usize,
     /// `PHEAP_SABOTAGE` words of R-ONE-TRACE: `stay` (every young byte is expected to stay),
     /// `fullread` (a full collection records no reading), `heldbound` (the young window is not
     /// bounded by the data held), `committed` (the committed-bytes trigger stays on).
     sabotage_stay: bool,
     sabotage_fullread: bool,
     sabotage_heldbound: bool,
+    /// `PHEAP_SABOTAGE=oldroom`: old and external births never use up the published
+    /// answer "nothing is due" (R-OLD-ROOM taken away).
+    sabotage_oldroom: bool,
     sabotage_committed: bool,
     /// Pages claimed from the pool (small pages and large runs)
     /// since the last collection.
@@ -397,6 +398,22 @@ pub fn trace3_window_bytes(reads: [usize; 2], held_bytes: usize) -> usize {
     pages.saturating_mul(PAGE).max(region::REGION)
 }
 
+/// What [`young_window_bytes`] is at least, where that is known without working it out:
+/// under the default rule, outside the stress modes that shorten its windows.
+#[inline]
+pub fn young_window_floor() -> Option<usize> {
+    let h = heap();
+    #[cfg(feature = "pheap-audit")]
+    if audit::every_alloc() {
+        return None;
+    }
+    (h.env_read
+        && h.young_rule == YoungRule::Trace3
+        && !h.stress_every_alloc
+        && !h.stress_every_slow)
+        .then_some(region::REGION)
+}
+
 /// The young window in bytes handed out (`Heap::young_bytes`), by the rule in force.
 /// `None`: main's ladder decides (`PHEAP_YOUNG=inherited`).
 pub fn young_window_bytes() -> Option<usize> {
@@ -419,20 +436,68 @@ pub fn young_window_bytes() -> Option<usize> {
     match h.young_rule {
         YoungRule::Trace => Some(trace_window_bytes(h.young_reads, h.old_bytes)),
         YoungRule::Trace2 => Some(trace2_window_bytes(h.young_reads)),
-        YoungRule::Trace3 => {
-            let held = h.old_bytes + h.outcome.new_live_bytes;
-            let window = trace3_window_bytes(h.young_reads, held);
-            if h.sabotage_heldbound {
-                return Some(window);
-            }
-            let ceiling = crate::gc::gc_trigger_absolute_ceiling_bytes();
-            let bound = held_bound_bytes(held, ceiling);
-            let bound = due_window_bound(h).map_or(bound, |free| free.min(bound));
-            Some(window.min(bound).max(region::REGION))
-        }
+        YoungRule::Trace3 => Some(trace3_window(h, 0)),
         YoungRule::Inherited => None,
         YoungRule::Regions(n) => Some(n * region::REGION),
     }
+}
+
+/// The default rule's window. `rise`: at least what it is after any growth of the old
+/// reading up to `rise` bytes, with no collection in between. The rule grows with the
+/// data held; the room left to the ceiling and the room of the cycle to come
+/// ([`due_window`]) shrink.
+fn trace3_window(h: &Heap, rise: usize) -> usize {
+    let held = h.old_bytes + h.outcome.new_live_bytes;
+    let window = trace3_window_bytes(h.young_reads, held);
+    if h.sabotage_heldbound {
+        return window;
+    }
+    let ceiling = crate::gc::gc_trigger_absolute_ceiling_bytes();
+    let mut window = window.min(held_bound_bytes(held, ceiling.saturating_sub(rise)));
+    if h.cm.on {
+        window = due_window(h, window, rise);
+    }
+    window.max(region::REGION)
+}
+
+/// R-OLD-ROOM, the young half: the window is sized by the old bytes too. A `limit` that
+/// `in_use` is below, and the part of `room` it holds for: neither is more than the
+/// ladder's own answer while the old reading rises by less than the second.
+pub fn young_limit_over(in_use: usize, limit: usize, room: usize) -> (usize, usize) {
+    match young_window_floor() {
+        // The floor, whatever is held; main's ladder, which reads no old bytes.
+        Some(floor) if in_use < floor => (limit, room),
+        None if !young_window_is_own() => (limit, room),
+        Some(_) => {
+            let h = heap();
+            let mut room = room.min(limit);
+            while room >= PAGE {
+                let least = trace3_window(h, room).min(limit);
+                if in_use < least {
+                    return (least, room);
+                }
+                room /= 4;
+            }
+            (limit, 0)
+        }
+        None => (limit, 0),
+    }
+}
+
+/// `bytes` of an old cell were born: the old reading rose.
+#[inline]
+fn old_born(bytes: usize) {
+    if young_enabled() {
+        crate::gc::trigger_watermark::old_rose(bytes);
+    } else {
+        // The control arm's reading is old and young as one number.
+        crate::gc::trigger_watermark::retire_trigger_watermark();
+    }
+}
+
+/// `PHEAP_SABOTAGE=oldroom`.
+pub(crate) fn sabotage_oldroom() -> bool {
+    heap().sabotage_oldroom
 }
 
 /// R-ONE-TRACE, the window half: the most a young window may hold when `held` bytes of data are
@@ -443,24 +508,22 @@ pub fn held_bound_bytes(held: usize, ceiling: usize) -> usize {
     held.max(ceiling.saturating_sub(held))
 }
 
-/// R-DUE-WINDOW: the free memory the heap held when this window began, where the survivors
-/// of the last collection alone make the next one a full. A window is sized by the young
-/// collection at its end; that full comes whatever the window holds, and until it runs
-/// what died old is held beside it. So such a window takes no new memory.
-/// With the marker only: without it the rule was measured to save no memory in any
-/// program, and the server paid 0.6 % for it.
-fn due_window_bound(h: &Heap) -> Option<usize> {
+/// R-DUE-WINDOW: `window`, where the survivors of the last collection alone make the next one
+/// a full. Without the marker that full frees what died old at the end of the window. With it
+/// a cycle starts there, and the dead are held until it ends: for as many births more as the
+/// cycle has room for. So the window ends that much earlier, and the dead come back after the
+/// same births.
+fn due_window(h: &Heap, window: usize, rise: usize) -> usize {
     let survivors = h.outcome.new_live_bytes;
     // In an open cycle the full is under way, and ends by its own pace.
-    if !h.cm.on
-        || survivors == 0
-        || h.cm.phase != cmark::Phase::Idle
-        || cmark::sabotaged2(cmark::S2_DUEHELD)
-    {
-        return None;
+    if survivors == 0 || h.cm.phase != cmark::Phase::Idle || cmark::sabotaged2(cmark::S2_DUEHELD) {
+        return window;
     }
     let again = survivors as f64 * smaller_reading(h.stay_again).unwrap_or(1.0);
-    crate::gc::survivors_alone_make_full_due(again as usize).then_some(h.free_at_window)
+    if !crate::gc::survivors_alone_make_full_due((again as usize).saturating_add(rise)) {
+        return window;
+    }
+    window.saturating_sub(cmark::next_room(h, rise))
 }
 
 /// Does this heap's own rule size the young window and leave no part to the
@@ -515,6 +578,13 @@ pub(crate) fn test_rule_on() {
     h.young_reads = [0; 2];
     (h.stay_new, h.stay_again) = ([None; 2], [None; 2]);
     test_set_bytes(0, 0);
+}
+
+/// Unit tests of the collector: main's ladder sizes the window.
+#[cfg(test)]
+pub(crate) fn test_inherited_rule_on() {
+    heap().young_rule = YoungRule::Inherited;
+    crate::gc::trigger_watermark::retire_trigger_watermark();
 }
 
 /// Old bytes and the bytes of the last collection's survivors, as the rule reads them.
@@ -635,10 +705,10 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     stay_new: [None; 2],
     stay_again: [None; 2],
     window_at_full: 0,
-    free_at_window: 0,
     sabotage_stay: false,
     sabotage_fullread: false,
     sabotage_heldbound: false,
+    sabotage_oldroom: false,
     sabotage_committed: false,
     pool_taken: 0,
     poison: false,
@@ -738,6 +808,7 @@ impl Heap {
             self.sabotage_stay |= sabotage.contains(&"stay");
             self.sabotage_fullread |= sabotage.contains(&"fullread");
             self.sabotage_heldbound |= sabotage.contains(&"heldbound");
+            self.sabotage_oldroom |= sabotage.contains(&"oldroom");
             self.sabotage_committed |= sabotage.contains(&"committed");
             if let Ok(v) = std::env::var("PHEAP_YOUNG") {
                 self.young_rule = match (v.as_str(), v.parse::<usize>()) {

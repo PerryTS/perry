@@ -104,8 +104,10 @@ pub(crate) fn gc_note_external_side_alloc(bytes: usize) {
         return;
     }
     super::allocation_pacing::note_allocation(bytes, bytes >= 16 * 1024);
-    GC_EXTERNAL_SIDE_LIVE_BYTES.with(|c| c.set(c.get().saturating_add(bytes)));
+    // First what the birth owes the sweep, then its bytes: a debt worth a step is asked
+    // for by this birth.
     crate::pheap::cmark::external_born(bytes);
+    GC_EXTERNAL_SIDE_LIVE_BYTES.with(|c| c.rise(bytes));
     let due = GC_EXTERNAL_SIDE_ALLOC_PENDING.with(|c| {
         let now = c.get().saturating_add(bytes);
         if now >= GC_EXTERNAL_SIDE_ALLOC_STEP {
@@ -150,8 +152,10 @@ pub(crate) fn gc_note_external_side_free(bytes: usize) {
     if super::host_note_external_bytes(2, bytes) {
         return;
     }
-    GC_EXTERNAL_SIDE_LIVE_BYTES.with(|c| c.set(c.get().saturating_sub(bytes)));
-    GC_EXTERNAL_SIDE_DRAINED_SINCE_FULL.with(|c| c.set(c.get().saturating_add(bytes)));
+    // Both are terms of the old reading, which holds the bytes until the next baseline.
+    GC_EXTERNAL_SIDE_LIVE_BYTES.with(|live| {
+        GC_EXTERNAL_SIDE_DRAINED_SINCE_FULL.with(|drained| live.hand_over(bytes, drained));
+    });
 }
 
 /// The external side-buffer term of OLD-RECLAIM pressure.

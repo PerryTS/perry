@@ -275,6 +275,64 @@ fn cycle_start_due_with(old_in_use: usize, expected: usize, baseline: usize) -> 
     due
 }
 
+/// R-OLD-ROOM: how many bytes the old reading may rise by, from `old_in_use`, before the
+/// old rungs of the ladder can be due. All of them answered no just now. Each term is a
+/// lower bound, and holds until a collection, a [`TriggerInput`] or one of the events of
+/// `trigger_watermark` moves what it is made of:
+/// * in an open cycle no old rung is asked until its marking ends (`cmark::try_finish`);
+/// * the growth arm is due one band past the baseline;
+/// * a cycle starts before that (`cmark::start_room`), once the last one is swept
+///   (`pheap::sweep::pages`);
+/// * the byte pacing asks for mature growth of its own (`allocation_pacing::old_room`).
+pub(super) fn old_room(old_in_use: usize, baseline: usize) -> usize {
+    use crate::pheap::cmark;
+    if crate::pheap::sabotage_oldroom() || cmark::phase() != cmark::Phase::Idle {
+        return usize::MAX;
+    }
+    let band = old_reclaim_open_bytes(baseline);
+    let growth = baseline.saturating_add(band).saturating_sub(old_in_use);
+    let start = if cmark::on() && !crate::pheap::sweep::pending() {
+        cmark::start_room(old_in_use.saturating_sub(baseline), band)
+    } else {
+        usize::MAX
+    };
+    growth
+        .min(start)
+        .min(super::allocation_pacing::old_room(old_in_use))
+}
+
+/// `PHEAP_VERIFY`, at a birth into the old reading that did not ask: the rungs it can
+/// move are not due. Nothing is priced or sampled here.
+#[cold]
+#[inline(never)]
+pub(super) fn verify_quiet() {
+    use crate::pheap::cmark;
+    if cmark::phase() != cmark::Phase::Idle {
+        return;
+    }
+    let old = old_reclaim_in_use_bytes();
+    let baseline = GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(TriggerInput::get);
+    let band = old_reclaim_open_bytes(baseline);
+    assert!(
+        !old_reclaim_pressure_due_inner(old, baseline),
+        "pheap verify: (i) an old reclaim is due and the birth did not ask: {old} over {baseline}"
+    );
+    assert!(
+        crate::pheap::sweep::pending() || !cmark::start_due(old.saturating_sub(baseline), 0, band),
+        "pheap verify: (i) a cycle is due and the birth did not ask: {old} over {baseline}"
+    );
+    if crate::pheap::young_window_floor().is_some() && gc_moving_loop_polls_enabled() {
+        let (young, window) = (
+            crate::arena::copying_from_space_in_use_bytes(),
+            super::scavenge_nursery_cap_dueness_bytes(),
+        );
+        assert!(
+            young < window,
+            "pheap verify: (i) a young collection is due and the birth did not ask: {young} of {window}"
+        );
+    }
+}
+
 /// R-START-AHEAD: can the young collection that is about to run make a cycle due?
 /// What it promotes is what R-ONE-TRACE expects ([`survivors_make_full_due`]), so
 /// the cycle starts in the place where the full would run with the marker off. Asked

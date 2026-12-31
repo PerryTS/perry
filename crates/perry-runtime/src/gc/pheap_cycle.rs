@@ -211,7 +211,10 @@ pub(super) unsafe fn repair_after_scan(header: *mut GcHeader) {
 /// when the cell was reached, before it was queued.
 #[inline]
 pub(super) unsafe fn owes_repair(header: *mut GcHeader) -> bool {
-    if !crate::pheap::young_collecting() || sabotage(SABOTAGE_REPAIR) {
+    if !crate::pheap::young_collecting()
+        || !crate::pheap::cmark::some_stay_young()
+        || sabotage(SABOTAGE_REPAIR)
+    {
         return false;
     }
     let flags = (*header).gc_flags;
@@ -476,8 +479,9 @@ fn finish_young(dead_owners_pruned: bool) -> PagedFullStats {
     #[cfg(feature = "pheap-audit")]
     crate::pheap::audit::before_page_pass("young");
     crate::pheap::finish_young();
-    crate::pheap::sweep::after_young(&mut finalize_swept);
-    swept();
+    if crate::pheap::sweep::pending() {
+        sweep_step(|hook| crate::pheap::sweep::after_young(hook));
+    }
     #[cfg(feature = "pheap-audit")]
     super::noroots::collection_ended();
     crate::pheap::verify_after_collection();
@@ -563,28 +567,33 @@ pub(crate) fn cmark_log_flush() {
     super::barrier::satb::satb_drain();
 }
 
-/// The hook of an old cell the sweep after a marking cycle found dead. The
-/// collection that ended the cycle pruned every table keyed by its address.
-fn finalize_swept(cell: *mut u8) {
-    let held = super::policy::cmark_external_bytes();
-    unsafe {
-        super::oldgen::finalize_dead_arena_payload(
-            cell as *mut GcHeader,
-            cell.add(GC_HEADER_SIZE),
-            true,
-        )
-    };
-    let released = held.saturating_sub(super::policy::cmark_external_bytes());
-    if released != 0 {
-        if !crate::pheap::cmark::sabotaged(crate::pheap::cmark::SAB_NOSWEPTBASE) {
-            super::policy::note_swept_external(released);
+/// One step of the sweep after a marking cycle. `step` gets the hook of an old cell the
+/// sweep found dead; the collection that ended the cycle pruned every table keyed by its
+/// address. Nothing but the hooks releases external bytes inside a step, so each hook reads
+/// what is held once, and the policy hears of the step's bytes at its end.
+fn sweep_step(step: impl FnOnce(&mut dyn FnMut(*mut u8))) {
+    let mut held = super::policy::cmark_external_bytes();
+    let mut released = 0;
+    step(&mut |cell| {
+        unsafe {
+            super::oldgen::finalize_dead_arena_payload(
+                cell as *mut GcHeader,
+                cell.add(GC_HEADER_SIZE),
+                true,
+            )
+        };
+        let now = super::policy::cmark_external_bytes();
+        let gone = held.saturating_sub(now);
+        held = now;
+        if gone != 0 {
+            released += gone;
+            crate::pheap::sweep::gave_back(gone);
         }
-        crate::pheap::sweep::gave_back(released);
+    });
+    if released != 0 && !crate::pheap::cmark::sabotaged(crate::pheap::cmark::SAB_NOSWEPTBASE) {
+        super::policy::note_swept_external(released);
     }
-}
-
-/// A step of the sweep is over: was it the last one?
-fn swept() {
+    // Was it the last one?
     if !crate::pheap::sweep::pending() {
         super::policy::note_cycle_swept();
     }
@@ -592,33 +601,36 @@ fn swept() {
 
 /// A precise safepoint: hooks may run, so the external births since the last
 /// step pay for the sweep they owe.
+#[inline(always)]
 pub(super) fn pay_sweep_debt() {
+    if crate::pheap::sweep::owes_step() {
+        sweep_step_due();
+    }
+}
+#[inline(never)]
+fn sweep_step_due() {
     if crate::pheap::sweep::pending() && !crate::pheap::collecting() {
-        crate::pheap::sweep::pay(&mut finalize_swept);
-        swept();
+        sweep_step(|hook| crate::pheap::sweep::pay(hook));
     }
 }
 
 /// Sweep the pages of the last marking cycle that hold young cells.
 pub(super) fn sweep_before_young() {
     if crate::pheap::sweep::pending() {
-        crate::pheap::sweep::before_young(&mut finalize_swept);
-        swept();
+        sweep_step(|hook| crate::pheap::sweep::before_young(hook));
     }
 }
 
 /// One step of the sweep, for a parked program.
 pub(super) fn sweep_page() {
     if crate::pheap::sweep::pending() {
-        crate::pheap::sweep::park_page(&mut finalize_swept);
-        swept();
+        sweep_step(|hook| crate::pheap::sweep::park_page(hook));
     }
 }
 
 /// Sweep what the last marking cycle left unswept.
 pub(crate) fn finish_pending_sweep() {
     if crate::pheap::sweep::pending() {
-        crate::pheap::sweep::finish(&mut finalize_swept);
-        swept();
+        sweep_step(|hook| crate::pheap::sweep::finish(hook));
     }
 }

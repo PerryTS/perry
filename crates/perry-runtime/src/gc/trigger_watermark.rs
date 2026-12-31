@@ -46,6 +46,24 @@
 //!   mid-allocation, an unsafe FFI zone — make `gc_check_trigger` return
 //!   without acting, which is also what the fast path does.
 //!
+//! # The old reading: a limit its births count down
+//!
+//! The old-reclaim arms compare the bytes held old (old cells and external
+//! bytes). An old or an external birth raises that reading, and a program made
+//! of such births asked the whole ladder at each of them. So the evaluation
+//! also publishes [`TriggerWatermark::old_room`]: how far the reading may rise
+//! before one of those arms, or the young window as it is sized by the old
+//! bytes, can answer differently (`policy::old_reclaim::old_room`,
+//! `pheap::young_limit_over`). A birth into the reading takes its bytes off
+//! the room ([`old_rose`]) and retires the watermark when they use it up; the
+//! evaluation that follows is exact. The room is a lower bound, so no start is
+//! late, and none is early, because only the ladder starts one.
+//!
+//! Every other event that moves what the room was worked out from is a
+//! collection, a [`TriggerInput`], or has its own place: the end of a marking
+//! retires, and the end of the sweep after it and a sweep debt worth a step
+//! (both in `pheap::sweep`) take the room away ([`old_room_spent`]).
+//!
 //! What the fast path skips is therefore exactly a call that would have
 //! returned without acting, and it skips nothing else. Under `cfg(test)`
 //! every fast-path answer is re-derived by the full ladder and asserted equal
@@ -92,6 +110,50 @@ impl<T: Copy> TriggerInput<T> {
         retire_trigger_watermark();
         previous
     }
+
+    /// Set an input the ladder does not read now: the caller has asked the arm
+    /// that reads it (`policy::nursery_cap::set_arena_trigger`).
+    #[inline]
+    pub(crate) fn set_unread(&self, value: T) {
+        self.0.set(value);
+    }
+}
+
+impl TriggerInput<usize> {
+    /// `bytes` more in a term of the old reading: a birth into it.
+    #[inline]
+    pub(crate) fn rise(&self, bytes: usize) {
+        self.0.set(self.0.get().saturating_add(bytes));
+        old_rose(bytes);
+    }
+
+    /// `bytes` leave this term of the old reading and enter `to`, another one:
+    /// the reading rises by what this term did not hold.
+    #[inline]
+    pub(crate) fn hand_over(&self, bytes: usize, to: &Self) {
+        let held = self.0.get();
+        self.0.set(held.saturating_sub(bytes));
+        to.0.set(to.0.get().saturating_add(bytes));
+        old_rose(bytes.saturating_sub(held));
+    }
+
+    /// The malloc-count threshold: the published bound is this very number, so
+    /// it moves with it.
+    #[inline]
+    pub(crate) fn set_malloc_limit(&self, value: usize) {
+        self.0.set(value);
+        if value == 0 || crate::tls_hot::hot_if_filled().is_none() {
+            retire_trigger_watermark();
+            return;
+        }
+        GC_TRIGGER_WATERMARK.with(|w| {
+            let mut mark = w.get();
+            if mark.malloc_limit != 0 && !silenced(EV_MALLOC) {
+                mark.malloc_limit = value;
+                w.set(mark);
+            }
+        });
+    }
 }
 
 /// The bounds under which the last full evaluation's "nothing is due" still
@@ -107,12 +169,16 @@ pub(super) struct TriggerWatermark {
     /// bound on the inline allocator's offset in the current Eden block.
     /// `usize::MAX` while the nursery cap is not in force.
     young_offset_limit: usize,
+    /// The old reading may rise by less than this. Not read by [`nothing_due`]:
+    /// the births that raise the reading count it down ([`old_rose`]).
+    old_room: usize,
 }
 
 impl TriggerWatermark {
     pub(super) const RETIRED: Self = Self {
         malloc_limit: 0,
         young_offset_limit: 0,
+        old_room: 0,
     };
 
     /// An arbitrary watermark, for the test that proves the verifier can fail.
@@ -121,6 +187,7 @@ impl TriggerWatermark {
         Self {
             malloc_limit,
             young_offset_limit,
+            old_room: usize::MAX,
         }
     }
 
@@ -132,7 +199,11 @@ impl TriggerWatermark {
     /// and the inline offset the occupancy was read through —
     /// `None` when the inline allocator was not initialized, in which case no
     /// fast path is published.
-    pub(super) fn after_nothing_due(malloc_limit: usize, young: Option<YoungArmReading>) -> Self {
+    pub(super) fn after_nothing_due(
+        malloc_limit: usize,
+        young: Option<YoungArmReading>,
+        old_room: usize,
+    ) -> Self {
         let young_offset_limit = match young {
             None => usize::MAX,
             Some(YoungArmReading {
@@ -157,6 +228,7 @@ impl TriggerWatermark {
         Self {
             malloc_limit,
             young_offset_limit,
+            old_room,
         }
     }
 }
@@ -204,6 +276,55 @@ pub(crate) fn retire_trigger_watermark() {
     let _ = GC_TRIGGER_WATERMARK.try_with(|w| w.set(TriggerWatermark::RETIRED));
 }
 
+/// `bytes` were born into the old reading. Within the room of the published
+/// answer nothing more is owed; past it the next question evaluates. Retired,
+/// the room is zero.
+#[inline]
+pub(crate) fn old_rose(bytes: usize) {
+    if bytes == 0 || crate::tls_hot::hot_if_filled().is_none() {
+        return;
+    }
+    let _ = GC_TRIGGER_WATERMARK.try_with(|w| {
+        let mut mark = w.get();
+        if bytes < mark.old_room {
+            mark.old_room -= bytes;
+            w.set(mark);
+        } else if !silenced(EV_OLD) {
+            w.set(TriggerWatermark::RETIRED);
+        }
+    });
+}
+
+/// Unit tests leave one event out to show that its test can fail.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SILENCED: Cell<u8> = const { Cell::new(0) };
+}
+pub(crate) const EV_OLD: u8 = 1;
+pub(crate) const EV_MALLOC: u8 = 2;
+pub(crate) const EV_SWEPT: u8 = 4;
+pub(crate) const EV_DEBT: u8 = 8;
+#[inline(always)]
+fn silenced(_event: u8) -> bool {
+    #[cfg(test)]
+    return SILENCED.with(Cell::get) & _event != 0;
+    #[cfg(not(test))]
+    false
+}
+/// What the room was worked out from moved outside a collection: the next birth into the
+/// old reading asks the ladder. The births that do not raise it go on as they are, since
+/// no old rung waits for them.
+pub(crate) fn old_room_spent(event: u8) {
+    if silenced(event) || crate::tls_hot::hot_if_filled().is_none() {
+        return;
+    }
+    let _ = GC_TRIGGER_WATERMARK.try_with(|w| {
+        let mut mark = w.get();
+        mark.old_room = 0;
+        w.set(mark);
+    });
+}
+
 pub(super) fn publish_trigger_watermark(watermark: TriggerWatermark) {
     GC_TRIGGER_WATERMARK.with(|w| w.set(watermark));
 }
@@ -232,8 +353,8 @@ pub(super) fn nothing_due() -> bool {
     // No inline Eden block exists; the young arm's reading
     // is `copying_from_space_in_use_bytes` (the page heap's young bytes). Every
     // other page-heap input of the ladder retires the watermark when it moves
-    // (old bytes: `alloc_old`, old large births, the end of a collection;
-    // mapped bytes: `region::map`/`unmap`).
+    // (the end of a collection; mapped bytes: `region::map`/`unmap`) or counts
+    // its room down (`alloc_old`, old large births: `old_rose`).
     if crate::pheap::ALL_CELLS_PAGED {
         return crate::arena::copying_from_space_in_use_bytes() < watermark.young_offset_limit;
     }

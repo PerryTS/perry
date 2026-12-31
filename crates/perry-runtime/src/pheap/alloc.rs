@@ -171,7 +171,7 @@ pub fn alloc_old(total: usize, finalize: bool) -> *mut u8 {
     h.old_bytes += bytes;
     // Its run was charged to the young window: an old cell is no part of it.
     h.young_bytes = h.young_bytes.saturating_sub(bytes);
-    crate::gc::trigger_watermark::retire_trigger_watermark(); // A trigger input moved
+    super::old_born(bytes);
     c
 }
 

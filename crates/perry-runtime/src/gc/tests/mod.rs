@@ -102,6 +102,7 @@ mod noncollecting_root_lock;
 mod object_create;
 mod old_birth_tenured;
 mod old_free_large_extent;
+mod old_room;
 mod oldgen;
 mod one_trace;
 mod os_tag;
