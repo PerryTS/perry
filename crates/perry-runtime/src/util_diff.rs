@@ -12,6 +12,8 @@ struct DiffToken {
 
 struct DiffInput {
     tokens: Vec<DiffToken>,
+    /// The strings of the tokens: they may be new, and the list given may be a temporary.
+    _held: crate::gc::HeldValues,
     source: Option<String>,
 }
 
@@ -63,15 +65,19 @@ fn collect_input(value: f64, name: &str) -> DiffInput {
     let js_value = JSValue::from_bits(value.to_bits());
     if js_value.is_any_string() {
         let text = read_js_string(value).unwrap_or_default();
-        let tokens = text
-            .encode_utf16()
-            .map(|unit| DiffToken {
+        let mut tokens = Vec::new();
+        let mut held = crate::gc::HeldValues::new();
+        for unit in text.encode_utf16() {
+            let value = string_value_from_unit(unit);
+            held.push(value);
+            tokens.push(DiffToken {
                 key: vec![unit],
-                value: string_value_from_unit(unit),
-            })
-            .collect();
+                value,
+            });
+        }
         return DiffInput {
             tokens,
+            _held: held,
             source: Some(text),
         };
     }
@@ -79,11 +85,13 @@ fn collect_input(value: f64, name: &str) -> DiffInput {
     if let Some(arr) = array_ptr_from_value(value) {
         let len = js_array_length(arr);
         let mut tokens = Vec::with_capacity(len as usize);
+        let mut held = crate::gc::HeldValues::new();
         for i in 0..len {
             let element = js_array_get_f64(arr, i);
             let Some(text) = read_js_string(element) else {
                 invalid_arg(&format!("{}[{}]", name, i), element);
             };
+            held.push(element);
             tokens.push(DiffToken {
                 key: text.encode_utf16().collect(),
                 value: element,
@@ -91,6 +99,7 @@ fn collect_input(value: f64, name: &str) -> DiffInput {
         }
         return DiffInput {
             tokens,
+            _held: held,
             source: None,
         };
     }
@@ -157,8 +166,9 @@ pub extern "C" fn js_util_diff(actual: f64, expected: f64) -> f64 {
     {
         return crate::value::js_nanbox_pointer(js_array_alloc(0) as i64);
     }
-    // The lists may be temporaries: the tokens are all that names the strings.
-    let tokens = actual_input.tokens.iter().chain(&expected_input.tokens);
-    let _held = crate::gc::PinnedValues::new(tokens.map(|token| token.value));
     diff_to_array(&actual_input.tokens, &expected_input.tokens)
 }
+
+#[cfg(test)]
+#[path = "util_diff_birth_tests.rs"]
+mod birth_tests;
