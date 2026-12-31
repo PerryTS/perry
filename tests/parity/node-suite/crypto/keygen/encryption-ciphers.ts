@@ -56,3 +56,10 @@ attempt("sec1, empty", () => ec.privateKey.export({ ...empty, type: "sec1" }) as
 attempt("sec1, no bytes", () => ec.privateKey.export({ ...empty, type: "sec1", passphrase: Buffer.alloc(0) }) as any);
 attempt("pkcs8, empty", () => ec.privateKey.export({ ...empty, type: "pkcs8" }) as any);
 attempt("generated, empty", () => (crypto.generateKeyPairSync("ec", { namedCurve: "P-256", privateKeyEncoding: { ...empty, type: "sec1" } } as any) as any).privateKey);
+await new Promise<void>((resolve) => {
+  crypto.generateKeyPair("ec", { namedCurve: "P-256", privateKeyEncoding: { ...empty, type: "sec1" } } as any, (error: any, publicKey, privateKey) => {
+    console.log("generated later, empty", error.name, error.code, error.message, publicKey, privateKey);
+    resolve();
+  });
+  console.log("the call returns");
+});

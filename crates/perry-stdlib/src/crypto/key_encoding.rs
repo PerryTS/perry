@@ -124,6 +124,13 @@ unsafe fn value_is_object(value: f64) -> bool {
 }
 
 impl KeyEncoding {
+    /// The refusal that needs no key: OpenSSL writes no SEC1 PEM with an empty
+    /// passphrase.
+    pub(super) fn refusal(&self) -> Option<KeyRefusal> {
+        let encryption = self.encryption.as_ref()?;
+        (self.kind == "sec1" && encryption.has_empty_passphrase()).then_some(EMPTY_PASSPHRASE)
+    }
+
     /// The key a KeyObject holds as `text`, in this encoding.
     pub(crate) unsafe fn encode(&self, text: &str, key_kind: KeyKind, asym_type: u8) -> f64 {
         if self.format == KeyFormat::Jwk {
@@ -137,8 +144,8 @@ impl KeyEncoding {
             throw_key_refusal(UNSUPPORTED_KEY_TYPE);
         }
         let encryption = self.encryption.as_ref();
-        if kind == "sec1" && encryption.is_some_and(KeyEncryption::has_empty_passphrase) {
-            throw_key_refusal(EMPTY_PASSPHRASE);
+        if let Some(refusal) = self.refusal() {
+            throw_key_refusal(refusal);
         }
         let pem = key_pem(text, key_kind, asym_type, kind)
             .map(Zeroizing::new)

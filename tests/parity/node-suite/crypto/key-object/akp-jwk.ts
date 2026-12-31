@@ -53,3 +53,13 @@ for (const [name, change] of Object.entries(changes)) {
   attempt(`${name}, private`, () => createPrivateKey({ key, format: "jwk" }).equals(pair.privateKey));
   attempt(`${name}, public`, () => createPublicKey({ key, format: "jwk" }).equals(pair.publicKey));
 }
+
+// The text of a public key that also holds the private one never gives the seed.
+const text = pair.publicKey.export({ type: "spki", format: "pem" }) + pair.privateKey.export({ type: "pkcs8", format: "pem" });
+console.log(Object.keys(createPublicKey(text).export({ format: "jwk" })).join());
+const emptyBlock = "-----BEGIN PUBLIC KEY-----\nMAA=\n-----END PUBLIC KEY-----\n";
+let seen = false;
+try {
+  seen = "priv" in createPublicKey(emptyBlock + text).export({ format: "jwk" });
+} catch {}
+console.log("seed in a public JWK", seen);
