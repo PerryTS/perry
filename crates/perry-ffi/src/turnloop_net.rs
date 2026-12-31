@@ -1270,6 +1270,7 @@ unsafe extern "C" {
     fn js_perry_net_link_set_ref(core: *mut std::ffi::c_void, link: usize, referenced: i32) -> i32;
     fn js_perry_net_link_queued_bytes(core: *mut std::ffi::c_void, link: usize) -> usize;
     fn js_perry_net_link_has_pending_read(core: *mut std::ffi::c_void, link: usize) -> i32;
+    fn js_perry_net_link_discard_unread(core: *mut std::ffi::c_void, link: usize);
     fn js_perry_net_link_reset_on_close(core: *mut std::ffi::c_void, link: usize) -> i32;
     fn js_perry_net_link_deadline_arm(
         core: *mut std::ffi::c_void,
@@ -1852,6 +1853,19 @@ pub fn link_reset_on_close(core: &mut TransportCore, link: OwnerLink) -> bool {
         {
             let _ = (core, link);
             false
+        }
+    )
+}
+
+/// Drop what the peer sent, before a close whose last bytes it has to get.
+pub fn link_discard_unread(core: &mut TransportCore, link: OwnerLink) {
+    runtime_call!(
+        {
+            // SAFETY: `core`/`link` name one payload of this thread.
+            unsafe { js_perry_net_link_discard_unread(core.raw(), link.raw()) }
+        },
+        {
+            let _ = (core, link);
         }
     )
 }

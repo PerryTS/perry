@@ -48,28 +48,38 @@ const SIGNALS: &[(&str, i32)] = &[
     ("SIGPOLL", libc::SIGPOLL),
 ];
 
-#[cfg(unix)]
+/// Node's names on Windows, where a number is only a token.
+#[cfg(windows)]
+const SIGNALS: &[(&str, i32)] = &[
+    ("SIGHUP", 1),
+    ("SIGINT", 2),
+    ("SIGQUIT", 3),
+    ("SIGILL", 4),
+    ("SIGFPE", 8),
+    ("SIGKILL", 9),
+    ("SIGSEGV", 11),
+    ("SIGTERM", CP_SIGTERM),
+    ("SIGBREAK", 21),
+    ("SIGABRT", 22),
+];
+
+#[cfg(not(any(unix, windows)))]
+const SIGNALS: &[(&str, i32)] = &[
+    ("SIGHUP", 1),
+    ("SIGINT", 2),
+    ("SIGABRT", 6),
+    ("SIGKILL", 9),
+    ("SIGSEGV", 11),
+    ("SIGTERM", CP_SIGTERM),
+];
+
 pub(crate) fn cp_signal_name(sig: i32) -> &'static str {
     let signal = SIGNALS.iter().find(|(_, number)| *number == sig);
     signal.map_or("SIGTERM", |(name, _)| name)
 }
 
-#[cfg(not(unix))]
-pub(crate) fn cp_signal_name(sig: i32) -> &'static str {
-    match sig {
-        1 => "SIGHUP",
-        2 => "SIGINT",
-        6 => "SIGABRT",
-        9 => "SIGKILL",
-        11 => "SIGSEGV",
-        15 => "SIGTERM",
-        _ => "SIGTERM",
-    }
-}
-
 /// The number of the signal `name`, in any letter case, as Node's
 /// `kill()` and `killSignal` take it.
-#[cfg(unix)]
 pub(crate) fn cp_signal_number(name: &str) -> Option<i32> {
     let signal = SIGNALS
         .iter()
@@ -77,25 +87,15 @@ pub(crate) fn cp_signal_number(name: &str) -> Option<i32> {
     signal.map(|(_, number)| *number)
 }
 
-/// Non-unix inverse of `cp_signal_name`, using the conventional POSIX numbers
-/// for the names the non-unix `cp_signal_name` can report back. The number is
-/// only a reporting token on Windows — every terminating signal degrades to
-/// `TerminateProcess` at the kill site, exactly like Node — so the table
-/// deliberately mirrors `cp_signal_name` above and nothing more.
-#[cfg(not(unix))]
-pub(crate) fn cp_signal_number(name: &str) -> Option<i32> {
-    Some(match name.to_ascii_uppercase().as_str() {
-        "SIGHUP" => 1,
-        "SIGINT" => 2,
-        "SIGABRT" => 6,
-        "SIGKILL" => 9,
-        "SIGSEGV" => 11,
-        "SIGTERM" => 15,
-        _ => return None,
-    })
+pub(crate) fn cp_signal_from_value(signal: f64) -> i32 {
+    match requested_signal(signal) {
+        // Windows ends the child whatever the signal, and Node reports these alone.
+        number if cfg!(windows) && !matches!(number, 2 | 3 | 9 | CP_SIGTERM) => 9,
+        number => number,
+    }
 }
 
-pub(crate) fn cp_signal_from_value(signal: f64) -> i32 {
+fn requested_signal(signal: f64) -> i32 {
     let js = JSValue::from_bits(signal.to_bits());
     if js.is_undefined() || js.is_null() {
         return CP_SIGTERM;
@@ -170,5 +170,20 @@ pub(crate) fn cp_read_timeout(opts_val: f64) -> Option<std::time::Duration> {
         Some(std::time::Duration::from_millis(timeout as u64))
     } else {
         None
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_signal_that_windows_does_not_have_kills() {
+        let _guard = crate::gc::global_side_table_test_lock();
+        let sent = |name: &str| cp_signal_name(cp_kill_argument(cp_box_string(name)));
+        assert_eq!(["SIGHUP", "SIGABRT", "SIGBREAK"].map(sent), ["SIGKILL"; 3]);
+        let kept = ["SIGINT", "SIGQUIT", "SIGKILL", "SIGTERM"];
+        assert_eq!(kept.map(sent), kept);
+        assert_eq!(cp_kill_argument(0.0), 0);
     }
 }

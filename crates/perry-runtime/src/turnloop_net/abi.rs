@@ -1270,6 +1270,15 @@ pub unsafe extern "C" fn js_perry_net_link_has_pending_read(core: *mut c_void, l
     i32::from(unsafe { transport::has_pending_read(core.cast(), link_arg(link)) })
 }
 
+/// Drop what the peer sent, before a close whose last bytes it has to get.
+///
+/// # Safety
+/// As [`js_perry_net_link_tcp_listen`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_perry_net_link_discard_unread(core: *mut c_void, link: usize) {
+    unsafe { transport::discard_unread(core.cast(), link_arg(link)) }
+}
+
 /// Make the close of this TCP connection discard unsent bytes and send RST.
 ///
 /// # Safety
