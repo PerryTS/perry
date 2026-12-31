@@ -1,0 +1,1 @@
+Texts that a program makes at run time (`new Function`, `eval`, `vm`) take fewer instructions; zod takes 23 % fewer. Assigning to a `const` of such a text throws a `TypeError`. In them, `const arguments` works in a function with default parameters, and object literals and errors keep their own prototype when the program replaced `globalThis.Object`, `Array` or `TypeError`.
