@@ -332,6 +332,8 @@ opt-level = 3
 # runtime archives included. Set PERRY_RUNTIME_DIR to the directory of the
 # archives you mean: started in a checkout that has a target/release, perry
 # links those archives before the ones beside itself.
+# With RUSTC_WRAPPER="$PWD/scripts/build/rustc_cutoff.py" a crate whose inputs
+# all have the content of its last build is not compiled again.
 [profile.lane]
 inherits = "release"
 lto = false

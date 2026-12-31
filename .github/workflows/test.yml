@@ -134,6 +134,9 @@ jobs:
       - name: Local builds delete only their own old variants
         run: python3 tests/tooling/infrastructure/test_dev_prune.py -v
 
+      - name: The rustc wrapper reuses only complete results of equal inputs
+        run: python3 tests/tooling/infrastructure/test_rustc_cutoff.py -v
+
       - name: Changeset gate self-test
         if: ${{ !cancelled() }}
         run: ./scripts/check/check_changeset_fragment.sh --self-test

@@ -61,7 +61,8 @@ if [[ "${OS:-}" == Windows_NT ]]; then
   unset RUSTC_WRAPPER
   lib='' ext=.lib
 else
-  export RUSTC_WRAPPER="$ROOT/scripts/build/rustc_cutoff.py"
+  # The wrapper serves this profile only when asked to; by itself it is for `lane`.
+  export RUSTC_WRAPPER="$ROOT/scripts/build/rustc_cutoff.py" PERRY_RUSTC_CUTOFF_DEV=1
 fi
 archives=(-p perry-runtime-static -p perry-stdlib-static)
 
