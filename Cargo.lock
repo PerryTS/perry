@@ -5733,6 +5733,7 @@ dependencies = [
 name = "perry-wpfacts"
 version = "0.6.0"
 dependencies = [
+ "libc",
  "perry-abi",
  "perry-api-manifest",
  "perry-dispatch",

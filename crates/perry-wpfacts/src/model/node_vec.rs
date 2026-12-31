@@ -1,5 +1,6 @@
 //! The storage of the solver's per-node arrays (`Model::nodes`, `labels`,
-//! `node_fn`): a vector whose buffer comes from the system allocator, so
+//! `node_fn`): a vector whose large buffer grows with no second copy of it
+//! in memory. Except on macOS the buffer comes from the system allocator, so
 //! that growing it is the platform's `realloc`. A node array reaches
 //! gigabytes; the compiler's global allocator grows a block by allocating
 //! the new one and copying, which keeps the old block resident until the
@@ -7,13 +8,14 @@
 //! GiB array). glibc moves a block of that size by remapping its pages
 //! (`mremap`), with no second copy resident. macOS copies too, and its
 //! allocator keeps the freed blocks resident, a gigabyte after the solve:
-//! there the buffer comes from the global allocator, which gives them back.
+//! there a buffer below `mapped::LARGE` comes from the global allocator, and
+//! a larger one is address space of its own that it grows into (`mapped`).
 //! Same elements, same order, same ids: only where the
 //! bytes live changes. Reads go through the slice (`Deref`).
 
-use std::alloc::{Layout, handle_alloc_error};
 #[cfg(target_os = "macos")]
-use std::alloc::{alloc, dealloc, realloc};
+use mapped::{alloc, dealloc, realloc};
+use std::alloc::{Layout, handle_alloc_error};
 use std::ptr::NonNull;
 #[cfg(not(target_os = "macos"))]
 use system::{alloc, dealloc, realloc};
@@ -31,14 +33,98 @@ mod system {
 
     /// # Safety
     /// As [`GlobalAlloc::realloc`].
-    pub unsafe fn realloc(ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+    pub unsafe fn realloc(ptr: *mut u8, layout: Layout, size: usize, _: &mut usize) -> *mut u8 {
         unsafe { System.realloc(ptr, layout, size) }
     }
 
     /// # Safety
     /// As [`GlobalAlloc::dealloc`].
-    pub unsafe fn dealloc(ptr: *mut u8, layout: Layout) {
+    pub unsafe fn dealloc(ptr: *mut u8, layout: Layout, _: usize) {
         unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+/// `std::alloc`'s functions with address space of its own for a large block.
+/// Such a block grows in place: the kernel gives a page when it is first
+/// written, so the space ahead of the block costs nothing. No page is copied
+/// or moved, and each one counts in the footprint of the process from its
+/// first write on, which the memory limit of the analysis reads.
+/// `room`: the bytes mapped for the block, 0 when the global allocator has it.
+#[cfg(target_os = "macos")]
+mod mapped {
+    use std::alloc::{self as global, Layout};
+    use std::ptr::null_mut;
+
+    /// A block that grows to this size or more is mapped.
+    pub const LARGE: usize = 4 << 20;
+
+    /// The address space of a mapped block: more than an analysis can fill
+    /// on the computers there are, and a 2048th of what a process has.
+    const SPACE: usize = 64 << 30;
+
+    /// A new mapping of `size` bytes; null when there is none to get.
+    fn map(size: usize) -> *mut u8 {
+        // SAFETY: the kernel picks an address where nothing is mapped.
+        let p = unsafe {
+            libc::mmap(
+                null_mut(),
+                size,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANON,
+                -1,
+                0,
+            )
+        };
+        if p == libc::MAP_FAILED {
+            null_mut()
+        } else {
+            p.cast()
+        }
+    }
+
+    /// The first block of a vector, a few elements.
+    ///
+    /// # Safety
+    /// As [`global::alloc`].
+    pub unsafe fn alloc(layout: Layout) -> *mut u8 {
+        unsafe { global::alloc(layout) }
+    }
+
+    /// # Safety
+    /// As [`global::realloc`]; the block grows, and `room` is its own.
+    pub unsafe fn realloc(ptr: *mut u8, layout: Layout, size: usize, room: &mut usize) -> *mut u8 {
+        if size <= *room {
+            return ptr;
+        }
+        if size < LARGE {
+            return unsafe { global::realloc(ptr, layout, size) };
+        }
+        // Where the space is not to be had, a mapping of the size asked for.
+        let (new, space) = match map(size.max(SPACE)) {
+            p if p.is_null() => (map(size), size),
+            p => (p, size.max(SPACE)),
+        };
+        if !new.is_null() {
+            // SAFETY: the old block, and a new one that is larger.
+            unsafe {
+                new.copy_from_nonoverlapping(ptr, layout.size());
+                dealloc(ptr, layout, *room);
+            }
+            *room = space;
+        }
+        new
+    }
+
+    /// # Safety
+    /// As [`global::dealloc`]; `room` is the block's.
+    pub unsafe fn dealloc(ptr: *mut u8, layout: Layout, room: usize) {
+        if room == 0 {
+            unsafe { global::dealloc(ptr, layout) }
+        } else {
+            // SAFETY: a mapping of `room` bytes that nothing uses.
+            let r = unsafe { libc::munmap(ptr.cast(), room) };
+            debug_assert_eq!(r, 0);
+        }
     }
 }
 
@@ -46,6 +132,8 @@ pub struct NodeVec<T> {
     ptr: NonNull<T>,
     len: usize,
     cap: usize,
+    /// macOS: the bytes mapped for the buffer (`mapped`).
+    room: usize,
 }
 
 // Owned elements, as `Vec<T>`.
@@ -61,6 +149,7 @@ impl<T> NodeVec<T> {
             ptr: NonNull::dangling(),
             len: 0,
             cap: 0,
+            room: 0,
         }
     }
 
@@ -91,7 +180,7 @@ impl<T> NodeVec<T> {
                 alloc(new)
             } else {
                 let old = Layout::array::<T>(self.cap).expect("node array size");
-                realloc(self.ptr.as_ptr().cast(), old, new.size())
+                realloc(self.ptr.as_ptr().cast(), old, new.size(), &mut self.room)
             }
         };
         let Some(p) = NonNull::new(p.cast::<T>()) else {
@@ -124,7 +213,7 @@ impl<T> Drop for NodeVec<T> {
         if self.cap != 0 {
             let old = Layout::array::<T>(self.cap).expect("node array size");
             // SAFETY: allocated by `grow` with this layout.
-            unsafe { dealloc(self.ptr.as_ptr().cast(), old) };
+            unsafe { dealloc(self.ptr.as_ptr().cast(), old, self.room) };
         }
     }
 }
@@ -189,5 +278,77 @@ mod tests {
         v.push((1, rc.clone()));
         drop(v);
         assert_eq!(std::rc::Rc::strong_count(&rc), 1);
+    }
+
+    /// macOS: a large array is mapped and grows in place, whole and in order. 40 bytes an
+    /// element, so a page ends inside one.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn node_vec_grows_a_large_array_in_place() {
+        let at = |i: usize| [i as u64, !(i as u64), 1, 2, i as u64 * 3];
+        let mut v = NodeVec::new();
+        let mut large = None;
+        for i in 0..20 * super::mapped::LARGE / 40 {
+            v.push(at(i));
+            if v.capacity() * 40 >= super::mapped::LARGE {
+                assert!(v.room >= v.capacity() * 40, "{i}: not mapped");
+                assert_eq!(*large.get_or_insert(v.as_ptr()), v.as_ptr(), "{i}");
+            }
+        }
+        assert!(v.iter().enumerate().all(|(i, x)| *x == at(i)));
+        v.clear();
+        v.push(at(1));
+        assert_eq!(v[..], [at(1)]);
+    }
+
+    /// macOS: the footprint of the process, which the memory limit of the
+    /// analysis reads, holds the whole array after each growth, and never a
+    /// second copy of it. In a process of its own: other tests use memory.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn node_vec_growth_keeps_the_footprint() {
+        const CHILD: &str = "PERRY_TEST_NODE_VEC_FOOTPRINT";
+        if std::env::var_os(CHILD).is_none() {
+            let name = "model::node_vec::tests::node_vec_growth_keeps_the_footprint";
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", name, "--nocapture", "--test-threads=1"])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let out = String::from_utf8_lossy(&run.stdout);
+            assert!(run.status.success(), "{out}");
+            assert!(out.contains("1 passed"), "{out}");
+            return;
+        }
+        fn usage() -> libc::rusage_info_v4 {
+            // SAFETY: the call fills a record of the flavor it is given.
+            unsafe {
+                let mut info: libc::rusage_info_v4 = std::mem::zeroed();
+                let r = libc::proc_pid_rusage(
+                    std::process::id() as i32,
+                    libc::RUSAGE_INFO_V4,
+                    (&raw mut info).cast(),
+                );
+                assert_eq!(r, 0);
+                info
+            }
+        }
+        const SLACK: u64 = 8 << 20;
+        let start = usage().ri_phys_footprint;
+        let mut v = NodeVec::new();
+        let mut held = 0;
+        for i in 0..(128 << 20) / 40 + 1 {
+            let full = v.len() == v.capacity();
+            v.push([i as u64; 5]);
+            if full {
+                held = v.len() as u64 * 40;
+                let now = usage().ri_phys_footprint - start;
+                assert!(now + SLACK >= held, "{now} of {held} bytes count");
+            }
+        }
+        assert!(held >= 64 << 20, "{held}");
+        let most = usage().ri_lifetime_max_phys_footprint - start;
+        let all = v.len() as u64 * 40;
+        assert!(most <= all + SLACK, "{most} bytes for {all}");
     }
 }
