@@ -664,6 +664,7 @@ pub fn map_cons(
                 .get()
                 .map(|mut k| {
                     k.path_gate = k.path_gate.map(&mut n);
+                    k.part = k.part.map(&mut n);
                     k
                 })
                 .into(),

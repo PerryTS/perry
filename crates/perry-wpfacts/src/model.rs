@@ -1160,6 +1160,9 @@ pub type ChainCallKey = (
     NodeId,
 );
 
+/// Key of [`Model::forin_copy_done`].
+pub type ForinCopyDone = (Tok, Tok, NodeId, SiteId, Option<NodeId>, Option<Atom>);
+
 #[derive(Default)]
 pub struct Model {
     #[cfg(test)]
@@ -2247,6 +2250,13 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=forinownget`): the copy of a
     /// subject's own for-in key reads through the whole chain again.
     pub forin_own_get_sabotage: bool,
+    /// Rule R-FORIN-SELF: the whole results of the calls whose own `ret`
+    /// lacks what the callee hands back (`gen/forin_self.rs`).
+    pub forin_self_full: crate::pts::FxHashSet<NodeId>,
+    /// Negative controls of rule R-FORIN-SELF (`PERRY_FACTS_SABOTAGE`):
+    /// 1 `forinself` (the copy reads the subject's next key), 2
+    /// `forinself-drop` (no copy store: a wrong fact).
+    pub forin_self_sabotage: u8,
     /// Negative control (`PERRY_FACTS_SABOTAGE=assignindex`): a copy stores
     /// the elements of an Array source under any key of the target.
     pub assign_index_sabotage: bool,
@@ -2804,7 +2814,13 @@ pub struct Model {
     /// FORIN-SAMEKEY: (origin, link, `o`, site) done; (subject, key) ->
     /// its [[Get]] node; (subject, link, key node) -> the read `S[k]` of
     /// that link alone.
-    pub forin_copy_done: crate::pts::FxHashSet<(Tok, Tok, NodeId, SiteId)>,
+    pub forin_copy_done: crate::pts::FxHashSet<ForinCopyDone>,
+    /// R-FORIN-SELF: the values of the first node that are in the second,
+    /// the narrowed values a callee hands back.
+    pub forin_self_met: crate::pts::FxHashMap<(NodeId, NodeId), NodeId>,
+    /// R-FORIN-SELF: key -> the key node that holds it alone, for the runs
+    /// over a list of keys.
+    pub forin_self_keys: crate::pts::FxHashMap<Atom, NodeId>,
     pub forin_copy_get: FxHashMap<(Tok, Atom), NodeId>,
     /// R-FORIN-OWN-GET: (subject, own enumerable key) -> the enumerable
     /// read of that key on the subject (`Model::forin_copy_named`).

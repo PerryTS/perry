@@ -99,6 +99,9 @@ impl Model {
                     for i in 0..self.str_atoms(ks).len() {
                         let a = self.str_atoms(ks)[i];
                         if self.keyed_named.insert((n, rule, a)) {
+                            if self.forin_self_named(n, a, subj, o, src, site, copy) {
+                                continue;
+                            }
                             self.cons(
                                 o,
                                 Cons::Store {
@@ -117,6 +120,7 @@ impl Model {
                     // enumerates (ENUM3), or else under the any-String shape,
                     // which never names a symbol-keyed property (`key_may_name_str`).
                     match k {
+                        Some(a) if self.forin_self_named(n, a, subj, o, src, site, copy) => {}
                         Some(a) => self.cons(
                             o,
                             Cons::Store {
@@ -152,6 +156,14 @@ impl Model {
             Cons::EnumKeyStore {
                 o, src, site, from, ..
             } => match (c.same_copy(), from.get()) {
+                // R-FORIN-SELF: the part of `X[k] = f(X[k])` that `f` hands
+                // back, in the object it was read from.
+                (Some(copy), None)
+                    if self.enum_self_sites.contains(&site)
+                        && !self.enum_pair_of.contains_key(&o) =>
+                {
+                    self.forin_self_copy(o, site, copy, toks, prim)
+                }
                 (Some(copy), from) => self.forin_copy_store(o, site, from, copy, toks, prim),
                 (None, None)
                     if self.enum_self_sites.contains(&site)

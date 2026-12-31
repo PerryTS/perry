@@ -31,7 +31,20 @@ impl<'a> Gen<'a> {
                 {
                     self.direct_arr = Some(crate::records::ArrBirth::Store(mi, *element_offset));
                 }
+                // R-FNPROTO-NOENUM (b): `X[k] = v` in `for (k in X)`,
+                // target and receiver both the never-written local the
+                // loop enumerates and `k` its key as yielded (ENUM1): the
+                // object stored into is the enumerated object itself.
+                let paired = self.enum_delete_subject(fx.module, target, key)
+                    && self.enum_delete_subject(fx.module, receiver, key);
+                // Rule R-FORIN-SELF: `X[k] = f(.., X[k], ..)`.
+                let form = match paired {
+                    true => self.forin_self_form(fx, target, key, value),
+                    false => None,
+                };
+                let outer = std::mem::replace(&mut self.forin_self, form);
                 let v = self.expr_zs(fx, value);
+                let form = std::mem::replace(&mut self.forin_self, outer);
                 self.direct_arr = None;
                 let rv = self.expr(fx, receiver);
                 // ACCSITE1 P1: a named store `o.k = v` (13.15.2 PutValue,
@@ -81,14 +94,7 @@ impl<'a> Gen<'a> {
                     let mut subj = self.enum_key_subject(fx, key);
                     let named = self.same_key_proto_src(fx, key, value);
                     let copy = self.same_key_copy(fx, key, value, named, &mut subj);
-                    // R-FNPROTO-NOENUM (b): `X[k] = v` in `for (k in X)`,
-                    // target and receiver both the never-written local the
-                    // loop enumerates and `k` its key as yielded (ENUM1):
-                    // the object stored into is the enumerated object
-                    // itself.
-                    let paired = copy.is_none()
-                        && self.enum_delete_subject(fx.module, target, key)
-                        && self.enum_delete_subject(fx.module, receiver, key);
+                    let paired = paired && copy.is_none();
                     for (o, what) in [(t, "putvalue"), (rv, "putvalue-receiver")] {
                         let site = self.store_site(fx.module, fx.f, what.into(), owner, false);
                         if paired {
@@ -117,17 +123,17 @@ impl<'a> Gen<'a> {
                             );
                         }
                         self.mark_fn_phase(fx, e, target, site);
-                        self.m.cons(
-                            kp,
-                            Cons::StoreKeyed {
-                                o,
-                                src: v,
-                                site,
-                                subj,
-                                region: self.region(),
-                                copy: copy.into(),
-                            },
-                        );
+                        let store = Cons::StoreKeyed {
+                            o,
+                            src: v,
+                            site,
+                            subj,
+                            region: self.region(),
+                            copy: copy.into(),
+                        };
+                        if !self.forin_self_store(kp, &form, store) {
+                            self.m.cons(kp, store);
+                        }
                     }
                 } else if let Some(ks) = self.const_key_set(fx.module, key) {
                     // One of a few constant keys: a named store under each.

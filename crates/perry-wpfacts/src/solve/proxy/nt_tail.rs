@@ -1256,7 +1256,6 @@ impl Model {
                 // Proxy enumerated is the Proxy stored into
                 // (`enum_pair_store`).
                 let o = match from.is_none()
-                    && copy.is_none()
                     && self.enum_self_sites.contains(&site)
                     && !self.enum_pair_of.contains_key(&o)
                 {
@@ -1271,8 +1270,12 @@ impl Model {
                     // get trap), not the read's every value.
                     Some(c) => {
                         let v = self.node_l("forin-copy-proxy-get");
-                        self.proxy_get_into(p, Key::Any(c.key.shape), c.idx, v);
-                        self.enum_key_any(o, v, site);
+                        let key = match self.key_nodes.get(&c.idx) {
+                            Some(&a) => Key::Named(a),
+                            None => Key::Any(c.key.shape),
+                        };
+                        self.proxy_get_into(p, key, c.idx, v);
+                        self.forin_copy_any(o, v, site, c);
                     }
                     None => self.enum_key_any(o, src, site),
                 }
