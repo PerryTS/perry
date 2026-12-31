@@ -149,6 +149,7 @@ for (const [label, jwk] of [
   ["empty k", { ...text, k: "" }],
   ["alg a number", { ...text, alg: 5 }],
   ["k a number", { ...text, k: 1234 }],
+  ["k a symbol", { ...text, k: Symbol("AAAA") }],
   ["key_ops a Set", { ...text, key_ops: new Set(["sign"]) }],
   ["key_ops of a symbol", { ...text, key_ops: [Symbol("sign")] }],
   ["inherited members", Object.create(text)],
@@ -187,6 +188,8 @@ for (const [name, member, usages] of [
       subtle.importKey("jwk", from, algorithm, true, ["sign"]));
     console.log("reads", reads);
   }
+  await show(`${name} ${member} a symbol`, () =>
+    subtle.importKey("jwk", { ...jwk, [member]: Symbol("AQAB") }, algorithm, true, ["sign"]));
   await show(`${name} ${member} that throws`, () => {
     const from = Object.defineProperty({ ...jwk }, member, {
       get: () => {
@@ -255,6 +258,7 @@ const texts: [string, string, any?, string[]?][] = [
   ["alg null", JSON.stringify({ ...secret, alg: null })],
   ["ext -0", json.replace("}", ',"ext":-0}')],
   ["k a number", '{"kty":"oct","k":1234}', hmac, ["sign"]],
+  ["k a list", '{"kty":"oct","k":["AAAA"]}', hmac, ["sign"]],
   ["empty k", '{"kty":"oct","k":""}', hmac, ["sign"]],
 ];
 for (const [label, value] of wrapped) texts.push([label, JSON.stringify(value)]);
