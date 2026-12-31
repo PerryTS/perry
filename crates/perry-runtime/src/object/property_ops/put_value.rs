@@ -486,6 +486,7 @@ pub(crate) fn inherited_constructor_name(receiver: f64) -> Option<String> {
         )
     });
     if !crate::JSValue::from_bits(constructor.get_nanbox_f64().to_bits()).is_pointer()
+        || !crate::object::value_is_callable(constructor.get_nanbox_f64())
         || chain_may_run_user_code(constructor.get_nanbox_f64(), "name")
     {
         return None;
@@ -497,6 +498,23 @@ pub(crate) fn inherited_constructor_name(receiver: f64) -> Option<String> {
         return None;
     }
     key_to_rust_string(name).filter(|name| !name.is_empty())
+}
+
+/// Whether the `toString` that `receiver` has or inherits is the one of
+/// `%Object.prototype%`. Never runs an accessor or a Proxy trap.
+#[cold]
+pub(crate) fn has_default_to_string(receiver: f64) -> bool {
+    let read = |value: f64| unsafe {
+        crate::value::js_get_property(value, b"toString".as_ptr() as i64, 8)
+    };
+    if chain_may_run_user_code(receiver, "toString") {
+        return false;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let own = scope.root_nanbox_f64(read(receiver));
+    let prototype = crate::array::object_prototype_addr();
+    let default = read(crate::value::js_nanbox_pointer(prototype as i64));
+    own.get_nanbox_f64().to_bits() == default.to_bits()
 }
 
 /// The string that `receiver`'s chain holds as its data `Symbol.toStringTag`.

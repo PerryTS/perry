@@ -2053,12 +2053,13 @@ pub(crate) fn throw_refused_write(receiver: f64, key: f64) -> ! {
 }
 
 /// An ordinary object as Node names it: `#<Account>` by its class or the
-/// constructor it inherits, else `[object Tag]`; `None` for every other value.
-/// No user code runs.
+/// constructor it inherits, else, or with a `toString` of its own,
+/// `[object Tag]`; `None` for every other value. No user code runs.
 #[cold]
 fn object_display_name(receiver: f64) -> Option<String> {
     use crate::object::property_ops::put_value::{
-        class_instance_display_name, data_to_string_tag, inherited_constructor_name,
+        class_instance_display_name, data_to_string_tag, has_default_to_string,
+        inherited_constructor_name,
     };
     let value = crate::JSValue::from_bits(receiver.to_bits());
     // SAFETY: the checked reader takes any word.
@@ -2072,8 +2073,12 @@ fn object_display_name(receiver: f64) -> Option<String> {
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
-    let name = class_instance_display_name(receiver.get_nanbox_f64())
-        .or_else(|| inherited_constructor_name(receiver.get_nanbox_f64()));
+    let name = has_default_to_string(receiver.get_nanbox_f64())
+        .then(|| {
+            class_instance_display_name(receiver.get_nanbox_f64())
+                .or_else(|| inherited_constructor_name(receiver.get_nanbox_f64()))
+        })
+        .flatten();
     Some(match name {
         Some(name) => format!("#<{name}>"),
         None => {

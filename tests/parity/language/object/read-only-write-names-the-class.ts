@@ -49,6 +49,13 @@ const nameless = [
   Object.create(null, own),
   Object.create(null, { ...own, [Symbol.toStringTag]: { value: "Tag" } }),
 ];
+class Text { toString() { return "text"; } }
+// Neither data that is no function, nor a class with a `toString` of its own, names it.
+nameless.push(
+  Object.create({ constructor: { name: "Decoy" }, [Symbol.toStringTag]: "Record" }, own),
+  Object.defineProperties(new Text(), own),
+  Object.create(Text.prototype, own),
+);
 for (const o of nameless) console.log(put(o, "id"));
 
 // Naming the receiver runs no getter and no Proxy trap.
