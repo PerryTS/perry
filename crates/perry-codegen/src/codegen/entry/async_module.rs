@@ -15,7 +15,7 @@ pub(super) fn emit_record(
     let body = format!("{prefix}__init_body");
     let visit = format!("{prefix}__async_dependencies");
     llmod.declare_function(&body, DOUBLE, &[]);
-    for dep in &cross.module_init_deps {
+    for (dep, _) in &cross.module_deferred_init_deps {
         llmod.declare_function(&format!("{dep}__async_record"), I64, &[]);
     }
     let namespace = if !cross.namespace_entries.is_empty() || cross.is_dynamic_import_target {
@@ -44,14 +44,15 @@ pub(super) fn emit_record(
     let visitor = llmod.define_function(
         &visit,
         VOID,
-        vec![(I64, "%walk".into()), (I64, "%parent".into())],
+        vec![(I64, "%module".into()), (I64, "%requests".into())],
     );
     let blk = visitor.create_block("entry");
-    for dep in &cross.module_init_deps {
+    for (dep, deferred) in &cross.module_deferred_init_deps {
         let target = blk.call(I64, &format!("{dep}__async_record"), &[]);
+        let phase = if *deferred { "1" } else { "0" };
         blk.call_void(
-            "js_async_module_visit",
-            &[(I64, "%walk"), (I64, "%parent"), (I64, &target)],
+            "js_async_module_request",
+            &[(I64, "%requests"), (I64, &target), (I32, phase)],
         );
     }
     blk.ret_void();

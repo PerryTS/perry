@@ -884,6 +884,22 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             "js_create_native_module_namespace",
                             &[(PTR, &mod_label), (I64, &mod_len.to_string())],
                         )
+                    } else if *deferred && ctx.program_has_tla {
+                        // The record's accessor can collect, so the namespace
+                        // is read after it.
+                        let accessor = format!("{target_prefix}__async_record");
+                        let record = ctx.block().call(I64, &accessor, &[]);
+                        let ns = deferred_namespace_value_for_prefix(ctx, target_prefix);
+                        let blk = ctx.block();
+                        let promise = blk.call(
+                            DOUBLE,
+                            "js_async_module_import_defer",
+                            &[(I64, &record), (DOUBLE, &ns)],
+                        );
+                        blk.store(DOUBLE, &promise, &result_slot);
+                        blk.br(&join_label);
+                        ctx.current_block = next_label;
+                        continue;
                     } else if *deferred {
                         deferred_namespace_value_for_prefix(ctx, target_prefix)
                     } else if ctx.program_has_tla {

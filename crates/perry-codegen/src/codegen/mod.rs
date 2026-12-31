@@ -1093,11 +1093,13 @@ fn lower_module(
             &[I64, I64, I64, I64, I64],
         );
         llmod.declare_function(
-            "js_async_module_visit",
+            "js_async_module_request",
             crate::types::VOID,
-            &[I64, I64, I64],
+            &[I64, I64, I32],
         );
         llmod.declare_function("js_async_module_import", DOUBLE, &[I64]);
+        llmod.declare_function("js_async_module_import_defer", DOUBLE, &[I64, DOUBLE]);
+        llmod.declare_function("js_async_module_deferred_evaluate", DOUBLE, &[I64]);
         llmod.declare_function("js_async_module_require", crate::types::VOID, &[I64]);
         llmod.declare_function("js_async_module_entry", crate::types::VOID, &[I64]);
         llmod.declare_function(

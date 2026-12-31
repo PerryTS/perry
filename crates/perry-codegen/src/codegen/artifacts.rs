@@ -486,27 +486,27 @@ pub(super) fn emit_module_artifacts(
     // entries so the populator emit-site can look up `(global_name,
     // byte_len)` per key without rebuilding any LLVM IR. Vec entries
     // are parallel to `cross_module.namespace_entries`.
-    super::deferred_namespace::emit_readiness(
-        llmod,
-        module_prefix,
-        InitRole {
-            is_entry: opts.is_entry_module,
-            has_tla: hir.has_top_level_await,
-            program_has_tla: cross_module.program_has_tla,
-            worker_image: super::entry::is_native_worker_image(
-                llmod,
-                hir,
-                opts.is_entry_module,
-                opts.non_entry_module_prefixes.is_empty(),
-            ),
-            entry_in_init: super::entry::evaluates_under_trap(
-                cross_module,
-                matches!(opts.output_type, "dylib" | "staticlib")
-                    || hir.browser_code_type.is_some(),
-            ),
-        },
-        &cross_module.module_deferred_readiness,
-    );
+    if !cross_module.program_has_tla {
+        super::deferred_namespace::emit_readiness(
+            llmod,
+            module_prefix,
+            InitRole {
+                is_entry: opts.is_entry_module,
+                worker_image: super::entry::is_native_worker_image(
+                    llmod,
+                    hir,
+                    opts.is_entry_module,
+                    opts.non_entry_module_prefixes.is_empty(),
+                ),
+                entry_in_init: super::entry::evaluates_under_trap(
+                    cross_module,
+                    matches!(opts.output_type, "dylib" | "staticlib")
+                        || hir.browser_code_type.is_some(),
+                ),
+            },
+            &cross_module.module_deferred_readiness,
+        );
+    }
     let mut namespace_key_globals: Vec<(String, usize)> = Vec::new();
     // Issue #842: also emit `@__perry_ns_<prefix>` for side-effect-only
     // dynamic-import targets (`namespace_entries` empty but the module
@@ -515,12 +515,7 @@ pub(super) fn emit_module_artifacts(
     // the global; the populator below handles `n == 0` by calling
     // `js_create_namespace(0, ...)` which returns an empty object.
     if !cross_module.namespace_entries.is_empty() || cross_module.is_dynamic_import_target {
-        super::deferred_namespace::emit(
-            llmod,
-            module_prefix,
-            opts.is_entry_module,
-            &cross_module.module_deferred_init_deps,
-        );
+        super::deferred_namespace::emit(llmod, module_prefix, cross_module.program_has_tla);
         let ns_name = format!("__perry_ns_{}", module_prefix);
         // Hex double literal for TAG_UNDEFINED (0x7FFC_0000_0000_0001).
         // #10399: namespace objects are built by module init.

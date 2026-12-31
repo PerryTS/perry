@@ -12,6 +12,7 @@ pub(super) struct InitInputs {
     pub(super) program_has_tla: bool,
     pub(super) module_graph_has_tla: bool,
     pub(super) module_init_deps: Vec<String>,
+    pub(super) module_deferred_init_deps: Vec<(String, bool)>,
 }
 
 pub(super) fn collect(
@@ -148,6 +149,7 @@ pub(super) fn collect(
     // check (one load + cmp + cond_br each).
     let program_has_tla = !modules_reaching_tla.is_empty();
     let module_graph_has_tla = modules_reaching_tla.contains(path);
+    let mut module_deferred_init_deps = Vec::new();
     let module_init_deps: Vec<String> = if is_entry && !program_has_worker && !program_has_tla {
         Vec::new()
     } else {
@@ -252,10 +254,7 @@ pub(super) fn collect(
             });
         }
         if program_has_tla {
-            // A `defer` request is not an evaluation dependency: the
-            // scheduler must not run the provider before this body. The
-            // readiness walk still sees the edge.
-            let mut ordered = super::super::super::init_order::static_evaluation_paths(ctx, path);
+            let mut ordered = super::super::super::init_order::static_requests(ctx, path);
             // The open CommonJS cache exists before any user module runs.
             // This is the same support edge the synchronous eager driver seeds.
             if is_entry
@@ -263,13 +262,19 @@ pub(super) fn collect(
                 && let Some(support) = &ctx.cjs_support_path
                 && ctx.native_modules.contains_key(support)
             {
-                ordered.retain(|p| p != support);
-                ordered.insert(0, support.clone());
+                ordered.retain(|(p, _)| p != support);
+                ordered.insert(0, (support.clone(), false));
             }
-            deps = ordered
+            module_deferred_init_deps = ordered
                 .iter()
-                .filter_map(|p| ctx.native_modules.get(p))
-                .map(|m| sanitize_name(&m.name))
+                .filter_map(|(p, deferred)| Some((ctx.native_modules.get(p)?, *deferred)))
+                .map(|(m, deferred)| (sanitize_name(&m.name), deferred))
+                .collect();
+            // A `defer` request is not an evaluation dependency.
+            deps = module_deferred_init_deps
+                .iter()
+                .filter(|(_, deferred)| !deferred)
+                .map(|(prefix, _)| prefix.clone())
                 .collect();
         }
         deps
@@ -282,5 +287,6 @@ pub(super) fn collect(
         program_has_tla,
         module_graph_has_tla,
         module_init_deps,
+        module_deferred_init_deps,
     }
 }

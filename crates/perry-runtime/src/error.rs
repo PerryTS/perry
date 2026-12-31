@@ -2024,12 +2024,21 @@ pub(crate) fn throw_immutable_write(kind: u32, key: &str) -> ! {
 /// read-only. `key` is a property key, a Symbol included.
 ///
 /// A Proxy decides by its traps, which this must not run again: its write
-/// counts as read-only.
+/// counts as read-only. A deferred namespace refuses every write, and naming its
+/// property or its `toString` would evaluate the module, which a write must not.
 #[cold]
 pub(crate) fn throw_refused_write(receiver: f64, key: f64) -> ! {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
     let key = scope.root_nanbox_f64(key);
+    if crate::object::deferred_namespace::is_deferred(receiver.get_nanbox_f64()) {
+        let name = unsafe {
+            crate::object::object_ops::describe_value_for_type_error(key.get_nanbox_f64())
+        };
+        crate::collection_iter::throw_type_error(&format!(
+            "Cannot assign to property '{name}' of [object Deferred Module]"
+        ));
+    }
     let is_new = crate::proxy_hooks::proxy_is_proxy(receiver.get_nanbox_f64()) == 0
         && crate::value::js_is_truthy(crate::object::js_object_is_extensible(
             receiver.get_nanbox_f64(),

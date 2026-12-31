@@ -717,10 +717,12 @@ pub fn compute_object_cache_key(
         );
     }
     h.field("init_deps", &opts.module_init_deps.join("|"));
-    h.field(
-        "defer_async_deps",
-        &opts.module_deferred_init_deps.join("|"),
-    );
+    let requests: Vec<_> = opts
+        .module_deferred_init_deps
+        .iter()
+        .map(|(prefix, deferred)| format!("{prefix}:{}", u8::from(*deferred)))
+        .collect();
+    h.field("defer_async_deps", &requests.join("|"));
     h.field("defer_readiness", &opts.module_deferred_readiness.join("|"));
     let mut deferred_names: Vec<_> = opts.deferred_namespace_imports.iter().cloned().collect();
     deferred_names.sort();
