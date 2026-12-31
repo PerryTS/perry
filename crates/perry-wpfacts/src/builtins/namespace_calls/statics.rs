@@ -958,6 +958,11 @@ pub(in crate::builtins) fn ns_method_inner(
             if let Some(made) = promise_capability_this(m, call, settled, rejected) {
                 let ret = m.calls[call as usize].ret;
                 m.edge(made, ret);
+                // 27.2.4.7.1 step 1: a promise whose `constructor` is `this`
+                // is returned itself.
+                if name == "resolve" {
+                    m.cons(a, Cons::Objects { dst: ret });
+                }
             }
         }
         (BuiltinNs::Promise, "all" | "allSettled" | "race" | "any") => {

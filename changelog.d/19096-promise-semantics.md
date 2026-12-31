@@ -1,0 +1,5 @@
+- A promise resolved with itself is rejected with a TypeError, also for `Promise.withResolvers()`, for an instance of a class that extends `Promise`, and for an async function that returns its own promise after an `await`.
+- `Promise.withResolvers().resolve` follows a promise or a thenable instead of storing it as the value.
+- `C.resolve(p)` is `p` for an instance of a class `C` that extends `Promise`; `catch` and `finally` call the `then` of such a class; `structuredClone` of a frozen instance throws.
+- A static field with a computed key, such as `static [Symbol.species] = X`, is defined on a class expression or a class made in a function, also when a superclass has an accessor of that name.
+- `new Promise(executor)` takes about a fifth fewer instructions.

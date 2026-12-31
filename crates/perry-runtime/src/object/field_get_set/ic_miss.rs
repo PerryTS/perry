@@ -1481,6 +1481,15 @@ fn class_field_add_slow(receiver: f64, key: f64, value: f64) -> f64 {
     let receiver = scope.root_nanbox_f64(receiver);
     let key = scope.root_nanbox_f64(key);
     let value = scope.root_nanbox_f64(value);
+    // A class object owns `prototype` without storing it: a static field with
+    // that computed key cannot redefine it.
+    if crate::object::property_ops::set::key_equals(key.get_nanbox_f64(), b"prototype")
+        && crate::object::class_registry::is_class_object_value(receiver.get_nanbox_f64())
+    {
+        crate::object::object_ops::throw_object_type_error(
+            b"Classes may not have a static property named 'prototype'",
+        );
+    }
     let predecessor = unsafe { class_field_chain::predecessor(receiver.get_nanbox_f64()) };
     let stored = unsafe {
         crate::object::define_own_data::define_own_data_from_shape(

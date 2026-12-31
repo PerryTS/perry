@@ -658,7 +658,7 @@ fn alloc_malloc_kind_test_object(obj_type: u8) -> *mut u8 {
                     ptr as *mut crate::promise::Promise,
                     crate::promise::Promise {
                         native_pinned: 0,
-                        internally_handled: 0,
+                        marks: 0,
                         vf_payload: 0,
                         _shape_word_pad: [0; 4],
                         state: crate::promise::PromiseState::Pending,

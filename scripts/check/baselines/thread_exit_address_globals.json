@@ -34,6 +34,14 @@
  ],
  "entries": [
   {
+   "file": "crates/perry-runtime/src/object/shaped_symbols.rs",
+   "names": [
+    "LISTED"
+   ],
+   "verdict": "no_heap_address",
+   "why": "species_of's 64 AtomicU64 sites, each a process-global, never-reused ordinary ShapeId with the slot and inline bound where that layout keeps @@species, or a not-listed marker. They store no receiver, key list, getter or arena address, and a read compares the word with the live receiver's before it uses the slot."
+  },
+  {
    "file": "crates/perry-runtime/src/runtime_state_key.rs",
    "names": [
     "MEMO"
