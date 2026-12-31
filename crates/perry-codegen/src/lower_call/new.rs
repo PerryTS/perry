@@ -1527,7 +1527,12 @@ fn lower_new_impl_inner<'a>(
                 break;
             }
         }
-        if !found_inherited_ctor && let Some(kind) = node_stream_parent_kind(ctx, class) {
+        // An imported class has no constructor here, although it may declare one:
+        // its own symbol runs `super()`, the initializers and the body (below).
+        if !found_inherited_ctor
+            && !has_imported_ctor
+            && let Some(kind) = node_stream_parent_kind(ctx, class)
+        {
             let undef_lit =
                 crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
             let opts_box = lowered_args

@@ -144,6 +144,8 @@ mod new_helpers;
 pub(crate) use new_helpers::{builtin_parent_name, emit_ctor_return_override};
 #[cfg(test)]
 mod class_birth_rep_tests;
+#[cfg(test)]
+mod new_imported_native_parent_tests;
 mod omitted_native_params;
 mod options;
 mod private_method;
