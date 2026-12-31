@@ -326,19 +326,46 @@ pub fn resolve_addon_request(request: &str) -> Result<PathBuf, String> {
     payload_path(&manifest, addon)
 }
 
+/// What the manifest answers without loading an addon.
+struct Listing {
+    module_requests: std::collections::BTreeMap<String, String>,
+    logical_ids: Vec<String>,
+}
+
+/// Loaders probe for packages and directories that are not there, one after
+/// another, so the manifest is read once for them.
+fn listing() -> &'static Listing {
+    static LISTING: std::sync::OnceLock<Listing> = std::sync::OnceLock::new();
+    LISTING.get_or_init(|| {
+        let (module_requests, addons) = program_manifest()
+            .map(|manifest| (manifest.data.module_requests, manifest.data.addons))
+            .unwrap_or_default();
+        Listing {
+            module_requests,
+            logical_ids: addons.into_iter().map(|addon| addon.logical_id).collect(),
+        }
+    })
+}
+
 /// The compiled module that stands for `request` in an addon's package.
 pub fn module_of_request(request: &str) -> Option<String> {
-    // Loaders probe for packages that are not there, one request after another.
-    static REQUESTS: std::sync::OnceLock<std::collections::BTreeMap<String, String>> =
-        std::sync::OnceLock::new();
-    REQUESTS
-        .get_or_init(|| {
-            program_manifest()
-                .map(|manifest| manifest.data.module_requests)
-                .unwrap_or_default()
-        })
-        .get(request)
-        .cloned()
+    listing().module_requests.get(request).cloned()
+}
+
+/// The addons under `path`, a directory of a package that is not on disk. A
+/// loader such as `node-gyp-build` lists `prebuilds/` to choose its binary; the
+/// name it then requires is resolved and authenticated like any other.
+pub(crate) fn read_absent_dir(
+    path: &str,
+    recursive: bool,
+) -> Option<Vec<crate::embedded::EmbeddedDirEntry>> {
+    let request = normalize_request(path);
+    let (_, directory) = request.rsplit_once("/node_modules/")?;
+    if crate::agent_state::fs::path_exists(path) {
+        return None;
+    }
+    let addons = listing().logical_ids.iter().map(String::as_str);
+    crate::embedded::entries_under(addons, directory, path, recursive)
 }
 
 /// The module filename of an addon: its verified sidecar file, or (linked

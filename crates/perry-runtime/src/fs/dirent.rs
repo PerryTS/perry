@@ -391,7 +391,9 @@ pub extern "C" fn js_fs_readdir_sync(path_value: f64, options_value: f64) -> f64
         let recursive = options_bool_field(options_value, b"recursive");
         let encoding_buffer = readdir_encoding_buffer(options_value);
 
-        if let Some(entries) = crate::embedded::read_dir(&path_str, recursive) {
+        let listed = crate::embedded::read_dir(&path_str, recursive)
+            .or_else(|| crate::node_api_host::hooks::read_absent_dir(&path_str, recursive));
+        if let Some(entries) = listed {
             let mut arr = js_array_alloc(entries.len() as u32);
             for entry in &entries {
                 let value = if with_file_types {

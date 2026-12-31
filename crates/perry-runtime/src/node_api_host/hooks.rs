@@ -9,6 +9,7 @@
 
 use std::path::PathBuf;
 
+use crate::embedded::EmbeddedDirEntry;
 use crate::feature_hooks::Hook;
 
 /// The host entry points the always-live call sites use.
@@ -18,6 +19,7 @@ pub(crate) struct NodeApiHost {
     shutdown_current_env: fn(),
     resolve_addon_request: fn(&str) -> Result<PathBuf, String>,
     module_of_request: fn(&str) -> Option<String>,
+    read_absent_dir: fn(&str, bool) -> Option<Vec<EmbeddedDirEntry>>,
     load_addon_or_throw: fn(&str) -> f64,
     dlopen: fn(f64, f64, f64) -> f64,
 }
@@ -30,6 +32,7 @@ static ENTRY_POINTS: NodeApiHost = NodeApiHost {
     shutdown_current_env: super::shutdown_current_env,
     resolve_addon_request: super::resolve_addon_request,
     module_of_request: super::module_of_request,
+    read_absent_dir: super::read_absent_dir,
     load_addon_or_throw: super::load_addon_or_throw,
     dlopen: super::process_dlopen,
 };
@@ -81,6 +84,27 @@ pub(crate) fn resolve_addon_request(request: &str) -> Option<PathBuf> {
 pub(crate) fn module_of_request(request: &str) -> Option<String> {
     HOST.get()
         .and_then(|host| (host.module_of_request)(request))
+}
+
+/// The addons that the program ships from a package directory which is not on
+/// this machine.
+pub(crate) fn read_absent_dir(path: &str, recursive: bool) -> Option<Vec<EmbeddedDirEntry>> {
+    HOST.get()
+        .and_then(|host| (host.read_absent_dir)(path, recursive))
+}
+
+/// Whether `path` is a directory [`read_absent_dir`] answers for, or a file in one.
+pub(crate) fn ships_absent_path(path: &str) -> bool {
+    if read_absent_dir(path, false).is_some() {
+        return true;
+    }
+    let path = std::path::Path::new(path);
+    let (Some(parent), Some(name)) = (path.parent().and_then(|dir| dir.to_str()), path.file_name())
+    else {
+        return false;
+    };
+    read_absent_dir(parent, false)
+        .is_some_and(|entries| entries.iter().any(|entry| *entry.name == *name))
 }
 
 /// Load an addon `require` resolved to a `.node` file. `None` without the host.

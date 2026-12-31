@@ -192,3 +192,92 @@ fn exported_loaders_of_addon_packages_survive_relocation() {
         );
     }
 }
+
+/// Chooses its binary out of what `prebuilds/` holds, as `node-gyp-build` does.
+const LISTING_LOADER: &str = r#"
+const fs = require('fs');
+const path = require('path');
+const list = (dir) => { try { return fs.readdirSync(dir); } catch (error) { return [error.code]; } };
+const prebuilds = path.join(__dirname, 'prebuilds');
+const [tuple] = list(prebuilds);
+const [entry] = fs.readdirSync(path.join(prebuilds, tuple), { withFileTypes: true });
+module.exports = require(path.join(prebuilds, tuple, entry.name));
+exports = module.exports;
+exports.found = [entry.isFile(), entry.name, list(path.join(__dirname, 'build/Release'))[0]].join();
+exports.other = list(path.join(__dirname, '../unlisted-addon/prebuilds'))[0];
+exports.exists = [
+  __dirname,
+  path.join(prebuilds, tuple, entry.name),
+  path.join(prebuilds, tuple, 'other.node'),
+  path.join(__dirname, '../unlisted-addon/prebuilds', tuple, entry.name),
+].map((file) => fs.existsSync(file)).join();
+"#;
+
+#[test]
+fn a_loader_that_lists_its_prebuilds_survives_relocation() {
+    if !require_tool("clang") {
+        return;
+    }
+    #[cfg(windows)]
+    if !require_tool("llvm-dlltool") {
+        return;
+    }
+    let platform = match std::env::consts::OS {
+        "macos" => "darwin",
+        "windows" => "win32",
+        os => os,
+    };
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        arch => arch,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source");
+    write(
+        &source.join("package.json"),
+        &serde_json::json!({"private": true, "perry": {
+            "compilePackages": ["listing-addon"],
+            "allow": {"compilePackages": ["listing-addon"]},
+            "nativeAddons": ["listing-addon"],
+        }})
+        .to_string(),
+    );
+    for package in ["listing-addon", "unlisted-addon"] {
+        let dir = source.join("node_modules").join(package);
+        write(
+            &dir.join("package.json"),
+            &serde_json::json!({"name": package, "version": "1.0.0"}).to_string(),
+        );
+        write(&dir.join("index.js"), LISTING_LOADER);
+        let prebuilds = dir.join(format!("prebuilds/{platform}-{arch}"));
+        std::fs::create_dir_all(&prebuilds).unwrap();
+        compile_addon(&source, &prebuilds);
+    }
+    let entry = source.join("main.cjs");
+    write(
+        &entry,
+        "const addon = require('listing-addon');\nconsole.log(addon.answer, addon.found, addon.other, addon.exists);",
+    );
+    let install = temp.path().join("install");
+    std::fs::create_dir_all(&install).unwrap();
+    let name = if cfg!(windows) { "app.exe" } else { "app" };
+    let output = compile_app(&source, &entry, &install.join(name));
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    std::fs::remove_dir_all(&source).unwrap();
+    let relocated = temp.path().join("relocated");
+    std::fs::rename(&install, &relocated).unwrap();
+    let output = run(
+        Command::new(relocated.join(name)),
+        "a loader that lists its prebuilds",
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "8523 true,addon.node,ENOENT ENOENT true,true,false,false\n"
+    );
+}
