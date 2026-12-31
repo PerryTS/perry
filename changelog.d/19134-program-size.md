@@ -1,0 +1,1 @@
+Compiled programs are smaller: a program with sockets and no TLS server no longer links the certificate reader of `SNICallback`, a program without a BigInt no longer links BigInt arithmetic, and on macOS reading a property of a builtin module no longer links the whole `fs` family. A class whose fields are read many times in one expression compiles about ten times faster.
