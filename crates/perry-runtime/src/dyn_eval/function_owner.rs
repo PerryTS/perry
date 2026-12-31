@@ -122,7 +122,9 @@ pub(super) fn node_fn_id(parent: f64, addr: usize, build: impl FnOnce() -> super
     let function = match cached {
         Some(function) => function,
         None => {
-            let function = Rc::new(build());
+            let mut function = build();
+            function.source = parent.source.clone();
+            let function = Rc::new(function);
             parent
                 .node_functions
                 .borrow_mut()

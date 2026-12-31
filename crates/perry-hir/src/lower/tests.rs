@@ -1333,6 +1333,7 @@ mod nested_class_name_outside_its_scope;
 
 mod capture_stash;
 mod class_member_var_captures;
+mod constant_eval_texts;
 mod function_ctor_runtime_routing;
 mod mixin_parent_chain;
 mod native_module_sync;

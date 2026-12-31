@@ -29,14 +29,14 @@ pub(crate) fn dynamic_import_data_url(specifier: &str) -> Option<f64> {
     DATA_URL_IMPORT.get().and_then(|f| f(specifier))
 }
 
-type ConstructDerivedDefaultFn = fn(f64, &[f64], f64) -> Option<f64>;
-static CONSTRUCT_DERIVED_DEFAULT: Hook<ConstructDerivedDefaultFn> = Hook::empty();
+type ConstructDerivedFn = fn(f64, &[f64], f64) -> Option<f64>;
+static CONSTRUCT_DERIVED: Hook<ConstructDerivedFn> = Hook::empty();
 
-/// `[[Construct]]` of a derived class the evaluator built with no constructor
-/// of its own; `None` for every other callee.
+/// `[[Construct]]` of a derived class the evaluator built; `None` for every
+/// other callee.
 #[cfg(feature = "dyn-eval")]
-pub(crate) fn construct_derived_default(func: f64, args: &[f64], new_target: f64) -> Option<f64> {
-    CONSTRUCT_DERIVED_DEFAULT
+pub(crate) fn construct_derived(func: f64, args: &[f64], new_target: f64) -> Option<f64> {
+    CONSTRUCT_DERIVED
         .get()
         .and_then(|construct| construct(func, args, new_target))
 }
@@ -44,8 +44,15 @@ pub(crate) fn construct_derived_default(func: f64, args: &[f64], new_target: f64
 /// Called where the evaluator allocates such a class, so the slot is filled
 /// before the first one can be constructed.
 #[cfg(feature = "dyn-eval")]
-pub(crate) fn install_derived_default() {
-    CONSTRUCT_DERIVED_DEFAULT.set(crate::dyn_eval::construct_derived_default);
+pub(crate) fn install_construct_derived() {
+    CONSTRUCT_DERIVED.set(crate::dyn_eval::construct_derived);
+}
+
+static FUNCTION_TEXT: Hook<fn(usize) -> Option<String>> = Hook::empty();
+
+/// The source of a function the evaluator made; `None` for every other.
+pub(crate) fn function_text(closure: usize) -> Option<String> {
+    FUNCTION_TEXT.get().and_then(|text| text(closure))
 }
 
 /// The `dyn-eval` install: the only writer of the two slots above that carry
@@ -60,6 +67,7 @@ pub(crate) fn install() {
         );
     }
     crate::dyn_eval_hook_roots::install(register_roots);
+    FUNCTION_TEXT.set(crate::dyn_eval::function_text);
     FUNCTION_FROM_STRINGS.set(crate::dyn_eval::dyn_function_from_strings);
     DATA_URL_IMPORT.set(crate::module_require::dynamic_import_javascript_data_url);
 }
