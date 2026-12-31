@@ -70,8 +70,8 @@ pub(crate) struct WasmEngine {
     pub(crate) instance_new: extern "C" fn(f64, f64, f64) -> f64,
     pub(crate) table_new: extern "C" fn(f64, f64) -> f64,
     pub(crate) table_get: extern "C" fn(f64, f64) -> f64,
-    pub(crate) table_set: extern "C" fn(f64, f64, f64) -> f64,
-    pub(crate) table_grow: extern "C" fn(f64, f64, f64) -> f64,
+    pub(crate) table_set: fn(f64, f64, Option<f64>) -> f64,
+    pub(crate) table_grow: fn(f64, f64, Option<f64>) -> f64,
     pub(crate) table_length: extern "C" fn(f64) -> f64,
     pub(crate) global_new: extern "C" fn(f64, f64, f64) -> f64,
     /// The value of a `WebAssembly.Global`, `None` for any other value.
@@ -760,24 +760,35 @@ extern "C" fn webassembly_table_get_thunk(
     (engine.table_get)(table, index)
 }
 
+/// The argument after the ones a method names, `None` when the call passed
+/// none: `set` and `grow` tell that from `undefined`.
+fn passed_argument(rest: f64) -> Option<f64> {
+    let rest = crate::value::JSValue::from_bits(rest.to_bits());
+    if !rest.is_pointer() {
+        return None;
+    }
+    let rest = rest.as_pointer::<crate::array::ArrayHeader>();
+    (crate::array::js_array_length(rest) > 0).then(|| crate::array::js_array_get_f64(rest, 0))
+}
+
 extern "C" fn webassembly_table_set_thunk(
     _closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
     index: f64,
-    value: f64,
+    rest: f64,
 ) -> f64 {
     let (engine, table) = table_member_engine(this, "set");
-    (engine.table_set)(table, index, value)
+    (engine.table_set)(table, index, passed_argument(rest))
 }
 
 extern "C" fn webassembly_table_grow_thunk(
     _closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
     delta: f64,
-    value: f64,
+    rest: f64,
 ) -> f64 {
     let (engine, table) = table_member_engine(this, "grow");
-    (engine.table_grow)(table, delta, value)
+    (engine.table_grow)(table, delta, passed_argument(rest))
 }
 
 extern "C" fn webassembly_table_length_getter_thunk(
@@ -937,7 +948,7 @@ pub(super) fn create_webassembly_namespace() -> f64 {
     install_webassembly_proto_fn(
         table_ctor,
         "grow",
-        crate::fn_info!(#[realm(WebAssembly.Table.prototype.grow)] export crate::object::global_this::global_this_webassembly::webassembly_table_grow_thunk, 2; with_declared(1), with_flags(crate::closure::FN_BUILTIN)),
+        crate::fn_info!(#[realm(WebAssembly.Table.prototype.grow)] export crate::object::global_this::global_this_webassembly::webassembly_table_grow_thunk, 2; with_rest(1), with_declared(1), with_flags(crate::closure::FN_BUILTIN)),
         1,
     );
     install_webassembly_proto_getter(
@@ -948,7 +959,7 @@ pub(super) fn create_webassembly_namespace() -> f64 {
     install_webassembly_proto_fn(
         table_ctor,
         "set",
-        crate::fn_info!(#[realm(WebAssembly.Table.prototype.set)] export crate::object::global_this::global_this_webassembly::webassembly_table_set_thunk, 2; with_declared(2), with_flags(crate::closure::FN_BUILTIN)),
+        crate::fn_info!(#[realm(WebAssembly.Table.prototype.set)] export crate::object::global_this::global_this_webassembly::webassembly_table_set_thunk, 2; with_rest(1), with_declared(2), with_flags(crate::closure::FN_BUILTIN)),
         2,
     );
 
@@ -1070,7 +1081,7 @@ pub(super) fn create_webassembly_namespace() -> f64 {
         super::super::PropertyAttrs::new(false, false, true),
     );
 
-    let proto_obj = crate::realm_decl! { birth js_object_alloc(0, 0); realm { WebAssembly.CompileError.prototype, members = { constructor; name = "CompileError", attrs = writable | configurable; message = "", attrs = writable | configurable; }; WebAssembly.Exception.prototype, members = { constructor; }; WebAssembly.Global.prototype, members = { constructor; value = undefined, attrs = configurable; valueOf; }; WebAssembly.Instance.prototype, members = { constructor; exports = undefined, attrs = configurable; }; WebAssembly.LinkError.prototype, members = { constructor; name = "LinkError", attrs = writable | configurable; message = "", attrs = writable | configurable; }; WebAssembly.Memory.prototype, members = { constructor; buffer = undefined, attrs = configurable; grow; }; WebAssembly.Module.prototype, members = { constructor; }; WebAssembly.RuntimeError.prototype, members = { constructor; name = "RuntimeError", attrs = writable | configurable; message = "", attrs = writable | configurable; }; WebAssembly.Table.prototype, members = { constructor; get; grow; length = accessor(get = "WebAssembly.Table.prototype.length.<get>"); set; }; WebAssembly.Tag.prototype, members = { constructor; }; } };
+    let proto_obj = crate::realm_decl! { birth js_object_alloc(0, 0); realm { WebAssembly.CompileError.prototype, members = { constructor; name = "CompileError", attrs = writable | configurable; message = "", attrs = writable | configurable; }; WebAssembly.Exception.prototype, members = { constructor; [Symbol.toStringTag] = "WebAssembly.Exception"; }; WebAssembly.Global.prototype, members = { constructor; value = undefined, attrs = configurable; valueOf; [Symbol.toStringTag] = "WebAssembly.Global"; }; WebAssembly.Instance.prototype, members = { constructor; exports = undefined, attrs = configurable; [Symbol.toStringTag] = "WebAssembly.Instance"; }; WebAssembly.LinkError.prototype, members = { constructor; name = "LinkError", attrs = writable | configurable; message = "", attrs = writable | configurable; }; WebAssembly.Memory.prototype, members = { constructor; buffer = undefined, attrs = configurable; grow; [Symbol.toStringTag] = "WebAssembly.Memory"; }; WebAssembly.Module.prototype, members = { constructor; [Symbol.toStringTag] = "WebAssembly.Module"; }; WebAssembly.RuntimeError.prototype, members = { constructor; name = "RuntimeError", attrs = writable | configurable; message = "", attrs = writable | configurable; }; WebAssembly.Table.prototype, members = { constructor; get; grow; length = accessor(get = "WebAssembly.Table.prototype.length.<get>"); set; [Symbol.toStringTag] = "WebAssembly.Table"; }; WebAssembly.Tag.prototype, members = { constructor; [Symbol.toStringTag] = "WebAssembly.Tag"; }; } };
     if !proto_obj.is_null() {
         let proto_key = crate::string::js_string_from_bytes(b"prototype".as_ptr(), 9);
         let proto_value = crate::value::js_nanbox_pointer(proto_obj as i64);
@@ -1091,6 +1102,13 @@ pub(super) fn create_webassembly_namespace() -> f64 {
             "constructor".to_string(),
             super::super::PropertyAttrs::new(true, false, true),
         );
+        // The error prototypes have none.
+        if !name.ends_with("Error") {
+            super::generator::set_intrinsic_to_string_tag(
+                proto_obj,
+                &format!("WebAssembly.{name}"),
+            );
+        }
     }
 
     let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);

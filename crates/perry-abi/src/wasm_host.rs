@@ -105,6 +105,7 @@ macro_rules! wasm_host_entry_points {
             perry_wasm_host_table_is_externref(handle: *mut $crate::wasm_host::c_void) -> i32;
             perry_wasm_host_visit_externrefs(visit: unsafe extern "C" fn(*mut $crate::wasm_host::c_void, u64), context: *mut $crate::wasm_host::c_void) -> usize;
             perry_wasm_host_func_externref_params(handle: *mut $crate::wasm_host::c_void) -> u32;
+            perry_wasm_host_func_id(handle: *mut $crate::wasm_host::c_void) -> u64;
             perry_wasm_host_func_arity(handle: *mut $crate::wasm_host::c_void) -> usize;
             perry_wasm_host_func_call(handle: *mut $crate::wasm_host::c_void, arg_kinds: *const u8, arg_bits: *const u64, arg_count: usize, out_kinds: *mut u8, out_bits: *mut u64, out_capacity: usize, out_count: *mut usize, out_err: *mut *mut $crate::wasm_host::c_char) -> i32;
             perry_wasm_host_call_export(inst: *mut $crate::wasm_host::c_void, name: *const $crate::wasm_host::c_char, name_len: usize, arg_kinds: *const u8, arg_bits: *const u64, arg_count: usize, out_kinds: *mut u8, out_bits: *mut u64, out_capacity: usize, out_count: *mut usize, out_err: *mut *mut $crate::wasm_host::c_char) -> i32;
