@@ -538,3 +538,49 @@ fn an_explicit_gc_judges_what_is_reachable_at_the_call() {
         "the snapshot names it"
     );
 }
+
+/// The check at the end of a cycle, with one word in a buffer of handles that names an old
+/// object dead since before the start: how many cells does it report as missed?
+fn missed_with_a_held_word(word_of: fn(u64) -> u64) -> u64 {
+    let _fixture = fixture();
+    register_runtime_handle_root_scanner_for_tests();
+    // A raw word is two addresses. Take an object whose other address names nothing.
+    let target = loop {
+        let bits = old_bits();
+        let mut forms = Vec::new();
+        crate::pheap::scan::named(word_of(bits), &mut |cell, form| {
+            forms.push((cell.header as usize, form));
+        });
+        if forms.len() == 1 && forms[0].0 == header(bits) {
+            break bits;
+        }
+    };
+    // 2: the check reports and goes on.
+    cmark::configure(true, 2, 0);
+    assert!(cmark::request_start());
+    let _ = gc_collect_minor();
+    cmark::run_to_end(0);
+    assert!(cmark::phase() == cmark::Phase::Done, "all is marked");
+    let before = cmark::checked_in_tests().0;
+    let scope = RuntimeHandleScope::new();
+    let mut held = RootedSlice::new();
+    held.push(scope.root_nanbox_u64(word_of(target)));
+    let _ =
+        gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+    let missed = cmark::checked_in_tests().0 - before;
+    assert!(alive(target), "the end reads the word");
+    drop(held);
+    swept();
+    missed
+}
+
+/// A word that names a cell only with the receiver offset added may do so by chance, in a
+/// buffer of handles as on the stack: no missed cell. A boxed one is a reference, and an
+/// address is one too: the marker should have met them.
+#[test]
+fn a_held_word_that_names_a_cell_by_its_offset_is_owed() {
+    let biased = |bits: u64| (bits & POINTER_MASK) - perry_abi::RECEIVER_HANDLE_FLOOR as u64;
+    assert_eq!(missed_with_a_held_word(biased), 0);
+    assert_eq!(missed_with_a_held_word(|bits| bits), 1);
+    assert_eq!(missed_with_a_held_word(|bits| bits & POINTER_MASK), 1);
+}

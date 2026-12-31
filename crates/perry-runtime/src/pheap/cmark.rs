@@ -258,6 +258,19 @@ pub fn ctx_phase(name: &'static str) {
     h.cm.ctx = (name, "", 0);
     h.cm.root_bit = phase_bit(name);
 }
+/// `named` gives the marker a cell that a word names only by chance, or only as a stack
+/// word may: read with the receiver offset added. In the closing step the marker is owed
+/// it wherever the word lies, as it is owed the cells of the stack (`OW_STACK`): the end
+/// reads the word the same way and keeps the cell.
+pub(crate) fn as_a_stack_word<R>(named: impl FnOnce() -> R) -> R {
+    if !BUILT || !heap().cm.closing {
+        return named();
+    }
+    let phase = std::mem::replace(&mut heap().cm.root_bit, OW_STACK);
+    let result = named();
+    heap().cm.root_bit = phase;
+    result
+}
 pub fn ctx_scanner(name: &'static str) {
     heap().cm.ctx.1 = name;
 }
