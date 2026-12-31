@@ -221,17 +221,19 @@ pub(crate) fn site_tmpl_born(
     m.site_tok(tm, ctx)
 }
 
-/// Array literal allocated by a realm declaration. Several literal expressions
-/// in one native call have distinct source locations and allocation templates.
+/// Array literal allocated by a realm declaration: `entry` is the
+/// declaration's full name (`Headers.prototype.entries`; the realm refuses a
+/// second one), `number` tells its literals apart. Two declarations one call
+/// may run have a template each, whatever numbers their literals have.
 pub(in crate::builtins) fn declared_array(
     m: &mut Model,
     call: CallId,
     entry: &'static str,
-    offset: usize,
+    number: usize,
     len: usize,
 ) -> Tok {
     let site = m.calls[call as usize].site;
-    let tm = site_template(m, site, "Array", true, false, Some((entry, offset)));
+    let tm = site_template(m, site, "Array", true, false, Some((entry, number)));
     m.ordinary_arrays.insert(tm);
     m.arr_birth_len.insert(tm, len as i64);
     let ctx = m.birth_ctx(call);

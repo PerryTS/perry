@@ -1,6 +1,6 @@
 //! Generate a link-and-ABI test from the same manifest the compiler consumes.
 //! Included only under cfg(test); no lookup inventory enters a runtime archive.
-use perry_runtime_manifest::realm_json::Value;
+use perry_realm_gen::realm_json::Value;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::Path;

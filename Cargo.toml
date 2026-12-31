@@ -13,6 +13,7 @@ members = [
     "crates/perry-codegen",
     "crates/perry-dispatch",
     "crates/perry-runtime-manifest",
+    "crates/perry-realm-gen",
     "crates/perry-abi",
     "crates/perry-runtime",
     "crates/perry-runtime-contract-tests",
@@ -204,6 +205,8 @@ codegen-units = 1
 # The realm generator runs in the perry-runtime and perry-realm-table build
 # scripts, which cargo compiles at opt-level 0 unless their package says
 # otherwise; unoptimized, each run takes ~17 s instead of ~5 s.
+[profile.release.package.perry-realm-gen]
+opt-level = 3
 [profile.release.package.perry-runtime-manifest]
 opt-level = 3
 
@@ -252,7 +255,9 @@ codegen-units = 256
 [profile.dev.package.perry-stdlib]
 opt-level = 0
 
-# See `profile.release.package.perry-runtime-manifest`.
+# See `profile.release.package.perry-realm-gen`.
+[profile.dev.package.perry-realm-gen]
+opt-level = 3
 [profile.dev.package.perry-runtime-manifest]
 opt-level = 3
 
@@ -637,6 +642,7 @@ perry-transform = { path = "crates/perry-transform" }
 perry-codegen = { path = "crates/perry-codegen" }
 perry-dispatch = { path = "crates/perry-dispatch" }
 perry-runtime-manifest = { path = "crates/perry-runtime-manifest" }
+perry-realm-gen = { path = "crates/perry-realm-gen" }
 perry-abi = { path = "crates/perry-abi" }
 # Math.* as Node computes it; perry-runtime adds the C math names (`c-abi`).
 perry-math = { path = "crates/perry-math" }

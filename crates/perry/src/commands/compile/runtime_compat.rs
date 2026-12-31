@@ -2,24 +2,30 @@
 //!
 //! A stale `libperry_runtime` used to pass discovery and fail much later with
 //! undefined symbols. The runtime embeds a small version/build record; this
-//! module streams the archive to find it and rejects a version skew before
-//! linking.
+//! module streams the archive to find it and rejects a skew.
 //!
-//! Only the version is compared. The compiler does not link perry-runtime, so
+//! Two things are compared, in the runtime and in the stdlib archive (which
+//! carries a runtime of its own): the version, and the id of the realm tables.
+//! The tables are what the compiler knows of the built-ins, generated from the
+//! runtime sources when perry is built; an archive built from sources that
+//! declare other built-ins would run other code than the facts and the realm
+//! image speak of. [`check_archives`] refuses it before the solver runs.
+//!
+//! The build id is not compared. The compiler does not link perry-runtime, so
 //! it has no runtime build id of its own to compare: the object cache keys on
 //! a hash of the perry binary, and a runtime linked into it would make every
 //! runtime edit miss every cached object. What codegen takes from the runtime
 //! is the GC effects table, read from the archive's `.gc-effects` sidecar,
 //! which is checked against the archive bytes on every compile and whose
 //! digest is in every object key (`gc_effects_sidecar`). An archive built from
-//! other runtime sources of the same version links; a table that disagrees
-//! with it is refused there.
+//! other runtime sources of the same version and the same realm tables links;
+//! an effects table that disagrees with it is refused there.
 
 use anyhow::{Result, bail};
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const STAMP_MAGIC: &str = "PERRY_RUNTIME_BUILD_STAMP_V1";
 const STAMP_PREFIX: &[u8] = b"PERRY_RUNTIME_BUILD_STAMP_V1|";
@@ -29,10 +35,14 @@ const MAX_STAMP_LEN: usize = 512;
 pub(crate) struct RuntimeBuildStamp {
     version: String,
     build_id: String,
+    /// `None`: an archive from before the stamp named its realm tables.
+    table: Option<String>,
 }
 
 /// The runtime version this compiler links: its own.
 const EXPECTED_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The realm tables this compiler was built with.
+const EXPECTED_TABLE: &str = perry_codegen::realm_manifest::REALM_TABLE_ID;
 
 impl RuntimeBuildStamp {
     fn parse(bytes: &[u8]) -> std::result::Result<Self, String> {
@@ -52,12 +62,23 @@ impl RuntimeBuildStamp {
             .and_then(|field| field.strip_prefix("build="))
             .filter(|value| !value.is_empty())
             .ok_or_else(|| "stamp has no build id".to_string())?;
+        let table = fields
+            .next()
+            .map(|field| {
+                field
+                    .strip_prefix("table=")
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string)
+                    .ok_or_else(|| "stamp has no realm table id".to_string())
+            })
+            .transpose()?;
         if fields.next().is_some() {
             return Err("stamp has unexpected fields".to_string());
         }
         Ok(Self {
             version: version.to_string(),
             build_id: build_id.to_string(),
+            table,
         })
     }
 
@@ -86,7 +107,13 @@ pub(crate) enum RuntimeLibraryStatus {
     Compatible(RuntimeBuildStamp),
     MissingStamp,
     MalformedStamp(String),
-    Mismatch { found: RuntimeBuildStamp },
+    Mismatch {
+        found: RuntimeBuildStamp,
+    },
+    /// This version, built from sources that declare other built-ins.
+    OtherTable {
+        found: RuntimeBuildStamp,
+    },
     Unreadable(io::Error),
 }
 
@@ -170,10 +197,12 @@ pub(crate) fn runtime_library_status(path: &Path) -> RuntimeLibraryStatus {
         },
         Err(error) => return RuntimeLibraryStatus::Unreadable(error),
     };
-    if found.version == EXPECTED_VERSION {
-        RuntimeLibraryStatus::Compatible(found)
-    } else {
+    if found.version != EXPECTED_VERSION {
         RuntimeLibraryStatus::Mismatch { found }
+    } else if found.table.as_deref() != Some(EXPECTED_TABLE) {
+        RuntimeLibraryStatus::OtherTable { found }
+    } else {
+        RuntimeLibraryStatus::Compatible(found)
     }
 }
 
@@ -195,6 +224,9 @@ pub(crate) fn runtime_library_diagnostic(path: &Path, status: &RuntimeLibrarySta
             "library build: {found}\n  Perry build: {expected}\n  library: {}",
             path.display()
         ),
+        RuntimeLibraryStatus::OtherTable { found } => {
+            return other_table_diagnostic(path, found);
+        }
         RuntimeLibraryStatus::Unreadable(error) => format!(
             "could not inspect {}: {error}\n  Perry build: {expected}",
             path.display()
@@ -202,21 +234,121 @@ pub(crate) fn runtime_library_diagnostic(path: &Path, status: &RuntimeLibrarySta
     };
 
     format!(
-        "runtime library does not match this Perry compiler:\n  {reason}\n\
+        "{} does not match this Perry compiler:\n  {reason}\n\
          The archive may be stale. Rebuild the compiler and both archives together with \
-         `cargo build --release -p perry -p perry-runtime-static -p perry-stdlib-static` \
-         and replace {} with the matching runtime archive, or reinstall Perry \
+         `{}` \
+         and replace {} with the matching archive, or reinstall Perry \
          so the binary and libraries come from the same package.",
+        library_kind(path),
+        rebuild_command(path),
         path.display()
     )
 }
 
-pub(crate) fn ensure_runtime_library_compatible(path: &Path) -> Result<()> {
-    let status = runtime_library_status(path);
-    if matches!(&status, RuntimeLibraryStatus::Compatible(_)) {
+fn other_table_diagnostic(path: &Path, found: &RuntimeBuildStamp) -> String {
+    let perry = std::env::current_exe().map_or_else(
+        |_| "this perry binary".to_string(),
+        |exe| exe.display().to_string(),
+    );
+    format!(
+        "{} was built with other realm tables than this Perry compiler:\n  \
+         library: {}\n    realm tables {}\n  \
+         Perry:   {perry}\n    realm tables {EXPECTED_TABLE}\n\
+         The compiler would emit code for built-ins this library does not have. \
+         Rebuild the compiler and both archives together, from one source tree, with \
+         `{}`, or reinstall Perry so the binary and libraries come from the same package.",
+        library_kind(path),
+        path.display(),
+        found
+            .table
+            .as_deref()
+            .unwrap_or("not named (the archive is older than this check)"),
+        rebuild_command(path),
+    )
+}
+
+/// What the diagnostics call the archive at `path`.
+fn library_kind(path: &Path) -> &'static str {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    if name.contains("perry_stdlib") {
+        "stdlib library"
+    } else if name.contains("perry_ui") {
+        "UI library"
+    } else {
+        "runtime library"
+    }
+}
+
+/// The command that builds perry and both archives, in the profile whose
+/// output directory holds `path` (`target/<profile>/`); release elsewhere.
+fn rebuild_command(path: &Path) -> String {
+    let profile = path
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|dir| dir.to_str());
+    let profile = match profile {
+        Some("debug") => String::new(),
+        Some(other @ ("lane" | "perry-dev" | "prod" | "dist")) => format!(" --profile {other}"),
+        _ => " --release".to_string(),
+    };
+    format!("cargo build{profile} -p perry -p perry-runtime-static -p perry-stdlib-static")
+}
+
+/// Refuses the archives this program is about to be compiled for, before the
+/// facts are solved and before codegen reads the tables. Everything it finds is
+/// read again at the link, which also sees what is built only then
+/// (Geisterhand's archives). An archive that is not there is the link's to
+/// report: a `--no-link` compile needs none.
+pub(super) fn check_archives(ctx: &super::CompilationContext, target: Option<&str>) -> Result<()> {
+    if ctx.needs_geisterhand {
         return Ok(());
     }
-    bail!(runtime_library_diagnostic(path, &status))
+    // The UI library of some targets brings the runtime that links.
+    let ui = super::link::ui_lib_provides_runtime(ctx.needs_ui, target)
+        .then(|| super::find_ui_library(target))
+        .flatten();
+    let runtime = super::find_runtime_library(target).ok();
+    let without_stdlib = ctx.native_browser_code_type.is_some()
+        || target.is_some_and(|t| super::wasi_flavour::Flavour::from_target(t).is_some());
+    let stdlib = (!without_stdlib)
+        .then(|| super::find_stdlib_library(target))
+        .flatten();
+    ensure_all_compatible([runtime, stdlib].into_iter().flatten())?;
+    ui.map_or(Ok(()), |ui| ensure_ui_library_compatible(&ui))
+}
+
+fn ensure_all_compatible(archives: impl IntoIterator<Item = PathBuf>) -> Result<()> {
+    archives
+        .into_iter()
+        .try_for_each(|archive| ensure_runtime_library_compatible(&archive))
+}
+
+pub(crate) fn ensure_runtime_library_compatible(path: &Path) -> Result<()> {
+    ensure_compatible(path, &runtime_library_status(path))
+}
+
+/// The same for a UI library where [`super::link::ui_lib_provides_runtime`]
+/// holds, if it has a runtime in it. Android's has. Those of watchOS and
+/// visionOS have none and so no stamp: their crates do not use perry-runtime.
+pub(super) fn ensure_ui_library_compatible(path: &Path) -> Result<()> {
+    let status = runtime_library_status(path);
+    if matches!(&status, RuntimeLibraryStatus::MissingStamp) && defines_no_runtime(path) {
+        return Ok(());
+    }
+    ensure_compatible(path, &status)
+}
+
+/// Whether the archive's symbol index, which lists what its members define,
+/// is without the runtime. An archive with no readable index may hold one.
+fn defines_no_runtime(path: &Path) -> bool {
+    super::strip_dedup::index_defines(path, "js_array_alloc") == Some(false)
+}
+
+fn ensure_compatible(path: &Path, status: &RuntimeLibraryStatus) -> Result<()> {
+    if matches!(status, RuntimeLibraryStatus::Compatible(_)) {
+        return Ok(());
+    }
+    bail!(runtime_library_diagnostic(path, status))
 }
 
 #[cfg(test)]
@@ -234,12 +366,17 @@ mod tests {
         RuntimeBuildStamp {
             version: EXPECTED_VERSION.to_string(),
             build_id: "src:0123456789abcdef".to_string(),
+            table: Some(EXPECTED_TABLE.to_string()),
         }
     }
 
     fn encoded(stamp: &RuntimeBuildStamp) -> Vec<u8> {
+        let table = stamp
+            .table
+            .as_ref()
+            .map_or(String::new(), |table| format!("|table={table}"));
         format!(
-            "noise{STAMP_MAGIC}|version={}|build={}\0trailer",
+            "noise{STAMP_MAGIC}|version={}|build={}{table}\0trailer",
             stamp.version, stamp.build_id
         )
         .into_bytes()
@@ -308,6 +445,7 @@ mod tests {
         let stale = RuntimeBuildStamp {
             version: "0.0.1".to_string(),
             build_id: "git:1111111111111111111111111111111111111111".to_string(),
+            table: None,
         };
         let archive = write_archive(&encoded(&stale));
         let status = runtime_library_status(archive.path());
@@ -320,19 +458,83 @@ mod tests {
     }
 
     /// The archive's build id is not compared: an archive of the same version
-    /// built from other runtime sources links (its GC effects sidecar speaks
-    /// for its bytes).
+    /// and realm tables built from other runtime sources links (its GC effects
+    /// sidecar speaks for its bytes).
     #[test]
     fn accepts_same_version_from_other_runtime_sources() {
         let other = RuntimeBuildStamp {
             version: EXPECTED_VERSION.to_string(),
             build_id: "src:fedcba9876543210".to_string(),
+            table: Some(EXPECTED_TABLE.to_string()),
         };
         let archive = write_archive(&encoded(&other));
         assert!(matches!(
             runtime_library_status(archive.path()),
             RuntimeLibraryStatus::Compatible(found) if found == other
         ));
+    }
+
+    fn with_table(table: Option<&str>) -> RuntimeBuildStamp {
+        RuntimeBuildStamp {
+            table: table.map(str::to_string),
+            ..current()
+        }
+    }
+
+    #[test]
+    fn rejects_an_archive_with_another_table() {
+        let other = "4f628bd5ce95".repeat(5);
+        let archive = write_archive(&encoded(&with_table(Some(&other))));
+        let status = runtime_library_status(archive.path());
+        assert!(matches!(&status, RuntimeLibraryStatus::OtherTable { .. }));
+        let diagnostic = runtime_library_diagnostic(archive.path(), &status);
+        let perry = std::env::current_exe().unwrap().display().to_string();
+        let library = archive.path().display().to_string();
+        for part in [other.as_str(), EXPECTED_TABLE, &perry, &library] {
+            assert!(diagnostic.contains(part), "no {part} in:\n{diagnostic}");
+        }
+        assert!(diagnostic.contains(
+            "cargo build --release -p perry -p perry-runtime-static -p perry-stdlib-static"
+        ));
+    }
+
+    #[test]
+    fn rejects_a_stamp_without_a_table() {
+        let archive = write_archive(&encoded(&with_table(None)));
+        let status = runtime_library_status(archive.path());
+        assert!(matches!(&status, RuntimeLibraryStatus::OtherTable { .. }));
+        let diagnostic = runtime_library_diagnostic(archive.path(), &status);
+        assert!(diagnostic.contains("older than this check"), "{diagnostic}");
+    }
+
+    /// One wrong archive of a pair is enough, whichever it is.
+    #[test]
+    fn every_archive_of_the_pair_is_checked() {
+        let right = write_archive(&encoded(&current()));
+        let wrong = write_archive(&encoded(&with_table(Some("00"))));
+        let check = |pair: [&tempfile::NamedTempFile; 2]| {
+            ensure_all_compatible(pair.map(|file| file.path().to_path_buf()))
+        };
+        assert!(check([&right, &right]).is_ok());
+        assert!(check([&wrong, &right]).is_err());
+        assert!(check([&right, &wrong]).is_err());
+    }
+
+    #[test]
+    fn the_command_builds_the_profile_of_the_archive() {
+        let command = |path: &str| rebuild_command(Path::new(path));
+        let packages = "-p perry -p perry-runtime-static -p perry-stdlib-static";
+        for (dir, flags) in [
+            ("release", " --release"),
+            ("debug", ""),
+            ("lane", " --profile lane"),
+            ("lib", " --release"),
+        ] {
+            assert_eq!(
+                command(&format!("/t/{dir}/libperry_runtime.a")),
+                format!("cargo build{flags} {packages}")
+            );
+        }
     }
 
     #[test]

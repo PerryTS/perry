@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 
 #[path = "realm_layout_facts.rs"]
 mod realm_layout_facts;
+use realm_layout_facts::no_line;
 pub use realm_layout_facts::*;
 #[path = "realm_effect.rs"]
 pub mod realm_effect;
@@ -11,7 +12,8 @@ pub use realm_effect::*;
 #[path = "host_surface.rs"]
 pub mod host_surface;
 
-pub use crate::realm_source::REALM_MANIFEST_VERSION;
+/// The version of the realm facts the generator (perry-realm-gen) writes.
+pub const REALM_MANIFEST_VERSION: u32 = 1;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -184,9 +186,11 @@ pub struct RealmDeclaration {
     pub births: Vec<String>,
     #[serde(default)]
     pub module: Option<String>,
-    #[serde(default)]
+    /// Where the declaration is: in the runtime's `realm-v1.json`, never in the
+    /// compiler table (a moved declaration must not change it).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub source: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "no_line")]
     pub line: usize,
     #[serde(default)]
     pub properties: Vec<RealmProperty>,
