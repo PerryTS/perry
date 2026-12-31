@@ -15,12 +15,9 @@
 pub(crate) unsafe fn dispatch_external_net_socket(handle: i64, method: &str, args: &[f64]) -> f64 {
     // A string argument (event name, servername) for an ext-net native that
     // reads it as a `*const StringHeader` on entry: an inline SSO value goes
-    // through `js_ffi_arg_ptr`'s scratch header, not a bare mask (#11519).
+    // through `string_arg_ptr`'s scratch header, not a bare mask (#11519).
     fn str_arg(v: f64) -> i64 {
-        perry_runtime::value::js_ffi_arg_ptr(v)
-    }
-    fn unbox_to_i64(v: f64) -> i64 {
-        (v.to_bits() & 0x0000_FFFF_FFFF_FFFF) as i64
+        perry_runtime::value::string_arg_ptr(v) as i64
     }
     fn nanbox_handle(h: i64) -> f64 {
         perry_runtime::value::js_nanbox_handle(h)
@@ -104,7 +101,7 @@ pub(crate) unsafe fn dispatch_external_net_socket(handle: i64, method: &str, arg
         }
         "on" | "addListener" if args.len() >= 2 => {
             let event_ptr = str_arg(args[0]);
-            let cb_ptr = unbox_to_i64(args[1]);
+            let cb_ptr = crate::common::dispatch_http::listener_address(args[1]);
             let _ = crate::common::wrapper_imports::js_ext_net_socket_on(handle, event_ptr, cb_ptr);
             nanbox_handle(handle)
         }
@@ -123,13 +120,13 @@ pub(crate) unsafe fn dispatch_external_net_socket(handle: i64, method: &str, arg
         // the connection event push and the user callback).
         "once" if args.len() >= 2 => {
             let event_ptr = str_arg(args[0]);
-            let cb_ptr = unbox_to_i64(args[1]);
+            let cb_ptr = crate::common::dispatch_http::listener_address(args[1]);
             crate::common::wrapper_imports::js_ext_net_socket_once(handle, event_ptr, cb_ptr);
             nanbox_handle(handle)
         }
         "off" | "removeListener" if args.len() >= 2 => {
             let event_ptr = str_arg(args[0]);
-            let cb_ptr = unbox_to_i64(args[1]);
+            let cb_ptr = crate::common::dispatch_http::listener_address(args[1]);
             crate::common::wrapper_imports::js_ext_net_socket_remove_listener(
                 handle, event_ptr, cb_ptr,
             );

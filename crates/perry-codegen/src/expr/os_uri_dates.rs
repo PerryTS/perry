@@ -12,7 +12,7 @@ use crate::types::{DOUBLE, I1, I32, I64, PTR};
 
 use super::{
     FnCtx, lower_expr, lower_js_args_array, nanbox_pointer_inline, nanbox_string_inline,
-    unbox_to_i64,
+    unbox_cell_or_zero,
 };
 
 /// Field selector codes for `js_date_apply_setter`. Must match the runtime
@@ -222,7 +222,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let idx_d = rooted_values[1].clone();
             let val_d = rooted_values[2].clone();
             let blk = ctx.block();
-            let arr_handle = unbox_to_i64(blk, &arr_box);
+            let arr_handle = unbox_cell_or_zero(blk, &arr_box);
             let result = blk.call(
                 I64,
                 "js_array_with",
@@ -310,7 +310,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         Expr::ArrayToReversed { array } => {
             let arr_box = lower_expr(ctx, array)?;
             let blk = ctx.block();
-            let arr_handle = unbox_to_i64(blk, &arr_box);
+            let arr_handle = unbox_cell_or_zero(blk, &arr_box);
             let result = blk.call(I64, "js_array_to_reversed", &[(I64, &arr_handle)]);
             Ok(nanbox_pointer_inline(blk, &result))
         }
@@ -319,7 +319,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let result = if let Some(c) = comparator {
                 let cmp_box = lower_expr(ctx, c)?;
                 let blk = ctx.block();
-                let arr_handle = unbox_to_i64(blk, &arr_box);
+                let arr_handle = unbox_cell_or_zero(blk, &arr_box);
                 // #2796: validate comparator (function | undefined) before sorting.
                 let cmp_handle =
                     blk.call(I64, "js_validate_array_comparator", &[(DOUBLE, &cmp_box)]);
@@ -330,7 +330,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 )
             } else {
                 let blk = ctx.block();
-                let arr_handle = unbox_to_i64(blk, &arr_box);
+                let arr_handle = unbox_cell_or_zero(blk, &arr_box);
                 blk.call(I64, "js_array_to_sorted_default", &[(I64, &arr_handle)])
             };
             Ok(nanbox_pointer_inline(ctx.block(), &result))
@@ -351,7 +351,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // Lower items to a Vec of f64 expressions
             let (item_vals, args_group) = crate::lower_call::lower_call_args_rooted(ctx, items)?;
 
-            let arr_handle = unbox_to_i64(ctx.block(), &arr_box);
+            let arr_handle = unbox_cell_or_zero(ctx.block(), &arr_box);
             // #10463: entry-block buffer (see `lower_date_setter`).
             let (items_ptr, items_count_str) = lower_js_args_array(ctx, &item_vals);
 
@@ -382,7 +382,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let arr_box = rooted_values[0].clone();
             let idx_d = rooted_values[1].clone();
             let blk = ctx.block();
-            let arr_handle = unbox_to_i64(blk, &arr_box);
+            let arr_handle = unbox_cell_or_zero(blk, &arr_box);
             let rooted_result = blk.call(
                 DOUBLE,
                 "js_array_at",

@@ -1,3 +1,17 @@
+/// The closure address of an untyped listener argument. Any other value is
+/// node's TypeError, never an address.
+#[cfg(feature = "external-net-pump")]
+pub(crate) fn listener_address(value: f64) -> i64 {
+    // SAFETY: a null name selects the default argument name.
+    unsafe {
+        perry_runtime::fs::validate::js_validate_event_listener(
+            value.to_bits() as i64,
+            std::ptr::null(),
+            0,
+        )
+    }
+}
+
 #[cfg(feature = "external-http-client-pump")]
 const PTR_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 

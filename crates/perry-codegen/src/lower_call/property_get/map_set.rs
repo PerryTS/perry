@@ -428,7 +428,7 @@ pub(crate) fn try_lower_collection_foreach(
                 });
                 {
                     let blk = ctx.block();
-                    let p_handle = unbox_to_i64(blk, &p_box);
+                    let p_handle = crate::expr::unbox_pointer_or_null(blk, &p_box);
                     blk.call_void(
                         "js_url_search_params_for_each",
                         &[(I64, &p_handle), (DOUBLE, &cb_box), (DOUBLE, &this_arg)],

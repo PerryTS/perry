@@ -44,8 +44,7 @@ use crate::type_analysis::{is_array_expr, reads_as_string, receiver_class_name};
 use crate::types::{DOUBLE, I32, I64, LlvmType, PTR};
 
 use super::{
-    FnCtx, downgrade_buffer_aliases_in_expr, lower_expr, nanbox_pointer_inline, unbox_str_handle,
-    unbox_to_i64,
+    FnCtx, downgrade_buffer_aliases_in_expr, lower_expr, nanbox_pointer_inline, unbox_to_i64,
 };
 
 // Runtime write-PIC flags that force the miss path. Class-vs-instance kind is
@@ -812,7 +811,10 @@ fn try_lower_process_env_put_value_set(
         let val_double = lower_expr(ctx, value)?;
         // The strip happens BELOW the window, never above it.
         let key_box = g.reread_emitted(ctx, key_slot);
-        let key_handle = unbox_str_handle(ctx.block(), &key_box);
+        // ToString of a property key: a string stays, a Symbol throws.
+        let key_handle = ctx
+            .block()
+            .call(I64, "js_template_string_coerce", &[(DOUBLE, &key_box)]);
         let (_, kept) = super::helpers::store_keeping_value(
             ctx,
             &val_double,

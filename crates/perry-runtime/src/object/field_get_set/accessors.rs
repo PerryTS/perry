@@ -67,21 +67,7 @@ pub(crate) unsafe fn store_object_key_field(
 /// this module (e.g. `js_object_get_field_ic_miss`).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_get_field(obj: *const ObjectHeader, field_index: u32) -> JSValue {
-    let obj = {
-        let b = obj as u64;
-        let t = b >> 48;
-        if t >= 0x7FF8 {
-            if t == 0x7FFC
-                || (b & 0x0000_FFFF_FFFF_FFFF) == 0
-                || (b & 0x0000_FFFF_FFFF_FFFF) < 0x10000
-            {
-                return JSValue::undefined();
-            }
-            (b & 0x0000_FFFF_FFFF_FFFF) as *const ObjectHeader
-        } else {
-            obj
-        }
-    };
+    let obj = crate::value::addr_class::word_payload_addr(obj as u64) as *const ObjectHeader;
     if obj.is_null() || (obj as usize) < 0x10000 {
         return JSValue::undefined();
     }

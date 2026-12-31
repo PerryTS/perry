@@ -1098,11 +1098,9 @@ pub(super) unsafe fn dispatch_handle(
                         );
                         // A hole falls through to the prototype. For a present
                         // field, preserve the caller's name on the same error
-                        // path as a computed key. Rebox legacy bare closures
-                        // before testing callability.
+                        // path as a computed key.
                         if field_val.bits() != crate::value::TAG_HOLE {
-                            let field =
-                                canonicalize_bare_gc_receiver(f64::from_bits(field_val.bits()));
+                            let field = f64::from_bits(field_val.bits());
                             return Some(call_field_this(
                                 field,
                                 object_handle.get_nanbox_f64(),

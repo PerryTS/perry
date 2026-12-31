@@ -32,12 +32,7 @@ const KIND_KEYS: i32 = 1;
 const KIND_ENTRIES: i32 = 2;
 
 fn unbox_buffer_ptr(value: f64) -> *mut BufferHeader {
-    let bits = value.to_bits();
-    let addr = if bits >> 48 >= 0x7FF8 {
-        bits & 0x0000_FFFF_FFFF_FFFF
-    } else {
-        bits
-    };
+    let addr = crate::value::addr_class::word_payload_addr(value.to_bits());
     if addr < 0x1000 {
         return std::ptr::null_mut();
     }

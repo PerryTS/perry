@@ -1176,7 +1176,7 @@ pub(super) fn compile_method(
             continue;
         };
         let source_box = ctx.block().load(DOUBLE, &source_slot);
-        let source_handle = crate::expr::unbox_to_i64(ctx.block(), &source_box);
+        let source_handle = crate::expr::unbox_pointer_or_null(ctx.block(), &source_box);
         let fn_ptr = ctx.block().call(
             PTR,
             "js_closure_resolve_plain_direct_call",

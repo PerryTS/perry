@@ -20,10 +20,8 @@ pub extern "C" fn js_object_define_properties(target: f64, properties: f64) -> f
             throw_object_type_error(b"Object.defineProperties called on non-object");
         }
         let scope = crate::gc::RuntimeHandleScope::new();
-        // Legacy raw object operands are admitted at this public boundary only;
-        // normalize them before any enumeration or descriptor callback.
-        let target = scope.root_nanbox_f64(normalize_descriptor_operand(target));
-        let properties = scope.root_nanbox_f64(normalize_descriptor_operand(properties));
+        let target = scope.root_nanbox_f64(target);
+        let properties = scope.root_nanbox_f64(properties);
         let value = f64::from_bits(properties.get_nanbox_u64());
         if matches!(
             value.to_bits(),

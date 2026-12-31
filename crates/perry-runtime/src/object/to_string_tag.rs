@@ -229,17 +229,7 @@ unsafe fn object_to_string_tag_property(value: f64) -> Option<String> {
 /// `js_object_to_string`'s typed-array brand arm and the public
 /// `%TypedArray%.prototype[@@toStringTag]` accessor getter.
 pub(crate) fn typed_array_to_string_tag_name(value: f64) -> Option<&'static str> {
-    use crate::value::JSValue;
-    let bits = value.to_bits();
-    let jsv = JSValue::from_bits(bits);
-    let raw_addr = if jsv.is_pointer() {
-        (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else if bits > 0x1000 && (bits >> 48) == 0 && crate::buffer::header_is_owned(bits as usize) {
-        // #10694: a raw word must be allocator-owned before the brand read.
-        bits as usize
-    } else {
-        return None;
-    };
+    let raw_addr = crate::value::addr_class::object_ref_addr(value);
     if raw_addr < 0x1000 {
         return None;
     }
@@ -311,14 +301,7 @@ pub unsafe fn object_prototype_to_string(value: f64) -> f64 {
         let str_ptr = crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
         return f64::from_bits(STRING_TAG | (str_ptr as u64 & POINTER_MASK));
     }
-    let raw_addr = if jsv.is_pointer() {
-        (bits & POINTER_MASK) as usize
-    } else if bits > 0x1000 && (bits >> 48) == 0 && crate::buffer::header_is_owned(bits as usize) {
-        // #10694: a raw word must be allocator-owned before the brand read.
-        bits as usize
-    } else {
-        0
-    };
+    let raw_addr = crate::value::addr_class::object_ref_addr(value);
     // Proxy receiver (§20.1.3.6). A Proxy cell has no object storage, so it
     // must be handled before the brand blocks below read `raw_addr`.
     // Spec order: (1) IsArray(O) — recurses through the [[ProxyTarget]] chain

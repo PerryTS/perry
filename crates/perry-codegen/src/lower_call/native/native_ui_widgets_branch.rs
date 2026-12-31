@@ -123,7 +123,7 @@
         ctx.pending_declares
             .push(("js_on_frame_callback".to_string(), I64, vec![I64]));
         let blk = ctx.block();
-        let cb_handle = unbox_to_i64(blk, &cb_box);
+        let cb_handle = unbox_pointer_or_null(blk, &cb_box);
         let id = blk.call(I64, "js_on_frame_callback", &[(I64, &cb_handle)]);
         return Ok(crate::expr::nanbox_inline::nanbox_handle_inline(
             ctx.block(),

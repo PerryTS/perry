@@ -64,7 +64,7 @@ pub(super) unsafe fn read_high_water_mark(opts: f64) -> u64 {
 
 pub(super) unsafe fn read_queuing_strategy_size(strategy: f64) -> i64 {
     let size = perry_runtime::value::js_get_property(strategy, b"size".as_ptr() as i64, 4);
-    closure_from_bits(size.to_bits())
+    present_callback_closure(size, "strategy.size")
 }
 
 /// Readable and writable streams read size first, even for a byte source

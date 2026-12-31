@@ -32,7 +32,7 @@ pub(crate) fn get_field_by_name_object_tail(
         let top16 = bits >> 48;
         if top16 == 0x7FFD || top16 >= 0x7FF8 {
             // NaN-boxed value — extract lower 48 bits as pointer
-            let raw = (bits & 0x0000_FFFF_FFFF_FFFF) as *const ObjectHeader;
+            let raw = crate::value::addr_class::word_payload_addr(bits) as *const ObjectHeader;
             if raw.is_null() || top16 == 0x7FFC {
                 // undefined/null tag or null pointer — return undefined
                 return JSValue::undefined();
@@ -693,9 +693,7 @@ pub(crate) fn get_field_by_name_object_tail(
                     b"errors" => {
                         // AggregateError.errors — return the errors array
                         // NaN-boxed with POINTER_TAG so callers can index
-                        // into it. (The LLVM backend also has a direct
-                        // `js_error_get_errors` fast path in expr.rs but
-                        // this covers dynamic dispatch on caught errors.)
+                        // into it.
                         let errs = crate::error::js_error_get_errors(err_ptr);
                         if errs.is_null() {
                             return JSValue::undefined();

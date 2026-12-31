@@ -25,7 +25,6 @@ crates/perry-runtime/src/value/to_string_primitive.rs | function_method_value | 
 crates/perry-runtime/src/value/truthy.rs | js_is_truthy | 1 | Zero-payload falsy check of the heap word; HANDLE_TAG has its own arm.
 crates/perry-runtime/src/builtins/arithmetic.rs | classify_value_typeof | 1 | Header kind read; HANDLE_TAG and V8 handles are classified by the arms above it.
 crates/perry-runtime/src/builtins/formatting/boxed_primitives.rs | attach_boxed_primitive_prototype | 1 | Boxed-primitive constructor and prototype are heap closures/objects; header writes.
-crates/perry-runtime/src/builtins/formatting/boxed_primitives.rs | boxed_primitive_payload | 1 | Boxed primitives are heap objects; reads their class id and payload field.
 crates/perry-runtime/src/builtins/formatting/util_format.rs | util_format_s_inspects | 1 | Decides inspect-vs-String for heap objects; a handle has its own arm before it.
 crates/perry-runtime/src/builtins/formatting/util_format.rs | object_has_a_user_to_string | 1 | Proves a callable closure (heap) before calling it.
 crates/perry-runtime/src/builtins/console.rs | is_console_instance_value | 1 | Console instances are heap objects; reads their header.
@@ -44,7 +43,7 @@ crates/perry-runtime/src/object/instanceof/dynamic_dispatch.rs | linked_chain_ma
 crates/perry-runtime/src/object/instanceof/shape_ancestry.rs | class_shape_reaches | 4 | Shape ancestry of heap class instances: each test admits the next hop (getPrototypeOf result, CLASS holder word, declared prototype, prototype word), whose GC header the walk reads through try_read_gc_header before any shape record.
 crates/perry-runtime/src/object/instanceof/shape_ancestry.rs | physical_target | 1 | Resolves the physical heap target of a forwarded object.
 crates/perry-runtime/src/object/instanceof/shape_ancestry.rs | unbuilt_holder_hop | 2 | Both tests read the runtime-owned CLASS holder word of a declared parent (heap holder or undefined, never a JS value); a heap word is returned as the ObjectHeader the shape walk reads next.
-crates/perry-runtime/src/object/instanceof/static_dispatch.rs | native_instanceof | 8 | Brand probes on heap receivers (header kind / class id) and the ReadableStream prototype-chain walk over heap objects; handle receivers are dispatched by the handle-band arms.
+crates/perry-runtime/src/object/instanceof/static_dispatch.rs | native_instanceof | 7 | Brand probes on heap receivers (header kind / class id) and the ReadableStream prototype-chain walk over heap objects; handle receivers are dispatched by the handle-band arms.
 crates/perry-runtime/src/symbol/iterator.rs | get_own_symbols_ordinary | 1 | Reads the tracked GC header of a heap object to prove symbol absence from its shape; a handle reaches the generic path.
 crates/perry-runtime/src/symbol/iterator.rs | find_iterator | 3 | Heap-only iterator fast paths (arguments object, builtin iterator, URLSearchParams); handles reach the generic Symbol.iterator path.
 crates/perry-runtime/src/symbol/iterator.rs | js_to_primitive | 1 | Looks up [Symbol.toPrimitive] on a heap object; a handle returns unchanged to OrdinaryToPrimitive, which routes it to its native toString.

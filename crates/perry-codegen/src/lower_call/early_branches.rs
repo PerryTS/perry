@@ -17,7 +17,7 @@ use perry_hir::types::Type as HirType;
 
 use crate::expr::{
     FnCtx, TypedFeedbackContract, TypedFeedbackKind, emit_typed_feedback_register_site,
-    i32_bool_to_nanbox, lower_expr, nanbox_pointer_inline, unbox_to_i64,
+    i32_bool_to_nanbox, lower_expr, nanbox_pointer_inline, unbox_cell_or_zero, unbox_to_i64,
 };
 use crate::nanbox::double_literal;
 use crate::native_value::LoweredValue;
@@ -264,7 +264,7 @@ pub fn try_lower_index_get_call(
             // #11789 sweep: the server is held across the (ignored) arguments.
             let (recv_box, _discarded, group) = super::lower_operands_rooted(ctx, object, args)?;
             let blk = ctx.block();
-            let handle = unbox_to_i64(blk, &recv_box);
+            let handle = unbox_cell_or_zero(blk, &recv_box);
             blk.call_void("js_net_server_close", &[(I64, &handle), (I64, "0")]);
             let undef = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
             let promise_handle = blk.call(I64, "js_promise_resolved", &[(DOUBLE, &undef)]);

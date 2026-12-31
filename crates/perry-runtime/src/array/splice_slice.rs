@@ -709,6 +709,26 @@ fn operand_is_object(value: f64) -> bool {
     crate::value::JSValue::from_bits(value.to_bits()).is_pointer()
 }
 
+/// `slice` of an `ArrayBuffer`, `SharedArrayBuffer`, `Buffer` or `DataView`: the
+/// receiver's own method, or its TypeError. `None` for any other receiver.
+#[cold]
+#[inline(never)]
+fn byte_cell_slice(addr: usize, start: i32, end: i32) -> Option<*mut ArrayHeader> {
+    if !crate::buffer::is_registered_buffer(addr) {
+        return None;
+    }
+    let end = if end == i32::MAX {
+        f64::from_bits(crate::value::TAG_UNDEFINED)
+    } else {
+        f64::from(end)
+    };
+    let args = [f64::from(start), end];
+    // SAFETY: `addr` is a live byte cell and `args` holds two values.
+    let result =
+        unsafe { crate::object::dispatch_buffer_method(addr, "slice", args.as_ptr(), args.len()) };
+    Some(crate::array::dispatch_result_as_array(result))
+}
+
 /// Slice an array, returning a new array with elements from start to end (exclusive).
 /// Handles negative indices (from end of array).
 /// If end is i32::MAX, slices to end of array.
@@ -718,6 +738,11 @@ pub extern "C" fn js_array_slice(
     start: i32,
     end: i32,
 ) -> *mut ArrayHeader {
+    if let Some(addr) = super::header::non_array_receiver_addr(arr)
+        && let Some(result) = byte_cell_slice(addr, start, end)
+    {
+        return result;
+    }
     let arr = normalize_array_receiver(arr);
     if arr.is_null() {
         return js_array_alloc(0);

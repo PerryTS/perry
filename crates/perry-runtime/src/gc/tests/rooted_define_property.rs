@@ -810,13 +810,13 @@ fn descriptor_snapshot_collection_raw_and_tagged_operands_move_during_decode() {
 }
 
 #[test]
-fn descriptor_snapshot_typed_array_legacy_receivers_keep_bags_through_moving_keys() {
+fn descriptor_snapshot_typed_array_receiver_keeps_its_bag_through_a_moving_key() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_handle_scanner();
     register_descriptor_cache_scanners();
     unsafe {
-        for representation in 0..3 {
+        {
             let scope = RuntimeHandleScope::new();
             let receiver = scope
                 .root_raw_mut_ptr(crate::typedarray::js_typed_array_new_empty(1, 1)
@@ -839,11 +839,12 @@ fn descriptor_snapshot_typed_array_legacy_receivers_keep_bags_through_moving_key
             );
             let address =
                 receiver.get_raw_mut_ptr::<crate::typedarray::TypedArrayHeader>() as usize;
-            let input = match representation {
-                0 => crate::value::js_nanbox_pointer(address as i64),
-                1 => f64::from_bits(address as u64),
-                _ => address as f64,
-            };
+            for number in [f64::from_bits(address as u64), address as f64] {
+                assert!(!crate::object::object_ops::definition_target_is_object(
+                    number
+                ));
+            }
+            let input = crate::value::js_nanbox_pointer(address as i64);
             assert!(crate::object::object_ops::definition_target_is_object(
                 input
             ));

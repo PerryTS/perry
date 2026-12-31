@@ -1781,10 +1781,10 @@ pub extern "C" fn js_error_get_cause(error: *mut ErrorHeader) -> f64 {
 
 /// Get the errors array of an AggregateError (raw ArrayHeader pointer).
 ///
-/// Codegen lowers EVERY `obj.errors` property read (regardless of `obj`'s
-/// static type — frequently `any`) to this accessor and then unconditionally
-/// re-applies `POINTER_TAG` to the result. That is only sound when `obj` is a
-/// genuine native error: the `errors` field lives at a fixed byte offset in
+/// `error` must come from a value whose tag names an object; compiled code
+/// reads `obj.errors` as an ordinary property. A caller that re-applies
+/// `POINTER_TAG` to the result is only sound when `obj` is a genuine native
+/// error: the `errors` field lives at a fixed byte offset in
 /// `ErrorHeader`, so applying it to a *regular* user object reads an unrelated
 /// property slot. Observed in the wild: a plain object whose `+48` slot held
 /// NaN-boxed `undefined`
