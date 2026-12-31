@@ -754,7 +754,7 @@ fn elf_chains_are_records_keyed_by_the_return_address() {
                             .ok()
                             .and_then(|s| s.section_index())
                             .and_then(|home| file.section_by_index(home).ok());
-                        r.flags() == object::RelocationFlags::Elf { r_type: 0 }
+                        r.flags() == object::RelocationFlags::Elf { r_type: object::elf::RelocationType(0) }
                             && records.is_some_and(|s| s.name() == Ok("perry_inl"))
                     })
                 })
