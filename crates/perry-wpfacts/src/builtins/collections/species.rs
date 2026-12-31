@@ -77,7 +77,13 @@ pub(super) fn regexp_species_constructor(m: &mut Model, t: Tok, call: CallId) {
             own_to: None,
         },
     );
-    m.cons(sp, Cons::NewProgram { call: mc });
+    m.cons(
+        sp,
+        Cons::NewProgram {
+            call: mc,
+            own: None,
+        },
+    );
     let r = m.reason("regexp a program species constructor made for a RegExp builtin");
     m.cons(
         made,
@@ -139,7 +145,13 @@ pub(super) fn promise_species(m: &mut Model, t: Tok, call: CallId, executor: Tok
             own_to: None,
         },
     );
-    m.cons(sp, Cons::NewProgram { call: mc });
+    m.cons(
+        sp,
+        Cons::NewProgram {
+            call: mc,
+            own: None,
+        },
+    );
     sp
 }
 
@@ -281,7 +293,13 @@ pub(super) fn then_finally(
             own_to: None,
         },
     );
-    m.cons(sp, Cons::NewProgram { call: mc });
+    m.cons(
+        sp,
+        Cons::NewProgram {
+            call: mc,
+            own: None,
+        },
+    );
     m.edge(made, cres);
     let (vt, _, vret) = synthetic_fn(m, "<finally valueThunk>", vec![]);
     m.edge(v, vret);
@@ -323,8 +341,9 @@ pub(super) fn then_finally(
     );
 }
 /// The result `made` of a call `mc` a builtin makes its array `out` with:
-/// `mc` constructs the program constructors in `ctor` (`Cons::NewProgram`;
-/// `%Array%` is `out` itself), and the builtin defines `out`'s elements on
+/// `mc` constructs the constructors in `ctor` (`Cons::NewProgram`;
+/// `%Array%` is `out` itself, every other value is constructed as `new`
+/// constructs it: rule R-SPECIES-REALM), and the builtin defines `out`'s elements on
 /// what it makes and sets its `length` (ECMA-262 23.1.2.1, 23.1.3.21: the
 /// elements by CreateDataPropertyOrThrow, the length by Set). `made` flows
 /// into the builtin's result `ret`.
@@ -337,7 +356,13 @@ pub(crate) fn construct_into(
     ret: NodeId,
 ) {
     if let Some(mc) = mc {
-        m.cons(ctor, Cons::NewProgram { call: mc });
+        m.cons(
+            ctor,
+            Cons::NewProgram {
+                call: mc,
+                own: Some(BuiltinNs::Array),
+            },
+        );
     }
     let site = m.anon_post_site("elements of an array a program constructor made");
     let elems = m.field_any(out);
@@ -460,6 +485,12 @@ pub(in crate::builtins) fn species_from(
     call: CallId,
     args: Option<Vec<NodeId>>,
 ) {
+    // ArraySpeciesCreate steps 1-2 (10.4.2.3): a receiver that is no Array
+    // (an `arguments` object, a plain object) gives ArrayCreate; its
+    // `constructor` is never read.
+    if m.no_array(t) {
+        return;
+    }
     let tm = m.tmpl_of(out).expect("site template");
     let cn = match m.species_ctor.get(&t) {
         Some(&n) => n,

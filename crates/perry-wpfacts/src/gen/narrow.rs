@@ -2248,6 +2248,11 @@ pub(crate) struct Ctl {
     /// `PERRY_FACTS_SABOTAGE=g1true`: a failed `x.f === true` read as a
     /// falsy `x.f`.
     g1_falsy: bool,
+    /// Rule R-LIT-EQ on (`lit_eq_on`).
+    lit_eq: bool,
+    /// `PERRY_FACTS_SABOTAGE=liteq`: rule R-LIT-EQ narrows by the outcome
+    /// "not equal" too.
+    lit_eq_sabotage: bool,
 }
 
 impl Ctl {
@@ -2256,6 +2261,8 @@ impl Ctl {
             arg_writes: true,
             join_sabotage: false,
             g1_falsy: false,
+            lit_eq: lit_eq_on(),
+            lit_eq_sabotage: false,
         }
     }
 }
@@ -2286,6 +2293,16 @@ fn join_sides(l: Vec<Implied>, r: Vec<Implied>, out: &mut Vec<Implied>) {
         }
         done.push(*id);
         let (a, b) = (of(&l, *id), of(&r, *id));
+        // Rule R-LIT-EQ: `x === "a" || x === "b"` is one of the two.
+        if let ([Presence::StrIn(p)], [Presence::StrIn(q)]) = (a.as_slice(), b.as_slice()) {
+            let mut all = p.as_ref().clone();
+            all.extend(q.iter().filter(|s| !p.contains(s)).cloned());
+            out.push(Implied::Present(
+                *id,
+                Presence::StrIn(std::rc::Rc::new(all)),
+            ));
+            continue;
+        }
         if !b.is_empty() {
             out.push(Implied::Present(
                 *id,
@@ -2319,6 +2336,9 @@ pub(crate) enum Presence {
     /// Rule T6 (`Cons::TypeIs`): only the primitives of the mask, the one
     /// type whose `typeof` the guard compared with.
     TypeIs(u16),
+    /// Rule R-LIT-EQ (`Cons::StrEqual`): one of these String literals, the
+    /// ones the guard compared the local with by `===`.
+    StrIn(std::rc::Rc<Vec<String>>),
     /// Rule TYPEOF-OBJECT (`Cons::TypeofObject`, `Cons::TypeIs`): the
     /// objects without [[Call]] ("object") or with it ("function", rule
     /// TYPEOF-CALL), and of the primitives only those of the mask: `null`
@@ -2363,6 +2383,22 @@ pub(crate) enum Presence {
     /// Rule AND-JOIN (`join_sides`): a value that passes every filter of
     /// the first list or every filter of the second.
     Either(std::rc::Rc<(Vec<Presence>, Vec<Presence>)>),
+}
+
+/// `PERRY_FACTS_LIT_EQ=0`: rule R-LIT-EQ off.
+fn lit_eq_on() -> bool {
+    crate::provenance::env("PERRY_FACTS_LIT_EQ").as_deref() != Some("0")
+}
+
+/// Rule R-LIT-EQ: a compare of a local with a String literal (either
+/// order): the local's read and the literal.
+fn lit_eq_test<'e>(a: &'e Expr, b: &'e Expr) -> Option<(&'e Expr, &'e String)> {
+    match (a, b) {
+        (x @ Expr::LocalGet(_), Expr::String(s)) | (Expr::String(s), x @ Expr::LocalGet(_)) => {
+            Some((x, s))
+        }
+        _ => None,
+    }
 }
 
 /// `PERRY_FACTS_IDX_MEMBER=0`: rule R-IDX-MEMBER off.

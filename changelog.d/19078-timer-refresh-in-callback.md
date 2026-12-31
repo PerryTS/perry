@@ -1,0 +1,1 @@
+`t.refresh()` arms a `setTimeout` timer again after it fired, as in Node: in its own callback, in a microtask of it, or in any later turn, until the program clears it. It did nothing there. The `Timeout` keeps the callback and its arguments for that, so they live as long as the program holds it.

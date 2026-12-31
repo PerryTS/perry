@@ -64,6 +64,7 @@ fn shape_with(headers: Vec<(String, String)>) -> ResponseShape {
         body: Vec::new(),
         auto_content_length: false,
         removed: RemovedHeaders::default(),
+        should_keep_alive: None,
         first: FirstChunk::Other,
     }
 }

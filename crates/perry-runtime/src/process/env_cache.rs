@@ -31,6 +31,11 @@ pub fn note_write() {
     ENV_GENERATION.fetch_add(1, Ordering::Release);
 }
 
+/// Another number after each [`note_write`].
+pub fn generation() -> u64 {
+    ENV_GENERATION.load(Ordering::Acquire)
+}
+
 /// A library was loaded that can call `setenv` itself.
 pub(crate) fn note_foreign_code() {
     FOREIGN_CODE.store(true, Ordering::Release);

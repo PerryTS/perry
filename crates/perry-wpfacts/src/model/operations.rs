@@ -795,20 +795,26 @@ impl Model {
     /// it feeds, so a joining caller's values never reach the source every
     /// other reader of that value shares.
     pub(crate) fn own_call_operands(&mut self, mut cs: CallSite) -> CallSite {
-        let own = |m: &mut Self, n: &mut NodeId| {
-            if m.nodes[*n as usize].const_src() {
-                let r = m.node_l("call-operand");
-                m.edge(*n, r);
-                *n = r;
-            }
-        };
         if let crate::model::ThisArg::Node(n) = &mut cs.this {
-            own(self, n);
+            *n = self.own_operand(*n);
         }
         for n in cs.args.iter_mut().chain(cs.spread.iter_mut()) {
-            own(self, n);
+            *n = self.own_operand(*n);
         }
         cs
+    }
+
+    /// R-CONST-SRC: `n`, or, when it is a constant source node, a node that
+    /// it feeds. A maker whose `target` (`Model::solver_call_keyed`: the node
+    /// its callee constraint sits on) comes from its caller takes this first:
+    /// a later maker of the key joins by an edge into the target.
+    pub(crate) fn own_operand(&mut self, n: NodeId) -> NodeId {
+        if !self.nodes[n as usize].const_src() {
+            return n;
+        }
+        let r = self.node_l("call-operand");
+        self.edge(n, r);
+        r
     }
 
     /// A key as one whitespace-free relation token.

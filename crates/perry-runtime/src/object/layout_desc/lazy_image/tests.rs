@@ -43,7 +43,7 @@ const fn row(index: u32, kind: ShapeObjectKind, proto: *const PerryProtoFamily) 
         _tail_pad: [0; crate::object::layout_desc::LAYOUT_DESC_TAIL_PAD],
     }
 }
-static mut FACTS: [PerryLayoutDesc; 3] = [
+static mut ROW_FACTS: [PerryLayoutDesc; 3] = [
     row(0, ShapeObjectKind::Ordinary, LAYOUT_PROTO_OBJECT),
     row(1, ShapeObjectKind::Ordinary, LAYOUT_PROTO_NULL),
     row(
@@ -58,7 +58,7 @@ fn lazy_row_publishes_once_per_agent_without_a_descriptor_scan() {
     let run = || {
         std::thread::spawn(|| unsafe {
             crate::object::class_image::enter_current_thread_image();
-            let facts = std::ptr::addr_of!(FACTS).cast::<PerryLayoutDesc>();
+            let facts = std::ptr::addr_of!(ROW_FACTS).cast::<PerryLayoutDesc>();
             let program = Box::leak(Box::new(PerryProgramTableV1 {
                 lazy_first: FIRST,
                 lazy_count: 3,

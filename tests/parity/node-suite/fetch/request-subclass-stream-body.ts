@@ -13,6 +13,7 @@ async function main() {
     body: new ReadableStream({
       start(c: any) { c.enqueue(new TextEncoder().encode("STREAMED")); c.close(); },
     }),
+    duplex: "half",
   });
   const fn = (r2 as any)["text"];
   console.log("computed stream text:", await fn.call(r2));

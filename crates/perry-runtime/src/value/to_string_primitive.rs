@@ -768,6 +768,23 @@ unsafe fn call_method_for_primitive(
     let method = key_handle.with_const_ptr::<crate::string::StringHeader, _>(|key_ptr| {
         crate::object::js_object_get_field_by_name(obj_ptr, key_ptr)
     });
+    // A Proxy with a callable target is a method; its apply trap runs.
+    let method_value = f64::from_bits(method.bits());
+    if crate::proxy_hooks::proxy_is_proxy(method_value) == 1 {
+        if !crate::proxy_hooks::proxy_wraps_callable(method_value) {
+            return MethodOutcome::NonPrimitive;
+        }
+        let ret = crate::proxy_hooks::call_proxy_value_with_this(
+            method_value,
+            value_handle.get_nanbox_f64(),
+            &[],
+        );
+        return if is_primitive_value(ret) {
+            MethodOutcome::Primitive(ret)
+        } else {
+            MethodOutcome::NonPrimitive
+        };
+    }
     // Must be a callable closure value (POINTER_TAG + CLOSURE_MAGIC).
     let method_bits = method.bits();
     if (method_bits & 0xFFFF_0000_0000_0000) != POINTER_TAG {

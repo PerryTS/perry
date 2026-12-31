@@ -1398,13 +1398,15 @@ mod callable_probe_tests {
         JsFunctionInfo::of(test_body as crate::codegen_abi::JsBody0<ClosureHeader>)
             .with_flags(crate::closure::FN_ARROW);
 
-    static METHOD_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    thread_local! {
+        static METHOD_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
 
     extern "C" fn method_body(
         _closure: *const ClosureHeader,
         _this: crate::closure::JsThis,
     ) -> f64 {
-        METHOD_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        METHOD_CALLS.set(METHOD_CALLS.get() + 1);
         0.0
     }
 
@@ -1426,7 +1428,7 @@ mod callable_probe_tests {
             .root_nanbox_f64(pointer_value(
                 crate::closure::js_closure_alloc(&ORDINARY_INFO, 0) as usize,
             ));
-        METHOD_CALLS.store(0, std::sync::atomic::Ordering::Relaxed);
+        METHOD_CALLS.set(0);
         let result = crate::exception::catch_js_throw(|| unsafe {
             js_new_function_construct_with_new_target(
                 method.get_nanbox_f64(),
@@ -1436,7 +1438,7 @@ mod callable_probe_tests {
             )
         });
         assert!(result.is_err(), "a method has no [[Construct]] slot");
-        assert_eq!(METHOD_CALLS.load(std::sync::atomic::Ordering::Relaxed), 0);
+        assert_eq!(METHOD_CALLS.get(), 0);
     }
 
     fn pointer_value(ptr: usize) -> f64 {

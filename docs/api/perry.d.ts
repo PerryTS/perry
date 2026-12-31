@@ -4227,7 +4227,7 @@ declare module "tls" {
   /** stdlib */
   export const rootCertificates: any;
   /** stdlib */
-  export function SecureContext(options: any): any;
+  export function SecureContext(secureProtocol: any, secureOptions: any, minVersion: any, maxVersion: any): any;
   /** stdlib */
   export function Server(options: any, secureConnectionListener: any): any;
   /** stdlib */

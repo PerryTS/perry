@@ -33,6 +33,7 @@ impl<'a> Gen<'a> {
             [s] => self.spread_pos_of.get(s).copied(),
             _ => None,
         };
+        let own_to = self.forin_self_own_to(id, &args, &spread);
         self.m.calls.push(CallSite {
             arg_list: if spread.is_empty() {
                 crate::model::ArgList::Complete
@@ -53,7 +54,7 @@ impl<'a> Gen<'a> {
             site: id,
             region: self.region(),
             fwd_of: None,
-            own_to: None,
+            own_to,
         });
         self.m
             .call_place

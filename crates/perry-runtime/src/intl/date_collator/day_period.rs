@@ -16,6 +16,8 @@ pub(super) fn effective<'a>(
 
 #[cfg(feature = "intl-datetime")]
 pub(super) use data::flexible_parts;
+#[cfg(feature = "intl-datetime")]
+pub(crate) use data::name;
 
 #[cfg(not(feature = "intl-datetime"))]
 pub(super) fn flexible_parts(
@@ -63,7 +65,11 @@ mod data {
 
     /// Noon at 12:00:00 where the rule set has it, else the hour's period;
     /// midnight is never written. Without a rule set or a name, am/pm.
-    fn name(locale: &str, option: &str, (hour, minute, second): (u32, u32, u32)) -> Option<String> {
+    pub(crate) fn name(
+        locale: &str,
+        option: &str,
+        (hour, minute, second): (u32, u32, u32),
+    ) -> Option<String> {
         let width = match option {
             "long" => "wide",
             "narrow" => "narrow",

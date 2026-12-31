@@ -522,8 +522,8 @@ fn exit_uncaught(value: f64) -> ! {
 /// rethrown, or reaches the uncaught path is visible at its origin. Parsed by
 /// value and read once; with the knob off a throw pays one cached load.
 fn trace_throw_enabled() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *crate::once_init::get_or_init(&ON, || {
+    static TRACE_THROW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *crate::once_init::get_or_init(&TRACE_THROW, || {
         matches!(
             std::env::var("PERRY_TRACE_THROW").ok().as_deref(),
             Some("1") | Some("on") | Some("true")

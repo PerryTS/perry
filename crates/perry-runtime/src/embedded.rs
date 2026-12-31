@@ -336,15 +336,27 @@ pub(crate) fn metadata(path: &str) -> Option<EmbeddedMetadata> {
 /// `name` and `parent_path` retain the pieces needed to build `fs.Dirent`.
 pub(crate) fn read_dir(path: &str, recursive: bool) -> Option<Vec<EmbeddedDirEntry>> {
     let (directory_key, display_path) = perry_virtual_key(path)?;
-    let prefix = if directory_key.is_empty() {
+    let reg = registry().lock().unwrap_or_else(|e| e.into_inner());
+    let files = reg.iter().map(|asset| asset.name.as_ref());
+    entries_under(files, &directory_key, &display_path, recursive)
+}
+
+/// The children of `directory` that the paths `files` imply, or `None` where no
+/// file is below it. `display_path` is how the caller spelled the directory.
+pub(crate) fn entries_under<'a>(
+    files: impl Iterator<Item = &'a str>,
+    directory: &str,
+    display_path: &str,
+    recursive: bool,
+) -> Option<Vec<EmbeddedDirEntry>> {
+    let prefix = if directory.is_empty() {
         String::new()
     } else {
-        format!("{directory_key}/")
+        format!("{directory}/")
     };
-    let reg = registry().lock().unwrap_or_else(|e| e.into_inner());
     let mut paths = BTreeMap::<String, bool>::new();
-    for asset in reg.iter() {
-        let Some(remainder) = asset.name.strip_prefix(&prefix) else {
+    for file in files {
+        let Some(remainder) = file.strip_prefix(&prefix) else {
             continue;
         };
         if remainder.is_empty() {
@@ -375,7 +387,7 @@ pub(crate) fn read_dir(path: &str, recursive: bool) -> Option<Vec<EmbeddedDirEnt
                     .rsplit_once('/')
                     .unwrap_or(("", relative_path.as_str()));
                 let parent_path = if parent_relative.is_empty() {
-                    display_path.clone()
+                    display_path.to_string()
                 } else {
                     format!("{display_path}/{parent_relative}")
                 };

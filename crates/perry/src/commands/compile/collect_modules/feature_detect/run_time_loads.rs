@@ -37,7 +37,7 @@ fn loader(expr: &Expr) -> bool {
 
 /// Whether the lowered module still holds such a loader. A CommonJS wrapper
 /// that needed none has dropped its own.
-pub(super) fn has_loader(module: &Module) -> bool {
+pub(crate) fn has_loader(module: &Module) -> bool {
     module_any_expr(module, &mut loader)
 }
 

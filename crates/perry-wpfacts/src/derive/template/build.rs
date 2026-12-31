@@ -196,11 +196,18 @@ pub(in crate::derive) fn template_facts(
     let late: Vec<Atom> = if prefix_stable { late_cand } else { Vec::new() };
     let deleted: Vec<Atom> = if prefix_stable { deleted } else { Vec::new() };
     keys.extend(late.iter().copied());
-    // Fields written later (non-birth) are reported too.
+    // Fields written later (non-birth) are reported too. Of a template
+    // unknown code may write, only those the program writes at the end of the
+    // solve (`program_writes`): whether a read alone made the field depends
+    // on the worklist order.
+    let unlisted = escape.is_some() && !m.escrows_sabotage;
     for t in &ts {
         if let Some(fk) = m.field_keys.get(t) {
             for &a in fk {
-                if !m.is_internal_atom(a) && !keys.contains(&a) {
+                if !m.is_internal_atom(a)
+                    && !keys.contains(&a)
+                    && (!unlisted || program_writes(m, tm, &ts, a))
+                {
                     keys.push(a);
                 }
             }
@@ -312,7 +319,13 @@ pub(in crate::derive) fn template_facts(
         if birth && !added {
             hole_before = true;
         }
-        let w = m.writers.get(&(tm, a)).cloned().unwrap_or_default();
+        let mut w = m.writers.get(&(tm, a)).cloned().unwrap_or_default();
+        if escape.is_some() {
+            // The same sites `program_writes` takes: which others met the
+            // object itself depends on the worklist order.
+            w.ctor.retain(|&s| known_receivers(m, s));
+            w.post.retain(|&s| known_receivers(m, s));
+        }
         // R9BIRTH1 rule A: a computed-key store after birth writes key `a`
         // only when its key may be `a` (ToPropertyKey of a value of the
         // key's shape, ECMA-262 13.15.2 / 10.1.9.2: OrdinarySet creates or
@@ -322,6 +335,7 @@ pub(in crate::derive) fn template_facts(
             .post
             .iter()
             .filter(|&&(w, k)| m.any_store_may_name(tm, w, k, a))
+            .filter(|&&(w, _)| escape.is_none() || known_receivers(m, w))
             .count();
         let readonly = escape.is_none()
             && hard.is_none()
@@ -681,6 +695,31 @@ pub(in crate::derive) fn accessor_exit(m: &Model, tm: TmplId, t: Tok) -> Option<
                 .get(&(tm, a))
                 .is_some_and(|w| !w.ctor.is_empty() || !w.post.is_empty())
     })
+}
+
+/// No receiver of store site `s` is ⊤: each object it met is one of its
+/// receivers at the end of the solve. An escaped object beside ⊤ is that ⊤
+/// (R-ESCLATE, `Model::prune_late_escaped`), so a store through a set that
+/// holds both meets the object itself only when it arrives before ⊤ does.
+/// ⊤ reaches the store in every order.
+fn known_receivers(m: &Model, s: SiteId) -> bool {
+    !m.top_sites.contains(&s) || m.escrow_top_sabotage
+}
+
+/// Does the program write key `a` of the escaped template `tm` (tokens `ts`)
+/// in the final solution: a store or a definition of a value at a site with
+/// `known_receivers`, or an accessor installed on the object under a key
+/// nothing stores or installs through ⊤ (`Model::top_stored`)?
+fn program_writes(m: &Model, tm: TmplId, ts: &[Tok], a: Atom) -> bool {
+    m.writers.get(&(tm, a)).is_some_and(|w| {
+        w.ctor
+            .iter()
+            .chain(w.post.iter())
+            .any(|&s| known_receivers(m, s))
+    }) || (!m.top_stored.contains(&Some(a)) || m.escrow_top_sabotage)
+        && ts
+            .iter()
+            .any(|t| m.accessor_keys.get(t).is_some_and(|ks| ks.contains(&a)))
 }
 
 fn field_bodies(m: &Model, ts: &[Tok], a: Atom) -> Vec<crate::bindings::BodyRef> {

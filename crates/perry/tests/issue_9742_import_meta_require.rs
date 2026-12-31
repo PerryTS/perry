@@ -119,6 +119,23 @@ fn missing_and_runtime_paths_report_synchronous_require_errors() {
     );
 }
 
+/// No other loader is in the program, so this load alone links the builtin.
+#[test]
+fn a_builtin_named_at_run_time_has_its_functions() {
+    assert_eq!(
+        compile_and_run(
+            r#"
+        const load = (name) => import.meta.require(name);
+        const names = ["path", "zlib"];
+        const zlib = load(names[process.argv.length > 99 ? 0 : 1]);
+        console.log(zlib.gzipSync("text").length > 0);
+    "#,
+            false
+        ),
+        "true\n"
+    );
+}
+
 #[test]
 fn whitespace_and_comments_do_not_turn_member_calls_into_eager_imports() {
     assert_eq!(

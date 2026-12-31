@@ -66,3 +66,23 @@ fn a_changed_payload_length_or_a_missing_unit_restarts_or_declines() {
         assert_eq!(js_string_utf16_unit_at_cursor(s_ptr, -1, &mut cursor), -1);
     });
 }
+
+/// Runs of ASCII between longer sequences: the short step and the walk leave
+/// the cursor at the same place, at the ends of a run too.
+#[test]
+fn ascii_runs_between_longer_sequences_read_every_unit() {
+    let text = "ab中cd😀ef é\u{7f}\u{80}gh";
+    let expected: Vec<i32> = text.encode_utf16().map(i32::from).collect();
+    let all: Vec<usize> = (0..expected.len()).collect();
+    assert_eq!(units_through_cursor(text, &all), expected);
+    // Every pair of reads: a step, a repeat, a skip and a step back.
+    for a in 0..expected.len() {
+        for b in 0..expected.len() {
+            let want = [expected[a], expected[b]];
+            assert_eq!(units_through_cursor(text, &[a, b]), want, "{a} {b}");
+        }
+    }
+    // One past the end is no unit, after an ASCII unit as well.
+    let end = expected.len();
+    assert_eq!(units_through_cursor(text, &[end - 1, end]), [104, -1]);
+}

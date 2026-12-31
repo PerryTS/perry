@@ -111,14 +111,27 @@ pub(crate) fn span(value: f64, writable: bool) -> Result<Span, NotBytes> {
     if super::header::byte_cell_type(addr).is_none() {
         return Err(NotBytes::Foreign);
     }
+    admitted_span(addr, writable)
+}
+
+/// [`span`] of a cell the caller has admitted.
+#[inline]
+pub(crate) fn span_of_cell(
+    cell: &crate::byte_cell_support::TypedArrayCell,
+) -> Result<Span, NotBytes> {
+    admitted_span(cell.addr(), false)
+}
+
+#[inline]
+fn admitted_span(addr: usize, writable: bool) -> Result<Span, NotBytes> {
     let owner = unsafe { super::store::owner(addr) };
     #[cfg(test)]
     let skip_owner_check = b4_sabotage("owner_check");
     #[cfg(not(test))]
     let skip_owner_check = false;
-    if !skip_owner_check
-        && (super::is_detached_buffer(owner) || unsafe { super::store::out_of_bounds(addr) })
-    {
+    // The owner of an admitted cell is alive: its header is read as it is.
+    let detached = unsafe { (*super::store::header(owner))._reserved & super::DETACHED != 0 };
+    if !skip_owner_check && (detached || unsafe { super::store::out_of_bounds(addr) }) {
         return Err(NotBytes::Detached);
     }
     let len = unsafe { super::store::length(addr) * super::store::element_size(addr) };

@@ -475,12 +475,14 @@ pub(super) const SHORT_FAMILY_KEYS: usize = 8;
 /// a first guess for [`family_own_key`], which compares the key there.
 #[inline(always)]
 pub(super) fn leading_position(bytes: &[u8]) -> Option<u32> {
-    match bytes {
-        b"_events" => Some(0),
-        b"_eventsCount" => Some(1),
-        b"_maxListeners" => Some(2),
-        _ => None,
-    }
+    use perry_abi::emitter_init as order;
+    let position = match bytes {
+        b"_events" => order::EVENTS,
+        b"_eventsCount" => order::EVENTS_COUNT,
+        b"_maxListeners" => order::MAX_LISTENERS,
+        _ => return None,
+    };
+    Some(position as u32)
 }
 
 /// A store of a present key of family object `obj`: a plain writable data

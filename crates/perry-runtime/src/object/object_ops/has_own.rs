@@ -821,6 +821,19 @@ pub extern "C" fn js_object_property_is_enumerable(obj_value: f64, key_value: f6
             return f64::from_bits(if enumerable { TAG_TRUE } else { TAG_FALSE });
         }
 
+        // A native handle: its payload is an id, its own properties are the
+        // entries of its bag.
+        if obj_jv.is_handle() {
+            use super::super::handle_expando::{handle_expando_attrs, handle_expando_has};
+            let handle = obj_jv.as_handle() as i64;
+            let enumerable = super::super::has_own_helpers::str_from_string_header(key_str)
+                .is_some_and(|name| {
+                    handle_expando_has(handle, name)
+                        && handle_expando_attrs(handle, name).enumerable()
+                });
+            return f64::from_bits(if enumerable { TAG_TRUE } else { TAG_FALSE });
+        }
+
         // Date / RegExp / Error exotic instances: expando/accessor own props
         // report their side-table enumerability (default true for plain
         // expando writes); builtin own slots are non-enumerable.

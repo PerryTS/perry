@@ -1,0 +1,2 @@
+- The npm originals of `bcrypt`, `argon2` and `better-sqlite3` work without `node_modules`: `fs.readdirSync` and `fs.existsSync` find the addons of `perry.nativeAddons` that the program ships.
+- `require` follows a pattern such as `"./sub/*"` in the `exports` of a package.

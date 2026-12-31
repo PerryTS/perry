@@ -45,7 +45,8 @@ pub use handle::*;
 ))]
 pub(crate) unsafe fn string_from_header(ptr: *const StringHeader) -> Option<String> {
     map_string_header_bytes(ptr, |bytes| {
-        std::str::from_utf8(bytes).ok().map(str::to_owned)
+        // SAFETY: `map_string_header_bytes` read these bytes behind `ptr`.
+        unsafe { perry_runtime::string::utf8_payload(ptr, bytes) }.map(str::to_owned)
     })
     .flatten()
 }

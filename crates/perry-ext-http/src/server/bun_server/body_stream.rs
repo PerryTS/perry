@@ -111,6 +111,7 @@ pub(super) fn start(
         body: Vec::new(),
         auto_content_length: false,
         removed: state.removed,
+        should_keep_alive: None,
         first: FirstChunk::Other,
     };
     state.headers_sent = true;

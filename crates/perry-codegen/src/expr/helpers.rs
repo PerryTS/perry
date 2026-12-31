@@ -646,3 +646,6 @@ pub(crate) fn lend_str_handle(blk: &mut LlBlock, boxed: &str) -> String {
 #[cfg(test)]
 #[path = "callable_by_tag_tests.rs"]
 mod callable_by_tag_tests;
+#[cfg(test)]
+#[path = "decode_subarray_tests.rs"]
+mod decode_subarray_tests;

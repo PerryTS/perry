@@ -134,6 +134,11 @@ pub(crate) fn lower_imported_call(
     namespace: Option<&Expr>,
     args: &[Expr],
 ) -> Result<String> {
+    if let Some(native) = native_function(ctx, callee, args)
+        && let Some(result) = super::extern_func::try_lower_extern_func_call(ctx, &native, args)?
+    {
+        return Ok(result);
+    }
     let mut receiver_group = crate::rooting::open_rooted_group(1);
     let receiver = match (callee.receiver, namespace) {
         (Some(used), Some(namespace)) => Some((used, receiver_group.lower(ctx, namespace, true)?)),
@@ -146,6 +151,18 @@ pub(crate) fn lower_imported_call(
     };
     receiver_group.release(ctx);
     Ok(result)
+}
+
+/// The function of a native file that `callee` only converts arguments for,
+/// when `args` are as many as it takes: the call converts them itself. Any
+/// other call goes through the callee, which fills up or drops.
+fn native_function(ctx: &FnCtx<'_>, callee: &ImportedCallee, args: &[Expr]) -> Option<Expr> {
+    if callee.is_var || callee.receiver.is_some() {
+        return None;
+    }
+    let symbol = ctx.ffi_aliases.get(&callee.symbol)?;
+    let (params, _) = ctx.ffi_signatures.get(symbol)?;
+    (params.len() == args.len()).then(|| namespace_local(symbol))
 }
 
 /// The bits a callee gets as `this`, read below every collection point.
@@ -223,9 +240,12 @@ fn call_declared_export(
     let has_rest = ctx.imported_func_has_rest.contains(key);
     let only_arguments = ctx.imported_func_synthetic_arguments.contains(key);
     let rest_and_arguments = ctx.imported_func_rest_and_arguments.contains(key);
-    let counted = matches!(receiver, Some((ExportReceiver::BoundCounted, _)));
+    let argument_slot = match receiver {
+        Some((ExportReceiver::BoundCounted(slot), _)) => Some(slot),
+        _ => None,
+    };
 
-    let (values, arg_group) = if has_rest && !counted {
+    let (values, arg_group) = if has_rest && argument_slot.is_none() {
         let (fixed_count, mut bundles) =
             super::rest_param_bundles(declared_count, rest_and_arguments);
         if only_arguments {
@@ -239,10 +259,11 @@ fn call_declared_export(
     } else {
         let (mut values, group) = super::lower_call_args_rooted(ctx, args)?;
         let undefined = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-        if counted {
-            // R-ARGC: the trailing slot is the argument count.
+        if let Some(slot) = argument_slot {
+            // R-ARGC, R-ARGV: the trailing slot is no bundle.
+            let trailing = crate::codegen::arguments::pass_argument_slot(ctx, slot, &values);
             values.resize(declared_count.saturating_sub(1), undefined);
-            values.push(double_literal(args.len() as f64));
+            values.push(trailing);
         } else {
             values.resize(values.len().max(declared_count), undefined);
         }

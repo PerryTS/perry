@@ -207,6 +207,24 @@ impl Model {
         }
     }
 
+    /// Is IsArray(`t`) (ECMA-262 7.2.2) false for every value of `t`? A
+    /// function, a class, a module namespace, an `arguments` object (10.4.4),
+    /// an ordinary object. A Proxy answers by its target, a prototype object
+    /// of the realm may be `%Array.prototype%` and a native-born value may be
+    /// an Array: not known.
+    pub(crate) fn no_array(&self, t: Tok) -> bool {
+        match self.toks[t as usize] {
+            TokKind::Obj(..) if self.is_args(t) => true,
+            TokKind::Obj(..) => !self.is_native_value(t) && !self.array_arm_may_see(t),
+            TokKind::Func(..)
+            | TokKind::Bound(_)
+            | TokKind::ClassObj(_)
+            | TokKind::BuiltinFn(_)
+            | TokKind::ModNs(_) => true,
+            _ => false,
+        }
+    }
+
     /// May `t` be a typed array (a TypedArray exotic object, ECMA-262
     /// 10.4.5)? ⊤, a view's birth and an instance of a class whose
     /// chain reaches a native or a value parent may; the kind of any other

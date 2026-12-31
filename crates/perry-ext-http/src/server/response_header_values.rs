@@ -13,7 +13,7 @@ use perry_ffi::{
 use std::collections::HashMap;
 
 /// Up to this many names are searched in place; more get the index.
-const SCANNED_NAMES: usize = 16;
+const SCANNED_NAMES: usize = 64;
 
 #[derive(Default)]
 pub(crate) struct HeaderFields {
@@ -28,6 +28,14 @@ pub(crate) struct HeaderFields {
     name_bytes: usize,
 }
 impl HeaderFields {
+    /// The directory of `names`, whose values are in the same order.
+    pub(crate) fn of(names: Vec<String>) -> Self {
+        let mut fields = Self::default();
+        for (slot, name) in names.iter().enumerate() {
+            fields.push(name, slot as u32);
+        }
+        fields
+    }
     pub(crate) fn retained_bytes(&self) -> usize {
         self.names.capacity() * std::mem::size_of::<String>()
             + self.positions.capacity() * std::mem::size_of::<(String, u32)>()
@@ -323,6 +331,9 @@ pub(crate) fn set(handle: i64, name: &str, value: f64) {
     }
 }
 pub(crate) fn lookup(handle: i64, name: &str) -> f64 {
+    if let Some(value) = super::super::response_lean::header(handle, name) {
+        return f64::from_bits(value.bits());
+    }
     let (state, values) = data(handle);
     let slot = match state {
         Some(s) => s.header_fields.as_ref().and_then(|f| f.position(name)),
@@ -331,6 +342,9 @@ pub(crate) fn lookup(handle: i64, name: &str) -> f64 {
     slot.map_or(undef(), |i| array_get(values, offset(handle) + i))
 }
 pub(crate) fn has(handle: i64, name: &str) -> bool {
+    if let Some(value) = super::super::response_lean::header(handle, name) {
+        return !value.is_undefined();
+    }
     if let Some(s) = response_state(handle) {
         s.header_fields
             .as_ref()
@@ -576,7 +590,7 @@ fn plain_snapshot(handle: i64) -> Option<Snapshot> {
     }
     let dated = state.send_date && fields.position("date").is_none();
     if dated {
-        let now = httpdate::fmt_http_date(std::time::SystemTime::now());
+        let now = crate::server::http_date::with_now(str::to_string);
         result.push(("Date".to_string(), now));
     }
     Some(Snapshot {
@@ -1058,7 +1072,7 @@ mod header_fields_tests {
 
     #[test]
     fn few_and_many_names_are_found() {
-        for count in [1, 15, 16, 17, 40] {
+        for count in [1, 40, 64, 65, 90] {
             let mut fields = HeaderFields::default();
             let mut names: Vec<String> = (0..count).map(|i| format!("X-Name-{i}")).collect();
             for (i, name) in names.iter().enumerate() {

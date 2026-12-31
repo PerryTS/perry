@@ -413,16 +413,6 @@ unsafe fn string_decoder_prototype_birth(constructor: f64) -> f64 {
     proto_value
 }
 
-pub fn string_decoder_own_property_names(handle: i64) -> f64 {
-    if !is_string_decoder_handle(handle) {
-        return f64::from_bits(JSValue::undefined().bits());
-    }
-    let result = perry_runtime::array::js_array_alloc(1);
-    let key = js_string_from_bytes(b"encoding".as_ptr(), b"encoding".len() as u32);
-    perry_runtime::array::js_array_push(result, JSValue::string_ptr(key));
-    boxed_ptr(result as *const u8)
-}
-
 fn throw_type_error_with_code(message: &str, code: &'static str) -> ! {
     let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
     perry_runtime::node_submodules::register_error_code_pub(msg, code);
@@ -501,7 +491,17 @@ pub(crate) unsafe extern "C" fn js_string_decoder_new(encoding_bits: i64) -> i64
         .flatten()
         .unwrap_or_else(|| perry_runtime::validators::throw_unknown_encoding(value))
     };
-    crate::common::register_reclaimable_handle(StringDecoderHandle::with_mode(mode))
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let name = scope.root_nanbox_f64(string_value(canonical_encoding_name(mode)));
+    let handle = crate::common::register_reclaimable_handle(StringDecoderHandle::with_mode(mode));
+    // `encoding` is an ordinary own data property: every reflection, write and
+    // delete finds it in the handle's own properties.
+    perry_runtime::object::handle_expando::handle_expando_set(
+        handle,
+        "encoding",
+        name.get_nanbox_f64(),
+    );
+    handle
 }
 
 /// Direct FFI for `decoder.write(buf)`. Used by the static
@@ -642,11 +642,6 @@ pub fn dispatch_string_decoder_property(handle: i64, property: &str) -> f64 {
                 perry_runtime::buffer::bytes::Brand::Buffer,
                 &h.held.last_char,
             ),
-            "encoding" => {
-                let s = canonical_encoding_name(h.mode);
-                let sh = js_string_from_bytes(s.as_ptr(), s.len() as u32);
-                f64::from_bits(0x7FFF_0000_0000_0000u64 | ((sh as u64) & 0x0000_FFFF_FFFF_FFFF))
-            }
             "constructor" => string_decoder_constructor_value(),
             "write" | "end" | "text" => {
                 // Build a bound-method closure whose `this` is the
@@ -707,6 +702,7 @@ mod tests {
         let missing = |handle: i64, name: &str| unsafe {
             crate::common::dispatch::js_handle_method_missing(handle, name.as_ptr(), name.len())
         };
+        crate::common::js_stdlib_init_dispatch();
         let decoder = unsafe { js_string_decoder_new(JSValue::undefined().bits() as i64) };
         assert_eq!(missing(decoder, "nope"), 1);
         assert_eq!(missing(decoder, "write"), 0);
@@ -729,6 +725,7 @@ mod tests {
             from_slice(Brand::Buffer, bytes)
         };
         unsafe {
+            crate::common::js_stdlib_init_dispatch();
             let decoder = js_string_decoder_new(string_value("base64").to_bits() as i64);
             let call = |method, args: &[f64]| text(dispatch_string_decoder(decoder, method, args));
             assert_eq!(call("write", &[bytes(&[0xE2])]), "");

@@ -99,13 +99,6 @@
       "reason": "",
       "status": "parity_fail"
     },
-    "node-suite/http/server-response/write-head-validation": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "parity_fail"
-    },
     "node-suite/http/server/parser-options": {
       "added": "2026-11-03",
       "category": "untriaged",
