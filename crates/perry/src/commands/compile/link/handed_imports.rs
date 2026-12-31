@@ -74,6 +74,12 @@ impl<'a> Member<'a> {
         let mut globals = Vec::new();
         for symbol in file.symbols() {
             let Some(si) = symbol.section_index() else {
+                // A COFF weak external is defined by its default symbol.
+                if let (Some((si, offset)), Ok(name)) =
+                    (coff_weak_default(&file, symbol.index()), symbol.name())
+                {
+                    globals.push((name, si, offset));
+                }
                 continue;
             };
             if symbol.is_undefined() {
@@ -147,7 +153,10 @@ impl<'a> Member<'a> {
                     let Ok(symbol) = self.file.symbol_by_index(index) else {
                         continue;
                     };
-                    if symbol.is_undefined() {
+                    // A COFF weak external has no section: its name decides.
+                    if symbol.is_undefined()
+                        || (symbol.is_weak() && symbol.section_index().is_none())
+                    {
                         if let Ok(name) = symbol.name() {
                             refs.push(Ref::Undefined(name));
                         }
@@ -168,6 +177,30 @@ impl<'a> Member<'a> {
         }
         refs
     }
+}
+
+/// Where the default definition of the COFF weak external `index` is (section
+/// and section offset); `None` for any other symbol, and for a default that
+/// has no section of this object.
+fn coff_weak_default(
+    file: &object::File<'_>,
+    index: object::SymbolIndex,
+) -> Option<(SectionIndex, u64)> {
+    let symbol = file.symbol_by_index(index).ok()?;
+    if !symbol.is_weak() {
+        return None;
+    }
+    let default = match file {
+        object::File::Coff(f) => f.coff_symbol_table().aux_weak_external(index),
+        object::File::CoffBig(f) => f.coff_symbol_table().aux_weak_external(index),
+        _ => return None,
+    }
+    .ok()?
+    .default_symbol();
+    let default = file.symbol_by_index(default).ok()?;
+    let si = default.section_index()?;
+    let section = file.section_by_index(si).ok()?;
+    Some((si, default.address().wrapping_sub(section.address())))
 }
 
 fn is_macho(file: &object::File<'_>) -> bool {
@@ -224,12 +257,22 @@ fn is_storage(section: &object::Section<'_, '_>) -> bool {
     }
 }
 
+/// Whether an archive member is a COFF short import: it holds no code or data,
+/// only the name of a DLL's function. What refers to that function names it
+/// as an import, which is judged like any other.
+fn is_dll_import(member: &[u8]) -> bool {
+    object::read::coff::ImportFile::parse(member).is_ok()
+}
+
 /// The symbols the archive (or object) `data` leaves undefined that its
 /// reachable code and data refer to, each with the entry point it was first
 /// reached from. Names are as in C (no Mach-O underscore).
 pub(crate) fn reached_imports(data: &[u8]) -> Result<BTreeMap<String, String>, String> {
     let mut files = Vec::new();
     let mut parse = |name: &str, bytes| -> Result<(), String> {
+        if is_dll_import(bytes) {
+            return Ok(());
+        }
         files.push(
             object::File::parse(bytes)
                 .map_err(|e| format!("member `{name}` is not an object file ({e})"))?,
@@ -420,8 +463,12 @@ impl<'a> Runtime<'a> {
                         .archive
                         .member(object::read::archive::ArchiveOffset(offset))
                         .map_err(|e| at(&e))?;
-                    let file = object::File::parse(member.data(a.data).map_err(|e| at(&e))?)
-                        .map_err(|e| at(&e))?;
+                    let data = member.data(a.data).map_err(|e| at(&e))?;
+                    // A DLL's function is the system's.
+                    if is_dll_import(data) {
+                        continue;
+                    }
+                    let file = object::File::parse(data).map_err(|e| at(&e))?;
                     let (member, globals) = Member::load(file);
                     let mut by_name = HashMap::new();
                     let mut stops = HashMap::new();
@@ -632,7 +679,7 @@ pub(crate) fn verify(
 
 #[cfg(test)]
 mod tests {
-    use super::verify;
+    use super::{is_dll_import, reached_imports, verify};
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
@@ -839,5 +886,43 @@ mod tests {
                 && why.contains("reaches the runtime entry `js_object_get_field_by_name`"),
             "{why}"
         );
+    }
+
+    /// A weak definition is judged by its body. In COFF it is a weak external:
+    /// the name has no section, and its default symbol is the body.
+    #[test]
+    fn a_weak_definition_is_judged_by_its_body() {
+        let runtime = ["double js_object_get_field_by_name(double, double);
+             __attribute__((weak)) double x8_weak(double x) { return x + 1.0; }
+             __attribute__((weak)) double x8_weak_lookup(double o) {
+                 return js_object_get_field_by_name(o, 0);
+             }"];
+        let Some(verdict) = calls("x8_weak", &runtime) else {
+            return;
+        };
+        assert_eq!(verdict, Ok(()));
+        let Some(verdict) = calls("x8_weak_lookup", &runtime) else {
+            return;
+        };
+        let why = verdict.unwrap_err();
+        assert!(
+            why.contains("reaches the runtime entry `js_object_get_field_by_name`"),
+            "{why}"
+        );
+    }
+
+    /// A Windows import library's members are short imports, not objects:
+    /// they refer to nothing.
+    #[test]
+    fn a_dll_import_refers_to_nothing() {
+        let names = b"cosh\0ucrtbase.dll\0";
+        let mut member = vec![0, 0, 0xff, 0xff, 0, 0, 0x64, 0x86, 0, 0, 0, 0];
+        member.extend((names.len() as u32).to_le_bytes());
+        // No ordinal; a code import, by name.
+        member.extend([0, 0, 4, 0]);
+        member.extend(names);
+        assert!(is_dll_import(&member));
+        assert_eq!(reached_imports(&member), Ok(Default::default()));
+        assert!(!is_dll_import(b"not an import"));
     }
 }

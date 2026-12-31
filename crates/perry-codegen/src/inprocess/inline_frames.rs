@@ -313,7 +313,13 @@ fn own_scopes(module: &Module<'_>) -> Scopes {
 
 /// Before `always-inline`, with the scopes [`inline_forwarders`] read. `None`
 /// when no body can be inlined at all.
-pub(super) fn prepare(module: &Module<'_>, mut scopes: Scopes) -> Option<Prepared> {
+///
+/// `named` is whether the target's stack map can carry chains. COFF's cannot:
+/// there a body with a frame and a recording call stays a call, and nothing is
+/// stamped (`None`). Frame silence ignores the stack-depth overflow call, so a
+/// body whose only recording call is that one is still inlined, and an overflow
+/// in it lists the caller's frame.
+pub(super) fn prepare(module: &Module<'_>, mut scopes: Scopes, named: bool) -> Option<Prepared> {
     let always = enum_kind("alwaysinline");
     let all = functions(module);
     let inlinable: HashSet<usize> = all
@@ -394,6 +400,15 @@ pub(super) fn prepare(module: &Module<'_>, mut scopes: Scopes) -> Option<Prepare
         if !calls.is_empty() {
             sites.push((f, calls));
         }
+    }
+
+    if !named {
+        for &(call, callee) in sites.iter().flat_map(|(_, calls)| calls) {
+            if chained.contains(&(callee as usize)) && frames.contains(&name_of(callee)) {
+                unsafe { LLVMAddCallSiteAttribute(call, LLVMAttributeFunctionIndex, noinline) };
+            }
+        }
+        return None;
     }
 
     // Upper bound of the chains a function's inlining can create: one per

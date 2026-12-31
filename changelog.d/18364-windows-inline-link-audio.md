@@ -1,0 +1,1 @@
+On Windows, programs with inlined functions that need a GC frame compile again, the check of a native library's imports accepts weak symbols and DLL import libraries, and `perry/audio` functions no longer call themselves without end.

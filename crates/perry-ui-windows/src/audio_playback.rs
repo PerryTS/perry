@@ -7,26 +7,19 @@
 //!
 //! All 26 dispatch-table symbols (see
 //! `crates/perry-dispatch/src/audio_table.rs`) are exported by
-//! `perry-audio-miniaudio` as `#[unsafe(no_mangle)] extern "C"`. The thin
-//! re-export wrappers below force the linker to keep them in
-//! `libperry_ui_windows.a` — Rust's dead-code elimination would
-//! otherwise drop transitive `no_mangle` symbols that nothing inside
-//! the crate references.
-
-extern crate perry_audio_miniaudio;
+//! `perry-audio-miniaudio` as `#[unsafe(no_mangle)] extern "C"`. The
+//! references below keep them in `perry_ui_windows.lib` — Rust's dead-code
+//! elimination would otherwise drop transitive `no_mangle` symbols that
+//! nothing inside the crate references. They are references and not wrappers
+//! of the same names: a link takes one definition of a name, and a wrapper
+//! that was taken called itself forever.
 
 macro_rules! reexport {
-    (fn $name:ident($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        #[unsafe(no_mangle)]
-        pub extern "C" fn $name($($arg: $ty),*) -> $ret {
-            ::perry_audio_miniaudio::$name($($arg),*)
-        }
-    };
-    (fn $name:ident($($arg:ident: $ty:ty),*)) => {
-        #[unsafe(no_mangle)]
-        pub extern "C" fn $name($($arg: $ty),*) {
-            ::perry_audio_miniaudio::$name($($arg),*)
-        }
+    (fn $name:ident($($arg:ident: $ty:ty),*) $(-> $ret:ty)?) => {
+        const _: () = {
+            #[used]
+            static KEEP: extern "C" fn($($ty),*) $(-> $ret)? = ::perry_audio_miniaudio::$name;
+        };
     };
 }
 
