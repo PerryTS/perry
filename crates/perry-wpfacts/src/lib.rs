@@ -1072,6 +1072,8 @@ fn generate<'a>(
     g.m.json_wild_parent_sabotage = cfg.sabotage.as_deref() == Some("jsonwildparent");
     g.m.json_name_text_sabotage = cfg.sabotage.as_deref() == Some("jsonnametext");
     g.m.iter_record_sabotage = cfg.sabotage.as_deref() == Some("iterrecord");
+    g.m.private_call_off = cfg.sabotage.as_deref() == Some("privcall");
+    g.m.private_escape_off = cfg.sabotage.as_deref() == Some("privescape");
     g.m.json_own_sabotage = cfg.sabotage.as_deref() == Some("jsonown");
     g.m.using_dispose_sabotage = cfg.sabotage.as_deref() == Some("usingdispose");
     g.m.declined_sabotage = cfg.sabotage.as_deref() == Some("declined");
