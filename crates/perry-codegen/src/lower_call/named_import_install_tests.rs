@@ -136,11 +136,11 @@ fn unknown_named_module_does_not_install_unrelated_buckets() {
 
 #[test]
 fn native_package_reexport_emits_a_value_getter() {
-    let mut module = Module::new("bcrypt.ts");
+    let mut module = Module::new("pty.ts");
     module.imports.push(Import {
-        source: "bcrypt".into(),
+        source: "node-pty".into(),
         specifiers: vec![ImportSpecifier::Named {
-            imported: "hash".into(),
+            imported: "spawn".into(),
             local: "__perry_builtin_reexport_0".into(),
         }],
         is_native: true,
@@ -156,7 +156,7 @@ fn native_package_reexport_emits_a_value_getter() {
     });
     module.exports.push(Export::Named {
         local: "__perry_builtin_reexport_0".into(),
-        exported: "hash".into(),
+        exported: "spawn".into(),
     });
 
     let bytes = compile_module(
@@ -169,13 +169,14 @@ fn native_package_reexport_emits_a_value_getter() {
     .expect("compile native package re-export");
     let ir = String::from_utf8(bytes).expect("LLVM IR");
     let start = ir
-        .find("define double @perry_fn_bcrypt_ts__hash()")
+        .find("define double @perry_fn_pty_ts__spawn()")
         .expect("native re-export getter emitted");
     let tail = &ir[start..];
     let end = tail.find("\n}\n").expect("getter terminated");
     let getter = &tail[..end + 3];
     assert!(
-        getter.contains("call double @js_native_module_named_esm_export_value("),
+        // `node-pty` and `spawn` in hexadecimal.
+        getter.contains("call double @js_native_export_6e6f64652d707479_737061776e("),
         "getter must load the native export value: {getter}"
     );
 }

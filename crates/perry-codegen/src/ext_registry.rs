@@ -51,7 +51,7 @@
 //! bindings whose symbol names don't map cleanly to a binding key
 //! (`js_node_http_*` → `http`). But a large family of data-store / client
 //! wrappers name every symbol `js_<binding>_*` 1:1 with the binding key
-//! (`js_parcel_watcher_*` → `perry-ext-parcel-watcher`). Those are routed
+//! (`js_bun_transpiler_*` → `perry-ext-bun`). Those are routed
 //! generically by [`EXT_PREFIX_REGISTRY`], so a program that reaches the
 //! family without importing its package (an AOT-compiled
 //! `perry.compilePackages` member, or a runtime global such as
@@ -578,8 +578,6 @@ const FFI_REGISTRY: &[(&str, OwnerKind)] = &[
 /// wants bespoke routing can always override its family by adding an exact row.
 #[rustfmt::skip]
 const EXT_PREFIX_REGISTRY: &[(&str, &str)] = &[
-    // @parcel/watcher's notify-backed native-addon facade.
-    ("js_parcel_watcher_", "@parcel/watcher"),
     // Bun runtime transpilation/build (#9602), perry-ext-bun's pinned SWC.
     ("js_bun_transpiler_", "perry/bun-transpiler"),
     ("js_bun_build", "perry/bun-transpiler"),
@@ -1231,8 +1229,6 @@ mod tests {
     fn emitted_ext_prefix_symbols_route_to_well_known_binding() {
         let _guard = ProviderTestGuard::new();
         for (symbol, binding) in [
-            ("js_parcel_watcher_subscribe", "@parcel/watcher"),
-            ("js_parcel_watcher_get_events_since", "@parcel/watcher"),
             ("js_bun_transpiler_new", "perry/bun-transpiler"),
             ("js_bun_build", "perry/bun-transpiler"),
         ] {
@@ -1241,20 +1237,10 @@ mod tests {
     }
 
     /// The prefix net must NOT swallow symbols that are not part of a listed
-    /// ext family: an unknown `js_*` symbol records no provider, and a
-    /// prefix-family symbol must never leak into a DIFFERENT binding.
+    /// ext family: an unknown `js_*` symbol records no provider.
     #[test]
     fn ext_prefix_net_does_not_over_match() {
         let _guard = ProviderTestGuard::new();
-        let _ = take_used_providers();
-        record_ffi_call("js_parcel_watcher_subscribe");
-        let got = take_used_providers();
-        assert!(got.contains(&OwnerKind::WellKnown("@parcel/watcher")));
-        assert!(
-            !got.contains(&OwnerKind::WellKnown("perry/bun-transpiler")),
-            "a @parcel/watcher symbol must not flip perry/bun-transpiler, got {got:?}"
-        );
-
         let _ = take_used_providers();
         record_ffi_call("js_some_unrelated_runtime_symbol");
         assert!(
@@ -1272,17 +1258,17 @@ mod tests {
         let _ = take_used_providers();
 
         begin_module_capture();
-        record_ffi_call("js_parcel_watcher_subscribe");
-        record_ffi_call("js_parcel_watcher_get_events_since"); // same family: one marker, deduped
+        record_ffi_call("js_bun_transpiler_new");
+        record_ffi_call("js_bun_transpiler_transform_sync"); // same family: one marker, deduped
         let captured = take_module_capture();
-        assert_eq!(captured, vec!["js_parcel_watcher_"]);
+        assert_eq!(captured, vec!["js_bun_transpiler_"]);
 
         let _ = take_used_providers();
         replay_ffi_symbols(captured);
         let got = take_used_providers();
         assert!(
-            got.contains(&OwnerKind::WellKnown("@parcel/watcher")),
-            "replaying the captured prefix marker must reproduce the @parcel/watcher flip, got {got:?}"
+            got.contains(&OwnerKind::WellKnown("perry/bun-transpiler")),
+            "replaying the captured prefix marker must reproduce the perry/bun-transpiler flip, got {got:?}"
         );
     }
 }

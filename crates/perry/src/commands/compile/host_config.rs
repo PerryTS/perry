@@ -130,6 +130,17 @@ pub(super) fn native_addons_unsupported(target: &str) -> bool {
             | "watchos-simulator"
             | "visionos"
             | "visionos-simulator"
+            // A fully static program has no dynamic loader.
+            | "linux-musl"
+            | "linux-x86_64-musl"
+            | "linux-aarch64-musl"
+    )
+}
+
+/// The one sentence for a target that runs no `.node` file.
+pub(super) fn native_addons_unavailable(package: &str, target: &str) -> String {
+    format!(
+        "`{package}` uses a Node-API addon (a `.node` file), and a program for target `{target}` cannot load one."
     )
 }
 
@@ -1326,9 +1337,12 @@ pub(super) fn apply_pkg_and_toml_config(
     if !ctx.native_addon_packages.is_empty() || !ctx.native_addon_paths.is_empty() {
         let target = args.target.as_deref().unwrap_or("native");
         if native_addons_unsupported(target) {
-            anyhow::bail!(
-                "`perry.nativeAddons` / `perry.nativeAddonPaths` are unavailable for target `{target}`; prebuilt Node-API sidecars are supported only on desktop/server targets"
-            );
+            let listed = (ctx.native_addon_packages.iter())
+                .chain(ctx.native_addon_paths.values())
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("`, `");
+            anyhow::bail!("{}", native_addons_unavailable(&listed, target));
         }
     }
     let _ = (perry_toml, toml_root);

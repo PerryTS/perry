@@ -410,7 +410,7 @@ fn the_host_ui_and_wasm_host_archives_ship_in_separate_host_packages() {
         ("perry_ui_windows.lib", PackageKind::Ui),
         ("libperry_wasm_host.a", PackageKind::WasmHost),
         ("perry_wasm_host.lib", PackageKind::WasmHost),
-        ("libperry_ext_bcrypt.a", PackageKind::Ext),
+        ("libperry_ext_net.a", PackageKind::Ext),
         ("perry_ext_http.lib", PackageKind::Ext),
     ] {
         assert_eq!(package_kind_for(name, HOST_TRIPLE), Some(kind), "{name}");

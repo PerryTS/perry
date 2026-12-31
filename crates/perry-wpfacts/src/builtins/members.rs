@@ -905,7 +905,7 @@ pub(crate) enum RealmFind {
 
 /// Does declaration `e` state what its object holds? One with neither an own
 /// property nor a [[Prototype]] names a runtime birth and nothing more (the
-/// native packages' module objects, `node:better-sqlite3`, `node:ws`,
+/// native packages' module objects, `node:ws`,
 /// `node:sqlite`, are born by one generic site that adds their exports by
 /// name: native_module.rs): a key it does not list is unknown, never absent.
 /// An object a program can reach has a property or a prototype to state.

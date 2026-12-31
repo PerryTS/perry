@@ -627,7 +627,7 @@ fn import_only_preserves_the_map_until_a_foreign_call_receives_it() {
     // The loader has no script to run in either native case.
     for (specifier, native_rust) in [
         ("__websocket__", true),
-        ("@parcel/watcher", true),
+        ("node-pty", true),
         ("missing-fixture-package", false),
     ] {
         for (handoff, call) in [(false, ""), (true, "take(a);")] {

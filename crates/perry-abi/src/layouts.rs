@@ -1560,14 +1560,10 @@ pub const NATIVE_LAYOUT_DESCRIPTORS: &[&str] = &[
     "READABLE_PROTOTYPE",
     "READABLE_STATE",
     "READABLE_STATE_PROTO",
-    "RECORD_F0_0",
     "RECORD_F13_0",
     "RECORD_F17_0",
     "RECORD_F20_0",
     "RECORD_F28_0",
-    "RECORD_F29_0",
-    "RECORD_F30_0",
-    "RECORD_F31_0",
     "RECORD_F327_0",
     "RECORD_F328_0",
     "RECORD_F37_0",
@@ -1632,7 +1628,6 @@ pub const NATIVE_LAYOUT_DESCRIPTORS: &[&str] = &[
     "SERVER_RESPONSE_PROTOTYPE",
     "SET_PROTOTYPE",
     "SPAWN_SYNC_RESULT",
-    "SQLITE_COLUMN_METADATA",
     "STREAM_EVENTS_DUPLEX",
     "STREAM_EVENTS_OUTGOING",
     "STREAM_EVENTS_READABLE",
@@ -1828,7 +1823,7 @@ mod tests {
     #[test]
     fn catalog_is_sorted_and_image_is_bounded() {
         assert!(NATIVE_LAYOUT_DESCRIPTORS.windows(2).all(|w| w[0] < w[1]));
-        assert_eq!(NATIVE_LAYOUT_ROWS, 157);
+        assert_eq!(NATIVE_LAYOUT_ROWS, 152);
         assert!(unsafe { PerryLayoutImageV1::RUNTIME.valid() });
         for (i, name) in NATIVE_LAYOUT_DESCRIPTORS.iter().enumerate() {
             assert_eq!(

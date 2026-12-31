@@ -598,29 +598,17 @@ fn lower_call_inner(
         && let ast::Callee::Expr(callee_expr) = &call.callee
         && let ast::Expr::Ident(ident) = unwrap_call_callee_ts_wrappers(callee_expr.as_ref())
         && let Some((module_name, Some(method_name))) = ctx.lookup_native_module(ident.sym.as_ref())
+        && module_name.strip_prefix("node:").unwrap_or(module_name) == "sqlite"
+        && matches!(method_name, "Database" | "DatabaseSync")
     {
-        if crate::is_bs3_owner(module_name) && ctx.lookup_local(ident.sym.as_ref()).is_none() {
-            return Ok(Expr::Call {
-                byte_end: 0,
-                byte_offset: crate::lower::call_token(call),
-                callee: Box::new(lower_expr(ctx, callee_expr)?),
-                args,
-                type_args: vec![],
-                callee_text: None,
-            });
-        }
-        if module_name.strip_prefix("node:").unwrap_or(module_name) == "sqlite"
-            && matches!(method_name, "Database" | "DatabaseSync")
-        {
-            return Ok(Expr::NativeMethodCall {
-                byte_offset: crate::lower::call_token(call),
-                module: "sqlite".to_string(),
-                class_name: None,
-                object: None,
-                method: "DatabaseSync".to_string(),
-                args,
-            });
-        }
+        return Ok(Expr::NativeMethodCall {
+            byte_offset: crate::lower::call_token(call),
+            module: "sqlite".to_string(),
+            class_name: None,
+            object: None,
+            method: "DatabaseSync".to_string(),
+            args,
+        });
     }
 
     // #1723: `<stdlib-ns>[dynamicKey].method(args)` — a method call whose

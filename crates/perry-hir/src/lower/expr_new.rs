@@ -236,15 +236,6 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
     }
 
     if let ast::Expr::Ident(callee_ident) = callee_expr {
-        let local = callee_ident.sym.as_ref();
-        if let Some((module, Some(export))) = ctx.lookup_native_module(local)
-            && crate::is_bs3_owner(module)
-            && ctx.lookup_local(local).is_none()
-            && ctx.lookup_class(local).is_none()
-        {
-            let export = export.to_owned();
-            return lower_module_export_new(ctx, new_expr, "better-sqlite3", &export);
-        }
         // Bun.Terminal returns an already-built runtime object. Like
         // bun:ffi's explicit-return constructors below, a named import must
         // call the native export directly instead of falling through to the
@@ -265,7 +256,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
         }
         // node:sqlite `Database` / `DatabaseSync` are one constructor, under
         // whatever local alias the import gave it. A distinct class name keeps
-        // it apart from better-sqlite3's `Database`.
+        // it apart from a class of the program.
         if let Some((module, Some("Database" | "DatabaseSync"))) =
             ctx.lookup_native_module(callee_ident.sym.as_ref())
             && module.strip_prefix("node:").unwrap_or(module) == "sqlite"
@@ -279,8 +270,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                 cap_args_appended: 0,
             });
         }
-        // Keep Bun's `Database` distinct from better-sqlite3's same-named
-        // constructor while still allocating the shared native SQLite handle.
+        // Bun's `Database`, under a name no class of the program has.
         if matches!(
             ctx.lookup_native_module(callee_ident.sym.as_ref()),
             Some(("bun:sqlite", Some("Database")))

@@ -1848,7 +1848,7 @@ snappy.compress(input).then((asyncCompressed) => {
 }
 
 #[test]
-fn parcel_watcher_facade_matches_real_watcher_snapshot_stream() {
+fn parcel_watcher_snapshot_stream_matches_node() {
     if !command_available("node") {
         if npm_e2e_required() {
             panic!("Node is required for the @parcel/watcher differential gate");
@@ -1961,7 +1961,7 @@ watcher.writeSnapshot(root, snapshot, {{ backend: "brute-force" }}).then(() => {
     );
 
     // FSEvents can lag behind immediate writes on macOS. The brute-force
-    // backend compares snapshots synchronously, matching the facade contract.
+    // backend compares snapshots synchronously.
     // Require a live oracle: equal empty streams must never pass this gate.
     let expected = serde_json::json!([
         {"type": "create", "path": "created.txt"},
@@ -1990,31 +1990,17 @@ watcher.writeSnapshot(root, snapshot, {{ backend: "brute-force" }}).then(() => {
     let compile = compile_app(root, &perry_entry, &executable);
     assert!(
         compile.status.success(),
-        "@parcel/watcher facade compile failed\nstdout:\n{}\nstderr:\n{}",
+        "@parcel/watcher compile failed\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&compile.stdout),
         String::from_utf8_lossy(&compile.stderr)
-    );
-    let executable_bytes = std::fs::read(&executable).expect("read watcher facade executable");
-    let object = object::File::parse(&*executable_bytes).expect("parse watcher facade executable");
-    let leaked_node_api = named_exports(&object, "read watcher facade exports")
-        .into_iter()
-        .map(|export| String::from_utf8_lossy(&export).to_string())
-        .filter(|name| {
-            let name = name.trim_start_matches('_');
-            name.starts_with("napi_") || name.starts_with("node_api_")
-        })
-        .collect::<Vec<_>>();
-    assert!(
-        leaked_node_api.is_empty(),
-        "the @parcel/watcher facade must take precedence over Node-API hosting: {leaked_node_api:?}"
     );
     let sidecar = executable.with_file_name(format!(
         "{}.perry-native",
         executable.file_name().unwrap().to_string_lossy()
     ));
     assert!(
-        !sidecar.exists(),
-        "the @parcel/watcher facade must not ship watcher.node"
+        sidecar.is_dir(),
+        "the program must ship watcher.node beside it"
     );
 
     let perry = run(
@@ -2023,12 +2009,12 @@ watcher.writeSnapshot(root, snapshot, {{ backend: "brute-force" }}).then(() => {
             command.current_dir(root);
             command
         },
-        "Perry @parcel/watcher facade snapshot stream",
+        "Perry @parcel/watcher snapshot stream",
     );
     assert_eq!(
         perry.stdout,
         node.stdout,
-        "Perry facade and real watcher.node must produce the same coalesced snapshot stream\ncompile:\n{}",
+        "Perry and Node must produce the same coalesced snapshot stream\ncompile:\n{}",
         String::from_utf8_lossy(&compile.stdout)
     );
 }

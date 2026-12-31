@@ -29,17 +29,15 @@ mod node_core_util;
 mod node_dns;
 mod node_domain;
 mod node_misc;
-mod parcel_watcher;
 mod thread_lodash;
 mod tls_events;
 mod tui;
-mod utils_crypto;
 mod ws_events;
 mod yoga;
 
 // ============================================================================
-// Native stdlib module dispatch (fastify, ws,
-// better-sqlite3, etc.). Ported from the old Cranelift codegen's dispatch
+// Native stdlib module dispatch (http, zlib,
+// bun:sqlite, etc.). Ported from the old Cranelift codegen's dispatch
 // table that was lost in the v0.5.0 LLVM cutover.
 // ============================================================================
 
@@ -173,11 +171,9 @@ pub(super) static NATIVE_MODULE_TABLE: LazyLock<Vec<NativeModSig>> = LazyLock::n
     v.extend_from_slice(tls_events::TLS_EVENTS_ROWS);
     v.extend_from_slice(node_misc::NODE_MISC_ROWS);
     v.extend_from_slice(async_hooks::ASYNC_HOOKS_ROWS);
-    v.extend_from_slice(utils_crypto::UTILS_CRYPTO_ROWS);
     v.extend_from_slice(thread_lodash::THREAD_LODASH_ROWS);
     v.extend_from_slice(media::MEDIA_ROWS);
     v.extend_from_slice(native_profile::NATIVE_PROFILE_ROWS);
-    v.extend_from_slice(parcel_watcher::PARCEL_WATCHER_ROWS);
     v.extend_from_slice(tui::TUI_ROWS);
     v.extend_from_slice(yoga::YOGA_ROWS);
     v.extend_from_slice(extras::EXTRAS_ROWS);

@@ -2,7 +2,7 @@
 
 How a compiled program runs a prebuilt `.node` addon: handles, finalizers, threads, loading and
 shipping. Read this before you change `crates/perry-runtime/src/node_api_host/`. How a user turns it
-on is in [Native addons](../packages/porting.md#native-addons).
+on is in [Native addons](../packages/native-addons.md).
 
 The host implements the stable functions of Node-API up to version 10, without Node.js or another
 JavaScript engine. It is linked only into a program that has an approved addon:

@@ -16,12 +16,6 @@ console.log("test_ffi_surface_stdlib_integrations: ok");
 
 /*
 @covers
-crates/perry-stdlib/src/bcrypt.rs:
-  - js_bcrypt_compare
-  - js_bcrypt_compare_sync
-  - js_bcrypt_gen_salt
-  - js_bcrypt_hash
-  - js_bcrypt_hash_sync
 crates/perry-stdlib/src/cheerio.rs:
   - js_cheerio_load
   - js_cheerio_load_fragment

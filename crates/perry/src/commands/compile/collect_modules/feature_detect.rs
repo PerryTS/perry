@@ -236,7 +236,6 @@ const BYTE_MODULES: &[&str] = &[
     "stream/consumers",
     "string_decoder",
     "ws",
-    "better-sqlite3",
     "bun:sqlite",
     // Well-known providers whose code is not in this repo.
     "pg",

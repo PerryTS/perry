@@ -10,7 +10,7 @@
 //! turnloop's `Occupancy::Long` worker set (the same class
 //! `perry_ffi_spawn_blocking` uses — a container operation holds its thread
 //! for as long as a `docker pull` takes, and must not starve the bounded set
-//! bcrypt / zlib run on), creates its own loop there, and settles the promise
+//! zlib runs on), creates its own loop there, and settles the promise
 //! through the tokio-free `async_bridge` queue — exactly the settle path the
 //! tokio arm used. A thread with no event loop, or a refusal at the long
 //! set's ceiling, falls back to one plain OS thread.

@@ -65,7 +65,7 @@
 //!
 //! Concretely, the pin sites that arm the latch in production are the
 //! Eden-resident ones — `js_promise_new()` promises pinned for native
-//! resolution (`perry-stdlib`'s `async_bridge`, i.e. fetch/zlib/ws/bcrypt),
+//! resolution (`perry-stdlib`'s `async_bridge`, i.e. fetch/zlib/ws),
 //! `Atomics.waitAsync`, and the AppKit text reads. Programs that use them keep the
 //! walk; compute- and JSON-shaped programs skip it.
 

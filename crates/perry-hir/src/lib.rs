@@ -150,14 +150,3 @@ pub use perry_runtime_manifest::realm as realm_manifest;
 pub const NATIVE_FRONTEND_HOST: bool = cfg!(feature = "native-frontend-host");
 pub use lower::native_frontend_host_constructor_name;
 pub use lower::{set_import_meta_bun_names, take_import_meta_bun_names_missed};
-
-/// A compiler process lowers modules on multiple threads. Freeze the provider
-/// before routing so every consumer, including cache keys, sees one decision.
-pub fn bs3_owner() -> bool {
-    static OWNER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *OWNER.get_or_init(|| std::env::var("PERRY_BS3_OWNER").as_deref() == Ok("1"))
-}
-
-pub fn is_bs3_owner(module: &str) -> bool {
-    module == "better-sqlite3" && bs3_owner()
-}

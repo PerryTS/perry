@@ -87,10 +87,6 @@ pub const WEB_RS_BYOB_READER: u32 = 0xFFFF_243D;
 pub const CRYPTO_MAC: u32 = 0xFFFF_243E;
 /// An object of the page a `--target web-runtime` program holds (`web_ffi.rs`).
 pub(crate) const PAGE_OBJECT: u32 = 0xFFFF_2440;
-pub const BS3_DATABASE: u32 = 0xFFFF_2441;
-pub const BS3_CORE: u32 = 0xFFFF_2442;
-pub const BS3_STATEMENT: u32 = 0xFFFF_2443;
-pub const BS3_STATEMENT_ITERATOR: u32 = 0xFFFF_2444;
 /// `node:crypto`'s `KeyObject`s (`key_object.rs`) and Web Crypto's `CryptoKey`
 /// (`crypto_key.rs`).
 pub const CRYPTO_PUBLIC_KEY: u32 = 0xFFFF_2445;
@@ -277,10 +273,6 @@ const ALL: &[u32] = &[
     CRYPTO_MAC,
     HTTP_SERVER_STATE,
     PAGE_OBJECT,
-    BS3_DATABASE,
-    BS3_CORE,
-    BS3_STATEMENT,
-    BS3_STATEMENT_ITERATOR,
     CRYPTO_PUBLIC_KEY,
     CRYPTO_PRIVATE_KEY,
     CRYPTO_SECRET_KEY,
@@ -406,10 +398,6 @@ mod tests {
             CRYPTO_MAC,
             HTTP_SERVER_STATE,
             PAGE_OBJECT,
-            BS3_DATABASE,
-            BS3_CORE,
-            BS3_STATEMENT,
-            BS3_STATEMENT_ITERATOR,
             CRYPTO_PUBLIC_KEY,
             CRYPTO_PRIVATE_KEY,
             CRYPTO_SECRET_KEY,
