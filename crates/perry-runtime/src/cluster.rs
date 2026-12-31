@@ -1391,7 +1391,7 @@ fn primary_handle_query_server(_worker: f64, _message: f64) {}
 
 /// The reactor registry handle (`__cpHandle`) backing a decorated worker — the
 /// key used to send IPC frames/fds to that specific child.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn worker_reactor_handle(worker: f64) -> Option<u64> {
     let h = get_field(worker, b"__cpHandle");
     let jv = JSValue::from_bits(h.to_bits());
@@ -1404,7 +1404,7 @@ fn worker_reactor_handle(worker: f64) -> Option<u64> {
 
 /// Read a numeric field off a parsed IPC message (handles both raw-f64 and
 /// int32-tagged number representations).
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn number_field(message: f64, name: &[u8]) -> i32 {
     let v = get_field(message, name);
     v as i32
