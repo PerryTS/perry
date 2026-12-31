@@ -39,6 +39,8 @@ fn the_last_definition_takes_the_first_place() {
         ("static k(){1} k(){2} static get k(){3}", "3 2"),
         ("k(){1} [Symbol.iterator](){2} k(){3}", "3 2"),
         ("k(){1} static [f()](){2} k(){3}", "3 2"),
+        ("static get k(){1} static [f()](){2} static k(){3}", "2 3"),
+        ("@d k(){1} a(){2} get b(){3} b(){4} k(){5}", "1 2 4 5"),
     ] {
         assert_eq!(kept(body).as_deref(), Some(order), "{body}");
     }
@@ -53,6 +55,9 @@ fn other_classes_stay_as_they_are() {
         "k(a: string): void; k(a: any){1}",
         // `f()` may answer `k`.
         "k(){1} [f()](){2} k(){3}",
+        // The decorator of a replaced definition runs.
+        "@d k(){1} k(){2}",
+        "k(){1} @d k(){2}",
     ] {
         assert_eq!(kept(body), None, "{body}");
     }

@@ -100,6 +100,15 @@ class Mixed {
   static [key("other")]() { return 1; }
   static d() { return 2; }
 }
+class Between {
+  static get a() { return 1; }
+  static get [key("a")]() { return 2; }
+  static a() { return 3; }
+  static b() { return 1; }
+  static [key("b")]() { return 2; }
+  static b() { return 3; }
+}
+for (const name of ["a", "b"]) show("evaluated between " + name, Between, name);
 for (const name of ["a", "b", "c", "d"]) show("mixed static " + name, Mixed, name);
 for (const x of ["m", "n", "m"]) {
   const C: any = class {

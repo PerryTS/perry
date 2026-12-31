@@ -1167,8 +1167,6 @@ pub(crate) unsafe extern "C" fn js_register_class_computed_accessor(
     }
 }
 
-/// Look up a static method by name in `CLASS_STATIC_METHODS`, walking the
-/// class_id parent chain (so a subclass inherits a parent's static method).
 /// Own-only static method lookup (no parent-chain walk) — for
 /// `getOwnPropertyDescriptor(C, name)`, where inherited statics must NOT be
 /// reported as own properties of `C`.
