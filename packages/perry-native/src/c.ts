@@ -36,11 +36,13 @@ export const F_FULLFSYNC: i32 = APPLE ? 51 : -1
 declare function __error(): u64
 declare function __errno(): u64
 declare function __errno_location(): u64
+declare function _errno(): u64
 
 /** Why the last function of C on this thread failed. Read it right after. */
 export function errno(): i32 {
   if (APPLE) return fromAddress(i32, __error(), 1)[0]
   if (__platform__ === 2) return fromAddress(i32, __errno(), 1)[0]
+  if (__platform__ === 3) return fromAddress(i32, _errno(), 1)[0]
   return fromAddress(i32, __errno_location(), 1)[0]
 }
 
