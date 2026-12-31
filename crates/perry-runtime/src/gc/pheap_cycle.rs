@@ -129,6 +129,9 @@ const SABOTAGE_DEADPARENT: u8 = 8;
 /// The switches `PHEAP_SABOTAGE` names, decoded once per process into bits.
 #[inline]
 fn sabotage(what: u8) -> bool {
+    if !crate::pheap::SWITCHES {
+        return false;
+    }
     static NAMED: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
     *crate::once_init::get_or_init(&NAMED, || {
         let mut bits = 0u8;
@@ -270,6 +273,9 @@ pub(super) fn stray_listed_parent() -> Option<usize> {
 /// malloc object is one it keeps. A page cell needs no mark: the page pass
 /// empties the list before it frees a cell.
 pub(super) fn verify_listed_parents(before_sweep: bool) {
+    if !crate::pheap::SWITCHES {
+        return;
+    }
     if !crate::pheap::verify_enabled() {
         return;
     }
@@ -301,6 +307,9 @@ pub(super) fn verify_listed_parents(before_sweep: bool) {
 /// another way. A word of a shape record has no parent of its own (the shape
 /// table is a root), so only slots inside the parent are asked for.
 pub(super) fn verify_remembered() {
+    if !crate::pheap::SWITCHES {
+        return;
+    }
     if !crate::pheap::verify_enabled() || !super::barrier_arming::remembered_set_reconstructed() {
         return;
     }
@@ -523,6 +532,9 @@ fn verify_marks_after_trace() {
 /// The same for malloc children, in the collection that ends a marking cycle,
 /// before its malloc sweep: an unmarked one is about to be freed.
 pub(super) fn verify_malloc_marks_at_end() {
+    if !crate::pheap::SWITCHES {
+        return;
+    }
     if crate::pheap::verify_enabled() {
         verify_children_marked(&|child| {
             child > GC_HEADER_SIZE
@@ -533,6 +545,9 @@ pub(super) fn verify_malloc_marks_at_end() {
 }
 
 fn verify_children_marked(freed_unmarked: &dyn Fn(usize) -> bool) {
+    if !crate::pheap::SWITCHES {
+        return;
+    }
     let stats = super::verify::verify_marked_heap_stats(freed_unmarked);
     if let Some(m) = stats.first_missing {
         let word = |user: usize| unsafe { *((user - GC_HEADER_SIZE) as *const u64) };

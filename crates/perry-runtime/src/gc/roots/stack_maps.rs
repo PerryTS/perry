@@ -292,6 +292,9 @@ pub(in crate::gc) fn stack_maps_initialized() -> bool {
 /// loaded. An inspection error answers `true`, so an unreadable loader makes
 /// the assert stricter rather than weaker.
 pub(crate) fn image_has_stack_map_sections() -> bool {
+    if cfg!(target_arch = "wasm32") {
+        return false;
+    }
     static CACHED: OnceLock<bool> = OnceLock::new();
     *crate::once_init::get_or_init(&CACHED, || {
         loaded_stack_map_sections()
@@ -669,6 +672,9 @@ pub(in crate::gc) fn record_native_stack_walk_source(
 /// Re-arms on every call: a newly loaded image calls `js_gc_init` again, and
 /// the next collection must decode its section too.
 pub(in crate::gc) fn initialize() {
+    if cfg!(target_arch = "wasm32") {
+        return;
+    }
     STACK_MAPS_REBUILD_OWED.store(true, Ordering::Release);
 }
 
@@ -678,6 +684,9 @@ pub(in crate::gc) fn initialize() {
 /// and while allocation is still legal — the parser allocates its index once,
 /// and root scans must stay allocation-free while the collector owns the heap.
 pub(in crate::gc) fn ensure_built() {
+    if cfg!(target_arch = "wasm32") {
+        return;
+    }
     if STACK_MAPS_INITIALIZED.load(Ordering::Acquire)
         && !STACK_MAPS_REBUILD_OWED.load(Ordering::Acquire)
     {
@@ -696,6 +705,9 @@ pub(in crate::gc) fn ensure_built() {
 /// precise frame roots depend on mapped PCs at all. Consumed by the
 /// `PERRY_GC_SAFEPOINT_ONLY` contract assert.
 pub(in crate::gc) fn native_maps_active() -> bool {
+    if cfg!(target_arch = "wasm32") {
+        return false;
+    }
     !stack_maps().index.is_empty()
 }
 
@@ -1244,6 +1256,9 @@ fn visit_fast(
 pub(super) fn visit_stack_map_root_slots(
     visit: &mut impl FnMut(MutableRootSlot),
 ) -> NativeStackWalkStats {
+    if cfg!(target_arch = "wasm32") {
+        return NativeStackWalkStats::default();
+    }
     // The invariant is not "initialize ran" but "an empty index means this
     // image genuinely has no native roots". Stating it that way keeps the
     // check live in EVERY configuration: perry-runtime's unit tests reach the

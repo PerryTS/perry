@@ -1226,15 +1226,21 @@ pub unsafe extern "C" fn js_gc_init_with_layouts(
     // (`node_submodules::trace_events::init_trace_events_runtime`).
     crate::startup_knobs::note_program_entry();
     gc_init();
+    // A stress run (`wasi_run.py --suite gc-stress`) is of the program alone: a check that
+    // fails under a sabotage word would stand for the program.
     #[cfg(all(feature = "wasm-image-selftest", target_family = "wasm"))]
-    crate::value::addr_class::wasm_image_selftest();
+    let checks = std::env::var_os("PHEAP_STRESS").is_none();
+    #[cfg(all(feature = "wasm-image-selftest", target_family = "wasm"))]
+    if checks {
+        crate::value::addr_class::wasm_image_selftest();
+    }
     // Optional runtime features install from the program's generated
     // installer (see `crate::feature_hooks`), before any user code runs.
     crate::feature_hooks::run_feature_installer();
     // After the installer, as in a program: its collections walk every kind of
     // cell the program has, objects included.
     #[cfg(all(feature = "wasm-image-selftest", target_family = "wasm"))]
-    {
+    if checks {
         crate::pheap::wasm_checks::run_all();
         crate::pheap::wasm_checks::a_native_callee_is_called_after_what_is_owed();
     }

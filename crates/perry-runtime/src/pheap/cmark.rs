@@ -1692,6 +1692,9 @@ pub fn abandon() {
 /// rule reads, what the heap holds, and per small class `bytes:pages:marked`.
 #[inline(never)]
 pub(super) fn young_log_line(h: &Heap) {
+    if !crate::pheap::SWITCHES {
+        return;
+    }
     let mut per = [(0u32, 0u32); SMALL_CLASSES];
     let (mut small, mut large_pages, mut free) = (0usize, 0usize, 0usize);
     for s in h.regions.iter() {
