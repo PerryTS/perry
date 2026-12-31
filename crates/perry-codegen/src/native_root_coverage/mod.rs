@@ -3,6 +3,8 @@
 //! production emission path makes of a text unit. Native roots are the default
 //! on every target whose frames the runtime can walk.
 
+mod call_free_arms;
+
 use crate::{AppMetadata, CompileOptions};
 
 /// The two targets native roots ship on, one per object format and
