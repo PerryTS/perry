@@ -546,6 +546,8 @@ pub(crate) unsafe extern "C" fn js_set_process_args(
     }
     #[cfg(not(unix))]
     let _ = (argc, argv);
+    #[cfg(windows)]
+    crate::eh::refuse_closed_descriptors();
 }
 
 /// The host process's raw arguments: the generated `main`'s argv when it

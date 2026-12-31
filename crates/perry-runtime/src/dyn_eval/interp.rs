@@ -750,7 +750,7 @@ pub(super) fn method_closure(
 /// statement runs: a function with its value (ajv's serializers call
 /// later-declared helpers). `declare` is false for the functions of a script,
 /// which belong to its variable environment.
-fn hoist_declarations(ctx: &Ctx, stmts: &[ast::Stmt], env_idx: usize, declare: bool) {
+pub(super) fn hoist_declarations(ctx: &Ctx, stmts: &[ast::Stmt], env_idx: usize, declare: bool) {
     for stmt in stmts {
         if let ast::Stmt::Decl(ast::Decl::Fn(f)) = stmt {
             let fn_id = function_id(ctx, &f.function, FnKind::Function, text_range(f, f));

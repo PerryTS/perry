@@ -96,6 +96,8 @@ fn is_http_server_method(name: &str) -> bool {
             | "rawListeners"
             | "listeners"
             | "listenerCount"
+            | "getMaxListeners"
+            | "setMaxListeners"
             | "emit"
             | "setTimeout"
             | "closeAllConnections"

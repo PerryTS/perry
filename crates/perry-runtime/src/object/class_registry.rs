@@ -201,7 +201,7 @@ pub use function_prototype::js_function_prototype_value_for_read;
 pub(crate) use function_prototype::{
     function_would_have_own_prototype, ordinary_function_prototype_value_for_read,
 };
-pub(crate) use vm_brand::brand_vm_script_instance;
+pub(crate) use vm_brand::{brand_vm_instance, brand_vm_script_instance};
 
 // ── gc_roots.rs ─────────────────────────────────────────────────────────────
 pub(crate) use gc_roots::{
