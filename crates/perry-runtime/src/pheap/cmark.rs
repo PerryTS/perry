@@ -2204,6 +2204,7 @@ pub fn owe_all_in_tests() {
 pub fn test_stress_full_now(on: bool) {
     let h = heap();
     h.stress_every_alloc = on;
+    crate::gc::trigger_watermark::retire_trigger_watermark();
     let every = super::STRESS_FULL_EVERY;
     h.youngs += (every - 1).wrapping_sub(h.youngs + h.fulls) % every;
 }
