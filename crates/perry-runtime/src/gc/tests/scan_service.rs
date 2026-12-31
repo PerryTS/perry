@@ -543,6 +543,8 @@ fn owed_handle_trace_runs_at_a_handle_registration_on_scan_targets() {
 #[test]
 fn a_rate_one_schedule_collects_at_every_allocation_slow_path_on_scan_targets() {
     let _guard = GcTestIsolationGuard::new();
+    // As in the test above: a handle birth serves nothing before this.
+    crate::gc::gc_init();
     crate::pheap::scan::test_force_scan();
     let collections_of = |rate: f64| {
         let _schedule = schedule::ScheduleGuard::set(7, schedule::rate_threshold(rate));
