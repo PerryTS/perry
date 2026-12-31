@@ -1327,6 +1327,22 @@ pub(crate) fn promise_has_own_property(promise_addr: usize, name: &str) -> bool 
     )
 }
 
+/// `Get(promise, "constructor")`, for a promise or a subclass instance. Can run
+/// a getter, throw and collect.
+pub(super) fn constructor_of(promise: f64) -> f64 {
+    match crate::object::field_get_set::runtime_read_site::object_receiver(promise) {
+        // SAFETY: a live ordinary object (a subclass instance).
+        Some(obj) => unsafe { crate::runtime_state_key!(b"constructor").read_object(obj) },
+        None => unsafe {
+            crate::value::js_dynamic_object_get_property(
+                promise,
+                b"constructor".as_ptr() as *const i8,
+                11,
+            )
+        },
+    }
+}
+
 // True iff `c` is the intrinsic `Promise` or a `class … extends Promise`
 // constructor — the constructors that inherit the standard
 // `Promise[Symbol.species]` getter (which returns `this`). Used by
@@ -1361,17 +1377,7 @@ fn promise_species_constructor(receiver: f64, method_owner: f64) -> f64 {
     use crate::value::{TAG_NULL, TAG_UNDEFINED};
 
     // Step 1: Get(receiver, "constructor") — getter throws → propagate via longjmp.
-    let c = match crate::object::field_get_set::runtime_read_site::object_receiver(receiver) {
-        // SAFETY: a live ordinary object (a subclass instance).
-        Some(obj) => unsafe { crate::runtime_state_key!(b"constructor").read_object(obj) },
-        None => unsafe {
-            crate::value::js_dynamic_object_get_property(
-                receiver,
-                b"constructor".as_ptr() as *const i8,
-                11,
-            )
-        },
-    };
+    let c = constructor_of(receiver);
 
     // Step 2: undefined → use intrinsic %Promise%.
     if c.to_bits() == TAG_UNDEFINED {

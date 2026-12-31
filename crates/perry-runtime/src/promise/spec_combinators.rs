@@ -1231,13 +1231,7 @@ pub extern "C" fn js_promise_resolve_spec(this_ctor: f64, value: f64) -> f64 {
     if crate::promise::js_value_is_promise(value_h.get_nanbox_f64()) != 0
         || super::subclass::own_backing_promise(value_h.get_nanbox_f64()).is_some()
     {
-        let xctor = unsafe {
-            crate::value::js_dynamic_object_get_property(
-                value_h.get_nanbox_f64(),
-                b"constructor".as_ptr() as *const i8,
-                11,
-            )
-        };
+        let xctor = super::then::constructor_of(value_h.get_nanbox_f64());
         if xctor.to_bits() == ctor_h.get_nanbox_f64().to_bits() {
             return value_h.get_nanbox_f64();
         }

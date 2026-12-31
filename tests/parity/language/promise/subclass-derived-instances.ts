@@ -182,6 +182,15 @@ for (const C of [Sub, Deep] as any[]) {
   await flush("another superclass");
 }
 {
+  // `resolve` asks the instance for its `constructor`, also when that is a getter.
+  class Other extends Promise<any> {}
+  class Named extends Promise<any> {}
+  Object.defineProperty(Named.prototype, "constructor", { get: () => (log.push("get"), Other) });
+  const p = new Named((r) => r(1));
+  console.log(Named.resolve(p) === p, Other.resolve(p) === p);
+  await flush("constructor getter");
+}
+{
   // `Promise`'s own functions with another receiver.
   const r = Promise.resolve.call(Sub, 1) as any;
   console.log(describe(r, Sub), describe(Promise.prototype.then.call(r, null, null), Sub));
