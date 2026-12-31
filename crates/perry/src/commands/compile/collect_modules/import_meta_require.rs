@@ -265,8 +265,9 @@ fn recover_path_bindings(
 struct RequireCall {
     start: usize,
     end: usize,
-    /// The first argument.
-    argument: Option<(usize, usize)>,
+    /// The first argument, where it is a string literal. To read a constant can
+    /// throw, so its name must stay in the program.
+    literal: Option<(usize, usize)>,
     specifier: Option<String>,
     direct: bool,
     created: bool,
@@ -300,15 +301,19 @@ impl Visit for CallScan<'_> {
             let specifier = (call.args.len() == 1 && call.args[0].spread.is_none())
                 .then(|| static_specifier(&call.args[0].expr, self.paths, self.unresolved_ctxt))
                 .flatten();
-            let argument = call.args.first().map(|argument| {
+            let literal = call.args.first().and_then(|argument| {
+                let ast::Expr::Lit(ast::Lit::Str(_)) = strip_transparent_expr(&argument.expr)
+                else {
+                    return None;
+                };
                 let span = argument.expr.span();
-                (
+                Some((
                     span.lo.0.saturating_sub(1) as usize,
                     span.hi.0.saturating_sub(1) as usize,
-                )
+                ))
             });
             self.calls.push(RequireCall {
-                argument,
+                literal,
                 start: call.span.lo.0.saturating_sub(1) as usize,
                 end: call.span.hi.0.saturating_sub(1) as usize,
                 specifier,
@@ -424,7 +429,7 @@ pub(super) fn name_created_requires(
     let mut calls: Vec<_> = calls.into_iter().filter(|call| call.created).collect();
     calls.sort_by_key(|call| std::cmp::Reverse(call.start));
     for call in calls {
-        let (Some(specifier), Some((start, end))) = (call.specifier, call.argument) else {
+        let (Some(specifier), Some((start, end))) = (call.specifier, call.literal) else {
             continue;
         };
         // A builtin wins over an installed package of its name (`events`); the
