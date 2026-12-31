@@ -124,6 +124,17 @@ pub(crate) fn emit_string_receiver_entry_test(
     char_code_at::emit_string_receiver_entry_test(ctx, pre, recv_box, fail_label)
 }
 
+/// [`emit_string_receiver_entry_test`] for `stmt::int_lane_loop`, which also
+/// reads a payload that is not ASCII: (ASCII, validated).
+pub(crate) fn emit_heap_string_entry_test(
+    ctx: &mut FnCtx<'_>,
+    pre: &str,
+    recv_box: &str,
+    fail_label: &str,
+) -> (String, String) {
+    char_code_at::emit_heap_string_entry_test(ctx, pre, recv_box, fail_label)
+}
+
 /// Lower the receiver of the string method call `object.property(args)`.
 /// The receiver of a receiver-free method (`receiver_free_string_method`)
 /// is read only for the result, so a binding's read there does not mark its

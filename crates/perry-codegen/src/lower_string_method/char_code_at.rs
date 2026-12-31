@@ -114,6 +114,18 @@ pub(super) fn emit_string_receiver_entry_test(
     recv_box: &str,
     fail_label: &str,
 ) -> String {
+    let (ascii, validated) = emit_heap_string_entry_test(ctx, pre, recv_box, fail_label);
+    ctx.block().and(I1, &ascii, &validated)
+}
+
+/// [`emit_string_receiver_entry_test`] with the header's two answers apart:
+/// `utf16_len == byte_len`, and whether the payload's encoding is validated.
+pub(super) fn emit_heap_string_entry_test(
+    ctx: &mut FnCtx<'_>,
+    pre: &str,
+    recv_box: &str,
+    fail_label: &str,
+) -> (String, String) {
     use crate::nanbox::POINTER_MASK_I64;
     let bits = ctx.block().bitcast_double_to_i64(recv_box);
     let tag = ctx.block().lshr(I64, &bits, "48");
@@ -149,7 +161,7 @@ pub(super) fn emit_string_receiver_entry_test(
     let flags = ctx.block().load(I32, &flags_ptr);
     let validated = ctx.block().and(I32, &flags, "4");
     let validated = ctx.block().icmp_ne(I32, &validated, "0");
-    ctx.block().and(I1, &same_lengths, &validated)
+    (same_lengths, validated)
 }
 
 /// Which character read the inline body answers.
