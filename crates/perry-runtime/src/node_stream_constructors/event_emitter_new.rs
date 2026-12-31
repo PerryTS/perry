@@ -106,6 +106,23 @@ fn emitter_birth(
     }
 }
 
+/// Is `init` the export `EventEmitter.init` itself, and the `call` it reads
+/// the realm's? `init.call(target, options)` is then the builtin's own body.
+fn call_runs_the_builtin(init: f64) -> bool {
+    let minted = crate::object::native_module::minted_native_callable_export("events\0init");
+    minted.is_some_and(|minted| minted.to_bits() == init.to_bits()) && {
+        let closure =
+            super::super::raw_ptr_from_value(init) as *const crate::closure::ClosureHeader;
+        // SAFETY: the export cache holds live functions only.
+        unsafe {
+            (*closure)
+                .info
+                .as_ref()
+                .is_some_and(|info| crate::object::call_enters(init, info.code.cast()))
+        }
+    }
+}
+
 /// The constructor reads the live initializer, including its `call` property.
 /// A replaced method sees the same empty receiver that the constructor returns.
 pub(super) fn call_emitter_init(target: f64, options: f64) {
@@ -114,6 +131,10 @@ pub(super) fn call_emitter_init(target: f64, options: f64) {
     let options = scope.root_nanbox_f64(options);
     let ctor = event_emitter_constructor_value("EventEmitter");
     let init = scope.root_nanbox_f64(crate::runtime_state_key!(b"init").read_value(ctor));
+    if call_runs_the_builtin(init.get_nanbox_f64()) {
+        super::event_emitter_init(target.get_nanbox_f64(), options.get_nanbox_f64());
+        return;
+    }
     let call = crate::runtime_state_key!(b"call").read_value(init.get_nanbox_f64());
     let args = [target.get_nanbox_f64(), options.get_nanbox_f64()];
     unsafe {

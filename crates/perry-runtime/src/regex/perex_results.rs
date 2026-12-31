@@ -16,6 +16,95 @@ fn null_groups(scope: &RuntimeHandleScope) -> RuntimeHandle<'_> {
     scope.root_nanbox_f64(value)
 }
 
+/// The most names, and the most bytes in all of them, a groups object is born
+/// with; a program beyond either defines its groups one key at a time.
+const BORN_NAMES: usize = 32;
+const BORN_NAME_BYTES: usize = 512;
+
+/// The group names of a program in order: their text, and per name its end in
+/// the text and the capture that took part in the match, if any did.
+struct ShortNames {
+    text: String,
+    names: Vec<(usize, Option<u32>)>,
+}
+
+/// The names when they are few, short and ASCII; `None` otherwise. Reads the
+/// program in one bounded view and allocates nothing the collector owns.
+fn short_names(
+    program: &BoundProgram<GcProgram<'_>>,
+    captures: &[Option<perex::span::Span>],
+    budget: &mut Budget,
+) -> Result<Option<ShortNames>, EngineError> {
+    let found = program
+        .with_view(|p| {
+            let count = p.name_count();
+            if count > BORN_NAMES {
+                return None;
+            }
+            let mut found = ShortNames {
+                text: String::new(),
+                names: Vec::with_capacity(count),
+            };
+            let mut work = 0;
+            for name in 0..count {
+                let group = p.named_group(name)?;
+                let members = group.capture_indices();
+                let units = group.name_units();
+                work += members.len() + units.len();
+                if work > BORN_NAME_BYTES {
+                    return None;
+                }
+                for unit in units {
+                    let byte = u8::try_from(unit).ok().filter(u8::is_ascii)?;
+                    found.text.push(char::from(byte));
+                }
+                let taken = members
+                    .iter()
+                    .copied()
+                    .find(|&i| captures.get(i as usize).is_some_and(Option::is_some));
+                found.names.push((found.text.len(), taken));
+            }
+            Some((found, work))
+        })
+        .map_err(EngineError::Program)?;
+    let Some((found, work)) = found else {
+        return Ok(None);
+    };
+    host::charge(budget, work)?;
+    Ok(Some(found))
+}
+
+/// The null-prototype groups object of `names`, born with every key at once;
+/// the values are the elements of `array` the names select.
+fn born_groups<'s>(
+    scope: &'s RuntimeHandleScope,
+    names: &ShortNames,
+    array: &RuntimeHandle<'_>,
+) -> RuntimeHandle<'s> {
+    let birth = crate::gc::GcSuppressScope::new();
+    let mut start = 0;
+    let entries: Vec<(&str, f64)> = names
+        .names
+        .iter()
+        .map(|&(end, taken)| {
+            let name = &names.text[start..end];
+            start = end;
+            let value = taken.map_or(f64::from_bits(crate::value::TAG_UNDEFINED), |index| {
+                array.with_const_ptr::<ArrayHeader, _>(|array| {
+                    crate::array::js_array_get_f64(array, index)
+                })
+            });
+            (name, value)
+        })
+        .collect();
+    // SAFETY: collection is suppressed, and a program names each group once.
+    let groups =
+        unsafe { crate::object::alloc::object_alloc_null_proto_with_key_attrs(&entries, &[]) };
+    let groups = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(groups as i64));
+    drop(birth);
+    groups
+}
+
 /// The spans of a match.
 pub(super) struct MatchSpans<'a> {
     pub(super) full: perex::span::Span,
@@ -99,9 +188,29 @@ pub(super) fn materialize(
     let names = program
         .with_view(|p| p.name_count())
         .map_err(EngineError::Program)?;
-    let groups = (names != 0).then(|| null_groups(&scope));
-    let index_groups = (names != 0 && has_indices).then(|| null_groups(&scope));
-    for name in 0..names {
+    let born = if names == 0 {
+        None
+    } else {
+        short_names(program, captures, budget)?
+    };
+    if born.is_some() {
+        // The names are Rust-owned and both arrays are rooted: a match with
+        // named groups may collect or be cancelled before their objects exist.
+        poll()?;
+    }
+    let groups = (names != 0).then(|| match &born {
+        Some(born) => born_groups(&scope, born, &array),
+        None => null_groups(&scope),
+    });
+    let index_groups = indices
+        .as_ref()
+        .filter(|_| names != 0)
+        .map(|indices| match &born {
+            Some(born) => born_groups(&scope, born, indices),
+            None => null_groups(&scope),
+        });
+    let by_key = if born.is_some() { 0 } else { names };
+    for name in 0..by_key {
         let member_count = program
             .with_view(|p| p.named_group(name).map(|n| n.capture_indices().len()))
             .map_err(EngineError::Program)?

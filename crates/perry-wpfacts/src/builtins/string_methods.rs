@@ -608,11 +608,15 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
             // operands are constants (`Cons::StrReplace`).
             match c.this {
                 ThisArg::Node(recv) if name == "replace" => {
+                    // Rule REPLACE-RECV: a converted receiver is no entry
+                    // of the `this` node.
+                    let direct = !m.this_converted || m.replace_sabotage == Some("replrecv");
                     let k = Cons::StrReplace {
                         dst: c.ret,
                         recv,
                         search: p,
                         repl: rv,
+                        direct,
                     };
                     for x in [recv, p, rv] {
                         m.cons(x, k);

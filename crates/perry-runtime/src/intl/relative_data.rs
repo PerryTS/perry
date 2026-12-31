@@ -50,7 +50,7 @@ pub(crate) fn relative_parts(
     let past = value < 0.0 || (value == 0.0 && value.is_sign_negative());
     let mut resolved = nf_resolved_default(locale);
     resolved.numbering_system = numbering_system.to_string();
-    let layers = super::number_pattern::layers(&resolved, value.abs(), false);
+    let layers = super::number_pattern::layers(&resolved, &value.abs().into(), false);
     let plural = super::plural_data::select(locale, false, &layers.digits, 0).unwrap_or("other");
     let number = layers.parts();
     let patterns = field(&chain, if past { "past" } else { "future" }, style, unit)?;

@@ -122,8 +122,20 @@ pub enum MetaOp {
 pub struct SameKey {
     /// For a path subject, the node carrying it once F-A loses stability.
     pub path_gate: Option<NodeId>,
+    /// R-FORIN-SELF: the copy stores only the values this node holds too, the
+    /// part a callee's narrowed return hands back. Never beside `path_gate`:
+    /// the two share one word in a rule (`CopyShape`).
+    pub part: Option<NodeId>,
     pub shape: KeyShapeId,
     pub enumerable: bool,
+}
+
+impl SameKey {
+    /// `path_gate` or `part`: the one node a rule keeps.
+    fn node(self) -> Option<NodeId> {
+        debug_assert!(self.path_gate.is_none() || self.part.is_none());
+        self.path_gate.or(self.part)
+    }
 }
 
 /// One rule on a key node, with every operand that tells it from another rule
@@ -200,28 +212,31 @@ impl std::fmt::Debug for Opt32 {
     }
 }
 
-/// The shape and `enumerable` of a `SameKey` in three bytes, or that there
-/// is none.
+/// The shape and `enumerable` of a `SameKey` in three bytes, with which of
+/// its nodes the rule's `gate` word is, or that there is none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CopyShape([u8; 3]);
 
 impl CopyShape {
     pub const NONE: Self = CopyShape([u8::MAX; 3]);
-    const SHAPES: u32 = (1 << 23) - 1;
+    const SHAPES: u32 = (1 << 22) - 1;
 
     fn of(k: SameKey) -> Self {
         // A shape past the room is every key: shape 0 admits what it does.
         let shape = if k.shape < Self::SHAPES { k.shape } else { 0 };
-        let [a, b, c, _] = (shape << 1 | u32::from(k.enumerable)).to_le_bytes();
+        let bits = shape << 2 | u32::from(k.part.is_some()) << 1 | u32::from(k.enumerable);
+        let [a, b, c, _] = bits.to_le_bytes();
         CopyShape([a, b, c])
     }
 
     fn key(self, gate: Opt32) -> Option<SameKey> {
         let [a, b, c] = self.0;
         let v = u32::from_le_bytes([a, b, c, 0]);
+        let is_part = v & 2 != 0;
         (self != Self::NONE).then(|| SameKey {
-            path_gate: gate.get(),
-            shape: v >> 1,
+            path_gate: gate.get().filter(|_| !is_part),
+            part: gate.get().filter(|_| is_part),
+            shape: v >> 2,
             enumerable: v & 1 != 0,
         })
     }
@@ -243,7 +258,7 @@ impl CopyKey {
 impl From<Option<SameKey>> for CopyKey {
     fn from(k: Option<SameKey>) -> Self {
         CopyKey {
-            gate: k.and_then(|k| k.path_gate).into(),
+            gate: k.and_then(SameKey::node).into(),
             shape: k.map_or(CopyShape::NONE, CopyShape::of),
         }
     }
@@ -275,7 +290,7 @@ impl Cons {
             site,
             from: from.into(),
             idx: copy.map_or(NO_NODE, |c| c.idx),
-            gate: copy.and_then(|c| c.key.path_gate).into(),
+            gate: copy.and_then(|c| c.key.node()).into(),
             origin: copy.and_then(|c| c.origin).into(),
             shape: copy.map_or(CopyShape::NONE, |c| CopyShape::of(c.key)),
         }
@@ -1614,12 +1629,15 @@ pub enum Cons {
     ObjTagProbe { t: Tok, key: u8 },
     /// Rule M6: the node is the receiver, search string or replacement of
     /// `String.prototype.replace` (22.1.3.19): `dst` holds a String, the
-    /// one result of constants (`Model::replace_strs`).
+    /// one result of constants (`Model::replace_strs`). `direct`: the method
+    /// runs on a primitive String the receiver node holds, not on what
+    /// ToString makes of another receiver (`Model::this_converted`).
     StrReplace {
         dst: NodeId,
         recv: NodeId,
         search: NodeId,
         repl: NodeId,
+        direct: bool,
     },
     /// Rule R-SPLIT-CONST: the node is the receiver or the separator
     /// (`NO_NODE`: absent) of `String.prototype.split` (22.1.3.23): `dst`,

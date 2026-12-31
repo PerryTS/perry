@@ -1,0 +1,1 @@
+`new URL()`, `atob()`, `btoa()` and `structuredClone()` compile and throw `ERR_MISSING_ARGS` when they run, also through a value. `s.repeat()`, `s.substr()`, `a.copyWithin()` and calls of `fill`, `slice`, `includes`, `indexOf`, `lastIndexOf`, `reduce`, `reduceRight` and `pop` with extra arguments compile too.

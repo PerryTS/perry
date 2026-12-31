@@ -180,10 +180,11 @@ mod tests;
 mod typed_array_receiver_tests;
 
 pub(crate) use self::alloc::{
-    array_length_range_error, fill_capacity_with_holes_from, fill_newborn_array,
-    js_array_alloc_canonical_keys, js_array_alloc_key_list, js_array_alloc_key_list_reserved,
-    js_array_alloc_pointer_elements, js_array_alloc_tag_scanned, js_array_alloc_with_length_exact,
-    js_array_try_alloc_tag_scanned_unfilled, publish_newborn_elements,
+    array_alloc_literal_no_collect, array_length_range_error, fill_capacity_with_holes_from,
+    fill_newborn_array, is_ordinary_number, js_array_alloc_canonical_keys, js_array_alloc_key_list,
+    js_array_alloc_key_list_reserved, js_array_alloc_pointer_elements, js_array_alloc_tag_scanned,
+    js_array_alloc_with_length_exact, js_array_try_alloc_tag_scanned_unfilled,
+    publish_newborn_elements,
 };
 pub use self::alloc::{
     js_array_alloc, js_array_alloc_literal, js_array_alloc_with_length,
@@ -427,18 +428,18 @@ pub(crate) use self::alloc::{
     arraylike_has_no_indexed_properties, js_array_from_arraylike, js_array_from_string_codepoints,
 };
 pub(crate) use self::flat_clone::{
-    dense_number_prefix, dense_spread_copy, dense_spread_source, flattenable_array_ptr,
-    number_prefix_resolved, plain_call_spread_source,
+    dense_number_prefix, dense_spread_copy, dense_spread_source, dense_value_prefix,
+    flattenable_array_ptr, number_prefix_resolved, plain_call_spread_source,
 };
 pub(crate) use self::header::{
     MIN_ARRAY_CAPACITY, NumericArrayLayout, array_byte_size, array_byte_size_within_ceiling,
     array_gc_header, array_has_default_prototype_resolved, array_has_element_accessors_resolved,
     array_has_element_descriptors, array_has_element_descriptors_resolved, array_has_named_layout,
-    array_has_plain_shape_resolved, array_is_frozen, array_is_sealed_or_no_extend, array_is_sparse,
-    array_numeric_layout_resolved, array_numeric_raw_f64_get,
-    array_numeric_raw_f64_push_inbounds_resolved, array_numeric_raw_f64_set_inbounds,
-    array_object_flags, array_object_flags_from_tag, array_object_flags_resolved,
-    array_ptr_as_proxy, array_receiver_addr, array_receiver_gc_tag,
+    array_has_plain_shape_resolved, array_has_raw_f64_layout_flag, array_is_frozen,
+    array_is_sealed_or_no_extend, array_is_sparse, array_numeric_layout_resolved,
+    array_numeric_raw_f64_get, array_numeric_raw_f64_push_inbounds_resolved,
+    array_numeric_raw_f64_set_inbounds, array_object_flags, array_object_flags_from_tag,
+    array_object_flags_resolved, array_ptr_as_proxy, array_receiver_addr, array_receiver_gc_tag,
     buffer_receiver_as_uint8_typed_array, canonicalize_array_numeric_store_value_from_flags,
     clean_arr_ptr, clean_arr_ptr_mut, clean_headed_arr_ptr, clear_array_numeric_layout,
     clear_array_numeric_layout_ptr, fill_resolved_array_slot, finish_array_dense_move_layout,

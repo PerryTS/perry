@@ -56,6 +56,11 @@ pub(crate) fn private_environment_snapshot() -> Option<Vec<(String, String)>> {
     }
 }
 
+/// Another number after each write to an environment block.
+pub(crate) fn environment_generation() -> u64 {
+    env_cache::generation()
+}
+
 pub(crate) fn effective_environment_var(name: &str) -> Option<String> {
     environment::get(name)
 }

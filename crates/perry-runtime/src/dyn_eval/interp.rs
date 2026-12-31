@@ -9,14 +9,16 @@
 //! Unsupported statements throw the #6559 diagnostic TypeError naming the
 //! construct (see `bridge::throw_unsupported`).
 
+use std::collections::{HashMap, HashSet};
+
 use perry_parser::swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
 use super::bridge::{self, throw_unsupported};
 use super::expr::eval_expr;
 use super::{
-    InterpBody, InterpFn, call_depth_enter, call_depth_leave, env, root_get, root_push, root_set,
-    roots_len, roots_truncate,
+    InterpBody, InterpFn, Prologue, call_depth_enter, call_depth_leave, env, root_get, root_push,
+    root_set, roots_len, roots_truncate,
 };
 
 /// Per-invocation context threaded through the walkers. Values live in the
@@ -38,6 +40,8 @@ pub(crate) struct Ctx {
     /// Collecting cell whose AST holds the statements being executed; the
     /// nested-function cache is scoped to it. Pinned for the frame's life.
     pub owner_fn: f64,
+    /// The text of the frame may hold a direct `eval`.
+    pub may_eval: bool,
 }
 
 /// Statement completion. Thrown exceptions never appear here — they longjmp
@@ -76,12 +80,62 @@ pub(crate) fn build_interp_fn(
     }
     let strict = inherited_strict
         || matches!(&body, InterpBody::Block(stmts) if has_use_strict_directive(stmts));
+    let prologue = prepare_prologue(&params, &body, &hoisted_vars);
     InterpFn {
         params,
         body,
         hoisted_vars,
         strict,
         node_functions: Default::default(),
+        prologue,
+    }
+}
+
+fn prepare_prologue(params: &[ast::Pat], body: &InterpBody, vars: &[String]) -> Prologue {
+    /// The two names whose mere presence decides what a call must set up.
+    #[derive(Default)]
+    struct Mentions {
+        arguments: bool,
+        eval: bool,
+    }
+    impl Visit for Mentions {
+        fn visit_ident(&mut self, ident: &ast::Ident) {
+            self.arguments |= ident.sym == "arguments";
+            self.eval |= ident.sym == "eval";
+        }
+    }
+    let mut mentions = Mentions::default();
+    params.visit_with(&mut mentions);
+    match body {
+        InterpBody::Block(stmts) => stmts.visit_with(&mut mentions),
+        InterpBody::Expr(expr) => expr.visit_with(&mut mentions),
+    }
+    let plain: Option<Vec<String>> = params
+        .iter()
+        .map(|param| match param {
+            ast::Pat::Ident(name) => Some(name.id.sym.to_string()),
+            _ => None,
+        })
+        .collect();
+    let mut hidden = false;
+    let names = plain.map(|params| {
+        // Of two parameters with one name, the last gives the value.
+        let last: HashMap<String, usize> = params.iter().cloned().zip(0..).collect();
+        // A parameter of that name hides the object; a `var` of it does not.
+        hidden = last.contains_key("arguments");
+        let mut names: Vec<(String, Option<usize>)> = Vec::new();
+        let mut known = HashSet::new();
+        for name in params.iter().chain(vars) {
+            if known.insert(name) {
+                names.push((name.clone(), last.get(name).copied()));
+            }
+        }
+        names
+    });
+    Prologue {
+        reads_arguments: !hidden && (mentions.arguments || mentions.eval),
+        may_eval: mentions.eval,
+        names,
     }
 }
 
@@ -413,10 +467,20 @@ fn invoke_interp_fn_entered(
     let def_env_idx = root_push(def_env);
     let arg_idxs = args.iter().copied().map(root_push).collect::<Vec<_>>();
     let nargs = fun.params.len().min(arg_idxs.len());
-    let call_env = env::env_new(root_get(def_env_idx));
+    let call_env = match &fun.prologue.names {
+        Some(names) => env::env_new_call(
+            root_get(def_env_idx),
+            names.iter().map(|(name, from)| {
+                let value = from.and_then(|index| arg_idxs.get(index));
+                let value = value.map_or_else(bridge::undefined, |&idx| root_get(idx));
+                (name.as_str(), value)
+            }),
+        ),
+        None => env::env_new(root_get(def_env_idx)),
+    };
     let env_idx = root_push(call_env);
 
-    if !is_arrow {
+    if !is_arrow && fun.prologue.reads_arguments {
         let arguments_idx = root_push(bridge::object_new());
         bridge::set_member(
             root_get(arguments_idx),
@@ -443,10 +507,13 @@ fn invoke_interp_fn_entered(
         strings_allowed,
         wasm_allowed,
         owner_fn: fn_id,
+        may_eval: fun.prologue.may_eval,
     };
 
-    // Parameters.
-    for (i, pat) in fun.params.iter().enumerate() {
+    // Parameters. Plain names and `var`s are in the scope since its birth.
+    let by_pattern = fun.prologue.names.is_none();
+    let patterns = fun.params.iter().enumerate();
+    for (i, pat) in patterns.filter(|_| by_pattern) {
         // #10424: `...rest` (always the last parameter) collects every argument
         // from its position on. `new Function('...a', body)` used to refuse it
         // while the constant-fold spelling of the same call compiled.
@@ -467,7 +534,7 @@ fn invoke_interp_fn_entered(
     }
     // `var` hoisting (params win over the undefined pre-binding). Only the
     // call scope counts: an outer binding of the same name is shadowed.
-    for name in &fun.hoisted_vars {
+    for name in fun.hoisted_vars.iter().filter(|_| by_pattern) {
         env::ensure_var_binding(root_get(env_idx), name);
     }
 
@@ -660,12 +727,16 @@ pub(crate) fn exec_direct_eval_stmts(
 /// sloppy-mode Annex B functions. A binding-free block can execute in its
 /// parent's already-rooted environment. Decide directly from the borrowed AST;
 /// nothing is prepared or retained between executions.
-fn block_needs_environment(block: &ast::BlockStmt) -> bool {
+fn block_needs_environment(ctx: &Ctx, block: &ast::BlockStmt) -> bool {
     if block.stmts.iter().any(|stmt| {
         matches!(stmt, ast::Stmt::Decl(decl)
             if !matches!(decl, ast::Decl::Var(var) if var.kind == ast::VarDeclKind::Var))
     }) {
         return true;
+    }
+
+    if !ctx.may_eval {
+        return false;
     }
 
     // Conservatively keep the current environment for potentially direct
@@ -705,7 +776,7 @@ fn block_needs_environment(block: &ast::BlockStmt) -> bool {
 }
 
 fn exec_block_scope(ctx: &Ctx, block: &ast::BlockStmt, env_idx: usize) -> Flow {
-    if !block_needs_environment(block) {
+    if !block_needs_environment(ctx, block) {
         return exec_stmts(ctx, &block.stmts, env_idx);
     }
     let child = env::env_new(root_get(env_idx));

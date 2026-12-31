@@ -225,13 +225,15 @@ pub(crate) fn send_last(conn: &RootedConnection, seq: u64, bytes: Vec<u8>) {
 
 /// A streaming `res.end()`: close the body framing and finish the stream.
 pub(crate) fn finish_body(conn: &RootedConnection, seq: u64, trailers: &[(String, String)]) {
-    finish_body_notified(conn, seq, trailers, None);
+    finish_body_notified(conn, seq, &[], trailers, None);
 }
 
 /// [`finish_body`] with the callback contract of [`send_response_notified`].
+/// `last` is the last chunk of an HTTP/1 body that [`http1_chunked`] names.
 pub(crate) fn finish_body_notified(
     conn: &RootedConnection,
     seq: u64,
+    last: &[u8],
     trailers: &[(String, String)],
     notify: Option<&mut dyn FnMut() -> f64>,
 ) -> bool {
@@ -239,7 +241,7 @@ pub(crate) fn finish_body_notified(
         crate::server::turnloop_h2::h2_finish_body(h2, seq as u32, trailers);
         false
     } else if let Some(socket) = conn.socket() {
-        crate::server::turnloop_serve::finish_body_notified(socket, seq, trailers, notify)
+        crate::server::turnloop_serve::finish_body_notified(socket, seq, last, trailers, notify)
     } else {
         false
     }

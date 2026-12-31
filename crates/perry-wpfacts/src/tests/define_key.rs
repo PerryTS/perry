@@ -379,3 +379,84 @@ fn a_shared_key_with_one_rule_misses_a_define() {
         .count();
     assert!(missed > 0, "the control misses nothing");
 }
+
+/// Rule R-DEFKEY-REALM: `body`, then: may `Object[name]` be a String?
+fn realm_string_at(body: &str, name: &str) -> String {
+    format!(
+        "{HEAD}{body}\nconst R: any = Object, S: any = Math;\n\
+         if (typeof R[{name:?}] === \"string\") {{ holder.hit = {{ h: 1 }}; }}"
+    )
+}
+
+#[test]
+fn a_built_in_receiver_defines_under_the_converted_key() {
+    let at = |k: &str| format!(r#"(Object as any).__defineGetter__({k}, () => "s");"#);
+    runs(&realm_string_at(&at("b"), TAG));
+    never(&realm_string_at(&at("b"), "other"));
+    assert!(hit_under(
+        &realm_string_at(&at("b"), "other"),
+        "defkey-realm"
+    ));
+    // A String beside the object, `null`, a resolve function.
+    let two = at(r#"process.argv.length > 5 ? b : "x""#);
+    for name in [TAG, "x"] {
+        runs(&realm_string_at(&two, name));
+    }
+    never(&realm_string_at(&two, "other"));
+    runs(&realm_string_at(&at("null"), "null"));
+    runs(&realm_string_at(&at("rj"), NATIVE));
+    // A name that is not known, and a conversion of the object's own.
+    runs(&realm_string_at(&at("process.argv[0]"), "other"));
+    for class in [
+        r#"class T { toString() { return "other"; } }"#,
+        r#"class T { valueOf() { return "x"; } } (T.prototype as any).toString = () => "other";"#,
+        r#"class T { [Symbol.toPrimitive]() { return "other"; } }"#,
+    ] {
+        runs(&realm_string_at(
+            &format!("{class}\n{}", at("new T()")),
+            "other",
+        ));
+    }
+}
+
+/// One key and one function in two defines: each receiver has the name,
+/// whichever define converted the key first.
+#[test]
+fn a_shared_key_defines_on_every_receiver() {
+    let defs = [
+        "(Object as any).__defineGetter__(k, f);",
+        "(Math as any).__defineGetter__(k, f);",
+        "n.__defineGetter__(k, f);",
+    ];
+    for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0]] {
+        let lines: Vec<&str> = order.iter().map(|&i| defs[i]).collect();
+        let body = format!(
+            "function def(k: any, f: any) {{ {} }}\ndef(b, () => \"s\"); def(\"late\", () => \"s\");",
+            lines.join(" ")
+        );
+        for name in [TAG, "late"] {
+            for o in ["R", "S", "n"] {
+                let read = realm_string_at(&body, name).replace("typeof R", &format!("typeof {o}"));
+                runs(&read);
+            }
+        }
+        never(&realm_string_at(&body, "other"));
+    }
+}
+
+/// The object's conversion changes after the define: any name from then on.
+#[test]
+fn a_built_in_receiver_sees_a_later_conversion() {
+    let body = r#"
+(Object as any).__defineGetter__(b, () => "s");
+function late(o: any, f: any) { o.toString = f; }
+late(Key.prototype, () => "other");
+(Object as any).__defineGetter__(b, () => "s");"#;
+    runs(&realm_string_at(body, "other"));
+    if !super::key_replay::one_at_a_time() {
+        assert!(!hit_under(
+            &realm_string_at(body, "other"),
+            "defkey-nowiden"
+        ));
+    }
+}

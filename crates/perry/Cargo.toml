@@ -185,11 +185,10 @@ all-codegen-backends = [
 [dev-dependencies]
 tempfile.workspace = true
 perry-realm-table.workspace = true
-# Only the layout contract tests read the runtime's own definitions
-# (src/shadow_layout_contract.rs). The CLI must not link perry-runtime: the
-# object cache keys on a hash of this binary, so a linked runtime would make
-# every runtime edit miss every cached object.
-perry-runtime.workspace = true
+# No perry-runtime, here or above. A linked runtime would make every runtime edit
+# miss every cached object (the object cache keys on a hash of this binary), and
+# as a dev-dependency every `cargo test -p perry` would compile it. A test that
+# reads the runtime's own definitions goes to perry-runtime-contract-tests.
 perry-dispatch.workspace = true
 # Parser compatibility oracle for the .env loader tests; dev-only, so it
 # never enters the normal/build graphs.

@@ -664,6 +664,7 @@ pub fn map_cons(
                 .get()
                 .map(|mut k| {
                     k.path_gate = k.path_gate.map(&mut n);
+                    k.part = k.part.map(&mut n);
                     k
                 })
                 .into(),
@@ -792,11 +793,13 @@ pub fn map_cons(
             recv,
             search,
             repl,
+            direct,
         } => StrReplace {
             dst: n(dst),
             recv: n(recv),
             search: n(search),
             repl: n(repl),
+            direct,
         },
         StrSplit { dst, recv, sep } => StrSplit {
             dst: n(dst),

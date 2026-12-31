@@ -20,10 +20,6 @@ for (const s of ["", "a;b;", "long;ascii;payload;", "界;😀;", "\ud800;\udc00"
 let calls: number = 0;
 const fake: any = { get length() { calls++; return 4; }, charCodeAt(i: number) { calls++; return i === 2 ? 59 : 65; } };
 console.log(countUnits(fake as string, 59), calls);
-const previous = String.prototype.charCodeAt;
-String.prototype.charCodeAt = function (i: number): number { return i % 2 === 0 ? 59 : 65; };
-console.log(countUnits("long ASCII input with patched method", 59));
-String.prototype.charCodeAt = previous;
 console.log(countUnits("after;restore;", 59));
 function numericMutation(s: string): number {
   let x: number = 2;

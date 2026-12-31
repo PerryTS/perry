@@ -1462,15 +1462,23 @@ pub(crate) fn finalize_buffered_end(
         }
         let buffered = std::mem::take(&mut sr.chunked_buffer);
         sr.corked = 0;
-        if !buffered.is_empty() {
-            let _ = crate::server::turnloop_route::send_body(&conn, seq, &buffered);
+        // The last chunk of a chunked body goes out with the end marker, in one
+        // write. Both are here only after a surplus `uncork()`: two chunks.
+        let chunked = crate::server::turnloop_route::http1_chunked(&conn, seq) == Some(true);
+        let mut last = buffered;
+        if !last.is_empty() && (chunk.is_some() || !chunked) {
+            let held = std::mem::take(&mut last);
+            let _ = crate::server::turnloop_route::send_body(&conn, seq, &held);
         }
-        if let Some(c) = chunk {
-            crate::server::turnloop_route::send_last(&conn, seq, c);
+        match chunk {
+            Some(c) if chunked => last = c,
+            Some(c) => crate::server::turnloop_route::send_last(&conn, seq, c),
+            None => {}
         }
         let deferred = crate::server::turnloop_route::finish_body_notified(
             &conn,
             seq,
+            &last,
             &trailers,
             Some(&mut || {
                 crate::server::response_end::flush_callback(response_root.get(), end_callback.get())

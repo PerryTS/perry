@@ -388,6 +388,12 @@ fn family_atom(
     let FamilyKey::Symbol(spelling) = key else {
         return atom(llmod, strings, emitted, key.spelling());
     };
+    if let Some(number) = spelling.strip_prefix("@@rt:") {
+        // The runtime's own atom: it binds the symbol by the atom's address.
+        let name = format!("perry_runtime_symbol_atom_{number}");
+        llmod.add_external_declaration(format!("@{name} = external global {ATOM_TY}"));
+        return Some(name);
+    }
     let image = match spelling.strip_prefix("@@wk:") {
         Some(number) => create_families::ImageKey::WellKnown(number.parse().ok()?),
         None => create_families::ImageKey::Registered(spelling.strip_prefix("@@for:")?.into()),

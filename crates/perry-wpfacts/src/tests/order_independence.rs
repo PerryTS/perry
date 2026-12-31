@@ -37,6 +37,27 @@ cloneU({ b: {} });
 console.log(x.a);
 "#;
 
+const ESCAPED_BESIDE_TOP: &str = r#"const k: any = JSON.parse('"c"');
+const q: any = { b: { a: 2 } };
+q.__defineGetter__(k, () => 3);
+console.log(q.b);
+"#;
+
+/// The callbacks meet `o` first and the unknown value later: a copy into an
+/// unknown target is a write through it, as a store is.
+const ESCAPED_COPY: &str = r#"const f: any = new Function(process.argv[4]);
+const o: any = {};
+const list: any[] = [o];
+function each(cb: any): void { for (const x of list) cb(x); }
+each((x: any) => { x.m1 = 1; });
+each((x: any) => { Object.assign(x, { m2: 2 }); });
+each((x: any) => { Reflect.set(x, "m3", 3); });
+o.lit = 1;
+f.call(o);
+list.push(f());
+console.log(o.m1, o.m2, o.m3, o.lit, o.none);
+"#;
+
 /// The ORDERDEP1 fixtures (`/root/ORDERDEP1/fx`): the `cloneUniforms` shape
 /// cut down one statement at a time, plus one per rule ORDERFIX1 added to a
 /// re-run list.
@@ -56,6 +77,38 @@ def(p, ks[0], g);
 def(r, ks[1], r);
 def(q, ks[2], r);
 console.log(p.a, q.b, (r as any).b);
+"#,
+    ),
+    // An escaped object beside an unknown value: whether the formatter's
+    // hook read meets the object itself depends on which arrives first, so
+    // its layout lists no key only a read made.
+    ("escaped_beside_top", ESCAPED_BESIDE_TOP),
+    ("escaped_copy_late_top", ESCAPED_COPY),
+    (
+        // One source copied at two sites, one of which meets an unknown
+        // value: each site's writes are its own.
+        "escaped_copy_two_sites",
+        r#"const f: any = new Function(process.argv[4]);
+const o: any = {};
+const c: any = { ck: 1, cj: 2 };
+function a(w: any): void { Object.assign(w, c); }
+function b(w: any): void { Object.assign(w, c); }
+a(o);
+b(o);
+a(f());
+f.call(o);
+console.log(o.ck, o.cj, o.none);
+"#,
+    ),
+    (
+        "escaped_two_receivers",
+        r#"const k: any = JSON.parse('"c"');
+const p: any = { a: 1 };
+const q: any = { b: { a: 2 } };
+function g(this: any): any { return this.a; }
+p.__defineGetter__(k, g);
+q.__defineGetter__(k, g);
+console.log(p.a, q.b);
 "#,
     ),
     (
@@ -530,6 +583,112 @@ fn facts_do_not_depend_on_the_worklist_order() {
             );
         }
     }
+}
+
+/// The programs with an escaped object beside an unknown value, in more
+/// orders: the first five meet the difference by luck.
+const ESCAPED: [&str; 5] = [
+    "annexb_unknown_key",
+    "escaped_beside_top",
+    "escaped_copy_late_top",
+    "escaped_copy_two_sites",
+    "escaped_two_receivers",
+];
+
+#[test]
+fn an_escaped_layout_does_not_depend_on_the_worklist_order() {
+    for name in ESCAPED {
+        let src = FIXTURES.iter().find(|(n, _)| *n == name).unwrap().1;
+        let fifo = solve_in(src, WlOrder::Fifo, None);
+        for order in std::iter::once(WlOrder::Lifo).chain((1..=40).map(WlOrder::Shuffle)) {
+            let other = solve_in(src, order, None);
+            assert!(
+                fifo == other,
+                "{name}: FIFO and {order:?} differ\n{}",
+                first_diff(&fifo, &other)
+            );
+        }
+    }
+}
+
+/// The suite runs in one fixed order (`PERRY_FACTS_TEST_ORDER`), which
+/// replaces the orders a control compares.
+fn one_order() -> bool {
+    std::env::var_os("PERRY_FACTS_TEST_ORDER").is_some()
+}
+
+#[test]
+fn an_escaped_layout_with_read_rows_depends_on_the_order() {
+    // Negative control (`escrows`): with every field listed, some order
+    // gives another dump.
+    if one_order() {
+        return;
+    }
+    let dump = |o| solve_in(ESCAPED_BESIDE_TOP, o, Some("escrows"));
+    let fifo = dump(WlOrder::Fifo);
+    assert!((1..=40).any(|s| dump(WlOrder::Shuffle(s)) != fifo));
+}
+
+/// `o` escapes. `w` holds it beside an unknown value: whether a store
+/// through `w` meets `o` itself depends on which arrives first. The stores
+/// through `o` alone always do. (The global `u` reads may be one the unseen
+/// module made, so it is unknown.)
+const ESCAPED_STORES: &str = r#"import "unseen-host";
+const f: any = new Function(process.argv[4]);
+const u: any = (globalThis as any)[process.argv[2]];
+const o: any = {};
+const w: any = process.argv.length > 2 ? u : o;
+w.both = 1;
+o.own = 2;
+Object.defineProperty(w, "def", { value: 1 });
+Object.defineProperty(w, "acc", { get() { return 1; } });
+Object.defineProperty(o, "getter", { get() { return 1; } });
+Object.assign(w, { cp: 1 });
+f.call(o);
+console.log(o.read);
+"#;
+
+/// The keys the layout of `o` in `ESCAPED_STORES` lists.
+fn escaped_store_keys(order: WlOrder, sabotage: Option<&str>) -> Vec<String> {
+    let pf = facts_with(
+        ESCAPED_STORES,
+        FactsConfig {
+            wl_order: Some(order),
+            sabotage: sabotage.map(str::to_string),
+            ..FactsConfig::default()
+        },
+    );
+    let t = pf
+        .templates
+        .iter()
+        .find(|t| t.fields.iter().any(|f| f.key == "own"))
+        .unwrap_or_else(|| panic!("no layout lists `own`\n{}", pf.dump_text()));
+    assert!(t.escape.is_some(), "{}", pf.dump_text());
+    let mut keys: Vec<String> = t.fields.iter().map(|f| f.key.clone()).collect();
+    keys.sort();
+    keys
+}
+
+#[test]
+fn an_escaped_layout_lists_the_keys_the_program_stores() {
+    for order in [WlOrder::Fifo, WlOrder::Lifo]
+        .into_iter()
+        .chain((1..=40).map(WlOrder::Shuffle))
+    {
+        assert_eq!(escaped_store_keys(order, None), ["getter", "own"]);
+    }
+}
+
+#[test]
+fn an_escaped_layout_with_rows_stored_beside_top_depends_on_the_order() {
+    // Negative control (`escrowtop`): with the stores through `w` listed
+    // when they met `o`, some order lists other keys.
+    if one_order() {
+        return;
+    }
+    let keys = |o| escaped_store_keys(o, Some("escrowtop"));
+    let fifo = keys(WlOrder::Fifo);
+    assert!((1..=40).any(|s| keys(WlOrder::Shuffle(s)) != fifo));
 }
 
 /// The field `a` of `cloneU`'s `dst` (no birth keys, written by the keyed

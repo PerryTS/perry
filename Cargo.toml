@@ -15,6 +15,7 @@ members = [
     "crates/perry-runtime-manifest",
     "crates/perry-abi",
     "crates/perry-runtime",
+    "crates/perry-runtime-contract-tests",
     "crates/perry-math",
     "crates/perry-x509",
     "crates/perry-intl-data",
@@ -322,6 +323,37 @@ opt-level = 3
 
 [profile.perry-dev.package.memchr]
 opt-level = 3
+
+# Release code generation without LTO, for unit tests and correctness runs whose
+# time goes into rebuilding perry: `cargo build --profile lane -p perry
+# -p perry-runtime-static -p perry-stdlib-static`, artifacts in target/lane.
+# Not for performance comparisons, instruction counts, size reports or anything
+# that ships. Both sides of a comparison must be built with one profile, the two
+# runtime archives included. Set PERRY_RUNTIME_DIR to the directory of the
+# archives you mean: started in a checkout that has a target/release, perry
+# links those archives before the ones beside itself.
+[profile.lane]
+inherits = "release"
+lto = false
+codegen-units = 16
+
+# `inherits` brings the package overrides of `release` along, opt levels and
+# `strip = false` included. The ones that ask for one unit are lifted here: the
+# runtime is the longest unit of the build, and the crates of one build must all
+# use one count (#5928). #5140, the reason for the wrappers' single unit, is about
+# LTO dropping their exported C API.
+[profile.lane.package.perry-runtime]
+codegen-units = 16
+[profile.lane.package.perry-runtime-static]
+codegen-units = 16
+[profile.lane.package.perry-stdlib-static]
+codegen-units = 16
+[profile.lane.package.perry-ext-http]
+codegen-units = 16
+[profile.lane.package.perry-ext-net]
+codegen-units = 16
+[profile.lane.package.perry-ext-ws]
+codegen-units = 16
 
 # Optimized production build. It inherits release/distribution settings and
 # package overrides except for its parallel codegen-unit count, while writing

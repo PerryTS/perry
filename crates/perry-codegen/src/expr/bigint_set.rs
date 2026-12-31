@@ -414,6 +414,16 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             exclude_keys,
             computed_keys,
         } => {
+            if computed_keys.is_empty()
+                && let Some(names) = super::object_spread::rest_names(ctx, exclude_keys)
+            {
+                let source = lower_expr(ctx, object)?;
+                return Ok(ctx.block().call(
+                    DOUBLE,
+                    "js_object_rest_keys",
+                    &[(DOUBLE, &source), (PTR, &names)],
+                ));
+            }
             // `exclude_keys` holds the statically named keys, each built as a
             // literal `Expr::String`. `computed_keys` holds a `{ [k]: v, ...rest }`
             // pattern's computed keys, each a local already holding its

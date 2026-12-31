@@ -11,6 +11,10 @@ use crate::codegen_abi::LayoutWord;
 use crate::object::shapes::LayoutFacts;
 use shapes::{SpreadKeys, SpreadNames};
 
+mod rest;
+#[cfg(test)]
+pub(super) use rest::js_object_rest_keys;
+
 /// A POINTER value carrying an ordinary-band shape is an ObjectHeader (rule
 /// 3). The slab record supplies both layout and the CopyDataProperties proof.
 #[inline]
@@ -795,7 +799,7 @@ unsafe fn copy_by_layout(
         || record.logical_key_count().saturating_add(keys.room()) > inline
         || !overflow::table(object).is_null()
     {
-        return copy_to_target(prefix, object, word, record, keys, before);
+        return copy_to_target(prefix, object, word, record, keys, before, 0);
     }
     let result = born_on(LayoutWord(word), record);
     if result.is_null() {
@@ -837,7 +841,9 @@ unsafe fn copy_suppressed(
 }
 
 /// [`copy_by_layout`] of a source whose own layout is not the result's: the
-/// result is born on the layout the source's shape steps to.
+/// result is born on the layout the source's shape steps to. Bit `at` of
+/// `excluded`: the copy leaves the key at that position out, which only a
+/// caller that holds collection off may ask for.
 #[inline(never)]
 unsafe fn copy_to_target(
     prefix: f64,
@@ -846,15 +852,18 @@ unsafe fn copy_to_target(
     record: shapes::ShapeRecordRef,
     keys: SpreadKeys,
     values: *const f64,
+    excluded: u64,
 ) -> Option<(f64, u64)> {
+    debug_assert!(excluded == 0 || crate::gc::gc_is_suppressed());
     if !record.spread_by_layout() {
         return None;
     }
     let leading = prefix.to_bits() == crate::value::TAG_UNDEFINED;
     let mut source = Copied::new(object, word, record);
+    source.absent = excluded;
     let table = overflow::table(object);
     if !table.is_null() {
-        return if leading && keys.before() == 0 && record.spread_same_layout() {
+        return if excluded == 0 && leading && keys.before() == 0 && record.spread_same_layout() {
             clone_table(&source, table, keys.after() + keys.room()).map(|copy| (copy, u64::MAX))
         } else {
             None
@@ -992,8 +1001,9 @@ unsafe fn mint_result(
     let mut base = 0;
     let mut after = u64::MAX;
     let own_keys = step.keys.before() + step.keys.after();
+    let keys_changed = own_keys != 0 || source.absent != 0;
     let (keys, rep) =
-        if before.is_none() && own_keys == 0 && record.summary() == 0 && !source.slots_keyed {
+        if before.is_none() && !keys_changed && record.summary() == 0 && !source.slots_keyed {
             let rep = field_rep::normalized_without_special(record.rep());
             (
                 record.keys_view_of(source.count),

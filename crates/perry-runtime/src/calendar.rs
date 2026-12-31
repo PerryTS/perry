@@ -156,90 +156,79 @@ fn timestamp_to_local_components_platform(secs: i64) -> (i32, u32, u32, u32, u32
 /// The host IANA time-zone identifier (e.g. `"Europe/Berlin"`), matching what
 /// Node returns from `Intl.DateTimeFormat().resolvedOptions().timeZone`. Honors
 /// the `TZ` environment variable first (like libc / Node), then the OS default
-/// via the `/etc/localtime` symlink; falls back to `"UTC"`. Cached for the
-/// process lifetime for the standalone fallback. An installed native provider
+/// via the `/etc/localtime` symlink; falls back to `"UTC"`. The answer holds
+/// until the program writes to its environment. An installed native provider
 /// uses its generation-invalidated host identifier cache instead.
 pub fn host_time_zone_name() -> &'static str {
     #[cfg(feature = "native-host-objects")]
     if let Some(name) = crate::host_timezone::name() {
         return name;
     }
-    #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
-    {
-        return crate::snap_census::input_call("locale.time_zone", &format!("{:?}", ()), || {
-            use std::sync::OnceLock;
-            static TZ: OnceLock<String> = OnceLock::new();
-            crate::once_init::get_or_init(&TZ, || {
-                if let Some(raw) = crate::agent_state::env::std_var_os("TZ") {
-                    if let Some(s) = raw.to_str() {
-                        // A `TZ` of `:Europe/Berlin` / `:/path/zoneinfo/Europe/Berlin`
-                        // (leading colon) or a bare IANA id. Empty `TZ` means UTC.
-                        let s = s.trim().strip_prefix(':').unwrap_or_else(|| s.trim());
-                        if s.is_empty() {
-                            return "UTC".to_string();
-                        }
-                        if let Some(name) = iana_id_from_zoneinfo_path(s) {
-                            return name;
-                        }
-                        return s.to_string();
-                    }
-                }
-                #[cfg(unix)]
-                {
-                    if let Ok(target) = std::fs::read_link("/etc/localtime") {
-                        if let Some(name) = iana_id_from_zoneinfo_path(&target.to_string_lossy()) {
-                            return name;
-                        }
-                    }
-                }
-                "UTC".to_string()
-            })
-            .as_str()
-        });
+    crate::perry_thread_local! {
+        static NAME: std::cell::Cell<(u64, &'static str)> = const { std::cell::Cell::new((0, "")) };
     }
+    // Before the read: a write that overtakes it leaves an old number behind.
+    let generation = crate::process::environment_generation();
+    let (seen, name) = NAME.with(std::cell::Cell::get);
+    if seen == generation {
+        return name;
+    }
+    #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
+    let name = crate::snap_census::input_call("locale.time_zone", &format!("{:?}", ()), || {
+        interned(read_host_time_zone_name())
+    });
     #[cfg(not(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")))]
+    let name = interned(read_host_time_zone_name());
+    NAME.with(|kept| kept.set((generation, name)));
+    name
+}
+
+/// `name` for the life of the process, once for each zone.
+fn interned(name: String) -> &'static str {
+    static NAMES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(known) = names.iter().find(|known| **known == name) {
+        return known;
+    }
+    let name: &'static str = name.leak();
+    names.push(name);
+    name
+}
+
+fn read_host_time_zone_name() -> String {
+    if let Some(raw) = crate::agent_state::env::std_var_os("TZ")
+        && let Some(s) = raw.to_str()
     {
-        #[cfg(not(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")))]
+        // A `TZ` of `:Europe/Berlin` / `:/path/zoneinfo/Europe/Berlin`
+        // (leading colon) or a bare IANA id. Empty `TZ` means UTC.
+        let s = s.trim().strip_prefix(':').unwrap_or_else(|| s.trim());
+        if s.is_empty() {
+            return "UTC".to_string();
+        }
+        if let Some(name) = iana_id_from_zoneinfo_path(s) {
+            return name;
+        }
+        return s.to_string();
+    }
+    // WASI has no `/etc/localtime`: the host that serves the
+    // offsets names the zone.
+    #[cfg(target_os = "wasi")]
+    if let Some(name) =
+        crate::web_host::call(crate::web_host::TIME_ZONE_NAME, &[]).filter(|name| !name.is_empty())
+    {
+        return String::from_utf8_lossy(&name).into_owned();
+    }
+    #[cfg(unix)]
+    {
+        if let Ok(target) = std::fs::read_link("/etc/localtime")
+            && let Some(name) = iana_id_from_zoneinfo_path(&target.to_string_lossy())
         {
-            use std::sync::OnceLock;
-            static TZ: OnceLock<String> = OnceLock::new();
-            crate::once_init::get_or_init(&TZ, || {
-                if let Some(raw) = crate::agent_state::env::std_var_os("TZ")
-                    && let Some(s) = raw.to_str()
-                {
-                    // A `TZ` of `:Europe/Berlin` / `:/path/zoneinfo/Europe/Berlin`
-                    // (leading colon) or a bare IANA id. Empty `TZ` means UTC.
-                    let s = s.trim().strip_prefix(':').unwrap_or_else(|| s.trim());
-                    if s.is_empty() {
-                        return "UTC".to_string();
-                    }
-                    if let Some(name) = iana_id_from_zoneinfo_path(s) {
-                        return name;
-                    }
-                    return s.to_string();
-                }
-                // WASI has no `/etc/localtime`: the host that serves the
-                // offsets names the zone.
-                #[cfg(target_os = "wasi")]
-                if let Some(name) = crate::web_host::call(crate::web_host::TIME_ZONE_NAME, &[])
-                    .filter(|name| !name.is_empty())
-                {
-                    return String::from_utf8_lossy(&name).into_owned();
-                }
-                #[cfg(unix)]
-                {
-                    if let Ok(target) = std::fs::read_link("/etc/localtime")
-                        && let Some(name) = iana_id_from_zoneinfo_path(&target.to_string_lossy())
-                    {
-                        return name;
-                    }
-                }
-                "UTC".to_string()
-            })
-            .as_str()
+            return name;
         }
     }
+    "UTC".to_string()
 }
+
 /// Extract the IANA id (`Europe/Berlin`) after a `.../zoneinfo/` path segment.
 /// Returns `None` when the path has no `zoneinfo/` component (e.g. a bare id).
 fn iana_id_from_zoneinfo_path(p: &str) -> Option<String> {

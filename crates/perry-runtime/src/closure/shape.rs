@@ -671,6 +671,31 @@ unsafe fn refresh_closure_shape_as(ptr: usize, link: Option<u64>) {
     shapes::log_stamped_shape_keys(next.0);
 }
 
+crate::perry_thread_local! {
+    /// The shape of the last function that got its bag of the once wrapper
+    /// layout, and the shape it had before.
+    static ONCE_WRAPPER_SHAPE: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// [`refresh_closure_shape`] of a fresh function whose bag was born on
+/// `STREAM_ONCE_WRAPPER`: every such function of one body kind has one shape.
+/// The mint holds a shape for the agent's life, so its word stays valid.
+///
+/// # Safety
+/// `ptr` is a live closure without own state, its bag on that layout.
+pub(crate) unsafe fn stamp_once_wrapper_shape(ptr: usize) {
+    let closure = ptr as *mut ClosureHeader;
+    let before = (*closure).shape_id;
+    let (from, to) = ONCE_WRAPPER_SHAPE.with(std::cell::Cell::get);
+    if before.0 == from && from != 0 {
+        // GC_STORE_AUDIT(POINTER_FREE): a ShapeId, never a heap reference.
+        (*closure).shape_id = LayoutWord(to);
+        return;
+    }
+    refresh_closure_shape_as(ptr, None);
+    ONCE_WRAPPER_SHAPE.with(|shape| shape.set((before.0, (*closure).shape_id.0)));
+}
+
 /// Does function `closure` inherit `key` from `Function.prototype`? True for
 /// a base or keyed (never dictionary) Function shape whose prototype identity
 /// is Function.prototype's and whose own keys do not contain `key`.

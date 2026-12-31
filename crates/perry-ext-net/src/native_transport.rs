@@ -486,11 +486,11 @@ pub unsafe fn set_codec(owner: f64, key: &str, codec: f64, release: unsafe fn(f6
         let codec = scope.root_nanbox(codec);
         let link = socket::link(owner.get());
         let state = scope.root_nanbox(socket::state(owner.get()));
-        p::own_set(state.get(), key, codec.get());
+        p::record_set(state.get(), key, codec.get());
         let physical =
             scope.root_nanbox(perry_ffi::native_payload::link_event_owner(link).unwrap());
         let physical_state = scope.root_nanbox(socket::state(physical.get()));
-        p::own_set(physical_state.get(), "codecOwner", owner.get());
+        p::record_set(physical_state.get(), "codecOwner", owner.get());
         (*p::socket_ptr(link).unwrap_or_else(crate::payload_prototype::throw_miss))
             .ext
             .close_codec = Some(release);
@@ -512,8 +512,8 @@ pub(crate) fn release_codec(owner: f64) {
         let physical = scope
             .root_nanbox(unsafe { perry_ffi::native_payload::link_event_owner(link) }.unwrap());
         let physical_state = scope.root_nanbox(socket::state(physical.get()));
-        let codec_owner = scope.root_nanbox(p::own_get(physical_state.get(), "codecOwner"));
-        p::own_set(physical_state.get(), "codecOwner", p::undefined());
+        let codec_owner = scope.root_nanbox(p::record_get(physical_state.get(), "codecOwner"));
+        p::record_set(physical_state.get(), "codecOwner", p::undefined());
         unsafe { release(codec_owner.get()) };
     }
 }

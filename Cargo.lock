@@ -4759,7 +4759,6 @@ dependencies = [
  "perry-parser",
  "perry-perex",
  "perry-realm-table",
- "perry-runtime",
  "perry-runtime-manifest",
  "perry-transform",
  "perry-wpfacts",
@@ -5321,6 +5320,14 @@ dependencies = [
  "xxhash-rust",
  "zeroize",
  "zstd",
+]
+
+[[package]]
+name = "perry-runtime-contract-tests"
+version = "0.6.0"
+dependencies = [
+ "perry-codegen",
+ "perry-runtime",
 ]
 
 [[package]]

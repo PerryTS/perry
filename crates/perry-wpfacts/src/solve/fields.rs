@@ -548,7 +548,11 @@ impl Model {
                 }
             }
         }
-        if !self.spread_done.insert((s, d)) {
+        if d == TOP {
+            // A copy into ⊤ takes no store of its own (below).
+            self.top_sites.insert(site);
+        }
+        if !self.spread_done.insert((s, d, site)) {
             return;
         }
         if let Some(&tm) = self.lit_spread_site.get(&site)
@@ -713,7 +717,7 @@ impl Model {
             false => vec![s],
         };
         for t in srcs {
-            if t != s && !self.spread_done.insert((t, d)) {
+            if t != s && !self.spread_done.insert((t, d, site)) {
                 continue;
             }
             self.spread_fields(t, d, site, [fa_d, idx_d], px, opaque);

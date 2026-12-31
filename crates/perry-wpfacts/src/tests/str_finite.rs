@@ -339,3 +339,246 @@ fn other_replace_operands_read_as_before() {
         );
     }
 }
+
+/// `src` in the four worklist orders, with a negative control or without.
+fn in_orders(src: &str, control: Option<&str>) -> Vec<(String, ProgramFacts)> {
+    use crate::model::WlOrder;
+    [
+        WlOrder::Fifo,
+        WlOrder::Lifo,
+        WlOrder::Shuffle(1),
+        WlOrder::Shuffle(2),
+    ]
+    .into_iter()
+    .map(|order| {
+        let name = match order {
+            WlOrder::Fifo => "fifo".to_string(),
+            WlOrder::Lifo => "lifo".to_string(),
+            WlOrder::Shuffle(n) => format!("shuffle:{n}"),
+        };
+        let cfg = FactsConfig {
+            sabotage: control.map(str::to_string),
+            wl_order: Some(order),
+            ..Default::default()
+        };
+        (name, facts_with(src, cfg))
+    })
+    .collect()
+}
+
+/// Rule REPLACE-RECV: values beside the Strings that find no built-in
+/// `replace` are no receivers of it (ECMA-262 13.3.6.1, 7.3.2 GetV).
+#[test]
+fn other_values_beside_the_strings_do_not_widen_a_replace() {
+    let pre = "class Kind { tag = 'k'; } class Own { replace(): any { return 'mat3'; } }";
+    for other in [
+        "new Kind()",
+        "{ a: 1 }",
+        "[1, 'vec9']",
+        "() => 1",
+        "5",
+        "true",
+        "null",
+        "undefined",
+        "new Own()",
+    ] {
+        let src = program(
+            pre,
+            ["mat2", "mat3", "vec2"],
+            "c.replace('vec', 'mat')",
+            &format!("'vec2', {other} as any, 'vec3'"),
+        );
+        for (order, pf) in in_orders(&src, None) {
+            assert!(
+                sees(&pf, "A") && sees(&pf, "B") && !sees(&pf, "C"),
+                "{other} {order}\n{}",
+                pf.dump_text()
+            );
+        }
+    }
+}
+
+/// An object whose own lookup of `replace` ends at the built-in stays a
+/// receiver: ToString makes a String of it that no entry of the receiver
+/// node names. Control `replrecv`: the node is read, the result is lost.
+#[test]
+fn a_converted_receiver_is_any_string_beside_the_strings() {
+    let to9 = "toString() { return 'vec9'; }";
+    let own = format!("const own: any = {{ replace: String.prototype.replace, {to9} }};");
+    let plain = format!("const own: any = {{ {to9} }};");
+    let heir = format!(
+        "class Heir {{ {to9} }} Object.setPrototypeOf(Heir.prototype, String.prototype);
+        const own: any = new Heir();"
+    );
+    let late = format!(
+        "const own: any = {{ {to9} }};
+        function relink(x: any) {{ Object.setPrototypeOf(x, String.prototype); }}"
+    );
+    let direct = "c.replace('vec', 'mat')";
+    let member = "String.prototype.replace";
+    let called = format!("{member}.call(c, 'vec', 'mat')");
+    let applied = format!("{member}.apply(c, ['vec', 'mat'])");
+    let reflect = format!("Reflect.apply({member}, c, ['vec', 'mat'])");
+    let bound = format!("{member}.bind(c)('vec', 'mat')");
+    let relinked = format!("(relink(own), {direct})");
+    let mut kept = Vec::new();
+    for (what, pre, expr, value) in [
+        ("own property", &*own, direct, "own"),
+        ("inherits", &*heir, direct, "own"),
+        ("relinked later", &*late, &*relinked, "own"),
+        ("wrapper", "", direct, "new String('vec9')"),
+        ("call", &*plain, &*called, "own"),
+        ("apply", &*plain, &*applied, "own"),
+        ("Reflect.apply", &*plain, &*reflect, "own"),
+        ("bind", &*plain, &*bound, "own"),
+        ("call on an array", "", &*called, "['vec9']"),
+    ] {
+        let src = program(
+            pre,
+            ["mat2", "mat9", "zz"],
+            expr,
+            &format!("'vec2', {value} as any"),
+        );
+        for (order, pf) in in_orders(&src, None) {
+            assert!(
+                sees(&pf, "A") && sees(&pf, "B"),
+                "{what} {order}\n{}",
+                pf.dump_text()
+            );
+        }
+        for (order, pf) in in_orders(&src, Some("replrecv")) {
+            if sees(&pf, "B") {
+                kept.push(format!("{what} {order}"));
+            }
+        }
+    }
+    // These are any String for a second reason, which the control does not
+    // touch.
+    let orders = ["fifo", "lifo", "shuffle:1", "shuffle:2"];
+    let twice = ["inherits", "relinked later", "apply", "Reflect.apply"];
+    let want = twice.map(|w| orders.map(|o| format!("{w} {o}"))).concat();
+    assert_eq!(kept, want);
+}
+
+/// A `replace` the program writes for other kinds: their call is the
+/// written function's, a converted one where that is the built-in.
+#[test]
+fn a_written_replace_of_another_prototype_stays_visible() {
+    for (holder, value, key) in [
+        ("Number", "59", "x9"),
+        ("Boolean", "true", "true"),
+        ("Array", "['59']", "x9"),
+    ] {
+        for fun in [
+            "String.prototype.replace",
+            "function (this: any) { return ['x9', 'true'][String(this).length % 2]; }",
+        ] {
+            let src = program(
+                &format!("({holder}.prototype as any).replace = {fun};"),
+                ["x2", key, "zz"],
+                "c.replace('5', 'x')",
+                &format!("'52', {value} as any"),
+            );
+            for (order, pf) in in_orders(&src, None) {
+                assert!(
+                    sees(&pf, "A") && sees(&pf, "B"),
+                    "{holder} {value} {fun} {order}\n{}",
+                    pf.dump_text()
+                );
+            }
+        }
+    }
+}
+
+/// The run time refuses a new member of `Object.prototype` (a TypeError):
+/// an object finds no `replace` after a caught one.
+#[test]
+fn a_refused_replace_of_object_prototype_finds_nothing() {
+    let src = program(
+        "try { (Object.prototype as any).replace = String.prototype.replace; } catch (e) {}",
+        ["x2", "x9", "zz"],
+        "c.replace('5', 'x')",
+        "'52', { toString() { return '59'; } } as any",
+    );
+    for (order, pf) in in_orders(&src, None) {
+        assert!(
+            sees(&pf, "A") && !sees(&pf, "B") && !sees(&pf, "C"),
+            "{order}\n{}",
+            pf.dump_text()
+        );
+    }
+}
+
+/// The String reaches the receiver after the object, over a chain of calls,
+/// a field and a captured variable: every order names its result.
+#[test]
+fn a_string_that_arrives_after_an_object_is_replaced() {
+    let pre = "class Kind { tag = 'k'; }
+        let late: any = new Kind(); const box: any = { v: new Kind() };
+        function id(x: any): any { return x; }
+        function turn(x: any): any { return x.replace('vec', 'mat'); }
+        function set(x: any) { late = id(id(x)); box.v = id(late); }
+        function first(): any { try { return turn(late); } catch (e) { return ''; } }";
+    for read in ["turn(late)", "turn(box.v)", "turn(id(box.v))"] {
+        let src = program(
+            pre,
+            ["mat2", "mat3", "vec2"],
+            &format!("(first(), set(c), {read})"),
+            "'vec2', new Kind() as any, 'vec3'",
+        );
+        for (order, pf) in in_orders(&src, None) {
+            assert!(
+                sees(&pf, "A") && sees(&pf, "B") && !sees(&pf, "C"),
+                "{read} {order}\n{}",
+                pf.dump_text()
+            );
+        }
+    }
+}
+
+/// Rule REPLACE-ENTRY: a known end behind a Number's text keeps its form
+/// through `replace`; a match that may touch the unknown text does not.
+#[test]
+fn a_partly_known_string_keeps_its_known_part() {
+    let keys = ["5mat2", "zz", "5vec2"];
+    let n = "process.argv.length * 5";
+    let values = "'vec2', 'vec3'";
+    for (expr, a, exact) in [
+        (format!("({n} + 'vec2').replace('vec', 'mat')"), true, true),
+        (
+            format!("({n} + 'vec2vec').replace('vec', 'mat')"),
+            false,
+            true,
+        ),
+        (format!("({n} + '').replace('vec', 'mat')"), false, true),
+        (format!("({n} + 'vec2').replace('vec', '$&')"), true, false),
+        (format!("({n} + 'vec2').replace('5', 'mat')"), true, false),
+    ] {
+        let src = program("", keys, &expr, values);
+        for (order, pf) in in_orders(&src, None) {
+            assert_eq!(sees(&pf, "A"), a, "{expr} {order}");
+            assert_eq!(!sees(&pf, "C"), exact, "{expr} {order}");
+            assert_eq!(!sees(&pf, "B"), exact, "{expr} {order}");
+        }
+    }
+}
+
+/// A String that grows through `replace` in a loop ends at the per-step
+/// limit: any String, in every order.
+#[test]
+fn a_replace_that_grows_its_own_receiver_ends() {
+    for start in ["process.argv.length * 5 + 'a'", "'a'"] {
+        let src = program(
+            "function grow(s: any): any {
+                for (let i = 0; i < 300; i++) { s = s.replace('a', 'aa'); }
+                return s;
+            }",
+            ["a", "aa", "zz"],
+            &format!("grow({start})"),
+            "1",
+        );
+        for (order, pf) in in_orders(&src, None) {
+            assert!(sees(&pf, "C"), "{start} {order}\n{}", pf.dump_text());
+        }
+    }
+}

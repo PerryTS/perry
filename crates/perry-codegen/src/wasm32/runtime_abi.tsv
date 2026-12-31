@@ -2862,6 +2862,7 @@ js_object_record_get_by_bytes	i64	ptr,ptr,usize
 js_object_record_set_by_bytes	i32s	ptr,ptr,usize,i64
 js_object_rest	ptr	f64,ptr
 js_object_rest_get	f64	f64,f64
+js_object_rest_keys	f64	f64,ptr
 js_object_rest_lanes	f64	f64,i32s
 js_object_rest_set	f64	f64,f64,f64,i32s
 js_object_seal	f64	f64
@@ -3120,6 +3121,7 @@ js_perry_payload_get_attached	ptr	f64,ptr
 js_perry_payload_has_attached	i32s	f64,ptr
 js_perry_payload_js_state	f64	f64,ptr,i32s
 js_perry_payload_lifecycle	i32s	f64,ptr
+js_perry_payload_link_born_state	i32s	usize,ptr,f64
 js_perry_payload_link_close	i32s	usize,ptr
 js_perry_payload_link_event_owner	i32s	usize,ptr
 js_perry_payload_link_external_bytes	void	usize,ptr,usize
@@ -5390,6 +5392,7 @@ perry_geisterhand_request_tree	ptr	ptr
 perry_geisterhand_request_value	ptr	i64,ptr
 perry_get_device_idiom	i64	
 perry_has_work	i32s	
+perry_hole_fill_admits	i32s	ptr,ptr,i32u
 perry_host_browser_constructor_install_v1	bool	ptr,ptr
 perry_host_codegen_install_v1	bool	ptr
 perry_host_constructor_metadata_v1	bool	i64,i32u,ptr,i32u

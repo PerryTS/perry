@@ -238,3 +238,17 @@ fn native_argument_cells_are_marked_and_rewritten_in_place() {
     drop(scope);
     assert_eq!(RuntimeHandleScope::active_len_for_tests(), before);
 }
+
+#[test]
+fn a_run_reads_its_own_slots_past_a_growth_of_the_stack() {
+    let scope = RuntimeHandleScope::new();
+    let _before = scope.root_nanbox_f64(19.0);
+    let run = scope.root_nanbox_run(&[11.0, 12.0, 13.0]);
+    let empty = scope.root_nanbox_run(&[]);
+    let nested = RuntimeHandleScope::new();
+    for i in 0..RuntimeHandleScope::capacity_for_tests() {
+        nested.root_nanbox_f64(i as f64);
+    }
+    assert_eq!([0, 1, 2].map(|at| run.get(at)), [11.0, 12.0, 13.0]);
+    assert_eq!((run.len(), empty.len()), (3, 0));
+}
