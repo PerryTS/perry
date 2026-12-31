@@ -419,6 +419,8 @@ pub(super) struct Cm {
     /// of the collector): every cell that was old at t0, by address, as
     /// `(header, first word in t0_words, words)`, and its slots: `(address, word)`.
     t0_cells: Vec<(usize, usize, usize)>,
+    /// Check 3: the same of every malloc cell of t0.
+    t0_malloc: Vec<(usize, usize, usize)>,
     t0_words: Vec<(usize, u64)>,
     /// Check 3: the young survivors of the starting collection, in the same form (their words are in `t0_words`).
     t0_young: Vec<(usize, usize, usize)>,
@@ -520,6 +522,7 @@ impl Cm {
         stray: 0,
         lanes: 0,
         t0_cells: Vec::new(),
+        t0_malloc: Vec::new(),
         t0_words: Vec::new(),
         t0_young: Vec::new(),
         t0_stack: (0, Vec::new()),
@@ -823,13 +826,32 @@ fn forget_malloc(cm: &mut Cm) {
 }
 
 /// The starting collection marked the malloc cell at `header` and scans it
-/// itself, with the start rule for its slots: it is reachable at t0. (The
-/// closing collection of the exact end leaves an unmarked one to the marker.)
+/// itself, with the start rule for its slots: it is reachable at t0.
+///
+/// The closing collection of the exact end gives an unmarked one to the marker by the
+/// rule of a page cell ([`start_target`]): the word that names it is one the marker is
+/// owed (the stack, whose words may be stale). What the cell names is read by the marker.
 #[inline(never)]
 pub fn start_malloc(header: *mut crate::gc::GcHeader) {
-    let cm = &heap().cm;
-    if cm.starting && !cm.closing && cm.sab & SAB_NOMALLOC == 0 {
+    let h = heap();
+    if !h.cm.starting || h.cm.sab & SAB_NOMALLOC != 0 {
+        return;
+    }
+    if !h.cm.closing {
         unsafe { crate::gc::mark_state::set_malloc_row(header) };
+        return;
+    }
+    if h.cm.owed & h.cm.root_bit == 0 {
+        h.cm.closing_refused += 1;
+        return;
+    }
+    if h.cm.sab2 & S2_CLOSESTACKONLY != 0 {
+        return;
+    }
+    let before = h.cm.malloc_cells;
+    visit_malloc(&mut h.cm, header as usize);
+    if h.cm.malloc_cells != before && h.cm.check >= 2 {
+        closing_stack_report(h, header as usize);
     }
 }
 
@@ -1905,6 +1927,7 @@ pub(super) fn close(h: &mut Heap) {
         (h.cm.t0_cells, h.cm.t0_words, h.cm.t0_young, h.cm.t0_stack) =
             (Vec::new(), Vec::new(), Vec::new(), (0, Vec::new()));
         (h.cm.t0_promoted, h.cm.t0_weak) = (Vec::new(), Vec::new());
+        h.cm.t0_malloc = Vec::new();
         return;
     }
     h.cm.cycles += 1;
@@ -1913,6 +1936,7 @@ pub(super) fn close(h: &mut Heap) {
         (h.cm.t0_cells, h.cm.t0_words, h.cm.t0_young, h.cm.t0_stack) =
             (Vec::new(), Vec::new(), Vec::new(), (0, Vec::new()));
         (h.cm.t0_promoted, h.cm.t0_weak) = (Vec::new(), Vec::new());
+        h.cm.t0_malloc = Vec::new();
     }
     h.cm.checking = h.cm.check != 0;
     let (mut marked, mut unmarked) = (0u64, std::mem::take(&mut h.cm.old_unmarked));
