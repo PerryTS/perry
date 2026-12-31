@@ -76,14 +76,17 @@ setImmediate(() => {
     }
     if (dropped.includes(502) || deferredApi["[method]counter.read"](liveBorrow!) !== 502) throw new Error("borrow did not keep its owner alive");
     liveBorrow = undefined;
-    collect();
+    // The read above left the borrow in words of this stack, which a collection reads: collect in a later job.
     setImmediate(() => {
-      if (dropped.filter(value => value === 502).length !== 1) throw new Error("unreachable borrowed owner was not collected");
-      deferred.dispose();
-      for (const id of [501, 502, 503, 504]) {
-        if (dropped.filter(value => value === id).length !== 1) throw new Error("deferred resource destructor was repeated");
-      }
-      console.log("PASS Rust resources: ownership, borrow, transfer, exactly-once disposal, destructor traps");
+      collect();
+      setImmediate(() => {
+        if (dropped.filter(value => value === 502).length !== 1) throw new Error("unreachable borrowed owner was not collected");
+        deferred.dispose();
+        for (const id of [501, 502, 503, 504]) {
+          if (dropped.filter(value => value === id).length !== 1) throw new Error("deferred resource destructor was repeated");
+        }
+        console.log("PASS Rust resources: ownership, borrow, transfer, exactly-once disposal, destructor traps");
+      });
     });
   });
 });

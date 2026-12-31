@@ -6,7 +6,11 @@ import { load as loadResourceStream } from "./generated-resource-stream/bindings
 import type { ComponentAsyncType } from "perry/component";
 declare function gc(): void;
 function check(ok: boolean, message: string): void { if (!ok) throw new Error(message); }
-async function delay(): Promise<void> { await new Promise<void>(resolve => setTimeout(resolve, 1)); }
+// A turn of the event loop runs due timers, then polls the components, then runs the immediates. A slow
+// run finds the timer due before the first poll; the immediate waits for the poll that follows it.
+async function delay(): Promise<void> {
+  await new Promise<void>(resolve => setTimeout(() => setImmediate(resolve), 1));
+}
 function type(component: any, kind: string, payloadKind: string): ComponentAsyncType {
   for (const factory of component.asyncTypes()) {
     const schema = JSON.parse(factory.schema);
