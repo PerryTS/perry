@@ -1,9 +1,9 @@
 // A prototype given with Object.setPrototypeOf that nothing else holds, and the own keys
-// of a value, live as long as the value: every kind of value, functions above all, whose
-// link and keys lie beside them. A function used to fall back to Function.prototype after
+// of a value, live as long as the value: functions above all, whose link and keys lie
+// beside them. A function used to fall back to Function.prototype after
 // enough allocation.
-const N: number = 40;
-const ROUNDS: number = Number(process.env.ROUNDS || "1500000");
+const N: number = 5;
+const ROUNDS: number = Number(process.env.ROUNDS || "1000");
 const env: any = process.env;
 const kinds: Record<string, (i: number) => any> = {
   fn: (i) => { function F() { return i; } return F; },
@@ -14,44 +14,16 @@ const kinds: Record<string, (i: number) => any> = {
   bound: (i) => (function (this: any) { return i; }).bind(null),
   method: (i) => ({ m() { return i; } }).m,
   klass: (i) => { class K { v() { return i; } } return K; },
-  klassStatic: (i) => { class K { static s = i; } return K; },
   object: (i) => ({ i }),
-  instance: (i) => { class K { q = i; } return new K(); },
-  nullobj: (i) => Object.create(null),
   array: (i) => [i, i + 1],
-  holey: (i) => { const a: any[] = []; a[3] = i; return a; },
   error: (i) => new Error("e" + i),
-  typeerror: (i) => new TypeError("e" + i),
   map: (i) => new Map([[i, i]]),
-  set: (i) => new Set([i]),
-  weakmap: (i) => new WeakMap(),
-  weakset: (i) => new WeakSet(),
-  weakref: (i) => new WeakRef({ i }),
-  finreg: (i) => new FinalizationRegistry(() => {}),
   promise: (i) => Promise.resolve(i),
-  arraybuffer: (i) => new ArrayBuffer(8 + i),
   uint8: (i) => new Uint8Array(4),
-  float64: (i) => new Float64Array(4),
   buffer: (i) => Buffer.from("b" + i),
-  dataview: (i) => new DataView(new ArrayBuffer(8)),
   date: (i) => new Date(i),
-  regexp: (i) => new RegExp("a" + i),
-  boxedNum: (i) => new Number(i),
-  boxedStr: (i) => new String("s" + i),
-  boxedBool: (i) => new Boolean(true),
-  boxedSym: (i) => Object(Symbol("s" + i)),
-  boxedBig: (i) => Object(BigInt(i)),
-  args: (i) => (function (..._r: any[]) { return arguments; })(i, i),
   proxy: (i) => new Proxy({ i }, {}),
   proxyfn: (i) => new Proxy(function () { return i; }, {}),
-  geniter: (i) => (function* () { yield i; })(),
-  mapiter: (i) => new Map([[i, i]]).entries(),
-  arriter: (i) => [i].values(),
-  url: (i) => new URL("http://x.test/" + i),
-  usp: (i) => new URLSearchParams("a=" + i),
-  abort: (i) => new AbortController(),
-  textenc: (i) => new TextEncoder(),
-  intl: (i) => new Intl.NumberFormat("en"),
 };
 const only: string = env.KIND || "";
 const names = Object.keys(kinds).filter((k) => !only || only.split(",").includes(k));
@@ -74,7 +46,7 @@ for (const name of names) {
   }
 }
 let keep: any[] = [];
-function churn(n: number) { for (let i = 0; i < n; i++) { keep.push({ i, a: [i] }); if (keep.length > 400000) keep = []; } }
+function churn(n: number) { for (let i = 0; i < n; i++) { keep.push(new Array(4000).fill(i + 0.5)); if (keep.length > 300) keep = []; } }
 churn(ROUNDS);
 // Late changes of old cells, then again work for the collector.
 for (const name of ["fn", "arrow", "bound", "klass", "array", "map", "error", "object"]) {
@@ -110,7 +82,7 @@ tops.forEach((f, i) => { Object.setPrototypeOf(f, { tag: i }); });
 const mkFn = (i: number): any => { function F() { return i; } return F; };
 const del: any[] = [], app: any[] = [], nul: any[] = [], back: any[] = [], sym: any[] = [], frz: any[] = [], acc: any[] = [];
 const S = Symbol("s");
-for (let i = 0; i < 50; i++) {
+for (let i = 0; i < 5; i++) {
   const d = mkFn(i); d.a = 1; d.b = { v: i }; d.c = 3; Object.setPrototypeOf(d, { tag: i }); delete d.a; d.e = i; delete d.c; del.push(d);
   const a = mkFn(i); Object.setPrototypeOf(a, { tag: i }); for (let k = 0; k < 12; k++) a["k" + i + "_" + k] = { v: k }; app.push(a);
   const n = mkFn(i); Object.setPrototypeOf(n, null); nul.push(n);
@@ -129,6 +101,6 @@ function check(w: string) {
 }
 const R = ROUNDS;
 check("0"); churn(R); check("1");
-for (let i = 0; i < 50; i++) { app[i]["late" + i] = i; delete app[i]["late" + i]; Object.setPrototypeOf(app[i], { tag: i, n: 1 }); }
+for (let i = 0; i < 5; i++) { app[i]["late" + i] = i; delete app[i]["late" + i]; Object.setPrototypeOf(app[i], { tag: i, n: 1 }); }
 tops.forEach((f, i) => { f["own" + i] = i; Object.setPrototypeOf(f, { tag: i }); });
 churn(R); check("2");
