@@ -54,19 +54,19 @@ DEC 250: Cannot replace built-in member %RegExpStringIteratorPrototype%.next: bu
 R-refused TypeError,TypeError,TypeError,TypeError,TypeError,TypeError true
 R-spread 1,2
 R-manual 3 true
-DEC 250: Cannot replace built-in member %ArrayIteratorPrototype%[Symbol(Symbol.toStringTag)]: built-in objects are read-only in a compiled program
+DEC 250: Cannot assign to read only property 'Symbol(Symbol.toStringTag)' of object '[object Array Iterator]'
 DEC 250: Cannot delete built-in member %ArrayIteratorPrototype%[Symbol(Symbol.toStringTag)]: built-in objects are read-only in a compiled program
 G-array TypeError,TypeError [object Array Iterator]
-DEC 250: Cannot replace built-in member %MapIteratorPrototype%[Symbol(Symbol.toStringTag)]: built-in objects are read-only in a compiled program (adding a new member is allowed)
+DEC 250: Cannot assign to read only property 'Symbol(Symbol.toStringTag)' of object '[object Map Iterator]'
 DEC 250: Cannot delete built-in member %MapIteratorPrototype%[Symbol(Symbol.toStringTag)]: built-in objects are read-only in a compiled program (adding a new member is allowed)
 G-map TypeError,TypeError [object Map Iterator]
-DEC 250: Cannot replace built-in member %SetIteratorPrototype%[Symbol(Symbol.toStringTag)]: built-in objects are read-only in a compiled program (adding a new member is allowed)
+DEC 250: Cannot assign to read only property 'Symbol(Symbol.toStringTag)' of object '[object Set Iterator]'
 DEC 250: Cannot delete built-in member %SetIteratorPrototype%[Symbol(Symbol.toStringTag)]: built-in objects are read-only in a compiled program (adding a new member is allowed)
 G-set TypeError,TypeError [object Set Iterator]
-DEC 250: Cannot replace built-in member %StringIteratorPrototype%[Symbol(Symbol.toStringTag)]: built-in objects are read-only in a compiled program (adding a new member is allowed)
+DEC 250: Cannot assign to read only property 'Symbol(Symbol.toStringTag)' of object '[object String Iterator]'
 DEC 250: Cannot delete built-in member %StringIteratorPrototype%[Symbol(Symbol.toStringTag)]: built-in objects are read-only in a compiled program (adding a new member is allowed)
 G-string TypeError,TypeError [object String Iterator]
-DEC 250: Cannot replace built-in member %RegExpStringIteratorPrototype%[Symbol(Symbol.toStringTag)]: built-in objects are read-only in a compiled program (adding a new member is allowed)
+DEC 250: Cannot assign to read only property 'Symbol(Symbol.toStringTag)' of object '[object RegExp String Iterator]'
 DEC 250: Cannot delete built-in member %RegExpStringIteratorPrototype%[Symbol(Symbol.toStringTag)]: built-in objects are read-only in a compiled program (adding a new member is allowed)
 G-regexp TypeError,TypeError [object RegExp String Iterator]
 F-added 1 1,2
