@@ -18,7 +18,8 @@
 //! origin or was pushed by a frame above `origin.rsp`.
 //!
 //! R-SCAN-ENTRY. On the process's own stack the range ends where the process was entered
-//! ([`read_end`]): above lie the arguments and the environment, which no frame owns.
+//! ([`read_end`]): above lie the arguments and the environment, which no frame owns. On a
+//! thread's stack it ends at the thread's statics, which glibc puts above the first frame.
 //!
 //! RULE NP-3 (decoding a word). A POINTER/STRING/BIGINT boxed word names the
 //! cell whose start (header + 8) is its payload. A raw word `w` in
@@ -99,6 +100,7 @@ impl OriginGuard {
     /// published (a path that passed no early entry).
     #[inline]
     pub fn enter(origin: &ScanOrigin) -> Self {
+        know_stack_end();
         if ORIGIN.get().is_null() {
             ORIGIN.set(origin);
             Self(true, core::ptr::null())
@@ -113,6 +115,7 @@ impl OriginGuard {
     /// below the outer entry and asks for a collection is scanned.
     #[inline]
     pub fn enter_early(origin: &ScanOrigin) -> Self {
+        know_stack_end();
         Self(true, ORIGIN.replace(origin))
     }
 }
@@ -290,7 +293,8 @@ pub const NOSHADOW: u16 = 2048;
 /// A collection asked for by an allocation entry of compiled code reads the entry's own
 /// frames too ([`from_compiled`]).
 pub const OWNFRAMES: u16 = 128;
-/// The scan reads the arguments and the environment of the process too ([`read_end`]).
+/// The scan reads the arguments and the environment of the process, and the statics of a
+/// thread, too ([`read_end`]).
 pub const ENVWORDS: u16 = 8192;
 /// The scan looks up words that can name nothing too ([`may_name`]).
 pub const ALLWORDS: u16 = 16384;
@@ -446,7 +450,7 @@ pub fn half_mark() -> usize {
         return 0;
     }
     let rsp = unsafe { (*origin).rsp };
-    rsp + ((read_end(rsp, stack_top()).saturating_sub(rsp) / 2) & !7)
+    rsp + ((known_end(rsp, stack_top()).saturating_sub(rsp) / 2) & !7)
 }
 
 // 0 = the environment has not been read on this thread.
@@ -663,7 +667,7 @@ pub fn test_with_registers<R>(words: &[u64], f: impl FnOnce() -> R) -> R {
 /// The words of this thread's stack from `sp` on.
 #[cfg(test)]
 pub(crate) fn test_words_from(sp: usize) -> u64 {
-    ((read_end(sp, stack_top()) - sp) / 8) as u64
+    ((known_end(sp, stack_top()) - sp) / 8) as u64
 }
 
 #[inline]
@@ -707,18 +711,38 @@ pub enum Form {
 
 pub const FORM_NAMES: [&str; 6] = ["boxed", "start", "header", "interior", "end", "bias"];
 
+/// Where this thread's frames end ([`read_end`]; 0: not asked yet). The scan and
+/// [`on_this_stack`] read this one word, so what the one takes for scanned the other scans.
 #[thread_local]
 static STACK_TOP: Tls<usize> = Tls::new(0);
+
+/// Where a scan from `rsp` in the stack that ends at `top` ends: the known end, or `top`.
+#[inline]
+fn known_end(rsp: usize, top: usize) -> usize {
+    let known = STACK_TOP.get();
+    if rsp < known { known } else { top }
+}
+
+/// Asked once per thread, where its first origin is published: the question takes the
+/// loader's lock, so no collection asks it. A scan of a thread that never asked reads the
+/// stack to its top.
+#[inline]
+fn know_stack_end() {
+    if STACK_TOP.get() == 0 {
+        find_stack_top();
+    }
+}
 
 #[cold]
 #[inline(never)]
 fn find_stack_top() -> usize {
-    let top = stack_top();
+    let here = 0usize;
+    let top = read_end(&raw const here as usize, stack_top());
     STACK_TOP.set(top);
     top
 }
 
-/// The exclusive upper bound of this thread's stack (0: unknown).
+/// The exclusive upper bound of the memory of this thread's stack (0: unknown).
 fn stack_top() -> usize {
     super::os::stack_bounds().1
 }
@@ -726,20 +750,35 @@ fn stack_top() -> usize {
 /// Where the scan from `rsp` in a stack that ends at `top` ends (R-SCAN-ENTRY).
 ///
 /// The address the process was entered at lies in one stack only, the one the kernel made. A
-/// scan that starts below it in that stack ends there. Every other stack is read to its top: a
-/// worker's, a foreign thread's, and any stack of a system without a certain entry
-/// (`native_stack::process_entry`). macOS puts the start code's frame and the strings into one
-/// mapping without a name for the border; on Windows the arguments are not on the stack.
+/// scan that starts below it in that stack ends there.
+///
+/// glibc puts the static thread locals of a thread it makes into the top of its stack, above
+/// its first frame (`native_stack::thread_statics`): the scan ends there. They are no frame. The
+/// collector's own state is among them (the page it cuts cells from, its lists), and such a
+/// word names whatever dead cell lies there, another one at each scan of the same stop. A cell
+/// a thread local holds is held by its scanner, as on the process's first thread, whose thread
+/// locals lie in no stack.
+///
+/// Every other stack is read to its top. Too much is safe there, too little is not:
+/// - macOS puts the start code's frame and the strings of the first stack into one mapping
+///   without a name for the border. A thread's locals come from `malloc`.
+/// - Windows has neither arguments nor thread locals on a stack (they hang off the TEB).
+/// - musl's `pthread_getattr_np` names a top below the thread locals.
+/// - Android and OpenHarmony: no border is known for certain.
 fn read_end(rsp: usize, top: usize) -> usize {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    let entry = crate::native_stack::process_entry();
-    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-    let entry = 0;
-    if rsp < entry && entry < top && entry & 7 == 0 && sabotage() & ENVWORDS == 0 {
-        entry
-    } else {
-        top
+    if sabotage() & ENVWORDS == 0 {
+        let entry = crate::native_stack::process_entry();
+        if rsp < entry && entry < top && entry & 7 == 0 {
+            return entry;
+        }
+        let statics = crate::native_stack::thread_statics(rsp, top);
+        if rsp < statics && statics < top {
+            return statics;
+        }
     }
+    let _ = rsp;
+    top
 }
 
 /// Whether `address` lies in the part of this thread's stack that a collection
@@ -812,7 +851,7 @@ pub fn for_each_word(f: &mut dyn FnMut(u64, usize)) -> (usize, usize) {
             origin.rsp
         ));
     }
-    let top = read_end(origin.rsp, top);
+    let top = known_end(origin.rsp, top);
     let sabotage = sabotage();
     let mid = origin.rsp + (((top - origin.rsp) / 2) & !7);
     let end = if sabotage & NOSTACK != 0 {
