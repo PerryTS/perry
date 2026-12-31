@@ -33,7 +33,7 @@
 
 use super::{allocating, entry_opts, under_both_lowerings};
 use crate::testing::temp_slots::{
-    assert_rooted_across, first_call_result, temp_root_slot_holding, temp_root_slots,
+    assert_rooted_across, first_call_result, reread_after, temp_root_slot_holding, temp_root_slots,
 };
 use crate::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
@@ -294,6 +294,23 @@ fn a_dispatch_receiver_is_rooted_across_its_argument_list() {
     });
 }
 
+/// `ir` with the loads between the calls of `collector` and `consumer` moved
+/// above the former.
+fn with_loads_before(ir: &str, collector: &str, consumer: &str) -> String {
+    let mut lines: Vec<&str> = ir.lines().collect();
+    let line_of = |lines: &[&str], callee: &str| {
+        let needle = format!("@{callee}(");
+        lines
+            .iter()
+            .position(|l| l.contains("call ") && l.contains(&needle))
+            .unwrap_or_else(|| panic!("no call to `{callee}`:\n{ir}"))
+    };
+    let first = line_of(&lines, collector);
+    let end = line_of(&lines, consumer);
+    lines[first..end].sort_by_key(|l| !l.contains(" = load "));
+    lines.join("\n")
+}
+
 /// The small form of a call that runs once reads the member first, so the
 /// receiver and the member are both live across the argument list.
 #[test]
@@ -313,6 +330,13 @@ fn a_call_that_runs_once_roots_its_receiver_and_its_member() {
             let value = first_call_result(&ir, producer)
                 .unwrap_or_else(|| panic!("{lowering}: no call to `{producer}`:\n{ir}"));
             assert_rooted_across(&ir, &value, call, &format!("{lowering}: {producer}"));
+            let argument = "js_object_alloc_plain";
+            assert!(
+                reread_after(&ir, &value, argument, call),
+                "{lowering}: {producer} is not read again after the argument:\n{ir}"
+            );
+            let stale = with_loads_before(&ir, argument, call);
+            assert!(!reread_after(&stale, &value, argument, call), "{stale}");
         }
     });
 }

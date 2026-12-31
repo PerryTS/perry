@@ -496,6 +496,36 @@ pub fn assert_rooted_across(fn_ir: &str, producer_result: &str, consumer: &str, 
     );
 }
 
+/// Does an operand of `consumer` come from a read of `producer_result`'s slot
+/// that follows the call of `collector`? [`assert_rooted_across`] accepts a
+/// read before that call.
+pub fn reread_after(fn_ir: &str, producer_result: &str, collector: &str, consumer: &str) -> bool {
+    let line_of = |callee: &str| {
+        let needle = format!("@{callee}(");
+        fn_ir
+            .lines()
+            .position(|l| l.contains("call ") && l.contains(&needle))
+    };
+    let (Some(collected), Some(consumed), Some(operands), Some(slot)) = (
+        line_of(collector),
+        line_of(consumer),
+        call_operands(fn_ir, consumer),
+        slot_holding(fn_ir, producer_result),
+    ) else {
+        return false;
+    };
+    let defs = defs(fn_ir);
+    slot_traffic(fn_ir)[&slot].iter().any(|e| match e {
+        SlotEvent::Load { into, line } => {
+            (collected + 1..consumed).contains(line)
+                && operands
+                    .iter()
+                    .any(|operand| derives_from(&defs, operand, into, 4))
+        }
+        _ => false,
+    })
+}
+
 /// Does `reg` derive, within `depth` def-use steps, from a value loaded out of
 /// a rooted slot?
 ///
