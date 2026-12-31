@@ -153,11 +153,6 @@ LEDGER = Path("scripts/check/baselines/native_result_ledger.tsv")
 # Resynced to the native table after the net/http/tui providers moved to ordinary
 # NaN-boxed objects (payload_abi, raw_owner): 214 -> 180 rows, 193 -> 168 providers,
 # as the script reports on the resolved tree.
-# +2 rows / +2 providers (better-sqlite3 Statement#columns()/safeIntegers()):
-# `js_sqlite_stmt_columns` always returns a fresh `js_array_alloc` array
-# (empty for a dead handle), so NR_GCPTR; `js_sqlite_stmt_safe_integers`
-# returns its `stmt_handle` argument unchanged so the call chains, a registry
-# id, so NR_HANDLE_ID. 180 -> 182 rows, 168 -> 170 providers.
 # -2 rows / -2 providers (native nodemailer binding removal): deleting
 # `perry-ext-nodemailer` dropped the `module: "nodemailer"` rows from
 # native_table/utils_crypto.rs; `sendMail` / `verify` were NR_GCPTR promises
@@ -190,9 +185,6 @@ LEDGER = Path("scripts/check/baselines/native_result_ledger.tsv")
 # key); `js_ws_server_new` was the only classified one (the rest returned
 # NR_F64 / NR_VOID / NR_BOOL_I32). 158 -> 157 rows, 146 -> 145 providers, as
 # the script reports on the resolved tree.
-# +1 row / +1 provider (#14008): bcrypt.genSalt exposes the existing
-# js_bcrypt_gen_salt provider, which returns a newly allocated Promise.
-# 157 -> 158 rows, 145 -> 146 providers.
 # -2 rows / -2 providers (#15715): the global `WebSocket` is an EventTarget
 # built by `js_web_socket_new`, so its constructor (js_ws_connect) and `on`
 # (js_ws_on) rows left native_table/ws_events.rs. 158 -> 156 rows,
@@ -200,20 +192,17 @@ LEDGER = Path("scripts/check/baselines/native_result_ledger.tsv")
 # +8 rows / +6 providers (readline listener methods): `on` returns the interface,
 # and `once`, `off` and the rest of the emitter's methods have rows of their own.
 # +1 row / +1 provider: `setMaxListeners` returns the interface.
-EXPECTED_ROWS = 149
+EXPECTED_ROWS = 116
 # -6 rows / -5 providers (cc514a0bbc "Construct HTTP servers on their JavaScript
 # receiver"): the node http server rows left native_table/http_server.rs.
 # 156 -> 150 rows, 144 -> 139 providers.
-# -2 rows / -2 providers (better-sqlite3 Statement raw()/safeIntegers()): both
-# go through the extension's method dispatch, which sees the argument count.
-# 150 -> 148 rows, 139 -> 137 providers.
 # -6 rows / -5 providers (f80f1abb999 "deliver server events on the public
 # receiver"): the node https server rows left native_table/http_server.rs or
 # became NR_F64. +1 row / +1 provider (09383be36a4): `eventNames` of a TLS
 # server. Earlier merges had left both counts too high. 148 -> 140 rows,
 # 137 -> 131 providers; each figure is what the script reports on the
 # resolved tree, not arithmetic.
-EXPECTED_PROVIDERS = 138
+EXPECTED_PROVIDERS = 106
 KINDS = {
     "NR_GCPTR",
     "NR_NULLABLE_GCPTR",

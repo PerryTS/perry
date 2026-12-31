@@ -26,7 +26,7 @@ const VERSIONS: (u32, u32) = (
     STORE_VERSION,
     perry_gc_effects::sidecar::ARCHIVE_DIGEST_VERSION,
 );
-/// The newest answers; three per pair of archives in use.
+/// The newest answers; four per pair of archives in use.
 const MOST: usize = 64;
 /// A longer store is not one of ours: 64 answers about paths of 4 KiB.
 const MOST_BYTES: u64 = 512 * 1024;

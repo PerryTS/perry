@@ -1,0 +1,1 @@
+- On Windows a native addon brings only the Node-API functions that it imports or names in its file: a small addon adds 0.7 MB to the program, not 26 MB. An addon that asks for another function by a name built at run time stops the program with a message.

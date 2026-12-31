@@ -51,23 +51,6 @@ pub extern "C" fn js_typed_array_new(kind: i32, val: f64) -> *mut TypedArrayHead
         return typed_array_new_from_heap_source(kind, &rooted);
     }
     if crate::value::JSValue::from_bits(bits).is_number() {
-        // Issue #654: typed-array sources (`new Float64Array(otherTA)`)
-        // arrive as raw `i64 → f64` bitcasts (no NaN-box tag) per the
-        // typed-array constructor codegen. Without this arm the address
-        // was treated as a numeric length and the result was an empty
-        // array. Detect via the registry first; only fall back to the
-        // numeric-length interpretation for genuine doubles.
-        if top16 == 0 && bits >= 0x10000 {
-            let addr = bits as usize;
-            // A raw word may be a subnormal length: the allocator must vouch
-            // for it before the typed-array probe reads its header (#10694).
-            if crate::buffer::header_is_owned(addr) && lookup_typed_array_kind(addr).is_some() {
-                return typed_array_copy_from_typed_array(
-                    kind as u8,
-                    addr as *const TypedArrayHeader,
-                );
-            }
-        }
         // Plain IEEE double (including negative, NaN, ±Inf). Node applies
         // ToIndex: NaN → 0, truncate toward zero, and throw a RangeError on a
         // negative / out-of-range length (#3662).
@@ -489,14 +472,7 @@ pub extern "C" fn js_typed_array_new_from_array(
 ) -> *mut TypedArrayHeader {
     let kind = kind as u8;
     // Strip NaN-box from the array pointer if needed.
-    let arr = {
-        let bits = arr as u64;
-        if (bits >> 48) >= 0x7FF8 {
-            (bits & 0x0000_FFFF_FFFF_FFFF) as *const ArrayHeader
-        } else {
-            arr
-        }
-    };
+    let arr = crate::value::addr_class::word_payload_addr(arr as u64) as *const ArrayHeader;
     if arr.is_null() || (arr as usize) < 0x1000 {
         return typed_array_alloc(kind, 0);
     }

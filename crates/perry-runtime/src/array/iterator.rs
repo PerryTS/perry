@@ -1388,10 +1388,6 @@ pub(crate) fn is_builtin_iterator_class_id(raw_ptr: usize) -> bool {
 }
 
 fn is_object_like_value(value: f64) -> bool {
-    let bits = value.to_bits();
-    if bits != 0 && bits <= 0x0000_FFFF_FFFF_FFFF {
-        return bits > 0x10000 && crate::closure::is_closure_ptr(bits as usize);
-    }
     crate::builtins::arithmetic::js_value_is_object(value)
 }
 

@@ -34,6 +34,9 @@ TABLE = "crates/perry-codegen/src/lower_call/native_table/"
 CG = "crates/perry-codegen/src/"
 HIR = "crates/perry-hir/src/lower/expr_call/"
 
+# The npm packages whose own addon the parity cases run.
+ADDON_PACKAGES = ("npm/argon2", "npm/bcrypt", "npm/better-sqlite3", "npm/parcel-watcher", "npm/sharp")
+
 # (fnmatch pattern, subjects). A bare name is a node-suite module. `*` crosses
 # `/`. A path matching several rows selects the union.
 OWNERS: list[tuple[str, tuple[str, ...]]] = [
@@ -137,11 +140,10 @@ OWNERS: list[tuple[str, tuple[str, ...]]] = [
     ("crates/perry-ext-http/*", ("http", "https", "http2")),
     ("crates/perry-ext-net/*", ("net", "tls")),
     ("crates/perry-ext-zlib/*", ("zlib",)),
-    ("crates/perry-ext-argon2/*", ("npm/argon2",)),
-    ("crates/perry-ext-bcrypt/*", ("npm/bcrypt",)),
-    ("crates/perry-ext-better-sqlite3/*", ("npm/better-sqlite3",)),
-    ("crates/perry-ext-parcel-watcher/*", ("npm/parcel-watcher",)),
     ("crates/perry-ext-ws/*", ("npm/ws",)),
+    ("crates/perry/src/commands/compile/collect_modules/native_addon*", ADDON_PACKAGES),
+    ("crates/perry/src/commands/compile/native_addon_*", ADDON_PACKAGES),
+    (RT + "node_api_host/*", ADDON_PACKAGES),
     ("crates/perry-http-server/*", ("http",)),
     ("crates/perry-tls-session/*", ("fetch", "https", "tls")),
     (TABLE + "async_hooks.rs", ("async_hooks",)),

@@ -14,7 +14,7 @@
 // is the contract here.
 //
 // Only packages with wired NativeModSig dispatch (child_process) are
-// anchored. sharp / cheerio /
+// anchored. cheerio /
 // zlib / cron / worker_threads have runtime declarations but no dispatch
 // path from user-visible imports yet, so the markdown page keeps those
 // snippets as `,no-test` with a clear status note above each fence.

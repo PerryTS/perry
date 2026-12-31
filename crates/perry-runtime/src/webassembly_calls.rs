@@ -1,4 +1,4 @@
-//! Numeric argument/result marshalling for Wasm function calls.
+//! Argument/result marshalling for Wasm function calls.
 
 use super::*;
 
@@ -323,12 +323,14 @@ pub(super) fn make_instance_result(module: *mut c_void, inst: *mut c_void, impor
 const MAX_WASM_ARGS: usize = 16;
 const MAX_WASM_RESULTS: usize = 16;
 
-/// Exported functions take their parameter types from the host, so each
-/// argument crosses as a BigInt (`i64`), or as the Number that ToNumber gives
+/// Exported functions take their parameter types from the host. An argument
+/// whose bit is set in `externref_params` crosses as the value itself. Any
+/// other crosses as a BigInt (`i64`), or as the Number that ToNumber gives
 /// it: an exact int32 as `I32`, anything else as `F64`, which the host
 /// narrows with ToInt32 or a float cast.
 fn encode_wasm_args(
     args: &[f64],
+    externref_params: u32,
     kinds: &mut [u8; MAX_WASM_ARGS],
     bits: &mut [u64; MAX_WASM_ARGS],
 ) {
@@ -339,6 +341,11 @@ fn encode_wasm_args(
     let rooted = scope.root_nanbox_f64_slice(args);
     for (index, value) in rooted.iter().enumerate() {
         let value = value.get_nanbox_f64();
+        if externref_params >> index & 1 != 0 {
+            kinds[index] = WASM_VAL_KIND_EXTERNREF;
+            bits[index] = to_externref(value);
+            continue;
+        }
         if let Some(i64_bits) = js_to_wasm_i64_bits(value) {
             kinds[index] = WASM_VAL_KIND_I64;
             bits[index] = i64_bits;
@@ -401,6 +408,7 @@ pub(super) fn decode_wasm_value(kind: u8, bits: u64) -> f64 {
         WASM_VAL_KIND_I64 => wasm_i64_to_js(bits),
         WASM_VAL_KIND_F32 => crate::array::canonical_raw_f64(f32::from_bits(bits as u32) as f64),
         WASM_VAL_KIND_F64 => crate::array::canonical_raw_f64(f64::from_bits(bits)),
+        WASM_VAL_KIND_EXTERNREF => from_externref(bits),
         _ => nanbox_undefined(),
     }
 }
@@ -419,13 +427,12 @@ fn decode_wasm_results(
                 count.min(MAX_WASM_RESULTS) as u32,
             )));
             for index in 0..count.min(MAX_WASM_RESULTS) {
+                // Before the array is read: a BigInt result allocates.
+                let value = decode_wasm_value(out_kinds[index], out_bits[index]);
                 let array_ptr = JSValue::from_bits(array.get_nanbox_f64().to_bits())
                     .as_pointer::<crate::array::ArrayHeader>()
                     as *mut crate::array::ArrayHeader;
-                let array_ptr = crate::array::js_array_push_f64(
-                    array_ptr,
-                    decode_wasm_value(out_kinds[index], out_bits[index]),
-                );
+                let array_ptr = crate::array::js_array_push_f64(array_ptr, value);
                 array.set_nanbox_f64(array_value(array_ptr));
             }
             array.get_nanbox_f64()
@@ -433,10 +440,15 @@ fn decode_wasm_results(
     }
 }
 
-pub(super) fn call_export_by_handle(inst: *mut c_void, handle: usize, args: &[f64]) -> f64 {
+pub(super) fn call_export_by_handle(
+    inst: *mut c_void,
+    handle: usize,
+    args: &[f64],
+    externref_params: u32,
+) -> f64 {
     let mut kinds = [WASM_VAL_KIND_NONE; MAX_WASM_ARGS];
     let mut bits = [0u64; MAX_WASM_ARGS];
-    encode_wasm_args(args, &mut kinds, &mut bits);
+    encode_wasm_args(args, externref_params, &mut kinds, &mut bits);
     let arg_count = args.len().min(MAX_WASM_ARGS);
     let mut out_kinds = [WASM_VAL_KIND_NONE; MAX_WASM_RESULTS];
     let mut out_bits = [0u64; MAX_WASM_RESULTS];
@@ -469,10 +481,14 @@ pub(super) fn call_export_by_handle(inst: *mut c_void, handle: usize, args: &[f6
     decode_wasm_results(&out_kinds, &out_bits, out_count)
 }
 
-pub(super) fn call_external_function(external: *mut c_void, args: &[f64]) -> f64 {
+pub(super) fn call_external_function(
+    external: *mut c_void,
+    args: &[f64],
+    externref_params: u32,
+) -> f64 {
     let mut kinds = [WASM_VAL_KIND_NONE; MAX_WASM_ARGS];
     let mut bits = [0u64; MAX_WASM_ARGS];
-    encode_wasm_args(args, &mut kinds, &mut bits);
+    encode_wasm_args(args, externref_params, &mut kinds, &mut bits);
     let arg_count = args.len().min(MAX_WASM_ARGS);
     let mut out_kinds = [WASM_VAL_KIND_NONE; MAX_WASM_RESULTS];
     let mut out_bits = [0u64; MAX_WASM_RESULTS];
@@ -516,7 +532,8 @@ pub(super) fn call_export_n(inst_jsval: f64, name_jsval: f64, args: &[f64]) -> f
     };
     let mut kinds = [WASM_VAL_KIND_NONE; MAX_WASM_ARGS];
     let mut bits = [0u64; MAX_WASM_ARGS];
-    encode_wasm_args(args, &mut kinds, &mut bits);
+    // `callExport` takes numbers only.
+    encode_wasm_args(args, 0, &mut kinds, &mut bits);
     let arg_count = args.len().min(MAX_WASM_ARGS);
     let mut out_kinds = [WASM_VAL_KIND_NONE; MAX_WASM_RESULTS];
     let mut out_bits = [0u64; MAX_WASM_RESULTS];

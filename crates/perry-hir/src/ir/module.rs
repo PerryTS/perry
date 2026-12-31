@@ -18,6 +18,9 @@ pub struct ClassFamilySyntax {
     /// Direct descriptor reads included above, eligible for an own-property
     /// provenance proof on lowered HIR before transformations.
     pub descriptor_capability_uses: u32,
+    /// The original source names the cache of the CommonJS loader, so it can
+    /// remove a module, and the next `require` evaluates that one again.
+    pub names_module_cache: bool,
 
     /// Child class name -> (literal require specifier, named export).
     pub parents: std::collections::BTreeMap<String, (String, String)>,

@@ -1113,13 +1113,7 @@ pub(crate) unsafe fn keys_contain_array_index(keys_view: crate::object::ObjectKe
 /// pointer, as the enumeration entry points receive it.
 #[inline]
 pub(super) fn strip_nanbox_addr(obj: *const ObjectHeader) -> usize {
-    let bits = obj as u64;
-    let top16 = bits >> 48;
-    if top16 == 0x7FFD || top16 >= 0x7FF8 {
-        (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else {
-        bits as usize
-    }
+    crate::value::addr_class::word_payload_addr(obj as u64)
 }
 
 #[path = "enumeration/buffers.rs"]
@@ -1262,15 +1256,7 @@ fn js_object_keys_shape(obj: *const ObjectHeader) -> *mut ArrayHeader {
     // null when slots were zero-filled. After the issue #323 init-to-HOLE fix,
     // slot[1] reads as TAG_HOLE which is non-null and segfaulted downstream.
     // Detect arrays by GC type byte and emit string indices for non-HOLE slots.
-    let stripped = {
-        let bits = obj as u64;
-        let top16 = bits >> 48;
-        if top16 == 0x7FFD || top16 >= 0x7FF8 {
-            (bits & 0x0000_FFFF_FFFF_FFFF) as *const ObjectHeader
-        } else {
-            obj
-        }
-    };
+    let stripped = crate::value::addr_class::word_payload_addr(obj as u64) as *const ObjectHeader;
     // A Map/Set receiver is a MapHeader/SetHeader, NOT an ObjectHeader — the
     // generic object walk below reads collection-internal bytes as a
     // `keys_array` pointer and SIGSEGVs downstream (js_array_length's GC-kind
@@ -1284,9 +1270,7 @@ fn js_object_keys_shape(obj: *const ObjectHeader) -> *mut ArrayHeader {
     {
         return map_set_exotic_enum(stripped, MapSetEnum::Keys);
     }
-    if let Some(addr) =
-        crate::typedarray_props::typed_array_addr_from_value(f64::from_bits(obj as u64))
-    {
+    if let Some(addr) = crate::typedarray_props::typed_array_addr_from_word(obj as u64) {
         return unsafe {
             crate::typedarray_props::typed_array_own_property_names(
                 addr as *const crate::typedarray_hook_slots::TypedArrayHeader,
@@ -1599,13 +1583,7 @@ pub(crate) unsafe fn own_key_hidden_bytes(obj: *const ObjectHeader, key: &[u8]) 
 ///
 #[inline]
 pub(crate) fn is_internal_runtime_key_bytes(b: &[u8]) -> bool {
-    matches!(
-        b,
-        b"#<perry:array-buffer>"
-            | b"#<perry:view-owner>"
-            | b"#<perry:pin-overflow>"
-            | b"#<perry:prototype>"
-    ) || b == crate::object::map_set_subclass::BACKING_KEY
+    b == crate::object::map_set_subclass::BACKING_KEY
         || b == crate::promise::subclass::BACKING_KEY
         || b == crate::object::parent_static::CLASS_OBJECT_PARENT_KEY.as_bytes()
         || b == b"__perry_ctor_caps"
@@ -1692,15 +1670,7 @@ fn js_object_values_shape(obj: *const ObjectHeader) -> *mut ArrayHeader {
     if let Some(result) = registered_buffer_enum(strip_nanbox_addr(obj), MapSetEnum::Values) {
         return result;
     }
-    let stripped = {
-        let bits = obj as u64;
-        let top16 = bits >> 48;
-        if top16 == 0x7FFD || top16 >= 0x7FF8 {
-            (bits & 0x0000_FFFF_FFFF_FFFF) as *const ObjectHeader
-        } else {
-            obj
-        }
-    };
+    let stripped = crate::value::addr_class::word_payload_addr(obj as u64) as *const ObjectHeader;
     // Map/Set receiver → no own enumerable properties; see the matching
     // guard in `js_object_keys` for the rationale.
     if crate::map::is_registered_map(stripped as usize)
@@ -1708,9 +1678,7 @@ fn js_object_values_shape(obj: *const ObjectHeader) -> *mut ArrayHeader {
     {
         return map_set_exotic_enum(stripped, MapSetEnum::Values);
     }
-    if let Some(addr) =
-        crate::typedarray_props::typed_array_addr_from_value(f64::from_bits(obj as u64))
-    {
+    if let Some(addr) = crate::typedarray_props::typed_array_addr_from_word(obj as u64) {
         return unsafe {
             crate::typedarray_props::typed_array_own_enumerable_values(
                 addr as *const crate::typedarray_hook_slots::TypedArrayHeader,

@@ -905,7 +905,7 @@ pub(crate) enum RealmFind {
 
 /// Does declaration `e` state what its object holds? One with neither an own
 /// property nor a [[Prototype]] names a runtime birth and nothing more (the
-/// native packages' module objects, `node:better-sqlite3`, `node:ws`,
+/// native packages' module objects, `node:ws`,
 /// `node:sqlite`, are born by one generic site that adds their exports by
 /// name: native_module.rs): a key it does not list is unknown, never absent.
 /// An object a program can reach has a property or a prototype to state.
@@ -1721,7 +1721,7 @@ pub(crate) fn host_entry(ns: BuiltinNs) -> Option<&'static str> {
 /// Does perry-runtime read member `key` (`None`: any member) of the host
 /// object `ns` by name at run time (PROCON5, owner 2026-11-24 RTREAD)? The
 /// set is derived by the realm table from the runtime's own by-name reads of
-/// a namespace member (`RUNTIME_NAMESPACE_READS`, perry-runtime-manifest
+/// a namespace member (`RUNTIME_NAMESPACE_READS`, perry-realm-gen
 /// `realm_global_reads::read_namespace`), never written down. A member
 /// compiled code picks (`console.log`, `console[k]`:
 /// `js_global_or_console_property_by_name`, `js_console_method_by_value`)
@@ -1759,7 +1759,7 @@ pub(crate) fn namespace_runtime_reads(module: &str) -> Vec<&'static str> {
 /// The global object's own properties perry-runtime reads by name at run
 /// time (owner decision 2026-11-24, RTREAD): derived by the realm table
 /// from the runtime's own by-name reads (`RUNTIME_GLOBAL_READS`,
-/// perry-runtime-manifest `realm_global_reads`), never written down. A name
+/// perry-realm-gen `realm_global_reads`), never written down. A name
 /// compiled code picks (`x instanceof Name`, a native-module export getter)
 /// is read at that program site, which the model reads there. Every other
 /// key of the global object is read only by program code, through the
@@ -2552,7 +2552,7 @@ fn a_realm_born_object_reads_exactly_its_declared_chain() {
 
 /// RTOBJ25 S3: does perry-runtime read no member of the realm-born object
 /// `name` on its own? Derived by the realm table from the runtime's holds of
-/// that object (`RUNTIME_UNREAD_BIRTHS`, perry-runtime-manifest
+/// that object (`RUNTIME_UNREAD_BIRTHS`, perry-realm-gen
 /// `realm_birth_holds`: its birth's slots and results, walked to every place
 /// they go), never written down. A birth the walk lists may also be the
 /// `prototype` static of a container `X` (`X.prototype`): the runtime reads

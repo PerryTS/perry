@@ -173,14 +173,26 @@ pub(super) fn admit_owner(ctx: &mut FnCtx<'_>, id: u32, kind: u8, slow: &str) ->
 /// A check build: is `boxed` a plain owner the facts may claim with `kind`?
 /// The facts give `Buffer.alloc` kind 1, and its cell has the Buffer brand.
 fn proven_owner_guard(ctx: &mut FnCtx<'_>, boxed: &str, kind: u8) -> (String, String) {
-    use crate::expr::byte_cell::{brand_for_kind, owner_guard};
-    let (raw, ok) = owner_guard(ctx, boxed, brand_for_kind(kind));
-    if kind != 1 {
-        return (raw, ok);
+    use crate::expr::byte_cell::owner_guard;
+    let brands = admitted_brands(kind);
+    let (raw, mut ok) = owner_guard(ctx, boxed, brands[0]);
+    for brand in &brands[1..] {
+        let (_, other) = owner_guard(ctx, boxed, *brand);
+        ok = ctx.block().or(I1, &ok, &other);
     }
-    let (_, buffer) = owner_guard(ctx, boxed, crate::runtime_abi::GC_TYPE_BUFFER);
-    let ok = ctx.block().or(I1, &ok, &buffer);
     (raw, ok)
+}
+
+/// The brands of a cell that is a receiver of `kind`. A Node `Buffer` is a
+/// Uint8Array cell with another prototype, and an integer index never reaches
+/// a prototype. The element accesses of such a binding hoist their proof for
+/// the same pair of brands.
+fn admitted_brands(kind: u8) -> Vec<u8> {
+    if kind == 1 {
+        crate::expr::u8_buffer_read::U8_BRANDS.to_vec()
+    } else {
+        vec![crate::expr::byte_cell::brand_for_kind(kind)]
+    }
 }
 
 /// `PERRY_REGION_HEADER=0` reads a proven owner's header at a region entry
@@ -224,17 +236,17 @@ pub(super) fn admit_cell(
     kind: u8,
     slow: &str,
 ) -> Storage {
-    let brand = crate::expr::byte_cell::brand_for_kind(kind);
+    let brands = &admitted_brands(kind);
     let proof = proof_reuse()
         .then(|| {
             ctx.receiver_descriptors
-                .byte_view_access(id, &[brand])
+                .byte_view_access(id, brands)
                 .cloned()
         })
         .flatten();
     let access = match &proof {
         Some(proof) => crate::expr::byte_cell::proven_access(ctx, proof, boxed, slow),
-        None => crate::expr::byte_cell::resolve(ctx, boxed, &[brand], Owners::MaybeShared, slow),
+        None => crate::expr::byte_cell::resolve(ctx, boxed, brands, Owners::MaybeShared, slow),
     };
     let disallowed = ctx.block().and(
         I64,

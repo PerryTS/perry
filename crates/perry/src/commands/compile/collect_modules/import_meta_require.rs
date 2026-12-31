@@ -512,7 +512,7 @@ pub(super) fn rewrite_import_meta_require_addons(
         {
             continue;
         }
-        let Some(logical_id) = collect_node_addon_request(ctx, &target)? else {
+        let Some(logical_id) = collect_node_addon_request(ctx, &target, compile_target)? else {
             continue;
         };
         if call.start > call.end

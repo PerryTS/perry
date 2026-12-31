@@ -27,6 +27,7 @@ pub(crate) fn process_cwd_test_lock() -> std::sync::MutexGuard<'static, ()> {
 /// would otherwise read its tables after the `dlclose` unmapped them (a
 /// SIGSEGV in `direct_rows_match_gimli_across_every_fde`), or see its cache
 /// dropped by the generation change. Poison-tolerant like the cwd lock.
+#[cfg(not(windows))]
 pub(crate) fn loaded_objects_test_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOADED_OBJECTS_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     LOADED_OBJECTS_TEST_LOCK

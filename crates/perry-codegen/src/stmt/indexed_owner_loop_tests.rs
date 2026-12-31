@@ -1154,6 +1154,119 @@ fn an_assign_init_loop_is_admitted_only_as_a_proof_only_region() {
     );
 }
 
+/// `b[x & m]` with an invariant local `m`: every index is in `0..=m` once the
+/// entry has proved `m` no negative int32. A mask the body writes has no
+/// window.
+#[test]
+fn an_index_masked_by_an_invariant_local_is_admitted_at_entry() {
+    let masked = |swap: bool| {
+        let x = index(1, get(3));
+        let e = if swap {
+            bin(BinaryOp::BitAnd, get(2), x)
+        } else {
+            bin(BinaryOp::BitAnd, x, get(2))
+        };
+        store_at(1, get(3), index(7, e))
+    };
+    for swap in [false, true] {
+        let ir = ir("Uint8Array", vec![masked(swap)]);
+        assert_eq!(fast_blocks(&ir).len(), 1, "swap {swap}: region entered");
+        assert!(
+            region_preheader(&ir).contains("icmp sge i64"),
+            "swap {swap}: a negative mask runs the original loop:\n{ir}"
+        );
+    }
+    let step = bin(BinaryOp::Add, get(2), Expr::Integer(1));
+    let ir = ir(
+        "Uint8Array",
+        vec![masked(false), Stmt::Expr(Expr::LocalSet(2, Box::new(step)))],
+    );
+    assert!(fast_blocks(&ir).is_empty(), "a written mask has no window");
+}
+
+/// `outer(a, m) { return () => { for (let v3 = 0; v3 < 4; v3++) a[v3] = a[v3 & m]; } }`,
+/// where the closure writes `m` after the loop when `writes`.
+fn captured_loop_ir(writes: bool) -> String {
+    let param = |id, name: &str, ty| Param {
+        byte_offset: 0,
+        id,
+        name: name.into(),
+        ty,
+        default: None,
+        decorators: vec![],
+        is_rest: false,
+        optional: false,
+        arguments_object: None,
+    };
+    let source = index(1, bin(BinaryOp::BitAnd, get(3), get(2)));
+    let mut body = vec![Stmt::For {
+        init: Some(Box::new(let_(3, Expr::Integer(0), true))),
+        condition: Some(cmp(CompareOp::Lt, get(3), Expr::Integer(4))),
+        update: Some(Expr::Update {
+            id: 3,
+            op: UpdateOp::Increment,
+            prefix: false,
+        }),
+        body: vec![store_at(1, get(3), source)],
+    }];
+    if writes {
+        body.push(Stmt::Expr(Expr::LocalSet(2, Box::new(Expr::Integer(1)))));
+    }
+    let closure = Expr::Closure {
+        type_params: vec![],
+        byte_offset: 0,
+        func_id: 2,
+        params: vec![],
+        return_type: Type::Any,
+        body,
+        captures: vec![1, 2],
+        mutable_captures: if writes { vec![2] } else { vec![] },
+        captures_this: false,
+        captures_new_target: false,
+        construct_only: false,
+        enclosing_class: None,
+        is_arrow: true,
+        is_async: false,
+        is_generator: false,
+        is_strict: true,
+    };
+    let mut m = Module::new("indexed_owner_capture");
+    m.functions.push(Function {
+        byte_offset: 0,
+        id: 1,
+        name: "outer".into(),
+        type_params: vec![],
+        params: vec![
+            param(1, "a", Type::Named("Uint8Array".into())),
+            param(2, "m", Type::Any),
+        ],
+        return_type: Type::Any,
+        body: vec![Stmt::Return(Some(closure), 0)],
+        is_async: false,
+        is_generator: false,
+        is_strict: true,
+        is_exported: true,
+        captures: vec![],
+        decorators: vec![],
+        was_plain_async: false,
+        was_unrolled: false,
+        construct_only: false,
+    });
+    let options = crate::CompileOptions {
+        emit_ir_only: true,
+        ..Default::default()
+    };
+    String::from_utf8(crate::compile_module(&m, options).unwrap()).unwrap()
+}
+
+/// R-REGION-CAPTURE: a closure reads its captured receiver and mask at entry.
+/// A captured binding that some code writes lives in a box and is refused.
+#[test]
+fn a_region_reads_unboxed_captures_only() {
+    assert_eq!(fast_blocks(&captured_loop_ir(false)).len(), 1);
+    assert!(fast_blocks(&captured_loop_ir(true)).is_empty());
+}
+
 /// The plain-owner state mask of `byte_cell::plain_owner`: the role bits,
 /// OUT_OF_LINE, RESIZABLE and DETACHED.
 const PLAIN_OWNER_MASK: u64 = 0xe0 | (1 << 23) | (1 << 24) | (1 << 30);
@@ -1206,6 +1319,25 @@ fn a_declared_receiver_admits_a_fixed_length_view_of_a_plain_owner() {
             pre.contains(&format!(", {}", (1u64 << 16) | (1 << 24) | (1 << 30))),
             "{kind}: frozen, resizable and detached cells miss:\n{pre}"
         );
+    }
+}
+
+/// A `Buffer` argument enters the region of a declared `Uint8Array`, as an
+/// owner and as a view. No other declared width admits one.
+#[test]
+fn a_declared_uint8array_also_admits_a_node_buffer() {
+    let buffer = crate::runtime_abi::GC_TYPE_BUFFER;
+    let view = buffer | crate::runtime_abi::BYTES_TYPE_VIEW;
+    let compares = |pre: &str, brand: u8| {
+        pre.lines()
+            .any(|l| l.contains("icmp eq i64") && l.trim_end().ends_with(&format!(", {brand}")))
+    };
+    for (kind, admitted) in [("Uint8Array", true), ("Int8Array", false)] {
+        let ir = ir(kind, rmw());
+        assert_eq!(fast_blocks(&ir).len(), 1, "{kind}: region entered");
+        let pre = region_preheader(&ir);
+        assert_eq!(compares(&pre, buffer), admitted, "{kind}: owner:\n{pre}");
+        assert_eq!(compares(&pre, view), admitted, "{kind}: view:\n{pre}");
     }
 }
 

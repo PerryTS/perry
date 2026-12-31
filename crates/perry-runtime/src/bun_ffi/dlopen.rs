@@ -585,6 +585,7 @@ unsafe fn prepare_symbols(
 /// open that instead. The map keeps one file per path for the life of the
 /// process, so repeated `dlopen` of the same embedded library reuses it rather
 /// than writing a new copy each call.
+#[cfg(unix)]
 fn materialize_virtual_library(path: &str) -> Result<String, String> {
     use std::io::Write;
     static MATERIALIZED: std::sync::OnceLock<
@@ -635,7 +636,6 @@ fn materialize_virtual_library(path: &str) -> Result<String, String> {
     {
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
-        #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
             // `create_new` is O_CREAT|O_EXCL, so an existing file or symlink at
@@ -666,6 +666,7 @@ fn materialize_virtual_library(path: &str) -> Result<String, String> {
 /// symlink pointed at (CWE-59). With the directory owned exclusively by this
 /// process and every file created `O_CREAT|O_EXCL`, there is no window in
 /// which another user can substitute the bytes the loader maps.
+#[cfg(unix)]
 fn materialized_library_dir() -> Result<&'static std::path::Path, String> {
     static DIR: std::sync::OnceLock<Result<std::path::PathBuf, String>> =
         std::sync::OnceLock::new();
@@ -677,7 +678,6 @@ fn materialized_library_dir() -> Result<&'static std::path::Path, String> {
             unpredictable_suffix()
         ));
         let mut builder = std::fs::DirBuilder::new();
-        #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
             builder.mode(0o700);
@@ -695,8 +695,8 @@ fn materialized_library_dir() -> Result<&'static std::path::Path, String> {
 /// 64 bits a local attacker cannot guess ahead of the directory being created.
 /// `/dev/urandom` when it is readable; otherwise clock + pid + an
 /// ASLR-dependent address, which is weaker but still not a bare pid.
+#[cfg(unix)]
 fn unpredictable_suffix() -> u64 {
-    #[cfg(unix)]
     {
         use std::io::Read;
         if let Ok(mut source) = std::fs::File::open("/dev/urandom") {

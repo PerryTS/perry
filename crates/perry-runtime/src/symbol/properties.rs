@@ -708,7 +708,7 @@ pub(crate) unsafe extern "C" fn js_class_register_static_symbol(
             let s = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
             crate::exception::throw_core(crate::error::CoreError::type_error(s));
         }
-        crate::object::class_dynamic_prop_root_store(class_id, name, value);
+        crate::object::class_static_field_define(class_id, name, value);
         return;
     }
     store_class_static_symbol_root(class_id, sym_key, value.to_bits());

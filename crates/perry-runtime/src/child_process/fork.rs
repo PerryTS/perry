@@ -554,16 +554,20 @@ fn fork_launch(
             );
             cp_set_field(cp, b"channel", cp_box_ptr(channel as *const u8));
             let handle = reactor::cp_register_windows_live_child(
-                cp,
-                stdout_obj,
-                stderr_obj,
-                stdin_obj,
+                reactor::ChildObjects {
+                    cp,
+                    stdout_obj,
+                    stderr_obj,
+                    stdin_obj,
+                },
                 extra_pipes,
                 child,
                 parent_pipe.expect("fork requested an IPC pipe"),
                 advanced,
-                timeout,
-                kill_signal,
+                reactor::KillAfter {
+                    timeout,
+                    kill_signal,
+                },
             );
             reactor::cp_install_abort_signal(handle, abort_signal, opts_val);
             Ok(())

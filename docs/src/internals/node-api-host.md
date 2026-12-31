@@ -2,7 +2,7 @@
 
 How a compiled program runs a prebuilt `.node` addon: handles, finalizers, threads, loading and
 shipping. Read this before you change `crates/perry-runtime/src/node_api_host/`. How a user turns it
-on is in [Native addons](../packages/porting.md#native-addons).
+on is in [Native addons](../packages/native-addons.md).
 
 The host implements the stable functions of Node-API up to version 10, without Node.js or another
 JavaScript engine. It is linked only into a program that has an approved addon:
@@ -107,6 +107,11 @@ touches no JavaScript state.
 
 `crates/perry-runtime-manifest/src/node_api_host_symbols.txt` lists the exported functions. The
 linker's export list comes from the same file: only an addon build exports them, by name.
+
+A program contains only the functions that its addons import. An addon that can reach any JavaScript
+value, or that looks symbols up at run time with `dlsym`, gets all of them. Nearly every Windows library
+imports `GetProcAddress`, so there Perry counts the names that it finds in the text of the addon instead.
+The other names lead to a function that ends the program with a message.
 
 ## Loading an addon
 

@@ -109,7 +109,7 @@ pub unsafe extern "C" fn js_fs_fd_source(fd: f64, out: *mut FileSource) -> i32 {
             return 0;
         };
         if let FdEntry::Embedded(asset) = entry {
-            let bytes: &'static [u8] = *asset.get_ref();
+            let bytes: &'static [u8] = asset.get_ref();
             unsafe {
                 (*out).bytes = bytes.as_ptr();
                 (*out).len = bytes.len();

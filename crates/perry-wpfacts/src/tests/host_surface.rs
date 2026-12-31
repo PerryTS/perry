@@ -665,7 +665,7 @@ fn declared_array_literals_keep_their_own_positional_elements() {
         target.left[1]();
         target.right[0]();
     "#;
-    let effects = perry_runtime_manifest::realm_source::effects::parse_text(
+    let effects = perry_realm_gen::realm_source::effects::parse_text(
         r#"{
         stores(array(arg(1), arg(2)) -> field(arg(0), left));
         stores(array(arg(3), arg(1)) -> field(arg(0), right));
@@ -712,7 +712,7 @@ fn declared_listener_insertion_calls_the_method_on_the_bound_value() {
         ("push", [true, false, true]),
         ("unshift", [false, true, true]),
     ] {
-        let effects = perry_runtime_manifest::realm_source::effects::parse_text(&format!(
+        let effects = perry_realm_gen::realm_source::effects::parse_text(&format!(
             "{{ get_once(field(arg(0), saved)); {method}(local(0), arg(1)); returns(prim(undefined)) }}"
         )).unwrap();
         let manifest = T_DOM.replace(
@@ -741,7 +741,7 @@ fn declared_listener_insertion_calls_the_method_on_the_bound_value() {
 
 #[test]
 fn declared_arm_installs_the_setter_only_for_a_matching_bound_value() {
-    let effects = perry_runtime_manifest::realm_source::effects::parse_text(
+    let effects = perry_realm_gen::realm_source::effects::parse_text(
         r#"{
         get_once(field(arg(0), value));
         when(local(0), undefined, { stores(arg(1) -> field(arg(0), slot)); });
@@ -790,7 +790,7 @@ fn declared_numeric_step_observes_the_bound_value_coercion() {
         };
         console.error(target);
     "#;
-    let effects = perry_runtime_manifest::realm_source::effects::parse_text(
+    let effects = perry_realm_gen::realm_source::effects::parse_text(
         r#"{
         get_once(field(arg(0), count)); increment(local(0));
         stores(local(1) -> field(arg(0), after)); returns(prim(undefined))
@@ -827,7 +827,7 @@ fn declared_choice_reads_the_selected_live_destination() {
         };
         console.error({ kind: undefined }, destinations);
     "#;
-    let effects = perry_runtime_manifest::realm_source::effects::parse_text(
+    let effects = perry_realm_gen::realm_source::effects::parse_text(
         r#"{
         get_once(field(arg(0), kind));
         choose({
@@ -905,7 +905,7 @@ fn declared_reference_test_joins_both_outcomes_for_one_closure_site() {
 }
 
 fn check_declared_reference_test(source: &str, same_site: bool) {
-    let effects = perry_runtime_manifest::realm_source::effects::parse_text(
+    let effects = perry_realm_gen::realm_source::effects::parse_text(
         r#"{
         get_once(field(arg(0), different));
         bind(arg(1));
@@ -969,7 +969,7 @@ fn check_declared_reference_test(source: &str, same_site: bool) {
 
 #[test]
 fn declared_relational_guard_selects_the_length_getter() {
-    let effects = perry_runtime_manifest::realm_source::effects::parse_text(
+    let effects = perry_realm_gen::realm_source::effects::parse_text(
         r#"{
         bind(integer(0));
         greater_than(arg(0), local(0));

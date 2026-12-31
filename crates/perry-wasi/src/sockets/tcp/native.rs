@@ -91,7 +91,7 @@ impl From<turnloop::Error> for Failure {
             });
         }
         if let Some(code) = error.os {
-            return std::io::Error::from_raw_os_error(code).into();
+            return perry_component_io::os_error(code).into();
         }
         if error.kind == K::BrokenPipe {
             return Self::BrokenPipe(ErrorCode::ConnectionReset);

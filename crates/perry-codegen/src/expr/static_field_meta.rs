@@ -81,7 +81,7 @@ fn static_field_name_bytes(ctx: &mut FnCtx<'_>, field_name: &str) -> (String, St
 
 /// `C.x` through its compiled alias, unless the alias is detached
 /// (`TAG_HOLE` — see `class_static_alias_sync`): then the generic [[Get]].
-fn emit_detached_static_get(
+pub(super) fn emit_detached_static_get(
     ctx: &mut FnCtx<'_>,
     class_id: u32,
     field_name: &str,
@@ -118,7 +118,7 @@ fn emit_detached_static_get(
 /// `C.x = v`: when the compiled alias is detached, the generic [[Set]] runs in
 /// its own block and joins; the caller emits the attached store in the
 /// current block and then branches to the returned join block.
-fn emit_detached_static_put(
+pub(super) fn emit_detached_static_put(
     ctx: &mut FnCtx<'_>,
     class_id: u32,
     field_name: &str,
@@ -874,7 +874,27 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 crate::lower_call::lower_operand_list_rooted(ctx, &rooted_operands)?;
             let key_v = rooted_values[0].clone();
             let val_v = rooted_values[1].clone();
-            if let Some(&class_id) = ctx.class_ids.get(class_name) {
+            // The name of a declared field also has its compiled alias.
+            let alias = match key.as_ref() {
+                Expr::String(name) => ctx
+                    .static_field_globals
+                    .get(&(class_name.clone(), name.clone()))
+                    .map(|global| (name.clone(), format!("@{global}"))),
+                _ => None,
+            };
+            if let (Some(&class_id), Some((name, slot))) = (ctx.class_ids.get(class_name), &alias) {
+                let (bytes, len) = static_field_name_bytes(ctx, name);
+                ctx.block().call_void(
+                    "js_class_register_static_field",
+                    &[
+                        (I32, &class_id.to_string()),
+                        (PTR, &bytes),
+                        (I64, &len),
+                        (DOUBLE, &val_v),
+                        (PTR, slot),
+                    ],
+                );
+            } else if let Some(&class_id) = ctx.class_ids.get(class_name) {
                 let cid_str = class_id.to_string();
                 ctx.block().call_void(
                     "js_class_register_static_symbol",
@@ -1345,6 +1365,8 @@ pub(crate) fn lower_class_evaluation_object(ctx: &mut FnCtx<'_>, expr: &Expr) ->
             // Static fields and blocks execute only after every computed
             // name has been resolved, then in their original ClassBody
             // order. Each vector index is recorded by HIR lowering.
+            let has_static_accessor =
+                (ctx.classes.get(template)).is_some_and(|c| !c.static_accessor_names.is_empty());
             for step in static_init_order {
                 match step {
                     perry_hir::ClassFreshStaticInit::Named(index) => {
@@ -1361,6 +1383,17 @@ pub(crate) fn lower_class_evaluation_object(ctx: &mut FnCtx<'_>, expr: &Expr) ->
                             format!("@{}", ctx.strings.entry(key_idx).handle_global);
                         let value = lower_expr(ctx, init)?;
                         let obj = group.reread_emitted(ctx, rooted);
+                        if !name.starts_with('#') && has_static_accessor {
+                            let obj_box = nanbox_pointer_inline(ctx.block(), &obj);
+                            let key_box = ctx.block().load(DOUBLE, &key_handle_global);
+                            // DefineField: the field replaces an accessor.
+                            ctx.block().call(
+                                DOUBLE,
+                                "js_class_field_add",
+                                &[(DOUBLE, &obj_box), (DOUBLE, &key_box), (DOUBLE, &value)],
+                            );
+                            continue;
+                        }
                         let blk = ctx.block();
                         let key_box = blk.load(DOUBLE, &key_handle_global);
                         let key_bits = blk.bitcast_double_to_i64(&key_box);

@@ -442,7 +442,9 @@ fn lower_string_method_from_box(
 /// `%String.prototype%`'s (or `%Object.prototype%`'s) while those are
 /// unmodified — `Pristine(String)`, one load and test before the arguments.
 /// A modified prototype takes the shared generic path with the same receiver
-/// and arguments; the direct dispatch below is emitted once, unchanged.
+/// and arguments; the direct dispatch below is emitted once, unchanged. The
+/// dispatch reads the receiver's header, so a receiver that is a string only by
+/// its declared type is tested too: another value takes the generic path.
 fn lower_string_method_pristine(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
@@ -459,8 +461,15 @@ fn lower_string_method_pristine(
     let generic_label = ctx.block_label(generic_idx);
     let merge_label = ctx.block_label(merge_idx);
     {
-        let patched = emit_patched_test(ctx, BuiltinProto::String);
-        ctx.block().cond_br(&patched, &generic_label, &direct_label);
+        let mut generic = emit_patched_test(ctx, BuiltinProto::String);
+        if !crate::type_analysis::string_value_is_runtime_guaranteed(ctx, object) {
+            let recv_box = reread_recv(ctx, group, recv);
+            let is_string = crate::lower_call::property_get::emit_is_string_tag(ctx, &recv_box);
+            let blk = ctx.block();
+            let other = blk.xor(I1, &is_string, "true");
+            generic = blk.or(I1, &generic, &other);
+        }
+        ctx.block().cond_br(&generic, &generic_label, &direct_label);
     }
 
     ctx.current_block = generic_idx;

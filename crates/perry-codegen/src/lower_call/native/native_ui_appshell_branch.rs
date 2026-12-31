@@ -209,7 +209,7 @@
         if let Some(root) = allowed_domains {
             let domains = web_roots.reread(ctx, root)?;
             let blk = ctx.block();
-            let domains = unbox_to_i64(blk, &domains);
+            let domains = unbox_pointer_or_null(blk, &domains);
             blk.call_void(
                 "perry_ui_webview_set_allowed_domains",
                 &[(I64, &handle), (I64, &domains)],

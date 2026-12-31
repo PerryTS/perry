@@ -280,7 +280,7 @@ pub fn clean_bigint_ptr(p: *const BigIntHeader) -> *const BigIntHeader {
     let top16 = bits >> 48;
     if top16 >= 0x7FF8 {
         // NaN-boxed value — extract lower 48 bits
-        let raw = (bits & 0x0000_FFFF_FFFF_FFFF) as *const BigIntHeader;
+        let raw = crate::value::addr_class::word_payload_addr(bits) as *const BigIntHeader;
         if (raw as usize) < 0x10000 {
             return std::ptr::null();
         }

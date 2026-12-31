@@ -19,9 +19,10 @@ use crate::string::{StringHeader, with_string_value_bytes};
 
 /// Node's `validateString(paths[i], \`paths[${i}]\`)`, then `read`. A
 /// non-string throws a TypeError naming `paths[i]`
-/// (`throw_invalid_paths_arg_type`): no property of the operand is read.
+/// (`reject_paths_operand`).
 fn read_path<R>(args: &[f64], i: usize, read: impl FnOnce(&[u8]) -> R) -> R {
-    with_string_value_bytes(args[i], read).unwrap_or_else(|| super::throw_invalid_paths_arg_type(i))
+    with_string_value_bytes(args[i], read)
+        .unwrap_or_else(|| super::reject_paths_operand(args[i], i))
 }
 
 pub(crate) fn posix_resolve_values(args: &[f64]) -> *mut StringHeader {
@@ -143,7 +144,7 @@ pub(crate) fn win32_resolve_values(args: &[f64]) -> *mut StringHeader {
         absolute,
     } = match win32_resolve_parts(args) {
         Ok(parts) => parts,
-        Err(index) => super::throw_invalid_paths_arg_type(index),
+        Err(index) => super::reject_paths_operand(args[index], index),
     };
     let cap = device.len() + 2 + tail.iter().map(|part| part.len() + 1).sum::<usize>();
     with_out(cap, |out| {
@@ -384,19 +385,27 @@ mod tests {
             let ptr = js_string_from_bytes(s.as_ptr(), s.len() as u32);
             f64::from_bits(JSValue::string_ptr(ptr).bits())
         };
-        let expected = |i: usize| format!("The \"paths[{i}]\" argument must be of type string.");
-        assert_eq!(rejection(false, &[text("/a"), undefined]), expected(1));
+        let expected = |i: usize, received: &str| {
+            format!("The \"paths[{i}]\" argument must be of type string. Received {received}")
+        };
+        assert_eq!(
+            rejection(false, &[text("/a"), undefined]),
+            expected(1, "undefined")
+        );
         assert_eq!(
             rejection(
                 false,
                 &[1.0, f64::from_bits(crate::value::TAG_TRUE), text("c")]
             ),
-            expected(1)
+            expected(1, "type boolean (true)")
         );
-        assert_eq!(rejection(true, &[undefined, text("\\leaf")]), expected(0));
+        assert_eq!(
+            rejection(true, &[undefined, text("\\leaf")]),
+            expected(0, "undefined")
+        );
         assert_eq!(
             rejection(true, &[text("C:\\a"), undefined, text("b")]),
-            expected(1)
+            expected(1, "undefined")
         );
         // An operand the walk does not reach is not validated.
         for win32 in [false, true] {

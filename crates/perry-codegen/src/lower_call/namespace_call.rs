@@ -56,7 +56,8 @@ use perry_hir::Expr;
 
 use super::extern_timers::fill_arg_buffer;
 use super::imported_call::{ImportedCallee, lower_imported_call};
-use crate::expr::{FnCtx, lower_expr, nanbox_pointer_inline, unbox_to_i64};
+use crate::block::LlBlock;
+use crate::expr::{FnCtx, lower_expr, nanbox_pointer_inline};
 use crate::nanbox::double_literal;
 use crate::rooting::with_operands_rooted;
 use crate::types::{DOUBLE, I32, I64, PTR};
@@ -64,6 +65,16 @@ use crate::types::{DOUBLE, I32, I64, PTR};
 /// The NaN-boxed `undefined` literal — this file's most repeated expression.
 fn undefined_lit() -> String {
     double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
+}
+
+/// The callback's address, or the TypeError the global timer functions throw
+/// for a value that is not callable. `timer` indexes the function's name.
+fn validated_timer_callback(blk: &mut LlBlock, callback: &str, timer: &str) -> String {
+    blk.call(
+        I64,
+        "js_timer_validate_callback",
+        &[(DOUBLE, callback), (I32, timer)],
+    )
 }
 
 pub fn try_lower_namespace_member_call(
@@ -128,11 +139,10 @@ pub fn try_lower_namespace_member_call(
             // #7210: the `timers` namespace forms carry the same two unrooted
             // windows as the global `setTimeout`/`setInterval`/`setImmediate`
             // lowerings in `extern_func.rs` (see the comment there), plus one
-            // of their own: `cb_handle` is `unbox_to_i64`'d — a RAW heap
-            // address, not even NaN-boxed — before the trailing arguments are
-            // lowered. Lower the whole list through `lower_exprs_rooted` and
-            // unbox below it, so the handle is derived from a post-collection
-            // value.
+            // of their own: `cb_handle` is a RAW heap address, not even
+            // NaN-boxed. Lower the whole list through `lower_exprs_rooted` and
+            // validate the callback below it, so the handle is derived from a
+            // post-collection value.
             "setTimeout" if !args.is_empty() => {
                 let arg_refs: Vec<&Expr> = args.iter().collect();
                 let boxed = with_operands_rooted(ctx, &arg_refs, |ctx, vals| {
@@ -140,7 +150,7 @@ pub fn try_lower_namespace_member_call(
                     let delay_box = vals.get(1).cloned().unwrap_or_else(|| double_literal(0.0));
                     if vals.len() <= 2 {
                         let blk = ctx.block();
-                        let cb_handle = unbox_to_i64(blk, &cb_box);
+                        let cb_handle = validated_timer_callback(blk, &cb_box, "0");
                         let id = blk.call(
                             I64,
                             "js_set_timeout_callback",
@@ -151,7 +161,7 @@ pub fn try_lower_namespace_member_call(
                     let n = vals.len() - 2;
                     let ptr_reg = fill_arg_buffer(ctx, &vals[2..]);
                     let blk = ctx.block();
-                    let cb_handle = unbox_to_i64(blk, &cb_box);
+                    let cb_handle = validated_timer_callback(blk, &cb_box, "0");
                     let id = blk.call(
                         I64,
                         "js_set_timeout_callback_args",
@@ -172,7 +182,7 @@ pub fn try_lower_namespace_member_call(
                     let (cb_box, delay_box) = (vals[0].clone(), vals[1].clone());
                     if vals.len() == 2 {
                         let blk = ctx.block();
-                        let cb_handle = unbox_to_i64(blk, &cb_box);
+                        let cb_handle = validated_timer_callback(blk, &cb_box, "1");
                         let id = blk.call(
                             I64,
                             "setInterval",
@@ -183,7 +193,7 @@ pub fn try_lower_namespace_member_call(
                     let n = vals.len() - 2;
                     let ptr_reg = fill_arg_buffer(ctx, &vals[2..]);
                     let blk = ctx.block();
-                    let cb_handle = unbox_to_i64(blk, &cb_box);
+                    let cb_handle = validated_timer_callback(blk, &cb_box, "1");
                     let id = blk.call(
                         I64,
                         "js_set_interval_callback_args",
@@ -205,7 +215,7 @@ pub fn try_lower_namespace_member_call(
                 if args.len() == 1 {
                     let cb_box = lower_expr(ctx, &args[0])?;
                     let blk = ctx.block();
-                    let cb_handle = unbox_to_i64(blk, &cb_box);
+                    let cb_handle = validated_timer_callback(blk, &cb_box, "2");
                     let id = blk.call(I64, "js_set_immediate_callback", &[(I64, &cb_handle)]);
                     return Ok(Some(nanbox_pointer_inline(blk, &id)));
                 }
@@ -215,7 +225,7 @@ pub fn try_lower_namespace_member_call(
                     let n = vals.len() - 1;
                     let ptr_reg = fill_arg_buffer(ctx, &vals[1..]);
                     let blk = ctx.block();
-                    let cb_handle = unbox_to_i64(blk, &cb_box);
+                    let cb_handle = validated_timer_callback(blk, &cb_box, "2");
                     let id = blk.call(
                         I64,
                         "js_set_immediate_callback_args",

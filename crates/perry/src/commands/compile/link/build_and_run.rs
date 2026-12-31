@@ -544,22 +544,6 @@ pub(crate) fn build_and_run_link(link: LinkInvocation<'_>) -> Result<LinkCacheSt
                 },
                 prepare_well_known,
             );
-            // ld64 can satisfy js_sqlite_prepare from the full stdlib even
-            // with the chosen wrapper first. Root a wrapper-exclusive entry so
-            // those handles and their registered property getter have one owner.
-            if is_macos
-                && prepared.safe_to_precede_stdlib
-                && super::super::optimized_libs::links_better_sqlite3(
-                    &source_well_known_libs,
-                    target,
-                )
-            {
-                if is_cross_macos {
-                    cmd.args(["-u", "_js_better_sqlite3_open"]);
-                } else {
-                    cmd.arg("-Wl,-u,_js_better_sqlite3_open");
-                }
-            }
             (prepared.paths, prepared.safe_to_precede_stdlib)
         } else {
             (source_well_known_libs, true)
@@ -1848,8 +1832,10 @@ pub(crate) fn build_and_run_link(link: LinkInvocation<'_>) -> Result<LinkCacheSt
         &ctx.cache_dir,
         target,
         &cmd,
-        obj_paths,
-        obj_fingerprints,
+        LinkObjects {
+            paths: obj_paths,
+            fingerprints: obj_fingerprints,
+        },
         exe_path,
         kept_symbols,
         ctx.pass_results.as_deref().map(|kept| &kept.link),

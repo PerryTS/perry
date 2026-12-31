@@ -41,6 +41,18 @@ pub(super) fn stmts_any_expr(
         .any(|stmt| perry_hir::walker::stmt_any_expr(stmt, &mut |e| found(e)))
 }
 
+/// The HIR debug text reads the global object other than for `console` or
+/// `Math`, which lead to no other global: the lowering writes that read itself
+/// as the generic half of a guarded call (`NamespacePatched`).
+pub(super) fn reads_global_object(hir_debug: &str) -> bool {
+    let reads = |text: &str| hir_debug.matches(text).count();
+    reads("GlobalThisExpr")
+        > ["console", "Math"]
+            .iter()
+            .map(|name| reads(&format!("object: GlobalThisExpr, property: \"{name}\"")))
+            .sum()
+}
+
 /// A BigInt64/BigUint64 view lowers to a numeric `kind` that the HIR debug
 /// text never spells by name, yet every element read produces a BigInt.
 pub(super) fn module_uses_bigint_typed_array(module: &perry_hir::Module) -> bool {

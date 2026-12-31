@@ -52,6 +52,25 @@ impl From<&io::Error> for ErrorCode {
         if let Some(errno) = Errno::from_io_error(value) {
             return errno.into();
         }
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::Networking::WinSock::*;
+            match value.raw_os_error() {
+                Some(WSAEALREADY) => return ErrorCode::ConcurrencyConflict,
+                Some(WSAEISCONN | WSAEDESTADDRREQ) => return ErrorCode::InvalidState,
+                Some(WSAEMFILE) => return ErrorCode::NewSocketLimit,
+                Some(WSAEMSGSIZE) => return ErrorCode::DatagramTooLarge,
+                Some(WSAENOBUFS) => return ErrorCode::OutOfMemory,
+                Some(WSAEHOSTUNREACH | WSAEHOSTDOWN | WSAENETDOWN | WSAENETUNREACH) => {
+                    return ErrorCode::RemoteUnreachable;
+                }
+                Some(
+                    WSAEOPNOTSUPP | WSAENOPROTOOPT | WSAEPFNOSUPPORT | WSAEPROTONOSUPPORT
+                    | WSAEPROTOTYPE | WSAESOCKTNOSUPPORT | WSAEAFNOSUPPORT,
+                ) => return ErrorCode::NotSupported,
+                _ => {}
+            }
+        }
 
         match value.kind() {
             std::io::ErrorKind::AddrInUse => ErrorCode::AddressInUse,

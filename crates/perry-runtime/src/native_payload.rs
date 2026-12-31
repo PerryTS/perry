@@ -659,10 +659,7 @@ pub fn prototype_value(family: &'static NativePayloadFamily) -> f64 {
 
 #[path = "native_payload_class.rs"]
 mod class;
-pub use class::{
-    BirthProperty, alloc_with_descriptors, define_birth_properties, ordinary_function,
-    private_prototype, require_brand,
-};
+pub use class::{ordinary_function, require_brand};
 
 /// [`alloc`] with the instance's JS state built at birth: `state` lists its
 /// fields in order, and `accessors` the own accessors the instance is born
@@ -1475,7 +1472,7 @@ unsafe fn state_inline_limit(obj: *mut ObjectHeader) -> usize {
 
 unsafe fn state_key_index(obj: *const ObjectHeader, name: &[u8]) -> Option<usize> {
     let keys = crate::object::object_keys(obj);
-    let count = keys.count() as u32;
+    let count = keys.count();
     crate::object::record_key_position(keys, count, name, || {
         let (slots, len) = keys.dense_slots();
         (0..count.min(len as u32)).find(|&i| {
@@ -2084,6 +2081,3 @@ pub(crate) fn lifecycle_sabotage(fault: &str) -> bool {
         false
     }
 }
-
-#[path = "native_payload_owner.rs"]
-pub mod owner;

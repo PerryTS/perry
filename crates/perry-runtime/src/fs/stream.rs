@@ -760,7 +760,9 @@ use options_init::*;
 mod read_turn;
 use read_turn::*;
 mod readable;
-use readable::{create_read_stream_with_state, deliver_read_outcome, read_stream_deliver_impl};
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+use readable::deliver_read_outcome;
+use readable::{create_read_stream_with_state, read_stream_deliver_impl};
 pub(crate) use readable::{install_stream_methods, is_stream_instance};
 #[cfg(test)]
 mod readable_tests;

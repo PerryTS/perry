@@ -457,7 +457,7 @@ pub(crate) fn emit_u8_cached_set_i32(
     match miss {
         ByteSetMiss::Helper(slow_fn) => {
             let blk = ctx.block();
-            let raw = super::unbox_to_i64(blk, obj_box);
+            let raw = super::unbox_cell_or_zero(blk, obj_box);
             blk.call_void(slow_fn, &[(I64, &raw), (I32, idx_i32), (I32, val_i32)]);
         }
         ByteSetMiss::Dynamic {

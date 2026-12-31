@@ -19,7 +19,17 @@ fn scoped_slot<'a>(ctx: &'a FnCtx<'_>, id: u32) -> Option<&'a str> {
         .or_else(|| ctx.receiver_descriptors.rooted_box_slot(id))
 }
 
+/// R-REGION-CAPTURE: a binding the region only reads. A closure's capture is
+/// one where the closure holds the value itself: no code runs in the region
+/// that could write it.
+pub(super) fn readable_binding(ctx: &FnCtx<'_>, id: u32) -> bool {
+    plain_binding(ctx, id) || crate::expr::literals_vars::is_unboxed_capture(ctx, id)
+}
+
 pub(super) fn boxed_binding(ctx: &mut FnCtx<'_>, id: u32) -> String {
+    if ctx.closure_captures.contains_key(&id) {
+        return crate::expr::literals_vars::read_unboxed_capture(ctx, id);
+    }
     if let Some(slot) = scoped_slot(ctx, id).map(str::to_owned) {
         return ctx.block().load(DOUBLE, &slot);
     }

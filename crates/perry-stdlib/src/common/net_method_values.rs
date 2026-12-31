@@ -45,26 +45,26 @@ fn bind_handle_method(handle: i64, name: &'static [u8]) -> f64 {
     unsafe { js_class_method_bind(nanbox_handle(handle), name.as_ptr(), name.len()) }
 }
 
+/// The closure address of an optional callback argument; 0 for any other value.
 #[cfg(all(
     feature = "external-net-pump",
     not(target_os = "ios"),
     not(target_os = "android")
 ))]
-fn unbox_to_i64(v: f64) -> i64 {
-    (v.to_bits() & 0x0000_FFFF_FFFF_FFFF) as i64
+fn callback_address(v: f64) -> i64 {
+    perry_runtime::closure::extract_closure_ptr(v) as i64
 }
 
 /// A string argument (event name, address, family) for a net native that reads
 /// it as a `*const StringHeader` on entry. An inline SSO value goes through
-/// `js_ffi_arg_ptr`'s scratch header rather than a bare mask (#11519); every
-/// other value unboxes exactly as [`unbox_to_i64`] does.
+/// `string_arg_ptr`'s scratch header rather than a bare mask (#11519).
 #[cfg(all(
     feature = "external-net-pump",
     not(target_os = "ios"),
     not(target_os = "android")
 ))]
 fn str_arg(v: f64) -> i64 {
-    perry_runtime::value::js_ffi_arg_ptr(v)
+    perry_runtime::value::string_arg_ptr(v) as i64
 }
 
 #[cfg(all(
@@ -348,7 +348,7 @@ pub(crate) unsafe fn dispatch_external_server_method(
             args.len(),
         ),
         "close" => {
-            let callback = args.first().copied().map(unbox_to_i64).unwrap_or(0);
+            let callback = args.first().copied().map(callback_address).unwrap_or(0);
             crate::common::wrapper_imports::js_net_server_close(handle, callback);
             nanbox_handle(handle)
         }
@@ -364,7 +364,7 @@ pub(crate) unsafe fn dispatch_external_server_method(
             crate::common::wrapper_imports::js_net_server_on(
                 handle,
                 str_arg(args[0]),
-                unbox_to_i64(args[1]),
+                crate::common::dispatch_http::listener_address(args[1]),
             );
             nanbox_handle(handle)
         }
@@ -372,7 +372,7 @@ pub(crate) unsafe fn dispatch_external_server_method(
             crate::common::wrapper_imports::js_net_server_once(
                 handle,
                 str_arg(args[0]),
-                unbox_to_i64(args[1]),
+                crate::common::dispatch_http::listener_address(args[1]),
             );
             nanbox_handle(handle)
         }
@@ -380,7 +380,7 @@ pub(crate) unsafe fn dispatch_external_server_method(
             crate::common::wrapper_imports::js_net_server_remove_listener(
                 handle,
                 str_arg(args[0]),
-                unbox_to_i64(args[1]),
+                crate::common::dispatch_http::listener_address(args[1]),
             );
             nanbox_handle(handle)
         }
@@ -409,7 +409,7 @@ pub(crate) unsafe fn dispatch_external_server_method(
         }
         "ref" | "unref" => nanbox_handle(handle),
         "getConnections" => {
-            if let Some(callback) = args.first().copied().map(unbox_to_i64)
+            if let Some(callback) = args.first().copied().map(callback_address)
                 && callback >= 0x1000
             {
                 perry_runtime::closure::js_closure_call2(

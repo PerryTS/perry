@@ -1,0 +1,32 @@
+{
+  "private": true,
+  "perry": {
+    "nativeAddons": [
+      "sharp"
+    ],
+    "compilePackages": [
+      "sharp",
+      "@img/colour",
+      "@img/sharp-darwin-arm64",
+      "@img/sharp-darwin-x64",
+      "@img/sharp-linux-arm64",
+      "@img/sharp-linux-x64",
+      "@img/sharp-win32-x64",
+      "detect-libc",
+      "semver"
+    ],
+    "allow": {
+      "compilePackages": [
+        "sharp",
+        "@img/colour",
+        "@img/sharp-darwin-arm64",
+        "@img/sharp-darwin-x64",
+        "@img/sharp-linux-arm64",
+        "@img/sharp-linux-x64",
+        "@img/sharp-win32-x64",
+        "detect-libc",
+        "semver"
+      ]
+    }
+  }
+}

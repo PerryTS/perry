@@ -791,6 +791,7 @@ unsafe fn initialize_addon(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SymbolBinding {
     Lazy,
+    #[cfg(unix)]
     Now,
 }
 

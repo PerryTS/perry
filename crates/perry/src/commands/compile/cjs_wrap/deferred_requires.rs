@@ -13,8 +13,7 @@ use super::dead_branches::BranchEnv;
 /// Use the AST: brace scanning misses concise arrows, unbraced branches, and
 /// short-circuit expressions. On a parse failure retain the existing scanner's
 /// function-local classification (some CJS sources need wrapping to parse).
-#[cfg(test)]
-fn deferred_require_specs(source: &str) -> HashSet<String> {
+pub(in crate::commands::compile) fn deferred_require_specs(source: &str) -> HashSet<String> {
     let path = std::path::Path::new("");
     analyze(source, path, None, &mut Vec::new(), None).deferred
 }

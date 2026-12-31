@@ -14,6 +14,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use crate::fast_hash::FastKeyHasher;
+
 use super::{root_get, root_push, roots_truncate};
 
 thread_local! {
@@ -24,14 +26,18 @@ thread_local! {
     /// is the dominant `get_field_by_name` cost (#6693). Interning each name
     /// once (in the longlived arena, then registered canonical) lets repeated
     /// reads hit the read-plan IC. Rooted by `scan_member_key_cache_mut`.
-    static MEMBER_KEY_CACHE: RefCell<HashMap<Box<str>, *const crate::string::StringHeader>> =
-        RefCell::new(HashMap::new());
+    static MEMBER_KEY_CACHE: RefCell<HashMap<Box<str>, *const crate::string::StringHeader, FastKeyHasher>> =
+        const { RefCell::new(HashMap::with_hasher(FastKeyHasher)) };
+}
+
+fn cached_member_key(name: &str) -> Option<*const crate::string::StringHeader> {
+    MEMBER_KEY_CACHE.with(|c| c.borrow().get(name).copied())
 }
 
 /// Canonical interned key for `name` (cached). First use allocates it in the
 /// longlived arena and interns it; the canonical pointer is reused thereafter.
 fn interned_member_key(name: &str) -> *const crate::string::StringHeader {
-    if let Some(ptr) = MEMBER_KEY_CACHE.with(|c| c.borrow().get(name).copied()) {
+    if let Some(ptr) = cached_member_key(name) {
         return ptr;
     }
     let ll = crate::string::js_string_from_bytes_longlived(name.as_ptr(), name.len() as u32);
@@ -53,13 +59,10 @@ pub(super) fn scan_member_key_cache_mut(visitor: &mut crate::gc::RuntimeRootVisi
     });
 }
 
-/// #6693 fast member read (gated by `PERRY_DYN_FAST_SCOPE`): for a plain heap
-/// object receiver, read the field with a cached INTERNED key so the object
-/// getter's inline-cache fast lane engages, skipping the dispatch on the
-/// receiver. Returns `None` (→ generic path) for any receiver that isn't a
-/// plain arena `GC_TYPE_OBJECT` — the generic read is authoritative for
-/// strings / arrays / handles / proxies / closures / errors.
-fn fast_object_get(base: f64, name: &str) -> Option<f64> {
+/// `base.name` of a plain heap object whose `name` was read before: the getter
+/// the generic read ends in, without the dispatch on the receiver. `None` for
+/// every other receiver, and for a new name: interning it allocates.
+fn plain_object_get(base: f64, name: &str) -> Option<f64> {
     let jv = crate::value::JSValue::from_bits(base.to_bits());
     if !jv.is_pointer() {
         return None;
@@ -72,12 +75,11 @@ fn fast_object_get(base: f64, name: &str) -> Option<f64> {
     if crate::gc_type_is_not_object!(h.obj_type) {
         return None;
     }
-    let key = interned_member_key(name);
-    let v = crate::object::js_object_get_field_by_name_f64(
+    let key = cached_member_key(name)?;
+    Some(crate::object::js_object_get_field_by_name_f64(
         addr as *const crate::object::ObjectHeader,
         key,
-    );
-    Some(f64::from_bits(v.to_bits()))
+    ))
 }
 
 pub(crate) fn undefined() -> f64 {
@@ -215,10 +217,8 @@ pub(crate) fn get_member(base: f64, name: &str) -> f64 {
             return proto;
         }
     }
-    if super::fast_scope_enabled()
-        && let Some(v) = fast_object_get(base, name)
-    {
-        return v;
+    if let Some(value) = plain_object_get(base, name) {
+        return value;
     }
     // `base["name"]`: one read for every receiver, primitives included.
     let base_idx = root_push(base);
@@ -488,6 +488,27 @@ pub(crate) fn intrinsic_prototype(intrinsics: f64, name: &str) -> f64 {
     prototype
 }
 
+/// Is `intrinsics` the realm of this thread's compiled code? A value made there
+/// already has the prototype of its realm, whatever the program assigned to the
+/// name of the constructor.
+pub(crate) fn is_base_realm(intrinsics: f64) -> bool {
+    #[cfg(feature = "native-host-objects")]
+    if crate::object::host_global::current().is_some() {
+        return false;
+    }
+    intrinsics.to_bits() == crate::object::js_get_global_this().to_bits()
+}
+
+/// Does `name` still give the constructor the realm was born with, or nothing?
+pub(crate) fn names_builtin(intrinsics: f64, name: &str) -> bool {
+    if !is_base_realm(intrinsics) {
+        return true;
+    }
+    let value = get_member(intrinsics, name);
+    is_undefined(value)
+        || value.to_bits() == crate::object::builtin_constructor_value(name).to_bits()
+}
+
 /// Link a freshly-created value to the actual prototype of its creation realm.
 /// The value is returned through a handle because creating object metadata may
 /// collect and move it.
@@ -514,6 +535,9 @@ pub(crate) fn intrinsic_prototype(intrinsics: f64, name: &str) -> f64 {
 /// `builtin_prototype_value`, so "equal to the base-realm default" and
 /// "already the value's prototype" are the same statement here.
 pub(crate) fn attach_intrinsic_prototype(value: f64, intrinsics: f64, name: &str) -> f64 {
+    if is_base_realm(intrinsics) {
+        return value;
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let value_handle = scope.root_nanbox_f64(value);
     let prototype = intrinsic_prototype(intrinsics, name);
@@ -679,6 +703,21 @@ pub(crate) fn object_new() -> f64 {
     // Publish that fact at birth, as compiled literals already do.
     let obj = crate::object::object_alloc_plain(0);
     crate::value::js_nanbox_pointer(obj as i64)
+}
+
+/// An object literal of the base realm born with all its properties, whose
+/// names are distinct and neither array indices nor `__proto__`.
+pub(crate) fn object_born(entries: &[(&str, f64)]) -> f64 {
+    let birth = crate::gc::GcSuppressScope::new();
+    // SAFETY: collection is suppressed, so the values stay valid until they
+    // are stored, and the names are distinct.
+    let obj = unsafe { crate::object::alloc::object_alloc_literal(entries) };
+    let obj_idx = root_push(crate::value::js_nanbox_pointer(obj as i64));
+    // Runs a collection the allocations above owed.
+    drop(birth);
+    let object = root_get(obj_idx);
+    roots_truncate(obj_idx);
+    object
 }
 
 /// Own enumerable keys of any object-ish value, as a runtime array value.

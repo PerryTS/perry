@@ -606,10 +606,17 @@ def run_apart(ctx: dict, cid: str, path: Path, built: tuple | None = None,
         return run_case(ctx, cid, path, built, keep)
 
 
+def joined_specifier(path: Path, work: Path) -> str:
+    if not WINDOWS:
+        return path.as_posix()
+    # `import("C:/case.ts")` names a URL with the scheme `c:`, in Node too.
+    return Path(os.path.relpath(path.resolve(), work.resolve())).as_posix()
+
+
 def compile_joined(ctx: dict, group: list[tuple[str, Path]], work: Path) -> tuple[list[str] | None, str, str]:
     """One program in `work` that runs the case of `group` with the number in PARITY_CASE."""
     entry = work / "entry.mts"
-    imports = "".join(f'  case "{i}": import({json.dumps(path.as_posix())}); break;\n'
+    imports = "".join(f'  case "{i}": import({json.dumps(joined_specifier(path, work))}); break;\n'
                       for i, (_, path) in enumerate(group))
     entry.write_text(f"switch (process.env.PARITY_CASE) {{\n{imports}}}\n", encoding="utf-8", newline="\n")
     return compile_case({**ctx, "compile_budget": JOINED_COMPILE_TIMEOUT}, group[0][0].split("/")[0] + "/joined",
@@ -1023,8 +1030,10 @@ def cmd_run(args, root: Path) -> int:
                 for cid, _ in serial}
     locks = {port: threading.Lock() for named in ports.values() for port in named}
     ctx["ports"] = {cid: [locks[port] for port in named] for cid, named in ports.items()}
+    # A joined program reaches its cases by a relative path, which no other drive has.
+    one_drive = Path(tempfile.gettempdir()).resolve().drive.lower() == root.resolve().drive.lower()
     # A baseline is written from programs of one case only, and a known failure needs its own.
-    groups = [] if args.alone or args.update or args.mode != "fast" else join_cases(
+    groups = [] if args.alone or args.update or args.mode != "fast" or not one_drive else join_cases(
         root, [c for c in cases if c[0] not in snapshots[subject_of(c[0])]], args.join_all)
     disturbed = {}
     repeated, held = {}, {}
@@ -1260,4 +1269,6 @@ if __name__ == "__main__":
     stop_on_sigterm()
     if WINDOWS:
         end_children_with_this_run()
+        for stream in (sys.stdout, sys.stderr):  # A code page lacks some characters of a diff.
+            stream.reconfigure(errors="backslashreplace")
     sys.exit(main())

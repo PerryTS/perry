@@ -10,45 +10,6 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-/// How faithful a bundled binding is to the npm package's public API.
-///
-/// This is the safety marker behind "just works" auto-preference (#466
-/// follow-up): perry routes a bare `import 'X'` to the bundled
-/// `perry-ext-X` wrapper even when a `node_modules/X` copy is on disk
-/// (see `is_native_module` + the resolver short-circuit). That is only
-/// safe-by-construction when the wrapper is a genuine drop-in. A wrapper
-/// that ports a *subset* of the surface (`@parcel/watcher`'s notify-backed facade) can
-/// silently diverge from the real package, so it is marked `Partial` and
-/// perry surfaces a diagnostic (and, under
-/// `PERRY_REQUIRE_FAITHFUL_BINDINGS=1`, refuses to auto-prefer it).
-///
-/// Conservative default: a binding with no `compat` field is treated as
-/// `Partial`. A wrapper opts IN to `Full` only once it is audited as a
-/// complete drop-in for the package's public API.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum BindingCompat {
-    /// Audited complete drop-in for the npm package's public API.
-    Full,
-    /// Ports a subset of the surface (or not yet audited). Not
-    /// auto-preferred under a strict-faithful build; a note is emitted
-    /// otherwise.
-    #[default]
-    Partial,
-}
-
-impl BindingCompat {
-    /// Parse the toml `compat = "..."` value. Unknown / absent → the
-    /// conservative `Partial` default.
-    fn from_toml(raw: Option<&str>) -> Self {
-        match raw {
-            Some("full") => BindingCompat::Full,
-            // Any other value (including "partial", or a typo) stays
-            // conservative — a binding is never faithful by accident.
-            _ => BindingCompat::Partial,
-        }
-    }
-}
-
 /// One row of the well-known bindings table — what perry's bundled
 /// wrappers expose to programs that import the bare npm name.
 #[derive(Debug, Clone)]
@@ -73,30 +34,9 @@ pub struct WellKnownBinding {
     /// GitHub issue tracking the migration. Surfaced in error
     /// messages when the bundled `.a` is absent.
     pub tracking: Option<String>,
-    /// Upstream provenance pin — which release of the npm package this
-    /// wrapper ports, and when it was last reviewed against it. See
-    /// `docs/src/native-libraries/governance.md` and the lock-step
-    /// gate in `scripts/check/binding_pins.mjs`. `None` for entries exempt
-    /// from pinning (`node_builtin`, `alias_of`, and perry-owned
-    /// packages).
-    ///
-    /// Only the tests read it: the table is embedded, so a wrong pin fails
-    /// them before it can ship.
-    #[cfg(test)]
-    pub upstream: Option<UpstreamPin>,
-    /// `true` when this binding ports a Node.js **builtin** module
-    /// (`node:zlib`/`net`/`http`/…) rather than a third-party npm
-    /// package. Its upstream is Node core, not an npm dist, so it
-    /// carries no npm provenance pin.
+    /// `true` when this binding is a Node.js **builtin** module
+    /// (`node:zlib`/`net`/`http`/…), not one of Perry's own.
     pub node_builtin: bool,
-    /// When set, this row is an **alias** for another binding (a
-    /// platform package like `@parcel/watcher-darwin-arm64`) and shares that
-    /// binding's provenance instead of carrying its own pin.
-    pub alias_of: Option<String>,
-    /// How faithful this wrapper is to the npm package's public API.
-    /// Governs whether auto-preference over an on-disk `node_modules`
-    /// copy is safe-by-construction. Absent in the toml → `Partial`.
-    pub compat: BindingCompat,
 }
 
 /// The archive every program that needs perry-stdlib links.
@@ -108,65 +48,6 @@ impl WellKnownBinding {
     pub fn in_stdlib_archive(&self) -> bool {
         self.archive == STDLIB_ARCHIVE
     }
-
-    /// Whether this binding is an audited complete drop-in — safe to
-    /// auto-prefer over a user's `node_modules` copy without a caveat.
-    pub fn is_faithful(&self) -> bool {
-        binding_is_faithful(registry(), self)
-    }
-}
-
-fn binding_is_faithful(
-    table: &BTreeMap<String, WellKnownBinding>,
-    binding: &WellKnownBinding,
-) -> bool {
-    let mut current = binding;
-    // At most one visit per row: exceeding the table length means aliases
-    // contain a cycle. Missing/cyclic targets are never granted faithfulness.
-    for _ in 0..=table.len() {
-        if let Some(target) = current.alias_of.as_deref() {
-            let Some(target_binding) = table.get(target) else {
-                return false;
-            };
-            current = target_binding;
-        } else {
-            return matches!(current.compat, BindingCompat::Full);
-        }
-    }
-    false
-}
-
-/// Provenance pin for a binding's upstream npm package — the same record
-/// shape as an upstream reference submodule's `.gitmodules` block
-/// (pinned release + content hash + review stamp), carried as toml
-/// fields since the upstream here is an npm dist, not a vendored tree.
-///
-/// The **lock-step rule**: `ported_at` must equal `version`. Re-pinning
-/// an upstream release without re-reviewing the wrapper against the
-/// upstream diff reds the `binding_pins.mjs --check` gate until
-/// `ported_at` advances with the review — an upstream release can never
-/// go silently stale, and a pin bump can never outrun its port.
-#[cfg(test)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UpstreamPin {
-    /// Pinned upstream npm release (an immutable published version,
-    /// e.g. `"17.4.2"`) — the analogue of a release-tag pin.
-    pub version: String,
-    /// SHA-256 of the npm registry tarball for `version` — the
-    /// content hash of record (npm's own `dist.integrity` is sha512;
-    /// this is computed from the tarball bytes at pin time so it can
-    /// be independently re-verified with `shasum -a 256`).
-    pub sha256: String,
-    /// Upstream source repository URL, when the package declares one.
-    pub repo: Option<String>,
-    /// Upstream git commit for the release (`gitHead` from the npm
-    /// registry when the publisher recorded it) — empty when unknown.
-    pub git_ref: Option<String>,
-    /// Release the wrapper was last **reviewed** against. Lock-step:
-    /// must equal `version`.
-    pub ported_at: String,
-    /// ISO date (YYYY-MM-DD) of that review.
-    pub date: String,
 }
 
 /// Parse the embedded toml on first call; reuse on subsequent ones.
@@ -281,13 +162,6 @@ fn parse_well_known_toml(raw: &str) -> Result<BTreeMap<String, WellKnownBinding>
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
 
-        let alias_of = entry_table
-            .get("alias-of")
-            .and_then(|v| v.as_str())
-            .map(String::from);
-
-        let compat = BindingCompat::from_toml(entry_table.get("compat").and_then(|v| v.as_str()));
-
         out.insert(
             pkg_name.clone(),
             WellKnownBinding {
@@ -296,54 +170,12 @@ fn parse_well_known_toml(raw: &str) -> Result<BTreeMap<String, WellKnownBinding>
                 lib,
                 archive,
                 tracking,
-                #[cfg(test)]
-                upstream: upstream_pin(pkg_name, entry_table)?,
                 node_builtin,
-                alias_of,
-                compat,
             },
         );
     }
 
     Ok(out)
-}
-
-/// The `[bindings.<name>.upstream]` table of an entry, refused when a field is
-/// missing or the wrapper was not reviewed against the pinned release.
-#[cfg(test)]
-fn upstream_pin(
-    pkg_name: &str,
-    entry_table: &toml::map::Map<String, toml::Value>,
-) -> Result<Option<UpstreamPin>, String> {
-    let Some(value) = entry_table.get("upstream") else {
-        return Ok(None);
-    };
-    let up = value
-        .as_table()
-        .ok_or_else(|| format!("[bindings.{pkg_name}.upstream] is not a table"))?;
-    let optional = |field: &str| up.get(field).and_then(|v| v.as_str()).map(String::from);
-    let required = |field: &str| {
-        optional(field).ok_or_else(|| {
-            format!("[bindings.{pkg_name}.upstream] missing required `{field}` field")
-        })
-    };
-    let version = required("version")?;
-    let ported_at = required("ported-at")?;
-    if ported_at != version {
-        return Err(format!(
-            "[bindings.{pkg_name}.upstream] lock-step violation: ported-at ({ported_at}) \
-             != version ({version}) — re-review the wrapper against the \
-             upstream diff and advance ported-at with the review"
-        ));
-    }
-    Ok(Some(UpstreamPin {
-        version,
-        sha256: required("sha256")?,
-        repo: optional("repo"),
-        git_ref: optional("ref"),
-        ported_at,
-        date: required("date")?,
-    }))
 }
 
 #[cfg(test)]
@@ -390,8 +222,8 @@ mod tests {
 
     #[test]
     fn node_prefix_stripped_on_lookup() {
-        let bare = lookup_well_known("bcrypt");
-        let prefixed = lookup_well_known("node:bcrypt");
+        let bare = lookup_well_known("net");
+        let prefixed = lookup_well_known("node:net");
         assert!(bare.is_some());
         assert!(prefixed.is_some());
     }
@@ -399,87 +231,6 @@ mod tests {
     #[test]
     fn unknown_package_returns_none() {
         assert!(lookup_well_known("definitely-not-a-real-package").is_none());
-    }
-
-    #[test]
-    fn compat_defaults_to_partial_when_absent() {
-        let raw = r#"
-            [bindings.foo]
-            crate = "perry-ext-foo"
-            lib = "perry_ext_foo"
-        "#;
-        let parsed = parse_well_known_toml(raw).expect("entry parses");
-        assert_eq!(parsed["foo"].compat, BindingCompat::Partial);
-        assert!(!parsed["foo"].is_faithful());
-    }
-
-    #[test]
-    fn compat_full_marks_binding_faithful() {
-        let raw = r#"
-            [bindings.foo]
-            crate = "perry-ext-foo"
-            lib = "perry_ext_foo"
-            compat = "full"
-        "#;
-        let parsed = parse_well_known_toml(raw).expect("entry parses");
-        assert_eq!(parsed["foo"].compat, BindingCompat::Full);
-        assert!(parsed["foo"].is_faithful());
-    }
-
-    #[test]
-    fn compat_unknown_value_stays_conservative() {
-        let raw = r#"
-            [bindings.foo]
-            crate = "perry-ext-foo"
-            lib = "perry_ext_foo"
-            compat = "mostly"
-        "#;
-        let parsed = parse_well_known_toml(raw).expect("entry parses");
-        // A typo / unrecognized level never grants faithfulness.
-        assert_eq!(parsed["foo"].compat, BindingCompat::Partial);
-    }
-
-    /// The shipped table's audited posture: documented-subset wrappers
-    /// stay `Partial` and are never silently treated as complete drop-ins.
-    #[test]
-    fn shipped_subset_bindings_are_partial() {
-        {
-            let name = "@parcel/watcher";
-            let b = lookup_well_known(name).unwrap_or_else(|| panic!("{name} registered"));
-            assert_eq!(
-                b.compat,
-                BindingCompat::Partial,
-                "{name} is a documented subset and must stay compat=partial"
-            );
-        }
-    }
-
-    #[test]
-    fn aliases_inherit_target_compat_and_cycles_fail_closed() {
-        let raw = r#"
-            [bindings.full]
-            crate = "perry-ext-full"
-            lib = "perry_ext_full"
-            compat = "full"
-
-            [bindings.alias]
-            crate = "perry-ext-full"
-            lib = "perry_ext_full"
-            alias-of = "full"
-
-            [bindings.a]
-            crate = "perry-ext-a"
-            lib = "perry_ext_a"
-            alias-of = "b"
-
-            [bindings.b]
-            crate = "perry-ext-b"
-            lib = "perry_ext_b"
-            alias-of = "a"
-        "#;
-        let parsed = parse_well_known_toml(raw).expect("entries parse");
-        assert!(binding_is_faithful(&parsed, &parsed["alias"]));
-        assert!(!binding_is_faithful(&parsed, &parsed["a"]));
     }
 
     #[test]
@@ -738,106 +489,5 @@ mod tests {
                 .any(|tokens| tokens.windows(2).any(|pair| pair == ["-p", "\"$name\""])),
             "native ext release fallback stopped selecting the loop's crate"
         );
-    }
-
-    #[test]
-    fn upstream_pin_parses() {
-        let raw = r#"
-            [bindings.foo]
-            crate = "perry-ext-foo"
-            lib = "perry_ext_foo"
-
-            [bindings.foo.upstream]
-            version = "1.2.3"
-            sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-            repo = "https://github.com/example/foo"
-            ref = "0123456789012345678901234567890123456789"
-            ported-at = "1.2.3"
-            date = "2026-07-29"
-        "#;
-        let parsed = parse_well_known_toml(raw).expect("pinned entry must parse");
-        let pin = parsed["foo"]
-            .upstream
-            .as_ref()
-            .expect("upstream pin present");
-        assert_eq!(pin.version, "1.2.3");
-        assert_eq!(pin.ported_at, "1.2.3");
-        assert_eq!(pin.date, "2026-07-29");
-        assert_eq!(pin.repo.as_deref(), Some("https://github.com/example/foo"));
-    }
-
-    /// The lock-step rule enforced at parse time: a pin bump
-    /// (`version`) that outruns its review (`ported-at`) must refuse
-    /// to load. The gate of CI is `binding_pins.mjs --check`.
-    #[test]
-    fn upstream_pin_rejects_lock_step_violation() {
-        let raw = r#"
-            [bindings.foo]
-            crate = "perry-ext-foo"
-            lib = "perry_ext_foo"
-
-            [bindings.foo.upstream]
-            version = "2.0.0"
-            sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-            ported-at = "1.2.3"
-            date = "2026-07-29"
-        "#;
-        let err = parse_well_known_toml(raw).expect_err("skewed pin must reject");
-        assert!(err.contains("lock-step"), "got: {}", err);
-        assert!(err.contains("ported-at"), "got: {}", err);
-    }
-
-    #[test]
-    fn upstream_pin_rejects_missing_required_field() {
-        let raw = r#"
-            [bindings.foo]
-            crate = "perry-ext-foo"
-            lib = "perry_ext_foo"
-
-            [bindings.foo.upstream]
-            version = "1.2.3"
-            ported-at = "1.2.3"
-            date = "2026-07-29"
-        "#;
-        let err = parse_well_known_toml(raw).expect_err("missing sha256 must reject");
-        assert!(err.contains("sha256"), "got: {}", err);
-    }
-
-    /// Every shipped binding must carry an upstream pin — the port map
-    /// is TOTAL, so a new binding can't land silently unpinned. (Same
-    /// rule as `every_entry_references_a_workspace_crate` above.)
-    #[test]
-    fn every_entry_carries_an_upstream_pin() {
-        let unpinned: Vec<&str> = iter_well_known()
-            .filter(|b| b.upstream.is_none())
-            // Exempt: Node builtins (upstream is Node core, not npm), aliases
-            // (share the aliased binding's pin), and perry-owned packages.
-            .filter(|b| !b.node_builtin && b.alias_of.is_none())
-            .filter(|b| !b.package.starts_with("@perryts/") && !b.package.starts_with("perry/"))
-            .map(|b| b.package.as_str())
-            .collect();
-        assert!(
-            unpinned.is_empty(),
-            "bindings without an [bindings.<name>.upstream] pin — provision one with \
-             `node scripts/check/binding_pins.mjs --set <name>`:\n  {}",
-            unpinned.join("\n  ")
-        );
-    }
-
-    /// Every `alias-of` must point at a binding that actually exists —
-    /// a dangling alias would resolve to a real crate (via its own
-    /// crate/lib fields) but claim provenance from a phantom parent.
-    #[test]
-    fn alias_of_targets_exist() {
-        for b in iter_well_known() {
-            if let Some(target) = &b.alias_of {
-                assert!(
-                    lookup_well_known(target).is_some(),
-                    "binding `{}` is alias-of `{}`, which is not a known binding",
-                    b.package,
-                    target
-                );
-            }
-        }
     }
 }

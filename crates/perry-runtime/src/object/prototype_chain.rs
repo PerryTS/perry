@@ -250,7 +250,7 @@ pub(crate) fn resolution_stack_unwind_to(sp: usize) {
     });
 }
 
-#[cfg(any(test, target_os = "wasi"))]
+#[cfg(any(target_os = "wasi", all(test, not(windows))))]
 pub(crate) fn resolution_stack_restore_depth(depth: usize) {
     PROTOTYPE_RESOLUTION_STACK.with(|stack| {
         stack.borrow_mut().restore_depth(depth);

@@ -340,6 +340,7 @@ fn rejected_aliases_and_types_leave_fixture_hash_unchanged() {
         "backup",
         "directory",
         "nested",
+        #[cfg(unix)]
         "symlink",
     ] {
         let dir = tempfile::tempdir().unwrap();
@@ -369,10 +370,6 @@ fn rejected_aliases_and_types_leave_fixture_hash_unchanged() {
             _ => {
                 #[cfg(unix)]
                 std::os::unix::fs::symlink(&target, &staged).unwrap();
-                #[cfg(not(unix))]
-                {
-                    continue;
-                }
                 staged.clone()
             }
         };

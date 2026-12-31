@@ -6,39 +6,10 @@ use perry_runtime::{
     js_object_alloc_null_proto_ordinary, js_object_get_field_by_name, js_object_set_field,
     js_object_set_keys, js_string_from_bytes,
 };
-use rusqlite::{Connection, ffi, types::Value as SqliteValue};
+use rusqlite::{Connection, ffi};
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
 use std::os::raw::c_int;
-
-/// Convert SQLite value to JSValue
-pub(crate) unsafe fn sqlite_value_to_jsvalue(value: &SqliteValue) -> JSValue {
-    match value {
-        SqliteValue::Null => JSValue::null(),
-        SqliteValue::Integer(n) => JSValue::number(*n as f64),
-        SqliteValue::Real(n) => JSValue::number(*n),
-        SqliteValue::Text(s) => {
-            let ptr = js_string_from_bytes(s.as_ptr(), s.len() as u32);
-            JSValue::string_ptr(ptr)
-        }
-        SqliteValue::Blob(b) => {
-            // Return blob as hex string. Hand-rolled to avoid pulling in
-            // the `hex` crate, which lives behind the `crypto` Cargo
-            // feature — auto-optimize builds that enable only
-            // `database-sqlite` (e.g. mango: better-sqlite3 + mongodb +
-            // fetch, no crypto) would otherwise fail to resolve `perry_codec::hex::`
-            // and fall back to the prebuilt full stdlib.
-            const HEX: &[u8; 16] = b"0123456789abcdef";
-            let mut out = Vec::with_capacity(b.len() * 2);
-            for &byte in b {
-                out.push(HEX[(byte >> 4) as usize]);
-                out.push(HEX[(byte & 0x0f) as usize]);
-            }
-            let ptr = js_string_from_bytes(out.as_ptr(), out.len() as u32);
-            JSValue::string_ptr(ptr)
-        }
-    }
-}
 
 pub(crate) struct RawNodeStatement {
     pub(crate) ptr: *mut ffi::sqlite3_stmt,
@@ -584,8 +555,6 @@ mod tests {
         // not) is the raw f64, never an INT32 word, so a row field the facts
         // prove to be a Number reads as a plain double.
         for n in [0i64, 5, -1, i32::MAX as i64, i32::MIN as i64, 1 << 40] {
-            let v = unsafe { super::sqlite_value_to_jsvalue(&super::SqliteValue::Integer(n)) };
-            assert_eq!(v.bits(), (n as f64).to_bits(), "INTEGER {n}");
             // node:sqlite's column reader (`sqlite3_column_int64` ->
             // `node_sqlite_integer_value`): the same raw double (P3 B1 audit,
             // NUM_SEEDS.md "int32-box producers").

@@ -929,7 +929,11 @@ pub(crate) unsafe fn js_fs_mkdir_result(
         None => validate::throw_invalid_path_arg("path", path_value),
     };
     let recursive = options_bool_field(options_value, b"recursive");
+    #[cfg(unix)]
     let mode = mkdir_mode_from_options(options_value, mode_field_name);
+    // Without a mode to give, the option is still validated.
+    #[cfg(not(unix))]
+    mkdir_mode_from_options(options_value, mode_field_name);
     let first = if recursive {
         mkdirp_first_created(path_str.as_path())
     } else {
@@ -1048,7 +1052,18 @@ pub(crate) unsafe fn js_fs_chmod_result(
             Err(err) => Err(fs_error(&err, "chmod", &path_str)),
         }
     }
-    #[cfg(not(unix))]
+    // Windows has one such bit: a file that nobody may write.
+    #[cfg(windows)]
+    {
+        fs::metadata(&path_str)
+            .and_then(|meta| {
+                let mut permissions = meta.permissions();
+                permissions.set_readonly(mode as u32 & 0o200 == 0);
+                fs::set_permissions(&path_str, permissions)
+            })
+            .map_err(|err| fs_error(&err, "chmod", &path_str))
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = (path_str, mode);
         Ok(())
@@ -1644,16 +1659,20 @@ pub(crate) unsafe fn js_fs_access_result(
     }
     #[cfg(not(unix))]
     {
-        let _ = mode;
-        if crate::agent_state::fs::path_exists(&path_str) {
-            Ok(())
-        } else {
-            Err(fs_error(
-                &std::io::Error::new(std::io::ErrorKind::NotFound, "not found"),
-                "access",
-                &path_str,
-            ))
-        }
+        const W_OK: i32 = 2;
+        const ERROR_ACCESS_DENIED: i32 = 5;
+        fs::metadata(&path_str)
+            .and_then(|meta| {
+                let denied = cfg!(windows)
+                    && mode & W_OK != 0
+                    && meta.is_file()
+                    && meta.permissions().readonly();
+                match denied {
+                    true => Err(std::io::Error::from_raw_os_error(ERROR_ACCESS_DENIED)),
+                    false => Ok(()),
+                }
+            })
+            .map_err(|err| fs_error(&err, "access", &path_str))
     }
 }
 

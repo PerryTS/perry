@@ -44,9 +44,10 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU8, Ordering};
 
-use perry_parser::run_time_text::{TextPlace, has_use_strict, parse_run_time_text};
+use perry_parser::run_time_text::{
+    LexicalName, TextPlace, has_use_strict, lexical_names, parse_run_time_text,
+};
 use perry_parser::swc_ecma_ast as ast;
 
 mod bridge;
@@ -120,8 +121,17 @@ pub(crate) struct Prologue {
     pub names: Option<Vec<(String, Option<usize>)>>,
     /// Otherwise the names the parameters declare.
     pub pattern_names: Vec<String>,
-    /// The body's own `let`, `const` and `class` names.
-    pub lexical: Vec<String>,
+    /// The body's own `let`, `const` and `class` names, and which are `const`.
+    pub lexical: Vec<(String, bool)>,
+}
+
+impl Prologue {
+    pub(crate) fn lexical_names(&self) -> impl Iterator<Item = LexicalName<'_>> + Clone {
+        self.lexical.iter().map(|(name, constant)| LexicalName {
+            name,
+            constant: *constant,
+        })
+    }
 }
 
 impl Default for Prologue {
@@ -185,32 +195,6 @@ const SOURCE_FN_CACHE_MAX: usize = 4096;
 /// Aggregate byte cap on cached source strings (defense-in-depth alongside the
 /// entry-count cap). Past this, new distinct sources still run — just uncached.
 const SOURCE_FN_CACHE_MAX_BYTES: usize = 32 * 1024 * 1024;
-
-// ── #6693 runtime toggle ────────────────────────────────────────────────────
-// Read once per process, then a relaxed atomic load on the hot path. 0 =
-// unresolved, 1 = on, 2 = off. `PERRY_DYN_FAST_SCOPE=1` enables the lean
-// plain-scope env accessor (the prototype surgical fix).
-static FAST_SCOPE_ON: AtomicU8 = AtomicU8::new(0);
-
-fn env_toggle(slot: &AtomicU8, var: &str) -> bool {
-    match slot.load(Ordering::Relaxed) {
-        1 => true,
-        2 => false,
-        _ => {
-            let on = std::env::var_os(var)
-                .map(|v| v != "0" && !v.is_empty())
-                .unwrap_or(false);
-            slot.store(if on { 1 } else { 2 }, Ordering::Relaxed);
-            on
-        }
-    }
-}
-
-/// Whether the lean plain-scope env accessor is active (default off; enabled by
-/// `PERRY_DYN_FAST_SCOPE=1`). #6693 prototype.
-pub(crate) fn fast_scope_enabled() -> bool {
-    env_toggle(&FAST_SCOPE_ON, "PERRY_DYN_FAST_SCOPE")
-}
 
 /// Cap on interpreter recursion. Each interpreted call consumes native stack
 /// via the recursive tree-walker, so the guard must fire well before the OS
@@ -692,7 +676,9 @@ fn eval_direct_in_entered(
     // no completion value.
     let statements = &script_statements(&script)[usize::from(inherited_strict)..];
     let strict = inherited_strict || script.strict;
-    let lexical_env_idx = root_push(env::env_new(root_get(caller_env_idx)));
+    let mut names = Vec::new();
+    lexical_names(statements, &mut names);
+    let lexical_env_idx = root_push(env::env_new_block(root_get(caller_env_idx), &names));
     let ret_idx = root_push(bridge::undefined());
     let variable_env_idx = if strict {
         lexical_env_idx

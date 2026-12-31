@@ -381,6 +381,7 @@ pub(crate) fn auto_optimized_cross_features(
         || ctx.uses_worker_threads
         || (ctx.needs_ui && !ctx.web_dom_is_closed)
         || ctx.needs_plugins
+        // Also a closed one: it can replace `flags` of a RegExp it is handed.
         || !ctx.native_addons.is_empty()
         || ctx
             .native_module_imports
@@ -458,6 +459,8 @@ pub(crate) fn auto_optimized_cross_features(
     if features.contains("crypto")
         || features.contains("database-sqlite")
         || ctx.uses_bigint
+        // `bytes[k](0)` and `view[k](0)` can read a 64-bit integer.
+        || (ctx.uses_typedarray && ctx.uses_computed_member_keys)
         || ipc_channel_possible(ctx)
         || super::resolves_builtins_at_run_time(ctx)
         || ctx.uses_temporal

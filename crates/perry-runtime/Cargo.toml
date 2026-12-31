@@ -338,9 +338,6 @@ perry-abi.workspace = true
 # executable loads no libm.so.
 perry-math = { workspace = true, features = ["c-abi"] }
 libc.workspace = true
-# Owned single-phase unwinder (#7302 follow-up): decodes .eh_frame CFI for
-# the per-PC step cache. Read-only, no_std-capable subset.
-gimli = { version = "0.34", default-features = false, features = ["read"] }
 rand = "0.10"
 # Wide JSON objects hash untrusted property bytes once into their temporary
 # duplicate-key index. aHash keeps that index randomly keyed/DoS-resistant
@@ -509,6 +506,11 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_SystemInformation",
 ] }
 
+[target.'cfg(not(windows))'.dependencies]
+# Owned single-phase unwinder (#7302 follow-up): decodes .eh_frame CFI for
+# the per-PC step cache. Read-only, no_std-capable subset.
+gimli = { version = "0.34", default-features = false, features = ["read"] }
+
 # #855: libc::mach_host_self is deprecated; the mach2 crate is the
 # upstream-recommended replacement. Pulled in only where we actually
 # call host_statistics64 (`js_os_freemem` on macOS / iOS). Need 0.6+
@@ -530,6 +532,8 @@ perry-dispatch = { path = "../perry-dispatch" }
 # The stub list and the Node-API host export inventory, shared with the
 # compiler (which must not link this crate).
 perry-runtime-manifest = { path = "../perry-runtime-manifest" }
+# Reads the realm declarations in this crate's sources.
+perry-realm-gen = { path = "../perry-realm-gen" }
 # Build-time only: compiles the 20-line setjmp trampoline
 # (src/ffi/perry_sjlj.c) that the exception transport routes every
 # jmp_buf arm through — rustc cannot express `returns_twice` (#9305).

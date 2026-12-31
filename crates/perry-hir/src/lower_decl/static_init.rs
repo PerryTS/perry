@@ -69,6 +69,28 @@ pub(crate) fn computed_field_key_initializers_with_order(
     result
 }
 
+/// Whether a static accessor of the class has the name of its static field
+/// `name`, or a computed name, which can be the same.
+pub(crate) fn static_accessor_can_own(class_body: &[ast::ClassMember], name: &str) -> bool {
+    class_body.iter().any(|member| match member {
+        ast::ClassMember::Method(m) if m.is_static && m.kind != ast::MethodKind::Method => {
+            !name.starts_with('#')
+                && super::class_decl::static_method_key(m).is_none_or(|key| key == name)
+        }
+        _ => false,
+    })
+}
+
+/// DefineField of a static field that an accessor of the class can own: the
+/// field replaces the accessor, where a store would run its setter.
+pub(crate) fn define_static_over_accessor(class_name: &str, name: &str, value: Expr) -> Expr {
+    Expr::ClassStaticSymbolSet {
+        class_name: class_name.to_string(),
+        key: Box::new(Expr::String(name.to_string())),
+        value: Box::new(value),
+    }
+}
+
 /// Per ClassDefinitionEvaluation step 34, a class's static fields and
 /// static blocks evaluate in a single pass over source order — a static
 /// block sequenced between two static fields must run between them, not
@@ -118,6 +140,10 @@ pub(crate) fn build_interleaved_static_init_stmts_after_computed_names(
                 }),
                 value: Box::new(init_value),
             })
+        } else if static_accessor_can_own(class_body, &sf.name) {
+            Stmt::Expr(define_static_over_accessor(
+                class_name, &sf.name, init_value,
+            ))
         } else {
             Stmt::Expr(Expr::StaticFieldSet {
                 byte_offset: sf.byte_offset,

@@ -527,15 +527,15 @@ pub(super) fn verify_image_cells_remembered(stats: &mut OldYoungEdgeVerifyStats)
             stats.checked_old_to_young_edges = stats.checked_old_to_young_edges.saturating_add(1);
             if !remembered {
                 let child_type = (*header_from_user_ptr(child as *const u8)).obj_type;
-                stats.record_missing_diag(
-                    header as usize,
-                    slot.slot as usize,
+                stats.record_missing_diag(OldYoungEdgeMissing {
+                    parent: header as usize,
+                    slot: slot.slot as usize,
                     child,
-                    (*header).obj_type,
-                    child_type,
-                    false,
-                    true,
-                );
+                    parent_obj_type: (*header).obj_type,
+                    child_obj_type: child_type,
+                    parent_is_old_arena: false,
+                    parent_marked: true,
+                });
             }
         });
     });

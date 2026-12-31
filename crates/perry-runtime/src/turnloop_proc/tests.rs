@@ -8,13 +8,15 @@
 //! are bound UDP sockets on loopback, and the completions come out of
 //! `Loop::turn`.
 
-use std::cell::RefCell;
-use std::net::{SocketAddr, UdpSocket};
+#[cfg(unix)]
+use std::net::UdpSocket;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 use super::*;
 
 /// One recorded event, owned.
+#[cfg(unix)]
 #[derive(Clone, Debug)]
 pub(super) enum Rec {
     Data(u64, Vec<u8>),
@@ -25,10 +27,12 @@ pub(super) enum Rec {
     Error(u64, u64, &'static str),
 }
 
+#[cfg(unix)]
 thread_local! {
     static EVENTS: RefCell<Vec<Rec>> = const { RefCell::new(Vec::new()) };
 }
 
+#[cfg(unix)]
 pub(super) fn record(id: u64, event: StreamEvent) {
     EVENTS.with(|events| {
         events.borrow_mut().push(match event {
@@ -51,6 +55,7 @@ impl Fixture {
             crate::event_pump::install_net_loop_for_test(),
             "the host must provide a turnloop loop, or every assertion below is vacuous"
         );
+        #[cfg(unix)]
         EVENTS.with(|events| events.borrow_mut().clear());
         super::reset_for_test();
         Fixture
@@ -60,16 +65,19 @@ impl Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         crate::event_pump::reset_net_loop_for_test();
+        #[cfg(unix)]
         EVENTS.with(|events| events.borrow_mut().clear());
     }
 }
 
+#[cfg(unix)]
 fn pump() {
     crate::event_pump::pump_net_for_test(Duration::from_millis(5));
 }
 
 /// Pump until `want` holds or the budget runs out. Returns whether it held, so
 /// a test asserts on it instead of timing out silently.
+#[cfg(unix)]
 fn pump_until(want: impl Fn(&[Rec]) -> bool) -> bool {
     let limit = Instant::now() + Duration::from_secs(5);
     loop {
@@ -83,10 +91,12 @@ fn pump_until(want: impl Fn(&[Rec]) -> bool) -> bool {
     }
 }
 
+#[cfg(unix)]
 fn events() -> Vec<Rec> {
     EVENTS.with(|events| events.borrow().clone())
 }
 
+#[cfg(unix)]
 fn data_for(id: u64) -> Vec<u8> {
     events()
         .iter()
@@ -98,6 +108,7 @@ fn data_for(id: u64) -> Vec<u8> {
         .collect()
 }
 
+#[cfg(unix)]
 fn datagrams(id: u64) -> Vec<(Vec<u8>, SocketAddr)> {
     events()
         .iter()
@@ -108,6 +119,7 @@ fn datagrams(id: u64) -> Vec<(Vec<u8>, SocketAddr)> {
         .collect()
 }
 
+#[cfg(unix)]
 fn writes(id: u64) -> Vec<(u64, usize)> {
     events()
         .iter()
@@ -118,6 +130,7 @@ fn writes(id: u64) -> Vec<(u64, usize)> {
         .collect()
 }
 
+#[cfg(unix)]
 fn closes(id: u64) -> usize {
     events()
         .iter()

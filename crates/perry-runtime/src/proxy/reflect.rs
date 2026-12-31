@@ -10,9 +10,7 @@ fn proxy_entry(proxy_boxed: f64) -> Option<(f64, f64, bool)> {
 
 unsafe fn complete_proxy_descriptor_result(desc: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let desc = scope.root_nanbox_f64(crate::object::object_ops::normalize_descriptor_operand(
-        desc,
-    ));
+    let desc = scope.root_nanbox_f64(desc);
     let view = crate::object::object_ops::decode_property_descriptor(&scope, &desc);
     let enumerable = view.flag(b"enumerable").unwrap_or(false);
     let configurable = view.flag(b"configurable").unwrap_or(false);

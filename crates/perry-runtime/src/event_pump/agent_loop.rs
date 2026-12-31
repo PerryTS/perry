@@ -1588,7 +1588,7 @@ fn print_stats(id: AgentId, stats: LoopStats) {
     );
     // P4's own "the subject ran" line. `completions` above cannot distinguish a
     // socket P1 carried from a blocking job P4 carried, and a program that ran
-    // one bcrypt hash exits with every live count at zero — so the lifetime
+    // one key derivation exits with every live count at zero — so the lifetime
     // totals are what an A/B or an acceptance test reads to know the work
     // really left the JS thread. `refused` is separate on purpose: a refused
     // submission ran the caller's own fallback, so a nonzero value means the

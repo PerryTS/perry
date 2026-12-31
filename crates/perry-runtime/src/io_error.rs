@@ -45,7 +45,7 @@ pub(crate) fn io_error_errno(err: &std::io::Error) -> i32 {
     #[cfg(windows)]
     {
         const UV_WINDOWS_EIO: i32 = -4070;
-        return crate::util_syserr::uv_windows_errno(io_error_code(err)).unwrap_or(UV_WINDOWS_EIO);
+        crate::util_syserr::uv_windows_errno(io_error_code(err)).unwrap_or(UV_WINDOWS_EIO)
     }
     // No OS errno: the number libuv gives the code the kind was named with.
     #[cfg(unix)]
@@ -149,6 +149,24 @@ pub(crate) unsafe fn build_fs_error_value(
     fs_error(err, syscall, path).value()
 }
 
+/// The spelling of `path` in an fs error. On Windows Node hands the system the
+/// resolved path and names that one; `mkdtemp` and the text of a relative link
+/// are no such paths.
+fn named_path<'a>(path: &'a str, syscall: &str) -> std::borrow::Cow<'a, str> {
+    #[cfg(windows)]
+    if !path.is_empty()
+        && syscall != "mkdtemp"
+        && !path.starts_with(crate::embedded::VIRTUAL_PREFIX)
+    {
+        if syscall == "symlink" && !std::path::Path::new(path).is_absolute() {
+            return path.replace('/', "\\").into();
+        }
+        return crate::path::resolve_win32_str(path).into();
+    }
+    let _ = syscall;
+    path.into()
+}
+
 /// A Node-shaped fs error (`code`, `errno`, `syscall`, `path`), typed: the
 /// form a throw site takes ([`crate::exception::throw_core`]).
 pub(crate) unsafe fn fs_error(
@@ -159,6 +177,7 @@ pub(crate) unsafe fn fs_error(
     let code = io_error_code(err);
     let errno = io_error_errno(err);
     let desc = fs_error_description(err);
+    let path = &*named_path(path, syscall);
     let msg = format!("{}: {}, {} '{}'", code, desc, syscall, path);
     let msg_ptr = js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
     let error = crate::error::CoreError::error(msg_ptr);
@@ -194,6 +213,7 @@ pub(crate) unsafe fn fs_error_with_dest(
     let code = io_error_code(err);
     let errno = io_error_errno(err);
     let desc = fs_error_description(err);
+    let (path, dest) = (&*named_path(path, syscall), &*named_path(dest, ""));
     let msg = format!("{}: {}, {} '{}' -> '{}'", code, desc, syscall, path, dest);
     let msg_ptr = js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
     let error = crate::error::CoreError::error(msg_ptr);

@@ -21,7 +21,7 @@ if ("--target" in args) != out.endswith(".html") or (
     print("error: --target web-legacy must follow the source and write an .html page")
     sys.exit(1)
 text = open(source, encoding="utf-8").read()
-joined = {i: open(path, encoding="utf-8").read()
+joined = {i: (Path(source).parent / path).read_text(encoding="utf-8")
           for i, path in re.findall(r'case "(\d+)":\s*import\("(.*?)"\)', text)}
 every = "\n".join([text, *joined.values()])
 if "// perry-compile-signal" in every or joined and "// perry-joined-compile-signal" in every:
@@ -38,6 +38,7 @@ def replay(text):
     sleep = re.search(r"^// perry-sleep: (\d+)$", text, re.M)
     body = [
         "import os, sys, time",
+        "sys.stdout.reconfigure(encoding='utf-8')",  # The code page of Windows is another one.
         "print(%r, end='')" % "".join(line + "\n" for line in lines),
         "print(os.environ.get('PARITY_PROBE', ''), end='')",
         "sys.stdout.flush()",

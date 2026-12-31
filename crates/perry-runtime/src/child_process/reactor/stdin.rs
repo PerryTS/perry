@@ -3,7 +3,7 @@
 use super::*;
 
 /// Node's default `writableHighWaterMark` for a child's stdin socket.
-pub(crate) const CP_STDIN_HIGH_WATER_MARK: usize = 64 * 1024;
+pub(crate) const CP_STDIN_HIGH_WATER_MARK: usize = perry_abi::STREAM_HIGH_WATER_MARK;
 
 /// #9493: the writable side of a live child's stdin.
 ///

@@ -168,7 +168,6 @@ fn a_program_links_only_the_wrappers_it_imports() {
         let data = std::fs::read(link(dir.path(), name, source)).expect("read program");
         let image = object::File::parse(&*data).expect("parse program");
         for krate in [
-            "perry_ext_bcrypt",
             "perry_ext_http",
             "perry_ext_net",
             "perry_ext_ws",

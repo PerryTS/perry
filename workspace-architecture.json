@@ -6,10 +6,6 @@
     "perry-runtime-static",
     "perry-stdlib-static",
     "perry-wasm-host",
-    "perry-ext-argon2",
-    "perry-ext-better-sqlite3",
-    "perry-ext-parcel-watcher",
-    "perry-ext-sharp",
     "perry-ext-bun"
   ],
   "allowed_binding_runtime_dependencies": [],
@@ -43,14 +39,9 @@
       "perry-container-compose",
       "perry-diagnostics",
       "perry-dispatch",
-      "perry-ext-argon2",
-      "perry-ext-bcrypt",
-      "perry-ext-better-sqlite3",
       "perry-ext-bun",
       "perry-ext-http",
       "perry-ext-net",
-      "perry-ext-parcel-watcher",
-      "perry-ext-sharp",
       "perry-ext-ws",
       "perry-ext-zlib",
       "perry-ffi",
@@ -63,6 +54,7 @@
       "perry-native-registration",
       "perry-parser",
       "perry-perex",
+      "perry-realm-gen",
       "perry-realm-table",
       "perry-runtime",
       "perry-runtime-manifest",
@@ -94,6 +86,7 @@
       "perry-math",
       "perry-parser",
       "perry-perex",
+      "perry-realm-gen",
       "perry-realm-table",
       "perry-runtime-manifest",
       "perry-tls-session",
@@ -189,27 +182,6 @@
       "decision": "keep",
       "what": "The binary that compiles and runs the documentation examples."
     },
-    "perry-ext-argon2": {
-      "category": "binding",
-      "decision": "externalize",
-      "migration": "external-package",
-      "what": "npm argon2. An archive of its own, linked only by programs that import it.",
-      "platforms": "Pure Rust with no platform code."
-    },
-    "perry-ext-bcrypt": {
-      "category": "binding",
-      "decision": "externalize",
-      "migration": "external-package",
-      "what": "npm bcrypt, an optional part of the stdlib archive. Kept apart because it is to move to an external package.",
-      "platforms": "Pure Rust with no platform code."
-    },
-    "perry-ext-better-sqlite3": {
-      "category": "binding",
-      "decision": "externalize",
-      "migration": "external-package",
-      "what": "npm better-sqlite3 over bundled SQLite. An archive of its own, linked only by programs that import it.",
-      "platforms": "No platform code; needs a C compiler for the target."
-    },
     "perry-ext-bun": {
       "category": "binding",
       "decision": "keep",
@@ -228,20 +200,6 @@
       "decision": "keep",
       "migration": "core-runtime",
       "what": "node:net and tls, a member of the stdlib archive that programs link on use."
-    },
-    "perry-ext-parcel-watcher": {
-      "category": "binding",
-      "decision": "externalize",
-      "migration": "external-package",
-      "what": "npm @parcel/watcher over notify. An archive of its own, linked only by programs that import it.",
-      "platforms": "The package names cover macOS, Linux and Windows."
-    },
-    "perry-ext-sharp": {
-      "category": "binding",
-      "decision": "externalize",
-      "migration": "external-package",
-      "what": "npm sharp over the Rust image crates. An archive of its own, linked only by programs that import it; the Android backend bundles it.",
-      "platforms": "Pure Rust with no platform code. AVIF is written but not read."
     },
     "perry-ext-ws": {
       "category": "binding",
@@ -304,6 +262,11 @@
       "category": "runtime-core",
       "decision": "keep",
       "what": "Perex patterns over native memory, for the CLI, the watcher binding and the analyzer."
+    },
+    "perry-realm-gen": {
+      "category": "compiler-core",
+      "decision": "keep",
+      "what": "Generates the realm tables from the runtime sources, in build scripts. Separate from perry-runtime-manifest because it compiles runtime sources into itself, and a runtime edit must not rebuild what the compiler links."
     },
     "perry-realm-table": {
       "category": "compiler-core",

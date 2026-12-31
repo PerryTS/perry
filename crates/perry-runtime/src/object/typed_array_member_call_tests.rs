@@ -43,7 +43,7 @@ fn internal_bag_keys_keep_the_structural_answer() {
 #[test]
 fn an_own_key_or_a_recorded_prototype_is_no_structural_answer() {
     let own = js_typed_array_new(KIND_INT16 as i32, 4.0);
-    unsafe { crate::buffer::store::bag_set(own as usize, "subarray", 1.0, false) };
+    unsafe { crate::buffer::store::bag_set(own as usize, b"subarray", 1.0, false) };
     assert_eq!(unsafe { receiver(boxed(own)) }, None);
 
     let relinked = js_typed_array_new(KIND_INT32 as i32, 4.0);

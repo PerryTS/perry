@@ -308,7 +308,7 @@ impl<T> CatchStack<T> {
 
     /// Restore a live prefix captured by a wasm lexical handler. Never
     /// resurrect entries already closed by normal control flow.
-    #[cfg(any(test, target_os = "wasi"))]
+    #[cfg(any(target_os = "wasi", all(test, not(windows))))]
     pub(crate) fn restore_depth(&mut self, depth: usize) {
         debug_assert!(depth <= self.entries.len(), "invalid wasm EH prefix");
         self.entries.truncate(depth);
@@ -538,7 +538,7 @@ impl<T: 'static> CatchStackKey<T> {
 }
 
 /// The depth of every [`CatchStacks`] stack, read in one access.
-#[cfg(any(test, target_os = "wasi"))]
+#[cfg(any(target_os = "wasi", all(test, not(windows))))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CatchStackDepths {
     pub(crate) context_guards: usize,
@@ -556,7 +556,7 @@ pub(crate) struct CatchStackDepths {
     pub(crate) join_receivers: usize,
 }
 
-#[cfg(any(test, target_os = "wasi"))]
+#[cfg(any(target_os = "wasi", all(test, not(windows))))]
 #[inline]
 pub(crate) fn catch_stack_depths() -> CatchStackDepths {
     CATCH_STACKS.with(|s| CatchStackDepths {

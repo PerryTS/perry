@@ -2202,19 +2202,19 @@ pub(crate) mod property_ops;
 
 pub(crate) mod url_layout;
 
-#[cfg(any(test, target_os = "wasi"))]
+#[cfg(any(target_os = "wasi", all(test, not(windows))))]
 pub(crate) use class_registry::evaluation_heritage::active_class_evaluations_restore_depth;
 #[cfg(test)]
 pub(crate) use class_registry::evaluation_heritage::{
     active_class_evaluations_depth, push_active_class_evaluation_at,
 };
 
-#[cfg(any(test, target_os = "wasi"))]
+#[cfg(any(target_os = "wasi", all(test, not(windows))))]
 pub(crate) use this_binding::{
     derived_super_binding_restore_depth, static_private_owner_restore_depth,
 };
 
-#[cfg(any(test, target_os = "wasi"))]
+#[cfg(any(target_os = "wasi", all(test, not(windows))))]
 pub(crate) use field_get_set::{
     private_lexical_brand_restore_depth, private_member_access_hints_restore_depth,
 };

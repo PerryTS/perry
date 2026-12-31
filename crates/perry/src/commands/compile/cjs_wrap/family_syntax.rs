@@ -352,6 +352,7 @@ fn analyze_as(source: &str, filename: &str) -> ClassFamilySyntax {
         run_once_classes: perry_hir::lower::run_once_class_names(&module),
         module_capability_uses: super::run_once_syntax::module_capability_uses(&module),
         descriptor_capability_uses: super::run_once_syntax::descriptor_capability_uses(&module),
+        names_module_cache: super::run_once_syntax::names_module_cache(&module),
         ..Default::default()
     };
     for item in &module.body {

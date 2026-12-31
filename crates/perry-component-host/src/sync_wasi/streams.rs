@@ -6,8 +6,8 @@ use super::{
     },
     errors::IoError,
 };
-use cap_std::fs::File;
 use std::{
+    fs::File,
     io::{self, Read, Write},
     sync::Arc,
 };

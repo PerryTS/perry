@@ -11,6 +11,9 @@ mod array_type;
 mod async_module;
 pub use async_module::*;
 pub mod function_metadata;
+
+/// Node's default `highWaterMark` of a byte stream (`getDefaultHighWaterMark()`).
+pub const STREAM_HIGH_WATER_MARK: usize = if cfg!(windows) { 16 * 1024 } else { 64 * 1024 };
 mod function_source;
 pub use function_source::function_source;
 mod object_type;
@@ -1354,7 +1357,7 @@ pub const BYTES_AUX: usize = 4;
 pub const BYTES_LINK: usize = 8;
 pub const BYTES_STORE: usize = 16;
 /// A view whose link is its property bag finds its owner, NaN-boxed, in the
-/// bag's first inline slot: the bag is born holding `#<perry:view-owner>` as
+/// bag's first inline slot: the bag is born holding `VIEW_OWNER_KEY` as
 /// its first key with one inline slot, so the owner sits right after the
 /// 16-byte `ObjectHeader` on every target. Emitted view resolution and
 /// `buffer::store::owner` read it with one load, never a key lookup.

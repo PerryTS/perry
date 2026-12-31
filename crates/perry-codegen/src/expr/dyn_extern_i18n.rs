@@ -143,7 +143,7 @@ fn import_names(
     } else {
         let spec = spec(ctx);
         let blk = ctx.block();
-        let spec = blk.call(I64, "js_get_string_pointer_unified", &[(DOUBLE, &spec)]);
+        let spec = super::helpers::unbox_str_handle_or_null(blk, &spec);
         let key = blk.load(DOUBLE, &key_global);
         let key = blk.call(I64, "js_get_string_pointer_unified", &[(DOUBLE, &key)]);
         blk.call(I32, "js_string_equals", &[(I64, &spec), (I64, &key)])
@@ -197,9 +197,7 @@ fn lower_dynamic_require(ctx: &mut FnCtx<'_>, paths: &[String], arg: &Expr) -> R
     // every loop iteration.
     let result_slot = ctx.func.alloca_entry(DOUBLE);
     let join_block_idx = ctx.new_block("dynamic_require_join");
-    let path_handle =
-        ctx.block()
-            .call(I64, "js_get_string_pointer_unified", &[(DOUBLE, &spec_val)]);
+    let path_handle = super::helpers::unbox_str_handle_or_null(ctx.block(), &spec_val);
 
     let resolved: Vec<(String, String)> = paths
         .iter()

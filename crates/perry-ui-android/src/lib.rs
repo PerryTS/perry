@@ -1,11 +1,6 @@
 #![cfg_attr(target_os = "android", feature(linkage))]
 #![cfg(target_os = "android")]
 
-// Issue #552: force libperry_ui_android.a to bundle perry-ext-sharp's
-// `js_sharp_*` symbols (resize / jpeg / toBuffer / etc). Without this `extern
-// crate` reference, the rlib dep would be optimized out of the archive.
-extern crate perry_ext_sharp;
-
 pub mod app;
 pub mod audio;
 pub mod audio_playback;

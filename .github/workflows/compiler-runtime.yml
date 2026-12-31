@@ -612,8 +612,8 @@ jobs:
           # a heredoc at column 0 silently breaks the YAML block scalar.
           #
           # First check each package independently. This catches undeclared
-          # feature dependencies (for example Argon2 relying on another package
-          # to enable rand_core/getrandom) without paying for a full release
+          # feature dependencies (a crate that relies on another package to
+          # enable them) without paying for a full release
           # link per package.
           default_args=()
           ws_args=()

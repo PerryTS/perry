@@ -133,6 +133,7 @@ fn compiled_modules_resolve_without_build_host_files() {
     assert!(resolve_request(&base, "./gone/missing.json").is_err());
 }
 
+#[cfg(unix)]
 extern "C" fn verbatim_key_test_init() {}
 
 /// The compiler emits each module's key already canonical, so registration

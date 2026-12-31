@@ -284,12 +284,18 @@ fn write_link_cache_manifest(status: &LinkCacheStatus, exe_path: &Path) {
     }
 }
 
+/// The objects of a link, and the fingerprint of each one whose content is known.
+#[derive(Clone, Copy)]
+pub(super) struct LinkObjects<'a> {
+    pub(super) paths: &'a [PathBuf],
+    pub(super) fingerprints: &'a [Option<String>],
+}
+
 pub(super) fn prepare_link_cache_status(
     cache_dir: &Path,
     target: Option<&str>,
     cmd: &Command,
-    obj_paths: &[PathBuf],
-    obj_fingerprints: &[Option<String>],
+    objects: LinkObjects<'_>,
     exe_path: &Path,
     kept_symbols: KeptSymbolTable,
     session: Option<&KeptLink>,
@@ -299,15 +305,9 @@ pub(super) fn prepare_link_cache_status(
     {
         return LinkCacheStatus::linked(None);
     }
-    let Some(state) = compute_link_cache_state(
-        cache_dir,
-        target,
-        cmd,
-        obj_paths,
-        obj_fingerprints,
-        exe_path,
-        kept_symbols,
-    ) else {
+    let Some(state) =
+        compute_link_cache_state(cache_dir, target, cmd, objects, exe_path, kept_symbols)
+    else {
         return LinkCacheStatus::linked(None);
     };
     if let Some(status) = session.and_then(|session| session.status(&state, exe_path)) {
@@ -347,11 +347,14 @@ fn compute_link_cache_state(
     cache_dir: &Path,
     target: Option<&str>,
     cmd: &Command,
-    obj_paths: &[PathBuf],
-    obj_fingerprints: &[Option<String>],
+    objects: LinkObjects<'_>,
     exe_path: &Path,
     kept_symbols: KeptSymbolTable,
 ) -> Option<LinkCacheState> {
+    let LinkObjects {
+        paths: obj_paths,
+        fingerprints: obj_fingerprints,
+    } = objects;
     let cwd = command_cwd(cmd);
     let output_identity = absolute_output_identity_from(exe_path, &cwd);
     let mut hasher = Sha256::new();
@@ -1084,8 +1087,10 @@ mod tests {
             project,
             None,
             cmd,
-            obj_paths,
-            obj_fingerprints,
+            LinkObjects {
+                paths: obj_paths,
+                fingerprints: obj_fingerprints,
+            },
             output,
             KeptSymbolTable::Nothing,
             None,
@@ -1104,8 +1109,10 @@ mod tests {
             project,
             None,
             cmd,
-            obj_paths,
-            &[],
+            LinkObjects {
+                paths: obj_paths,
+                fingerprints: &[],
+            },
             output,
             KeptSymbolTable::Nothing,
             None,
@@ -1125,8 +1132,10 @@ mod tests {
             project,
             None,
             cmd,
-            obj_paths,
-            &[],
+            LinkObjects {
+                paths: obj_paths,
+                fingerprints: &[],
+            },
             output,
             KeptSymbolTable::Nothing,
             None,
@@ -1147,8 +1156,10 @@ mod tests {
             project,
             None,
             cmd,
-            obj_paths,
-            obj_fingerprints,
+            LinkObjects {
+                paths: obj_paths,
+                fingerprints: obj_fingerprints,
+            },
             output,
             KeptSymbolTable::Nothing,
             None,
@@ -1169,8 +1180,10 @@ mod tests {
             project,
             None,
             cmd,
-            obj_paths,
-            obj_fingerprints,
+            LinkObjects {
+                paths: obj_paths,
+                fingerprints: obj_fingerprints,
+            },
             output,
             KeptSymbolTable::Nothing,
             None,
@@ -1365,8 +1378,10 @@ mod tests {
             &alias_project,
             None,
             &cmd,
-            std::slice::from_ref(&input),
-            &[],
+            LinkObjects {
+                paths: std::slice::from_ref(&input),
+                fingerprints: &[],
+            },
             &output,
             KeptSymbolTable::Nothing,
             None,
@@ -1393,8 +1408,10 @@ mod tests {
                 project,
                 None,
                 &cmd,
-                objects,
-                &[],
+                LinkObjects {
+                    paths: objects,
+                    fingerprints: &[],
+                },
                 &output,
                 KeptSymbolTable::Nothing,
                 Some(&kept),
@@ -1425,8 +1442,10 @@ mod tests {
             project,
             None,
             &cmd,
-            objects,
-            &[],
+            LinkObjects {
+                paths: objects,
+                fingerprints: &[],
+            },
             &output,
             KeptSymbolTable::Whole,
             Some(&kept),
@@ -1457,8 +1476,10 @@ mod tests {
                 project,
                 None,
                 &cmd,
-                objects,
-                &[],
+                LinkObjects {
+                    paths: objects,
+                    fingerprints: &[],
+                },
                 &output,
                 KeptSymbolTable::Nothing,
                 Some(&kept),

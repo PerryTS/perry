@@ -455,7 +455,7 @@ fn resolve_require_path(path: &Path) -> Option<std::path::PathBuf> {
         .or_else(|| require_index(path))
 }
 
-const REQUIRE_EXTENSIONS: [&str; 8] = ["ts", "tsx", "mts", "cts", "js", "json", "node", "cjs"];
+const REQUIRE_EXTENSIONS: [&str; 7] = ["ts", "tsx", "mts", "cts", "js", "json", "node"];
 
 fn require_file(path: &Path) -> Option<std::path::PathBuf> {
     if path.ask_is_file() {
@@ -844,6 +844,7 @@ fn should_leave_runtime_require(specifier: &str, compile_packages: &HashSet<Stri
 pub(super) fn is_relative_or_absolute_specifier(specifier: &str) -> bool {
     specifier.starts_with("./")
         || specifier.starts_with("../")
+        || (cfg!(windows) && (specifier.starts_with(".\\") || specifier.starts_with("..\\")))
         || specifier.starts_with('/')
         || specifier.starts_with('\\')
         || specifier.as_bytes().get(1) == Some(&b':')
@@ -1500,20 +1501,6 @@ const third = NodeModule.createRequire(import.meta.url)("node-pty");
             !got.contains("node_modules"),
             "the stub package files must not be imported, got:\n{got}"
         );
-
-        // A native package without a distinct CommonJS default namespace
-        // binds its namespace.
-        let source = r#"
-import { createRequire } from "node:module";
-const req = createRequire(import.meta.url);
-const bcrypt = req("bcrypt");
-"#;
-        let got = transform_static_literal_requires(source, &HashSet::new(), dir.path());
-        assert!(
-            got.contains(r#"import * as __perry_static_require_0 from "bcrypt";"#),
-            "got:\n{got}"
-        );
-        assert!(got.contains("const bcrypt = __perry_static_require_0;"));
     }
 
     /// Opting the package into `perry.compilePackages` keeps its npm files

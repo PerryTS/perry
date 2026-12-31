@@ -178,19 +178,12 @@ database = ["database-sqlite"]
 database-sqlite = ["dep:rusqlite"]
 sqlite-owner-bench = ["database-sqlite"]
 
-# Crypto (sha256, md5, bcrypt, jwt, etc.)
-# Implies `async-bridge` (the tokio-free promise pump) because bcrypt/argon2
-# settle through it from turnloop's blocking pool, and the Hash/Hmac stream
-# events drain through it. UUID generation pulls its entropy dependency
+# Crypto (sha256, md5, scrypt, argon2, etc.)
+# Implies `async-bridge` (the tokio-free promise pump) because the key
+# derivations settle through it from turnloop's blocking pool, and the Hash/Hmac
+# stream events drain through it. UUID generation pulls its entropy dependency
 # (`getrandom`) directly.
-# `crypto` stays as the umbrella for backwards-compat; `bundled-bcrypt`
-# and `bundled-argon2` (v0.5.537) split out the two password-hashing
-# bindings so the well-known flip (#466 Phase 4 step 2) can route them
-# to perry-ext-bcrypt / perry-ext-argon2 without taking the rest of
-# the crypto surface offline.
-crypto = ["dep:getrandom", "dep:sha2", "dep:openssl-sys", "dep:sha1", "dep:shake", "dep:sha3", "dep:sha3_010", "dep:sha3-utils", "dep:md-5", "dep:ripemd", "dep:hmac", "dep:aes", "dep:cbc", "dep:des", "dep:ctr", "dep:scrypt", "dep:pbkdf2", "dep:x25519-dalek", "dep:x448", "dep:ed25519-dalek", "dep:ed448-goldilocks", "dep:aes-gcm", "dep:chacha20poly1305", "dep:chacha20", "dep:poly1305", "dep:ghash", "dep:aes-kw", "dep:hkdf", "dep:p256", "dep:p384", "dep:p521", "dep:k256", "dep:rsa", "dep:pkcs1", "dep:pkcs8", "dep:num-bigint", "dep:x509-cert", "dep:perry-x509", "dep:ml-kem", "dep:ml-dsa", "dep:zeroize", "dep:argon2", "async-bridge", "bundled-bcrypt", "bundled-argon2"]
-bundled-bcrypt = ["dep:perry-ext-bcrypt", "async-bridge"]
-bundled-argon2 = ["dep:perry-ext-argon2", "async-bridge"]
+crypto = ["dep:getrandom", "dep:sha2", "dep:openssl-sys", "dep:sha1", "dep:shake", "dep:sha3", "dep:sha3_010", "dep:sha3-utils", "dep:md-5", "dep:ripemd", "dep:hmac", "dep:aes", "dep:cbc", "dep:des", "dep:ctr", "dep:scrypt", "dep:pbkdf2", "dep:x25519-dalek", "dep:x448", "dep:ed25519-dalek", "dep:curve25519-dalek", "dep:ed448-goldilocks", "dep:aes-gcm", "dep:chacha20poly1305", "dep:chacha20", "dep:poly1305", "dep:ghash", "dep:aes-kw", "dep:hkdf", "dep:p256", "dep:p384", "dep:p521", "dep:k256", "dep:rsa", "dep:pkcs1", "dep:pkcs8", "dep:num-bigint", "dep:x509-cert", "dep:perry-x509", "dep:ml-kem", "dep:ml-dsa", "dep:zeroize", "dep:argon2", "async-bridge"]
 
 # Compression features select the sole ext-zlib provider in default and
 # optimized builds. Codec feature detection retains the existing public
@@ -229,8 +222,6 @@ async-bridge = []
 container = ["dep:perry-container-compose", "async-bridge"]
 
 [dependencies]
-perry-ext-argon2 = { workspace = true, optional = true }
-perry-ext-bcrypt = { workspace = true, optional = true }
 # The server TLS configuration `tls` shares with `https` and `http2`.
 perry-ext-net = { workspace = true, optional = true }
 perry-ext-zlib = { workspace = true, optional = true }
@@ -333,6 +324,8 @@ perry-codec.workspace = true
 x25519-dalek = { version = "3.0", features = ["static_secrets"], optional = true }
 x448 = { version = "0.14.0-pre.9", features = ["static_secrets"], optional = true }
 ed25519-dalek = { version = "3.0", optional = true }
+# The version of `ed25519-dalek`, for Ed25519ctx (`crypto/ed25519ctx.rs`).
+curve25519-dalek = { version = "5.0", default-features = false, features = ["zeroize"], optional = true }
 ed448-goldilocks = { version = "0.14.0-pre.13", default-features = false, features = ["alloc", "signing"], optional = true }
 aes-gcm = { version = "0.11", optional = true }
 chacha20poly1305 = { version = "0.11", optional = true }

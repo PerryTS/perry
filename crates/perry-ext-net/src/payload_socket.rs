@@ -17,7 +17,7 @@ use perry_ffi::native_payload::{self as np, OwnerLink, PayloadMiss};
 use perry_ffi::turnloop_net as tl;
 use perry_ffi::{JsThis, JsValue, RawClosureHeader, TransientRootScope};
 
-pub(crate) const HIGH_WATER_MARK: usize = 64 * 1024;
+pub(crate) const HIGH_WATER_MARK: usize = perry_ffi::STREAM_HIGH_WATER_MARK;
 
 unsafe extern "C" {
     fn js_value_is_closure(bits: i64) -> i32;

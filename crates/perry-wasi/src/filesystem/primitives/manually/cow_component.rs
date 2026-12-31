@@ -37,9 +37,6 @@ impl<'borrow> CowComponent<'borrow> {
     /// Test whether `self` is `Component::Normal`.
     #[cfg(windows)]
     pub(super) fn is_normal(&self) -> bool {
-        match self {
-            CowComponent::Normal(_) => true,
-            _ => false,
-        }
+        matches!(self, CowComponent::Normal(_))
     }
 }

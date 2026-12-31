@@ -539,7 +539,7 @@ fn a_handshake_waits_for_the_name_and_its_answer() {
     assert_eq!(client.receive(b"early"), Asked::Wait);
     assert!(client.owes_name());
     let sent = [&hello[..], b"early"].concat();
-    assert_eq!(client.next(), Asked::Start(sent));
+    assert_eq!(client.proceed(), Asked::Start(sent));
 
     // One without a name, and one that speaks no TLS.
     for sent in [
@@ -575,7 +575,7 @@ fn a_long_hello_is_read_whatever_its_records() {
             assert!(waited.iter().all(|it| *it == Asked::Wait));
             let name = Question::Name("a.test".into());
             assert_eq!(*last, Asked::Ask(name), "{size} {step}");
-            assert_eq!(client.next(), Asked::Start(long.clone()));
+            assert_eq!(client.proceed(), Asked::Start(long.clone()));
         }
     }
 }
@@ -652,7 +652,7 @@ fn a_client_that_does_not_wait_for_its_answer_is_bounded() {
     for _ in 0..2 {
         assert_eq!(client.receive(&megabyte), Asked::Wait);
     }
-    assert!(matches!(client.next(), Asked::Start(sent) if sent.len() == megabyte.len()));
+    assert!(matches!(client.proceed(), Asked::Start(sent) if sent.len() == megabyte.len()));
 }
 
 #[test]
@@ -717,14 +717,14 @@ fn both_callbacks_are_asked_in_the_order_of_openssl() {
         let mut asking = Asking::of(&tls).unwrap();
         assert_eq!(asking.receive(&hello), *first);
         assert_eq!(asking.owes_name(), first == &by_name);
-        assert_eq!(asking.next(), *second);
+        assert_eq!(asking.proceed(), *second);
         assert_eq!(asking.owes_name(), second == &by_name);
-        assert_eq!(asking.next(), Asked::Start(hello.clone()));
+        assert_eq!(asking.proceed(), Asked::Start(hello.clone()));
 
         let mut asking = Asking::of(&tls).unwrap();
         asking.receive(&hello);
         asking.refused();
-        assert_eq!(asking.next(), Asked::Start(hello));
+        assert_eq!(asking.proceed(), Asked::Start(hello));
     }
 }
 

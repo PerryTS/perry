@@ -52,6 +52,7 @@ pub(super) fn link(
     // overwrite it with the component.
     if !args.no_link {
         let runtime_lib = find_runtime_library(Some(flavour.target()))?;
+        ensure_runtime_library_compatible(&runtime_lib)?;
         let installer = super::super::super::link::wasi::feature_installer(
             flavour,
             ctx,

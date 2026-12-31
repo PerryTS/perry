@@ -28,16 +28,6 @@ package. A package that brings its Rust source and no ready-made library also ne
 The binding becomes part of your program. Nothing is loaded at run time, and there is no
 file to ship next to it.
 
-## Packages that Perry has built in
-
-Perry brings its own version of [a few packages](../packages/porting.md#packages-that-perry-replaces)
-that contain native code, such as `bcrypt` and `better-sqlite3`. `perry native list` prints
-them all. They cover the common functions of the package, not every one.
-
-Perry uses its own version even if the package is installed, and prints a note then. With
-`PERRY_REQUIRE_FAITHFUL_BINDINGS=1` the build stops instead. To compile the installed package,
-add it to [`compilePackages`](../packages/porting.md).
-
 ## Choose a Cargo feature of a binding
 
 If a binding is built from source, `perry.toml` can choose its Cargo features:

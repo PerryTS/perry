@@ -132,7 +132,11 @@ fn test_moved_fs_enoent_round_trips_through_util_inspect() {
         unsafe { crate::symbol::str_from_header(inspected.as_string_ptr()).unwrap_or_default() };
     assert!(text.contains("code: 'ENOENT'"), "missing ENOENT: {text}");
     assert!(
-        text.contains("path: '/perry-9530-definitely-missing'"),
+        text.contains(if cfg!(windows) {
+            r"\\perry-9530-definitely-missing'"
+        } else {
+            "path: '/perry-9530-definitely-missing'"
+        }),
         "missing path: {text}"
     );
 }

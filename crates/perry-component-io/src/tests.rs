@@ -342,3 +342,17 @@ fn factory_and_future_panics_do_not_poison_driver() {
         assert_eq!(block_on(driver.submit(|_| async { 9 }).unwrap()), Ok(9));
     });
 }
+
+#[test]
+#[cfg(windows)]
+fn overlapped_socket_errors_have_the_kind_of_their_winsock_code() {
+    use std::io::ErrorKind as K;
+    for (code, kind) in [
+        (64, K::ConnectionReset),
+        (1225, K::ConnectionRefused),
+        (1236, K::ConnectionAborted),
+        (10061, K::ConnectionRefused),
+    ] {
+        assert_eq!(os_error(code).kind(), kind, "{code}");
+    }
+}

@@ -1110,6 +1110,13 @@ class Joined(Repo):
                 self.assertEqual((code, set(statuses.values()), compiles), (0, {"pass"}, want))
         self.assertEqual(self.run_cli("--unpinned-oracle", "--join-all", "--mode", "auto")[0], 2)
 
+    def test_a_joined_program_never_imports_a_drive_letter(self):
+        case, work = self.case("node-suite/x/a"), self.root / "work"
+        work.mkdir()
+        specifier = parity.joined_specifier(case, work)
+        self.assertNotRegex(specifier, r"^[A-Za-z]:")
+        self.assertTrue((work / specifier).samefile(case))
+
     def test_groups_are_bounded(self):
         cases = [(f"node-suite/x/{i:02}", self.case(f"node-suite/x/{i:02}")) for i in range(parity.JOINED_CASES + 2)]
         self.assertEqual([len(g) for g in parity.join_cases(self.root, cases, False)], [parity.JOINED_CASES, 2])
@@ -1351,8 +1358,7 @@ class Interrupted(Repo):
             with self.subTest(lane):
                 scratch, pids = self.tmp / lane, self.tmp / f"{lane}.pids"
                 scratch.mkdir()
-                node = write(self.tmp / f"{lane}.node", f"""#!{sys.executable}
-import os, sys, time
+                node = write_program(self.tmp / f"{lane}-node", f"""import os, sys, time
 if sys.argv[1:] == ["--version"]:
     sys.exit(print("v1.0.0"))
 with open({str(pids)!r}, "a") as f:
@@ -1361,7 +1367,6 @@ if len(open({str(pids)!r}).readlines()) > {shared_exit}:
     time.sleep(4 if {lane!r} == "shared" else 60)
 print("only node")
 """)
-                node.chmod(0o755)
                 write(self.root / "tests/fixtures/programs/test_a.ts", 'import "node:timers";\n')
                 runner = subprocess.Popen(
                     [sys.executable, "-c", f"""import sys
@@ -1370,6 +1375,8 @@ sys.path.insert(0, {str(parity.SCRIPTS)!r})
 import parity
 parity.ROOT = Path({str(self.root)!r})
 parity.stop_on_sigterm()
+if parity.WINDOWS:
+    parity.end_children_with_this_run()
 sys.exit(parity.main(["run", "--unpinned-oracle", "--jobs", "1", "--report", "r.json"], parity.ROOT))
 """], cwd=self.tmp, env={**os.environ, "NODE_BIN": str(node), "TMPDIR": str(scratch)},
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -1379,6 +1386,16 @@ sys.exit(parity.main(["run", "--unpinned-oracle", "--jobs", "1", "--report", "r.
                         pids.exists() and len(pids.read_text().splitlines()) > shared_exit):
                     time.sleep(0.05)
                 runner.terminate()
+                if parity.WINDOWS:
+                    # There `terminate` runs no handler: the job of the runner ends
+                    # its processes, and nothing is left to delete its directory.
+                    self.assertEqual(runner.wait(timeout=30), 1)
+                    self.assertTrue(pids.exists())
+                    for pid in pids.read_text().split():
+                        listed = subprocess.run(["tasklist", "/NH", "/FI", f"PID eq {pid}"],
+                                                capture_output=True, check=True).stdout
+                        self.assertNotIn(f" {pid} ".encode(), listed)
+                    continue
                 self.assertEqual(runner.wait(timeout=30), 143)
                 self.assertEqual(list(scratch.iterdir()), [])
                 for pid in map(int, pids.read_text().split()):

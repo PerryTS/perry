@@ -24,7 +24,7 @@ use super::{
     record_collection_number_key_selected, record_collection_string_key_fallback,
     record_collection_string_key_selected, record_collection_string_key_value_selected,
     record_collection_typed_value_fallback, record_collection_typed_value_selected,
-    unbox_collection_receiver, unbox_str_handle, unbox_to_i64,
+    unbox_cell_or_zero, unbox_collection_receiver, unbox_str_handle,
 };
 
 fn is_static_string_number_map(ctx: &FnCtx<'_>, map: &Expr) -> bool {
@@ -516,7 +516,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // and module globals work transparently.
             let arr_box = lower_expr(ctx, &Expr::LocalGet(*array_id))?;
             let blk = ctx.block();
-            let arr_handle = unbox_to_i64(blk, &arr_box);
+            let arr_handle = unbox_cell_or_zero(blk, &arr_box);
             Ok(super::array_proto_guard::emit_array_pop_call(
                 blk,
                 &arr_box,
@@ -550,7 +550,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // which merely allocates cannot initiate a moving collection.
             with_operands_rooted(ctx, &[array, callback], |ctx, values| {
                 let blk = ctx.block();
-                let arr_handle = unbox_to_i64(blk, &values[0]);
+                let arr_handle = unbox_cell_or_zero(blk, &values[0]);
                 // #4091: throw TypeError for a non-callable callback before iterating.
                 // `map` uses a receiver-aware validator (TypedArray.map renders its
                 // non-callable message differently than Array.prototype.map).

@@ -1,7 +1,7 @@
 //! Async-runtime bridge for native bindings (added in v0.5.1 of
 //! the perry-ffi v0.5 surface — non-breaking; pure additions).
 //!
-//! Many wrappers (bcrypt, argon2, sharp, …) need to do CPU-bound or
+//! Many wrappers need to do CPU-bound or
 //! blocking work without stalling Perry's main thread. perry-stdlib
 //! owns a main-thread-pumped resolution queue and routes blocking work
 //! to turnloop's shared worker sets; this module exposes that surface

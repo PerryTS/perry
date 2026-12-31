@@ -6,23 +6,66 @@ if it wrote the same bytes. The realm generators read every crate linked with
 the runtime, so an edit in perry-ext-http recompiles perry-runtime,
 perry-codegen, perry-wpfacts and perry from unchanged inputs. This wrapper
 compares the content of everything rustc read last time and, when all of it is
-equal, keeps the outputs and replays the messages. When it does run rustc, it
-turns on the parallel frontend, which halves the front half of perry-runtime.
+equal, keeps the outputs and replays the messages. When it does run rustc, a
+lane build gets exactly Cargo's arguments; a perry-dev build also gets the
+parallel frontend, which halves the front half of perry-runtime.
 
 The record sits in the target dir, so it lives and dies with it.
-Only scripts/dev_build.sh sets this wrapper; release builds never do.
+
+Opt in for a lane build, from the repository root:
+
+  RUSTC_WRAPPER="$PWD/scripts/build/rustc_cutoff.py" cargo build --profile lane ...
+
+Every other profile, and every build with `CI` set, goes straight to rustc, as
+if there were no wrapper. The one exception is `perry-dev` under
+PERRY_RUSTC_CUTOFF_DEV=1, which only scripts/dev_build.sh sets.
+
+After a killed build the next one waits until a rustc that outlived the kill
+has ended (minutes for perry-runtime); that wait is not a hang.
 """
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import time
 
-VERSION = 1
+VERSION = 2
 LINKED = (".rlib", ".rmeta", ".a", ".o", ".dylib", ".so")
+# What rustc and the linker read from the environment without a dep-info line.
+# Cargo's package variables can reach a proc macro that way too.
+UNREPORTED = re.compile(
+    r"CARGO_PKG_.*|RUST.*|.*_DEPLOYMENT_TARGET|SDKROOT|PATH|LIBRARY_PATH|SOURCE_DATE_EPOCH")
+
+
+def profile(out_dir):
+    """The profile directory of a Cargo --out-dir, or None for an unknown layout.
+
+    Read from the end: the target directory above it can have any name.
+    """
+    parts = Path(out_dir).parts
+    if len(parts) >= 5 and parts[-1] == "out" and parts[-4] == "build":
+        return parts[-5]  # <profile>/build/<package>/<hash>/out
+    if len(parts) >= 2 and parts[-1] in ("deps", "examples"):
+        return parts[-2]
+    if len(parts) >= 3 and parts[-2] == "build":
+        return parts[-3]  # <profile>/build/<package>-<hash>, a build script
+    return None
+
+
+def enabled(args, out_dir):
+    if "CI" in os.environ:
+        return False
+    # Neither profile uses LTO, so a command with it belongs to another one.
+    if any(v.startswith(("lto", "linker-plugin-lto")) for v in option(args, "-C")):
+        return False
+    name = profile(out_dir)
+    return name == "lane" or (
+        name == "perry-dev" and os.environ.get("PERRY_RUSTC_CUTOFF_DEV") == "1")
 
 
 def file_hash(path):
@@ -51,9 +94,17 @@ def dep_info(path):
     return files, env
 
 
+def rustc_identity(rustc):
+    """The driver is a library beside this small binary, so ask it as well."""
+    path = shutil.which(rustc)
+    version = subprocess.run([rustc, "-vV"], capture_output=True, text=True, check=True).stdout
+    return [path, file_hash(path), version]
+
+
 def linked_files(args):
-    """The crates and native libraries on the command line's search paths."""
-    files = set()
+    """The crates and native libraries on the command line's search paths, and
+    every other file it names: a linker script, a profile, a target."""
+    files = {part for arg in args for part in re.split("[=,]", arg) if os.path.isfile(part)}
     for value in option(args, "--extern"):
         if "=" in value:
             files.add(value.split("=", 1)[1])
@@ -68,12 +119,10 @@ def linked_files(args):
 def snapshot(rustc, args, dep_file, previous=None):
     """With a prior snapshot, stop as soon as one difference proves a miss."""
     files, env = dep_info(dep_file)
-    stat = os.stat(rustc)
     inputs = {
         "version": VERSION,
-        "command": [rustc, stat.st_size, stat.st_mtime_ns, os.getcwd(), args],
-        # Cargo's variables can reach a proc macro without a dep-info line.
-        "env": {**{k: v for k, v in os.environ.items() if k.startswith("CARGO_PKG_")}, **env},
+        "command": [rustc_identity(rustc), os.getcwd(), args],
+        "env": {**{k: v for k, v in os.environ.items() if UNREPORTED.fullmatch(k)}, **env},
     }
     if previous is not None and any(previous.get(k) != v for k, v in inputs.items()):
         return None
@@ -112,12 +161,54 @@ def outputs(out_dir, stem):
             if p.is_file() and p.name.removeprefix("lib").split(".")[0] == stem]
 
 
-def keep(saved, out_dir, stem):
+def changed_since(started, dep_file, inputs):
+    """Whether an input may differ from what rustc read."""
+    sources = dep_info(dep_file)[0]
+    for path in inputs["files"]:
+        if inputs["files"][path] is None:
+            return True
+        stat = os.stat(path)
+        if path in sources:
+            # An editor or a copy can set an old mtime, but not an old ctime.
+            if max(stat.st_mtime, stat.st_ctime) >= started:
+                return True
+        # Cargo starts a crate at the metadata of its dependencies, whose .rlib
+        # may still be written: rustc does not read it then.
+        elif not path.endswith(".rlib") and stat.st_mtime >= started:
+            return True
+    return False
+
+
+def artifacts(messages):
+    """The names of the files that rustc told Cargo it wrote."""
+    names = set()
+    for line in messages:
+        if line.startswith("{") and "artifact" in (message := json.loads(line)):
+            names.add(Path(message["artifact"]).name)
+    return names
+
+
+def store(record, saved, out_dir, stem, inputs, messages):
+    """Make a finished compile reusable, in one step: the rename of the record.
+
+    There is no record while rustc runs or the files are collected (main deletes
+    it first), so a build that stops anywhere before leaves nothing to match.
+    The record holds the hash of every output, so after a power failure a file
+    that did not reach the disk does not match it.
+    """
     shutil.rmtree(saved, ignore_errors=True)
     saved.mkdir(parents=True)
     for path in outputs(out_dir, stem):
         os.link(path, saved / path.name)
-    return {p.name: file_hash(p) for p in saved.iterdir()}
+    hashes = {p.name: file_hash(p) for p in saved.iterdir()}
+    if None in hashes.values() or not artifacts(messages) <= hashes.keys():
+        return
+    partial = record.with_suffix(".partial")
+    with open(partial, "w") as f:
+        json.dump({"inputs": inputs, "outputs": hashes, "stderr": "".join(messages)}, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(partial, record)
 
 
 def restore(saved, out_dir):
@@ -135,7 +226,7 @@ def main(rustc, args):
     suffix = [v for v in option(args, "-C") if v.startswith("extra-filename=")]
     source = next((a for a in args if a.endswith(".rs")), "/")
     # Third-party crates come from the registry: Cargo never reruns those.
-    if not (crate and out and source.startswith("crates/")):
+    if not (crate and out and source.startswith("crates/") and enabled(args, out[0])):
         os.execvp(rustc, [rustc, *args])
     # Cargo names a library foo-<hash> and a binary foo.
     stem = crate[0] + (suffix[0].split("=", 1)[1] if suffix else "")
@@ -143,20 +234,35 @@ def main(rustc, args):
     # Cargo empties the output directory before it runs rustc.
     dep_file, saved = out_dir / f"{stem}.d", out_dir.parent / "cutoff" / stem
     record = saved.with_name(f"{stem}.json")
-    if record.is_file():
-        try:
-            old = json.loads(record.read_text())
-        except ValueError:
-            old = {}
+    try:
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        # rustc inherits the lock: one that outlives a killed build still writes
+        # to the output directory, and the next build waits for it here.
+        lock = os.open(saved.with_name(f"{stem}.lock"), os.O_CREAT | os.O_RDWR, 0o644)
+        os.set_inheritable(lock, True)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    except OSError:
+        os.execvp(rustc, [rustc, *args])
+    replay = None
+    try:
+        old = json.loads(record.read_text())
         if reusable(old, saved, rustc, args, dep_file.name):
             restore(saved, out_dir)
-            sys.stderr.write(old["stderr"])
-            return 0
+            replay = old["stderr"]
+    except FileNotFoundError:
+        pass
+    except Exception as error:  # Whatever is wrong with a record, rustc is right.
+        print(f"rustc_cutoff: {stem}: record not used: {error!r}", file=sys.stderr)
+    if replay is not None:
+        sys.stderr.write(replay)
+        return 0
     record.unlink(missing_ok=True)
-    started = time.time()
+    # File times come from a clock that can be a tick behind this one.
+    started = time.time() - 0.01
     # The parallel frontend, which a stable rustc refuses: Cargo and
     # .cargo/config.toml pass a -Z flag of their own only to a nightly one.
-    threads = ["-Zthreads=8"] if "-Z" in args else []
+    # Not for `lane`, whose binaries must be those of a build without the wrapper.
+    threads = ["-Zthreads=8"] if "-Z" in args and profile(out[0]) == "perry-dev" else []
     # The jobserver that limits the threads is an inherited descriptor.
     run = subprocess.Popen(
         [rustc, *args, *threads], stderr=subprocess.PIPE, text=True, close_fds=False)
@@ -168,16 +274,12 @@ def main(rustc, args):
         sys.stderr.flush()
     status = run.wait()
     if status == 0 and dep_file.is_file():
-        inputs = snapshot(rustc, args, dep_file)
-        # A file saved while rustc ran may not be the one it read.
-        if any(not os.path.exists(f) or os.stat(f).st_mtime >= started
-               for f in dep_info(dep_file)[0]):
-            return 0
-        record.write_text(json.dumps({
-            "inputs": inputs,
-            "outputs": keep(saved, out_dir, stem),
-            "stderr": "".join(messages),
-        }))
+        try:
+            inputs = snapshot(rustc, args, dep_file)
+            if not changed_since(started, dep_file, inputs):
+                store(record, saved, out_dir, stem, inputs, messages)
+        except Exception as error:  # The compile itself is good; a full disk is not its failure.
+            print(f"rustc_cutoff: {stem}: result not kept: {error!r}", file=sys.stderr)
     return status
 
 

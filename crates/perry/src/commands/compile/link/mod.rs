@@ -80,10 +80,10 @@ mod winui_assets;
 use archive_cache::{PreparedArchiveInputs, prepare_well_known_archives};
 pub(super) use build_and_run::{LinkInvocation, build_and_run_link};
 pub(super) use elf_linker::debug_build_linker;
-use link_cache::prepare_link_cache_status;
 pub(super) use link_cache::{
     ByStamp, KeptLink, LinkCacheStatus, file_stamp, input_file_digest, is_archive, keep_link,
 };
+use link_cache::{LinkObjects, prepare_link_cache_status};
 pub(super) use link_inputs::{LinkInputState, LinkInputs};
 pub(super) use linux_dylib_libs::push_unix_dylib_output;
 pub(crate) use platform::LinkPlatform;
@@ -178,6 +178,9 @@ pub(super) const PLUGIN_HOST_SYMBOLS: &[&str] = &[
     "perry_plugin_init",
 ];
 
+/// Runtime function behind the Node-API names a Windows host does not link.
+const NODE_API_REFUSAL: &str = "perry_node_api_unlinked";
+
 fn add_node_api_host_link_args(
     cmd: &mut Command,
     ctx: &CompilationContext,
@@ -200,6 +203,9 @@ fn add_node_api_host_link_args(
         for symbol in &exports {
             cmd.arg(format!("/INCLUDE:{symbol}"));
             cmd.arg(format!("/EXPORT:{symbol}"));
+        }
+        for symbol in ctx.node_api_host_refusals() {
+            cmd.arg(format!("/EXPORT:{symbol}={NODE_API_REFUSAL}"));
         }
     } else if is_linux || is_android || is_harmonyos {
         for symbol in &exports {
@@ -711,6 +717,16 @@ pub(super) fn response_file_contents(args: &[String], msvc: bool) -> String {
     s
 }
 
+/// `link.exe` reads a file without a byte order mark in the ANSI code page, so a
+/// path with a letter outside ASCII would name another file.
+fn response_file_bytes(contents: String, msvc: bool) -> Vec<u8> {
+    if !msvc {
+        return contents.into_bytes();
+    }
+    let marked = std::iter::once(0xFEFF).chain(contents.encode_utf16());
+    marked.flat_map(u16::to_le_bytes).collect()
+}
+
 /// Path to the Android NDK's `clang` driver for the current build host.
 ///
 /// #1508 — the host tag names the *build* machine's prebuilt toolchain, not the
@@ -780,7 +796,7 @@ fn rewrite_link_with_response_file(cmd: &Command, msvc: bool) -> Option<(Command
     if args.is_empty() {
         return None;
     }
-    let contents = response_file_contents(&args, msvc);
+    let contents = response_file_bytes(response_file_contents(&args, msvc), msvc);
     let rsp = std::env::temp_dir().join(format!("perry-link-{}.rsp", std::process::id()));
     fs::write(&rsp, contents).ok()?;
 
@@ -945,8 +961,23 @@ mod optional_framework_dir_tests;
 mod response_file_tests {
     use super::{
         INLINE_LINK_ARG_BYTES_MAX, link_args_need_response_file, quote_response_arg,
-        response_file_arg, response_file_contents,
+        response_file_arg, response_file_bytes, response_file_contents,
     };
+
+    #[test]
+    fn link_exe_gets_its_arguments_as_marked_utf16() {
+        let path = "C:\\ñ\\a.o";
+        let bytes = response_file_bytes(path.into(), true);
+        let units: Vec<u16> = bytes
+            .as_chunks()
+            .0
+            .iter()
+            .map(|&unit| u16::from_le_bytes(unit))
+            .collect();
+        assert_eq!(units[0], 0xFEFF);
+        assert_eq!(String::from_utf16(&units[1..]).unwrap(), path);
+        assert_eq!(response_file_bytes(path.into(), false), path.as_bytes());
+    }
 
     #[test]
     fn large_link_argument_lists_take_a_response_file() {

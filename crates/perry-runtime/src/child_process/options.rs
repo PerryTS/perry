@@ -4,6 +4,7 @@ use std::process::{Command, Stdio};
 
 use crate::value::JSValue;
 
+#[cfg(unix)]
 pub(crate) fn cp_read_uid_gid_option(opts_val: f64, key: &[u8]) -> Option<u32> {
     let value = cp_get_field(opts_val, key);
     let js_value = JSValue::from_bits(value.to_bits());

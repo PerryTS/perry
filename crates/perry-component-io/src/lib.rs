@@ -403,6 +403,20 @@ impl<T> Future for BlockingRequest<T> {
     }
 }
 
+/// The error of a native socket operation. An overlapped one on Windows ends
+/// with a Win32 code where the call itself gives a Winsock one, and
+/// `std::io::Error::kind` knows only the latter.
+pub fn os_error(code: i32) -> std::io::Error {
+    #[cfg(windows)]
+    let code = match code {
+        64 => 10054,   // ERROR_NETNAME_DELETED: WSAECONNRESET
+        1225 => 10061, // ERROR_CONNECTION_REFUSED: WSAECONNREFUSED
+        1236 => 10053, // ERROR_CONNECTION_ABORTED: WSAECONNABORTED
+        code => code,
+    };
+    std::io::Error::from_raw_os_error(code)
+}
+
 #[cfg(test)]
 mod tests;
 
