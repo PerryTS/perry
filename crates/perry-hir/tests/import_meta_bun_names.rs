@@ -30,6 +30,19 @@ fn init_of<'a>(module: &'a perry_hir::Module, binding: &str) -> &'a Expr {
         .unwrap()
 }
 
+/// The keys of the object that `import.meta` is.
+fn import_meta_keys(module: &perry_hir::Module) -> Vec<String> {
+    let mut keys = Vec::new();
+    perry_hir::for_each_module_expr(module, &mut |expr| {
+        if let Expr::ObjectCreate(_, Some(properties)) = expr
+            && let Expr::Object(entries) = properties.as_ref()
+        {
+            keys.extend(entries.iter().map(|(key, _)| key.clone()));
+        }
+    });
+    keys
+}
+
 const READS: &str = "export const dir = import.meta.dir;
     export const file = import.meta['file'];
     export const path = import.meta.path;";
@@ -64,10 +77,11 @@ fn without_the_names_a_read_is_undefined_and_reported() {
 fn the_object_has_the_names_only_when_the_program_does() {
     let source = "export const meta = import.meta;";
     let (with, missed) = lower(source, true);
-    assert!(format!("{:?}", with.init).contains(r#"("dir", "#));
+    assert!(import_meta_keys(&with).contains(&"dir".to_string()));
     assert!(!missed);
     let (without, missed) = lower(source, false);
-    assert!(!format!("{:?}", without.init).contains(r#"("dir", "#));
+    let keys = import_meta_keys(&without);
+    assert!(keys.contains(&"dirname".to_string()) && !keys.contains(&"dir".to_string()));
     assert!(missed);
 }
 
