@@ -331,7 +331,6 @@ pub use self::join::{js_array_join, js_array_join_value};
 pub use perry_abi::realm_header::ArrayElements;
 
 pub use self::numeric_range::{js_array_numeric_range_add, js_array_numeric_range_add_len};
-#[cfg(test)]
 pub(crate) use self::prototype_addr::birth_writes_thread_entries;
 pub use self::prototype_addr::scan_prototype_addr_cache_roots_mut;
 pub(crate) use self::prototype_addr::{

@@ -1,10 +1,10 @@
 //! `node:vm` source-text helpers: the cached-data hash/bytes format and the
-//! line-oriented module-source scanner (`parse_source` and its pieces).
+//! parts a module text has.
 //!
 //! Split out of `node_vm.rs` to keep that file under the 2,000-line cap
 //! (#10750); pure relocation.
 
-use super::{CACHE_PREFIX, ExportBinding, ImportBinding, ParsedSource};
+use super::CACHE_PREFIX;
 
 pub(super) fn source_hash(kind: u8, source: &str, params: &[String]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
@@ -56,120 +56,45 @@ pub(super) fn extract_source_map_url(source: &str) -> Option<String> {
     None
 }
 
-pub(super) fn split_source_statements(source: &str) -> Vec<String> {
-    source
-        .split(';')
-        .flat_map(|part| {
-            let trimmed = part.trim();
-            if trimmed.contains('\n') {
-                trimmed
-                    .lines()
-                    .map(str::trim)
-                    .filter(|line| !line.is_empty())
-                    .map(str::to_string)
-                    .collect::<Vec<_>>()
-            } else if trimmed.is_empty() {
-                Vec::new()
-            } else {
-                vec![trimmed.to_string()]
-            }
-        })
-        .collect()
+/// The parts of a module text (`dyn_eval::module::parse`).
+#[derive(Default)]
+pub(crate) struct ModuleText {
+    /// The text without its imports and exports.
+    pub script: String,
+    pub requests: Vec<Request>,
+    pub imports: Vec<Import>,
+    pub exports: Vec<Export>,
+    /// The requests of `export * from`.
+    pub stars: Vec<usize>,
+    pub has_top_level_await: bool,
 }
 
-fn extract_quoted(input: &str) -> Option<String> {
-    let mut quote_start = None;
-    let mut quote_byte = b'\0';
-    for (idx, byte) in input.as_bytes().iter().copied().enumerate() {
-        if byte == b'\'' || byte == b'"' {
-            quote_start = Some(idx + 1);
-            quote_byte = byte;
-            break;
-        }
-    }
-    let start = quote_start?;
-    let rest = &input[start..];
-    let end_rel = rest.as_bytes().iter().position(|b| *b == quote_byte)?;
-    Some(rest[..end_rel].to_string())
+pub(crate) type Attributes = Vec<(String, String)>;
+
+#[derive(PartialEq)]
+pub(crate) struct Request {
+    pub specifier: String,
+    pub attributes: Attributes,
 }
 
-fn parse_import_clause(stmt: &str, specifier: &str) -> Vec<ImportBinding> {
-    let Some(open) = stmt.find('{') else {
-        return Vec::new();
-    };
-    let Some(close_rel) = stmt[open + 1..].find('}') else {
-        return Vec::new();
-    };
-    let close = open + 1 + close_rel;
-    stmt[open + 1..close]
-        .split(',')
-        .filter_map(|part| {
-            let part = part.trim();
-            if part.is_empty() {
-                return None;
-            }
-            let (imported, local) = if let Some(as_idx) = part.find(" as ") {
-                (
-                    part[..as_idx].trim().to_string(),
-                    part[as_idx + 4..].trim().to_string(),
-                )
-            } else {
-                (part.to_string(), part.to_string())
-            };
-            Some(ImportBinding {
-                specifier: specifier.to_string(),
-                imported,
-                local,
-            })
-        })
-        .collect()
+/// What a module takes from another one.
+pub(crate) enum What {
+    Name(String),
+    Namespace,
 }
 
-fn parse_export_const(stmt: &str) -> Option<ExportBinding> {
-    let prefixes = ["export const ", "export let ", "export var "];
-    let body = prefixes
-        .iter()
-        .find_map(|prefix| stmt.strip_prefix(prefix))?;
-    let eq = body.find('=')?;
-    let name = body[..eq].trim();
-    if name.is_empty() {
-        return None;
-    }
-    Some(ExportBinding {
-        name: name.to_string(),
-        expr: body[eq + 1..].trim().to_string(),
-    })
+pub(crate) struct Import {
+    pub request: usize,
+    pub what: What,
+    pub local: String,
 }
 
-pub(super) fn parse_source(source: &str) -> ParsedSource {
-    let mut requests = Vec::new();
-    let mut imports = Vec::new();
-    let mut exports = Vec::new();
+pub(crate) struct Export {
+    pub name: String,
+    pub origin: Origin,
+}
 
-    for stmt in split_source_statements(source) {
-        if stmt.starts_with("import ") {
-            if let Some(specifier) = stmt
-                .find(" from ")
-                .and_then(|idx| extract_quoted(&stmt[idx..]))
-            {
-                if !requests.iter().any(|existing| existing == &specifier) {
-                    requests.push(specifier.clone());
-                }
-                imports.extend(parse_import_clause(&stmt, &specifier));
-            } else if let Some(specifier) = extract_quoted(&stmt)
-                && !requests.iter().any(|existing| existing == &specifier)
-            {
-                requests.push(specifier);
-            }
-        } else if let Some(export) = parse_export_const(&stmt) {
-            exports.push(export);
-        }
-    }
-
-    ParsedSource {
-        requests,
-        imports,
-        exports,
-        has_top_level_await: source.contains("await "),
-    }
+pub(crate) enum Origin {
+    Local(String),
+    Request(usize, What),
 }

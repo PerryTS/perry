@@ -216,7 +216,7 @@ lone-valid-obj-ptr | crates/perry-runtime/src/object/object_ops/descriptor_helpe
 lone-valid-obj-ptr | crates/perry-runtime/src/object/object_ops/from_entries.rs | 1
 lone-valid-obj-ptr | crates/perry-runtime/src/object/object_ops/has_own.rs | 1
 lone-valid-obj-ptr | crates/perry-runtime/src/object/object_ops/keys_array.rs | 1
-lone-valid-obj-ptr | crates/perry-runtime/src/object/util_types.rs | 3
+lone-valid-obj-ptr | crates/perry-runtime/src/object/util_types.rs | 2
 lone-valid-obj-ptr | crates/perry-runtime/src/process/env_misc.rs | 1
 lone-valid-obj-ptr | crates/perry-runtime/src/symbol/get.rs | 1
 lone-valid-obj-ptr | crates/perry-runtime/src/typed_feedback.rs | 6

@@ -58,6 +58,7 @@ pub(crate) mod function_cell;
 mod function_owner;
 mod interp;
 mod iterate;
+pub(crate) mod module;
 mod target;
 pub(crate) use class::construct_derived;
 pub(crate) use interp::function_text;
@@ -716,7 +717,13 @@ fn eval_direct_in_entered(
 /// a throw). A local `Vec` freed on return would let the next script's parse
 /// reuse an address and resolve to this script's function.
 fn register_script(source: &str, place: TextPlace) -> (f64, function_owner::FunctionPin) {
-    let statements = parse_statements(source, place);
+    register_statements(source, parse_statements(source, place))
+}
+
+fn register_statements(
+    source: &str,
+    statements: Vec<ast::Stmt>,
+) -> (f64, function_owner::FunctionPin) {
     let strict = has_use_strict(&statements);
     let id = register_fn(InterpFn {
         body: InterpBody::Block(statements),
