@@ -3,7 +3,6 @@
 //! Pure code move from `property_get.rs` — no behavior change.
 
 use super::*;
-use crate::lower_call::console_promise::SplitCallOperands;
 use crate::lower_call::console_promise::SplitCallTail;
 use crate::lower_call::method_override::DirectMethodCall;
 use crate::lower_call::property_get::dynamic_dispatch::tower::TowerOwner;
@@ -20,6 +19,8 @@ use crate::types::{DOUBLE, I32, I64};
 mod class_switch;
 #[path = "dispatch_receiver_class.rs"]
 mod dispatch_receiver_class;
+#[path = "dynamic_dispatch_generic.rs"]
+mod generic;
 #[path = "dynamic_dispatch_select.rs"]
 mod select;
 #[path = "dynamic_dispatch_spread.rs"]
@@ -896,8 +897,21 @@ fn lower_instance_method_call(
             let mut call_one = (0usize, 0usize);
             // #11910: a receiver no compiled body claims reads its method
             // through the split method site before the arguments.
+            // A Buffer is no compiled class's instance: the generic arm answers
+            // its members as an ordinary site does.
+            let numeric = if closed {
+                None
+            } else {
+                crate::lower_call::buffer_numeric::Accessor::of(property, args)
+            };
+            let mut plain = None;
             let pre_lookup = if split {
-                let claimed = ctx.block().icmp_ne(I32, &selected, "0");
+                let mut claimed = ctx.block().icmp_ne(I32, &selected, "0");
+                if let Some(accessor) = numeric {
+                    let test = accessor.emit_plain_test(ctx, &recv);
+                    claimed = ctx.block().or(crate::types::I1, &claimed, &test);
+                    plain = Some(test);
+                }
                 crate::expr::calls::emit_call_location_at(ctx, call_byte_offset);
                 let lookup = crate::expr::method_site::emit_method_site_lookup_unless(
                     ctx,
@@ -1171,30 +1185,18 @@ fn lower_instance_method_call(
                 ctx.block().unreachable();
             }
             if !closed {
-                let v_generic = match pre_lookup {
-                    Some((lookup, value_root)) => {
-                        let value = roots.reread_emitted(ctx, value_root);
-                        crate::lower_call::console_promise::emit_split_call_half(
-                            ctx,
-                            &lookup,
-                            SplitCallOperands {
-                                recv_box: &recv_box,
-                                value: &value,
-                                lowered_args: &static_user_args,
-                            },
-                            property,
-                            call_byte_offset,
-                            &method_id,
-                        )
-                    }
-                    None => crate::lower_call::console_promise::emit_native_method_str_dispatch(
-                        ctx,
-                        property,
-                        call_byte_offset,
-                        &recv_box,
-                        &static_user_args,
-                    ),
+                let split = pre_lookup.map(|(lookup, root)| {
+                    let value = roots.reread_emitted(ctx, root);
+                    (lookup, value)
+                });
+                let operands = generic::Operands {
+                    recv_box: &recv_box,
+                    args: &static_user_args,
+                    property,
+                    call_byte_offset,
+                    method_id: &method_id,
                 };
+                let v_generic = generic::emit(ctx, &operands, split, numeric, plain.as_deref());
                 let after_generic = ctx.block().label.clone();
                 if !ctx.block().is_terminated() {
                     ctx.block().br(&merge_label);

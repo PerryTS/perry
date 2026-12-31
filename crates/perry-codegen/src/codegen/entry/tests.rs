@@ -68,7 +68,7 @@ fn entry_opts(output_type: &str) -> CompileOptions {
         dynamic_import_path_to_prefix: std::collections::HashMap::new(),
         deferred_module_prefixes: Default::default(),
         module_init_deps: Vec::new(),
-        module_deferred_init_deps: Vec::new(),
+        module_requests: Vec::new(),
         module_deferred_readiness: Vec::new(),
         program_has_tla: false,
         program_may_register_loader_hooks: false,
@@ -908,6 +908,22 @@ fn deferred_namespace_creation_is_cached_rooted_and_does_not_evaluate() {
 }
 
 #[test]
+fn a_deferred_namespace_of_a_tla_program_evaluates_through_the_module_record() {
+    let mut opts = entry_opts("executable");
+    opts.is_entry_module = false;
+    opts.is_dynamic_import_target = true;
+    opts.program_has_tla = true;
+    let ir = String::from_utf8(compile_module(&empty_module(), opts).unwrap()).unwrap();
+    let evaluator = ir
+        .split("define ")
+        .find(|body| body.contains("__deferred_evaluate()"))
+        .expect("deferred evaluator");
+    assert!(evaluator.contains("__async_record()"));
+    assert!(evaluator.contains("call double @js_async_module_deferred_evaluate("));
+    assert!(!ir.contains("__deferred_ready"), "no guard byte exists");
+}
+
+#[test]
 fn a_module_namespace_is_built_once_without_its_body() {
     // #11826: a static namespace read in an import cycle runs before the
     // module's body; it builds the namespace and evaluates nothing.
@@ -1161,15 +1177,24 @@ fn a_program_that_may_take_an_uncaught_error_evaluates_under_a_trap() {
 fn tla_program_emits_record_owned_dependency_visitor_in_source_order() {
     let mut opts = entry_opts("executable");
     opts.program_has_tla = true;
-    opts.module_init_deps = vec!["first".into(), "second".into()];
+    opts.module_init_deps = vec!["second".into()];
+    opts.module_requests = vec![("first".into(), true), ("second".into(), false)];
     let ir = String::from_utf8(compile_module(&empty_module(), opts).unwrap()).unwrap();
     let start = ir
-        .find("__async_dependencies(i64 %walk, i64 %parent)")
+        .find("__async_dependencies(i64 %module, i64 %requests)")
         .unwrap();
-    let body = &ir[start..];
-    let first = body.find("call i64 @first__async_record()").unwrap();
-    let second = body.find("call i64 @second__async_record()").unwrap();
-    assert!(first < second);
+    let requests: Vec<&str> = ir[start..]
+        .lines()
+        .take_while(|line| *line != "}")
+        .filter(|line| line.contains("call "))
+        .collect();
+    let [first, defers, second, evaluates] = requests[..] else {
+        panic!("{requests:?}");
+    };
+    assert!(first.contains("call i64 @first__async_record()"));
+    assert!(defers.contains("@js_async_module_request(i64 %requests") && defers.contains("i32 1)"));
+    assert!(second.contains("call i64 @second__async_record()"));
+    assert!(evaluates.contains("i32 0)"));
     assert!(ir.contains("call void @js_async_module_entry"));
     assert!(ir.contains("internal global [15 x i64] zeroinitializer"));
 }

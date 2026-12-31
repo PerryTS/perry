@@ -1969,6 +1969,8 @@ POLL_CAPABLE_RUNTIME = {
     "js_web_socket_new",
     # Runs the body of the module that an `import()` names.
     "js_module_dynamic_import_evaluate",
+    "js_async_module_deferred_evaluate",
+    "js_async_module_import_defer",
 }
 
 

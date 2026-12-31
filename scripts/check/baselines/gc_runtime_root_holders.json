@@ -1992,9 +1992,9 @@
     },
     {
       "file": "crates/perry-runtime/src/object/deferred_namespace.rs",
-      "name": "READY_STACK",
+      "name": "READY_SEEN",
       "verdict": "not_a_gc_pointer",
-      "why": "The addresses of compiler-generated per-module guard bytes on the current ReadyForSyncExecution walk (e4f004ea70, #14421), used only for cycle detection (contains/push/pop equality). The guards are generated data, not GC allocations, and are never dereferenced through this stack."
+      "why": "The addresses of compiler-generated per-module guard bytes on the current ReadyForSyncExecution walk (e4f004ea70, #14421), used only to ask each module once (insert equality) and dropped with the walk. The guards are generated data, not GC allocations, and are never dereferenced through this set."
     },
     {
       "file": "crates/perry-runtime/src/object/global_this/populate.rs",

@@ -2,8 +2,9 @@
 //! (#15750, `perry_hir::lower::class_tdz`). A module's reads of its own class
 //! need the import cycles it takes part in, and an importer reads an imported
 //! class before its declaration only when both modules are in one cycle (a
-//! strongly connected component of the static evaluation edges), whether it
-//! imports the class from its module or through re-exports. Modules outside
+//! strongly connected component of the static request edges), whether it
+//! imports the class from its module or through re-exports. `import defer`
+//! counts: an asynchronous module below its target runs before the importer. Modules outside
 //! every cycle get no check from another module. A namespace member read by a
 //! computed key (`ns[k]`) or through reflection (`Object.keys(ns)`) is not
 //! guarded.
@@ -23,7 +24,7 @@ pub(super) fn apply(ctx: &mut CompilationContext) {
     let edges: HashMap<PathBuf, Vec<PathBuf>> = ctx
         .module_pool
         .read(&ctx.native_modules, |path, _| {
-            let targets = super::init_order::static_evaluation_paths(ctx, path);
+            let targets = super::init_order::static_requested_paths(ctx, path);
             (path.to_path_buf(), targets)
         })
         .into_iter()
@@ -57,7 +58,7 @@ pub(super) fn apply(ctx: &mut CompilationContext) {
 /// `(module, re-export source)` -> the module the source resolves to.
 type Reexports = HashMap<(PathBuf, String), PathBuf>;
 
-/// `edges`: each module's static evaluation edges.
+/// `edges`: each module's static request edges.
 fn link(
     pool: &ModulePool,
     modules: &mut perry_hir::ModuleMap,
@@ -993,6 +994,34 @@ mod tests {
         let marker = format!("{}C", perry_hir::lower::class_tdz::CLASS_BINDING_PREFIX);
         let reader = format!("{:?}", modules[&PathBuf::from("/p/reader.ts")]);
         assert!(reader.contains(&marker), "{reader}");
+    }
+
+    /// An asynchronous module below an `import defer` runs before the
+    /// importer's body, so its read of the importer's class is guarded.
+    #[test]
+    fn a_cycle_through_import_defer_guards_class_reads() {
+        let mut ctx = super::CompilationContext::new(PathBuf::from("/p"));
+        for (path, source) in [
+            (
+                "/p/m.ts",
+                "import defer * as t from './t';\nexport class C {}\nconsole.log(t);\n",
+            ),
+            (
+                "/p/t.ts",
+                "import { C } from './m';\nawait 0;\nconsole.log(new C());\n",
+            ),
+        ] {
+            ctx.native_modules
+                .insert(PathBuf::from(path), lower(path, source));
+        }
+        super::apply(&mut ctx);
+        let marker = format!(
+            "{}C__from_",
+            perry_hir::lower::class_tdz::CLASS_BINDING_PREFIX
+        );
+        let reader = format!("{:?}", ctx.native_modules[&PathBuf::from("/p/t.ts")]);
+        // The import of the marker, and the guard on the read.
+        assert_eq!(reader.matches(&marker).count(), 2, "{reader}");
     }
 
     #[test]

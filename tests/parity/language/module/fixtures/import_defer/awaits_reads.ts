@@ -1,0 +1,10 @@
+import defer * as self from "./awaits_reads.ts";
+import defer * as user from "./uses_awaits_reads.ts";
+import { log } from "./log.ts";
+import { read } from "./read.ts";
+read("self", () => (self as any).value);
+await Promise.resolve();
+read("self-awaited", () => (self as any).value);
+read("user", () => (user as any).value);
+log.push("awaits-reads");
+export const value = 4;
