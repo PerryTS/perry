@@ -396,12 +396,6 @@ pub(crate) fn is_busy(id: &RootedSocket) -> bool {
     .unwrap_or(false)
 }
 
-/// Whether the body of the request being answered still arrives.
-pub(crate) fn body_arrives(conn_id: f64) -> bool {
-    let open = |c: &mut Conn| (!c.feed.as_ref()?.ended).then_some(());
-    with_projected_conn(conn_id, open).is_some()
-}
-
 /// Close a connection without a request in flight once the response it still
 /// holds has left. Returns whether there was one, or a close already waits for
 /// it; otherwise nothing changed.

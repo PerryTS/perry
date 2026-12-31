@@ -2474,7 +2474,6 @@ js_node_http_is_server_instance	f64	f64,bool
 js_node_http_method_fallback	f64	ptr,i64,f64,f64,f64
 js_node_http_outgoing_message_init	void	f64
 js_node_http_outgoing_message_new	i64	
-js_node_http_find_name	i32s	f64,i32u,ptr,usize
 js_node_http_plain_fields	i32s	f64,ptr,i32u
 js_node_http_request_lean_flags	f64	f64
 js_node_http_request_set_lean_flags	void	f64,f64
@@ -2531,7 +2530,6 @@ js_node_http_response_lean_state	f64	f64
 js_node_http_response_mark_destroyed	void	f64,bool
 js_node_http_response_mark_ended	void	f64
 js_node_http_response_mark_header_sent	void	f64
-js_node_http_response_progress	bool	f64,ptr
 js_node_http_response_prototype_method	f64	i32s,ptr,usize
 js_node_http_response_set_content_length	void	f64,f64
 js_node_http_response_set_max_requests_per_socket	void	f64,f64

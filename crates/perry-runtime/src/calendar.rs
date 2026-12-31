@@ -185,8 +185,8 @@ pub fn host_time_zone_name() -> &'static str {
 
 /// `name` for the life of the process, once for each zone.
 fn interned(name: String) -> &'static str {
-    static NAMES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
-    let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    static ZONE_NAMES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let mut names = ZONE_NAMES.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(known) = names.iter().find(|known| **known == name) {
         return known;
     }

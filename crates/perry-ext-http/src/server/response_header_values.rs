@@ -28,22 +28,18 @@ pub(crate) struct HeaderFields {
     name_bytes: usize,
 }
 impl HeaderFields {
+    /// The directory of `names`, whose values are in the same order.
+    pub(crate) fn of(names: Vec<String>) -> Self {
+        let mut fields = Self::default();
+        for (slot, name) in names.iter().enumerate() {
+            fields.push(name, slot as u32);
+        }
+        fields
+    }
     pub(crate) fn retained_bytes(&self) -> usize {
         self.names.capacity() * std::mem::size_of::<String>()
             + self.positions.capacity() * std::mem::size_of::<(String, u32)>()
             + self.name_bytes
-    }
-    /// The directory of `names`, in the order of their slots.
-    pub(crate) fn of(names: Vec<String>) -> Self {
-        let mut fields = Self {
-            name_bytes: names.iter().map(String::capacity).sum(),
-            names,
-            ..Self::default()
-        };
-        if fields.names.len() > SCANNED_NAMES {
-            (0..fields.names.len() as u32).for_each(|slot| fields.index(slot));
-        }
-        fields
     }
     /// The slot of a lowercase name.
     fn position(&self, lower: &str) -> Option<u32> {
@@ -336,7 +332,7 @@ pub(crate) fn set(handle: i64, name: &str, value: f64) {
 }
 pub(crate) fn lookup(handle: i64, name: &str) -> f64 {
     if let Some(value) = super::super::response_lean::header(handle, name) {
-        return value;
+        return f64::from_bits(value.bits());
     }
     let (state, values) = data(handle);
     let slot = match state {
@@ -347,8 +343,9 @@ pub(crate) fn lookup(handle: i64, name: &str) -> f64 {
 }
 pub(crate) fn has(handle: i64, name: &str) -> bool {
     if let Some(value) = super::super::response_lean::header(handle, name) {
-        value.to_bits() != TAG_UNDEFINED
-    } else if let Some(s) = response_state(handle) {
+        return !value.is_undefined();
+    }
+    if let Some(s) = response_state(handle) {
         s.header_fields
             .as_ref()
             .is_some_and(|f| f.position(name).is_some())

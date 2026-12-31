@@ -201,8 +201,8 @@ pub(crate) fn store_plan_record(shape_id: LayoutWord, key_ptr: usize) {
         slot.0
     });
     if plan_diag_enabled() {
-        static RECORDS: AtomicU64 = AtomicU64::new(0);
-        let r = RECORDS.fetch_add(1, Ordering::Relaxed) + 1;
+        static PLAN_RECORDS: AtomicU64 = AtomicU64::new(0);
+        let r = PLAN_RECORDS.fetch_add(1, Ordering::Relaxed) + 1;
         if r <= 8 || r % 1_000_000 == 0 {
             eprintln!(
                 "PLAN-DIAG record #{} shape={} key={:#x} slot={}",

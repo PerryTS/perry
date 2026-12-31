@@ -302,7 +302,7 @@ pub(crate) mod image_verify {
     use super::*;
     use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
 
-    static STATE: AtomicU8 = AtomicU8::new(0);
+    static VERIFY_STATE: AtomicU8 = AtomicU8::new(0);
     #[cfg(test)]
     thread_local! {
         /// Set on the image generator's thread: every desc is built (no
@@ -323,13 +323,13 @@ pub(crate) mod image_verify {
 
     #[inline]
     pub(crate) fn on() -> bool {
-        match STATE.load(Relaxed) {
+        match VERIFY_STATE.load(Relaxed) {
             1 => false,
             2 => true,
             _ => {
                 let on =
                     cfg!(test) || std::env::var("PERRY_CHAIN_IMAGE_VERIFY").as_deref() == Ok("1");
-                if STATE.swap(if on { 2 } else { 1 }, Relaxed) == 0 && on && !cfg!(test) {
+                if VERIFY_STATE.swap(if on { 2 } else { 1 }, Relaxed) == 0 && on && !cfg!(test) {
                     // SAFETY: registering a plain extern "C" function.
                     unsafe { libc::atexit(summary) };
                 }

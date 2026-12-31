@@ -449,7 +449,7 @@ pub extern "C" fn js_node_http_response_lean_state(response: f64) -> f64 {
 }
 
 /// Whether the program gave a response no key and no prototype of its own.
-pub(super) unsafe fn response_adds_nothing(obj: *const ObjectHeader) -> bool {
+unsafe fn response_adds_nothing(obj: *const ObjectHeader) -> bool {
     crate::object::shapes::adds_nothing_to_runtime_base(
         (*obj).parent_class_id,
         layouts::SERVER_RESPONSE::WORD,

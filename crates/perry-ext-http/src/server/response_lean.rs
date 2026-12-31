@@ -14,16 +14,15 @@ unsafe extern "C" {
     fn js_node_http_response_head_fields(response: f64, out: *mut u64) -> bool;
     fn js_node_http_response_inherits_unchanged(response: f64) -> bool;
     fn js_node_http_response_set_content_length(response: f64, n: f64);
-    fn js_node_http_response_progress(response: f64, out: *mut u64) -> bool;
-    fn js_node_http_find_name(state: f64, start: u32, name: *const u8, len: usize) -> i32;
     fn js_node_http_plain_fields(value: f64, out: *mut u64, cap: u32) -> i32;
     fn js_node_http_response_set_status(response: f64, code: f64, message: f64);
     fn js_node_http_response_store_header(response: f64, head: f64);
     fn js_node_http_response_mark_ended(response: f64);
-    fn js_array_pop_f64(arr: *mut perry_ffi::ArrayHeader) -> f64;
 }
 
 const MAX_FIELDS: usize = 32;
+/// The most headers `setHeader` keeps on a response without a native state.
+const MAX_HEADERS: u32 = 16;
 
 /// `js_node_http_response_head_fields`' words.
 #[repr(usize)]
@@ -112,107 +111,6 @@ fn text(v: JsValue, short: &mut [u8; perry_ffi::SHORT_STRING_MAX_LEN]) -> Option
     perry_ffi::read_bytes(raw)
 }
 
-/// The program's headers of a response without native state: `name, value`
-/// pairs behind the fixed keys of its private array.
-fn pairs(state: f64) -> u32 {
-    let array = (state.to_bits() & PTR_MASK) as *const perry_ffi::ArrayHeader;
-    unsafe { perry_ffi::js_array_length(array) }.saturating_sub(heap::HEADER_VALUES_START) / 2
-}
-fn pair_slot(state: f64, at: u32) -> JsValue {
-    let array = (state.to_bits() & PTR_MASK) as *const perry_ffi::ArrayHeader;
-    unsafe { perry_ffi::js_array_get(array, heap::HEADER_VALUES_START + at) }
-}
-
-/// The pair of the header `name`, in any case.
-fn find(state: f64, name: &[u8]) -> Option<u32> {
-    let start = heap::HEADER_VALUES_START;
-    u32::try_from(unsafe { js_node_http_find_name(state, start, name.as_ptr(), name.len()) }).ok()
-}
-
-/// `getHeader(name)`; `None` when the response has a native state.
-pub(crate) fn header(handle: i64, name: &str) -> Option<f64> {
-    let state = state(handle)?;
-    let value = |i| f64::from_bits(pair_slot(state, 2 * i + 1).bits());
-    Some(find(state, name.as_bytes()).map_or(f64::from_bits(TAG_UNDEFINED), value))
-}
-
-/// A value whose text is the same on every path: a safe integer.
-fn integer(v: JsValue) -> Option<u64> {
-    let n = v.is_number().then(|| v.to_number())?;
-    // `-0` has the text "0" and is no declared length: the long way takes it.
-    ((0.0..=9_007_199_254_740_991.0).contains(&n) && n.fract() == 0.0 && n.is_sign_positive())
-        .then_some(n as u64)
-}
-
-/// Plain ASCII without a control character but the tab.
-fn is_plain_value(text: &[u8]) -> bool {
-    // Without an early exit the loop is one vector compare a block.
-    let plain = |b: &u8| (b' '..0x7f).contains(b) | (*b == b'\t');
-    text.iter().fold(true, |all, b| all & plain(b))
-}
-
-/// `setHeader(name, value)` of a plain field: kept beside the response, which
-/// stays without native state. The response's address after that; `None`,
-/// having changed nothing, otherwise.
-pub(crate) fn set_header(handle: i64, name: f64, header: f64) -> Option<i64> {
-    let state = state(handle)?;
-    let mut progress = [TAG_UNDEFINED; 2];
-    if !unsafe { js_node_http_response_progress(value(handle), progress.as_mut_ptr()) }
-        || !JsValue::from_bits(progress[0]).is_null()
-        || is_true(JsValue::from_bits(progress[1]))
-        || pairs(state) as usize >= MAX_FIELDS
-    {
-        return None;
-    }
-    let (mut k, mut v) = (
-        [0; perry_ffi::SHORT_STRING_MAX_LEN],
-        [0; perry_ffi::SHORT_STRING_MAX_LEN],
-    );
-    let plain = JsValue::from_bits(header.to_bits());
-    let key = text(JsValue::from_bits(name.to_bits()), &mut k)?;
-    if key.is_empty()
-        || key[0].is_ascii_digit()
-        || !key.iter().all(|b| is_token(*b))
-        || [
-            &b"connection"[..],
-            b"keep-alive",
-            b"transfer-encoding",
-            b"trailer",
-        ]
-        .iter()
-        .any(|special| key.eq_ignore_ascii_case(special))
-        || integer(plain).is_none() && !text(plain, &mut v).is_some_and(is_plain_value)
-    {
-        return None;
-    }
-    if let Some(i) = find(state, key) {
-        // node keeps the place of the first name and the case of the last.
-        let array = (state.to_bits() & PTR_MASK) as *mut perry_ffi::ArrayHeader;
-        let at = heap::HEADER_VALUES_START + 2 * i;
-        unsafe {
-            perry_ffi::js_array_set(array, at, JsValue::from_bits(name.to_bits()));
-            perry_ffi::js_array_set(array, at + 1, plain);
-        }
-        return Some(handle);
-    }
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_addr(handle);
-    let header = scope.root_nanbox(header);
-    // Growth may replace the array; the response's edge is kept current.
-    let push = |entry: f64| {
-        let old = heap::existing_state(owner.get());
-        let array = (old.to_bits() & PTR_MASK) as *mut perry_ffi::ArrayHeader;
-        let new = unsafe { perry_ffi::js_array_push(array, JsValue::from_bits(entry.to_bits())) };
-        if new != array {
-            let new = f64::from_bits(JsValue::from_object_ptr(new.cast::<u8>()).bits());
-            heap::store_state(owner.get(), new);
-        }
-    };
-    push(name);
-    push(header.get());
-    Some(owner.get())
-}
-
 /// `writeHead(status, headers)` of a head whose length the program declares,
 /// on a connection that stays open: the response's address after the head's
 /// allocations. `None`, having changed nothing, otherwise.
@@ -221,6 +119,10 @@ pub(crate) fn write_head(handle: i64, status: f64, arg2: i64, arg3: i64) -> Opti
     let (fields, true) = fields(handle) else {
         return None;
     };
+    // The two sets of headers are merged by the general path.
+    if !state_slot(state, Key::HeaderNames).is_undefined() {
+        return None;
+    }
     let (headers, extra) = (
         JsValue::from_bits(arg2 as u64),
         JsValue::from_bits(arg3 as u64),
@@ -236,8 +138,6 @@ pub(crate) fn write_head(handle: i64, status: f64, arg2: i64, arg3: i64) -> Opti
         || status == 304.0
         || !headers.is_pointer()
         || !extra.is_undefined()
-        // Headers `setHeader` kept are merged on the general path.
-        || pairs(state) != 0
     {
         return None;
     }
@@ -366,15 +266,179 @@ fn store_head(owner: &perry_ffi::TransientRootedAddr, code: u16, message: &str, 
     }
 }
 
-/// The head of `end(body)` without `writeHead`: the status, the headers
-/// [`set_header`] kept, node's `Date`, `Connection` and `Keep-Alive`, and the
-/// length of the body, each unless the program set it.
+/// The array a state slot names, and its length.
+fn array(v: JsValue) -> Option<(*mut perry_ffi::ArrayHeader, u32)> {
+    let array = v
+        .is_pointer()
+        .then(|| v.as_pointer::<perry_ffi::ArrayHeader>())?;
+    Some((array, unsafe { perry_ffi::js_array_length(array) }))
+}
+
+fn state_array(state: f64) -> *mut perry_ffi::ArrayHeader {
+    (state.to_bits() & PTR_MASK) as *mut perry_ffi::ArrayHeader
+}
+
+/// The headers `setHeader` left on the object: the name as last written, and
+/// the value. The names are in [`Key::HeaderNames`], and the values where the
+/// general path keeps them too, behind the fixed slots.
+fn own_headers(state: f64) -> impl Iterator<Item = (JsValue, JsValue)> {
+    let (names, count) =
+        array(state_slot(state, Key::HeaderNames)).unwrap_or((std::ptr::null_mut(), 0));
+    (0..count).map(move |i| unsafe {
+        (
+            perry_ffi::js_array_get(names, i),
+            perry_ffi::js_array_get(state_array(state), heap::HEADER_VALUES_START + i),
+        )
+    })
+}
+
+/// The place of the header `name`, in any case, among the response's own.
+fn own_position(state: f64, name: &[u8]) -> Option<u32> {
+    let mut short = [0; perry_ffi::SHORT_STRING_MAX_LEN];
+    own_headers(state)
+        .position(|(own, _)| {
+            text(own, &mut short).is_some_and(|own| own.eq_ignore_ascii_case(name))
+        })
+        .map(|i| i as u32)
+}
+
+/// `setHeader(name, value)` with a number or a text of ASCII, before the
+/// head: kept on the object as they are. False, having changed nothing, for
+/// any other call, and for each that throws.
+pub(crate) fn set_header(handle: i64, name: JsValue, new: f64) -> bool {
+    let Some(state) = state(handle) else {
+        return false;
+    };
+    let (fields, true) = fields(handle) else {
+        return false;
+    };
+    let new = JsValue::from_bits(new.to_bits());
+    let mut short = [0; perry_ffi::SHORT_STRING_MAX_LEN];
+    if !fields[Field::Header as usize].is_null()
+        || !(new.is_number() || text(new, &mut short).is_some_and(is_plain))
+    {
+        return false;
+    }
+    let Some(name_text) = text(name, &mut short) else {
+        return false;
+    };
+    if name_text.is_empty() || !name_text.iter().all(|b| is_token(*b)) {
+        return false;
+    }
+    let names = array(state_slot(state, Key::HeaderNames));
+    if let Some(i) = own_position(state, name_text) {
+        // Node keeps the last spelling of the name, in the first one's place.
+        if let Some((names, _)) = names {
+            unsafe {
+                perry_ffi::js_array_set(names, i, name);
+                perry_ffi::js_array_set(state_array(state), heap::HEADER_VALUES_START + i, new);
+            }
+        }
+        return true;
+    }
+    if names.is_some_and(|(_, count)| count >= MAX_HEADERS) {
+        return false;
+    }
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_addr(handle);
+    let name = scope.root_nanbox(f64::from_bits(name.bits()));
+    let new = scope.root_nanbox(f64::from_bits(new.bits()));
+    let names = match names {
+        Some((names, _)) => names,
+        None => unsafe { perry_ffi::js_array_alloc(8) },
+    };
+    unsafe {
+        let names = perry_ffi::js_array_push(names, JsValue::from_bits(name.get().to_bits()));
+        let state = heap::existing_state(owner.get());
+        perry_ffi::js_array_set(
+            state_array(state),
+            Key::HeaderNames as u32,
+            JsValue::from_object_ptr(names),
+        );
+        let grown =
+            perry_ffi::js_array_push(state_array(state), JsValue::from_bits(new.get().to_bits()));
+        heap::store_state(
+            owner.get(),
+            f64::from_bits(JsValue::from_object_ptr(grown).bits()),
+        );
+    }
+    true
+}
+
+/// The value `setHeader` left for `name`, `undefined` for none; `None` when
+/// the response has a native state.
+pub(crate) fn header(handle: i64, name: &str) -> Option<JsValue> {
+    let state = state(handle)?;
+    Some(match own_position(state, name.as_bytes()) {
+        Some(i) => unsafe {
+            perry_ffi::js_array_get(state_array(state), heap::HEADER_VALUES_START + i)
+        },
+        None => JsValue::UNDEFINED,
+    })
+}
+
+/// Printable ASCII and tabs: the same bytes in every encoding of a head.
+fn is_plain(text: &[u8]) -> bool {
+    text.iter().all(|b| (b' '..0x7f).contains(b) || *b == b'\t')
+}
+
+/// The lines of the response's own headers behind `head`, for a body of `len`
+/// bytes: whether they have a date and the length. `None` for a header that
+/// has a say in the framing or the connection.
+fn push_own_headers(head: &mut Vec<u8>, state: f64, len: u64) -> Option<(bool, bool)> {
+    let (mut date, mut length) = (false, false);
+    for (name, value) in own_headers(state) {
+        let (mut k, mut v) = (
+            [0; perry_ffi::SHORT_STRING_MAX_LEN],
+            [0; perry_ffi::SHORT_STRING_MAX_LEN],
+        );
+        let name = text(name, &mut k)?;
+        head.extend_from_slice(name);
+        head.extend_from_slice(b": ");
+        let start = head.len();
+        if value.is_number() {
+            let n = value.to_number();
+            if !(0.0..=9_007_199_254_740_991.0).contains(&n) || n.fract() != 0.0 {
+                return None;
+            }
+            push_number(head, n as u64);
+        } else {
+            head.extend_from_slice(text(value, &mut v)?);
+        }
+        if name.eq_ignore_ascii_case(b"content-length") {
+            let mut same = Vec::with_capacity(20);
+            push_number(&mut same, len);
+            if head[start..] != same {
+                return None;
+            }
+            length = true;
+        } else if name.eq_ignore_ascii_case(b"date") {
+            date = true;
+        } else if [
+            &b"connection"[..],
+            b"keep-alive",
+            b"transfer-encoding",
+            b"trailer",
+            b"upgrade",
+        ]
+        .iter()
+        .any(|n| name.eq_ignore_ascii_case(n))
+        {
+            return None;
+        }
+        head.extend_from_slice(b"\r\n");
+    }
+    Some((date, length))
+}
+
+/// The head of `end(body)` without `writeHead`: the status, the headers of
+/// [`set_header`], node's `Date`, `Connection` and `Keep-Alive`, and the
+/// length of the body.
 /// Node calls `this.writeHead(this.statusCode)` here, so this is only for a
 /// response whose `writeHead` is the runtime's. `None`, having changed
 /// nothing, when the general path has to answer.
 fn implicit_head(
     owner: &perry_ffi::TransientRootedAddr,
-    state: f64,
     fields: &[JsValue; FIELDS],
     socket: f64,
     seq: u64,
@@ -407,47 +471,19 @@ fn implicit_head(
     }
     let code = status as u16;
     let message = super::response::status_text(code);
-    let kept = pairs(state);
     let mut head = Vec::with_capacity(320);
     head.extend_from_slice(b"HTTP/1.1 ");
     push_number(&mut head, u64::from(code));
     head.push(b' ');
     head.extend_from_slice(message.as_bytes());
     head.extend_from_slice(b"\r\n");
-    let (mut declared, mut date) = (false, false);
-    for i in 0..kept {
-        let (mut k, mut v) = (
-            [0; perry_ffi::SHORT_STRING_MAX_LEN],
-            [0; perry_ffi::SHORT_STRING_MAX_LEN],
-        );
-        let name = text(pair_slot(state, 2 * i), &mut k)?;
-        head.extend_from_slice(name);
-        head.extend_from_slice(b": ");
-        let entry = pair_slot(state, 2 * i + 1);
-        let from = head.len();
-        match integer(entry) {
-            Some(n) => push_number(&mut head, n),
-            None => head.extend_from_slice(text(entry, &mut v)?),
-        }
-        if name.eq_ignore_ascii_case(b"content-length") {
-            let own = std::str::from_utf8(&head[from..]).ok()?;
-            if !own.bytes().all(|b| b.is_ascii_digit()) || own.parse() != Ok(len) {
-                return None;
-            }
-            declared = true;
-        }
-        date |= name.eq_ignore_ascii_case(b"date");
-        head.extend_from_slice(b"\r\n");
-    }
-    if kept != 0 && turnloop_serve::body_arrives(socket) {
-        return None;
-    }
+    let (date, length) = push_own_headers(&mut head, state(owner.get())?, len)?;
     let (socket, timeout) = turnloop_serve::commit_sized_head(socket, seq, len)?;
     if !date {
         push_date(&mut head);
     }
     push_connection(&mut head, timeout);
-    if !declared {
+    if !length {
         head.extend_from_slice(b"Content-Length: ");
         push_number(&mut head, len);
         head.extend_from_slice(b"\r\n");
@@ -459,22 +495,7 @@ fn implicit_head(
 }
 
 fn is_token(b: u8) -> bool {
-    const TOKEN: [bool; 256] = {
-        let mut table = [false; 256];
-        let mut b = 0;
-        while b < 256 {
-            table[b] = (b as u8).is_ascii_alphanumeric();
-            b += 1;
-        }
-        let marks = b"!#$%&'*+-.^_`|~";
-        let mut i = 0;
-        while i < marks.len() {
-            table[marks[i] as usize] = true;
-            i += 1;
-        }
-        table
-    };
-    TOKEN[b as usize]
+    b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)
 }
 
 fn push_number(out: &mut Vec<u8>, mut n: u64) {
@@ -551,7 +572,7 @@ pub(crate) fn end(handle: i64, chunk: f64, encoding: f64, callback: i64) -> bool
         }
     } else {
         // Reads its fields before it allocates.
-        match implicit_head(&owner, state, &fields, socket_value, seq, len) {
+        match implicit_head(&owner, &fields, socket_value, seq, len) {
             Some(socket) => socket,
             None => return false,
         }
@@ -653,31 +674,24 @@ pub(crate) fn materialize(handle: i64) {
                 .collect(),
         );
     }
-    let name = |i| {
-        pair_slot(state, 2 * i)
-            .to_owned_string()
-            .unwrap_or_default()
-    };
-    let names: Vec<String> = (0..pairs(state)).map(name).collect();
-    if !names.is_empty() {
-        // The general path keeps the names itself and only the values here.
-        let array = (state.to_bits() & PTR_MASK) as *mut perry_ffi::ArrayHeader;
-        let count = names.len() as u32;
-        unsafe {
-            for i in 0..count {
-                let value = pair_slot(state, 2 * i + 1);
-                perry_ffi::js_array_set(array, heap::HEADER_VALUES_START + i, value);
-            }
-            for _ in 0..count {
-                js_array_pop_f64(array);
-            }
-        }
-        native.header_fields = Some(super::response::header_values::HeaderFields::of(names));
-    }
     let ended = is_true(fields[Field::Finished as usize]);
     native.headers_sent = ended;
     native.writable_ended = ended;
     native.writable_finished = ended;
+    if let Some((_, count @ 1..)) = array(state_slot(state, Key::HeaderNames)) {
+        let mut names = Vec::with_capacity(count as usize);
+        names
+            .extend(own_headers(state).map(|(name, _)| name.to_owned_string().unwrap_or_default()));
+        native.header_fields = Some(super::response::header_values::HeaderFields::of(names));
+        // The values stay where they are; the names have moved.
+        unsafe {
+            perry_ffi::js_array_set(
+                state_array(state),
+                Key::HeaderNames as u32,
+                JsValue::UNDEFINED,
+            );
+        }
+    }
     super::request_payload::holding_collection(|| {
         heap::attach_state(handle, native);
     });
