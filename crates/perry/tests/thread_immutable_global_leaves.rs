@@ -22,9 +22,9 @@ fn perry_bin() -> PathBuf {
 
 const MOVING: [(&str, &str); 4] = [
     ("PERRY_GC_FORCE_EVACUATE", "1"),
-    ("PERRY_GC_VERIFY_EVACUATION", "1"),
+    gc_verify::RUN_ENV[0],
     ("PERRY_GC_PROTECT_FROMSPACE", "1"),
-    ("PERRY_GC_DIAG", "1"),
+    gc_verify::RUN_ENV[1],
 ];
 const SEED: [(&str, &str); 3] = [
     ("PERRY_GC_SCHEDULE_SEED", "1"),

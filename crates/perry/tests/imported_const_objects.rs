@@ -326,8 +326,8 @@ export const list: number[] = [1, 2, 3];
     let moving = [
         ("PERRY_GC_INSTRUMENTS", "1"),
         ("PERRY_GC_FORCE_EVACUATE", "1"),
-        ("PERRY_GC_VERIFY_EVACUATION", "1"),
-        ("PERRY_GC_DIAG", "1"),
+        gc_verify::RUN_ENV[0],
+        gc_verify::RUN_ENV[1],
         ("PERRY_GC_PROTECT_FROMSPACE", "1"),
     ];
     assert_eq!(build(dir.path(), &files, &moving).1, "160000 399 3");
