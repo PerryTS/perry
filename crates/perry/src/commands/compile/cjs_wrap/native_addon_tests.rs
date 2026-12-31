@@ -118,3 +118,30 @@ fn a_package_whose_entry_is_an_addon_loads_its_exports() {
         );
     }
 }
+
+/// The addon's exports exist once the body's `require` ran, and the wrapper
+/// imports nothing for an addon file: a class that reads its alias stays in
+/// the body, and with it the alias.
+#[test]
+fn a_class_that_reads_an_addon_stays_in_the_body() {
+    let dir = tempfile::tempdir().unwrap();
+    let addon = dir.path().join("addon.node");
+    std::fs::write(&addon, []).unwrap();
+    let paths = BTreeMap::from([(addon.canonicalize().unwrap(), "addon.node".into())]);
+    let (wrapped, _) = wrap_commonjs_with_addon_paths(
+        "const addon = require('./addon.node');\nclass Plain {}\nclass Reader extends addon.Base { static made = addon.make(); }\nmodule.exports = { Plain, Reader };",
+        &dir.path().join("index.cjs"),
+        crate::commands::compile::cjs_wrap::WrapOptions {
+            native_addon_paths: Some(&paths),
+            ..Default::default()
+        },
+        &mut Vec::new(),
+        None,
+    );
+    assert!(!wrapped.contains("_req_0"), "{wrapped}");
+    let body = wrapped.find("const addon = require('./addon.node');");
+    let at = |text: &str| wrapped.find(text);
+    assert!(body.is_some(), "the alias stays in the body: {wrapped}");
+    assert!(at("class Plain") < body, "{wrapped}");
+    assert!(at("class Reader") > body, "{wrapped}");
+}

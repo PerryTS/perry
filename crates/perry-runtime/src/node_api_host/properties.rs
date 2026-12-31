@@ -177,6 +177,7 @@ unsafe fn define_one(
     env: NapiEnv,
     target: NapiValue,
     descriptor: &NapiPropertyDescriptor,
+    class: Option<usize>,
 ) -> Result<(), NapiStatus> {
     let key = property_name_handle(env, descriptor)?;
     let mut descriptor_object = std::ptr::null_mut();
@@ -187,6 +188,9 @@ unsafe fn define_one(
 
     if let Some(method) = descriptor.method {
         let value = callback_value(env, descriptor.utf8name, Some(method), descriptor.data)?;
+        if class.is_some() {
+            super::functions::bind_last_function(env, class);
+        }
         set_descriptor_field(env, descriptor_object, c"value", value)?;
         set_descriptor_bool(
             env,
@@ -262,7 +266,7 @@ pub(crate) unsafe extern "C" fn napi_define_properties(
         Err(status) => return status,
     };
     for descriptor in &prepared {
-        if let Err(status) = define_one(env, object, &descriptor.raw) {
+        if let Err(status) = define_one(env, object, &descriptor.raw, None) {
             return status;
         }
     }
@@ -303,6 +307,7 @@ pub(crate) unsafe extern "C" fn napi_define_class(
     if status != NapiStatus::Ok {
         return status;
     }
+    let class = super::functions::bind_last_function(env, None);
     let mut prototype = std::ptr::null_mut();
     let status = napi_create_object(env, &mut prototype);
     if status != NapiStatus::Ok {
@@ -318,12 +323,12 @@ pub(crate) unsafe extern "C" fn napi_define_class(
         return status;
     }
     for descriptor in &prepared {
-        let target = if descriptor.raw.attributes & NAPI_STATIC != 0 {
-            constructor_value
+        let (target, class) = if descriptor.raw.attributes & NAPI_STATIC != 0 {
+            (constructor_value, None)
         } else {
-            prototype
+            (prototype, class)
         };
-        if let Err(status) = define_one(env, target, &descriptor.raw) {
+        if let Err(status) = define_one(env, target, &descriptor.raw, class) {
             return status;
         }
     }

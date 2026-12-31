@@ -847,7 +847,7 @@ pub(crate) unsafe extern "C" fn napi_coerce_to_string(
         return set_status(env, NapiStatus::InvalidArg, "value is not a live handle");
     };
     match catch_value_call(env, || {
-        let ptr = crate::value::js_jsvalue_to_string(f64::from_bits(bits));
+        let ptr = crate::builtins::js_template_string_coerce(f64::from_bits(bits));
         f64::from_bits(string_bits(ptr))
     }) {
         Ok(value) => write_handle(env, value.to_bits(), result),
@@ -1577,6 +1577,29 @@ pub(crate) unsafe extern "C" fn napi_instanceof(
     else {
         return set_status(env, NapiStatus::InvalidArg, "values must be live handles");
     };
+    *result = false;
+    let right = JSValue::from_bits(constructor);
+    if right.is_undefined() || right.is_null() {
+        let _ = catch_value_call(env, || {
+            crate::collection_iter::throw_type_error("Cannot convert undefined or null to object")
+        });
+        return set_status(env, NapiStatus::ObjectExpected, "constructor is nullish");
+    }
+    if !matches!(
+        crate::builtins::arithmetic::classify_value_typeof(f64::from_bits(constructor)),
+        crate::builtins::arithmetic::ValueTypeofTag::Function
+    ) {
+        let _ = napi_throw_type_error(
+            env,
+            c"ERR_NAPI_CONS_FUNCTION".as_ptr(),
+            c"Constructor must be a function".as_ptr(),
+        );
+        return set_status(
+            env,
+            NapiStatus::FunctionExpected,
+            "constructor is no function",
+        );
+    }
     match catch_value_call(env, || {
         crate::object::js_instanceof_dynamic(f64::from_bits(object), f64::from_bits(constructor))
     }) {

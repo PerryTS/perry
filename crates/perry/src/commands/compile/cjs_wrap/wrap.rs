@@ -903,8 +903,12 @@ fn wrap_form(
     // `import_aliases` below), so a hoisted class reads them too.
     // The target of a static edge evaluates when the body's edge runs, so only
     // the import's own binding, which is live, shows its value: a further
-    // alias of such a spec stays in the body.
+    // alias of such a spec stays in the body. So does every alias of a native
+    // addon: its exports exist once the body's `require` has loaded the file.
     let is_surfaced = |alias: &str, spec: &String| {
+        if resolved_native_addon(source_path, spec, native_addon_paths).is_some() {
+            return false;
+        }
         require_specs
             .iter()
             .position(|s| s == spec)

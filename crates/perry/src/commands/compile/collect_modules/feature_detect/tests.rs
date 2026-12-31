@@ -1101,6 +1101,8 @@ fn construct_only_sloppy_this_escapes_when_called_otherwise() {
         "function Edge(cfg) { cfg.add(this); } const k = `constructor`; const g = new Edge({ add() {} })[k]; g({ add() {} });",
         "function Edge(cfg) { cfg.add(this); } new Edge({ add() {} }); console.log(eval('Edge')({ add() {} }));",
         "function plain() { return this; } console.log(plain()[process.argv[2]]);",
+        "function plain() { return this.process.argv; } console.log(plain());",
+        "function plain() { this.console.log('x'); } plain();",
         "function Edge(cfg) { cfg.add(this); } function mk() { { function Edge(c) { c.add(this); } } return Edge({ add() {} }); } mk();",
     ] {
         let ctx = detect_for_source(source);

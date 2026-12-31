@@ -20,7 +20,7 @@ pub(crate) unsafe fn proxy_define_own_property_decoded(
         (entry.target, entry.handler, entry.revoked)
     };
     if revoked {
-        revoked_return();
+        revoked_return("defineProperty");
         return false;
     }
     let target = scope.root_nanbox_u64(target.to_bits());
@@ -106,7 +106,7 @@ pub(crate) fn proxy_prototype_step(obj: f64) -> ProxyPrototype {
             false,
         ));
     if revoked {
-        return ProxyPrototype::Trapped(revoked_return());
+        return ProxyPrototype::Trapped(revoked_return("getPrototypeOf"));
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let target_h = scope.root_nanbox_f64(target);
@@ -177,7 +177,7 @@ pub(crate) fn proxy_is_extensible(target: f64) -> f64 {
             false,
         ));
     if revoked {
-        return revoked_return();
+        return revoked_return("isExtensible");
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let inner_h = scope.root_nanbox_f64(inner);
@@ -218,7 +218,7 @@ pub(crate) fn proxy_prevent_extensions(target: f64) -> f64 {
             false,
         ));
     if revoked {
-        return revoked_return();
+        return revoked_return("preventExtensions");
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let inner_h = scope.root_nanbox_f64(inner);

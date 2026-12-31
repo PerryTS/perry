@@ -33,6 +33,8 @@ fn value_uses_hold_a_stream() {
         "const s = process.stdout.on('resize', () => {}); console.log(typeof s);",
         "globalThis.process.stdout.write('x');",
         "f(process.stdout); function f(s: any) { s.write('x'); }",
+        "console.log(typeof (console as any)._stdout);",
+        "const c: any = console; c._stderr.write('x');",
     ] {
         assert!(reaches(source), "{source}");
     }

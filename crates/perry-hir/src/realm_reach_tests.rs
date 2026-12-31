@@ -42,6 +42,8 @@ const CATALOG: &[RealmEntry] = &[
     entry!("%AsyncGeneratorPrototype%" => "%AsyncIteratorPrototype%"),
     entry!("%AsyncIteratorPrototype%"),
     entry!("NeverNamed"),
+    entry!("process"),
+    entry!("console"),
     RealmEntry {
         name: "node:fs",
         kind: RealmKind::Namespace,
@@ -54,6 +56,27 @@ const CATALOG: &[RealmEntry] = &[
         value: None,
     },
 ];
+
+#[test]
+fn process_read_from_an_unknown_receiver_is_reached() {
+    for source in [
+        "function f() { return this.process.stdout }",
+        "f()['process'].argv;",
+        "const { process: p } = f();",
+        "f().process?.stdout;",
+        "console._stdout;",
+    ] {
+        assert!(reach(source).names.contains("process"), "{source}");
+    }
+    assert!(
+        reach("function f() { this.console.log(1) }")
+            .names
+            .contains("console")
+    );
+    for source in ["this.process(1);", "a.b.stdout;"] {
+        assert!(!reach(source).names.contains("process"), "{source}");
+    }
+}
 
 fn reach(source: &str) -> RealmReach {
     let module = perry_parser::parse_typescript(source, "realm.cjs").unwrap();

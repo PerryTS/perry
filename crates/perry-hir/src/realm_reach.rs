@@ -705,7 +705,11 @@ impl Scan<'_> {
         }
         match callee {
             Some(callee) if self.loader_or_maker(callee) => self.loader_parts(callee),
-            Some(callee) => callee.visit_with(self),
+            Some(callee) => match member_view(callee) {
+                // `this.process(item)` calls a method; neither object is callable.
+                Some(member) => self.member(member, true),
+                None => callee.visit_with(self),
+            },
             None => {}
         }
         for arg in args {
@@ -820,6 +824,18 @@ impl Scan<'_> {
     }
 }
 
+impl Scan<'_> {
+    /// `process` / `console` read from a receiver that may be the global object
+    /// (a sloppy `this`, a function's result), and the streams of the console.
+    fn global_member(&mut self, key: &str) {
+        match key {
+            "process" | "console" => self.add(key),
+            "_stdout" | "_stderr" => self.add("process"),
+            _ => {}
+        }
+    }
+}
+
 impl Visit for Scan<'_> {
     fn visit_ts_type(&mut self, _: &ast::TsType) {}
     fn visit_ts_expr_with_type_args(&mut self, _: &ast::TsExprWithTypeArgs) {}
@@ -848,6 +864,14 @@ impl Visit for Scan<'_> {
     }
 
     fn visit_member_expr(&mut self, member: &ast::MemberExpr) {
+        let key = match &member.prop {
+            ast::MemberProp::Ident(i) => Some(i.sym.to_string()),
+            ast::MemberProp::Computed(c) => self.static_key(&c.expr),
+            _ => None,
+        };
+        if let Some(key) = key {
+            self.global_member(&key);
+        }
         self.member(member, true);
     }
 
@@ -1071,6 +1095,11 @@ impl Visit for Scan<'_> {
 
     fn visit_object_pat(&mut self, pat: &ast::ObjectPat) {
         self.primitive_prototypes();
+        for prop in &pat.props {
+            if let Some((key, _)) = pattern_binding(prop, self.constants) {
+                self.global_member(&key);
+            }
+        }
         pat.visit_children_with(self);
     }
 

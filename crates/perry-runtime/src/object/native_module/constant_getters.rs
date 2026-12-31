@@ -101,6 +101,7 @@ pub(super) unsafe fn get(module: &str, property: &str, namespace: f64) -> Option
     // These modules already select their value providers through other slots.
     match module {
         "process" => selected!("process"),
+        "console" => selected!("console"),
         "process.namespace" => selected!("process.namespace"),
         "inspector" => selected!("inspector"),
         "inspector/promises" => selected!("inspector/promises"),

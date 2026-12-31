@@ -30,9 +30,20 @@ fn current_callback_record(index: usize) -> Option<NativeCallbackRecord> {
             callback: record.callback,
             data: record.data,
             module: record.module,
+            class: record.class,
         })
     })
     .flatten()
+}
+
+/// The receiver an API function of V8 sees: that of a sloppy function.
+fn sloppy_receiver(this: f64) -> f64 {
+    let value = JSValue::from_bits(this.to_bits());
+    if value.is_undefined() || value.is_null() {
+        crate::object::js_get_global_this()
+    } else {
+        crate::object::js_object_coerce(this)
+    }
 }
 
 extern "C" fn napi_callback_thunk(
@@ -46,6 +57,17 @@ extern "C" fn napi_callback_thunk(
     let Some(callback) = current_callback_record(callback_index) else {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     };
+    // The signature of a prototype method: only an object that `[[Construct]]`
+    // of the class made is a receiver.
+    if let Some(class) = callback.class {
+        if class != callback_index {
+            if !constructing && !super::metadata::is_of_class(this.0, class) {
+                crate::collection_iter::throw_type_error("Illegal invocation");
+            }
+        } else if constructing {
+            super::metadata::set_class(this.0, class);
+        }
+    }
     let callback_data = callback.data;
     let native_callback: unsafe extern "C" fn(NapiEnv, NapiCallbackInfo) -> NapiValue =
         unsafe { std::mem::transmute(callback.callback) };
@@ -68,7 +90,7 @@ extern "C" fn napi_callback_thunk(
             }
         }
     }
-    let this_bits = this.as_f64().to_bits();
+    let this_bits = sloppy_receiver(this.as_f64()).to_bits();
     let this_value = add_handle(env, this_bits).unwrap_or_default();
     let new_target = if constructing {
         add_handle(env, crate::object::js_new_target_get().to_bits()).unwrap_or_default()
@@ -134,6 +156,17 @@ extern "C" fn napi_callback_thunk(
     f64::from_bits(returned_bits)
 }
 
+/// Make the function created last a member of a class, or its constructor when
+/// `class` is `None`. Returns the class.
+pub(super) fn bind_last_function(env: NapiEnv, class: Option<usize>) -> Option<usize> {
+    with_env_mut(env, |env| {
+        let index = env.callbacks.len().checked_sub(1)?;
+        env.callbacks[index].class = class.or(Some(index));
+        env.callbacks[index].class
+    })
+    .flatten()
+}
+
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn napi_create_function(
     env: NapiEnv,
@@ -174,6 +207,7 @@ pub(crate) unsafe extern "C" fn napi_create_function(
             callback,
             data: data as usize,
             module: env.active_module,
+            class: None,
         });
         index
     }) {
