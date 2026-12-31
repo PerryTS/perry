@@ -1023,6 +1023,51 @@ pub(in crate::gc) fn paged_parent_store(
     true
 }
 
+/// The answers of [`paged_parent_store`] that need no call, for the hit test
+/// of the validated-parent entries. `Some(true)`: the store owes nothing more
+/// (a young parent, a parent that is listed whole, an old child, or a slot of a
+/// listed large run, whose bit is set here). `Some(false)`: a page-heap parent
+/// the general entry has to answer for. `None`: another parent.
+///
+/// The caller has asked for the trace, for an open cycle and whether the
+/// barrier records at all.
+#[inline(always)]
+pub(in crate::gc) fn paged_store_settled(
+    parent_addr: usize,
+    slot_addr: usize,
+    child_addr: usize,
+) -> Option<bool> {
+    let probe = crate::arena::PagedProbe::read();
+    if !probe.reads_descriptors() {
+        return None;
+    }
+    let parent = parent_addr.wrapping_sub(GC_HEADER_SIZE);
+    probe.paged_base(parent)?;
+    #[cfg(test)]
+    if crate::arena::sabotage::skipping(crate::arena::sabotage::BARRIER) {
+        return Some(false);
+    }
+    // The general entry checks the parent (`pheap::check_barrier_parent`).
+    if crate::pheap::checks_barrier_parents() {
+        return Some(false);
+    }
+    let flags = unsafe { (*(parent as *const GcHeader)).gc_flags };
+    if flags & GC_FLAG_ARENA == 0 {
+        return Some(false);
+    }
+    if flags & GC_FLAG_TENURED == 0 || crate::pheap::listed_whole(parent, flags) {
+        return Some(true);
+    }
+    let child = child_addr.wrapping_sub(GC_HEADER_SIZE);
+    if probe.paged_base(child).is_none() {
+        return Some(false);
+    }
+    if unsafe { (*(child as *const GcHeader)).gc_flags } & GC_FLAG_TENURED != 0 {
+        return Some(true);
+    }
+    Some(crate::pheap::record_beside(parent, flags, slot_addr))
+}
+
 /// The remembered-set half of the barrier, entered with the parent address
 /// **already decoded**.
 ///

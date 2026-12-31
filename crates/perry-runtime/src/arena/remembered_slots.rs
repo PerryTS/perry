@@ -661,6 +661,9 @@ pub(crate) mod sabotage {
     /// The growth replay of a large page-heap parent ends with its first young
     /// child (`gc::barrier::replay_old_parent_slot_range`).
     pub(crate) const REPLAY_FIRST: u16 = 128;
+    /// A store beside a recorded slot of a large page-heap parent leaves its
+    /// own bit clear (`pheap::record_beside`).
+    pub(crate) const BESIDE: u16 = 2048;
     /// Not a bit producer: a birth takes a new page without asking the trigger
     /// (`arena::allocators::small_collecting`).
     pub(crate) const PAGE_TRIGGER: u16 = 256;

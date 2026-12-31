@@ -157,6 +157,41 @@ pub fn remember_old(parent: usize, flags: u8, slot: usize) {
     unsafe { mark_slot(parent - LARGE_HDR, slot) };
 }
 
+/// [`remember_old`] where one OR does it: `slot` lies in a listed large run,
+/// and its slot word has a bit already, so the page is dirty. False, and
+/// nothing done: every other case.
+#[inline(always)]
+pub fn record_beside(parent: usize, flags: u8, slot: usize) -> bool {
+    if flags & REMEMBERED == 0 {
+        return false;
+    }
+    let run = parent - LARGE_HDR;
+    let at = slot.wrapping_sub(run);
+    if at >= run_pages(run) * PAGE {
+        return false;
+    }
+    let (word, bit) = slot_bit(run, at);
+    unsafe {
+        let was = *word;
+        if was == 0 {
+            return false;
+        }
+        #[cfg(test)]
+        if crate::arena::sabotage::skipping(crate::arena::sabotage::BESIDE) {
+            return true;
+        }
+        *word = was | bit;
+    }
+    true
+}
+
+/// Does the store barrier check that a parent is the start of a cell
+/// (`check_barrier_parent`)?
+#[inline(always)]
+pub fn checks_barrier_parents() -> bool {
+    heap().verify
+}
+
 /// [`remember`] for each of the `count` slots from `slots` up in the old large
 /// cell `parent` whose word `due` answers for: one write per slot word.
 pub fn remember_range(parent: *mut u8, slots: usize, count: usize, due: impl Fn(u64) -> bool) {

@@ -470,3 +470,68 @@ fn strings_of_a_grown_old_array_survive() {
     assert_eq!(grown_strings_survive(0), 1024);
     assert_eq!(grown_strings_survive(sabotage::COPY), 0);
 }
+
+/// Pushes through the entry compiled code calls, into an old large array:
+/// `(answered by the hit test, due slots, strings left after a young
+/// collection)`. Slot 12 takes an old string.
+fn pushed(sabotaged: u16) -> (Vec<bool>, Vec<usize>, Vec<bool>) {
+    isolated(move || unsafe {
+        let (parent, elements) = alloc_old_test_array(4096);
+        let mut root = ptr_bits(parent as usize);
+        js_gc_register_global_root(&mut root as *mut u64 as i64);
+        let _off = (sabotaged != 0).then(|| sabotage::Guard::arm(sabotaged));
+        let _verify_off = crate::gc::verify::PostCollectionVerifyOff::new();
+        let old = crate::arena::arena_alloc_gc_old_born_tenured(24, 8, GC_TYPE_STRING) as usize;
+        let push = |index: usize, text: usize| {
+            let slot = elements.add(index);
+            let settled = crate::gc::barrier::paged_store_settled(parent as usize, slot as usize, text);
+            js_write_barrier_slot_array_element(parent as u64, slot as u64, string_bits(text));
+            *slot = string_bits(text);
+            settled.expect("a page-heap parent")
+        };
+        let mut settled = Vec::new();
+        let texts = [10usize, 11, 12, 3000].map(|index| {
+            let text = if index == 12 { old } else { young_text() };
+            settled.push(push(index, text));
+            text
+        });
+        let due = due_slots(parent as usize, elements, 4096);
+        young();
+        (settled, due, texts.map(|text| alive(text)).to_vec())
+    })
+}
+
+/// The first young child of a slot word lists the parent and marks the page in
+/// the general entry; the next one beside it is one bit; an old child owes nothing.
+#[test]
+fn a_push_into_an_old_large_array_records_its_slot() {
+    let (settled, due, left) = pushed(0);
+    assert_eq!(settled, [false, true, true, false]);
+    assert_eq!(due, [10, 11, 3000]);
+    assert_eq!(left, [true; 4]);
+    let (_, due, left) = pushed(sabotage::BESIDE);
+    assert_eq!(due, [10, 3000]);
+    assert_eq!(left, [true, false, true, true]);
+    let (_, due, left) = pushed(sabotage::BARRIER);
+    assert!(due.is_empty());
+    assert_eq!(left, [false, false, true, false]);
+}
+
+/// The hit test has nothing to do for a young parent, nor for a small old
+/// one that is listed already.
+#[test]
+fn a_push_that_owes_nothing_is_answered_by_the_hit_test() {
+    isolated(|| unsafe {
+        let settled = |parent: usize, slot: *mut u64| {
+            crate::gc::barrier::paged_store_settled(parent, slot as usize, young_text())
+        };
+        let (object, fields) = alloc_nursery_test_object(2);
+        assert_eq!(settled(object as usize, fields), Some(true));
+        assert_eq!(crate::pheap::remset_len(), 0);
+        let (small, elements) = alloc_old_test_array(8);
+        assert_eq!(settled(small as usize, elements), Some(false));
+        store(small as usize, elements, string_bits(young_text()));
+        assert_eq!(settled(small as usize, elements.add(3)), Some(true));
+        assert_eq!(crate::pheap::remset_len(), 1);
+    });
+}
