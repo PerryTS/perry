@@ -55,8 +55,9 @@ pub use pass::{
 };
 pub(crate) use remset::listed_parents;
 pub use remset::{
-    DueSlots, for_each_remembered, listed_whole, reads_slot, record_store, remember, remember_all,
-    remember_old, remember_range, remset_keep, remset_len, remset_moved, remset_retain,
+    DueSlots, carry_due, checks_barrier_parents, for_each_remembered, listed_whole, reads_slot,
+    record_beside, record_store, remember, remember_all, remember_old, remember_range, remset_keep,
+    remset_len, remset_moved, remset_retain,
 };
 pub use verify::{When, verify};
 

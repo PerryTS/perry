@@ -1029,6 +1029,51 @@ pub(in crate::gc) fn paged_parent_store(
     true
 }
 
+/// The answers of [`paged_parent_store`] that need no call, for the hit test
+/// of the validated-parent entries. `Some(true)`: the store owes nothing more
+/// (a young parent, a parent that is listed whole, an old child, or a slot of a
+/// listed large run, whose bit is set here). `Some(false)`: a page-heap parent
+/// the general entry has to answer for. `None`: another parent.
+///
+/// The caller has asked for the trace, for an open cycle and whether the
+/// barrier records at all.
+#[inline(always)]
+pub(in crate::gc) fn paged_store_settled(
+    parent_addr: usize,
+    slot_addr: usize,
+    child_addr: usize,
+) -> Option<bool> {
+    let probe = crate::arena::PagedProbe::read();
+    if !probe.reads_descriptors() {
+        return None;
+    }
+    let parent = parent_addr.wrapping_sub(GC_HEADER_SIZE);
+    probe.paged_base(parent)?;
+    #[cfg(test)]
+    if crate::arena::sabotage::skipping(crate::arena::sabotage::BARRIER) {
+        return Some(false);
+    }
+    // The general entry checks the parent (`pheap::check_barrier_parent`).
+    if crate::pheap::checks_barrier_parents() {
+        return Some(false);
+    }
+    let flags = unsafe { (*(parent as *const GcHeader)).gc_flags };
+    if flags & GC_FLAG_ARENA == 0 {
+        return Some(false);
+    }
+    if flags & GC_FLAG_TENURED == 0 || crate::pheap::listed_whole(parent, flags) {
+        return Some(true);
+    }
+    let child = child_addr.wrapping_sub(GC_HEADER_SIZE);
+    if probe.paged_base(child).is_none() {
+        return Some(false);
+    }
+    if unsafe { (*(child as *const GcHeader)).gc_flags } & GC_FLAG_TENURED != 0 {
+        return Some(true);
+    }
+    Some(crate::pheap::record_beside(parent, flags, slot_addr))
+}
+
 /// The remembered-set half of the barrier, entered with the parent address
 /// **already decoded**.
 ///
@@ -1294,7 +1339,42 @@ pub(crate) fn relocate_copied_old_object_remembered_slots(
     if !incremental_mark_barrier_globally_idle() {
         return false;
     }
+    if new_base == new_parent_addr && carry_paged_slots(old_base, new_parent_addr) {
+        return true;
+    }
     relocate_old_object_remembered_slots(new_parent_addr, old_base, new_base, copied_bytes)
+}
+
+/// [`relocate_copied_old_object_remembered_slots`] for a verbatim copy at
+/// offset 0 of the old large page-heap cell `source` into the old large cell
+/// `copy`: what is due in the source is due in the copy.
+///
+/// It rests on the rule the young collection reads by (`verify_remembered`
+/// checks it): every slot of an old parent that names a cell which is not old
+/// is recorded, by the store or by the collection that made the parent old.
+/// So the source must be old; the record of a young one is empty and proves
+/// nothing. False: one of the two is another kind of cell, or the copy is
+/// counted, and nothing was done.
+fn carry_paged_slots(source: usize, copy: usize) -> bool {
+    if !barrier_remembering_active() || !super::policy::gc_trace_known_off() {
+        return false;
+    }
+    let probe = crate::arena::PagedProbe::read();
+    let old_cell = |user: usize| {
+        let header = user.wrapping_sub(GC_HEADER_SIZE);
+        let old = GC_FLAG_ARENA | GC_FLAG_TENURED;
+        (probe.paged_base(header).is_some()
+            && unsafe { (*(header as *const GcHeader)).gc_flags } & old == old)
+            .then_some(header as *mut u8)
+    };
+    let (Some(source), Some(copy)) = (old_cell(source), old_cell(copy)) else {
+        return false;
+    };
+    #[cfg(test)]
+    if crate::arena::sabotage::skipping(crate::arena::sabotage::COPY) {
+        return crate::pheap::is_large_cell(source);
+    }
+    crate::pheap::carry_due(source, copy)
 }
 
 /// Move remembered bits for a no-safepoint slot move within one parent (shift,

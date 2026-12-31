@@ -322,7 +322,20 @@ macro_rules! validated_parent_hit_test {
                 return validated_parent_store_general(parent_user, slot_addr, child);
             }
         }
-        let Some(bits) = crate::arena::remembered_bits_for_old(parent_user as usize) else {
+        let settled = super::barrier::paged_store_settled(
+            parent_user as usize,
+            slot_addr as usize,
+            child_addr,
+        );
+        if settled == Some(true) {
+            return;
+        }
+        // A page-heap parent has no block bitmap: the general entry.
+        let bits = match settled {
+            None => crate::arena::remembered_bits_for_old(parent_user as usize),
+            Some(_) => None,
+        };
+        let Some(bits) = bits else {
             #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             {
                 become validated_parent_store_general(parent_user, slot_addr, child);
@@ -364,8 +377,10 @@ macro_rules! validated_parent_hit_test {
 /// The body is the hit test only, a leaf: a store that leaves nothing to do
 /// (a word that is no address, or a heap child stored into an old slot whose
 /// remembered bit is already set, with no cycle, trace or escape probe owed)
-/// returns without a call or a register save. A clear bit goes straight to
-/// the remembered-set half; every other case takes
+/// returns without a call or a register save. So does a store into a page-heap
+/// parent that owes nothing, or whose record is one bit
+/// ([`paged_store_settled`](super::barrier::paged_store_settled)). A clear bit goes
+/// straight to the remembered-set half; every other case takes
 /// [`validated_parent_store_general`], the full barrier.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_write_barrier_slot_validated_parent(
