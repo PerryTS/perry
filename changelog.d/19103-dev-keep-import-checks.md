@@ -1,0 +1,1 @@
+- perf(compile): a `perry dev` build keeps the answers of the import checks and asks again only when a module's imports, exports or uses of them changed (#19103).
