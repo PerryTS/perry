@@ -3,7 +3,7 @@ use super::super::super::CompilationContext;
 use super::*;
 use object::Object;
 use perry_parser::reads::{self, AskPath};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 pub(in crate::commands::compile) fn collect_declared_addons(
@@ -45,6 +45,7 @@ fn declared_addons(ctx: &mut ModuleWalk<'_>, target: Option<&str>) -> Result<()>
     );
     let mut required = BTreeSet::new();
     let mut roots = BTreeSet::new();
+    let mut platforms = BTreeMap::<String, Vec<String>>::new();
     for root in &reached {
         let Some(name) = package_name_from_package_json(root) else {
             continue;
@@ -59,6 +60,10 @@ fn declared_addons(ctx: &mut ModuleWalk<'_>, target: Option<&str>) -> Result<()>
         if !ctx.config.native_addon_packages.contains(&name) {
             continue;
         }
+        platforms
+            .entry(name)
+            .or_default()
+            .extend(dependencies_in(root, &["optionalDependencies"]));
         let manifest: serde_json::Value =
             serde_json::from_str(&reads::read_to_string(root.join("package.json"))?)?;
         for section in ["dependencies", "optionalDependencies"] {
@@ -126,8 +131,13 @@ fn declared_addons(ctx: &mut ModuleWalk<'_>, target: Option<&str>) -> Result<()>
         }
     }
     for owner in required {
+        // A platform package that is approved itself owns its addon.
+        let platform = platforms.get(&owner).into_iter().flatten();
         anyhow::ensure!(
-            ctx.has_native_addon_of(&owner),
+            [&owner]
+                .into_iter()
+                .chain(platform)
+                .any(|package| ctx.has_native_addon_of(package)),
             "approved package `{owner}` has no Node-API addon matching target `{triple}`. Install or build its target-specific .node binary before compiling"
         );
     }
@@ -284,6 +294,44 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .contains("unsupported symbol")
+        );
+    }
+
+    #[test]
+    fn a_wrapper_is_served_by_a_platform_package_that_is_approved_itself() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let wrapper = root.join("node_modules/demo");
+        let platform = root.join("node_modules/demo-darwin-arm64");
+        fs::create_dir_all(&wrapper).unwrap();
+        fs::write(wrapper.join("binding.gyp"), "{}").unwrap();
+        fs::write(
+            wrapper.join("package.json"),
+            r#"{"name":"demo","version":"1","optionalDependencies":{"demo-darwin-arm64":"1"}}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(&platform).unwrap();
+        fs::write(
+            platform.join("package.json"),
+            r#"{"name":"demo-darwin-arm64","version":"1"}"#,
+        )
+        .unwrap();
+        let mut ctx = CompilationContext::new(root);
+        ctx.native_addon_packages
+            .extend(["demo".into(), "demo-darwin-arm64".into()]);
+        ctx.checked_compile_package_native_addon_roots
+            .insert(wrapper);
+        assert!(
+            collect_declared_addons(&mut ctx, Some("macos"))
+                .unwrap_err()
+                .to_string()
+                .contains("`demo` has no Node-API addon")
+        );
+        addon(&platform.join("addon.node"), true, "_napi_create_int32");
+        collect_declared_addons(&mut ctx, Some("macos")).unwrap();
+        assert!(
+            ctx.native_addons
+                .contains_key("demo-darwin-arm64/addon.node")
         );
     }
 
