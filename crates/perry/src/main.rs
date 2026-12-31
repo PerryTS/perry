@@ -316,6 +316,7 @@ fn main() -> std::process::ExitCode {
 fn start() -> Result<()> {
     keep_allocator_through_exit();
     embedded_wasm_ld::run_if_requested();
+    perry_codegen::verify_facts::set_compile_sha(env!("PERRY_BUILD_GIT_SHA"));
     // Install a panic hook that prints a Perry-formatted `Error:` line before
     // the default backtrace dump. Without this, a panic deep in the compile
     // pipeline (or a stack overflow that DOES surface as a panic before the
