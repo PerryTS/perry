@@ -2,13 +2,17 @@
 //! tables and weak holders: the end judges every one of them, whether the marker
 //! met it before the young collection, or it was born or promoted since.
 use super::super::*;
-use super::cmark_weak_asks::{A, B, alive, end, fixture, grow_old, is_old, object, start, value};
+use super::cmark_weak_asks::{
+    A, B, KEEP, UNDEFINED, alive, end, fixture, grow_old, is_old, object, set_field, start, value,
+};
 use super::support::*;
 use crate::pheap::cmark;
 use crate::weakref::{js_weakmap_get, js_weakmap_new, js_weakmap_set, js_weakref_new};
 
-const C: u32 = B + 1;
-
+/// The field of the object in `KEEP`: a third place that holds a cell.
+fn hold(bits: u64) {
+    set_field(js_shadow_slot_get(KEEP), bits);
+}
 fn get(key: f64) -> u64 {
     js_weakmap_get(value(A), key).to_bits()
 }
@@ -23,8 +27,10 @@ fn old_map() -> [u64; 3] {
         (js_shadow_slot_get(B), held)
     };
     let (dead_key, dead_value) = pair();
+    hold(dead_key);
     let (_, live_value) = pair();
     grow_old();
+    hold(UNDEFINED);
     let cells = [live_value, dead_key, dead_value];
     assert!(cells.iter().all(|&cell| is_old(cell)), "SUBJECT: old pairs");
     cells
@@ -52,16 +58,18 @@ fn a_weak_table_born_in_the_cycle_is_judged_at_its_end() {
     let [live_value, dead_key, dead_value] = old_map();
     start(0);
     assert!(cmark::step_words(usize::MAX), "SUBJECT: dry, but open");
-    js_shadow_slot_set(C, object(1));
+    let young_key = object(1);
+    hold(young_key);
+    let young_key = f64::from_bits(young_key);
     let young_value = object(1);
-    js_weakmap_set(value(A), value(C), f64::from_bits(young_value));
+    js_weakmap_set(value(A), young_key, f64::from_bits(young_value));
     for _ in 0..64 {
         js_weakmap_set(value(A), f64::from_bits(object(1)), 1.0);
     }
     grow_old();
     end();
     assert!(alive(live_value) && get(value(B)) == live_value);
-    assert!(alive(young_value) && get(value(C)) == young_value);
+    assert!(alive(young_value) && get(young_key) == young_value);
     assert!(!alive(dead_key) && !alive(dead_value));
 }
 

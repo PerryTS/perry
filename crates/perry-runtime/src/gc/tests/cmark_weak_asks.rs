@@ -7,15 +7,15 @@ use super::support::*;
 use crate::pheap::cmark;
 
 /// Shadow slots: an old object the marker has, and two places of the fixture.
-const KEEP: u32 = 0;
+pub(super) const KEEP: u32 = 0;
 pub(super) const A: u32 = 1;
 pub(super) const B: u32 = 2;
-const UNDEFINED: u64 = crate::value::TAG_UNDEFINED;
+pub(super) const UNDEFINED: u64 = crate::value::TAG_UNDEFINED;
 
 pub(super) fn object(width: u32) -> u64 {
     ptr_bits(crate::object::js_object_alloc(0, width) as usize)
 }
-fn set_field(parent: u64, value: u64) {
+pub(super) fn set_field(parent: u64, value: u64) {
     let parent = (parent & POINTER_MASK) as *mut crate::ObjectHeader;
     crate::object::js_object_set_field(parent, 0, crate::JSValue::from_bits(value));
 }
