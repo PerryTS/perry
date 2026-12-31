@@ -374,6 +374,7 @@ fn complete_birth_writes_final_fields_and_relocates_slow_arguments() {
 #[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn class_birth_slow_arm_relocates_arguments_and_constructor_relocates_instance() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     for target in NATIVE_TARGETS {
         let args_ir = native_ir(&fixture(true), target, true);
         let args_rewritten =

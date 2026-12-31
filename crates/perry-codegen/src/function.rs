@@ -167,6 +167,9 @@ pub struct LlFunction {
     /// The whole-program facts found no path to the body. Rendered as the
     /// `"perry-never-runs"` attribute (`inprocess/never_runs.rs`).
     pub never_runs: bool,
+    /// The body runs once and holds no loop of the program. Rendered as
+    /// `"perry-runs-once"` (`inprocess/never_runs.rs`).
+    pub runs_once: bool,
     /// The function is a continuation the async or generator transform made
     /// of its wrapper's body (the state machine the wrapper's closure runs).
     /// Rendered as the `"perry-continuation"` attribute
@@ -471,6 +474,7 @@ impl LlFunction {
             nanbox_operands: false,
             startup: false,
             never_runs: false,
+            runs_once: false,
             continuation: false,
             js_frame: false,
             inline_hint: false,
@@ -1427,6 +1431,8 @@ impl LlFunction {
         };
         let never_runs = if self.never_runs {
             " \"perry-never-runs\""
+        } else if self.runs_once {
+            " \"perry-runs-once\""
         } else {
             ""
         };

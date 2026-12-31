@@ -559,7 +559,13 @@ pub(crate) fn lower_stmt(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
         _ => None,
     };
     crate::codegen::helpers::forget_entry_callees(ctx, stmt);
+    let in_loop = matches!(
+        stmt,
+        Stmt::For { .. } | Stmt::While { .. } | Stmt::DoWhile { .. }
+    )
+    .then(|| crate::verify_facts::in_loop(ctx.func));
     let lowered = lower_stmt_family(ctx, stmt);
+    drop(in_loop);
     if let Some(id) = starts {
         crate::expr::start_nonnegative(ctx, id);
     }

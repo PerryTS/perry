@@ -420,6 +420,7 @@ fn lower_module(
     // afresh for every module — including the `false` case, to clear any prior
     // module's decision on this thread.
     set_full_outline_ic(decide_full_outline_ic(module_callable_count(hir)));
+    crate::verify_facts::set_run_once_functions(entry_outline::run_once_functions(hir));
     // Initial-exec TLS only in an image that is never `dlopen`ed.
     crate::expr::agent_ptr::set_output_is_executable(opts.output_type == "executable");
     // #8595: report the module-entry outlining analysis when asked. Pure

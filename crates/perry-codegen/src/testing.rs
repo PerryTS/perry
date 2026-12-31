@@ -90,6 +90,7 @@ fn defs(fn_ir: &str) -> std::collections::BTreeMap<&str, &str> {
 }
 
 pub use crate::codegen::helpers::NativeRootsPin;
+pub use crate::verify_facts::RepeatedTopLevel;
 
 /// Parse `ll_text` with LLVM and run the module verifier. Integration suites
 /// use this to assert a lowering produces well-formed IR (e.g. #11450: code

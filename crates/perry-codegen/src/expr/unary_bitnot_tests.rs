@@ -86,6 +86,7 @@ fn erased_direct_bitnot_retains_bigint_dispatch() {
 /// keeps the call but loses the guard blocks, and this goes red.
 #[test]
 fn erased_direct_bitnot_takes_the_inline_number_guard() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     let ir = ir_for(
         "guarded_erased_bitnot",
         vec![erased(X, "x"), result(bitnot(Expr::LocalGet(X)))],

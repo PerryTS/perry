@@ -615,6 +615,7 @@ mod tests {
     #[cfg(not(feature = "native-frontend-host"))]
     #[test]
     fn generated_code_reads_only_the_layout_word_of_a_phase_b_slot() {
+        let _repeated = crate::testing::RepeatedTopLevel::pin();
         let src = r#"
 const k = {};
 const wm = new WeakMap<object, number>();

@@ -259,6 +259,7 @@ fn unproven_flatten_and_splice_methods_keep_the_dense_helpers_behind_the_guard()
 
 #[test]
 fn unproven_reduce_right_with_three_arguments_is_plain_dispatch() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     // Array.prototype.reduceRight's static lowering rejects three arguments,
     // but a user method may accept them: no guard, no compile error.
     let ir = main_ir(

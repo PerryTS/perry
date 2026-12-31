@@ -1120,6 +1120,20 @@ pub(crate) fn emit_method_site_lookup(
             ],
         )
     };
+    let builtin_lookup = |ctx: &mut FnCtx<'_>| {
+        ctx.block().call(
+            DOUBLE,
+            "js_bm_lookup",
+            &[
+                (PTR, &dir),
+                (DOUBLE, recv_box),
+                (I64, &key_bits),
+                (I64, &hash),
+                (I64, method_id),
+                (I64, &families.to_string()),
+            ],
+        )
+    };
     let value = if is_function_member_key(property) {
         // `call`/`apply`: one leaf for every receiver, whose answer is always
         // the VALUE read (never a by-name answer). A key some program layout
@@ -1155,6 +1169,11 @@ pub(crate) fn emit_method_site_lookup(
                 (PTR, &proto),
             ],
         )
+    } else if families != 0 && crate::verify_facts::in_cold_body() {
+        // The builtin arm alone answers for every receiver. A Map or Set is
+        // "by name" there and the call half takes its direct entry: neither
+        // needs its prototype.
+        builtin_lookup(ctx)
     } else if families != 0 {
         use crate::expr::receiver_range::{emit_field_ptr, emit_fused_receiver_test};
         let kind_idx = ctx.new_block("msite.lookup_kind");
@@ -1216,18 +1235,7 @@ pub(crate) fn emit_method_site_lookup(
         let plain_end = ctx.block().label.clone();
         ctx.block().br(&join_l);
         ctx.current_block = builtin_idx;
-        let builtin_v = ctx.block().call(
-            DOUBLE,
-            "js_bm_lookup",
-            &[
-                (PTR, &dir),
-                (DOUBLE, recv_box),
-                (I64, &key_bits),
-                (I64, &hash),
-                (I64, method_id),
-                (I64, &families.to_string()),
-            ],
-        );
+        let builtin_v = builtin_lookup(ctx);
         let builtin_end = ctx.block().label.clone();
         ctx.block().br(&join_l);
         ctx.current_block = join_idx;
@@ -1378,24 +1386,40 @@ pub(crate) fn emit_method_site_call(
     if is_function_member_key(&lookup.property) {
         return emit_function_member_call(ctx, &lookup.property, value, recv_box, lowered_args);
     }
+    let operands = SplitCall {
+        value,
+        recv_box,
+        feedback_site,
+        method_id,
+    };
+    let small = crate::verify_facts::in_cold_body();
+    let has_direct_entry =
+        crate::builtin_proto::builtin_method(&lookup.property, lowered_args.len()).is_some();
+    if small && !has_direct_entry {
+        return emit_split_runtime_call(ctx, operands, args_buffer);
+    }
     let named_idx = ctx.new_block("msite.split_named");
     let merge_idx = ctx.new_block("msite.split_merge");
     let named_l = ctx.block_label(named_idx);
     let merge_l = ctx.block_label(merge_idx);
     let mut results: Vec<(String, String)> = Vec::new();
     let value_bits = ctx.block().bitcast_double_to_i64(value);
-    emit_function_value_call(
-        ctx,
-        &value_bits,
-        recv_box,
-        lowered_args,
-        &lookup.lanes,
-        CallExits {
-            decline_l: &named_l,
-            merge_l: &merge_l,
-        },
-        &mut results,
-    );
+    if small {
+        ctx.block().br(&named_l);
+    } else {
+        emit_function_value_call(
+            ctx,
+            &value_bits,
+            recv_box,
+            lowered_args,
+            &lookup.lanes,
+            CallExits {
+                decline_l: &named_l,
+                merge_l: &merge_l,
+            },
+            &mut results,
+        );
+    }
     // Not a plain function value: one runtime call dispatches by name or
     // calls the read value. A by-name answer for a key that names a builtin
     // method calls the builtin receiver's direct entry.
@@ -1420,7 +1444,7 @@ pub(crate) fn emit_method_site_call(
         blk.br(&merge_l);
         ctx.current_block = rest_idx;
     }
-    if crate::builtin_proto::builtin_method(&lookup.property, lowered_args.len()).is_some() {
+    if has_direct_entry {
         let entry_idx = ctx.new_block("msite.split_builtin");
         let value_idx = ctx.new_block("msite.split_value");
         let entry_l = ctx.block_label(entry_idx);
@@ -1440,13 +1464,38 @@ pub(crate) fn emit_method_site_call(
         ctx.block().br(&merge_l);
         ctx.current_block = value_idx;
     }
+    let r = emit_split_runtime_call(ctx, operands, args_buffer);
+    results.push((r, ctx.block().label.clone()));
+    ctx.block().br(&merge_l);
+    ctx.current_block = merge_idx;
+    let incoming: Vec<(&str, &str)> = results
+        .iter()
+        .map(|(v, l)| (v.as_str(), l.as_str()))
+        .collect();
+    ctx.block().phi(DOUBLE, &incoming)
+}
+
+struct SplitCall<'a> {
+    value: &'a str,
+    recv_box: &'a str,
+    feedback_site: &'a str,
+    method_id: &'a str,
+}
+
+/// `js_method_call_split`: calls the value the lookup read, or dispatches by
+/// name.
+fn emit_split_runtime_call(
+    ctx: &mut FnCtx<'_>,
+    call: SplitCall<'_>,
+    args_buffer: impl FnOnce(&mut FnCtx<'_>) -> (String, String),
+) -> String {
     let (args_ptr, argc) = args_buffer(ctx);
     let text = ctx.strings.pending_callee_text_operand();
     let mut operands = vec![
-        (DOUBLE, value),
-        (I64, feedback_site),
-        (DOUBLE, recv_box),
-        (I64, method_id),
+        (DOUBLE, call.value),
+        (I64, call.feedback_site),
+        (DOUBLE, call.recv_box),
+        (I64, call.method_id),
         (PTR, args_ptr.as_str()),
         (I64, argc.as_str()),
     ];
@@ -1456,15 +1505,7 @@ pub(crate) fn emit_method_site_call(
         operands.push((PTR, text.as_str()));
         "js_method_call_split_text"
     };
-    let r = ctx.block().call(DOUBLE, entry, &operands);
-    results.push((r, ctx.block().label.clone()));
-    ctx.block().br(&merge_l);
-    ctx.current_block = merge_idx;
-    let incoming: Vec<(&str, &str)> = results
-        .iter()
-        .map(|(v, l)| (v.as_str(), l.as_str()))
-        .collect();
-    ctx.block().phi(DOUBLE, &incoming)
+    ctx.block().call(DOUBLE, entry, &operands)
 }
 
 /// `call` and `apply`: the keys whose site reads the member's VALUE before

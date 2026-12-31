@@ -30,6 +30,7 @@ fn assert_live_origin(body: &str, point_callee: &str, source_callee: &str, count
 #[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn array_elements_and_reduce_callback_are_live_across_inline_births() {
+    let _repeated = crate::testing::RepeatedTopLevel::pin();
     for target in NATIVE_TARGETS {
         let module = entry_module(
             "array_element_birth.ts",
@@ -78,6 +79,29 @@ fn array_elements_and_reduce_callback_are_live_across_inline_births() {
             function_slice(&rewritten, "main"),
             "perry_birth_empty_array",
             "js_closure_alloc_empty",
+            1,
+        );
+    }
+}
+
+/// In code that runs once the elements go to one call of the runtime.
+#[cfg(not(feature = "native-frontend-host"))]
+#[test]
+fn an_element_of_an_array_that_runs_once_is_live_across_the_next_element() {
+    for target in NATIVE_TARGETS {
+        let elements = vec![Expr::Object(Vec::new()), Expr::Object(Vec::new())];
+        let module = entry_module(
+            "array_once_birth.ts",
+            vec![Stmt::Expr(Expr::Array(elements, None))],
+        );
+        let ir = native_ir(&module, target, true);
+        assert!(function_slice(&ir, "main").contains("@js_array_from_values("));
+        let rewritten =
+            crate::inprocess::statepoint_rewritten_ir(&ir, target, "array_once").unwrap();
+        assert_live_origin(
+            function_slice(&rewritten, "main"),
+            "js_object_alloc_plain",
+            "js_object_alloc_plain",
             1,
         );
     }

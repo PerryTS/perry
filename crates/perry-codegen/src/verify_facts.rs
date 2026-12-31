@@ -310,9 +310,91 @@ thread_local! {
     static COLD: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Whether the body being lowered is one that never runs.
+/// Whether the code being lowered is in a body that never runs, or runs once
+/// (`run_once`).
 pub(crate) fn in_cold_body() -> bool {
     COLD.with(Cell::get)
+}
+
+/// Whether the code being lowered runs once, and is in no loop.
+pub(crate) fn in_run_once_code() -> bool {
+    RUN_ONCE.with(Cell::get).is_some()
+}
+
+/// Whether property access is outlined here only because the code runs once.
+pub(crate) fn outlined_by_run_once() -> bool {
+    RUN_ONCE.with(Cell::get) == Some(false)
+}
+
+thread_local! {
+    /// The usual form of the run-once body being lowered: whether it outlines
+    /// property access.
+    static RUN_ONCE: Cell<Option<bool>> = const { Cell::new(None) };
+    /// The module's functions that run once besides its top level.
+    static RUN_ONCE_IDS: std::cell::RefCell<std::collections::HashSet<u32>> =
+        std::cell::RefCell::default();
+}
+
+pub(crate) fn set_run_once_functions(ids: std::collections::HashSet<u32>) {
+    RUN_ONCE_IDS.with(|set| *set.borrow_mut() = ids);
+}
+
+#[cfg(any(test, feature = "testing"))]
+thread_local! {
+    static REPEATED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Until dropped, this thread lowers top-level code as code that can run many
+/// times, for a test that reads the fast paths of a top-level statement.
+#[cfg(any(test, feature = "testing"))]
+pub struct RepeatedTopLevel(bool);
+
+#[cfg(any(test, feature = "testing"))]
+impl RepeatedTopLevel {
+    pub fn pin() -> Self {
+        RepeatedTopLevel(REPEATED.with(|c| c.replace(true)))
+    }
+}
+
+#[cfg(any(test, feature = "testing"))]
+impl Drop for RepeatedTopLevel {
+    fn drop(&mut self) {
+        REPEATED.with(|c| c.set(self.0));
+    }
+}
+
+/// Lowers what follows, until dropped, as code that runs once: small, since a
+/// fast path costs more to compile than one execution saves.
+pub(crate) fn run_once(lf: &mut crate::function::LlFunction) -> ColdBody {
+    let before = ColdBody {
+        cold: in_cold_body(),
+        outline: crate::codegen::full_outline_ic_enabled(),
+        once: RUN_ONCE.with(Cell::get),
+    };
+    #[cfg(any(test, feature = "testing"))]
+    if REPEATED.with(Cell::get) {
+        return before;
+    }
+    lf.runs_once = true;
+    RUN_ONCE.with(|c| c.set(Some(before.outline)));
+    COLD.with(|c| c.set(true));
+    crate::codegen::set_full_outline_ic(true);
+    before
+}
+
+/// A loop of a run-once body is lowered as in any other body.
+pub(crate) fn in_loop(lf: &mut crate::function::LlFunction) -> Option<ColdBody> {
+    let usual = RUN_ONCE.with(Cell::get)?;
+    let before = ColdBody {
+        cold: in_cold_body(),
+        outline: crate::codegen::full_outline_ic_enabled(),
+        once: Some(usual),
+    };
+    lf.runs_once = false;
+    RUN_ONCE.with(|c| c.set(None));
+    COLD.with(|c| c.set(false));
+    crate::codegen::set_full_outline_ic(usual);
+    Some(before)
 }
 
 /// Lowers what follows, until dropped, as the body `id` of `lf`: small if it
@@ -321,14 +403,21 @@ pub(crate) fn in_cold_body() -> bool {
 pub(crate) struct ColdBody {
     cold: bool,
     outline: bool,
+    once: Option<bool>,
 }
 
 pub(crate) fn cold_body(lf: &mut crate::function::LlFunction, id: u32) -> ColdBody {
     let before = ColdBody {
         cold: in_cold_body(),
         outline: crate::codegen::full_outline_ic_enabled(),
+        once: RUN_ONCE.with(Cell::get),
     };
-    if cold_bodies_enabled() && (all_bodies_cold() || inactive(id, "")) {
+    let never = cold_bodies_enabled() && (all_bodies_cold() || inactive(id, ""));
+    if !never && RUN_ONCE_IDS.with(|ids| ids.borrow().contains(&id)) {
+        return run_once(lf);
+    }
+    RUN_ONCE.with(|c| c.set(None));
+    if never {
         COLD.with(|c| c.set(true));
         crate::codegen::set_full_outline_ic(true);
     }
@@ -340,6 +429,7 @@ impl Drop for ColdBody {
     fn drop(&mut self) {
         COLD.with(|c| c.set(self.cold));
         crate::codegen::set_full_outline_ic(self.outline);
+        RUN_ONCE.with(|c| c.set(self.once));
     }
 }
 
@@ -759,14 +849,20 @@ pub(crate) fn bodies(view: &crate::codegen::ProgramFactsView) {
 /// The module's body classifications as a parallel lowering worker must see
 /// them (`codegen::callable_workers`): without them a worker emits every
 /// inactive body in full, so dead-body removal would depend on whether the
-/// module's callables were lowered on one thread or several.
+/// module's callables were lowered on one thread or several. The same holds
+/// for the functions that run once.
 ///
 /// A contract build also names each witness site from the module's name
 /// and line starts (`here`), so the worker gets those too. A verification
 /// build lowers serially (its ordinals and records are per module), so the
 /// copy is read-only.
 #[derive(Clone)]
-pub(crate) struct CallableState(Option<Bodies>, Option<Module>, #[cfg(test)] bool);
+pub(crate) struct CallableState(
+    Option<Bodies>,
+    Option<Module>,
+    std::collections::HashSet<u32>,
+    #[cfg(test)] bool,
+);
 
 pub(crate) fn callable_state() -> CallableState {
     let module = if witnesses() && !enabled() {
@@ -777,6 +873,7 @@ pub(crate) fn callable_state() -> CallableState {
     CallableState(
         BODIES.with(|b| b.borrow().clone()),
         module,
+        RUN_ONCE_IDS.with(|ids| ids.borrow().clone()),
         #[cfg(test)]
         DCE_FOR_TESTS.with(Cell::get),
     )
@@ -786,8 +883,9 @@ impl CallableState {
     pub(crate) fn install(&self) {
         BODIES.with(|b| *b.borrow_mut() = self.0.clone());
         MODULE.with(|m| *m.borrow_mut() = self.1.clone());
+        set_run_once_functions(self.2.clone());
         #[cfg(test)]
-        DCE_FOR_TESTS.with(|d| d.set(self.2));
+        DCE_FOR_TESTS.with(|d| d.set(self.3));
     }
 }
 
@@ -813,7 +911,12 @@ mod callable_state_tests {
         SITE.with(|s| s.set(Some((13, "call"))));
         let serial = here();
         assert_eq!(serial, "m.ts:2:3 call");
-        let state = CallableState(None, MODULE.with(|m| m.borrow().clone()), false);
+        let state = CallableState(
+            None,
+            MODULE.with(|m| m.borrow().clone()),
+            Default::default(),
+            false,
+        );
         let worker = std::thread::spawn(move || {
             state.install();
             SITE.with(|s| s.set(Some((13, "call"))));
