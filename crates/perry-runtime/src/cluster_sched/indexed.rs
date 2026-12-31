@@ -323,11 +323,12 @@ pub(crate) fn query(
                 entry.insert(Binding::Indexed(Group::bind(addr, backlog, ipv6_only, rr)?))
             }
         };
-        let group = match group {
-            Binding::Indexed(group) => group,
-            #[cfg(unix)]
-            Binding::Legacy(_) => return Err(io::Error::from_raw_os_error(libc::EINVAL)),
+        #[cfg(unix)]
+        let Binding::Indexed(group) = group else {
+            return Err(io::Error::from_raw_os_error(libc::EINVAL));
         };
+        #[cfg(windows)]
+        let Binding::Indexed(group) = group;
         Ok((
             group.listener.local_addr()?.port(),
             group.join(worker, request)?,
@@ -337,7 +338,10 @@ pub(crate) fn query(
         Ok((port, shared)) => (i32::from(*port), Some(shared)),
         Err(error) => (-error.raw_os_error().unwrap_or(PROTOCOL_ERROR), None),
     };
-    if !send_reply(worker, request, result, shared, rr) || registered.is_err() {
+    if send_reply(worker, request, result, shared, rr) && registered.is_ok() {
+        #[cfg(windows)]
+        windows::admit(worker, request, key);
+    } else {
         remove(worker, request, key);
     }
 }

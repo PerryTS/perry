@@ -210,8 +210,16 @@ type Members = Arc<Mutex<VecDeque<(u64, u64)>>>;
 pub(in crate::cluster_sched) struct Group {
     pub(super) listener: TcpListener,
     members: Members,
-    /// Setting this event ends the accept thread.
-    accept: Option<(Arc<OwnedHandle>, JoinHandle<()>)>,
+    accept: Option<Accept>,
+}
+
+/// The thread that accepts for the workers.
+struct Accept {
+    /// There is a connection, or a new worker for one that waits.
+    ready: Arc<OwnedHandle>,
+    /// The thread ends.
+    stop: Arc<OwnedHandle>,
+    thread: JoinHandle<()>,
 }
 
 /// An event that one wait consumes.
@@ -248,22 +256,34 @@ impl Group {
             accept: None,
         };
         if rr {
-            let (ready, stop) = (new_event()?, Arc::new(new_event()?));
+            let (ready, stop) = (Arc::new(new_event()?), Arc::new(new_event()?));
             let listener = group.listener.try_clone()?;
             select(listener.as_raw_socket(), ready.as_raw_handle(), FD_ACCEPT)?;
-            let (members, stopped) = (group.members.clone(), stop.clone());
+            let members = group.members.clone();
+            let events = (ready.clone(), stop.clone());
             let thread = std::thread::Builder::new()
                 .name("cluster-accept".into())
-                .spawn(move || accept_loop(&listener, &ready, &stopped, &members))?;
-            group.accept = Some((stop, thread));
+                .spawn(move || accept_loop(&listener, &events.0, &events.1, &members))?;
+            group.accept = Some(Accept {
+                ready,
+                stop,
+                thread,
+            });
         }
         Ok(group)
     }
 
-    pub(super) fn join(&self, worker: u64, request: u64) -> io::Result<TcpListener> {
-        let listener = self.listener.try_clone()?;
+    /// The listener for the reply, after which [`admit`] makes the worker a member.
+    pub(super) fn join(&self, _worker: u64, _request: u64) -> io::Result<TcpListener> {
+        self.listener.try_clone()
+    }
+
+    fn admit(&self, worker: u64, request: u64) {
         self.members.lock().unwrap().push_back((worker, request));
-        Ok(listener)
+        if let Some(accept) = &self.accept {
+            // SAFETY: a live event.
+            unsafe { SetEvent(accept.ready.as_raw_handle()) };
+        }
     }
 
     pub(in crate::cluster_sched) fn remove(&self, worker: u64, request: Option<u64>) -> bool {
@@ -275,7 +295,7 @@ impl Group {
 
 impl Drop for Group {
     fn drop(&mut self) {
-        if let Some((stop, thread)) = self.accept.take() {
+        if let Some(Accept { stop, thread, .. }) = self.accept.take() {
             // SAFETY: a live event.
             unsafe { SetEvent(stop.as_raw_handle()) };
             let _ = thread.join();
@@ -283,22 +303,43 @@ impl Drop for Group {
     }
 }
 
+/// Give the connections of `worker`'s listen to it from now on. Its reply is on
+/// the channel first: a worker closes a connection for a listen it does not know.
+pub(super) fn admit(worker: u64, request: u64, key: &str) {
+    let keys = primary_keys().lock().unwrap();
+    if let Some(Binding::Indexed(group)) = keys.get(&format!("listen/{key}")) {
+        group.admit(worker, request);
+    }
+}
+
 fn accept_loop(listener: &TcpListener, ready: &OwnedHandle, stop: &OwnedHandle, members: &Members) {
     let events = [stop.as_raw_handle(), ready.as_raw_handle()];
+    // A connection that no worker could take waits for the next one that joins.
+    let mut waiting = None;
     // SAFETY: both events live for as long as this call.
     while unsafe { WaitForMultipleObjects(2, events.as_ptr(), 0, INFINITE) } == WAIT_OBJECT_0 + 1 {
-        while let Ok((connection, _)) = listener.accept() {
-            // It inherited the listener's event.
-            if select(connection.as_raw_socket(), std::ptr::null_mut(), 0).is_ok() {
-                hand_over(&connection, members);
+        while let Some(connection) = waiting.take().or_else(|| accept(listener)) {
+            if !hand_over(&connection, members) {
+                waiting = Some(connection);
+                break;
             }
         }
     }
 }
 
-/// Give `connection` to the next worker that can take it. The worker then has
-/// its own reference, and the primary closes this one.
-fn hand_over(connection: &TcpStream, members: &Members) {
+fn accept(listener: &TcpListener) -> Option<TcpStream> {
+    loop {
+        let (connection, _) = listener.accept().ok()?;
+        // It inherited the listener's event.
+        if select(connection.as_raw_socket(), std::ptr::null_mut(), 0).is_ok() {
+            return Some(connection);
+        }
+    }
+}
+
+/// Give `connection` to the next worker that can take it, and return whether
+/// there was one. It then has its own reference, and the primary closes this one.
+fn hand_over(connection: &TcpStream, members: &Members) -> bool {
     let mut members = members.lock().unwrap();
     for _ in 0..members.len() {
         members.rotate_left(1);
@@ -307,9 +348,10 @@ fn hand_over(connection: &TcpStream, members: &Members) {
         header[1..].copy_from_slice(&request.to_be_bytes());
         let socket = Some(connection.as_raw_socket());
         if crate::child_process::reactor::cp_ipc_send_socket(worker, &header, socket) {
-            return;
+            return true;
         }
     }
+    false
 }
 
 pub(super) fn send_reply(
@@ -339,6 +381,24 @@ mod tests {
         assert_eq!(frame_len(b"{}", false), None);
         assert_eq!(frame_len(&[0, 0, 0, 2, 1, 2, 9], true), Some(6));
         assert_eq!(frame_len(&[0, 0, 0], true), None);
+    }
+
+    #[test]
+    fn a_connection_waits_for_a_worker_that_can_take_it() {
+        let group = Group::bind("127.0.0.1:0".parse().unwrap(), 8, false, true).unwrap();
+        let mut client = TcpStream::connect(group.listener.local_addr().unwrap()).unwrap();
+        let timeout = Duration::from_millis(200);
+        client.set_read_timeout(Some(timeout)).unwrap();
+        let mut is_open = || {
+            let read = client.read(&mut [0]);
+            read.is_err_and(|error| error.kind() == io::ErrorKind::TimedOut)
+        };
+        assert!(is_open(), "closed before a worker joined");
+        // No child has this handle, so the send to it fails.
+        group.admit(u64::MAX, 1);
+        assert!(is_open(), "closed with a worker that cannot take it");
+        drop(group);
+        assert!(!is_open());
     }
 
     #[test]
