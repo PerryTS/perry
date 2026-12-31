@@ -1,0 +1,1 @@
+`bytes.subarray(a, b)` with ordinary arguments makes its view in one step and builds no `ArrayBuffer` object until a program asks for `buffer`. `decoder.decode(bytes.subarray(a, b))` decodes the range without making the view, and input of up to 128 bytes is decoded without pinning its owner. Decoding a short range of a byte array takes about a fifth of the time it took.
