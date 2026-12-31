@@ -489,12 +489,52 @@ fn the_stress_schedule_leaves_the_young_collections_of_a_full_alone() {
         }
         let cycles = cmark::stats().0;
         cmark::test_stress_full_now(true);
+        // Not `gc()`, which drops an open cycle.
         let _ = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
-            GcTriggerKind::Manual,
+            GcTriggerKind::IdleReclaim,
         ));
         cmark::test_stress_full_now(false);
         assert_eq!(cmark::stats().0, cycles + 1);
         assert!(cmark::phase() == cmark::Phase::Idle);
         swept();
     }
+}
+
+/// R-GC-NOW: `gc()` frees what the program let go before the call, wherever an open cycle
+/// is. Any other full ends the cycle, whose snapshot still names the object.
+#[test]
+fn an_explicit_gc_judges_what_is_reachable_at_the_call() {
+    let left = |kind, open: fn()| {
+        let _fixture = fixture();
+        cmark::configure(true, 0, 0);
+        cmark::end_by_row_in_tests();
+        let target = old_bits();
+        js_shadow_slot_set(A, target);
+        open();
+        js_shadow_slot_set(A, UNDEFINED);
+        let _ = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(kind));
+        assert!(cmark::phase() == cmark::Phase::Idle);
+        swept();
+        assert!(alive(js_shadow_slot_get(KEEP)));
+        alive(target)
+    };
+    let asked: fn() = || assert!(cmark::request_start());
+    let marking: fn() = || start(0);
+    let done: fn() = || {
+        start(0);
+        cmark::run_to_end(0);
+        assert!(cmark::phase() == cmark::Phase::Done);
+    };
+    for (name, open) in [
+        ("none", (|| {}) as fn()),
+        ("asked", asked),
+        ("marking", marking),
+        ("done", done),
+    ] {
+        assert!(!left(GcTriggerKind::Manual, open), "{name}");
+    }
+    assert!(
+        left(GcTriggerKind::IdleReclaim, marking),
+        "the snapshot names it"
+    );
 }

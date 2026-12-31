@@ -1,0 +1,1 @@
+An explicit `gc()` that arrives while the collector is marking in steps now judges what is reachable at the call. Before, it finished the open marking, and an object the program had let go since that marking began stayed until the next collection.
