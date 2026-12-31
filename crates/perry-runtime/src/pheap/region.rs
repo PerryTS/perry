@@ -254,7 +254,7 @@ impl Region {
     /// over stays with the heap.
     #[inline]
     fn claimable(self) -> bool {
-        self.returned().load(Relaxed) < HANDED || self.take_back()
+        self.returned().load(Acquire) < HANDED || self.take_back()
     }
     #[cold]
     fn take_back(self) -> bool {
@@ -274,6 +274,12 @@ impl Region {
             unsafe { super::os::discard(a, len) };
             state.store(RETURNED, Release);
         }
+    }
+    /// Hold the region in the middle of [`give_pages`](Self::give_pages), or end it.
+    #[cfg(test)]
+    pub fn test_leaving(self, on: bool) {
+        self.returned()
+            .store(if on { LEAVING } else { RETURNED }, Release);
     }
     /// A page of this region was claimed: it no longer counts as returned.
     #[inline]
@@ -372,6 +378,13 @@ impl Heap {
         self.freed_from = self.freed_from.min(Region::of(a).0);
     }
 
+    /// A search moved its bounds past `r`, whose free pages are on their way to the
+    /// system: they count as freed since, and the next search asks `r` again.
+    #[cold]
+    fn passed_over(&mut self, r: Region) {
+        self.pages_freed(r.page_addr(1));
+    }
+
     /// No run of `n` free pages starts below this address: the bound of `n`
     /// itself, or the one of the pages freed since the last search.
     pub fn run_bound(&self, n: usize) -> usize {
@@ -411,10 +424,12 @@ impl Heap {
     pub fn take_free_page(&mut self) -> Option<usize> {
         let hint = self.pool_hint;
         let mut i = self.regions.partition_point(|s| s.base + REGION <= hint);
+        let mut passed = None;
         while i < self.regions.len() {
             let s = self.regions[i];
             let r = Region(s.base);
-            if s.n == 1 && r.free() > 0 && r.claimable() {
+            let has_free = s.n == 1 && r.free() > 0;
+            if has_free && r.claimable() {
                 let from = if hint > s.base {
                     Region::page_index(hint)
                 } else {
@@ -430,13 +445,21 @@ impl Heap {
                     }
                     let a = r.page_addr(p);
                     self.pool_hint = a + PAGE;
+                    if let Some(r) = passed {
+                        self.passed_over(r);
+                    }
                     self.pool_taken += 1;
                     return Some(a);
                 }
+            } else if has_free {
+                passed = passed.or(Some(r));
             }
             i += 1;
         }
         self.pool_hint = usize::MAX;
+        if let Some(r) = passed {
+            self.passed_over(r);
+        }
         None
     }
 
@@ -565,10 +588,15 @@ impl Heap {
         }
         self.pool_taken += n;
         let start = self.run_search_start(n);
+        let mut passed = None;
         for i in self.regions.partition_point(|s| s.base + REGION <= start)..self.regions.len() {
             let s = self.regions[i];
             let r = Region(s.base);
-            if s.n != 1 || r.free() < n || !r.claimable() {
+            if s.n != 1 || r.free() < n {
+                continue;
+            }
+            if !r.claimable() {
+                passed = passed.or(Some(r));
                 continue;
             }
             let from = if start > r.0 {
@@ -582,6 +610,9 @@ impl Heap {
                     r.set_free(p, n, true);
                 }
                 self.run_taken(run, n);
+                if let Some(r) = passed {
+                    self.passed_over(r);
+                }
                 return run;
             }
         }
@@ -590,6 +621,9 @@ impl Heap {
         self.run_search_start(n);
         let run = Self::claim_run(r, 1, n);
         self.run_taken(run, n);
+        if let Some(r) = passed {
+            self.passed_over(r);
+        }
         run
     }
 
