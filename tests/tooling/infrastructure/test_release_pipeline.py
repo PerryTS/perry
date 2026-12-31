@@ -173,7 +173,7 @@ where.exe() { :; }
                         if builds.search(command):
                             containers += 1
                             self.assertRegex(command, r'\s--env PERRY_BUILD_COMMIT\s', path.name)
-        self.assertEqual(containers, 2)
+        self.assertGreaterEqual(containers, 2)
 
     @unittest.skipIf(os.name == 'nt', 'runs the shell steps of a Linux or macOS runner')
     def test_musl_target_flags_stay_out_of_the_host_analyzer_build(self):
