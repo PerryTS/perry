@@ -26,7 +26,11 @@ pub(super) fn writes_era(kind: Option<TemporalKind>, obj: &DtfSlots) -> bool {
     obj.text(KEY_ERA).is_some() && letters_of(kind).is_some_and(|all| all.contains('G'))
 }
 
-fn find(obj: &DtfSlots, kind: Option<TemporalKind>, added: &'static str) -> Option<Rc<Plan>> {
+fn find(
+    obj: &DtfSlots,
+    kind: Option<TemporalKind>,
+    added: Option<&'static str>,
+) -> Option<Rc<Plan>> {
     // A Temporal value without a field of its own writes all that it has. An
     // era is such a field, also beside the fields a format has by default.
     let own_era = writes_era(kind, obj);
@@ -95,7 +99,7 @@ pub(super) fn of(obj: &DtfSlots, kind: Option<TemporalKind>) -> Option<Rc<Plan>>
     match kept {
         Some((_, plan)) => plan,
         None => {
-            let plan = find(obj, kind, "");
+            let plan = find(obj, kind, None);
             obj.plans.borrow_mut().push((kind, plan.clone()));
             plan
         }
@@ -119,7 +123,7 @@ pub(super) fn parts_with(
     kind: Option<TemporalKind>,
     added: &'static str,
 ) -> Option<Vec<(&'static str, String)>> {
-    write(&*find(obj, kind, added)?, obj, ms, kind)
+    write(&*find(obj, kind, Some(added))?, obj, ms, kind)
 }
 
 fn write(

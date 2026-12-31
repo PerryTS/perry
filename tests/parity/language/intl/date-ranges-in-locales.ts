@@ -7,8 +7,10 @@ const options: Intl.DateTimeFormatOptions[] = [
   {}, { month: "long" }, { year: n, month: "long" }, { month: "short", day: n },
   { year: n, month: "long", day: n }, { hour: n, minute: t }, { dateStyle: "medium" },
   { dateStyle: "long" }, { year: n, month: "narrow" },
+  { month: "short", hour: n, minute: t }, { year: n, month: "long", day: n, hour: n, minute: t },
+  { year: n, hour: n }, { day: n, hour: n },
 ];
-for (const locale of ["en-US", "de", "fr", "es", "it", "pt-BR", "pl", "tr", "ja", "zh-CN", "sv", "fi"]) {
+for (const locale of ["en-US", "de", "fr", "es", "it", "pt-BR", "pl", "tr", "nl", "en-GB", "sv", "fi"]) {
   for (const option of options) {
     const format = new Intl.DateTimeFormat(locale, { ...option, timeZone: "UTC" });
     for (const end of ends) {

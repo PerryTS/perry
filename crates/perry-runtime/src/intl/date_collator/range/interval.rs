@@ -144,20 +144,28 @@ pub(super) fn range_parts(
     // Without an interval pattern the time takes the pattern of a range.
     let ranged = |px: &[Part], py: &[Part], one_day: bool| {
         let both = has_time.then(|| Some((endpoint(x, px, one_day)?, endpoint(y, py, one_day)?)));
-        both.flatten().unwrap_or_else(|| (px.to_vec(), py.to_vec()))
+        both.flatten().unwrap_or_else(|| {
+            let again =
+                |ms| plan::parts_with(obj, ms, temporal_kind, "").filter(|_| has_date && !one_day);
+            again(x)
+                .zip(again(y))
+                .unwrap_or_else(|| (px.to_vec(), py.to_vec()))
+        })
     };
     if has_time && date_differs {
-        // ICU writes the larger fields that differ, down to the day.
-        let added = if !has_date || lx.0 != ly.0 {
-            "yMd"
+        // ICU writes the largest field that differs, down to the day, when the
+        // format has no such field.
+        let (largest, added) = if lx.0 != ly.0 {
+            ('y', "yMd")
         } else if lx.1 != ly.1 {
-            "Md"
+            ('M', "Md")
         } else {
-            "d"
+            ('d', "d")
         };
-        let lacks = added
-            .chars()
-            .any(|c| !skeleton.iter().any(|(d, _)| *d == c));
+        let added = if has_date { added } else { "yMd" };
+        // ICU does not take a month that stands alone for one.
+        let month_alone = plan::of(obj, temporal_kind).is_some_and(|plan| plan.month_alone);
+        let lacks = !has(&largest.to_string()) || (largest == 'M' && month_alone);
         let whole = |ms| plan::parts_with(obj, ms, temporal_kind, added);
         if lacks && let (Some(a), Some(b)) = (whole(x), whole(y)) {
             return fallback(&a, &b);
@@ -477,7 +485,8 @@ fn split_date_time(px: &[Part], py: &[Part], glues: [&str; 2]) -> Option<(Vec<Pa
     }
     let own = middles
         .iter()
-        .find_map(|middle| joiner.strip_suffix(middle));
+        .filter_map(|middle| joiner.strip_suffix(middle))
+        .min_by_key(|own| own.len());
     let mut date = px[..=last_date].to_vec();
     if let Some(own) = own.filter(|own| !own.is_empty()) {
         date.push(("literal", own.to_string()));

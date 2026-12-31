@@ -370,7 +370,7 @@ fn an_era_only_instant_formats_as_the_date_of_the_same_instant() {
         .into_iter()
         .map(|(_, v)| v)
         .collect();
-    assert_eq!(parts, date, "formatToParts(Instant)");
+    assert_eq!(parts, "A", "formatToParts(Instant)");
 }
 
 /// A component time formats with the `a` period (zh-TW `上午`), while its

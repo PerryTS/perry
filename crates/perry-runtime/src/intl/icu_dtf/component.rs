@@ -27,8 +27,8 @@ pub(crate) struct Fields<'a> {
     /// The letters of the fields that a Temporal value has: V8 asks for its
     /// pattern by the ones that the pattern of the format has of them.
     pub only: Option<&'static str>,
-    /// The date fields that an endpoint of a range writes besides.
-    pub added: &'static str,
+    /// For an endpoint of a range: the date fields that it writes besides.
+    pub added: Option<&'static str>,
     /// See `Skeleton::own_hour`.
     pub own_hour: bool,
 }
@@ -57,6 +57,7 @@ pub(crate) struct Plan {
     to_24: bool,
     /// A month or a weekday has the name it has alone (`LLLL`, `cccc`).
     pub alone: bool,
+    pub month_alone: bool,
 }
 
 impl Fields<'_> {
@@ -100,13 +101,14 @@ impl Fields<'_> {
 
     fn pattern(&self, locale: &str, cycle: &str) -> Option<String> {
         let pattern = self.own_pattern(locale, cycle)?;
-        if self.added.is_empty() {
+        let Some(added) = self.added else {
             return Some(pattern);
-        }
+        };
         let hour = hour_letter(cycle);
         let mut letters = letters_of(&pattern, hour);
-        for added in self.added.chars() {
-            if !letters.iter().any(|(letter, _)| *letter == added) {
+        for added in added.chars() {
+            let has = |letter| letters.iter().any(|(own, _)| *own == letter);
+            if !has(added) && !(added == 'M' && has('L')) {
                 letters.push((added, 1));
             }
         }
@@ -201,7 +203,7 @@ fn on_clock(pattern: &str, hour: char) -> String {
 /// `None` when the locale formats in another calendar than the Gregorian one.
 pub(crate) fn plan(locale: &str, fields: &Fields, cycle: &'static str) -> Option<Rc<Plan>> {
     let key = format!(
-        "{locale} {cycle} {:?} {:?} {:?} {:?} {} {}",
+        "{locale} {cycle} {:?} {:?} {:?} {:?} {:?} {}",
         fields.letters('H'),
         fields.date_style,
         fields.time_style,
@@ -268,6 +270,7 @@ impl Plan {
             zone,
             to_24,
             alone: has('L') || has('c'),
+            month_alone: has('L'),
         })
     }
 
