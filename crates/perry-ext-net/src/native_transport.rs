@@ -540,6 +540,14 @@ pub fn has_ref(owner: f64) -> bool {
 pub fn destroy(owner: f64) {
     socket::destroy(owner, p::undefined());
 }
+/// Drop what the peer sent, before a close whose last bytes it has to get.
+pub fn discard_unread(owner: f64) {
+    unsafe {
+        if let Ok(window) = transport_window(owner) {
+            tl::link_discard_unread(&mut (*window.payload).core, window.link);
+        }
+    }
+}
 /// `socket.destroy(error)`.
 pub fn destroy_with(owner: f64, error: f64) {
     socket::destroy(owner, error);

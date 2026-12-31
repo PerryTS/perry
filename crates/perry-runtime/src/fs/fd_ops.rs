@@ -712,7 +712,7 @@ pub(crate) fn readv_result(
 ) -> std::io::Result<f64> {
     // libuv refuses a vector of no buffers.
     if is_empty_vector(buffers_value) {
-        return Err(std::io::Error::from_raw_os_error(libc::EINVAL));
+        return Err(einval_os_error());
     }
     let position = write_position(position_value);
     let buffers = array_ptr_from_value(buffers_value);

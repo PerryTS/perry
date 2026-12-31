@@ -149,6 +149,7 @@ pub const RUNTIME_ENTRIES: &[(&str, RuntimeReach)] = &[
     ("js_perry_net_link_deadline_arm", Program),
     ("js_perry_net_link_deadline_cancel", Program),
     ("js_perry_net_link_deadline_park", Program),
+    ("js_perry_net_link_discard_unread", Program),
     ("js_perry_net_link_dispatch_plaintext", Program),
     ("js_perry_net_link_handle_matches", Program),
     ("js_perry_net_link_handle_parts", Program),
