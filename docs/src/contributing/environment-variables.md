@@ -635,7 +635,7 @@ row: the test that reads one says what it does.
 | `PERRY_STACKMAP_WALKER` | `fast`, `unwind`, `verify` (`fast`) | Selects how the collector goes through the stack, or compares both ways. |
 | `PERRY_GC_INTERP_SAFEPOINTS` | `1` | Lets the collector run inside interpreted code. |
 | `PERRY_GC_BLOCK_PERSIST_ALWAYS` | `1` | Runs a step in every collection that is normally skipped. |
-| `PERRY_GC_BUDGETED_OLD_RECLAIM` | `1` | Runs every full collection in small steps while the program goes on. |
+| `PERRY_GC_BUDGETED_OLD_RECLAIM` | `1` | Has no effect in a normal build. In a build with the collector's instruments it holds full collections back. |
 | `PERRY_GC_MAJOR_PACING_FLOOR_MB` | megabytes | Sets the heap size below which no full collection starts. |
 | `PERRY_GC_MAJOR_PACING_GROWTH` | number (2) | Sets how much the heap grows before the next full collection. |
 | `PERRY_GC_SCAVENGE_NURSERY_MB` | megabytes | Sets the size of the area for new objects. |

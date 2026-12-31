@@ -31,6 +31,27 @@ use std::sync::atomic::Ordering::Relaxed;
 
 pub type Hook<'a> = &'a mut dyn FnMut(*mut u8);
 
+/// What a sweep does with a dead cell that owes a finalize hook. A birth sweeps with
+/// [`NoHooks`]: its copy of the sweep makes no indirect call, so an allocation stays an
+/// allocation for the GC effects table (`scripts/gc_call_effects`).
+trait Hooks {
+    const RUN: bool;
+    fn dead(&mut self, cell: *mut u8);
+}
+struct NoHooks;
+impl Hooks for NoHooks {
+    const RUN: bool = false;
+    #[inline(always)]
+    fn dead(&mut self, _cell: *mut u8) {}
+}
+impl Hooks for &mut (dyn FnMut(*mut u8) + '_) {
+    const RUN: bool = true;
+    #[inline(always)]
+    fn dead(&mut self, cell: *mut u8) {
+        self(cell);
+    }
+}
+
 impl Heap {
     /// Pages of the last cycle are still unswept.
     #[inline(always)]
@@ -48,15 +69,15 @@ impl Heap {
 /// Every old cell of the page that the marker's row does not name is free. A
 /// young cell keeps its rows, and the page stays a page of the window that is
 /// open. `hook` runs for a dead cell first, if the page's kinds have one.
-fn small(h: &mut Heap, r: Region, p: usize, hook: Option<Hook<'_>>) {
+fn small<H: Hooks>(h: &mut Heap, r: Region, p: usize, hooks: &mut H) {
     let pg = Page(r.page_addr(p));
     r.clear(UNSWEPT, p);
-    if let Some(hook) = hook {
+    if H::RUN {
         for i in 0..pg.nslots() {
             let c = pg.slot_addr(i) as *mut u64;
             let live = pg.live_at_end(i >> 6) & (1u64 << (i & 63)) != 0;
             if !live && unsafe { *c } != 0 {
-                hook(c as *mut u8);
+                hooks.dead(c as *mut u8);
                 unsafe { *c = 0 };
             }
         }
@@ -113,7 +134,7 @@ fn run_swept(run: usize) {
 
 /// A large run: false when it is dead and owes a hook that cannot run here.
 #[inline(always)]
-fn large(h: &mut Heap, run: usize, hook: Option<Hook<'_>>) -> bool {
+fn large<H: Hooks>(h: &mut Heap, run: usize, hooks: &mut H) -> bool {
     let sp = run_state(run);
     let s = unsafe { *sp };
     let kill_young = s & L_MARK == 0 && h.cm.sab & super::cmark::SAB_NOYOUNGLARGE != 0;
@@ -126,8 +147,10 @@ fn large(h: &mut Heap, run: usize, hook: Option<Hook<'_>>) -> bool {
     }
     let c = (run + LARGE_HDR) as *mut u64;
     if s & L_FINALIZE != 0 && unsafe { *c } != 0 {
-        let Some(hook) = hook else { return false };
-        hook(c as *mut u8);
+        if !H::RUN {
+            return false;
+        }
+        hooks.dead(c as *mut u8);
         unsafe { *c = 0 };
     }
     let (r, p) = (Region::of(run), Region::page_index(run));
@@ -183,9 +206,9 @@ pub fn dead_in_unswept(header: usize) -> bool {
 
 /// [`pages_of`]. The end of the sweep is an event of the trigger: from here on a cycle
 /// may start, and an answer "nothing is due" was given without that question.
-fn pages(h: &mut Heap, n: usize, until: usize, hook: Option<Hook<'_>>) {
+fn pages<H: Hooks>(h: &mut Heap, n: usize, until: usize, mut hooks: H) {
     let before = h.sweeping();
-    pages_of(h, n, until, hook);
+    pages_of(h, n, until, &mut hooks);
     if before && !h.sweeping() {
         crate::gc::trigger_watermark::old_room_spent(crate::gc::trigger_watermark::EV_SWEPT);
     }
@@ -193,15 +216,14 @@ fn pages(h: &mut Heap, n: usize, until: usize, hook: Option<Hook<'_>>) {
 
 /// Sweep up to `n` pages or runs, and no more once [`Heap::sweep_given`] is
 /// `until`; a region that is done is released if it is empty, at most one per page
-/// swept. `hook`: finalize hooks may run here.
+/// swept. `H::RUN`: finalize hooks may run here.
 #[inline(always)]
-fn pages_of(h: &mut Heap, mut n: usize, until: usize, mut hook: Option<Hook<'_>>) {
-    let hooks = hook.is_some();
+fn pages_of<H: Hooks>(h: &mut Heap, mut n: usize, until: usize, hooks: &mut H) {
     if n == 0 || !names(h, n) {
         return;
     }
     'regions: while n != 0 && h.sweep_given < until {
-        let list = if hooks {
+        let list = if H::RUN {
             &h.sweep_hooks
         } else {
             &h.sweep_plain
@@ -215,7 +237,7 @@ fn pages_of(h: &mut Heap, mut n: usize, until: usize, mut hook: Option<Hook<'_>>
             loop {
                 // Read again for each page: the sweep of one clears its bits.
                 let owed = unsafe { *r.word(FINALIZE, w) };
-                let left = unsafe { *row } & if hooks { owed } else { !owed };
+                let left = unsafe { *row } & if H::RUN { owed } else { !owed };
                 if left == 0 {
                     break;
                 }
@@ -229,15 +251,14 @@ fn pages_of(h: &mut Heap, mut n: usize, until: usize, mut hook: Option<Hook<'_>>
                     return;
                 }
                 n -= 1;
-                let hook = hook.as_mut().map(|f| &mut **f as Hook<'_>);
                 if kind == K_SMALL {
-                    small(h, r, p, hook);
+                    small(h, r, p, hooks);
                     continue;
                 }
                 let run = r.page_addr(p);
                 // A run of a whole region or more is a mapping of its own.
                 let shared = run_pages(run) < PAGES;
-                if !large(h, run, hook) {
+                if !large(h, run, hooks) {
                     r.set(FINALIZE, p);
                 }
                 if !shared {
@@ -250,7 +271,7 @@ fn pages_of(h: &mut Heap, mut n: usize, until: usize, mut hook: Option<Hook<'_>>
             return;
         }
         n -= 1;
-        if hooks {
+        if H::RUN {
             h.sweep_hooks.pop();
             if mapped {
                 h.release_region(base);
@@ -275,7 +296,7 @@ pub(super) fn on_birth(h: &mut Heap, n: usize) {
 }
 #[inline(never)]
 fn sweep_for_birth(h: &mut Heap, n: usize) {
-    pages(h, n * h.sweep_rate, usize::MAX, None);
+    pages(h, n * h.sweep_rate, usize::MAX, NoHooks);
 }
 
 /// The end of a young collection: as many pages with hooks as it passed.
@@ -283,7 +304,7 @@ pub fn after_young(hook: Hook<'_>) {
     let h = heap();
     if h.sweeping() {
         let n = h.outcome.pages_passed;
-        pages(h, n, usize::MAX, Some(&mut *hook));
+        pages(h, n, usize::MAX, &mut *hook);
         pay(hook);
     }
 }
@@ -326,8 +347,8 @@ pub fn pay(hook: Hook<'_>) {
     while steps != 0 && h.sweeping() && h.sweep_given < h.sweep_owed {
         let (n, owed) = (steps.min(64), h.sweep_owed);
         steps -= n;
-        pages(h, n, owed, Some(&mut *hook));
-        pages(h, n, owed, None);
+        pages(h, n, owed, &mut *hook);
+        pages(h, n, owed, NoHooks);
     }
     h.sweep_owed = 0;
 }
@@ -344,16 +365,16 @@ const ROW: usize = 64 * PAGE;
 /// A parked program sweeps: one page of either list.
 pub fn park_page(hook: Hook<'_>) {
     let h = heap();
-    pages(h, 1, usize::MAX, None);
-    pages(h, 1, usize::MAX, Some(hook));
+    pages(h, 1, usize::MAX, NoHooks);
+    pages(h, 1, usize::MAX, hook);
 }
 
 /// Sweep everything that is left.
 pub fn finish(hook: Hook<'_>) {
     let h = heap();
     assert!(h.mode == Mode::Idle, "pheap: sweep inside a collection");
-    pages(h, usize::MAX, usize::MAX, None);
-    pages(h, usize::MAX, usize::MAX, Some(hook));
+    pages(h, usize::MAX, usize::MAX, NoHooks);
+    pages(h, usize::MAX, usize::MAX, hook);
 }
 #[inline]
 pub fn pending() -> bool {
@@ -439,7 +460,7 @@ pub fn finish_end() {
 /// place, and a page aged before it was swept would free what was promoted:
 /// `fmark` does not name it. So the unswept pages that hold young cells are
 /// swept first; the young large runs only leave the list.
-pub fn before_young(hook: Hook<'_>) {
+pub fn before_young(mut hook: Hook<'_>) {
     let h = heap();
     if !h.sweeping() {
         return;
@@ -451,7 +472,7 @@ pub fn before_young(hook: Hook<'_>) {
     names(h, usize::MAX);
     // A mixed page never has an open run: the end closed them all.
     for run in h.young_large.clone() {
-        large(h, run, None);
+        large(h, run, &mut NoHooks);
     }
     for i in 0..h.regions.len() {
         let s = h.regions[i];
@@ -466,7 +487,7 @@ pub fn before_young(hook: Hook<'_>) {
                 let p = w * 64 + left.trailing_zeros() as usize;
                 left &= left - 1;
                 if r.kind(p) == K_SMALL {
-                    small(h, r, p, Some(&mut *hook));
+                    small(h, r, p, &mut hook);
                 }
             }
         }
