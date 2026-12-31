@@ -450,7 +450,10 @@ pub extern "C" fn js_vm_module_link(module_value: f64, linker: f64) -> f64 {
 
     with_hmut(&module, |module| set_status(module, STATUS_LINKING));
     let requests = with_hmut(&module, read_requests);
-    let mut linked = crate::array::js_array_alloc(requests.len() as u32);
+    // The linker is code of the program, and can collect.
+    let linked = scope.root_nanbox_f64(array_value(crate::array::js_array_alloc(
+        requests.len() as u32
+    )));
     for specifier in &requests {
         let args = [
             string_value(specifier),
@@ -465,10 +468,12 @@ pub extern "C" fn js_vm_module_link(module_value: f64, linker: f64) -> f64 {
                 args.len(),
             )
         };
-        linked = crate::array::js_array_push_f64(linked, dep);
+        let array = crate::value::js_nanbox_get_pointer(linked.get_nanbox_f64());
+        let array = crate::array::js_array_push_f64(array as *mut _, dep);
+        linked.set_nanbox_f64(array_value(array));
     }
     with_hmut(&module, |module| {
-        set_field(module, FIELD_LINKED_MODULES, array_value(linked))
+        set_field(module, FIELD_LINKED_MODULES, linked.get_nanbox_f64())
     });
     with_hmut(&module, |module| set_status(module, STATUS_LINKED));
     undefined_value()
@@ -478,15 +483,20 @@ pub extern "C" fn js_vm_module_evaluate(module_value: f64, _options: f64) -> f64
     let Some(module) = object_ptr_from_value(module_value) else {
         return undefined_value();
     };
-    let result = match module_kind(module).as_str() {
-        KIND_SOURCE => evaluate_source_module(module),
-        KIND_SYNTHETIC => evaluate_synthetic_module(module),
+    // The module's own code runs, and can collect.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let module = scope.root_raw_mut_ptr(module);
+    let kind = with_hmut(&module, module_kind);
+    let result = scope.root_nanbox_f64(match kind.as_str() {
+        KIND_SOURCE => with_hmut(&module, evaluate_source_module),
+        KIND_SYNTHETIC => with_hmut(&module, evaluate_synthetic_module),
         _ => undefined_value(),
-    };
-    let promise = if module_status(module) == STATUS_ERRORED {
-        crate::promise::js_promise_rejected(result)
+    });
+    let status = with_hmut(&module, module_status);
+    let promise = if status == STATUS_ERRORED {
+        crate::promise::js_promise_rejected(result.get_nanbox_f64())
     } else {
-        crate::promise::js_promise_resolved(result)
+        crate::promise::js_promise_resolved(result.get_nanbox_f64())
     };
     crate::value::js_nanbox_pointer(promise as i64)
 }
