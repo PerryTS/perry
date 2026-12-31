@@ -1,0 +1,1 @@
+Closure symbols are named by the callable a closure stands in and its own name there, no longer by a number that counts through the module. A new closure leaves the IR of the other functions alone, so an incremental debug build recompiles fewer units.
