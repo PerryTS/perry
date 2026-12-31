@@ -1483,7 +1483,13 @@ unsafe fn format_object_as_json(
         match class_name_ref {
             Some(name) => Some(name.to_string()),
             None if boxed_base.is_none() && is_null_proto => {
-                Some("[Object: null prototype]".to_string())
+                let object = crate::value::js_nanbox_pointer(obj_ptr as i64);
+                let kind = if crate::object::is_es_module_namespace(object) {
+                    "Module"
+                } else {
+                    "Object"
+                };
+                Some(format!("[{kind}: null prototype]"))
             }
             None => None,
         }
@@ -1931,6 +1937,19 @@ fn format_accessor_property(
     receiver: f64,
     depth: usize,
 ) -> String {
+    if crate::object::is_es_module_namespace(receiver) {
+        // The accessor of an export is internal: the program sees a value.
+        let value = crate::exception::catch_js_throw(|| {
+            let _own_settings = InspectSettingsGuard::for_program_code();
+            f64::from_bits(
+                unsafe { crate::object::invoke_accessor_getter(acc.get, receiver) }.bits(),
+            )
+        });
+        return value.map_or_else(
+            |_| special("<uninitialized>"),
+            |value| format_jsvalue_for_json(value, depth + 1),
+        );
+    }
     let has_getter = acc.get != 0;
     let has_setter = acc.set != 0;
     let label = match (has_getter, has_setter) {
