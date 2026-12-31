@@ -120,3 +120,70 @@ fn a_record_s_keys_fit_their_sets() {
         );
     }
 }
+
+fn shape_entries() -> usize {
+    PARSE_SHAPE_CACHE.with(|cache| cache.borrow().len())
+}
+
+#[test]
+fn long_keys_enter_neither_parse_cache_and_short_ones_after_them_do() {
+    crate::gc::gc_suppress();
+    reset();
+    PARSE_SHAPE_CACHE.with(|cache| cache.borrow_mut().clear());
+    let limit = crate::object::CACHED_KEY_MAX_BYTES as usize;
+    let long = vec![b'n'; limit + 1];
+    let first = cached_parse_key_ptr(&long);
+    let second = cached_parse_key_ptr(&long);
+    assert_ne!(first, second, "nothing keeps a long key");
+    unsafe {
+        assert_eq!(key_bytes_of(first), long);
+        assert_eq!(key_bytes_of(second), long);
+    }
+    assert!(PARSE_KEY_CACHE.with(|c| c.borrow().is_empty()));
+    assert!(test_parse_key_ring_snapshot().is_empty());
+    for (key, bytes) in [(&long[..limit], limit), (&b"short"[..], 5)] {
+        let ptr = cached_parse_key_ptr(key);
+        assert_eq!(cached_parse_key_ptr(key), ptr, "a key of {bytes} bytes");
+        unsafe { assert_eq!(key_bytes_of(ptr), key) };
+        unsafe { parse_shape_keys_array(&[ptr]) };
+    }
+    assert_eq!(PARSE_KEY_CACHE.with(|c| c.borrow().len()), 2);
+    assert_eq!(shape_entries(), 2);
+    let short = cached_parse_key_ptr(b"short");
+    unsafe { parse_shape_keys_array(&[short, first]) };
+    assert_eq!(shape_entries(), 2, "one long key keeps a shape out");
+    let mut packed = long.clone();
+    packed.extend_from_slice(b"\0typed\0");
+    let permanent = crate::arena::longlived_in_use_bytes();
+    let hint =
+        unsafe { parse_api::build_shape_hint(packed.as_ptr(), packed.len() as u32, 2) }.unwrap();
+    unsafe { assert_eq!(key_bytes_of(hint.expected_keys[0]), long) };
+    assert_eq!(hint.expected_keys[1], cached_parse_key_ptr(b"typed"));
+    assert!(PARSE_KEY_CACHE.with(|c| !c.borrow().contains_key(&long[..])));
+    let kept = crate::arena::longlived_in_use_bytes() - permanent;
+    assert!(kept < limit, "a typed parse keeps {kept} permanent bytes");
+    PARSE_SHAPE_CACHE.with(|cache| cache.borrow_mut().clear());
+    reset();
+    crate::gc::gc_unsuppress();
+}
+
+/// The parser finds a repeated key by its address, which a long key has anew
+/// each time. Beyond eight fields the keys are in a vector instead.
+#[test]
+fn a_repeated_long_key_replaces_its_value() {
+    let long = "n".repeat(crate::object::CACHED_KEY_MAX_BYTES as usize + 1);
+    for between in [1usize, 12] {
+        let short: Vec<String> = (0..between).map(|i| format!("\"s{i}\":{i}")).collect();
+        let short = short.join(",");
+        let source = format!("{{\"{long}\":1,{short},\"{long}\":2}}");
+        let expected = format!("{{\"{long}\":2,{short}}}");
+        crate::gc::gc_suppress();
+        unsafe {
+            let text = js_string_from_bytes(source.as_ptr(), source.len() as u32);
+            let value = js_json_parse_result(text).unwrap();
+            let output = js_json_stringify(f64::from_bits(value.bits()), 0);
+            assert_eq!(key_bytes_of(output), expected.as_bytes());
+        }
+        crate::gc::gc_unsuppress();
+    }
+}

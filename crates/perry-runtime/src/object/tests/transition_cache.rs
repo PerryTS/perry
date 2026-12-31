@@ -41,6 +41,45 @@ fn transition_cache_lookup_rejects_mutated_edge_target() {
     });
 }
 
+/// An entry keeps its key alive, so a key's length is bounded like the
+/// number of entries.
+#[test]
+fn transition_cache_takes_no_edge_with_a_large_key() {
+    const PREDECESSOR: LayoutWord = LayoutWord(103);
+    const TARGET: LayoutWord = LayoutWord(203);
+    for (bytes, cached) in [
+        (CACHED_KEY_MAX_BYTES, true),
+        (CACHED_KEY_MAX_BYTES + 1, false),
+    ] {
+        let key = crate::string::js_string_from_str(&"n".repeat(bytes as usize));
+        let keys = crate::array::js_array_alloc(4);
+        let keys = crate::array::js_array_push(keys, JSValue::string_ptr(key));
+        let before = test_transition_cache_occupancy();
+        transition_cache_insert(std::ptr::null(), PREDECESSOR, key, keys as usize, 0, TARGET);
+        assert_eq!(
+            transition_cache_lookup(PREDECESSOR, key).is_some(),
+            cached,
+            "a key of {bytes} bytes"
+        );
+        if !cached {
+            assert_eq!(test_transition_cache_occupancy(), before);
+            continue;
+        }
+        let slot = transition_cache_way(PREDECESSOR.0, interned_key_id(key as usize), 0);
+        with_transition_cache(|t| unsafe {
+            // GC_STORE_AUDIT(ROOT): test cleanup writes non-pointer sentinels into scanned TRANSITION_CACHE_GLOBAL roots.
+            (*t)[slot] = TransitionEntry {
+                key_id: 0,
+                next_keys: 0,
+                prev_shape_id: LayoutWord(0),
+                target_shape_id: LayoutWord(0),
+                slot_idx: 0,
+                target_len: 0,
+            };
+        });
+    }
+}
+
 #[test]
 fn transition_cache_requires_exact_predecessor_shape_id() {
     let key = crate::string::js_string_from_bytes(b"shape-key".as_ptr(), 9);

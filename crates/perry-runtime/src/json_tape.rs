@@ -760,54 +760,22 @@ fn array_from_nanbox_handle(
     (handle.get_nanbox_u64() & crate::value::POINTER_MASK) as *mut crate::array::ArrayHeader
 }
 
-/// Decode the string literal starting at `offset` (the opening `"`)
-/// into an interned `*mut StringHeader`. Uses the existing
-/// `PARSE_KEY_CACHE` (longlived-arena interning) so that repeated
-/// records with the same field names share one allocation per key —
-/// without this, a 10k-record × 5-key parse materializes 50k fresh
-/// longlived strings and the tape path ends up ~3× slower than the
-/// direct parser which always went through the cache (`json.rs:448`
-/// keyed path in `DirectParser::parse_object`).
+/// Decode the property name whose literal starts at `offset` (the opening `"`)
+/// through the direct parser's key cache, so that records with the same field
+/// names share one string per name. The strings are ordinary ones, owned
+/// by the cache and by their objects. The lookup does not
+/// collect, so a slice of a lazy source stays valid; the caller roots the
+/// result or holds it under GC suppression.
 unsafe fn decode_key_to_interned_string(
     source: &TapeSource<'_, '_>,
     offset: usize,
 ) -> *mut crate::StringHeader {
-    let bytes_at_key = source.bytes_from_offset(offset);
-    let key_bytes: Vec<u8> = match parse_string_bytes_static(bytes_at_key) {
-        Some(ParsedStr::Borrowed(slice)) => {
-            let cached = crate::json::PARSE_KEY_CACHE.with(|c| c.borrow().get(slice).copied());
-            if let Some(p) = cached {
-                return p as *mut crate::StringHeader;
-            }
-            if source.is_lazy() {
-                let owned = slice.to_vec();
-                let p = crate::string::js_string_from_bytes_longlived(
-                    owned.as_ptr(),
-                    owned.len() as u32,
-                );
-                crate::json::cache_parse_key(owned, p);
-                return p;
-            }
-            let p =
-                crate::string::js_string_from_bytes_longlived(slice.as_ptr(), slice.len() as u32);
-            crate::json::cache_parse_key(slice.to_vec(), p);
-            return p;
-        }
-        Some(ParsedStr::Owned(v)) => v,
-        None => return std::ptr::null_mut(),
+    let key = match parse_string_bytes_static(source.bytes_from_offset(offset)) {
+        Some(ParsedStr::Borrowed(slice)) => crate::json::cached_parse_key_ptr(slice),
+        Some(ParsedStr::Owned(bytes)) => crate::json::cached_parse_key_ptr(&bytes),
+        None => std::ptr::null(),
     };
-    // Two-phase lookup: check cache with immutable borrow first, then
-    // allocate OUTSIDE the borrow (allocation may trigger GC →
-    // `scan_parse_roots` → borrow() on same RefCell).
-    let cached =
-        crate::json::PARSE_KEY_CACHE.with(|c| c.borrow().get(key_bytes.as_slice()).copied());
-    if let Some(p) = cached {
-        return p as *mut crate::StringHeader;
-    }
-    let p =
-        crate::string::js_string_from_bytes_longlived(key_bytes.as_ptr(), key_bytes.len() as u32);
-    crate::json::cache_parse_key(key_bytes, p);
-    p
+    key as *mut crate::StringHeader
 }
 
 unsafe fn materialize_string_value(source: &TapeSource<'_, '_>, offset: usize) -> JSValue {
