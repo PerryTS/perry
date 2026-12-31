@@ -477,6 +477,39 @@ pub extern "C" fn js_native_abi_check_bigint_i64(value: f64) -> i64 {
     }
 }
 
+/// `BigInt(value)` for a native `i64` parameter: an integral Number in range
+/// is its own answer, and everything else takes the two steps.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_native_abi_to_bigint_i64(value: f64) -> i64 {
+    match small_integer(value) {
+        Some(integer) => integer,
+        None => js_native_abi_check_bigint_i64(to_bigint(value)),
+    }
+}
+
+/// `BigInt(value)` for a native `u64` parameter.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_native_abi_to_bigint_u64(value: f64) -> u64 {
+    match small_integer(value) {
+        Some(integer) if integer >= 0 => integer as u64,
+        _ => js_native_abi_check_bigint_u64(to_bigint(value)),
+    }
+}
+
+/// The integer a Number is, up to 2^53 in magnitude. Every other kind of
+/// value is a NaN pattern, which is in no range.
+#[inline]
+fn small_integer(value: f64) -> Option<i64> {
+    const LIMIT: f64 = (1u64 << 53) as f64;
+    let integer = value as i64;
+    ((-LIMIT..=LIMIT).contains(&value) && integer as f64 == value).then_some(integer)
+}
+
+fn to_bigint(value: f64) -> f64 {
+    let bigint = crate::bigint::js_bigint_from_f64(value);
+    f64::from_bits(JSValue::bigint_ptr(bigint).bits())
+}
+
 /// Validate and lower a manifest `usize` parameter on 64-bit native targets.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_usize(value: f64) -> usize {

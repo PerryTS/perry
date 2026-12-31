@@ -134,6 +134,11 @@ pub(crate) fn lower_imported_call(
     namespace: Option<&Expr>,
     args: &[Expr],
 ) -> Result<String> {
+    if let Some(native) = native_function(ctx, callee, args)
+        && let Some(result) = super::extern_func::try_lower_extern_func_call(ctx, &native, args)?
+    {
+        return Ok(result);
+    }
     let mut receiver_group = crate::rooting::open_rooted_group(1);
     let receiver = match (callee.receiver, namespace) {
         (Some(used), Some(namespace)) => Some((used, receiver_group.lower(ctx, namespace, true)?)),
@@ -146,6 +151,18 @@ pub(crate) fn lower_imported_call(
     };
     receiver_group.release(ctx);
     Ok(result)
+}
+
+/// The function of a native file that `callee` only converts arguments for,
+/// when `args` are as many as it takes: the call converts them itself. Any
+/// other call goes through the callee, which fills up or drops.
+fn native_function(ctx: &FnCtx<'_>, callee: &ImportedCallee, args: &[Expr]) -> Option<Expr> {
+    if callee.is_var || callee.receiver.is_some() {
+        return None;
+    }
+    let symbol = ctx.ffi_aliases.get(&callee.symbol)?;
+    let (params, _) = ctx.ffi_signatures.get(symbol)?;
+    (params.len() == args.len()).then(|| namespace_local(symbol))
 }
 
 /// The bits a callee gets as `this`, read below every collection point.
