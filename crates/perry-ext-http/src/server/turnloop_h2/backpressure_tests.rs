@@ -39,6 +39,7 @@ fn connection(id: i64) -> H2Conn {
         preface_done: true,
         core_settings_acked: false,
         owed_settings_acks: 0,
+        opening: Vec::new(),
         goaway_opaque: Vec::new(),
         peer_settings: None,
         pending_controls: Vec::new(),
@@ -494,7 +495,8 @@ fn only_a_named_limit_of_streams_is_sent() {
             conn.settings.given = 1 << 3;
         }
         assert!(start_core(&mut conn));
-        assert_eq!(&conn.wire.concat()[9..], sent);
+        assert!(conn.wire.is_empty(), "nothing leaves before a flush");
+        assert_eq!(&conn.opening[9..], sent);
         let core = conn.core.unwrap();
         assert!(core.output().is_empty() && core.limits().streams <= most);
         assert_eq!(

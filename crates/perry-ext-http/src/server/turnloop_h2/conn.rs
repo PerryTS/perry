@@ -264,6 +264,8 @@ pub(crate) struct H2Conn {
     /// SETTINGS frames this module wrote out of band (`session.settings()`)
     /// whose acknowledgement has not arrived. See the module docs.
     pub(crate) owed_settings_acks: u32,
+    /// Our preface and first SETTINGS, which leave with the first flush.
+    pub(crate) opening: Vec<u8>,
     /// GOAWAY opaque data captured by the pre-scan, for the `'goaway'` event.
     /// `Event::Goaway` gained a `debug` field in turnloop-http alpha.7; this
     /// remains the source (see the module docs' pre-scan note).
@@ -462,7 +464,7 @@ pub(super) fn start_core(c: &mut H2Conn) -> bool {
             if http2::encode_frame(4, 0, 0, &settings, &mut head).is_err() {
                 return false;
             }
-            c.wire.push(head);
+            c.opening = head;
             c.core = Some(core);
             // Only a server reads a client preface; a client goes straight to
             // frames, so the pre-scan may start immediately.
@@ -645,6 +647,7 @@ pub(crate) fn connect_client(
         preface_done: false,
         core_settings_acked: false,
         owed_settings_acks: 0,
+        opening: Vec::new(),
         goaway_opaque: Vec::new(),
         peer_settings: None,
         pending_controls: Vec::new(),
@@ -1157,6 +1160,9 @@ fn stage(conn: &mut H2Conn) {
     let Some(core) = conn.core.as_mut() else {
         return;
     };
+    if !conn.opening.is_empty() {
+        conn.wire.push(std::mem::take(&mut conn.opening));
+    }
     let bytes = core.output().to_vec();
     if !bytes.is_empty() {
         let n = bytes.len();
@@ -1619,6 +1625,7 @@ mod prescan_tests {
             preface_done: true,
             core_settings_acked: core_acked,
             owed_settings_acks: owed,
+            opening: Vec::new(),
             goaway_opaque: Vec::new(),
             peer_settings: None,
             pending_controls: Vec::new(),

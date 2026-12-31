@@ -154,6 +154,7 @@ unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner
                 preface_done: false,
                 core_settings_acked: false,
                 owed_settings_acks: 0,
+                opening: Vec::new(),
                 goaway_opaque: Vec::new(),
                 peer_settings: None,
                 pending_controls: Vec::new(),
