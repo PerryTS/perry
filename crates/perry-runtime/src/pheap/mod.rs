@@ -242,6 +242,13 @@ struct Heap {
     /// path ([`stress_due`]); the runs opened since the last collection, and the collections
     /// finished when that count began.
     stress_every_alloc: bool,
+    /// `PHEAP_STRESS=everyentry`, a form of the one above: compiled code keeps its inline
+    /// births, and every runtime entry that may collect does ([`trigger_asked`],
+    /// [`reopen_runs`]). Then `stress_runs` counts those entries, not runs. The classes
+    /// that had a run open, a bit each, and the runs opened.
+    stress_every_entry: bool,
+    stress_classes: u32,
+    stress_opened: u64,
     stress_runs: u64,
     stress_runs_since: u64,
     zombies: Vec<usize>,
@@ -724,6 +731,9 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     poison: false,
     stress_every_slow: false,
     stress_every_alloc: false,
+    stress_every_entry: false,
+    stress_classes: 0,
+    stress_opened: 0,
     stress_runs: 0,
     stress_runs_since: 0,
     zombies: Vec::new(),
@@ -837,7 +847,10 @@ impl Heap {
             for word in stress_words() {
                 // An audit build runs `everyalloc` by its own schedule (`pheap::audit`).
                 let every_alloc = word == "everyalloc" && cfg!(not(feature = "pheap-audit"));
-                self.stress_every_alloc |= every_alloc;
+                let every_entry = word == "everyentry";
+                self.stress_every_alloc |= every_alloc || every_entry;
+                self.stress_every_entry |= every_entry;
+                self.trigger_owed |= every_entry;
                 self.stress_every_slow |= word == "everyslow";
             }
         }
@@ -856,7 +869,7 @@ pub const SWITCHES: bool = cfg!(any(
 ));
 
 /// Every `PHEAP_STRESS` word.
-const STRESS_WORDS: [&str; 2] = ["everyslow", "everyalloc"];
+const STRESS_WORDS: [&str; 3] = ["everyslow", "everyalloc", "everyentry"];
 
 /// The words `PHEAP_STRESS` names.
 fn stress_words() -> Vec<&'static str> {
@@ -879,6 +892,31 @@ fn stress_due(h: &Heap) -> bool {
     SWITCHES
         && h.stress_every_alloc
         && h.stress_runs >= 1 << ((h.youngs + h.fulls) / STRESS_STEP).min(40)
+}
+
+/// `everyentry`: how many cells the run holds that is opened now. Few, so that a birth of
+/// compiled code soon needs the runtime again, and more than one, so that it has inline births.
+/// Two or three by the Thue-Morse sequence, which has no period: no loop has the same birth of
+/// its body on the slow path each time round.
+fn stress_run_cells(h: &mut Heap) -> usize {
+    h.stress_opened += 1;
+    2 + (h.stress_opened.count_ones() & 1) as usize
+}
+
+/// `everyentry`, after a collection, which closes every run: the classes that had one get
+/// a new one. Otherwise the next birth of each class would be a runtime entry again, and a
+/// loop that gives birth to two classes in turn would have no inline birth at all.
+pub fn reopen_runs() {
+    let h = heap();
+    if !SWITCHES || !h.stress_every_entry || h.mode != Mode::Idle {
+        return;
+    }
+    let mut classes = h.stress_classes;
+    while classes != 0 {
+        let id = classes.trailing_zeros() as usize;
+        classes &= classes - 1;
+        alloc::open_if_closed(id);
+    }
 }
 
 /// The `everyalloc` schedule: a run of one cell was opened.
@@ -1467,7 +1505,14 @@ pub fn trigger_owed() -> bool {
 /// The trigger is being asked now.
 #[inline]
 pub fn trigger_asked() {
-    heap().trigger_owed = false;
+    let h = heap();
+    h.trigger_owed = false;
+    if SWITCHES && h.stress_every_entry {
+        // The next entry asks too, and no answer given before holds.
+        h.trigger_owed = true;
+        note_stress_run(h);
+        crate::gc::trigger_watermark::retire_trigger_watermark();
+    }
 }
 
 /// Run the structural checks after a collection when the verifier is on.
@@ -1532,7 +1577,8 @@ pub fn young_due() -> bool {
     if h.young_bytes > 0 && audit::due() {
         return true;
     }
-    h.young_bytes >= h.young_budget || (h.young_bytes > 0 && (h.stress_every_slow || stress_due(h)))
+    h.young_bytes >= h.young_budget
+        || (h.young_bytes > 0 && (h.stress_every_slow || h.stress_every_entry || stress_due(h)))
 }
 
 /// Tests: free runs inside used pages before whole free pages (true), after

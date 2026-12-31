@@ -44,6 +44,7 @@ All are off by default.
 | `PHEAP_VERIFY=1` | Checks the heap's invariants at every page refill and every collection; a failure aborts. |
 | `PHEAP_POISON=1` | Overwrites or protects freed cells and never reuses them, so a use after free fails at once. |
 | `PHEAP_STRESS=everyalloc` | A collection at every birth of a small object, one in 16 a full one. After 10,000 collections at every second birth, after 20,000 at every fourth, and so on. |
+| `PHEAP_STRESS=everyentry` | A collection at every runtime call that makes an object, on the same schedule, while compiled code goes on making small objects without a call. `everyalloc` takes that path away, so only this word tests an object that was made there. |
 | `PHEAP_STRESS=everyslow` | A young collection each time a thread takes a new run of cells. Births that follow each other in one size class pass without one. |
 | `PHEAP_EXIT_REPORT=1` | Checks once at thread exit and prints counts, including collections. |
 | `PHEAP_YOUNG=N` | Young window of N regions. |

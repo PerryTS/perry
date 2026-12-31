@@ -1635,11 +1635,84 @@ fn the_everyalloc_schedule_asks_at_every_birth() {
     thread_exit();
 }
 
+/// `PHEAP_STRESS=everyentry`: births that fit the open run, as compiled code makes them, ask
+/// nothing; every entry collects, at the latest at a class's fourth birth; the runs of all
+/// classes are open again afterwards; and a cell born inline that nothing names is freed.
+#[test]
+fn the_everyentry_schedule_keeps_inline_births_and_frees_them() {
+    let classes = [class_of(64), class_of(160)];
+    // One birth: the inline arm of compiled code, else its call. Was it the first?
+    let birth = |class: u8| -> (*mut u8, bool) {
+        let st = state(super::alloc::state_id(class, false));
+        let bytes = cell_bytes(class);
+        unsafe {
+            let o = (*st).offset;
+            if o + bytes <= (*st).limit {
+                (*st).offset = o + bytes;
+                return ((*st).data.add(o), true);
+            }
+        }
+        if super::needs_page(class, false) {
+            super::trigger_asked();
+            if stress_due(heap()) {
+                collect_young(&mut host(&[]));
+                super::reopen_runs();
+            }
+        }
+        (super::alloc_small(class, false), false)
+    };
+    let run = |on: bool| {
+        let h = heap();
+        h.env_read = true;
+        // No freed address is born again.
+        set_poison(true);
+        (h.stress_every_alloc, h.stress_every_entry, h.trigger_owed) = (on, on, on);
+        (h.youngs, h.fulls, h.stress_runs) = (0, 0, 0);
+        (h.stress_classes, h.stress_opened) = (0, 0);
+        let (mut inline, mut freed, mut last) = (0, 0, None::<usize>);
+        for i in 0..64 {
+            let before = heap().youngs;
+            let (cell, fast) = birth(classes[i & 1]);
+            if heap().youngs != before {
+                assert!(!fast);
+                for class in classes.iter().take(i) {
+                    let st = state(super::alloc::state_id(*class, false));
+                    assert!(
+                        unsafe { !(*st).data.is_null() },
+                        "birth {i}: a class is closed"
+                    );
+                }
+                // The birth before this one, inline or not.
+                freed += last.is_some_and(|c| super::cell_of(c).is_none()) as usize;
+            }
+            inline += fast as usize;
+            last = Some(cell as usize);
+        }
+        // A runtime birth asks although its run has room.
+        let asks = super::needs_page(classes[0], false);
+        let collections = heap().youngs;
+        let h = heap();
+        (h.stress_every_alloc, h.stress_every_entry, h.trigger_owed) = (false, false, false);
+        thread_exit();
+        set_poison(false);
+        (inline, collections, freed as u64, asks)
+    };
+    let (_, collections, _, asks) = run(false);
+    assert_eq!((collections, asks), (0, false));
+    let (inline, collections, freed, asks) = run(true);
+    assert!(inline >= 32, "{inline} of 64 births were inline");
+    assert!(collections >= 10, "{collections} collections");
+    // The first birth of all has none before it.
+    assert_eq!(freed, collections - 1);
+    assert!(asks);
+}
+
 #[test]
 fn the_stress_words_are_known() {
     let of = |named: &str| scan::known_words("PHEAP_STRESS", named, &STRESS_WORDS);
     assert_eq!(of("everyalloc"), ["everyalloc"]);
     assert_eq!(of("everyslow,everyalloc"), ["everyslow", "everyalloc"]);
+    assert_eq!(of("everyentry"), ["everyentry"]);
     assert!(of("").is_empty());
 }
 

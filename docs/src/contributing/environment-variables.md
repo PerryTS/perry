@@ -626,7 +626,7 @@ row: the test that reads one says what it does.
 | `PERRY_GC_SCHEDULE_ALLOC_KB` | kilobytes | Sets how much must be allocated between two such places. |
 | `PHEAP_VERIFY` | `1` | Checks the whole heap each time a thread takes a new run of cells and after each collection; a program with a large heap gets very slow. |
 | `PHEAP_POISON` | `1` | Overwrites and blocks the memory of freed objects, so the program stops when it uses one. |
-| `PHEAP_STRESS` | `everyalloc`, `everyslow` | Collects each time the program makes a small object, or each time a thread takes a new run of cells; `everyalloc` does so less often in a long run. |
+| `PHEAP_STRESS` | `everyalloc`, `everyentry`, `everyslow` | Collects each time the program makes a small object, each time it calls the runtime to make one, or each time a thread takes a new run of cells; the first two do so less often in a long run. |
 | `PERRY_GC_PROTECT_OLD_SWEEP` | `1` | Stops the program when it uses an old object that was freed. |
 | `PERRY_GC_VERIFY_ARRAY_HOLES` | `1` | Checks the unused end of each array. |
 | `PERRY_GC_VERIFY_EVACUATION` | `1` | Checks that no reference to a moved object is left. |
