@@ -7,6 +7,7 @@
 //! to its private `x` (`true` for a method or an accessor, whose functions are
 //! beside it), and each computed field name waits there for the constructor.
 
+use perry_parser::run_time_text::lexical_names;
 use perry_parser::{Spanned, swc_ecma_ast as ast};
 
 use super::bridge::{self, throw_unsupported};
@@ -390,7 +391,9 @@ fn init_static(ctx: &Ctx, class: &ast::Class, scope_idx: usize, ctor_idx: usize)
                 init_field(ctx, &key, field.value.as_deref(), env_idx);
             }
             ast::ClassMember::StaticBlock(block) => {
-                let block_env_idx = root_push(env::env_new(root_get(env_idx)));
+                let mut names = Vec::new();
+                lexical_names(&block.body.stmts, &mut names);
+                let block_env_idx = root_push(env::env_new_block(root_get(env_idx), &names));
                 let ctx = &Ctx {
                     variable_env_idx: block_env_idx,
                     ..*ctx
