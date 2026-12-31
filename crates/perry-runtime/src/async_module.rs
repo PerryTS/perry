@@ -202,10 +202,13 @@ unsafe fn gather_async_dependencies(
     if (*m).flags & 2 == 0 || !seen.insert(m as usize) {
         return;
     }
-    if matches!((*m).status, EVALUATING | EVALUATED | FAILED) {
+    let own_await = (*m).flags & 1 != 0;
+    if cycle_settled(m) && !(own_await && (*m).status == FAILED) {
         return;
     }
-    if (*m).flags & 1 != 0 {
+    // A module that an evaluation has reached counts as an ordinary import:
+    // the importer waits for its cycle and takes its error.
+    if own_await || (*m).status != NEW {
         if !found.contains(&m) {
             found.push(m);
         }

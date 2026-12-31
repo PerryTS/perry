@@ -326,3 +326,53 @@ fn import_defer_settles_after_every_asynchronous_dependency() {
         assert_eq!(promise::js_promise_reason(result), 13.0);
     }
 }
+
+#[test]
+fn a_deferred_request_waits_for_the_running_cycle_of_its_target() {
+    reset();
+    unsafe {
+        let member = module(left, 2, vec![]);
+        let awaits = module(suspended, 3, vec![]);
+        let cycle = module(entry, 2, vec![member, awaits]);
+        request(member, cycle, 0);
+        evaluate(cycle);
+        assert_eq!((*member).status, EVALUATED);
+        assert_ne!((*cycle).status, EVALUATED);
+        let late = module(sibling, 2, vec![]);
+        request(late, member, 1);
+        evaluate(late);
+        promise::js_promise_run_microtasks();
+        assert_eq!(trace(), [4, 1, 3, 9, 2]);
+    }
+}
+
+#[test]
+fn import_defer_rejects_again_after_a_failed_top_level_await() {
+    reset();
+    unsafe {
+        let failing = module(rejected_body, 3, vec![]);
+        let target = module(left, 2, vec![failing]);
+        for _ in 0..2 {
+            let result = promise_ptr(js_async_module_import_defer(target as i64, 8.0));
+            promise::js_promise_mark_internally_handled(result);
+            promise::js_promise_run_microtasks();
+            assert_eq!(promise::js_promise_state(result), 2);
+            assert_eq!(promise::js_promise_reason(result), 13.0);
+        }
+    }
+}
+
+#[test]
+fn import_defer_takes_the_error_of_a_target_that_already_waits() {
+    reset();
+    unsafe {
+        let awaits = module(suspended, 3, vec![]);
+        let target = module(throws, 2, vec![awaits]);
+        evaluate(target);
+        let result = promise_ptr(js_async_module_import_defer(target as i64, 8.0));
+        promise::js_promise_mark_internally_handled(result);
+        promise::js_promise_run_microtasks();
+        assert_eq!(promise::js_promise_state(result), 2);
+        assert_eq!(promise::js_promise_reason(result), 17.0);
+    }
+}
