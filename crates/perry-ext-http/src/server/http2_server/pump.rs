@@ -656,7 +656,11 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
         } => {
             let listeners = session_listeners(session_handle, "goaway");
             emit(handle_to_pointer_f64(session_handle), &listeners, || {
-                [code, last_stream_id, buffer_value_from_bytes(&opaque_data)]
+                let data = match opaque_data.is_empty() {
+                    true => f64::from_bits(TAG_UNDEFINED),
+                    false => buffer_value_from_bytes(&opaque_data),
+                };
+                [code, last_stream_id, data]
             });
             // Node closes the session after a NO_ERROR GOAWAY's listeners ran,
             // and destroys it after any other's.
@@ -762,6 +766,7 @@ mod tests {
             ping_sent: Default::default(),
             settings_sent: Default::default(),
             server_timeout: false,
+            closes_last: false,
             identity_callback: 0,
             turnloop_conn: 0,
             destroy_error: f64::from_bits(TAG_UNDEFINED),

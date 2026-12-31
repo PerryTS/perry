@@ -300,8 +300,9 @@ pub(crate) fn is_key(value: f64) -> bool {
     }
 }
 
-/// `res.setMaxListeners(n)`, validated as Node's `validateNumber(n, ..., 0)`.
-pub(crate) fn set_max_listeners(handle: Handle, args: &[f64]) -> f64 {
+/// The number given to `setMaxListeners(n)`, validated as Node's
+/// `validateNumber(n, ..., 0)`.
+pub(crate) fn max_listeners_arg(args: &[f64]) -> f64 {
     let value = args
         .first()
         .copied()
@@ -320,6 +321,12 @@ pub(crate) fn set_max_listeners(handle: Handle, args: &[f64]) -> f64 {
     if n.is_nan() || n < 0.0 {
         crate::agent::throw_out_of_range("setMaxListeners", ">= 0", n);
     }
+    n
+}
+
+/// `res.setMaxListeners(n)`.
+pub(crate) fn set_max_listeners(handle: Handle, args: &[f64]) -> f64 {
+    let n = max_listeners_arg(args);
     with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| {
         im.read.max_listeners = Some(n);
     });

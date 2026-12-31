@@ -126,6 +126,8 @@ pub struct HttpServer {
     pub idle_timeout: f64,
     pub max_headers_count: f64,
     pub max_requests_per_socket: f64,
+    /// `setMaxListeners()` of an `http2` server.
+    pub(crate) max_listeners: f64,
     pub no_delay: bool,
     pub keep_alive: bool,
     pub keep_alive_initial_delay: f64,
@@ -236,6 +238,7 @@ impl HttpServer {
             idle_timeout: 0.0,
             max_headers_count: f64::from_bits(TAG_NULL),
             max_requests_per_socket: 0.0,
+            max_listeners: 10.0,
             no_delay: true,
             keep_alive: false,
             keep_alive_initial_delay: 0.0,
@@ -270,22 +273,30 @@ pub struct Listener {
     /// Detached before the emit that runs it, so that a re-entrant one cannot
     /// run it twice.
     pub once: bool,
+    /// What `rawListeners()` gave for a `once` one, or 0.
+    pub raw: i64,
 }
 
 impl HttpServer {
     pub(crate) fn add_listener(&mut self, event: &str, callback: i64, once: bool, first: bool) {
         let listeners = self.listeners.entry(event.to_string()).or_default();
         let at = if first { 0 } else { listeners.len() };
-        listeners.insert(at, Listener { callback, once });
+        listeners.insert(
+            at,
+            Listener {
+                callback,
+                once,
+                raw: 0,
+            },
+        );
     }
 
-    /// Remove the last registration of `callback`; whether there was one.
-    pub(crate) fn remove_listener(&mut self, event: &str, callback: i64) -> bool {
-        let Some(listeners) = self.listeners.get_mut(event) else {
-            return false;
-        };
-        let position = listeners.iter().rposition(|it| it.callback == callback);
-        position.map(|at| listeners.remove(at)).is_some()
+    /// Remove the last registration of `callback`, if there is one.
+    pub(crate) fn remove_listener(&mut self, event: &str, callback: i64) -> Option<Listener> {
+        let listeners = self.listeners.get_mut(event)?;
+        let is_it = |it: &Listener| it.callback == callback || it.raw == callback;
+        let position = listeners.iter().rposition(is_it);
+        position.map(|at| listeners.remove(at))
     }
 
     /// The callbacks of `event`, in the order in which they run.
@@ -1327,7 +1338,10 @@ pub unsafe extern "C" fn js_node_http_server_remove_listener(
 ) -> f64 {
     let event = read_string_header(event_name_ptr as *mut _).unwrap_or_default();
     if let Some(s) = get_handle_mut::<HttpServer>(handle) {
-        if !s.remove_listener(&event, callback) && event == "request" && s.handler == callback {
+        if s.remove_listener(&event, callback).is_none()
+            && event == "request"
+            && s.handler == callback
+        {
             s.handler = 0;
         }
     }

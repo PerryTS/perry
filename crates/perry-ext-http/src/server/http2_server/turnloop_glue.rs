@@ -52,6 +52,7 @@ pub(crate) fn register_turnloop_server_session(
         ping_sent: Default::default(),
         settings_sent: Default::default(),
         server_timeout: false,
+        closes_last: false,
         identity_callback: 0,
         turnloop_conn: 0,
         destroy_error: f64::from_bits(TAG_UNDEFINED),
