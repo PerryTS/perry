@@ -94,6 +94,9 @@ pub(crate) fn image_has_root_records() -> bool {
     roots::image_has_stack_map_sections()
 }
 
+// `malloc_named` tests a raw word for the alignment of a header once, for all its readings.
+const _: () = assert!(GC_HEADER_SIZE % 8 == 0 && perry_abi::RECEIVER_HANDLE_FLOOR % 8 == 0);
+
 /// Call `f` for every malloc object a word names, by rule NP-3 of the page heap: a tracked
 /// start, boxed, raw, or raw without the receiver bias (compiled code may keep a receiver
 /// only so); or, raw only, a tracked header address. A raw word may name two.
