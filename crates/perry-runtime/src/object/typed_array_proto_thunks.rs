@@ -1404,7 +1404,11 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
 /// argument slice. `dispatch_typed_array_method` handles every method name in
 /// `TYPED_ARRAY_PROTO_METHODS`; the `unwrap_or(undefined)` guard never fires in
 /// practice (the name set is kept in sync) but avoids a panic on drift.
-#[inline]
+///
+/// One copy for all thunks: the check of the byte-cell births
+/// (`scripts/gc_call_effects/byte_cell_births.txt`) knows it by this name as the caller that
+/// tests the receiver.
+#[inline(never)]
 unsafe fn brand_then_dispatch(this: crate::closure::JsThis, method: &str, args: &[f64]) -> f64 {
     let receiver = ta_receiver_or_throw(this, method);
     // The thunk's arguments are register values: the entry roots them, and the
