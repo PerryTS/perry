@@ -59,7 +59,10 @@ unsafe fn settle_deferred(
         if reject {
             crate::promise::js_promise_reject(promise, f64::from_bits(value_bits));
         } else {
-            crate::promise::js_promise_resolve(promise, f64::from_bits(value_bits));
+            crate::promise::assimilate::promise_resolve_assimilating(
+                promise,
+                f64::from_bits(value_bits),
+            );
         }
         f64::from_bits(crate::value::TAG_UNDEFINED)
     }) {

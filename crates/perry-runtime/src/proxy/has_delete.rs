@@ -35,7 +35,7 @@ pub(crate) extern "C" fn has_property(proxy_boxed: f64, key: f64) -> f64 {
             false,
         ));
     if revoked {
-        return revoked_return();
+        return revoked_return("has");
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let target_h = scope.root_nanbox_f64(target);
@@ -100,7 +100,7 @@ pub extern "C" fn js_proxy_delete(proxy_boxed: f64, key: f64) -> f64 {
             false,
         ));
     if revoked {
-        return revoked_return();
+        return revoked_return("deleteProperty");
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let target_h = scope.root_nanbox_f64(target);

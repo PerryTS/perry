@@ -526,6 +526,12 @@ fn module_features(
     // has no transport, and `postMessage` delivered nothing.
     found.needs_stdlib |= globals_are_perrys && hir_debug.contains(r#""BroadcastChannel""#);
     found.reaches_process_stdio |= perry_hir::stdio_reach::reaches_stdio_value(hir_module);
+    perry_hir::for_each_module_expr(hir_module, &mut |expr| {
+        found.reads_console_or_process_member |= matches!(expr,
+            perry_hir::Expr::PropertyGet { object, property, .. }
+                if matches!(property.as_str(), "process" | "console")
+                    && !matches!(object.as_ref(), perry_hir::Expr::GlobalGet(_)));
+    });
     found.uses_os |= global_object::may_escape(hir_module)
         || hir_debug
             .as_bytes()

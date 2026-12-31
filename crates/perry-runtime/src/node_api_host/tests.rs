@@ -38,7 +38,7 @@ fn reports_supported_node_api_version() {
 }
 
 #[test]
-fn last_error_info_tracks_each_status_and_message() {
+fn last_error_info_gives_the_text_of_the_status() {
     let env = test_env();
     let read = || {
         let mut info = std::ptr::null();
@@ -47,11 +47,12 @@ fn last_error_info_tracks_each_status_and_message() {
             NapiStatus::Ok
         );
         let info = unsafe { &*info };
-        let message = unsafe { std::ffi::CStr::from_ptr(info.error_message) };
-        (info.error_code, message.to_str().unwrap().to_string())
+        let message = (!info.error_message.is_null())
+            .then(|| unsafe { std::ffi::CStr::from_ptr(info.error_message) });
+        (info.error_code, message.map(|text| text.to_str().unwrap()))
     };
     let number = int32(env, 1);
-    assert_eq!(read(), (NapiStatus::Ok, "napi_ok".to_string()));
+    assert_eq!(read(), (NapiStatus::Ok, None));
     let mut ignored = false;
     assert_eq!(
         unsafe { napi_get_value_bool(env, number, &mut ignored) },
@@ -59,39 +60,24 @@ fn last_error_info_tracks_each_status_and_message() {
     );
     assert_eq!(
         read(),
-        (
-            NapiStatus::BooleanExpected,
-            "value must be a boolean".to_string()
-        )
+        (NapiStatus::BooleanExpected, Some("A boolean was expected"))
     );
     let mut string = std::ptr::null_mut();
     assert_eq!(
         unsafe { napi_coerce_to_string(env, number, &mut string) },
         NapiStatus::Ok
     );
-    assert_eq!(read(), (NapiStatus::Ok, "napi_ok".to_string()));
+    assert_eq!(read(), (NapiStatus::Ok, None));
     assert_eq!(
         unsafe { napi_get_value_double(env, number, std::ptr::null_mut()) },
         NapiStatus::InvalidArg
     );
-    assert_eq!(
-        read(),
-        (
-            NapiStatus::InvalidArg,
-            "result must not be null".to_string()
-        )
-    );
+    assert_eq!(read(), (NapiStatus::InvalidArg, Some("Invalid argument")));
     assert_eq!(
         unsafe { napi_get_value_bool(env, std::ptr::null_mut(), &mut ignored) },
         NapiStatus::InvalidArg
     );
-    assert_eq!(
-        read(),
-        (
-            NapiStatus::InvalidArg,
-            "value is not a live handle".to_string()
-        )
-    );
+    assert_eq!(read(), (NapiStatus::InvalidArg, Some("Invalid argument")));
 }
 
 #[test]
@@ -884,6 +870,30 @@ fn a_callback_returns_the_object_it_built_in_its_own_closed_scope() {
         NapiStatus::Ok
     );
     assert_eq!(read_int32(env, master), 31);
+}
+
+/// A conversion that throws leaves the exception pending and gives the status
+/// of the type it wanted.
+#[test]
+fn a_conversion_that_throws_reports_the_wanted_type() {
+    let env = test_env();
+    let mut symbol = std::ptr::null_mut();
+    let mut result = std::ptr::null_mut();
+    assert_eq!(
+        unsafe { napi_create_symbol(env, std::ptr::null_mut(), &mut symbol) },
+        NapiStatus::Ok
+    );
+    for (convert, expected) in [
+        (
+            napi_coerce_to_string as unsafe extern "C" fn(_, _, _) -> _,
+            NapiStatus::StringExpected,
+        ),
+        (napi_coerce_to_number, NapiStatus::NumberExpected),
+    ] {
+        assert_eq!(unsafe { convert(env, symbol, &mut result) }, expected);
+        assert!(pending_exception(env).is_some());
+        with_env_mut(env, |env| env.pending_exception_bits = None);
+    }
 }
 
 #[test]

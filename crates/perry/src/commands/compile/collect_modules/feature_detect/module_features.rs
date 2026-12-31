@@ -39,6 +39,7 @@ module_features! {
     needs_wasm_runtime,
     reaches_node_module_by_value,
     reaches_process_stdio,
+    reads_console_or_process_member,
     reads_global_object_crypto,
     uses_bigint,
     uses_bun_file_capability,

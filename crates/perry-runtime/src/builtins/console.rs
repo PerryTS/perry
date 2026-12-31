@@ -1116,6 +1116,16 @@ fn js_console_new_resolved(
             ignore_errors,
         );
     }
+    let _no_move = crate::gc::GcSuppressScope::new();
+    for (name, stream) in [("_stdout", &stdout), ("_stderr", &stderr)] {
+        crate::object::define_builtin_data_property(
+            obj,
+            crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32),
+            stream.get_nanbox_f64(),
+            name.to_string(),
+            crate::object::PropertyAttrs::new(true, false, true),
+        );
+    }
     crate::value::js_nanbox_pointer(obj as i64)
 }
 

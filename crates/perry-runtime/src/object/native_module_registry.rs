@@ -208,6 +208,10 @@ pub extern "C" fn js_nm_install_console() {
         nm_dispatch_console as NmDispatchFn as *mut (),
         Ordering::Relaxed,
     );
+    nm_register_const(
+        NmBucket::Console,
+        super::native_module::constants::nm_const_console,
+    );
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_crypto() {

@@ -21,7 +21,10 @@
 //!   escape, `Object.keys(process)` or a spread materialize the namespace,
 //!   whose `stdin` / `stdout` / `stderr` are the streams);
 //!   (`globalThis.process` / `global.process` are `process` too);
-//! - `globalThis["process"]` read by a computed key.
+//! - `globalThis["process"]` read by a computed key;
+//! - `_stdout` / `_stderr` read by name, or a string of that text anywhere,
+//!   which can be the key of a computed read: on the console they are the
+//!   streams.
 //!
 //! The dynamic half (dynamic code, `getBuiltinModule`, the global object as a
 //! value, native addons) and the modules that hand out stdio streams (tty,
@@ -111,6 +114,9 @@ pub fn reaches_stdio_value(module: &Module) -> bool {
             | Expr::ProcessStdinLifecycle(_)
             | Expr::ProcessStdinSetRawMode(_) => true,
             e if is_process_ref(e) => true,
+            Expr::PropertyGet { property: key, .. } | Expr::String(key) => {
+                matches!(key.as_str(), "_stdout" | "_stderr")
+            }
             Expr::IndexGet { object, index, .. } => {
                 is_global_object(object)
                     && matches!(index.as_ref(), Expr::String(k) if k == "process")
