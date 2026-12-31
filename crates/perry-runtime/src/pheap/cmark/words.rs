@@ -168,7 +168,11 @@ pub const S2_EXACTNOTES: u32 = 1 << 28;
 pub const S2_OLDUNNOTED: u32 = 1 << 29;
 /// `fnrows`: a function is no carrier of the shape row it names.
 pub const S2_FNROWS: u32 = 1 << 30;
-pub const WORDS2: [(&str, u32); 31] = [
+/// `closestackonly`: the closing step of the exact end leaves a cell outside the page heap
+/// that the stack names.
+pub const S2_CLOSESTACKONLY: u32 = 1 << 31;
+pub const WORDS2: [(&str, u32); 32] = [
+    ("closestackonly", S2_CLOSESTACKONLY),
     ("fnrows", S2_FNROWS),
     ("endunread", S2_ENDUNREAD),
     ("exactnotes", S2_EXACTNOTES),
