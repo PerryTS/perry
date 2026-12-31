@@ -1886,7 +1886,7 @@ fn a_run_search_goes_on_where_the_last_one_ended() {
 /// births, and is the next one asked when they are there.
 #[test]
 fn a_region_passed_over_while_its_pages_leave_is_used_next() {
-    let h = heap();
+    heap();
     let region = |a: usize| Region::of(a).0;
     let low = Region::of(old_run(2));
     // Once with no other region that has room, once with one.
