@@ -1284,6 +1284,7 @@ pub(crate) fn process_weak_targets_from_registry(
                 WEAK_HOLDERS.with(|holders| {
                     holders.borrow_mut().remove(&addr);
                 });
+                crate::gc::note_weak_holder_moved(addr, None);
             }
             // Old holder: a minor never marks or frees it, so it may be dead,
             // and only a full cycle may queue its jobs. Its young targets that
@@ -1300,6 +1301,7 @@ pub(crate) fn process_weak_targets_from_registry(
                         holders.remove(&addr);
                         holders.insert(current);
                     });
+                    crate::gc::note_weak_holder_moved(addr, Some(current));
                 }
                 unsafe {
                     dispatch_weak_holder(

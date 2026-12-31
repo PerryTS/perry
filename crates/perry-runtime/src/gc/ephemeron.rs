@@ -132,6 +132,20 @@ pub(super) fn clear_seeds() {
     let _ = EPHEMERON_SEEDS.try_with(|seeds| seeds.borrow_mut().clear());
 }
 
+/// The queued tables, taken out of the queue (`gc::minor_in_cycle`).
+pub(super) fn take_seeds() -> Vec<*mut WeakStorage> {
+    EPHEMERON_SEEDS.with(|seeds| std::mem::take(&mut *seeds.borrow_mut()))
+}
+
+pub(super) fn queue_seeds(tables: impl IntoIterator<Item = *mut WeakStorage>) {
+    EPHEMERON_SEEDS.with(|seeds| seeds.borrow_mut().extend(tables));
+}
+
+#[cfg(test)]
+pub(super) fn seed_is_queued(table: usize) -> bool {
+    EPHEMERON_SEEDS.with(|seeds| seeds.borrow().iter().any(|&t| t as usize == table))
+}
+
 #[inline]
 pub(super) unsafe fn discover(header: *mut GcHeader) {
     if (*header).obj_type == GC_TYPE_WEAK_STORAGE {
@@ -167,6 +181,38 @@ impl Ephemerons {
         for table in seeds {
             self.add(table);
         }
+    }
+
+    /// Take the young tables out before a minor moves or frees them. The
+    /// cursors keep their place in the tables that stay.
+    pub(super) unsafe fn take_young(&mut self) -> Vec<*mut WeakStorage> {
+        let mut young = Vec::new();
+        let (ready_table, clear_table) = (self.ready_table, self.clear_table);
+        let mut kept = Vec::with_capacity(self.tables.len());
+        for (n, &table) in self.tables.iter().enumerate() {
+            if !crate::arena::pointer_in_nursery(table as usize) {
+                kept.push(table);
+                continue;
+            }
+            for (cursor, table_cursor, entry_cursor) in [
+                (ready_table, &mut self.ready_table, &mut self.ready_entry),
+                (clear_table, &mut self.clear_table, &mut self.clear_entry),
+            ] {
+                if n < cursor {
+                    *table_cursor -= 1;
+                } else if n == cursor {
+                    *entry_cursor = 0;
+                }
+            }
+            self.seen.remove(&(table as usize));
+            for i in 0..(*table).len {
+                let entry = (*table).entries().add(i as usize);
+                self.enabled.remove(&(entry as usize));
+            }
+            young.push(table);
+        }
+        self.tables = kept;
+        young
     }
 
     pub(super) fn has_pending_work(&self) -> bool {
@@ -363,6 +409,7 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
             }
             (*table).rebuild();
         }
+        super::minor_in_cycle::note_judged_tables(&self.ephemerons.tables);
     }
 }
 
