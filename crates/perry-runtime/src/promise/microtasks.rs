@@ -814,6 +814,14 @@ pub(crate) fn empty_checkpoint_eligible_for_test() -> bool {
 }
 
 fn finish_gc_boundary() {
+    collect_at_gc_boundary();
+    // A native release the boundary ran can throw, and the loop may end here.
+    if crate::node_submodules::diagnostics::uncaught_work_pending() {
+        crate::node_submodules::diagnostics_channel_drain_uncaught();
+    }
+}
+
+fn collect_at_gc_boundary() {
     let outermost = MICROTASK_RUN_DEPTH.with(|depth| depth.get().pump) == 1;
     let _burst_boundary = outermost.then(crate::gc::allocation_pacing::BurstBoundaryGuard::enter);
     if !(crate::gc::gc_moving_safepoint_enabled() && outermost) {

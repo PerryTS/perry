@@ -46,9 +46,9 @@ unsafe extern "C" fn collecting_finalizer(resource: *mut c_void, _hint: *mut c_v
     NESTED_COLLECTIONS.fetch_add(1, Ordering::SeqCst);
 }
 
-fn owned_handle(resource: usize, finalizer: unsafe extern "C" fn(*mut c_void, *mut c_void)) {
+fn owned_handle(resource: usize, finalizer: unsafe extern "C" fn(*mut c_void, *mut c_void)) -> f64 {
     let name = b"OwedRelease";
-    let _ = crate::native_handle::js_native_handle_new_owned(
+    crate::native_handle::js_native_handle_new_owned(
         resource as i64,
         crate::native_handle::js_native_handle_type_id(name.as_ptr(), name.len()),
         0,
@@ -56,7 +56,15 @@ fn owned_handle(resource: usize, finalizer: unsafe extern "C" fn(*mut c_void, *m
         finalizer as *mut c_void,
         name.as_ptr(),
         name.len() as i64,
-    );
+    )
+}
+
+/// What a collection does with a handle it finds dead.
+fn owe_release(value: f64) {
+    let handle = crate::value::JSValue::from_bits(value.to_bits())
+        .as_pointer::<crate::native_handle::NativeHandleHeader>()
+        as *mut crate::native_handle::NativeHandleHeader;
+    unsafe { crate::native_handle::finalize_native_handle_for_gc(handle) };
 }
 
 fn full_collection() {
@@ -339,4 +347,76 @@ fn finalizer_that_allocates_and_collects_is_safe() {
         4,
         "queued by a nested collection, run last"
     );
+}
+
+/// Throws the number of its resource.
+unsafe extern "C-unwind" fn throwing_finalizer(resource: *mut c_void, _hint: *mut c_void) {
+    note_run(resource);
+    crate::exception::test_throw(resource as usize as f64);
+}
+
+fn owe_throwing_release(resource: usize) {
+    let handle = owned_handle(resource, unsafe {
+        std::mem::transmute::<
+            unsafe extern "C-unwind" fn(*mut c_void, *mut c_void),
+            unsafe extern "C" fn(*mut c_void, *mut c_void),
+        >(throwing_finalizer)
+    });
+    owe_release(handle);
+}
+
+std::thread_local! {
+    static UNCAUGHT: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
+}
+
+extern "C" fn note_uncaught(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    error: f64,
+) -> f64 {
+    UNCAUGHT.with(|errors| errors.borrow_mut().push(error));
+    f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
+/// (f) A foreign release that throws: the point that ran it goes on with the
+/// next one and serves the releases that become owed later, and every error
+/// reaches `uncaughtException` at the next microtask boundary.
+#[test]
+fn a_throwing_release_is_an_uncaught_exception() {
+    let _guard = GcTestIsolationGuard::with_realm_bootstrapped();
+    crate::pheap::scan::test_force_scan();
+    reset();
+    crate::os::test_clear_process_event_listeners();
+    let listener =
+        crate::closure::js_closure_alloc(crate::fn_info!(note_uncaught, 1; with_declared(1)), 0);
+    let listener = crate::value::JSValue::pointer(listener.cast()).bits();
+    let event = crate::string::js_string_from_bytes(b"uncaughtException".as_ptr(), 17);
+    let event = crate::value::JSValue::string_ptr(event).bits();
+    let _ = crate::os::js_process_on(event as i64, listener as i64);
+
+    let mut ran = 0;
+    for round in 0..2 {
+        owe_throwing_release(10 * round + 1);
+        owe_release(owned_handle(10 * round + 2, record_finalizer));
+        owe_throwing_release(10 * round + 3);
+        assert_eq!(RAN.load(Ordering::SeqCst), ran);
+        policy::test_compiled_allocation_slow_path();
+        ran += 3;
+        assert_eq!(RAN.load(Ordering::SeqCst), ran, "round {round}");
+    }
+    assert!(UNCAUGHT.with(|errors| errors.borrow().is_empty()));
+    crate::promise::js_promise_run_microtasks();
+    assert_eq!(
+        UNCAUGHT.with(|errors| errors.borrow().clone()),
+        [1.0, 3.0, 11.0, 13.0]
+    );
+
+    // The boundary's own releases, with no turn after it.
+    owe_throwing_release(21);
+    crate::promise::js_promise_run_microtasks();
+    assert_eq!(
+        UNCAUGHT.with(|errors| errors.borrow().last().copied()),
+        Some(21.0)
+    );
+    crate::os::test_clear_process_event_listeners();
 }
