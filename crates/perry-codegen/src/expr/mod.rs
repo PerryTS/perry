@@ -3690,7 +3690,7 @@ pub(crate) mod element_shape_reads;
 mod generator_control_slots;
 pub(crate) mod ic_fast_split;
 mod js_runtime;
-mod literals_vars;
+pub(crate) mod literals_vars;
 pub(crate) mod private_resume_frame;
 pub(crate) mod resume_locals;
 pub(crate) use literals_vars::{
