@@ -4,9 +4,10 @@
 //! the walk of an object or a function would leave them a second time and hide that one is missing.
 
 use super::layout_slot_visit::{
-    visit_gc_layout_own_slots, visit_gc_rewrite_slot_descriptors_shared, visit_meta_own_slots,
+    visit_gc_layout_own_slots, visit_gc_rewrite_slots_to_sink, visit_meta_own_slots,
 };
 use super::*;
+use crate::pheap::cmark::CellSink;
 
 pub(crate) enum CellSlots {
     /// One slot: its address, and its word.
@@ -17,10 +18,14 @@ pub(crate) enum CellSlots {
     Numbers(usize, usize),
 }
 
+/// The slots go to the one sink type by direct calls: a birth and a store barrier reach
+/// this walk through a paced slice, and neither calls what is not known
+/// (`scripts/gc_call_effects`).
+///
 /// # Safety
 /// `header` is an allocated, initialized cell, on the thread that owns it: what a kind
 /// keeps outside the cell is changed without a lock.
-pub(crate) unsafe fn cmark_cell_slots(header: usize, visit: &mut dyn FnMut(CellSlots)) {
+pub(crate) unsafe fn cmark_cell_slots(header: usize, sink: &mut CellSink<'_>) {
     let cell = header as *mut GcHeader;
     let user = header + GC_HEADER_SIZE;
     let ty = (*cell).obj_type;
@@ -31,19 +36,17 @@ pub(crate) unsafe fn cmark_cell_slots(header: usize, visit: &mut dyn FnMut(CellS
     if ty == crate::pheap::cmark::MODEL_CELL_TYPE {
         assert!(gc_type_info(ty).is_none(), "a type of the runtime");
         let words = ((*cell).size as usize - GC_HEADER_SIZE) / 8;
-        return visit(CellSlots::Run(user, words));
+        return sink.take(CellSlots::Run(user, words));
     }
     if ty == GC_TYPE_OBJECT_META {
         let meta = user as *mut crate::object::ObjectMeta;
-        return visit_meta_own_slots(meta, |slot| visit(given(slot)));
+        return visit_meta_own_slots(meta, |slot| give(sink, slot));
     }
     if ty == GC_TYPE_CLOSURE {
-        return visit_gc_layout_own_slots::<false, _>(cell, &mut |slot| visit(given(slot)));
+        return visit_gc_layout_own_slots::<false, _>(cell, &mut |slot| give(sink, slot));
     }
     if !crate::gc_type_is_object!(ty) {
-        return visit_gc_rewrite_slot_descriptors_shared::<false>(cell, &mut |slot| {
-            visit(given(slot))
-        });
+        return visit_gc_rewrite_slots_to_sink(cell, sink);
     }
     // Not `gc_child_slots`: under its verify switch that compares the stored lanes with the
     // shape, and a slice may meet a shape that is stamped before its value is stored.
@@ -56,14 +59,16 @@ pub(crate) unsafe fn cmark_cell_slots(header: usize, visit: &mut dyn FnMut(CellS
         .with_meta_slot(crate::object::gc_object_meta_slot(user));
     while let Some(slot) = slots.next_with::<false>() {
         if let HeapChildSlot::Child(slot, _) = slot {
-            visit(CellSlots::One(slot as usize, *slot));
+            sink.take(CellSlots::One(slot as usize, *slot));
         }
     }
-    visit(CellSlots::Numbers(fields as usize, count));
+    sink.take(CellSlots::Numbers(fields as usize, count));
 }
 
-fn given(descriptor: GcMutableSlotDescriptor) -> CellSlots {
-    match descriptor {
+/// One descriptor for the sink. Out of line: the walk has a call of it for every slot.
+#[inline(never)]
+pub(super) fn give(sink: &mut CellSink<'_>, descriptor: GcMutableSlotDescriptor) {
+    sink.take(match descriptor {
         // SAFETY: a slot of the live cell being walked.
         GcMutableSlotDescriptor::Slot(slot) => {
             CellSlots::One(slot.slot as usize, unsafe { slot.read() })
@@ -74,5 +79,5 @@ fn given(descriptor: GcMutableSlotDescriptor) -> CellSlots {
         GcMutableSlotDescriptor::PointerFreeRange(range) => {
             CellSlots::Numbers(range.slots() as usize, range.slot_count())
         }
-    }
+    })
 }
