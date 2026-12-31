@@ -279,7 +279,7 @@ fn an_owned_list_that_changed_is_indexed_again() {
         };
         assert!(matches!(ask(arr, &names[39]), KeysIndexVerdict::Found(39)));
         // The last key goes, and another one takes its place.
-        (*arr).length = 39;
+        crate::array::js_array_set_length(arr, 39.0);
         assert!(!matches!(ask(arr, &names[39]), KeysIndexVerdict::Found(_)));
         assert_eq!(find(ObjectKeys::owned(arr), &names[39]), None);
         arr = crate::array::js_array_push(arr, JSValue::string_ptr(key(&names[40])));
