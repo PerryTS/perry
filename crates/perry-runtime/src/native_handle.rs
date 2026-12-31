@@ -523,6 +523,29 @@ pub(crate) unsafe fn finalize_native_handle_for_gc(handle: *mut NativeHandleHead
     });
 }
 
+/// Run a queued foreign release. Nothing above it can receive what it throws:
+/// the frame is whatever reached a service point, and compiled code there may
+/// have no unwind edge. The error is the program's, as `uncaughtException`, at
+/// its next microtask boundary, as Node reports the throw of a finalizer. A
+/// landing abandons the frames up to its trap, so the trap stands here, below
+/// the drains and their state.
+///
+/// An explicit release (`finalize_once`) has a caller, who gets the error.
+#[cold]
+#[inline(never)]
+unsafe fn run_queued_foreign(mut owed: OwedRelease) {
+    let bytes = std::mem::take(&mut owed.bytes);
+    let outcome = crate::exception::catch_thrown(|| owed.run(false));
+    if bytes != 0 {
+        crate::gc::gc_note_external_side_free(bytes as usize);
+    }
+    if let Err(error) = outcome {
+        crate::node_submodules::diagnostics::schedule_uncaught(
+            crate::node_submodules::diagnostics::UncaughtError::Caught(error),
+        );
+    }
+}
+
 /// Run up to [`OWED_RELEASE_BATCH`] queued releases of `kind`, oldest first.
 /// A release may allocate, collect and so queue more; they join the same
 /// FIFOs. True when anything ran.
@@ -532,7 +555,10 @@ fn drain_releases_of(kind: ReleaseKind) -> bool {
         let Some(owed) = next else {
             return ran != 0;
         };
-        unsafe { owed.run(true) };
+        match kind {
+            ReleaseKind::Leaf => unsafe { owed.run(true) },
+            ReleaseKind::Foreign => unsafe { run_queued_foreign(owed) },
+        }
     }
     true
 }
@@ -625,9 +651,11 @@ pub(crate) fn release_thread_handles() {
             ran = true;
         }
         if !ran {
-            return;
+            break;
         }
     }
+    // No microtask boundary follows: an error a release threw is printed.
+    crate::node_submodules::diagnostics::print_left_uncaught();
 }
 
 /// Whether this thread still owes queued releases.

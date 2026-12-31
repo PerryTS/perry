@@ -682,6 +682,27 @@ pub(crate) fn report_job_uncaught(err: UncaughtError) {
     }
 }
 
+/// The end of the thread: no turn follows that could hand the errors still
+/// queued to a listener, so each goes to standard error.
+pub(crate) fn print_left_uncaught() {
+    let left = DIAG_PENDING_UNCAUGHT.with(|queue| std::mem::take(&mut *queue.borrow_mut()));
+    if left.is_empty() {
+        return;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let errors: crate::gc::RootedSlice<'_> = left
+        .iter()
+        .map(|(error, _)| scope.root_nanbox_f64(error.value()))
+        .collect();
+    drop(left);
+    for error in errors.iter() {
+        let print = || crate::exception::print_uncaught(error.get_nanbox_f64());
+        if crate::exception::catch_thrown(print).is_err() {
+            eprintln!("Uncaught exception");
+        }
+    }
+}
+
 pub(crate) fn uncaught_work_pending() -> bool {
     DIAG_PENDING_UNCAUGHT.with(|queue| {
         queue
