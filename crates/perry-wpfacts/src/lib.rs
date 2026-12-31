@@ -802,9 +802,16 @@ fn generate<'a>(
     g.m.rest_len_sabotage = cfg.sabotage.as_deref() == Some("restlen");
     g.m.str_finite_sabotage = cfg.sabotage.as_deref() == Some("strfinite");
     g.m.split_const_sabotage = cfg.sabotage.as_deref() == Some("splitconst");
-    g.m.text_sabotage = ["htmltag", "htmlrun", "textthis", "normkeep"]
-        .into_iter()
-        .find(|s| cfg.sabotage.as_deref() == Some(*s));
+    g.m.text_sabotage = [
+        "htmltag",
+        "htmlrun",
+        "textthis",
+        "normkeep",
+        "keyprogtext",
+        "keyprogleaf",
+    ]
+    .into_iter()
+    .find(|s| cfg.sabotage.as_deref() == Some(*s));
     g.m.idx_self.sabotage = cfg.sabotage.as_deref() == Some("idxself");
     g.m.rest_spread_sabotage = match cfg.sabotage.as_deref() {
         Some("restspread") => 1,

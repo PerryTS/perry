@@ -60,7 +60,8 @@ impl Model {
                     && self.atom_suffix(x).is_none()
                     && (self.atom_excl(x).is_none() || self.atom_pfx_excl(x).is_some())
                     && (self.atom_prefix(x).is_none()
-                        || s.switch.as_ref().is_some_and(|w| w.1.is_empty())) =>
+                        || s.switch.as_ref().is_some_and(|w| w.1.is_empty()))
+                    && self.run_text(call, f, x) =>
                 {
                     RunVal::Atom(x)
                 }
@@ -77,10 +78,81 @@ impl Model {
         }
     }
 
+    /// Rule R-KEY-PROGTEXT: may the String entry `a` open a run of `f` of its
+    /// own for `call` (rules M1 and M3)? A constant may when its atom is older
+    /// than the solve. A run copies its body, so a `+` in it is a new `+`
+    /// whose text is new too: were that text a run key, `f(p) { f(p + "_") }`
+    /// would open a run per level without end. The atoms older than the solve
+    /// are a finite set, fixed before its first step, so these runs are finite
+    /// and the choice does not depend on the worklist order. Every other
+    /// argument takes the shared run, which receives it by the normal edge
+    /// (`wire_call`): the value is joined there, never lost (ECMA-262
+    /// 10.2.11 binds the parameter to the argument, whichever run stands for
+    /// the call).
+    ///
+    /// An entry with a known prefix and suffix is always spelled by the
+    /// solve, and its parts may come from made texts (`q + x` starts with
+    /// what `q` holds), so it is no exception by itself: it opens a run when
+    /// both parts are such older texts. The excluded characters are a set
+    /// over ASCII, finite as well.
+    ///
+    /// Any text may open a run of a body that calls nothing, creates nothing
+    /// and makes no text (`runs_end`), for a call of the program text: a
+    /// registry's `get(k) { return o[k] }` under `type + ":" + i`.
+    fn run_text(&self, call: CallId, f: FnIdx, a: crate::model::Atom) -> bool {
+        let old = |x: crate::model::Atom| (x as usize) < self.sum.n_prog_atoms;
+        if old(a) || self.text_sabotage == Some("keyprogtext") || self.runs_end(call, f) {
+            return true;
+        }
+        let text = |t: &str| t.is_empty() || self.atom_index.get(t).is_some_and(|&x| old(x));
+        self.atom_prefix(a).is_some_and(text)
+            && self.atom_pfx_excl(a).is_none_or(|(_, _, s)| text(s))
+    }
+
+    /// Rule R-KEY-PROGTEXT: a run of `f` for `call` leads to no further run
+    /// by a made text. The body
+    ///
+    /// - holds no call and creates no closure and no object, so a copy of it
+    ///   holds no call of the program text and nothing a context is made for;
+    /// - holds no rule that makes a String or a computed Number
+    ///   (`Cons::makes_text`): what a run returns, stores, throws or passes on
+    ///   it was given, or read.
+    ///
+    /// `call` is a call of the program text or an instance's copy of one, not
+    /// a call the solver made (a getter, a setter, a trap, a conversion, a
+    /// callback of a built-in): those take only `run_text`'s older texts.
+    ///
+    /// Why the runs are finite. Call the runs this test admits leaf runs. All
+    /// other runs are finite: their keys are sites, object tokens, layouts,
+    /// functions and older texts (`SumState::inst_key`), and a leaf run adds
+    /// none of these. So the copies of text-making rules are finite too,
+    /// as none is in a leaf run, and each makes finitely many texts: past
+    /// its bound a `+` gives a known prefix or suffix, never a longer one
+    /// (`plus_strs`, R-CONCAT). So the texts are finite, and with them the
+    /// leaf runs, at most one per text and context. The way a text comes back
+    /// does not matter: a result, a field, a global, a captured variable, a
+    /// thrown value, another leaf. Nor does the end it grows at. A function a
+    /// leaf run reaches without a call (a getter, a setter, a conversion) has
+    /// its own runs, which are among the finite ones; a leaf run is in no key
+    /// of theirs. Proxy traps are the exception: they run per key
+    /// (`SumState::trap_shape`), whoever makes the access, and this test does
+    /// not bound them.
+    fn runs_end(&self, call: CallId, f: FnIdx) -> bool {
+        ((call as usize) < self.sum.n_prog || self.sum.tmpl_of.contains_key(&call))
+            && self.sum.of.get(&f).is_some_and(|s| {
+                s.calls.is_empty()
+                    && s.closures.is_empty()
+                    && s.births.is_empty()
+                    && (self.text_sabotage == Some("keyprogleaf")
+                        || !s.cons.iter().any(|(_, c)| c.makes_text()))
+            })
+    }
+
     /// Rule M1: the string constants `call` passes to `f`'s switched
     /// parameter (a switch with case labels) when the argument holds two or
     /// more of them, or one and other primitives, and no object and no
-    /// string of unknown or prefix-only value; else none. A switch compares
+    /// string of unknown or prefix-only value, and no text the solve made
+    /// (`run_text`: the shared run takes them all); else none. A switch compares
     /// with ===: each constant selects its own clauses, every other
     /// primitive none of them (`RunVal::Prim`: one run for those).
     pub(crate) fn switch_vals(&mut self, call: CallId, f: FnIdx) -> Vec<RunVal> {
@@ -114,7 +186,10 @@ impl Model {
             _ => self.flat_atoms(ns),
         };
         let n = &self.nodes[a as usize];
-        if xs.iter().any(|&x| self.atom_is_mark(x)) {
+        if xs
+            .iter()
+            .any(|&x| self.atom_is_mark(x) || !self.run_text(call, f, x))
+        {
             return Vec::new();
         }
         let mut v: Vec<RunVal> = xs.into_iter().map(RunVal::Atom).collect();

@@ -1707,6 +1707,7 @@ mod iter_result_array;
 mod iterdone;
 mod key_concat;
 mod key_fn_shape;
+mod key_progtext;
 mod key_shape;
 mod keycall1;
 mod keyset_store;

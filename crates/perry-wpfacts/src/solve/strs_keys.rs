@@ -641,10 +641,13 @@ impl Model {
     /// Rule M5, ECMA-262 13.15.3 (ApplyStringOrNumericBinaryOperator: two
     /// Strings give their concatenation): a left operand that holds only
     /// the String `c` and a right operand that holds only the String `d`
-    /// give the one String `cd`. Finite with no bound: sets only grow, so a
-    /// node holds one constant alone during one stretch at most, and each
-    /// `+` makes at most one constant by this rule; every other pair is
-    /// rule M3's (prefixes) and M4's (suffixes).
+    /// give the one String `cd`. Sets only grow, so a node holds one constant
+    /// alone during one stretch at most, and each `+` node makes at most one
+    /// constant by this rule. That ends when the `+` nodes are finite: a run
+    /// copies the `+` nodes of its body, so a text this rule
+    /// made keys no run that leads to a further run (R-KEY-PROGTEXT,
+    /// `Model::run_text`). Every other pair is rule M3's (prefixes) and M4's
+    /// (suffixes).
     pub(super) fn plus_const(&mut self, l: NodeId, r: NodeId) -> Option<StrSet> {
         let (a, b) = (self.one_str_const(l)?, self.one_str_const(r)?);
         let s = format!("{}{}", self.atoms[a as usize], self.atoms[b as usize]);
