@@ -3717,10 +3717,6 @@
       "scanner": "scan_module_path_roots_mut"
     },
     {
-      "file": "crates/perry-runtime/src/node_repl.rs",
-      "name": "RECOVERABLE_ERRORS"
-    },
-    {
       "file": "crates/perry-runtime/src/node_stream_constructors.rs",
       "name": "DEFAULT_HWM_BYTE"
     },
