@@ -521,6 +521,10 @@ pub unsafe extern "C" fn js_node_http_res_set_header(
     name_ptr: *const StringHeader,
     value: f64,
 ) {
+    let name = JsValue::from_string_ptr(name_ptr.cast_mut());
+    if super::response_lean::set_header(handle, name, value) {
+        return;
+    }
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
     let value_root = response_scope.root_nanbox(value);
