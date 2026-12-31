@@ -117,7 +117,8 @@ fn run_arms(binary: &std::path::Path, dir: &std::path::Path, label: &str) -> Str
         // Scheduled collections (the seed implies forced evacuation) with both verifiers.
         vec![("PERRY_GC_VERIFY_MARK", "1")],
         vec![("PERRY_GC_MOVING_SAFEPOINT", "1")],
-        vec![("PERRY_GC_BUDGETED_OLD_RECLAIM", "1")],
+        // A marking cycle over the frames: every third young collection opens one.
+        vec![("PHEAP_STRESS", "everyslow"), ("PHEAP_FULL_EVERY", "3")],
     ]);
     let mut first: Option<String> = None;
     for arm in &arms {

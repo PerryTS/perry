@@ -20,6 +20,7 @@ fn a_class_birth_in_a_used_cell_shows_no_old_word() {
             let object = birth();
             used.insert(object as usize);
             for i in 0..FIELDS as usize {
+                // GC_STORE_AUDIT(POINTER_FREE): `true`, which names no cell.
                 unsafe { slots(object).add(i).write(crate::value::TAG_TRUE) };
             }
         }

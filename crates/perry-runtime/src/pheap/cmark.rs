@@ -556,8 +556,8 @@ impl Cm {
     }
 
     pub fn read_env(&mut self) {
-        let word = |n: &str| std::env::var(n).ok().filter(|v| !v.is_empty() && v != "0");
-        self.young_log |= word("PHEAP_YOUNG_LOG").is_some();
+        let env_var = |n: &str| std::env::var(n).ok().filter(|v| !v.is_empty() && v != "0");
+        self.young_log |= env_var("PHEAP_YOUNG_LOG").is_some();
         // On by default; `PHEAP_CMARK=0` leaves the full to one stop. Unit tests ask for
         // a cycle themselves ([`configure`]): most of them count fulls.
         self.on |= BUILT
@@ -565,16 +565,16 @@ impl Cm {
                 Ok(v) if !v.is_empty() => v != "0",
                 _ => !cfg!(test),
             };
-        if let Some(v) = word("PHEAP_CMARK_CHECK") {
+        if let Some(v) = env_var("PHEAP_CMARK_CHECK") {
             self.check = match v.as_str() {
                 "2" => 2,
                 "3" => 3,
                 _ => 1,
             };
         }
-        self.log |= word("PHEAP_CMARK_LOG").is_some();
-        self.exact_end |= word("PHEAP_CMARK_END").is_some_and(|v| v == "exact");
-        if let Some(n) = word("PHEAP_FULL_EVERY").and_then(|v| v.parse::<usize>().ok()) {
+        self.log |= env_var("PHEAP_CMARK_LOG").is_some();
+        self.exact_end |= env_var("PHEAP_CMARK_END").is_some_and(|v| v == "exact");
+        if let Some(n) = env_var("PHEAP_FULL_EVERY").and_then(|v| v.parse::<usize>().ok()) {
             self.full_every = n;
         }
         if let Ok(v) = std::env::var("PHEAP_SABOTAGE") {
@@ -585,10 +585,10 @@ impl Cm {
                 self.sab2 |= word.map_or(0, |(_, bit)| *bit);
             }
         }
-        if let Some(n) = word("PHEAP_CMARK_LATE").and_then(|v| v.parse::<usize>().ok()) {
+        if let Some(n) = env_var("PHEAP_CMARK_LATE").and_then(|v| v.parse::<usize>().ok()) {
             self.late = n;
         }
-        if let Some(v) = word("PHEAP_CMARK_OWED") {
+        if let Some(v) = env_var("PHEAP_CMARK_OWED") {
             self.owed = 0;
             for n in v.split(',') {
                 self.owed |= match n {

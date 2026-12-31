@@ -1,4 +1,5 @@
-// parity-env: PHEAP_STRESS=everyalloc PHEAP_POISON=1 PERRY_GC_INTERP_SAFEPOINTS=1
+// parity-gc: stress
+// parity-env: PERRY_GC_INTERP_SAFEPOINTS=1
 // The values of a literal and the constants of a scope survive a collection
 // between one value and the next.
 const text = `
