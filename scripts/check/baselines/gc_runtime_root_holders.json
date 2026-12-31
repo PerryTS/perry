@@ -198,6 +198,54 @@
       "why": "cfg(test) thread-local Cell<usize> that counts how often the test describer was asked. It stores neither a heap pointer nor a NaN-boxed value and is absent from release builds."
     },
     {
+      "file": "crates/perry-runtime/src/gc/copying_pointer_set.rs",
+      "name": "HITS",
+      "verdict": "test_only",
+      "why": "Test-only Cell<u64> in the sabotage module: note_hit adds one, tests read it. It stores neither a heap pointer nor a NaN-boxed value and is absent from release builds."
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/static_scan.rs",
+      "name": "HITS",
+      "verdict": "test_only",
+      "why": "cfg(test) Cell<u32> in the sabotage module that counts how often the sabotaged path ran. It stores neither a heap pointer nor a NaN-boxed value and is absent from release builds."
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/telemetry.rs",
+      "name": "GC_LOG_TEST_LINES",
+      "verdict": "test_only",
+      "why": "cfg(test) Cell<usize> count of the collection lines log_collection reached on this thread. It stores neither a heap pointer nor a NaN-boxed value and is absent from release builds."
+    },
+    {
+      "file": "crates/perry-runtime/src/object/native_call_method/function_shape.rs",
+      "name": "FUNCTION_SHAPE_HITS",
+      "verdict": "test_only",
+      "why": "cfg(test) Cell<u64> count of the calls the function-shape path answered. It stores neither a heap pointer nor a NaN-boxed value and is absent from release builds."
+    },
+    {
+      "file": "crates/perry-runtime/src/node_v8/serde_prototypes.rs",
+      "name": "SUBCLASS_STATE",
+      "verdict": "not_a_gc_pointer",
+      "why": "Per-thread RuntimePrivateElement naming the hidden __perry_v8_serde__ element, the twin of FETCH_SUBCLASS_HANDLE_ELEMENT. It wraps a PrivateStorageKey: a Rust-owned String spelling and a cached layout word with slot numbers. The receiver is an argument of get/set and is not kept; the value, a registry id, lives in the receiver."
+    },
+    {
+      "file": "crates/perry-ui-android/src/window.rs",
+      "name": "WINDOWS",
+      "verdict": "not_a_gc_pointer",
+      "why": "Window id to a Rust String title, two sizes, a widget handle (an id of the widget registry) and a JNI GlobalRef. No JavaScript value is stored."
+    },
+    {
+      "file": "crates/perry-ui-windows/src/window.rs",
+      "name": "WINDOW_ROOTS",
+      "verdict": "not_a_gc_pointer",
+      "why": "Window id to the handle of its root widget, an id that widgets::get_hwnd resolves in the widget registry. No JavaScript value is stored."
+    },
+    {
+      "file": "crates/perry-ui-windows/src/window.rs",
+      "name": "HWND_TO_WINDOW",
+      "verdict": "not_a_gc_pointer",
+      "why": "Native HWND to window id. No JavaScript value is stored."
+    },
+    {
       "file": "crates/perry-runtime/src/object/keys_lookup.rs",
       "name": "WIDE_LIST_WALKS",
       "verdict": "test_only",

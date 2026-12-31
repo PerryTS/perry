@@ -1484,7 +1484,7 @@ pub(crate) fn object_map_supported(target: &str) -> bool {
 /// [`INLINE_CHAIN_LINE`]s. The answer is the map [`compact_and_assemble`]
 /// splices into the unit's assembly, without the unit: [`BIND_LINE`]s for the
 /// labels that text writes after a function's own, then the directives.
-#[cfg(feature = "llvm-inprocess")]
+#[cfg(all(feature = "llvm-inprocess", not(windows)))]
 pub(crate) fn compact_map_for_object(
     text: &str,
     target: &str,
