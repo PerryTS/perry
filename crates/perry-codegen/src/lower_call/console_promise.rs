@@ -1026,24 +1026,8 @@ pub(crate) fn lower_split_method_call(
             };
             match &numeric {
                 Some((accessor, plain)) => {
-                    let builtin = ctx.new_block("bufnum.plain");
-                    let other = ctx.new_block("bufnum.other");
-                    let merge = ctx.new_block("bufnum.read_merge");
-                    let builtin_l = ctx.block_label(builtin);
-                    let other_l = ctx.block_label(other);
-                    let merge_l = ctx.block_label(merge);
                     crate::expr::calls::emit_call_location_at(ctx, call_byte_offset);
-                    ctx.block().cond_br(plain, &builtin_l, &other_l);
-                    ctx.current_block = builtin;
-                    let r = accessor.emit_builtin(ctx, &recv_box, &lowered_args);
-                    let r_from = ctx.block().label.clone();
-                    ctx.block().br(&merge_l);
-                    ctx.current_block = other;
-                    let o = call_half(ctx);
-                    let o_from = ctx.block().label.clone();
-                    ctx.block().br(&merge_l);
-                    ctx.current_block = merge;
-                    ctx.block().phi(DOUBLE, &[(&r, &r_from), (&o, &o_from)])
+                    accessor.emit_builtin_if(ctx, plain, &recv_box, &lowered_args, call_half)
                 }
                 None => call_half(ctx),
             }

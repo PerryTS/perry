@@ -38,10 +38,13 @@ pub(crate) mod header;
 #[cfg(test)]
 mod header_brand_tests;
 mod iter;
+mod member_direct;
 mod mutate;
+pub(crate) use member_direct::js_buffer_view_direct;
 pub(crate) mod named_key;
 mod numeric;
 mod numeric_direct;
+pub(crate) use numeric_direct::js_buffer_numeric_plain;
 mod numeric_offset;
 mod numeric_read;
 mod numeric_write;

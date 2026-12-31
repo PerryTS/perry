@@ -1,7 +1,8 @@
 use super::*;
 use crate::codegen_abi::{
     BUFFER_NUMERIC_BIG_ENDIAN as BE, BUFFER_NUMERIC_FLOAT as FLOAT,
-    BUFFER_NUMERIC_SIGNED as SIGNED, BUFFER_NUMERIC_WRITE as WRITE,
+    BUFFER_NUMERIC_SIGNED as SIGNED, BUFFER_NUMERIC_VARIABLE as VARIABLE,
+    BUFFER_NUMERIC_WRITE as WRITE,
 };
 
 fn buffer(brand: u8, len: u32) -> f64 {
@@ -9,7 +10,7 @@ fn buffer(brand: u8, len: u32) -> f64 {
     crate::value::js_nanbox_pointer(cell as i64)
 }
 
-const CODES: [i32; 14] = [
+const CODES: [i32; 20] = [
     1,
     1 | SIGNED,
     2,
@@ -24,6 +25,12 @@ const CODES: [i32; 14] = [
     4 | FLOAT | BE,
     8 | FLOAT,
     8 | FLOAT | BE,
+    1 | VARIABLE,
+    3 | VARIABLE | BE,
+    3 | VARIABLE | SIGNED,
+    5 | VARIABLE | BE,
+    6 | VARIABLE,
+    6 | VARIABLE | SIGNED | BE,
 ];
 
 #[test]
@@ -73,4 +80,71 @@ fn what_needs_a_check_or_a_conversion_misses() {
         undefined,
         1
     )));
+}
+
+#[test]
+fn a_big_integer_is_read_and_written_in_its_range() {
+    let missed = |r: f64| r.to_bits() == TAG_HOLE;
+    let big = |v: i128| {
+        let p = crate::bigint::js_bigint_from_i128_parts(v as u64, (v >> 64) as i64);
+        f64::from_bits(JSValue::bigint_ptr(p).bits())
+    };
+    let buf = buffer(crate::gc::GC_TYPE_BUFFER, 9);
+    for (code, inside, outside) in [
+        (
+            8 | SIGNED | BE,
+            [i64::MIN as i128, i64::MAX as i128],
+            [i64::MIN as i128 - 1, i64::MAX as i128 + 1],
+        ),
+        (8, [0, u64::MAX as i128], [-1, u64::MAX as i128 + 1]),
+    ] {
+        for v in inside {
+            assert_eq!(js_buffer_write_big_direct(buf, big(v), 1.0, code), 9.0);
+            let read = js_buffer_read_big_direct(buf, 1.0, code);
+            assert!(crate::value::js_jsvalue_equals(read, big(v)) != 0, "{v}");
+        }
+        for v in outside {
+            assert!(
+                missed(js_buffer_write_big_direct(buf, big(v), 1.0, code)),
+                "{v}"
+            );
+        }
+        assert!(missed(js_buffer_write_big_direct(buf, 1.0, 1.0, code)));
+    }
+}
+
+#[test]
+fn a_variable_width_has_no_default_offset() {
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let buf = buffer(crate::gc::GC_TYPE_BUFFER, 8);
+    let missed = |r: f64| r.to_bits() == TAG_HOLE;
+    assert!(missed(js_buffer_read_direct(buf, undefined, 3 | VARIABLE)));
+    assert!(missed(js_buffer_write_direct(
+        buf,
+        -1.5,
+        0.0,
+        6 | VARIABLE | SIGNED
+    )));
+}
+
+/// A Buffer whose `.buffer` was read keeps its members; one with a property of
+/// the program, or a prototype of its own, does not vouch for them.
+#[test]
+fn only_a_bag_of_the_engine_is_plain() {
+    let owner = buffer(crate::gc::GC_TYPE_BUFFER, 8);
+    let addr = |v: f64| (v.to_bits() & crate::value::POINTER_MASK) as usize;
+    let view = crate::buffer::js_buffer_view_direct(owner, 2.0, 6.0);
+    js_buffer_write_direct(owner, 77.0, 3.0, 1);
+    for buf in [owner, view] {
+        unsafe { crate::buffer::store::bag_ensure(addr(buf)) };
+        assert_eq!(js_buffer_numeric_plain(buf), 1);
+    }
+    crate::buffer::header::ensure_buffer_ab_alias(addr(owner));
+    assert_eq!(js_buffer_read_direct(owner, 3.0, 1), 77.0);
+    assert_eq!(js_buffer_read_direct(view, 1.0, 1), 77.0);
+    let own: &[u8] = b"mine";
+    for (buf, key) in [(owner, own), (view, crate::buffer::store::PROTOTYPE_KEY)] {
+        unsafe { crate::buffer::store::bag_set(addr(buf), key, 1.0, false) };
+        assert_eq!(js_buffer_numeric_plain(buf), 0, "{key:?}");
+    }
 }
