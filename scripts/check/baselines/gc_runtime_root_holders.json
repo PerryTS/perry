@@ -1681,7 +1681,7 @@
         "crates/perry-runtime/src/string/intern.rs": "9c3e718e19a437096e969b425666568084a064bdf8ff3f2612992e10d30cb565",
         "crates/perry-runtime/src/gc/heap_generation.rs": "2bd196f702290bba0db7400650d53ec09594c8c26c3ecbe925757b42172a6534",
         "crates/perry-runtime/src/string/concat.rs": "a573f27c598431e2f4207c85402aa57b057203cbc300f0094c6d054c096c80a7",
-        "crates/perry-runtime/src/gc/malloc.rs": "2e0881ad965ccb72d7631b35a295bb9548637094c8019ca7e779877649a068e6"
+        "crates/perry-runtime/src/gc/malloc.rs": "4b06fa7c27a411193d3d00dabd08d64d61409b296d2e4e3f1c76d3117a1a76c6"
       }
     },
     {
@@ -2277,7 +2277,7 @@
           "crates/perry-runtime/src/gc/mod.rs": "e4d803cdd1e8ed634efec2c24ed99475fce33b84475add2418024a7c4ceba4ce",
           "crates/perry-runtime/src/gc/minor_in_cycle.rs": "d40fc4168936cd630ca0048e090451277908d1a6ded22d9238d849b717684eb5",
           "crates/perry-runtime/src/gc/pheap_cycle.rs": "f865a10a856fc94c449550def486d531d0374b435c8bd028bf888af34ebf806c",
-          "crates/perry-runtime/src/pheap/cmark.rs": "51efbdcb61088351cf78aa83347b7d1957845b8fef564641b493a43ea9fc1b22"
+          "crates/perry-runtime/src/pheap/cmark.rs": "6e3e7fee48d8b849b7c6195352a0c66edb61e4a80cc91956b3c6821d9b077724"
         }
       }
     },
