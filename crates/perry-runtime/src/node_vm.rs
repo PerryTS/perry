@@ -6,7 +6,6 @@
 //! repeated `Script` execution, `runIn*Context`, `compileFunction`, and gated
 //! `SourceTextModule`/`SyntheticModule` lifecycle behavior.
 
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::array::ArrayHeader;
@@ -15,14 +14,6 @@ use crate::object::{ObjectHeader, PropertyAttrs};
 use crate::string::StringHeader;
 use crate::value::JSValue;
 
-/// Keep raw pointers borrowed from runtime handles inside the operation that
-/// consumes them. Callers that need a post-allocation pointer use `across_*`
-/// with that allocation in its closure instead.
-#[inline]
-fn with_hmut<T, R>(h: &crate::gc::RuntimeHandle, f: impl FnOnce(*mut T) -> R) -> R {
-    h.with_mut_ptr(f)
-}
-
 /// Feature-gated dyn-eval entry points. Product builds (`perry` → runtime with
 /// `default-features = false`) omit `dyn-eval`; those paths throw cleanly so
 /// the crate still typechecks.
@@ -30,17 +21,6 @@ fn with_hmut<T, R>(h: &crate::gc::RuntimeHandle, f: impl FnOnce(*mut T) -> R) ->
 mod de {
     pub(super) fn script_environment(global: f64, object_envs: &[f64]) -> f64 {
         crate::dyn_eval::script_environment(global, object_envs)
-    }
-    pub(super) fn eval_script_in(
-        source: &str,
-        global_this: f64,
-        intrinsics: f64,
-        lexical: f64,
-    ) -> f64 {
-        crate::dyn_eval::eval_script_in(source, global_this, intrinsics, lexical)
-    }
-    pub(super) fn script_binding(lexical: f64, name: &str) -> f64 {
-        crate::dyn_eval::script_binding(lexical, name)
     }
     pub(super) fn eval_script_in_with_codegen(
         source: &str,
@@ -79,12 +59,7 @@ mod de {
             wasm_allowed,
         )
     }
-    pub(super) fn validate_module_source(source: &str) -> bool {
-        {
-            crate::snap_funnel!(Parse);
-            perry_parser::parse_typescript(source, "perry-vm-module.mjs").is_ok()
-        }
-    }
+    pub(super) use crate::dyn_eval::{module, script_binding};
 }
 
 #[cfg(not(feature = "dyn-eval"))]
@@ -93,17 +68,6 @@ mod de {
         f64::from_bits(crate::value::JSValue::undefined().bits())
     }
     pub(super) fn script_environment(_global: f64, _object_envs: &[f64]) -> f64 {
-        undef()
-    }
-    pub(super) fn eval_script_in(
-        _source: &str,
-        _global_this: f64,
-        _intrinsics: f64,
-        _lexical: f64,
-    ) -> f64 {
-        super::throw_vm_unimplemented("vm.Script / runIn*Context", "#6768")
-    }
-    pub(super) fn script_binding(_lexical: f64, _name: &str) -> f64 {
         undef()
     }
     pub(super) fn eval_script_in_with_codegen(
@@ -129,42 +93,37 @@ mod de {
     ) -> f64 {
         super::throw_vm_unimplemented("vm.compileFunction", "#6768")
     }
-    pub(super) fn validate_module_source(_source: &str) -> bool {
-        false
+    pub(super) fn script_binding(_lexical: f64, _name: &str) -> f64 {
+        undef()
+    }
+    /// No module can be made without the evaluator: `parse` throws first.
+    pub(super) mod module {
+        use crate::node_vm::source_text::ModuleText;
+        pub(crate) struct Realm {
+            pub global: f64,
+            pub intrinsics: f64,
+            pub strings_allowed: bool,
+            pub wasm_allowed: bool,
+        }
+        pub(crate) fn parse(_source: &str) -> Result<ModuleText, String> {
+            crate::node_vm::throw_vm_unimplemented("vm.SourceTextModule", "#6768");
+            Err(String::new())
+        }
+        pub(crate) fn instantiate(_: &ModuleText, _: Realm, _: f64, _: f64) -> f64 {
+            super::undef()
+        }
+        pub(crate) fn run(_: &ModuleText, _: Realm, _: f64) {}
+        pub(crate) fn initialized(_: f64, _: &str) -> Option<f64> {
+            None
+        }
     }
 }
 
-mod source_text;
-use source_text::{
-    cache_bytes_accepted, cached_data_bytes, extract_source_map_url, parse_source, source_hash,
-    split_source_statements,
-};
+pub(crate) mod source_text;
+use source_text::{cache_bytes_accepted, cached_data_bytes, extract_source_map_url, source_hash};
 
 mod modules;
 pub use modules::*;
-
-const STATUS_UNLINKED: &str = "unlinked";
-const STATUS_LINKING: &str = "linking";
-const STATUS_LINKED: &str = "linked";
-const STATUS_EVALUATING: &str = "evaluating";
-const STATUS_EVALUATED: &str = "evaluated";
-const STATUS_ERRORED: &str = "errored";
-
-const KIND_SOURCE: &str = "source";
-const KIND_SYNTHETIC: &str = "synthetic";
-
-const FIELD_KIND: &str = "__vm_kind";
-const FIELD_STATUS: &str = "__vm_status";
-const FIELD_IDENTIFIER: &str = "__vm_identifier";
-const FIELD_ERROR: &str = "__vm_error";
-const FIELD_NAMESPACE: &str = "__vm_namespace";
-const FIELD_SOURCE: &str = "__vm_source";
-const FIELD_REQUESTS: &str = "__vm_requests";
-const FIELD_IMPORTS: &str = "__vm_imports";
-const FIELD_EXPORTS: &str = "__vm_exports";
-const FIELD_LINKED_MODULES: &str = "__vm_linked_modules";
-const FIELD_EVALUATE_CALLBACK: &str = "__vm_evaluate_callback";
-const FIELD_CONTEXT: &str = "__vm_context";
 
 static MODULE_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 const CACHE_PREFIX: &[u8] = b"PERRY_VM_CACHE\0";
@@ -243,27 +202,6 @@ pub(crate) fn function_source_for_closure(closure: usize) -> String {
         }
         crate::builtins::function_source_for_func_ptr(0)
     })
-}
-
-#[derive(Clone, Debug)]
-struct ImportBinding {
-    specifier: String,
-    imported: String,
-    local: String,
-}
-
-#[derive(Clone, Debug)]
-struct ExportBinding {
-    name: String,
-    expr: String,
-}
-
-#[derive(Clone, Debug)]
-struct ParsedSource {
-    requests: Vec<String>,
-    imports: Vec<ImportBinding>,
-    exports: Vec<ExportBinding>,
-    has_top_level_await: bool,
 }
 
 pub fn vm_modules_enabled() -> bool {
@@ -352,16 +290,6 @@ fn set_value_field(value: f64, name: &str, field_value: f64) {
     }
 }
 
-fn set_object_field(object: f64, name: &str, value: f64) {
-    if let Some(ptr) = object_ptr_from_value(object) {
-        set_field(ptr, name, value);
-    }
-}
-
-fn get_string_field(obj: *mut ObjectHeader, name: &str) -> Option<String> {
-    string_from_value(get_field(obj, name))
-}
-
 fn module_options(options: f64) -> (f64, String) {
     let options = options_object_or_default(options);
     let identifier = options
@@ -381,7 +309,7 @@ fn module_options(options: f64) -> (f64, String) {
         .map(|obj| get_field(obj, "context"))
         .filter(|value| !JSValue::from_bits(value.to_bits()).is_undefined())
         .map(|value| require_context(value, "options.context"))
-        .unwrap_or_else(|| create_context(undefined_value(), undefined_value()));
+        .unwrap_or_else(undefined_value);
     (context, identifier)
 }
 
@@ -405,10 +333,6 @@ fn throw_invalid_arg_value(message: &str) -> ! {
 
 fn throw_vm_status(message: &str) -> f64 {
     crate::fs::validate::throw_error_with_code(message, "ERR_VM_MODULE_STATUS")
-}
-
-fn throw_vm_type(message: &str) -> f64 {
-    crate::fs::validate::throw_error_with_code(message, "ERR_INVALID_ARG_TYPE")
 }
 
 fn throw_type_error_no_code(message: &str) -> f64 {
@@ -525,186 +449,6 @@ fn validate_one_of_string(
 fn cached_data_buffer(kind: u8, hash: u64) -> f64 {
     let bytes = cached_data_bytes(kind, hash);
     crate::buffer::bytes::from_slice(crate::buffer::bytes::Brand::Buffer, &bytes)
-}
-
-fn validate_module_source(source: &str) {
-    if !de::validate_module_source(source) {
-        throw_syntax("Invalid module source");
-    }
-}
-
-fn strings_array(strings: &[String]) -> f64 {
-    let mut arr = crate::array::js_array_alloc(strings.len() as u32);
-    for value in strings {
-        arr = crate::array::js_array_push_f64(arr, string_value(value));
-    }
-    array_value(arr)
-}
-
-fn requests_array(requests: &[String]) -> f64 {
-    let mut arr = crate::array::js_array_alloc(requests.len() as u32);
-    for specifier in requests {
-        let obj = crate::object::js_object_alloc_null_proto(0, 3);
-        set_field(obj, "specifier", string_value(specifier));
-        set_field(
-            obj,
-            "attributes",
-            object_value(crate::object::js_object_alloc(0, 0)),
-        );
-        set_field(obj, "phase", string_value("evaluation"));
-        arr = crate::array::js_array_push_f64(arr, object_value(obj));
-    }
-    array_value(arr)
-}
-
-fn imports_array(imports: &[ImportBinding]) -> f64 {
-    let mut arr = crate::array::js_array_alloc(imports.len() as u32);
-    for import in imports {
-        let obj = crate::object::js_object_alloc(0, 3);
-        set_field(obj, "specifier", string_value(&import.specifier));
-        set_field(obj, "imported", string_value(&import.imported));
-        set_field(obj, "local", string_value(&import.local));
-        arr = crate::array::js_array_push_f64(arr, object_value(obj));
-    }
-    array_value(arr)
-}
-
-fn exports_array(exports: &[ExportBinding]) -> f64 {
-    let mut arr = crate::array::js_array_alloc(exports.len() as u32);
-    for export in exports {
-        let obj = crate::object::js_object_alloc(0, 2);
-        set_field(obj, "name", string_value(&export.name));
-        set_field(obj, "expr", string_value(&export.expr));
-        arr = crate::array::js_array_push_f64(arr, object_value(obj));
-    }
-    array_value(arr)
-}
-
-fn read_imports(module: *mut ObjectHeader) -> Vec<ImportBinding> {
-    let Some(arr) = array_ptr_from_value(get_field(module, FIELD_IMPORTS)) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    let len = crate::array::js_array_length(arr);
-    for idx in 0..len {
-        let value = crate::array::js_array_get_f64(arr, idx);
-        let Some(obj) = object_ptr_from_value(value) else {
-            continue;
-        };
-        let Some(specifier) = get_string_field(obj, "specifier") else {
-            continue;
-        };
-        let Some(imported) = get_string_field(obj, "imported") else {
-            continue;
-        };
-        let Some(local) = get_string_field(obj, "local") else {
-            continue;
-        };
-        out.push(ImportBinding {
-            specifier,
-            imported,
-            local,
-        });
-    }
-    out
-}
-
-fn read_exports(module: *mut ObjectHeader) -> Vec<ExportBinding> {
-    let Some(arr) = array_ptr_from_value(get_field(module, FIELD_EXPORTS)) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    let len = crate::array::js_array_length(arr);
-    for idx in 0..len {
-        let value = crate::array::js_array_get_f64(arr, idx);
-        let Some(obj) = object_ptr_from_value(value) else {
-            continue;
-        };
-        let Some(name) = get_string_field(obj, "name") else {
-            continue;
-        };
-        let Some(expr) = get_string_field(obj, "expr") else {
-            continue;
-        };
-        out.push(ExportBinding { name, expr });
-    }
-    out
-}
-
-fn read_requests(module: *mut ObjectHeader) -> Vec<String> {
-    let Some(arr) = array_ptr_from_value(get_field(module, FIELD_REQUESTS)) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    let len = crate::array::js_array_length(arr);
-    for idx in 0..len {
-        let value = crate::array::js_array_get_f64(arr, idx);
-        let Some(obj) = object_ptr_from_value(value) else {
-            continue;
-        };
-        if let Some(specifier) = get_string_field(obj, "specifier") {
-            out.push(specifier);
-        }
-    }
-    out
-}
-
-fn namespace_for_module(module: *mut ObjectHeader) -> Option<*mut ObjectHeader> {
-    object_ptr_from_value(get_field(module, FIELD_NAMESPACE))
-}
-
-fn module_status(module: *mut ObjectHeader) -> String {
-    get_string_field(module, FIELD_STATUS).unwrap_or_else(|| STATUS_UNLINKED.to_string())
-}
-
-fn module_kind(module: *mut ObjectHeader) -> String {
-    get_string_field(module, FIELD_KIND).unwrap_or_default()
-}
-
-fn set_status(module: *mut ObjectHeader, status: &str) {
-    set_field(module, FIELD_STATUS, string_value(status));
-    set_field(module, "status", string_value(status));
-}
-
-fn module_linked_modules(module: *mut ObjectHeader) -> Option<*mut ArrayHeader> {
-    array_ptr_from_value(get_field(module, FIELD_LINKED_MODULES))
-}
-
-fn module_for_specifier(module: *mut ObjectHeader, specifier: &str) -> Option<*mut ObjectHeader> {
-    let requests = read_requests(module);
-    let index = requests.iter().position(|request| request == specifier)?;
-    let linked = module_linked_modules(module)?;
-    let value = crate::array::js_array_get_f64(linked, index as u32);
-    object_ptr_from_value(value)
-}
-
-fn module_request_extra() -> f64 {
-    let obj = crate::object::js_object_alloc(0, 2);
-    set_field(
-        obj,
-        "attributes",
-        object_value(crate::object::js_object_alloc(0, 0)),
-    );
-    set_field(
-        obj,
-        "assert",
-        object_value(crate::object::js_object_alloc(0, 0)),
-    );
-    object_value(obj)
-}
-
-fn build_import_env(module: *mut ObjectHeader) -> HashMap<String, f64> {
-    let mut env = HashMap::new();
-    for import in read_imports(module) {
-        let Some(dep) = module_for_specifier(module, &import.specifier) else {
-            continue;
-        };
-        let Some(ns) = namespace_for_module(dep) else {
-            continue;
-        };
-        env.insert(import.local, get_field(ns, &import.imported));
-    }
-    env
 }
 
 fn throw_type_error(message: &str) -> ! {

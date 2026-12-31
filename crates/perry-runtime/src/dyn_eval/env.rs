@@ -454,7 +454,7 @@ pub(crate) fn define(env: f64, name: &str, value: f64) {
 }
 
 /// The value of a binding in its temporal dead zone; reads and writes throw.
-const UNINITIALIZED: u64 = crate::value::TAG_HOLE;
+pub(super) const UNINITIALIZED: u64 = crate::value::TAG_HOLE;
 
 /// The key attribute of a `const` of the scope that vm scripts share, which
 /// gets its names script by script. Only [`assign`] asks for it: a declaration
