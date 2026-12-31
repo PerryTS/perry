@@ -220,7 +220,13 @@ pub(crate) fn set_field_by_name_object_tail(
             // statically link the namespace override machinery. Unarmed +
             // matching class_id is unreachable (only the arming bootstrap
             // assigns NATIVE_MODULE_CLASS_ID).
-            if let Some(ops) = super::nm_namespace_ops()
+            let name = std::slice::from_raw_parts(
+                crate::string::string_data(key),
+                (*key).byte_len as usize,
+            );
+            if !std::str::from_utf8(name)
+                .is_ok_and(|name| super::nm_namespace_hooks::nm_defined_unassignable(obj, name))
+                && let Some(ops) = super::nm_namespace_ops()
                 && (ops.field_set_override)(obj, key, value)
             {
                 return;
