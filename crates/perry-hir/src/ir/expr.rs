@@ -611,10 +611,9 @@ pub enum Expr {
         byte_offset: u32,
     },
 
-    // Static computed-key Symbol field assignment, e.g.
-    // `class C { static [Symbol.for("k")] = "v" }`. Lowered at runtime
-    // through `js_class_register_static_symbol(class_id, key, value)`.
-    // Refs #420.
+    // DefineField of a static field by the value of its key, a Symbol or any
+    // other: a computed key (`static [Symbol.for("k")] = "v"`), or the name of
+    // a field that replaces a static accessor.
     ClassStaticSymbolSet {
         class_name: String,
         key: Box<Expr>,

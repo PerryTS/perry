@@ -81,7 +81,7 @@ fn static_field_name_bytes(ctx: &mut FnCtx<'_>, field_name: &str) -> (String, St
 
 /// `C.x` through its compiled alias, unless the alias is detached
 /// (`TAG_HOLE` — see `class_static_alias_sync`): then the generic [[Get]].
-fn emit_detached_static_get(
+pub(super) fn emit_detached_static_get(
     ctx: &mut FnCtx<'_>,
     class_id: u32,
     field_name: &str,
@@ -118,7 +118,7 @@ fn emit_detached_static_get(
 /// `C.x = v`: when the compiled alias is detached, the generic [[Set]] runs in
 /// its own block and joins; the caller emits the attached store in the
 /// current block and then branches to the returned join block.
-fn emit_detached_static_put(
+pub(super) fn emit_detached_static_put(
     ctx: &mut FnCtx<'_>,
     class_id: u32,
     field_name: &str,

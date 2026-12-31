@@ -918,7 +918,13 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     let key = (name.clone(), property.clone());
                     if let Some(global_name) = ctx.static_field_globals.get(&key).cloned() {
                         let g_ref = format!("@{}", global_name);
-                        return Ok(ctx.block().load(DOUBLE, &g_ref));
+                        let value = ctx.block().load(DOUBLE, &g_ref);
+                        return Ok(match ctx.class_ids.get(name).copied() {
+                            Some(class_id) => super::static_field_meta::emit_detached_static_get(
+                                ctx, class_id, property, &value,
+                            ),
+                            None => value,
+                        });
                     }
                 }
             }

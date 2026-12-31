@@ -189,20 +189,38 @@ pub(super) fn descriptor_capability_uses(module: &ast::Module) -> u32 {
     module.visit_with(&mut candidates);
     candidates.count
 }
-/// Whether the source names the cache of the CommonJS loader: `Module._cache`,
-/// or the `cache` of `require` or of a name declared with it or with a
-/// `createRequire` call.
+/// Whether the source names the cache of the CommonJS loader: the `_cache` of
+/// the `module` builtin, or the `cache` of `require`, each also through a name
+/// that a declaration, an assignment or an import gives it. The `cache` or
+/// `_cache` of any other object is not it.
 pub(super) fn names_module_cache(module: &ast::Module) -> bool {
+    use std::collections::HashSet;
     #[derive(Default)]
     struct Cache {
-        requires: std::collections::HashSet<String>,
+        requires: HashSet<String>,
+        modules: HashSet<String>,
         found: bool,
+    }
+    fn is_module_builtin(source: &ast::Str) -> bool {
+        matches!(&*source.value.to_string_lossy(), "module" | "node:module")
+    }
+    fn unwrapped(e: &ast::Expr) -> &ast::Expr {
+        match e {
+            ast::Expr::Paren(p) => unwrapped(&p.expr),
+            ast::Expr::TsAs(a) => unwrapped(&a.expr),
+            ast::Expr::TsNonNull(n) => unwrapped(&n.expr),
+            e => e,
+        }
     }
     impl Cache {
         fn is_require(&self, e: &ast::Expr) -> bool {
-            match e {
+            match unwrapped(e) {
                 ast::Expr::Ident(i) => i.sym == *"require" || self.requires.contains(&*i.sym),
-                ast::Expr::Call(c) => c.callee.as_expr().is_some_and(|f| match f.as_ref() {
+                ast::Expr::Member(m) => {
+                    name(m).as_deref() == Some("require")
+                        && matches!(unwrapped(&m.obj), ast::Expr::Ident(i) if i.sym == *"module")
+                }
+                ast::Expr::Call(c) => c.callee.as_expr().is_some_and(|f| match unwrapped(f) {
                     ast::Expr::Ident(i) => i.sym == *"createRequire",
                     ast::Expr::Member(m) => name(m).as_deref() == Some("createRequire"),
                     _ => false,
@@ -210,30 +228,117 @@ pub(super) fn names_module_cache(module: &ast::Module) -> bool {
                 _ => false,
             }
         }
+        /// The `module` builtin, its class, or an interop helper's record of it.
+        fn is_module(&self, e: &ast::Expr) -> bool {
+            match unwrapped(e) {
+                ast::Expr::Ident(i) => i.sym == *"Module" || self.modules.contains(&*i.sym),
+                ast::Expr::Member(m) => match name(m).as_deref() {
+                    Some("default" | "Module") => self.is_module(&m.obj),
+                    Some("constructor") => match unwrapped(&m.obj) {
+                        ast::Expr::Ident(i) => i.sym == *"module",
+                        ast::Expr::Member(m) => {
+                            matches!(name(m).as_deref(), Some("main" | "mainModule" | "parent"))
+                        }
+                        _ => false,
+                    },
+                    _ => false,
+                },
+                ast::Expr::Call(c) => c.args.iter().any(|arg| {
+                    matches!(&*arg.expr, ast::Expr::Lit(ast::Lit::Str(s)) if is_module_builtin(s))
+                        || self.is_module(&arg.expr)
+                }),
+                _ => false,
+            }
+        }
+        fn bind(&mut self, to: &ast::Pat, value: &ast::Expr) {
+            let (is_require, is_module) = (self.is_require(value), self.is_module(value));
+            match to {
+                ast::Pat::Ident(i) if is_require => {
+                    self.requires.insert(i.id.sym.to_string());
+                }
+                ast::Pat::Ident(i) if is_module => {
+                    self.modules.insert(i.id.sym.to_string());
+                }
+                ast::Pat::Object(o) if is_require || is_module => {
+                    let cache = if is_require { "cache" } else { "_cache" };
+                    for prop in &o.props {
+                        let (key, local) = match prop {
+                            ast::ObjectPatProp::Assign(a) => (Some(a.key.id.sym.to_string()), None),
+                            ast::ObjectPatProp::KeyValue(kv) => (
+                                match &kv.key {
+                                    ast::PropName::Ident(i) => Some(i.sym.to_string()),
+                                    ast::PropName::Str(s) => {
+                                        Some(s.value.to_string_lossy().into_owned())
+                                    }
+                                    _ => None,
+                                },
+                                kv.value.as_ident(),
+                            ),
+                            ast::ObjectPatProp::Rest(_) => (None, None),
+                        };
+                        match (key.as_deref(), local) {
+                            (None, _) => self.found = true,
+                            (Some(key), _) if key == cache => self.found = true,
+                            (Some("Module" | "default"), Some(local)) => {
+                                self.modules.insert(local.id.sym.to_string());
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
     }
     impl Visit for Cache {
-        fn visit_var_declarator(&mut self, d: &ast::VarDeclarator) {
-            if d.init.as_deref().is_some_and(|e| self.is_require(e)) {
-                match &d.name {
-                    ast::Pat::Ident(i) => {
-                        self.requires.insert(i.id.sym.to_string());
+        fn visit_import_decl(&mut self, i: &ast::ImportDecl) {
+            if !is_module_builtin(&i.src) {
+                return;
+            }
+            for specifier in &i.specifiers {
+                let local = match specifier {
+                    ast::ImportSpecifier::Named(n) => {
+                        let imported = match &n.imported {
+                            Some(ast::ModuleExportName::Ident(i)) => i.sym.to_string(),
+                            Some(ast::ModuleExportName::Str(s)) => {
+                                s.value.to_string_lossy().into_owned()
+                            }
+                            None => n.local.sym.to_string(),
+                        };
+                        self.found |= imported == "_cache";
+                        if !matches!(&*imported, "Module" | "default") {
+                            continue;
+                        }
+                        &n.local
                     }
-                    ast::Pat::Object(_) => self.found = true,
-                    _ => {}
-                }
+                    ast::ImportSpecifier::Default(d) => &d.local,
+                    ast::ImportSpecifier::Namespace(n) => &n.local,
+                };
+                self.modules.insert(local.sym.to_string());
+            }
+        }
+        fn visit_var_declarator(&mut self, d: &ast::VarDeclarator) {
+            if let Some(value) = d.init.as_deref() {
+                self.bind(&d.name, value);
             }
             d.visit_children_with(self);
         }
+        fn visit_assign_expr(&mut self, a: &ast::AssignExpr) {
+            if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(i)) = &a.left {
+                self.bind(&ast::Pat::Ident(i.clone()), &a.right);
+            }
+            a.visit_children_with(self);
+        }
         fn visit_member_expr(&mut self, m: &ast::MemberExpr) {
             self.found |= match name(m).as_deref() {
-                Some("_cache") => true,
+                Some("_cache") => self.is_module(&m.obj),
                 Some("cache") => self.is_require(&m.obj),
                 _ => false,
             };
             m.visit_children_with(self);
         }
     }
-    // Two passes: a function can name a `require` that a later line declares.
+    // Two passes: a function can use a name that a later line declares.
     let mut cache = Cache::default();
     module.visit_with(&mut cache);
     module.visit_with(&mut cache);
@@ -252,6 +357,13 @@ mod tests {
             "const load = module.createRequire(p); load.cache = {};",
             "const { cache } = require;",
             "delete require('module')._cache[p];",
+            "import M from 'node:module'; delete M._cache[p];",
+            "const m = __importDefault(require('module')); delete m.default._cache[p];",
+            "let M; M = require('module').Module; delete M._cache[p];",
+            "const { Module: M } = require('module'); delete M._cache[p];",
+            "const { _cache: loaded } = require('module');",
+            "delete module.constructor._cache[p];",
+            "delete module.require.cache[p];",
         ] {
             assert!(names(source), "{source}");
         }
@@ -259,6 +371,9 @@ mod tests {
             "class K { constructor() { this.cache = {}; } }",
             "const c = require('./lru'); delete c.cache[k];",
             "require('./m'); require.resolve('./m');",
+            "class K { get(k) { return this._cache[k]; } }",
+            "const c = require('./lru'); delete c._cache[k];",
+            "const { resolve } = require; const { builtinModules } = require('module');",
         ] {
             assert!(!names(source), "{source}");
         }
