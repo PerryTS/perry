@@ -1173,11 +1173,9 @@ fn every_stream_sabotage_makes_its_witness_red() {
             "keep_step_closure",
             "gc::tests::native_payload_streams::z8_churn_releases_every_codec_at_completion_and_drops_every_payload",
         ),
-        // This fault is detected by the from-space poison instrument.
-        #[cfg(perry_gc_instruments)]
         (
             "hold_slice_across_push",
-            "gc::tests::native_payload_streams::z9_moving_gc_inside_data_keeps_the_output_correct",
+            "gc::tests::native_payload_streams::z9b_a_chunk_transferred_inside_data_is_read_no_further",
         ),
         (
             "drain_after_teardown",
