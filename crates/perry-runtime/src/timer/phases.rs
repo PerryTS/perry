@@ -259,6 +259,7 @@ fn run_callback_entry(entry: Entry) {
 
     enter_timer_callback_dispatch();
     call_timer_callback_entry(&scope, id, &callback, &args, &js_handle, job_receiver);
+    store::with_current(|timers| timers.end_firing_interval());
     // Node runs a microtask checkpoint after EACH macrotask callback, so a
     // `queueMicrotask`/`Promise.then` queued inside this callback runs before
     // the next timer fires.

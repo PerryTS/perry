@@ -654,6 +654,12 @@ impl AgentTimers {
         self.firing_interval = firing_interval;
     }
 
+    /// The interval's callback returned. Its microtasks run next, and Node has
+    /// started the interval anew by then: `set_idle_start` reaches it again.
+    pub(super) fn end_firing_interval(&mut self) {
+        self.firing_interval = 0;
+    }
+
     /// The next entry of the phase that `begin_phase` started. An interval is
     /// armed again before its callback runs, as libuv does (`uv_timer_again`,
     /// then `timer_cb`), so that the callback's own `clearInterval` cancels it.

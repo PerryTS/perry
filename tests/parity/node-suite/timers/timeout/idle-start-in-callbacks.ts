@@ -34,3 +34,13 @@ setTimeout(() => log.push("b"), 6);
 spin(20);
 await wait(150);
 console.log(log.join());
+
+// A microtask of the interval's callback runs after the new start: its write counts.
+let runs = 0;
+const later: any = setInterval(() => {
+  runs++;
+  queueMicrotask(() => (later._idleStart += 1e6));
+}, 20);
+await wait(120);
+clearInterval(later);
+console.log("microtask", runs);
