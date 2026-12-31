@@ -93,8 +93,8 @@ mod stack;
 mod words;
 pub use check::{check_after_trace, check_rows_after_prune};
 use check::{
-    closing_holders_report, closing_stack_report, judge_pairs, judge_stack_ids, t0_cell, t0_check,
-    t0_copy,
+    closing_holders_report, judge_pairs, judge_stack_ids, owe_stack_report, t0_cell, t0_check,
+    t0_copy, write_owed_reports,
 };
 use ids::push_id;
 pub use ids::{
@@ -428,6 +428,10 @@ pub(super) struct Cm {
     /// closing step's stack report; `stack_reports`: lines printed so far.
     t0_stack: (usize, Vec<u64>),
     stack_reports: u32,
+    /// Check 3: the cells whose stack report is owed, with the step that pushed them. A
+    /// store barrier can reach the push, and a barrier calls nothing that is not known:
+    /// [`end_closing`] writes the reports.
+    owed_reports: Vec<(usize, &'static str)>,
     /// Check 3: the cells of `t0_cells` that had `fmark` at t0 without a push
     /// (promoted or born old in the starting collection: the marker never
     /// scans them), by address; the lowest address the starting collection's
@@ -527,6 +531,7 @@ impl Cm {
         t0_young: Vec::new(),
         t0_stack: (0, Vec::new()),
         stack_reports: 0,
+        owed_reports: Vec::new(),
         t0_promoted: Vec::new(),
         t0_origin: 0,
         t0_weak: Vec::new(),
@@ -851,7 +856,7 @@ pub fn start_malloc(header: *mut crate::gc::GcHeader) {
     let before = h.cm.malloc_cells;
     visit_malloc(&mut h.cm, header as usize);
     if h.cm.malloc_cells != before && h.cm.check >= 2 {
-        closing_stack_report(h, header as usize);
+        owe_stack_report(&mut h.cm, header as usize);
     }
 }
 
@@ -1478,7 +1483,7 @@ fn start_target(h: &mut Heap, t: Target, header: usize, root: bool) {
         return;
     }
     if shade(&mut h.cm, t) && h.cm.closing && root && h.cm.check >= 2 {
-        closing_stack_report(h, header);
+        owe_stack_report(&mut h.cm, header);
     }
 }
 
@@ -1682,6 +1687,8 @@ pub fn end_closing() {
         STARTING.fetch_sub(1, Relaxed);
     }
     h.cm.closing = false;
+    // Before the marker goes on: the holders are named as the closing step left them.
+    write_owed_reports(h);
     if h.cm.phase != Phase::Done {
         return;
     }
