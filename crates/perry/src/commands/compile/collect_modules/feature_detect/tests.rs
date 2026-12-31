@@ -1259,6 +1259,7 @@ fn mathc4_pair_features_equal_the_final_hir() {
                 "uses_web_compression_stream",
                 ctx.uses_web_compression_stream,
             ),
+            ("names_serve_member", ctx.names_serve_member),
             ("uses_regex", ctx.uses_regex),
             ("uses_temporal", ctx.uses_temporal),
             ("uses_event_emitter", ctx.uses_event_emitter),

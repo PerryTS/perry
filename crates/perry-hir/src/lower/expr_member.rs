@@ -476,9 +476,9 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
     // no user binding shadows `Bun`. `Bun.stdin` / `Bun.stdout` / `Bun.stderr`
     // are object-valued handle reads; bare method-value reads
     // (`const sw = Bun.stringWidth`) bind the callable export through the
-    // native-module property path. Bare `Bun` / `typeof Bun` are deliberately
-    // untouched: node-targeting bundles feature-detect Bun exactly that way
-    // and must keep taking their node paths. The call form
+    // native-module property path. `typeof Bun` is deliberately untouched:
+    // node-targeting bundles feature-detect Bun that way and must keep taking
+    // their node paths. Bare `Bun` is `helpers::bun_value_expr`. The call form
     // (`Bun.stringWidth(...)`) lowers via `expr_call/module_static.rs`.
     if let ast::Expr::Ident(obj_ident) = member.obj.as_ref()
         && obj_ident.sym.as_ref() == "Bun"

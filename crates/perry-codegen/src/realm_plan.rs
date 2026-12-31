@@ -722,6 +722,7 @@ mod tests {
             "Bun.pathToFileURL('/tmp/x');",
             "Bun['pathToFileURL']('/tmp/x');",
             "const { pathToFileURL } = Bun; pathToFileURL('/tmp/x');",
+            "const o = { Bun }; o.Bun.pathToFileURL('/tmp/x');",
             "(await import('bun')).pathToFileURL('/tmp/x');",
         ] {
             assert!(has_url(source), "{source}");
@@ -744,6 +745,10 @@ mod tests {
             "Bun.serve({ port: 0, fetch: () => new Response('ok') });",
             "import { serve } from 'bun'; serve({ port: 0, fetch: () => new Response('ok') });",
             "const B = Bun; B.serve({ port: 0, fetch: () => new Response('ok') });",
+            "const o = { Bun }; o.Bun.serve({ port: 0, fetch: () => new Response('ok') });",
+            "import('bun').then((m) => m.serve({ port: 0, fetch: () => new Response('ok') }));",
+            "export { serve } from 'bun';",
+            "export * from 'bun';",
         ] {
             let reach = reach(source);
             assert!(!reach.is_full(), "{source}");

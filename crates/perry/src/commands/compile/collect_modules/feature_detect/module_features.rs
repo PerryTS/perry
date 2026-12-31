@@ -34,6 +34,7 @@ module_features! {
     constructs_global_webfetch_class,
     names_crypto_library_member,
     names_global_webfetch_member,
+    names_serve_member,
     needs_stdlib,
     needs_wasm_runtime,
     reaches_node_module_by_value,
@@ -115,6 +116,10 @@ impl ModuleFeatures {
             ctx.uses_json_engine = true;
         }
         if ctx.native_browser_code_type.is_none() {
+            // `const B = Bun; B.serve(...)`: the `node:http` server behind it.
+            if ctx.names_serve_member && ctx.native_module_imports.contains("bun") {
+                ctx.native_module_imports.insert("http".to_string());
+            }
             // The FileHandle's `readableWebStream` under a run-time key.
             if ctx.uses_file_handle_capability && ctx.uses_computed_member_keys {
                 ctx.needs_stdlib = true;
