@@ -643,6 +643,9 @@ mod tests {
         slot
     }
 
+    /// What the root walk calls a registered global root (`MutableRootSlotKind`).
+    const GLOBAL_ROOT: &str = "mutable_root_slots/global_root";
+
     /// The stack is read by every collection, as in a program.
     fn as_a_program() {
         crate::gc::initialize_runtime_fixture();
@@ -658,7 +661,7 @@ mod tests {
         *slot = 0;
         assert_eq!(seen.len(), 1, "one wrong claim, one report");
         assert_eq!(seen[0].0, (bits & POINTER_MASK) as usize);
-        assert_eq!(seen[0].1, "global_root");
+        assert_eq!(seen[0].1, GLOBAL_ROOT);
     }
 
     #[test]
@@ -671,7 +674,7 @@ mod tests {
         let seen = dies(SITE, bits);
         *slot = 0;
         assert_eq!(seen.len(), 1);
-        assert_eq!((seen[0].1, seen[0].2), ("worklist_drain", "global_root"));
+        assert_eq!((seen[0].1, seen[0].2), ("worklist_drain", GLOBAL_ROOT));
     }
 
     #[test]
@@ -725,14 +728,14 @@ mod tests {
         assert!(claimed(local[0]));
         // The holder becomes one that proves the claim wrong.
         let slot = global(local[0]);
+        // It is old now, and a young collection asks about no old object: the next claim
+        // that a root holds brings the full that decides every open one.
         let other = object();
+        let held = global(other);
         let seen = dies(SITE, other);
-        *slot = 0;
-        assert!(seen.contains(&(
-            (local[0] & POINTER_MASK) as usize,
-            "global_root",
-            "global_root"
-        )));
+        (*slot, *held) = (0, 0);
+        assert_eq!(seen.len(), 2);
+        assert!(seen.contains(&((local[0] & POINTER_MASK) as usize, GLOBAL_ROOT, GLOBAL_ROOT)));
         std::hint::black_box(&local);
     }
 
