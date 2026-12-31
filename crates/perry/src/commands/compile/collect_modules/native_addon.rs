@@ -143,7 +143,8 @@ pub(super) fn note_native_addon_wrapper(ctx: &mut ModuleWalk<'_>, module: &std::
 /// The modules that `module`, a file of an approved package, may load by a name
 /// computed for its platform, so that no import edge leads to them: the
 /// JavaScript that stands for an addon (`"./addon.node": "./index.cjs"` in
-/// `exports`) and the JSON that a platform package exports.
+/// `exports`) and the JSON that a platform package exports. The approved package
+/// may itself be the platform package: one that names an `os` or a `cpu`.
 pub(super) fn platform_package_modules(
     ctx: &ModuleWalk<'_>,
     module: &std::path::Path,
@@ -161,7 +162,7 @@ pub(super) fn platform_package_modules(
     wrapper_packages(&root)
         .into_iter()
         .flat_map(|(name, package)| {
-            let data = platform.contains(&name);
+            let data = platform.contains(&name) || (name.is_empty() && names_a_platform(&package));
             exported_requests(&package)
                 .into_iter()
                 .filter(move |(request, file)| {
@@ -174,6 +175,13 @@ pub(super) fn platform_package_modules(
         })
         .map(|(_, file)| file)
         .collect()
+}
+
+fn names_a_platform(package_root: &std::path::Path) -> bool {
+    reads::read_to_string(package_root.join("package.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .is_some_and(|manifest| manifest.get("os").or(manifest.get("cpu")).is_some())
 }
 
 /// The approved package at `root` and the packages it declares, by name.
