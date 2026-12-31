@@ -667,7 +667,7 @@ pub(super) fn judge_pairs(h: &mut Heap) {
             unsafe {
                 let table = (c + HEADER) as *mut crate::weakref::storage::WeakStorage;
                 for i in 0..(*table).len as usize {
-                    let entry = *(*table).entries().add(i);
+                    let entry = &*(*table).entries().add(i);
                     if entry.key != crate::value::TAG_UNDEFINED && key_has_mark(&h.cm, entry.key) {
                         visit_word(&mut h.cm, entry.value);
                     }
