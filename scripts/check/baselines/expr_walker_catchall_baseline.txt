@@ -190,7 +190,6 @@
 1 rewrite_imul_calls_in_expr  # crates/perry-transform/src/inline/imul.rs:104
 1 rhs_is_pure_number  # crates/perry-codegen/src/expr/typed_array_rmw.rs:489
 1 root_local  # crates/perry-codegen/src/codegen/spec_return_proof.rs:530
-1 run_value_free  # crates/perry-codegen/src/layout_desc/function_families.rs:468
 1 runs_no_user_code  # crates/perry-codegen/src/expr/literals_vars.rs:399
 1 safe  # crates/perry-codegen/src/codegen/accessor_numeric.rs:56
 1 safe_expr  # crates/perry-codegen/src/stmt/stable_packed_typed_array.rs:183

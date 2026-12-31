@@ -357,11 +357,11 @@ fn lower_static_key_store(
         || super::i32_fast_path::is_known_i32_range(ctx, value);
     // Object model step 2c: a constructor key's store in a run of the
     // body's family stores (`layout_read::family_run_plan`).
-    let mut plan = if matches!(object, Expr::This) {
-        super::layout_read::family_run_plan(ctx, property, value)
-    } else {
-        None
-    };
+    let mut turn =
+        matches!(object, Expr::This).then(|| super::layout_read::this_run::Turn::begin(ctx, value));
+    let mut plan = turn
+        .as_ref()
+        .and_then(|turn| super::layout_read::family_run_plan(ctx, property, value, turn.run()));
     rooting::with_operands_rooted_across(
         ctx,
         &[object],
@@ -379,18 +379,23 @@ fn lower_static_key_store(
             // value's lowering, which is arbitrary user code: a collection that
             // moved it, or a shape change it made, is already visible here.
             let obj_box = vals[0].clone();
-            let run = match plan.take() {
-                Some(plan) => {
-                    let bits = ctx.block().bitcast_double_to_i64(&obj_box);
-                    super::layout_read::family_run_arm(ctx, plan, &bits, property)
-                }
-                // An ordinary function constructor's store.
-                None if matches!(object, Expr::This) => {
-                    let bits = ctx.block().bitcast_double_to_i64(&obj_box);
-                    crate::layout_desc::function_families::run_arm(ctx, &bits, property, value)
-                }
-                None => None,
-            };
+            let run = turn.take().and_then(|mut turn| {
+                turn.value_lowered(ctx);
+                let bits = ctx.block().bitcast_double_to_i64(&obj_box);
+                let (arm, run) = match plan.take() {
+                    Some(plan) => {
+                        let (arm, run) =
+                            super::layout_read::family_run_arm(ctx, plan, &bits, property);
+                        (arm, Some(run))
+                    }
+                    // An ordinary function constructor's store.
+                    None => crate::layout_desc::function_families::run_arm(
+                        ctx, &bits, property, value, &turn,
+                    ),
+                };
+                turn.end(ctx, run);
+                arm
+            });
             let key_idx = ctx.strings.intern(property);
             let key_handle_global = format!("@{}", ctx.strings.entry(key_idx).handle_global);
             let obj_bits = ctx.block().bitcast_double_to_i64(&obj_box);

@@ -1094,11 +1094,16 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
         // Evaluate every sub-expression in order, return the last.
         Expr::Sequence(exprs) => {
             let mut last = double_literal(0.0);
+            let mut this_runs = super::layout_read::this_run::List::default();
             for (i, e) in exprs.iter().enumerate() {
-                // Every operand but the last is evaluated for its effect only
-                // (`FnCtx::discard_this_expr`); the last is the list's value.
-                ctx.discard_this_expr = value_discarded || i + 1 < exprs.len();
-                last = lower_expr(ctx, e)?;
+                this_runs.before(ctx, i);
+                last = super::layout_read::this_run::step(ctx, Some(e), |ctx| {
+                    // Every operand but the last is evaluated for its effect only
+                    // (`FnCtx::discard_this_expr`); the last is the list's value.
+                    ctx.discard_this_expr = value_discarded || i + 1 < exprs.len();
+                    lower_expr(ctx, e)
+                })?;
+                this_runs.after(ctx, i);
             }
             Ok(last)
         }
