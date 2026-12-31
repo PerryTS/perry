@@ -78,7 +78,7 @@ pub(crate) fn clamp_to_core(
     out
 }
 
-fn settings_payload(role_is_client: bool, settings: &Http2SettingsState) -> Vec<u8> {
+pub(super) fn settings_payload(role_is_client: bool, settings: &Http2SettingsState) -> Vec<u8> {
     let mut payload = Vec::with_capacity(6 * 6);
     let mut put = |id: u16, value: u32| {
         payload.extend_from_slice(&id.to_be_bytes());

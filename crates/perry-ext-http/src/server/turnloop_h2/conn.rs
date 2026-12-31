@@ -433,22 +433,36 @@ pub(crate) fn intercept(c: &tl::NetCompletion) -> bool {
 /// HTTP/2's, which P5's `on_error` would otherwise treat as a connection.
 /// Build the protocol core and queue our own preface + SETTINGS.
 pub(super) fn start_core(c: &mut H2Conn) -> bool {
+    let most = c.settings.max_concurrent_streams.min(MOST_STREAMS);
     let limits = http2::Limits {
-        // The size of the core's stream table. Only a limit the program named
-        // is advertised.
-        streams: clamp_streams(c.settings.max_concurrent_streams),
+        // The core makes room for so many streams at once, and takes more when
+        // its own SETTINGS name more.
+        streams: most.clamp(1, 100) as usize,
         frame_size: c.settings.max_frame_size.clamp(16_384, 0xff_ffff) as usize,
         header_list: c.settings.max_header_list_size.max(4_096) as usize,
         ..Default::default()
     };
     let mut named = http2::Settings::new();
-    for (id, value) in advertised_settings(&c.settings, c.role).named() {
+    let advertised = advertised_settings(&c.settings, c.role);
+    for (id, value) in advertised.named() {
         named.set(id, value);
     }
+    named.set(http2::Settings::MAX_CONCURRENT_STREAMS, most);
     match http2::Connection::with_settings(c.role, limits, &named) {
         Ok(mut core) => {
             // Node fails the session on a PING ack it never asked for.
             core.set_reject_unsolicited_ping_ack(true);
+            // The peer hears only of the limits that the program named.
+            let _ = core.consume_output(core.output().len());
+            let mut head = match c.role {
+                Role::Client => http2::PREFACE.to_vec(),
+                Role::Server => Vec::new(),
+            };
+            let settings = super::control::settings_payload(c.role == Role::Client, &advertised);
+            if http2::encode_frame(4, 0, 0, &settings, &mut head).is_err() {
+                return false;
+            }
+            c.wire.push(head);
             c.core = Some(core);
             // Only a server reads a client preface; a client goes straight to
             // frames, so the pre-scan may start immediately.
@@ -469,7 +483,7 @@ pub(crate) fn advertised_settings(
 ) -> Http2SettingsState {
     let mut out = requested.clone();
     if requested.names(3) {
-        out.max_concurrent_streams = clamp_streams(requested.max_concurrent_streams) as u32;
+        out.max_concurrent_streams = requested.max_concurrent_streams.min(MOST_STREAMS);
     }
     out.max_frame_size = requested.max_frame_size.clamp(16_384, 0xff_ffff);
     out.max_header_list_size = requested.max_header_list_size.max(4_096);
@@ -532,10 +546,6 @@ fn decode_settings(payload: &[u8]) -> Http2SettingsState {
 /// The core searches its streams one by one, so a connection holds no more than
 /// this, whatever limit it advertises.
 pub(super) const MOST_STREAMS: u32 = 10_000;
-
-fn clamp_streams(requested: u32) -> usize {
-    requested.clamp(1, MOST_STREAMS) as usize
-}
 
 fn arm_settings_timeout(c: &mut H2Conn) {
     let Some(core) = c.core.as_mut() else { return };
@@ -963,9 +973,13 @@ fn prescan(conn: &mut H2Conn) -> Prescan {
 
 fn pump(id: impl Into<Target>) {
     let id = id.into();
+    let in_socket = match id {
+        Target::Session(_) => id.queued_bytes(),
+        Target::Client(_) => 0,
+    };
     let outcome = with_owned(id, |conn| {
         let mut fatal = None;
-        conn.budget.memory.queued = conn.streams.iter().map(|s| s.outbox.len()).sum();
+        conn.budget.memory.in_socket = in_socket;
         loop {
             if conn.destroyed {
                 return Outcome::Gone;

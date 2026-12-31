@@ -142,26 +142,3 @@ fn advertised_settings_report_the_clamped_values() {
     let unnamed = advertised_settings(&Http2SettingsState::default(), Role::Server);
     assert_eq!(unnamed.max_concurrent_streams, u32::MAX, "no limit is sent");
 }
-
-/// `Limits::streams` is both the advertisement and the size of the core's
-/// stream table, so an unlimited request cannot be honoured literally — and
-/// `Connection::new` refuses `streams == 0` outright.
-#[test]
-fn clamped_stream_limits_are_constructible() {
-    for requested in [0u32, 1, 100, u32::MAX] {
-        let settings = Http2SettingsState {
-            max_concurrent_streams: requested,
-            given: 1 << 3,
-            ..Default::default()
-        };
-        let advertised = advertised_settings(&settings, Role::Server);
-        let limits = Limits {
-            streams: advertised.max_concurrent_streams as usize,
-            frame_size: advertised.max_frame_size as usize,
-            header_list: advertised.max_header_list_size as usize,
-            ..Default::default()
-        };
-        Connection::new(Role::Server, limits)
-            .unwrap_or_else(|e| panic!("streams={requested} rejected: {}", e.code));
-    }
-}

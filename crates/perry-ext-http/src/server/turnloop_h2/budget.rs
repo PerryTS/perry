@@ -18,8 +18,10 @@ pub(crate) struct SessionMemory {
     refusals: u32,
     /// What the open streams and their heads cost.
     heads: usize,
-    /// Response bytes that wait for the peer, counted once for each read.
-    pub(crate) queued: usize,
+    /// Response bytes that wait for a window.
+    queued: usize,
+    /// Those that left for the socket, which has not taken them.
+    pub(crate) in_socket: usize,
     /// Request bytes that no reader has taken.
     unread: usize,
 }
@@ -44,6 +46,7 @@ impl SessionMemory {
             refusals: 0,
             heads: 0,
             queued: 0,
+            in_socket: 0,
             unread: 0,
         }
     }
@@ -51,7 +54,7 @@ impl SessionMemory {
     /// Ask for a stream with a head of `head` bytes; [`SessionMemory::close`]
     /// gives back what it takes.
     pub(crate) fn open(&mut self, head: usize) -> Admission {
-        if self.heads + self.queued + STREAM_COST + head <= self.limit {
+        if self.held() + STREAM_COST + head <= self.limit {
             self.heads += STREAM_COST + head;
             self.refusals = 0;
             return Admission::Taken;
@@ -61,6 +64,20 @@ impl SessionMemory {
         }
         self.refusals += 1;
         Admission::Refused
+    }
+
+    fn held(&self) -> usize {
+        self.heads + self.queued + self.in_socket
+    }
+
+    /// Whether what is open already is too much.
+    pub(crate) fn is_over(&self) -> bool {
+        self.held() > self.limit
+    }
+
+    /// A stream had `before` bytes waiting for its window, and has `now`.
+    pub(crate) fn wait(&mut self, before: usize, now: usize) {
+        self.queued = self.queued.saturating_sub(before) + now;
     }
 
     pub(crate) fn close(&mut self, head: usize) {
@@ -152,8 +169,13 @@ mod tests {
     #[test]
     fn responses_that_wait_count_as_memory() {
         let mut memory = SessionMemory::new(0.01, 2);
-        memory.queued = 9_500;
+        memory.wait(0, 9_500);
         assert_eq!(memory.open(0), Admission::Refused);
+        memory.wait(9_500, 0);
+        memory.in_socket = 9_500;
+        assert_eq!(memory.open(0), Admission::Refused);
+        memory.in_socket = 10_001;
+        assert!(memory.is_over());
     }
 
     #[test]

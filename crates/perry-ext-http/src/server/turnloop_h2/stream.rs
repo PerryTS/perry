@@ -147,6 +147,8 @@ pub(crate) struct H2Stream {
     pub(crate) withheld: u32,
     /// What of that the connection has not given back either.
     pub(crate) kept: u32,
+    /// What of `outbox` the connection's memory counts.
+    pub(crate) counted: usize,
     /// The bytes of its head, as the connection's memory counts them.
     pub(crate) head_bytes: usize,
     /// A client stream the peer has not heard of yet: its head, and whether
@@ -184,6 +186,7 @@ impl H2Stream {
             no_body: false,
             withheld: 0,
             kept: 0,
+            counted: 0,
             head_bytes: 0,
             pending_head: None,
             blocked: false,
@@ -361,6 +364,25 @@ fn on_remote_end(conn: &mut H2Conn, i: usize, bodyless: bool) {
         retire(conn, h2_id);
         open_pending(conn);
     }
+}
+
+/// Refuse a request that the program has not seen yet, when the answers to those
+/// before it filled the connection since its head was read.
+pub(crate) fn refuse_overfull(target: Target, h2_id: u32) -> bool {
+    let in_socket = target.queued_bytes();
+    let refused = super::conn::with_owned(target, |conn| {
+        conn.budget.memory.in_socket = in_socket;
+        if !conn.budget.memory.is_over() || index_of(conn, h2_id).is_none() {
+            return false;
+        }
+        if let Some(core) = conn.core.as_mut() {
+            let _ = core.reset(h2_id, ENHANCE_YOUR_CALM);
+        }
+        terminate(conn, h2_id, false);
+        flush(conn);
+        true
+    });
+    refused == Some(true)
 }
 
 /// The pump gives the request of `h2_id` to the program now.
@@ -719,6 +741,7 @@ fn retire(conn: &mut H2Conn, h2_id: u32) {
     let stream = conn.streams.remove(i);
     if conn.role == Role::Server {
         conn.budget.memory.close(stream.head_bytes);
+        conn.budget.memory.wait(stream.counted, 0);
     }
     crate::server::response::retire_h2(stream.response_handle, conn.session_handle, h2_id);
     if stream.handle != 0 {
@@ -1073,6 +1096,9 @@ fn pump_streams(conn: &mut H2Conn, range: std::ops::Range<usize>) {
         let stream = &mut conn.streams[i];
         stream.outbox.consume(sent);
         stream.sent += sent as u64;
+        let waits = stream.outbox.len();
+        let before = std::mem::replace(&mut stream.counted, waits);
+        conn.budget.memory.wait(before, waits);
         if stream.awaits_trailers && stream.outbox_end && refused.last() != Some(&h2_id) {
             let left = stream.outbox.is_empty();
             stream.stalled |= !left;

@@ -477,6 +477,33 @@ fn a_body_nobody_reads_is_bounded_by_its_window() {
     perry_ffi::drop_handle(request);
 }
 
+/// The peer hears of a limit of streams only when the program named one, and the
+/// core takes no more than its table holds.
+#[test]
+fn only_a_named_limit_of_streams_is_sent() {
+    for (named, sent, most) in [
+        (None, &[][..], 10_000),
+        (Some(0), &[0, 3, 0, 0, 0, 0][..], 100),
+        (Some(7), &[0, 3, 0, 0, 0, 7][..], 100),
+        (Some(50_000), &[0, 3, 0, 0, 0x27, 0x10][..], 10_000),
+    ] {
+        let mut conn = connection(0);
+        conn.role = Role::Server;
+        if let Some(limit) = named {
+            conn.settings.max_concurrent_streams = limit;
+            conn.settings.given = 1 << 3;
+        }
+        assert!(start_core(&mut conn));
+        assert_eq!(&conn.wire.concat()[9..], sent);
+        let core = conn.core.unwrap();
+        assert!(core.output().is_empty() && core.limits().streams <= most);
+        assert_eq!(
+            core.limits().streams == most,
+            named != Some(0) && named != Some(7)
+        );
+    }
+}
+
 /// A connection full of unread bodies keeps its own window too, until one is
 /// read or its stream ends.
 #[test]
