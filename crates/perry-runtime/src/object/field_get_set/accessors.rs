@@ -186,7 +186,9 @@ pub unsafe extern "C" fn js_object_record_get_by_bytes(
 ) -> JSValue {
     let key = std::slice::from_raw_parts(key, len);
     own_property_slot(obj, |keys, count| {
-        crate::object::keys_find_property_slot_by_bytes(keys, count, key)
+        crate::object::record_key_position(keys, count, key, || {
+            crate::object::keys_find_property_slot_by_bytes(keys, count, key)
+        })
     })
     .map(OwnSlot::data_or_undefined)
     .unwrap_or_else(JSValue::undefined)

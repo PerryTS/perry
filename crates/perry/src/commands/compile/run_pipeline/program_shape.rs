@@ -208,7 +208,7 @@ pub(super) fn analyze(
     }
     // The same holds for node:module's loaders: only the direct
     // `createRequire(url)` call reaches the entry that arms the hooks.
-    if resolves_builtins_at_run_time || ctx.loads_builtins_by_value {
+    if resolves_builtins_at_run_time {
         native_provider_installs.push("js_nm_enable_install_all".to_string());
         native_provider_installs.push("js_node_submod_enable_install_all".to_string());
     }

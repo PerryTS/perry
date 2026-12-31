@@ -155,6 +155,24 @@ fn lower_for_tiers(
         return Ok(());
     }
 
+    // In front of the indexed-owner region, which takes every counted loop
+    // with an integer index and leaves string reads to its ordinary copy.
+    if super::int_lane_loop::lower(ctx, condition, update, body, &mut |ctx| {
+        lower_for_owner_tiers(ctx, init, condition, update, body)
+    })? {
+        return Ok(());
+    }
+    lower_for_owner_tiers(ctx, init, condition, update, body)
+}
+
+/// `lower_for` from the indexed-owner region on.
+fn lower_for_owner_tiers(
+    ctx: &mut FnCtx<'_>,
+    init: Option<&Stmt>,
+    condition: Option<&perry_hir::Expr>,
+    update: Option<&perry_hir::Expr>,
+    body: &[Stmt],
+) -> Result<()> {
     // R-TA-KIND: a receiver the facts prove a typed-array owner is never a
     // packed Array: its loop goes to the indexed-owner region below.
     let typed_owner = super::indexed_owner_loop::indexes_proven_owner(ctx, body);

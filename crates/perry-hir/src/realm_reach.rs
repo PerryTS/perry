@@ -769,6 +769,9 @@ impl Scan<'_> {
                 _ => None,
             };
             if let Some(key) = key {
+                if key == "Bun" {
+                    self.bun_member(None);
+                }
                 if read && is_global(&key) {
                     self.out.top.insert(RealmTop::GlobalObjectValue);
                 } else {
@@ -880,6 +883,9 @@ impl Visit for Scan<'_> {
                     self.out.top.insert(RealmTop::GlobalObjectValue);
                 } else {
                     self.add(&i.sym);
+                }
+                if &*i.sym == "Bun" {
+                    self.bun_member(None);
                 }
             }
         }

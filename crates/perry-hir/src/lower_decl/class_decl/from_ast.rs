@@ -25,6 +25,8 @@ fn lower_class_from_ast_strict(
     // Consume the flag before any nested class in this body is lowered.
     let fresh_class_expr = std::mem::take(&mut ctx.pending_fresh_class_expr);
     let static_this = ctx.pending_class_static_this.take();
+    let last_definitions = crate::lower_decl::repeated_member_keys::with_last_definitions(class);
+    let class = last_definitions.as_ref().unwrap_or(class);
     let synthesized =
         crate::lower_decl::class_field_assign::with_synthesized_constructor(ctx, class);
     let class = synthesized.as_ref().unwrap_or(class);

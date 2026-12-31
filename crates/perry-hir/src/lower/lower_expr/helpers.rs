@@ -131,6 +131,39 @@ pub(crate) fn unresolved_global_get_expr(name: String, byte_offset: u32) -> Expr
     }
 }
 
+/// `Bun` used as a value (`const B = Bun`) in a program without `--platform
+/// bun`: the program's own `globalThis.Bun` unless that is `undefined`, else the
+/// module that a direct call such as `Bun.file()` uses. `typeof Bun` does not
+/// come here and stays `"undefined"`, as in Node.
+/// Not `"Bun" in globalThis`: the global object as a value links every global.
+pub(crate) fn bun_value_expr(byte_offset: u32) -> Expr {
+    let own = || {
+        Box::new(Expr::Call {
+            byte_end: 0,
+            callee: Box::new(Expr::ExternFuncRef {
+                name: "js_global_get_optional".to_string(),
+                param_types: vec![Type::Any],
+                return_type: Type::Any,
+            }),
+            args: vec![Expr::String("Bun".to_string())],
+            type_args: Vec::new(),
+            byte_offset,
+            callee_text: None,
+        })
+    };
+    Expr::Conditional {
+        condition: Box::new(Expr::Compare {
+            op: CompareOp::Eq,
+            left: own(),
+            right: Box::new(Expr::Undefined),
+            byte_offset,
+        }),
+        then_expr: Box::new(Expr::NativeModuleRef("bun".to_string())),
+        else_expr: own(),
+        byte_offset,
+    }
+}
+
 /// #5989: lower a strict-mode assignment to an identifier with no lexical
 /// binding. Per spec (PutValue on a reference that resolves to the global
 /// environment), an EXISTING global property is a normal property write —

@@ -52,14 +52,14 @@ pub(crate) fn next<'a>(input: &mut &'a [u8]) -> Option<Value<'a>> {
 }
 
 /// The content of the first value of `input`, taken off, when it has `tag`.
-fn take<'a>(input: &mut &'a [u8], tag: u8) -> Option<&'a [u8]> {
+pub(crate) fn take<'a>(input: &mut &'a [u8], tag: u8) -> Option<&'a [u8]> {
     next(input)
         .filter(|value| value.tag == tag)
         .map(|value| value.content)
 }
 
 /// The content of the only value of `input`, when it has `tag`.
-fn only(mut input: &[u8], tag: u8) -> Option<&[u8]> {
+pub(crate) fn only(mut input: &[u8], tag: u8) -> Option<&[u8]> {
     take(&mut input, tag).filter(|_| input.is_empty())
 }
 
@@ -68,7 +68,7 @@ fn starts_with(mut content: &[u8], tags: &[u8]) -> bool {
     tags.iter().all(|&tag| take(&mut content, tag).is_some())
 }
 
-fn encode(tag: u8, parts: &[&[u8]]) -> Zeroizing<Vec<u8>> {
+pub(crate) fn encode(tag: u8, parts: &[&[u8]]) -> Zeroizing<Vec<u8>> {
     let length: usize = parts.iter().map(|part| part.len()).sum();
     let mut out = Zeroizing::new(Vec::with_capacity(length + 10));
     out.push(tag);
@@ -88,23 +88,28 @@ fn encode(tag: u8, parts: &[&[u8]]) -> Zeroizing<Vec<u8>> {
 
 /// PKCS#8 with the encoded algorithm `oid`, its encoded parameters and the
 /// content of its private key.
-fn pkcs8(oid: &[u8], params: &[u8], key: &[u8]) -> Zeroizing<Vec<u8>> {
+pub(crate) fn pkcs8(oid: &[u8], params: &[u8], key: &[u8]) -> Zeroizing<Vec<u8>> {
     let algorithm = encode(SEQUENCE, &[oid, params]);
     let key = encode(OCTET_STRING, &[key]);
     encode(SEQUENCE, &[&[INTEGER, 1, 0], &algorithm, &key])
 }
 
 /// `ECPrivateKey ::= SEQUENCE { 1, privateKey, [0] parameters, [1] publicKey }`.
-/// The version can be any number, as in OpenSSL.
-struct EcKey<'a> {
+/// The version can be any number of up to four bytes without padding, as in
+/// OpenSSL.
+pub(crate) struct EcKey<'a> {
     version: &'a [u8],
-    secret: &'a [u8],
-    params: Option<Value<'a>>,
-    public: &'a [u8],
+    pub(crate) secret: &'a [u8],
+    pub(crate) params: Option<Value<'a>>,
+    pub(crate) public: &'a [u8],
 }
 
-fn ec_key(mut fields: &[u8]) -> Option<EcKey<'_>> {
-    let version = next(&mut fields).filter(|value| value.tag == INTEGER)?;
+pub(crate) fn ec_key(mut fields: &[u8]) -> Option<EcKey<'_>> {
+    let is_version = |value: &Value| {
+        let padded = matches!(value.content, [0, 0..=0x7f, ..] | [0xff, 0x80..=0xff, ..]);
+        value.tag == INTEGER && value.content.len() <= 4 && !padded
+    };
+    let version = next(&mut fields).filter(is_version)?;
     let secret = next(&mut fields).filter(|value| value.tag == OCTET_STRING)?;
     let mut key = EcKey {
         version: version.encoded,
@@ -113,8 +118,8 @@ fn ec_key(mut fields: &[u8]) -> Option<EcKey<'_>> {
         public: &[],
     };
     if fields.first() == Some(&0xa0) {
-        key.params = next(&mut take(&mut fields, 0xa0)?);
-        key.params.as_ref()?;
+        let mut params = take(&mut fields, 0xa0)?;
+        key.params = Some(next(&mut params).filter(|_| params.is_empty())?);
     }
     if !fields.is_empty() {
         key.public = fields;
@@ -125,7 +130,7 @@ fn ec_key(mut fields: &[u8]) -> Option<EcKey<'_>> {
 
 /// The `asymmetricKeyType` of a key on a curve that OpenSSL knows, or whose
 /// parameters are given in full.
-fn ec_type(params: &Value) -> Option<&'static str> {
+pub(crate) fn ec_type(params: &Value) -> Option<&'static str> {
     // The coefficient b of SM2.
     const SM2_B: &[u8] = &[
         0x28, 0xe9, 0xfa, 0x9e, 0x9d, 0x9f, 0x5e, 0x34, 0x4d, 0x5a, 0x9e, 0x4b, 0xcf, 0x65, 0x09,
@@ -180,7 +185,7 @@ fn is_ml_key(length: usize, seed: usize, expanded: usize, public: usize) -> bool
 
 /// The `asymmetricKeyType` of the PKCS#8 key `der`, empty when Node gives it no
 /// name. `None` when it is no key of a type that Node reads.
-fn pkcs8_type(mut der: &[u8]) -> Option<&'static str> {
+pub(crate) fn pkcs8_type(mut der: &[u8]) -> Option<&'static str> {
     let mut info = take(&mut der, SEQUENCE)?;
     take(&mut info, INTEGER).filter(|version| matches!(version, [0 | 1]))?;
     let mut algorithm = take(&mut info, SEQUENCE)?;

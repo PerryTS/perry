@@ -108,7 +108,6 @@ pub(crate) unsafe extern "C" fn js_response_new(
     let body_content_type = take_pending_fetch_body_content_type();
     let body_stream =
         take_pending_fetch_body_stream().map(|stream| scope.root_nanbox_f64(stream.value()));
-    // Lossless raw-byte read so binary bodies survive byte-for-byte (#5435).
     // A binary body arrives as bytes with a null pointer.
     let body_opt = dispatch::body_bytes_from_header(body_ptr).or(pending_bytes);
     let body_present = body_opt.is_some() || body_stream.is_some();

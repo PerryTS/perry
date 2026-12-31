@@ -576,6 +576,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // encoding/fatal state and decodes `input` (BufferHeader-backed
             // value from `encoder.encode(...)` or `new Uint8Array([...])`).
             // NaN-box the result with STRING_TAG.
+            if let Some(text) = lower_decode_of_subarray(ctx, decoder, input)? {
+                return Ok(text);
+            }
             let rooted_operands: [&perry_hir::Expr; 2] = [decoder, input];
             let (rooted_values, rooted_group) =
                 crate::lower_call::lower_operand_list_rooted(ctx, &rooted_operands)?;
@@ -691,4 +694,65 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         }
         _ => unreachable!("expr/mod.rs dispatched a variant not handled by this submodule"),
     }
+}
+
+/// `decoder.decode(ta.subarray(begin, end))` for a receiver typed as a typed
+/// array: one call that decodes the range, since only the decoder ever sees
+/// the view. The runtime makes the view where it is not an ordinary one. The
+/// order is that of the two calls: decoder, receiver, its nullish test,
+/// arguments.
+fn lower_decode_of_subarray(
+    ctx: &mut FnCtx<'_>,
+    decoder: &Expr,
+    input: &Expr,
+) -> Result<Option<String>> {
+    let Expr::Call { callee, args, .. } = input else {
+        return Ok(None);
+    };
+    let Expr::PropertyGet {
+        object,
+        property,
+        byte_offset,
+        ..
+    } = callee.as_ref()
+    else {
+        return Ok(None);
+    };
+    if property != "subarray"
+        || args.len() > 2
+        || crate::verify_facts::enabled()
+        || !crate::type_analysis::is_typed_array_expr(ctx, object)
+    {
+        return Ok(None);
+    }
+    let operands: Vec<&Expr> = std::iter::once(object.as_ref()).chain(args).collect();
+    crate::rooting::with_rooted_group(ctx, 1, |ctx, group| {
+        let decoder = lower_expr(ctx, decoder)?;
+        let decoder = group.adopt_emitted(ctx, crate::rooting::Repr::Boxed, &decoder, true);
+        crate::lower_call::member_call::with_receiver_tested(
+            ctx,
+            property,
+            Some(*byte_offset),
+            &operands,
+            |ctx, vals| {
+                let decoder = group.reread_emitted(ctx, decoder);
+                let undefined =
+                    crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+                let argc = (vals.len() - 1).to_string();
+                let blk = ctx.block();
+                let text = blk.call(
+                    I64,
+                    "js_text_decoder_decode_subarray",
+                    &[
+                        (DOUBLE, &decoder),
+                        (DOUBLE, &vals[0]),
+                        (DOUBLE, vals.get(1).unwrap_or(&undefined)),
+                        (DOUBLE, vals.get(2).unwrap_or(&undefined)),
+                        (I32, &argc),
+                    ],
+                );
+                Ok(Some(nanbox_string_inline(blk, &text)))
+            },
+        )
+    })
 }

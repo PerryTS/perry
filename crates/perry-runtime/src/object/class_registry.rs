@@ -18,15 +18,14 @@
 //! `pub use class_registry::*` glob in `object/mod.rs`). Pure relocation.
 
 pub use super::class_handles::{
-    FetchHandleKindProbeFn, HandleMethodDispatchFn, HandleOwnPropertyNamesDispatchFn,
-    HandlePropertyDispatchFn, HandlePropertySetDispatchFn, HandlePrototypeDispatchFn,
-    HttpClientHandleKindProbeFn, HttpServerHandleKind, HttpServerHandleKindProbeFn,
-    NetSocketHandleProbeFn, StreamHandleKindProbeFn, StreamHandleProbeFn, TlsHandleKindProbeFn,
-    fetch_handle_kind_probe, handle_method_dispatch, handle_own_property_names_dispatch,
-    handle_property_dispatch, handle_property_set_dispatch, handle_prototype_dispatch,
-    handle_receiver_value, http_client_handle_kind_probe, http_server_handle_kind_probe,
-    js_register_fetch_handle_kind_probe, js_register_handle_method_dispatch,
-    js_register_handle_own_property_names_dispatch, js_register_handle_property_dispatch,
+    FetchHandleKindProbeFn, HandleMethodDispatchFn, HandlePropertyDispatchFn,
+    HandlePropertySetDispatchFn, HandlePrototypeDispatchFn, HttpClientHandleKindProbeFn,
+    HttpServerHandleKind, HttpServerHandleKindProbeFn, NetSocketHandleProbeFn,
+    StreamHandleKindProbeFn, StreamHandleProbeFn, TlsHandleKindProbeFn, fetch_handle_kind_probe,
+    handle_method_dispatch, handle_property_dispatch, handle_property_set_dispatch,
+    handle_prototype_dispatch, handle_receiver_value, http_client_handle_kind_probe,
+    http_server_handle_kind_probe, js_register_fetch_handle_kind_probe,
+    js_register_handle_method_dispatch, js_register_handle_property_dispatch,
     js_register_handle_property_set_dispatch, js_register_handle_prototype_dispatch,
     js_register_http_server_handle_kind_probe, js_register_net_socket_handle_probe,
     js_register_stream_handle_kind_probe, js_register_stream_handle_probe,
@@ -40,6 +39,7 @@ mod builtin_alias_construct;
 mod class_meta;
 mod construct;
 pub(crate) use builtin_alias_construct::construct_weak;
+pub(crate) use construct::allocate_plain_instance;
 pub(crate) use construct::construct_collection;
 #[cfg(feature = "regex-engine")]
 pub(crate) use construct::construct_two_rooted;
@@ -248,17 +248,17 @@ pub(crate) use parent_static::js_class_static_method_call;
 pub(crate) use parent_static::{
     call_private_static_method_for_owner, call_registered_static_method,
     class_dynamic_static_accessor_descriptor, class_dynamic_static_accessor_descriptor_bytes,
-    class_dynamic_static_accessor_getter_value_bytes, class_has_own_static_method,
-    class_has_own_symbol_member, class_has_symbol_member_in_chain, class_method_bind_length_bytes,
-    class_method_slot_owner, class_method_slot_target, class_method_slot_value,
-    class_method_slot_value_bytes, class_object_birth_prototype, class_object_own_field_bytes,
-    class_object_owns_key_bytes, class_object_pinned_parent, class_own_static_method_code,
-    class_own_static_method_code_bytes, class_own_static_method_entry,
-    class_private_instance_getter_value, class_private_instance_setter_apply,
-    class_static_accessor_getter_value, class_static_accessor_getter_value_bytes,
-    class_static_accessor_setter_apply, class_static_accessor_setter_apply_bytes,
-    dynamic_value_class_id, get_parent_class_id, install_prototype_symbol_members,
-    lookup_static_method_in_chain, lookup_static_method_in_chain_bytes, lookup_static_method_owner,
+    class_dynamic_static_accessor_getter_value_bytes, class_has_own_symbol_member,
+    class_has_symbol_member_in_chain, class_method_bind_length_bytes, class_method_slot_owner,
+    class_method_slot_target, class_method_slot_value, class_method_slot_value_bytes,
+    class_object_birth_prototype, class_object_own_field_bytes, class_object_owns_key_bytes,
+    class_object_pinned_parent, class_own_static_method_code, class_own_static_method_code_bytes,
+    class_own_static_method_entry, class_private_instance_getter_value,
+    class_private_instance_setter_apply, class_static_accessor_getter_value,
+    class_static_accessor_getter_value_bytes, class_static_accessor_setter_apply,
+    class_static_accessor_setter_apply_bytes, dynamic_value_class_id, get_parent_class_id,
+    install_prototype_symbol_members, lookup_static_method_in_chain,
+    lookup_static_method_in_chain_bytes, lookup_static_method_owner,
     lookup_static_method_owner_bytes, register_class, register_class_dynamic_static_accessor,
     static_accessor_in_chain,
 };

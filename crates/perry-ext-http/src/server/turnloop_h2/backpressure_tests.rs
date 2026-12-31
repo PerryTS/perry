@@ -39,11 +39,13 @@ fn connection(id: i64) -> H2Conn {
         preface_done: true,
         core_settings_acked: false,
         owed_settings_acks: 0,
+        opening: Vec::new(),
         goaway_opaque: Vec::new(),
         peer_settings: None,
         pending_controls: Vec::new(),
-        resets: Default::default(),
+        budget: Default::default(),
         broken: None,
+        file_reads: Default::default(),
     }
 }
 
@@ -191,6 +193,98 @@ fn a_write_callback_waits_for_its_own_bytes() {
     assert_eq!(await_sent(target, 1), None);
 }
 
+/// A piece of the file is read once the last one is almost gone, also when the
+/// program closed its own descriptor.
+#[test]
+fn a_file_is_read_a_piece_at_a_time() {
+    use super::super::file_body::{read_files, send_file};
+    const SIZE: usize = 200_000;
+    let f = Fixture::new();
+    let path = std::env::temp_dir().join(format!("perry-h2-file-{}", std::process::id()));
+    std::fs::write(&path, vec![7; SIZE]).unwrap();
+    let undefined = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
+    let name = crate::server::http2_server::string_value(path.to_str().unwrap());
+    let fd = perry_runtime::fs::js_fs_open_sync(name, undefined, undefined);
+    let source = perry_ffi::file::FileReader::new(fd);
+    perry_runtime::fs::js_fs_close_sync(fd);
+    assert!(perry_ffi::file::FileReader::new(fd).is_none());
+    let target = Target::Client(f.conn);
+    send_file(target, 1, source, Some(0), None);
+    let mut sent = 0;
+    assert_eq!(f.queued(), 64 * 1024, "one piece, and no more");
+    while !peek(f.conn, |c| c.streams[0].outbox_end).unwrap() {
+        let queued = f.queued();
+        read_files(target);
+        assert_eq!(f.queued(), queued, "there is no room yet");
+        with_owned(f.conn, |c| c.streams[0].outbox.consume(queued));
+        sent += queued;
+        read_files(target);
+        assert!(f.queued() <= 64 * 1024);
+    }
+    assert_eq!(sent + f.queued(), SIZE);
+    assert!(peek(f.conn, |c| c.streams[0].file.is_none()).unwrap());
+    std::fs::remove_file(path).unwrap();
+}
+
+/// The pool of these tests refuses every job, so the read is due on the thread
+/// that runs the program. It would wait there for a writer that never comes.
+#[cfg(unix)]
+#[test]
+fn a_pipe_is_not_read_on_the_thread_of_the_program() {
+    use std::os::fd::IntoRawFd;
+    let f = Fixture::new();
+    let (reader, writer) = std::io::pipe().unwrap();
+    let path = std::path::PathBuf::from(format!("/dev/fd/{}", reader.into_raw_fd()));
+    let undefined = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
+    let name = crate::server::http2_server::string_value(path.to_str().unwrap());
+    let fd = perry_runtime::fs::js_fs_open_sync(name, undefined, undefined);
+    let source = perry_ffi::file::FileReader::new(fd).unwrap();
+    assert!(source.may_wait());
+    super::super::file_body::send_file(Target::Client(f.conn), 1, Some(source), None, None);
+    assert!(peek(f.conn, |c| c.streams.iter().all(|it| it.file.is_none())).unwrap());
+    perry_runtime::fs::js_fs_close_sync(fd);
+    drop(writer);
+}
+
+/// One pass reads for four streams at most, and the next goes on after them. A
+/// stream that its head ended reads nothing.
+#[test]
+fn the_files_of_a_connection_take_turns() {
+    use super::super::file_body::{FileBody, next_pieces};
+    use super::super::stream::H2Stream;
+    let f = Fixture::new();
+    let path = std::env::temp_dir().join(format!("perry-h2-turns-{}", std::process::id()));
+    std::fs::write(&path, "text").unwrap();
+    let undefined = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
+    let name = crate::server::http2_server::string_value(path.to_str().unwrap());
+    let fd = perry_runtime::fs::js_fs_open_sync(name, undefined, undefined);
+    let source = || perry_ffi::file::FileReader::new(fd).unwrap();
+    with_owned(f.conn, |c| c.streams[0].local_end = true);
+    let target = Target::Client(f.conn);
+    super::super::file_body::send_file(target, 1, Some(source()), Some(0), None);
+    assert!(peek(f.conn, |c| c.streams[0].file.is_none()).unwrap());
+    let turns = with_owned(f.conn, |c| {
+        c.streams.clear();
+        for id in [3, 5, 7, 9, 11, 13] {
+            let mut stream = H2Stream::new(id);
+            stream.file = Some(FileBody::new(source(), Some(0), None));
+            c.streams.push(stream);
+        }
+        let mut turn = || next_pieces(c).iter().map(|it| it.h2_id).collect::<Vec<_>>();
+        let turns = [turn(), turn()];
+        // Two of them end during their reads, which still count.
+        c.streams.drain(..2);
+        c.file_reads.under_way -= 64 * 1024;
+        [
+            turns.concat(),
+            next_pieces(c).iter().map(|it| it.h2_id).collect(),
+        ]
+    });
+    assert_eq!(turns.unwrap(), [vec![3, 5, 7, 9], vec![11]]);
+    perry_runtime::fs::js_fs_close_sync(fd);
+    std::fs::remove_file(path).unwrap();
+}
+
 /// The program names the trailers when the last byte left, not when it ended the
 /// body, and is asked once.
 #[test]
@@ -237,6 +331,7 @@ fn http2_compat_pump_keeps_unfinished_response_alive() {
         route: None,
         h2_stream_handle: 0,
         h2_stream_headers: Vec::new(),
+        hostless: false,
         expect: crate::server::http_server::Expect::Nothing,
     };
     crate::server::http2_server::process_pending_h2(pending);
@@ -381,6 +476,64 @@ fn a_body_nobody_reads_is_bounded_by_its_window() {
     assert_eq!(broken, Some((3, "FLOW_CONTROL_ERROR")));
     assert_eq!(held(request), window);
     perry_ffi::drop_handle(request);
+}
+
+/// The peer hears of a limit of streams only when the program named one, and the
+/// core takes no more than its table holds.
+#[test]
+fn only_a_named_limit_of_streams_is_sent() {
+    for (named, sent, most) in [
+        (None, &[][..], 10_000),
+        (Some(0), &[0, 3, 0, 0, 0, 0][..], 100),
+        (Some(7), &[0, 3, 0, 0, 0, 7][..], 100),
+        (Some(50_000), &[0, 3, 0, 0, 0x27, 0x10][..], 10_000),
+    ] {
+        let mut conn = connection(0);
+        conn.role = Role::Server;
+        if let Some(limit) = named {
+            conn.settings.max_concurrent_streams = limit;
+            conn.settings.given = 1 << 3;
+        }
+        assert!(start_core(&mut conn));
+        assert!(conn.wire.is_empty(), "nothing leaves before a flush");
+        assert_eq!(&conn.opening[9..], sent);
+        let core = conn.core.unwrap();
+        assert!(core.output().is_empty() && core.limits().streams <= most);
+        assert_eq!(
+            core.limits().streams == most,
+            named != Some(0) && named != Some(7)
+        );
+    }
+}
+
+/// A connection full of unread bodies keeps its own window too, until one is
+/// read or its stream ends.
+#[test]
+fn unread_bodies_keep_the_window_of_the_connection() {
+    use super::super::budget::SessionMemory;
+    use super::super::stream::{grant_stream, on_data, on_reset};
+    let f = Fixture::new();
+    with_owned(f.conn, |c| {
+        c.streams.push(H2Stream::new(3));
+        c.settings.initial_window_size = 10;
+        c.budget.memory = SessionMemory::new(0.0, 0);
+        on_data(c, 1, vec![1; 1000], false);
+        on_data(c, 3, vec![1; 7], false);
+    });
+    let kept = || {
+        peek(f.conn, |c| {
+            c.streams.iter().map(|s| s.kept).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(kept(), Some(vec![0, 7]));
+    grant_stream(Target::Client(f.conn), 1);
+    assert_eq!(kept(), Some(vec![0, 0]));
+    with_owned(f.conn, |c| {
+        on_data(c, 1, vec![1; 1000], false);
+        on_data(c, 3, vec![1; 7], false);
+        on_reset(c, 1, 8);
+    });
+    assert_eq!(kept(), Some(vec![0]));
 }
 
 /// Once the program has the request, its data, its end and a reset are events

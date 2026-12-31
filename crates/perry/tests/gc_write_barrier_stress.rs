@@ -22,6 +22,9 @@ use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 
@@ -63,6 +66,7 @@ fn compile_and_run(source: &str) -> std::process::Output {
         .arg(&entry)
         .arg("-o")
         .arg(&output)
+        .envs(gc_verify::COMPILE_ENV)
         .output()
         .expect("run perry compile");
     assert!(
@@ -74,7 +78,7 @@ fn compile_and_run(source: &str) -> std::process::Output {
 
     let mut run = Command::new(&output);
     run.env("PERRY_GC_FORCE_EVACUATE", "1")
-        .env("PERRY_GC_VERIFY_EVACUATION", "1");
+        .envs(gc_verify::RUN_ENV);
     run_compiled_binary_with_timeout(run, COMPILED_BINARY_TIMEOUT)
 }
 
@@ -137,6 +141,7 @@ fn assert_ok_output(run: &std::process::Output, expected: &str) {
         String::from_utf8_lossy(&run.stdout),
         String::from_utf8_lossy(&run.stderr)
     );
+    gc_verify::assert_verified(&String::from_utf8_lossy(&run.stderr), "forced evacuation");
     let stdout = String::from_utf8_lossy(&run.stdout);
     assert_eq!(
         stdout,

@@ -450,11 +450,11 @@ pub extern "C" fn js_node_http_response_lean_state(response: f64) -> f64 {
 
 /// The fields the head is built from, in `out`: `_header`, `statusCode`,
 /// `statusMessage`, `sendDate`, `strictContentLength`, `finished`,
-/// `_maxRequestsPerSocket`, `req` (an absent key is `undefined`, and so is an
-/// accessor: nothing runs). Whether the response is on its exact layout.
+/// `_maxRequestsPerSocket`, `req`, `shouldKeepAlive` (an absent key is
+/// `undefined`, and so is an accessor: nothing runs). Whether the response is on its exact layout.
 ///
 /// # Safety
-/// `response` is a live value and `out` has room for eight words.
+/// `response` is a live value and `out` has room for nine words.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_response_head_fields(response: f64, out: *mut u64) -> bool {
     use crate::object::runtime_layouts::response_slot as s;
@@ -473,6 +473,7 @@ pub unsafe extern "C" fn js_node_http_response_head_fields(response: f64, out: *
         (s::FINISHED, "finished"),
         (s::MAX_REQUESTS_PER_SOCKET, "_maxRequestsPerSocket"),
         (s::REQ, "req"),
+        (s::SHOULD_KEEP_ALIVE, "shouldKeepAlive"),
     ]
     .into_iter()
     .enumerate()
@@ -482,10 +483,11 @@ pub unsafe extern "C" fn js_node_http_response_head_fields(response: f64, out: *
         } else {
             crate::object::js_object_record_get_by_bytes(obj, name.as_ptr(), name.len()).bits()
         };
-        *out.add(i) = if bits == crate::value::TAG_HOLE {
-            crate::value::TAG_UNDEFINED
-        } else {
-            bits
+        *out.add(i) = match bits {
+            // The prototype's, unlike a `statusCode` set to `undefined`.
+            crate::value::TAG_HOLE if slot == s::STATUS_CODE => 200f64.to_bits(),
+            crate::value::TAG_HOLE => crate::value::TAG_UNDEFINED,
+            bits => bits,
         };
     }
     on_layout
@@ -1515,6 +1517,16 @@ pub unsafe extern "C" fn js_node_http_response_mark_destroyed(response: f64, clo
 pub unsafe extern "C" fn js_node_http_response_clear_send_date(response: f64) {
     use crate::object::runtime_layouts::SERVER_RESPONSE as sr;
     response_set::<sr::HI_ATOM_SEND_DATE>(response, b"sendDate", Bool(false));
+}
+
+/// `res.shouldKeepAlive = keepAlive` (node's `parserOnIncoming`).
+///
+/// # Safety
+/// FFI entry: `response` is a live response object.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_node_http_response_set_should_keep_alive(response: f64, keep: bool) {
+    use crate::object::runtime_layouts::SERVER_RESPONSE as sr;
+    response_set::<sr::HI_ATOM_SHOULD_KEEP_ALIVE>(response, b"shouldKeepAlive", Bool(keep));
 }
 
 /// Give a constructed response the `maxRequestsPerSocket` read from its server.

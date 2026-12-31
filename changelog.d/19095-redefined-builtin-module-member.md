@@ -1,0 +1,1 @@
+**A member of a builtin module can be assigned after `Object.defineProperty`, and `delete` takes any key.** An assignment to a member defined read-only throws a TypeError, a setter is called, and `delete path[7]` removes the member.

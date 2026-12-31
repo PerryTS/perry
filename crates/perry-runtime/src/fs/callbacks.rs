@@ -136,7 +136,7 @@ fn catch_callback_throw(call: impl FnOnce() -> f64) -> Result<f64, f64> {
 /// values and brackets invocation with init/before/after/destroy, so every
 /// callback-style fs API gets Node-compatible timing, hook ancestry, resource
 /// identity, and AsyncLocalStorage propagation through one path.
-fn defer_fs_callback(callback: *const ClosureHeader, args: &[f64]) {
+pub(super) fn defer_fs_callback(callback: *const ClosureHeader, args: &[f64]) {
     if callback.is_null() {
         return;
     }

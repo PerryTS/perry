@@ -1,0 +1,2 @@
+- `ReadableStream`: `read()` and `enqueue()` call the source's `pull()` before they return, as Node does. It was queued as a microtask, so every chunk of a pulled stream came one microtask late, and one more for each stream wrapped around it.
+- `pipeTo()` writes the chunk it took before a `pull()` or an abort signal can end the pipe.

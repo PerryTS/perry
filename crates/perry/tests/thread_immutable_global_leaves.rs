@@ -13,15 +13,18 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
 }
 
 const MOVING: [(&str, &str); 4] = [
     ("PERRY_GC_FORCE_EVACUATE", "1"),
-    ("PERRY_GC_VERIFY_EVACUATION", "1"),
+    gc_verify::RUN_ENV[0],
     ("PERRY_GC_PROTECT_FROMSPACE", "1"),
-    ("PERRY_GC_DIAG", "1"),
+    gc_verify::RUN_ENV[1],
 ];
 const SEED: [(&str, &str); 3] = [
     ("PERRY_GC_SCHEDULE_SEED", "1"),
@@ -52,6 +55,7 @@ fn run_all_modes(files: &[(&str, &str)]) -> Vec<String> {
         let compile = clean(&mut Command::new(perry_bin()))
             .current_dir(dir.path())
             .env("PERRY_GC_INSTRUMENTS", "1")
+            .envs(gc_verify::COMPILE_ENV)
             .env("PERRY_NO_CACHE", "1")
             .env("PERRY_CONSTFN_SHAPE", constfn)
             .arg("compile")
@@ -93,6 +97,9 @@ fn run_once(exe: &Path, dir: &Path, constfn: &str, mode: &str, knobs: &[(&str, &
         run.status,
         String::from_utf8_lossy(&run.stdout)
     );
+    if !knobs.is_empty() {
+        gc_verify::assert_verified(&stderr, &format!("ConstFn {constfn} {mode}"));
+    }
     String::from_utf8(run.stdout).unwrap()
 }
 
@@ -413,6 +420,7 @@ while (Atomics.load(view, 0) === 0) {
     }
 }
 export const late = 1234567890123456789012345678901234567890n + BigInt(Atomics.load(view, 1));
+(globalThis as any).gc?.();
 Atomics.store(view, 1, 1);
 Atomics.notify(view, 1);
 console.log(await result);

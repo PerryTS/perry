@@ -6,11 +6,12 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
 use super::super::LinkCacheStats;
 use super::super::gc_effects_sidecar::known_archive_key;
+use super::super::post_link::KeptSymbolTable;
 use super::LinkInputs;
 
 const LINK_CACHE_MANIFEST_VERSION: u32 = 1;
@@ -50,6 +51,8 @@ pub(in crate::commands::compile) struct LinkCacheStatus {
     /// executable it must produce again.
     must_equal: Option<String>,
     pub(super) inputs: Option<LinkInputs>,
+    /// The linker wrote no symbols.
+    pub(in crate::commands::compile) stripped: bool,
 }
 
 impl LinkCacheStatus {
@@ -59,6 +62,7 @@ impl LinkCacheStatus {
             state,
             must_equal: None,
             inputs: None,
+            stripped: false,
         }
     }
 
@@ -68,6 +72,7 @@ impl LinkCacheStatus {
             state: Some(state),
             must_equal: None,
             inputs,
+            stripped: false,
         }
     }
 
@@ -152,10 +157,105 @@ struct LinkFingerprintContext<'a> {
     keeps_debug_data: bool,
 }
 
-pub(in crate::commands::compile) fn write_link_cache_manifest(
+/// The link of a session's last build. The next one compares with it, not with
+/// a manifest: that names the executable by its content, and hashing it costs
+/// more than all else a rebuild does for its link. Here the executable is the
+/// file the session left, untouched since.
+#[derive(Default)]
+pub(crate) struct KeptLink(Mutex<Option<LastLink>>);
+
+struct LastLink {
+    manifest_path: PathBuf,
+    link_fingerprint: String,
+    output: FileId,
+    /// `PERRY_DEV_VERIFY`: what is in the executable.
+    output_hash: Option<String>,
+    inputs: Option<LinkInputs>,
+}
+
+/// A file nobody wrote to or replaced since.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FileId {
+    stamp: FileStamp,
+    /// Device, inode and the time of the last change of either: a file put in
+    /// the place of another can carry its size and modification time.
+    #[cfg(unix)]
+    node: (u64, u64, i64, i64),
+}
+
+impl FileId {
+    fn of(path: &Path) -> Option<Self> {
+        let meta = fs::metadata(path).ok()?;
+        Some(Self {
+            stamp: (meta.len(), meta.modified().ok()?),
+            #[cfg(unix)]
+            node: {
+                use std::os::unix::fs::MetadataExt;
+                (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec())
+            },
+        })
+    }
+}
+
+impl KeptLink {
+    fn last(&self) -> MutexGuard<'_, Option<LastLink>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `exe` is what the link of `state` makes.
+    fn note(&self, state: &LinkCacheState, inputs: Option<&LinkInputs>, exe: &Path) {
+        let output_hash = comparing()
+            .then(|| hash_file_with_size(exe).ok())
+            .flatten()
+            .map(|(hash, _)| hash);
+        *self.last() = FileId::of(exe).map(|output| LastLink {
+            manifest_path: state.manifest_path.clone(),
+            link_fingerprint: state.link_fingerprint.clone(),
+            output,
+            output_hash,
+            inputs: inputs.cloned(),
+        });
+    }
+
+    /// What the link of `state` has to do. `None` before the session's first
+    /// link.
+    fn status(&self, state: &LinkCacheState, exe: &Path) -> Option<LinkCacheStatus> {
+        let last = self.last();
+        let last = last.as_ref()?;
+        let same = last.manifest_path == state.manifest_path
+            && last.link_fingerprint == state.link_fingerprint
+            && FileId::of(exe).is_some_and(|now| now == last.output);
+        Some(match (same, &last.output_hash) {
+            (true, None) => LinkCacheStatus::skipped(state.clone(), last.inputs.clone()),
+            (true, Some(hash)) => LinkCacheStatus {
+                must_equal: Some(hash.clone()),
+                ..LinkCacheStatus::linked(Some(state.clone()))
+            },
+            (false, _) => LinkCacheStatus::linked(Some(state.clone())),
+        })
+    }
+}
+
+/// A link that could be skipped is made again and compared.
+fn comparing() -> bool {
+    super::super::incr_verify::enabled() || super::super::dev_session::verify_requested()
+}
+
+/// The link of `status` made `exe_path`: say so for the next build, in
+/// `session` or on disk.
+pub(in crate::commands::compile) fn keep_link(
     status: &LinkCacheStatus,
     exe_path: &Path,
+    session: Option<&KeptLink>,
 ) {
+    match (session, &status.state) {
+        (Some(session), Some(state)) => session.note(state, status.inputs.as_ref(), exe_path),
+        (Some(session), None) => *session.last() = None,
+        (None, _) => write_link_cache_manifest(status, exe_path),
+    }
+}
+
+fn write_link_cache_manifest(status: &LinkCacheStatus, exe_path: &Path) {
     let Some(state) = status.state.as_ref() else {
         return;
     };
@@ -191,7 +291,8 @@ pub(super) fn prepare_link_cache_status(
     obj_paths: &[PathBuf],
     obj_fingerprints: &[Option<String>],
     exe_path: &Path,
-    keeps_debug_data: bool,
+    kept_symbols: KeptSymbolTable,
+    session: Option<&KeptLink>,
 ) -> LinkCacheStatus {
     if perry_codegen::fallback_diag::enabled()
         || std::env::var("PERRY_NO_LINK_CACHE").ok().as_deref() == Some("1")
@@ -205,10 +306,13 @@ pub(super) fn prepare_link_cache_status(
         obj_paths,
         obj_fingerprints,
         exe_path,
-        keeps_debug_data,
+        kept_symbols,
     ) else {
         return LinkCacheStatus::linked(None);
     };
+    if let Some(status) = session.and_then(|session| session.status(&state, exe_path)) {
+        return status;
+    }
     let Ok(raw) = fs::read_to_string(&state.manifest_path) else {
         return LinkCacheStatus::linked(Some(state));
     };
@@ -224,11 +328,14 @@ pub(super) fn prepare_link_cache_status(
         return LinkCacheStatus::linked(Some(state));
     };
     if manifest.output_hash == output_hash && manifest.output_size == output_size {
-        if super::super::incr_verify::enabled() {
+        if comparing() {
             return LinkCacheStatus {
                 must_equal: Some(output_hash),
                 ..LinkCacheStatus::linked(Some(state))
             };
+        }
+        if let Some(session) = session {
+            session.note(&state, manifest.inputs.as_ref(), exe_path);
         }
         LinkCacheStatus::skipped(state, manifest.inputs)
     } else {
@@ -243,7 +350,7 @@ fn compute_link_cache_state(
     obj_paths: &[PathBuf],
     obj_fingerprints: &[Option<String>],
     exe_path: &Path,
-    keeps_debug_data: bool,
+    kept_symbols: KeptSymbolTable,
 ) -> Option<LinkCacheState> {
     let cwd = command_cwd(cmd);
     let output_identity = absolute_output_identity_from(exe_path, &cwd);
@@ -251,6 +358,8 @@ fn compute_link_cache_state(
     feed_hash_field(&mut hasher, "schema", "perry-link-cache-v5");
     feed_hash_field(&mut hasher, "target", target.unwrap_or("native"));
     feed_hash_field(&mut hasher, "output", &output_identity);
+    // Nor is the executable the same: it is stripped after the link, or not.
+    feed_hash_field(&mut hasher, "kept-symbols", &format!("{kept_symbols:?}"));
 
     feed_effective_env(&mut hasher, cmd);
     feed_program_fingerprint(&mut hasher, cmd, &cwd)?;
@@ -289,7 +398,7 @@ fn compute_link_cache_state(
         lib_dirs: library_path_search_dirs(cmd, &cwd),
         framework_dirs: default_framework_search_dirs(cmd, &cwd),
         msvc_lib_dirs: msvc_lib_search_dirs(cmd, &cwd),
-        keeps_debug_data,
+        keeps_debug_data: kept_symbols.keeps_debug_data(target),
     };
     feed_command_args(&mut hasher, cmd, &mut ctx)?;
     let stats = ctx.stats;
@@ -978,7 +1087,8 @@ mod tests {
             obj_paths,
             obj_fingerprints,
             output,
-            false,
+            KeptSymbolTable::Nothing,
+            None,
         );
         assert!(first.stats().linked);
         write_link_cache_manifest(&first, output);
@@ -990,7 +1100,16 @@ mod tests {
         output: &Path,
         obj_paths: &[PathBuf],
     ) -> LinkCacheStats {
-        let status = prepare_link_cache_status(project, None, cmd, obj_paths, &[], output, false);
+        let status = prepare_link_cache_status(
+            project,
+            None,
+            cmd,
+            obj_paths,
+            &[],
+            output,
+            KeptSymbolTable::Nothing,
+            None,
+        );
         assert!(status.stats().skipped);
         assert!(!status.stats().linked);
         status.stats()
@@ -1002,7 +1121,16 @@ mod tests {
         output: &Path,
         obj_paths: &[PathBuf],
     ) -> LinkCacheStats {
-        let status = prepare_link_cache_status(project, None, cmd, obj_paths, &[], output, false);
+        let status = prepare_link_cache_status(
+            project,
+            None,
+            cmd,
+            obj_paths,
+            &[],
+            output,
+            KeptSymbolTable::Nothing,
+            None,
+        );
         assert!(status.stats().linked);
         assert!(!status.stats().skipped);
         status.stats()
@@ -1022,7 +1150,8 @@ mod tests {
             obj_paths,
             obj_fingerprints,
             output,
-            false,
+            KeptSymbolTable::Nothing,
+            None,
         );
         assert!(status.stats().skipped);
         assert!(!status.stats().linked);
@@ -1043,7 +1172,8 @@ mod tests {
             obj_paths,
             obj_fingerprints,
             output,
-            false,
+            KeptSymbolTable::Nothing,
+            None,
         );
         assert!(status.stats().linked);
         assert!(!status.stats().skipped);
@@ -1238,13 +1368,114 @@ mod tests {
             std::slice::from_ref(&input),
             &[],
             &output,
-            false,
+            KeptSymbolTable::Nothing,
+            None,
         );
         assert!(first.stats().linked);
         fs::write(&output, b"binary-v1").unwrap();
         write_link_cache_manifest(&first, &output);
 
         assert_skips(&alias_project, &cmd, &output, &[input]);
+    }
+
+    #[test]
+    fn a_session_skips_the_link_of_the_executable_it_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path();
+        let (input, output) = (project.join("main.o"), project.join("app"));
+        fs::write(&input, b"object-v1").unwrap();
+        fs::write(&output, b"binary-v1").unwrap();
+        let cmd = fake_link_command(project, &input, &output);
+        let objects = std::slice::from_ref(&input);
+        let kept = KeptLink::default();
+        let status = || {
+            prepare_link_cache_status(
+                project,
+                None,
+                &cmd,
+                objects,
+                &[],
+                &output,
+                KeptSymbolTable::Nothing,
+                Some(&kept),
+            )
+        };
+        let first = status();
+        assert!(first.stats().linked);
+        keep_link(&first, &output, Some(&kept));
+        assert!(!first.state.as_ref().unwrap().manifest_path.exists());
+        assert!(status().stats().skipped);
+        fs::write(&input, b"object-v2").unwrap();
+        assert!(status().stats().linked);
+        fs::write(&input, b"object-v1").unwrap();
+        assert!(status().stats().skipped);
+        // Another file with the same bytes, size and modification time.
+        let copy = project.join("copy");
+        fs::copy(&output, &copy).unwrap();
+        let then = fs::metadata(&output).unwrap().modified().unwrap();
+        let file = fs::File::options().write(true).open(&copy).unwrap();
+        file.set_modified(then).unwrap();
+        fs::rename(&copy, &output).unwrap();
+        #[cfg(unix)]
+        assert!(status().stats().linked);
+        keep_link(&first, &output, Some(&kept));
+        assert!(status().stats().skipped);
+        // An executable that is not stripped is another one.
+        let unstripped = prepare_link_cache_status(
+            project,
+            None,
+            &cmd,
+            objects,
+            &[],
+            &output,
+            KeptSymbolTable::Whole,
+            Some(&kept),
+        );
+        assert!(unstripped.stats().linked);
+        fs::remove_file(&output).unwrap();
+        assert!(status().stats().linked);
+        // A link of which nothing is known forgets the one before.
+        fs::write(&output, b"binary-v1").unwrap();
+        keep_link(&first, &output, Some(&kept));
+        keep_link(&LinkCacheStatus::linked(None), &output, Some(&kept));
+        assert!(status().stats().linked);
+    }
+
+    #[test]
+    fn a_session_takes_the_link_an_earlier_process_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path();
+        let (input, output) = (project.join("main.o"), project.join("app"));
+        fs::write(&input, b"object-v1").unwrap();
+        fs::write(&output, b"binary-v1").unwrap();
+        let cmd = fake_link_command(project, &input, &output);
+        let objects = std::slice::from_ref(&input);
+        write_manifest_for(project, &cmd, &output, objects);
+        let kept = KeptLink::default();
+        let status = || {
+            prepare_link_cache_status(
+                project,
+                None,
+                &cmd,
+                objects,
+                &[],
+                &output,
+                KeptSymbolTable::Nothing,
+                Some(&kept),
+            )
+        };
+        assert!(status().stats().skipped);
+        assert!(kept.last().is_some());
+        assert!(status().stats().skipped);
+        // From here on the session's own link counts, not the manifest.
+        fs::write(&input, b"object-v2").unwrap();
+        let second = status();
+        assert!(second.stats().linked);
+        fs::write(&output, b"binary-v2").unwrap();
+        keep_link(&second, &output, Some(&kept));
+        assert!(status().stats().skipped);
+        fs::write(&input, b"object-v1").unwrap();
+        assert!(status().stats().linked);
     }
 
     #[test]

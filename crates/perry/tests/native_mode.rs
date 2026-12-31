@@ -409,6 +409,49 @@ fn native_code_does_not_call_regular_code() {
     assert!(message.contains("native.ts:5"), "{message}");
 }
 
+/// `f(BigInt(x))` hands the 64 bits over without a BigInt: the values, the
+/// errors and their order are those of the two steps.
+#[test]
+fn a_number_made_a_bigint_for_a_native_call_keeps_its_value() {
+    let native = format!(
+        "{HEADER}export function big(x: u64): u64 {{ return x }}
+        export function signed(x: i64): i64 {{ return x }}
+        export function both(x: i64, y: u64, n: u32): i64 {{ return x * 1000n + BigInt(n) + (y & 7n) }}"
+    );
+    let output = run(&[
+        ("native.ts", &native),
+        (
+            "main.ts",
+            r#"import { big, signed, both } from "./native.ts"
+const any = (x: unknown) => x as never
+console.log(big(BigInt(0)), big(BigInt(-0)), big(BigInt(2 ** 53)), big(BigInt(2 ** 63)), signed(BigInt(-5)))
+console.log(signed(BigInt(-(2 ** 63))), signed(BigInt(2 ** 53 - 1)), signed(BigInt(-(2 ** 53))), signed(BigInt(1e18)))
+console.log(signed(BigInt("12")), signed(BigInt(true)), signed(BigInt(7n)), signed(BigInt(any({ valueOf: () => 9 }))))
+let sum = 0n
+for (let i = 0; i < 100000; i++) sum += both(BigInt(i), BigInt(i * 3), i % 10)
+console.log(sum)
+const log: string[] = []
+const note = (x: unknown) => (log.push(String(x)), any(x))
+const calls = [
+  () => signed(BigInt(1.5)), () => signed(BigInt(NaN)), () => big(BigInt(Infinity)), () => big(BigInt(any(undefined))),
+  () => signed(BigInt("x")), () => big(BigInt(-1)), () => signed(BigInt(2 ** 63)), () => big(BigInt(2 ** 64)),
+  () => both(BigInt(note(0.5)), BigInt(note(1)), note(2)), () => both(BigInt(note(3)), BigInt(note(null)), note(4)),
+]
+for (const call of calls) {
+  try { console.log("gave", call()) } catch (e) { console.log((e as Error).name) }
+}
+console.log(log.join())
+"#,
+        ),
+    ]);
+    let values = "0n 0n 9007199254740992n 9223372036854775808n -5n\n\
+        -9223372036854775808n 9007199254740991n -9007199254740992n 1000000000000000000n\n\
+        12n 1n 7n 9n\n4999950800000n\n";
+    let errors = "RangeError\nRangeError\nRangeError\nTypeError\nSyntaxError\n\
+        TypeError\nTypeError\nTypeError\nRangeError\nTypeError\n";
+    assert_eq!(output, format!("{values}{errors}0.5,3,null\n"));
+}
+
 #[test]
 fn regular_code_holds_native_objects() {
     let native = format!(
@@ -548,6 +591,37 @@ fn the_suite_of_the_memory_package_passes() {
 #[test]
 fn the_suite_of_the_memory_package_passes_in_a_debug_build() {
     suite_passes(&["--native-debug"]);
+}
+
+/// A missing argument is `undefined`, and one too many is evaluated and
+/// dropped, as for every function.
+#[test]
+fn a_native_function_called_with_another_number_of_arguments() {
+    let native = format!(
+        "{HEADER}export function add(a: u32, b: u32): u32 {{ return a + b }}
+        export function none(): u32 {{ return 7 }}"
+    );
+    let output = run(&[
+        ("native.ts", &native),
+        (
+            "main.ts",
+            r#"// @ts-nocheck
+import { add, none } from "./native.ts"
+const log = []
+const note = (x) => (log.push(String(x)), x)
+const calls = [
+  () => add(1, 2), () => add(1), () => add(), () => add(note(1), note(2), note(3)), () => none(note(8)),
+  () => add(...[4, 5]), () => add(note(9), note("x"), note(10)),
+]
+for (const call of calls) {
+  try { console.log("gave", call()) } catch (e) { console.log(e.name) }
+}
+console.log(log.join())
+"#,
+        ),
+    ]);
+    let expected = "gave 3\nTypeError\nTypeError\ngave 3\ngave 7\ngave 9\nTypeError\n";
+    assert_eq!(output, format!("{expected}1,2,3,8,9,x,10\n"));
 }
 
 #[test]

@@ -96,6 +96,10 @@ impl Model {
                     }
                 }
             }
+            Cons::KeySplit { split } => {
+                let toks: Vec<Tok> = toks.iter().copied().collect();
+                self.key_split_apply(split, &toks);
+            }
             Cons::Objects { dst } => {
                 // ToObject of an object is the object; a primitive's
                 // wrapper is the caller's one `Guard` per kind (`to_object_into`).

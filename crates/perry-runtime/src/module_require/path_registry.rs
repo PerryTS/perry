@@ -867,6 +867,21 @@ impl PathModuleRegistry {
         state.find_row(key).is_some() || state.named.contains_key(key)
     }
 
+    /// The one module whose path ends with the components of `tail`.
+    pub(super) fn only_path_ending(&self, tail: &std::path::Path) -> Option<std::path::PathBuf> {
+        let state = self.lock();
+        let rows = state
+            .tables
+            .iter()
+            .flat_map(|table| (0..table.rows.len()).map(|row| table.key(row)));
+        let mut found = rows
+            .chain(state.named.keys().cloned())
+            .map(std::path::PathBuf::from)
+            .filter(|path| path.ends_with(tail));
+        let path = found.next()?;
+        found.all(|other| other == path).then_some(path)
+    }
+
     pub(super) fn has_exports(&self, key: &str) -> bool {
         self.published_exports(key).is_some()
     }

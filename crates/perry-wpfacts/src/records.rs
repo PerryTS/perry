@@ -280,6 +280,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         // Presence: no protocol, no identity.
         Cons::Falsy { .. }
         | Cons::Objects { .. }
+        | Cons::KeySplit { .. }
         | Cons::TypeofObject { .. }
         | Cons::Brand { .. }
         | Cons::NotNullish { .. }
@@ -299,6 +300,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
  | Cons::EventsPart { .. }
  | Cons::SpreadForeign { .. }
         | Cons::TypeIs { .. }
+        | Cons::StrEqual { .. }
         | Cons::NotUndefined { .. }
         | Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::PrimEqual { .. } | Cons::PrimNoneOf { .. } | Cons::TypeofValue { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. }
         | Cons::DeclaredArm { .. }
@@ -418,6 +420,7 @@ fn array_use(c: &Cons, m: &Model) -> Use {
     match c {
         Cons::Falsy { .. }
         | Cons::Objects { .. }
+        | Cons::KeySplit { .. }
         | Cons::TypeofObject { .. }
         | Cons::Brand { .. }
         | Cons::NotNullish { .. }
@@ -437,6 +440,7 @@ fn array_use(c: &Cons, m: &Model) -> Use {
         | Cons::EventsPart { .. }
         | Cons::SpreadForeign { .. }
         | Cons::TypeIs { .. }
+        | Cons::StrEqual { .. }
         | Cons::NotUndefined { .. }
         | Cons::Guard { .. }
         | Cons::Range { .. }
@@ -967,7 +971,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                     Cons::New { call }
                     | Cons::NewViewSpecies { call, .. }
                     | Cons::NewNamed { call, .. }
-                    | Cons::NewProgram { call }
+                    | Cons::NewProgram { call, .. }
                     | Cons::ReflectNew { call, .. } => {
                         new_calls.insert(*call);
                         let shapes = !node.pts.is_empty()
@@ -1363,6 +1367,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                                 k,
                                 Cons::Falsy { .. }
                                     | Cons::Objects { .. }
+                                    | Cons::KeySplit { .. }
                                     | Cons::TypeofObject { .. }
                                     | Cons::Brand { .. }
                                     | Cons::NotNullish { .. }
@@ -1382,6 +1387,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                                     | Cons::EventsPart { .. }
                                     | Cons::SpreadForeign { .. }
                                     | Cons::TypeIs { .. }
+                                    | Cons::StrEqual { .. }
                                     | Cons::NotUndefined { .. }
                                     | Cons::Guard { .. }
                                     | Cons::Defined { .. }
@@ -1921,6 +1927,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                 | Cons::IterSelf { .. }
                 | Cons::Falsy { .. }
                 | Cons::Objects { .. }
+                | Cons::KeySplit { .. }
                 | Cons::TypeofObject { .. }
                 | Cons::Brand { .. }
                 | Cons::NotNullish { .. }
@@ -1940,6 +1947,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                 | Cons::EventsPart { .. }
                 | Cons::SpreadForeign { .. }
                 | Cons::TypeIs { .. }
+                | Cons::StrEqual { .. }
                 | Cons::NotUndefined { .. }
                 | Cons::Guard { .. }
                 | Cons::Range { .. }

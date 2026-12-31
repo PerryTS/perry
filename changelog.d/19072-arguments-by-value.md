@@ -1,0 +1,1 @@
+perf(codegen): a function that uses `arguments` only as `arguments.length` and `arguments[<literal below 8>]` takes the count and those arguments from its caller by value. It builds no array for a call, and each read is one load. (#10509)

@@ -11,6 +11,19 @@ unsafe extern "C" {
     fn js_math_imul(a: f64, b: f64) -> f64;
 }
 
+/// Whether an HTTP/1.x request keeps its connection: HTTP/1.0 only on request,
+/// HTTP/1.1 unless it asks to close.
+pub(crate) fn request_keeps_alive(wire_version: u8, connection: Option<&str>) -> bool {
+    let has_token = |token: &str| {
+        connection.is_some_and(|c| c.split(',').any(|t| t.trim().eq_ignore_ascii_case(token)))
+    };
+    if wire_version == 0 {
+        has_token("keep-alive")
+    } else {
+        !has_token("close")
+    }
+}
+
 impl ResponseShape {
     /// Inject Node-compatible default `Connection` / `Keep-Alive` headers
     /// (#2132). Node's HTTP/1.x server appends `Connection: keep-alive` plus
@@ -53,23 +66,7 @@ impl ResponseShape {
             return;
         }
 
-        let conn_lower = req_connection.map(str::to_ascii_lowercase);
-        let has_token = |tok: &str| {
-            conn_lower
-                .as_deref()
-                .map(|c| c.split(',').any(|t| t.trim() == tok))
-                .unwrap_or(false)
-        };
-
-        // HTTP/1.0 defaults to close (keep-alive only when explicitly
-        // requested); HTTP/1.1 defaults to keep-alive unless asked to close.
-        let should_keep_alive = if wire_version == 0 {
-            has_token("keep-alive")
-        } else {
-            !has_token("close")
-        };
-
-        if !should_keep_alive {
+        if !request_keeps_alive(wire_version, req_connection) {
             self.headers
                 .push(("Connection".to_string(), "close".to_string()));
             return;
@@ -163,13 +160,27 @@ pub(crate) fn alloc_http1_server_response_for_turnloop(
     req: f64,
     max_requests_per_socket: f64,
 ) -> f64 {
-    let response = birth_on_route(socket, response_route(socket, seq), req);
     let scope = perry_ffi::TransientRootScope::enter();
+    let socket = scope.root_nanbox(socket);
+    let response = birth_on_route(socket.get(), response_route(socket.get(), seq), req);
     let response = scope.root_nanbox(response);
     let handle = crate::server::http_server::object_handle(response.get());
     // A [[Set]]: a setter on the prototype runs program code.
     crate::server::response_payload::set_max_requests_per_socket(handle, max_requests_per_socket);
+    keep_as_request(socket.get(), response.get());
     response.get()
+}
+
+/// node's `res.shouldKeepAlive = keepAlive`. The runtime's own constructor has
+/// stored what the version says; the program's class can have stored anything.
+fn keep_as_request(socket: f64, response: f64) {
+    let id = perry_ext_net::native_transport::RootedSocket::new(socket);
+    let response = crate::server::http_server::object_handle(response);
+    if let Some((keep, by_version)) = crate::server::turnloop_serve::connection_wish(&id)
+        && !(by_version && crate::server::response_lean::is_lean(response))
+    {
+        crate::server::response_payload::set_should_keep_alive(response, keep);
+    }
 }
 
 fn birth_on_route(socket: f64, route: Option<ResponseRoute>, req: f64) -> f64 {
@@ -277,6 +288,7 @@ pub(crate) fn limit_exchange(server: f64, socket: f64, response: f64) -> bool {
     if !JsValue::from_bits(socket.get().to_bits()).is_pointer() {
         return false;
     }
+    keep_as_request(socket.get(), response.get());
     let id = perry_ext_net::native_transport::RootedSocket::new(socket.get());
     crate::server::turnloop_serve::inactivity::begin(
         &id,
@@ -375,6 +387,7 @@ fn taken_over_response(server_handle: i64, req: f64, response: f64) -> f64 {
             max_requests,
         );
     }
+    keep_as_request(socket.get(), custom.get());
     crate::server::response_payload::close(handle_of(response.get()));
     custom.get()
 }

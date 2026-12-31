@@ -23,7 +23,7 @@ mod coerce;
 mod part_eq;
 use crate::types::{DOUBLE, I1, I32, I64, PTR};
 use char_code_at::lower_char_code_at_inline;
-pub(crate) use char_code_at::reset_utf16_cursor;
+pub(crate) use char_code_at::{STRING_HEADER_SIZE, reset_utf16_cursor};
 use coerce::{
     StringCoercion, dispatch_coercions_may_collect, later_coercion_may_collect, lower_coerced_args,
     pre_coerce_index, pre_coerce_number, pre_coerce_string,
@@ -122,6 +122,17 @@ pub(crate) fn emit_string_receiver_entry_test(
     fail_label: &str,
 ) -> String {
     char_code_at::emit_string_receiver_entry_test(ctx, pre, recv_box, fail_label)
+}
+
+/// [`emit_string_receiver_entry_test`] for `stmt::int_lane_loop`, which also
+/// reads a payload that is not ASCII: (ASCII, validated).
+pub(crate) fn emit_heap_string_entry_test(
+    ctx: &mut FnCtx<'_>,
+    pre: &str,
+    recv_box: &str,
+    fail_label: &str,
+) -> (String, String) {
+    char_code_at::emit_heap_string_entry_test(ctx, pre, recv_box, fail_label)
 }
 
 /// Lower the receiver of the string method call `object.property(args)`.

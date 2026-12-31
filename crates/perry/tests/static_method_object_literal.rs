@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::Once;
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 /// Keep the forced-moving arm independent of ambient developer/CI settings.
 /// Some inputs affect code generation, so normalize the runtime build,
 /// fixture compile, and child process alike.
@@ -90,7 +93,7 @@ fn run_fixture(binary: &Path, force_evacuation: bool) -> Output {
     if force_evacuation {
         command
             .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .env("PERRY_GC_VERIFY_EVACUATION", "1");
+            .envs(gc_verify::RUN_ENV);
     }
     command.output().expect("run method-literal fixture")
 }
@@ -133,6 +136,7 @@ const accessor: any = {
 
 const spread: any = { ...{ x: 1 }, method() { return 2; } };
 
+(globalThis as any).gc?.();
 console.log(
   order + ":" + Object.keys(fast).join(",") + ":" + fast.captured(5) + ":" +
   fast.dynamicThis(5) + ":" + fast.captured.name + ":" + fast.dynamicThis.name +
@@ -154,6 +158,7 @@ console.log(
         .arg("--no-auto-optimize")
         .env("PERRY_RUNTIME_DIR", runtime_dir());
     remove_gc_env_overrides(&mut compile_command);
+    compile_command.envs(gc_verify::COMPILE_ENV);
     let compile = compile_command
         .output()
         .expect("compile method-literal fixture");
@@ -172,6 +177,9 @@ console.log(
             String::from_utf8_lossy(&run.stdout),
             String::from_utf8_lossy(&run.stderr)
         );
+        if force_evacuation {
+            gc_verify::assert_verified(&String::from_utf8_lossy(&run.stderr), "forced evacuation");
+        }
         assert_eq!(
             String::from_utf8_lossy(&run.stdout),
             "ab:first,captured,dynamicThis,last:12:6:captured:dynamicThis:11:9:11:1:3\n"

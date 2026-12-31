@@ -1629,24 +1629,37 @@ fn jumps(ss: &[Stmt]) -> bool {
     })
 }
 
-pub(crate) fn body_mentions_this(body: &[Stmt]) -> bool {
-    fn ex(e: &Expr) -> bool {
-        if matches!(e, Expr::This) {
-            return true;
-        }
-        let mut found = false;
-        walk_expr_children(e, &mut |c| {
-            if !found && ex(c) {
-                found = true;
-            }
-        });
-        if let Expr::Closure { body, .. } = e {
-            found = found || body_mentions_this(body);
-        }
-        found
+/// A function's own code, its parameter defaults (ECMA-262 10.2.11 step 24
+/// evaluates them in the function's environment, after `this` is bound) or
+/// its body, reads `this`, by name or as the receiver of a `super` member.
+pub(crate) fn code_reads_this(params: &[perry_hir::Param], body: &[Stmt]) -> bool {
+    params
+        .iter()
+        .filter_map(|p| p.default.as_ref())
+        .any(|d| mentions_this(d) || crate::gen_call::expr_reads_this(d))
+        || body_mentions_this(body)
+        || body.iter().any(crate::gen_call::stmt_reads_this)
+}
+
+fn mentions_this(e: &Expr) -> bool {
+    if matches!(e, Expr::This) {
+        return true;
     }
+    let mut found = false;
+    walk_expr_children(e, &mut |c| {
+        if !found && mentions_this(c) {
+            found = true;
+        }
+    });
+    if let Expr::Closure { body, .. } = e {
+        found = found || body_mentions_this(body);
+    }
+    found
+}
+
+pub(crate) fn body_mentions_this(body: &[Stmt]) -> bool {
     body.iter()
-        .any(|s| perry_hir::walker::stmt_any_expr(s, &mut |e| ex(e)))
+        .any(|s| perry_hir::walker::stmt_any_expr(s, &mut |e| mentions_this(e)))
 }
 
 /// R9BIRTH4 rule K for literals: `e` is a fresh closure, or an object

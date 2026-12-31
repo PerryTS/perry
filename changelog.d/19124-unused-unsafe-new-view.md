@@ -1,0 +1,1 @@
+- The `warnings` check no longer stops at an `unsafe` block around a safe call in `typedarray_view.rs`.

@@ -463,6 +463,19 @@ impl WalkRecords {
         next
     }
 
+    /// The module each path was finished as last, with the number of that
+    /// result, where the stage can be taken over.
+    pub(crate) fn finished(&self) -> HashMap<&Path, (u64, &Arc<Module>)> {
+        let stages = self.modules.iter().filter(|record| {
+            record.stage == Stage::Finish && record.outcome.is_some() && record.repeatable
+        });
+        let finished = stages.filter_map(|record| {
+            let module = record.module.as_ref()?;
+            Some((record.path.as_path(), (record.result, module)))
+        });
+        finished.collect()
+    }
+
     /// The program these walks came to; `None` when the stages do not tell.
     pub(crate) fn walked(&self) -> Option<Walked> {
         let mut stages = self.modules.iter();
@@ -619,6 +632,21 @@ fn first_of<'l>(
         Entry::Shared(part) => seen.insert(part.as_ptr()) && first_of(part, seen, found),
         entry => found(entry),
     })
+}
+
+/// Do all questions of `log` have the answers they had?
+pub(crate) fn log_holds(ctx: &mut CompilationContext, log: &[Entry]) -> bool {
+    let Some(mut records) = ctx.walk_records.take() else {
+        return false;
+    };
+    let files = &mut records.texts.files;
+    let moved = first_of(log, &mut HashSet::new(), &mut |entry| match entry {
+        Entry::File(read) => !files.agrees(read),
+        Entry::State(question, answer) => question.again(ctx) != *answer,
+        Entry::Shared(_) | Entry::Told(_) => false,
+    });
+    ctx.walk_records = Some(records);
+    !moved
 }
 
 /// A question's name without what it is asked about.
@@ -897,6 +925,7 @@ fn settings(config: WalkConfig<'_>) -> Digest {
         cache_root,
         cache_dir,
         bun_platform,
+        import_meta_bun_names,
         native_browser_code_type,
         define,
         parsed_defines,
@@ -938,12 +967,13 @@ fn settings(config: WalkConfig<'_>) -> Digest {
         cross_module_class_accessors: _,
         export_prunes,
     } = config;
-    let parts: [&dyn Debug; 40] = [
+    let parts: [&dyn Debug; 41] = [
         &project_root,
         &entry_canonical,
         &cache_root,
         &cache_dir,
         &bun_platform,
+        &import_meta_bun_names,
         &native_browser_code_type,
         &sorted(define),
         &parsed_defines,

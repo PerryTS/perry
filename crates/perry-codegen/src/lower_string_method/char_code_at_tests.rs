@@ -157,8 +157,21 @@ fn a_rebound_parameter_has_no_cursor() {
     // reuse the first one's offsets.
     let rebind = Stmt::Expr(Expr::LocalSet(1, Box::new(Expr::String("x".into()))));
     let ir = scanner_ir_with(Type::String, vec![rebind]);
-    assert!(!ir.contains("call i32 @js_string_utf16_unit_at_cursor"));
+    assert!(!ir.contains("cca.cursor"), "{ir}");
     assert!(ir.contains("cca.slow"));
+    // The integer copy of the loop has a cursor of its own. It writes no
+    // string, and starts the cursor over each time the loop is entered.
+    let entries = ir.split("\nfor.int_lane.preheader").skip(1);
+    let mut seen = 0;
+    for entry in entries {
+        let entry = entry.split("\n\n").next().unwrap();
+        assert!(entry.contains("store [3 x i32] zeroinitializer"), "{entry}");
+        seen += 1;
+    }
+    let reads = ir
+        .matches("call i32 @js_string_utf16_unit_at_cursor")
+        .count();
+    assert_eq!(reads, seen, "a decoder outside the integer copy\n{ir}");
 }
 
 /// `for (let i = 0; i < 20; i++) { const t = s + ""; [t = "x";] t.charCodeAt(i); }`:

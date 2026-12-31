@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::Once;
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 /// Normalize every collector input that can make a nominal evacuation arm
 /// non-moving. Several of these are compile-time Perry inputs, so apply the
 /// same baseline to the runtime build, fixture compile, and child process.
@@ -110,7 +113,7 @@ fn run_fixture(binary: &Path, force_evacuation: bool) -> Output {
     if force_evacuation {
         command
             .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .env("PERRY_GC_VERIFY_EVACUATION", "1");
+            .envs(gc_verify::RUN_ENV);
     }
     command.output().expect("run callback-deopt fixture")
 }
@@ -313,6 +316,7 @@ runFixture();
         .arg("llvm")
         .env("PERRY_RUNTIME_DIR", runtime_dir());
     remove_gc_env_overrides(&mut compile_command);
+    compile_command.envs(gc_verify::COMPILE_ENV);
     let compile = compile_command
         .output()
         .expect("compile callback-deopt fixture");
@@ -362,6 +366,9 @@ runFixture();
             String::from_utf8_lossy(&run.stdout),
             String::from_utf8_lossy(&run.stderr)
         );
+        if force_evacuation {
+            gc_verify::assert_verified(&String::from_utf8_lossy(&run.stderr), "forced evacuation");
+        }
         assert_eq!(
             String::from_utf8_lossy(&run.stdout),
             "10:235:5:1:1x3:4:0:4:8:1:13:cold update:2:2:1\n"

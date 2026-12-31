@@ -8,8 +8,8 @@
 //!
 //! The fixture is `tests/parity/language/object/ic-fast-split-slow-path.ts` (also a gap
 //! test, against node). Here it is compiled with `PERRY_FULL_OUTLINE_IC=1`,
-//! where the IC splits apply (a class-field read or store takes the property
-//! read and static-key store splits, #12483), and run under a seeded evacuating schedule
+//! where the property-read split applies (a static-key store is one outlined
+//! call, probe and `[[Set]]` together, and its only statepoint), and run under a seeded evacuating schedule
 //! with the from-space quarantine and the evacuation verifier on. The run must
 //! print node's output AND report copying minors that moved objects — a green
 //! run with zero moves would say nothing.
@@ -20,6 +20,9 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
 
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
@@ -67,6 +70,7 @@ fn compile(dir: &Path) -> (PathBuf, String) {
     for key in GC_ENV {
         cmd.env_remove(key);
     }
+    cmd.envs(gc_verify::COMPILE_ENV);
     let compile = cmd.output().expect("run perry compile");
     assert!(
         compile.status.success(),
@@ -99,7 +103,7 @@ fn run(bin: &Path, dir: &Path, scheduled: bool) -> Output {
         cmd.env("PERRY_GC_SCHEDULE_SEED", "11528")
             .env("PERRY_GC_SCHEDULE_RATE", "1")
             .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .env("PERRY_GC_VERIFY_EVACUATION", "1")
+            .envs(gc_verify::RUN_ENV)
             .env("PERRY_GC_PROTECT_FROMSPACE", "1")
             .env("PERRY_GC_PROTECT_FROMSPACE_DEPTH", "64");
     }
@@ -124,19 +128,19 @@ fn slow_arms_that_run_allocating_user_code_keep_the_callers_values_relocated() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (bin, compile_stderr) = compile(dir.path());
 
-    // The subject must be in the artifact: every split, both halves.
+    // The subject must be in the artifact: the read split's two halves, and
+    // the collecting call of every other site.
     let ir = kept_ir(&compile_stderr);
     for symbol in [
-        "@js_object_get_field_ic_fast(",
-        "@js_object_get_field_ic_fast_miss(",
-        "@js_put_value_set_packed_fast(",
-        "@js_put_value_set_packed_miss(",
+        "@perry_probe_get_value(",
+        "@js_object_get_field_value(",
+        "@perry_store_or_put(",
         "@js_template_string_coerce_box(",
-        "@js_closure_unbox_callee_checked(",
+        "@js_closure_unbox_callee_checked_text(",
     ] {
         assert!(
             ir.lines()
-                .any(|l| l.contains(symbol) && l.contains("call ") && !l.contains("declare ")),
+                .any(|l| l.contains(symbol) && (l.contains("call ") || l.contains("invoke "))),
             "the fixture no longer exercises `{symbol}`"
         );
     }
@@ -157,6 +161,7 @@ fn slow_arms_that_run_allocating_user_code_keep_the_callers_values_relocated() {
         scheduled.status.code(),
         String::from_utf8_lossy(&scheduled.stdout)
     );
+    gc_verify::assert_verified(&stderr, "seeded schedule");
     assert_eq!(String::from_utf8_lossy(&scheduled.stdout), NODE_ORACLE);
     for field in ["copying_minors", "moved_objects"] {
         assert!(

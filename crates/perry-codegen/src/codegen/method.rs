@@ -1094,6 +1094,7 @@ pub(super) fn compile_method(
             })
             .collect(),
         versioned_indexed_loop_facts: Vec::new(),
+        in_rare_loop_copy: false,
         stable_packed_loop_facts: Vec::new(),
         pshape_tower_routable: &cross_module.pshape_tower_routable,
         proven_this,
@@ -1218,6 +1219,7 @@ pub(super) fn compile_method(
         &method.params,
         Some(method_body),
         super::arguments::ArgumentsCallee::Undefined,
+        None,
     );
     for p in &method.params {
         crate::expr::int32_shadow::materialize(&mut ctx, p.id)?;

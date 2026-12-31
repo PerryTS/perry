@@ -57,11 +57,6 @@ pub type HandlePropertySetDispatchExtensionFn = unsafe extern "C" fn(
     value: f64,
 ) -> i32;
 
-/// Function pointer type for reporting own property names on handle-backed
-/// values. Returns a NaN-boxed Array, or `undefined` when the handle has no
-/// custom shape.
-pub type HandleOwnPropertyNamesDispatchFn = unsafe extern "C" fn(handle: i64) -> f64;
-
 /// Who asks for the prototype of a registry handle.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PrototypeRead {
@@ -190,7 +185,6 @@ static HANDLE_PROPERTY_SET_DISPATCH_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::nul
 static HANDLE_METHOD_EXTENSION_DISPATCH_PTRS: ExtensionTable = ExtensionTable::new();
 static HANDLE_PROPERTY_EXTENSION_DISPATCH_PTRS: ExtensionTable = ExtensionTable::new();
 static HANDLE_PROPERTY_SET_EXTENSION_DISPATCH_PTRS: ExtensionTable = ExtensionTable::new();
-static HANDLE_OWN_PROPERTY_NAMES_DISPATCH_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
 static HANDLE_PROTOTYPE_DISPATCH_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
 static STREAM_HANDLE_PROBE_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
 static STREAM_EXPANDO_SET_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
@@ -509,16 +503,6 @@ pub fn handle_property_set_dispatch() -> Option<HandlePropertySetDispatchFn> {
         None
     } else {
         Some(unsafe { std::mem::transmute::<*mut (), HandlePropertySetDispatchFn>(p) })
-    }
-}
-
-#[inline]
-pub fn handle_own_property_names_dispatch() -> Option<HandleOwnPropertyNamesDispatchFn> {
-    let p = HANDLE_OWN_PROPERTY_NAMES_DISPATCH_PTR.load(Ordering::Acquire);
-    if p.is_null() {
-        None
-    } else {
-        Some(unsafe { std::mem::transmute::<*mut (), HandleOwnPropertyNamesDispatchFn>(p) })
     }
 }
 
@@ -846,17 +830,6 @@ pub unsafe extern "C" fn js_register_handle_property_set_dispatch_extension(
     f: HandlePropertySetDispatchExtensionFn,
 ) {
     register_extension(&HANDLE_PROPERTY_SET_EXTENSION_DISPATCH_PTRS, f as *mut ());
-}
-
-/// Register a function to report own property names on handle-backed objects.
-///
-/// # Safety
-/// `f` must stay callable, on every thread, for the life of the process.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_register_handle_own_property_names_dispatch(
-    f: HandleOwnPropertyNamesDispatchFn,
-) {
-    HANDLE_OWN_PROPERTY_NAMES_DISPATCH_PTR.store(f as *mut (), Ordering::Release);
 }
 
 /// Register a function to resolve prototypes for handle-backed objects.

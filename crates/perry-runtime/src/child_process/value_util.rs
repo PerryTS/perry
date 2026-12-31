@@ -185,7 +185,7 @@ pub(crate) unsafe fn cp_read_string_header(ptr: i64) -> String {
     let sh = ptr as *const StringHeader;
     let len = (*sh).byte_len as usize;
     let data = (sh as *const u8).add(std::mem::size_of::<StringHeader>());
-    String::from_utf8_lossy(std::slice::from_raw_parts(data, len)).into_owned()
+    crate::string::to_owned_utf8(std::slice::from_raw_parts(data, len))
 }
 
 /// Collect a NaN-boxed args value (array of strings) into owned Rust strings.

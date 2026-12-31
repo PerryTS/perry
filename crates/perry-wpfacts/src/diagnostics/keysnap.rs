@@ -352,7 +352,7 @@ impl Model {
                     Cons::Call { call } if Some(*call) == uc => callee.push((n, "Call".into())),
                     Cons::New { call }
                     | Cons::NewViewSpecies { call, .. }
-                    | Cons::NewProgram { call }
+                    | Cons::NewProgram { call, .. }
                         if Some(*call) == uc =>
                     {
                         callee.push((n, "New".into()))

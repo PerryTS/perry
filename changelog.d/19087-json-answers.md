@@ -1,0 +1,1 @@
+Answers with JSON cost less. A string argument of the stdlib whose header already proves UTF-8 is not validated again (`Response.json` of long non-ASCII text), and `JSON.stringify` no longer validates the text it has just written. A `Content-Length` that a `node:http` server adds itself is sent after `Connection` and `Keep-Alive` on the general path too, as in Node.

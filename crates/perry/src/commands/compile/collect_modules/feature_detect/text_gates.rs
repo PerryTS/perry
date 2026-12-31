@@ -7,6 +7,12 @@ pub(super) fn debug_hir_uses_bun_serve(hir_debug: &str) -> bool {
     hir_debug.contains(r#"module: "bun", class_name: None, object: None, method: "serve""#)
 }
 
+/// `serve` read from a value (`B.serve`, `const { serve } = Bun`), or as the
+/// string of a computed key. Which value is not known here.
+pub(super) fn debug_hir_names_serve_member(hir_debug: &str) -> bool {
+    hir_debug.contains(r#""serve""#)
+}
+
 pub(super) fn debug_hir_uses_regex(hir_debug: &str) -> bool {
     hir_debug.contains("RegExp") // RegExp / RegExpDynamic / RegExpEscape / RegExpExec{Index,Groups}
         || hir_debug.contains("StringMatch") // dedicated .match / .matchAll variants

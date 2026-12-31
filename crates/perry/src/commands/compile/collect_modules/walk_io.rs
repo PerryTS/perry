@@ -397,6 +397,7 @@ pub(crate) struct Contribution {
     pub(crate) has_build_time_execution: bool,
     pub(crate) native_module_imports: BTreeSet<String>,
     pub(crate) possible_events_loads: BTreeSet<PathBuf>,
+    pub(crate) computed_loads: BTreeSet<PathBuf>,
     pub(crate) stdlib_uses: BTreeMap<PathBuf, BTreeSet<perry_hir::stdlib_reach::StdlibUse>>,
     pub(crate) free_texts: BTreeSet<String>,
     pub(crate) realm_reach: RealmReach,
@@ -448,6 +449,9 @@ pub(crate) struct Contribution {
     pub(crate) patched_builtins: Option<Arc<PatchedBuiltins>>,
     pub(crate) patched_builtins_lowered_modules: usize,
     pub(crate) patched_builtins_grew_after_lower: bool,
+    /// The module was lowered without Bun's names on `import.meta` and may
+    /// have read one.
+    pub(crate) import_meta_bun_names_missed: bool,
 
     /// What lowering and the transforms noted in `perry_hir`.
     lowering_notes: LoweringNotes,
@@ -495,6 +499,7 @@ impl Contribution {
             has_build_time_execution,
             native_module_imports,
             possible_events_loads,
+            computed_loads,
             stdlib_uses,
             free_texts,
             realm_reach,
@@ -530,6 +535,7 @@ impl Contribution {
             patched_builtins,
             patched_builtins_lowered_modules,
             patched_builtins_grew_after_lower,
+            import_meta_bun_names_missed,
             unresolved_imports,
             partial_binding_autoprefers,
             deferred_refusals,
@@ -545,6 +551,7 @@ impl Contribution {
         ctx.has_build_time_execution |= has_build_time_execution;
         ctx.native_module_imports.extend(native_module_imports);
         ctx.possible_events_loads.extend(possible_events_loads);
+        ctx.computed_loads.extend(computed_loads);
         ctx.stdlib_uses.extend(stdlib_uses);
         ctx.free_texts.extend(free_texts);
         ctx.realm_reach.merge(&realm_reach);
@@ -599,6 +606,7 @@ impl Contribution {
         }
         ctx.patched_builtins_lowered_modules += patched_builtins_lowered_modules;
         ctx.patched_builtins_grew_after_lower |= patched_builtins_grew_after_lower;
+        ctx.import_meta_bun_names_missed |= import_meta_bun_names_missed;
         ctx.unresolved_imports.extend(unresolved_imports);
         ctx.partial_binding_autoprefers
             .extend(partial_binding_autoprefers);

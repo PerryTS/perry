@@ -419,6 +419,7 @@ static NEXT_TIMER_ID: Mutex<i64> = Mutex::new(1);
 
 mod gc_scan;
 mod handle_object;
+mod kept_start;
 mod ref_states;
 #[cfg(test)] // #7680: not re-exported; reach via `crate::timer::test_shared_queues::`
 pub(crate) mod test_shared_queues;
@@ -443,9 +444,9 @@ use handle_object::{timer_handle_id, timer_object};
 // test-gated.
 #[cfg(test)]
 pub(crate) use handle_object::TIMEOUT_CLASS_ID;
-pub(crate) use handle_object::timer_handle_parts;
 #[cfg(test)]
 pub(crate) use handle_object::timer_prototypes_for_tests;
+pub(crate) use handle_object::{set_handle_ref, timer_handle_parts};
 
 static WARNED_NEGATIVE_TIMER_DELAY: AtomicBool = AtomicBool::new(false);
 static WARNED_NAN_TIMER_DELAY: AtomicBool = AtomicBool::new(false);
@@ -518,7 +519,8 @@ fn next_timer_id() -> i64 {
 /// nothing of this entry's: both the closure and the arguments are rooted here,
 /// and re-read immediately before the call, because installing the receiver is
 /// itself a collecting boundary. Without a `js_handle` the callback gets the
-/// boxed id for a request object ([`Receiver::Job`]), else undefined.
+/// boxed id for a request object ([`Receiver::Job`]), else undefined. `left`
+/// runs when the callback is over (`with_uncaught_trap_and`).
 fn call_timer_callback_entry(
     scope: &crate::gc::RuntimeHandleScope,
     id: i64,
@@ -526,6 +528,7 @@ fn call_timer_callback_entry(
     args: &[crate::gc::RuntimeHandle<'_>],
     js_handle: &crate::gc::RuntimeHandle<'_>,
     job_receiver: bool,
+    left: impl FnOnce(),
 ) {
     let receiver = {
         let handle = js_handle.get_nanbox_f64();
@@ -536,7 +539,7 @@ fn call_timer_callback_entry(
         }
     };
     let this_handle = scope.root_nanbox_f64(receiver);
-    crate::exception::with_uncaught_trap(|| {
+    let call = || {
         let a = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(args);
         unsafe {
             crate::closure::js_closure_call_array(
@@ -546,7 +549,8 @@ fn call_timer_callback_entry(
                 a.len() as i64,
             );
         }
-    });
+    };
+    crate::exception::with_uncaught_trap_and(call, left);
 }
 
 fn timer_delay_text(delay_ms: f64) -> String {
@@ -681,6 +685,9 @@ pub extern "C" fn js_timer_unref(timer_id: i64) {
 /// `Timeout.refresh()` semantics. For intervals, resets the next-deadline
 /// cursor to one full interval from now. The handle's ref state is left alone —
 /// Node's `refresh()` re-inserts the timer and never re-refs it.
+///
+/// This finds a timer in the store: armed, or running its callback.
+/// `kept_start::refresh` is for the timers whose callback is over.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_timer_refresh(timer_id: i64) {
     let now = loop_now(ensure_initialized());
@@ -1349,6 +1356,7 @@ fn arg_to_timer_id(arg: f64) -> Option<i64> {
 /// `clearTimeout(handleOrId)` — accepts the handle or its numeric id (#1213).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_clear_timeout_value(arg: f64) {
+    kept_start::take(arg);
     if let Some(id) = arg_to_timer_id(arg) {
         clearTimeout(id);
     }
@@ -1357,6 +1365,7 @@ pub extern "C" fn js_clear_timeout_value(arg: f64) {
 /// `clearInterval(handleOrId)` — accepts the handle or its numeric id (#1213).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_clear_interval_value(arg: f64) {
+    kept_start::take(arg);
     if let Some(id) = arg_to_timer_id(arg) {
         clearInterval(id);
     }

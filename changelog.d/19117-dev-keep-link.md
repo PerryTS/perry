@@ -1,0 +1,1 @@
+A `perry dev` rebuild keeps its last link in memory, and the symbols of the objects that did not change, instead of hashing the executable and reading every object again. `PERRY_DEV_VERIFY=1` links and scans anew and compares.

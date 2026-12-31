@@ -74,6 +74,7 @@ pub(crate) fn arm_deadline(payload: &mut p::SocketPayload, socket: OwnerLink, id
         // A millisecond more, so that it never wakes before the end.
         Some(left.as_millis() as u64 + 1)
     });
+    payload.ext.timer_at = None;
     let _ = match idle.into_iter().chain(handshake).min() {
         Some(ms) => tl::link_deadline_arm(&mut payload.core, socket, ms),
         None => tl::link_deadline_cancel(&mut payload.core, socket),

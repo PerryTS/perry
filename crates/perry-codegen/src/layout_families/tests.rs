@@ -586,3 +586,29 @@ fn a_parameter_as_new_target_refuses_the_value_classes() {
     );
     assert!(refused.contains("P"), "{refused:?}");
 }
+
+#[test]
+fn a_constructor_function_votes_its_keys_in_the_order_it_adds_them() {
+    // `this.a = this.b = v` evaluates the store of `b` first, and a minified
+    // constructor is one comma expression, or has its stores behind `&&`: each
+    // lists the keys an instance gets, so each read takes the slot it has.
+    for body in [
+        "this.tag = t; this.sibling = this.child = this.up = null; this.lanes = 0;",
+        "this.tag = t, this.sibling = this.child = this.up = null, this.lanes = 0;",
+        "this.tag = t; t && (this.sibling = this.child = this.up = null); this.lanes = 0;",
+    ] {
+        let hir = lower(&format!(
+            "function Node(t) {{ {body} }}
+             function sum(n) {{ return n.tag + n.up + n.child + n.sibling + n.lanes; }}
+             sum(new Node(1));"
+        ));
+        let colours = colouring(&[("test", &hir)], &FromHir);
+        for (slot, key) in ["tag", "up", "child", "sibling", "lanes"]
+            .iter()
+            .enumerate()
+        {
+            let found = colours.colored(key).map(|(_, slot)| slot);
+            assert_eq!(found, Some(slot as u32), "{key} in {body}");
+        }
+    }
+}

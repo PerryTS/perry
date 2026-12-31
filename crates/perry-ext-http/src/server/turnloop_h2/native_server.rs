@@ -2,6 +2,7 @@
 //! that Socket's route and codec; its cell and pending read never change.
 
 use super::conn::{self, H2Conn, Timer};
+use super::file_body::read_files;
 use super::target::Target;
 use crate::server::http2_server::turnloop_listen::H2Target;
 use perry_ext_net::native_transport::{self as net, RootedSocket};
@@ -87,13 +88,13 @@ unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner
     unsafe {
         let socket = RootedSocket::new(owner);
         let server_handle = perry_ffi::closure_capture_f64(closure, 0) as i64;
-        let Some((settings, allow_http1, resets, secure, tls_callbacks)) =
+        let Some((settings, allow_http1, budget, secure, tls_callbacks)) =
             perry_ffi::get_handle::<crate::server::http2_server::Http2SecureServer>(server_handle)
                 .map(|server| {
                     (
                         server.settings.clone(),
                         server.allow_http1,
-                        server.resets,
+                        server.budget,
                         !server.plaintext,
                         server.tls_callbacks,
                     )
@@ -153,11 +154,13 @@ unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner
                 preface_done: false,
                 core_settings_acked: false,
                 owed_settings_acks: 0,
+                opening: Vec::new(),
                 goaway_opaque: Vec::new(),
                 peer_settings: None,
                 pending_controls: Vec::new(),
-                resets,
+                budget,
                 broken: None,
+                file_reads: Default::default(),
             },
             std::mem::size_of::<H2Conn>() + 16 * 1024,
             &[],
@@ -395,6 +398,12 @@ extern "C" fn sink(event: *const tl::NetCompletion) {
                 conn::on_error(Target::Session(session), unsafe { event.code() }, unsafe {
                     event.syscall()
                 });
+            }
+        }
+        tl::NET_WROTE => {
+            unsafe { net::dispatch_common(event) };
+            if let Some(session) = session.filter(|_| socket.is_current()) {
+                read_files(Target::Session(session));
             }
         }
         tl::NET_SHUTDOWN => {

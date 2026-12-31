@@ -9,6 +9,8 @@ use crate::object::ObjectHeader;
 #[derive(Clone, Copy)]
 pub(crate) struct OwnDataShape {
     pub(crate) keys: u64,
+    /// The list's trie node (`ShapeRecord::keys_node`), where its index lives.
+    pub(crate) keys_node: u32,
     pub(crate) logical_key_count: u32,
     pub(crate) live_inline_slot_count: u32,
     plain_bound: u32,
@@ -51,6 +53,7 @@ pub(crate) unsafe fn own_data_shape(
     };
     Some(Some(OwnDataShape {
         keys: record.keys,
+        keys_node: record.keys_node(),
         logical_key_count: record.logical_key_count,
         live_inline_slot_count: record.live_inline_slot_count,
         plain_bound,
@@ -148,6 +151,16 @@ pub(crate) unsafe fn plain_receiver_miss_is_final(object: *const ObjectHeader, k
 }
 
 impl OwnDataShape {
+    /// The receiver's ordered keys with the trie node its record carries.
+    #[inline]
+    pub(crate) fn keys_view(self) -> crate::object::ObjectKeys {
+        crate::object::ObjectKeys::with_node(
+            self.keys as usize as *mut ArrayHeader,
+            self.logical_key_count,
+            self.keys_node,
+        )
+    }
+
     /// `key` is the text of `key_bits` (zero when only bytes are available).
     #[inline]
     pub(crate) unsafe fn plain_lookup(

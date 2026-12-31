@@ -112,9 +112,11 @@ fn use_of(m: &Model, c: &Cons, reads: &FxHashSet<NodeId>) -> Option<String> {
         | Cons::EventsPart { .. }
         | Cons::SpreadForeign { .. }
         | Cons::TypeIs { .. }
+        | Cons::StrEqual { .. }
         | Cons::NotUndefined { .. }
         | Cons::Falsy { .. }
         | Cons::Objects { .. }
+        | Cons::KeySplit { .. }
         | Cons::TypeofObject { .. }
         | Cons::Brand { .. }
         | Cons::Call { .. }

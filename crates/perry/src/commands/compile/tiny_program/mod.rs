@@ -126,7 +126,9 @@ pub(super) fn try_compile(
     }
     // `wasm-ld` strips; the host's `strip` does not read a module.
     if backend == Backend::HostC {
-        super::post_link::strip_final_binary(ctx, &output, args.target.as_deref(), false)?;
+        let target = args.target.as_deref();
+        let kept = super::post_link::kept_symbol_table(ctx, target, false);
+        super::post_link::strip_final_binary(&output, target, kept, false)?;
     }
     if matches!(format, OutputFormat::Text) {
         println!("Wrote executable: {}", output.display());

@@ -73,7 +73,6 @@ impl RootedSocket {
         value: f64,
         plaintext: bool,
         len: usize,
-        park_idle: bool,
         f: impl FnOnce(&RootedSocket, f64) -> R,
     ) -> Option<(Self, Option<R>)> {
         unsafe {
@@ -93,9 +92,6 @@ impl RootedSocket {
                 let payload = &mut *own.payload;
                 payload.ext.bytes_read = payload.ext.bytes_read.saturating_add(len as u64);
                 socket::refresh_timeout_proven(&mut *transport.payload, transport.link);
-                if park_idle {
-                    let _ = tl::link_deadline_park(&mut (*transport.payload).core, transport.link);
-                }
                 Some(f(&socket, own.state))
             };
             Some((socket, result))
@@ -267,6 +263,7 @@ impl NativeIo<'_> {
         }
     }
     pub fn deadline(&mut self, ms: Option<u64>) {
+        self.payload.ext.timer_at = None;
         if let Some(ms) = ms {
             let _ = tl::link_deadline_arm(&mut self.payload.core, self.link, ms);
         } else {
@@ -607,8 +604,9 @@ pub fn deadline_arm(owner: f64, ms: u64) {
     let owner = scope.root_nanbox(owner);
     let link = socket::link(owner.get());
     unsafe {
-        if let Ok(core) = p::socket_core(link) {
-            let _ = tl::link_deadline_arm(&mut *core, link, ms);
+        if let Ok(payload) = p::socket_ptr(link) {
+            (*payload).ext.timer_at = None;
+            let _ = tl::link_deadline_arm(&mut (*payload).core, link, ms);
         }
     }
 }
@@ -617,8 +615,9 @@ pub fn deadline_park(owner: f64) {
     let owner = scope.root_nanbox(owner);
     let link = socket::link(owner.get());
     unsafe {
-        if let Ok(core) = p::socket_core(link) {
-            let _ = tl::link_deadline_park(&mut *core, link);
+        if let Ok(payload) = p::socket_ptr(link) {
+            (*payload).ext.timer_at = None;
+            let _ = tl::link_deadline_park(&mut (*payload).core, link);
         }
     }
 }
@@ -627,8 +626,36 @@ pub fn deadline_cancel(owner: f64) {
     let owner = scope.root_nanbox(owner);
     let link = socket::link(owner.get());
     unsafe {
-        if let Ok(core) = p::socket_core(link) {
-            let _ = tl::link_deadline_cancel(&mut *core, link);
+        if let Ok(payload) = p::socket_ptr(link) {
+            (*payload).ext.timer_at = None;
+            let _ = tl::link_deadline_cancel(&mut (*payload).core, link);
+        }
+    }
+}
+
+/// Whether the timer is known to go off by `at`.
+pub fn deadline_known_by(owner: f64, at: std::time::Instant) -> bool {
+    unsafe {
+        transport_window(owner)
+            .is_ok_and(|window| (*window.payload).ext.timer_at.is_some_and(|set| set <= at))
+    }
+}
+/// [`deadline_arm`] for `at`, which is `ms` away, rounded up. Until
+/// [`deadline_expired`] or another move, [`deadline_known_by`] answers for it.
+pub fn deadline_arm_at(owner: f64, at: std::time::Instant, ms: u64) {
+    unsafe {
+        if let Ok(window) = transport_window(owner) {
+            let payload = &mut *window.payload;
+            let armed = tl::link_deadline_arm(&mut payload.core, window.link, ms).is_ok();
+            payload.ext.timer_at = armed.then_some(at);
+        }
+    }
+}
+/// The timer went off, so it is not set any more.
+pub fn deadline_expired(owner: f64) {
+    unsafe {
+        if let Ok(window) = transport_window(owner) {
+            (*window.payload).ext.timer_at = None;
         }
     }
 }
@@ -654,6 +681,7 @@ pub(crate) fn note_inactivity_timeout(payload: &mut p::SocketPayload, link: Owne
     }
     payload.ext.active_at = Some(std::time::Instant::now());
     payload.ext.stuck_bytes = 0;
+    payload.ext.timer_at = None;
     let _ = tl::link_deadline_arm(&mut payload.core, link, ms.min(1_000));
 }
 
@@ -690,9 +718,9 @@ pub fn share_deadline(owner: f64, shared: bool) {
     }
 }
 
-/// The time until the socket's own timeout. `None` without one, or once it
-/// ended and the socket was not active since.
-pub fn inactivity_left(owner: f64) -> Option<std::time::Duration> {
+/// When the socket's own timeout ends. `None` without one, or once it ended
+/// and the socket was not active since.
+pub fn inactivity_due(owner: f64) -> Option<std::time::Instant> {
     if !inactivity_used() {
         return None;
     }
@@ -700,14 +728,14 @@ pub fn inactivity_left(owner: f64) -> Option<std::time::Duration> {
         let payload = &(*transport_window(owner).ok()?.payload).ext;
         let limit = std::time::Duration::from_millis(payload.timeout_ms);
         (payload.timeout_ms != 0).then_some(())?;
-        Some(limit.saturating_sub(payload.active_at?.elapsed()))
+        payload.active_at?.checked_add(limit)
     }
 }
 
 /// Whether the timeout ended now, which it does once for each time the socket
 /// is silent. A write that the peer still takes in parts is activity.
 pub fn take_inactivity(owner: f64) -> bool {
-    if inactivity_left(owner).is_none_or(|left| !left.is_zero()) {
+    if inactivity_due(owner).is_none_or(|due| due > std::time::Instant::now()) {
         return false;
     }
     let queued = queued_bytes(owner);

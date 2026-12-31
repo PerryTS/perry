@@ -1,5 +1,7 @@
 //! Common utilities for stdlib modules
 
+use std::borrow::Cow;
+
 use perry_runtime::{StringHeader, string::str_bytes_from_jsvalue, value::JSValue};
 
 pub mod handle;
@@ -26,8 +28,8 @@ pub use handle::*;
 
 /// Copy a runtime string header into an owned UTF-8 string.
 ///
-/// Invalid UTF-8 and values from Perry's native-handle address band are
-/// rejected. The owned return is intentional: callers may allocate or cross
+/// Half a surrogate pair is U+FFFD. Other invalid UTF-8 and values from Perry's
+/// native-handle address band are rejected. The owned return is intentional: callers may allocate or cross
 /// an async boundary after this function returns, so no GC-managed payload
 /// borrow may escape this accessor.
 ///
@@ -45,7 +47,15 @@ pub use handle::*;
 ))]
 pub(crate) unsafe fn string_from_header(ptr: *const StringHeader) -> Option<String> {
     map_string_header_bytes(ptr, |bytes| {
-        std::str::from_utf8(bytes).ok().map(str::to_owned)
+        // SAFETY: `map_string_header_bytes` read these bytes behind `ptr`.
+        let text = unsafe { perry_runtime::string::wire_payload(ptr, bytes) };
+        match text {
+            // SAFETY: as above.
+            Cow::Borrowed(bytes) => {
+                unsafe { perry_runtime::string::utf8_payload(ptr, bytes) }.map(str::to_owned)
+            }
+            Cow::Owned(bytes) => String::from_utf8(bytes).ok(),
+        }
     })
     .flatten()
 }
@@ -56,7 +66,7 @@ pub(crate) unsafe fn string_from_header(ptr: *const StringHeader) -> Option<Stri
 ///
 /// `ptr` has the same requirements as [`string_from_header`].
 pub(crate) unsafe fn string_from_header_lossy(ptr: *const StringHeader) -> Option<String> {
-    map_string_header_bytes(ptr, |bytes| String::from_utf8_lossy(bytes).into_owned())
+    map_string_header_bytes(ptr, perry_runtime::string::to_owned_utf8)
 }
 
 /// Run a synchronous operation on the unified string bytes. The callback must

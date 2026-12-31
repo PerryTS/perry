@@ -15,6 +15,7 @@ use perry_hir::{CompareOp, Expr, ImportSpecifier, Module, Stmt};
 
 use super::cjs_wrap::run_once_syntax::native_capability;
 use super::cjs_wrap::support::SPECIFIER as CJS_SUPPORT;
+use super::collect_modules::feature_detect::has_loader;
 
 const GET_BUILTIN: &str = "getBuiltinModule";
 
@@ -24,17 +25,11 @@ pub(super) fn visible_loader(module: &Module) -> Option<&'static str> {
     // surfaces of their own. They run for the module's `require` only, which
     // is looked at below.
     let wrapped = module.imports.iter().any(|i| i.source == CJS_SUPPORT);
-    let own = |specifier: &ImportSpecifier| {
-        let (ImportSpecifier::Named { local, .. }
-        | ImportSpecifier::Default { local }
-        | ImportSpecifier::Namespace { local }) = specifier;
-        local.starts_with("__perry_cjs")
-    };
     let imports = module.imports.iter().any(|import| {
         !import.type_only
             && !import.runtime_erased
             && loads_modules(&import.source)
-            && (import.specifiers.is_empty() || !import.specifiers.iter().all(own))
+            && (import.specifiers.is_empty() || !import.specifiers.iter().all(is_wrapper_binding))
     });
     let mut exports = module
         .exports
@@ -138,24 +133,45 @@ fn harmless_reads(expr: &Expr) -> usize {
     }
 }
 
-/// Links the builtins that a loader used as a value can load. Their names are
-/// run-time strings, so every literal of the program that is a builtin's name
-/// counts, in any module: one module can hand its loader to another.
+/// Links the builtins that a loader used as a value, or called with a computed
+/// name, can load. Their names are run-time strings, so every literal of the
+/// program that is a builtin's name counts, in any module: one module can hand
+/// its loader, or the name, to another. A native-browser program links no
+/// stdlib, so there the load throws when it runs.
 pub(super) fn link_builtins_loaded_by_value(ctx: &mut super::CompilationContext) {
-    let require_is_a_value = |module: &Module| {
-        module.imports.iter().any(|i| i.source == CJS_SUPPORT)
-            && (require_uses(module).is_some_and(|uses| uses.as_value)
+    if ctx.native_browser_code_type.is_some() {
+        return;
+    }
+    let wrapped = |module: &Module| module.imports.iter().any(|i| i.source == CJS_SUPPORT);
+    let require_is_open = |module: &Module| {
+        wrapped(module)
+            && (require_uses(module).is_some_and(|uses| uses.as_value || uses.computed)
                 || reads_module_require(module))
     };
+    // The wrapper of a CommonJS module and the support module hold computed
+    // loads of their own. They run for the module's `require`, looked at above;
+    // here the wrapped module's other loaders count.
+    let computed_load = |(path, module): (&std::path::PathBuf, &Module)| {
+        if ctx.cjs_support_path.as_ref() == Some(path) {
+            false
+        } else if wrapped(module) {
+            loads_unresolved(module) || wrapped_loader(module)
+        } else {
+            loads_unresolved(module) || (ctx.computed_loads.contains(path) && has_loader(module))
+        }
+    };
     if !ctx.loads_builtins_by_value
-        && (ctx.cjs_closed || !ctx.native_modules.values().any(require_is_a_value))
+        && !ctx.native_modules.iter().any(computed_load)
+        && (ctx.cjs_closed || !ctx.native_modules.values().any(require_is_open))
     {
         return;
     }
     let mut names = std::collections::BTreeSet::new();
     for module in ctx.native_modules.values() {
         for_each_module_expr(module, &mut |expr| {
-            if let Expr::String(text) = expr {
+            if let Expr::String(text) = expr
+                && !perry_hir::is_bare_prefix_only_builtin(text)
+            {
                 let bare = text.strip_prefix("node:").unwrap_or(text);
                 if perry_hir::is_node_builtin_module(bare) {
                     names.insert(bare.to_string());
@@ -170,6 +186,49 @@ pub(super) fn link_builtins_loaded_by_value(ctx: &mut super::CompilationContext)
     names.retain(|name| perry_hir::requires_stdlib(name));
     ctx.needs_stdlib |= !names.is_empty();
     ctx.native_module_imports.extend(names);
+}
+
+/// An `import(n)`, or a `require(n)` or `import.meta.require(n)` outside
+/// CommonJS, whose name the compile could not resolve.
+fn loads_unresolved(module: &Module) -> bool {
+    let mut found = false;
+    for_each_module_expr(module, &mut |expr| {
+        found |= matches!(expr, Expr::DynamicImport { paths, deferred_error, synchronous, .. }
+            if deferred_error.is_some() || (*synchronous && paths.is_empty()));
+    });
+    found
+}
+
+/// Does a wrapped CommonJS module use a loader other than its `require`:
+/// `getBuiltinModule` with a computed name or as a value, or `node:module`?
+fn wrapped_loader(module: &Module) -> bool {
+    let mut found = require_uses(module).is_some_and(|uses| uses.node_module)
+        || module.imports.iter().any(|import| {
+            is_node_module(&import.source)
+                && !import.type_only
+                && !import.runtime_erased
+                && !import.specifiers.iter().all(is_wrapper_binding)
+        });
+    let (mut reads, mut harmless) = (0usize, 0usize);
+    for_each_module_expr(module, &mut |expr| {
+        reads += usize::from(reads_get_builtin(expr));
+        harmless += harmless_reads(expr);
+        found |= matches!(expr, Expr::NativeMethodCall { method, args, .. }
+            if method == GET_BUILTIN && !names_plain_builtin(args));
+    });
+    found || reads > harmless
+}
+
+fn is_node_module(source: &str) -> bool {
+    matches!(source, "module" | "node:module")
+}
+
+/// A binding that the CommonJS wrapper adds to a module.
+fn is_wrapper_binding(specifier: &ImportSpecifier) -> bool {
+    let (ImportSpecifier::Named { local, .. }
+    | ImportSpecifier::Default { local }
+    | ImportSpecifier::Namespace { local }) = specifier;
+    local.starts_with("__perry_cjs")
 }
 
 /// `module.require` and `require.main.require`: the wrapper only writes them.
@@ -198,6 +257,8 @@ fn wrapped_require(module: &Module) -> Option<&'static str> {
 struct RequireUses {
     /// It loads a builtin that has a loader.
     loader_builtin: bool,
+    /// It loads `node:module`.
+    node_module: bool,
     /// It names a module by a run-time value.
     computed: bool,
     /// It is read other than to call it.
@@ -228,14 +289,17 @@ fn require_uses(module: &Module) -> Option<RequireUses> {
     let require = require?;
     let is = |e: &Expr| usize::from(matches!(e, Expr::LocalGet(id) if *id == require));
     let (mut reads, mut accounted, mut computed) = (0usize, 0usize, 0usize);
-    let mut builtin = false;
+    let (mut builtin, mut node_module) = (false, false);
     for_each_module_expr(module, &mut |expr| {
         reads += is(expr);
         match expr {
             Expr::Call { callee, args, .. } if is(callee) == 1 => {
                 accounted += 1;
                 match args.as_slice() {
-                    [Expr::String(source)] => builtin |= loads_modules(source),
+                    [Expr::String(source)] => {
+                        builtin |= loads_modules(source);
+                        node_module |= is_node_module(source);
+                    }
                     _ => computed += 1,
                 }
             }
@@ -255,6 +319,7 @@ fn require_uses(module: &Module) -> Option<RequireUses> {
     });
     Some(RequireUses {
         loader_builtin: builtin,
+        node_module,
         // One is the wrapper's own `module.require`.
         computed: computed > 1,
         as_value: reads > accounted,
@@ -364,10 +429,14 @@ mod tests {
     }
 
     fn wrapped_module(source: &str) -> Module {
+        wrapped_module_of(source, false)
+    }
+
+    fn wrapped_module_of(source: &str, closed: bool) -> Module {
         let text = super::super::cjs_wrap::wrap_commonjs(source, std::path::Path::new("/p/m.cjs"));
         let ast = perry_parser::parse_typescript(&text, "/p/m.cjs").unwrap();
         let mut module = perry_hir::lower_module(&ast, "m", "/p/m.cjs").unwrap();
-        super::super::cjs_link::resolve_open_sites(&mut module, false).unwrap();
+        super::super::cjs_link::resolve_open_sites(&mut module, closed).unwrap();
         module
     }
 
@@ -395,10 +464,157 @@ mod tests {
             assert_eq!(linked(false, &[source]), ["zlib"], "{source}");
         }
         let names = "exports.f = (load) => load('zlib');";
+        // The name comes from another module.
+        let computed = "exports.f = (n) => require(n);";
+        assert_eq!(linked(false, &[computed, names]), ["zlib"]);
         assert_eq!(linked(false, &["exports.r = require;", names]), ["zlib"]);
         assert_eq!(linked(true, &[names]), ["zlib"]);
+        // Without `node:` these are names of packages, or plain words.
+        let words = "exports.o = { client: 'sqlite', kind: 'test' };";
+        assert!(linked(false, &[computed, words]).is_empty());
+        let prefixed = "exports.o = 'node:sqlite';";
+        assert_eq!(linked(false, &[computed, prefixed]), ["sqlite"]);
         assert!(linked(false, &[names]).is_empty());
         assert!(linked(false, &["require('./zlib.cjs'); module.exports = 'zlib';"]).is_empty());
+    }
+
+    #[test]
+    fn a_computed_load_links_the_builtins_that_another_module_names() {
+        let linked_for = |browser, computed: bool, source: &str| {
+            let mut ctx = super::super::CompilationContext::new("/p".into());
+            ctx.native_browser_code_type = browser;
+            for (path, text) in [("/p/a.ts", source), ("/p/b.ts", "f('zlib'); f('path');")] {
+                let ast = perry_parser::parse_typescript(text, path).unwrap();
+                let module = perry_hir::lower_module(&ast, path, path).unwrap();
+                ctx.native_modules.insert(path.into(), module);
+            }
+            if computed {
+                ctx.computed_loads.insert("/p/a.ts".into());
+            }
+            link_builtins_loaded_by_value(&mut ctx);
+            assert_eq!(ctx.needs_stdlib, !ctx.native_module_imports.is_empty());
+            ctx.native_module_imports.into_iter().collect::<Vec<_>>()
+        };
+        let linked = |computed, source| linked_for(None, computed, source);
+        for source in [
+            "export const load = process.getBuiltinModule;",
+            "export const f = (n: string) => process.getBuiltinModule(n);",
+            "import { createRequire } from 'node:module'; export const r = createRequire('/p/a.ts');",
+        ] {
+            assert_eq!(linked(true, source), ["zlib"], "{source}");
+            // No stdlib to link: a need of it refuses the compile.
+            let browser = Some(perry_hir::BrowserCodeType::Module);
+            assert!(linked_for(browser, true, source).is_empty(), "{source}");
+        }
+        // A constant name, and a computed load that the lowering resolved.
+        assert!(linked(false, "process.getBuiltinModule('fs');").is_empty());
+        assert!(linked(true, "console.log(1);").is_empty());
+    }
+
+    /// The support module and the wrappers of an open program, one that reads a
+    /// loader's cache, have computed loads of their own.
+    #[test]
+    fn a_commonjs_program_links_builtins_only_for_a_computed_load() {
+        let linked_when = |closed: bool, source: &str| {
+            let mut ctx = super::super::CompilationContext::new("/p".into());
+            let text = super::super::cjs_wrap::support::source(&["/p/0.cjs".into()], true);
+            let ast = perry_parser::parse_typescript(&text, "/p/support.mjs").unwrap();
+            let mut support = perry_hir::lower_module(&ast, "s", "/p/support.mjs").unwrap();
+            super::super::cjs_link::resolve_open_sites(&mut support, closed).unwrap();
+            assert!(closed || has_loader(&support));
+            let names = if closed {
+                "exports.kinds = ['vm', 'zlib'];"
+            } else {
+                "exports.size = Object.keys(require.cache).length; exports.kinds = ['vm', 'zlib'];"
+            };
+            let mut module = wrapped_module_of(source, closed);
+            // As the collection leaves an `import()` that it cannot resolve.
+            perry_hir::for_each_dynamic_import_mut(&mut module, &mut |expr| {
+                if let Expr::DynamicImport { deferred_error, .. } = expr {
+                    *deferred_error = Some("computed".into());
+                }
+            });
+            for (path, module) in [
+                ("/p/0.cjs", wrapped_module_of(names, closed)),
+                ("/p/1.cjs", module),
+                ("/p/support.mjs", support),
+            ] {
+                ctx.computed_loads.insert(path.into());
+                ctx.native_modules.insert(path.into(), module);
+            }
+            ctx.cjs_support_path = Some("/p/support.mjs".into());
+            ctx.cjs_closed = closed;
+            link_builtins_loaded_by_value(&mut ctx);
+            ctx.native_module_imports
+        };
+        // A function of the program that takes the word, as a parser's does.
+        let own_call = "exports.x = eat('module');";
+        assert!(linked_when(true, own_call).is_empty());
+        let linked = |source| linked_when(false, source);
+        for source in [
+            "exports.x = 1;",
+            "exports.x = require('node:path').sep;",
+            "exports.x = process.getBuiltinModule('fs').existsSync;",
+            own_call,
+        ] {
+            assert!(linked(source).is_empty(), "{source}");
+        }
+        for source in [
+            "exports.f = (n) => require(n);",
+            "exports.f = (n) => import(n);",
+            "exports.f = (n) => process.getBuiltinModule(n);",
+            "exports.f = process.getBuiltinModule;",
+            "exports.f = (n) => require('node:module').createRequire(__filename)(n);",
+            "const { createRequire } = require('module'); exports.f = createRequire(__filename);",
+        ] {
+            assert!(linked(source).contains("zlib"), "{source}");
+        }
+    }
+
+    /// Neither has another loader in the module, and the scan of the source
+    /// does not know `import.meta.require`.
+    #[test]
+    fn an_unresolved_synchronous_load_links_the_builtins_the_program_names() {
+        let lower = |text: &str, external: bool| {
+            let ast = perry_parser::parse_typescript(text, "/p/m.ts").unwrap();
+            let options = perry_hir::LowerOptions {
+                is_external_module: external,
+                ..perry_hir::LowerOptions::default()
+            };
+            perry_hir::lower_module_full(&ast, "m", "/p/m.ts", 1, options)
+                .unwrap()
+                .0
+        };
+        for (source, external, links) in [
+            ("export const f = (n: string) => require(n);", true, true),
+            (
+                "export const f = (n: string) => import.meta.require(n);",
+                true,
+                true,
+            ),
+            (
+                "export const f = (n: string) => import.meta.require(n);",
+                false,
+                true,
+            ),
+            (
+                "export const f = (require: any, n: string) => require(n);",
+                true,
+                false,
+            ),
+        ] {
+            let mut ctx = super::super::CompilationContext::new("/p".into());
+            ctx.native_modules
+                .insert("/p/a.ts".into(), lower(source, external));
+            ctx.native_modules
+                .insert("/p/b.ts".into(), lower("f('zlib');", false));
+            link_builtins_loaded_by_value(&mut ctx);
+            assert_eq!(
+                ctx.native_module_imports.contains("zlib"),
+                links,
+                "{source}"
+            );
+        }
     }
 
     #[test]

@@ -55,8 +55,9 @@ pub(crate) fn binding_reads(g: &Gen) -> FxHashSet<NodeId> {
     s.extend(
         g.m.funcs
             .iter()
-            .filter(|f| f.func_id != u32::MAX)
-            .map(|f| f.this),
+            .enumerate()
+            .filter(|(_, f)| f.func_id != u32::MAX)
+            .map(|(i, _)| g.body_this(i as crate::model::FnIdx)),
     );
     for (_, _, args) in &g.call_args_at {
         s.extend(args.iter().copied());
@@ -1683,14 +1684,16 @@ pub(crate) fn collect(g: &Gen, verify: bool) -> Vec<ModuleBindings> {
         }
         out[mi].locals = v;
     }
-    for f in &g.m.funcs {
+    for (i, f) in g.m.funcs.iter().enumerate() {
         if f.func_id == u32::MAX {
             continue;
         }
         if g.m.derive_over() {
             break;
         }
-        let b = facts_of_binding(g, &w, &nodes, f.this);
+        // `this` as the body reads it, not as its callers pass it.
+        let this = g.body_this(i as crate::model::FnIdx);
+        let b = facts_of_binding(g, &w, &nodes, this);
         out[f.module as usize].this_of.push((f.func_id, b));
     }
     for &(mi, offset, ref args) in &g.call_args_at {

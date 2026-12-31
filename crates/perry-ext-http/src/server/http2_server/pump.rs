@@ -7,8 +7,11 @@ use std::collections::VecDeque;
 
 use perry_ffi::{get_handle, get_handle_mut};
 
-use crate::server::http_server::{Expect, HttpPendingRequest, finalize_or_park_request};
+use crate::server::http_server::{
+    Expect, HttpPendingRequest, finalize_or_park_request, finalize_request_handles,
+};
 use crate::server::request::{IncomingMessage, handle_to_pointer_f64};
+use crate::server::turnloop_h2::target::Target;
 use crate::server::turnloop_serve as serve;
 use crate::server::types::js_promise_run_microtasks_await_loop;
 
@@ -63,6 +66,13 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
         if route.is_some_and(|(_, seq)| serve::discard_after_throw(id, seq)) {
             return;
         }
+    }
+    if is_h2
+        && let Some((target, id)) = h2_target(pending.response_handle())
+        && crate::server::turnloop_h2::stream::refuse_overfull(target, id)
+    {
+        finalize_request_handles(req_root.get(), res_root.get(), false);
+        return;
     }
     let dropped = connection.as_ref().is_some_and(serve::past_limit);
     let event = match pending.expect {
@@ -221,6 +231,15 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
     pending.response = res_root.get();
     pending.request = req_root.get();
     finalize_or_park_request(&pending);
+}
+
+/// The HTTP/2 stream that `response` answers.
+fn h2_target(response: i64) -> Option<(Target, u32)> {
+    use crate::server::turnloop_route::ResponseConnection::H2Session;
+    match crate::server::response::response_state(response)?.turnloop? {
+        (H2Session(session), id) => Some((Target::Session(session), id as u32)),
+        _ => None,
+    }
 }
 
 /// The `'stream'` listeners of the session that `response` answers on, which

@@ -30,6 +30,7 @@ pub(super) fn array_from(m: &mut Model, call: CallId, name: &str) {
     // « v, k »)); a call that passes none gives `undefined`. The two forms
     // are two made calls: a joined one keeps the `this` of its first.
     if let Some(f) = arg(m, call, 1) {
+        let f = m.own_operand(f);
         let c = m.calls[call as usize].clone();
         let this = match c.arg(2) {
             Some(&n) => ThisArg::Node(collections::maybe_absent(m, &c, n)),
@@ -78,7 +79,7 @@ pub(super) fn array_from(m: &mut Model, call: CallId, name: &str) {
 fn from_construct(m: &mut Model, call: CallId, arr: Tok, region: NodeId, ret: NodeId, form: u32) {
     let c = m.calls[call as usize].clone();
     let this = match c.this {
-        ThisArg::Node(n) => Some(n),
+        ThisArg::Node(n) => Some(m.own_operand(n)),
         ThisArg::Tok(t) => {
             let n = m.node_l("from-this");
             m.add_tok(n, t);

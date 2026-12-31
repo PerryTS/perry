@@ -25,7 +25,7 @@ pub(crate) mod inactivity;
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::receive_timeout::Clock;
 
@@ -44,7 +44,7 @@ use crate::server::http_server::{
 use crate::server::request::{IncomingMessage, alloc_incoming_message, incoming_socket_assign};
 use crate::server::request_payload::ParsedRequest;
 use crate::server::response::{
-    ResponseShape, alloc_http1_server_response_for_turnloop, response_route,
+    ResponseShape, alloc_http1_server_response_for_turnloop, request_keeps_alive, response_route,
 };
 
 #[path = "body_delivery.rs"]
@@ -63,7 +63,7 @@ mod body_feed_tests;
 
 #[path = "request_head.rs"]
 mod request_head;
-use request_head::{add_host, counted_bytes, request_decoder};
+use request_head::{FilledHost, counted_bytes, fill_host, request_decoder, unfill_host};
 
 /// The request being decoded, before it becomes an `IncomingMessage`.
 struct Building {
@@ -95,6 +95,8 @@ struct Building {
     /// `Bun.serve`: its handler takes a complete body of at most this many
     /// bytes. `None` hands the request over while its body still arrives.
     body_limit: Option<usize>,
+    /// An HTTP/1.1 request without a `Host` field.
+    hostless: bool,
 }
 
 /// The request currently being answered.
@@ -435,7 +437,6 @@ pub(crate) extern "C" fn sink(completion: *const tl::NetCompletion) {
                 owner,
                 event.flags & tl::NET_FLAG_PLAINTEXT != 0,
                 bytes.len(),
-                true,
                 |_, state| {
                     let parser = net::record_get(state, "parser");
                     np::payload_mut::<Conn>(parser, &PARSER)
@@ -469,7 +470,10 @@ pub(crate) extern "C" fn sink(completion: *const tl::NetCompletion) {
                 net::dispatch_common(event);
             }
         }
-        tl::NET_TIMER => on_timer(&socket),
+        tl::NET_TIMER => {
+            net::deadline_expired(socket.value());
+            on_timer(&socket);
+        }
         tl::NET_ERROR => on_error(
             &socket,
             unsafe { event.code() },
@@ -687,8 +691,7 @@ enum Step {
 /// the borrow that decoded: nothing between the two can change it.
 struct Turn {
     step: Step,
-    clock: Clock,
-    remaining: Option<Duration>,
+    wake: Wake,
     gone: bool,
     server: ServerOwner,
     /// The request being answered, 0 for none.
@@ -701,11 +704,9 @@ struct Turn {
 }
 
 fn turn_of(c: &Conn, step: Step) -> Turn {
-    let (clock, remaining) = next_wake(c);
     Turn {
         step,
-        clock,
-        remaining,
+        wake: next_wake(c),
         gone: c.closing || c.destroyed,
         server: c.server,
         seq: c.active.as_ref().map_or(0, |a| a.seq),
@@ -735,14 +736,14 @@ fn decode_step(c: &mut Conn) -> Step {
         if !c.input.is_empty() && c.active.is_none() {
             c.clock.receiving(Instant::now);
         }
-        let mut hostless = false;
+        let mut filled = None;
         let step = match c.decoder.receive(&c.input) {
             Ok(step) => step,
             Err(e) => {
                 // Node asks a request for its `Host` once the parser gave it
                 // out, and never one that takes the connection over.
-                hostless = e.message == client_error::ONE_HOST && add_host(&mut c.input);
-                if !hostless {
+                filled = fill_host(&e, &mut c.input);
+                if filled.is_none() {
                     return Step::Failed(e);
                 }
                 c.decoder = request_decoder(c.max_header_size);
@@ -760,10 +761,8 @@ fn decode_step(c: &mut Conn) -> Step {
                     &mut head.headers,
                     &c.input[..consumed],
                 );
-                if hostless {
-                    head.headers.remove(0);
-                }
-                if counted_bytes(&head, &c.input[..consumed], hostless) >= c.max_header_size {
+                unfill_host(filled, &mut head);
+                if counted_bytes(&head, &c.input[..consumed], filled) >= c.max_header_size {
                     return Step::Failed(turnloop_http::Error::new(
                         "HPE_HEADER_OVERFLOW",
                         "head size limit",
@@ -777,7 +776,13 @@ fn decode_step(c: &mut Conn) -> Step {
                         "Invalid method encountered",
                     ));
                 }
-                if hostless && !takes_over(c, &building) {
+                building.hostless = filled == Some(FilledHost::Field);
+                // The dispatch asks a server object whether it wants one; any
+                // other server takes neither a missing nor an empty one.
+                if filled.is_some()
+                    && matches!(c.server, ServerOwner::Legacy(_))
+                    && !(building.hostless && takes_over(c, &building))
+                {
                     return Step::Failed(turnloop_http::Error::new(
                         "HPE_INVALID_HEADER_TOKEN",
                         client_error::ONE_HOST,
@@ -1000,7 +1005,7 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
         let Some(turn) = initial.take().or_else(|| with_conn(id, decode_turn)) else {
             return;
         };
-        let fired = apply_deadline(id, turn.clock, turn.remaining);
+        let fired = apply_deadline(id, turn.wake);
         if turn.gone || fired && with_conn(id, |c| c.closing || c.destroyed).unwrap_or(true) {
             return;
         }
@@ -1011,11 +1016,8 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
                 return;
             }
             Step::Again => continue,
-            Step::BodyEnded => {
-                // Parked, as between requests: `end_feed` re-arms it.
-                park_deadline(id);
-                continue;
-            }
+            // `end_feed` arms the timer for what comes next.
+            Step::BodyEnded => continue,
             Step::Continue => {
                 write_raw(id, b"HTTP/1.1 100 Continue\r\n\r\n");
                 continue;
@@ -1023,9 +1025,6 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
             Step::Dispatch(mut request, message, send_continue) => {
                 // A streamed request's deadline keeps running for its body.
                 let streamed = message.body_open;
-                if !streamed {
-                    park_deadline(id);
-                }
                 // The messages are born outside the connection borrow: a
                 // birth allocates. Nothing allocates between the last one
                 // and the queue, where the server's scanner reaches them.
@@ -1187,6 +1186,7 @@ fn building_from(head: http1::Head) -> Building {
         upgrade,
         websocket: upgrade && websocket_upgrade,
         body_limit: None,
+        hostless: false,
     }
 }
 
@@ -1254,6 +1254,7 @@ fn finish_request(c: &mut Conn, building: Building) -> (HttpPendingRequest, Pars
                 Expect::Continue if !is_check_continue => Expect::Nothing,
                 expect => expect,
             },
+            hostless: building.hostless,
         },
         parsed,
         send_continue,
@@ -1268,8 +1269,9 @@ fn owns(c: &Conn, seq: u64) -> bool {
 }
 
 /// Decide the response's `Connection` / `Keep-Alive` headers and whether the
-/// connection survives it.
-fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> Prepared {
+/// connection survives it. Returns whether the body ends with the connection,
+/// whatever the head says.
+fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> bool {
     let (version, connection, method) = {
         let active = c.active.as_ref().expect("an active request");
         let method = active.method.clone();
@@ -1292,16 +1294,27 @@ fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> Prepared {
     let unframed = matches!(shape.status, 204 | 304)
         && header("transfer-encoding").is_some_and(|(_, v)| wire::names_chunked(v))
         || version == 0 && (shape.auto_content_length || header("content-length").is_none());
-    // With both framing headers removed the body has no end but the connection's.
+    // A body without framing has no end but the connection's: HTTP/1.0 has no
+    // chunks, and the handler can remove both framing headers.
     let framed = |name: &str| header(name).is_some();
-    let endless = shape.removed.transfer_encoding
-        && !framed("content-length")
-        && !framed("transfer-encoding")
-        && !wire::body_forbidden(shape.status, &method);
+    let endless = !framed("transfer-encoding")
+        && !wire::body_forbidden(shape.status, &method)
+        && if version == 0 {
+            shape.auto_content_length || !framed("content-length")
+        } else {
+            shape.removed.transfer_encoding && !framed("content-length")
+        };
     let default_connection = if server_closing || body_unasked || unframed {
         Some("close".to_string())
     } else {
-        connection
+        // `true` does not bring back what the request gave up: its parser
+        // takes no further request, in node too.
+        let refused = shape.should_keep_alive == Some(false);
+        if refused {
+            Some("close".to_string())
+        } else {
+            connection
+        }
     };
     let is_connection = |(name, _): &(String, String)| name.eq_ignore_ascii_case("connection");
     let explicit = shape.headers.iter().any(is_connection);
@@ -1333,17 +1346,7 @@ fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> Prepared {
     if let Some(active) = c.active.as_mut() {
         active.keep_alive = keep_alive && !endless;
     }
-    Prepared {
-        keep_alive,
-        endless,
-    }
-}
-
-struct Prepared {
-    /// What the head tells the client.
-    keep_alive: bool,
-    /// The connection closes after this response, whatever the head says.
-    endless: bool,
+    endless
 }
 
 /// A body of so many bytes is sent from where it is; copying a smaller one
@@ -1363,19 +1366,13 @@ pub(crate) fn send_response_notified(
         if !owns(c, seq) {
             return None;
         }
-        let Prepared {
-            keep_alive,
-            endless,
-        } = prepare_headers(c, &mut shape);
+        let endless = prepare_headers(c, &mut shape);
+        super::length_last(&mut shape.headers, shape.auto_content_length);
         let (method, version) = {
             let a = c.active.as_ref().expect("an active request");
             (a.method.clone(), a.version)
         };
         let body = std::mem::take(&mut shape.body);
-        // An HTTP/1.0 response that will close the connection is close-delimited
-        // in Node, with no length header — but only when the length was Perry's
-        // own synthesis; a handler that set `Content-Length` keeps it.
-        let eof_framed = version == 0 && !keep_alive && shape.auto_content_length || endless;
         let framing = wire::framing_for(
             &shape.headers,
             shape.status,
@@ -1384,17 +1381,8 @@ pub(crate) fn send_response_notified(
             // end() already synthesized a length if the headers were open.
             // A buffered body cannot change framing committed by writeHead().
             None,
-            eof_framed,
+            endless,
         );
-        if framing == Framing::UntilClose && !endless && !shape.removed.connection {
-            shape.headers.retain(|(name, _)| {
-                !name.eq_ignore_ascii_case("connection") && !name.eq_ignore_ascii_case("keep-alive")
-            });
-            shape.headers.push(("Connection".into(), "close".into()));
-            if let Some(active) = c.active.as_mut() {
-                active.keep_alive = false;
-            }
-        }
         wire::align_headers(&mut shape.headers, framing, shape.auto_content_length);
         let message = shape.status_message.as_deref();
         // A sized body that is whole follows its head as it is.
@@ -1578,7 +1566,7 @@ pub(crate) fn begin_stream(
         if !owns(c, seq) {
             return None;
         }
-        let endless = prepare_headers(c, &mut shape).endless;
+        let endless = prepare_headers(c, &mut shape);
         let (method, version) = {
             let a = c.active.as_ref().expect("an active request");
             (a.method.clone(), a.version)
@@ -1801,6 +1789,17 @@ pub(crate) fn begin_exchange(id: &RootedSocket, limits: &limits::RequestLimits) 
         past
     })
     .unwrap_or(false)
+}
+
+/// Whether the request being answered keeps the connection, and whether that
+/// is what its version alone says.
+pub(crate) fn connection_wish(id: &RootedSocket) -> Option<(bool, bool)> {
+    with_conn(id, |c| {
+        let active = c.active.as_ref()?;
+        let keep = request_keeps_alive(active.version, active.connection.as_deref());
+        Some((keep, keep == (active.version != 0)))
+    })
+    .flatten()
 }
 
 /// What [`begin_exchange`] said of the request being answered.
@@ -2179,19 +2178,23 @@ fn on_closed(id: &RootedSocket) {
 }
 
 fn on_timer(id: &RootedSocket) {
-    if inactivity::left(id).is_some() && net::take_inactivity(id.value()) {
+    if inactivity::due(id).is_some() && net::take_inactivity(id.value()) {
         inactivity::ended(id);
         return;
     }
-    // The program may have changed the limits since this deadline was armed.
+    // The program may have changed the limits since this deadline was armed. A
+    // check may also be what woke a request that has arrived meanwhile: left
+    // due, it would wake every later one.
     if let Some(Some(server)) = with_conn(id, |c| {
-        matches!(conn_deadline(c).0, Clock::Receiving(_)).then(|| c.server.address())
+        (matches!(conn_deadline(c).0, Clock::Receiving(_)) || c.next_check <= Instant::now())
+            .then(|| c.server.address())
     }) {
         let interval = limits::refresh_receipt_limits(server);
         with_conn(id, |c| c.next_check = Instant::now() + interval);
     }
+    let now = Instant::now();
     match with_conn(id, |c| conn_deadline(c)) {
-        Some((Clock::Receiving(_), Some(left))) if left.is_zero() => {
+        Some((Clock::Receiving(_), Some(due))) if due <= now => {
             with_conn(id, |c| {
                 c.paused = true;
                 c.clock = Clock::Off;
@@ -2205,7 +2208,7 @@ fn on_timer(id: &RootedSocket) {
                 false,
             );
         }
-        Some((Clock::KeepAlive(_), Some(left))) if left.is_zero() => {
+        Some((Clock::KeepAlive(_), Some(due))) if due <= now => {
             if !inactivity::waits_for_finish(id) {
                 inactivity::idle_ended(id);
             }
@@ -2255,7 +2258,7 @@ unsafe extern "C" fn secure_ready(
     f64::from_bits(JsValue::UNDEFINED.bits())
 }
 
-fn conn_deadline(c: &Conn) -> (Clock, Option<Duration>) {
+fn conn_deadline(c: &Conn) -> (Clock, Option<Instant>) {
     if c.handshaking || c.closing || c.websocket {
         return (Clock::Off, None);
     }
@@ -2269,13 +2272,13 @@ fn conn_deadline(c: &Conn) -> (Clock, Option<Duration>) {
         return own;
     };
     match (idle.1, receipt.1) {
-        (Some(idle), Some(left)) if left <= idle => receipt,
+        (Some(idle), Some(due)) if due <= idle => receipt,
         (Some(_), _) => idle,
         (None, _) => receipt,
     }
 }
 
-fn clock_deadline(c: &Conn, clock: Clock) -> (Clock, Option<Duration>) {
+fn clock_deadline(c: &Conn, clock: Clock) -> (Clock, Option<Instant>) {
     if matches!(clock, Clock::Off) {
         return (Clock::Off, None);
     }
@@ -2290,62 +2293,62 @@ fn clock_deadline(c: &Conn, clock: Clock) -> (Clock, Option<Duration>) {
         .unwrap_or((300_000.0, 60_000.0)),
         _ => (0.0, 0.0),
     };
-    let remaining = clock.remaining(
+    let due = clock.due(
         c.building.is_some() || c.feed.is_some() || c.callback_threw.is_some(),
         request,
         headers,
         c.idle_close_ms,
-        Instant::now(),
     );
-    (clock, remaining)
+    (clock, due)
 }
 
-/// [`conn_deadline`], or the next check of the receipt limits if it comes
-/// first. A check that is due is never zero, which means expired.
-fn next_wake(c: &Conn) -> (Clock, Option<Duration>) {
-    let (clock, remaining) = conn_deadline(c);
-    if !matches!(clock, Clock::Receiving(_)) {
-        return (clock, remaining);
+/// When a limit of the connection ends, and when its receipt limits are read
+/// again, which never ends it.
+#[derive(Clone, Copy)]
+struct Wake {
+    due: Option<Instant>,
+    check: Option<Instant>,
+}
+
+fn next_wake(c: &Conn) -> Wake {
+    let (clock, due) = conn_deadline(c);
+    Wake {
+        due,
+        check: matches!(clock, Clock::Receiving(_)).then_some(c.next_check),
     }
-    let check = c
-        .next_check
-        .saturating_duration_since(Instant::now())
-        .max(Duration::from_millis(1));
-    (clock, Some(remaining.map_or(check, |left| left.min(check))))
 }
 
 fn refresh_deadline(id: &RootedSocket) {
-    if let Some((clock, remaining)) = with_conn(id, |c| next_wake(c)) {
-        apply_deadline(id, clock, remaining);
+    if let Some(wake) = with_conn(id, |c| next_wake(c)) {
+        apply_deadline(id, wake);
     }
 }
 
-/// Arm, park or run the deadline; whether it ran, and may have closed `id`.
-fn apply_deadline(id: &RootedSocket, clock: Clock, remaining: Option<Duration>) -> bool {
-    match remaining.into_iter().chain(inactivity::left(id)).min() {
-        Some(left) if left.is_zero() => {
-            on_timer(id);
-            return true;
-        }
-        Some(left) => {
-            let ms = u64::try_from(left.as_millis())
-                .unwrap_or(u64::MAX)
-                .saturating_add(u64::from(left.subsec_nanos() % 1_000_000 != 0));
-            net::deadline_arm(id.value(), ms.max(1));
-        }
-        // Parked, not closed: the next request re-arms the same handle.
-        None if !matches!(clock, Clock::Off) => net::deadline_park(id.value()),
-        None => {}
+/// Run a limit that ended, or see that the timer goes off by the next one;
+/// whether one ran, and may have closed `id`.
+///
+/// The timer only ever moves to go off sooner: with each request the limits
+/// move on, and [`on_timer`] sets one that went off too early again. So nothing
+/// else may stop it without [`net::deadline_known_by`] hearing of that.
+fn apply_deadline(id: &RootedSocket, wake: Wake) -> bool {
+    let due = wake.due.into_iter().chain(inactivity::due(id)).min();
+    let Some(at) = due.into_iter().chain(wake.check).min() else {
+        return false;
+    };
+    if net::deadline_known_by(id.value(), at) {
+        return false;
     }
+    let now = Instant::now();
+    if due.is_some_and(|due| due <= now) {
+        on_timer(id);
+        return true;
+    }
+    let left = at.saturating_duration_since(now);
+    let ms = u64::try_from(left.as_millis())
+        .unwrap_or(u64::MAX)
+        .saturating_add(u64::from(left.subsec_nanos() % 1_000_000 != 0));
+    net::deadline_arm_at(id.value(), at, ms.max(1));
     false
-}
-
-/// Nothing of HTTP limits the connection now; the socket's own timeout may.
-fn park_deadline(id: &RootedSocket) {
-    net::deadline_park(id.value());
-    if net::inactivity_used() {
-        apply_deadline(id, Clock::Off, None);
-    }
 }
 
 fn cancel_deadline(id: &RootedSocket) {

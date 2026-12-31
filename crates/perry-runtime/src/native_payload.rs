@@ -1475,15 +1475,17 @@ unsafe fn state_inline_limit(obj: *mut ObjectHeader) -> usize {
 
 unsafe fn state_key_index(obj: *const ObjectHeader, name: &[u8]) -> Option<usize> {
     let keys = crate::object::object_keys(obj);
-    let (slots, len) = keys.dense_slots();
-    (0..(keys.count() as usize).min(len))
-        .find(|&i| {
+    let count = keys.count() as u32;
+    crate::object::record_key_position(keys, count, name, || {
+        let (slots, len) = keys.dense_slots();
+        (0..count.min(len as u32)).find(|&i| {
             crate::string::js_string_key_matches_bytes(
-                crate::JSValue::from_bits((*slots.add(i)).to_bits()),
+                crate::JSValue::from_bits((*slots.add(i as usize)).to_bits()),
                 name,
             )
         })
-        .map(|position| keys.storage_slot(position as u32) as usize)
+    })
+    .map(|position| keys.storage_slot(position) as usize)
 }
 
 fn set_state_field(

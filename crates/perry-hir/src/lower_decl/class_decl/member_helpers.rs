@@ -5,7 +5,7 @@
 use super::*;
 
 /// The property key a class method names without evaluation, if any.
-fn static_method_key(method: &ast::ClassMethod) -> Option<String> {
+pub(in crate::lower_decl) fn static_method_key(method: &ast::ClassMethod) -> Option<String> {
     match &method.key {
         ast::PropName::Ident(i) => Some(i.sym.to_string()),
         ast::PropName::Str(s) => s.value.as_str().map(str::to_string),

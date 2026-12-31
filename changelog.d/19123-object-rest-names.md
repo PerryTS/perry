@@ -1,0 +1,1 @@
+`const { a, ...rest } = source` with fixed names compares the names as they stand in the program when the layout of `source` does not answer for the copy (a number, a string, an array, a Map, an object with a getter, a frozen object and others). They are no longer made into strings first.

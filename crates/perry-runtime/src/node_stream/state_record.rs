@@ -523,6 +523,11 @@ fn write_record(stream: f64, slot: usize, value: f64) {
 
 /// Constructor normalization fills one already-owned record through its
 /// slots, without re-resolving the receiver for every field.
+///
+/// Every stream constructor runs this or [`create_incoming_record`]. Never
+/// inlined: the byte-cell births check finds the natives that make a stream by
+/// their call of the two (`scripts/gc_call_effects/byte_cell_births.txt`).
+#[inline(never)]
 pub(crate) fn initialize_slots(stream: f64, slots: &[(Slot, f64)], data: &[(StateData, f64)]) {
     let Some(record) = record_of(stream) else {
         return;
@@ -998,6 +1003,7 @@ const EMPTY_RECORD: [u64; STREAM_RECORD_SLOT_COUNT] = [TAG_UNDEFINED; STREAM_REC
 
 /// Seed the pointer-free defaults of a request's Readable in the record's
 /// initial fill. An already-owned record needs the general constructor.
+#[inline(never)]
 pub(super) fn create_incoming_record(stream: f64) -> bool {
     const READABLE: [u64; STREAM_RECORD_SLOT_COUNT] = {
         let mut words = EMPTY_RECORD;

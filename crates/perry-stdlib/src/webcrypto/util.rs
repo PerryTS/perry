@@ -1,7 +1,6 @@
 pub(super) use crate::crypto::util::{
-    RSA_MAX_SIGNATURE_LEN, b64u_decode_uint, b64u_uint, rsa_e, rsa_n,
-    rsa_private_key_from_components, rsa_public_key, rsa_public_key_from_spki_der,
-    string_fields_object,
+    RSA_MAX_SIGNATURE_LEN, b64u_uint, rsa_e, rsa_n, rsa_private_key_from_components,
+    rsa_public_key, rsa_public_key_from_spki_der, string_fields_object,
 };
 pub(super) use aes::cipher::{
     Array, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit as AesBlockKeyInit,
@@ -575,31 +574,6 @@ pub(super) unsafe fn extract_algorithm_hash(algo_bits: u64, default: HashAlgo) -
 
 pub(super) fn bool_from_jsvalue(bits: u64) -> bool {
     matches!(bits, TAG_TRUE)
-}
-
-/// The usages in the `key_ops` of a JWK, `None` when one is no key usage.
-pub(super) unsafe fn key_usages_from_jsvalue(bits: u64) -> Option<u32> {
-    let is_array =
-        JSValue::from_bits(perry_runtime::array::js_array_is_array(f64::from_bits(bits)).to_bits());
-    if !is_array.is_bool() || !is_array.as_bool() {
-        return Some(0);
-    }
-    if strip_ptr(bits) < 0x1000 {
-        return Some(0);
-    }
-    // An element can be an accessor, and its getter can move the array.
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let array = scope.root_nanbox_u64(bits);
-    let array = || strip_ptr(array.get_nanbox_u64()) as *const perry_runtime::ArrayHeader;
-    let len = perry_runtime::array::js_array_length(array());
-    let mut usages = 0u32;
-    for i in 0..len {
-        let item = perry_runtime::array::js_array_get(array(), i);
-        let name = string_from_jsvalue(item.bits())?;
-        let bit = usage_bit(&name)?;
-        usages |= bit;
-    }
-    Some(usages)
 }
 
 pub(super) fn usage_bit(name: &str) -> Option<u32> {

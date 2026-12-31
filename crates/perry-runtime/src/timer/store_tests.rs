@@ -305,6 +305,61 @@ fn refresh_re_arms_at_the_original_delay() {
     });
 }
 
+/// A one-shot that a program holds stays reachable while its callback runs, in
+/// no heap: `refresh()` arms it for a later phase, a clear ends it, and nothing
+/// counts it as pending. With the callback it leaves the store.
+#[test]
+fn a_fired_one_shot_can_be_refreshed_until_its_callback_is_over() {
+    reset_for_test();
+    let base = Instant::now();
+    let now = base + Duration::from_millis(20);
+    let held = |id| {
+        let mut entry = entry_at(id, Class::Timeout, base, 5);
+        entry.js_handle = 1.0;
+        entry.async_id = 7;
+        entry
+    };
+    with_current(|timers| {
+        for id in 1..=3 {
+            timers.insert_timer(held(id));
+        }
+        let horizon = timers.begin_phase(now);
+
+        // 1: refreshed in its callback, with the same resource.
+        assert_eq!(timers.next_of_phase(now, horizon).map(|e| e.id), Some(1));
+        assert_eq!(timers.refed_timers(), 2);
+        assert_eq!(timers.timeout_resource_count(), 2);
+        assert!(!timers.set_idle_start(1, base, 0.0), "it is not armed");
+        assert!(timers.set_ref(1, false) && timers.set_ref(1, true));
+        assert_eq!(timers.refed_timers(), 2, "a ref does not arm it");
+        assert!(timers.refresh(1, now));
+        assert!(timers.end_callback(1, true).is_none(), "it is armed");
+        assert_eq!(timers.test_find_by_id(1).map(|e| e.async_id), Some(7));
+
+        // 2: cleared in its callback, with one `destroy` for its resource.
+        assert_eq!(timers.next_of_phase(now, horizon).map(|e| e.id), Some(2));
+        assert_eq!(
+            timers.remove_by_id(2, |_| true).map(|e| e.async_id),
+            Some(7)
+        );
+        assert!(!timers.refresh(2, now));
+        assert!(timers.end_callback(2, true).is_none());
+
+        // 3: left alone.
+        assert_eq!(timers.next_of_phase(now, horizon).map(|e| e.id), Some(3));
+        assert_eq!(timers.end_callback(3, true).map(|e| e.id), Some(3));
+        assert!(!timers.refresh(3, now));
+
+        assert!(timers.next_of_phase(now, horizon).is_none());
+        let later = now + Duration::from_millis(5);
+        let horizon = timers.begin_phase(later);
+        let order: Vec<i64> =
+            std::iter::from_fn(|| timers.next_of_phase(later, horizon).map(|e| e.id)).collect();
+        assert_eq!(order, [1]);
+    });
+    reset_for_test();
+}
+
 /// The check queue is FIFO, skips cancelled entries without disturbing the rest
 /// (measured: `a` clearing `b` still lets `c` run), and defers entries queued
 /// during the phase.

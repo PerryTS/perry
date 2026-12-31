@@ -892,8 +892,9 @@ impl ObjectHotTables {
 /// faster than the hash overhead (memory access, cache footprint).
 const KEYS_INDEX_THRESHOLD: u32 = 32;
 
-/// From this many keys on, a lookup that only consults the index builds it: a
-/// scan per key takes quadratic time.
+/// From this many keys on, a lookup builds the index of an OWNED list too: a
+/// scan per key takes quadratic time. A shared list is indexed from
+/// [`KEYS_INDEX_THRESHOLD`] on (`keys_lookup::key_list_position`).
 const KEYS_INDEX_BUILD_THRESHOLD: u32 = 1024;
 
 pub(crate) mod key_owner;
@@ -2155,6 +2156,8 @@ unsafe fn set_object_keys_with_live_rep(
 /// under the 2000-line cap.
 #[cfg(test)]
 mod builtin_value_tests;
+#[cfg(test)]
+mod key_list_position_tests;
 #[cfg(test)]
 mod keys_front_offset_tests;
 #[cfg(test)]

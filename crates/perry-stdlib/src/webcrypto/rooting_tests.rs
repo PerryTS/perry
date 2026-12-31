@@ -418,19 +418,21 @@ fn a_usages_array_survives_the_getters_of_its_elements() {
             );
         }
         let before = usages.get_nanbox_u64();
-        let read = armed(|| unsafe { key_usages_from_jsvalue(before) });
+        let mut read = Vec::new();
+        let result = armed(|| unsafe {
+            super::public_key::string_sequence(before, "usages", |_, name| {
+                read.push(name);
+                Ok(())
+            })
+        });
         assert_ne!(usages.get_nanbox_u64(), before, "a getter moved the array");
-        assert_eq!(read, Some(USAGE_SIGN));
+        assert_eq!(result, Ok(()));
+        assert_eq!(read, ["sign"; 3]);
 
         let jwk = object(&scope, &[("key_ops", usages)]);
-        let matches = armed(|| unsafe {
-            jwk_key_ops_match(
-                jwk.get_nanbox_u64(),
-                KeyAlgo::MlDsa44,
-                KeyKind::Private,
-                USAGE_SIGN,
-            )
-        });
-        assert!(matches, "key_ops");
+        let mut limits = jwk_limits::Limits::default();
+        let read = armed(|| unsafe { limits.read(&jwk, "jwk", "key_ops") });
+        assert_eq!(read, Ok(()));
+        assert_eq!(limits.key_ops, Some(vec!["sign".to_string(); 3]));
     });
 }

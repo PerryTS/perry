@@ -198,41 +198,14 @@ pub extern "C" fn js_object_keys_value(value: f64) -> *mut ArrayHeader {
         // attached does (`handle.foo = v`, or an
         // `Object.defineProperty(handle, …)` with `enumerable: true`). Node
         // treats these as ordinary extensible objects, so enumerate the
-        // expandos (#6363) plus whatever the stdlib reports as a real own shape
-        // (`StringDecoder.encoding`).
-        //
-        // NB: `Object.keys(new StringDecoder())` is `["encoding"]`, like
-        // `Object.getOwnPropertyNames`, so the `handle_own_property_names_dispatch` lookup must
-        // stay reachable from this one branch.
+        // expandos (#6363).
         if crate::value::addr_class::is_handle_band(ptr) {
             if !crate::value::addr_class::is_small_handle(ptr) {
                 return crate::array::js_array_alloc(0);
             }
-            let mut out = crate::array::js_array_alloc(0);
-            if let Some(dispatch) =
-                super::super::class_registry::handle_own_property_names_dispatch()
-            {
-                let names = unsafe { dispatch(ptr as i64) };
-                let bits = names.to_bits();
-                if bits != crate::value::TAG_UNDEFINED && bits >> 48 == 0x7FFD {
-                    let arr = (bits & crate::value::POINTER_MASK) as *mut ArrayHeader;
-                    if !arr.is_null() {
-                        let n = crate::array::js_array_length(arr);
-                        for i in 0..n {
-                            let kv = crate::array::js_array_get(arr, i);
-                            out = crate::array::js_array_push_f64(out, f64::from_bits(kv.bits()));
-                        }
-                    }
-                }
-            }
-            let expandos =
-                unsafe { super::super::descriptors::handle_own_names_raw_array(ptr as i64, true) };
-            let n = crate::array::js_array_length(expandos);
-            for i in 0..n {
-                let kv = crate::array::js_array_get(expandos, i);
-                out = crate::array::js_array_push_f64(out, f64::from_bits(kv.bits()));
-            }
-            return out;
+            return unsafe {
+                super::super::descriptors::handle_own_names_raw_array(ptr as i64, true)
+            };
         }
         if crate::typedarray_hook_slots::lookup_typed_array_kind(ptr).is_some() {
             return unsafe {

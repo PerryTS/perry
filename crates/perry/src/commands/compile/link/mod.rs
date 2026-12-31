@@ -82,7 +82,7 @@ pub(super) use build_and_run::{LinkInvocation, build_and_run_link};
 pub(super) use elf_linker::debug_build_linker;
 use link_cache::prepare_link_cache_status;
 pub(super) use link_cache::{
-    ByStamp, LinkCacheStatus, file_stamp, input_file_digest, is_archive, write_link_cache_manifest,
+    ByStamp, KeptLink, LinkCacheStatus, file_stamp, input_file_digest, is_archive, keep_link,
 };
 pub(super) use link_inputs::{LinkInputState, LinkInputs};
 pub(super) use linux_dylib_libs::push_unix_dylib_output;

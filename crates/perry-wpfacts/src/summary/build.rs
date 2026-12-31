@@ -1285,6 +1285,9 @@ fn plan(
 /// values reach, outside every literal born per instance, and the DEADARM
 /// gate copies of plain callee holders (rule R-GATE-CALLEE).
 pub(super) fn build_summaries(m: &mut Model) -> FxHashSet<NodeId> {
+    if m.map_obj_keys {
+        m.sum.key_params = super::key_runs::key_params(m);
+    }
     let ix = build_index(m);
     let lex = Lex::new(m);
     let cand: Vec<bool> = m

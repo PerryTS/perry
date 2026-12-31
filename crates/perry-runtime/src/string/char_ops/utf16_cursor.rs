@@ -47,6 +47,21 @@ pub extern "C" fn js_string_utf16_unit_at_cursor(
     }
     let mut byte = cursor.byte as usize;
     let mut utf16 = cursor.utf16 as usize;
+    // A forward scan asks for the unit after the cursor's code point. Its lead
+    // byte alone says where that one starts, so the scan decodes each code
+    // point once. An astral code point holds two units and takes the walk.
+    if idx == utf16 + 1 && byte < bytes.len() {
+        let length = match bytes[byte] {
+            0..=0x7f => 1,
+            0xc0..=0xdf => 2,
+            0xe0..=0xef => 3,
+            _ => 0,
+        };
+        if length != 0 {
+            byte += length;
+            utf16 = idx;
+        }
+    }
     while byte < bytes.len() {
         let (advance, units, cp) = wtf8_step(bytes, byte);
         if units > 0 && utf16 + units > idx {

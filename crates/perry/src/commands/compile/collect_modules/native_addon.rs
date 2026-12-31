@@ -10,6 +10,7 @@ use std::path::PathBuf;
 // Parent (`collect_modules`) private imports are visible to this child module.
 use super::ModuleWalk;
 use super::has_perry_native_library;
+use super::static_require_transform::exported_requests;
 use crate::commands::compile::NativeAddonModule;
 
 fn nearest_package_root(path: &std::path::Path) -> Option<PathBuf> {
@@ -139,6 +140,64 @@ pub(super) fn note_native_addon_wrapper(ctx: &mut ModuleWalk<'_>, module: &std::
     }
 }
 
+/// The modules that `module`, a file of an approved package, may load by a name
+/// computed for its platform, so that no import edge leads to them: the
+/// JavaScript that stands for an addon (`"./addon.node": "./index.cjs"` in
+/// `exports`) and the JSON that a platform package exports. The approved package
+/// may itself be the platform package: one that names an `os` or a `cpu`.
+pub(super) fn platform_package_modules(
+    ctx: &ModuleWalk<'_>,
+    module: &std::path::Path,
+) -> Vec<PathBuf> {
+    if ctx.config.native_addon_packages.is_empty() {
+        return Vec::new();
+    }
+    let Some(root) = nearest_package_root(module).filter(|root| {
+        package_name_from_package_json(root)
+            .is_some_and(|name| ctx.config.native_addon_packages.contains(&name))
+    }) else {
+        return Vec::new();
+    };
+    let platform = dependencies_in(&root, &["optionalDependencies"]);
+    wrapper_packages(&root)
+        .into_iter()
+        .flat_map(|(name, package)| {
+            let data = platform.contains(&name) || (name.is_empty() && names_a_platform(&package));
+            exported_requests(&package)
+                .into_iter()
+                .filter(move |(request, file)| {
+                    match file.extension().and_then(|extension| extension.to_str()) {
+                        Some("node") => false,
+                        Some("json") => data,
+                        _ => request.ends_with(".node"),
+                    }
+                })
+        })
+        .map(|(_, file)| file)
+        .collect()
+}
+
+fn names_a_platform(package_root: &std::path::Path) -> bool {
+    reads::read_to_string(package_root.join("package.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .is_some_and(|manifest| manifest.get("os").or(manifest.get("cpu")).is_some())
+}
+
+/// The approved package at `root` and the packages it declares, by name.
+pub(in crate::commands::compile) fn wrapper_packages(
+    root: &std::path::Path,
+) -> Vec<(String, PathBuf)> {
+    declared_dependencies(root)
+        .into_iter()
+        .filter_map(|name| {
+            let package = resolve_package_from(root, &name)?;
+            Some((name, package))
+        })
+        .chain([(String::new(), root.to_path_buf())])
+        .collect()
+}
+
 /// The canonical root of package `name` as Node resolves it from package
 /// root `from`: the nearest `node_modules/<name>` at or above it.
 fn resolve_package_from(from: &std::path::Path, name: &str) -> Option<PathBuf> {
@@ -149,13 +208,17 @@ fn resolve_package_from(from: &std::path::Path, name: &str) -> Option<PathBuf> {
 }
 
 fn declared_dependencies(package_root: &std::path::Path) -> Vec<String> {
+    dependencies_in(package_root, &["dependencies", "optionalDependencies"])
+}
+
+fn dependencies_in(package_root: &std::path::Path, sections: &[&str]) -> Vec<String> {
     let Some(manifest) = reads::read_to_string(package_root.join("package.json"))
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
     else {
         return Vec::new();
     };
-    ["dependencies", "optionalDependencies"]
+    sections
         .iter()
         .filter_map(|section| manifest.get(section).and_then(|value| value.as_object()))
         .flat_map(|dependencies| dependencies.keys().cloned())

@@ -69,6 +69,7 @@ mod huge_pages;
 mod i18n_emit;
 mod import_consts;
 mod import_cycles;
+mod import_meta_bun_names;
 mod incr_verify;
 mod init_order;
 mod kept_answers;
@@ -165,7 +166,7 @@ use library_search::{
     find_ui_library, find_wasm_host_library, find_windows_archiver, windows_archiver_command,
     windows_default_output_extension, windows_pe_subsystem_flag, windows_subsystem_needs_ui,
 };
-use link::{LinkInvocation, LinkPlatform, build_and_run_link, write_link_cache_manifest};
+use link::{LinkInvocation, LinkPlatform, build_and_run_link, keep_link};
 pub use lock_scan::collect_native_archives_for_lock;
 pub(crate) use lock_scan::run_lock_verify_for_compile;
 use native_addon_sidecar::stage_native_addon_sidecar;
@@ -177,8 +178,8 @@ use optimized_libs::{OptimizedLibs, build_optimized_libs};
 pub use parse_cache::ParseCache;
 use parse_cache::parse_cached;
 use post_link::{
-    cleanup_intermediates, emit_attestation_sidecar, print_binary_size, strip_final_binary,
-    summarize_codegen_cache_stats,
+    cleanup_intermediates, emit_attestation_sidecar, kept_symbol_table, print_binary_size,
+    strip_final_binary, summarize_codegen_cache_stats,
 };
 pub use resolve::find_perry_workspace_root;
 #[cfg(feature = "native-cli")]

@@ -1,6 +1,7 @@
 //! Callee-owned argument-count adaptation. The generic entry consumes the
 //! caller's argument vector and calls the body's one fixed-signature operation.
 
+use crate::codegen::arguments::{self, ArgumentSlot};
 use crate::fn_info::FnInfoFacts;
 use crate::module::LlModule;
 use crate::types::{DOUBLE, I1, I32, I64, LlvmType, PTR};
@@ -35,8 +36,9 @@ pub(crate) fn emit(
     } else {
         I64
     };
-    // R-ARGC: the trailing slot is the count this entry already holds.
-    let counts = facts.argument_count;
+    // R-ARGC: the trailing slot is the count this entry already holds, or
+    // (R-ARGV) the address of a copy of it and the leading arguments.
+    let counts = facts.argument_slot.is_some();
     let rest = !counts
         && facts.flags
             & (crate::runtime_abi::FN_REST_USER
@@ -78,16 +80,32 @@ pub(crate) fn emit(
         );
         let callee = block.ptrtoint("%entry_callee", I64);
         let declared = params - usize::from(counts);
-        let mut arguments = Vec::with_capacity(params);
-        for i in 0..declared {
+        let values = match facts.argument_slot {
+            Some(ArgumentSlot::Values(width)) => width as usize,
+            _ => 0,
+        };
+        let mut arguments = Vec::with_capacity(params.max(values));
+        for i in 0..declared.max(values) {
             let provided = block.icmp_ugt(count_ty, "%entry_count", &i.to_string());
             let argument = block.gep(DOUBLE, "%entry_args", &[(count_ty, &i.to_string())]);
             let address = block.select(I1, &provided, PTR, &argument, &undefined);
             arguments.push(block.load(DOUBLE, &address));
         }
         if counts {
-            arguments.push(block.uitofp(count_ty, "%entry_count", DOUBLE));
+            let count = block.uitofp(count_ty, "%entry_count", DOUBLE);
+            let slot = match facts.argument_slot {
+                Some(ArgumentSlot::Values(_)) => {
+                    let buffer = function.alloca_entry_array(DOUBLE, values + 1);
+                    let block = function.block_mut(0).unwrap();
+                    arguments::write_argument_values(block, &buffer, &count, &arguments[..values]);
+                    arguments::argument_values_slot(block, &buffer)
+                }
+                _ => count,
+            };
+            arguments.truncate(declared);
+            arguments.push(slot);
         }
+        let block = function.block_mut(0).unwrap();
         let value = crate::expr::body_call::emit_js_body_operation_call(
             block,
             body,
@@ -211,12 +229,26 @@ mod tests {
         let mut module = LlModule::new("x86_64-unknown-linux-gnu");
         let mut facts = FnInfoFacts::default();
         facts.set_rest(1, crate::fn_info::RestKind::SyntheticArguments);
-        facts.argument_count = true;
+        facts.argument_slot = Some(ArgumentSlot::Count);
         emit(&mut module, "operation", 2, &facts);
         let ir = module.to_ir();
         assert!(!ir.contains("call void @js_closure_entry_bundle("), "{ir}");
         assert_eq!(ir.matches("icmp ugt i64 %entry_count").count(), 1, "{ir}");
         assert!(ir.contains("uitofp i64 %entry_count to double"), "{ir}");
+        assert_eq!(ir.matches("call ").count(), 1, "{ir}");
+    }
+    #[test]
+    fn a_body_that_takes_values_gets_the_count_and_the_leading_arguments() {
+        let mut module = LlModule::new("x86_64-unknown-linux-gnu");
+        let mut facts = FnInfoFacts::default();
+        facts.set_rest(1, crate::fn_info::RestKind::SyntheticArguments);
+        facts.argument_slot = Some(ArgumentSlot::Values(3));
+        emit(&mut module, "operation", 2, &facts);
+        let ir = module.to_ir();
+        assert!(!ir.contains("call void @js_closure_entry_bundle("), "{ir}");
+        assert_eq!(ir.matches("icmp ugt i64 %entry_count").count(), 3, "{ir}");
+        assert!(ir.contains("alloca [4 x double]"), "{ir}");
+        // The words are read before the one call, which cannot collect first.
         assert_eq!(ir.matches("call ").count(), 1, "{ir}");
     }
     #[test]

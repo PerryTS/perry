@@ -177,7 +177,7 @@ impl<'a> Gen<'a> {
             new_target: fn_ctor.then_some(fxi),
             fn_ctor,
         };
-        if !f.is_strict && fn_ctor && crate::ctor_phase::body_mentions_this(&f.body) {
+        if !f.is_strict && fn_ctor && crate::ctor_phase::code_reads_this(&f.params, &f.body) {
             // The view belongs to the function's body, like its parameters.
             let prev = std::mem::replace(&mut self.m.cur_fn, fxi);
             fx.this = self.sloppy_this(mi, info.this);
@@ -285,7 +285,19 @@ impl<'a> Gen<'a> {
                 },
             );
         }
+        self.this_views.insert(self.m.cur_fn, view);
         view
+    }
+
+    /// The node whose values `this` has inside function `f`'s own code:
+    /// what OrdinaryCallBindThis bound (ECMA-262 10.2.1.2 steps 5-7). For a
+    /// sloppy function that is `sloppy_this`, not what its callers passed.
+    pub(crate) fn body_this(&self, f: FnIdx) -> NodeId {
+        let passed = self.m.funcs[f as usize].this;
+        match self.this_views.get(&f) {
+            Some(&view) if !self.m.passed_this_sabotage => view,
+            _ => passed,
+        }
     }
 
     pub(crate) fn params(&mut self, fx: &Fx, params: &[perry_hir::Param]) {
