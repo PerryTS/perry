@@ -657,6 +657,9 @@ pub(crate) fn own_set_descriptor(target: f64, key: f64) -> Option<OwnSetDescript
     // Its own data properties live in the same object; anything else is not
     // own, and the walk continues at the class's [[Prototype]].
     if let Some(class_id) = crate::object::class_value::class_closure_id(obj_ptr) {
+        if key_name == "prototype" {
+            return Some(OwnSetDescriptor::Data { writable: false });
+        }
         if let Some((acc, _, _)) =
             crate::object::class_value::class_static_own_accessor(class_id, &key_name)
         {

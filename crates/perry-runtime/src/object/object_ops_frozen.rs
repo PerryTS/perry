@@ -292,6 +292,12 @@ pub extern "C" fn js_object_freeze(obj_value: f64) -> f64 {
         }
         return obj_value;
     }
+    // An export is a writable property that no definition makes read-only.
+    if super::is_es_module_namespace(obj_value)
+        && let Some(key) = super::namespace_create::read_namespace_bindings(obj_value, 1)
+    {
+        crate::collection_iter::throw_type_error(&format!("Cannot redefine property: {key}"));
+    }
     unsafe {
         let obj = extract_obj_ptr(obj_value);
         crate::object::arguments::arguments_object_unmap_all(obj);

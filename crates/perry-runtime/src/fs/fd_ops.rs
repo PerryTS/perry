@@ -235,6 +235,10 @@ pub(crate) unsafe fn fs_open_sync_mode_result(
             ));
         }
     };
+    let flags = crate::value::JSValue::from_bits(flags_value.to_bits());
+    if !flags.is_undefined() && !flags.is_null() {
+        super::require_open_flag(flags_value);
+    }
     let mode = super::parse_file_mode(mode_value, "mode");
     if opens_read_only(flags_value) {
         if let Some(bytes) = crate::embedded::lookup(&path_str) {

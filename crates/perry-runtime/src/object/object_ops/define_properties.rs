@@ -255,7 +255,9 @@ pub extern "C" fn js_object_set_prototype_of(obj_value: f64, proto: f64) -> f64 
     if crate::object::obj_value_no_extend(obj_value) {
         let current = js_object_get_prototype_of(obj_value);
         if current.to_bits() != proto_bits {
-            throw_object_type_error(b"#<Object> is not extensible");
+            let noun = crate::error::object_display_name(obj_value)
+                .unwrap_or_else(|| "#<Object>".to_string());
+            crate::collection_iter::throw_type_error(&format!("{noun} is not extensible"));
         }
         return obj_value;
     }
