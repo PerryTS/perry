@@ -110,10 +110,10 @@ pub(crate) unsafe fn positional_slot_answer(
     if let Some((keys, bound)) = super::shapes::plain_positional_key_words(
         super::shapes::ordinary_dir_addr(),
         LayoutWord(shape_id),
-    )
-        // A longer list is answered through its index.
-        && (1..=super::KEYS_INDEX_BUILD_THRESHOLD as usize).contains(&bound)
-    {
+    ) {
+        if bound >= super::KEYS_INDEX_THRESHOLD as usize {
+            return wide_positional_slot_answer(obj, key_bits);
+        }
         let words = keys.words();
         for i in 0..bound {
             if *words.add(i) == key_bits {
@@ -122,6 +122,34 @@ pub(crate) unsafe fn positional_slot_answer(
         }
     }
     None
+}
+
+/// [`positional_slot_answer`] for a receiver of many keys: its key list's own
+/// index finds the name by its text, so the answer costs the same at every
+/// width and does not need the key to be the very string the list holds.
+///
+/// # Safety
+/// As [`positional_slot_answer`].
+#[inline(never)]
+unsafe fn wide_positional_slot_answer(obj: *const ObjectHeader, key_bits: u64) -> Option<f64> {
+    let (keys, bound) = super::shapes::plain_positional_keys(
+        super::shapes::ordinary_dir_addr(),
+        LayoutWord((*obj).shape_word()),
+    )?;
+    let key = crate::JSValue::from_bits(key_bits);
+    let mut buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    let bytes = crate::string::js_string_key_bytes(key, &mut buf)?;
+    let hash = if key.is_string() && crate::string::is_property_atom(key.as_string_ptr()) {
+        crate::string::property_atom_hash(key.as_string_ptr())
+    } else {
+        super::key_bytes_hash(bytes.as_ptr(), bytes.len())
+    };
+    let position = super::keys_lookup::key_list_position(keys, keys.count(), key_bits, bytes, hash)
+        .filter(|&position| position < bound)?;
+    let value = inline_slot(obj, position as usize);
+    // The generic read resolves what an `undefined` slot may stand for.
+    let bits = value.to_bits();
+    (bits != crate::value::TAG_UNDEFINED && bits != crate::value::TAG_HOLE).then_some(value)
 }
 
 /// What the receiver's shapes answered before the generic Get.

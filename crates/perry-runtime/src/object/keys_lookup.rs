@@ -107,11 +107,10 @@ pub(crate) fn key_bytes_hash(name_ptr: *const u8, name_len: usize) -> u64 {
 /// key string every evaluation, so the pointer-keyed read plan in front of those walks never
 /// hits and every access pays the scan (~60 element reads per access).
 ///
-/// Strategy: the shared shape index (`shape_slot_lookup`, content-validated,
-/// built once per shape) answers in O(1) for receivers at or above
-/// `KEYS_INDEX_THRESHOLD`; below it — and as a correctness fallback if the
-/// index declines — a linear scan over the DENSE raw slots
-/// (`keys_array_dense_slots`, no per-element accessor) does the compare.
+/// Strategy: from `KEYS_INDEX_THRESHOLD` keys on, [`key_list_position`]
+/// answers from the list's own index; below it a linear scan over the DENSE
+/// raw slots (`keys_array_dense_slots`, no per-element accessor) does the
+/// compare.
 pub(crate) unsafe fn keys_find_slot_by_bytes(
     view: super::ObjectKeys,
     key_count: u32,
@@ -125,32 +124,10 @@ pub(crate) unsafe fn keys_find_slot_by_bytes(
 
     if key_count >= KEYS_INDEX_THRESHOLD {
         let h = key_bytes_hash(key_bytes.as_ptr(), key_bytes.len());
-        // Consult-only below `KEYS_INDEX_BUILD_THRESHOLD`. These call sites run on delete-churn
-        // workloads where every delete drops the index; rebuilding it on the
-        // next access (500 hashes) to use it once DOUBLED delete-heavy time
-        // (1570 -> 3064 ms measured). Appends maintain the index incrementally
-        // (shape_note_append), so stable-shape workloads still hit; churny
-        // ones fall back to the raw dense scan below instead of thrashing.
-        match shapes::shape_slot_lookup_verdict(
-            view,
-            key_bytes,
-            h,
-            key_count,
-            key_count >= KEYS_INDEX_BUILD_THRESHOLD,
-        ) {
-            shapes::KeysIndexVerdict::Found(slot) => return Some(slot),
-            // A COMPLETE index (indexed_len == key_count) proves absence:
-            // every present key is indexed, holes index as nothing, and a
-            // stale bucket entry for a tombstoned key fails its content
-            // validation without disproving completeness. Skipping the
-            // backstop here is what makes tombstone-delete churn cheap — the
-            // re-add's find-before-append otherwise linear-scanned up to 2x
-            // the live keys per delete (60.4% of the flag-on
-            // bench_populated_delete profile in one symbol).
-            shapes::KeysIndexVerdict::Absent => return None,
-            shapes::KeysIndexVerdict::Unindexed => {}
-        }
+        return key_list_position(view, key_count, 0, key_bytes, h);
     }
+    #[cfg(test)]
+    note_list_walk(key_count);
     let (slots, slot_len) = keys_array_dense_slots(keys);
     if slots.is_null() {
         return None;
@@ -333,8 +310,21 @@ pub(crate) unsafe fn keys_find_slots_by_bytes_resolved<const N: usize>(
     found
 }
 
-/// The same descriptor-owned lookup when its caller has already computed
-/// the byte hash (for example, for an accessor Bloom check).
+/// THE lookup of a name in a key list: the position of the text `key_bytes`,
+/// whose `key_bytes_hash` is `hash`, among the first `key_count` keys of
+/// `view`. `None` is definite: the list does not hold the name.
+///
+/// From `KEYS_INDEX_THRESHOLD` keys on the list's own hash index answers. A
+/// canonical list's index lives on its trie node, which the view carries; it
+/// is built on the first lookup and freed with the list, and because a shared
+/// prefix never changes it stays complete. An owned list (no node) is only
+/// asked for the index it already has: a delete drops it, and rebuilding it
+/// for one access doubled delete-heavy time (1570 -> 3064 ms measured), so it
+/// is built only from `KEYS_INDEX_BUILD_THRESHOLD` keys on. The walk answers
+/// for that list, and for every list below the threshold.
+///
+/// A name declared twice answers its highest position, the most-derived
+/// declaration (#10595), by either way.
 ///
 /// # Safety
 /// As keys_array_dense_slots_resolved; hash is key_bytes_hash(key_bytes).
@@ -349,16 +339,18 @@ pub(crate) unsafe fn keys_find_slots_by_bytes_resolved<const N: usize>(
 /// of the same text (two strings flagged as atoms, one text). So identity is
 /// tried word by word inside the one back-to-front scan, never as a pass ahead
 /// of it.
-pub(crate) unsafe fn keys_find_slot_by_bytes_resolved_hashed(
+pub(crate) unsafe fn key_list_position(
     view: super::ObjectKeys,
     key_count: u32,
     key_word: u64,
     key_bytes: &[u8],
     hash: u64,
 ) -> Option<u32> {
-    let list: super::shapes::ShapeKeys = view.into();
-    let keys = list.arr();
+    let keys = view.arr();
     if key_count >= KEYS_INDEX_THRESHOLD {
+        if super::overflow::is_table(keys) {
+            return super::overflow::find_bytes(keys.cast(), key_bytes);
+        }
         match shapes::shape_slot_lookup_verdict(
             view,
             key_bytes,
@@ -381,7 +373,14 @@ unsafe fn keys_find_slot_by_bytes_dense_resolved(
     key_word: u64,
     key_bytes: &[u8],
 ) -> Option<u32> {
-    let (slots, slot_len) = keys_array_dense_slots_resolved(keys);
+    #[cfg(test)]
+    note_list_walk(key_count);
+    let (slots, slot_len) = if key_count >= KEYS_INDEX_THRESHOLD {
+        // An owned wide list may have been reallocated: follow it.
+        keys_array_dense_slots(keys)
+    } else {
+        keys_array_dense_slots_resolved(keys)
+    };
     if slots.is_null() {
         return None;
     }
@@ -419,6 +418,26 @@ unsafe fn keys_find_slot_by_bytes_dense_resolved(
         }
     }
     None
+}
+
+#[cfg(test)]
+thread_local! {
+    static WIDE_LIST_WALKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// A name lookup is about to compare a list's keys one by one.
+#[cfg(test)]
+fn note_list_walk(key_count: u32) {
+    if key_count >= KEYS_INDEX_THRESHOLD {
+        WIDE_LIST_WALKS.with(|n| n.set(n.get() + 1));
+    }
+}
+
+/// How often this thread walked a list of `KEYS_INDEX_THRESHOLD` keys or more
+/// for a name, since the last call.
+#[cfg(test)]
+pub(crate) fn take_wide_list_walks() -> u32 {
+    WIDE_LIST_WALKS.with(|n| n.replace(0))
 }
 
 /// [`keys_find_slot_by_bytes`] for a key held as a `StringHeader`.
@@ -537,19 +556,16 @@ pub(crate) unsafe fn keys_find_property_slot_by_bytes(
 
 #[inline]
 pub(crate) unsafe fn keys_find_private_slot_by_bytes(
-    keys: *const crate::array::ArrayHeader,
+    view: super::ObjectKeys,
     count: u32,
     bytes: &[u8],
 ) -> Option<u32> {
+    let keys = view.arr();
     // The overflow's hash index holds the property namespace only.
     if super::overflow::is_table(keys) {
         return keys_find_slot_in_namespace(keys, count, bytes, true);
     }
-    let slot = keys_find_slot_by_bytes(
-        crate::object::ObjectKeys::new(keys as *mut _, count),
-        count,
-        bytes,
-    )?;
+    let slot = keys_find_slot_by_bytes(view, count, bytes)?;
     if super::key_attrs::entry_is_private(super::key_attrs::keys_entry(keys, slot)) {
         return Some(slot);
     }
@@ -562,6 +578,8 @@ unsafe fn keys_find_slot_in_namespace(
     bytes: &[u8],
     private: bool,
 ) -> Option<u32> {
+    #[cfg(test)]
+    note_list_walk(count);
     let (slots, len) = keys_array_dense_slots(keys);
     if slots.is_null() {
         return None;
@@ -616,7 +634,7 @@ pub(crate) unsafe fn keys_find_property_slot_by_bytes_resolved_hashed(
 ) -> Option<u32> {
     let list: super::shapes::ShapeKeys = view.into();
     let keys = list.arr();
-    let slot = keys_find_slot_by_bytes_resolved_hashed(view, count, key_word, bytes, hash)?;
+    let slot = key_list_position(view, count, key_word, bytes, hash)?;
     if !super::key_attrs::entry_is_private(super::key_attrs::keys_entry(keys, slot)) {
         return Some(slot);
     }

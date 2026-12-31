@@ -12,7 +12,7 @@ impl ShapeRecordRef {
         if !r.proves_no_symbols()
             || r.hole_count != 0
             || r.logical_key_count == 0
-            || r.logical_key_count >= crate::object::KEYS_INDEX_BUILD_THRESHOLD
+            || r.logical_key_count >= crate::object::KEYS_INDEX_THRESHOLD
         {
             return None;
         }

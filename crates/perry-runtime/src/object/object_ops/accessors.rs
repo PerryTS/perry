@@ -183,8 +183,12 @@ pub extern "C" fn js_object_get_own_field_or_undef(
         }
         // A long list is asked through its index, and only the key found is
         // looked at: a scan per key takes quadratic time.
-        let positions = if key_count >= crate::object::KEYS_INDEX_BUILD_THRESHOLD as usize {
-            match crate::object::keys_find_slot_by_bytes(keys_view, key_count as u32, key_bytes) {
+        let positions = if key_count >= crate::object::KEYS_INDEX_THRESHOLD as usize {
+            match crate::object::keys_find_property_slot_by_bytes(
+                keys_view,
+                key_count as u32,
+                key_bytes,
+            ) {
                 Some(slot) => slot as usize..slot as usize + 1,
                 None => return f64::from_bits(TAG_UNDEF),
             }

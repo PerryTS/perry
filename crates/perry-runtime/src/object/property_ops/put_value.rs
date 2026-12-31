@@ -1219,7 +1219,7 @@ fn object_array_numeric_write_slots(
     ) -> Option<(
         *mut crate::ObjectHeader,
         u32,
-        *mut crate::array::ArrayHeader,
+        crate::object::ObjectKeys,
         u32,
         u32,
     )> {
@@ -1256,26 +1256,22 @@ fn object_array_numeric_write_slots(
         Some((
             obj,
             shape_id.0,
-            keys,
+            shape.keys_view(),
             shape.logical_key_count,
             shape.live_inline_slot_count,
         ))
     }
 
     unsafe fn find_slot(
-        keys: *mut crate::array::ArrayHeader,
+        keys: crate::object::ObjectKeys,
         key_count: u32,
         key: *const crate::StringHeader,
     ) -> Option<u32> {
         if key_count > 4096 {
             return None;
         }
-        crate::object::keys_find_slot_by_key_ptr(
-            crate::object::ObjectKeys::new(keys, key_count),
-            key_count,
-            key,
-        )
-        .map(|position| crate::object::key_attrs::key_storage_slot(keys, position))
+        crate::object::keys_find_slot_by_key_ptr(keys, key_count, key)
+            .map(|position| keys.storage_slot(position))
     }
 
     let elements = unsafe { crate::array::array_elements_ptr(arr) as *const f64 };

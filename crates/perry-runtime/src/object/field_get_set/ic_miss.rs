@@ -1404,7 +1404,7 @@ pub(crate) unsafe fn private_element_set_on(
                 None
             } else {
                 crate::object::keys_find_private_slot_by_bytes(
-                    keys.arr(),
+                    keys,
                     keys.count(),
                     storage.as_bytes(),
                 )

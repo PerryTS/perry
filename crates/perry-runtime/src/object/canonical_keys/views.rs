@@ -70,6 +70,105 @@ pub(crate) fn with_backing_shapes<R>(
     .flatten()
 }
 
+/// Run `f` on the slot index of the list `(arr, count)` whose holder carries
+/// `node`, covering at least the list's `count` keys. The index lives on the
+/// node that owns the backing ([`with_backing_shapes`], also for `None`) and
+/// is filled here from the trie itself: every edge of the list's path keeps
+/// the hash of the key it appends, so no key text is read.
+///
+/// # Safety
+/// `arr` is a live key list of at least `count` slots.
+pub(crate) unsafe fn with_backing_index<R>(
+    arr: *const ArrayHeader,
+    count: u32,
+    node: u32,
+    f: impl FnOnce(&mut crate::object::shapes::ShapeIndex) -> R,
+) -> Option<R> {
+    try_with_table(|t| {
+        debug_assert!(validated_node(t, arr, count, node).is_some());
+        t.nodes.get(node as usize)?;
+        let owner = match t.shapes[node as usize].backing_owner {
+            NO_NODE => node,
+            owner => owner,
+        };
+        if t.nodes.get(owner as usize)?.addr != arr as usize {
+            return None;
+        }
+        let list = &mut t.shapes[owner as usize].list;
+        if let Some(index) = list.index_mut() {
+            if index.covered() < count {
+                index.cover(arr, count, PathHashes::new(&t.nodes, arr, node, count));
+            }
+            return Some(f(index));
+        }
+        let mut index = Box::new(crate::object::shapes::ShapeIndex::new());
+        index.cover(arr, count, PathHashes::new(&t.nodes, arr, node, count));
+        let out = f(list.install_index(index));
+        t.shapes.note_heap(owner as usize);
+        Some(out)
+    })
+    .flatten()
+}
+
+/// The text hashes of a list's keys, last key first, read off the trie path
+/// from its node to the root. It ends early where the path does (a list whose
+/// parent was pruned keeps no edge above itself).
+struct PathHashes<'a> {
+    nodes: &'a band::BandColumn<Node>,
+    /// The list, when its keys carry attribute words: they are folded into
+    /// the edge hashes and are taken out again.
+    attributed: *const ArrayHeader,
+    node: u32,
+    len: u32,
+}
+
+impl<'a> PathHashes<'a> {
+    unsafe fn new(
+        nodes: &'a band::BandColumn<Node>,
+        arr: *const ArrayHeader,
+        node: u32,
+        len: u32,
+    ) -> Self {
+        let attributed = if crate::object::key_attrs::keys_attrs(arr).is_null() {
+            std::ptr::null()
+        } else {
+            arr
+        };
+        PathHashes {
+            nodes,
+            attributed,
+            node,
+            len,
+        }
+    }
+}
+
+impl Iterator for PathHashes<'_> {
+    type Item = u64;
+
+    #[inline]
+    fn next(&mut self) -> Option<u64> {
+        if self.len == 0 || self.node == NO_NODE {
+            return None;
+        }
+        let node = &self.nodes[self.node as usize];
+        if node.addr == 0 || node.len != self.len {
+            return None;
+        }
+        self.len -= 1;
+        self.node = node.parent;
+        if self.attributed.is_null() {
+            return Some(node.edge_hash);
+        }
+        // SAFETY: `new`'s caller holds the live list of at least `len` keys.
+        let word = unsafe { crate::object::key_attrs::key_word(self.attributed, self.len) };
+        Some(perry_abi::facts::slot_hash_of_edge(
+            node.edge_hash,
+            crate::object::key_attrs::token_of_word(word),
+        ))
+    }
+}
+
 /// Every list's shape state with its backing address, in node order. The
 /// shape table's collector walk and census read families through this; `f`
 /// must not reach the trie.
