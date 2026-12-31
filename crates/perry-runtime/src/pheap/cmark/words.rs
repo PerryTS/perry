@@ -166,7 +166,11 @@ pub const S2_DISPOSESILENT: u32 = 1 << 24;
 pub const S2_RAISELOGS: u32 = 1 << 25;
 /// `stackunasked`: the check does not ask which ids the end's own stack scan offers.
 pub const S2_STACKUNASKED: u32 = 1 << 26;
-pub const WORDS2: [(&str, u32); 27] = [
+/// `closestackonly`: the closing step of the exact end leaves a cell outside the page heap
+/// that the stack names.
+pub const S2_CLOSESTACKONLY: u32 = 1 << 27;
+pub const WORDS2: [(&str, u32); 28] = [
+    ("closestackonly", S2_CLOSESTACKONLY),
     ("stackunasked", S2_STACKUNASKED),
     ("unsweptall", S2_UNSWEPTALL),
     ("emptywalk", S2_EMPTYWALK),

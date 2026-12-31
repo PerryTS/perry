@@ -14,6 +14,23 @@ pub(super) fn t0_cell(cm: &Cm, word: u64) -> Option<usize> {
         .map(|_| a - HEADER)
 }
 
+/// The cell outside the page heap a word named at t0.
+fn t0_malloc_cell(cm: &Cm, word: u64) -> Option<usize> {
+    let a = word_addr(word);
+    (a & 7 == 0 && a >= PAGE && outside(cm, a - HEADER)).then(|| a - HEADER)
+}
+fn outside(cm: &Cm, header: usize) -> bool {
+    cm.t0_malloc.binary_search_by_key(&header, |c| c.0).is_ok()
+}
+/// Has the marker the cell of t0?
+fn t0_marked(cm: &Cm, header: usize) -> bool {
+    if outside(cm, header) {
+        // SAFETY: a malloc cell of t0 is allocated until the cycle ends.
+        return unsafe { crate::gc::mark_state::in_malloc_row(header as *const _) };
+    }
+    has_fmark(cm, header)
+}
+
 /// What the slot of the t0 copy holds now. A slot outside its cell may be gone: its old word.
 fn word_now(cm: &Cm, header: usize, slot: usize, old: u64) -> u64 {
     if (header..cell_end(cm, header).0).contains(&slot) {
@@ -87,7 +104,6 @@ pub(super) fn t0_copy(h: &mut Heap) {
     );
     cells.clear();
     words.clear();
-    let cm = &h.cm;
     walk(h, &mut |old, _, at| {
         bits(old, &mut |b| {
             let header = at(b);
@@ -96,6 +112,17 @@ pub(super) fn t0_copy(h: &mut Heap) {
             cells.push((header, first, words.len() - first));
         });
     });
+    // Cells outside the page heap: whatever the registry held when the cycle started.
+    let mut malloc = std::mem::take(&mut h.cm.t0_malloc);
+    malloc.clear();
+    for &header in &h.cm.malloc {
+        let first = words.len();
+        slots::for_each(header, &mut |slot, word| words.push((slot, word)));
+        malloc.push((header, first, words.len() - first));
+    }
+    malloc.sort_unstable();
+    h.cm.t0_malloc = malloc;
+    let cm = &h.cm;
     assert!(
         cells.windows(2).all(|w| w[0].0 < w[1].0),
         "cmark t0 copy: cells out of address order"
@@ -241,6 +268,7 @@ pub(super) fn closing_stack_report(h: &mut Heap, header: usize) {
     let (mut at, mut seen) = (header, vec![header]);
     for _ in 0..10 {
         let (no, fo) = holders(&cm.t0_cells, at);
+        let (nm, fm) = holders(&cm.t0_malloc, at);
         let (ny, fy) = holders(&cm.t0_young, at);
         let at_end = cell_end(cm, at).0;
         let stack_named = cm
@@ -262,9 +290,9 @@ pub(super) fn closing_stack_report(h: &mut Heap, header: usize) {
                         .collect()
                 });
         eprintln!(
-            "[cmark-stack]   at t0, {at:#x} (type {}, fmark now={}, t0 words {}): old holders={no}{fo}; young holders={ny}{fy}; t0 stack words naming it={stack_named}",
+            "[cmark-stack]   at t0, {at:#x} (type {}, fmark now={}, t0 words {}): old holders={no}{fo}; outside={nm}{fm}; young holders={ny}{fy}; t0 stack words naming it={stack_named}",
             type_of(at),
-            has_fmark(cm, at),
+            t0_marked(cm, at),
             head.join(" ")
         );
         // the next cell up: an old holder at t0 that has no fmark now
@@ -351,11 +379,12 @@ pub(super) fn t0_check(h: &mut Heap) {
     let mut unscanned_white = 0u64;
     let mut classes: std::collections::BTreeMap<(u8, usize, u8, u16), (u64, String)> =
         Default::default();
-    for &(header, first, n) in &cm.t0_cells {
-        if !has_fmark(cm, header) {
+    for &(header, first, n) in cm.t0_cells.iter().chain(&cm.t0_malloc) {
+        if !t0_marked(cm, header) {
             continue;
         }
-        if scanned.binary_search(&header).is_err() {
+        // A malloc cell the starting collection marked was scanned by it, slot by slot.
+        if !outside(cm, header) && scanned.binary_search(&header).is_err() {
             unscanned += 1;
             // Not a violation by itself (a slack word is owed to nobody): a
             // count that the start rule keeps low and `nopromoslots` raises.
@@ -369,13 +398,13 @@ pub(super) fn t0_check(h: &mut Heap) {
         cells += 1;
         for k in 0..n {
             let (slot, w) = cm.t0_words[first + k];
-            let Some(child) = t0_cell(cm, w) else {
+            let Some(child) = t0_cell(cm, w).or_else(|| t0_malloc_cell(cm, w)) else {
                 continue;
             };
             refs += 1;
             let now = word_now(cm, header, slot, w);
             over += (now != w) as u64;
-            if has_fmark(cm, child) {
+            if t0_marked(cm, child) {
                 continue;
             }
             viol += 1;
