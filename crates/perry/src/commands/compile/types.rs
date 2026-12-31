@@ -1006,6 +1006,9 @@ pub struct CompilationContext {
     /// `Headers`, ...), and some module constructs a class of such a name. Each
     /// selects the table only with a `realm_reach` that has one of the globals.
     pub names_global_webfetch_member: bool,
+    /// Some module spells `serve` as a member or key: the server of `Bun`, if
+    /// the program has the `bun` module.
+    pub names_serve_member: bool,
     pub constructs_global_webfetch_class: bool,
     /// `process.send`/`disconnect`/`connected`/`channel` — installs `proc-ipc`.
     pub uses_proc_ipc: bool,
@@ -1671,6 +1674,7 @@ impl CompilationContext {
             uses_global_webcrypto: false,
             uses_global_webfetch: false,
             names_global_webfetch_member: false,
+            names_serve_member: false,
             constructs_global_webfetch_class: false,
             uses_proc_ipc: false,
             uses_intl_locale: false,

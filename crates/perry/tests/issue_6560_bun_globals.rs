@@ -366,6 +366,25 @@ console.log(scoped());
     assert_eq!(stdout, "undefined\n999\n");
 }
 
+/// `Bun` as a value is the module of the direct calls, or the program's own
+/// `globalThis.Bun`; `typeof Bun` stays Node's answer.
+#[test]
+fn bun_as_a_value() {
+    let stdout = compile_and_run(
+        r#"
+const B: any = Bun;
+console.log(typeof Bun, typeof B, B === Bun, "Bun" in globalThis);
+console.log(B.stringWidth("hello"), [Bun as any][0].stringWidth("abc"));
+const { stringWidth } = Bun as any;
+console.log(stringWidth("ab"));
+(globalThis as any).Bun = { stringWidth: () => 42 };
+const own: any = Bun;
+console.log(typeof Bun, own.stringWidth("hello"));
+"#,
+    );
+    assert_eq!(stdout, "undefined object true false\n5 3\n2\nobject 42\n");
+}
+
 /// `Bun.sleep(ms | Date)` resolves `undefined` after the delay (a past Date or
 /// a negative delay resolves on a later turn); `Bun.sleepSync` blocks; both
 /// are callable values. Expected output from Bun v1.3.14. opencode's TUI

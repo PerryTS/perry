@@ -41,10 +41,10 @@ use module_scans::{
 };
 use std::path::Path;
 use text_gates::{
-    debug_hir_uses_bun_serve, debug_hir_uses_collation, debug_hir_uses_get_builtin_module,
-    debug_hir_uses_regex, debug_hir_uses_string_normalization, debug_hir_uses_url_engine,
-    debug_hir_uses_web_compression_stream, debug_hir_uses_zlib_brotli, debug_hir_uses_zlib_zstd,
-    module_hir_debug,
+    debug_hir_names_serve_member, debug_hir_uses_bun_serve, debug_hir_uses_collation,
+    debug_hir_uses_get_builtin_module, debug_hir_uses_regex, debug_hir_uses_string_normalization,
+    debug_hir_uses_url_engine, debug_hir_uses_web_compression_stream, debug_hir_uses_zlib_brotli,
+    debug_hir_uses_zlib_zstd, module_hir_debug,
 };
 
 #[path = "feature_detect/computed_members.rs"]
@@ -921,6 +921,7 @@ fn module_features(
         if debug_hir_uses_bun_serve(&hir_debug) {
             found.native_module_imports.insert("http".to_string());
         }
+        found.names_serve_member = debug_hir_names_serve_member(&hir_debug);
     }
 
     // A timer, abort deadline or agent can wait without a native-module import.

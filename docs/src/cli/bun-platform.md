@@ -7,8 +7,8 @@ perry compile app.ts --platform bun -o app
 ```
 
 The program then has the global `Bun` object, with the APIs of Bun that Perry has.
-Without the flag `typeof Bun` is `"undefined"`, as in Node, but imports from `"bun"`
-and direct calls such as `Bun.file()` still work.
+Without the flag `typeof Bun` is `"undefined"`, as in Node, but imports from `"bun"`,
+direct calls such as `Bun.file()` and `Bun` as a value (`const B = Bun`) still work.
 
 What to know:
 
