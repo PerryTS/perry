@@ -29,6 +29,7 @@ mod cmark_end;
 mod cmark_handle_ids;
 mod cmark_malloc_cells;
 mod cmark_requests;
+mod cmark_weak_asks;
 mod cmark_weak_reads;
 mod cmark_words;
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]

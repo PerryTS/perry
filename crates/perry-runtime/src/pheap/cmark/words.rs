@@ -119,10 +119,19 @@ pub const S2_BANDOFALL: u8 = 4;
 pub const S2_DUEHELD: u8 = 8;
 /// `plainrows`: the plain word loop takes every shape row for given.
 pub const S2_PLAINROWS: u8 = 16;
-pub const WORDS2: [(&str, u8); 5] = [
+/// To ask for a cell's mark gives an old cell to the starting marker (R-ASK; unit tests only).
+pub const S2_ASKGIVES: u8 = 32;
+/// The start gives the marker a weak pair's old value whatever it knows of the key (R-PAIR).
+pub const S2_PAIRGIVES: u8 = 64;
+/// A registry whose cleanup job is recorded is not given to the marker (R-JOB).
+pub const S2_JOBSILENT: u8 = 128;
+pub const WORDS2: [(&str, u8); 8] = [
     ("runslices", S2_RUNSLICES),
     ("hookslast", S2_HOOKSLAST),
     ("bandofall", S2_BANDOFALL),
     ("dueheld", S2_DUEHELD),
     ("plainrows", S2_PLAINROWS),
+    ("askgives", S2_ASKGIVES),
+    ("pairgives", S2_PAIRGIVES),
+    ("jobsilent", S2_JOBSILENT),
 ];

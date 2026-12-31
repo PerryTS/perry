@@ -146,7 +146,9 @@ unsafe fn seed_cell(h: usize) -> Seed {
         {
             return Seed::NoHeader;
         }
-        if mark_state::is_marked(header) || pin::pinned_counts_as_marked((*header).gc_flags) {
+        if mark_state::meet(header) & GC_FLAG_MARKED != 0
+            || pin::pinned_counts_as_marked((*header).gc_flags)
+        {
             return Seed::Marked;
         }
         mark_state::set_marked(header);
@@ -161,7 +163,9 @@ fn seed_malloc(word: u64, roots: &mut u64) -> bool {
         return false;
     };
     unsafe {
-        if !mark_state::is_marked(header) && !pin::pinned_counts_as_marked((*header).gc_flags) {
+        if mark_state::meet(header) & GC_FLAG_MARKED == 0
+            && !pin::pinned_counts_as_marked((*header).gc_flags)
+        {
             mark_state::set_marked(header);
             mark::push_mark_seed(header);
             *roots += 1;

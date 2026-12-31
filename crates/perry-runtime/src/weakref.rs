@@ -469,6 +469,18 @@ pub(crate) fn weak_target_current(
     }
 }
 
+/// The header of the cell a kept weak target names, an array that grew where it
+/// is now; none for a handle, an immortal cell or a word that names no cell.
+pub(crate) fn weak_target_header(
+    target_bits: u64,
+    valid_ptrs: &crate::gc::ValidPointerSet,
+) -> Option<*mut crate::gc::GcHeader> {
+    let ptr = heap_ptr_from_tagged_bits(weak_target_current(target_bits, valid_ptrs))?;
+    valid_ptrs
+        .contains(&ptr)
+        .then(|| unsafe { header_from_user_addr(ptr) })
+}
+
 pub(crate) fn weak_target_should_clear(
     target_bits: u64,
     valid_ptrs: &crate::gc::ValidPointerSet,
@@ -1294,6 +1306,7 @@ fn record_registry_job(registry: f64, domain: Option<crate::async_context::JobDo
         }) {
             return;
         }
+        crate::gc::gc_weak_made_root(registry.to_bits());
         jobs.push_back(PendingFinalizationJob { registry, domain });
     });
 }

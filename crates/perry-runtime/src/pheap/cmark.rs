@@ -1404,6 +1404,39 @@ pub fn weak_holder_born(user: usize) {
         heap().cm.weak.push(user - HEADER);
     }
 }
+/// R-PAIR: may the collection that is running give the marker the value of a weak
+/// pair with the live key `header`? A value follows its key, and an old key is only
+/// taken for live by a young collection. So a starting one gives the value of a key the
+/// marker has: one it was given, or one this collection reached and made old. The
+/// table is a weak holder, and the end judges its other pairs. A pair given at every
+/// start would never die if its value names its key.
+pub fn pair_follows(header: *const crate::gc::GcHeader) -> bool {
+    let h = heap();
+    if !BUILT || !h.cm.starting || h.cm.sab2 & S2_PAIRGIVES != 0 {
+        return true;
+    }
+    if super::contains(header as usize) {
+        in_row(header as usize)
+    } else {
+        unsafe { crate::gc::mark_state::in_malloc_row(header) }
+    }
+}
+
+/// R-JOB: this collection puts `bits`, which only a weak place may have named, into
+/// a root table, after the table was scanned. The snapshot has no such edge, so the
+/// marker is given the cell: at t0 by the start rule, later by the log. False:
+/// the caller logs the word.
+pub fn made_root(bits: u64) -> bool {
+    let h = heap();
+    if !BUILT || h.cm.sab2 & S2_JOBSILENT != 0 {
+        return true;
+    }
+    if h.cm.phase == Phase::Starting && h.cm.starting {
+        start_edge(word_addr(bits) - HEADER, true);
+        return true;
+    }
+    !matches!(h.cm.phase, Phase::Marking | Phase::Done)
+}
 pub fn marking() -> bool {
     BUILT && matches!(heap().cm.phase, Phase::Marking | Phase::Done)
 }

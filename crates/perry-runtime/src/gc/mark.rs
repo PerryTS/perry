@@ -355,7 +355,7 @@ pub(super) fn mark_conservative_words(
         };
         unsafe {
             let header = header_from_user_ptr(target as *const u8);
-            if crate::gc::mark_state::is_marked(header)
+            if crate::gc::mark_state::meet(header) & GC_FLAG_MARKED != 0
                 || super::pin::pinned_counts_as_marked((*header).gc_flags)
             {
                 continue;
@@ -449,7 +449,7 @@ pub(crate) fn try_mark_value(value_bits: u64, valid_ptrs: &ValidPointerSet) -> b
     unsafe {
         let header = header_from_user_ptr(ptr_val as *const u8);
         let bits = crate::gc::mark_state::bits_of(header);
-        let flags = crate::gc::mark_state::flags_in(bits, header);
+        let flags = crate::gc::mark_state::meet_in(bits, header);
         if flags & GC_FLAG_MARKED != 0 || super::pin::pinned_counts_as_marked(flags) {
             return false; // Already marked
         }
@@ -472,7 +472,7 @@ pub(super) fn try_mark_raw_root_addr(addr: usize, valid_ptrs: &ValidPointerSet) 
     unsafe {
         let header = header_from_user_ptr(addr as *const u8);
         let bits = crate::gc::mark_state::bits_of(header);
-        let flags = crate::gc::mark_state::flags_in(bits, header);
+        let flags = crate::gc::mark_state::meet_in(bits, header);
         if flags & GC_FLAG_MARKED != 0 || super::pin::pinned_counts_as_marked(flags) {
             return false;
         }
@@ -648,7 +648,7 @@ pub(super) unsafe fn mark_decoded_field_edge_in(
                 return NO_EDGE;
             }
             let bits = crate::gc::mark_state::bits_of(header);
-            let flags = crate::gc::mark_state::flags_in(bits, header);
+            let flags = crate::gc::mark_state::meet_in(bits, header);
             if flags & GC_FLAG_MARKED != 0 || super::pin::pinned_counts_as_marked(flags) {
                 return NO_EDGE;
             }
@@ -795,7 +795,7 @@ pub(super) fn try_mark_young_user_ptr_as_seed(
     unsafe {
         let header = header_from_user_ptr(ptr_val as *const u8);
         let bits = crate::gc::mark_state::bits_of(header);
-        let flags = crate::gc::mark_state::flags_in(bits, header);
+        let flags = crate::gc::mark_state::meet_in(bits, header);
         if flags & GC_FLAG_MARKED != 0 || super::pin::pinned_counts_as_marked(flags) {
             return false;
         }
@@ -946,7 +946,7 @@ fn trace_one_worklist_header<const DIAGNOSTICS: bool, const REMEMBER: bool>(
             let new_user = forwarding_address(header) as usize;
             if new_user >= 0x1000 && valid_ptrs.contains(&new_user) {
                 let new_header = header_from_user_ptr(new_user as *const u8);
-                if !crate::gc::mark_state::is_marked(new_header) {
+                if crate::gc::mark_state::meet(new_header) & GC_FLAG_MARKED == 0 {
                     crate::gc::mark_state::set_marked(new_header);
                     #[cfg(perry_gc_instruments)]
                     super::life_why::marked(new_header as usize);

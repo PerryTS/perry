@@ -583,7 +583,7 @@ fn incremental_mark_barrier_value_with_valid_ptrs(
         return false;
     }
     unsafe {
-        let flags = crate::gc::mark_state::flags(header);
+        let flags = crate::gc::mark_state::meet(header);
         if flags & (GC_FLAG_MARKED | GC_FLAG_FORWARDED) != 0
             || crate::gc::pin::pinned_counts_as_marked(flags)
         {
@@ -640,6 +640,14 @@ pub(crate) fn gc_weak_read_shade(value_bits: u64) -> bool {
         satb::satb_log_value(value_bits);
     }
     incremental_mark_barrier_value(value_bits)
+}
+
+/// The running collection's weak pass puts `value_bits` into a root table
+/// (`pheap::cmark::made_root`).
+pub(crate) fn gc_weak_made_root(value_bits: u64) {
+    if !crate::pheap::cmark::made_root(value_bits) {
+        satb::satb_log_value(value_bits);
+    }
 }
 
 #[cfg(test)]
