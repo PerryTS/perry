@@ -1422,6 +1422,16 @@ fn the_text_decides_what_a_call_sets_up() {
         assert!(reads.prologue.reads_arguments, "{text}");
         assert!(!reads.prologue.may_eval, "{text}");
     }
+    assert!(
+        !prologue(&["arguments", "return arguments"])
+            .prologue
+            .reads_arguments
+    );
+    assert!(
+        prologue(&["var arguments; return arguments"])
+            .prologue
+            .reads_arguments
+    );
     let eval = prologue(&["return (() => eval('arguments'))()"]);
     assert!(eval.prologue.reads_arguments && eval.prologue.may_eval);
     // A default runs code before later parameters are bound.

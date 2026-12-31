@@ -9,7 +9,7 @@
 //! Unsupported statements throw the #6559 diagnostic TypeError naming the
 //! construct (see `bridge::throw_unsupported`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use perry_parser::swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
@@ -117,25 +117,23 @@ fn prepare_prologue(params: &[ast::Pat], body: &InterpBody, vars: &[String]) -> 
             _ => None,
         })
         .collect();
+    let mut hidden = false;
     let names = plain.map(|params| {
+        // Of two parameters with one name, the last gives the value.
+        let last: HashMap<String, usize> = params.iter().cloned().zip(0..).collect();
+        // A parameter of that name hides the object; a `var` of it does not.
+        hidden = last.contains_key("arguments");
         let mut names: Vec<(String, Option<usize>)> = Vec::new();
-        for (index, name) in params.into_iter().enumerate() {
-            // Of two parameters with one name, the last gives the value.
-            match names.iter_mut().find(|(known, _)| *known == name) {
-                Some((_, from)) => *from = Some(index),
-                None => names.push((name, Some(index))),
-            }
-        }
-        let mut known: HashSet<String> = names.iter().map(|(name, _)| name.clone()).collect();
-        for name in vars {
-            if known.insert(name.clone()) {
-                names.push((name.clone(), None));
+        let mut known = HashSet::new();
+        for name in params.iter().chain(vars) {
+            if known.insert(name) {
+                names.push((name.clone(), last.get(name).copied()));
             }
         }
         names
     });
     Prologue {
-        reads_arguments: mentions.arguments || mentions.eval,
+        reads_arguments: !hidden && (mentions.arguments || mentions.eval),
         may_eval: mentions.eval,
         names,
     }
@@ -482,12 +480,7 @@ fn invoke_interp_fn_entered(
     };
     let env_idx = root_push(call_env);
 
-    let names_arguments = |(name, from): &(String, Option<usize>)| {
-        // A parameter of that name hides the object; a `var` of it does not.
-        name == "arguments" && from.is_some()
-    };
-    let hidden = matches!(&fun.prologue.names, Some(names) if names.iter().any(names_arguments));
-    if !is_arrow && fun.prologue.reads_arguments && !hidden {
+    if !is_arrow && fun.prologue.reads_arguments {
         let arguments_idx = root_push(bridge::object_new());
         bridge::set_member(
             root_get(arguments_idx),

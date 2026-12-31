@@ -88,6 +88,7 @@ pub(crate) struct InterpFn {
 pub(crate) struct Prologue {
     /// The text may read `arguments`: by name, or through a direct `eval`.
     /// Nested functions count, so an arrow finds the object of its owner.
+    /// Not so when a plain parameter has that name and hides the object.
     pub reads_arguments: bool,
     /// The text may hold a direct `eval`.
     pub may_eval: bool,
