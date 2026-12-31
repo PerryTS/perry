@@ -120,6 +120,7 @@ mod pinned_roots;
 mod pool_handle_weak_keys;
 mod precise_root_contract;
 mod precise_root_ownership;
+mod probe_weak_tables;
 mod promise_owner_all;
 mod promise_owner_context;
 mod promise_owner_listener;
