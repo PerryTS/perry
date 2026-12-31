@@ -573,13 +573,14 @@ fn close_fs_watcher(id: usize) {
     } = state;
     // Release the OS watch before any user code runs.
     drop(backend);
-    crate::async_hook_slots::destroy(async_ids.async_id);
-    remove_abort_listener(signal, abort_listener);
     // The watcher is out of its registry: nothing else names its listeners.
+    // The calls below allocate.
     let close_listeners: crate::gc::HeldValues = take_event_listeners(&mut listeners, "close")
         .iter()
         .map(|listener| listener.callback)
         .collect();
+    crate::async_hook_slots::destroy(async_ids.async_id);
+    remove_abort_listener(signal, abort_listener);
     for &callback in &close_listeners {
         emit_listener0(object_value, callback);
     }
