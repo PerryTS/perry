@@ -10,9 +10,9 @@ use perry_ffi::turnloop_net as tl;
 use perry_ffi::{ArrayHeader, JsThis, JsValue, RawClosureHeader, TransientRootScope};
 
 unsafe extern "C" {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn perry_cluster_is_worker() -> i32;
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn perry_cluster_worker_listening(host: *const u8, len: u32, port: i32, family: i32);
     fn js_net_validate_listen_port(port: f64);
     fn js_value_typeof_tag(value: f64) -> u32;
@@ -204,7 +204,7 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
         flags,
         ..
     } = target;
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     if !exclusive && path.is_none() && unsafe { perry_cluster_is_worker() } != 0 {
         // The primary supplies a handle before the worker calls _listen2.
         let _account = p::AccountServer(server);
@@ -219,6 +219,7 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
                 port as u16,
                 listen_args::backlog(backlog),
                 tl::BindOptions::from_node_flags(flags),
+                true,
             )
         };
         match result {
@@ -233,7 +234,7 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
             }
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     let _ = exclusive;
     let (address, port, family, flags) = if let Some(path) = path {
         (events::string(&path), -1.0, -1.0, p::undefined())
@@ -313,9 +314,9 @@ pub(crate) fn setup_listen_handle(owner: f64, address: f64, port: f64, backlog: 
         unsafe { js_net_validate_listen_port(port) };
     }
     reopen(owner.get(), server);
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     let shared = unsafe { p::server_ptr(server).is_ok_and(|p| (*p).ext.cluster.is_some()) };
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     let shared = false;
     // The cluster registration already owns the worker's bound listener.
     let result = unsafe {
@@ -343,7 +344,7 @@ pub(crate) fn setup_listen_handle(owner: f64, address: f64, port: f64, backlog: 
         Ok(file) => file,
         Err(failure) => return listen_error(owner.get(), &address, port as i32, failure),
     };
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     if shared {
         let local = unsafe {
             p::server_core(server)
@@ -385,6 +386,19 @@ pub(crate) fn listen_tcp(
     // field/core access ends before allocation or JS.
     let endpoint = unsafe {
         let core = p::server_core(server).unwrap_or_else(super::payload_prototype::throw_miss);
+        // On Unix the HTTP server shares the primary's port in its own way.
+        #[cfg(windows)]
+        if perry_cluster_is_worker() != 0 {
+            let registration = tl::link_cluster_listen(
+                &mut *core, server, host, port, backlog, options, no_delay,
+            )?;
+            (*p::server_ptr(server).unwrap_or_else(super::payload_prototype::throw_miss))
+                .ext
+                .cluster = Some(registration);
+        } else {
+            tl::link_tcp_listen(&mut *core, server, host, port, backlog, options, no_delay)?;
+        }
+        #[cfg(not(windows))]
         tl::link_tcp_listen(&mut *core, server, host, port, backlog, options, no_delay)?;
         start_accepting(server, None)?;
         tl::link_local_address(&mut *core, server).ok_or_else(|| tl::NetError {
@@ -592,7 +606,7 @@ pub(crate) fn close(owner: f64, callback: f64) -> f64 {
     // Turnloop releases the bound port as it stages Closed. Issue the close
     // without dispatching callbacks so a next-tick reconnect sees a free port.
     tl::issue_submitted();
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     {
         // Release after the driver accepted close, outside every payload borrow.
         let token = unsafe {

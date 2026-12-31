@@ -1154,7 +1154,7 @@ unsafe extern "C" {
         nodelay: i32,
         err: *mut RawNetError,
     ) -> i32;
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn js_perry_net_link_cluster_listen(
         core: *mut std::ffi::c_void,
         link: usize,
@@ -1163,13 +1163,14 @@ unsafe extern "C" {
         port: u16,
         backlog: u32,
         options: i32,
+        nodelay: i32,
         token: *mut *mut std::ffi::c_void,
         bytes: *mut usize,
         err: *mut RawNetError,
     ) -> i32;
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn js_perry_net_cluster_listener_release(token: *mut std::ffi::c_void);
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn js_perry_net_cluster_listener_drop(token: *mut std::ffi::c_void);
     fn js_perry_net_link_pipe_listen(
         core: *mut std::ffi::c_void,
@@ -1415,14 +1416,14 @@ pub fn link_tcp_listen(
 }
 
 /// One worker query. The server payload owns this unique registration, which holds no JS values, for the lifetime of its current listener.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub struct ClusterRegistration {
     pointer: std::ptr::NonNull<std::ffi::c_void>,
     /// Native registration bytes charged to the owning payload.
     pub retained_bytes: usize,
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 impl ClusterRegistration {
     /// Release this listener index and its membership in the primary listen group.
     pub fn release(self) {
@@ -1437,7 +1438,7 @@ impl ClusterRegistration {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 impl Drop for ClusterRegistration {
     fn drop(&mut self) {
         // SAFETY: teardown only deallocates Rust memory. The worker's exit
@@ -1450,7 +1451,7 @@ impl Drop for ClusterRegistration {
 }
 
 /// Join the primary's shared TCP listen group for this worker.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub fn link_cluster_listen(
     core: &mut TransportCore,
     link: OwnerLink,
@@ -1458,6 +1459,7 @@ pub fn link_cluster_listen(
     port: u16,
     backlog: u32,
     options: BindOptions,
+    nodelay: bool,
 ) -> Result<ClusterRegistration, NetError> {
     runtime_call!(
         {
@@ -1472,6 +1474,7 @@ pub fn link_cluster_listen(
                     port,
                     backlog,
                     options.bits(),
+                    i32::from(nodelay),
                     &mut token,
                     &mut retained_bytes,
                     err,
@@ -1484,7 +1487,7 @@ pub fn link_cluster_listen(
             })
         },
         {
-            let _ = (core, link, host, port, backlog, options);
+            let _ = (core, link, host, port, backlog, options, nodelay);
             Err(unavailable())
         }
     )

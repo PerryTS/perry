@@ -1189,7 +1189,7 @@ fn installed_namespace(
         });
     }
     let value = obj.with_mut_ptr(|p: *mut ObjectHeader| crate::value::js_nanbox_pointer(p as i64));
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     let value = if module_name == "cluster.default" && crate::cluster::is_cluster_worker() {
         crate::cluster::listen_index::initialize_module(value)
     } else {

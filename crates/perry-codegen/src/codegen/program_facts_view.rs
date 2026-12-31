@@ -898,6 +898,10 @@ pub struct ElisionFacts {
     /// `Object.prototype` no store reaches. A read whose value is unused may
     /// be left out (`expr::method_site::pure_member_path`).
     pub pure_reads: SiteSet<(u32, String)>,
+    /// R-KNOWN-READ: the named reads (source offset, key) that give one value
+    /// at every receiver (wpfacts `known_reads_of`): the integer Number or
+    /// `None` for `undefined`, and whether the receiver may be nullish.
+    pub known_reads: SiteTable<(u32, String), (Option<i64>, bool)>,
     /// The named reads (source offset, key) proven to call a `URL.prototype`
     /// attribute getter (wpfacts `url_getter_reads_of`: every receiver a URL,
     /// no store reaches the getter). Codegen calls the getter's body
@@ -1025,6 +1029,7 @@ impl ElisionFacts {
             && self.has_own_calls.is_empty()
             && self.has_own_methods.is_empty()
             && self.pure_reads.is_empty()
+            && self.known_reads.is_empty()
             && self.url_getter_reads.is_empty()
             && self.accessors.is_empty()
             && self.method_calls.is_empty()

@@ -188,6 +188,8 @@ pub struct SiteFacts {
     /// normally at every copy ([`super::super::pure_read`]): reading it
     /// only for its effects may be left out.
     pub pure_read: bool,
+    /// R-KNOWN-READ: the one value the read gives (`super::super::known_read`).
+    pub known_read: Option<KnownRead>,
     /// MAPMIXED R-KIND-ARM ([`super::map_arm`]): a call whose every heap
     /// receiver of a cell kind other than an ordinary object is a realm-born
     /// Map on which the member is the intrinsic one; the ordinary objects
