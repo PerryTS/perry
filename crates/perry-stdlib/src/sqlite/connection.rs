@@ -46,24 +46,6 @@ pub(crate) fn open_node_sqlite_connection(db: &BunSqliteDbHandle) -> rusqlite::R
     Ok(conn)
 }
 
-pub(crate) unsafe fn with_sqlite_connection<R, F>(db_handle: Handle, f: F) -> Option<R>
-where
-    F: FnOnce(&Connection) -> R,
-{
-    if let Some(db) = get_handle::<SqliteDbHandle>(db_handle)
-        && let Ok(conn) = db.conn.lock()
-    {
-        return Some(f(&conn));
-    }
-    if let Some(db) = get_handle::<BunSqliteDbHandle>(db_handle)
-        && let Ok(conn) = db.conn.lock()
-        && let Some(conn) = conn.as_ref()
-    {
-        return Some(f(conn));
-    }
-    None
-}
-
 pub(crate) unsafe fn with_open_bun_connection<R, F>(db_handle: Handle, f: F) -> R
 where
     F: FnOnce(&Connection) -> R,

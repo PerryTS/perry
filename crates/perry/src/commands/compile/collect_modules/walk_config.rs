@@ -68,26 +68,14 @@ pub(crate) struct WalkConfig<'a> {
 }
 
 impl<'a> WalkConfig<'a> {
-    /// Whether the npm package's own code answers for `package`, not a version
-    /// that Perry carries. `compilePackages` decides, except for the watcher:
-    /// Perry's facade serves its names until `nativeAddons` approves
-    /// `@parcel/watcher` itself, whose code then loads the platform package.
-    pub(super) fn npm_package_answers(&self, package: &str) -> bool {
-        self.compile_packages.contains(package)
-            && (!package.starts_with("@parcel/watcher") || self.watcher_original(package))
-    }
-
-    /// The same for a `require`d name. Perry's own version of the package is
+    /// Whether the npm package's own code answers for a `require`d name, not a
+    /// version that Perry carries. Perry's own version of the package is
     /// then not linked. A builtin of Node wins over a package of its name.
     pub(super) fn npm_package_answers_require(&self, specifier: &str) -> bool {
         !perry_hir::is_node_builtin_module(specifier)
-            && self.npm_package_answers(
-                &crate::commands::compile::resolve::parse_package_specifier(specifier).0,
-            )
-    }
-
-    fn watcher_original(&self, package: &str) -> bool {
-        package == "@parcel/watcher" && self.native_addon_packages.contains(package)
+            && self
+                .compile_packages
+                .contains(&crate::commands::compile::resolve::parse_package_specifier(specifier).0)
     }
 
     pub(crate) fn of(ctx: &'a CompilationContext) -> Self {

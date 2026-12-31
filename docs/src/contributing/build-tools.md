@@ -28,16 +28,15 @@ scripts/dev_build.sh clean                     # at every pause: keeps the curre
   build used in the last hour stays, and nothing goes while another Cargo command runs.
   `scripts/build/dev_prune.py` does it, and only in the `target/` of its own checkout. A plain
   `cargo build` does not delete anything.
-- **The stdlib archive holds the HTTP, net, WebSocket, zlib and bcrypt bindings.** You need no `-p`
+- **The stdlib archive holds the HTTP, net, WebSocket and zlib bindings.** You need no `-p`
   or feature for them.
-- **Other bindings, such as `better-sqlite3`, `argon2` or `sharp`, have an archive of their own**,
-  which must be built together with the stdlib. Built alone, it brings a second copy of `perry-ffi`,
-  and programs fail with `Invalid native property owner`. Build it once; the script then keeps it up
-  to date:
+- **`perry-ext-bun` has an archive of its own**, which must be built together with the stdlib. Built
+  alone, it brings a second copy of `perry-ffi`, and programs fail with `Invalid native property owner`.
+  Build it once; the script then keeps it up to date:
 
   ```bash
   cargo build -p perry -p perry-runtime-static \
-    -p perry-stdlib-static -p perry-ext-better-sqlite3
+    -p perry-stdlib-static -p perry-ext-bun
   ```
 
 - **One edit rebuilds more than its crate.** Some build scripts read the sources of every crate that

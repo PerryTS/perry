@@ -452,7 +452,6 @@ pub const RUNTIME_FAMILIES: &[RuntimeFamily] = &[
         // `process.stdin` hands its chunks to listeners as Buffers.
         members: &["process.stdin"],
         modules: &[
-            "better-sqlite3",
             "buffer",
             "bun",
             "bun:ffi",
@@ -826,17 +825,6 @@ pub const CORE_MODULES: &[&str] = &[
 /// row describes (native libraries outside the runtime, UI toolkits):
 /// every family is live in a program that names one.
 pub const OPEN_MODULES: &[&str] = &[
-    "@parcel/watcher",
-    "@parcel/watcher-darwin-arm64",
-    "@parcel/watcher-darwin-x64",
-    "@parcel/watcher-linux-arm64-glibc",
-    "@parcel/watcher-linux-arm64-musl",
-    "@parcel/watcher-linux-x64-glibc",
-    "@parcel/watcher-linux-x64-musl",
-    "@parcel/watcher-win32-arm64",
-    "@parcel/watcher-win32-x64",
-    "argon2",
-    "bcrypt",
     "cheerio",
     "ethers",
     "ffi",
@@ -857,7 +845,6 @@ pub const OPEN_MODULES: &[&str] = &[
     "perry/widget",
     "perry/workloads",
     "perry/yoga",
-    "sharp",
     "streams",
     "typescript",
 ];

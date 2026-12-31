@@ -56,9 +56,9 @@ npm install -g @perryts/perry-target-aarch64-linux-android@<perry version>   # p
 
 `perry compile --target <t>` prints the exact command when the package is missing or of another version. Without npm, `perry target add <t>` installs the same package from the GitHub release into `~/.perry/targets`. After upgrading perry, install the matching target version again.
 
-## Native extensions (node:http, ws, zlib, sharp, ...)
+## Native extensions (Bun.Transpiler, ...)
 
-A program that imports one of perry's well-known native modules links its prebuilt extension archive. These archives (~140-170 MB per platform) ship in one package per host, `@perryts/perry-ext-<triple>` (macOS and Linux glibc), which is not installed with perry. The first compile that needs one downloads the package for your exact perry version from the GitHub release, verifies its signature and installs it into `~/.perry/ext`, and says so in one line; later compiles reuse it. Programs that use no native module never touch the network.
+A program that uses a module of perry that is not in the standard library archive links its prebuilt extension archive. These archives (~140-170 MB per platform) ship in one package per host, `@perryts/perry-ext-<triple>` (macOS and Linux glibc), which is not installed with perry. The first compile that needs one downloads the package for your exact perry version from the GitHub release, verifies its signature and installs it into `~/.perry/ext`, and says so in one line; later compiles reuse it. Programs that use no native module never touch the network.
 
 Set `PERRY_NO_AUTO_FETCH=1` (offline machines, hermetic CI) to turn the download off; the compile then fails with the commands to install it yourself:
 

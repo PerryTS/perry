@@ -287,10 +287,7 @@ pub(crate) fn lower_native_method_call(
         return Ok(result);
     }
 
-    // Generic native module dispatch (receiver-less): fastify, mysql2,
-    // ws, pg, mongodb, better-sqlite3, etc. These were in the
-    // old Cranelift codegen's dispatch table but lost in the v0.5.0
-    // LLVM cutover.
+    // Generic native module dispatch (receiver-less).
     if object.is_none()
         && let Some(sig) = native_module_lookup(module, false, method, class_name)
     {

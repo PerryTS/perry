@@ -791,7 +791,7 @@ fn guard_compile_package(
             .expect("package root"),
     );
     ModuleWalk::run(&mut ctx, |walk| {
-        refuse_compile_package_native_addon(walk, entry)
+        refuse_compile_package_native_addon(walk, entry, None)
     })
 }
 
@@ -812,7 +812,10 @@ fn assert_compile_package_native_addon_rejected(
     assert!(message.contains("Node native addon"), "got: {message}");
     assert!(message.contains(expected_marker), "got: {message}");
     assert!(message.contains("perry.compilePackages"), "got: {message}");
-    assert!(message.contains("perry.nativeLibrary"), "got: {message}");
+    assert!(
+        message.contains(r#""nativeAddons": ["node-pty"]"#),
+        "got: {message}"
+    );
 }
 
 #[test]
@@ -1148,20 +1151,6 @@ fn wildcard_preflight_skips_node_native_addon_package() {
 }
 
 #[test]
-fn parcel_watcher_sidecar_is_served_by_facade_not_rejected_as_addon() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let root = dir.path();
-    let package_name = "@parcel/watcher-darwin-arm64";
-    let entry = write_compile_package_fixture(root, package_name, "");
-    let package = root.join("node_modules").join(package_name);
-    std::fs::write(package.join("watcher.node"), b"not a real addon").expect("write addon marker");
-
-    assert!(!package_has_unsupported_node_addon(&package));
-    guard_compile_package(root, package_name, &entry)
-        .expect("the registered @parcel/watcher sidecar must route to its native facade");
-}
-
-#[test]
 fn static_pure_js_subpath_of_auto_skipped_native_addon_is_aot_compiled() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
@@ -1266,10 +1255,83 @@ fn external_compile_package_root_still_gets_native_addon_preflight() {
         refuse_compile_package_native_addon(
             walk,
             &entry.canonicalize().expect("canonical linked entry"),
+            None,
         )
     })
     .expect_err("an external file: dependency must retain package-wide preflight");
     assert!(error.to_string().contains("binding.gyp"), "{error}");
+}
+
+/// `argon2` loads its addon by a computed name: no edge of the graph leads to a
+/// `.node` file, so the import itself is refused.
+#[test]
+fn an_import_of_a_package_with_an_unapproved_addon_stops_the_build() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    write_compile_package_fixture(root, "argon2", "");
+    write_compile_package_fixture(root, "optional-user", "");
+    let consumer = root.join("node_modules/optional-user/lib/index.js");
+    std::fs::write(
+        &consumer,
+        "try { module.exports = require('argon2') } catch { module.exports = null }\n",
+    )
+    .expect("write consumer");
+    let build = |source: &str, approved: bool, target: Option<&str>| {
+        let entry = root.join("entry.ts");
+        std::fs::write(&entry, source).expect("write entry");
+        let mut ctx = CompilationContext::new(root.to_path_buf());
+        ctx.entry_canonical = Some(entry.canonicalize().unwrap());
+        for package in ["argon2", "optional-user"] {
+            ctx.compile_packages.insert(package.to_string());
+            ctx.allow_compile_packages.push(package.to_string());
+        }
+        if approved {
+            ctx.native_addon_packages.insert("argon2".to_string());
+        }
+        collect_modules(
+            &entry,
+            &mut ctx,
+            &mut HashSet::new(),
+            super::WalkMode {
+                format: OutputFormat::Text,
+                target,
+                class_ids: &perry_hir::ClassIds::sequential(1),
+                skip_transforms: false,
+                progress: &VerboseProgress::new(OutputFormat::Text, 0),
+            },
+            None,
+        )
+        .map(drop)
+        .map_err(|error| error.to_string())
+    };
+    let import = "import argon2 from 'argon2'; console.log(argon2);";
+    let error = build(import, false, None).expect_err("not approved");
+    assert!(error.contains(r#""nativeAddons": ["argon2"]"#), "{error}");
+    for export in [
+        "export { default } from 'argon2';",
+        "export * from 'argon2';",
+        "export * as a from 'argon2';",
+    ] {
+        let error = build(export, false, None).expect_err(export);
+        assert!(error.contains(r#""nativeAddons": ["argon2"]"#), "{error}");
+        build(export, true, None).expect("approved");
+    }
+    let error = build(import, false, Some("ios")).expect_err("no addon on a phone");
+    assert_eq!(error.lines().count(), 1, "{error}");
+    assert!(error.contains("`ios` cannot load one"), "{error}");
+    for target in ["web", "wasi", "wasip1"] {
+        let error = build(import, false, Some(target)).expect_err("no `.node` file in WebAssembly");
+        assert_eq!(error.lines().count(), 1, "{error}");
+        assert!(
+            error.contains("for the web or WASI, cannot load"),
+            "{error}"
+        );
+    }
+    build(import, true, None).expect("approved");
+    build("import 'optional-user';", false, None).expect("the package catches it");
+    std::fs::write(&consumer, "module.exports = require('argon2')\n").expect("write consumer");
+    let error = build("import 'optional-user';", false, None).expect_err("it always loads");
+    assert!(error.contains(r#""nativeAddons": ["argon2"]"#), "{error}");
 }
 
 #[test]
@@ -1304,7 +1366,7 @@ fn compile_package_with_gypfile_package_json_is_rejected() {
     let message = err.to_string();
     assert!(message.contains("nativeish"), "got: {message}");
     assert!(message.contains("package.json gypfile"), "got: {message}");
-    assert!(message.contains("perry.nativeLibrary"), "got: {message}");
+    assert!(message.contains("perry.nativeAddons"), "got: {message}");
 }
 
 #[test]
@@ -1347,7 +1409,7 @@ fn compile_package_with_native_addon_loader_dependency_is_rejected() {
         message.contains("native addon loader dependency"),
         "got: {message}"
     );
-    assert!(message.contains("perry.nativeLibrary"), "got: {message}");
+    assert!(message.contains("perry.nativeAddons"), "got: {message}");
 }
 
 #[test]

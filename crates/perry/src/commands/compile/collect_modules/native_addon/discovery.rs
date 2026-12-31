@@ -32,7 +32,7 @@ fn declared_addons(ctx: &mut ModuleWalk<'_>, target: Option<&str>) -> Result<()>
             "declared addon {} does not match target {triple}",
             path.display()
         );
-        collect_node_addon_request(ctx, &path)?;
+        collect_node_addon_request(ctx, &path, target)?;
     }
     // Only packages actually reached by compilation participate. An unused
     // allowlist entry must not turn an ordinary program into a Node-API host.
@@ -126,7 +126,7 @@ fn declared_addons(ctx: &mut ModuleWalk<'_>, target: Option<&str>) -> Result<()>
         }
         for path in candidates {
             if matches_target(&path, triple)? {
-                collect_node_addon_request(ctx, &path)?;
+                collect_node_addon_request(ctx, &path, target)?;
             }
         }
     }

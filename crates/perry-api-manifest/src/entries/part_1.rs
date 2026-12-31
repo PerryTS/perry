@@ -13,46 +13,6 @@ pub(crate) const API_MANIFEST_PART_1: &[ApiEntry] = &[
     // (extracted from crates/perry-codegen/src/lower_call.rs;
     //  drift guarded by perry-codegen's manifest_consistency test)
     // ===========================================================
-    method_sig(
-        "better-sqlite3",
-        "default",
-        false,
-        None,
-        &[
-            ParamSpec::Named {
-                name: "filename",
-                ty: TypeSpec::String,
-                optional: true,
-            },
-            ParamSpec::Named {
-                name: "options",
-                ty: TypeSpec::Any,
-                optional: true,
-            },
-        ],
-        TypeSpec::Any,
-    ),
-    method("better-sqlite3", "prepare", true, None),
-    method("better-sqlite3", "run", true, None),
-    method("better-sqlite3", "get", true, None),
-    method("better-sqlite3", "all", true, None),
-    method("better-sqlite3", "exec", true, None),
-    method("better-sqlite3", "close", true, None),
-    method("better-sqlite3", "pragma", true, None),
-    method("better-sqlite3", "transaction", true, None),
-    method("better-sqlite3", "function", true, None),
-    method("better-sqlite3", "aggregate", true, None),
-    method("better-sqlite3", "serialize", true, None),
-    method("better-sqlite3", "loadExtension", true, None),
-    method("better-sqlite3", "defaultSafeIntegers", true, None),
-    method("better-sqlite3", "unsafeMode", true, None),
-    method("better-sqlite3", "iterate", true, None),
-    method("better-sqlite3", "bind", true, None),
-    method("better-sqlite3", "raw", true, None),
-    method("better-sqlite3", "pluck", true, None),
-    method("better-sqlite3", "expand", true, None),
-    method("better-sqlite3", "safeIntegers", true, None),
-    method("better-sqlite3", "columns", true, None),
     // bun:ffi (#6562). `FFIType` and `suffix` are
     // constants; symbol-table call stubs live on the object `dlopen`
     // returns, so the module surface itself is small. The later-stage
@@ -899,89 +859,6 @@ pub(crate) const API_MANIFEST_PART_1: &[ApiEntry] = &[
     // only need the `runInAsyncScope` shape.
     class("async_hooks", "AsyncResource"),
     class("async_hooks", "AsyncLocalStorage"),
-    property("argon2", "argon2d"),
-    property("argon2", "argon2i"),
-    property("argon2", "argon2id"),
-    method_sig(
-        "argon2",
-        "hash",
-        false,
-        None,
-        &[p_any("password"), ARGON2_OPTIONS],
-        TypeSpec::Any,
-    ),
-    method_sig(
-        "argon2",
-        "verify",
-        false,
-        None,
-        &[p_str("digest"), p_any("password"), ARGON2_OPTIONS],
-        TypeSpec::Any,
-    ),
-    method_sig(
-        "argon2",
-        "needsRehash",
-        false,
-        None,
-        &[p_str("digest"), ARGON2_OPTIONS],
-        TypeSpec::Bool,
-    ),
-    method_sig(
-        "bcrypt",
-        "hash",
-        false,
-        None,
-        &[
-            ParamSpec::Named {
-                name: "password",
-                ty: TypeSpec::String,
-                optional: false,
-            },
-            ParamSpec::Named {
-                name: "saltOrRounds",
-                ty: TypeSpec::Any,
-                optional: false,
-            },
-        ],
-        TypeSpec::Any,
-    ),
-    method_sig(
-        "bcrypt",
-        "compare",
-        false,
-        None,
-        &[
-            ParamSpec::Named {
-                name: "plaintext",
-                ty: TypeSpec::String,
-                optional: false,
-            },
-            ParamSpec::Named {
-                name: "hash",
-                ty: TypeSpec::String,
-                optional: false,
-            },
-        ],
-        TypeSpec::Any,
-    ),
-    method_sig(
-        "bcrypt",
-        "hashSync",
-        false,
-        None,
-        &[p_str("password"), p_any("saltOrRounds")],
-        TypeSpec::String,
-    ),
-    method_sig(
-        "bcrypt",
-        "compareSync",
-        false,
-        None,
-        &[p_str("plaintext"), p_str("hash")],
-        TypeSpec::Bool,
-    ),
-    method_sig("bcrypt", "genSalt", false, None, &[BCRYPT_ROUNDS], TypeSpec::Any),
-    method_sig("bcrypt", "genSaltSync", false, None, &[BCRYPT_ROUNDS], TypeSpec::String),
     // #5731 — `perry` embedded-asset API for standalone executables.
     // `readEmbedded(path)` returns the bytes of an asset baked in via
     // `perry compile --embed`; `embeddedFiles` / `isStandaloneExecutable`

@@ -22,6 +22,7 @@
     "update": "node scripts/deps/update.mts"
   },
   "devDependencies": {
+    "@parcel/watcher": "2.6.0",
     "@socketsecurity/sdk": "4.1.4",
     "agent-base": "9.0.0",
     "argon2": "0.45.3",
@@ -50,6 +51,7 @@
     "rate-limiter-flexible": "^11.2.0",
     "redis": "6.1.0",
     "reflect-metadata": "0.2.2",
+    "sharp": "0.35.6",
     "uuid": "^14.0.2",
     "validator": "^13.15.35",
     "ws": "8.23.4",

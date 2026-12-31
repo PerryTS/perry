@@ -305,7 +305,7 @@ fn os_eol_and_path_sep_compile() {
 // added in this PR for the manual verification steps.
 
 /// Every module in `NATIVE_MODULES` has at least one manifest entry (#513), so the
-/// permissive fall-through is unreachable for supported modules. `argon2`'s bogus
+/// permissive fall-through is unreachable for supported modules. `node-pty`'s bogus
 /// member errors.
 ///
 /// The drift test `every_native_module_has_at_least_one_manifest_entry`
@@ -316,14 +316,14 @@ fn os_eol_and_path_sep_compile() {
 fn supported_module_with_unknown_member_is_rejected() {
     let result = lower_result_strict(
         r#"
-        import argon2 from "argon2";
-        const x = argon2.foo;
+        import pty from "node-pty";
+        const x = pty.foo;
     "#,
     );
-    let err = result.expect_err("argon2.foo should error post-#513");
+    let err = result.expect_err("node-pty.foo should error post-#513");
     assert!(
-        err.contains("argon2.foo") && err.contains("not implemented"),
-        "expected error naming `argon2.foo` and `not implemented`, got: {err}"
+        err.contains("node-pty.foo") && err.contains("not implemented"),
+        "expected error naming `node-pty.foo` and `not implemented`, got: {err}"
     );
 }
 

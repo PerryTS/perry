@@ -57,10 +57,10 @@ async function postgresExample(): Promise<void> {
 // ANCHOR_END: postgres
 
 // ANCHOR: sqlite
-import Database from "better-sqlite3"
+import { DatabaseSync } from "node:sqlite"
 
 function sqliteExample(): void {
-    const db = new Database("mydb.sqlite")
+    const db = new DatabaseSync("mydb.sqlite")
 
     db.exec(`
       CREATE TABLE IF NOT EXISTS users (

@@ -29,12 +29,9 @@ use crate::{ApiEntry, ApiKind, ApiSource, ParamSpec, TypeSpec};
 /// `perry-hir`. Order matches the original list to keep diffs minimal.
 pub const NATIVE_MODULES: &[&str] = &[
     // ── Third-party npm packages (native wrappers; see well_known_bindings.toml) ──
-    "bcrypt",         // bcrypt password hashing (replaces the N-API addon)
-    "argon2",         // Argon2 password hashing (replaces the N-API addon)
-    "zlib",           // (Node builtin) gzip/deflate/brotli/zstd compression
-    "crypto",         // (Node builtin) hashing, HMAC, cipher, sign/verify, WebCrypto
-    "better-sqlite3", // synchronous SQLite (replaces the N-API addon)
-    "sqlite",         // node:sqlite builtin surface
+    "zlib",   // (Node builtin) gzip/deflate/brotli/zstd compression
+    "crypto", // (Node builtin) hashing, HMAC, cipher, sign/verify, WebCrypto
+    "sqlite", // node:sqlite builtin surface
     // #6562: Bun FFI (C-ABI). The `bun:` prefix is part of the specifier
     // (unlike `node:`, which is stripped) — `import { dlopen } from "bun:ffi"`.
     "bun:ffi",
@@ -74,10 +71,7 @@ pub const NATIVE_MODULES: &[&str] = &[
     "dns",                // (duplicate of the dns entry above — kept for parity)
     "dns/promises",       // (duplicate — kept for parity)
     "url",                // URL / URLSearchParams
-    // ── More third-party npm packages ──
-    "sharp", // image processing (replaces the N-API addon)
-    // ── Node.js builtins (cont.) ──
-    "async_hooks", // async context tracking
+    "async_hooks",        // async context tracking
     // #2875: internal module backing DisposableStack/AsyncDisposableStack
     // instance-method dispatch (no JS import surface).
     "__disposable__",
@@ -139,17 +133,6 @@ pub const NATIVE_MODULES: &[&str] = &[
     "node-pty",
     "bun-pty",
     "@lydell/node-pty", // API-identical node-pty fork (see above)
-    // @parcel/watcher's root binding and the eight published Node-API
-    // sidecars. HIR canonicalizes sidecars to the root dispatch table.
-    "@parcel/watcher",
-    "@parcel/watcher-darwin-x64",
-    "@parcel/watcher-darwin-arm64",
-    "@parcel/watcher-linux-x64-glibc",
-    "@parcel/watcher-linux-x64-musl",
-    "@parcel/watcher-linux-arm64-glibc",
-    "@parcel/watcher-linux-arm64-musl",
-    "@parcel/watcher-win32-x64",
-    "@parcel/watcher-win32-arm64",
 ];
 
 /// Node built-in submodules that Perry routes through the
@@ -449,18 +432,6 @@ const fn p_any(name: &'static str) -> ParamSpec {
         optional: false,
     }
 }
-
-const ARGON2_OPTIONS: ParamSpec = ParamSpec::Named {
-    name: "options",
-    ty: TypeSpec::Any,
-    optional: true,
-};
-/// `bcrypt.genSalt` / `genSaltSync`: rounds is optional (node defaults to 10).
-const BCRYPT_ROUNDS: ParamSpec = ParamSpec::Named {
-    name: "rounds",
-    ty: TypeSpec::Number,
-    optional: true,
-};
 
 /// #1843 — every `zlib.create*` Transform-stream factory shares the same
 /// shape: an optional `options` object in, a stream handle (`Any`) out.

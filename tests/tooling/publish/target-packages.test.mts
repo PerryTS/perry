@@ -531,7 +531,7 @@ test('one classifier assigns host, UI, wasm-host, ext and cross archives', () =>
     'libperry_ui_macos.a': 'ui', 'perry_ui_windows.lib': 'ui',
     'libperry_ui_gtk4.a.zst': 'ui',
     'libperry_wasm_host.a': 'wasm-host', 'perry_wasm_host.lib': 'wasm-host',
-    'libperry_ext_bcrypt.a': 'ext', 'perry_ext_http.lib': 'ext',
+    'libperry_ext_bun.a': 'ext', 'perry_ext_http.lib': 'ext',
     'libperry_runtime_ios.a': 'target', 'libperry_ui_ios_sim.a': 'target',
   }
   for (const [name, kind] of Object.entries(cases)) assert.equal(archiveKind(name), kind, name)

@@ -23,7 +23,7 @@ fn missing_ext_archive_names_emitted_symbols_and_their_providers() {
     let emitted = BTreeSet::from([
         "js_bun_tcp_nm_install".to_string(),
         "js_ext_http_nm_install".to_string(),
-        "js_parcel_watcher_subscribe".to_string(),
+        "js_bun_transpiler_create".to_string(),
     ]);
     let archive = |name: &str| {
         let triple = rust_target_triple(None);
@@ -38,12 +38,12 @@ fn missing_ext_archive_names_emitted_symbols_and_their_providers() {
             && line.contains("cargo build --release -p perry-stdlib-static")
     }));
     assert!(missing.iter().any(|line| {
-        line.contains("js_parcel_watcher_subscribe")
-            && line.contains(&archive("perry_ext_parcel_watcher"))
-            && line.contains("cargo build --release -p perry-ext-parcel-watcher")
+        line.contains("js_bun_transpiler_create")
+            && line.contains(&archive("perry_ext_bun"))
+            && line.contains("cargo build --release -p perry-ext-bun")
     }));
 
-    let resolved = [PathBuf::from("/archive").join(archive("perry_ext_parcel_watcher"))];
+    let resolved = [PathBuf::from("/archive").join(archive("perry_ext_bun"))];
     let definitions = HashSet::from(["js_bun_tcp_nm_install", "js_ext_http_nm_install"]);
     assert!(missing_ext_archive_diagnostics(&emitted, &definitions, &resolved, None).is_empty());
 }
@@ -68,14 +68,14 @@ fn web_streams_remain_bundled_when_well_known_wrappers_are_enabled() {
 }
 
 /// The emitted-FFI → link derivation resolves to real well-known bindings.
-/// The codegen prefix net routes `js_parcel_watcher_*` to these
+/// The codegen prefix net routes `js_bun_transpiler_*` to these
 /// binding keys; each must exist in the shipped `well_known_bindings.toml`
 /// and map to its `perry-ext-*` crate, or the driver's routing loop would
 /// silently drop the flip.
 #[test]
 fn ext_prefix_binding_keys_resolve_to_wrapper_crates() {
     {
-        let (key, krate) = ("@parcel/watcher", "perry-ext-parcel-watcher");
+        let (key, krate) = ("perry/bun-transpiler", "perry-ext-bun");
         let binding = super::super::well_known::lookup_well_known(key)
             .unwrap_or_else(|| panic!("`{key}` must be a well-known binding"));
         assert_eq!(binding.krate, krate, "binding `{key}` routes to `{krate}`");
@@ -253,24 +253,15 @@ fn prebuilt_well_known_archives_resolve_through_perry_lib_dir() {
     let old_disable_well_known = std::env::var("PERRY_DISABLE_WELL_KNOWN").ok();
 
     let dir = tempfile::tempdir().expect("tempdir");
-    let argon2 =
-        super::super::well_known::lookup_well_known("argon2").expect("argon2 well-known binding");
-    let sharp =
-        super::super::well_known::lookup_well_known("sharp").expect("sharp well-known binding");
-    let argon2_lib = dir
+    let binding = super::super::well_known::lookup_well_known("perry/bun-transpiler")
+        .expect("a binding with an archive of its own");
+    let archive = dir
         .path()
         .join(super::super::well_known::ext_staticlib_filename(
-            &argon2.archive,
+            &binding.archive,
             rust_target_triple(None),
         ));
-    let sharp_lib = dir
-        .path()
-        .join(super::super::well_known::ext_staticlib_filename(
-            &sharp.archive,
-            rust_target_triple(None),
-        ));
-    std::fs::write(&argon2_lib, b"!<arch>\n").expect("write fake argon2 archive");
-    std::fs::write(&sharp_lib, b"!<arch>\n").expect("write fake sharp archive");
+    std::fs::write(&archive, b"!<arch>\n").expect("write fake archive");
 
     set_env_var(
         "PERRY_LIB_DIR",
@@ -280,8 +271,8 @@ fn prebuilt_well_known_archives_resolve_through_perry_lib_dir() {
     set_env_var("PERRY_DISABLE_WELL_KNOWN", None);
 
     let mut ctx = CompilationContext::new(dir.path().to_path_buf());
-    ctx.native_module_imports.insert("argon2".to_string());
-    ctx.native_module_imports.insert("sharp".to_string());
+    ctx.native_module_imports
+        .insert("perry/bun-transpiler".to_string());
     let libs = resolve_prebuilt_ext_libs(&routed_modules(&ctx), None, OutputFormat::Json);
 
     set_env_var("PERRY_LIB_DIR", old_lib_dir.as_deref());
@@ -292,12 +283,8 @@ fn prebuilt_well_known_archives_resolve_through_perry_lib_dir() {
     );
 
     assert!(
-        libs.contains(&argon2_lib),
-        "expected the well-known libs to include {argon2_lib:?}, got {libs:?}"
-    );
-    assert!(
-        libs.contains(&sharp_lib),
-        "expected the well-known libs to include {sharp_lib:?}, got {libs:?}"
+        libs.contains(&archive),
+        "expected the well-known libs to include {archive:?}, got {libs:?}"
     );
 }
 
@@ -851,22 +838,6 @@ fn default_members_match_the_build_perry_alias() {
                 "routed wrapper {krate} is not built with perry (default-members)"
             );
         }
-    }
-}
-
-#[test]
-fn sqlite_link_root_follows_resolved_wrapper_identity() {
-    let selects = |filename: &str| {
-        links_better_sqlite3(&[PathBuf::from("/kit").join(filename)], Some("macos"))
-    };
-    assert!(selects("libperry_ext_better_sqlite3.a"));
-    assert!(selects("libperry_ext_better_sqlite3_instr.a"));
-    for other in [
-        "libperry_ext_net_instr.a",
-        "libperry_ext_better_sqlite3_extra.a",
-        "libperry_ext_better_sqlite3.a.bak",
-    ] {
-        assert!(!selects(other), "{other}");
     }
 }
 

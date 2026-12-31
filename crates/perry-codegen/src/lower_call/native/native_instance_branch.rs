@@ -440,9 +440,7 @@
         ));
     }
 
-    // Generic native module dispatch (with receiver): fastify instance
-    // methods (app.get, app.listen, conn.query, etc.), mysql2, ws, pg,
-    // mongodb, better-sqlite3, etc.
+    // Generic native module dispatch (with receiver).
     if let Some(sig) = native_module_lookup(module, true, method, class_name) {
         return lower_native_module_dispatch(ctx, sig, Some(recv), args);
     }

@@ -5,7 +5,8 @@ use super::*;
 use perry_parser::reads::{self, AskPath};
 #[path = "wrap_platform.rs"]
 mod platform;
-use platform::{fold_parcel_watcher_template_require, is_watcher_facade, target_node_platform};
+pub(in crate::commands::compile) use platform::target_node_platform_and_arch;
+use platform::{fold_parcel_watcher_template_require, target_node_platform};
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -82,10 +83,7 @@ fn resolved_native_addon(
 /// is the addon itself. The import of the package stays in the wrapper: it is
 /// what makes the collector check the approval and ship the file.
 fn required_package_addon(specifier: &str, source_path: &Path) -> Option<PathBuf> {
-    // `None` also when the original is approved: the entry of `@parcel/watcher`
-    // is JavaScript, never the addon itself.
-    if is_watcher_facade(specifier, None)
-        || perry_hir::is_node_builtin_module(specifier.strip_prefix("node:").unwrap_or(specifier))
+    if perry_hir::is_node_builtin_module(specifier.strip_prefix("node:").unwrap_or(specifier))
         || perry_hir::is_bare_prefix_only_builtin(specifier)
         || super::super::resolve::is_relative_specifier(specifier)
         || Path::new(specifier).is_absolute()
@@ -116,8 +114,7 @@ pub(super) fn resolve_compiled_require_target(
     {
         return Some(target);
     }
-    if is_watcher_facade(specifier, compile_packages)
-        || perry_hir::is_node_builtin_module(specifier.strip_prefix("node:").unwrap_or(specifier))
+    if perry_hir::is_node_builtin_module(specifier.strip_prefix("node:").unwrap_or(specifier))
         || perry_hir::is_bare_prefix_only_builtin(specifier)
     {
         return None;
@@ -1029,12 +1026,7 @@ fn wrap_form(
             // Resolve the require entry while the original call-site context
             // is still known. Keep relative imports spelled as written so
             // their existing cycle/deferred-module handling remains intact.
-            // These registered facade entry points stay native even under an
-            // explicit compilePackages opt-in. Resolving them to watcher.node
-            // creates a compiled-module import whose body is intentionally absent.
-            let watcher_facade = is_watcher_facade(spec, compile_packages);
-            let resolved_require_path = if !watcher_facade
-                && import_spec == spec
+            let resolved_require_path = if import_spec == spec
                 && !spec.starts_with("./")
                 && !spec.starts_with("../")
                 && !std::path::Path::new(spec).is_absolute()
@@ -1439,13 +1431,7 @@ fn wrap_form(
             // A loaded file's identity is its resolved filename, not the
             // original require spelling. Keep builtin and hosted-addon IDs,
             // but never claim that a missing optional file resolved.
-            // The @parcel/watcher facade entry points stay native, so their
-            // identity is the package id, as for their import above: resolving
-            // them to watcher.node names a module whose body is intentionally
-            // absent (#11252).
-            let resolved = if builtin_requires.contains(spec)
-                || is_watcher_facade(spec, compile_packages)
-            {
+            let resolved = if builtin_requires.contains(spec) {
                 Some(spec.clone())
             } else {
                 resolved_native_addon(source_path, spec, native_addon_paths)

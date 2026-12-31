@@ -43,46 +43,22 @@ limit packages.
 
 ## Packages that Perry replaces
 
-A few packages contain native code. For these Perry has its own version, which it uses without a
-setting:
-
-| Package | See |
-|---|---|
-| `bcrypt`, `argon2` | [Cryptography](../stdlib/crypto.md) |
-| `better-sqlite3` | [Databases](../stdlib/database.md) |
-| `sharp` | [Other modules](../stdlib/other.md) |
-| `node-pty`, `bun-pty`, `@lydell/node-pty` | |
-| `@parcel/watcher` | |
-
-The [API reference](../api/reference.md) shows which functions they have.
+Perry answers for `node-pty`, `bun-pty` and `@lydell/node-pty` itself, without a setting. See
+[Pseudo-terminals](../stdlib/other.md#pseudo-terminals-node-pty). Every other package is the one that
+npm installed.
 
 ## Native addons
 
-A package with `.node` files works if it uses **Node-API**. Name it exactly:
+A package with a `.node` file, such as `argon2`, `sharp` or `better-sqlite3`, works on macOS, Linux and
+Windows after you name it in package.json. See [Packages with a native addon](native-addons.md).
 
-```json
-{ "perry": { "nativeAddons": ["@napi-rs/snappy"] } }
-```
-
-- npm must have installed the file for the system that you build for.
-- The addon is loaded by a `require`, in CommonJS or through `createRequire(import.meta.url)`. The name
-  may be computed when the addon is in the package or in one of its dependencies. An `import` of a
-  `.node` file does not work.
-- Perry puts the addon into the directory `<program>.perry-native`. Ship it next to the program. The
-  program does not need `node_modules`. A loader that lists the directories of its package with
-  `fs.readdirSync`, such as `node-gyp-build`, or asks `fs.existsSync` for its addon finds what
-  Perry put there.
-- Perry answers for `argon2`, `bcrypt`, `better-sqlite3`, `sharp` and `@parcel/watcher` with its own
-  version. To use the npm package, also list it in [`compilePackages`](../cli/package-json.md).
-- Addons for V8, NAN or libuv do not work, and on phones none do. The build says so.
-
-An addon can do everything that your program can. For a package without a working addon, look for one
-in plain JavaScript, or [write a binding](../native-libraries/overview.md).
+For a package without a working addon, look for one in plain JavaScript, or
+[write a binding](../native-libraries/overview.md).
 
 ## When a package does not work
 
 1. **The build stops.** The message names the file and the line. Most often the package loads a file
-   by a computed name, or needs an addon.
+   by a computed name, or needs [an addon](native-addons.md).
 2. **The program fails.** Look for the error in [What does not work](../language/limitations.md).
    Common reasons:
 

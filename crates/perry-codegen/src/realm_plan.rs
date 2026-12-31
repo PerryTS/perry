@@ -424,7 +424,6 @@ mod tests {
             "IMMEDIATE",
             "SPAWN_SYNC_RESULT",
             "PARSE_ARGS_RESULT",
-            "SQLITE_COLUMN_METADATA",
             "RECORD_F473_0",
         ] {
             assert!(
