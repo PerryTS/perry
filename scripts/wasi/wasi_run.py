@@ -32,7 +32,8 @@ GAP_SAMPLES = [
 # hold values. The stress suite runs each with a collection at every allocation
 # that may collect and with freed memory overwritten.
 STRESS = [
-    "language/function/gc/array-held-by-field-address", "language/function/gc/recursion-and-callbacks-collect",
+    "language/function/gc/array-held-by-field-address", "language/function/gc/recursion-collects",
+    "language/function/gc/callbacks-collect",
     "language/function/gc/callback-results-held-by-runtime",
     "language/scope/closures", "language/string/string-methods", "language/map/map-set-extended",
     "language/error/error-extensions",
