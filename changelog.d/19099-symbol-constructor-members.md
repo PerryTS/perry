@@ -1,0 +1,1 @@
+`Symbol` reached as a value (`globalThis.Symbol`, or any use in code that is evaluated at run time) has all well-known symbols, not only `iterator` and `asyncIterator`. `Symbol.toPrimitive`, `Symbol.toStringTag`, `Symbol.hasInstance` and `Symbol.species` read as `undefined` in `new Function` and `eval`, so methods with these keys had no effect.
