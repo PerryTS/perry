@@ -267,6 +267,7 @@ fn readable_state_view_reads_live_stream_state() {
     assert_eq!(
         json,
         r#"{"highWaterMark":65536,"buffer":[{"type":"Buffer","data":[97,98,99]}],"bufferIndex":0,"length":3,"fastChunk":null,"pipeOnData":null,"pipePause":null,"pipes":[],"awaitDrainWriters":null}"#
+            .replace("65536", &perry_abi::STREAM_HIGH_WATER_MARK.to_string())
     );
 }
 
