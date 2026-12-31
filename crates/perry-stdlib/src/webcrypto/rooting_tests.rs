@@ -437,8 +437,9 @@ fn a_usages_array_survives_the_getters_of_its_elements() {
             extractable: true,
             usages: USAGE_SIGN,
         };
-        let limits = armed(|| unsafe { jwk_limits::Limits::read(&jwk, request, "jwk") });
-        let ops = limits.map(|limits| limits.key_ops);
-        assert_eq!(ops, Ok(Some(vec!["sign".to_string(); 3])), "key_ops");
+        let mut limits = jwk_limits::Limits::default();
+        let read = armed(|| unsafe { limits.read(&jwk, request, "key_ops") });
+        assert_eq!(read, Ok(()));
+        assert_eq!(limits.key_ops, Some(vec!["sign".to_string(); 3]));
     });
 }

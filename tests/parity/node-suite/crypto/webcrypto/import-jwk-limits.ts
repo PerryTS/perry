@@ -119,12 +119,8 @@ await verifier("EC public without leading zeros", change(zerosPublic, ["x"], sho
 await verifier("EC public in standard base64", change(zerosPublic, ["x", "y"], standard));
 await verifier("EC lower-case alg", { ...zerosPublic, alg: "es256" });
 await signer("EC d null", { ...zerosPublic, d: null });
-try {
-  await subtle.importKey("jwk", { ...zerosPublic, d: null }, ecdsa, true, ["verify"]);
-  console.log("EC public d null, accepted");
-} catch {
-  console.log("EC public d null, refused");
-}
+await show("EC d null, usages of a public key", () =>
+  subtle.importKey("jwk", { ...zerosPublic, d: null }, ecdsa, true, ["verify"]));
 await show("EC no usages, ext", () => subtle.importKey("jwk", { ...zeros, ext: false }, ecdsa, true, []));
 await show("EC no usages", () => subtle.importKey("jwk", zeros, ecdsa, true, []));
 
@@ -152,12 +148,34 @@ for (const [label, jwk] of [
   ["padded k", { ...text, k: `${text.k}==` }],
   ["empty k", { ...text, k: "" }],
   ["alg a number", { ...text, alg: 5 }],
+  ["k a number", { ...text, k: 1234 }],
   ["key_ops a Set", { ...text, key_ops: new Set(["sign"]) }],
   ["key_ops of a symbol", { ...text, key_ops: [Symbol("sign")] }],
   ["inherited members", Object.create(text)],
 ] as [string, any][]) {
   await show(`HMAC ${label}`, () => subtle.importKey("jwk", jwk, hmac, true, ["sign"]));
 }
+
+// Each member is read once, so a getter cannot change the key after the check.
+let reads = 0;
+const changing = {
+  kty: "oct",
+  get k() {
+    reads += 1;
+    return reads === 1 ? "AQEBAQEBAQEBAQEBAQEBAQ" : "AgICAgICAgICAgICAgICAg";
+  },
+};
+const once = await subtle.importKey("jwk", changing, "AES-GCM", true, ["encrypt"]);
+console.log("k of a getter", reads, Buffer.from(await subtle.exportKey("raw", once)).toString("hex"));
+await show("a getter that throws", () => {
+  const jwk = {
+    ...text,
+    get ext() {
+      throw new RangeError("ext");
+    },
+  };
+  return subtle.importKey("jwk", jwk, hmac, true, ["sign"]);
+});
 
 // Empty usages are refused last.
 for (const [label, jwk, algorithm] of [
@@ -187,6 +205,12 @@ const wrapped: [string, any][] = [
   ["short k", { kty: "oct", k: "AAAA" }],
   ["an array", []],
 ];
+for (const number of ["123", "123.0", "1e21"]) {
+  const data = new TextEncoder().encode(`{"kty":"oct","k":${number}}`);
+  const sealed = await subtle.encrypt({ name: "AES-GCM", iv }, wrapping, data);
+  const key = await subtle.unwrapKey("jwk", sealed, wrapping, { name: "AES-GCM", iv }, hmac, true, ["sign"]);
+  console.log(`unwrapKey k ${number}`, Buffer.from(await subtle.exportKey("raw", key)).toString("hex"));
+}
 const json = JSON.stringify(secret);
 const texts: [string, string, any?, string[]?][] = [
   ["no JSON, another usage", "{", "AES-GCM", ["sign"]],

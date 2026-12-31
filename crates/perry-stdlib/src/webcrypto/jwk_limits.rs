@@ -18,10 +18,8 @@ pub(super) struct Limits {
     alg: Option<String>,
     ext: Option<bool>,
     crv: Option<String>,
-    /// The JWK has the member that makes it a private one.
-    private: bool,
-    /// The members of [`required`] that the JWK has.
-    present: Vec<&'static str>,
+    /// The members of the key itself that an import needs.
+    material: Vec<(&'static str, Zeroizing<String>)>,
 }
 
 /// What `importKey` or `unwrapKey` is asked for.
@@ -101,52 +99,69 @@ fn aes_mode(algo: KeyAlgo) -> Option<&'static str> {
 fn json_text(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::String(text) => text.clone(),
+        // As JavaScript writes a number, which cannot throw.
+        serde_json::Value::Number(number) => {
+            let number = number.as_f64().unwrap_or(f64::NAN);
+            unsafe { super::public_key::js_string(number.to_bits()) }
+        }
         other => other.to_string(),
     }
 }
 
 impl Limits {
-    /// Reads the members of an object. A getter or a conversion can throw.
-    /// `what` names the object in the message of a TypeError.
+    /// Reads the members of an object, each once. A getter or a conversion can
+    /// throw, which runs no destructor on its way, so nothing is owned here.
+    /// `ops` names `key_ops` in the message of a TypeError.
     pub(super) unsafe fn read(
+        &mut self,
         jwk: &perry_runtime::gc::RuntimeHandle<'_>,
         request: Request,
-        what: &str,
-    ) -> Result<Self, (String, &'static str)> {
+        ops: &str,
+    ) -> Result<(), (String, &'static str)> {
         let member = |name: &str| {
             let value = object_field_value(jwk.get_nanbox_u64(), name.as_bytes());
             (!value.is_undefined()).then_some(value.bits())
         };
         let text = |name: &str| member(name).map(|bits| super::public_key::js_string(bits));
-        let mut limits = Limits {
-            kty: text("kty"),
-            usage: text("use"),
-            ..Limits::default()
-        };
+        self.kty = text("kty");
+        self.usage = text("use");
         if let Some(bits) = member("key_ops") {
-            let mut ops = Vec::new();
-            super::public_key::string_sequence(bits, &format!("key_ops in {what}"), |_, op| {
-                ops.push(op);
+            let read = self.key_ops.insert(Vec::new());
+            super::public_key::string_sequence(bits, ops, |_, op| {
+                read.push(op);
                 Ok(())
             })?;
-            limits.key_ops = Some(ops);
         }
-        limits.alg = text("alg");
-        limits.ext =
+        self.alg = text("alg");
+        self.ext =
             member("ext").map(|bits| perry_runtime::value::js_is_truthy(f64::from_bits(bits)) != 0);
-        limits.crv = text("crv");
-        let private = if is_akp_key_algo(request.algo) {
-            "priv"
-        } else {
-            "d"
+        self.crv = text("crv");
+        let private = match key_type(request.algo) {
+            _ if request.kind != KeyKind::Private => None,
+            "AKP" => Some("priv"),
+            _ => Some("d"),
         };
-        limits.private = member(private).is_some();
-        for &name in required(request.algo, request.kind) {
-            if member(name).is_some() {
-                limits.present.push(name);
+        for name in required(request.algo, request.kind)
+            .iter()
+            .copied()
+            .chain(private)
+        {
+            if let Some(value) = text(name) {
+                self.material.push((name, Zeroizing::new(value)));
             }
         }
-        Ok(limits)
+        Ok(())
+    }
+
+    /// A member of the key itself.
+    pub(super) fn text(&self, name: &str) -> Option<&str> {
+        let (_, text) = self.material.iter().find(|(member, _)| *member == name)?;
+        Some(text.as_str())
+    }
+
+    /// The bytes of a member of the key itself.
+    pub(super) fn bytes(&self, name: &str) -> Option<Vec<u8>> {
+        Some(decode_base64(self.text(name)?.as_bytes()))
     }
 
     /// The same from the JSON that `unwrapKey` recovered; `None` when it is no JWK.
@@ -169,8 +184,11 @@ impl Limits {
                 _ => true,
             }),
             crv: None,
-            private: false,
-            present: jwk.get("k").map(|_| "k").into_iter().collect(),
+            material: jwk
+                .get("k")
+                .map(|k| ("k", Zeroizing::new(text(k))))
+                .into_iter()
+                .collect(),
         })
     }
 
@@ -182,10 +200,8 @@ impl Limits {
         if kty != key_type(algo) {
             return Err("Invalid JWK \"kty\" Parameter");
         }
-        let missing = |name: &&str| !self.present.contains(name);
-        // A `d` that is no text, `null` for one, still makes a private JWK.
+        let missing = |name: &&str| self.text(name).is_none();
         if required(algo, request.kind).iter().any(missing)
-            || (request.kind == KeyKind::Public && self.private)
             || (key_type(algo) == "AKP" && self.alg.is_none())
             || (matches!(key_type(algo), "EC" | "OKP") && self.crv.is_none())
         {
@@ -278,19 +294,18 @@ pub(super) unsafe fn check_import(
     jwk: &perry_runtime::gc::RuntimeHandle<'_>,
     request: Request,
 ) -> Result<Limits, *mut Promise> {
-    let what = "2nd argument";
-    // A throw runs no destructor on its way: it ends here.
-    let limits = match perry_runtime::exception::catch_js_throw(|| Limits::read(jwk, request, what))
-    {
-        Ok(Ok(limits)) => limits,
+    let ops = "Failed to execute 'importKey' on 'SubtleCrypto': key_ops in 2nd argument";
+    let mut limits = Limits::default();
+    // A throw ends here, above what it would skip.
+    match perry_runtime::exception::catch_js_throw(|| limits.read(jwk, request, ops)) {
+        Ok(Ok(())) => {}
         Ok(Err((message, code))) => {
-            let message = format!("Failed to execute 'importKey' on 'SubtleCrypto': {message}");
             return Err(super::encapsulation::reject_type_error_with_code(
                 &message, code,
             ));
         }
         Err(error) => return Err(perry_runtime::js_promise_rejected(error)),
-    };
+    }
     match limits.check(request) {
         Ok(()) => Ok(limits),
         Err(message) => Err(reject_with_dom_exception("DataError", message)),
@@ -298,10 +313,7 @@ pub(super) unsafe fn check_import(
 }
 
 /// The JWK in the JSON that `unwrapKey` recovered.
-pub(super) struct SecretJwk {
-    limits: Limits,
-    k: Option<Zeroizing<String>>,
-}
+pub(super) struct SecretJwk(Limits);
 
 impl SecretJwk {
     /// An error is the message of a DataError, here and in [`Self::key`].
@@ -309,22 +321,16 @@ impl SecretJwk {
         let json = json.strip_prefix(b"\xef\xbb\xbf").unwrap_or(json);
         serde_json::from_slice::<serde_json::Value>(json)
             .ok()
-            .and_then(|value| {
-                let jwk = value.as_object()?;
-                Some(SecretJwk {
-                    limits: Limits::from_json(jwk)?,
-                    k: jwk.get("k").map(|k| Zeroizing::new(json_text(k))),
-                })
-            })
+            .and_then(|value| Limits::from_json(value.as_object()?))
+            .map(SecretJwk)
             .ok_or("Invalid wrapped JWK key")
     }
 
     /// The key, when the JWK fits `request`.
     pub(super) fn key(&self, request: Request) -> Result<Zeroizing<Vec<u8>>, &'static str> {
-        self.limits.check(request)?;
-        let k = self.k.as_ref().ok_or(INVALID)?;
-        let key = Zeroizing::new(decode_base64(k.as_bytes()));
-        self.limits.check_secret(request.algo, key.len())?;
+        self.0.check(request)?;
+        let key = Zeroizing::new(self.0.bytes("k").ok_or(INVALID)?);
+        self.0.check_secret(request.algo, key.len())?;
         Ok(key)
     }
 }
