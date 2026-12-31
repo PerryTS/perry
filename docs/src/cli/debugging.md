@@ -162,12 +162,6 @@ Perry leaves out modules that are only re-exported and never used, if nothing in
 runs when they load, or if their package says `sideEffects: false`.
 `PERRY_NO_REEXPORT_PRUNE=1` turns that off.
 
-## The garbage collector
-
-`--statepoint-report` lists the calls at which the garbage collector must find live
-values, and how many there are. `--statepoint-report=json` has the same data for tools.
-See [Garbage collector](../internals/garbage-collector.md).
-
 ## The whole-program analysis
 
 `--facts dev` stops at the first value that the analysis cannot know. See

@@ -1,0 +1,1 @@
+An enabled `async_hooks` hook that the program keeps no reference to stays enabled: a collection used to end it silently. The `mode` given to `fs.Utf8Stream` stays valid until the stream is gone, also after the program replaced the property `mode` of the stream.

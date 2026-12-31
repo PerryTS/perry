@@ -337,70 +337,6 @@ fn flush(s: &mut State) {
     );
 }
 
-/// A fresh old-generation (or collecting-holder) header: noted when the
-/// pending note is this object, otherwise a birth no note announced, counted
-/// here.
-pub(crate) fn old_birth(header: usize, total: usize, t: u8) {
-    let noted = with(|s| place(s, header, total, t)).unwrap_or(true);
-    if noted {
-        return;
-    }
-    let n = draw(total);
-    let pcs = if n != 0 { capture() } else { [0; DEPTH] };
-    let _ = with(|s| {
-        let k = (t as usize).min(TYPES - 1);
-        s.runtime[k][0] += 1;
-        s.runtime[k][1] += total as u64;
-        s.unnoted[k][0] += 1;
-        s.unnoted[k][1] += total as u64;
-        enter(
-            s,
-            header + crate::gc::GC_HEADER_SIZE,
-            Sample {
-                inline: false,
-                t,
-                bytes: total as u32,
-                n,
-                pcs,
-            },
-        );
-    });
-}
-
-/// The old-page defragmentation moved an object (its new home went through
-/// [`old_birth`]): a move, not a birth.
-pub(crate) fn evacuated(total: usize, t: u8, old: usize, new: usize) {
-    if crate::wpfacts_check::life_regions_on() {
-        crate::wpfacts_check::life_regions_evacuated(old, new, total as u32);
-    }
-    let _ = with(|s| {
-        let k = (t as usize).min(TYPES - 1);
-        s.runtime[k][0] = s.runtime[k][0].saturating_sub(1);
-        s.runtime[k][1] = s.runtime[k][1].saturating_sub(total as u64);
-        s.unnoted[k][0] = s.unnoted[k][0].saturating_sub(1);
-        s.unnoted[k][1] = s.unnoted[k][1].saturating_sub(total as u64);
-        s.evacuated += total as u64;
-    });
-}
-
-/// A no-collection attempt noted `total` of `t` and returned null: the
-/// caller's collecting retry notes the same object again.
-pub(crate) fn refused(total: usize, t: u8) {
-    let _ = with(|s| {
-        let k = (t as usize).min(TYPES - 1);
-        s.runtime[k][0] = s.runtime[k][0].saturating_sub(1);
-        s.runtime[k][1] = s.runtime[k][1].saturating_sub(total as u64);
-        s.refused += total as u64;
-        if let Some((want, x)) = s.pending
-            && want == total
-            && x.t == t
-        {
-            s.pending = None;
-            s.carry = Some((want, x));
-        }
-    });
-}
-
 /// The compiled inline path allocated `[from, to)` of the block at `data`
 /// since the last write-back (the write-back itself).
 pub(crate) fn inline_burst(data: *mut u8, from: usize, to: usize) {
@@ -528,6 +464,9 @@ pub(crate) fn birth(bits: u64) {
                 settle(s, COVERED, x);
             }
             None => {
+                if crate::wpfacts_check::life_regions_on() {
+                    crate::wpfacts_check::life_regions_unseen();
+                }
                 let size = unsafe { crate::value::addr_class::try_read_gc_header(addr) }
                     .map_or(0, |h| h.size as u64);
                 s.claims_outside[0] += 1;
@@ -659,18 +598,6 @@ pub(crate) fn write() {
         if !s.path.is_empty() {
             let _ = std::fs::write(&s.path, out);
         }
-    });
-}
-
-/// The bytes the copying minors moved (promotions, survivor copies,
-/// in-place promotions): the arena counters count a move as an allocation,
-/// a birth it is not.
-pub(crate) fn copied(promoted: usize, copied: usize, in_place: usize) {
-    let _ = with(|s| {
-        s.moved[0] += promoted as u64;
-        s.moved[1] += copied as u64;
-        s.moved[2] += in_place as u64;
-        s.minors += 1;
     });
 }
 

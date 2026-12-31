@@ -55,8 +55,6 @@ impl ConstructionBatch {
                             break;
                         }
                         barriered = true;
-                    } else if barriered {
-                        crate::gc::probe_leaf_escape_store(parent as usize, child);
                     }
                 }
                 index += 1;

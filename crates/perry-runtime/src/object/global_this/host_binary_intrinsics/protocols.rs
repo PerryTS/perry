@@ -472,7 +472,7 @@ pub(super) fn dispatch(
             } else {
                 None
             };
-            let mut selected = Vec::new();
+            let mut selected = crate::gc::RootedSlice::new();
             let reversed = matches!(method, "findLast" | "findLastIndex" | "reduceRight");
             let mut answer = match method {
                 "every" => f64::from_bits(crate::value::TAG_TRUE),

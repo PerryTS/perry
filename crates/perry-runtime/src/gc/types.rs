@@ -444,7 +444,6 @@ pub(crate) fn young_large_storage_admits(obj_type: u8) -> bool {
         (info.pointer_free && info.rewrite_descriptor_kind == GcRewriteDescriptorKind::Leaf)
             || (info.arena_walkable
                 && info.movable
-                && info.move_hook_kind == GcMoveHookKind::None
                 && info.external_byte_policy != GcExternalBytePolicy::SideAllocation
                 && !is_buffer_family_type(obj_type))
     })
@@ -500,6 +499,84 @@ pub(crate) enum GcRewriteDescriptorKind {
     GrowingString,
 }
 
+/// Where the reference slots of a cell lie (R-WORDS).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum GcSlotPlace {
+    /// In the words of the cell: whoever reads them all has every reference.
+    Cell,
+    /// There, and in the shape row the cell names (`cmark::follow_row`).
+    CellAndRow,
+    /// Some lie in memory the cell owns outside the heap. Only the descriptor walk
+    /// (`gc/layout_slot_visit.rs`) finds them.
+    Outside,
+}
+
+impl GcRewriteDescriptorKind {
+    /// R-WORDS: the marker of a cycle takes the slots of a cell from the descriptors
+    /// (R-SLOTS). A kind with a slot outside its own words has to say so: a marker on
+    /// another thread could not read it. No wildcard: a new kind does not compile until it is
+    /// answered. `PHEAP_VERIFY` holds the answer against every slot the walk enumerates
+    /// (`gc/verify.rs`).
+    pub(crate) const fn slot_place(self) -> GcSlotPlace {
+        match self {
+            // A Rust vector of stores per AsyncLocalStorage (`async_context.rs`).
+            Self::AsyncSnapshot | Self::AsyncResourceState => GcSlotPlace::Outside,
+            Self::Object | Self::ObjectMeta => GcSlotPlace::CellAndRow,
+            // The entries follow the head; the marker leaves them to the end (weak).
+            Self::WeakStorage => GcSlotPlace::Cell,
+            // The payload behind the handle is foreign memory no collection reads: its
+            // owner and its callbacks are words of the cell.
+            Self::NativeHandle => GcSlotPlace::Cell,
+            // The tape and an automaton are numbers.
+            Self::LazyArray | Self::RegexProgram => GcSlotPlace::Cell,
+            // The entries follow the head of the store; its index holds positions.
+            Self::MapStore | Self::SetStore => GcSlotPlace::Cell,
+            Self::Overflow
+            | Self::Box
+            | Self::Scope
+            | Self::Leaf
+            | Self::Array
+            | Self::RegExp
+            | Self::Closure
+            | Self::Promise
+            | Self::Symbol
+            | Self::Error
+            | Self::Map
+            | Self::Set
+            | Self::Proxy
+            | Self::Buffer
+            | Self::MetaOnly
+            | Self::NativePodView
+            | Self::RecordArray
+            | Self::GrowingString => GcSlotPlace::Cell,
+        }
+    }
+}
+
+/// The types with [`GcSlotPlace::Outside`], one bit each, from the descriptor table.
+const TYPES_WITH_OUTSIDE_SLOTS: [u64; 2] = {
+    let rows = byte_type_infos();
+    let mut bits = [0u64; 2];
+    let mut ty = 0;
+    while ty < rows.len() {
+        if matches!(
+            rows[ty].rewrite_descriptor_kind.slot_place(),
+            GcSlotPlace::Outside
+        ) {
+            bits[ty >> 6] |= 1 << (ty & 63);
+        }
+        ty += 1;
+    }
+    bits
+};
+
+/// Do some reference slots of this type lie outside the cell?
+#[inline(always)]
+pub(crate) const fn gc_type_has_outside_slots(obj_type: u8) -> bool {
+    obj_type <= GC_TYPE_MAX
+        && TYPES_WITH_OUTSIDE_SLOTS[(obj_type >> 6) as usize] >> (obj_type & 63) & 1 != 0
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GcLayoutSlotKind {
     None,
@@ -528,23 +605,6 @@ pub(crate) enum GcLargeObjectPolicy {
     ArenaWhenOverThreshold,
     MallocTracked,
     NotApplicable,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum GcMoveHookKind {
-    None,
-    /// A Map/Set store's copy takes over the native indexes: re-point its
-    /// inline-payload alias and empty the abandoned original.
-    OwnedMapStore,
-    OwnedSetStore,
-    /// An AsyncLocalStorage snapshot holder's copy takes over its vector.
-    OwnedAsyncSnapshot,
-    MapForeachStack,
-    SetForeachStack,
-    /// Rekey a lazy JSON array's tape registration. `json_tape_store` keys a
-    /// tape by its owner's address, which is precisely what kept
-    /// `GC_TYPE_LAZY_ARRAY` immovable and old-gen until this existed.
-    LazyArrayTape,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -595,7 +655,6 @@ pub(crate) struct GcTypeInfo {
     pub(crate) external_byte_policy: GcExternalBytePolicy,
     pub(crate) large_object_policy: GcLargeObjectPolicy,
     pub(crate) pointer_free: bool,
-    pub(crate) move_hook_kind: GcMoveHookKind,
     pub(crate) rewrite_hook_kind: GcRewriteHookKind,
     pub(crate) finalize_hook_kind: GcFinalizeHookKind,
 }
@@ -610,7 +669,6 @@ pub(super) struct GcTypeTraits {
     pub(super) external_byte_policy: GcExternalBytePolicy,
     pub(super) large_object_policy: GcLargeObjectPolicy,
     pub(super) pointer_free: bool,
-    pub(super) move_hook_kind: GcMoveHookKind,
     pub(super) rewrite_hook_kind: GcRewriteHookKind,
     pub(super) finalize_hook_kind: GcFinalizeHookKind,
 }
@@ -627,7 +685,6 @@ pub(super) const fn gc_type_info_entry(
         external_byte_policy,
         large_object_policy,
         pointer_free,
-        move_hook_kind,
         rewrite_hook_kind,
         finalize_hook_kind,
     }: GcTypeTraits,
@@ -643,7 +700,6 @@ pub(super) const fn gc_type_info_entry(
         external_byte_policy,
         large_object_policy,
         pointer_free,
-        move_hook_kind,
         rewrite_hook_kind,
         finalize_hook_kind,
     }
@@ -663,7 +719,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -680,7 +735,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -697,7 +751,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: true,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -714,7 +767,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::MallocTracked,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -732,7 +784,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             large_object_policy: GcLargeObjectPolicy::MallocTracked,
             pointer_free: false,
             // Own properties are traced through the promise metadata edge.
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::PromiseCleanup,
         },
@@ -749,7 +800,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: true,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -766,7 +816,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::None,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -783,7 +832,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::None,
             large_object_policy: GcLargeObjectPolicy::NotApplicable,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::MapForeachStack,
             rewrite_hook_kind: GcRewriteHookKind::OwnedMapEntries,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -821,7 +869,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::SideAllocation,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::LazyArrayTape,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::LazyArrayTape,
         },
@@ -839,7 +886,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::None,
             large_object_policy: GcLargeObjectPolicy::NotApplicable,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::SetForeachStack,
             rewrite_hook_kind: GcRewriteHookKind::OwnedSetElements,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -858,7 +904,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::SideAllocation,
             large_object_policy: GcLargeObjectPolicy::MallocTracked,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::NativeHandle,
         },
@@ -875,7 +920,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::None,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -909,7 +953,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             // type may not expose a rewrite descriptor.
             pointer_free: false,
             // Own properties are child edges, requiring no move hook.
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -939,7 +982,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             // released by the TemporalCleanup finalize hook, not GC tracing.
             pointer_free: false,
             // Own properties are child edges, requiring no move hook.
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::TemporalCleanup,
         },
@@ -961,7 +1003,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             large_object_policy: GcLargeObjectPolicy::NotApplicable,
             // Holds the traced `prototype` NaN-box slot.
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -978,7 +1019,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::MallocTracked,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -995,7 +1035,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -1012,7 +1051,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: true,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -1029,7 +1067,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -1046,7 +1083,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: true,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -1063,7 +1099,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: true,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -1081,7 +1116,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -1098,7 +1132,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::None,
             large_object_policy: GcLargeObjectPolicy::NotApplicable,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -1115,7 +1148,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: true,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -1132,7 +1164,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::None,
             large_object_policy: GcLargeObjectPolicy::NotApplicable,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -1175,7 +1206,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -1192,7 +1222,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::WeakStorageIndex,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -1209,7 +1238,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::None,
             large_object_policy: GcLargeObjectPolicy::NotApplicable,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::OwnedAsyncSnapshot,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::AsyncSnapshot,
         },
@@ -1226,7 +1254,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::None,
             large_object_policy: GcLargeObjectPolicy::NotApplicable,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::AsyncResourceState,
         },
@@ -1243,7 +1270,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::None,
             large_object_policy: GcLargeObjectPolicy::NotApplicable,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -1260,7 +1286,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::SideAllocation,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::OwnedSetStore,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::OwnedSetStore,
         },
@@ -1277,7 +1302,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::SideAllocation,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::OwnedMapStore,
             rewrite_hook_kind: GcRewriteHookKind::OwnedMapIndex,
             finalize_hook_kind: GcFinalizeHookKind::OwnedMapStore,
         },
@@ -1294,7 +1318,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::None,
             large_object_policy: GcLargeObjectPolicy::MallocTracked,
             pointer_free: true,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::InterpFunction,
         },
@@ -1311,7 +1334,6 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
             external_byte_policy: GcExternalBytePolicy::None,
             large_object_policy: GcLargeObjectPolicy::NotApplicable,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::None,
         },
@@ -1330,7 +1352,6 @@ const INERT_TYPE_INFO: GcTypeInfo = gc_type_info_entry(
         external_byte_policy: GcExternalBytePolicy::None,
         large_object_policy: GcLargeObjectPolicy::NotApplicable,
         pointer_free: true,
-        move_hook_kind: GcMoveHookKind::None,
         rewrite_hook_kind: GcRewriteHookKind::None,
         finalize_hook_kind: GcFinalizeHookKind::None,
     },
@@ -1405,7 +1426,6 @@ const fn buffer_family_type_info(type_id: u8, name: &'static str) -> GcTypeInfo 
             external_byte_policy: GcExternalBytePolicy::InlinePayload,
             large_object_policy: GcLargeObjectPolicy::ArenaWhenOverThreshold,
             pointer_free: false,
-            move_hook_kind: GcMoveHookKind::None,
             rewrite_hook_kind: GcRewriteHookKind::None,
             finalize_hook_kind: GcFinalizeHookKind::ByteStore,
         },
@@ -1430,49 +1450,6 @@ static GC_TYPE_KNOWN_BITS: [u8; 32] = {
     bits
 };
 
-/// One bit per type id whose relocation runs a move hook (`move_hook_kind`),
-/// from the same descriptor table: a copier tests the bit and calls
-/// [`gc_type_after_payload_move`] only for those types (R-COPY-BUMP b).
-static GC_TYPE_MOVE_HOOK_BITS: [u8; 32] = {
-    let infos = byte_type_infos();
-    let mut bits = [0u8; 32];
-    let mut kind = 0usize;
-    while kind < infos.len() {
-        if infos[kind].type_id != 0 && !matches!(infos[kind].move_hook_kind, GcMoveHookKind::None) {
-            bits[kind >> 3] |= 1 << (kind & 7);
-        }
-        kind += 1;
-    }
-    bits
-};
-
-/// Does relocating an object of `obj_type` run a move hook?
-#[inline(always)]
-pub(crate) fn gc_type_has_move_hook(obj_type: u8) -> bool {
-    GC_TYPE_MOVE_HOOK_BITS[(obj_type >> 3) as usize] >> (obj_type & 7) & 1 != 0
-}
-
-#[cfg(test)]
-mod move_hook_bits_tests {
-    use super::*;
-
-    /// The bit is the descriptor's `move_hook_kind`, for every type id the
-    /// header byte can hold: `gc_type_after_payload_move` does nothing exactly
-    /// where the bit is clear.
-    #[test]
-    fn move_hook_bits_are_the_descriptor_table() {
-        let mut hooked = 0;
-        for obj_type in 0..=u8::MAX {
-            let has = gc_type_info(obj_type)
-                .is_some_and(|info| !matches!(info.move_hook_kind, GcMoveHookKind::None));
-            assert_eq!(gc_type_has_move_hook(obj_type), has, "type {obj_type:#x}");
-            hooked += usize::from(has);
-        }
-        // Map, Set, their owned stores, the async snapshot holder, lazy arrays.
-        assert!(hooked >= 6, "only {hooked} hooked types");
-    }
-}
-
 /// One bit per type id whose dead objects owe the sweep per-object work: a
 /// finalize hook (native backing, side stores, tapes, byte stores, promise
 /// contexts), or no descriptor at all. Derived at compile time from the same
@@ -1494,6 +1471,11 @@ pub(crate) const GC_TYPE_PER_OBJECT_SWEEP_BITS: [u8; 32] = {
     }
     bits
 };
+
+/// Does a dead object of `obj_type` owe the sweep per-object work?
+pub(crate) const fn gc_type_owes_per_object_sweep(obj_type: u8) -> bool {
+    GC_TYPE_PER_OBJECT_SWEEP_BITS[(obj_type >> 3) as usize] >> (obj_type & 7) & 1 != 0
+}
 
 /// Does a dead object of `obj_type` owe the sweep per-object work? (The
 /// reclaimed-block verifier; the allocator reads the table directly.)
@@ -1626,59 +1608,6 @@ pub(crate) fn rewrite_hook_body(obj_type: u8, user_ptr: usize) {
         GcRewriteHookKind::OwnedSetElements => unsafe {
             crate::set::refresh_elements_alias(user_ptr as *mut crate::set::SetHeader);
         },
-    }
-}
-
-#[cfg(not(target_family = "wasm"))]
-pub(crate) use self::move_hook_body as gc_type_after_payload_move;
-
-#[cfg(target_family = "wasm")]
-pub(crate) fn gc_type_after_payload_move(obj_type: u8, old_user: usize, new_user: usize) {
-    if gc_type_has_move_hook(obj_type) {
-        super::object_support::run_move_hook(obj_type, old_user, new_user);
-    }
-}
-
-pub(crate) fn move_hook_body(obj_type: u8, old_user: usize, new_user: usize) {
-    match gc_type_info(obj_type).map_or(GcMoveHookKind::None, |info| info.move_hook_kind) {
-        GcMoveHookKind::None => {}
-        GcMoveHookKind::MapForeachStack => {
-            crate::map::map_header_moved_for_gc(old_user, new_user);
-        }
-        GcMoveHookKind::SetForeachStack => {
-            crate::set::set_header_moved_for_gc(old_user, new_user);
-        }
-        GcMoveHookKind::OwnedMapStore => unsafe {
-            crate::map::owned_store_moved_for_gc(old_user, new_user);
-        },
-        GcMoveHookKind::OwnedSetStore => unsafe {
-            crate::set::owned_store_moved_for_gc(old_user, new_user);
-        },
-        GcMoveHookKind::OwnedAsyncSnapshot => unsafe {
-            crate::async_context::snapshot_holder_moved_for_gc(old_user, new_user);
-        },
-        GcMoveHookKind::LazyArrayTape => {
-            crate::json_tape_store::owner_moved(old_user, new_user);
-        }
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn gc_type_clear_dead_payload_side_tables(obj_type: u8, _user_ptr: usize) {
-    match gc_type_info(obj_type).map_or(GcMoveHookKind::None, |info| info.move_hook_kind) {
-        GcMoveHookKind::LazyArrayTape => {
-            // The tape is released by `GcFinalizeHookKind::LazyArrayTape` and,
-            // for a header that dies in a copying minor's from-space, by
-            // `finalize_dead_copied_minor_from_space_lazy_tapes`. Releasing it
-            // a third time here would be sound (the release is idempotent) but
-            // would hide which pass actually owns the reclaim.
-        }
-        GcMoveHookKind::None
-        | GcMoveHookKind::MapForeachStack
-        | GcMoveHookKind::SetForeachStack
-        | GcMoveHookKind::OwnedMapStore
-        | GcMoveHookKind::OwnedSetStore
-        | GcMoveHookKind::OwnedAsyncSnapshot => {}
     }
 }
 
@@ -1891,10 +1820,10 @@ pub unsafe fn set_forwarding_address(header: *mut GcHeader, new_user_addr: *mut 
     FORWARDING_EPOCH.with(|epoch| epoch.set(epoch.get().wrapping_add(1)));
     let flags = (*header).gc_flags;
     (*header).gc_flags = flags | GC_FLAG_FORWARDED;
-    // A dead stub owes the sweep its layout-record removal.
-    if flags & GC_FLAG_ARENA != 0 {
-        crate::arena::MarkBits::of(header as usize).note_per_object_sweep();
-    }
+    // A dead stub owes the sweep its layout-record removal. A
+    // page-heap cell has no block facts word to note that in; the page
+    // pass has to find dead stubs (GC_FLAG_FORWARDED) on pages without the
+    // FINALIZE flag.
 }
 
 /// Per-instance builtin constructability. Kind-disjoint from byte-owner
@@ -2123,8 +2052,8 @@ pub(crate) const GC_ARRAY_RAW_F64_HOLES: u16 = 0x1000;
 pub(crate) const GC_ARRAY_ELEMENT_SHAPE: u16 = 0x800;
 
 pub(super) const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
-pub(super) use crate::value::STRING_TAG;
-pub(super) const BIGINT_TAG: u64 = 0x7FFA_0000_0000_0000;
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(super) use crate::value::{BIGINT_TAG, STRING_TAG};
 pub(super) const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 pub(super) const TAG_MASK: u64 = 0xFFFF_0000_0000_0000;
 

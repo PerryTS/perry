@@ -82,7 +82,7 @@ fn cleanup_pipe_listeners_from_closure(closure: *const ClosureHeader) {
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let dest = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 1));
-    let listeners: Vec<_> = (2..6)
+    let listeners: crate::gc::RootedSlice<'_> = (2..6)
         .map(|i| scope.root_nanbox_f64(js_closure_get_capture_f64(closure, i)))
         .collect();
     for (event, listener) in [b"unpipe".as_slice(), b"error", b"close", b"finish"]

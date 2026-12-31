@@ -38,15 +38,15 @@ pub(super) fn build_object(methods: &[(&str, StubFn)], shape_id: u32) -> *mut Ob
 
     let mut on_method: Option<crate::gc::RuntimeHandle<'_>> = None;
     for (i, (name, func)) in methods.iter().enumerate() {
-        if *name == "addListener"
-            && let Some(on_method) = on_method
-        {
-            obj.with_mut_ptr(|obj| {
-                on_method.with_const_ptr(|closure| {
-                    js_object_set_field(obj, i as u32, JSValue::pointer(closure))
-                })
-            });
-            continue;
+        if *name == "addListener" {
+            if let Some(on_method) = &on_method {
+                obj.with_mut_ptr(|obj| {
+                    on_method.with_const_ptr(|closure| {
+                        js_object_set_field(obj, i as u32, JSValue::pointer(closure))
+                    })
+                });
+                continue;
+            }
         }
         let closure = scope.root_raw_mut_ptr(js_closure_alloc(*func, 1));
         // Reuse `set_capture_ptr` (i64 payload). We only need 64 bits
@@ -56,7 +56,7 @@ pub(super) fn build_object(methods: &[(&str, StubFn)], shape_id: u32) -> *mut Ob
             crate::closure::js_closure_set_capture_ptr(closure, 0, this_bits as i64);
         });
         if *name == "on" {
-            on_method = Some(closure);
+            on_method = Some(closure.dup());
         }
         obj.with_mut_ptr(|obj| {
             closure.with_const_ptr(|closure| {
@@ -89,6 +89,7 @@ pub(crate) fn install_event_emitter_prototype(proto: *mut ObjectHeader) {
             .find(|(method, _)| *method == name)
             .map(|(_, info)| *info)
     };
+    let mut values_keep = crate::gc::RootedSlice::new();
     let mut values: Vec<(&str, crate::gc::RuntimeHandle<'_>)> = Vec::new();
     for name in [
         "setMaxListeners",
@@ -111,7 +112,7 @@ pub(crate) fn install_event_emitter_prototype(proto: *mut ObjectHeader) {
         let value = scope.root_nanbox_f64(f64::from_bits(
             JSValue::pointer(closure as *const u8).bits(),
         ));
-        values.push((name, value));
+        values.push((name, value.held(&mut values_keep)));
     }
     let value_of = |name: &str| {
         values

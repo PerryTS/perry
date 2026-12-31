@@ -1,8 +1,8 @@
+// parity-gc: stress
 // PR-D (DESIGN-p4l1 §4.3): a loop that holds a field-held board's element
 // base, called from an allocating loop, so collections run at the held
-// loop's poll and between its runs. Run under PERRY_GC_MOVING_LOOP_POLLS=1
-// and a seeded PERRY_GC_STRESS, the poll's refresh must re-derive the base
-// from `this`'s root every time a collection moves the board.
+// loop's poll and between its runs. A poll's refresh must
+// re-derive the base from `this`'s root, and the board must live through the loop.
 
 class Board {
   board: number[] = new Array(128).fill(0);

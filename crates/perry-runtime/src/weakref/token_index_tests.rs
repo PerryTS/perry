@@ -31,7 +31,7 @@ fn unregister_visits_the_records_of_its_token_only() {
     const OBJECTS: usize = 2_000;
     let scope = crate::gc::RuntimeHandleScope::new();
     let registry = scope.root_nanbox_f64(registry());
-    let tokens: Vec<_> = (0..OBJECTS)
+    let tokens: crate::gc::RootedSlice<'_> = (0..OBJECTS)
         .map(|_| scope.root_nanbox_f64(object()))
         .collect();
     for (i, token) in tokens.iter().enumerate() {
@@ -53,9 +53,12 @@ fn unregister_visits_the_records_of_its_token_only() {
 #[test]
 fn a_token_keeps_all_its_records_across_moves_and_rebuilds() {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let registry = scope.root_nanbox_f64(registry());
-    let targets: Vec<_> = (0..300).map(|_| scope.root_nanbox_f64(object())).collect();
-    let tokens: Vec<_> = (0..3).map(|_| scope.root_nanbox_f64(object())).collect();
+    let mut held = crate::gc::RootedSlice::new();
+    held.push(scope.root_nanbox_f64(registry()));
+    let registry = &held[0];
+    let targets: crate::gc::RootedSlice =
+        (0..300).map(|_| scope.root_nanbox_f64(object())).collect();
+    let tokens: crate::gc::RootedSlice = (0..3).map(|_| scope.root_nanbox_f64(object())).collect();
     let register = |i: usize| {
         js_finreg_register(
             registry.get_nanbox_f64(),
@@ -89,25 +92,40 @@ fn a_token_keeps_all_its_records_across_moves_and_rebuilds() {
     assert!(!has_index(registry.get_nanbox_f64()), "too small for one");
 }
 
+/// Overwrites what returned frames left below this one: the scan reads stack
+/// words, and a frame that reuses the space without writing it would show them.
+#[inline(never)]
+fn erase_dead_stack() {
+    std::hint::black_box(&mut [0u64; 4096]);
+}
+
 #[test]
 fn a_dead_token_leaves_the_index() {
+    crate::pheap::scan::test_force_scan();
     let scope = crate::gc::RuntimeHandleScope::new();
     let registry = scope.root_nanbox_f64(registry());
-    let targets: Vec<_> = (0..100).map(|_| scope.root_nanbox_f64(object())).collect();
-    for target in &targets {
-        js_finreg_register(
-            registry.get_nanbox_f64(),
-            target.get_nanbox_f64(),
-            1.0,
-            object(),
-        );
+    let targets: crate::gc::RootedSlice<'_> =
+        (0..100).map(|_| scope.root_nanbox_f64(object())).collect();
+    // The tokens are born, used and forgotten in a frame that has returned.
+    #[inline(never)]
+    fn register(registry: &crate::gc::RuntimeHandle<'_>, targets: &crate::gc::RootedSlice<'_>) {
+        for target in targets {
+            js_finreg_register(
+                registry.get_nanbox_f64(),
+                target.get_nanbox_f64(),
+                1.0,
+                object(),
+            );
+        }
+        js_finreg_unregister(registry.get_nanbox_f64(), object());
     }
-    js_finreg_unregister(registry.get_nanbox_f64(), object());
+    register(&registry, &targets);
     let entries = || {
         let index = index_of(object_ptr(registry.get_nanbox_f64()));
         test_support::weak_occupied_entries(js_array_get_f64(index, MAP))
     };
     assert_eq!(entries(), 100);
+    erase_dead_stack();
     crate::gc::js_gc_collect();
     assert_eq!(entries(), 0);
     assert_eq!(cells(registry.get_nanbox_f64()), 100, "the targets live on");
@@ -116,9 +134,11 @@ fn a_dead_token_leaves_the_index() {
 #[test]
 fn delivered_cells_drop_the_index() {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let registry = scope.root_nanbox_f64(registry());
-    let token = scope.root_nanbox_f64(object());
-    let kept: Vec<_> = (0..50).map(|_| scope.root_nanbox_f64(object())).collect();
+    let mut held = crate::gc::RootedSlice::new();
+    held.push(scope.root_nanbox_f64(registry()));
+    held.push(scope.root_nanbox_f64(object()));
+    let (registry, token) = (&held[0], &held[1]);
+    let kept: crate::gc::RootedSlice = (0..50).map(|_| scope.root_nanbox_f64(object())).collect();
     let register = |target: f64| {
         js_finreg_register(
             registry.get_nanbox_f64(),
@@ -127,7 +147,7 @@ fn delivered_cells_drop_the_index() {
             token.get_nanbox_f64(),
         )
     };
-    for target in &kept {
+    for target in kept.iter() {
         register(target.get_nanbox_f64());
     }
     js_finreg_unregister(registry.get_nanbox_f64(), object());

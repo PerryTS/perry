@@ -322,7 +322,7 @@ pub(crate) fn emit_shadow_slot_bind_for_local(ctx: &mut FnCtx<'_>, local_id: u32
 /// a local.
 pub(crate) fn emit_shadow_slot_bind_ptr(ctx: &mut FnCtx<'_>, slot_idx: u32, slot_ptr: &str) {
     ctx.shadow_slots_bound.insert(slot_idx);
-    if crate::codegen::helpers::native_stack_roots_enabled() {
+    if crate::codegen::helpers::scan_roots() {
         // Kept temporarily as a textual marker: LlFunction's final stack-map
         // lowering records `slot_idx -> slot_ptr` and removes this call.
         // The slot needs no insertion barrier: budgeted collections rescan it

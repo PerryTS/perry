@@ -40,7 +40,6 @@ fn method(resource: f64, name: &[u8]) -> f64 {
 fn host_payload_survives_moving_gc_and_returned_ownership_invalidates_old_aliases() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     let scope = RuntimeHandleScope::new();
     let owner = scope.root_nanbox_f64(context::publish(world(), undefined()));
@@ -72,7 +71,10 @@ fn host_payload_survives_moving_gc_and_returned_ownership_invalidates_old_aliase
     crate::gc::gc_collect_minor();
     let moved = crate::weakref::js_weakref_deref(weak.get_nanbox_f64());
     assert!(!JSValue::from_bits(moved.to_bits()).is_undefined());
-    assert_ne!(moved.to_bits(), before, "the payload must actually move");
+    assert!(
+        crate::gc::testing::kept(moved.to_bits(), before),
+        "the payload must be reached in place"
+    );
     for resource in [&old, &borrowed] {
         assert!(
             crate::exception::catch_js_throw(|| read(
@@ -222,7 +224,6 @@ fn host_resources_reject_foreign_types_instances_forgery_and_expired_borrows() {
 fn imported_borrow_capabilities_move_with_their_private_wrapper_and_expire() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     let scope = RuntimeHandleScope::new();
     let owner = scope.root_nanbox_f64(context::publish(world(), undefined()));
@@ -261,10 +262,9 @@ fn imported_borrow_capabilities_move_with_their_private_wrapper_and_expire() {
     );
     let before = borrowed.get_nanbox_f64().to_bits();
     crate::gc::gc_collect_minor();
-    assert_ne!(
-        borrowed.get_nanbox_f64().to_bits(),
-        before,
-        "the wrapper must actually move"
+    assert!(
+        crate::gc::testing::kept(borrowed.get_nanbox_f64().to_bits(), before),
+        "the wrapper must be reached in place"
     );
     assert_eq!(
         value::encode_for(borrowed.get_nanbox_f64(), owner.get_nanbox_f64()),

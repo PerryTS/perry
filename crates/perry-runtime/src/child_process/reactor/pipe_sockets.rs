@@ -13,7 +13,7 @@ use super::*;
 /// so a socket is read from its root at each use.
 #[cfg(unix)]
 pub(in crate::child_process) struct CpPipeSockets<'scope> {
-    stdio: Vec<crate::gc::RuntimeHandle<'scope>>,
+    stdio: crate::gc::RootedSlice<'scope>,
     pub readable: Vec<usize>,
 }
 
@@ -38,7 +38,7 @@ pub(in crate::child_process) fn cp_attach_pipe_sockets<'scope>(
 ) -> CpPipeSockets<'scope> {
     let cp = scope.root_nanbox_f64(cp);
     let count = kinds.len().max(3);
-    let slots: Vec<_> = (0..count)
+    let slots: crate::gc::RootedSlice<'_> = (0..count)
         .map(|_| scope.root_nanbox_f64(TAG_NULL_F64))
         .collect();
     for (fd, parent) in parents {
@@ -199,6 +199,8 @@ pub(in crate::child_process) fn cp_count_close(handle: u64) {
             (lc.cp_bits, lc.closes_got)
         });
     if let Some((cp_bits, got)) = counted {
+        // The field key allocates and the terminal step runs the program.
+        let _held = finish.as_ref().map(CpCloseItem::held);
         cp_set_field(f64::from_bits(cp_bits), b"_closesGot", got as f64);
         match finish {
             Some(item) => cp_finish_close(item),

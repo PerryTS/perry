@@ -471,9 +471,9 @@ pub(crate) unsafe fn reserve_in<const META: bool>(owner: usize) -> *mut Table {
                 out += 1;
             }
         }
-        // The vacated entries leave the extent with their remembered-slot bits
-        // still set, and a minor collection reads them whatever `length` says:
-        // they hold no reference.
+        // The vacated entries, logged above, leave the extent: they hold no
+        // reference (as `gc::clear_vacated_slots`; the key column's empty word
+        // is the hole).
         for i in out..(*t).length {
             // GC_STORE_AUDIT(POINTER_FREE): the hole and undefined are no pointers.
             *key_at(t, i) = TAG_HOLE;
@@ -556,6 +556,11 @@ pub(crate) unsafe fn insert_key_bits_in<const META: bool>(
         // reported while nothing has changed; an add-locked intrinsic refuses it.
         Home::<META>::note_add(home.with_mut_ptr::<u8, _>(|home| home as usize), key);
         let t = Home::<META>::table(home.with_mut_ptr::<u8, _>(|home| home as usize));
+        // No log entry, as in `overflow::append_plain`.
+        #[cfg(test)]
+        if crate::pheap::cmark::sabotaged2(crate::pheap::cmark::S2_RAISELOGS) {
+            crate::gc::satb_pre_store(value_at(t, slot) as *const u64);
+        }
         *key_at(t, slot) = key;
         *value_at(t, slot) = val.get_nanbox_f64().to_bits();
         *attrs_at(t, slot) = attrs as u64;

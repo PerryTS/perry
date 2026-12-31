@@ -943,9 +943,8 @@ fn queue_callback_timer(
         crate::async_hook_slots::init_scheduled_resource(type_name, resource(), trigger_async_id)
     });
     // The queue entry owns the timer's state; keep it reachable until queued.
-    if let Some(state) = crate::async_hook_slots::resource_state::get(ids.async_id) {
-        scope.root_raw_mut_ptr(state);
-    }
+    let _state = crate::async_hook_slots::resource_state::get(ids.async_id)
+        .map(|state| scope.root_raw_mut_ptr(state));
     crate::async_context::refresh_snapshot_from_roots(&mut context, &context_roots);
 
     // Re-read after `init_resource*`, which can move it.

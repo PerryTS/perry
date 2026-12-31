@@ -31,22 +31,18 @@ from benchmarks.gates.gc_ratchet.gc_ratchet import (
     GC_METRICS,
     MIN_EXCLUSION_RUNS,
     PROFILES,
-    SCAN_MODE_ENV,
     RatchetError,
-    classify,
     distribution,
     evaluate,
     gated_anywhere,
     inspect_artifact,
     main,
     measure,
-    parse_gc_diag,
+    parse_gc_log,
     parse_gcmetrics,
-    parse_scan_fallbacks,
     probe_overrides_from_json,
     probe_run_env,
     render,
-    render_classification,
     run_once,
     tolerances_from_json,
     validate_artifact,
@@ -54,6 +50,9 @@ from benchmarks.gates.gc_ratchet.gc_ratchet import (
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 TOLERANCES_PATH = REPO_ROOT / "benchmarks" / "gates" / "gc_ratchet" / "tolerances.json"
+RECORDED = unittest.skipUnless(
+    DEFAULT_ARTIFACT.exists(), "MISSING BASELINE: no page-heap numbers are recorded"
+)
 
 
 def _artifact_with_synthetic_receipt():
@@ -173,12 +172,8 @@ def _with_override(probe="01_probe", metric="heap_used_bytes", entry=None):
 BASE_VALUES = {
     "heap_used_bytes": 1_000_000.0,
     "heap_total_bytes": 20_971_520.0,
-    "minor_cycles": 80.0,
-    "step_cycles": 80.0,
-    "copied_objects": 20_000.0,
-    "copied_bytes": 1_500_000.0,
-    "promoted_objects": 4_000.0,
-    "promoted_bytes": 500_000.0,
+    "young_cycles": 80.0,
+    "full_cycles": 4.0,
     "freed_bytes": 100_000_000.0,
     "rss_bytes": 30_000_000.0,
     "peak_rss_bytes": 31_000_000.0,
@@ -253,13 +248,11 @@ class CurrentCounterDeterminismTests(unittest.TestCase):
             "#gcmetric rss_bytes=30000000\n"
         )
 
-        def run(copied_bytes=1500000):
+        def run(freed=100000000):
             return {
                 "returncode": 0, "stdout": "ok\n", "wall_ms": 200,
                 "peak_rss_bytes": 31000000,
-                "stderr": stderr + "[gc-copy-minor] ran copied_objects=20000 "
-                f"copied_bytes={copied_bytes} promoted_objects=4000 "
-                "promoted_bytes=500000 freed_bytes=100000000\n[gc-step]\n",
+                "stderr": stderr + f"[gc-log] kind=minor trigger=ArenaBytes why=- pause_us=1 freed={freed} old=0\n",
             }
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -270,15 +263,15 @@ class CurrentCounterDeterminismTests(unittest.TestCase):
                 "benchmarks.gates.gc_ratchet.gc_ratchet.compile_probe", return_value=Path("stub")
             ), mock.patch(
                 "benchmarks.gates.gc_ratchet.gc_ratchet.run_once",
-                side_effect=[run()] * 4 + [run(1500002)] + [run()] * 5,
+                side_effect=[run()] * 4 + [run(100000002)] + [run()] * 5,
             ) as runner:
                 result = measure(
                     perry=Path("stub"), probes_dir=probes_dir, repeats=3, node=None, warmup=0
                 )
         self.assertEqual(runner.call_count, 10)
         self.assertEqual(set(result["probes"]), {"01_probe", "02_other"})
-        metric = result["probes"]["01_probe"]["metrics"]["copied_bytes"]
-        self.assertEqual(metric["samples"], [1500000, 1500002])
+        metric = result["probes"]["01_probe"]["metrics"]["freed_bytes"]
+        self.assertEqual(metric["samples"], [100000000, 100000002])
         self.assertEqual(metric["spread"], 2)
 
     def test_every_gated_counter_rejects_disagreement_inside_its_band(self):
@@ -301,19 +294,19 @@ class CurrentCounterDeterminismTests(unittest.TestCase):
                     self.assertEqual(row.status, "UNFIT (traced samples disagree)")
 
     def test_only_the_documented_cells_may_vary(self):
-        payload = _with_override(metric="copied_bytes")
+        payload = _with_override(metric="young_cycles")
         payload["probe_overrides"]["01_probe"]["freed_bytes"] = _override_entry()
         baseline = _baseline(_pair(), payload)
         current = _measurement(_pair())
-        for metric in ("copied_bytes", "freed_bytes"):
+        for metric in ("young_cycles", "freed_bytes"):
             value = BASE_VALUES[metric]
             current["probes"]["01_probe"]["metrics"][metric] = distribution([value, value + 1])
         for profile in PROFILES:
             rows, failures = evaluate(baseline, current, profile=profile)
             self.assertEqual(_hard(failures), [])
             excluded = [r for r in rows if not r.gating and r.probe == "01_probe"]
-            self.assertTrue({"copied_bytes", "freed_bytes"} <= {r.metric for r in excluded})
-        for probe, metric in (("01_probe", "copied_objects"), ("02_other", "copied_bytes")):
+            self.assertTrue({"young_cycles", "freed_bytes"} <= {r.metric for r in excluded})
+        for probe, metric in (("01_probe", "full_cycles"), ("02_other", "young_cycles")):
             with self.subTest(probe=probe, metric=metric):
                 perturbed = copy.deepcopy(current)
                 value = BASE_VALUES[metric]
@@ -323,16 +316,6 @@ class CurrentCounterDeterminismTests(unittest.TestCase):
                     probe in failure and metric in failure and "not deterministic" in failure
                     for failure in _hard(failures)
                 ))
-
-    def test_array_growth_exclusions_match_the_recorded_samples(self):
-        receipt = json.loads((REPO_ROOT / "benchmarks/gates/gc_ratchet/evidence/9790-array-growth-pacing.json").read_text(encoding="utf-8"))
-        entries = _shipped_tolerances()["probe_overrides"]["07_array_grow_evacuate"]
-        self.assertEqual(set(entries), {"copied_bytes", "freed_bytes"})
-        for metric, entry in entries.items():
-            values = [sample[metric] for sample in receipt["samples"]]
-            self.assertEqual(entry["evidence"]["observed_runs"], len(values))
-            self.assertEqual(entry["evidence"]["observed_spread"], max(values) - min(values))
-
 
 class DistributionRoundTripTests(unittest.TestCase):
     def test_summaries_survive_json_round_trip(self):
@@ -363,6 +346,27 @@ class ParsingTests(unittest.TestCase):
             with self.assertRaisesRegex(RatchetError, "requires os.wait4"):
                 run_once(["this-command-must-not-run"])
 
+    def test_counts_collections_and_freed_bytes_from_the_log(self):
+        parsed = parse_gc_log(
+            "[gc-log] kind=full trigger=Manual why=- pause_us=7 freed=100 old=2\n"
+            "[gc-log] kind=minor trigger=ArenaBytes why=- pause_us=3 freed=20 old=2\n"
+            "[noroots] mode=scan kind=young\n"
+        )
+        self.assertEqual(parsed, {"young_cycles": 1, "full_cycles": 1, "freed_bytes": 120})
+
+    def test_an_unknown_collection_kind_is_an_error(self):
+        with self.assertRaisesRegex(RatchetError, "unknown collection kind"):
+            parse_gc_log("[gc-log] kind=other freed=1\n")
+
+    def test_a_missing_baseline_fails_the_check_and_is_reported_by_the_preflight(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            absent = str(Path(tmp) / "absent.json")
+            with mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}):
+                self.assertEqual(main(["check", "--artifact", absent, "--current", absent]), 1)
+                self.assertEqual(main(["validate", "--artifact", absent]), 1)
+                self.assertEqual(
+                    main(["validate", "--artifact", absent, "--scope", "structural"]), 0)
+
     def test_parses_gcmetric_lines_and_ignores_noise(self):
         stderr = (
             "some unrelated warning\n"
@@ -374,30 +378,6 @@ class ParsingTests(unittest.TestCase):
             parse_gcmetrics(stderr),
             {"heap_used_bytes": 1234, "heap_total_bytes": 20971520},
         )
-
-    def test_parses_and_aggregates_copy_minor_accounting(self):
-        stderr = (
-            "[gc-copy-minor] eligible=true fallback=none\n"
-            "[gc-copy-minor] ran copied_objects=10 copied_bytes=100 "
-            "promoted_objects=1 promoted_bytes=8 freed_bytes=900\n"
-            "[gc-step] pre_in_use=1 post_in_use=2 sweep_freed=3\n"
-            "[gc-copy-minor] ran copied_objects=5 copied_bytes=50 "
-            "promoted_objects=0 promoted_bytes=0 freed_bytes=100\n"
-        )
-        parsed = parse_gc_diag(stderr)
-        self.assertEqual(parsed["minor_cycles"], 2)
-        self.assertEqual(parsed["step_cycles"], 1)
-        self.assertEqual(parsed["copied_objects"], 15)
-        self.assertEqual(parsed["copied_bytes"], 150)
-        self.assertEqual(parsed["freed_bytes"], 1000)
-
-    def test_eligible_lines_do_not_count_as_cycles(self):
-        # "[gc-copy-minor] eligible=..." is a decision trace, not a collection.
-        # Counting it would inflate minor_cycles and make the metric depend on
-        # how often the policy was *consulted* rather than how often it ran.
-        parsed = parse_gc_diag("[gc-copy-minor] eligible=true fallback=none\n")
-        self.assertEqual(parsed["minor_cycles"], 0)
-
 
 class ToleranceTests(unittest.TestCase):
     def test_shipped_tolerances_parse_and_cover_every_metric(self):
@@ -482,14 +462,6 @@ class GateFailTests(unittest.TestCase):
         _, failures = evaluate(baseline, current, profile="shared_ci")
         self.assertTrue(any("heap_used_bytes" in failure for failure in _hard(failures)))
 
-    def test_evacuation_collapse_fails_even_though_it_is_a_decrease(self):
-        # Pinning objects instead of evacuating them makes copied_objects fall.
-        # A one-sided "growth is bad" gate would wave this through.
-        baseline = _baseline()
-        current = _measurement(_probe(overrides={"copied_objects": 10.0}))
-        _, failures = evaluate(baseline, current, profile="shared_ci")
-        self.assertTrue(any("copied_objects" in failure for failure in _hard(failures)))
-
     def test_reclaiming_less_fails(self):
         baseline = _baseline()
         current = _measurement(_probe(overrides={"freed_bytes": 50_000_000.0}))
@@ -505,64 +477,12 @@ class GateFailTests(unittest.TestCase):
         running copying minors — the largest regression this ratchet exists to
         catch — was reported as passing.
         """
-        baseline = _baseline(_probe(overrides={"minor_cycles": 1.0}))
-        current = _measurement(_probe(overrides={"minor_cycles": 0.0}))
+        baseline = _baseline(_probe(overrides={"young_cycles": 1.0}))
+        current = _measurement(_probe(overrides={"young_cycles": 0.0}))
         _, failures = evaluate(baseline, current, profile="shared_ci")
         self.assertTrue(
-            any("ran no minor collection" in failure for failure in _hard(failures)),
+            any("ran no young collection" in failure for failure in _hard(failures)),
             "a probe that ran no collection at all was not reported",
-        )
-
-    def test_a_probe_that_evacuated_nothing_fails(self):
-        """Nothing moved AT ALL — neither copied nor promoted — is the failure.
-
-        #7558 narrowed this from ``copied_objects`` to
-        ``copied_objects + promoted_objects``. Both are parsed from the same
-        ``[gc-copy-minor] ran`` line, so either alone names a *destination*;
-        only the sum answers "did the copying minor move anything".
-        """
-        baseline = _baseline()
-        current = _measurement(
-            _probe(overrides={"copied_objects": 0.0, "promoted_objects": 0.0})
-        )
-        _, failures = evaluate(baseline, current, profile="shared_ci")
-        self.assertTrue(any("evacuated nothing" in failure for failure in _hard(failures)))
-
-    def test_copying_that_became_promotion_is_a_fingerprint_breach_not_a_liveness_one(self):
-        """The #7558 shape, and the reason the liveness probe had to change.
-
-        Removing explicit ``gc()``'s conservative stack scan re-enabled the
-        adaptive-tenuring seed on ``gc()``-driven workloads, ``tenuring_survivals``
-        fell 4 -> 1 on two probes, and every survivor went straight to old-gen:
-        ``copied_objects`` 5,823 -> 0 with ``promoted_objects`` 0 -> 6,077. That
-        is a copying minor that moved MORE, so it must not be reported as one
-        that did not run — while still being a two-sided band breach on
-        ``copied_objects``, because it IS a change in the collector's
-        behavioural fingerprint and must be re-pinned deliberately.
-        """
-        baseline = _baseline()
-        current = _measurement(
-            _probe(overrides={"copied_objects": 0.0, "promoted_objects": 24_000.0})
-        )
-        _, failures = evaluate(baseline, current, profile="shared_ci")
-        hard = _hard(failures)
-        self.assertFalse(
-            any("evacuated nothing" in failure for failure in hard),
-            "a minor that promoted every survivor still evacuated them; calling "
-            "that 'the collector did not run' would misdirect the next reader",
-        )
-        rows, _ = evaluate(baseline, current, profile="shared_ci")
-        copied = [
-            row
-            for row in rows
-            if row.probe == "01_probe" and row.metric == "copied_objects"
-        ]
-        self.assertEqual(len(copied), 1)
-        self.assertEqual(
-            copied[0].status,
-            "REGRESSION",
-            "the evacuation counters are a two-sided fingerprint: a collapse to "
-            "zero copies must still turn the job red and force a deliberate re-pin",
         )
 
     def test_missing_probe_fails_instead_of_being_skipped(self):
@@ -661,6 +581,7 @@ class GateFailTests(unittest.TestCase):
 
 
 class ArtifactValidationTests(unittest.TestCase):
+    @RECORDED
     def test_pinned_artifact_is_valid(self):
         self.assertTrue(
             DEFAULT_ARTIFACT.exists(),
@@ -668,6 +589,7 @@ class ArtifactValidationTests(unittest.TestCase):
         )
         validate_artifact(json.loads(DEFAULT_ARTIFACT.read_text(encoding="utf-8")))
 
+    @RECORDED
     def test_pinned_artifact_records_provenance(self):
         artifact = json.loads(DEFAULT_ARTIFACT.read_text(encoding="utf-8"))
         self.assertRegex(artifact["commit"], r"^[0-9a-f]{40}$")
@@ -677,6 +599,7 @@ class ArtifactValidationTests(unittest.TestCase):
         for key in ("perry", "libperry_runtime.a", "libperry_stdlib.a"):
             self.assertRegex(binaries[key]["sha256"], r"^[0-9a-f]{64}$")
 
+    @RECORDED
     def test_a_full_re_pin_without_a_receipt_is_valid(self):
         """The contract #8204 exercised, which nothing covered.
 
@@ -698,6 +621,7 @@ class ArtifactValidationTests(unittest.TestCase):
         artifact.pop("accepted_deterministic_deltas", None)
         validate_artifact(artifact)
 
+    @RECORDED
     def test_a_receipt_on_the_pin_must_name_real_cells_and_real_causes(self):
         """The durable half of the old cell-by-cell assertion.
 
@@ -726,6 +650,7 @@ class ArtifactValidationTests(unittest.TestCase):
             self.assertIsInstance(cause["pull_request"], int)
             self.assertGreater(cause["pull_request"], 0)
 
+    @RECORDED
     def test_selective_refresh_receipt_cannot_disagree_with_the_pin(self):
         artifact = _artifact_with_synthetic_receipt()
         validate_artifact(artifact)  # control: the fixture itself is valid
@@ -734,6 +659,7 @@ class ArtifactValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(RatchetError, "does not match pinned median"):
             validate_artifact(tampered)
 
+    @RECORDED
     def test_selective_refresh_receipt_rejects_a_malformed_timestamp(self):
         artifact = _artifact_with_synthetic_receipt()
         tampered = copy.deepcopy(artifact)
@@ -741,6 +667,7 @@ class ArtifactValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(RatchetError, "ISO-8601 UTC timestamp"):
             validate_artifact(tampered)
 
+    @RECORDED
     def test_selective_refresh_does_not_allow_a_future_unexplained_delta(self):
         artifact = _artifact_with_synthetic_receipt()
         artifact["tolerances"] = _tolerances()
@@ -759,15 +686,17 @@ class ArtifactValidationTests(unittest.TestCase):
             "accepted provenance must explain the pin, never suppress future drift",
         )
 
+    @RECORDED
     def test_pinned_artifact_probes_all_ran_a_collection(self):
         artifact = json.loads(DEFAULT_ARTIFACT.read_text(encoding="utf-8"))
         for name, entry in artifact["probes"].items():
             self.assertGreaterEqual(
-                entry["metrics"]["minor_cycles"]["median"],
+                entry["metrics"]["young_cycles"]["median"],
                 1,
                 f"{name} pinned without exercising the collector",
             )
 
+    @RECORDED
     def test_pinned_artifact_probes_match_the_node_oracle(self):
         artifact = json.loads(DEFAULT_ARTIFACT.read_text(encoding="utf-8"))
         for name, entry in artifact["probes"].items():
@@ -777,6 +706,7 @@ class ArtifactValidationTests(unittest.TestCase):
                 f"{name} was pinned without a passing Node oracle diff",
             )
 
+    @RECORDED
     def test_pinned_artifact_retention_is_deterministic(self):
         """Every *gating* retention cell in the pinned artifact must be bit-identical.
 
@@ -809,6 +739,7 @@ class ArtifactValidationTests(unittest.TestCase):
                 )
         self.assertGreater(checked, 0, "no gating retention cell was checked at all")
 
+    @RECORDED
     def test_shipped_overrides_name_probes_that_exist(self):
         # An exclusion that matches nothing must be deleted, not left behind to
         # outlive its reason.
@@ -816,6 +747,7 @@ class ArtifactValidationTests(unittest.TestCase):
         for probe in probe_overrides_from_json(_shipped_tolerances()):
             self.assertIn(probe, artifact["probes"])
 
+    @RECORDED
     def test_artifact_embeds_the_shipped_tolerances(self):
         """The gate reads the artifact's copy, so a drifted tolerances.json is a lie.
 
@@ -832,6 +764,7 @@ class ArtifactValidationTests(unittest.TestCase):
             "artifact disagree; re-pin, or sync the artifact deliberately",
         )
 
+    @RECORDED
     def test_tampered_summary_is_rejected(self):
         artifact = json.loads(DEFAULT_ARTIFACT.read_text(encoding="utf-8"))
         name = sorted(artifact["probes"])[0]
@@ -840,11 +773,12 @@ class ArtifactValidationTests(unittest.TestCase):
         with self.assertRaises(RatchetError):
             validate_artifact(tampered)
 
+    @RECORDED
     def test_probe_without_a_collection_cannot_be_pinned(self):
         artifact = json.loads(DEFAULT_ARTIFACT.read_text(encoding="utf-8"))
         name = sorted(artifact["probes"])[0]
         tampered = copy.deepcopy(artifact)
-        tampered["probes"][name]["metrics"]["minor_cycles"] = distribution([0, 0])
+        tampered["probes"][name]["metrics"]["young_cycles"] = distribution([0, 0])
         with self.assertRaises(RatchetError):
             validate_artifact(tampered)
 
@@ -858,48 +792,6 @@ class ProbeOverrideTests(unittest.TestCase):
     is obvious — an exclusion is a hole in a gate — so most of these tests are
     about the ways an exclusion is refused.
     """
-
-    def test_large_eden_capacity_exclusion_has_live_same_binary_evidence(self):
-        evidence_path = REPO_ROOT / "benchmarks/gates/gc_ratchet/evidence/9829-recovery.json"
-        evidence = json.loads(evidence_path.read_text(encoding="utf-8"))["capacity_variance"]
-        runs = evidence["runs"]
-        self.assertGreaterEqual(len(runs), MIN_EXCLUSION_RUNS)
-        self.assertRegex(evidence["binary_sha256"], r"^[0-9a-f]{64}$")
-        self.assertGreater(len({run["heap_total_bytes"] for run in runs}), 1)
-        for metric in ("heap_used_bytes",) + GC_METRICS:
-            self.assertEqual(len({run[metric] for run in runs}), 1, metric)
-        self.assertGreater(runs[0]["minor_cycles"], 0)
-        self.assertGreater(runs[0]["copied_objects"], 0)
-        override = _shipped_tolerances()["probe_overrides"]["13_large_eden_survivors"]
-        self.assertEqual(set(override), {"heap_total_bytes"})
-        capacity = [run["heap_total_bytes"] for run in runs]
-        self.assertEqual(override["heap_total_bytes"]["evidence"]["observed_runs"], len(runs))
-        self.assertEqual(
-            override["heap_total_bytes"]["evidence"]["observed_spread"],
-            max(capacity) - min(capacity),
-        )
-
-    def test_large_eden_capacity_exclusion_preserves_the_live_byte_gate(self):
-        baseline = json.loads(DEFAULT_ARTIFACT.read_text(encoding="utf-8"))
-        current = _measurement(copy.deepcopy(baseline["probes"]))
-        probe = "13_large_eden_survivors"
-        value = current["probes"][probe]["metrics"]["heap_total_bytes"]["median"]
-        current["probes"][probe]["metrics"]["heap_total_bytes"] = distribution([value * 2] * 7)
-        rows, failures = evaluate(baseline, current, profile="shared_ci")
-        self.assertEqual(_hard(failures), [])
-        capacity = next(r for r in rows if r.probe == probe and r.metric == "heap_total_bytes")
-        self.assertEqual(capacity.status, "drift (informational)")
-        for metric in ("heap_used_bytes",):
-            with self.subTest(metric=metric):
-                changed = copy.deepcopy(current)
-                value = changed["probes"][probe]["metrics"][metric]["median"]
-                changed["probes"][probe]["metrics"][metric] = distribution([value + 1000000] * 7)
-                rows, failures = evaluate(baseline, changed, profile="shared_ci")
-                self.assertTrue(_hard(failures))
-                self.assertTrue(any(
-                    r.probe == probe and r.metric == metric and r.status == "REGRESSION"
-                    for r in rows
-                ))
 
     def test_an_overridden_cell_cannot_fail_the_job(self):
         baseline = _baseline(_pair(), _with_override())
@@ -1035,192 +927,6 @@ class ProbeOverrideTests(unittest.TestCase):
         validate_artifact(_baseline(probes))
 
 
-# ---------------------------------------------------------------------------
-# classify (#7559)
-# ---------------------------------------------------------------------------
-
-#: A stand-in for `perry`. `compile_probe` invokes it as
-#: `<perry> <source-name> -o <binary>`; it writes a Python script that plays a
-#: probe: fixed stdout, `#gcmetric` lines on stderr, and a `heap_used_bytes`
-#: that depends on the conservative-scan knob exactly the way a real probe's
-#: does. That is what makes `classify` testable without a compiler.
-_STUB_PERRY = """#!{python}
-import os, stat, sys
-source = sys.argv[1]
-out = sys.argv[sys.argv.index("-o") + 1]
-body = open(os.path.join(os.path.dirname(os.path.abspath(source)) or ".", source)).read()
-with open(out, "w") as handle:
-    handle.write("#!{python}\\n" + body)
-os.chmod(out, os.stat(out).st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
-"""
-
-#: The stub probe. `precise` is the retention the collector's roots account
-#: for; the conservative scan adds one whole 1 MiB block on top, which is the
-#: #7559 shape.
-_STUB_PROBE = """
-import os, sys
-precise = {precise}
-excess = 0 if os.environ.get("PERRY_CONSERVATIVE_STACK_SCAN") == "off" else {excess}
-sys.stdout.write("probe:stub\\nchecksum:{checksum}\\n")
-sys.stderr.write("#gcmetric heap_used_bytes=%d\\n" % (precise + excess))
-sys.stderr.write("#gcmetric heap_total_bytes=20971520\\n")
-sys.stderr.write("#gcmetric rss_bytes=30000000\\n")
-if os.environ.get("PERRY_GC_DIAG"):
-    sys.stderr.write("[gc-scan-fallback] site=manual_collect automatic=false count=1\\n")
-"""
-
-
-class ScanFallbackParsingTests(unittest.TestCase):
-    def test_parses_sites_and_keeps_the_highest_running_count(self):
-        stderr = "\n".join(
-            [
-                "[gc-copy-minor] eligible=true fallback=none",
-                "[gc-scan-fallback] site=manual_collect automatic=false count=1",
-                "[gc-scan-fallback] site=manual_collect automatic=false count=2",
-                "[gc-scan-fallback] site=old_reclaim_alloc_point automatic=true count=1",
-                "not a diag line",
-            ]
-        )
-        self.assertEqual(
-            parse_scan_fallbacks(stderr),
-            {
-                "manual_collect": {"automatic": False, "count": 2},
-                "old_reclaim_alloc_point": {"automatic": True, "count": 1},
-            },
-        )
-
-    def test_a_run_with_no_conservative_scan_reports_no_sites(self):
-        self.assertEqual(parse_scan_fallbacks("[gc-step] pre_in_use=1 post_in_use=1"), {})
-
-
-@unittest.skipUnless(callable(getattr(os, "wait4", None)), "measurement requires os.wait4")
-class ClassifyTests(unittest.TestCase):
-    """`classify` splits a retention reading into real retention and residue.
-
-    The gate compares `heap_used_bytes`, which is read after the probe's own
-    `gc()` — the one site in Perry that *forces* the conservative native-stack
-    scan. #7559 was a +16.44% breach on `05_closure_capture` whose precise
-    retention was byte-identical (5,329,880) at both endpoints: one extra stale
-    stack word, amplified to a whole 1 MiB block because `heap_used_bytes` sums
-    arena block offsets. These tests pin the tool that makes that difference a
-    one-command answer instead of two compiler builds.
-    """
-
-    def _fixture(self, tmp, *, precise=5_329_880, excess=1_048_576, checksum=1, probes=("05_stub",)):
-        root = Path(tmp)
-        perry = root / "stub-perry"
-        perry.write_text(_STUB_PERRY.format(python=sys.executable), encoding="utf-8")
-        perry.chmod(perry.stat().st_mode | stat.S_IEXEC)
-        probes_dir = root / "probes"
-        probes_dir.mkdir()
-        for name in probes:
-            (probes_dir / f"{name}.ts").write_text(
-                _STUB_PROBE.format(precise=precise, excess=excess, checksum=checksum),
-                encoding="utf-8",
-            )
-        return perry, probes_dir
-
-    def test_reports_the_false_root_excess_and_the_scan_site(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            perry, probes_dir = self._fixture(tmp)
-            payload = classify(perry=perry, probes_dir=probes_dir, repeats=3, warmup=0)
-        (row,) = payload["probes"]
-        self.assertEqual(row["heap_used_bytes"], 5_329_880 + 1_048_576)
-        self.assertEqual(row["heap_used_precise_bytes"], 5_329_880)
-        self.assertEqual(row["false_root_excess_bytes"], 1_048_576)
-        self.assertEqual(row["scan_fallback_sites"]["manual_collect"]["automatic"], False)
-        self.assertEqual(row["automatic_scan_sites"], [])
-
-    def test_a_probe_with_no_residue_reports_zero(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            perry, probes_dir = self._fixture(tmp, excess=0)
-            payload = classify(perry=perry, probes_dir=probes_dir, repeats=3, warmup=0)
-        self.assertEqual(payload["probes"][0]["false_root_excess_bytes"], 0)
-        self.assertEqual(payload["probes"][0]["false_root_excess_pct"], 0)
-
-    def test_a_non_deterministic_precise_reading_is_an_error(self):
-        # The precise number is the one this tool asks the reader to believe.
-        # Reporting it as a spread would make "the collector retained the same
-        # bytes" a claim nobody checked.
-        with tempfile.TemporaryDirectory() as tmp:
-            perry, probes_dir = self._fixture(tmp)
-            (probes_dir / "05_stub.ts").write_text(
-                "import os, random, sys\n"
-                'sys.stdout.write("probe:stub\\nchecksum:1\\n")\n'
-                'sys.stderr.write("#gcmetric heap_used_bytes=%d\\n" % (5000000 + random.randrange(1, 99)))\n'
-                'sys.stderr.write("#gcmetric heap_total_bytes=20971520\\n")\n'
-                'sys.stderr.write("#gcmetric rss_bytes=30000000\\n")\n',
-                encoding="utf-8",
-            )
-            with self.assertRaises(RatchetError) as caught:
-                classify(perry=perry, probes_dir=probes_dir, repeats=5, warmup=0)
-        self.assertIn("not bit-identical", str(caught.exception))
-
-    def test_a_probe_whose_output_depends_on_the_scan_is_an_error(self):
-        # If disabling the scan changes what the probe computes, the scan was
-        # load-bearing for its correctness and its precise retention is not
-        # evidence about the collector. That must not be quietly tabulated.
-        with tempfile.TemporaryDirectory() as tmp:
-            perry, probes_dir = self._fixture(tmp)
-            (probes_dir / "05_stub.ts").write_text(
-                "import os, sys\n"
-                'off = os.environ.get("PERRY_CONSERVATIVE_STACK_SCAN") == "off"\n'
-                'sys.stdout.write("probe:stub\\nchecksum:%d\\n" % (0 if off else 1))\n'
-                'sys.stderr.write("#gcmetric heap_used_bytes=5000000\\n")\n'
-                'sys.stderr.write("#gcmetric heap_total_bytes=20971520\\n")\n'
-                'sys.stderr.write("#gcmetric rss_bytes=30000000\\n")\n',
-                encoding="utf-8",
-            )
-            with self.assertRaises(RatchetError) as caught:
-                classify(perry=perry, probes_dir=probes_dir, repeats=2, warmup=0)
-        self.assertIn("load-bearing", str(caught.exception))
-
-    def test_the_conservative_reading_may_vary_and_its_spread_is_reported(self):
-        # 12_large_live_set's conservative reading is genuinely unstable — that
-        # spread is why #7554 had to stop gating the cell. Raising on it would
-        # delete the evidence instead of reporting it.
-        with tempfile.TemporaryDirectory() as tmp:
-            perry, probes_dir = self._fixture(tmp)
-            (probes_dir / "05_stub.ts").write_text(
-                "import os, sys\n"
-                'off = os.environ.get("PERRY_CONSERVATIVE_STACK_SCAN") == "off"\n'
-                "state = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'n')\n"
-                "n = 0\n"
-                "if not off:\n"
-                "    try:\n"
-                "        n = int(open(state).read())\n"
-                "    except Exception:\n"
-                "        n = 0\n"
-                "    open(state, 'w').write(str(n + 1))\n"
-                'sys.stdout.write("probe:stub\\nchecksum:1\\n")\n'
-                'sys.stderr.write("#gcmetric heap_used_bytes=%d\\n" % (5000000 + n * 1000))\n'
-                'sys.stderr.write("#gcmetric heap_total_bytes=20971520\\n")\n'
-                'sys.stderr.write("#gcmetric rss_bytes=30000000\\n")\n',
-                encoding="utf-8",
-            )
-            payload = classify(perry=perry, probes_dir=probes_dir, repeats=3, warmup=0)
-        row = payload["probes"][0]
-        self.assertEqual(row["heap_used_spread_bytes"], 2000)
-        self.assertEqual(row["heap_used_precise_bytes"], 5_000_000)
-
-    def test_rendered_table_names_the_explicit_gc_site(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            perry, probes_dir = self._fixture(tmp)
-            payload = classify(perry=perry, probes_dir=probes_dir, repeats=2, warmup=0)
-        report = render_classification(payload)
-        self.assertIn("explicit gc()", report)
-        self.assertIn("1,048,576", report)
-
-    def test_scan_mode_env_is_the_documented_knob(self):
-        # The whole tool rests on this being the knob that disables the scan.
-        # A rename in the runtime must break a test, not silently make every
-        # `precise` column equal to its `conservative` one.
-        self.assertEqual(SCAN_MODE_ENV, "PERRY_CONSERVATIVE_STACK_SCAN")
-        runtime = (
-            REPO_ROOT / "crates" / "perry-runtime" / "src" / "gc" / "roots" / "scan_mode.rs"
-        ).read_text(encoding="utf-8")
-        self.assertIn(f'std::env::var("{SCAN_MODE_ENV}")', runtime)
-
 
 class FailOpenPerCellTests(unittest.TestCase):
     """One unfit cell must cost one cell, not the whole gate's coverage (#7554).
@@ -1279,7 +985,7 @@ class FailOpenPerCellTests(unittest.TestCase):
         probes = _pair()
         probes["01_probe"]["correctness"]["status"] = "unchecked"
         baseline = _baseline(probes)
-        current = _measurement(_pair(other_overrides={"copied_objects": 1.0}))
+        current = _measurement(_pair(other_overrides={"full_cycles": 1.0}))
         rows, failures = evaluate(baseline, current, profile="shared_ci")
         for row in rows:
             if row.probe == "01_probe":
@@ -1305,7 +1011,8 @@ class FailOpenPerCellTests(unittest.TestCase):
         probes["01_probe"]["correctness"]["status"] = "unchecked"
         shapes["unverified probe"] = _baseline(probes)
         probes = _pair()
-        probes["01_probe"]["metrics"]["minor_cycles"] = distribution([0.0] * 7)
+        probes["01_probe"]["metrics"]["young_cycles"] = distribution([0.0] * 7)
+        probes["01_probe"]["metrics"]["full_cycles"] = distribution([0.0] * 7)
         shapes["probe that never collected"] = _baseline(probes)
 
         for label, baseline in shapes.items():
@@ -1369,6 +1076,7 @@ class FailOpenPerCellTests(unittest.TestCase):
             validate_artifact(self._unfit_cell_baseline())
         self.assertIn("bit-identity", str(caught.exception))
 
+    @RECORDED
     def test_the_shipped_artifact_has_no_deferred_defects(self):
         # The fail-open path exists for emergencies. If the artifact in the tree
         # is relying on it, the ratchet is running degraded and someone should
@@ -1415,11 +1123,9 @@ sys.stdout.write("probe:stub\\nchecksum:1\\n")
 sys.stderr.write("#gcmetric heap_used_bytes=%d\\n" % (6000000 if armed else 5000000))
 sys.stderr.write("#gcmetric heap_total_bytes=20971520\\n")
 sys.stderr.write("#gcmetric rss_bytes=30000000\\n")
-if os.environ.get("PERRY_GC_DIAG"):
-    sys.stderr.write(
-        "[gc-copy-minor] ran copied_objects=%d copied_bytes=64 promoted_objects=0 "
-        "promoted_bytes=0 freed_bytes=128\\n" % (11 if armed else 7)
-    )
+if os.environ.get("PERRY_GC_LOG"):
+    for _ in range(11 if armed else 7):
+        sys.stderr.write("[gc-log] kind=minor trigger=ArenaBytes why=- pause_us=1 freed=128 old=0\\n")
 """
 
 #: The directive, wrapped in a module docstring so the stub probe — which is
@@ -1464,10 +1170,7 @@ class ProbeRunEnvParsingTests(unittest.TestCase):
         self.assertIn("PERRY_*", str(caught.exception))
 
     def test_a_variable_the_harness_owns_is_refused(self):
-        for name, value in (
-            ("PERRY_CONSERVATIVE_STACK_SCAN", "off"),
-            ("PERRY_GC_DIAG", "1"),
-        ):
+        for name, value in (("PERRY_GC_LOG", "1"),):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
                 source = self._source(tmp, f"// gc-ratchet-env: {name}={value}\n")
                 with self.assertRaises(RatchetError) as caught:
@@ -1489,7 +1192,7 @@ class ProbeRunEnvParsingTests(unittest.TestCase):
         # The subject of `13_large_eden_survivors` is the large-Eden cadence.
         # Without the directive it is a healthy probe of something else, and
         # nothing else in the tree would say so. Same discipline as
-        # `gc_root_dominance_allowlist.json`: the claim has to keep matching.
+        # `gc_root_dominance_check.py`: the claim has to keep matching.
         source = (
             REPO_ROOT
             / "benchmarks"
@@ -1555,7 +1258,7 @@ class ProbeRunEnvDeliveryTests(unittest.TestCase):
         entry = payload["probes"]["13_stub"]
         self.assertEqual(entry["run_env"], {"PERRY_GC_SCAVENGE_NURSERY_MB": "64"})
         self.assertEqual(entry["metrics"]["heap_used_bytes"]["median"], 6_000_000)
-        self.assertEqual(entry["metrics"]["copied_objects"]["median"], 11)
+        self.assertEqual(entry["metrics"]["young_cycles"]["median"], 11)
 
     def test_removing_the_directive_moves_the_numbers(self):
         # The perturbation that proves the arm is load-bearing rather than
@@ -1567,7 +1270,7 @@ class ProbeRunEnvDeliveryTests(unittest.TestCase):
         entry = payload["probes"]["13_stub"]
         self.assertEqual(entry["run_env"], {})
         self.assertEqual(entry["metrics"]["heap_used_bytes"]["median"], 5_000_000)
-        self.assertEqual(entry["metrics"]["copied_objects"]["median"], 7)
+        self.assertEqual(entry["metrics"]["young_cycles"]["median"], 7)
 
     def test_the_arm_does_not_leak_into_the_compile(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1575,58 +1278,6 @@ class ProbeRunEnvDeliveryTests(unittest.TestCase):
             measure(perry=perry, probes_dir=probes_dir, repeats=3, node=None, warmup=0)
             seen = json.loads((probes_dir / "compile-env.json").read_text(encoding="utf-8"))
         self.assertNotIn("PERRY_GC_SCAVENGE_NURSERY_MB", seen)
-
-    def test_classify_runs_both_scan_modes_under_the_declared_arm(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            perry, probes_dir = self._fixture(tmp, armed=True)
-            payload = classify(perry=perry, probes_dir=probes_dir, repeats=3, warmup=0)
-        (row,) = payload["probes"]
-        self.assertEqual(row["run_env"], {"PERRY_GC_SCAVENGE_NURSERY_MB": "64"})
-        # Both arms saw the armed value, so the split is 6,000,000 / 6,000,000
-        # and the residue is zero — not 6,000,000 against an unarmed 5,000,000,
-        # which is what a `classify` that dropped the arm would report as a
-        # 1 MB false-root excess that does not exist.
-        self.assertEqual(row["heap_used_bytes"], 6_000_000)
-        self.assertEqual(row["heap_used_precise_bytes"], 6_000_000)
-        self.assertEqual(row["false_root_excess_bytes"], 0)
-
-
-@unittest.skipIf(os.name == "nt", "the stub perry is a shebang script Windows cannot exec")
-class TraceCompileEnvTests(unittest.TestCase):
-    """The traced executable must be compiled able to print what it is run for.
-
-    `[gc-…]` lines come from the diagnostic collector body, which a binary
-    installs from its first collection only when PERRY_GC_DIAG is set while
-    compiling. Setting it only at run time makes every GC counter read zero
-    (#11638).
-    """
-
-    def _compile_env(self, *, instruments):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            perry = root / "stub-perry"
-            perry.write_text(
-                _STUB_PERRY_RECORDING_COMPILE_ENV.format(python=sys.executable), encoding="utf-8"
-            )
-            perry.chmod(perry.stat().st_mode | stat.S_IEXEC)
-            source = root / "01_stub.ts"
-            source.write_text("", encoding="utf-8")
-            with mock.patch.dict(os.environ):
-                os.environ.pop("PERRY_GC_DIAG", None)
-                os.environ.pop("PERRY_GC_INSTRUMENTS", None)
-                compile_probe(perry, source, root, instruments=instruments)
-            return json.loads((root / "compile-env.json").read_text(encoding="utf-8"))
-
-    def test_the_traced_compile_requests_the_gc_diagnostics(self):
-        seen = self._compile_env(instruments=True)
-        self.assertEqual(seen.get("PERRY_GC_INSTRUMENTS"), "1")
-        self.assertEqual(seen.get("PERRY_GC_DIAG"), "1")
-
-    def test_the_timed_compile_does_not(self):
-        seen = self._compile_env(instruments=False)
-        self.assertNotIn("PERRY_GC_INSTRUMENTS", seen)
-        self.assertNotIn("PERRY_GC_DIAG", seen)
-
 
 class ProbeRunEnvGateTests(unittest.TestCase):
     """A run under a different arm is not a comparison."""
@@ -1689,6 +1340,7 @@ class ProbeRunEnvGateTests(unittest.TestCase):
         self.assertIn("non-default collector configuration", text)
         self.assertIn("PERRY_GC_SCAVENGE_NURSERY_MB=64", text)
 
+    @RECORDED
     def test_the_shipped_artifact_pins_the_large_eden_arm(self):
         artifact = json.loads(DEFAULT_ARTIFACT.read_text(encoding="utf-8"))
         self.assertEqual(
@@ -1713,6 +1365,7 @@ class RebaseStableProvenanceTests(unittest.TestCase):
     the version bump (which touches only Cargo.toml / Cargo.lock / CLAUDE.md).
     """
 
+    @RECORDED
     def test_the_shipped_baseline_records_a_code_tree(self):
         baseline = Path(__file__).resolve().parents[3] / "benchmarks" / "gates" / "gc_ratchet" / "baseline" / "gc-ratchet-v1.json"
         artifact = json.loads(baseline.read_text(encoding="utf-8"))

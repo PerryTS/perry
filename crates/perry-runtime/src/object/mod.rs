@@ -57,7 +57,7 @@ pub(crate) mod alloc;
 mod alloc_basic;
 pub(crate) mod alloc_plain;
 mod assign;
-mod spread;
+pub(crate) mod spread;
 pub use spread::js_object_spread_fresh;
 pub(crate) use spread::{plain_data_entry, plain_data_len};
 #[cfg(test)]
@@ -165,8 +165,8 @@ mod field_set_by_name;
 pub(crate) mod function_own_put;
 mod gc_slots;
 pub(crate) use gc_slots::{
-    gc_field_slot_range, gc_shape_keys_edge_slot, gc_shape_prototype_edge_slot,
-    rebuild_array_layout_from_slots, rebuild_object_field_layout,
+    gc_field_slot_count, gc_field_slot_range, gc_shape_keys_edge_slot,
+    gc_shape_prototype_edge_slot, rebuild_array_layout_from_slots, rebuild_object_field_layout,
 };
 pub mod blob_options;
 pub(crate) mod fetch_prototypes;

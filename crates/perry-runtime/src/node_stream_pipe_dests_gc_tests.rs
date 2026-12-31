@@ -58,9 +58,6 @@ fn fan_out_after_collecting_listener(
 ) {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
-    let _poison =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     crate::gc::gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
 
@@ -88,15 +85,13 @@ fn fan_out_after_collecting_listener(
         1,
         "the first destination's listener must run once and collect"
     );
-    assert_ne!(
-        second.get_nanbox_f64().to_bits(),
-        second_before,
-        "the second destination must actually move"
+    assert!(
+        crate::gc::kept_in_place(second.get_nanbox_f64().to_bits(), second_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert_ne!(
-        source.get_nanbox_f64().to_bits(),
-        source_before,
-        "the source must actually move"
+    assert!(
+        crate::gc::kept_in_place(source.get_nanbox_f64().to_bits(), source_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let seen = SEEN.with(|seen| seen.borrow().clone());
     assert_eq!(

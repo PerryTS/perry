@@ -411,7 +411,8 @@ fn deliver_one_message(port_ptr: usize) -> bool {
     let Some(message) = port_transport::receive(lease) else {
         return false;
     };
-    unsafe { dispatch_port_message(&scope, &port, &message) };
+    // The dispatch is over: the event and its data are no longer needed.
+    let _ = unsafe { dispatch_port_message(&scope, &port, &message) };
     true
 }
 

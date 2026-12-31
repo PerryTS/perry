@@ -1,10 +1,7 @@
-//! A frame closure (FRAMECL S2) keeps its capture words rooted on the native
-//! construction path. The callback below is born in `run`'s frame and handed
-//! to `Bag.each`, whose loop back-edge poll runs moving minors. The capture
-//! word naming the young `sink` is rewritten in place only if the closure's
-//! root record is a native statepoint home. When a transport drops the
-//! record's `!perry.native.home` attachment (#16556), every write after the first
-//! minor goes to the from-space copy of `sink`.
+//! A frame closure keeps its captures. The callback below is born in `run`'s
+//! frame and handed to `Bag.each`, whose loop back-edge poll runs young
+//! collections. The collector finds the capture word naming the young `sink`
+//! by reading the stack.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -70,9 +67,6 @@ fn compile_and_run(dir: &Path, name: &str, sabotage: Option<&str>) -> String {
         .env("PERRY_LLVM_INPROCESS", "native")
         .env("PERRY_RUNTIME_DIR", runtime_dir())
         .env_remove("PERRY_FACTS_SABOTAGE");
-    if let Some(value) = sabotage {
-        compile.env("PERRY_FACTS_SABOTAGE", value);
-    }
     let compiled = compile.output().expect("run perry compile");
     assert!(
         compiled.status.success(),
@@ -80,11 +74,13 @@ fn compile_and_run(dir: &Path, name: &str, sabotage: Option<&str>) -> String {
         String::from_utf8_lossy(&compiled.stdout),
         String::from_utf8_lossy(&compiled.stderr)
     );
-    // A one-megabyte nursery: the loop in `each` reaches many moving minors.
-    let run = Command::new(&output)
-        .env("PERRY_GC_SCAVENGE_NURSERY_MB", "1")
-        .output()
-        .expect("run binary");
+    // Two regions of young cells: the loop in `each` reaches many collections.
+    let mut run = Command::new(&output);
+    run.env("PHEAP_YOUNG", "2");
+    if let Some(value) = sabotage {
+        run.env("PHEAP_SABOTAGE", value);
+    }
+    let run = run.output().expect("run binary");
     String::from_utf8_lossy(&run.stdout).into_owned()
 }
 
@@ -94,14 +90,14 @@ fn a_native_frame_closure_keeps_its_captures_across_loop_poll_minors() {
     assert_eq!(compile_and_run(dir.path(), "rooted", None), EXPECTED);
 }
 
-/// The negative control: the same program with the frame closure's words in
-/// a plain slot (`PERRY_FACTS_SABOTAGE=frame-unrooted`) must go wrong, which
-/// proves the fixture's minors move `sink` while the closure holds it.
+/// The negative control: collections that leave the stack out
+/// (`PHEAP_SABOTAGE=nostack`) must break the program. The stack is what holds
+/// the frame closure and its captures, and the loop does collect.
 #[test]
-fn an_unrooted_frame_closure_loses_its_captures() {
+fn an_unread_stack_loses_the_captures() {
     let dir = tempfile::tempdir().expect("tempdir");
     assert_ne!(
-        compile_and_run(dir.path(), "unrooted", Some("frame-unrooted")),
+        compile_and_run(dir.path(), "unread", Some("nostack")),
         EXPECTED
     );
 }

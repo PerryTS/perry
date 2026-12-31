@@ -161,12 +161,8 @@ fn main() -> Result<()> {
         ..WasiOptions::default()
     };
     if matches!(mode, "--moving" | "--inline-moving") {
-        for name in [
-            "PERRY_GC_FORCE_EVACUATE",
-            "PERRY_GC_VERIFY_EVACUATION",
-            "PERRY_GC_DIAG",
-        ] {
-            wasi.env.insert(name.into(), "1".into());
+        for (key, value) in [("PHEAP_STRESS", "everyalloc"), ("PHEAP_POISON", "1")] {
+            wasi.env.insert(key.into(), value.into());
         }
     }
     let options = Options {

@@ -147,13 +147,19 @@ fn check_owned_proxy() {
     assert_eq!(js_shadow_slot_get(0), proxy.to_bits());
     unsafe {
         let state = &mut *(cell as *mut crate::proxy::ProxyEntry);
-        assert_ne!(
-            (state.target.to_bits() & POINTER_MASK) as usize,
-            target as usize
+        assert!(
+            crate::gc::kept_in_place(
+                (state.target.to_bits() & POINTER_MASK) as usize,
+                target as usize
+            ),
+            "page heap: the child of the owner must be the same cell after the collection, and a collection must have reached it"
         );
-        assert_ne!(
-            (state.handler.to_bits() & POINTER_MASK) as usize,
-            handler as usize
+        assert!(
+            crate::gc::kept_in_place(
+                (state.handler.to_bits() & POINTER_MASK) as usize,
+                handler as usize
+            ),
+            "page heap: the child of the owner must be the same cell after the collection, and a collection must have reached it"
         );
         let weak = crate::weakref::js_weakref_new(state.target);
         js_shadow_slot_set(0, proxy.to_bits());

@@ -109,10 +109,6 @@ fn compile(dir: &Path, platform: Option<&str>) -> PathBuf {
     output
 }
 
-/// Frames are reused only where the in-process backend roots natively
-/// (`helpers::set_native_roots_for_target`): not on ARM64 Windows.
-const REUSES_FRAMES: bool = !cfg!(all(windows, target_arch = "aarch64"));
-
 // One test, both platforms in order: the second compile of the same source
 // must not be served the first one's cached objects.
 #[test]
@@ -123,12 +119,10 @@ fn bun_platform_reuses_frames_and_node_overflows() {
         compile_and_run(dir.path(), None),
         "RangeError\nRangeError\nRangeError\nRangeError\nRangeError\n"
     );
-    if REUSES_FRAMES {
-        assert_eq!(
-            compile_and_run(dir.path(), Some("bun")),
-            "true,true\n20000000\n1000000037\n2000007\n1000000\n"
-        );
-    }
+    assert_eq!(
+        compile_and_run(dir.path(), Some("bun")),
+        "true,true\n20000000\n1000000037\n2000007\n1000000\n"
+    );
 }
 
 // An endless cycle of tail calls reaches neither a loop back-edge nor the

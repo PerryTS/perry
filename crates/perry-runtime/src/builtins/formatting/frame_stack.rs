@@ -1,6 +1,6 @@
 //! Per-frame state that a JS throw must also end: it runs no `drop`.
 
-use crate::gc::RuntimeHandleScope;
+use crate::gc::StackRoots;
 
 /// Each entry with the handle stack's height when it began.
 pub(super) struct FrameStack<T>(Vec<(usize, T)>);
@@ -8,7 +8,7 @@ pub(super) struct FrameStack<T>(Vec<(usize, T)>);
 /// What the frame of an entry keeps until it leaves the entry.
 pub(super) struct Frame {
     pub(super) index: usize,
-    _root: RuntimeHandleScope,
+    _root: StackRoots,
 }
 
 impl<T> FrameStack<T> {
@@ -20,9 +20,9 @@ impl<T> FrameStack<T> {
     /// later handler scope above the entry's own.
     pub(super) fn begin(&mut self, entry: T, root: f64) -> Frame {
         let index = self.0.len();
-        self.0.push((crate::gc::runtime_handle_stack_len(), entry));
-        let scope = RuntimeHandleScope::new();
-        scope.root_nanbox_f64(root);
+        let scope = StackRoots::new();
+        self.0.push((scope.base(), entry));
+        scope.push_nanbox_u64(root.to_bits());
         Frame {
             index,
             _root: scope,

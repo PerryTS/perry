@@ -55,6 +55,23 @@
       "miniz_oxide::inflate::core::transfer",
       "rustc_demangle::demangle"
     ],
+    "gc_diagnostics": [
+      "<perry_runtime::gc::pheap_cycle::verify_malloc_marks_at_end::{closure#0} as core::ops::function::FnOnce<(usize,)>>::call_once::{shim:vtable#0}",
+      "<perry_runtime::gc::pheap_cycle::verify_marks_after_trace::{closure#0} as core::ops::function::FnOnce<(usize,)>>::call_once::{shim:vtable#0}",
+      "<perry_runtime::gc::verify::verify_image_cell_child_marks::{closure#0} as core::ops::function::FnOnce<(perry_runtime::gc::layout::child_slots::GcMutableSlot,)>>::call_once::{shim:vtable#0}",
+      "perry_runtime::gc::pheap_cycle::verify_children_marked",
+      "perry_runtime::gc::pheap_cycle::verify_listed_parents",
+      "perry_runtime::gc::pheap_cycle::verify_malloc_marks_at_end::{closure#0}",
+      "perry_runtime::gc::pheap_cycle::verify_marks_after_trace::{closure#0}",
+      "perry_runtime::gc::pheap_cycle::verify_remembered::{closure#0}",
+      "perry_runtime::gc::policy::old_reclaim::verify_quiet",
+      "perry_runtime::gc::telemetry::record_layout_child_slot_read_armed",
+      "perry_runtime::gc::verify::verify_image_cell_child_marks",
+      "perry_runtime::gc::verify::verify_image_cell_child_marks::{closure#0}",
+      "perry_runtime::gc::verify::verify_marked_heap_stats::{closure#1}",
+      "perry_runtime::gc::verify::verify_marked_object_child_marks_reclaimed_by::<&dyn core::ops::function::Fn<(usize,), Output = bool>>",
+      "perry_runtime::gc::verify::verify_marked_object_child_marks_reclaimed_by::<&dyn core::ops::function::Fn<(usize,), Output = bool>>::{closure#0}"
+    ],
     "regex_engine": [
       "perry_runtime::regex::perex_results::materialize::<perry_runtime::regex::perex_runtime::poll>::{closure#15}"
     ]

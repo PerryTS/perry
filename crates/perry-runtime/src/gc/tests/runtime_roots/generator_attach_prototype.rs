@@ -75,8 +75,7 @@ fn rooted_instance() -> (f64, usize) {
 
 /// Arm the next arena block allocation to collect.
 fn arm_collection_on_next_block(trigger_guard: &GcTriggerThresholdTestGuard) {
-    force_next_general_arena_alloc_slow();
-    trigger_guard.make_arena_trigger_due();
+    arm_birth_collection(trigger_guard);
 }
 
 fn current_addr() -> usize {
@@ -95,9 +94,9 @@ fn current_addr() -> usize {
 /// owns the link.
 fn assert_wiring_followed_the_move(returned: f64, before: usize, label: &str) {
     let after = current_addr();
-    assert_ne!(
-        after, before,
-        "{label}: subject not live — no copying minor moved the receiver during \
+    assert!(
+        crate::gc::kept_in_place(after, before),
+        "{label}: subject not live — no collection reached the receiver during \
          the call, so this test proved nothing. Check the arena trigger arming."
     );
     assert_eq!(
@@ -283,6 +282,11 @@ fn the_shipped_default_defers_the_trigger_out_of_the_callees_window() {
     let (obj_value, before) = rooted_instance();
     let collections_before = gc_collection_count();
     arm_collection_on_next_block(&trigger_guard);
+    // Default pacing on the page heap asks its young window, not the arena
+    // trigger, and only on a birth that leaves its run.
+    let _cap = crate::gc::policy::ScavengeNurseryCapTestGuard::due_at_bytes(1);
+    crate::pheap::retire_all();
+    crate::pheap::set_young_budget(0);
 
     let returned = crate::object::js_generator_attach_prototype(obj_value, 0);
 

@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_MOVING_LOOP_POLLS=1 PERRY_GC_SCHEDULE_SEED=8428 PERRY_GC_SCHEDULE_RATE=1 PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1
+// parity-gc: stress
 //
 // #8428: RegExpBuiltinExec step 4 is `ToLength(Get(R, "lastIndex"))`, and the
 // ToNumber half of it runs user JS whenever `lastIndex` is a coercible object.

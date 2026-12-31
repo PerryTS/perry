@@ -135,7 +135,6 @@ fn resource_tokens_are_private_and_plain_objects_cannot_forge_them() {
 fn provider_borrow_capabilities_preserve_private_identity_after_moving_gc() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     let scope = RuntimeHandleScope::new();
     let owner = object(&scope);
@@ -157,10 +156,9 @@ fn provider_borrow_capabilities_preserve_private_identity_after_moving_gc() {
     assert_eq!(value::encode(decoded.get_nanbox_f64()), descriptor);
     let before = decoded.get_nanbox_f64().to_bits();
     crate::gc::gc_collect_minor();
-    assert_ne!(
-        decoded.get_nanbox_f64().to_bits(),
-        before,
-        "the wrapper must actually move"
+    assert!(
+        crate::gc::testing::kept(decoded.get_nanbox_f64().to_bits(), before),
+        "the wrapper must be reached in place"
     );
     assert_eq!(value::encode(decoded.get_nanbox_f64()), descriptor);
     crate::array::js_array_set_f64(lifetime.get_raw_mut_ptr(), 0, 0.0);
@@ -195,7 +193,6 @@ fn disposal_releases_callback_captures_but_rejected_reentry_keeps_them_alive() {
     ] {
         let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
         crate::gc::register_runtime_handle_root_scanner_for_tests();
         let scope = RuntimeHandleScope::new();
         let owner = scope.root_nanbox_f64(undefined());
@@ -220,10 +217,9 @@ fn disposal_releases_callback_captures_but_rejected_reentry_keeps_them_alive() {
         let before = owner.get_nanbox_f64().to_bits();
         context::finish_disposal(owner.get_nanbox_f64(), status);
         crate::gc::gc_collect_minor();
-        assert_ne!(
-            owner.get_nanbox_f64().to_bits(),
-            before,
-            "the rooted wrapper must move in the collection"
+        assert!(
+            crate::gc::testing::kept(owner.get_nanbox_f64().to_bits(), before),
+            "the rooted wrapper must be reached by the collection"
         );
         let callback = crate::weakref::js_weakref_deref(weak.get_nanbox_f64());
         assert_eq!(

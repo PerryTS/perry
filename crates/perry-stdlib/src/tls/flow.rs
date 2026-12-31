@@ -865,6 +865,7 @@ pub(super) fn owes_callbacks(handle: i64) -> bool {
 /// after `end()` is the socket's.
 unsafe fn fail_writes(handle: i64, which: impl Fn(&Write) -> bool) {
     let scope = RuntimeHandleScope::new();
+    let mut held = perry_runtime::gc::RootedSlice::new();
     let failed = with_flow(handle, |flow| {
         let (failed, kept) = flow.writes.drain(..).partition::<Vec<_>, _>(&which);
         flow.writes = kept.into();
@@ -876,7 +877,7 @@ unsafe fn fail_writes(handle: i64, which: impl Fn(&Write) -> bool) {
                 } else {
                     DESTROYED
                 };
-                let callback = scope.root_nanbox_f64(boxed(w.callback));
+                let callback = scope.root_nanbox_f64(boxed(w.callback)).held(&mut held);
                 // What was not sent fails with the error of the socket.
                 let own = w
                     .refused

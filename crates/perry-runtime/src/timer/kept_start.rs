@@ -110,9 +110,8 @@ pub(super) fn refresh(timer: f64, id: i64) -> f64 {
     let ids =
         crate::async_hook_slots::init_scheduled_resource("Timeout", timer.get_nanbox_f64(), None);
     // Nothing but this scope holds the new state until the store has it.
-    if let Some(state) = crate::async_hook_slots::resource_state::get(ids.async_id) {
-        scope.root_raw_mut_ptr(state);
-    }
+    let _state = crate::async_hook_slots::resource_state::get(ids.async_id)
+        .map(|state| scope.root_raw_mut_ptr(state));
     let async_id = ids.async_id;
     let context = crate::async_context::capture_context();
     if !store::with_current(|timers| timers.set_resource(id, context, ids)) {

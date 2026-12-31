@@ -136,7 +136,7 @@ fn cloned_values(values: &[&RuntimeHandle<'_>]) -> Option<SerializedValue> {
 pub(super) fn project<'s>(
     thrown: &RuntimeHandle<'s>,
     scope: &'s RuntimeHandleScope,
-    seen: &mut Vec<RuntimeHandle<'s>>,
+    seen: &mut perry_runtime::gc::RootedSlice<'s>,
 ) -> Result<WorkerErrorMessage, ()> {
     match admitted_family(thrown) {
         Some(family) => project_error(thrown, family, scope, seen),
@@ -155,7 +155,7 @@ fn project_error<'s>(
     thrown: &RuntimeHandle<'s>,
     family: &'static [u8],
     scope: &'s RuntimeHandleScope,
-    seen: &mut Vec<RuntimeHandle<'s>>,
+    seen: &mut perry_runtime::gc::RootedSlice<'s>,
 ) -> Result<WorkerErrorMessage, ()> {
     if seen
         .iter()
@@ -176,7 +176,7 @@ fn project_error<'s>(
         });
     }
     seen.push(scope.root_nanbox_f64(thrown.get_nanbox_f64()));
-    let mut owners = Vec::new();
+    let mut owners = perry_runtime::gc::RootedSlice::new();
     let mut owner = scope.root_nanbox_f64(thrown.get_nanbox_f64());
     while owner.get_nanbox_u64() != JSValue::null().bits() && !is_undefined(owner.get_nanbox_f64())
     {
@@ -196,6 +196,7 @@ fn project_error<'s>(
     }
     // A later owner's property replaces the one it shadows; `None` marks the
     // cause.
+    let mut found_keep = perry_runtime::gc::RootedSlice::new();
     let mut found: Vec<(String, Flags, Option<RuntimeHandle<'s>>)> = Vec::new();
     let mut cause = None;
     let mut properties = Properties::default();
@@ -286,6 +287,9 @@ fn project_error<'s>(
             } else {
                 Some(value)
             };
+            if let Some(value) = &value {
+                found_keep.push(value.dup());
+            }
             match found.iter_mut().find(|(key, ..)| *key == name) {
                 Some(entry) => *entry = (name, flags, value),
                 None => found.push((name, flags, value)),

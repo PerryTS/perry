@@ -90,7 +90,7 @@ fn split_units_name_function_names_through_a_defined_image() {
 #[test]
 fn split_mach_o_units_with_function_names_assemble() {
     for target in &TARGETS[..2] {
-        let _native = crate::codegen::helpers::NativeRootsPin::native();
+        let _native = crate::codegen::helpers::NativeRootsPin::scan();
         let units = fixture(target).render_codegen_units(3);
         let object = crate::linker::compile_units_to_object(&units, Some(target))
             .unwrap_or_else(|error| panic!("{target}: {error:#}"));

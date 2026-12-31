@@ -1,5 +1,7 @@
 use super::*;
 
+// Real handle scopes exist only where the collector does not scan the stack.
+#[cfg(target_arch = "wasm32")]
 #[test]
 fn test_transient_runtime_handle_slots_mark_and_rewrite() {
     clear_marks();
@@ -10,20 +12,7 @@ fn test_transient_runtime_handle_slots_mark_and_rewrite() {
     let raw_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
     let raw_string_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_STRING);
     let heap_word_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let valid_ptrs = build_valid_pointer_set();
-
-    let old_nanbox_f64 = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
-    let old_nanbox_u64 = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
-    let old_raw = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
-    let old_raw_string = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_STRING);
-    let old_heap_word = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
-    unsafe {
-        set_forwarding_address(header_from_user_ptr(nanbox_f64_user), old_nanbox_f64);
-        set_forwarding_address(header_from_user_ptr(nanbox_u64_user), old_nanbox_u64);
-        set_forwarding_address(header_from_user_ptr(raw_user), old_raw);
-        set_forwarding_address(header_from_user_ptr(raw_string_user), old_raw_string);
-        set_forwarding_address(header_from_user_ptr(heap_word_user), old_heap_word);
-    }
+    let valid_ptrs = ValidPointerSet::new();
 
     let scope = RuntimeHandleScope::new();
     let nanbox_f64 = scope.root_nanbox_f64(f64::from_bits(ptr_bits(nanbox_f64_user as usize)));
@@ -57,25 +46,24 @@ fn test_transient_runtime_handle_slots_mark_and_rewrite() {
         );
     }
 
-    let mut rewriter = RuntimeRootVisitor::for_rewrite(&valid_ptrs);
-    scan_runtime_handle_roots_mut(&mut rewriter);
-
     assert_eq!(
         nanbox_f64.get_nanbox_f64().to_bits(),
-        ptr_bits(old_nanbox_f64 as usize)
+        ptr_bits(nanbox_f64_user as usize)
     );
     assert_eq!(
         nanbox_u64.get_nanbox_u64(),
-        string_bits(old_nanbox_u64 as usize)
+        string_bits(nanbox_u64_user as usize)
     );
-    assert_eq!(raw.get_raw_mut_ptr::<u8>(), old_raw);
+    assert_eq!(raw.get_raw_mut_ptr::<u8>(), raw_user);
     assert_eq!(
         raw_string.get_raw_const_ptr::<crate::StringHeader>() as *mut u8,
-        old_raw_string
+        raw_string_user
     );
-    heap_word.with_mut_ptr(|ptr: *mut u8| assert_eq!(ptr, old_heap_word));
+    heap_word.with_mut_ptr(|ptr: *mut u8| assert_eq!(ptr, heap_word_user));
 }
 
+// Real handle scopes exist only where the collector does not scan the stack.
+#[cfg(target_arch = "wasm32")]
 #[test]
 fn test_transient_runtime_handle_scope_drop_removes_roots() {
     clear_marks();
@@ -83,7 +71,7 @@ fn test_transient_runtime_handle_scope_drop_removes_roots() {
 
     let user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
     let header = unsafe { header_from_user_ptr(user) };
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
 
     {
         let scope = RuntimeHandleScope::new();
@@ -104,45 +92,9 @@ fn test_transient_runtime_handle_scope_drop_removes_roots() {
 }
 
 #[test]
-fn test_set_gc_field_rewrite_reindexes_elements() {
-    clear_marks();
-    clear_mark_seeds();
-
-    let nursery_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let nursery_bits = ptr_bits(nursery_user as usize);
-    let set = crate::set::js_set_alloc(4);
-    crate::set::js_set_add(set, f64::from_bits(nursery_bits));
-
-    let old_user = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
-    let old_bits = ptr_bits(old_user as usize);
-    unsafe {
-        set_forwarding_address(header_from_user_ptr(nursery_user), old_user);
-    }
-
-    let valid_ptrs = build_valid_pointer_set();
-    unsafe {
-        let store = crate::set::test_set_store_word(set);
-        rewrite_heap_object_fields::<{ cfg!(test) }>(
-            header_from_user_ptr(store as *const u8),
-            &valid_ptrs,
-        );
-    }
-
-    assert_eq!(crate::set::js_set_value_at(set, 0).to_bits(), old_bits);
-    assert_eq!(crate::set::js_set_has(set, f64::from_bits(old_bits)), 1);
-    assert_eq!(
-        crate::set::js_set_has(set, f64::from_bits(nursery_bits)),
-        0,
-        "set lookup index should be rebuilt after element rewrites"
-    );
-
-    clear_marks();
-    clear_mark_seeds();
-}
-
-#[test]
 fn test_transient_runtime_handle_string_concat_gc() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
+    let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
+    crate::gc::testing::poison();
     let _guard = CopyingNurseryTestGuard::new(0);
     let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_runtime_handle_root_scanner_for_tests();
@@ -152,7 +104,7 @@ fn test_transient_runtime_handle_string_concat_gc() {
     let left = crate::string::js_string_from_bytes(left_bytes.as_ptr(), left_bytes.len() as u32);
     let right = crate::string::js_string_from_bytes(right_bytes.as_ptr(), right_bytes.len() as u32);
 
-    trigger_guard.make_arena_trigger_due();
+    arm_birth_collection(&trigger_guard);
     let before = gc_collection_count();
     let result = crate::string::js_string_concat(left, right);
 
@@ -161,6 +113,14 @@ fn test_transient_runtime_handle_string_concat_gc() {
     drain_scheduled_minor_gc(before, "concat allocation");
     let result = result_root.get_raw_const_ptr::<crate::StringHeader>();
     unsafe {
+        assert!(
+            crate::gc::kept_in_place(left, left),
+            "the collection must have reached the left operand at its address"
+        );
+        assert!(
+            crate::gc::kept_in_place(right, right),
+            "the collection must have reached the right operand at its address"
+        );
         assert_eq!((*result).byte_len, 1_200_000);
         let data = (result as *const u8).add(std::mem::size_of::<crate::StringHeader>());
         assert_eq!(*data, b'a');
@@ -172,7 +132,8 @@ fn test_transient_runtime_handle_string_concat_gc() {
 
 #[test]
 fn test_dynamic_string_add_roots_left_string_across_rhs_coercion_gc() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
+    let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
+    crate::gc::testing::poison();
     let _guard = CopyingNurseryTestGuard::new(0);
     let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_runtime_handle_root_scanner_for_tests();
@@ -183,7 +144,7 @@ fn test_dynamic_string_add_roots_left_string_across_rhs_coercion_gc() {
     let left_root = left_scope.root_string_ptr(left);
 
     force_next_general_arena_alloc_slow();
-    trigger_guard.make_arena_trigger_due();
+    arm_birth_collection(&trigger_guard);
     let before = gc_collection_count();
     let result = unsafe {
         crate::value::js_dynamic_string_or_number_add(
@@ -201,6 +162,10 @@ fn test_dynamic_string_add_roots_left_string_across_rhs_coercion_gc() {
         );
     }
 
+    assert!(
+        crate::gc::kept_in_place(left_root.get_raw_const_ptr::<crate::StringHeader>(), left),
+        "the collection must have reached the left string at its address"
+    );
     let result_value = crate::value::JSValue::from_bits(result_root.get_nanbox_u64());
     assert!(result_value.is_string());
     unsafe {
@@ -210,7 +175,8 @@ fn test_dynamic_string_add_roots_left_string_across_rhs_coercion_gc() {
 
 #[test]
 fn test_dynamic_bigint_add_roots_both_bigint_across_gc() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
+    let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
+    crate::gc::testing::poison();
     // #2908: a BigInt operator now requires BOTH operands to be BigInt
     // (`1n + 1` throws TypeError instead of coercing). This test exercises
     // the same GC-rooting guarantee — the left BigInt must survive a minor
@@ -240,13 +206,20 @@ fn test_dynamic_bigint_add_roots_both_bigint_across_gc() {
         let right_value = crate::value::js_nanbox_bigint(right as i64);
 
         force_next_general_arena_alloc_slow();
-        trigger_guard.make_arena_trigger_due();
+        arm_birth_collection(&trigger_guard);
         let before = gc_collection_count();
         let result = unsafe { op(left_value, right_value) };
         let result_root = left_scope.root_nanbox_f64(result);
         drain_scheduled_minor_gc(before, &format!("{name} both BigInt across GC"));
 
         let rooted_left = left_root.get_raw_const_ptr::<crate::bigint::BigIntHeader>();
+        assert!(
+            crate::gc::kept_in_place(rooted_left, left),
+            "the collection must have reached the left operand at its address"
+        );
+        // The add reads both operands before its result is born, so the
+        // right one may be dead at that collection: the sum below, computed
+        // with freed cells poisoned, is what says it was not read too late.
         assert_eq!(crate::bigint::js_bigint_to_f64(rooted_left), 41.0);
 
         let result_value = crate::value::JSValue::from_bits(result_root.get_nanbox_u64());
@@ -260,7 +233,8 @@ fn test_dynamic_bigint_add_roots_both_bigint_across_gc() {
 
 #[test]
 fn test_bigint_method_add_roots_receiver_across_rhs_number_coercion_gc() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
+    let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
+    crate::gc::testing::poison();
     let _guard = CopyingNurseryTestGuard::new(0);
     let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_runtime_handle_root_scanner_for_tests();
@@ -274,7 +248,7 @@ fn test_bigint_method_add_roots_receiver_across_rhs_number_coercion_gc() {
     let args = [1.0_f64];
 
     force_next_general_arena_alloc_slow();
-    trigger_guard.make_arena_trigger_due();
+    arm_birth_collection(&trigger_guard);
     let before = gc_collection_count();
     let result = unsafe {
         crate::object::js_native_call_method(
@@ -289,6 +263,10 @@ fn test_bigint_method_add_roots_receiver_across_rhs_number_coercion_gc() {
     let result_root = receiver_scope.root_nanbox_f64(result);
     drain_scheduled_minor_gc(before, "BigInt method RHS number coercion");
     let rooted_receiver = receiver_root.get_raw_const_ptr::<crate::bigint::BigIntHeader>();
+    assert!(
+        crate::gc::kept_in_place(rooted_receiver, receiver),
+        "the collection must have reached the receiver at its address"
+    );
     assert_eq!(crate::bigint::js_bigint_to_f64(rooted_receiver), 41.0);
 
     let result_value = crate::value::JSValue::from_bits(result_root.get_nanbox_u64());
@@ -304,7 +282,8 @@ fn test_bigint_method_add_roots_receiver_across_rhs_number_coercion_gc() {
 
 #[test]
 fn test_string_method_split_roots_receiver_across_separator_materialization_gc() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
+    let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
+    crate::gc::testing::poison();
     let _guard = CopyingNurseryTestGuard::new(0);
     let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     activate_malloc_registry_for_tests();
@@ -319,7 +298,7 @@ fn test_string_method_split_roots_receiver_across_separator_materialization_gc()
     let args = [f64::from_bits(sep.bits())];
 
     force_next_general_arena_alloc_slow();
-    trigger_guard.make_arena_trigger_due();
+    arm_birth_collection(&trigger_guard);
     let before = gc_collection_count();
     let result = unsafe {
         crate::object::js_native_call_method(
@@ -335,6 +314,10 @@ fn test_string_method_split_roots_receiver_across_separator_materialization_gc()
     drain_scheduled_minor_gc(before, "split separator materialization");
     let rooted_receiver = receiver_root.get_raw_const_ptr::<crate::StringHeader>();
     unsafe {
+        assert!(
+            crate::gc::kept_in_place(rooted_receiver, receiver),
+            "the collection must have reached the receiver at its address"
+        );
         assert_string_bytes(rooted_receiver, b"a,b,c");
         let arr = (result_root.get_nanbox_u64() & POINTER_MASK) as *const crate::array::ArrayHeader;
         assert_eq!(crate::array::js_array_length(arr), 3);
@@ -354,7 +337,8 @@ fn test_string_method_split_roots_receiver_across_separator_materialization_gc()
 // strings: the result allocation is what the armed trigger fires on, with the
 // receiver only reachable through its handle.
 fn test_string_method_replace_roots_receiver_across_result_allocation_gc() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
+    let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
+    crate::gc::testing::poison();
     let _guard = CopyingNurseryTestGuard::new(0);
     let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     activate_malloc_registry_for_tests();
@@ -373,7 +357,7 @@ fn test_string_method_replace_roots_receiver_across_result_allocation_gc() {
     ];
 
     force_next_general_arena_alloc_slow();
-    trigger_guard.make_arena_trigger_due();
+    arm_birth_collection(&trigger_guard);
     let before = gc_collection_count();
     let result = unsafe {
         crate::object::js_native_call_method(
@@ -389,6 +373,10 @@ fn test_string_method_replace_roots_receiver_across_result_allocation_gc() {
     drain_scheduled_minor_gc(before, "replace result allocation");
     let rooted_receiver = receiver_root.get_raw_const_ptr::<crate::StringHeader>();
     unsafe {
+        assert!(
+            crate::gc::kept_in_place(rooted_receiver, receiver),
+            "the collection must have reached the receiver at its address"
+        );
         assert_string_bytes(rooted_receiver, b"aaaaaaaa-aaaaaaaa");
         let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         let (data, len) =
@@ -403,19 +391,21 @@ fn test_string_method_replace_roots_receiver_across_result_allocation_gc() {
 
 #[test]
 fn test_transient_runtime_handle_array_push_gc() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
+    let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
+    crate::gc::testing::poison();
     let _guard = CopyingNurseryTestGuard::new(0);
     let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_runtime_handle_root_scanner_for_tests();
 
-    // An old source: its growth target is born old through the collecting
-    // allocation, the GC point this test holds custody across. (A young
-    // source grows without collecting.)
-    let arr = unsafe { promote_young_large(crate::array::js_array_alloc_with_length(200_000)) };
+    // A full young source whose young growth target is refused: the push asks
+    // the trigger while it alone holds the source and the value. (The target
+    // of an old source is born old without collecting.)
+    let arr = crate::array::js_array_alloc_with_length(16);
+    assert_eq!(unsafe { ((*arr).length, (*arr).capacity) }, (16, 16));
     let value = crate::string::js_string_from_bytes(b"array-payload".as_ptr(), 13);
     let value_bits = string_bits(value as usize);
 
-    trigger_guard.make_arena_trigger_due();
+    arm_birth_collection(&trigger_guard);
     let before = gc_collection_count();
     let grown = crate::array::js_array_push_f64(arr, f64::from_bits(value_bits));
 
@@ -424,18 +414,23 @@ fn test_transient_runtime_handle_array_push_gc() {
     drain_scheduled_minor_gc(before, "array grow");
     let grown = grown_root.get_raw_const_ptr::<crate::array::ArrayHeader>();
     unsafe {
-        assert_eq!((*grown).length, 200_001);
+        assert_eq!((*grown).length, 17);
         let elements = crate::array::array_elements_ptr(grown) as *const u64;
-        let stored = *elements.add(200_000);
+        let stored = *elements.add(16);
         assert_eq!(stored & TAG_MASK, STRING_TAG);
         let stored_ptr = (stored & POINTER_MASK) as *const crate::StringHeader;
+        assert!(
+            crate::gc::kept_in_place(value, value),
+            "the collection must have reached the pushed string at its address"
+        );
         assert_string_bytes(stored_ptr, b"array-payload");
     }
 }
 
 #[test]
 fn test_transient_runtime_handle_object_set_gc() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
+    let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
+    crate::gc::testing::poison();
     let _guard = CopyingNurseryTestGuard::new(1);
     let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_runtime_handle_root_scanner_for_tests();
@@ -456,7 +451,7 @@ fn test_transient_runtime_handle_object_set_gc() {
     let value = crate::string::js_string_from_bytes(b"object-payload".as_ptr(), 14);
     force_next_general_arena_alloc_slow();
 
-    trigger_guard.make_arena_trigger_due();
+    arm_birth_collection(&trigger_guard);
     let before = gc_collection_count();
     crate::object::js_object_set_field_by_name(
         obj,
@@ -467,6 +462,18 @@ fn test_transient_runtime_handle_object_set_gc() {
     drain_scheduled_minor_gc(before, "property spill allocation");
     let obj_after = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::object::ObjectHeader;
     unsafe {
+        assert!(
+            crate::gc::kept_in_place(obj_after, obj),
+            "the collection must have reached the object at its address"
+        );
+        assert!(
+            crate::gc::kept_in_place(value, value),
+            "the collection must have reached the stored value at its address"
+        );
+        assert!(
+            crate::gc::kept_in_place(key, key),
+            "the collection must have reached the stored key at its address"
+        );
         assert!(!crate::object::object_keys(obj_after).arr().is_null());
         let keys = crate::object::object_keys(obj_after);
         let slot = crate::object::keys_find_property_slot_by_bytes(
@@ -581,9 +588,9 @@ fn test_transient_runtime_handle_object_overflow_set_gc() {
     hook.assert_fired();
 
     let value_after = (js_shadow_slot_get(1) & POINTER_MASK) as *const crate::StringHeader;
-    assert_ne!(
-        value_after as usize, value as usize,
-        "the copying minor did not relocate the value — the window under test never opened"
+    assert!(
+        crate::gc::kept_in_place(value_after as usize, value as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
 
     let stored = crate::object::overflow_get(obj_now() as usize, overflow_index)
@@ -679,9 +686,9 @@ fn test_spill_store_past_length_ignores_tail_garbage_11550() {
     let _ = crate::gc::gc_collect_minor();
 
     let value_after = (js_shadow_slot_get(1) & POINTER_MASK) as *const crate::StringHeader;
-    assert_ne!(
-        value_after as usize, value as usize,
-        "the copying minor did not relocate the value — the window under test never opened"
+    assert!(
+        crate::gc::kept_in_place(value_after as usize, value as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let stored = crate::object::overflow_get(obj_now() as usize, tail_index)
         .expect("the spill slot must still hold the stored value");
@@ -700,7 +707,8 @@ fn test_spill_store_past_length_ignores_tail_garbage_11550() {
 
 #[test]
 fn test_transient_runtime_handle_closure_captures_gc() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
+    let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
+    crate::gc::testing::poison();
     extern "C" fn captured_func(
         _closure: *const crate::closure::ClosureHeader,
         _this: crate::closure::JsThis,
@@ -717,7 +725,7 @@ fn test_transient_runtime_handle_closure_captures_gc() {
     let captures = [string_bits(captured as usize)];
 
     force_next_general_arena_alloc_slow();
-    trigger_guard.make_arena_trigger_due();
+    arm_birth_collection(&trigger_guard);
     let before = gc_collection_count();
     let info = crate::fn_info!(captured_func, 0);
     let closure =
@@ -734,6 +742,10 @@ fn test_transient_runtime_handle_closure_captures_gc() {
         let stored = *capture_slot;
         assert_eq!(stored & TAG_MASK, STRING_TAG);
         let stored_ptr = (stored & POINTER_MASK) as *const crate::StringHeader;
+        assert!(
+            crate::gc::kept_in_place(stored_ptr, captured),
+            "the collection must have reached the captured string at its address"
+        );
         assert_string_bytes(stored_ptr, b"closure-payload");
     }
 

@@ -50,15 +50,12 @@ pub(crate) fn gc_shape_prototype_edge_slot(
     record?.prototype_slot(full_trace)
 }
 
-/// The object's inline field-slot range, given the receiver's shape record
-/// resolved once by the collector.
-pub(crate) unsafe fn gc_field_slot_range(
-    obj: *mut ObjectHeader,
+/// The number of inline field slots of the object, given its shape record.
+#[inline(always)]
+pub(crate) unsafe fn gc_field_slot_count(
+    obj: *const ObjectHeader,
     record: Option<shapes::ShapeRecordRef>,
-) -> Option<crate::gc::HeapSlotRange> {
-    if obj.is_null() {
-        return None;
-    }
+) -> Option<usize> {
     // #8113: the descriptor is now the SOLE record of the live inline-slot
     // bound — there is no header word left to fall back to. An unstamped
     // receiver therefore traces zero payload slots, which is the fail-closed
@@ -94,6 +91,19 @@ pub(crate) unsafe fn gc_field_slot_range(
         field_count <= super::object_physical_capacity(obj) as usize,
         "the slot count matches the object's size"
     );
+    Some(field_count)
+}
+
+/// The object's inline field-slot range, given the receiver's shape record
+/// resolved once by the collector.
+pub(crate) unsafe fn gc_field_slot_range(
+    obj: *mut ObjectHeader,
+    record: Option<shapes::ShapeRecordRef>,
+) -> Option<crate::gc::HeapSlotRange> {
+    if obj.is_null() {
+        return None;
+    }
+    let field_count = gc_field_slot_count(obj, record)?;
     #[cfg(any(debug_assertions, feature = "field-rep-assert", perry_gc_instruments))]
     if super::field_rep_store::field_rep_verify_enabled() {
         super::field_rep_store::assert_field_rep_lanes(obj, record, field_count);

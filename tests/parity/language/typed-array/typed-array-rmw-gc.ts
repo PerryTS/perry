@@ -2,7 +2,7 @@
 // workload deliberately small: scheduling a collection at every opportunity
 // over the ticket's 2,000,000-update performance ratchet would turn a focused
 // correctness arm into a minutes-long parity test.
-// parity-env: PERRY_GC_MOVING_LOOP_POLLS=1 PERRY_GC_SCHEDULE_SEED=8692 PERRY_GC_SCHEDULE_RATE=1 PERRY_GC_SCHEDULE_ALLOC_KB=0 PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1 PERRY_GC_PROTECT_FROMSPACE=1
+// parity-gc: stress
 
 const values = new Uint32Array(32);
 

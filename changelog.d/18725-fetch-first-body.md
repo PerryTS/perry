@@ -1,0 +1,1 @@
+A stream or async iterable given as the body of the first `Request` or `Response` of a thread, and the reason of an abort of its first `fetch`, are now visible to the garbage collector from the moment the runtime holds them.

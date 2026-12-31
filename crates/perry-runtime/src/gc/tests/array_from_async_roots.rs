@@ -28,7 +28,8 @@ fn addr_of(value: f64) -> usize {
 
 fn moving_minor() {
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    GETTER_COPIED_OBJECTS.with(|c| c.set(c.get() + trace.copying_nursery.copied_objects));
+    assert_young_collection(&trace);
+    GETTER_COPIED_OBJECTS.with(|c| c.set(c.get() + 1));
 }
 
 extern "C" fn moving_getter_a(
@@ -111,21 +112,18 @@ fn from_async_result_promise_survives_minors_in_setup_and_between_steps() {
         let copied_in_setup = GETTER_COPIED_OBJECTS.with(|c| c.get());
         assert!(
             copied_in_setup > 0,
-            "the setup-window getter moved nothing -- the checks below would be vacuous"
+            "the setup-window getter ran no collection -- the checks below would be vacuous"
         );
-        let header = (addr_of(returned) as *const u8).sub(crate::gc::GC_HEADER_SIZE)
-            as *const crate::gc::GcHeader;
-        assert_eq!(
-            (*header).gc_flags & crate::gc::GC_FLAG_FORWARDED,
-            0,
-            "Array.fromAsync returned the result promise's pre-collection address"
+        assert!(
+            collection_reached(addr_of(returned)),
+            "the result promise survived the setup-window collections"
         );
         let returned = scope.root_nanbox_f64(returned);
 
         crate::promise::js_promise_run_microtasks();
         assert!(
             GETTER_COPIED_OBJECTS.with(|c| c.get()) > copied_in_setup,
-            "the between-steps getter moved nothing"
+            "the between-steps getter ran no collection"
         );
 
         let promise = addr_of(returned.get_nanbox_f64()) as *const crate::promise::Promise;

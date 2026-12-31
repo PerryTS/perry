@@ -21,7 +21,7 @@ Each script describes its options in its first lines or with `--help`.
 | `check/` | Lint gates that read the source; `baselines/` has what they compare with | `run_lint_gates.sh --list`, `npm run check` |
 | `ci/` | What a CI run does and whether its gates still run | `ci_plan.py --table`, `test_owners.py` |
 | `test/` | Suites that run a built Perry | table below |
-| `gc/` | Checks of the moving collector | `gc_repsel_matrix.sh`, `gc_schedule_fuzz.sh`, `gc_root_dominance_corpus.sh` |
+| `gc/` | Checks of the garbage collector | `gc_repsel_matrix.py`, `gc_schedule_fuzz.sh`, `gc_root_dominance_check.py` |
 | `gc_call_effects/` | The sidecars Perry needs beside its archives | `sidecars.sh target/<profile>` |
 | `wasi/` | WASI toolchain, runtime, checks and packages | `wasi_toolchain.sh`, `wasi_build_runtime.py`, `wasi_run.py` |
 | `bench/` | Speed, memory and size comparisons | `measure_linux_rss_ab.py`, `web_runtime_size.py` |

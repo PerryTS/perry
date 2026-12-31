@@ -37,10 +37,10 @@ fn expected_wtf8(units: &[u16]) -> (Vec<u8>, u32) {
 
 #[test]
 fn perex_capture_strings_preserve_every_half_pair_and_lone_surrogate() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     let scope = RuntimeHandleScope::new();
     let units = [0x61, 0xd83d, 0xde00, 0xd800, 0x62, 0xdc00, 0, 0xe9];
@@ -135,7 +135,6 @@ fn perex_capture_output_itself_moves_during_bounded_construction() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     let scope = RuntimeHandleScope::new();
     let source = format!("PRE{}POST", "é".repeat(37));
@@ -152,7 +151,8 @@ fn perex_capture_output_itself_moves_during_bounded_construction() {
         &mut || {
             if let Some(current) = live_output(74) {
                 if let Some(original) = first {
-                    observed_move |= original != current;
+                    assert_eq!(original, current, "the partial output keeps its cell");
+                    observed_move |= collection_reached(current);
                 } else {
                     first = Some(current);
                 }
@@ -167,7 +167,7 @@ fn perex_capture_output_itself_moves_during_bounded_construction() {
     .unwrap();
     let result = scope.root_string_ptr(result);
     assert!(first.is_some() && observed_move);
-    assert_ne!(
+    assert_eq!(
         handle_address::<crate::StringHeader>(&result),
         first.unwrap()
     );
@@ -181,7 +181,6 @@ fn perex_capture_cancellation_and_limits_release_partial_output_roots() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     let scope = RuntimeHandleScope::new();
     let source = format!("{}x", "é".repeat(37));

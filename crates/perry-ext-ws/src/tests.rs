@@ -6,8 +6,7 @@ use std::sync::{Mutex, MutexGuard};
 static GC_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 struct GcTestGuard {
-    scope: perry_runtime::gc::RuntimeHandleScope,
-    previous_force_evacuation: i32,
+    _scope: perry_runtime::gc::RuntimeHandleScope,
     _lock: MutexGuard<'static, ()>,
 }
 
@@ -16,11 +15,10 @@ impl GcTestGuard {
         let lock = GC_TEST_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let previous_force_evacuation = perry_runtime::gc::js_gc_force_evacuation_test_override(1);
+        perry_runtime::gc::testing::poison();
         perry_runtime::gc::js_gc_write_barriers_emitted(1);
         Self {
-            scope: perry_runtime::gc::RuntimeHandleScope::new(),
-            previous_force_evacuation,
+            _scope: perry_runtime::gc::RuntimeHandleScope::new(),
             _lock: lock,
         }
     }
@@ -29,7 +27,6 @@ impl GcTestGuard {
 impl Drop for GcTestGuard {
     fn drop(&mut self) {
         perry_runtime::gc::js_gc_write_barriers_emitted(0);
-        perry_runtime::gc::js_gc_force_evacuation_test_override(self.previous_force_evacuation);
     }
 }
 
@@ -37,9 +34,8 @@ fn young_gc_root() -> i64 {
     perry_runtime::arena::arena_alloc_gc(32, 8, perry_runtime::gc::GC_TYPE_STRING) as i64
 }
 
-fn assert_rewritten(before: i64, after: i64) {
-    assert_ne!(after, before);
-    assert!(perry_runtime::arena::pointer_in_nursery(after as usize));
+fn assert_kept(before: i64, after: i64) {
+    assert!(perry_runtime::gc::testing::kept(after, before));
 }
 
 static FIRST_MESSAGE_BITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -52,7 +48,7 @@ unsafe extern "C" fn collect_from_message_listener(
     message: f64,
 ) -> f64 {
     FIRST_MESSAGE_BITS.store(message.to_bits(), Ordering::SeqCst);
-    let _ = perry_runtime::gc::gc_collect_minor();
+    let _ = perry_runtime::gc::testing::rooted_only(perry_runtime::gc::gc_collect_minor);
     f64::from_bits(JsValue::UNDEFINED.bits())
 }
 
@@ -69,32 +65,35 @@ unsafe extern "C" fn observe_message_after_collection(
 #[test]
 fn pending_message_reloads_relocated_listener_and_payload() {
     perry_runtime::gc::gc_init();
-    let guard = GcTestGuard::new();
+    let _guard = GcTestGuard::new();
     perry_ffi::gc_register_mutable_root_scanner_named("perry-ext-ws", scan_ws_roots);
 
-    let first = guard
-        .scope
-        .root_raw_mut_ptr(perry_runtime::closure::js_closure_alloc(
-            perry_runtime::fn_info!(collect_from_message_listener, 1),
-            0,
-        ));
-    let second = guard
-        .scope
-        .root_raw_mut_ptr(perry_runtime::closure::js_closure_alloc(
-            perry_runtime::fn_info!(observe_message_after_collection, 1),
-            0,
-        ));
-    let first_before = first.get_raw_mut_ptr::<perry_ffi::RawClosureHeader>() as i64;
-    let second_before = second.get_raw_mut_ptr::<perry_ffi::RawClosureHeader>() as i64;
+    // The listener table is their only root: the first is in it before the
+    // second is born, and the birth runs without the table's lock.
+    let first = perry_runtime::closure::js_closure_alloc(
+        perry_runtime::fn_info!(collect_from_message_listener, 1),
+        0,
+    ) as i64;
     let client_id = usize::MAX - 10_027;
     WS_CLIENT_LISTENERS.lock().unwrap().insert(
         client_id,
         WsClientListeners {
             agent: perry_ffi::agent_post::current_agent(),
-            listeners: HashMap::from([("message".to_string(), vec![first_before, second_before])]),
+            listeners: HashMap::from([("message".to_string(), vec![first])]),
             target: None,
         },
     );
+    let second_before = perry_runtime::closure::js_closure_alloc(
+        perry_runtime::fn_info!(observe_message_after_collection, 1),
+        0,
+    ) as i64;
+    WS_CLIENT_LISTENERS
+        .lock()
+        .unwrap()
+        .get_mut(&client_id)
+        .and_then(|client| client.listeners.get_mut("message"))
+        .expect("the listener table holds the first listener")
+        .push(second_before);
     FIRST_MESSAGE_BITS.store(0, Ordering::SeqCst);
     SECOND_MESSAGE_BITS.store(0, Ordering::SeqCst);
     SECOND_MESSAGE_CALLBACK.store(0, Ordering::SeqCst);
@@ -110,11 +109,11 @@ fn pending_message_reloads_relocated_listener_and_payload() {
         .remove(&client_id)
         .expect("test listeners should remain registered");
     let second_after = listeners.listeners["message"][1];
-    assert_rewritten(second_before, second_after);
+    assert_kept(second_before, second_after);
     assert_eq!(
         SECOND_MESSAGE_CALLBACK.load(Ordering::SeqCst),
         second_after as u64,
-        "the second dispatch must load the relocated callback address"
+        "the second dispatch must load the registered callback address"
     );
 
     let message_before = FIRST_MESSAGE_BITS.load(Ordering::SeqCst);
@@ -127,24 +126,24 @@ fn pending_message_reloads_relocated_listener_and_payload() {
         message_after, 0,
         "the second listener must receive a payload"
     );
-    assert_ne!(message_before, message_after, "the payload must relocate");
+    assert!(
+        perry_runtime::gc::testing::kept(message_after, message_before),
+        "the first listener's collection must reach the payload"
+    );
     let message_ptr = (message_after & POINTER_MASK) as usize;
-    assert!(perry_runtime::arena::pointer_in_nursery(message_ptr));
     let text = unsafe { read_str(message_ptr as *const StringHeader) };
     assert_eq!(text.as_deref(), Some("subscription survives collection"));
 }
 
 #[test]
 fn gc_mutable_scanner_rewrites_client_and_server_listener_roots() {
-    // Register the runtime handle stack as well as the extension scanner.
-    // Both must observe the relocation of the same attached server.
+    // The extension scanner is the only root of every value below.
     perry_runtime::gc::initialize_runtime_fixture();
     let _guard = GcTestGuard::new();
     perry_ffi::gc_register_mutable_root_scanner_named("perry-ext-ws", scan_ws_roots);
 
     let client_id = usize::MAX - 9_001;
-    let client_callback = _guard.scope.root_raw_mut_ptr(young_gc_root() as *mut u64);
-    let client_callback_before = client_callback.get_raw_mut_ptr::<u64>() as i64;
+    let client_callback_before = young_gc_root();
     WS_CLIENT_LISTENERS.lock().unwrap().insert(
         client_id,
         WsClientListeners {
@@ -154,13 +153,9 @@ fn gc_mutable_scanner_rewrites_client_and_server_listener_roots() {
         },
     );
 
-    let server_callback = _guard.scope.root_raw_mut_ptr(young_gc_root() as *mut u64);
-    let server_callback_before = server_callback.get_raw_mut_ptr::<u64>() as i64;
-    let host = _guard
-        .scope
-        .root_nanbox_u64(perry_ffi::alloc_object().bits());
+    let server_callback_before = young_gc_root();
     let clients_before = alloc_set(4).bits();
-    let attached_before = host.get_nanbox_u64();
+    let attached_before = perry_ffi::alloc_object().bits();
     let server_handle = register_handle(WsServerHandle {
         owner_agent: perry_ffi::agent_post::current_agent(),
         counted: false,
@@ -175,20 +170,25 @@ fn gc_mutable_scanner_rewrites_client_and_server_listener_roots() {
         listener_id: None,
     });
 
-    let _ = perry_runtime::gc::gc_collect_minor();
+    let _ = perry_runtime::gc::testing::rooted_only(perry_runtime::gc::gc_collect_minor);
 
     {
         let clients = WS_CLIENT_LISTENERS.lock().unwrap();
-        assert_rewritten(
+        assert_kept(
             client_callback_before,
             clients[&client_id].listeners["message"][0],
         );
         let server =
             get_handle::<WsServerHandle>(server_handle).expect("server handle should remain live");
-        assert_rewritten(server_callback_before, server.listeners["connection"][0]);
-        assert_eq!(server.attached_server, Some(host.get_nanbox_u64()));
-        assert_ne!(host.get_nanbox_u64(), attached_before);
-        assert_ne!(server.clients_bits, clients_before);
+        assert_kept(server_callback_before, server.listeners["connection"][0]);
+        assert!(perry_runtime::gc::testing::kept(
+            server.attached_server.unwrap(),
+            attached_before
+        ));
+        assert!(perry_runtime::gc::testing::kept(
+            server.clients_bits,
+            clients_before
+        ));
         let clients =
             JsValue::from_bits(server.clients_bits).as_pointer::<perry_runtime::set::SetHeader>();
         assert_eq!(perry_runtime::set::js_set_size(clients), 0);
@@ -807,19 +807,17 @@ fn another_agents_ws_state_does_not_keep_this_agents_loop_alive() {
 #[test]
 fn a_collection_visits_only_the_current_agents_ws_roots() {
     std::thread::spawn(|| {
-        let guard = GcTestGuard::new();
+        let _guard = GcTestGuard::new();
         perry_ffi::gc_register_mutable_root_scanner_named("perry-ext-ws", scan_ws_roots);
         let a = perry_runtime::agent::enter_worker_agent();
         let b = perry_runtime::agent::enter_worker_agent();
 
         // One client listener table and one server per agent, each pointing
-        // at a young closure-like root the collection will move.
+        // at a young cell that nothing else names.
         let seed = |agent: u64, client: usize| {
             perry_runtime::agent::enter_agent_for_test(agent);
-            let for_client = guard.scope.root_raw_mut_ptr(young_gc_root() as *mut u64);
-            let for_server = guard.scope.root_raw_mut_ptr(young_gc_root() as *mut u64);
-            let client_cb = for_client.get_raw_mut_ptr::<u64>() as i64;
-            let server_cb = for_server.get_raw_mut_ptr::<u64>() as i64;
+            let client_cb = young_gc_root();
+            let server_cb = young_gc_root();
             let mut listeners = WsClientListeners::new();
             listeners
                 .listeners
@@ -848,23 +846,21 @@ fn a_collection_visits_only_the_current_agents_ws_roots() {
 
         // Collect as agent A.
         perry_runtime::agent::enter_agent_for_test(a);
-        let _ = perry_runtime::gc::gc_collect_minor();
+        let _ = perry_runtime::gc::testing::rooted_only(perry_runtime::gc::gc_collect_minor);
 
         let listener_of =
             |client: usize| WS_CLIENT_LISTENERS.lock().unwrap()[&client].listeners["message"][0];
         let server_listener_of =
             |server| get_handle::<WsServerHandle>(server).unwrap().listeners["connection"][0];
-        assert_rewritten(a_client_before, listener_of(usize::MAX - 20_001));
-        assert_rewritten(a_server_before, server_listener_of(a_server));
-        assert_eq!(
-            listener_of(usize::MAX - 20_002),
-            b_client_before,
-            "A's collection rewrote B's client listener slot"
+        assert_kept(a_client_before, listener_of(usize::MAX - 20_001));
+        assert_kept(a_server_before, server_listener_of(a_server));
+        assert!(
+            !perry_runtime::gc::testing::kept(listener_of(usize::MAX - 20_002), b_client_before),
+            "A's collection visited B's client listener slot"
         );
-        assert_eq!(
-            server_listener_of(b_server),
-            b_server_before,
-            "A's collection rewrote B's server listener slot"
+        assert!(
+            !perry_runtime::gc::testing::kept(server_listener_of(b_server), b_server_before),
+            "A's collection visited B's server listener slot"
         );
 
         WS_CLIENT_LISTENERS

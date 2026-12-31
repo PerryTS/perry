@@ -374,6 +374,11 @@ pub struct HashPayload {
     finalized: bool,
     stream_out: Vec<u8>,
 }
+/// Digest state and buffers of its own.
+impl perry_runtime::native_payload::Payload for HashPayload {
+    const RELEASE: perry_runtime::native_payload::ReleaseKind =
+        perry_runtime::native_payload::ReleaseKind::Leaf;
+}
 
 impl HashPayload {
     fn new(state: HashState, output_len: Option<usize>) -> Self {
@@ -406,6 +411,11 @@ pub struct HmacPayload {
     finalized: bool,
     stream_out: Vec<u8>,
 }
+/// Digest state and buffers of its own.
+impl perry_runtime::native_payload::Payload for HmacPayload {
+    const RELEASE: perry_runtime::native_payload::ReleaseKind =
+        perry_runtime::native_payload::ReleaseKind::Leaf;
+}
 
 /// `crypto.Hash` / `crypto.Hmac` are node's deprecate() wrappers; the real
 /// constructors are the internal `Hash` / `Hmac` (`#Hash` / `#Hmac`), whose
@@ -434,6 +444,11 @@ pub(super) static HMAC_FAMILY: NativePayloadFamily = NativePayloadFamily {
 pub struct MacPayload {
     context: Option<super::mac::MacContext>,
     stream_out: Vec<u8>,
+}
+/// Digest state and buffers of its own.
+impl perry_runtime::native_payload::Payload for MacPayload {
+    const RELEASE: perry_runtime::native_payload::ReleaseKind =
+        perry_runtime::native_payload::ReleaseKind::Leaf;
 }
 
 /// node does not export `Mac`; instances are born on the internal `#Mac`

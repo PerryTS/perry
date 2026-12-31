@@ -886,13 +886,12 @@ unsafe extern "C" fn call_wasm_import(
         }
         return 1;
     }
-    // An i64 becomes a BigInt, whose allocation can move the values before it.
-    let args: Vec<_> = kinds
+    // An i64 becomes a BigInt, whose allocation can collect.
+    let args: crate::gc::HeldValues = kinds
         .iter()
         .zip(bits.iter())
-        .map(|(kind, bits)| scope.root_nanbox_f64(decode_wasm_value(*kind, *bits)))
+        .map(|(kind, bits)| decode_wasm_value(*kind, *bits))
         .collect();
-    let args: Vec<f64> = args.iter().map(|arg| arg.get_nanbox_f64()).collect();
     let result_kinds = if result_count == 0 {
         &[]
     } else {

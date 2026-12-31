@@ -292,6 +292,7 @@ mod tests {
 
     #[test]
     fn transfer_receiver_uses_original_pointer_after_sender_gc() {
+        crate::pheap::scan::test_force_scan();
         let Some(_isolated) = crate::test_support::isolated_process_guard() else {
             return;
         };
@@ -319,6 +320,7 @@ mod tests {
                 "message must own just the original store"
             );
             std::thread::spawn(move || {
+                crate::pheap::scan::test_force_scan();
                 crate::gc::register_runtime_handle_root_scanner_for_tests();
                 let scope = RuntimeHandleScope::new();
                 let bits = deserialize_nanbox_on_current_thread(&message);

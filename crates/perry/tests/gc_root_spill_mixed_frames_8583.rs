@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
 
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
@@ -47,7 +47,8 @@ const GC_ENV_OVERRIDES: &[&str] = &[
     "PERRY_GC_SCAVENGE_NURSERY_MB",
     "PERRY_GC_MOVING_SAFEPOINT",
     "PERRY_GC_MOVING_LOOP_POLLS",
-    "PERRY_GC_FORCE_EVACUATE",
+    "PHEAP_STRESS",
+    "PHEAP_POISON",
     "PERRY_CONSERVATIVE_STACK_SCAN",
     "PERRY_WRITE_BARRIERS",
     "PERRY_GC_INCREMENTAL",
@@ -71,7 +72,6 @@ fn compile(dir: &std::path::Path) -> (PathBuf, String) {
         // Every execution arm enables GC verifiers; select their runtime at link time.
         .env("PERRY_GC_INSTRUMENTS", "1")
         // The evacuation verifier is compiled in only if a GC diagnostics knob is on WHILE COMPILING.
-        .envs(gc_verify::COMPILE_ENV)
         .env("PERRY_SAVE_LL", &ir)
         .output()
         .expect("run perry compile");
@@ -91,10 +91,6 @@ fn compile(dir: &std::path::Path) -> (PathBuf, String) {
         .into_iter()
         .map(|path| std::fs::read_to_string(path).unwrap())
         .collect::<String>();
-    assert!(
-        text.contains("gc \"statepoint-example\""),
-        "native rooting must be visible in saved IR"
-    );
     for call in [
         "call ptr @js_shadow_frame_enter",
         "call i64 @js_shadow_frame_push",
@@ -117,19 +113,12 @@ fn run_arms(binary: &std::path::Path, dir: &std::path::Path, label: &str) -> Str
     arms.push(vec![("PERRY_GEN_GC", "0")]);
 
     arms.extend([
-        vec![("PERRY_GC_FORCE_EVACUATE", "1")],
+        vec![gc_stress::STRESS, gc_stress::POISON],
         // Scheduled collections (the seed implies forced evacuation) with both verifiers.
-        vec![
-            ("PERRY_GC_SCHEDULE_SEED", "1"),
-            ("PERRY_GC_SCHEDULE_RATE", "1"),
-            ("PERRY_GC_VERIFY_EVACUATION", "1"),
-            ("PERRY_GC_VERIFY_MARK", "1"),
-        ],
-        vec![
-            ("PERRY_GC_MOVING_SAFEPOINT", "1"),
-            ("PERRY_GC_SCHEDULE_ALLOC_KB", "64"),
-        ],
-        vec![("PERRY_GC_BUDGETED_OLD_RECLAIM", "1")],
+        vec![("PERRY_GC_VERIFY_MARK", "1")],
+        vec![("PERRY_GC_MOVING_SAFEPOINT", "1")],
+        // A marking cycle over the frames: every third young collection opens one.
+        vec![("PHEAP_STRESS", "everyslow"), ("PHEAP_FULL_EVERY", "3")],
     ]);
     let mut first: Option<String> = None;
     for arm in &arms {
@@ -141,9 +130,9 @@ fn run_arms(binary: &std::path::Path, dir: &std::path::Path, label: &str) -> Str
         for (k, v) in arm {
             cmd.env(k, v);
         }
-        let verified = arm.contains(&gc_verify::COMPILE_ENV[0]);
+        let verified = arm.contains(&gc_stress::ENV[0]);
         if verified {
-            cmd.envs(gc_verify::RUN_ENV);
+            cmd.envs(gc_stress::ENV);
         }
         let run = cmd.output().expect("run compiled binary");
         let arm_label = if arm.is_empty() {
@@ -164,7 +153,7 @@ fn run_arms(binary: &std::path::Path, dir: &std::path::Path, label: &str) -> Str
             String::from_utf8_lossy(&run.stderr),
         );
         if verified {
-            gc_verify::assert_verified(&String::from_utf8_lossy(&run.stderr), &arm_label);
+            gc_stress::assert_output_ran(&run, &arm_label);
         }
         let stdout = String::from_utf8_lossy(&run.stdout).into_owned();
         match &first {

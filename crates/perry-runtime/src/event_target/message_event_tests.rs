@@ -2,7 +2,7 @@ use super::*;
 
 fn construct(args: &[f64]) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let args: Vec<_> = args.iter().map(|&v| scope.root_nanbox_f64(v)).collect();
+    let args: crate::gc::RootedSlice<'_> = args.iter().map(|&v| scope.root_nanbox_f64(v)).collect();
     crate::event_target_hook_slots::install();
     crate::object::js_get_global_this();
     let args: Vec<_> = args.iter().map(|v| v.get_nanbox_f64()).collect();
@@ -129,6 +129,7 @@ fn node_delivery_defaults_data_without_changing_lossless_factories() {
     let scope = crate::gc::RuntimeHandleScope::new();
     let object = scope.root_nanbox_f64(boxed_ptr(js_object_alloc(0, 0)));
     let ports = scope.root_nanbox_f64(boxed_ptr(js_array_alloc(0)));
+    let mut keep = crate::gc::RootedSlice::new();
     let values: Vec<_> = [
         (undefined_value(), null_value()),
         (null_value(), null_value()),
@@ -138,7 +139,12 @@ fn node_delivery_defaults_data_without_changing_lossless_factories() {
         (object.get_nanbox_f64(), object.get_nanbox_f64()),
     ]
     .into_iter()
-    .map(|(data, expected)| (scope.root_nanbox_f64(data), scope.root_nanbox_f64(expected)))
+    .map(|(data, expected)| {
+        (
+            scope.root_nanbox_f64(data).held(&mut keep),
+            scope.root_nanbox_f64(expected).held(&mut keep),
+        )
+    })
     .collect();
     for (data, expected) in values {
         for supplied_ports in [false, true] {

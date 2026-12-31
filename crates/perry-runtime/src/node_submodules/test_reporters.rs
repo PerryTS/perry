@@ -10,7 +10,7 @@ fn reporter_with_kind(kind: i32, source: f64) -> f64 {
     if JSValue::from_bits(source.to_bits()).is_undefined() {
         return reporter_transform(kind);
     }
-    let events = collect_event_values(source);
+    let events: crate::gc::HeldValues = collect_event_values(source).into_iter().collect();
     let output = format_reporter_events(kind, &events);
     readable_from_text(output)
 }

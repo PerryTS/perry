@@ -593,7 +593,7 @@ pub extern "C" fn js_typed_array_set_from(
     // The conversions below run user code that can collect: the source can move,
     // and the receiver (which does not) can lose its last reference.
     let scope = crate::gc::RuntimeHandleScope::new();
-    scope.root_raw_mut_ptr(ta);
+    let _kept = scope.root_raw_mut_ptr(ta);
     let source_root = scope.root_nanbox_f64(source_value);
     // targetOffset = ToIntegerOrInfinity(offset): ToNumber (valueOf-aware),
     // NaN → 0, ±Infinity preserved so a negative/out-of-range infinite offset
@@ -697,8 +697,9 @@ pub extern "C" fn js_typed_array_copy_within(
     // Each conversion can run a `valueOf` that collects: the operands are read
     // from their roots, and the receiver (which does not move) stays alive.
     let scope = crate::gc::RuntimeHandleScope::new();
-    scope.root_raw_mut_ptr(ta);
-    let args = scope.root_args(&[target_value, start_value, end_value]);
+    let _kept = scope.root_raw_mut_ptr(ta);
+    let args_buf = [target_value, start_value, end_value];
+    let args = scope.root_args(&args_buf);
     unsafe {
         let len = crate::buffer::store::validated_length(ta as usize) as i64;
         let rel = |v: f64| -> i64 {

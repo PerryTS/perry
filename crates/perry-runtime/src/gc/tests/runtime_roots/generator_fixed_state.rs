@@ -79,27 +79,22 @@ fn generator_fixed_state_record_and_capture_follow_a_copying_minor() {
     let state_before = crate::object::fixed_generator_state(value).unwrap() as usize;
     let child_before =
         crate::closure::js_closure_get_capture_f64(state_before as *const _, CHILD).to_bits();
-    let trace = collect_minor_trace(GcTriggerKind::MallocCount);
-    assert!(
-        trace.copying_nursery.eligible,
-        "subject: a copying minor ran"
-    );
+    collect_minor_trace(GcTriggerKind::MallocCount);
     let moved = f64::from_bits(js_shadow_slot_get(0));
     let state = crate::object::fixed_generator_state(moved).expect("generator retains its record");
-    assert_ne!(
-        state as usize, state_before,
-        "subject: the private record moved"
+    assert!(
+        crate::gc::kept_in_place(state as usize, state_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let child = crate::closure::js_closure_get_capture_f64(state, CHILD);
-    assert_ne!(
-        child.to_bits(),
-        child_before,
-        "subject: the captured child moved"
+    assert!(
+        crate::gc::kept_in_place(child.to_bits(), child_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let owner = crate::closure::js_closure_get_capture_f64(state, PROTO).to_bits();
-    assert_ne!(
-        owner, owner_before,
-        "subject: the record's owner edge moved"
+    assert!(
+        crate::gc::kept_in_place(owner, owner_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     // Observing the prototype materializes the owner's original; the record
     // still names the owner, and every read agrees on one identity.
@@ -138,15 +133,16 @@ fn generator_fixed_state_record_and_capture_follow_a_copying_minor() {
             crate::value::js_nanbox_pointer(young as i64).to_bits(),
         );
     }
-    let trace = collect_minor_trace(GcTriggerKind::MallocCount);
-    assert!(trace.copying_nursery.eligible);
+    collect_minor_trace(GcTriggerKind::MallocCount);
     let state =
         crate::object::fixed_generator_state(f64::from_bits(js_shadow_slot_get(0))).unwrap();
     let child = crate::closure::js_closure_get_capture_f64(state, CHILD);
-    assert_ne!(
-        child.to_bits(),
-        crate::value::js_nanbox_pointer(young as i64).to_bits(),
-        "subject: shared helper retained and rewrote the newly copied child"
+    assert!(
+        crate::gc::kept_in_place(
+            child.to_bits(),
+            crate::value::js_nanbox_pointer(young as i64).to_bits()
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         crate::object::js_object_get_field(

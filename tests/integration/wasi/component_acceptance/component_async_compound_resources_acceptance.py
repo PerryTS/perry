@@ -10,6 +10,8 @@ import shutil
 import subprocess
 import sys
 
+import gc_stress
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -96,11 +98,10 @@ def main():
             run("moving", [host, fixture / "world.wit", composed, "--moving"])
             log = (out / "moving.log").read_text()
             assert marker in log
-            copied = sum(int(n) for n in re.findall(r"\[gc-copy-minor\][^\n]*\bcopied_objects=(\d+)", log))
-            assert copied > 0 and "evacuation_ok" in log, "compound moving GC did not execute"
+            assert gc_stress.guest_quarantined(log), "the compound stress run did not collect"
             states = re.search(r"RESOURCE_UNCLAIMED_CANCEL_STATES=([^\r\n]+)", log)
             assert states and json.loads(states.group(1)) == {"4": 8}, "unclaimed compound cancellation did not execute"
-            (out / "moving.json").write_text(json.dumps(dict(copiedObjects=copied, evacuationVerified=True,
+            (out / "moving.json").write_text(json.dumps(dict(guestQuarantined=True,
                                                              unclaimedResultCancelStates=json.loads(states.group(1))), indent=2) + "\n")
     paths = [generator.with_suffix(suffix) if suffix else generator, host, canonical, args.perry.resolve(),
              args.runtime.resolve(), args.plain_runtime.resolve(), library, *peers, *components,

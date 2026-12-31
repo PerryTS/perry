@@ -170,7 +170,17 @@ fn decode_handle(handle: *mut c_void) -> Option<(usize, u32)> {
     Some((index, (word >> HANDLE_INDEX_BITS) as u32))
 }
 
+/// The name an addon holds for a reference or an async work item. It is never
+/// given out twice, so one that was deleted cannot name a later record, as the
+/// address of a freed record could. A multiple of 16, the spacing the
+/// pointer-keyed maps expect.
+fn fresh_token() -> usize {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    (NEXT.fetch_add(1, Ordering::Relaxed) as usize) << 4
+}
+
 pub(crate) struct ReferenceRecord {
+    token: usize,
     env_serial: u64,
     value_bits: u64,
     /// `value_bits` is held weakly: the count is 0 and the value is an object
@@ -180,7 +190,6 @@ pub(crate) struct ReferenceRecord {
     /// Primitive values cannot be weak targets and stay strong at count 0.
     weak: bool,
     refcount: u32,
-    deleted: bool,
     /// A rooted WeakRef to the metadata payload and its scalar finalizer id;
     /// neither the object address nor the native payload is retained strongly.
     finalizer_link: Option<(u64, u64)>,
@@ -409,7 +418,7 @@ impl Env {
         self.references
             .get(index)
             .map(Box::as_ref)
-            .filter(|record| record.env_serial == self.serial && !record.deleted)
+            .filter(|record| record.env_serial == self.serial)
     }
 
     fn reference_mut(&mut self, reference: NapiRef) -> Option<&mut ReferenceRecord> {
@@ -420,7 +429,31 @@ impl Env {
         self.references
             .get_mut(index)
             .map(Box::as_mut)
-            .filter(|record| record.env_serial == self.serial && !record.deleted)
+            .filter(|record| record.env_serial == self.serial)
+    }
+
+    /// Deleting ends a reference (Node frees it): its record leaves the list,
+    /// which every collection walks, and the record that took its place is
+    /// re-indexed. Returns the record.
+    fn take_reference(&mut self, reference: NapiRef) -> Option<Box<ReferenceRecord>> {
+        self.reference(reference)?;
+        let index = self.reference_lookup.remove(&(reference as usize))?;
+        let record = self.references.swap_remove(index);
+        if let Some(moved) = self.references.get(index) {
+            self.reference_lookup.insert(moved.token, index);
+        }
+        Some(record)
+    }
+
+    /// `napi_delete_async_work` ends a work item in the same way. A completion
+    /// already queued holds its own share of the item.
+    fn take_async_work(&mut self, handle: NapiAsyncWork) -> Option<Box<AsyncWorkRecord>> {
+        let index = self.async_work_lookup.remove(&(handle as usize))?;
+        let record = self.async_works.swap_remove(index);
+        if let Some(moved) = self.async_works.get(index) {
+            self.async_work_lookup.insert(moved.token, index);
+        }
+        Some(record)
     }
 
     fn deferred(&self, deferred: NapiDeferred) -> Option<&DeferredRecord> {
@@ -646,15 +679,8 @@ pub fn scan_node_api_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) 
             visitor.visit_nanbox_u64_slot(&mut addon.exports_bits);
         }
         for reference in &mut env.references {
-            if reference.deleted {
-                continue;
-            }
-            if reference.weak {
-                let mut target = f64::from_bits(reference.value_bits);
-                if visitor.visit_metadata_nanbox_f64_slot(&mut target) {
-                    reference.value_bits = target.to_bits();
-                }
-            } else {
+            // A weak reference is not a root and nothing moves: no visit.
+            if !reference.weak {
                 visitor.visit_nanbox_u64_slot(&mut reference.value_bits);
             }
             if let Some((holder, _)) = reference.finalizer_link.as_mut() {
@@ -683,7 +709,7 @@ pub(crate) fn prune_dead_weak_references(is_dead: &dyn Fn(usize) -> bool) {
             return;
         };
         for reference in &mut env.references {
-            if reference.deleted || !reference.weak {
+            if !reference.weak {
                 continue;
             }
             // An array that grew is judged, and kept, at its current address:
@@ -757,6 +783,8 @@ mod async_shutdown_tests;
 mod foreign_release_tests;
 #[cfg(test)]
 mod null_argument_tests;
+#[cfg(test)]
+mod record_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

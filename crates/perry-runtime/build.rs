@@ -806,10 +806,12 @@ fn main() {
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let width = std::env::var("CARGO_CFG_TARGET_POINTER_WIDTH").unwrap_or_default();
     let vendor = std::env::var("CARGO_CFG_TARGET_VENDOR").unwrap_or_default();
-    if width == "64"
+    // The targets whose compiled code keeps no root records: the collector scans
+    // the stack, on WASI the one in linear memory.
+    let native = width == "64"
         && matches!(arch.as_str(), "aarch64" | "x86_64")
-        && (vendor == "apple" || os == "linux" || (os == "windows" && arch == "x86_64"))
-    {
+        && (vendor == "apple" || os == "linux" || (os == "windows" && arch == "x86_64"));
+    if native || os == "wasi" {
         println!("cargo:rustc-cfg=perry_native_stack_maps");
     }
 

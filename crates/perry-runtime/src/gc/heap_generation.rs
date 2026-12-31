@@ -40,26 +40,17 @@ crate::perry_thread_local! {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub(crate) enum HeapChangeKind {
-    /// A copying (evacuating) minor: from-space reset, young moves, promotion.
-    CopyingMinor = 0,
     /// A non-moving or full sweep step: arena resets, malloc frees, dead-object
     /// reclaim, free-list rebuild.
-    Sweep = 1,
+    Sweep = 0,
     /// An incremental reclaim step of a budgeted cycle.
-    Reclaim = 2,
-    /// Minor-prelude evacuation of tenured nursery objects and forwarding-stub
-    /// release.
-    Evacuation = 3,
-    /// Old-generation compaction or defragmentation.
-    Compaction = 4,
-    /// Promotion of the young generation outside a copying minor.
-    Promotion = 5,
+    Reclaim = 1,
     /// A malloc-tracked object reallocated to a new address.
-    Realloc = 6,
+    Realloc = 2,
 }
 
 #[cfg(test)]
-const HEAP_CHANGE_KINDS: usize = 7;
+const HEAP_CHANGE_KINDS: usize = 3;
 
 #[cfg(test)]
 crate::perry_thread_local! {

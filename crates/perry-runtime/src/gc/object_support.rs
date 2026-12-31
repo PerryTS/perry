@@ -8,7 +8,6 @@
 //! takes a walk of the primitive kinds, and any other kind stops the program:
 //! a cell passed over in silence would be a dangling pointer later.
 
-use super::copying::CopyingNurseryCollector;
 use super::dead_owner::{CORE_DEAD_KEY_PRUNES, DEAD_KEY_PRUNES, DeadKeyPrune};
 use super::static_scan::StaticScan;
 use super::*;
@@ -19,41 +18,28 @@ type SlotDescriptors = unsafe fn(*mut GcHeader, &mut dyn FnMut(GcMutableSlotDesc
 type WeakStep = fn(&mut FullWeakProcessingState, &ValidPointerSet, bool, bool, usize) -> bool;
 
 static SLOT_DESCRIPTORS: Hook<SlotDescriptors> = Hook::empty();
-static COPY_SCAN: Hook<unsafe fn(&mut CopyingNurseryCollector, *mut GcHeader)> = Hook::empty();
 static STATIC_SCAN: Hook<unsafe fn(*mut GcHeader, Option<bool>) -> Option<StaticScan>> =
     Hook::empty();
 static DEAD_KEYS: Hook<fn() -> &'static [DeadKeyPrune]> = Hook::empty();
-static WEAK_TARGETS: Hook<fn(&CopyingPointerSet, bool)> = Hook::empty();
 static WEAK_STEP: Hook<WeakStep> = Hook::empty();
 static REWRITE_HOOK: Hook<fn(u8, usize)> = Hook::empty();
-static MOVE_HOOK: Hook<fn(u8, usize, usize)> = Hook::empty();
 static FINALIZE_HOOK: Hook<unsafe fn(u8, *mut u8)> = Hook::empty();
 
 // The walks of the realm image's cells, which only a program with objects
 // stores into.
-pub(super) static IMAGE_PREFLIGHT: Hook<unsafe fn(&mut CopyingNurseryPreflight)> = Hook::empty();
-pub(super) static IMAGE_COPY: Hook<unsafe fn(&mut CopyingNurseryCollector) -> usize> =
-    Hook::empty();
 pub(super) static IMAGE_MARK: Hook<fn(&ValidPointerSet, bool) -> usize> = Hook::empty();
-pub(super) static IMAGE_REWRITE: Hook<fn(&ValidPointerSet)> = Hook::empty();
 pub(super) static IMAGE_RECONSTRUCT: Hook<fn() -> usize> = Hook::empty();
 
 /// Fill every slot. Start-up calls it before the program makes a value.
 pub(crate) fn install() {
     runtime_root_table::install_object_scanners();
     SLOT_DESCRIPTORS.set(layout_slot_visit::visit_every_kind);
-    COPY_SCAN.set(CopyingNurseryCollector::scan_object_fields::<false>);
     STATIC_SCAN.set(static_scan::static_scan);
     DEAD_KEYS.set(|| DEAD_KEY_PRUNES);
-    WEAK_TARGETS.set(crate::weakref::process_weak_targets_from_registry);
     WEAK_STEP.set(FullWeakProcessingState::step);
     REWRITE_HOOK.set(types::rewrite_hook_body);
-    MOVE_HOOK.set(types::move_hook_body);
     FINALIZE_HOOK.set(types::finalize_hook_body);
-    IMAGE_PREFLIGHT.set(image_cells::preflight_image_roots);
-    IMAGE_COPY.set(image_cells::visit_image_roots_copying::<false>);
     IMAGE_MARK.set(image_cells::mark_image_roots);
-    IMAGE_REWRITE.set(image_cells::rewrite_image_roots);
     IMAGE_RECONSTRUCT.set(image_cells::reconstruct_image_remembered_set);
 }
 
@@ -106,21 +92,6 @@ unsafe fn visit_primitive_kinds(
     }
 }
 
-pub(super) unsafe fn copy_scan(collector: &mut CopyingNurseryCollector, header: *mut GcHeader) {
-    match COPY_SCAN.get() {
-        Some(every_kind) => every_kind(collector, header),
-        None => visit_primitive_kinds(header, &mut |descriptor| {
-            descriptor.visit_slots(&mut |slot| {
-                let remembering = copying_parent_facts::ParentRemembering::of(
-                    header,
-                    collector.heap.skip_remembering,
-                );
-                collector.visit_slot_with_parent_facts::<false>(slot, header, false, remembering);
-            });
-        }),
-    }
-}
-
 pub(super) unsafe fn static_scan_of(header: *mut GcHeader, full: bool) -> Option<StaticScan> {
     STATIC_SCAN.get()?(header, Some(full))
 }
@@ -129,13 +100,6 @@ pub(super) fn dead_key_prunes() -> &'static [DeadKeyPrune] {
     match DEAD_KEYS.get() {
         Some(every_table) => every_table(),
         None => &CORE_DEAD_KEY_PRUNES,
-    }
-}
-
-/// No weak holder exists without objects, so there is nothing to decide.
-pub(super) fn process_weak_targets(ptrs: &CopyingPointerSet, enqueue_callbacks: bool) {
-    if let Some(process) = WEAK_TARGETS.get() {
-        process(ptrs, enqueue_callbacks);
     }
 }
 
@@ -153,13 +117,6 @@ pub(super) fn step_weak(
 pub(super) fn run_rewrite_hook(obj_type: u8, user: usize) {
     match REWRITE_HOOK.get() {
         Some(run) => run(obj_type, user),
-        None => unexpected_cell(obj_type),
-    }
-}
-
-pub(super) fn run_move_hook(obj_type: u8, old_user: usize, new_user: usize) {
-    match MOVE_HOOK.get() {
-        Some(run) => run(obj_type, old_user, new_user),
         None => unexpected_cell(obj_type),
     }
 }

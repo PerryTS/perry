@@ -1267,11 +1267,6 @@ impl<T> Instances<T> {
         self.live.values_mut().map(|(_, state)| state)
     }
 
-    fn owners(&mut self) -> impl Iterator<Item = &mut usize> {
-        let owners = self.live.values_mut().map(|(owner, _)| owner);
-        owners.filter(|owner| **owner != 0)
-    }
-
     fn drop_dead(&mut self, is_dead: &dyn Fn(usize) -> bool) {
         self.live
             .retain(|_, (owner, _)| *owner == 0 || !is_dead(*owner));
@@ -1332,22 +1327,12 @@ impl OwnedDeserializer {
 /// Keeps the transferred buffers and the values a deserializer can still refer
 /// back to alive and current, and the serializers' weak `refs` keys current.
 fn scan_v8_serde_roots(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
-    let rewrite = visitor.is_metadata_rewrite_phase();
     SERIALIZERS.with(|s| {
         let mut serializers = s.borrow_mut();
         for ser in serializers.states() {
             for (bits, _) in ser.transfers.iter_mut() {
                 visitor.visit_nanbox_u64_slot(bits);
             }
-            if rewrite {
-                ser.rekey_refs(|mut addr| {
-                    visitor.visit_metadata_usize_slot(&mut addr);
-                    addr
-                });
-            }
-        }
-        for owner in serializers.owners().filter(|_| rewrite) {
-            visitor.visit_metadata_usize_slot(owner);
         }
     });
     DESERIALIZERS.with(|d| {
@@ -1359,9 +1344,6 @@ fn scan_v8_serde_roots(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
             for value in de.id_table.iter_mut() {
                 visitor.visit_nanbox_f64_slot(value);
             }
-        }
-        for owner in deserializers.owners().filter(|_| rewrite) {
-            visitor.visit_metadata_usize_slot(owner);
         }
     });
 }

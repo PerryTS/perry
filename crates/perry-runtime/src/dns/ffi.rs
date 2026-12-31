@@ -28,7 +28,7 @@ pub extern "C" fn js_dns_lookup(args: i64) -> f64 {
     };
     let callback_args = match lookup_callback_values(&hostname, options) {
         Ok(values) => values,
-        Err(error) => vec![error.value()],
+        Err(error) => [error.value()][..].into(),
     };
     let callback = callback_handle.get_nanbox_f64();
     if crate::net_validate::classify_ip(&hostname) != 0 {
@@ -65,9 +65,11 @@ pub extern "C" fn js_dns_lookup_service(args: i64) -> f64 {
     if !is_callable_value(callback_value) {
         throw_error_value(invalid_callback_error(callback_value));
     }
-    let callback_args = match lookup_service_result(&address, port) {
-        Ok((hostname, service)) => vec![null_value(), str_value(&hostname), str_value(&service)],
-        Err(error) => vec![error.value()],
+    let callback_args: crate::gc::HeldValues = match lookup_service_result(&address, port) {
+        Ok((hostname, service)) => {
+            [null_value(), str_value(&hostname), str_value(&service)][..].into()
+        }
+        Err(error) => [error.value()][..].into(),
     };
     queue_callback(callback_value, &callback_args, "GETNAMEINFOREQWRAP");
     undefined_value()

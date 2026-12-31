@@ -405,6 +405,8 @@ fn polling_loop_bodies(with_continue: bool, as_for: bool) -> Vec<String> {
 
 #[test]
 fn a_loop_polls_once_per_iteration_also_with_continue() {
+    // Loop polls exist only in the shadow lowering.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     for as_for in [false, true] {
         for with_continue in [false, true] {
             let bodies = polling_loop_bodies(with_continue, as_for);

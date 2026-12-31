@@ -18,8 +18,8 @@ pub(super) fn plain_source(value: f64) -> Option<*const SetHeader> {
 
 /// Copies all elements of `source` into `set`, which has none yet.
 pub(super) fn copy_elements(
-    set: crate::gc::RuntimeHandle<'_>,
-    source: crate::gc::RuntimeHandle<'_>,
+    set: &crate::gc::RuntimeHandle<'_>,
+    source: &crate::gc::RuntimeHandle<'_>,
 ) {
     unsafe {
         let (used, size) =

@@ -5,8 +5,6 @@ fn suffix_cursor_offsets_survive_source_evacuation_and_split_slice_owns_its_byte
     use crate::string::suffix_cursor::*;
     let _guard = CopyingNurseryTestGuard::new(0);
     let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _mode =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
     let scope = RuntimeHandleScope::new();
     let bytes = "ä中😀Ö".repeat(100);
@@ -23,10 +21,10 @@ fn suffix_cursor_offsets_survive_source_evacuation_and_split_slice_owns_its_byte
     let kept_root = scope.root_string_ptr(kept);
     // The collection is what the source must survive, so take its address from
     // the rooted slot after the call rather than before it.
-    let (_, source) = root.across_mut::<crate::StringHeader, _>(gc_collect_minor);
-    assert_ne!(
-        source as usize, before,
-        "the test must actually move the source"
+    let (_, source) = root.across_mut::<crate::StringHeader, _>(|| gc_collect_minor());
+    assert!(
+        crate::gc::kept_in_place(source as usize, before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     unsafe {
         assert_eq!(js_string_suffix_length(boxed(source), &cursor), 497.0);
@@ -57,7 +55,8 @@ fn suffix_cursor_offsets_survive_source_evacuation_and_split_slice_owns_its_byte
 /// allocation. This mirrors the proven concat / dynamic-add tests in the parent.
 #[test]
 fn test_transient_runtime_handle_string_slice_gc() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
+    let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
+    crate::gc::testing::poison();
     let _guard = CopyingNurseryTestGuard::new(0);
     let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_runtime_handle_root_scanner_for_tests();
@@ -80,7 +79,7 @@ fn test_transient_runtime_handle_string_slice_gc() {
     // `string_copy_range`, the source would be swept/relocated out from under
     // the in-flight copy pointer.
     force_next_general_arena_alloc_slow();
-    trigger_guard.make_arena_trigger_due();
+    arm_birth_collection(&trigger_guard);
     let before = gc_collection_count();
     let result =
         crate::string::js_string_slice(s, SLICE_START as i32, (SLICE_START + SLICE_LEN) as i32);
@@ -92,6 +91,10 @@ fn test_transient_runtime_handle_string_slice_gc() {
     });
 
     unsafe {
+        assert!(
+            crate::gc::kept_in_place(s, s),
+            "the collection must have reached the source at its address"
+        );
         assert_eq!((*result).byte_len, SLICE_LEN as u32);
         assert_eq!((*result).utf16_len, SLICE_LEN as u32);
         let data = (result as *const u8).add(std::mem::size_of::<crate::StringHeader>());

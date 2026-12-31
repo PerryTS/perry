@@ -56,7 +56,7 @@ use super::*;
 /// docs for the bug class and the scope-nesting hazard.
 pub struct RootedValues<'scope> {
     scope: &'scope RuntimeHandleScope,
-    handles: Vec<RuntimeHandle<'scope>>,
+    handles: RootedSlice<'scope>,
 }
 
 impl<'scope> RootedValues<'scope> {
@@ -64,7 +64,7 @@ impl<'scope> RootedValues<'scope> {
     pub fn new(scope: &'scope RuntimeHandleScope) -> Self {
         Self {
             scope,
-            handles: Vec::new(),
+            handles: RootedSlice::new(),
         }
     }
 
@@ -72,7 +72,7 @@ impl<'scope> RootedValues<'scope> {
     pub fn with_capacity(scope: &'scope RuntimeHandleScope, capacity: usize) -> Self {
         Self {
             scope,
-            handles: Vec::with_capacity(capacity),
+            handles: RootedSlice::with_capacity(capacity),
         }
     }
 

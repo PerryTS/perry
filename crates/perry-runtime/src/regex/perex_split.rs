@@ -275,7 +275,7 @@ fn canonical_split(
     let Ok(forward) = forward else {
         return Ok(None);
     };
-    let bound = subject(*input)?;
+    let bound = subject(input.dup())?;
     forward_split(
         scope,
         input,
@@ -319,7 +319,7 @@ pub(crate) fn regexp_owned(
     let mut unicode = false;
     let mut sticky = false;
     {
-        let bound = subject(flags)?;
+        let bound = subject(flags.dup())?;
         let mut units = Units::new(&bound)?;
         for index in 0..length(&flags) {
             match units.at(index, &mut budget)? {
@@ -374,8 +374,8 @@ pub(crate) fn regexp_owned(
         }
         return Ok(output.value());
     }
-    let bound = subject(input)?;
-    let reuse = api::Reuse::new(&scope, &splitter, input, &bound, &mut budget);
+    let bound = subject(input.dup())?;
+    let reuse = api::Reuse::new(&scope, &splitter, input.dup(), &bound, &mut budget);
     if let Some(forward) = forward_program(&scope, constructor.as_ref(), &splitter, &mut budget) {
         return forward_split(
             &scope,
@@ -580,8 +580,8 @@ fn string_via_engine(receiver: f64, separator: f64, limit_value: f64) -> Result<
         output.push(boxed(&input), &mut budget)?;
         return Ok(output.value());
     }
-    let bound = literal_subject(input)?;
-    let pattern = literal_subject(needle)?;
+    let bound = literal_subject(input.dup())?;
+    let pattern = literal_subject(needle.dup())?;
     let (Some(bound), Some(pattern)) = (bound, pattern) else {
         super::perex_literal_bytes::split(&input, &needle, lim, &mut output, &mut budget, &memory)?;
         return Ok(output.value());

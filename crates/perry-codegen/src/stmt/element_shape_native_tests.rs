@@ -42,7 +42,7 @@ fn first_store<'a>(block: &'a str, ty: &str) -> (&'a str, &'a str) {
 /// The root alloca a laundered reload `reg` was read from
 /// (`<reg>.rs4p = load ptr addrspace(1), ptr <slot>`).
 fn root_slot_of_reload<'a>(ir: &'a str, reg: &str) -> &'a str {
-    let needle = format!("{reg}.rs4p = load ptr addrspace(1), ptr ");
+    let needle = format!("{reg}.xnr = load i64, ptr ");
     let at = ir
         .find(&needle)
         .unwrap_or_else(|| panic!("`{reg}` is not a root-slot reload"));
@@ -102,13 +102,13 @@ fn the_accumulator_never_touches_its_root_slot_inside_the_clone() {
     )
     .0;
     assert!(
-        deref.contains(&format!("{seeded} = bitcast i64 {seeded}.rs4o to double"))
+        deref.contains(&format!("{seeded} = bitcast i64 {seeded}.xnr to double"))
             && deref.contains(&format!("bitcast double {seeded} to i64")),
         "the f64 alloca must be seeded with the reload the deref block \
          Number-tested; deref:\n{deref}"
     );
     assert!(
-        !fast.contains("addrspace(1)") && !fast.contains("asm \"\""),
+        !fast.contains("xnr"),
         "no root slot may be loaded or stored inside the clone: every reload \
          passes through the RS4GC launder, which pins the loop-carried value to \
          a GPR and costs two GPR<->FPR transfers per iteration; emitted:\n{fast}"
@@ -153,7 +153,7 @@ fn the_repeat_counter_is_an_i32_against_the_materialized_bound() {
         cond.contains(&format!("load i32, ptr {counter_slot}"))
             && cond.contains("icmp slt i32")
             && !cond.contains("fcmp")
-            && !cond.contains("addrspace(1)"),
+            && !cond.contains("xnr"),
         "the condition must compare the i32 counter with the preheader's \
          materialized i32 bound — not reload `count` through its root slot and \
          `fcmp` a double counter against it; cond:\n{cond}"
@@ -216,11 +216,11 @@ fn every_side_exit_publishes_both_scalars_before_the_slow_clone() {
             .lines()
             .position(|l| l.contains(&format!("load double, ptr {acc_alloca}")));
         let acc_publish = block.lines().position(|l| {
-            l.contains("store ptr addrspace(1)") && l.ends_with(&format!("ptr {acc_root}"))
+            l.contains("store i64 %xnr.b") && l.ends_with(&format!("ptr {acc_root}"))
         });
         let counter_publish = block
             .lines()
-            .position(|l| l.contains("store double %") && !l.contains("addrspace"));
+            .position(|l| l.contains("store double %") && !l.contains("xnr"));
         assert!(
             acc_load.is_some()
                 && acc_publish.is_some()
@@ -228,9 +228,7 @@ fn every_side_exit_publishes_both_scalars_before_the_slow_clone() {
                 && block.contains("sitofp i32")
                 && counter_publish.is_some()
                 && terminator_targets(block, successor)
-                && !block
-                    .lines()
-                    .any(|l| l.contains("call ") && !l.contains(crate::function::ROOT_BOX)),
+                && !block.lines().any(|l| l.contains("call ")),
             "`{label}` must publish the accumulator to its root slot `{acc_root}` \
              and the counter to its double slot, call-free, then branch to \
              `{successor}`; emitted:\n{block}"
@@ -286,7 +284,11 @@ fn the_trampoline_leaves_the_carried_binding_to_its_own_commit() {
         "the carried form's counter must be an i32 too; cond:\n{cond}"
     );
     assert!(
-        !fast.contains("addrspace(1)"),
+        ir.contains(".xnr = load i64"),
+        "control for the assertion below: the function reads a home somewhere, in the spelling the clone must not contain"
+    );
+    assert!(
+        !fast.contains("xnr"),
         "no root slot inside the carried clone; emitted:\n{fast}"
     );
 }
@@ -300,13 +302,17 @@ fn the_fields_clone_redirects_only_the_accumulator() {
     assert_shape_keyed_clone(&ir, "fields");
     let fast = fast_clone_slice(&ir);
     assert!(
-        !fast.contains("addrspace(1)"),
+        ir.contains(".xnr = load i64"),
+        "control for the assertion below: the function reads a home somewhere, in the spelling the clone must not contain"
+    );
+    assert!(
+        !fast.contains("xnr"),
         "no root slot inside the fields clone; emitted:\n{fast}"
     );
     assert_eq!(fast.matches("fadd double").count(), 3);
     let tramp = block_slice(&ir, "element_shape.loop.side_exit");
     assert!(
-        tramp.contains("store ptr addrspace(1)")
+        tramp.contains("store i64 %xnr.b")
             && sitofp_results(tramp).is_empty()
             && terminator_targets(tramp, "label %element_shape.loop.slow.preheader"),
         "a canonical-i32 counter has no double storage to publish, so the \

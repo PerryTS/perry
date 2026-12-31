@@ -727,7 +727,7 @@ fn sequential_awaits_reuse_one_rooted_slot() {
 /// How many rooted slots the function reserves.
 ///
 /// All three lowerings are covered, because which one runs is a build-time
-/// property (`native_stack_roots_enabled`, `shadow_frame_requested`) and a
+/// property (`scan_roots`, `shadow_frame_requested`) and a
 /// measure that only worked under one of them would silently stop measuring:
 ///
 ///  * **statepoint / RS4GC** (what this build uses): every pooled slot is an

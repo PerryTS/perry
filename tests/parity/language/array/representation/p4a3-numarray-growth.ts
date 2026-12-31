@@ -1,3 +1,4 @@
+// parity-gc: stress
 // Test: repsel Phase 4a.3 — a PROMOTED (guard-free) numeric-array local whose
 // backing storage is reallocated by push-driven growth must never be read
 // through a stale head. Guard-free consumers have no runtime check that could
@@ -10,8 +11,7 @@
 // callee ever receives it), so the collector promotes it; growth then happens
 // via `push` past the initial capacity, and the reads AFTER growth must see
 // the relocated storage. Validated byte-for-byte against
-// `node --experimental-strip-types`, flag on/off and under
-// PERRY_GC_FORCE_EVACUATE=1.
+// `node --experimental-strip-types`, flag on/off.
 export {};
 
 // 1) Dense `[]` provenance: many growths (capacity doublings), bounded-loop
@@ -107,7 +107,7 @@ console.log(holesSurviveGrowth());
 // deliberately untouched. They are also, measurably, unable to collect: the
 // whole file allocates inside one 1 MB arena block and makes no `gc_malloc`
 // calls, so `PERRY_GC_DIAG=1` printed NOTHING and every GC arm of
-// `scripts/gc/gc_repsel_matrix.sh` scored the file UNVER — 19 of 19 cells
+// `scripts/gc/gc_repsel_matrix.py` scored the file UNVER — 19 of 19 cells
 // asserting a `Ptr<NumArray>` property about a collector that never ran.
 // Lowering `PERRY_GC_HEAP_LIMIT` could not fix it: `gc_trigger_absolute_
 // ceiling_bytes` is budget/4 with a floor, so 2 MB is already the bottom.

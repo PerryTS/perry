@@ -144,7 +144,7 @@ fn storage_append(owner: f64, key: f64, index: f64) {
             (owner.get_nanbox_u64() & POINTER_MASK) as *mut ObjectHeader,
         );
         if storage.is_null() || (*storage).full() {
-            storage = crate::weakref::storage::grow(owner);
+            storage = crate::weakref::storage::grow(&owner);
         }
         let bits = list.with_mut_ptr(array_value).to_bits();
         crate::weakref::read_barrier::weak_read_barrier(bits);

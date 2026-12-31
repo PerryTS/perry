@@ -1459,7 +1459,7 @@ pub extern "C" fn js_object_array_keytable_write_guard(
     let scope = crate::gc::RuntimeHandleScope::new();
     let array_handle = scope.root_nanbox_f64(array);
     let table_handle = scope.root_nanbox_f64(key_table);
-    let mut key_handles = Vec::with_capacity(required_len as usize);
+    let mut key_handles = crate::gc::RootedSlice::with_capacity(required_len as usize);
     for i in 0..required_len {
         let table_now = table_handle.get_nanbox_f64();
         let table_ptr = (table_now.to_bits() & POINTER_MASK) as *const crate::array::ArrayHeader;

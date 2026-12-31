@@ -113,34 +113,30 @@ fn a_full_trace_marks_nothing_from_the_remembered_set() {
             fields as u64,
             POINTER_TAG | young as u64,
         );
-        assert_eq!(
-            remembered_coverage_page_count(),
-            1,
-            "fixture premise: the old->young store must be logged, or this test \
+        assert!(
+            parent_remembered(old_obj as usize),
+            "fixture premise: the old->young store must be recorded, or this test \
              asserts nothing about the marking it is here to measure"
         );
-
-        let _ = take_test_last_gc_trace_json();
-        gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Manual))
-            .emit_after_current();
-
-        let event = take_test_last_gc_trace_json().expect("a full collection should trace");
-        let remembered = &event["remembered_set"];
-        assert_eq!(
-            remembered["newly_marked"].as_u64(),
-            Some(0),
-            "a full trace must not mark from the remembered set: it reaches every \
-             LIVE old object's children on its own, so anything marked here is \
-             reachable only from a DEAD old object (trace: {remembered})"
-        );
-        // The snapshot must still have been taken — that call is what lazily
-        // arms the write barrier and reconstructs the log; skipping it would
-        // lose old->young stores, which fails in the far worse direction.
-        // B1: `dirty_pages_before` counts owner pages only (the fixture's old
-        // slot is a recorded bit), so presence, not the count, proves the run.
         assert!(
-            remembered["dirty_pages_before"].as_u64().is_some(),
-            "the remembered-set snapshot must still run (it arms the barrier)"
+            matches!(
+                crate::gc::cell_generation(young),
+                Some(crate::pheap::Gen::New)
+            ),
+            "fixture premise: the child is a new cell"
+        );
+        {
+            let _no_stack = ConservativeScanDisabledGuard::new();
+            gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
+                GcTriggerKind::Manual,
+            ))
+            .emit_after_current();
+        }
+        assert!(
+            crate::gc::cell_generation(young).is_none(),
+            "a full collection must not mark from the remembered list: it reaches every \
+             LIVE old object's children on its own, so a child kept here is \
+             reachable only from a DEAD old object"
         );
     })
     .join()

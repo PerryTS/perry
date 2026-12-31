@@ -161,12 +161,14 @@ impl MallocState {
                 // #11919 P0: the one finalizer that DOES run here. An owned
                 // native-handle resource (a Rust payload's `Box`, a C
                 // resource) lives outside every arena, so skipping it leaks
-                // it at every worker exit. Its finalizer is basic native
-                // cleanup by contract (no thread-locals, no JS), so the TLS
-                // destruction-order hazard above does not apply, and the
-                // teardown variant leaves the pacing counters alone.
+                // it at every worker exit. A leaf release uses no
+                // thread-local by contract, so the TLS destruction-order
+                // hazard above does not apply, and the teardown variant leaves
+                // the pacing counters alone. A foreign one may use any; it ran
+                // at the thread's end point
+                // (`native_handle::release_thread_handles`).
                 if (*header).obj_type == GC_TYPE_NATIVE_HANDLE {
-                    crate::native_handle::finalize_native_handle_at_teardown(
+                    crate::native_handle::finalize_leaf_handle_at_teardown(
                         (header as *mut u8).add(GC_HEADER_SIZE)
                             as *mut crate::native_handle::NativeHandleHeader,
                     );
@@ -187,6 +189,22 @@ impl MallocState {
         self.set.clear();
         freed_bytes
     }
+}
+
+/// This thread's native handle cells, oldest first.
+pub(crate) fn live_native_handles() -> Vec<*mut crate::native_handle::NativeHandleHeader> {
+    MALLOC_STATE.with(|state| {
+        state
+            .borrow()
+            .objects
+            .iter()
+            .filter(|header| {
+                // SAFETY: every entry in `objects` is a live `gc_malloc` header.
+                !header.is_null() && unsafe { (***header).obj_type } == GC_TYPE_NATIVE_HANDLE
+            })
+            .map(|header| unsafe { header.cast::<u8>().add(GC_HEADER_SIZE).cast() })
+            .collect()
+    })
 }
 
 impl Drop for MallocState {
@@ -217,6 +235,9 @@ impl Drop for MallocState {
                 .collect();
             crate::arena::thread_exit::release_freed_ranges(&ranges);
         }
+        // The page heap may still list some of these as remembered parents.
+        // Its state has no destructor, so it is there in either order.
+        crate::pheap::remset_retain(&mut |parent| crate::pheap::contains(parent as usize));
         self.free_all_tracked_objects();
     }
 }
@@ -328,9 +349,26 @@ fn malloc_impl<const MAY_COLLECT: bool>(size: usize, obj_type: u8) -> *mut u8 {
             );
         }
 
+        // A boxed value keeps 48 address bits. bionic's `malloc` puts a tag in
+        // the top byte, which a box would lose: then neither the object
+        // registry nor `free` knows the address. Perry's allocator there is
+        // mimalloc, which has no tags; any other must have tagging off.
+        #[cfg(all(
+            target_arch = "aarch64",
+            any(target_os = "android", target_env = "ohos")
+        ))]
+        if raw as usize >> 48 != 0 {
+            crate::pheap::scan::fatal(
+                "the allocator returned a tagged address; Perry needs mimalloc or heap tagging turned off",
+            );
+        }
+
         let header = raw as *mut GcHeader;
         (*header).obj_type = obj_type;
-        (*header).gc_flags = super::barrier::gc_birth_extra_flags(); // not arena; allocate-black while a budgeted cycle marks
+        // Not arena; allocate-black while a budgeted cycle marks, and marked
+        // for a marking cycle that is open.
+        (*header).gc_flags =
+            super::barrier::gc_birth_extra_flags() | crate::pheap::cmark::malloc_birth_flag();
         super::barrier::gc_note_cycle_birth(header);
         (*header)._reserved = 0;
         (*header).size = size_word;
@@ -395,7 +433,8 @@ pub fn gc_malloc_batch(sizes: &[usize], obj_type: u8) -> Vec<*mut u8> {
             }
             let header = raw as *mut GcHeader;
             (*header).obj_type = obj_type;
-            (*header).gc_flags = super::barrier::gc_birth_extra_flags();
+            (*header).gc_flags =
+                super::barrier::gc_birth_extra_flags() | crate::pheap::cmark::malloc_birth_flag();
             super::barrier::gc_note_cycle_birth(header);
             (*header)._reserved = 0;
             (*header).size = size_word;
@@ -492,16 +531,6 @@ impl MallocState {
         counters.survivor_bytes = counters.survivor_bytes.saturating_sub(bytes);
     }
 
-    #[inline]
-    pub(super) fn record_copied_minor_validation_lookup(&mut self, obj_type: Option<u8>) {
-        let index = obj_type
-            .map(malloc_kind_index)
-            .unwrap_or(MALLOC_KIND_UNKNOWN_INDEX);
-        let counters = &mut self.kind_telemetry[index];
-        counters.copied_minor_validation_lookups =
-            counters.copied_minor_validation_lookups.saturating_add(1);
-    }
-
     #[cfg(any(perry_diagnostics, test))]
     pub(super) fn take_kind_telemetry(
         &mut self,
@@ -545,6 +574,31 @@ pub(super) fn ensure_set_built(s: &mut MallocState) {
     MALLOC_REGISTRY_REBUILD_COUNT.with(|c| c.set(c.get().saturating_add(1)));
 }
 
+/// Every malloc cell of this thread, by header.
+pub(crate) fn for_each_malloc_header(mut f: impl FnMut(*mut GcHeader)) {
+    MALLOC_STATE.with(|s| s.borrow().objects.iter().for_each(|&header| f(header)));
+}
+
+/// cmark: does the payload of the malloc cell at `header` hold references? The
+/// marker reads it as raw words; the exact trace's rule decides whether at all.
+///
+/// # Safety
+/// `header` is a live malloc cell of this heap.
+pub(crate) unsafe fn cmark_malloc_has_edges(header: *mut GcHeader) -> bool {
+    let ty = (*header).obj_type;
+    if gc_type_rewrite_descriptor_kind(ty) == GcRewriteDescriptorKind::Leaf {
+        return false;
+    }
+    // A finalized handle's owner and callbacks are no edges any more.
+    ty != GC_TYPE_NATIVE_HANDLE || {
+        let handle = header.cast::<u8>().add(GC_HEADER_SIZE);
+        let handle = handle.cast::<crate::native_handle::NativeHandleHeader>();
+        std::sync::atomic::AtomicU8::from_ptr(std::ptr::addr_of_mut!((*handle).finalized))
+            .load(std::sync::atomic::Ordering::Relaxed)
+            == 0
+    }
+}
+
 /// True when `header` is an exact malloc-tracked GC allocation header.
 ///
 /// This is for validation paths that need to reject forged pointer-tagged JS
@@ -557,6 +611,16 @@ pub(crate) fn gc_malloc_header_is_tracked(header: *const GcHeader) -> bool {
         let mut s = s.borrow_mut();
         ensure_set_built(&mut s);
         s.set.contains(&(header as usize))
+    })
+}
+
+/// Which of `headers` are exact malloc-tracked headers? [`gc_malloc_header_is_tracked`] for
+/// all the readings of one stack word, with one look at the registry.
+pub(crate) fn gc_malloc_headers_tracked<const N: usize>(headers: [usize; N]) -> [bool; N] {
+    MALLOC_STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        ensure_set_built(&mut s);
+        headers.map(|header| header != 0 && s.set.contains(&header))
     })
 }
 
@@ -645,6 +709,22 @@ pub fn gc_realloc(old_user_ptr: *mut u8, new_payload_size: usize) -> *mut u8 {
 
     let old_total = unsafe { (*old_header).size as usize };
     let obj_type = unsafe { (*old_header).obj_type };
+    // The rows of an open marking cycle name cells by address: the grown cell
+    // is a birth, and the old one stays until the cycle's end. Its payload owns
+    // nothing outside the heap (a string's, for every caller).
+    if crate::pheap::cmark::holds_malloc_rows() {
+        let new_user = malloc_impl::<false>(new_payload_size, obj_type);
+        unsafe {
+            let bytes = (old_total - GC_HEADER_SIZE).min(new_payload_size);
+            std::ptr::copy_nonoverlapping(old_user_ptr, new_user, bytes);
+            let new_header = new_user.sub(GC_HEADER_SIZE);
+            (*new_header.cast::<GcHeader>())._reserved = (*old_header)._reserved;
+            if (*old_header).gc_flags & crate::pheap::REMEMBERED != 0 {
+                crate::pheap::remember_all(new_header);
+            }
+        }
+        return new_user;
+    }
     if obj_type == GC_TYPE_STRING {
         // Weak interns name StringHeaders, never an array/object's storage.
         // Invalidate before realloc can release or move this string cell.
@@ -674,6 +754,10 @@ pub fn gc_realloc(old_user_ptr: *mut u8, new_payload_size: usize) -> *mut u8 {
             s.record_malloc_realloc(obj_type, old_total as u64, new_total as u64);
             // Update pointer in MALLOC_STATE (objects + set) if it changed.
             if new_header != old_header {
+                // A remembered parent keeps its entry.
+                if crate::pheap::ALL_CELLS_PAGED {
+                    crate::pheap::remset_moved(old_header as *mut u8, new_header as *mut u8);
+                }
                 for ptr in s.objects.iter_mut() {
                     if *ptr == old_header {
                         *ptr = new_header;

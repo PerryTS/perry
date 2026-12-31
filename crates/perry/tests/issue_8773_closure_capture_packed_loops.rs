@@ -2,11 +2,11 @@
 //! Array subclasses, including an inner array derived from the guarded outer
 //! indexed read, receive direct-load fast loop versions with generic side exits.
 
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
 
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
@@ -33,8 +33,7 @@ fn compile(dir: &Path, source: &str, retain_artifacts: bool) -> (PathBuf, String
         .arg(&output)
         .arg("--no-cache")
         .arg("--no-auto-optimize")
-        .env("PERRY_RUNTIME_DIR", runtime_dir())
-        .envs(gc_verify::COMPILE_ENV);
+        .env("PERRY_RUNTIME_DIR", runtime_dir());
     if retain_artifacts {
         command
             .env("PERRY_LLVM_KEEP_IR", "1")
@@ -58,13 +57,11 @@ fn run(binary: &Path, dir: &Path, moving_gc: bool) -> Output {
     let mut command = Command::new(binary);
     command.current_dir(dir);
     if moving_gc {
-        command
-            .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .envs(gc_verify::RUN_ENV);
+        command.envs(gc_stress::ENV);
     }
     let output = command.output().expect("run compiled fixture");
     if moving_gc {
-        gc_verify::assert_verified(&String::from_utf8_lossy(&output.stderr), "moving GC");
+        gc_stress::assert_ran(&String::from_utf8_lossy(&output.stderr), "moving GC");
     }
     output
 }

@@ -1,19 +1,15 @@
-// turnloop P9 under GC stress: a worker agent's own loop, with the collector
-// running at every handled safepoint and from-space quarantined.
+// turnloop P9 under GC stress: a worker agent's own loop, with a collection at
+// every birth and freed memory poisoned.
 //
-//   PERRY_GC_DIAG=1 PERRY_GC_SCHEDULE_SEED=<n> PERRY_GC_SCHEDULE_RATE=1 \
-//   PERRY_GC_SCHEDULE_ALLOC_KB=0 PERRY_GC_PROTECT_FROMSPACE=1 \
-//   PERRY_GC_PROTECT_FROMSPACE_DEPTH=800 PERRY_GC_FROMSPACE_SCAN_ABORT=1 \
-//   PERRY_LOOP_STATS=1 ./p9_worker_gc_stress
+//   env $(cat scripts/gc/stress.env) PERRY_LOOP_STATS=1 ./p9_worker_gc_stress
 //
 // Byte-identical stdout is NOT on its own the verdict, and this lane was told
 // so explicitly: a probe that retains an object graph across collections can
 // validate its own output and still be measuring a corrupt heap — the same
 // binary printed a byte-identical correct answer with 15,018 dangling
-// references before a fix and 0 after. `PERRY_GC_FROMSPACE_SCAN_ABORT=1` (which
-// implies `PERRY_GC_FROMSPACE_SCAN=1`) is the gate that actually catches that,
-// and the `[gc-fromspace-protect] retired_set=#N` and `loop_polls=` counts are
-// what say the instruments were armed at all.
+// references before a fix and 0 after. Poison ends such a run at the next use,
+// and the `youngs=` and `fulls=` of each agent's `[poison]` line say that it
+// collected at all.
 //
 // Two agents on purpose: the primary and a Worker do the same work at the same
 // time, so a collection on one lands while the other has operations in flight.

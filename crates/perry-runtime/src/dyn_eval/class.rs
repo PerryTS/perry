@@ -729,7 +729,7 @@ pub(super) fn run_derived(constructor: f64, args: &[f64], new_target: f64) -> f6
     let new_target_idx = root_push(new_target);
     let arg_idxs: Vec<usize> = args.iter().copied().map(root_push).collect();
     let parent = crate::object::js_object_get_prototype_of(root_get(constructor_idx));
-    let args: Vec<f64> = arg_idxs.into_iter().map(root_get).collect();
+    let args: crate::gc::HeldValues = arg_idxs.into_iter().map(root_get).collect();
     let this = construct_parent(
         root_get(constructor_idx),
         parent,

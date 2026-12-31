@@ -415,9 +415,10 @@ unsafe fn dispatch_bound_function_args(closure: *const ClosureHeader, args: &[f6
         combined[bound_args.len()..total].copy_from_slice(args);
         return call_bound_target(target, bound_this, &combined[..total]);
     }
-    let mut combined = Vec::with_capacity(total);
-    combined.extend_from_slice(bound_args);
-    combined.extend_from_slice(args);
+    // The bound function may be a temporary: the copy holds its arguments.
+    let mut combined = crate::gc::HeldValues::with_capacity(total);
+    combined.extend(bound_args.iter().copied());
+    combined.extend(args.iter().copied());
     call_bound_target(target, bound_this, &combined)
 }
 
@@ -1016,7 +1017,7 @@ unsafe fn function_bind_observable(
     let partial_handles = if args.len() > 1 {
         scope.root_nanbox_f64_slice(&args[1..])
     } else {
-        Vec::new()
+        crate::gc::RootedSlice::new()
     };
 
     // BoundFunctionCreate snapshots [[Prototype]] before observable metadata.

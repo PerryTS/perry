@@ -238,17 +238,22 @@ fn byte_cell_in_any_region(addr: usize, obj_type: u8) -> bool {
     if !header_addr.is_multiple_of(std::mem::align_of::<GcHeader>()) {
         return false;
     }
-    #[cfg(target_os = "linux")]
-    let Some(region) = crate::arena::region_classify(header_addr) else {
-        return false;
-    };
-    #[cfg(target_os = "linux")]
-    if !(1..=3).contains(&region.kind) || header_addr + GC_HEADER_SIZE > region.end {
-        return false;
-    }
-    #[cfg(not(target_os = "linux"))]
-    if !crate::arena::region_contains(header_addr, GC_HEADER_SIZE) {
-        return false;
+    // "a cell slot of a live region" from the descriptor
+    // and the page geometry; the generation is not asked.
+    // The reservation answers for the page heap on every target (and for
+    // every block on Linux); a block outside it is in the registry.
+    let region_end = crate::arena::region_cell_extent_end(header_addr);
+    match region_end {
+        Some(region_end) => {
+            if header_addr + GC_HEADER_SIZE > region_end {
+                return false;
+            }
+        }
+        None => {
+            if !crate::arena::region_block_contains(header_addr, GC_HEADER_SIZE) {
+                return false;
+            }
+        }
     }
     // SAFETY: allocator provenance plus the caller's live-cell capability.
     // Descriptor classification itself does not prevent concurrent owner death.
@@ -256,17 +261,13 @@ fn byte_cell_in_any_region(addr: usize, obj_type: u8) -> bool {
     let valid = header.obj_type == obj_type
         && header.gc_flags & crate::gc::GC_FLAG_ARENA != 0
         && header.size as usize >= GC_HEADER_SIZE;
-    #[cfg(target_os = "linux")]
-    {
-        valid
-            && header_addr
+    valid
+        && match region_end {
+            Some(region_end) => header_addr
                 .checked_add(header.size as usize)
-                .is_some_and(|end| end <= region.end)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        valid && crate::arena::region_contains(header_addr, header.size as usize)
-    }
+                .is_some_and(|end| end <= region_end),
+            None => crate::arena::region_block_contains(header_addr, header.size as usize),
+        }
 }
 
 #[cfg(test)]
@@ -592,6 +593,9 @@ pub(crate) fn alloc_backing(
     unsafe { install_backing(ptr, backing) };
     note_array_buffer_backing(brand, accounted, 0);
     crate::gc::gc_note_external_side_alloc(accounted);
+    // Scan targets: the birth is complete (`ptr` is an initialized cell that
+    // owns `backing`, held in this frame), so it may serve what is owed.
+    crate::gc::external_birth_point();
     ptr
 }
 
@@ -684,9 +688,17 @@ struct ForeignBuffer {
     header: BufferHeader,
     data: *mut u8,
     owned: Option<super::super::backing::Backing>,
-    finalizer: Option<crate::node_api_host::FinalizerRecord>,
+    finalizer: Option<OwedFinalizer>,
     #[cfg(feature = "native-host-objects")]
     native_detach_key: Option<Vec<u16>>,
+}
+
+/// A Node-API finalizer and the foreign bytes it releases. The bytes count as
+/// external memory until the finalizer is queued. A detach leaves them with the
+/// addon and empties the cell's length, so their number is kept here.
+struct OwedFinalizer {
+    record: crate::node_api_host::FinalizerRecord,
+    bytes: usize,
 }
 
 crate::perry_thread_local! {
@@ -705,7 +717,11 @@ pub(crate) fn set_foreign_finalizer(
     assert!(is_foreign_backed_buffer(buffer as usize));
     let owed = finalizer.is_some();
     // Native callback/data/module identities are POD, never GC edges.
-    unsafe { (*(buffer as *mut ForeignBuffer)).finalizer = finalizer };
+    let bytes = unsafe { (*buffer).length } as usize;
+    unsafe {
+        (*(buffer as *mut ForeignBuffer)).finalizer =
+            finalizer.map(|record| OwedFinalizer { record, bytes });
+    }
     FOREIGN_FINALIZER_OWNERS.with(|owners| {
         let mut owners = owners.borrow_mut();
         if owed {
@@ -714,13 +730,17 @@ pub(crate) fn set_foreign_finalizer(
             owners.remove(&(buffer as usize));
         }
     });
+    if owed {
+        crate::gc::gc_note_external_side_alloc(bytes);
+    }
 }
 
 fn enqueue_foreign_finalizer(addr: usize) {
     if is_foreign_backed_buffer(addr)
         && let Some(finalizer) = unsafe { (*(addr as *mut ForeignBuffer)).finalizer.take() }
     {
-        crate::native_finalizer_hook::enqueue(finalizer);
+        crate::gc::gc_note_external_side_free(finalizer.bytes);
+        crate::native_finalizer_hook::enqueue(finalizer.record);
     }
     FOREIGN_FINALIZER_OWNERS.with(|owners| {
         owners.borrow_mut().remove(&addr);

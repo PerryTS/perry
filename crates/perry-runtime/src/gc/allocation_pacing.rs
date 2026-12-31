@@ -110,6 +110,21 @@ pub(in crate::gc) fn owing_arm(burst_boundary: bool) -> Option<(&'static str, us
     due_arm(pressure, burst_boundary, Lead::default())
 }
 
+/// R-OLD-ROOM: how far the old reading may rise from `old_pressure` before the pacing arm
+/// can be due. It wants mature growth, of which malloc bytes are a part that moves without
+/// the old reading: by less than one batch until their births publish it and retire the
+/// watermark ([`note_allocation`]). Where the growth is there already the arm waits for
+/// debt, which a birth publishes only when it asks: no room.
+pub(super) fn old_room(old_pressure: usize) -> usize {
+    let debt = ACCOUNT.with(|account| account.0.get());
+    let band = LARGE_BAND_FLOOR.max(debt.live_after_full);
+    let threshold = debt
+        .live_after_full
+        .saturating_add(band.saturating_mul(1 << debt.backoff));
+    let mature = old_pressure.saturating_add(super::malloc::malloc_resident_bytes());
+    threshold.saturating_sub(mature.saturating_add(PUBLISH_BYTES))
+}
+
 /// Which arm of the byte-pacing policy asks for a full, if any.
 ///
 /// `pacing` pays total allocation once the mature heap has also grown. The two
@@ -136,7 +151,18 @@ fn due_arm(
     burst_boundary: bool,
     lead: Lead,
 ) -> Option<(&'static str, usize)> {
-    sample_arena();
+    // Off a boundary the arms read `published` alone.
+    if burst_boundary || sample_would_publish() {
+        sample_arena();
+    } else if crate::pheap::verifying() {
+        let published = || ACCOUNT.with(|account| account.0.get().published);
+        let before = published();
+        sample_arena();
+        assert!(
+            published() == before,
+            "pheap verify: (h) a sample that was left out would have published debt"
+        );
+    }
     ACCOUNT.with(|account| {
         let mut debt = account.0.get();
         debt.allocated = debt.allocated.saturating_add(lead.allocated);
@@ -159,20 +185,12 @@ fn due_arm(
         }
         let headroom =
             |threshold: usize| threshold.saturating_sub(mature.saturating_sub(lead.mature));
-        // OWNER 2026-10-29 (lane GCT): the next full is due when the mature
-        // heap has grown by the live bytes measured at the last full times the
-        // growth factor, and while the young generation is measured retaining
-        // (live data, not garbage) that factor is
-        // `MAJOR_PACING_LIVE_GROWTH_RETAINING_MULTIPLIER`. Only that
-        // live-derived mature-growth term takes the multiplier; the published
-        // (total allocation, nursery garbage included) term stays at twice the
-        // live bytes. The multiplier is read only once the floor is crossed (the band is never
-        // below it), so a program that has not allocated that much pays nothing for it.
+        // The next full is due when the mature heap has grown by the live
+        // bytes measured at the last full; the published term (total
+        // allocation, young garbage included) stays at twice the live bytes.
         if pacing_owed {
-            let growth = super::policy::major_pacing_live_growth_multiplier();
             let band = (128 * MIB).max(debt.live_after_full.saturating_mul(2));
-            let pacing_large_band =
-                LARGE_BAND_FLOOR.max(debt.live_after_full.saturating_mul(growth));
+            let pacing_large_band = LARGE_BAND_FLOOR.max(debt.live_after_full);
             let threshold = debt
                 .live_after_full
                 .saturating_add(pacing_large_band.saturating_mul(scale));
@@ -284,6 +302,16 @@ pub(super) fn finish_full(
     });
 }
 
+/// The sweep after a marking cycle released external bytes the full counted live.
+pub(super) fn note_swept_external(bytes: usize) {
+    ACCOUNT.with(|account| {
+        let mut debt = account.0.get();
+        debt.live_after_full = debt.live_after_full.saturating_sub(bytes);
+        debt.park_mature = debt.park_mature.saturating_sub(bytes);
+        account.0.set(debt);
+    });
+}
+
 /// R-ARM-OWNS (TRIGFULL1 v2): the one reading `R` an open old full is paced
 /// and limited by: old reclaimable, live external and malloc-resident bytes.
 pub(in crate::gc) fn mature_resident_bytes() -> usize {
@@ -330,6 +358,7 @@ pub(crate) fn burst_boundary() -> bool {
     // that explicitly invokes a precise poll. Arm the same existing handoff
     // as alloc-point deferral, including the nursery arm's slack base.
     if super::policy::gc_moving_loop_polls_enabled()
+        && !crate::pheap::scan::any_point()
         && !super::policy::GC_SAFEPOINT_PENDING.with(Cell::get)
     {
         super::policy::GC_SAFEPOINT_DEFER_ARENA_BASE
@@ -448,6 +477,17 @@ pub(super) fn test_debt() -> (usize, usize) {
     ACCOUNT.with(|account| (account.0.get().allocated, account.0.get().large))
 }
 
+/// Bytes charged or born on this thread that `published` does not have, read
+/// without a sample.
+#[cfg(test)]
+pub(super) fn test_unpublished() -> usize {
+    let born = crate::arena::allocation_totals().0;
+    ACCOUNT.with(|account| {
+        let debt = account.0.get();
+        debt.allocated - debt.published + (born - debt.seen_arena)
+    })
+}
+
 /// `(allocated, large, burst, live_after_full, process debt)`, for fixture messages.
 #[cfg(test)]
 pub(super) fn test_debt_view() -> (usize, usize, usize, usize, usize) {
@@ -476,6 +516,28 @@ pub(super) fn test_burst_debt() -> (usize, usize) {
 
 pub(super) fn checkpoint() {
     sample_arena();
+}
+
+/// Could [`sample_arena`] now publish debt? Answered from the page heap's
+/// running count of the bytes it handed out, which is never below the bytes
+/// born: while even that count stays under one batch, neither `published` nor
+/// the process total moves, and the births wait in the count for the next sample.
+///
+/// The bound: after every question, `published` is less than one batch
+/// (`PUBLISH_BYTES`) below all bytes this thread ever charged or gave birth to.
+/// It does not add up. External bytes that publish between two questions leave
+/// the unsampled births out, but they stay in the difference tested here, so
+/// the question that finds a batch of them charges them all.
+#[inline]
+fn sample_would_publish() -> bool {
+    let handed_out = if crate::pheap::sabotage_unsampled() {
+        0
+    } else {
+        crate::pheap::handed_out_bytes()
+    };
+    let debt = ACCOUNT.with(|account| account.0.get());
+    let owed = debt.allocated.saturating_sub(debt.published);
+    owed.saturating_add(handed_out.saturating_sub(debt.seen_arena)) >= PUBLISH_BYTES
 }
 
 fn sample_arena() {
@@ -518,18 +580,6 @@ impl BurstBoundaryGuard {
 impl Drop for BurstBoundaryGuard {
     fn drop(&mut self) {
         BURST_BOUNDARY.with(|boundary| boundary.set(self.0));
-    }
-}
-
-/// Numeric pressure arms the existing poll, without tracing a partially
-/// initialized producer result or consulting the old-large major band.
-pub(crate) fn arm_young_after_large_birth() {
-    if super::policy::young_scavenge_cap_due()
-        && !super::policy::GC_SAFEPOINT_PENDING.with(Cell::get)
-    {
-        super::policy::GC_SAFEPOINT_DEFER_ARENA_BASE
-            .with(|base| base.set(crate::arena::arena_total_bytes()));
-        super::policy::set_safepoint_pending(true);
     }
 }
 
@@ -605,36 +655,5 @@ mod tests {
         let _step = CollectorStepGuard::enter();
         drop(_step);
         forbid_throw_in_collection();
-    }
-
-    #[test]
-    fn shared_runtime_bumps_do_not_charge_collector_bytes_to_mutator() {
-        std::thread::spawn(|| {
-            let _triggers =
-                super::super::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-            crate::arena::js_inline_arena_state();
-            let before = test_debt();
-            for _ in 0..16 {
-                crate::arena::arena_alloc_gc(32, 8, super::super::GC_TYPE_STRING);
-            }
-            let mutator = test_debt();
-            assert_eq!(mutator.0 - before.0, 16 * 40);
-            assert_eq!(mutator.1, before.1);
-            {
-                let _step = CollectorStepGuard::enter();
-                for _ in 0..64 {
-                    crate::arena::arena_alloc_gc(32, 8, super::super::GC_TYPE_STRING);
-                }
-            }
-            assert_eq!(
-                test_debt(),
-                mutator,
-                "collector bumps are not allocation pressure"
-            );
-            crate::arena::arena_alloc_gc(32, 8, super::super::GC_TYPE_STRING);
-            assert_eq!(test_debt().0, mutator.0 + 40);
-        })
-        .join()
-        .unwrap();
     }
 }

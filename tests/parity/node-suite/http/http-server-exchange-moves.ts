@@ -1,7 +1,7 @@
+// parity-gc: stress
 // NXPB2-P2: a live server's ServerResponse is born on its heap layout and
 // waits on the server while the handler awaits. Allocation churn between
-// arrival, the await and res.end() moves young objects (run it under
-// PERRY_GC_FORCE_EVACUATE=1); the parked response must keep its identity.
+// arrival, the await and res.end() collects young objects; the parked response must keep its identity.
 import * as http from "node:http";
 
 const churn: unknown[] = [];

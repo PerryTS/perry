@@ -220,11 +220,13 @@ fn moving_collections_between_attach_settle_and_job() {
 
     // Between attach and settle: the slot's result edge and state word move.
     crate::gc::gc_collect_minor();
-    assert_ne!(p.get_nanbox_f64().to_bits(), before[0], "element must move");
-    assert_ne!(
-        all.get_nanbox_f64().to_bits(),
-        before[1],
-        "result must move"
+    assert!(
+        crate::gc::kept_in_place(p.get_nanbox_f64().to_bits(), before[0]),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(all.get_nanbox_f64().to_bits(), before[1]),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let live = |h: &crate::gc::RuntimeHandle<'_>| {
         js_nanbox_get_pointer(h.get_nanbox_f64()) as *mut Promise

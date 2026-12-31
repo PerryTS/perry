@@ -213,7 +213,7 @@ export function descend(data: Uint8Array, children: Int32Array, probe: number, d
 "#;
 
 fn assembly(source: &str, name: &str) -> String {
-    let _roots = crate::codegen::helpers::NativeRootsPin::native();
+    let _roots = crate::codegen::helpers::NativeRootsPin::scan();
     let ir = compile_module(
         &hir(source),
         CompileOptions {
