@@ -221,6 +221,29 @@ fn what_a_named_record_named_at_the_start_outlives_the_cycle() {
     assert!(!lives(cmark::S2_NOIDEDGES), "noidedges");
 }
 
+/// A raw number in a slot may be an id. The words of a string are none, though its header
+/// holds its length: the exact trace never reads them.
+#[test]
+fn the_length_of_an_old_string_is_no_id() {
+    let string = || {
+        let text = [b'x'; ID as usize];
+        let cell = crate::string::js_string_from_bytes(text.as_ptr(), ID as u32) as usize;
+        js_shadow_slot_set(OTHER, crate::value::STRING_TAG | cell as u64);
+        for _ in 0..3 {
+            let _ = gc_collect_minor();
+        }
+        let word = js_shadow_slot_get(OTHER);
+        let cell = (word & POINTER_MASK) as usize;
+        assert!(!crate::arena::pointer_in_nursery(cell), "premise: old");
+        let words = unsafe { std::slice::from_raw_parts(cell as *const u64, 3) };
+        assert!(words.contains(&ID), "premise: a word is the length");
+        store(KEEP, word);
+    };
+    assert!(!seen(0, &string, &|| {}, &|| {}), "a string gave an id");
+    let raw = || store(KEEP, ID);
+    assert!(seen(0, &raw, &|| {}, &|| {}), "a raw id in a slot is one");
+}
+
 /// R-PAIR for a handle: a young collection keeps every id, so the start leaves the pair of
 /// a remembered map to the end. The old value names the key.
 #[test]

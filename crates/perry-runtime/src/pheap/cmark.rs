@@ -946,19 +946,18 @@ fn step_in(cm: &mut Cm, mut budget: usize) -> bool {
 /// or by the layout its header states, the exact trace's own test? A layout that
 /// says so now and did not at t0 changed by stores and removals, and each logged
 /// the word it took away. A forwarded cell names its successor. With a provider
-/// registered every word is read: its handles are no references of a layout.
+/// registered the words of a layout without references are read, its handles are none
+/// of them; not the bytes of a type without slots, which the exact trace never reads:
+/// the length of a string or its text would name an id and keep that record.
 ///
 /// So the answer holds at every point of a slice, whenever in the cycle it is asked:
 /// where the cell is marked (R-LEAF, `plain`) as where it is taken off the stack.
 #[inline(always)]
 fn holds_no_reference(cm: &Cm, header: usize) -> bool {
-    if cm.ids_on {
-        return false;
-    }
     // SAFETY: a popped cell, as in `cell_end`.
     unsafe {
         let cell = &(*(header as *const crate::gc::GcHeader));
-        crate::gc::gc_object_yields_no_child_slots(cell)
+        !cm.ids_on && crate::gc::gc_object_yields_no_child_slots(cell)
             || cell.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
                 && crate::gc::gc_type_info(cell.obj_type).is_some_and(|info| info.pointer_free)
     }
@@ -2020,6 +2019,14 @@ pub fn configure(on: bool, check: u8, sab: u32) {
     (h.cm.on, h.cm.check, h.cm.sab) = (on, check, h.cm.sab | sab);
     h.cm.end_in_tests = false;
     crate::gc::trigger_watermark::retire_trigger_watermark();
+}
+/// Unit tests: in the cycle that is open births pay for no slice, so the marker reads what
+/// [`step_words`] asks for and nothing else until the end.
+#[cfg(test)]
+pub fn births_pay_nothing_in_tests() {
+    let cm = &mut heap().cm;
+    assert!(cm.phase == Phase::Marking);
+    cm.next_slice = usize::MAX;
 }
 /// Unit tests: `out` bytes were handed out since the growth began.
 #[cfg(test)]
