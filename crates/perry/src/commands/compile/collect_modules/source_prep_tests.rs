@@ -659,7 +659,9 @@ export const all = [
   () => require("node:fs"),
   () => require.resolve("listed/x.node"),
   (require) => require("listed/x.node"),
+  () => require(request),
 ];
+const request = "listed/x.node";
 "#
             ),
         );
@@ -697,6 +699,8 @@ export const all = [
             "() => require(\"events\"),",
             "() => require.resolve(\"listed/x.node\"),",
             "(require) => require(\"listed/x.node\"),",
+            // A call before the declaration throws.
+            "() => require(request),",
         ] {
             assert!(source.contains(left), "{project}: {left} in\n{source}");
         }
