@@ -296,6 +296,34 @@ fn http_server_method_bytes(name: &str) -> Option<&'static [u8]> {
     }
 }
 
+/// Run the program's `event` listeners of a server in order, one-shot ones
+/// detached first; true when one ran. An unheard `'error'` throws its argument.
+fn emit_to_program(
+    handle: i64,
+    is_h2: bool,
+    event: &str,
+    args: &[perry_ffi::TransientRootedNanbox],
+) -> f64 {
+    let listeners = server_listeners(handle, is_h2, event, true);
+    if listeners.is_empty() {
+        if event == "error" {
+            let error = args.first().map(|error| error.get());
+            perry_ffi::throw_program_value(error.unwrap_or(f64::from_bits(TAG_UNDEFINED)));
+        }
+        return f64::from_bits(JsValue::FALSE.bits());
+    }
+    let scope = perry_ffi::TransientRootScope::enter();
+    let this = handle_to_pointer_f64(handle);
+    for callback in scope.root_addrs(&listeners) {
+        let func = f64::from_bits(POINTER_TAG | (callback.get() as u64 & PTR_MASK));
+        let args: Vec<f64> = args.iter().map(|arg| arg.get()).collect();
+        // SAFETY: `func` and `args` are read from their roots just now, with no
+        // collection before the call. `this` is a handle, which never moves.
+        unsafe { perry_ffi::call_value(func, perry_ffi::JsThis::from_f64(this), &args) };
+    }
+    f64::from_bits(JsValue::TRUE.bits())
+}
+
 /// Dispatch a method on a registered `HttpServer` handle. Method name is a
 /// UTF-8 ptr+len; args are NaN-boxed f64s (the perry-runtime
 /// `js_native_call_method` shape). Returns NaN-boxed undefined for methods
@@ -477,25 +505,35 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
             // ran. An unheard `'error'` throws its argument.
             "emit" => {
                 let event = event_arg(args);
-                let rest = args.get(1..).unwrap_or(&[]);
-                let listeners = server_listeners(handle, is_h2, &event, true);
-                if listeners.is_empty() {
-                    if event == "error" {
-                        perry_ffi::throw_program_value(
-                            rest.first()
-                                .copied()
-                                .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
-                        );
-                    }
-                    return f64::from_bits(JsValue::FALSE.bits());
-                }
                 let scope = perry_ffi::TransientRootScope::enter();
-                let listeners = scope.root_addrs(&listeners);
+                let rest = args.get(1..).unwrap_or(&[]);
                 let rest: Vec<_> = rest.iter().map(|v| scope.root_nanbox(*v)).collect();
-                for callback in &listeners {
-                    let func = f64::from_bits(POINTER_TAG | (callback.get() as u64 & PTR_MASK));
-                    let call_args: Vec<f64> = rest.iter().map(|v| v.get()).collect();
-                    perry_ffi::call_value(func, perry_ffi::JsThis::from_f64(self_ref), &call_args);
+                let emit = || emit_to_program(handle, is_h2, &event, &rest);
+                if !is_h2 || event != "connection" {
+                    return emit();
+                }
+                // Node's own `'connection'` listener comes first and takes the
+                // socket. It is served also when a listener throws.
+                let handed = rest
+                    .first()
+                    .and_then(|socket| crate::server::turnloop_h2::hand_over(handle, socket.get()));
+                let is_served = rest
+                    .first()
+                    .is_some_and(|socket| crate::server::turnloop_h2::serves(handle, socket.get()));
+                let emitted = crate::server::bun_server::call_catching(emit);
+                let thrown = emitted.thrown.map(|error| scope.root_nanbox(error));
+                if let Some(handed) = &handed {
+                    handed.serve();
+                }
+                if let Some(error) = thrown {
+                    // `handed` holds the scope below the error's root: read first.
+                    let error = error.get();
+                    drop(handed);
+                    perry_ffi::throw_program_value(error);
+                }
+                // One that nobody serves answers for the program's listeners only.
+                if !is_served {
+                    return emitted.value;
                 }
                 f64::from_bits(JsValue::TRUE.bits())
             }

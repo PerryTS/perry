@@ -2267,7 +2267,7 @@ pub(crate) fn schedule_readable(owner: f64) {
 }
 
 /// Returns false when the failure destroyed the socket.
-fn start_read(owner: f64, socket: OwnerLink) -> bool {
+pub(crate) fn start_read(owner: f64, socket: OwnerLink) -> bool {
     // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle,
     // and field/core access ends before allocation or JS.
     let result = unsafe {
