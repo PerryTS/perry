@@ -279,6 +279,9 @@ pub struct CompileOptions {
     /// symbol. Built by the CLI driver in the per-specifier import loop;
     /// empty for the byte-for-byte exact-match convention
     /// (`@perryts/storekit`'s raw ambient `js_storekit_*` exports).
+    ///
+    /// Also, by the symbol of an exported function of a native file, the
+    /// native symbol that function converts its arguments for.
     pub import_function_ffi_aliases: std::collections::HashMap<String, String>,
     /// Issue #678: for imports that traverse a re-export rename
     /// (e.g. `export { default as render } from './render.js'`), maps the
