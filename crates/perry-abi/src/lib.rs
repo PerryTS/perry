@@ -34,6 +34,8 @@ mod realm_cells;
 pub use realm_cells::*;
 pub mod builtin_records;
 pub mod facts;
+mod file_source;
+pub use file_source::FileSource;
 pub mod layouts;
 pub mod shape_record;
 pub mod snap_image;

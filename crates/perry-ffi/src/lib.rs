@@ -142,6 +142,7 @@ mod buffer;
 #[doc(hidden)]
 pub mod bun_body;
 pub mod bytes;
+pub mod file;
 pub mod native_payload;
 pub use buffer::{alloc_buffer, read_buffer_bytes};
 

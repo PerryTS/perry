@@ -1622,8 +1622,10 @@ js_fs_fchmod_callback	f64	f64,f64,f64
 js_fs_fchmod_sync	i32s	f64,f64
 js_fs_fchown_callback	f64	f64,f64,f64,f64
 js_fs_fchown_sync	i32s	f64,f64,f64
+js_fs_fd_source	i32s	f64,ptr
 js_fs_fdatasync_callback	f64	f64,f64
 js_fs_fdatasync_sync	i32s	f64
+js_fs_filehandle_fd	f64	f64
 js_fs_fstat_callback	f64	f64,f64,f64
 js_fs_fstat_sync	f64	f64
 js_fs_fstat_sync_options	f64	f64,f64
@@ -1657,6 +1659,7 @@ js_fs_mkdtemp_sync_options	i64	f64,f64
 js_fs_open_as_blob	f64	f64,f64
 js_fs_open_as_blob_sync	f64	f64,f64
 js_fs_open_callback	f64	f64,f64,f64,f64
+js_fs_open_on_pool	f64	f64,f64
 js_fs_open_sync	f64	f64,f64,f64
 js_fs_opendir_callback	f64	f64,f64,f64
 js_fs_opendir_sync	f64	f64,f64
