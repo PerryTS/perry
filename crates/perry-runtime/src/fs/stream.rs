@@ -310,6 +310,7 @@ pub(crate) fn scan_fs_stream_roots_mut(visitor: &mut crate::gc::RuntimeRootVisit
     UTF8_STREAM_REGISTRY.with(|registry| {
         for state in registry.borrow_mut().values_mut() {
             visitor.visit_nanbox_f64_slot(&mut state.object_value);
+            visitor.visit_nanbox_f64_slot(&mut state.mode_value);
             visitor.visit_nanbox_f64_slot(&mut state.retry_eagain);
             visitor.visit_nanbox_f64_slot(&mut state.custom_fs);
             for listeners in state.listeners.values_mut() {
