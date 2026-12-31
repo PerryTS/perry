@@ -35,7 +35,7 @@ crates/perry-codegen/tests/native_proof_regressions.rs	16349
 crates/perry/src/commands/compile/lowering_report.rs	2329
 # Shape registry table and publication invariants require a coordinated split.
 # The count includes snapshot target guards and the shapes_fill_last sibling module declaration and export.
-crates/perry-runtime/src/object/shapes.rs	4931
+crates/perry-runtime/src/object/shapes.rs	4933
 # Generated upstream WinRT collections bindings; preserve the vendor snapshot.
 third_party/windows-winui/windows-collections/src/bindings.rs	3094
 # Generated upstream WinUI bindings; preserve the vendor snapshot.

@@ -97,7 +97,9 @@ pub(crate) use shapes_fill_last::{family_steps_reach, fill_last, note_mark_step}
 pub(crate) use shapes_last_key_rollback::{
     note_last_key_parent, publish_object_shape_last_key_rollback,
 };
-pub(crate) use shapes_runtime_base::{payload_slot_of_word, runtime_base_of_word};
+pub(crate) use shapes_runtime_base::{
+    adds_nothing_to_runtime_base, payload_slot_of_word, runtime_base_of_word,
+};
 #[path = "shapes_linked_birth.rs"]
 mod shapes_linked_birth;
 #[path = "shapes_prototype.rs"]

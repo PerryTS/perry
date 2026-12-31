@@ -140,6 +140,9 @@ pub(super) unsafe fn set_header(handle: i64, args: &[f64]) -> f64 {
                 .copied()
                 .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
         );
+        if let Some(response) = super::response_lean::set_header(handle, args[0], value.get()) {
+            return handle_to_pointer_f64(response);
+        }
         let name = string_value_arg(args[0]);
         if !name.is_null() {
             // Pass the raw JSValue so array values (Set-Cookie) keep their

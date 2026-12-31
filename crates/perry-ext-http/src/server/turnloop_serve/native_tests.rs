@@ -205,7 +205,9 @@ thread_local! {
     static ANSWERS: Cell<u32> = const { Cell::new(0) };
 }
 
-/// Answers with a declared length: text, a long text, bytes and long bytes.
+/// Answers with text, a long text, bytes and long bytes: four times with a
+/// declared length, then four times with `setHeader` and no `writeHead`, the
+/// last two of them with a `statusCode`.
 unsafe extern "C" fn answer(
     closure: *const RawClosureHeader,
     _: JsThis,
@@ -220,7 +222,7 @@ unsafe extern "C" fn answer(
         let handle = || (response.get().to_bits() & crate::server::types::PTR_MASK) as i64;
         let turn = ANSWERS.with(Cell::get);
         let bytes = vec![b'a' + turn as u8; if turn % 2 == 0 { 3 } else { 100_000 }];
-        let body = scope.root_nanbox(if turn < 2 {
+        let body = scope.root_nanbox(if turn % 4 < 2 {
             let text = perry_ffi::alloc_string(std::str::from_utf8(&bytes).unwrap());
             f64::from_bits(JsValue::from_string_ptr(text.as_raw()).bits())
         } else {
@@ -231,8 +233,21 @@ unsafe extern "C" fn answer(
             scope.root_nanbox(boxed(perry_runtime::object::js_object_alloc_plain(1) as i64));
         net::own_set(headers.get(), "Content-Length", bytes.len() as f64);
         assert!(response_lean::is_lean(handle()));
-        response_methods::write_head(handle(), &[200.0, headers.get()]);
-        assert!(response_lean::is_lean(handle()), "writeHead, answer {turn}");
+        if turn < 4 {
+            response_methods::write_head(handle(), &[200.0, headers.get()]);
+        } else {
+            if turn >= 6 {
+                crate::server::response::js_node_http_res_set_status(handle(), 200.0);
+            }
+            let name = perry_ffi::alloc_string("x-the-number-of-the-answer").as_raw();
+            let name = scope.root_nanbox(f64::from_bits(JsValue::from_string_ptr(name).bits()));
+            for value in [0.0, f64::from(turn)] {
+                response_methods::set_header(handle(), &[name.get(), value]);
+                let read = response_methods::get_header(handle(), &[name.get()]);
+                assert_eq!(read, value);
+            }
+        }
+        assert!(response_lean::is_lean(handle()), "head, answer {turn}");
         response_methods::end(handle(), &[body.get()]);
         assert!(response_lean::is_lean(handle()), "end, answer {turn}");
         net::own_set(holder.get(), "response", response.get());
@@ -278,7 +293,7 @@ fn a_plain_answer_stays_on_its_object() {
             stream
                 .set_read_timeout(Some(Duration::from_secs(10)))
                 .unwrap();
-            for turn in 0..4u8 {
+            for turn in 0..8u8 {
                 stream
                     .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
                     .unwrap();
@@ -294,6 +309,8 @@ fn a_plain_answer_stays_on_its_object() {
                     head.contains(&format!("Content-Length: {len}\r\n")),
                     "{head}"
                 );
+                let own = format!("\r\nx-the-number-of-the-answer: {turn}\r\n");
+                assert_eq!(head.contains(&own), turn >= 4, "{head}");
                 let mut body = vec![0; len];
                 stream.read_exact(&mut body).unwrap();
                 assert!(body.iter().all(|b| *b == b'a' + turn), "answer {turn}");
@@ -301,7 +318,7 @@ fn a_plain_answer_stays_on_its_object() {
             }
             stream
         });
-        for turn in 0..4 {
+        for turn in 0..8 {
             turn_until(|| answered.try_recv().is_ok());
             // The turns that finish the exchange: callbacks, 'close', the reaper.
             for _ in 0..5 {
