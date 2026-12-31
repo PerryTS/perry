@@ -7,8 +7,8 @@
 //! through its `return`.
 
 use super::{
-    F_ITERATED, F_NEXT, F_OP, OP_CONCAT, OP_WRAP, alloc_helper, call, field, get,
-    is_iterator_helper_addr, is_nullish, is_object, new_helper, type_error, undefined,
+    F_ITERATED, F_NEXT, F_OP, OP_CONCAT, OP_WRAP, alloc_helper, call, field, get, holds_record,
+    is_iterator_helper_addr, is_nullish, new_helper, type_error, undefined,
 };
 use crate::closure::{ClosureHeader, JsThis};
 use crate::gc::RuntimeHandleScope;
@@ -16,9 +16,10 @@ use crate::iter_result::make_iter_result;
 use crate::object::ObjectHeader;
 use crate::value::{JSValue, js_nanbox_get_pointer, js_nanbox_pointer};
 
-/// An ECMAScript Object: symbols are pointer-tagged cells too.
+/// An ECMAScript Object: not a symbol, which is a pointer-tagged cell too, but
+/// a native handle (`Response`, `FormData`), which is not.
 pub(super) fn is_js_object(value: f64) -> bool {
-    is_object(value) && unsafe { crate::symbol::js_is_symbol(value) } == 0
+    crate::builtins::arithmetic::js_value_is_object(value)
 }
 
 /// `Get(value, @@iterator)`.
@@ -101,7 +102,7 @@ static KEEP_ITERATOR_FROM: extern "C" fn(f64) -> f64 = js_iterator_from;
 /// Is `value` an `Iterator.from` wrapper (has `[[Iterated]]`)?
 pub(super) unsafe fn is_wrapper(value: f64) -> bool {
     let p = js_nanbox_get_pointer(value) as usize;
-    is_object(value) && is_iterator_helper_addr(p) && field(value, F_OP) as i32 == OP_WRAP
+    holds_record(value) && is_iterator_helper_addr(p) && field(value, F_OP) as i32 == OP_WRAP
 }
 
 unsafe fn wrapper_receiver(this: JsThis, method: &str) -> f64 {

@@ -197,6 +197,15 @@ fn iterator_class_ids_are_pairwise_distinct() {
     }
 }
 
+/// The id of a native object (a `Response` that is an iterator) is no address.
+#[test]
+fn a_native_handle_id_is_never_a_helper() {
+    use crate::value::addr_class::{FETCH_HANDLE_BAND_START, STREAM_ID_BAND_START};
+    for id in [0, 1, FETCH_HANDLE_BAND_START + 1, STREAM_ID_BAND_START + 1] {
+        assert!(!super::is_iterator_helper_addr(id));
+    }
+}
+
 /// The op-kind discriminants live in field 1 of the helper object, which is
 /// exactly the slot the String iterator's dispatcher read as a cursor index.
 /// Pin them so a future renumbering is a deliberate act.
