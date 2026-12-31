@@ -135,7 +135,11 @@ pub const S2_IDSFREE: u16 = 1024;
 pub const S2_IDSFINAL: u16 = 2048;
 /// `endunasked`: the check compares before the pairs of weak maps are judged.
 pub const S2_ENDUNASKED: u16 = 4096;
-pub const WORDS2: [(&str, u16); 13] = [
+/// `outsidewords`: the marker reads the words of every cell and nothing else (R-WORDS).
+pub const S2_OUTSIDEWORDS: u16 = 8192;
+/// `forgetsilent`: the state of an async resource drops its references without a log entry.
+pub const S2_FORGETSILENT: u16 = 16384;
+pub const WORDS2: [(&str, u16); 15] = [
     ("runslices", S2_RUNSLICES),
     ("hookslast", S2_HOOKSLAST),
     ("bandofall", S2_BANDOFALL),
@@ -149,4 +153,6 @@ pub const WORDS2: [(&str, u16); 13] = [
     ("idsfree", S2_IDSFREE),
     ("idsfinal", S2_IDSFINAL),
     ("endunasked", S2_ENDUNASKED),
+    ("outsidewords", S2_OUTSIDEWORDS),
+    ("forgetsilent", S2_FORGETSILENT),
 ];

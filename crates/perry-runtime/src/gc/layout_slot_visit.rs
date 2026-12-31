@@ -763,6 +763,16 @@ pub(crate) unsafe fn visit_traced_slots(header: *mut GcHeader, mut visit: impl F
     visit_gc_rewrite_slots::<false>(header, |slot| visit(slot.slot as usize));
 }
 
+/// The word of every slot the trace reads for the cell at `header`: for the marker of a
+/// cycle, where the slots do not all lie in the cell (`GcSlotPlace::Outside`).
+///
+/// # Safety
+/// `header` is an allocated, initialized cell, on the thread that owns it: what a kind
+/// keeps outside the cell is changed without a lock.
+pub(crate) unsafe fn cmark_slot_words(header: usize, visit: &mut dyn FnMut(u64)) {
+    visit_gc_rewrite_slots_shared::<false>(header as *mut GcHeader, |slot| visit(slot.read()));
+}
+
 /// The address of every slot the trace reads for the cell at `header`, for
 /// `pheap::audit::held`.
 #[cfg(feature = "pheap-audit")]

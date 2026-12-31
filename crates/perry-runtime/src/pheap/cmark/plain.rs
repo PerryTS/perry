@@ -140,6 +140,9 @@ pub(super) fn step_plain(cm: &mut Cm, mut budget: usize) -> bool {
                     0 => extent(cm, header).max(cur),
                     words => header + words * 8,
                 };
+                if crate::gc::gc_type_has_outside_slots(ty) {
+                    budget = budget.saturating_sub(outside::visit_slots(cm, header));
+                }
                 if holds_no_reference(cm, header) {
                     // Read, for the pace: these bytes are among the old bytes of t0.
                     scanned += end - cur;

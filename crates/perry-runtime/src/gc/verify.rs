@@ -422,7 +422,19 @@ pub(super) unsafe fn verify_marked_object_child_marks_reclaimed_by(
     }
     let parent = (header as *mut u8).add(GC_HEADER_SIZE) as usize;
     stats.checked_marked_objects = stats.checked_marked_objects.saturating_add(1);
+    // R-WORDS: the kind's answer where its slots lie. (An ObjectMeta hands out the words of
+    // its birth row as slots of its own.)
+    let kind = gc_type_rewrite_descriptor_kind((*header).obj_type);
+    let in_cell =
+        kind.slot_place() != GcSlotPlace::Outside && kind != GcRewriteDescriptorKind::ObjectMeta;
+    let cell = header as usize..header as usize + (*header).size as usize;
     visit_gc_rewrite_slots::<true>(header, |slot| unsafe {
+        if in_cell && !slot.is_runtime_root() && !cell.contains(&(slot.slot as usize)) {
+            panic!(
+                "gc verify: a slot of cell {:#x} ({kind:?}) lies outside it at {:#x}: slot_place is wrong, and the marker misses it",
+                cell.start, slot.slot as usize
+            );
+        }
         if crate::weakref::is_weak_target_trace_slot(header, slot.slot)
             && !super::ephemeron::value_slot_is_enabled(header, slot.slot, false)
         {

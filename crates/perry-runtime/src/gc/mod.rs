@@ -1689,6 +1689,7 @@ pub(crate) fn life_collect_full() {
 
 #[cfg(feature = "pheap-audit")]
 pub(crate) use layout_slot_visit::audit_visit_cell_slots;
+pub(crate) use layout_slot_visit::cmark_slot_words;
 #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) use layout_slot_visit::visit_traced_slots;
 

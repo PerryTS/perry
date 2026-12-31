@@ -33,6 +33,7 @@ pub(super) fn t0_copy(h: &mut Heap) {
                 words.push(load_word(a));
                 a += 8;
             }
+            outside::for_each(header, &mut |word| words.push(word));
             cells.push((header, first, words.len() - first));
         });
     });
@@ -57,6 +58,7 @@ pub(super) fn t0_copy(h: &mut Heap) {
             words.push(load_word(a));
             a += 8;
         }
+        outside::for_each(header, &mut |word| words.push(word));
         young.push((header, first, words.len() - first));
     };
     for s in h.regions.iter() {

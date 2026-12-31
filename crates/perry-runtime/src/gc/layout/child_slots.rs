@@ -492,6 +492,11 @@ impl GcMutableSlot {
         }
     }
 
+    /// Is the slot a word of a shape row, not of the cell or of what it owns?
+    pub(in crate::gc) fn is_runtime_root(&self) -> bool {
+        matches!(self.owner, GcSlotOwner::RuntimeRoot)
+    }
+
     /// RuntimeRoot slots are the shape's keys array, prototype identity or
     /// evaluation holder. Only the keys array is an untagged word; the two
     /// identities are NaN-boxed. Thus this exact descriptor proves that a

@@ -87,6 +87,7 @@ pub enum Phase {
 mod check;
 mod ids;
 mod lap;
+mod outside;
 mod plain;
 mod words;
 pub use check::check_after_trace;
@@ -906,6 +907,9 @@ fn step_in(cm: &mut Cm, mut budget: usize) -> bool {
                 words => header + words * 8,
             };
             cm.cells += 1;
+            if crate::gc::gc_type_has_outside_slots(type_of(header)) {
+                budget = budget.saturating_sub(outside::visit_slots(cm, header));
+            }
             if holds_no_reference(cm, header) {
                 // Read, for the pace: these bytes are among the old bytes of t0.
                 cm.scanned += cm.cur_end - cm.cur;
