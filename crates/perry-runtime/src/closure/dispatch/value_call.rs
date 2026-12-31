@@ -631,9 +631,17 @@ unsafe fn apply_through_entry(
                 cell.write(UnsafeCell::new(value));
             }
         });
+        if done == spread {
+            return;
+        }
+        // A hole, or an element that is no plain slot: its `Get` can run code
+        // of the program, and nothing else names what this call still needs.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let arr = scope.root_raw_const_ptr(arr);
+        let _callee = scope.root_raw_const_ptr(closure);
+        let _this = scope.root_nanbox_f64(this.as_f64());
         for (index, cell) in after.iter_mut().enumerate().skip(done as usize) {
-            // A hole, or an element that is no plain slot.
-            let value = crate::array::js_array_get_f64(arr, index as u32);
+            let value = arr.with_const_ptr(|arr| crate::array::js_array_get_f64(arr, index as u32));
             cell.write(UnsafeCell::new(value));
         }
     })

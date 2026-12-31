@@ -12,8 +12,6 @@ use crate::object::shapes::LayoutFacts;
 use shapes::{SpreadKeys, SpreadNames};
 
 mod rest;
-#[cfg(test)]
-pub(super) use rest::js_object_rest_keys;
 
 /// A POINTER value carrying an ordinary-band shape is an ObjectHeader (rule
 /// 3). The slab record supplies both layout and the CopyDataProperties proof.
@@ -530,6 +528,9 @@ pub(super) fn forget_copies() {
 }
 
 /// Whether a row has a copy onto `layout`.
+#[cfg(test)]
+pub(super) use rest::js_object_rest_keys;
+
 #[cfg(test)]
 pub(super) fn remembers(layout: LayoutWord) -> bool {
     SPREADS.with(|table| {
