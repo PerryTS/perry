@@ -296,7 +296,7 @@ pub(super) fn shade_young_root_region(valid_ptrs: &ValidPointerSet) {
     if YOUNG_ROOT_REGION_SABOTAGED.with(std::cell::Cell::get) {
         return;
     }
-    let mut seeds: Vec<*mut GcHeader> = Vec::new();
+    let mut seeds = TraceList::new();
     crate::arena::for_each_young_region_header(|header, _| unsafe {
         let flags = (*header).gc_flags;
         // A tenured header in a young block (promoted in place) is outside the
@@ -318,9 +318,7 @@ pub(super) fn shade_young_root_region(valid_ptrs: &ValidPointerSet) {
         }
         super::mark::trace_heap_rewrite_slots::<false>(header, valid_ptrs, &mut seeds);
     });
-    for seed in seeds {
-        push_mark_seed(seed);
-    }
+    super::mark::push_mark_seeds(seeds);
 }
 
 #[cfg(test)]

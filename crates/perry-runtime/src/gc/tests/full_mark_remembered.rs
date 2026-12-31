@@ -149,17 +149,18 @@ fn the_fold_neither_marks_nor_remembers_an_old_weak_holders_target() {
             assert!(crate::weakref::is_weak_target_trace_slot(header, fields));
         }
         let valid = ValidPointerSet::new();
-        let mut worklist = vec![header];
-        let mut cursor = 0;
+        let mut worklist = TraceList::new();
+        worklist.push(header);
         let mut sticky = StickyRememberedSet::default();
-        while !drain_trace_worklist_step_remembering::<{ cfg!(test) }>(
-            &mut worklist,
-            &mut cursor,
-            &valid,
-            false,
-            1,
-            Some(&mut sticky),
-        ) {}
+        while !worklist.is_empty() {
+            drain_trace_worklist_step_remembering::<{ cfg!(test) }>(
+                &mut worklist,
+                &valid,
+                false,
+                1,
+                Some(&mut sticky),
+            );
+        }
         assert!(sticky.old_slots == 0);
         assert!(sticky.external_pages.is_empty());
         assert_eq!(

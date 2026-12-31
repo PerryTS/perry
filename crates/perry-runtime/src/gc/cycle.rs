@@ -74,8 +74,9 @@ pub(super) struct GcCycleStepResult {
 }
 
 struct TraceWorklistCycleState {
-    worklist: Vec<*mut GcHeader>,
-    cursor: usize,
+    worklist: TraceList,
+    /// Cells traced so far.
+    traced: usize,
     minor_only: bool,
 }
 
@@ -83,7 +84,7 @@ impl TraceWorklistCycleState {
     fn new(minor_only: bool) -> Self {
         Self {
             worklist: take_mark_seeds(),
-            cursor: 0,
+            traced: 0,
             minor_only,
         }
     }
@@ -96,19 +97,18 @@ impl TraceWorklistCycleState {
         ephemerons: &mut super::ephemeron::Ephemerons,
     ) -> bool {
         self.absorb_mark_seeds();
-        let before = self.cursor;
-        let mut done = drain_trace_worklist_step_remembering::<DIAGNOSTICS>(
+        let used = drain_trace_worklist_step_remembering::<DIAGNOSTICS>(
             &mut self.worklist,
-            &mut self.cursor,
             valid_ptrs,
             self.minor_only,
             budget,
             sticky.as_deref_mut(),
         );
-        let used = self.cursor.saturating_sub(before).min(budget);
-        if self.cursor != before {
+        self.traced += used;
+        if used != 0 {
             ephemerons.note_strong_progress();
         }
+        let mut done = self.worklist.is_empty();
         if done {
             let (ready, _) = ephemerons.shade_ready_step(
                 valid_ptrs,
@@ -119,15 +119,12 @@ impl TraceWorklistCycleState {
             done = ready;
         }
         self.absorb_mark_seeds();
-        done && self.cursor >= self.worklist.len()
+        done && self.worklist.is_empty()
     }
 
     fn absorb_mark_seeds(&mut self) {
         super::barrier::satb::satb_drain();
-        let mut seeds = take_mark_seeds();
-        if !seeds.is_empty() {
-            self.worklist.append(&mut seeds);
-        }
+        self.worklist.append(take_mark_seeds());
     }
 }
 
@@ -143,8 +140,7 @@ enum BlockPersistSubphase {
 struct BlockPersistCycleState {
     subphase: BlockPersistSubphase,
     stats: BlockPersistTraceStats,
-    worklist: Vec<*mut GcHeader>,
-    worklist_cursor: usize,
+    worklist: TraceList,
     arena_cursor: Option<crate::arena::ArenaObjectCursor>,
     block_has_live: Vec<bool>,
     general_n: usize,
@@ -157,8 +153,7 @@ impl BlockPersistCycleState {
         Self {
             subphase: BlockPersistSubphase::StartIteration,
             stats: BlockPersistTraceStats::default(),
-            worklist: Vec::new(),
-            worklist_cursor: 0,
+            worklist: TraceList::new(),
             arena_cursor: None,
             block_has_live: Vec::new(),
             general_n: 0,
@@ -201,25 +196,21 @@ impl BlockPersistCycleState {
                         self.subphase = BlockPersistSubphase::Done;
                         return true;
                     }
-                    self.worklist_cursor = 0;
                     self.subphase = BlockPersistSubphase::DrainMarkedObjects;
                 }
                 BlockPersistSubphase::DrainMarkedObjects => {
                     if remaining == 0 {
                         return false;
                     }
-                    let before = self.worklist_cursor;
-                    let done = drain_trace_worklist_step_remembering::<DIAGNOSTICS>(
+                    let consumed = drain_trace_worklist_step_remembering::<DIAGNOSTICS>(
                         &mut self.worklist,
-                        &mut self.worklist_cursor,
                         valid_ptrs,
                         false,
                         remaining,
                         sticky.as_deref_mut(),
                     );
-                    let consumed = self.worklist_cursor.saturating_sub(before);
                     remaining = remaining.saturating_sub(consumed);
-                    if !done {
+                    if !self.worklist.is_empty() {
                         return false;
                     }
                     self.subphase = BlockPersistSubphase::StartIteration;
@@ -1315,12 +1306,12 @@ impl GcCycleState {
             }
         }
         if traced {
-            // GCCOUNT1: the drain advances its cursor once per object it
-            // traces, so the final cursor is the marked-object count.
+            // GCCOUNT1: the drain counts each object it traces, so the sum
+            // is the marked-object count.
             self.counts.marked_objects = self
                 .counts
                 .marked_objects
-                .saturating_add(trace_worklist.cursor as u64);
+                .saturating_add(trace_worklist.traced as u64);
             self.trace_worklist = None;
             if crate::pheap::sweep::judging() {
                 crate::pheap::cmark::lap("trace");
