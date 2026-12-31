@@ -236,3 +236,24 @@ fn zip_strict_tail_probe_never_reads_value() {
         }
     }
 }
+
+/// Closing a zip checks what `return` gave: a symbol is not an Object.
+#[test]
+fn zip_close_rejects_a_symbol_result() {
+    extern "C" fn close(_: *const crate::closure::ClosureHeader, _: JsThis) -> f64 {
+        let symbol = crate::symbol::well_known_symbol("iterator");
+        f64::from_bits(JSValue::pointer(symbol as *const u8).bits())
+    }
+    init();
+    unsafe {
+        let close = js_nanbox_pointer(
+            crate::closure::js_closure_alloc(crate::fn_info!(close, 0), 0) as i64,
+        );
+        let open = object(&[("return", close)]);
+        // The empty first iterator ends the zip, which closes the second one.
+        let it = zip(array_of(&[array_of(&[]), open]), undefined());
+        let caught = crate::exception::catch_js_throw(|| next(it)).unwrap_err();
+        assert_eq!(error_name(caught), "TypeError");
+        assert!(next(it).is_none());
+    }
+}

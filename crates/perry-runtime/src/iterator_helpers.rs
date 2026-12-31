@@ -97,7 +97,7 @@ const GEN_RUNNING: f64 = 2.0;
 const GEN_DONE: f64 = 3.0;
 
 pub fn is_iterator_helper_addr(addr: usize) -> bool {
-    if addr < 0x1000 || (addr as u64) >> 48 != 0 {
+    if crate::value::addr_class::is_handle_band(addr) || (addr as u64) >> 48 != 0 {
         return false;
     }
     unsafe {
@@ -285,7 +285,7 @@ pub(crate) unsafe fn close_normal(iterated: f64) {
     if !crate::object::value_is_callable(ret) {
         type_error("Iterator return method is not a function");
     }
-    if !is_object(call(ret, target.get_nanbox_f64(), &[])) {
+    if !statics::is_js_object(call(ret, target.get_nanbox_f64(), &[])) {
         type_error("Iterator result is not an object");
     }
 }
@@ -446,7 +446,7 @@ unsafe fn run_op(
             let item = crate::array::js_array_get_f64(list, index * 2);
             let method = crate::array::js_array_get_f64(list, index * 2 + 1);
             let iter = call(method, item, &[]);
-            if !is_object(iter) {
+            if !statics::is_js_object(iter) {
                 type_error("Iterator is not an object");
             }
             set_field(h(), F_STATE, get_iterator_direct(iter));

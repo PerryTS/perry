@@ -16,9 +16,10 @@ use crate::iter_result::make_iter_result;
 use crate::object::ObjectHeader;
 use crate::value::{JSValue, js_nanbox_get_pointer, js_nanbox_pointer};
 
-/// An ECMAScript Object: symbols are pointer-tagged cells too.
+/// An ECMAScript Object: not a symbol, which is a pointer-tagged cell too, but
+/// a native handle (`Response`, `FormData`), which is not.
 pub(super) fn is_js_object(value: f64) -> bool {
-    is_object(value) && unsafe { crate::symbol::js_is_symbol(value) } == 0
+    crate::builtins::arithmetic::js_value_is_object(value)
 }
 
 /// `Get(value, @@iterator)`.
