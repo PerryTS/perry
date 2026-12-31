@@ -154,7 +154,7 @@ pub(crate) fn default_subarray(
 ) -> Option<*mut TypedArrayHeader> {
     let (offset, count) = default_subarray_range(cell, begin, end)?;
     let brand = crate::typedarray_hook_slots::type_for_kind(cell.kind());
-    let view = unsafe { crate::buffer::store::new_view(brand, cell.addr(), offset, count, false) };
+    let view = crate::buffer::store::new_view(brand, cell.addr(), offset, count, false);
     Some(view.cast())
 }
 
