@@ -202,28 +202,25 @@ fn loads_unresolved(module: &Module) -> bool {
 /// Does a wrapped CommonJS module use a loader other than its `require`:
 /// `getBuiltinModule` with a computed name or as a value, or `node:module`?
 fn wrapped_loader(module: &Module) -> bool {
-    let is_module = |source: &str| matches!(source, "module" | "node:module");
-    let mut found = module.imports.iter().any(|import| {
-        is_module(&import.source)
-            && !import.type_only
-            && !import.runtime_erased
-            && !import.specifiers.iter().all(is_wrapper_binding)
-    });
+    let mut found = require_uses(module).is_some_and(|uses| uses.node_module)
+        || module.imports.iter().any(|import| {
+            is_node_module(&import.source)
+                && !import.type_only
+                && !import.runtime_erased
+                && !import.specifiers.iter().all(is_wrapper_binding)
+        });
     let (mut reads, mut harmless) = (0usize, 0usize);
     for_each_module_expr(module, &mut |expr| {
         reads += usize::from(reads_get_builtin(expr));
         harmless += harmless_reads(expr);
-        found |= match expr {
-            Expr::NativeMethodCall { method, args, .. } => {
-                method == GET_BUILTIN && !names_plain_builtin(args)
-            }
-            Expr::Call { args, .. } => {
-                matches!(args.as_slice(), [Expr::String(source)] if is_module(source))
-            }
-            _ => false,
-        };
+        found |= matches!(expr, Expr::NativeMethodCall { method, args, .. }
+            if method == GET_BUILTIN && !names_plain_builtin(args));
     });
     found || reads > harmless
+}
+
+fn is_node_module(source: &str) -> bool {
+    matches!(source, "module" | "node:module")
 }
 
 /// A binding that the CommonJS wrapper adds to a module.
@@ -260,6 +257,8 @@ fn wrapped_require(module: &Module) -> Option<&'static str> {
 struct RequireUses {
     /// It loads a builtin that has a loader.
     loader_builtin: bool,
+    /// It loads `node:module`.
+    node_module: bool,
     /// It names a module by a run-time value.
     computed: bool,
     /// It is read other than to call it.
@@ -290,14 +289,17 @@ fn require_uses(module: &Module) -> Option<RequireUses> {
     let require = require?;
     let is = |e: &Expr| usize::from(matches!(e, Expr::LocalGet(id) if *id == require));
     let (mut reads, mut accounted, mut computed) = (0usize, 0usize, 0usize);
-    let mut builtin = false;
+    let (mut builtin, mut node_module) = (false, false);
     for_each_module_expr(module, &mut |expr| {
         reads += is(expr);
         match expr {
             Expr::Call { callee, args, .. } if is(callee) == 1 => {
                 accounted += 1;
                 match args.as_slice() {
-                    [Expr::String(source)] => builtin |= loads_modules(source),
+                    [Expr::String(source)] => {
+                        builtin |= loads_modules(source);
+                        node_module |= is_node_module(source);
+                    }
                     _ => computed += 1,
                 }
             }
@@ -317,6 +319,7 @@ fn require_uses(module: &Module) -> Option<RequireUses> {
     });
     Some(RequireUses {
         loader_builtin: builtin,
+        node_module,
         // One is the wrapper's own `module.require`.
         computed: computed > 1,
         as_value: reads > accounted,
@@ -426,10 +429,14 @@ mod tests {
     }
 
     fn wrapped_module(source: &str) -> Module {
+        wrapped_module_of(source, false)
+    }
+
+    fn wrapped_module_of(source: &str, closed: bool) -> Module {
         let text = super::super::cjs_wrap::wrap_commonjs(source, std::path::Path::new("/p/m.cjs"));
         let ast = perry_parser::parse_typescript(&text, "/p/m.cjs").unwrap();
         let mut module = perry_hir::lower_module(&ast, "m", "/p/m.cjs").unwrap();
-        super::super::cjs_link::resolve_open_sites(&mut module, false).unwrap();
+        super::super::cjs_link::resolve_open_sites(&mut module, closed).unwrap();
         module
     }
 
@@ -504,20 +511,23 @@ mod tests {
         assert!(linked(true, "console.log(1);").is_empty());
     }
 
-    /// The program is open: a loader's cache is read. Its support module and
-    /// its wrappers have computed loads of their own.
+    /// The support module and the wrappers of an open program, one that reads a
+    /// loader's cache, have computed loads of their own.
     #[test]
-    fn an_open_commonjs_program_links_builtins_only_for_a_computed_load() {
-        let linked = |source: &str| {
+    fn a_commonjs_program_links_builtins_only_for_a_computed_load() {
+        let linked_when = |closed: bool, source: &str| {
             let mut ctx = super::super::CompilationContext::new("/p".into());
             let text = super::super::cjs_wrap::support::source(&["/p/0.cjs".into()], true);
             let ast = perry_parser::parse_typescript(&text, "/p/support.mjs").unwrap();
             let mut support = perry_hir::lower_module(&ast, "s", "/p/support.mjs").unwrap();
-            super::super::cjs_link::resolve_open_sites(&mut support, false).unwrap();
-            assert!(has_loader(&support));
-            let names = "exports.size = Object.keys(require.cache).length; \
-                         exports.kinds = ['vm', 'zlib'];";
-            let mut module = wrapped_module(source);
+            super::super::cjs_link::resolve_open_sites(&mut support, closed).unwrap();
+            assert!(closed || has_loader(&support));
+            let names = if closed {
+                "exports.kinds = ['vm', 'zlib'];"
+            } else {
+                "exports.size = Object.keys(require.cache).length; exports.kinds = ['vm', 'zlib'];"
+            };
+            let mut module = wrapped_module_of(source, closed);
             // As the collection leaves an `import()` that it cannot resolve.
             perry_hir::for_each_dynamic_import_mut(&mut module, &mut |expr| {
                 if let Expr::DynamicImport { deferred_error, .. } = expr {
@@ -525,7 +535,7 @@ mod tests {
                 }
             });
             for (path, module) in [
-                ("/p/0.cjs", wrapped_module(names)),
+                ("/p/0.cjs", wrapped_module_of(names, closed)),
                 ("/p/1.cjs", module),
                 ("/p/support.mjs", support),
             ] {
@@ -533,13 +543,19 @@ mod tests {
                 ctx.native_modules.insert(path.into(), module);
             }
             ctx.cjs_support_path = Some("/p/support.mjs".into());
+            ctx.cjs_closed = closed;
             link_builtins_loaded_by_value(&mut ctx);
             ctx.native_module_imports
         };
+        // A function of the program that takes the word, as a parser's does.
+        let own_call = "exports.x = eat('module');";
+        assert!(linked_when(true, own_call).is_empty());
+        let linked = |source| linked_when(false, source);
         for source in [
             "exports.x = 1;",
             "exports.x = require('node:path').sep;",
             "exports.x = process.getBuiltinModule('fs').existsSync;",
+            own_call,
         ] {
             assert!(linked(source).is_empty(), "{source}");
         }
