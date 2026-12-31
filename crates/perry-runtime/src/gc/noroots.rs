@@ -231,6 +231,11 @@ pub(super) fn held_word_starts(word: u64, f: &mut dyn FnMut(usize)) {
     }
 }
 
+/// Unit tests: the words [`scan_roots`] looked up on this thread.
+#[cfg(test)]
+#[thread_local]
+pub(super) static LOOKED_UP: std::cell::Cell<u64> = std::cell::Cell::new(0);
+
 /// `PHEAP_ROOTS=scan`: the stack roots of this collection are the
 /// cells and malloc objects the scan names. Called from the root scan
 /// (ConservativeStack subphase) of every collection.
@@ -249,11 +254,17 @@ pub(super) fn scan_roots(valid_ptrs: &ValidPointerSet) {
     let (mut words, mut cand, mut malloc_roots, mut no_header) = (0u64, 0u64, 0u64, 0u64);
     let mut by_form = [0u64; 6];
     let half = scan::half_mark();
+    let every = scan::sabotage() & scan::ALLWORDS != 0;
     scan::for_each_word(&mut |word, at| {
         words += 1;
         if handles && full_trace::observe_handle(word, valid_ptrs) {
             return;
         }
+        if !every && !scan::may_name(word) {
+            return;
+        }
+        #[cfg(test)]
+        LOOKED_UP.set(LOOKED_UP.get() + 1);
         let mut seeded = |seed: Seed, form: scan::Form| match seed {
             Seed::Seeded => {
                 by_form[form as usize] += 1;

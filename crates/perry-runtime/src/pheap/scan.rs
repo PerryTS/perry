@@ -291,13 +291,16 @@ pub const NOSHADOW: u16 = 2048;
 pub const OWNFRAMES: u16 = 128;
 /// The scan reads the arguments and the environment of the process too ([`read_end`]).
 pub const ENVWORDS: u16 = 8192;
+/// The scan looks up words that can name nothing too ([`may_name`]).
+pub const ALLWORDS: u16 = 16384;
 /// Not a fault: `gc::testing::rooted_only` leaves the stack out and names the
 /// live handles instead (`test_visits_handles`).
 #[cfg(any(test, feature = "gc-test-hooks"))]
 pub const LIVE_HANDLES: u16 = 4096;
 
 /// Every `PHEAP_SABOTAGE` word. The scan, the cycle and the heap each decode their own words from it.
-pub const SABOTAGE_WORDS: [&str; 84] = [
+pub const SABOTAGE_WORDS: [&str; 85] = [
+    "allwords",
     "unsweptall",
     "emptywalk",
     "envwords",
@@ -482,6 +485,7 @@ fn read_env() -> u8 {
             "noend" => NOEND,
             "ownframes" => OWNFRAMES,
             "envwords" => ENVWORDS,
+            "allwords" => ALLWORDS,
             "nostack" => NOSTACK,
             "lowhalf" => LOWHALF,
             "nofpreg" => NOFPREG,
@@ -894,6 +898,13 @@ pub(crate) fn raw_addresses(word: u64) -> impl Iterator<Item = usize> {
     raw_candidates(word, TAGGED_POINTERS)
         .into_iter()
         .filter(|&a| a != 0)
+}
+
+/// Can `word` name anything? No for a word without a heap tag that is no address either (zero,
+/// a small or a large number): [`named`] and `noroots::malloc_named` find nothing for it.
+#[inline]
+pub(crate) fn may_name(word: u64) -> bool {
+    crate::value::is_heap_ref_bits(word) || raw_addresses(word).next().is_some()
 }
 
 /// Rules NP-3 and NP-4: call `f` for every cell of this thread's page heap
