@@ -70,6 +70,39 @@ fn barrier_sets_the_escape_bit_before_the_cached_dirty_page_exit() {
     .unwrap();
 }
 
+/// An old key list marks its key `GC_FLAG_TENURED` before the store, while the
+/// key is still young. Its escape is recorded like any other.
+#[test]
+fn a_large_key_of_an_old_key_list_records_its_escape() {
+    std::thread::spawn(|| unsafe {
+        let _guard = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let text = "k".repeat(LARGE_OBJECT_THRESHOLD_BYTES + 8);
+        let obj = crate::object::js_object_alloc(0, 4);
+        js_shadow_slot_set(0, ptr_bits(obj as usize));
+        let key = crate::string::js_string_from_str(&text);
+        assert!(
+            crate::arena::exact_young_leaf_header(key as usize).is_some(),
+            "premise: the key is a young leaf"
+        );
+        crate::object::js_object_set_field_by_name(obj, key, 1.0);
+        assert_ne!(
+            flags(key as usize) & GC_FLAG_TENURED,
+            0,
+            "premise: the key list marked the key"
+        );
+        assert_ne!(flags(key as usize) & GC_FLAG_HAS_SURVIVED, 0);
+        service();
+        assert_eq!(
+            crate::arena::classify_heap_generation(key as usize),
+            HeapGeneration::Old,
+            "the key list still names the key"
+        );
+    })
+    .join()
+    .unwrap();
+}
+
 #[test]
 fn replay_sets_the_bit_for_slots_the_dirty_page_skip_passes_over() {
     std::thread::spawn(|| unsafe {
