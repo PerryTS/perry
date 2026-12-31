@@ -33,6 +33,7 @@ mod cmark_leaves;
 mod cmark_malloc_cells;
 mod cmark_outside;
 mod cmark_requests;
+mod cmark_slots;
 mod cmark_weak_asks;
 mod cmark_weak_reads;
 mod cmark_words;

@@ -124,10 +124,19 @@ pub(crate) unsafe fn satb_log_range(slots: *const u64, n: usize) {
     }
 }
 
+/// [`satb_log_range`] for the store a growing Map or Set retires.
+///
+/// # Safety
+/// As [`satb_log_range`].
+pub(crate) unsafe fn satb_retire_run(slots: *const u64, n: usize) {
+    if !crate::pheap::cmark::sabotaged2(crate::pheap::cmark::S2_GROWSILENT) {
+        satb_log_range(slots, n);
+    }
+}
+
 /// `n` slots a container keeps as room after their values left it (moved down or
-/// dropped; [`satb_log_range`] has logged them). The concurrent marker reads a cell to its
-/// end, not to the container's length: a word left there would keep a dead cell for as long
-/// as the container lives.
+/// dropped; [`satb_log_range`] has logged them). No trace reads that room (R-SLOTS), but the
+/// check of the t0 copy and a dump of the heap are clearer without names of dead cells.
 ///
 /// # Safety
 /// `slots..slots + n` are writable, aligned heap slots of one cell.

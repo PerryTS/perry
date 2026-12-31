@@ -67,10 +67,10 @@ pub const BUILT: bool = cfg!(not(target_arch = "wasm32"));
 const ADDRESS_BITS: u64 = 0x0000_FFFF_FFFF_FFFF;
 /// An entry of the marker's stack is a header address, and above it the words of a
 /// small page cell: the push has the page's geometry in hand, the pop would look the
-/// page up again. 0: the length is found from the header ([`extent`]).
+/// page up again. 0: the length is found from the header ([`extent`]). Bit 0: [`slots::KEYS`].
 const LEN_SHIFT: u32 = 48;
 fn pushed_header(entry: u64) -> usize {
-    (entry & ADDRESS_BITS) as usize
+    (entry & ADDRESS_BITS & !7) as usize
 }
 const HEADER: usize = crate::gc::GC_HEADER_SIZE;
 
@@ -87,8 +87,8 @@ pub enum Phase {
 mod check;
 mod ids;
 mod lap;
-mod outside;
 mod plain;
+mod slots;
 mod stack;
 mod words;
 pub use check::check_after_trace;
@@ -400,11 +400,17 @@ pub(super) struct Cm {
     ctx: (&'static str, &'static str, usize),
     reach: Vec<(usize, usize, &'static str, &'static str)>,
     scanned_cells: Vec<usize>,
+    /// Check mode, R-SLOTS: the slots of the cell the loop is in, by the exact trace
+    /// (false: one that holds a number), the marks set from a word that is no slot, and
+    /// those from a number.
+    decided: Vec<(usize, bool)>,
+    pub stray: u64,
+    pub lanes: u64,
     /// THE T0 COPY (`PHEAP_CMARK_CHECK=3` only; empty otherwise, and no part
     /// of the collector): every cell that was old at t0, by address, as
-    /// `(header, first word in t0_words, words)`, and its words as they were.
+    /// `(header, first word in t0_words, words)`, and its slots: `(address, word)`.
     t0_cells: Vec<(usize, usize, usize)>,
-    t0_words: Vec<u64>,
+    t0_words: Vec<(usize, u64)>,
     /// Check 3: the young survivors of the starting collection, in the same form (their words are in `t0_words`).
     t0_young: Vec<(usize, usize, usize)>,
     /// Check 3: the machine stack at t0, `(lowest address, words)`, for the
@@ -500,6 +506,9 @@ impl Cm {
         ctx: ("", "", 0),
         reach: Vec::new(),
         scanned_cells: Vec::new(),
+        decided: Vec::new(),
+        stray: 0,
+        lanes: 0,
         t0_cells: Vec::new(),
         t0_words: Vec::new(),
         t0_young: Vec::new(),
@@ -899,29 +908,23 @@ fn step_in(cm: &mut Cm, mut budget: usize) -> bool {
             let header = pushed_header(entry);
             budget = budget.saturating_sub(1);
             cm.scanned += HEADER;
-            if cm.check >= 2 {
-                cm.scanned_cells.push(header);
+            // The second run of a table is no cell of its own.
+            if entry & slots::KEYS == 0 {
+                if cm.check >= 2 {
+                    cm.scanned_cells.push(header);
+                }
+                unsafe { follow_row(cm, header) };
+                if !cm.exact() && unsafe { crate::weakref::is_weak_holder_header(header as *mut _) }
+                {
+                    cm.weak.push(header);
+                    continue;
+                }
+                cm.cells += 1;
             }
-            unsafe { follow_row(cm, header) };
-            if !cm.exact() && unsafe { crate::weakref::is_weak_holder_header(header as *mut _) } {
-                cm.weak.push(header);
-                continue;
-            }
-            cm.cur = header + HEADER;
-            cm.cur_end = match (entry >> LEN_SHIFT) as usize {
-                0 => extent(cm, header).max(cm.cur),
-                words => header + words * 8,
-            };
-            cm.cells += 1;
-            if crate::gc::gc_type_has_outside_slots(type_of(header)) {
-                budget = budget.saturating_sub(outside::visit_slots(cm, header));
-            }
-            if holds_no_reference(cm, header) {
-                // Read, for the pace: these bytes are among the old bytes of t0.
-                cm.scanned += cm.cur_end - cm.cur;
-                cm.cur = cm.cur_end;
-                continue;
-            }
+            let cell = slots::open(cm, entry);
+            (cm.cur, cm.cur_end) = (cell.cur, cell.end);
+            cm.scanned += cell.rest;
+            budget = budget.saturating_sub(cell.cost);
         }
         let words = ((cm.cur_end - cm.cur) / 8).min(budget);
         let (from, to) = (cm.cur, cm.cur + words * 8);
@@ -929,10 +932,14 @@ fn step_in(cm: &mut Cm, mut budget: usize) -> bool {
         cm.scanned += words * 8;
         budget -= words;
         let cells = cm.cells;
-        for at in (from..to).step_by(8) {
-            let w = load_word(at);
-            if may_name(w) || cm.ids_on {
-                visit_word_in::<true>(cm, w);
+        if cm.check != 0 {
+            check::read_run(cm, from, to);
+        } else {
+            for at in (from..to).step_by(8) {
+                let w = load_word(at);
+                if may_name(w) || cm.ids_on {
+                    visit_word_in::<true>(cm, w);
+                }
             }
         }
         budget = budget.saturating_sub((cm.cells - cells) as usize);
@@ -2027,6 +2034,11 @@ pub fn births_pay_nothing_in_tests() {
     let cm = &mut heap().cm;
     assert!(cm.phase == Phase::Marking);
     cm.next_slice = usize::MAX;
+}
+/// Unit tests: the marks of this cycle from words that are no slots (check mode).
+#[cfg(test)]
+pub fn stray_in_tests() -> u64 {
+    heap().cm.stray
 }
 /// Unit tests: `out` bytes were handed out since the growth began.
 #[cfg(test)]

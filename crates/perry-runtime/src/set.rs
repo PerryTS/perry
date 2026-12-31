@@ -910,10 +910,12 @@ unsafe fn ensure_capacity(set: *mut SetHeader) -> bool {
     // GC_STORE_AUDIT(POINTER_FREE): Retired previous Set header elements alias cleared to null; no new edge.
     // SATB: the retired store stops naming its elements here, and the marker reads a store to
     // `used`. The copy is a birth of the cycle, which is never read: log the elements first.
-    crate::gc::satb_log_range((*previous).elements as *const u64, (*previous).used);
+    crate::gc::satb_retire_run(
+        (*previous).elements as *const u64,
+        std::mem::take(&mut (*previous).used),
+    );
     (*previous).elements = ptr::null_mut();
     (*previous).capacity = 0;
-    (*previous).used = 0;
     true
 }
 

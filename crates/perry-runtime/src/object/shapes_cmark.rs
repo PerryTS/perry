@@ -19,17 +19,45 @@ pub(super) unsafe fn log_stamped_shape_keys_marking(id: u32) {
     }
 }
 
-/// R-ROW-ONCE, in one read: does the object at `user` name a row that was given to the
-/// marker in this cycle and carries every note [`cmark_row_words`] makes for an old cell?
+/// What the marker asks of the row an object names, in one read: whether the row was given
+/// to the marker in this cycle and carries every note [`cmark_row_words`] makes for an old
+/// cell (R-ROW-ONCE), and the number of field slots of the object (R-SLOTS). An object
+/// without a row has none, as for the exact trace.
 ///
 /// # Safety
 /// `user` is a live object that is not forwarded.
 #[inline(always)]
-pub(crate) unsafe fn cmark_row_given(user: usize) -> bool {
+pub(crate) unsafe fn cmark_object_row(user: usize) -> (bool, usize) {
     const NOTES: u8 =
         RECORD_FLAG_CARRIED_SEEN | RECORD_FLAG_OLD_CARRIER | RECORD_FLAG_OLD_CARRIER_SEEN;
-    object_shape_record(user as *const crate::object::ObjectHeader)
-        .is_some_and(|record| (*record.0.as_ptr()).flags() & NOTES == NOTES)
+    let object = user as *const crate::object::ObjectHeader;
+    let Some(record) = object_shape_record(object) else {
+        return (false, 0);
+    };
+    let row = &*record.0.as_ptr();
+    let header = &*crate::gc::header_from_trusted_user_ptr(user as *const u8);
+    let slots = if header._reserved & crate::gc::OBJ_FLAG_ARGUMENTS != 0 {
+        arguments_slots(object, record)
+    } else {
+        row.live_inline_slot_count as usize
+    };
+    (row.flags() & NOTES == NOTES, slots)
+}
+/// R-ROW-ONCE alone.
+///
+/// # Safety
+/// As [`cmark_object_row`].
+#[inline(always)]
+pub(crate) unsafe fn cmark_row_given(user: usize) -> bool {
+    cmark_object_row(user).0
+}
+#[cold]
+#[inline(never)]
+unsafe fn arguments_slots(
+    object: *const crate::object::ObjectHeader,
+    record: ShapeRecordRef,
+) -> usize {
+    crate::object::gc_field_slot_count(object, Some(record)).unwrap_or(0)
 }
 
 /// cmark: the row the live cell at `user` names, for the marker: the edges

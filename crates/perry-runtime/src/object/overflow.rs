@@ -629,6 +629,11 @@ unsafe fn reserve(obj: *mut ObjectHeader) -> *mut Table {
 #[inline(always)]
 pub(crate) unsafe fn append_plain(t: *mut Table, key: u64, hash: u64, value: u64) {
     let slot = (*t).length;
+    // No log entry: the room behind the length holds what the memory held before, no slot.
+    #[cfg(test)]
+    if crate::pheap::cmark::sabotaged2(crate::pheap::cmark::S2_RAISELOGS) {
+        crate::gc::satb_pre_store(value_at(t, slot));
+    }
     // GC_STORE_AUDIT(BARRIERED): new entry's key atom; the resolved-slot barrier below covers it.
     *key_at(t, slot) = key;
     // GC_STORE_AUDIT(BARRIERED): new entry's value word; the resolved-slot barrier below covers it.
@@ -822,6 +827,15 @@ pub(crate) unsafe fn visit_slots(t: *mut Table, mut visit: impl FnMut(*mut u64))
             visit(value_at(t, i));
         }
     }
+}
+
+/// The two runs that hold every slot [`visit_slots`] visits, as addresses: the values and
+/// the keys of the entries. A value that is a slot number (`SLOT_REF`) lies in its run and
+/// names nothing: the number is boxed as an internal word.
+pub(crate) unsafe fn cmark_columns(user: usize) -> ((usize, usize), (usize, usize)) {
+    let t = user as *const Table;
+    let column = |first: *mut u64| (first as usize, first as usize + (*t).length as usize * 8);
+    (column(values(t)), column(keys_ptr(t)))
 }
 
 /// [`visit_slots`] for the slots with an address in `[lo, hi)`: the work is

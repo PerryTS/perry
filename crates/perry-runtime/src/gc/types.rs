@@ -512,8 +512,9 @@ pub(crate) enum GcSlotPlace {
 }
 
 impl GcRewriteDescriptorKind {
-    /// R-WORDS: the marker of a cycle reads a cell by its words, so a kind with a slot
-    /// anywhere else has to say so. No wildcard: a new kind does not compile until it is
+    /// R-WORDS: the marker of a cycle takes the slots of a cell from the descriptors
+    /// (R-SLOTS). A kind with a slot outside its own words has to say so: a marker on
+    /// another thread could not read it. No wildcard: a new kind does not compile until it is
     /// answered. `PHEAP_VERIFY` holds the answer against every slot the walk enumerates
     /// (`gc/verify.rs`).
     pub(crate) const fn slot_place(self) -> GcSlotPlace {

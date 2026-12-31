@@ -1042,7 +1042,9 @@ pub extern "C" fn js_native_handle_dispose(value: f64) -> i32 {
         if handle.is_null() {
             return 0;
         }
-        if (*handle).finalized == 0 {
+        if (*handle).finalized == 0
+            && !crate::pheap::cmark::sabotaged2(crate::pheap::cmark::S2_DISPOSESILENT)
+        {
             // SATB: a finalized cell names nothing any more, for the marker of a cycle too,
             // and the program may have taken what it named before the marker came. Only here:
             // the collector finalizes dead cells, and a thread that ends has no cycle.
@@ -1060,6 +1062,12 @@ pub extern "C" fn js_native_handle_dispose(value: f64) -> i32 {
             0
         }
     }
+}
+
+/// Unit tests: the slot of the owner.
+#[cfg(test)]
+pub(crate) fn owner_slot_in_tests(handle: f64) -> *mut u64 {
+    unsafe { std::ptr::addr_of_mut!((*handle_from_value(handle)).owner) as *mut u64 }
 }
 
 #[cfg(test)]

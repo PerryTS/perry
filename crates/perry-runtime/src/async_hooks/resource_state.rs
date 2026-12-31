@@ -285,3 +285,11 @@ pub(crate) unsafe fn finalize(state: *mut ResourceState, notify: bool) {
     (*state).lease_resource = TAG_UNDEFINED_F64;
     (*state).serial = 0;
 }
+
+/// Unit tests: the word of the state cell `id` that holds one field and padding.
+#[cfg(test)]
+pub(crate) fn padding_word_in_tests(id: u64) -> *mut u64 {
+    let word = id as usize + std::mem::offset_of!(ResourceState, native_lease);
+    assert!(word % 8 == 0, "the field is the low byte of its word");
+    word as *mut u64
+}

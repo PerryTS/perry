@@ -148,7 +148,23 @@ pub const S2_METAROWS: u32 = 1 << 16;
 pub const S2_EMPTYWALK: u32 = 1 << 17;
 /// `unsweptall`: every page of a region is unswept at the end, free ones too (R-UNSWEPT-HEADS).
 pub const S2_UNSWEPTALL: u32 = 1 << 18;
-pub const WORDS2: [(&str, u32); 19] = [
+/// The next four give the marker words of a cell that are no slots of it (R-SLOTS).
+/// `overflowall`: the entries of an overflow table behind its length.
+pub const S2_OVERFLOWALL: u32 = 1 << 19;
+/// `paddingwords`: every word of a cell whose slots are taken one by one.
+pub const S2_PADDINGWORDS: u32 = 1 << 20;
+/// `countwords`: the words before the first slot, and the words of a cell without slots.
+pub const S2_COUNTWORDS: u32 = 1 << 21;
+/// `classtail`: the words behind the last slot, to the end of the cell's class.
+pub const S2_CLASSTAIL: u32 = 1 << 22;
+pub const S2_SLOTWORDS: u32 = S2_OVERFLOWALL | S2_PADDINGWORDS | S2_COUNTWORDS | S2_CLASSTAIL;
+/// `growsilent`: a Map or Set that grows retires its store without a log entry.
+pub const S2_GROWSILENT: u32 = 1 << 23;
+/// `disposesilent`: a native handle is disposed of without a log entry.
+pub const S2_DISPOSESILENT: u32 = 1 << 24;
+/// `raiselogs`: an entry added to an overflow table logs what its room held (unit tests only).
+pub const S2_RAISELOGS: u32 = 1 << 25;
+pub const WORDS2: [(&str, u32); 26] = [
     ("unsweptall", S2_UNSWEPTALL),
     ("emptywalk", S2_EMPTYWALK),
     ("runslices", S2_RUNSLICES),
@@ -168,4 +184,11 @@ pub const WORDS2: [(&str, u32); 19] = [
     ("forgetsilent", S2_FORGETSILENT),
     ("leafarrays", S2_LEAFARRAYS),
     ("metarows", S2_METAROWS),
+    ("overflowall", S2_OVERFLOWALL),
+    ("paddingwords", S2_PADDINGWORDS),
+    ("countwords", S2_COUNTWORDS),
+    ("classtail", S2_CLASSTAIL),
+    ("growsilent", S2_GROWSILENT),
+    ("disposesilent", S2_DISPOSESILENT),
+    ("raiselogs", S2_RAISELOGS),
 ];

@@ -136,6 +136,7 @@ pub(crate) use scan_fallback::*;
 mod root_words;
 use root_words::*;
 pub(crate) use root_words::{PreciseRoot, mark_precise_root};
+mod cmark_slots;
 mod layout;
 mod layout_slot_visit;
 pub use layout::*;
@@ -1689,9 +1690,9 @@ pub(crate) fn life_collect_full() {
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
 }
 
+pub(crate) use cmark_slots::{CellSlots, cmark_cell_slots};
 #[cfg(feature = "pheap-audit")]
 pub(crate) use layout_slot_visit::audit_visit_cell_slots;
-pub(crate) use layout_slot_visit::cmark_slot_words;
 #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) use layout_slot_visit::visit_traced_slots;
 

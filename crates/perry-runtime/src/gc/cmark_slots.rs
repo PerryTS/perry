@@ -1,0 +1,67 @@
+//! The slots of ONE cell as the marker of a cycle takes them (R-SLOTS, `pheap::cmark::slots`):
+//! the descriptors of the exact trace, without the words of the shape row the cell names.
+//! The marker gives a row once per cycle and leaves its notes itself (`cmark::follow_row`);
+//! the walk of an object would leave them a second time and hide that one is missing.
+
+use super::layout_slot_visit::{visit_gc_rewrite_slot_descriptors_shared, visit_meta_own_slots};
+use super::*;
+
+pub(crate) enum CellSlots {
+    /// One slot: its address, and its word.
+    One(usize, u64),
+    /// A run of slots: the address of the first, and their number.
+    Run(usize, usize),
+    /// A run the layout says holds numbers. The exact trace reads it for handle ids only.
+    Numbers(usize, usize),
+}
+
+/// # Safety
+/// `header` is an allocated, initialized cell, on the thread that owns it: what a kind
+/// keeps outside the cell is changed without a lock.
+pub(crate) unsafe fn cmark_cell_slots(header: usize, visit: &mut dyn FnMut(CellSlots)) {
+    let cell = header as *mut GcHeader;
+    let user = header + GC_HEADER_SIZE;
+    let ty = (*cell).obj_type;
+    if (*cell).gc_flags & GC_FLAG_FORWARDED != 0 {
+        return;
+    }
+    if ty == GC_TYPE_OBJECT_META {
+        let meta = user as *mut crate::object::ObjectMeta;
+        return visit_meta_own_slots(meta, |slot| visit(given(slot)));
+    }
+    if !crate::gc_type_is_object!(ty) {
+        return visit_gc_rewrite_slot_descriptors_shared::<false>(cell, &mut |slot| {
+            visit(given(slot))
+        });
+    }
+    // Not `gc_child_slots`: under its verify switch that compares the stored lanes with the
+    // shape, and a slice may meet a shape that is stamped before its value is stored.
+    let object = user as *mut crate::object::ObjectHeader;
+    let shape = crate::object::shapes::object_shape_record(object);
+    let count = crate::object::gc_field_slot_count(object, shape).unwrap_or(0);
+    let fields = (user + std::mem::size_of::<crate::object::ObjectHeader>()) as *mut u64;
+    let payload = HeapSlotRange::new(fields, count);
+    let mut slots = HeapChildSlotIterator::new_object(cell, None, payload, shape)
+        .with_meta_slot(crate::object::gc_object_meta_slot(user));
+    while let Some(slot) = slots.next_with::<false>() {
+        if let HeapChildSlot::Child(slot, _) = slot {
+            visit(CellSlots::One(slot as usize, *slot));
+        }
+    }
+    visit(CellSlots::Numbers(fields as usize, count));
+}
+
+fn given(descriptor: GcMutableSlotDescriptor) -> CellSlots {
+    match descriptor {
+        // SAFETY: a slot of the live cell being walked.
+        GcMutableSlotDescriptor::Slot(slot) => {
+            CellSlots::One(slot.slot as usize, unsafe { slot.read() })
+        }
+        GcMutableSlotDescriptor::Range { range, .. } => {
+            CellSlots::Run(range.slots() as usize, range.slot_count())
+        }
+        GcMutableSlotDescriptor::PointerFreeRange(range) => {
+            CellSlots::Numbers(range.slots() as usize, range.slot_count())
+        }
+    }
+}

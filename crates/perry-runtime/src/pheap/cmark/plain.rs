@@ -13,7 +13,11 @@ use crate::gc::{GC_FLAG_FORWARDED, GcHeader};
 /// Is `step` a plain slice? Asked once per slice.
 #[inline(always)]
 pub(super) fn is_plain(cm: &Cm) -> bool {
-    cm.sab == 0 && !cm.ids_on && !cm.exact() && cm.probe.reads_descriptors()
+    cm.sab == 0
+        && cm.sab2 & S2_SLOTWORDS == 0
+        && !cm.ids_on
+        && !cm.exact()
+        && cm.probe.reads_descriptors()
 }
 
 /// The address `word` names ([`word_addr`]); the shifted form is out of the way, because
@@ -63,7 +67,10 @@ pub(super) fn drop_leaf(cm: &mut Cm) {
         return;
     };
     let (header, words) = (pushed_header(entry), (entry >> LEN_SHIFT) as usize);
-    if words != 0 && is_leaf(cm, cm.sab2 & S2_LEAFARRAYS != 0, header) {
+    if words != 0
+        && cm.sab2 & S2_COUNTWORDS == 0
+        && is_leaf(cm, cm.sab2 & S2_LEAFARRAYS != 0, header)
+    {
         cm.stack.pop();
         cm.scanned += words * 8;
         cm.cells += 1;
@@ -172,13 +179,16 @@ pub(super) fn step_plain(cm: &mut Cm, mut budget: usize) -> bool {
             };
             let object_type = crate::gc_type_is_object!(ty);
             let object = object_type && flags & GC_FLAG_FORWARDED == 0 && words != 0;
+            let (given, slots) = if object {
+                unsafe { crate::object::shapes::cmark_object_row(header + HEADER) }
+            } else {
+                (false, 0)
+            };
             // R-ROW-ONCE, asked in line: the row most objects name was given to the marker
             // and has its notes. Only an object and an object-meta cell name a row (the first
             // test of `follow_row`): a string, an array or a closure asks for nothing.
             let row_due = if object_type {
-                !object
-                    || !(rows_given
-                        || unsafe { crate::object::shapes::cmark_row_given(header + HEADER) })
+                !(object && (rows_given || given))
             } else {
                 ty == crate::gc::GC_TYPE_OBJECT_META && !meta_rows_dropped
             };
@@ -189,27 +199,19 @@ pub(super) fn step_plain(cm: &mut Cm, mut budget: usize) -> bool {
                 cm.weak.push(header);
                 continue;
             }
-            sums.cells += 1;
             if object {
-                // The first word holds two ids and no reference.
-                end = header + words * 8;
-                cur = header + HEADER + 8;
-                sums.scanned += 8;
+                sums.cells += 1;
+                let bytes = words * 8;
+                (cur, end) = slots::object_run(header, slots, header + bytes);
+                // The words that are no slot, for the pace: they are among the old bytes of t0.
+                sums.scanned += bytes - HEADER - (end - cur);
             } else {
-                cur = header + HEADER;
-                end = match words {
-                    0 => extent(cm, header).max(cur),
-                    words => header + words * 8,
-                };
-                if crate::gc::gc_type_has_outside_slots(ty) {
-                    budget = budget.saturating_sub(outside::visit_slots(cm, header));
-                }
-                if holds_no_reference(cm, header) {
-                    // Read, for the pace: these bytes are among the old bytes of t0.
-                    sums.scanned += end - cur;
-                    cur = end;
-                    continue;
-                }
+                // The second run of a table is no cell of its own.
+                sums.cells += (entry & slots::KEYS == 0) as u64;
+                let cell = slots::open(cm, entry);
+                (cur, end) = (cell.cur, cell.end);
+                sums.scanned += cell.rest;
+                budget = budget.saturating_sub(cell.cost);
             }
         }
         let words = ((end - cur) / 8).min(budget);

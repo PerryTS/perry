@@ -307,3 +307,33 @@ fn births_of_ids_alone_end_the_marking_within_their_room() {
     assert!((1..=100).contains(&births(0)), "room: a third of 300");
     assert_eq!(births(cmark::S2_IDSFREE), 0, "idsfree");
 }
+
+/// A count in the header of a cell is a number, no id: here the dense prefix of an array,
+/// which is a small number in a word of its own while the array holds elements of any kind.
+#[test]
+fn a_count_in_a_cell_is_no_id() {
+    let counted = |word| {
+        let before = || {
+            let mut array = crate::array::js_array_alloc(ID as u32);
+            for _ in 0..ID {
+                array = crate::array::js_array_push(array, crate::JSValue::from_bits(UNDEFINED));
+            }
+            js_shadow_slot_set(OTHER, ptr_bits(array as usize));
+            promote_young_space_for_tests();
+            let array = (js_shadow_slot_get(OTHER) & POINTER_MASK) as usize;
+            js_shadow_slot_set(OTHER, UNDEFINED);
+            unsafe {
+                let array = array as *mut crate::array::ArrayHeader;
+                ((*array).ek_prefix, (*array).ek_kind) = (ID as u32, 0);
+            }
+            js_shadow_slot_set(KEEP, old_bits());
+            store(KEEP, ptr_bits(array));
+        };
+        seen_with(0, word, &before, &|| {}, &|| {})
+    };
+    assert!(!counted(0), "a count was taken for an id");
+    assert!(
+        counted(cmark::S2_COUNTWORDS),
+        "countwords: the marker reads the count"
+    );
+}

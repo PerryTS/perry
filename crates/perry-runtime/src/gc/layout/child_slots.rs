@@ -24,6 +24,13 @@ impl HeapSlotRange {
         self.slots.is_null() || self.slot_count == 0
     }
 
+    /// The run as addresses: its first slot, and its end.
+    #[inline]
+    pub(crate) fn span(self) -> (usize, usize) {
+        let first = self.slots as usize;
+        (first, first + self.slot_count * 8)
+    }
+
     #[inline]
     pub(in crate::gc) fn slots(self) -> *mut u64 {
         self.slots

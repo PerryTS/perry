@@ -14,8 +14,71 @@ pub(super) fn t0_cell(cm: &Cm, word: u64) -> Option<usize> {
         .map(|_| a - HEADER)
 }
 
+/// What the slot of the t0 copy holds now. A slot outside its cell may be gone: its old word.
+fn word_now(cm: &Cm, header: usize, slot: usize, old: u64) -> u64 {
+    if (header..cell_end(cm, header).0).contains(&slot) {
+        load_word(slot)
+    } else {
+        old
+    }
+}
+
+/// R-SLOTS, the detector: what the exact trace says of the cell the marker opens, asked at
+/// the same moment. A slot it takes the word of may set a mark; so may each word of an array
+/// that grew (`run`: they were its elements, and the trace that ends the cycle sees only
+/// where it is now). The number lanes of an object or an array lie in its run and are
+/// read: a number whose bits name a cell sets a mark by chance, which is counted apart.
+#[inline(never)]
+pub(super) fn decide(cm: &mut Cm, header: usize, run: (usize, usize)) {
+    let mut decided = std::mem::take(&mut cm.decided);
+    decided.clear();
+    // SAFETY: a popped cell, on its thread.
+    unsafe {
+        if (*(header as *const crate::gc::GcHeader)).gc_flags & crate::gc::GC_FLAG_FORWARDED != 0 {
+            decided.extend((run.0..run.1).step_by(8).map(|slot| (slot, true)));
+        }
+        crate::gc::cmark_cell_slots(header, &mut |slots| match slots {
+            crate::gc::CellSlots::One(slot, _) => decided.push((slot, true)),
+            crate::gc::CellSlots::Run(first, n) => {
+                decided.extend((0..n).map(|i| (first + i * 8, true)))
+            }
+            crate::gc::CellSlots::Numbers(first, n) => {
+                decided.extend((0..n).map(|i| (first + i * 8, false)))
+            }
+        });
+        // An array may hold numbers among references: its descriptors name the others only.
+        if crate::gc_type_is_array!(type_of(header))
+            && let Some(range) = crate::array::gc_element_slot_range((header + HEADER) as *mut _)
+        {
+            let (first, end) = range.span();
+            decided.extend((first..end).step_by(8).map(|slot| (slot, false)));
+        }
+    }
+    // By address; the reference before the number for one slot.
+    decided.sort_unstable_by_key(|&(slot, reference)| (slot, !reference));
+    cm.decided = decided;
+}
+
+/// The word loop of the check: every mark must come from a slot of the exact trace.
+#[inline(never)]
+pub(super) fn read_run(cm: &mut Cm, from: usize, to: usize) {
+    let marks = |cm: &Cm| (cm.live_bytes, cm.malloc_cells, cm.ids.len());
+    for at in (from..to).step_by(8) {
+        let before = marks(cm);
+        visit_word_in::<true>(cm, load_word(at));
+        if marks(cm) == before {
+            continue;
+        }
+        let i = cm.decided.partition_point(|&(slot, _)| slot < at);
+        match cm.decided.get(i) {
+            Some(&(slot, reference)) if slot == at => cm.lanes += !reference as u64,
+            _ => cm.stray += 1,
+        }
+    }
+}
+
 /// `PHEAP_CMARK_CHECK=3`, at t0 (the starting collection is over, the program
-/// has not run yet): copy the words of every old cell.
+/// has not run yet): copy the slots of every old cell.
 #[inline(never)]
 pub(super) fn t0_copy(h: &mut Heap) {
     let (mut cells, mut words) = (
@@ -28,12 +91,8 @@ pub(super) fn t0_copy(h: &mut Heap) {
     walk(h, &mut |old, _, at| {
         bits(old, &mut |b| {
             let header = at(b);
-            let (first, mut a, end) = (words.len(), header + HEADER, cell_end(cm, header).0);
-            while a < end {
-                words.push(load_word(a));
-                a += 8;
-            }
-            outside::for_each(header, &mut |word| words.push(word));
+            let first = words.len();
+            slots::for_each(header, &mut |slot, word| words.push((slot, word)));
             cells.push((header, first, words.len() - first));
         });
     });
@@ -52,13 +111,9 @@ pub(super) fn t0_copy(h: &mut Heap) {
     // The young survivors (marked, not old), for the stack report only.
     let mut young = std::mem::take(&mut h.cm.t0_young);
     young.clear();
-    let mut copy = |header: usize, end: usize| {
-        let (first, mut a) = (words.len(), header + HEADER);
-        while a < end {
-            words.push(load_word(a));
-            a += 8;
-        }
-        outside::for_each(header, &mut |word| words.push(word));
+    let mut copy = |header: usize| {
+        let first = words.len();
+        slots::for_each(header, &mut |slot, word| words.push((slot, word)));
         young.push((header, first, words.len() - first));
     };
     for s in h.regions.iter() {
@@ -73,8 +128,7 @@ pub(super) fn t0_copy(h: &mut Heap) {
                         bits(
                             row(pg, g, 0, w).load(Relaxed) & !row(pg, g, 1, w).load(Relaxed),
                             &mut |b| {
-                                let c = pg.slot_addr(w * 64 + b as usize);
-                                copy(c, c + g.words as usize * 8);
+                                copy(pg.slot_addr(w * 64 + b as usize));
                             },
                         );
                     }
@@ -83,10 +137,7 @@ pub(super) fn t0_copy(h: &mut Heap) {
                     let run = r.page_addr(p);
                     let st = lstate(run).load(Relaxed);
                     if st & L_MARK != 0 && st & L_AGE == 0 {
-                        copy(
-                            run + LARGE_HDR,
-                            run + (run_pages(run) * PAGE).min(s.base + s.n * REGION - run),
-                        );
+                        copy(run + LARGE_HDR);
                     }
                     p += run_pages(run).min(PAGES) - 1;
                 }
@@ -169,7 +220,7 @@ pub(super) fn closing_stack_report(h: &mut Heap, header: usize) {
         let (want, mut n, mut first) = ((child + HEADER) as u64, 0u64, String::new());
         for &(hd, at, len) in list {
             for k in 0..len {
-                if cm.t0_words[at + k] & ADDRESS_BITS == want {
+                if cm.t0_words[at + k].1 & ADDRESS_BITS == want {
                     n += 1;
                     if n <= 2 {
                         first += &format!(
@@ -207,7 +258,7 @@ pub(super) fn closing_stack_report(h: &mut Heap, header: usize) {
                 .map_or(Vec::new(), |i| {
                     let (_, f, n) = cm.t0_cells[i];
                     (0..6.min(n))
-                        .map(|j| format!("{:#x}", cm.t0_words[f + j]))
+                        .map(|j| format!("{:#x}", cm.t0_words[f + j].1))
                         .collect()
                 });
         eprintln!(
@@ -221,7 +272,7 @@ pub(super) fn closing_stack_report(h: &mut Heap, header: usize) {
         let up = cm.t0_cells.iter().find(|&&(hd, f, len)| {
             !seen.contains(&hd)
                 && !has_fmark(cm, hd)
-                && (0..len).any(|k| cm.t0_words[f + k] & ADDRESS_BITS == want)
+                && (0..len).any(|k| cm.t0_words[f + k].1 & ADDRESS_BITS == want)
         });
         match up {
             Some(&(hd, _, _)) => {
@@ -309,7 +360,7 @@ pub(super) fn t0_check(h: &mut Heap) {
             // Not a violation by itself (a slack word is owed to nobody): a
             // count that the start rule keeps low and `nopromoslots` raises.
             for k in 0..n {
-                if let Some(child) = t0_cell(cm, cm.t0_words[first + k]) {
+                if let Some(child) = t0_cell(cm, cm.t0_words[first + k].1) {
                     unscanned_white += !has_fmark(cm, child) as u64;
                 }
             }
@@ -317,12 +368,12 @@ pub(super) fn t0_check(h: &mut Heap) {
         }
         cells += 1;
         for k in 0..n {
-            let w = cm.t0_words[first + k];
+            let (slot, w) = cm.t0_words[first + k];
             let Some(child) = t0_cell(cm, w) else {
                 continue;
             };
             refs += 1;
-            let now = load_word(header + HEADER + 8 * k);
+            let now = word_now(cm, header, slot, w);
             over += (now != w) as u64;
             if has_fmark(cm, child) {
                 continue;
@@ -331,13 +382,13 @@ pub(super) fn t0_check(h: &mut Heap) {
             same += (now == w) as u64;
             let key = (
                 type_of(header),
-                (HEADER + 8 * k).min(0x1000),
+                slot.wrapping_sub(header).min(0x1000),
                 type_of(child),
                 (now >> 48) as u16,
             );
             let e = classes.entry(key).or_insert_with(|| {
-                let head: Vec<String> = (0..4.min(n)).map(|j| format!("{:#x}", cm.t0_words[first + j])).collect();
-                (0, format!("first: cell {header:#x} ({n} words) +{:#x} t0={w:#x} now={now:#x} cell words at t0: {}", HEADER + 8 * k, head.join(" ")))
+                let head: Vec<String> = (0..4.min(n)).map(|j| format!("{:#x}", cm.t0_words[first + j].1)).collect();
+                (0, format!("first: cell {header:#x} ({n} words) +{:#x} t0={w:#x} now={now:#x} first slots at t0: {}", slot.wrapping_sub(header), head.join(" ")))
             });
             e.0 += 1;
         }
@@ -416,7 +467,8 @@ pub(super) fn closing_holders_report(h: &mut Heap, scanned_before: usize) {
                 WHITE
             };
             for k in 0..len {
-                let Some(i) = named(cm.t0_words[at + k]) else {
+                let (slot, word) = cm.t0_words[at + k];
+                let Some(i) = named(word) else {
                     continue;
                 };
                 held[i] |= class;
@@ -424,10 +476,10 @@ pub(super) fn closing_holders_report(h: &mut Heap, scanned_before: usize) {
                 if class & (SCANNED | YOUNG | PROMOTED) != 0 && first.len() < 6 {
                     first.push(format!(
                         "holder {hd:#x}+{:#x} (class {class}, type {}, {len} words, fmark now={}, word now {:#x}) -> {:#x} (type {})",
-                        HEADER + 8 * k,
+                        slot.wrapping_sub(hd),
                         type_of(hd),
                         has_fmark(cm, hd),
-                        load_word(hd + HEADER + 8 * k),
+                        word_now(cm, hd, slot, word),
                         closing[i],
                         type_of(closing[i])
                     ));
@@ -748,9 +800,26 @@ pub fn check_after_trace() {
         h.cm.abandoned
     );
     eprintln!(
-        "[cmark-c2] cycle={} row_roots={} closing_refused={} owed={}",
-        h.cm.cycles, h.cm.row_roots, h.cm.closing_refused, h.cm.owed
+        "[cmark-c2] cycle={} row_roots={} closing_refused={} owed={} stray={} lanes={} floating_share={:.3}",
+        h.cm.cycles,
+        h.cm.row_roots,
+        h.cm.closing_refused,
+        h.cm.owed,
+        h.cm.stray,
+        h.cm.lanes,
+        floating as f64 / (h.cm.marked as f64).max(1.0)
     );
+    if h.cm.stray != 0 {
+        let msg = format!(
+            "[cmark-check] FATAL: {} marks came from words that are no slots (R-SLOTS)",
+            h.cm.stray
+        );
+        if h.cm.check == 1 {
+            clear_fmark(h);
+            fatal(msg);
+        }
+        eprintln!("{msg} (PHEAP_CMARK_CHECK=2: going on)");
+    }
     if !missed.is_empty() && h.cm.check >= 2 {
         classify(h, &missed, &unmarked);
     }
