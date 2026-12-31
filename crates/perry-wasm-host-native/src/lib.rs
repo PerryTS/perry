@@ -569,7 +569,7 @@ fn call_resolved_export(
     }
 
     let mut native_custody = None;
-    let call_result = host_runtime::with_generation(inst.inner.generation, |runtime| {
+    host_runtime::with_generation(inst.inner.generation, |runtime| {
         if native_gc::installed() {
             let roots = native_gc::snapshot(
                 &runtime.store,
@@ -595,8 +595,7 @@ fn call_resolved_export(
             ))
         },
         |result| result.map_err(|e| WasmHostError::Runtime(e.to_string())),
-    );
-    call_result
+    )
 }
 
 /// Decode the results of the most recent [`call_resolved_export`].

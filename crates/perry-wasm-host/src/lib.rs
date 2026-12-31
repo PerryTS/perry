@@ -552,7 +552,7 @@ fn call_resolved_export(
             .extend(entry.results.iter().copied().map(Val::default));
     }
 
-    let call_result = with_host_runtime(|runtime| {
+    with_host_runtime(|runtime| {
         // Split the borrow: the call needs the store mutably while reading the
         // cached argument buffer and filling the cached result buffer, and all
         // three are disjoint fields of the same `InstanceInner`.
@@ -578,8 +578,7 @@ fn call_resolved_export(
             }
             result => result.map_err(|e| WasmHostError::Runtime(e.to_string())),
         },
-    );
-    call_result
+    )
 }
 
 /// Decode the results of the most recent [`call_resolved_export`].
