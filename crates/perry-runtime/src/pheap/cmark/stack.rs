@@ -53,6 +53,7 @@ impl MarkStack {
         }
         // SAFETY: `top` is before the end of the top block, which `go_up` made if need be.
         unsafe {
+            // GC_STORE_AUDIT(POINTER_FREE): the marker's own work list in system memory, no cell.
             self.top.write(entry);
             self.top = self.top.add(1);
         }
