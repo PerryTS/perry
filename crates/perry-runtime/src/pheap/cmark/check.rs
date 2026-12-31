@@ -692,8 +692,8 @@ unsafe fn key_has_mark(cm: &Cm, key: u64) -> bool {
         if !super::super::pass::is_old(header as *mut u8) || in_row(header) {
             return true;
         }
-        let cell = &*(header as *const crate::gc::GcHeader);
-        let next = if cell.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0 {
+        let flags = (*(header as *const crate::gc::GcHeader)).gc_flags;
+        let next = if flags & crate::gc::GC_FLAG_FORWARDED != 0 {
             crate::gc::forwarding_address(header as *mut _) as usize
         } else {
             0
