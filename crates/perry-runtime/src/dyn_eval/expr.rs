@@ -226,16 +226,17 @@ fn born_literal(ctx: &Ctx, o: &ast::ObjectLit, env_idx: usize) -> Option<f64> {
         return None;
     }
     let mut entries: Vec<(&str, f64)> = Vec::with_capacity(o.props.len());
-    for prop in &o.props {
-        let (name, _) = born_property(prop)?;
+    let mut values = [None; BORN_NAMES];
+    for (prop, slot) in o.props.iter().zip(&mut values) {
+        let (name, value) = born_property(prop)?;
+        *slot = value;
         if entries.iter().any(|(other, _)| *other == name) {
             return None;
         }
         entries.push((name, bridge::undefined()));
     }
     let base = roots_len();
-    for (index, prop) in o.props.iter().enumerate() {
-        let (name, value) = born_property(prop)?;
+    for (index, ((name, _), value)) in entries.iter().zip(values).enumerate() {
         let value = match value {
             Some(value) => eval_named(ctx, value, name, env_idx),
             None => eval_ident(ctx, name, env_idx),

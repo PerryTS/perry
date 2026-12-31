@@ -277,6 +277,16 @@ fn object_write_binding(bindings: f64, name: &str, value: f64, strict: bool) {
     super::bridge::set_index(bindings, key, value, strict);
 }
 
+/// What the field of [`OBJECT_BINDINGS_KEY`] says of the names of a scope.
+enum Names {
+    /// The first ones, as many as this, are `const`.
+    Own { constants: u32 },
+    /// Of a class or a function expression: no assignment changes them.
+    Immutable,
+    /// This object binds names too.
+    Object(f64),
+}
+
 /// One scope as its shape record describes it: names, parent and object
 /// bindings read from one record. Nothing may allocate while it is held.
 ///
@@ -324,9 +334,9 @@ impl Scope {
     }
 
     fn is_constant(&self, position: u32) -> bool {
-        // Any other value of the field is a NaN.
-        let born = self.read(OBJECT_BINDINGS_FIELD);
-        if ((position - FIRST_NAME) as f64) < born {
+        if let Names::Own { constants } = self.names()
+            && position - FIRST_NAME < constants
+        {
             return true;
         }
         // SAFETY: as in `position`.
@@ -347,13 +357,24 @@ impl Scope {
         (!super::bridge::is_undefined(value)).then_some(value)
     }
 
-    fn object_bindings(&self) -> Option<f64> {
+    fn names(&self) -> Names {
         let value = self.read(OBJECT_BINDINGS_FIELD);
-        (!super::bridge::is_nullish(value) && value.is_nan()).then_some(value)
+        match value.to_bits() {
+            crate::value::TAG_UNDEFINED => Names::Own { constants: 0 },
+            crate::value::TAG_NULL => Names::Immutable,
+            // Every boxed value is a NaN, so a number is the count.
+            _ if !value.is_nan() => Names::Own {
+                constants: value as u32,
+            },
+            _ => Names::Object(value),
+        }
     }
 
-    fn is_immutable(&self) -> bool {
-        self.read(OBJECT_BINDINGS_FIELD).to_bits() == crate::value::TAG_NULL
+    fn object_bindings(&self) -> Option<f64> {
+        match self.names() {
+            Names::Object(bindings) => Some(bindings),
+            _ => None,
+        }
     }
 
     fn write(&self, slot: u32, value: f64) {
@@ -435,8 +456,9 @@ pub(crate) fn define(env: f64, name: &str, value: f64) {
 /// The value of a binding in its temporal dead zone; reads and writes throw.
 const UNINITIALIZED: u64 = crate::value::TAG_HOLE;
 
-/// The key attribute of a `const` that its scope was not born with. Only
-/// [`assign`] asks for it: a declaration writes the field.
+/// The key attribute of a `const` of the scope that vm scripts share, which
+/// gets its names script by script. Only [`assign`] asks for it: a declaration
+/// writes the field.
 const CONSTANT: u8 = crate::object::key_attrs::ENTRY_NON_WRITABLE;
 
 /// Declare `name` in this scope before its initializer runs (a class name
@@ -445,7 +467,7 @@ pub(crate) fn define_uninitialized(env: f64, name: &str) {
     env_write(env, name, f64::from_bits(UNINITIALIZED));
 }
 
-/// Declare `names` in a scope that was not born with them.
+/// Declare `names` in the scope that vm scripts share.
 pub(crate) fn declare_uninitialized(env_idx: usize, names: &[LexicalName<'_>]) {
     for &LexicalName { name, constant } in names {
         if constant && !env_has_own(root_get(env_idx), name) {
@@ -581,7 +603,7 @@ pub(crate) fn assign(env: f64, name: &str, value: f64, strict: bool, global_idx:
             if scope.is_constant(position) {
                 super::bridge::throw_type_error("Assignment to constant variable.");
             }
-            if !scope.is_immutable() {
+            if !matches!(scope.names(), Names::Immutable) {
                 scope.write(slot, value);
             } else if strict {
                 super::bridge::throw_type_error("Assignment to constant variable.");

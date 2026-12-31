@@ -241,10 +241,12 @@ fn prepare_prologue(
             pattern_names(param, &mut by_pattern);
         }
     }
-    let mut lexical = Vec::new();
+    let mut lexical: Vec<LexicalName<'_>> = Vec::new();
     if let InterpBody::Block(stmts) = body {
         lexical_names(stmts, &mut lexical);
     }
+    // So does a lexical name of the body, unless the parameters run code.
+    hidden |= names.is_some() && lexical.iter().any(|name| name.name == "arguments");
     Prologue {
         pattern_names: by_pattern,
         lexical: lexical
@@ -606,9 +608,16 @@ pub(super) fn invoke(closure: f64, this: f64, constructed: Option<f64>, args: &[
         for name in &fun.hoisted_vars {
             env::ensure_var_binding(root_get(env_idx), name);
         }
-        let names: Vec<_> = fun.prologue.lexical_names().collect();
-        env::declare_uninitialized(env_idx, &names);
     }
+    // The code of the parameters does not see the lexical names of the body.
+    let names: Vec<_> = by_pattern
+        .then(|| fun.prologue.lexical_names().collect())
+        .unwrap_or_default();
+    let body_env_idx = if names.is_empty() {
+        env_idx
+    } else {
+        root_push(env::env_new_block(root_get(env_idx), &names))
+    };
 
     match &fun.body {
         InterpBody::Expr(e) => {
@@ -616,8 +625,8 @@ pub(super) fn invoke(closure: f64, this: f64, constructed: Option<f64>, args: &[
             root_set(ret_idx, v);
         }
         InterpBody::Block(stmts) => {
-            hoist_declarations(&ctx, stmts, env_idx, true);
-            let _ = exec_stmts(&ctx, stmts, env_idx);
+            hoist_declarations(&ctx, stmts, body_env_idx, true);
+            let _ = exec_stmts(&ctx, stmts, body_env_idx);
         }
     }
 
