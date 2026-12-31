@@ -48,6 +48,13 @@ unsafe fn slow(
     args: &[f64],
     callee_text: *const std::ffi::c_char,
 ) -> f64 {
+    use crate::codegen_abi::METHOD_SITE_LOOKED_UP;
+    if site & METHOD_SITE_LOOKED_UP != 0
+        && let Some(result) = super::method_call::call_replaced_method(recv, method_id, args)
+    {
+        return result;
+    }
+    let site = site & !METHOD_SITE_LOOKED_UP;
     let atom = (key & POINTER_MASK) as *const crate::StringHeader;
     if super::layout_probe::family_of(recv).is_some()
         && crate::value::is_heap_string_bits(key)

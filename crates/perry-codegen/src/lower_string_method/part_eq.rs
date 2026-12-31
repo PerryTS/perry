@@ -227,6 +227,7 @@ fn try_range(
             &recv,
             &values,
             pre_read,
+            None,
         );
         ctx.strings.replace_pending_callee_text(enclosing);
         value?

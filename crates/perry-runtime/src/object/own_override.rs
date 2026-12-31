@@ -94,6 +94,13 @@ pub(crate) fn note_builtin_proto_modified() {
     }
 }
 
+/// May some cell that is no array hold a named property
+/// ([`PERRY_OWN_NAMED_PROP_INSTALLED`])?
+#[inline(always)]
+pub(crate) fn cells_may_hold_names() -> bool {
+    PERRY_OWN_NAMED_PROP_INSTALLED.load(Ordering::Relaxed) != 0
+}
+
 /// Has any non-`ObjectHeader` cell ever taken a named property at all,
 /// including the runtime's own builtin definitions? Set-only, like
 /// [`PERRY_OWN_NAMED_PROP_INSTALLED`] (#10697).

@@ -354,6 +354,24 @@ fn guarded_call(
     guard: Option<ReceiverKind>,
     builtin: impl FnOnce(&mut FnCtx<'_>, &str, Option<&str>, &[String]) -> String,
 ) -> Result<String> {
+    if guard.is_some()
+        && crate::expr::method_site::args_may_observe_lookup(ctx, args)
+        && crate::expr::method_site::method_site_enabled(ctx, property, args.len())
+    {
+        // The method is read before the arguments run.
+        return super::super::console_promise::lower_split_method_call(
+            ctx,
+            object,
+            property,
+            args,
+            call_byte_offset,
+            &[],
+            super::super::console_promise::SplitCallTail {
+                optional: None,
+                continuation: None,
+            },
+        );
+    }
     let own_check = guard.is_some_and(ReceiverKind::can_own_properties);
     let mut group = open_rooted_group(args.len() + 1);
     let recv_box = lower_expr(ctx, object)?;

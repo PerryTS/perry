@@ -383,7 +383,7 @@ unsafe fn rsa_public_arguments(
     match public_pem_from_text(&pem).and_then(|pem| PublicKeyMaterial::parse(&pem)) {
         Some(PublicKeyMaterial::Rsa(key)) => Ok((key, buffer, options)),
         Some(_) => Err(NOT_FOR_THIS_KEY),
-        None => Err(key_refusal(&pem)),
+        None => Err(public_key_refusal(&pem)),
     }
 }
 
@@ -499,8 +499,7 @@ pub(crate) unsafe extern "C-unwind" fn js_crypto_create_private_key_value(key_bi
 
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C-unwind" fn js_crypto_create_public_key_value(key_bits: f64) -> f64 {
-    // A public key that Perry cannot use, or cannot even read, gives a KeyObject
-    // that every use refuses.
+    // A public key that Perry cannot use gives a KeyObject that every use refuses.
     let key = {
         let pem = key_input_pem(key_bits, KeyArg::CREATE_PUBLIC, false);
         if let Some(public) = public_pem_from_text(&pem) {
@@ -508,10 +507,8 @@ pub(crate) unsafe extern "C-unwind" fn js_crypto_create_public_key_value(key_bit
             Ok((public, asym_type.unwrap_or(ASYM_UNSUPPORTED)))
         } else if let Some(public) = unsupported_public_key(&pem) {
             Ok((public, ASYM_UNSUPPORTED))
-        } else if names_public_key(&pem) {
-            Ok((pem.to_string(), ASYM_UNSUPPORTED))
         } else {
-            Err(key_refusal(&pem))
+            Err(public_key_refusal(&pem))
         }
     };
     let (pem, asym_type) = key.unwrap_or_else(|refusal| throw_key_refusal(refusal));

@@ -1428,12 +1428,15 @@ pub(crate) fn emit_method_site_call(
         let named = emit_by_name_test(ctx.block(), &value_bits);
         ctx.block().cond_br(&named, &entry_l, &value_l);
         ctx.current_block = entry_idx;
+        let looked_up = feedback_site
+            .parse::<u64>()
+            .map(|site| ((site | crate::runtime_abi::METHOD_SITE_LOOKED_UP) as i64).to_string());
         let r = emit_slow_call(
             ctx,
             &lookup.property,
             recv_box,
             lowered_args,
-            feedback_site,
+            looked_up.as_deref().unwrap_or(feedback_site),
             method_id,
         );
         results.push((r, ctx.block().label.clone()));

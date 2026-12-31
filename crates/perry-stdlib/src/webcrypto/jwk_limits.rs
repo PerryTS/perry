@@ -18,6 +18,8 @@ pub(super) struct Limits {
     alg: Option<String>,
     ext: Option<bool>,
     crv: Option<String>,
+    /// Whether the JWK has more primes, in `oth`.
+    more_primes: bool,
     /// The members of the key itself.
     material: Vec<(&'static str, Zeroizing<String>)>,
 }
@@ -130,6 +132,29 @@ unsafe fn member_text(
     Ok(Some(super::public_key::js_string(value.bits())))
 }
 
+/// Converts `oth`, which no import uses, as WebIDL does: a sequence of
+/// dictionaries. `what` names it in the message of a TypeError.
+unsafe fn read_primes(bits: u64, what: &str) -> Result<(), (String, &'static str)> {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    super::public_key::sequence(bits, what, |index, item| {
+        let value = JSValue::from_bits(item.to_bits());
+        let symbol = perry_runtime::symbol::js_is_symbol(item) != 0;
+        if value.is_undefined() || value.is_null() {
+            return Ok(());
+        }
+        let what = format!("{what}[{index}]");
+        if !value.is_pointer() || symbol {
+            let message = format!("{what} cannot be converted to a dictionary");
+            return Err((message, "ERR_INVALID_ARG_TYPE"));
+        }
+        let item = scope.root_nanbox_f64(item);
+        for name in ["d", "r", "t"] {
+            member_text(&item, name, &what)?.map(Zeroizing::new);
+        }
+        Ok(())
+    })
+}
+
 impl Limits {
     /// Reads the members of an object as WebIDL does, all of them, once and by
     /// name: a getter can change the members after it and none before. A getter
@@ -168,8 +193,12 @@ impl Limits {
                         })?;
                     }
                 }
-                // No import uses it.
-                "oth" => _ = member(name),
+                "oth" => {
+                    if let Some(bits) = member(name) {
+                        self.more_primes = true;
+                        read_primes(bits, &format!("oth in {what}"))?;
+                    }
+                }
                 _ => {
                     if let Some(value) = member_text(jwk, name, what)? {
                         self.material.push((name, Zeroizing::new(value)));
@@ -178,6 +207,11 @@ impl Limits {
             }
         }
         Ok(())
+    }
+
+    /// Whether the key has more than two primes, which no import takes.
+    pub(super) fn has_more_primes(&self) -> bool {
+        self.more_primes
     }
 
     /// A member of the key itself.
@@ -217,6 +251,7 @@ impl Limits {
                 _ => true,
             }),
             crv: None,
+            more_primes: false,
             material: text("k")?
                 .map(|k| ("k", Zeroizing::new(k)))
                 .into_iter()
