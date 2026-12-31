@@ -83,7 +83,8 @@ about twice its own bytes alive, and all copies of a text together stay below a 
 A cell of this kind ends where its buffer ends, so `indexOf`, `startsWith`, `charAt` and the like
 read it in place. Emitted code reads a character of a flat string without a call, but not one of a
 cell. A cell that is read by index more often than once for each 64 bytes therefore gives a flat rest,
-which starts to count again. A reader that needs a header, such as a regular expression, copies the
+which starts to count again. The count of these reads stops at 65,535, so a cell of 4 MiB or more stays
+one however often it is read by index. A reader that needs a header, such as a regular expression, copies the
 rest.
 
 A program that links a native library or can load a plugin never uses the form

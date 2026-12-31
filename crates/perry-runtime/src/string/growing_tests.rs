@@ -642,6 +642,8 @@ fn the_count_of_reads_stays_in_the_cell() {
     for i in 0..70_000u32 {
         assert_eq!(read::ascii_unit(v, i % 4), Some(b"some"[i as usize % 4]));
     }
+    let counted = unsafe { (*cell_of(v.to_bits())).flags } >> 16;
+    assert_eq!(counted, u32::from(u16::MAX));
     assert_eq!(facts(v.to_bits()).1 >> 16, 0);
     let more = append(v, heap("!")).unwrap();
     assert!(!read::mostly_by_units(more.to_bits()));
