@@ -556,6 +556,13 @@ impl GuardState<'_> {
                 let Some((array, length)) = self.plain_array(value) else {
                     return false;
                 };
+                // The dense raw-f64 bit already says that every element below
+                // `length` is a plain double: no walk per call.
+                if self.descriptor.node(child) == Some([OP_NUMBER].as_slice())
+                    && crate::array::array_has_raw_f64_layout_flag(array)
+                {
+                    return true;
+                }
                 if track && self.seen_or_insert(array as usize, node_id) {
                     return true;
                 }
@@ -1237,6 +1244,45 @@ mod tests {
         let boolean = one_node(&[OP_BOOLEAN]);
         assert_eq!(guard(JSValue::bool(false), &boolean), 1);
         assert_eq!(guard(JSValue::number(1.0), &boolean), 0);
+    }
+
+    /// The verdict on a `number[]` whose array carries the dense raw-f64 bit is
+    /// the walk's, without the walk; a store that ends the claim ends the bit.
+    #[test]
+    fn a_number_array_is_judged_by_its_raw_f64_bit() {
+        let mut array_body = vec![OP_ARRAY];
+        array_body.extend_from_slice(&1u32.to_le_bytes());
+        let blob = descriptor(0, &[&array_body, &[OP_NUMBER]]);
+        let visits = |value: JSValue| {
+            let mut state = GuardState {
+                descriptor: Descriptor::parse(&blob).expect("parses"),
+                inline_visited: [const { MaybeUninit::uninit() }; INLINE_VISITED],
+                inline_visited_len: 0,
+                spill_visited: None,
+                spill_log: Vec::new(),
+                visits: 0,
+                validated_object: None,
+            };
+            let verdict = unsafe { state.matches(value, 0, 0) };
+            (verdict, state.visits)
+        };
+        let boxed = |array: *mut ArrayHeader| {
+            JSValue::from_bits(crate::value::js_nanbox_pointer(array as i64).to_bits())
+        };
+        let mut array = crate::array::js_array_alloc(64);
+        for i in 0..64 {
+            array = crate::array::js_array_push_f64(array, f64::from(i) + 0.5);
+        }
+        assert_eq!(visits(boxed(array)), (true, 1));
+
+        let text = crate::string::js_string_from_bytes(b"x".as_ptr(), 1);
+        crate::array::js_array_set_f64(array, 40, crate::value::js_nanbox_string(text as i64));
+        assert!(!visits(boxed(array)).0);
+
+        let longer = crate::array::js_array_alloc(8);
+        let longer = crate::array::js_array_push_f64(longer, 1.0);
+        let longer = crate::array::js_array_set_f64_extend(longer, 4, 2.0);
+        assert!(!visits(boxed(longer)).0, "a hole is no Number");
     }
 
     #[test]
