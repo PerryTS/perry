@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_MOVING_LOOP_POLLS=1 PERRY_GC_SCHEDULE_SEED=41 PERRY_GC_SCHEDULE_ALLOC_KB=0
+// parity-gc: stress
 // #6559 interpreter global-`this` rooting across a copying minor.
 //
 // `dyn_function_from_strings` obtained the global from
