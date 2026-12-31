@@ -211,6 +211,31 @@ have:\n  %s = phi ptr [ %kept, %hit ], [ %asked, %ask ]\n  br label %birth",
     }
 }
 
+/// The text of two short strings put together is no owner.
+#[test]
+fn bits_put_together_are_no_new_cell() {
+    let ir = marked(
+        "define i64 @f(ptr %p) {\n  %a = load i64, ptr %p\n  %q = getelementptr i8, ptr %p, i64 8\n\
+  %b = load i64, ptr %q\n  %low = and i64 %b, 1099511627775\n  %x = sub i64 %a, %low\n\
+  %y = xor i64 %b, 9221401712017801216\n  %text = add i64 %x, %y\n  call void @collects()\n\
+  ret i64 %text\n}",
+    );
+    assert!(!marks(&ir).iter().any(|m| m == "i64 %text"), "{ir}");
+}
+
+/// A constant moved into the sum: nothing in the code names the new cell.
+#[test]
+#[should_panic(expected = "has the address of a new cell only with -47976 added")]
+fn a_birth_without_the_address_of_its_cell_stops_the_compile() {
+    let state = "  %s = call ptr @js_pheap_states()\n  br label %birth";
+    let call = "%fresh = call ptr @js_inline_arena_slow_alloc(ptr %class, i64 4800, i64 8)";
+    let ir = BORN.replace("STATE", state).replace("CALL", call).replace(
+        "%cell = add i64 %start, %used",
+        "%back = add i64 %used, -47976\n  %cell = add i64 %start, %back",
+    );
+    marked(&format!("{ROOM}{ir}"));
+}
+
 /// A phi with no word on one way in: the owner of the others is made on their
 /// way only, and a phi of owners stands for it (`marked` verifies the module).
 #[test]

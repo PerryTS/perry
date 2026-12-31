@@ -691,7 +691,8 @@ impl Function {
                 LLVMAdd | LLVMSub => {
                     let (a, b) = (self.word(op(0)), self.word(op(1)));
                     let minus = kind == LLVMSub;
-                    if !minus && let Some(sum) = self.sum(&a, &b, n) {
+                    if !minus && let Some(sum) = self.sum(inst, &a, &b, n) {
+                        self.whole_birth(inst, &a, &b);
                         return sum;
                     }
                     let (word, c) = match (self.offset(op(1)), self.offset(op(0))) {
@@ -735,8 +736,9 @@ impl Function {
                 LLVMGetElementPtr => {
                     let base = self.word(op(0));
                     if count == 2
-                        && let Some(sum) = self.sum(&base, &self.word(op(1)), n)
+                        && let Some(sum) = self.sum(inst, &base, &self.word(op(1)), n)
                     {
+                        self.whole_birth(inst, &base, &self.word(op(1)));
                         return sum;
                     }
                     let size = LLVMABISizeOfType(self.layout, LLVMGetGEPSourceElementType(inst));
@@ -816,13 +818,58 @@ impl Function {
     /// `a + b` as the value `n`, if it can be the address of a new cell: two
     /// words of the allocator, or two words from memory of which nothing says
     /// that they are not. Of those each can be the owner, and so can the sum.
-    fn sum(&self, a: &Word, b: &Word, n: u32) -> Option<Word> {
+    ///
+    /// The allocator only adds to its words. One that was masked, subtracted
+    /// from or put together of bits is none: the text of a short string is.
+    unsafe fn sum(&self, inst: LLVMValueRef, a: &Word, b: &Word, n: u32) -> Option<Word> {
+        use LLVMOpcode::*;
+        let bits = |i: u32| unsafe {
+            let part = LLVMGetOperand(inst, i);
+            !LLVMIsAInstruction(part).is_null()
+                && matches!(
+                    LLVMGetInstructionOpcode(part),
+                    LLVMAnd | LLVMOr | LLVMXor | LLVMSub
+                )
+        };
         match (a, b) {
             (Word::Arena, Word::Arena) => Some(self.root(n)),
+            _ if bits(0) || bits(1) => None,
             (Word::Derived { .. } | Word::Arena, Word::Derived { .. } | Word::Arena) => {
                 Some(mix([a.clone(), b.clone(), self.root(n)]))
             }
             _ => None,
+        }
+    }
+
+    /// Stops the compile if `inst` adds up the address of a new cell with a
+    /// constant that takes it ahead of the cell: the address of the cell
+    /// itself is then not in the code, and no mark can read it.
+    unsafe fn whole_birth(&self, inst: LLVMValueRef, a: &Word, b: &Word) {
+        use LLVMOpcode::*;
+        if *a != Word::Arena || *b != Word::Arena {
+            return;
+        }
+        unsafe {
+            for part in [LLVMGetOperand(inst, 0), LLVMGetOperand(inst, 1)] {
+                if LLVMIsAInstruction(part).is_null() {
+                    continue;
+                }
+                let by = match LLVMGetInstructionOpcode(part) {
+                    LLVMAdd => self.offset(LLVMGetOperand(part, 1)),
+                    LLVMSub => self.offset(LLVMGetOperand(part, 1)).map(i64::wrapping_neg),
+                    LLVMGetElementPtr if LLVMGetNumOperands(part) == 2 => {
+                        self.offset(LLVMGetOperand(part, 1))
+                    }
+                    _ => None,
+                };
+                if let Some(by) = by.filter(|by| *by < *IN_CELL.start()) {
+                    let f = LLVMGetBasicBlockParent(LLVMGetInstructionParent(inst));
+                    panic!(
+                        "internal error: `{}` has the address of a new cell only with {by} added",
+                        name_of(f)
+                    );
+                }
+            }
         }
     }
 
