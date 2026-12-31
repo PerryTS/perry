@@ -72,7 +72,7 @@
 //! `owner_check.cpp` reads the machine code and knows nothing of this pass.
 
 use inkwell::module::Module;
-use llvm_sys::analysis::{LLVMVerifierFailureAction, LLVMVerifyFunction};
+use llvm_sys::analysis::{LLVMVerifierFailureAction, LLVMVerifyFunction, LLVMVerifyModule};
 use llvm_sys::core::*;
 use llvm_sys::prelude::*;
 use llvm_sys::target::{
@@ -82,6 +82,9 @@ use llvm_sys::{LLVMOpcode, LLVMTypeKind};
 use std::collections::{HashMap, HashSet};
 
 use super::stack_stores::{Origin, blocks_of, constant, insts_of, may_collect, name_of, origin};
+
+/// The calls an inline birth makes for more room, with the state first.
+const REFILLS: [&str; 2] = ["js_inline_arena_slow_alloc", "js_pheap_refill"];
 
 const LOW48: u64 = (1 << 48) - 1;
 /// Offsets from the start of a cell that name it whatever its size: the
@@ -262,15 +265,17 @@ impl Word {
 /// Computed from `parts` in a way that is not followed.
 fn mix(parts: impl IntoIterator<Item = Word>) -> Word {
     let mut all: Vec<Root> = Vec::new();
+    let mut none = Word::Number;
     for part in parts {
         match part {
             Word::Unset => return Word::Unset,
-            Word::Number | Word::Arena => {}
+            Word::Number => {}
+            Word::Arena => none = Word::Arena,
             Word::Derived { roots, .. } => all.extend(roots),
         }
     }
     if all.is_empty() {
-        return Word::Number;
+        return none;
     }
     all.sort_unstable();
     all.dedup();
@@ -309,6 +314,8 @@ struct Function {
     /// Values a load or store takes as its address: no box is one.
     addresses: Vec<bool>,
     joins: HashSet<u32>,
+    /// Pointers to the allocator's states of this thread.
+    states: HashSet<LLVMValueRef>,
     /// Place of each block in reverse post order.
     turn: Vec<u32>,
     place: HashMap<LLVMBasicBlockRef, u32>,
@@ -329,19 +336,7 @@ pub(super) fn apply(module: &Module<'_>) -> usize {
         for function in module.get_functions() {
             let function = inkwell::values::AsValueRef::as_value_ref(&function);
             if LLVMCountBasicBlocks(function) != 0 {
-                let made = keep_in(module.as_mut_ptr(), function, layout);
-                // Later passes take a broken function as it is, so it stops
-                // the compile here, in every build.
-                let action = LLVMVerifierFailureAction::LLVMReturnStatusAction;
-                if made != 0 && LLVMVerifyFunction(function, action) != 0 {
-                    let why = module.verify().err().map(|e| e.to_string());
-                    panic!(
-                        "internal error: the owner marks broke `{}`: {}",
-                        name_of(function),
-                        why.unwrap_or_default()
-                    );
-                }
-                marks += made;
+                marks += keep_in(module.as_mut_ptr(), function, layout);
             }
         }
     }
@@ -385,6 +380,7 @@ unsafe fn keep_in(module: LLVMModuleRef, f: LLVMValueRef, layout: LLVMTargetData
             words: Vec::new(),
             addresses: Vec::new(),
             joins: HashSet::new(),
+            states: HashSet::new(),
             turn: Vec::new(),
             pointer: LLVMPointerSize(layout) * 8,
             layout,
@@ -398,12 +394,30 @@ unsafe fn keep_in(module: LLVMModuleRef, f: LLVMValueRef, layout: LLVMTargetData
             }
         }
         this.note_addresses();
+        this.note_states();
         this.solve();
         if !this.words.iter().any(Word::doubtful) {
             return 0;
         }
         let wanted = this.wanted();
-        this.mark(module, wanted)
+        let made = this.mark(module, wanted);
+        // Later passes take a broken function as it is, so it stops the
+        // compile here, in every build.
+        if LLVMVerifyFunction(f, LLVMVerifierFailureAction::LLVMReturnStatusAction) != 0 {
+            let mut why = std::ptr::null_mut();
+            LLVMVerifyModule(
+                module,
+                LLVMVerifierFailureAction::LLVMReturnStatusAction,
+                &mut why,
+            );
+            let text = std::ffi::CStr::from_ptr(why).to_string_lossy().into_owned();
+            LLVMDisposeMessage(why);
+            panic!(
+                "internal error: the owner marks broke `{}`: {text}",
+                name_of(f)
+            );
+        }
+        made
     }
 }
 
@@ -545,10 +559,74 @@ impl Function {
         }
     }
 
+    /// Finds the pointers to the allocator's states. Only an executable of ELF
+    /// names them by `PERRY_PHEAP_STATES`; elsewhere the address comes from a
+    /// call, a cache of thread-locals or a hidden parameter. However it comes,
+    /// every inline birth hands it to its call for more room, and that call
+    /// stays as long as the birth can run out of it.
+    unsafe fn note_states(&mut self) {
+        use LLVMOpcode::*;
+        unsafe {
+            let mut work = Vec::new();
+            for &inst in self.insts.iter().flatten() {
+                if !matches!(LLVMGetInstructionOpcode(inst), LLVMCall | LLVMInvoke) {
+                    continue;
+                }
+                let callee = name_of(LLVMGetCalledValue(inst));
+                if REFILLS.iter().any(|name| callee.contains(name)) {
+                    work.push(LLVMGetOperand(inst, 0));
+                } else if callee.contains("js_pheap_states") {
+                    work.push(inst);
+                }
+            }
+            loop {
+                while let Some(mut at) = work.pop() {
+                    while !LLVMIsAGetElementPtrInst(at).is_null()
+                        || !LLVMIsABitCastInst(at).is_null()
+                        || !LLVMIsAFreezeInst(at).is_null()
+                    {
+                        at = LLVMGetOperand(at, 0);
+                    }
+                    if !LLVMIsAConstant(at).is_null() || !self.states.insert(at) {
+                        continue;
+                    }
+                    if !LLVMIsAPHINode(at).is_null() {
+                        work.extend(
+                            (0..LLVMCountIncoming(at)).map(|i| LLVMGetIncomingValue(at, i)),
+                        );
+                    } else if !LLVMIsASelectInst(at).is_null() {
+                        work.extend([LLVMGetOperand(at, 1), LLVMGetOperand(at, 2)]);
+                    }
+                }
+                // A phi or select of such pointers is one.
+                for &inst in self.insts.iter().flatten() {
+                    let ways: Vec<_> = match LLVMGetInstructionOpcode(inst) {
+                        LLVMPHI => (0..LLVMCountIncoming(inst))
+                            .map(|i| LLVMGetIncomingValue(inst, i))
+                            .collect(),
+                        LLVMSelect => vec![LLVMGetOperand(inst, 1), LLVMGetOperand(inst, 2)],
+                        _ => continue,
+                    };
+                    if !self.states.contains(&inst)
+                        && ways.iter().any(|way| self.states.contains(way))
+                    {
+                        work.push(inst);
+                    }
+                }
+                if work.is_empty() {
+                    return;
+                }
+            }
+        }
+    }
+
     /// Whether `address` lies in the allocator's state of this thread.
     unsafe fn in_allocator(&self, mut address: LLVMValueRef) -> bool {
         unsafe {
             loop {
+                if self.states.contains(&address) {
+                    return true;
+                }
                 if !LLVMIsAGlobalVariable(address).is_null() {
                     return name_of(address) == "PERRY_PHEAP_STATES";
                 }
@@ -613,8 +691,8 @@ impl Function {
                 LLVMAdd | LLVMSub => {
                     let (a, b) = (self.word(op(0)), self.word(op(1)));
                     let minus = kind == LLVMSub;
-                    if a == Word::Arena && b == Word::Arena && !minus {
-                        return self.root(n);
+                    if !minus && let Some(sum) = self.sum(&a, &b, n) {
+                        return sum;
                     }
                     let (word, c) = match (self.offset(op(1)), self.offset(op(0))) {
                         (Some(c), _) => (a, if minus { c.wrapping_neg() } else { c }),
@@ -656,6 +734,11 @@ impl Function {
                 }
                 LLVMGetElementPtr => {
                     let base = self.word(op(0));
+                    if count == 2
+                        && let Some(sum) = self.sum(&base, &self.word(op(1)), n)
+                    {
+                        return sum;
+                    }
                     let size = LLVMABISizeOfType(self.layout, LLVMGetGEPSourceElementType(inst));
                     match (count, self.offset(op(1))) {
                         (2, Some(c)) => base.plus(c.wrapping_mul(size as i64)),
@@ -730,10 +813,24 @@ impl Function {
         }
     }
 
+    /// `a + b` as the value `n`, if it can be the address of a new cell: two
+    /// words of the allocator, or two words from memory of which nothing says
+    /// that they are not. Of those each can be the owner, and so can the sum.
+    fn sum(&self, a: &Word, b: &Word, n: u32) -> Option<Word> {
+        match (a, b) {
+            (Word::Arena, Word::Arena) => Some(self.root(n)),
+            (Word::Derived { .. } | Word::Arena, Word::Derived { .. } | Word::Arena) => {
+                Some(mix([a.clone(), b.clone(), self.root(n)]))
+            }
+            _ => None,
+        }
+    }
+
     unsafe fn phi(&mut self, inst: LLVMValueRef, n: u32) -> Word {
         unsafe {
             let mut first: Option<Word> = None;
             let (mut named, mut same, mut equal, mut any) = (true, true, true, false);
+            let mut arena = false;
             for i in 0..LLVMCountIncoming(inst) {
                 let value = LLVMGetIncomingValue(inst, i);
                 if value == inst {
@@ -750,6 +847,7 @@ impl Function {
                 match &word {
                     Word::Unset => continue,
                     Word::Number | Word::Arena => {
+                        arena |= word == Word::Arena;
                         any = true;
                         same = false;
                         continue;
@@ -766,7 +864,11 @@ impl Function {
                 }
             }
             let Some(first) = first else {
-                return if any { Word::Number } else { Word::Unset };
+                return match (any, arena) {
+                    (_, true) => Word::Arena,
+                    (true, false) => Word::Number,
+                    _ => Word::Unset,
+                };
             };
             // Final once it is one: every cycle of words runs through a phi.
             let join = self.joins.contains(&n);

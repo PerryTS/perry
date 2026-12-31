@@ -124,6 +124,93 @@ exit:\n  ret i64 %v\n}}"
     assert!(kept, "{ir}");
 }
 
+const ROOM: &str = "declare ptr @js_inline_arena_slow_alloc(ptr, i64, i64)\n\
+declare ptr @js_pheap_states()\ndeclare ptr @llvm.threadlocal.address.p0(ptr)\n\
+@PERRY_PHEAP_STATES = external thread_local global [62 x [8 x i64]]\n";
+
+/// A birth whose state comes by `STATE` (it ends with a jump to `%birth` and
+/// names the state `%s`), then a loop that reads through an address outside
+/// the new cell.
+const BORN: &str = "define double @f(i64 %n, ptr %cache, ptr %hidden) {\n\
+entry:\nSTATE\n\
+birth:\n  %class = getelementptr i8, ptr %s, i64 192\n  %start = load i64, ptr %class\n\
+  %second = getelementptr i8, ptr %class, i64 8\n  %used = load i64, ptr %second\n\
+  %third = getelementptr i8, ptr %class, i64 16\n  %limit = load i64, ptr %third\n\
+  %next = add i64 %used, 4800\n  %full = icmp ugt i64 %next, %limit\n\
+  br i1 %full, label %refill, label %room\n\
+room:\n  store i64 %next, ptr %second\n  %cell = add i64 %start, %used\n  br label %born\n\
+refill:\n  CALL\n  %fresh.i = ptrtoint ptr %fresh to i64\n  br label %born\n\
+born:\n  %new = phi i64 [ %cell, %room ], [ %fresh.i, %refill ]\n\
+  %out = add i64 %new, -47976\n  br label %loop\n\
+loop:\n  %i = phi i64 [ 0, %born ], [ %up, %loop ]\n  call void @collects()\n\
+  %off = shl i64 %i, 3\n  %at = add i64 %out, %off\n  %p = inttoptr i64 %at to ptr\n\
+  %v = load volatile double, ptr %p\n  %up = add i64 %i, 1\n  %more = icmp ult i64 %up, %n\n\
+  br i1 %more, label %loop, label %exit\n\
+exit:\n  ret double %v\n}\n";
+
+/// The words the marks of `ir` read, with the phis of owners followed.
+fn read_by_marks(ir: &str) -> String {
+    let mut words = marks(ir).join(" ");
+    for _ in 0..4 {
+        for line in ir.lines().map(str::trim) {
+            if let Some((name, phi)) = line.split_once(" = phi ")
+                && name.starts_with("%owner")
+                && words.contains(name)
+                && !words.contains(phi)
+            {
+                words.push_str(phi);
+            }
+        }
+    }
+    words + " "
+}
+
+/// Every way generated code comes by the state of a size class.
+#[test]
+fn a_new_cell_is_its_own_owner_however_the_state_is_found() {
+    let ways = [
+        (
+            "thread-local",
+            "  %s = call ptr @llvm.threadlocal.address.p0(ptr @PERRY_PHEAP_STATES)\n  br label %birth",
+        ),
+        (
+            "call",
+            "  %s = call ptr @js_pheap_states()\n  br label %birth",
+        ),
+        (
+            "hidden parameter",
+            "  %s = getelementptr i8, ptr %hidden, i64 0\n  br label %birth",
+        ),
+        (
+            "cache",
+            "  %field = getelementptr i8, ptr %cache, i64 40\n  %none = icmp eq ptr %cache, null\n\
+  br i1 %none, label %ask, label %hit\nhit:\n  %kept = load ptr, ptr %field\n  br label %have\n\
+ask:\n  %asked = call ptr @js_pheap_states()\n  br label %have\n\
+have:\n  %s = phi ptr [ %kept, %hit ], [ %asked, %ask ]\n  br label %birth",
+        ),
+    ];
+    let room = "%fresh = call ptr @js_inline_arena_slow_alloc(ptr %class, i64 4800, i64 8)";
+    // A call that does not show the state: the sum is an owner beside its parts.
+    let other = "%fresh.d = call double @make()\n  %fresh.b = bitcast double %fresh.d to i64\n\
+  %fresh = inttoptr i64 %fresh.b to ptr";
+    for (way, state) in ways {
+        for call in [room, other] {
+            let ir = marked(&format!(
+                "{ROOM}{}",
+                BORN.replace("STATE", state).replace("CALL", call)
+            ));
+            let read = read_by_marks(&ir);
+            assert!(
+                read.contains("%cell") || read.contains("%new"),
+                "{way}: {read}\n{ir}"
+            );
+            if call == room {
+                assert!(!read.contains("%start"), "{way}: {read}\n{ir}");
+            }
+        }
+    }
+}
+
 /// A phi with no word on one way in: the owner of the others is made on their
 /// way only, and a phi of owners stands for it (`marked` verifies the module).
 #[test]

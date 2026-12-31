@@ -277,6 +277,39 @@ public:
     return mix({a, b});
   }
 
+  // Where a load of a whole word reads: a register and a place in bytes.
+  std::optional<std::pair<Register, int64_t>> field(const MachineInstr *mi, unsigned at) const {
+    if (!mi || !mi->mayLoad() || mi->getNumOperands() < at + (arm ? 2 : 5))
+      return std::nullopt;
+    const MachineOperand &base = mi->getOperand(at), &place = mi->getOperand(at + (arm ? 1 : 3));
+    if (!base.isReg() || !base.getReg().isVirtual() || !place.isImm() ||
+        (!arm && mi->getOperand(at + 2).getReg()))
+      return std::nullopt;
+    Register from = base.getReg();
+    for (const MachineInstr *def = MRI->getVRegDef(from);
+         def && def->isCopy() && def->getOperand(1).getReg().isVirtual();
+         def = MRI->getVRegDef(from))
+      from = def->getOperand(1).getReg();
+    return std::pair(from, place.getImm() * (arm ? 8 : 1));
+  }
+  std::optional<std::pair<Register, int64_t>> field(const MachineOperand &op) const {
+    if (!op.isReg() || !op.getReg().isVirtual())
+      return std::nullopt;
+    const MachineInstr *mi = MRI->getVRegDef(op.getReg());
+    while (mi && mi->isCopy() && mi->getOperand(1).getReg().isVirtual())
+      mi = MRI->getVRegDef(mi->getOperand(1).getReg());
+    if (!mi || TII->getName(mi->getOpcode()) != (arm ? "LDRXui" : "MOV64rm"))
+      return std::nullopt;
+    return field(mi, 1);
+  }
+  // The state of a size class starts with the start of its room and the place
+  // in it: their sum is a new cell, however the code came by the state.
+  static bool birth(std::optional<std::pair<Register, int64_t>> a,
+                    std::optional<std::pair<Register, int64_t>> b) {
+    return a && b && a->first == b->first && std::abs(a->second - b->second) == 8 &&
+           std::min(a->second, b->second) % 64 == 0;
+  }
+
   // AArch64's encoding of a 64-bit mask.
   static std::optional<uint64_t> armMask(int64_t code) {
     unsigned n = (code >> 12) & 1, r = (code >> 6) & 63, s = code & 63;
@@ -448,6 +481,9 @@ public:
     if (arm && name.starts_with("STR") && (name.ends_with("pre") || name.ends_with("post")))
       return plus(read(at(2)), at(3).getImm());
 
+    if (name == "ADD64rm" && birth(field(at(1)), field(&mi, 2)))
+      return root(reg);
+
     // A word as memory holds it. The address may be written back.
     if (mi.mayLoad() && !mi.mayStore()) {
       // The address that a load writes back, beside what it loads.
@@ -542,6 +578,8 @@ public:
       }
       return scaled ? mix({base}) : mix({base, index});
     }
+    if (name.starts_with("ADD64rr") && birth(field(at(1)), field(at(2))))
+      return root(reg);
     if (name.starts_with("ADD64r") || name.starts_with("SUB64r"))
       if (n >= 3) {
         const bool minus = name[0] == 'S';
@@ -609,6 +647,8 @@ public:
         const int64_t c = at(2).getImm() << at(3).getImm();
         return plus(read(at(1)), name[0] == 'S' ? -c : c);
       }
+      if (name == "ADDXrr" && birth(field(at(1)), field(at(2))))
+        return root(reg);
       if (name == "ADDXrr" || name == "SUBXrr" || name == "SUBSXrr" || name == "ADDSXrr")
         return add(read(at(1)), read(at(2)), at(2), name[0] == 'S', reg);
       if (name == "ADDXrs" || name == "SUBXrs")
