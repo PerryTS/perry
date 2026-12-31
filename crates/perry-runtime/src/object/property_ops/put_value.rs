@@ -499,6 +499,38 @@ pub(crate) fn inherited_constructor_name(receiver: f64) -> Option<String> {
     key_to_rust_string(name).filter(|name| !name.is_empty())
 }
 
+/// The string that `receiver`'s chain holds as its data `Symbol.toStringTag`.
+/// Never runs an accessor or a Proxy trap.
+#[cold]
+pub(crate) fn data_to_string_tag(receiver: f64) -> Option<String> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cur = scope.root_nanbox_f64(receiver);
+    for _ in 0..64 {
+        if crate::proxy_hooks::proxy_is_proxy(cur.get_nanbox_f64()) != 0
+            || !crate::JSValue::from_bits(cur.get_nanbox_f64().to_bits()).is_pointer()
+        {
+            return None;
+        }
+        let symbol = crate::symbol::well_known_symbol("toStringTag");
+        let own = crate::object::js_object_get_own_property_descriptor(
+            cur.get_nanbox_f64(),
+            crate::value::js_nanbox_pointer(symbol as i64),
+        );
+        if own.to_bits() != crate::value::TAG_UNDEFINED {
+            // The descriptor of an accessor has no `value`.
+            let tag = unsafe { crate::value::js_get_property(own, b"value".as_ptr() as i64, 5) };
+            return crate::JSValue::from_bits(tag.to_bits())
+                .is_any_string()
+                .then(|| key_to_rust_string(tag))
+                .flatten();
+        }
+        cur.set_nanbox_f64(crate::object::js_object_get_prototype_of(
+            cur.get_nanbox_f64(),
+        ));
+    }
+    None
+}
+
 /// Whether reading `key` through `value`'s chain may run user code: an
 /// accessor, a Proxy, or a chain too deep to scan.
 fn chain_may_run_user_code(value: f64, key: &str) -> bool {

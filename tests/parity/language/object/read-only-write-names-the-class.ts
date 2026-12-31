@@ -43,6 +43,14 @@ console.log(put(Object.freeze(new (Old as any)()), "id"), put(Object.freeze(Obje
 console.log(put(Object.defineProperty(Account.prototype, "fixed", { value: 1 }), "fixed"));
 console.log(put(Object.freeze({ id: 1, constructor: function Zed() {} }), "id"), put(Math, "PI"));
 
+const own = { id: { value: 1 } };
+// Without a constructor of its own or inherited, the object is named by its tag.
+const nameless = [
+  Object.create(null, own),
+  Object.create(null, { ...own, [Symbol.toStringTag]: { value: "Tag" } }),
+];
+for (const o of nameless) console.log(put(o, "id"));
+
 // Naming the receiver runs no getter and no Proxy trap.
 const kind = (run: () => void) => {
   try {
@@ -59,7 +67,6 @@ Object.defineProperty(guarded, "constructor", {
     throw new RangeError("mine");
   },
 });
-const own = { id: { value: 1 } };
 const below: any = Object.create(guarded, own);
 console.log(kind(() => { below.id = 2; }));
 

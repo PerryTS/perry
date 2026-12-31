@@ -2043,22 +2043,22 @@ pub(crate) fn throw_refused_write(receiver: f64, key: f64) -> ! {
     let name =
         unsafe { crate::object::object_ops::describe_value_for_type_error(key.get_nanbox_f64()) };
     if !is_new {
-        // Node names an object by its class or constructor: `#<Account>`.
-        if let Some(class_name) = object_display_name(receiver.get_nanbox_f64()) {
+        if let Some(noun) = object_display_name(receiver.get_nanbox_f64()) {
             crate::collection_iter::throw_type_error(&format!(
-                "Cannot assign to read only property '{name}' of object '#<{class_name}>'"
+                "Cannot assign to read only property '{name}' of object '{noun}'"
             ));
         }
     }
     throw_immutable_write(u32::from(is_new), &name)
 }
 
-/// The class of an ordinary object, else the name of the constructor it
-/// inherits; `None` for every other value. No user code runs.
+/// An ordinary object as Node names it: `#<Account>` by its class or the
+/// constructor it inherits, else `[object Tag]`; `None` for every other value.
+/// No user code runs.
 #[cold]
 fn object_display_name(receiver: f64) -> Option<String> {
     use crate::object::property_ops::put_value::{
-        class_instance_display_name, inherited_constructor_name,
+        class_instance_display_name, data_to_string_tag, inherited_constructor_name,
     };
     let value = crate::JSValue::from_bits(receiver.to_bits());
     // SAFETY: the checked reader takes any word.
@@ -2070,19 +2070,29 @@ fn object_display_name(receiver: f64) -> Option<String> {
     if !is_object {
         return None;
     }
-    class_instance_display_name(receiver).or_else(|| inherited_constructor_name(receiver))
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver = scope.root_nanbox_f64(receiver);
+    let name = class_instance_display_name(receiver.get_nanbox_f64())
+        .or_else(|| inherited_constructor_name(receiver.get_nanbox_f64()));
+    Some(match name {
+        Some(name) => format!("#<{name}>"),
+        None => {
+            let tag = data_to_string_tag(receiver.get_nanbox_f64());
+            format!("[object {}]", tag.as_deref().unwrap_or("Object"))
+        }
+    })
 }
 
 /// A strict write to read-only data property `key` of `obj`, which is named by
-/// its class or constructor (`'#<Account>'`).
+/// [`object_display_name`].
 ///
 /// # Safety
 /// `obj` is a live ordinary object.
 pub(crate) unsafe fn throw_frozen_write(obj: *const crate::ObjectHeader, key: &str) -> ! {
     let receiver = crate::value::js_nanbox_pointer(obj as i64);
-    if let Some(name) = object_display_name(receiver) {
+    if let Some(noun) = object_display_name(receiver) {
         crate::collection_iter::throw_type_error(&format!(
-            "Cannot assign to read only property '{key}' of object '#<{name}>'"
+            "Cannot assign to read only property '{key}' of object '{noun}'"
         ));
     }
     throw_immutable_write(0, key)
