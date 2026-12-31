@@ -583,15 +583,13 @@ fn an_image_to_image_store_makes_no_malloc_probe_and_remembers_nothing() {
 }
 
 // ---------------------------------------------------------------------------
-// Closures: a full trace never reaches a closure's shape keys through it
+// Closures: a full trace reaches the row of a closure through the closure
 // ---------------------------------------------------------------------------
 
 /// A program closure gains own properties after the image: a young object
-/// under a new key, then a number under another. The predicate admits only
-/// objects (`program_cell_shape_needs_visit`): the closure needs no shape
-/// visit, because its keyed Function shape is an external carrier the shape
-/// table roots and its values and keys live in its bag, whose barriered
-/// install remembers the cell.
+/// under a new key, then a number under another. The closure alone holds its
+/// keyed Function shape: it is remembered by the barriered install of its bag
+/// and by the stamp (`note_program_cell_restamped`), so a full trace visits it.
 #[test]
 fn an_own_property_on_a_program_closure_survives_forced_evacuation_and_full() {
     let _cells = ProgramCells::take();
@@ -632,8 +630,8 @@ fn an_own_property_on_a_program_closure_survives_forced_evacuation_and_full() {
         let record =
             crate::object::shapes::shape_record_of_receiver(id.0).expect("a keyed Function shape");
         assert!(
-            record.is_static_record(),
-            "the keyed Function shape is an external carrier {when}"
+            !record.is_static_record(),
+            "nothing but the function holds its keyed shape {when}"
         );
         let bag = crate::closure::props::shape_record(f).expect("the bag has a record");
         assert_eq!(
