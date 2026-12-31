@@ -21,38 +21,32 @@ unsafe extern "C" {
     fn js_util_inspect(value: f64, options: f64) -> f64;
 }
 
-/// What the answer needs once the file is open: the captures of the callbacks.
-struct Answer {
-    stream: TransientRootedNanbox,
-    headers: TransientRootedNanbox,
-    offset: TransientRootedNanbox,
-    length: TransientRootedNanbox,
-    stat_check: TransientRootedNanbox,
-    on_error: TransientRootedNanbox,
-    trailers: TransientRootedNanbox,
-    fd: TransientRootedNanbox,
-    /// The descriptor was opened here.
-    owns: TransientRootedNanbox,
+/// The names stand once, so that a callback reads its captures as they were written.
+macro_rules! answer {
+    ($($name:ident),*) => {
+        /// What the answer needs once the file is open: the captures of the callbacks.
+        struct Answer {
+            $($name: TransientRootedNanbox,)*
+        }
+
+        const CAPTURES: usize = [$(stringify!($name)),*].len();
+
+        impl Answer {
+            fn values(&self) -> [&TransientRootedNanbox; CAPTURES] {
+                [$(&self.$name),*]
+            }
+
+            fn from_values([$($name),*]: [TransientRootedNanbox; CAPTURES]) -> Self {
+                Self { $($name),* }
+            }
+        }
+    };
 }
 
-const CAPTURES: usize = 9;
-
-impl Answer {
-    /// The captures of a callback; [`captured`] reads them in the same order.
-    fn values(&self) -> [&TransientRootedNanbox; CAPTURES] {
-        [
-            &self.stream,
-            &self.headers,
-            &self.offset,
-            &self.length,
-            &self.stat_check,
-            &self.on_error,
-            &self.trailers,
-            &self.fd,
-            &self.owns,
-        ]
-    }
-}
+// `owns`: the descriptor was opened here.
+answer!(
+    stream, headers, offset, length, stat_check, on_error, trailers, fd, owns
+);
 
 const UNDEFINED: f64 = f64::from_bits(TAG_UNDEFINED);
 
@@ -100,7 +94,8 @@ pub(super) fn respond(handle: i64, response: i64, from_path: bool, args: &[f64])
         let expected = "an instance of Object or Array";
         server_stream::throw_invalid_type("headers", expected, given.get());
     }
-    let head = headers::prepare_head(&scope, given.get());
+    let send_date = !is_given || headers::sends_date(options.get());
+    let head = headers::prepare_head(&scope, given.get(), send_date);
     if matches!(head.status, 204 | 205 | 304) || server_stream::is_head_request(handle) {
         throw_with_code(
             &format!(
@@ -158,30 +153,9 @@ fn capture(closure: *mut RawClosureHeader, answer: &Answer) -> f64 {
 }
 
 fn captured(scope: &TransientRootScope, closure: *const RawClosureHeader) -> Answer {
-    let [
-        stream,
-        headers,
-        offset,
-        length,
-        stat_check,
-        on_error,
-        trailers,
-        fd,
-        owns,
-    ]: [_; CAPTURES] = std::array::from_fn(|index| {
+    Answer::from_values(std::array::from_fn(|index| {
         scope.root_nanbox(unsafe { closure_capture_f64(closure, index as u32) })
-    });
-    Answer {
-        stream,
-        headers,
-        offset,
-        length,
-        stat_check,
-        on_error,
-        trailers,
-        fd,
-        owns,
-    }
+    }))
 }
 
 fn stream_of(answer: &Answer) -> i64 {
@@ -337,7 +311,9 @@ fn check_and_send(scope: &TransientRootScope, answer: &Answer, stat: f64) {
         };
         unsafe { runtime_set(answer.headers.get(), b"content-length", range.length) };
     }
-    let head = catch_throw(|| headers::prepare_head(scope, answer.headers.get()).validated());
+    // The headers have their date, or the program took it away.
+    let head =
+        catch_throw(|| headers::prepare_head(scope, answer.headers.get(), false).validated());
     let trailers = truthy(answer.trailers.get());
     let response = server_stream::writer(handle);
     send(handle, response, head, trailers, answer.fd.get(), range);

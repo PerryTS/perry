@@ -1,6 +1,7 @@
 //! What `perry-ffi` reads a file of the program with (its `FileReader`).
 use super::*;
 use crate::turnloop_pool::Delivery;
+use perry_abi::FileSource;
 
 /// `fs.open(path, "r", callback)` with the wait for the file on the blocking
 /// pool: a pipe opens only when somebody writes to it.
@@ -84,15 +85,6 @@ fn open_to_read(file: &std::path::Path, may_wait: bool) -> std::io::Result<fs::F
     options.open(file)
 }
 
-/// One kind of source; the other fields stay as they were.
-#[repr(C)]
-pub struct FileSource {
-    handle: isize,
-    bytes: *const u8,
-    len: usize,
-    position: u64,
-}
-
 /// The descriptor of a `FileHandle`, or NaN for another value.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_filehandle_fd(value: f64) -> f64 {
@@ -147,12 +139,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("perry-fd-source-{}", std::process::id()));
         fs::write(&path, "text").unwrap();
         let fd = fs_open_path_str_mode_result(path.to_str().unwrap(), "r", None).unwrap();
-        let mut out = FileSource {
-            handle: 0,
-            bytes: std::ptr::null(),
-            len: 0,
-            position: 0,
-        };
+        let mut out = FileSource::EMPTY;
         for other in [fd as f64 + 0.5, fd as f64 + 4_294_967_296.0, f64::NAN] {
             assert_eq!(unsafe { js_fs_fd_source(other, &mut out) }, 0);
         }
@@ -194,12 +181,7 @@ mod tests {
         let mut cursor = std::io::Cursor::new(&b"abc"[..]);
         cursor.set_position(2);
         let fd = register_opened_file(FdEntry::Embedded(cursor), "embedded", false);
-        let mut out = FileSource {
-            handle: 0,
-            bytes: std::ptr::null(),
-            len: 0,
-            position: 0,
-        };
+        let mut out = FileSource::EMPTY;
         assert_eq!(unsafe { js_fs_fd_source(fd as f64, &mut out) }, 2);
         assert_eq!((out.len, out.position), (3, 2));
         js_fs_close_sync(fd as f64);

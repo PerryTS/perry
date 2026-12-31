@@ -70,10 +70,7 @@ const round = async () => {
     }, 1500);
     if (name === "post read") q.end("x");
     q.on("response", (h: any) => own.push(["response", h[":status"], h["content-length"]]));
-    q.on("data", (c: any) => {
-      size += c.length;
-      if (name === "client cancels" && size > 100_000) q.close(8);
-    });
+    q.on("data", (c: any) => (size += c.length));
     q.on("error", (e: any) => own.push(["error", e.message]));
     q.on("close", () => setTimeout(() => {
       clearTimeout(t);

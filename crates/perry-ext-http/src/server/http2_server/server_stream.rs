@@ -1241,7 +1241,8 @@ fn respond(handle: i64, response: i64, args: &[f64]) {
     };
     let end_stream = option("endStream");
     let waits = option("waitForTrailers");
-    let head = super::headers::prepare_head(&scope, headers.get()).validated();
+    let send_date = super::headers::sends_date(options.get());
+    let head = super::headers::prepare_head(&scope, headers.get(), send_date).validated();
     let status = head.status;
 
     let bodyless = end_stream || matches!(status, 204 | 205 | 304) || is_head_request(handle);
@@ -1272,6 +1273,8 @@ pub(super) fn take_head(handle: i64, response: i64, head: super::headers::Respon
     set_sent_headers(handle, head.sent);
     if let Some(state) = response_state_mut(response) {
         state.status_code = head.status;
+        // The transport adds no date that this head goes without.
+        state.send_date &= head.fields.iter().any(|(name, _)| name == "date");
     }
     for (name, values) in head.fields {
         for value in values {

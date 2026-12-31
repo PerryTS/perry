@@ -4,20 +4,12 @@ use std::fs::File;
 use std::io::{self, Cursor};
 use std::sync::Mutex;
 
-/// A second descriptor, or the bytes of an embedded asset and where the
-/// program's descriptor of it stands.
-#[repr(C)]
-struct RawSource {
-    handle: isize,
-    bytes: *const u8,
-    len: usize,
-    position: u64,
-}
+use perry_abi::FileSource;
 
 unsafe extern "C" {
     fn js_fs_open_on_pool(path: f64, callback: f64) -> f64;
     fn js_fs_filehandle_fd(value: f64) -> f64;
-    fn js_fs_fd_source(fd: f64, out: *mut RawSource) -> i32;
+    fn js_fs_fd_source(fd: f64, out: *mut FileSource) -> i32;
 }
 
 /// `fs.open(path, "r", callback)` with the wait for a pipe's writer away from
@@ -44,12 +36,7 @@ enum Source {
 impl FileReader {
     /// `None` when `fd` is not open.
     pub fn new(fd: f64) -> Option<Self> {
-        let mut raw = RawSource {
-            handle: 0,
-            bytes: std::ptr::null(),
-            len: 0,
-            position: 0,
-        };
+        let mut raw = FileSource::EMPTY;
         // SAFETY: the runtime fills the one kind that it answers with, and
         // gives the descriptor away. Embedded assets live as long as the program.
         unsafe {
