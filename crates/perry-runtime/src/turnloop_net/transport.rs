@@ -641,6 +641,9 @@ pub(crate) unsafe fn cluster_listen(
 ) -> NetResult<Registration> {
     let (c, name) = bind(core, link, "listen")?;
     idle_or(c, "listen")?;
+    // A connection can follow the reply at once, and its thread posts to this loop.
+    #[cfg(windows)]
+    with_driver(|_| ()).ok_or_else(no_loop)?;
     let (mut registration, descriptor, local) =
         Registration::open(addr, explicit_host, backlog, ipv6_only)
             .map_err(|e| errors::from_os(e.raw_os_error().unwrap_or(libc::EIO), "listen"))?;
