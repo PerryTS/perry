@@ -37,6 +37,11 @@ pub(crate) fn cjs_default_export_value(module_name: &str) -> Option<f64> {
             b"process".as_ptr(),
             "process".len(),
         )),
+        // An alias, not a row of the table: its exports object is `util`'s.
+        "sys" => {
+            crate::node_submodules::emit_sys_deprecation_warning_once();
+            create_cjs_default_namespace("util")
+        }
         "wasi" => Some(js_create_native_module_namespace(
             b"wasi.default".as_ptr(),
             "wasi.default".len(),
