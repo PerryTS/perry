@@ -3261,6 +3261,12 @@
       "why": "Function pointers of the root scanners native packages register. Code addresses, not heap cells."
     },
     {
+      "file": "crates/perry-runtime/src/gc/roots.rs",
+      "name": "FFI_NAMED_MUTABLE_ROOT_SCANNERS",
+      "verdict": "not_a_gc_pointer",
+      "why": "Pairs of an extern function pointer and the index of a scanner in perry-ffi's process-wide list (gc_register_mutable_root_scanner_named). A code address and a number, not heap cells."
+    },
+    {
       "file": "crates/perry-runtime/src/object/shapes.rs",
       "name": "RECYCLED_KEYS_CHECK_SUPPRESSED",
       "verdict": "test_only",

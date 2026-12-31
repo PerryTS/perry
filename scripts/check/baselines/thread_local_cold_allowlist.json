@@ -58,7 +58,6 @@
     "crates/perry-runtime/src/native_stack.rs": 1,
     "crates/perry-runtime/src/node_http2_constants.rs": 1,
     "crates/perry-runtime/src/node_inspector.rs": 1,
-    "crates/perry-runtime/src/node_repl.rs": 1,
     "crates/perry-runtime/src/node_stream_constructors.rs": 2,
     "crates/perry-runtime/src/node_stream_constructors/birth.rs": 1,
     "crates/perry-runtime/src/node_stream_constructors/birth_memo.rs": 5,
