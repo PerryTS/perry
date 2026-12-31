@@ -48,6 +48,7 @@ use std::os::fd::AsRawFd;
 use std::sync::Arc;
 
 use crate::async_context::AsyncContextSnapshot;
+use crate::dgram::SendTarget;
 use crate::turnloop_net::{NodeError, errors};
 
 const RECV_CAP: usize = 65536;
@@ -59,6 +60,7 @@ const RECV_BURST: usize = 1024;
 struct QueuedSend {
     bytes: Vec<u8>,
     dest: SocketAddr,
+    target: SendTarget,
     /// NaN-boxed callback, zero without one. A GC root until delivered.
     callback_bits: u64,
     context: Option<AsyncContextSnapshot>,
@@ -84,7 +86,7 @@ enum Event {
         id: u64,
         callback_bits: u64,
         context: Option<AsyncContextSnapshot>,
-        outcome: Result<usize, NodeError>,
+        outcome: Result<usize, (NodeError, SendTarget)>,
     },
     RecvError {
         id: u64,
@@ -143,12 +145,15 @@ pub(crate) fn register(socket_bits: u64, udp: Arc<UdpSocket>) -> u64 {
 /// Send `socket`'s queued datagrams in order until the host would block.
 fn flush(id: u64, socket: &mut LiveSocket, events: &mut VecDeque<Event>) {
     while let Some(send) = socket.sends.front() {
-        let outcome = match socket.udp.send_to(&send.bytes, send.dest) {
-            Ok(_) => Ok(send.bytes.len()),
+        let sent = match socket.udp.send_to(&send.bytes, send.dest) {
             Err(err) if would_block(&err) => return,
-            Err(err) => Err(node_error(&err, "send")),
+            sent => sent,
         };
         let send = socket.sends.pop_front().expect("front exists");
+        let outcome = match sent {
+            Ok(_) => Ok(send.bytes.len()),
+            Err(err) => Err((node_error(&err, "send"), send.target)),
+        };
         events.push_back(Event::Sent {
             id,
             callback_bits: send.callback_bits,
@@ -164,6 +169,7 @@ pub(crate) fn send_on_loop(
     id: u64,
     bytes: Vec<u8>,
     dest: SocketAddr,
+    target: SendTarget,
     callback_bits: u64,
 ) -> Result<(), SendRefusal> {
     let context = (callback_bits != 0).then(crate::async_context::capture_context);
@@ -173,11 +179,12 @@ pub(crate) fn send_on_loop(
             sockets, events, ..
         } = &mut *s;
         let Some(socket) = sockets.get_mut(&id) else {
-            return Err(SendRefusal::NotOnLoop(bytes));
+            return Err(SendRefusal::NotOnLoop(bytes, target));
         };
         socket.sends.push_back(QueuedSend {
             bytes,
             dest,
+            target,
             callback_bits,
             context,
         });
@@ -189,8 +196,8 @@ pub(crate) fn send_on_loop(
 /// Why [`send_on_loop`] did not take a datagram (the native reactor's type;
 /// this reactor refuses only a socket it does not know).
 pub(crate) enum SendRefusal {
-    NotOnLoop(Vec<u8>),
-    Refused,
+    NotOnLoop(Vec<u8>, SendTarget),
+    Refused(SendTarget),
 }
 
 /// The socket behind `id`, for `address()` and the option setters.

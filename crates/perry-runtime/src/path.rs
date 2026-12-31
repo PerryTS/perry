@@ -1395,7 +1395,7 @@ fn resolve_win32_for_namespace(path_str: &str) -> String {
     }
 }
 
-fn win32_to_namespaced_path(path_str: &str) -> String {
+pub(crate) fn win32_to_namespaced_path(path_str: &str) -> String {
     if path_str.is_empty() {
         return String::new();
     }

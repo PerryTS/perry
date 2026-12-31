@@ -669,28 +669,8 @@ fn open_file_for_read_flag(
     path: impl AsRef<std::path::Path>,
     flag: &str,
 ) -> std::io::Result<fs::File> {
-    use std::fs::OpenOptions;
-    let mut opts = OpenOptions::new();
-    match flag {
-        "r" | "rs" | "sr" => {
-            opts.read(true);
-        }
-        "r+" | "rs+" | "sr+" => {
-            opts.read(true).write(true);
-        }
-        // Perry keeps errors coarse in this layer, but matching the common
-        // Node/Bun/Deno readFile flag surface is useful for parity tests.
-        "w+" => {
-            opts.read(true).write(true).create(true).truncate(true);
-        }
-        "a+" => {
-            opts.read(true).append(true).create(true);
-        }
-        _ => {
-            opts.read(true);
-        }
-    }
-    opts.open(crate::agent_state::os_path(path.as_ref()))
+    let (mut opts, _) = open_options_from_flag_str(flag);
+    fs::open_with(&mut opts, path)
 }
 
 // node writeFileSync: getOptions (encoding, signal), validateBoolean(flush),
@@ -886,11 +866,16 @@ pub extern "C" fn js_fs_mkdir_sync(path_value: f64) -> i32 {
 /// The directory node's recursive mkdir creates first, spelled as node's
 /// MKDirpSync spells it: the path itself, or a prefix of it cut at a path
 /// separator, walking up while the OS parent is missing. None when the path
-/// already exists (node returns undefined then).
+/// already exists (node returns undefined then). On Windows node gives the
+/// resolved path with the verbatim prefix it hands to the system.
 fn mkdirp_first_created(path: &std::path::Path) -> Option<String> {
     if fs::path_exists(path) {
         return None;
     }
+    #[cfg(windows)]
+    let resolved = crate::path::resolve_win32_str(&path.to_string_lossy());
+    #[cfg(windows)]
+    let path = std::path::Path::new(&resolved);
     #[cfg(windows)]
     let is_sep = |c: &u8| *c == b'/' || *c == b'\\';
     #[cfg(not(windows))]
@@ -905,14 +890,15 @@ fn mkdirp_first_created(path: &std::path::Path) -> Option<String> {
         let parent_missing = at(cur)
             .parent()
             .is_some_and(|p| !p.as_os_str().is_empty() && !fs::path_exists(p));
-        if !parent_missing {
-            return Some(at(cur).to_string_lossy().into_owned());
-        }
         match cur.iter().rposition(is_sep) {
-            Some(i) if i > 0 => cur = &cur[..i],
-            _ => return Some(at(cur).to_string_lossy().into_owned()),
+            Some(i) if i > 0 && parent_missing => cur = &cur[..i],
+            _ => break,
         }
     }
+    let first = at(cur).to_string_lossy();
+    #[cfg(windows)]
+    let first = crate::path::win32_to_namespaced_path(&first);
+    Some(first.into())
 }
 
 /// `Ok(Some(path))`: recursive mkdir created `path` first (node's return
@@ -950,7 +936,15 @@ pub(crate) unsafe fn js_fs_mkdir_result(
     }
     match builder.create(crate::agent_state::os_path(path_str.as_path())) {
         Ok(()) => Ok(first),
-        Err(err) => Err(fs_error(&err, "mkdir", &path_str)),
+        Err(err) => {
+            // The file is not the path itself but one of its parents.
+            let below_file = first.is_some() && err.kind() == std::io::ErrorKind::AlreadyExists;
+            let err = match below_file {
+                true => std::io::ErrorKind::NotADirectory.into(),
+                false => err,
+            };
+            Err(fs_error(&err, "mkdir", &path_str))
+        }
     }
 }
 
@@ -1511,7 +1505,7 @@ fn open_file_for_write(
         None => open_options_from_flag_str(default_flag),
     };
     apply_open_mode(&mut open, mode);
-    open.open(crate::agent_state::os_path(path.as_ref()))
+    fs::open_with(&mut open, path)
 }
 
 /// The strings node's `stringToFlags` knows.
@@ -1728,6 +1722,37 @@ pub(crate) fn real_path(path: impl AsRef<std::path::Path>) -> std::io::Result<st
     Ok(real)
 }
 
+/// The step at which Node's walk along `path` fails: its `lstat` of the first
+/// component that is not there, or its `stat` of a link that leads nowhere.
+fn realpath_failure(path: &str) -> Option<(std::io::Error, &'static str, String)> {
+    #[cfg(windows)]
+    let path = &crate::path::resolve_win32_str(path);
+    let whole = std::path::absolute(crate::agent_state::os_path_str(path)).ok()?;
+    let mut walked = std::path::PathBuf::new();
+    for component in whole.components() {
+        match component {
+            std::path::Component::ParentDir => {
+                walked.pop();
+                continue;
+            }
+            _ => walked.push(component),
+        }
+        if let std::path::Component::Prefix(_) = component {
+            continue;
+        }
+        let failed = |err, syscall| Some((err, syscall, walked.to_string_lossy().into_owned()));
+        match std::fs::symlink_metadata(&walked) {
+            Err(err) => return failed(err, "lstat"),
+            Ok(meta) if meta.is_symlink() => match std::fs::metadata(&walked) {
+                Err(err) => return failed(err, "stat"),
+                Ok(_) => walked = real_path(&walked).ok()?,
+            },
+            Ok(_) => {}
+        }
+    }
+    None
+}
+
 fn realpath_bytes_result(
     path_value: f64,
     syscall: &'static str,
@@ -1742,7 +1767,13 @@ fn realpath_bytes_result(
             Ok(p) => Ok(p.into_os_string().into_encoded_bytes()),
             #[cfg(windows)]
             Ok(p) => Ok(p.to_string_lossy().as_bytes().to_vec()),
-            Err(err) => Err(fs_error(&err, syscall, &path_str)),
+            Err(err) => {
+                let step = (syscall == "lstat").then(|| realpath_failure(&path_str));
+                Err(match step.flatten() {
+                    Some((err, syscall, path)) => fs_error(&err, syscall, &path),
+                    None => fs_error(&err, syscall, &path_str),
+                })
+            }
         }
     }
 }
