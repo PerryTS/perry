@@ -936,7 +936,13 @@ pub(crate) fn emit_module_globals(
                 // #10399: static class fields are written by module init.
                 // `undefined` until the field's definition: an earlier read
                 // (`static a = C.b; static b = 1;`) finds no own property.
-                llmod.add_module_state_global(&name, DOUBLE, "0x7FFC000000000001");
+                // Detached where that read finds a static accessor.
+                let unset = if c.static_accessor_names.contains(&sf.name) {
+                    crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_HOLE))
+                } else {
+                    "0x7FFC000000000001".to_string()
+                };
+                llmod.add_module_state_global(&name, DOUBLE, &unset);
                 guard_static(llmod, &name, &c.name, &sf.name);
                 note_worker_slot(llmod, &name);
             }

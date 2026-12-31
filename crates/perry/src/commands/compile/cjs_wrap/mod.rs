@@ -91,6 +91,7 @@ use extract_exports::{
     module_reexport_specs,
 };
 // #8547: the stdlib-link decision needs the literal `require()` specifiers.
+pub(super) use extract_requires::slash_relative_requires;
 pub(crate) use extract_requires::{
     extract_builtin_name_literals, extract_loader_call_specifiers, extract_require_specifiers,
 };

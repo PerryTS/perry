@@ -962,12 +962,13 @@ fn settings(config: WalkConfig<'_>) -> Digest {
         // Asked per module: `WalkView::note_demand`.
         cjs_demanded_exports: _,
         cjs_wrap_closed,
+        cjs_wrap_reloads,
         // Asked per class: `perry_hir::install_imported_classes`.
         cross_module_class_field_types: _,
         cross_module_class_accessors: _,
         export_prunes,
     } = config;
-    let parts: [&dyn Debug; 41] = [
+    let parts: [&dyn Debug; 42] = [
         &project_root,
         &entry_canonical,
         &cache_root,
@@ -1008,6 +1009,7 @@ fn settings(config: WalkConfig<'_>) -> Digest {
         &precompile_capture,
         &sorted(precompile_results),
         &cjs_wrap_closed,
+        &cjs_wrap_reloads,
         &export_prunes.is_some(),
     ];
     digest_of(&parts.map(digest_of_text))

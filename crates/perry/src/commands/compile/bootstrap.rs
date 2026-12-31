@@ -340,6 +340,10 @@ pub(super) fn rerun_collect_with_class_field_types(
     ctx.cjs_wrap_closed = perry_hir::program_is_cjs_closed(ctx.native_modules.values());
     let flat_rerun =
         ctx.cjs_wrap_closed && ctx.native_modules.values().any(|m| m.is_commonjs_wrap());
+    ctx.cjs_wrap_reloads = !ctx.cjs_wrap_closed
+        && (ctx.native_modules.values())
+            .filter_map(|m| m.class_family_syntax.as_ref())
+            .any(|syntax| syntax.names_module_cache);
     // Loop-helper copies go by the size of the whole program, which the first
     // walk knew only at its end (`perry_transform::inline::ProgramGrowth`).
     if field_map.is_empty()

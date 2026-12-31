@@ -87,7 +87,17 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 let key = (class_name.clone(), property.clone());
                 if let Some(global_name) = ctx.static_field_globals.get(&key).cloned() {
                     let global_ref = format!("@{global_name}");
+                    // A detached alias takes the generic [[Get]] and [[Set]]: the
+                    // property is an accessor, read-only or deleted.
+                    let class_id = ctx.class_ids.get(class_name).copied();
+                    let detachable = class_id.filter(|_| !property.starts_with('#'));
                     let old = ctx.block().load(DOUBLE, &global_ref);
+                    let old = match detachable {
+                        Some(id) => super::static_field_meta::emit_detached_static_get(
+                            ctx, id, property, &old,
+                        ),
+                        None => old,
+                    };
                     let old_num = ctx.block().call(DOUBLE, "js_to_numeric", &[(DOUBLE, &old)]);
 
                     // A postfix BigInt result remains live across the
@@ -126,9 +136,18 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         "js_numeric_step",
                         &[(DOUBLE, &old_num), (I32, step_arg)],
                     );
+                    let detached = detachable.map(|id| {
+                        super::static_field_meta::emit_detached_static_put(
+                            ctx,
+                            id,
+                            property,
+                            &global_name,
+                            &new,
+                        )
+                    });
                     emit_root_nanbox_store_on_block(ctx.block(), &new, &global_ref);
 
-                    if let Some(&class_id) = ctx.class_ids.get(class_name) {
+                    if let Some(class_id) = class_id {
                         let field_idx = ctx.strings.intern(property);
                         let field = ctx.strings.entry(field_idx);
                         let bytes_ref = format!("@{}", field.bytes_global);
@@ -149,6 +168,17 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         );
                     }
 
+                    let mut stored = ctx.block().load(DOUBLE, &global_ref);
+                    if let Some((join, kept, detached_end)) = detached {
+                        let join_label = ctx.block_label(join);
+                        let attached_end = ctx.current_block_label();
+                        ctx.block().br(&join_label);
+                        ctx.current_block = join;
+                        stored = ctx
+                            .block()
+                            .phi(DOUBLE, &[(&kept, &detached_end), (&stored, &attached_end)]);
+                    }
+
                     return Ok(if let Some((slot, is_bigint)) = postfix_result {
                         let rooted_result = ctx.block().load(DOUBLE, &slot);
                         ctx.block().select(
@@ -159,7 +189,7 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             &old_num,
                         )
                     } else {
-                        ctx.block().load(DOUBLE, &global_ref)
+                        stored
                     });
                 }
             }

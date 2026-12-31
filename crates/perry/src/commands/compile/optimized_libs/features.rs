@@ -459,6 +459,8 @@ pub(crate) fn auto_optimized_cross_features(
     if features.contains("crypto")
         || features.contains("database-sqlite")
         || ctx.uses_bigint
+        // `bytes[k](0)` and `view[k](0)` can read a 64-bit integer.
+        || (ctx.uses_typedarray && ctx.uses_computed_member_keys)
         || ipc_channel_possible(ctx)
         || super::resolves_builtins_at_run_time(ctx)
         || ctx.uses_temporal

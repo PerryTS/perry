@@ -76,16 +76,19 @@ fn bare_specifier_resolves_to_cts_source() {
 /// `require("./mod")` finds `mod.json` before the `.mjs` and `.cjs` Node never
 /// appends. An import without an extension, an error in Node, keeps its order.
 #[test]
-fn a_bare_require_prefers_json_over_mjs_and_cjs() {
+fn a_bare_require_finds_json_but_no_mjs_or_cjs() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path().canonicalize().unwrap();
     let from = root.join("entry.cjs");
-    let required = |specifier| resolve_relative_require_path(specifier, &from).expect("require");
+    let found = |specifier| resolve_relative_require_path(specifier, &from);
+    let required = |specifier| found(specifier).expect("require");
     let imported = |specifier| resolve_relative_import_path(specifier, &from).expect("import");
     std::fs::create_dir(root.join("folder")).unwrap();
     std::fs::write(root.join("mod.cjs"), "").unwrap();
     std::fs::write(root.join("folder/index.cjs"), "").unwrap();
-    assert_eq!(required("./mod"), root.join("mod.cjs"));
+    assert_eq!(found("./mod"), None);
+    assert_eq!(found("./folder"), None);
+    assert_eq!(required("./mod.cjs"), root.join("mod.cjs"));
     std::fs::write(root.join("mod.mjs"), "").unwrap();
     std::fs::write(root.join("mod.json"), "{}").unwrap();
     std::fs::write(root.join("folder/index.json"), "{}").unwrap();
