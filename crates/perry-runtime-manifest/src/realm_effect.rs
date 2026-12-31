@@ -244,7 +244,9 @@ pub enum RealmOperand {
     Str(Cow<'static, str>),
     Integer(i32),
     Slot(RealmSlot),
-    /// An array literal in the declaration, with its source offset and elements in order.
+    /// An array literal in the declaration, with its elements in order. `site`
+    /// tells the literals of one declaration apart: the source offset in the
+    /// runtime's `realm-v1.json`, a number from 0 in the compiler table.
     Array {
         site: usize,
         items: Cow<'static, [RealmOperand]>,

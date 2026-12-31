@@ -825,6 +825,7 @@ Perry can run the start of a program at compile time and store the result in the
 | `PERRY_BUILD_WORKSPACE_ROOT` | directory | The source tree in which this Perry was built. |
 | `PERRY_HOST_TRIPLE` | target | The system for which this Perry was built. |
 | `PERRY_RUNTIME_BUILD_ID` | hash | The identity of the runtime sources. |
+| `PERRY_REALM_TABLE_ID` | hash | The identity of the realm tables of this Perry, and of a runtime. The two must agree. |
 | `PERRY_RUNTIME_TARGET` | target | The system for which this runtime was built. |
 | `PERRY_RUNTIME_INSTRUMENTS` | `1` | Builds the runtime with the tools of the collector. |
 | `PERRY_RUNTIME_CTEVAL_RUNNER` | `1` | Builds the runtime that runs start code at compile time. |

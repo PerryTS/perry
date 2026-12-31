@@ -9,6 +9,10 @@
 
 use perry_runtime_manifest::realm as realm_manifest;
 
+/// The id of these tables (`perry_realm_gen::realm_codegen::Tables::id`). The
+/// runtime archives carry the one of the sources they are built from.
+pub const REALM_TABLE_ID: &str = env!("PERRY_REALM_TABLE_ID");
+
 include!(concat!(env!("OUT_DIR"), "/realm_table.rs"));
 
 #[derive(Clone, Copy, Debug)]
@@ -31,13 +35,12 @@ pub enum CoreErrorOwnValue {
 }
 
 /// One declared own property of a core error: the producer call's literal
-/// key, its value kind and where the call is.
+/// key, its value kind and the file the call is in.
 #[derive(Clone, Copy, Debug)]
 pub struct CoreErrorOwn {
     pub key: &'static str,
     pub value: CoreErrorOwnValue,
     pub source: &'static str,
-    pub line: u32,
 }
 
 include!(concat!(env!("OUT_DIR"), "/core_error_own.rs"));

@@ -28,7 +28,7 @@ import unittest
 from unittest import mock
 
 COMPILER = ('perry-parser', 'perry-hir', 'perry-transform', 'perry-codegen', 'perry-wpfacts')
-RUNTIME = ('perry-runtime', 'perry-abi', 'perry-realm-table', 'perry-ffi', 'perry-native-registration')
+RUNTIME = ('perry-runtime', 'perry-abi', 'perry-realm-gen', 'perry-realm-table', 'perry-ffi', 'perry-native-registration')
 STDLIB = ('perry-stdlib', 'perry-ext-', 'perry-ui', 'perry-http-', 'perry-tls-session', 'perry-wasm-host',
           'perry-wasi', 'perry-component-', 'perry-wit', 'perry-updater',
           'perry-audio-', 'perry-container-')

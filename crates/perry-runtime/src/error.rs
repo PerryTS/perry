@@ -601,7 +601,7 @@ impl CoreError {
     /// of a core error: every other own property the runtime writes on one
     /// (`code`, `errno`, `syscall`, `path`, ...) holds a primitive. The
     /// compiler's realm table lists each call's literal `key`
-    /// (perry-runtime-manifest `realm_core_error.rs`, read from this source;
+    /// (perry-realm-gen `realm_core_error.rs`, read from this source;
     /// a non-literal key, or an `ExoticKind::Error` write outside this
     /// function, fails the table build), and the facts solver gives the
     /// shared core-error token that own property (`CORE_ERROR_OWN`).

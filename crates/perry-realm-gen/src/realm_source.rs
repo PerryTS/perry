@@ -1,7 +1,7 @@
 //! Shared build producer. Both builds read declarations beside runtime bodies;
 //! the compiler never loads or links runtime machine code to obtain these facts.
 use crate::realm_json::{self as json, Value};
-pub const REALM_MANIFEST_VERSION: u32 = 1;
+use perry_runtime_manifest::realm::REALM_MANIFEST_VERSION;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 #[path = "realm_array.rs"]
@@ -44,6 +44,8 @@ mod info;
 mod layout_birth;
 #[path = "realm_linked_crates.rs"]
 mod linked_crates;
+#[cfg(test)]
+pub(crate) use linked_crates::linked_crates;
 #[path = "realm_module_namespace.rs"]
 mod module_namespace;
 #[path = "realm_namespace.rs"]
@@ -1252,7 +1254,7 @@ fn package_name(cargo: &str) -> Result<String, String> {
     Err("missing Cargo package name".into())
 }
 
-fn source_files(root: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
+pub(crate) fn source_files(root: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
     let mut entries = std::fs::read_dir(root)?.collect::<Result<Vec<_>, _>>()?;
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
@@ -1264,6 +1266,12 @@ fn source_files(root: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// A source file's path as declarations carry it: relative to the crates
+/// directory, with `/` on every host.
+pub(crate) fn source_path(relative: &Path) -> String {
+    relative.to_string_lossy().replace('\\', "/")
 }
 
 /// Source-owned throw declarations for the archive analyzer, using the same
@@ -1304,19 +1312,18 @@ pub fn read(runtime_src: &Path) -> Result<Value, String> {
     for (file, source) in &sources {
         println!("cargo:rerun-if-changed={}", file.display());
         let relative = file.strip_prefix(crates).unwrap();
+        let path = source_path(relative);
         let package_root = crates.join(relative.components().next().unwrap().as_os_str());
         let cargo =
             std::fs::read_to_string(package_root.join("Cargo.toml")).map_err(|e| e.to_string())?;
         let package = package_name(&cargo)?;
 
-        throw_declarations.extend(throws::declarations(
-            source,
-            &relative.to_string_lossy(),
-            |body| symbols.resolve(body, file),
-        )?);
+        throw_declarations.extend(throws::declarations(source, &path, |body| {
+            symbols.resolve(body, file)
+        })?);
         all.extend(declarations_with_receivers(
             source,
-            &relative.to_string_lossy(),
+            &path,
             |body| match body.strip_prefix("@provider:") {
                 Some(name) => symbols
                     .provider_body(name, file)
@@ -1328,7 +1335,7 @@ pub fn read(runtime_src: &Path) -> Result<Value, String> {
             &layouts,
         )?);
         if source.contains("fn_info") && source.contains("export") {
-            export_sources.push((source, relative.to_string_lossy().into_owned(), package));
+            export_sources.push((source, path, package));
         }
     }
     let dispatch = take_dispatch(&mut all);

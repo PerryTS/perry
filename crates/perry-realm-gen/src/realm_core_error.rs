@@ -21,9 +21,9 @@ use std::path::{Path, PathBuf};
 /// `ExoticKind::Error` own property by literal kind.
 const WRITER: &str = "with_own_string_array";
 
-/// Each declared write: key, value kind, source file (relative to the
-/// crates directory) and line.
-pub(super) fn scan(source: &str, path: &str) -> Result<Vec<(String, &'static str, usize)>, String> {
+/// Each declared write in the file `path` (relative to the crates directory):
+/// key and value kind.
+pub(super) fn scan(source: &str, path: &str) -> Result<Vec<(String, &'static str)>, String> {
     if !source.contains(WRITER) && !source.contains("ExoticKind") {
         return Ok(Vec::new());
     }
@@ -61,7 +61,7 @@ pub(super) fn scan(source: &str, path: &str) -> Result<Vec<(String, &'static str
                 _ => None,
             }
             .ok_or_else(|| format!("{path}:{}: {WRITER} needs a string literal key", line(i)))?;
-            out.push((key, "StringArray", line(i)));
+            out.push((key, "StringArray"));
         }
         // `exotic_set_property(.., ExoticKind::Error, ..)` outside the writer.
         if ts[i].text == "exotic_set_property" && ts.get(i + 1).is_some_and(|t| t.text == "(") {
@@ -173,20 +173,16 @@ pub fn compiler_table(runtime_src: &Path) -> Result<String, String> {
     let mut rows = Vec::new();
     for file in files.iter().filter(|f| !test_file(f)) {
         let source = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
-        let path = file
-            .strip_prefix(crates)
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
-        for (key, value, line) in scan(&source, &path)? {
-            rows.push((key, value, path.clone(), line));
+        let path = super::source_path(file.strip_prefix(crates).unwrap());
+        for (key, value) in scan(&source, &path)? {
+            rows.push((key, value, path.clone()));
         }
     }
     let mut output = "pub static CORE_ERROR_OWN: &[CoreErrorOwn] = &[\n".to_string();
-    for (key, value, path, line) in rows {
+    for (key, value, path) in rows {
         writeln!(
             output,
-            "    CoreErrorOwn {{ key: {key:?}, value: CoreErrorOwnValue::{value}, source: {path:?}, line: {line} }},"
+            "    CoreErrorOwn {{ key: {key:?}, value: CoreErrorOwnValue::{value}, source: {path:?} }},"
         )
         .unwrap();
     }
@@ -204,7 +200,7 @@ mod tests {
             r#"fn f(e: CoreError) -> CoreError { e.with_own_string_array("requireStack", &[&b]) }"#;
         assert_eq!(
             scan(ok, "x.rs").unwrap(),
-            vec![("requireStack".into(), "StringArray", 1)]
+            vec![("requireStack".into(), "StringArray")]
         );
         let dynamic = r#"fn f(e: CoreError, k: &'static str) { e.with_own_string_array(k, &[]); }"#;
         assert!(scan(dynamic, "x.rs").is_err());

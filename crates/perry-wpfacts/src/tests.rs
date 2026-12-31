@@ -1891,6 +1891,7 @@ mod create_require_members;
 mod d1;
 mod d3accessor;
 mod date_then;
+mod declared_array_identity;
 mod default_import_namespace;
 mod deferred_class_parent;
 mod define_key;

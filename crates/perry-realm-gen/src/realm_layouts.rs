@@ -779,7 +779,7 @@ pub(crate) fn read_with_atoms(
                 ("object_kind", number(kind)),
                 ("prototype", prototype),
                 ("keys", Value::Array(keys)),
-                ("source", string(relative.to_string_lossy())),
+                ("source", string(crate::realm_source::source_path(relative))),
                 ("line", number(line)),
             ]);
             let Value::Object(fields) = &mut facts else {
@@ -812,7 +812,7 @@ pub(crate) fn read_with_atoms(
                         ("name", string(format!("%Layout:{name}%"))),
                         ("kind", string("exotic")),
                         ("storage", storage),
-                        ("source", string(relative.to_string_lossy())),
+                        ("source", string(crate::realm_source::source_path(relative))),
                         ("line", number(line)),
                     ]),
                 );

@@ -530,6 +530,8 @@ perry-dispatch = { path = "../perry-dispatch" }
 # The stub list and the Node-API host export inventory, shared with the
 # compiler (which must not link this crate).
 perry-runtime-manifest = { path = "../perry-runtime-manifest" }
+# Reads the realm declarations in this crate's sources.
+perry-realm-gen = { path = "../perry-realm-gen" }
 # Build-time only: compiles the 20-line setjmp trampoline
 # (src/ffi/perry_sjlj.c) that the exception transport routes every
 # jmp_buf arm through — rustc cannot express `returns_twice` (#9305).

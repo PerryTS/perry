@@ -1191,6 +1191,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
         "Controls cache storage or reuse policy; identical compile inputs emit identical bytes.",
     ),
     (
+        "PERRY_REALM_TABLE_ID",
+        "Baked into the compiler by perry-realm-table's build.rs; the object key hashes the id itself (`ObjectEnv`).",
+    ),
+    (
         "PERRY_HOST_TRIPLE",
         "Set by build.rs to the triple perry itself was built for; it selects package roots, never emitted code.",
     ),

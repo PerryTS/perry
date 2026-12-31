@@ -47,7 +47,8 @@ pub fn djb2_hash(bytes: &[u8]) -> u64 {
 /// branch can then reuse the objects a sibling build cached under the same
 /// HIR and options (relink workflows: ~3 min link instead of a 40 min
 /// codegen of a 13 MB bundle). Codegen changes still miss through the
-/// `hir`/option fields; an unparsable value is ignored.
+/// `hir`/option fields, and other realm tables through `realm_table`; an
+/// unparsable value is ignored.
 fn pinned_build_id(raw: Option<String>) -> Option<u64> {
     raw.and_then(|v| u64::from_str_radix(v.trim(), 16).ok())
 }
@@ -322,7 +323,15 @@ impl ObjectEnv {
     }
 
     fn of(env_var: impl FnMut(&str) -> Option<String>) -> Self {
+        Self::of_tables(env_var, perry_codegen::realm_manifest::REALM_TABLE_ID)
+    }
+
+    /// `realm_table`: the id of the realm tables codegen reads, the one
+    /// `runtime_compat` compares the archives with. The build id covers them
+    /// only while `PERRY_OBJECT_CACHE_BUILD_ID` does not pin it.
+    fn of_tables(env_var: impl FnMut(&str) -> Option<String>, realm_table: &str) -> Self {
         let mut h = Djb2Hasher::new();
+        h.field("realm_table", realm_table);
         // Version the shared-list serialization so pre-unification cache entries
         // cannot hit. Hash names and distinguish absence from a present empty value.
         h.field("compile_env_format", "shared-lossless-v1");

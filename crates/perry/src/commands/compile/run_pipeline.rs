@@ -426,6 +426,10 @@ fn compile_target(
         }
     }
 
+    // Every target left links the runtime. Its archives must have the built-ins
+    // of perry's realm tables; codegen reads the tables with the facts on or off.
+    super::runtime_compat::check_archives(&ctx, args.target.as_deref())?;
+
     let i18n_table = hir_finish::run(
         &args,
         &mut ctx,
