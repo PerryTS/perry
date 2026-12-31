@@ -149,6 +149,32 @@ where.exe() { :; }
                 self.assertEqual(result.returncode == 0, error is None, result.stdout + result.stderr)
                 self.assertIn(error or 'ok: ', result.stdout)
 
+    def test_every_build_of_the_release_names_its_commit(self):
+        # Without it perry does not build where git fails (the glibc container
+        # has no git), and the runtime's identity differs between archives.
+        builds = re.compile(r'\b(?:cargo|mbx) build\b|wasi_build_runtime\.py|scripts/build/linux_')
+        shipped = '${{ needs.preflight.outputs.checkout-sha }}'
+        # The priming job checks out the run's commit and ships nothing.
+        expected = {'build': shipped, 'build-cross': shipped,
+                    'prime-macos-x86_64-cache': '${{ github.sha }}'}
+        found = {name: job.get('env', {}).get('PERRY_BUILD_COMMIT') for name, job in JOBS.items()
+                 if any(builds.search(s.get('run', '')) for s in job.get('steps', ()))}
+        self.assertEqual(found, expected)
+        wasi = yaml.safe_load((ROOT / '.github/workflows/release-wasi.yml').read_text())['jobs']
+        self.assertEqual({name: job['env'].get('PERRY_BUILD_COMMIT') for name, job in wasi.items()},
+                         {'runtime': '${{ inputs.checkout-sha }}'})
+
+        containers = 0
+        for path in sorted((ROOT / '.github/workflows').glob('*.yml')):
+            for job in yaml.safe_load(path.read_text())['jobs'].values():
+                for run in (s.get('run', '') for s in job.get('steps', ())):
+                    run = re.sub(r'(?m)^\s*#.*$', '', run).replace('\\\n', ' ')
+                    for command in re.findall(r'(?m)^.*\bdocker run\b.*$', run):
+                        if builds.search(command):
+                            containers += 1
+                            self.assertRegex(command, r'\s--env PERRY_BUILD_COMMIT\s', path.name)
+        self.assertGreaterEqual(containers, 2)
+
     @unittest.skipIf(os.name == 'nt', 'runs the shell steps of a Linux or macOS runner')
     def test_musl_target_flags_stay_out_of_the_host_analyzer_build(self):
         # A crt-static glibc host cannot build the analyzer's proc-macros.
