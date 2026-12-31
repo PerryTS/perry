@@ -172,11 +172,18 @@ pub(crate) fn lower_raw_f64_class_field_get_for_number_context(
         return Ok(None);
     }
     let Expr::PropertyGet {
-        object, property, ..
+        object,
+        property,
+        byte_offset,
+        ..
     } = expr
     else {
         return Ok(None);
     };
+
+    if crate::expr::wpfacts_access::known_number(ctx, expr) {
+        return crate::expr::wpfacts_access::try_lower_get(ctx, object, property, *byte_offset);
+    }
 
     // A typed class read can enter this helper before property_get::lower.
     // Consume the same exact fresh R fact there, rather than emitting an

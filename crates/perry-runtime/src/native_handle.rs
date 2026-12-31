@@ -1154,25 +1154,24 @@ mod tests {
         assert!(!known_handles::holds(cell));
     }
 
-    thread_local! {
-        /// The handle a finalizer uses, and whether that was refused.
-        static IN_FINALIZER: std::cell::Cell<(f64, bool)> = const { std::cell::Cell::new((0.0, false)) };
-    }
-
-    unsafe extern "C" fn use_the_handle_again(_resource: *mut c_void, _hint: *mut c_void) {
-        let (value, _) = IN_FINALIZER.get();
+    /// `resource` is the test's `(handle, whether its use was refused)`.
+    unsafe extern "C" fn use_the_handle_again(resource: *mut c_void, _hint: *mut c_void) {
+        let state = resource.cast::<(f64, bool)>();
+        let value = unsafe { (*state).0 };
         let refused = catch_runtime_throw(|| {
             unwrap_created_here(value, type_id("A"));
         });
-        IN_FINALIZER.set((value, refused));
+        unsafe { (*state).1 = refused };
     }
 
     /// While its finalizer runs, a handle still has its resource and owner,
     /// but it is disposed already: the short way must refuse it too.
     #[test]
     fn a_handle_known_to_be_created_here_is_refused_in_its_own_finalizer() {
+        let mut state = (0.0, false);
+        let resource = &raw mut state;
         let value = js_native_handle_new_owned(
-            0x1234,
+            resource as i64,
             type_id("A"),
             0,
             THREAD_CREATOR as i32,
@@ -1180,10 +1179,10 @@ mod tests {
             "A".as_ptr(),
             1,
         );
-        IN_FINALIZER.set((value, false));
-        assert_eq!(unwrap_created_here(value, type_id("A")), 0x1234);
+        unsafe { (*resource).0 = value };
+        assert_eq!(unwrap_created_here(value, type_id("A")), resource as i64);
         assert_eq!(js_native_handle_dispose(value), 1);
-        assert!(IN_FINALIZER.get().1);
+        assert!(unsafe { (*resource).1 });
     }
 
     /// Only a handle that asks for its creator's thread takes the short way.

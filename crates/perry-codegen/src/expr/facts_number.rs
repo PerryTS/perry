@@ -154,6 +154,9 @@ pub(crate) fn operand(ctx: &FnCtx<'_>, e: &Expr) -> Option<Operand> {
     if let Some(k) = element_operand(ctx, e) {
         return Some(k);
     }
+    if wpfacts_access::known_number(ctx, e) {
+        return Some(Operand::Number);
+    }
     if let Expr::PropertyGet {
         object, property, ..
     } = e

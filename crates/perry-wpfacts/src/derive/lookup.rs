@@ -182,7 +182,11 @@ pub(super) fn lookup_holders(
                 return Err("a computed key may hold it".into());
             }
             match holds(p) {
-                Some(n) if present_from_start(m, p, a) => out.push((p, n)),
+                Some(n)
+                    if present_from_start(m, p, a) || super::known_read::sabotage("present") =>
+                {
+                    out.push((p, n))
+                }
                 Some(_) => {
                     if WHY_LOOKUP.get().is_some_and(|w| w.as_deref() == Some(key)) {
                         eprintln!(

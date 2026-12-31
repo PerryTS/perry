@@ -579,7 +579,16 @@ pub(crate) fn proves_number(ctx: &FnCtx<'_>, expr: &Expr) -> bool {
     else {
         return false;
     };
-    prove(ctx, object, property, Access::Get).is_some_and(|p| p.number)
+    known_number(ctx, expr) || prove(ctx, object, property, Access::Get).is_some_and(|p| p.number)
+}
+
+/// R-KNOWN-READ: the read gives one Number whenever it completes.
+pub(crate) fn known_number(ctx: &FnCtx<'_>, expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::PropertyGet { object, property, byte_offset, .. }
+            if known_read(ctx, object, property, *byte_offset).is_some_and(|(v, _)| v.is_some())
+    )
 }
 
 /// The receiver is not a heap object: a scalar-replaced local, or `this` of
@@ -1601,12 +1610,45 @@ fn prove_absent(ctx: &FnCtx<'_>, object: &Expr, property: &str) -> Option<(bool,
     Some((nullable, recv.class_ids.to_vec()))
 }
 
+/// R-KNOWN-READ: the value the read at `byte_offset` gives whenever its
+/// receiver is an object, and whether the nullish test stays.
+fn known_read(
+    ctx: &FnCtx<'_>,
+    object: &Expr,
+    property: &str,
+    byte_offset: u32,
+) -> Option<(Option<i64>, bool)> {
+    if byte_offset == 0 || scalar_receiver(ctx, object) {
+        return None;
+    }
+    let site = (byte_offset, property.to_string());
+    ctx.wpfacts.known_reads.get(&site).copied()
+}
+
 pub(crate) fn try_lower_get(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
     property: &str,
     byte_offset: u32,
 ) -> Result<Option<String>> {
+    if let Some((value, nullable)) = known_read(ctx, object, property, byte_offset) {
+        crate::expr::note_site("case1-wpfacts-known");
+        let recv_box = lower_expr(ctx, object)?;
+        if nullable && !tested_in_block(ctx, object) {
+            emit_nullish_throw_test(ctx, object, &recv_box, property, byte_offset, None);
+        }
+        let value = match value {
+            Some(n) => {
+                crate::verify_facts::known_number(ctx, &recv_box, property, n as f64);
+                n as f64
+            }
+            None => {
+                crate::verify_facts::absent_key(ctx, &recv_box, property, &[]);
+                f64::from_bits(crate::nanbox::TAG_UNDEFINED)
+            }
+        };
+        return Ok(Some(crate::nanbox::double_literal(value)));
+    }
     if let Some((nullable, classes)) = prove_absent(ctx, object, property) {
         crate::expr::note_site("case1-wpfacts-absent");
         let recv_box = lower_expr(ctx, object)?;
