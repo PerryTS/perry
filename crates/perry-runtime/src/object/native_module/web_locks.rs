@@ -408,6 +408,9 @@ fn web_locks_call_callback(
     arg: f64,
     output_promise: *mut crate::promise::Promise,
 ) -> *mut crate::promise::Promise {
+    // A refused request is in no table, and a callback can steal its own lock.
+    let _output =
+        crate::gc::PinnedValue::new(crate::value::js_nanbox_pointer(output_promise as i64));
     let callback = f64::from_bits(callback_bits);
     let args = web_locks_request_args(callback, arg);
     let source = crate::promise::js_promise_try(callback, args as *const crate::array::ArrayHeader);
@@ -613,6 +616,8 @@ extern "C" fn worker_threads_locks_request(
     }
 
     let output_promise = crate::promise::js_promise_new();
+    let _output =
+        crate::gc::PinnedValue::new(crate::value::js_nanbox_pointer(output_promise as i64));
     let client_id = worker_threads_web_locks_client_id();
     let callback_bits = callback.to_bits();
 

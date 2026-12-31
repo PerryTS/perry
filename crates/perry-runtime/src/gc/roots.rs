@@ -36,6 +36,8 @@ pub use rooted_values::RootedValues;
 pub(crate) use runtime_handles::RawArgsSabotage;
 pub(crate) use runtime_handles::RootedArgs;
 pub(crate) use runtime_handles::StackRoots;
+#[cfg(feature = "pheap-audit")]
+pub(crate) use runtime_handles::audit_visit_live_handles;
 pub use runtime_handles::{
     HeldBuffer, NewTargetSave, PinnedValue, PinnedValues, RootedSlice, RuntimeHandle,
     RuntimeHandleScope,
@@ -1147,6 +1149,8 @@ impl<'a> RuntimeRootVisitor<'a> {
     /// Visit a mutable NaN-boxed JSValue stored as `f64`.
     /// Nothing moves: the slot is never changed and the answer is false.
     pub fn visit_nanbox_f64_slot(&mut self, slot: &mut f64) -> bool {
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::held::slot(slot as *mut f64 as usize, slot.to_bits());
         let bits = slot.to_bits();
         self.record_source_scan_bits(bits);
         self.visit_nanbox_bits(bits);
@@ -1156,6 +1160,8 @@ impl<'a> RuntimeRootVisitor<'a> {
     /// Visit a mutable NaN-boxed JSValue stored as `u64` bits.
     /// Nothing moves: the slot is never changed and the answer is false.
     pub fn visit_nanbox_u64_slot(&mut self, slot: &mut u64) -> bool {
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::held::slot(slot as *mut u64 as usize, *slot);
         self.record_source_scan_bits(*slot);
         self.visit_nanbox_bits(*slot);
         false
@@ -1168,6 +1174,8 @@ impl<'a> RuntimeRootVisitor<'a> {
         load_ordering: std::sync::atomic::Ordering,
         _store_ordering: std::sync::atomic::Ordering,
     ) -> bool {
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::held::slot(slot as *const _ as usize, slot.load(load_ordering));
         let current = slot.load(load_ordering);
         self.record_source_scan_bits(current);
         self.visit_nanbox_bits(current);
@@ -1183,6 +1191,8 @@ impl<'a> RuntimeRootVisitor<'a> {
         if slot.is_null() {
             return false;
         }
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::held::slot(slot as usize, (*slot).to_bits());
         let bits = (*slot).to_bits();
         self.record_source_scan_bits(bits);
         self.visit_nanbox_bits(bits);
@@ -1191,6 +1201,8 @@ impl<'a> RuntimeRootVisitor<'a> {
 
     /// Visit a `Cell<f64>` that stores a NaN-boxed JSValue.
     pub fn visit_cell_f64_slot(&mut self, slot: &Cell<f64>) -> bool {
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::held::slot(slot as *const _ as usize, slot.get().to_bits());
         let bits = slot.get().to_bits();
         self.record_source_scan_bits(bits);
         self.visit_nanbox_bits(bits);
@@ -1199,6 +1211,8 @@ impl<'a> RuntimeRootVisitor<'a> {
 
     /// Visit a root slot that stores a raw mutable heap pointer.
     pub fn visit_raw_mut_ptr_slot<T>(&mut self, slot: &mut *mut T) -> bool {
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::held::slot(slot as *mut _ as usize, *slot as usize as u64);
         self.record_source_scan_addr(*slot as usize);
         self.visit_tagged_raw_addr(*slot as usize, POINTER_TAG);
         false
@@ -1206,6 +1220,8 @@ impl<'a> RuntimeRootVisitor<'a> {
 
     /// Visit a root slot that stores a raw const heap pointer.
     pub fn visit_raw_const_ptr_slot<T>(&mut self, slot: &mut *const T) -> bool {
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::held::slot(slot as *mut _ as usize, *slot as usize as u64);
         self.record_source_scan_addr(*slot as usize);
         self.visit_tagged_raw_addr(*slot as usize, POINTER_TAG);
         false
@@ -1214,6 +1230,8 @@ impl<'a> RuntimeRootVisitor<'a> {
     /// Visit a raw const heap pointer slot, using a specific NaN-box tag
     /// when the visitor is running in compatibility copy mode.
     pub fn visit_tagged_raw_const_ptr_slot<T>(&mut self, slot: &mut *const T, tag: u64) -> bool {
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::held::slot(slot as *mut _ as usize, *slot as usize as u64);
         self.record_source_scan_addr(*slot as usize);
         self.visit_tagged_raw_addr(*slot as usize, tag);
         false
@@ -1221,6 +1239,8 @@ impl<'a> RuntimeRootVisitor<'a> {
 
     /// Visit a root slot that stores a raw heap pointer as `usize`.
     pub fn visit_usize_slot(&mut self, slot: &mut usize) -> bool {
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::held::slot(slot as *mut _ as usize, *slot as u64);
         self.record_source_scan_addr(*slot);
         self.visit_tagged_raw_addr(*slot, POINTER_TAG);
         false
@@ -1229,6 +1249,8 @@ impl<'a> RuntimeRootVisitor<'a> {
     /// Visit a raw heap pointer stored as `usize`, using a specific
     /// NaN-box tag when the visitor is running in compatibility copy mode.
     pub fn visit_tagged_usize_slot(&mut self, slot: &mut usize, tag: u64) -> bool {
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::held::slot(slot as *mut _ as usize, *slot as u64);
         self.record_source_scan_addr(*slot);
         self.visit_tagged_raw_addr(*slot, tag);
         false
@@ -1236,6 +1258,8 @@ impl<'a> RuntimeRootVisitor<'a> {
 
     /// Visit a root slot that stores a raw heap pointer as `i64`.
     pub fn visit_i64_slot(&mut self, slot: &mut i64) -> bool {
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::held::slot(slot as *mut _ as usize, *slot as u64);
         self.record_source_scan_addr(if *slot > 0 { *slot as usize } else { 0 });
         if *slot <= 0 {
             return false;
@@ -1252,6 +1276,8 @@ impl<'a> RuntimeRootVisitor<'a> {
         if slot.is_null() {
             return false;
         }
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::held::slot(slot as usize, *slot as u64);
         self.record_source_scan_addr(*slot);
         self.visit_tagged_raw_addr(*slot, POINTER_TAG);
         false
@@ -1264,6 +1290,11 @@ impl<'a> RuntimeRootVisitor<'a> {
         load_ordering: std::sync::atomic::Ordering,
         _store_ordering: std::sync::atomic::Ordering,
     ) -> bool {
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::held::slot(
+            slot as *const _ as usize,
+            slot.load(load_ordering) as usize as u64,
+        );
         let current = slot.load(load_ordering);
         self.record_source_scan_addr(current as usize);
         self.visit_tagged_raw_addr(current as usize, POINTER_TAG);
@@ -1277,6 +1308,8 @@ impl<'a> RuntimeRootVisitor<'a> {
         load_ordering: std::sync::atomic::Ordering,
         _store_ordering: std::sync::atomic::Ordering,
     ) -> bool {
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::held::slot(slot as *const _ as usize, slot.load(load_ordering) as u64);
         let current = slot.load(load_ordering);
         self.record_source_scan_addr(if current > 0 { current as usize } else { 0 });
         if current <= 0 {
@@ -1289,16 +1322,22 @@ impl<'a> RuntimeRootVisitor<'a> {
     /// Visit a metadata-only raw heap pointer key: it is not a root and, as
     /// nothing moves, it is never changed. Always false.
     pub fn visit_metadata_usize_slot(&mut self, _slot: &mut usize) -> bool {
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::held::slot(_slot as *mut _ as usize, *_slot as u64);
         false
     }
 
     /// Visit a metadata-only raw heap pointer key stored as `i64`.
     pub fn visit_metadata_i64_slot(&mut self, _slot: &mut i64) -> bool {
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::held::slot(_slot as *mut _ as usize, *_slot as u64);
         false
     }
 
     /// Visit a metadata-only NaN-boxed heap pointer: never marked, never changed.
     pub fn visit_metadata_nanbox_f64_slot(&mut self, _slot: &mut f64) -> bool {
+        #[cfg(feature = "pheap-audit")]
+        crate::pheap::audit::held::slot(_slot as *mut _ as usize, _slot.to_bits());
         false
     }
 }
@@ -1769,6 +1808,34 @@ pub(crate) fn image_visit_roots(visit: &mut dyn FnMut(u64)) {
             sink(value.to_bits());
         }
         scanner(emit, ctx);
+    }
+}
+
+/// Show every slot a registered scanner reads to `pheap::audit::held`.
+#[cfg(feature = "pheap-audit")]
+pub(crate) fn audit_visit_roots() {
+    use crate::pheap::audit::held;
+    ensure_stack_maps_built();
+    held::next_scanner(false);
+    visit_global_root_slots(|slot| held::slot(slot.ptr as usize, unsafe { slot.read() }));
+    let scanners: Vec<MutableRootScannerEntry> =
+        MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().to_vec());
+    for entry in scanners {
+        held::next_scanner(entry.source == MutableRootScannerSource::RuntimeHandles);
+        (entry.scanner)(&mut RuntimeRootVisitor::for_copy(&mut |_| {}));
+    }
+    held::next_scanner(false);
+    visit_ffi_mutable_registered_roots(&mut RuntimeRootVisitor::for_copy(&mut |_| {}));
+    let legacy: Vec<RootScanner> = ROOT_SCANNERS.with(|s| s.borrow().clone());
+    for scanner in legacy {
+        scanner(&mut |value: f64| held::slot(0, value.to_bits()));
+    }
+    extern "C" fn emit(value: f64, _: *mut c_void) {
+        crate::pheap::audit::held::slot(0, value.to_bits());
+    }
+    let ffi: Vec<PerryFfiRootScanner> = FFI_ROOT_SCANNERS.with(|s| s.borrow().clone());
+    for scanner in ffi {
+        scanner(emit, std::ptr::null_mut());
     }
 }
 

@@ -1225,6 +1225,8 @@ pub unsafe extern "C" fn js_run_module_init_catching(init_addr: i64) {
     if crate::snap_census::skip_body() {
         return;
     }
+    #[cfg(feature = "pheap-audit")]
+    crate::pheap::audit::held::entering();
     let init_fn: extern "C" fn() = std::mem::transmute::<usize, _>(init_addr as usize);
     let boundary = MODULE_PATH_REGISTRY.with(|r| r.begin_module_boundary());
     let outcome = crate::exception::catch_thrown(|| {
@@ -1344,6 +1346,8 @@ fn directory_module_candidates(key: &str) -> Vec<String> {
 fn run_path_initializer(addr: usize) -> Result<(), crate::exception::Caught> {
     // SAFETY: `addr` came from codegen's `ptrtoint` of an `extern "C" fn()`
     // module initializer and was accepted once for this canonical path.
+    #[cfg(feature = "pheap-audit")]
+    crate::pheap::audit::held::entering();
     let init_fn: extern "C" fn() = unsafe { std::mem::transmute::<usize, _>(addr) };
     crate::snap_census::init_enter(addr);
     let outcome = crate::exception::catch_thrown(|| {
@@ -1782,6 +1786,8 @@ static KEEP_JS_MODULE_DYNAMIC_IMPORT_NOT_FOUND: extern "C" fn(f64) -> f64 =
 pub extern "C" fn js_module_dynamic_import_evaluate(init: i64, namespace: i64) -> f64 {
     // NOT-A-JS-BODY: the compiler's own `void ()` module initializer, which
     // takes no callee and no receiver.
+    #[cfg(feature = "pheap-audit")]
+    crate::pheap::audit::held::entering();
     let init: extern "C" fn() = unsafe { std::mem::transmute(init as usize) };
     let promise = match crate::exception::catch_thrown(init) {
         Ok(()) => crate::promise::js_promise_resolved(unsafe { *(namespace as *const f64) }),

@@ -1948,6 +1948,16 @@ struct CpCloseItem {
     close: bool,
 }
 
+impl CpCloseItem {
+    /// Holds what the item took out of the live table, which was its root.
+    fn held(&self) -> crate::gc::PinnedValues {
+        let callback = self.exec.as_ref().map_or(0, |exec| exec.cb_bits);
+        crate::gc::PinnedValues::new(
+            [self.abort_signal_bits, self.abort_listener_bits, callback].map(f64::from_bits),
+        )
+    }
+}
+
 /// #11471: drop every live child registered by a thread whose arena is being
 /// freed.
 ///

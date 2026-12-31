@@ -49,6 +49,12 @@ pub(super) fn cp_stdin_written(handle: u64, len: usize, broken: bool) {
     // The stream is re-read through its root after every listener and
     // callback, which allocate and can move it.
     let scope = crate::gc::RuntimeHandleScope::new();
+    // The callbacks left the live table, and the field keys, the `'drain'`
+    // listeners and the calls allocate.
+    let handles: crate::gc::RootedSlice<'_> = callbacks
+        .iter()
+        .map(|bits| scope.root_nanbox_f64(f64::from_bits(*bits)))
+        .collect();
     let stream = scope.root_nanbox_f64(cp_stdio_stream(f64::from_bits(cp_bits), 0));
     if super::cp_object_ptr(stream.get_nanbox_f64()).is_none() {
         return;
@@ -61,12 +67,6 @@ pub(super) fn cp_stdin_written(handle: u64, len: usize, broken: bool) {
     if writable_length == 0 {
         cp_set_field(stream.get_nanbox_f64(), b"writableNeedDrain", TAG_FALSE_F64);
     }
-    // The callbacks came out of the registry root; re-root them across the
-    // `'drain'` listeners and the calls, which allocate.
-    let handles: crate::gc::RootedSlice<'_> = callbacks
-        .iter()
-        .map(|bits| scope.root_nanbox_f64(f64::from_bits(*bits)))
-        .collect();
     // Each listener and callback is its own turn of the pump (`cp_loop_turn`):
     // a throw is the uncaught exception, and the rest still run.
     if emit_drain {

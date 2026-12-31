@@ -495,7 +495,13 @@ fn emit_event(session: f64, event: &str, message: f64) {
     if snapshot.is_empty() {
         return;
     }
-    let _listeners = crate::gc::PinnedValues::new(snapshot.iter().map(|entry| entry.0));
+    // Every listener is given the same message.
+    let _held = crate::gc::PinnedValues::new(
+        snapshot
+            .iter()
+            .map(|entry| entry.0)
+            .chain([session, message]),
+    );
     if snapshot.iter().any(|(_, once)| *once) {
         remove_once_listeners(session, event_value);
     }
@@ -519,7 +525,8 @@ fn emit_notification(session: f64, method: &str) {
 fn emit_to_sessions(method: &str, params: f64) {
     let sessions = INSPECTOR_SESSIONS.with(|sessions| sessions.borrow().clone());
     // A listener can close a later session, and each call can collect.
-    let _held = crate::gc::PinnedValues::new(sessions.iter().copied().map(f64::from_bits));
+    let _held =
+        crate::gc::PinnedValues::new(sessions.iter().copied().map(f64::from_bits).chain([params]));
     for bits in sessions {
         let session = f64::from_bits(bits);
         if is_hidden_truthy(session, KEY_RUNTIME_ENABLED) {

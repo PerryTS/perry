@@ -23,6 +23,8 @@
 //! this build's frame layout, early does not; early also reports the weak
 //! tables, which are pruned later.
 //!
+//! `PHEAP_AUDIT=held` asks another question at another moment: see [`held`].
+//!
 //! WHAT IS NOT READ: blocks of the C allocator (made by C libraries), memory
 //! mapped directly, the thread-local blocks of other threads and lazily
 //! allocated ones, words at unaligned addresses and compressed or tagged forms
@@ -59,6 +61,9 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU64, AtomicUsize
 
 use super::Cell;
 use super::scan::{self, FORM_NAMES, Form};
+
+#[path = "audit_held.rs"]
+pub mod held;
 
 #[cfg(not(all(
     feature = "alloc-mimalloc",
@@ -119,7 +124,7 @@ unsafe extern "C" {
     fn getenv(name: *const c_char) -> *const c_char;
 }
 
-// 0 = not read, 1 = off, 2 = late, 3 = early.
+// 0 = not read, 1 = off, 2 = late, 3 = early, 4 = held.
 static MODE: AtomicU8 = AtomicU8::new(0);
 
 fn mode() -> u8 {
@@ -131,6 +136,7 @@ fn mode() -> u8 {
             } else {
                 match unsafe { *v } as u8 {
                     b'e' => 3,
+                    b'h' => 4,
                     0 | b'0' => 1,
                     _ => 2,
                 }
@@ -340,6 +346,10 @@ struct Hit {
     places: u8,
     serial: u64,
     pcs: [usize; FRAMES],
+    /// Who else holds the cell (`held`).
+    note: u8,
+    /// Words of the block that somebody reads in place (`held`).
+    read: u32,
 }
 
 /// In a mapping of its own: the audit's state is not part of what it reads.
@@ -473,7 +483,7 @@ fn banner() {
     let _ = write!(
         line,
         "[audit] on mode={} image={:x} anchor={:x}",
-        if early() { "early" } else { "late" },
+        ["late", "early", "held"][mode().clamp(2, 4) as usize - 2],
         info.dli_fbase as usize,
         (banner as fn() as usize).wrapping_sub(info.dli_fbase as usize)
     );
@@ -685,8 +695,10 @@ fn consider(hits: &mut [Hit], range: (usize, usize), w: usize, a: usize, span: S
 pub fn before_page_pass(label: &str) {
     COLLECTIONS.set(COLLECTIONS.get() + 1);
     BIRTHS.set(0);
-    if mode() == 2 {
-        run(label);
+    match mode() {
+        2 => run(label),
+        4 => held::entered(label),
+        _ => {}
     }
 }
 
@@ -725,6 +737,8 @@ fn run(label: &str) {
                     places: 0,
                     serial: 0,
                     pcs: [0; FRAMES],
+                    note: 0,
+                    read: 0,
                 };
                 add(st, &mut n, hit);
             }
@@ -759,6 +773,8 @@ fn run(label: &str) {
                             places: 0,
                             serial: block.serial,
                             pcs: block.pcs,
+                            note: 0,
+                            read: 0,
                         };
                         add(st, &mut n, hit);
                     }
@@ -934,6 +950,9 @@ fn bump(keys: &mut [(u64, u32); KEYS], key: u64) -> u32 {
 pub fn end() {
     if mode() < 2 || STATE.load(Relaxed) == 0 {
         return;
+    }
+    if held::on() {
+        return held::end();
     }
     let audit = Audit::enter();
     let st = audit.state();

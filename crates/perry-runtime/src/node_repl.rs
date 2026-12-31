@@ -303,7 +303,13 @@ fn emit_event(server: f64, event: &str, args: &[f64]) {
     if snapshot.is_empty() {
         return;
     }
-    let _listeners = crate::gc::PinnedValues::new(snapshot.iter().map(|entry| entry.0));
+    let _held = crate::gc::PinnedValues::new(
+        snapshot
+            .iter()
+            .map(|entry| entry.0)
+            .chain(args.iter().copied())
+            .chain([server]),
+    );
     if snapshot.iter().any(|(_, once)| *once) {
         remove_once_listeners(server, event_value);
     }

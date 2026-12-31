@@ -162,6 +162,9 @@ struct HookRecord {
     track_promises: bool,
     occupied: bool,
     order: u64,
+    /// The hook object while it is enabled: the program may keep no reference
+    /// to it, and its death would retire the hook. 0: not enabled.
+    object: u64,
 }
 
 thread_local! {
@@ -803,6 +806,7 @@ fn register_hook(callbacks: HookCallbacks, track_promises: bool) -> usize {
             track_promises,
             occupied: true,
             order,
+            object: 0,
         };
         if index == hooks.len() {
             hooks.push(record);
@@ -864,6 +868,11 @@ pub extern "C" fn js_async_hook_enable(receiver: i64) -> f64 {
     )) else {
         return receiver.get_nanbox_f64();
     };
+    HOOKS.with(|hooks| {
+        if let Some(record) = hooks.borrow_mut().get_mut(index) {
+            record.object = receiver.get_nanbox_u64();
+        }
+    });
     if HOOK_CALLBACK_DEPTH.with(Cell::get) != 0 {
         PENDING_HOOK_STATES.with(|pending| {
             pending.borrow_mut().insert(index, true);
@@ -880,6 +889,9 @@ fn set_hook_enabled(index: usize, enabled: bool) {
         let Some(record) = hooks.get_mut(index) else {
             return;
         };
+        if !enabled {
+            record.object = 0;
+        }
         if record.enabled == enabled {
             return;
         }
@@ -904,6 +916,7 @@ fn retire_hook(index: usize) {
         record.enabled = false;
         record.callbacks = HookCallbacks::empty();
         record.occupied = false;
+        record.object = 0;
         while hooks.last().is_some_and(|record| !record.occupied) {
             hooks.pop();
         }
@@ -1892,6 +1905,7 @@ pub fn scan_async_hooks_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_
             visitor.visit_raw_const_ptr_slot(&mut hook.callbacks.after);
             visitor.visit_raw_const_ptr_slot(&mut hook.callbacks.destroy);
             visitor.visit_raw_const_ptr_slot(&mut hook.callbacks.promise_resolve);
+            visitor.visit_nanbox_u64_slot(&mut hook.object);
         }
     });
     CURRENT_EXECUTION_ID.with(|current| {

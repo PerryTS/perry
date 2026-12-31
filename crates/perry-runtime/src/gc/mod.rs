@@ -202,6 +202,8 @@ pub(crate) use oldgen::malloc_sweep_frees;
 // The hard ceiling every birth-generation threshold in `gc::types` must stay
 // under; asserted by `arena::tests::pointer_bearing_large_object_threshold_is_movable`.
 mod dead_owner;
+#[cfg(feature = "pheap-audit")]
+pub(crate) use dead_owner::audit_ask_prunes;
 #[cfg(target_family = "wasm")]
 pub(crate) use dead_owner::settle_shapes_after_full_trace;
 mod old_free;
@@ -1550,6 +1552,8 @@ pub(crate) fn life_collect_full() {
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
 }
 
+#[cfg(feature = "pheap-audit")]
+pub(crate) use layout_slot_visit::audit_visit_cell_slots;
 #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) use layout_slot_visit::visit_traced_slots;
 

@@ -30,6 +30,8 @@ unsafe fn evaluate(value: f64) -> f64 {
         .expect("deferred namespace evaluator slot");
     let address = key_attrs::private_element_word(obj, keys.storage_slot(pos))
         .expect("deferred namespace evaluator value");
+    #[cfg(feature = "pheap-audit")]
+    crate::pheap::audit::held::entering();
     // NOT-A-JS-BODY: this is the compiler's own `double ()` module evaluator,
     // which takes no callee and no receiver, so it is not a JS function body.
     let callback: extern "C" fn() -> f64 = std::mem::transmute(address as usize);
