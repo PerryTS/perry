@@ -1127,6 +1127,7 @@ mod cons;
 mod filed;
 mod id_set;
 mod labels;
+mod makes_text;
 mod node_constraints;
 mod node_vec;
 pub mod once;
@@ -1860,6 +1861,8 @@ pub struct Model {
     /// `htmltag` gives `sub` the tag of `sup`, `htmlrun` wraps constants the
     /// solver made too, `textthis` reads the `this` node of a converted
     /// receiver, `normkeep` keeps the whole known prefix in `normalize`.
+    /// Of rule R-KEY-PROGTEXT: `keyprogtext` opens a run for a made text
+    /// too, `keyprogleaf` also for a body that makes a text but holds no call.
     pub(crate) text_sabotage: Option<&'static str>,
     /// Negative control (`PERRY_FACTS_SABOTAGE=borniter`): an iterator a
     /// realm declaration makes is an opaque object of its prototype (rule

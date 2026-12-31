@@ -368,6 +368,11 @@ pub struct SumState {
     /// Nothing in a key is another instance: the count is (sites +
     /// object tokens + layouts) x functions, and the object tokens are the
     /// program's birth sites under their maker contexts (`made_of`).
+    /// A text in the fourth component is one older than the solve, or a
+    /// known prefix and suffix of such texts, or keys a body that calls
+    /// nothing, creates nothing and makes no text (R-KEY-PROGTEXT,
+    /// `Model::run_text`): a text a run made never keys a run that makes the
+    /// next one.
     pub inst_key: FxHashMap<(u8, u32, Tok, RunVal), u32>,
     /// Calls that exist when summaries are built: the program's calls.
     pub n_prog: usize,
