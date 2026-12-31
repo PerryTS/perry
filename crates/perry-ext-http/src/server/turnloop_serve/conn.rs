@@ -63,7 +63,7 @@ mod body_feed_tests;
 
 #[path = "request_head.rs"]
 mod request_head;
-use request_head::{add_host, counted_bytes, request_decoder};
+use request_head::{FilledHost, counted_bytes, fill_host, request_decoder, unfill_host};
 
 /// The request being decoded, before it becomes an `IncomingMessage`.
 struct Building {
@@ -95,6 +95,8 @@ struct Building {
     /// `Bun.serve`: its handler takes a complete body of at most this many
     /// bytes. `None` hands the request over while its body still arrives.
     body_limit: Option<usize>,
+    /// An HTTP/1.1 request without a `Host` field.
+    hostless: bool,
 }
 
 /// The request currently being answered.
@@ -735,14 +737,14 @@ fn decode_step(c: &mut Conn) -> Step {
         if !c.input.is_empty() && c.active.is_none() {
             c.clock.receiving(Instant::now);
         }
-        let mut hostless = false;
+        let mut filled = None;
         let step = match c.decoder.receive(&c.input) {
             Ok(step) => step,
             Err(e) => {
                 // Node asks a request for its `Host` once the parser gave it
                 // out, and never one that takes the connection over.
-                hostless = e.message == client_error::ONE_HOST && add_host(&mut c.input);
-                if !hostless {
+                filled = fill_host(&e, &mut c.input);
+                if filled.is_none() {
                     return Step::Failed(e);
                 }
                 c.decoder = request_decoder(c.max_header_size);
@@ -760,10 +762,8 @@ fn decode_step(c: &mut Conn) -> Step {
                     &mut head.headers,
                     &c.input[..consumed],
                 );
-                if hostless {
-                    head.headers.remove(0);
-                }
-                if counted_bytes(&head, &c.input[..consumed], hostless) >= c.max_header_size {
+                unfill_host(filled, &mut head);
+                if counted_bytes(&head, &c.input[..consumed], filled) >= c.max_header_size {
                     return Step::Failed(turnloop_http::Error::new(
                         "HPE_HEADER_OVERFLOW",
                         "head size limit",
@@ -777,7 +777,13 @@ fn decode_step(c: &mut Conn) -> Step {
                         "Invalid method encountered",
                     ));
                 }
-                if hostless && !takes_over(c, &building) {
+                building.hostless = filled == Some(FilledHost::Field);
+                // The dispatch asks a server object whether it wants one; any
+                // other server takes neither a missing nor an empty one.
+                if filled.is_some()
+                    && matches!(c.server, ServerOwner::Legacy(_))
+                    && !(building.hostless && takes_over(c, &building))
+                {
                     return Step::Failed(turnloop_http::Error::new(
                         "HPE_INVALID_HEADER_TOKEN",
                         client_error::ONE_HOST,
@@ -1187,6 +1193,7 @@ fn building_from(head: http1::Head) -> Building {
         upgrade,
         websocket: upgrade && websocket_upgrade,
         body_limit: None,
+        hostless: false,
     }
 }
 
@@ -1254,6 +1261,7 @@ fn finish_request(c: &mut Conn, building: Building) -> (HttpPendingRequest, Pars
                 Expect::Continue if !is_check_continue => Expect::Nothing,
                 expect => expect,
             },
+            hostless: building.hostless,
         },
         parsed,
         send_continue,

@@ -20,9 +20,8 @@ pub(super) fn request_decoder(max_header_size: usize) -> http1::Decoder {
 /// The bytes node counts against `maxHeaderSize`: the target and every field's
 /// name and value, without the method, the version and what separates them.
 /// The blanks behind a value count and `head` has lost them, so the fields are
-/// read from `wire`, the head as it came. `hostless` leaves out the first one,
-/// which [`add_host`] made up.
-pub(super) fn counted_bytes(head: &http1::Head, wire: &[u8], hostless: bool) -> usize {
+/// read from `wire`, the head as it came, less what [`fill_host`] made up.
+pub(super) fn counted_bytes(head: &http1::Head, wire: &[u8], filled: Option<FilledHost>) -> usize {
     let lines = wire.split(|b| *b == b'\n');
     let field = |line: &[u8]| {
         let mut parts = line
@@ -37,24 +36,67 @@ pub(super) fn counted_bytes(head: &http1::Head, wire: &[u8], hostless: bool) -> 
     let fields = lines.filter(|line| line.len() > 1);
     head.target.len()
         + fields
-            .skip(1 + usize::from(hostless))
+            .skip(1 + usize::from(filled == Some(FilledHost::Field)))
             .map(field)
             .sum::<usize>()
+        - usize::from(filled == Some(FilledHost::Value))
 }
 
-/// Make up the `Host` the decoder insists on, as the first field, for a head
-/// without one. False for a head that has it.
-pub(super) fn add_host(input: &mut Vec<u8>) -> bool {
+/// What [`fill_host`] made up.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FilledHost {
+    /// The whole field, as the first one.
+    Field,
+    /// The value of a field that had none.
+    Value,
+}
+
+/// Take what [`fill_host`] made up out of the decoded `head` again.
+pub(super) fn unfill_host(filled: Option<FilledHost>, head: &mut http1::Head) {
+    match filled {
+        None => {}
+        Some(FilledHost::Field) => {
+            head.headers.remove(0);
+        }
+        Some(FilledHost::Value) => {
+            let mut fields = head.headers.iter_mut();
+            if let Some(host) = fields.find(|h| h.name.eq_ignore_ascii_case("host")) {
+                host.value.clear();
+            }
+        }
+    }
+}
+
+/// Make up the `Host` the decoder's `error` asks for, for a head that has none
+/// or an empty one. `None` for any other: two of them stay refused.
+pub(super) fn fill_host(error: &turnloop_http::Error, input: &mut Vec<u8>) -> Option<FilledHost> {
+    if error.message != crate::server::client_error::ONE_HOST {
+        return None;
+    }
     let is_host = |line: &[u8]| line.len() > 4 && line[..5].eq_ignore_ascii_case(b"host:");
     // The decoder skips one empty line ahead of the request line.
     let blank = if input.starts_with(b"\r\n") { 2 } else { 0 };
     let mut lines = input[blank..].split_inclusive(|b| *b == b'\n');
-    let Some(first) = lines.next().map(|line| blank + line.len()) else {
-        return false;
-    };
-    if lines.take_while(|line| line.len() > 2).any(is_host) {
-        return false;
+    let first = blank + lines.next()?.len();
+    let mut at = first;
+    let mut host = None;
+    for line in lines.take_while(|line| line.len() > 2) {
+        if is_host(line) {
+            if host.is_some() || !line[5..].iter().all(u8::is_ascii_whitespace) {
+                return None;
+            }
+            host = Some(at + 5);
+        }
+        at += line.len();
     }
-    input.splice(first..first, *b"Host: -\r\n");
-    true
+    match host {
+        Some(value) => {
+            input.insert(value, b'-');
+            Some(FilledHost::Value)
+        }
+        None => {
+            input.splice(first..first, *b"Host: -\r\n");
+            Some(FilledHost::Field)
+        }
+    }
 }
