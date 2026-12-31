@@ -142,8 +142,9 @@ fn only_a_bag_of_the_engine_is_plain() {
     crate::buffer::header::ensure_buffer_ab_alias(addr(owner));
     assert_eq!(js_buffer_read_direct(owner, 3.0, 1), 77.0);
     assert_eq!(js_buffer_read_direct(view, 1.0, 1), 77.0);
-    for (buf, key) in [(owner, "mine"), (view, crate::buffer::store::PROTOTYPE_KEY)] {
+    let own: &[u8] = b"mine";
+    for (buf, key) in [(owner, own), (view, crate::buffer::store::PROTOTYPE_KEY)] {
         unsafe { crate::buffer::store::bag_set(addr(buf), key, 1.0, false) };
-        assert_eq!(js_buffer_numeric_plain(buf), 0, "{key}");
+        assert_eq!(js_buffer_numeric_plain(buf), 0, "{key:?}");
     }
 }
