@@ -913,10 +913,10 @@ pub fn closure_define_first_props(ptr: usize, entries: &[(&str, f64)]) -> bool {
     closure_define_first_props_with_attrs(ptr, entries, &[])
 }
 
-/// A fresh function's bag born whole on its runtime layout (`bag`, from
-/// `perry_build_runtime_record`, holding the intrinsic `length` and `name`
-/// first): installed, and the closure's shape names its keys. False, with
-/// nothing done, when the function already has a bag.
+/// A fresh function's bag born whole on the once wrapper's layout (`bag`,
+/// holding the intrinsic `length` and `name` first): installed, and the
+/// closure's shape names its keys. False, with nothing done, when the function
+/// already has a bag.
 pub(crate) fn closure_install_born_bag(ptr: usize, bag: *mut crate::object::ObjectHeader) -> bool {
     if ptr == 0 || !is_closure_ptr(ptr) {
         return false;
@@ -928,7 +928,8 @@ pub(crate) fn closure_install_born_bag(ptr: usize, bag: *mut crate::object::Obje
         }
         super::props::install_bag(ptr, bag);
     }
-    super::shape::refresh_closure_shape(ptr);
+    // SAFETY: as above.
+    unsafe { super::shape::stamp_once_wrapper_shape(ptr) };
     true
 }
 
