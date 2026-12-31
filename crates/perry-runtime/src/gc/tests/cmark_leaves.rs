@@ -90,6 +90,12 @@ enum Act {
 }
 /// Is the child there after a cycle with `act` after `k` words?
 fn kept(slots: Slots, act: Act, k: usize, check: u8, sab: u32, word: u32) -> bool {
+    kept_if(true, slots, act, k, check, sab, word)
+}
+/// `pay`: births pay for slices. The cell a growing array is copied to is a birth: its
+/// slice runs inside the push, while the giver still names the child, and reads all of
+/// this small heap. In a larger one it ends before the giver; without `pay` it does here.
+fn kept_if(pay: bool, slots: Slots, act: Act, k: usize, check: u8, sab: u32, word: u32) -> bool {
     let (holder, giver) = slots;
     let _fixture = fixture(holder, 4);
     assert!(leaf(array(holder)), "SUBJECT: an array of numbers");
@@ -102,6 +108,9 @@ fn kept(slots: Slots, act: Act, k: usize, check: u8, sab: u32, word: u32) -> boo
         set_field(giver, child);
     }
     start(check, sab, word);
+    if !pay {
+        cmark::births_pay_nothing_in_tests();
+    }
     cmark::step_words(k);
     match act {
         Act::Nothing => {}
@@ -134,9 +143,12 @@ fn a_store_at_any_step_leaves_the_child_marked() {
     for slots in ORDERS {
         for act in ACTS {
             for k in 0..STEPS {
-                for check in [0, 1] {
-                    let kept = kept(slots, act, k, check, 0, 0);
-                    assert!(kept, "{act:?} after {k}, check {check}, slots {slots:?}");
+                for (check, pay) in [(0, true), (0, false), (1, true), (1, false)] {
+                    let kept = kept_if(pay, slots, act, k, check, 0, 0);
+                    assert!(
+                        kept,
+                        "{act:?} after {k}, check {check}, slots {slots:?}, births pay {pay}"
+                    );
                 }
             }
         }
@@ -160,13 +172,15 @@ fn leafarrays_loses_the_child_of_an_array() {
     );
 }
 
-/// The log is what makes the answer hold for the whole cycle.
+/// The log is what makes the answer hold for the whole cycle. That includes the array that
+/// grows: the marker never reads the cell it is copied to, which is born in the cycle, so
+/// once the giver has let go the child is named by the log alone.
 #[test]
 fn nolog_loses_a_child_a_marked_leaf_took_over() {
     for act in [Act::TakesOver, Act::Grows] {
-        let lost = ORDERS
-            .iter()
-            .any(|&slots| (0..STEPS).any(|k| !kept(slots, act, k, 0, cmark::SAB_NOLOG, 0)));
+        let lost = ORDERS.iter().any(|&slots| {
+            (0..STEPS).any(|k| !kept_if(false, slots, act, k, 0, cmark::SAB_NOLOG, 0))
+        });
         assert!(lost, "{act:?}: no step at which the log is needed");
     }
 }
