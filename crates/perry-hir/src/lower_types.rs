@@ -1198,7 +1198,7 @@ fn ident_has_known_static_method_return(
     ) {
         return true;
     }
-    if name != "Uint8Array" && crate::ir::typed_array_kind_for_name(name).is_some() {
+    if crate::ir::typed_array_kind_for_name(name).is_some() {
         return matches!(method_name, "from" | "of");
     }
     if ctx.lookup_builtin_module_alias(name).is_some()
@@ -1700,9 +1700,7 @@ pub(crate) fn infer_call_return_type(callee: &ast::Expr, ctx: &LoweringContext) 
                     // local refines `arr[i]` / `arr.length` onto the typed-array
                     // fast path (like the `new TypedArray(...)` form), instead of
                     // the generic `Any` index path which reads raw f64 garbage.
-                    // Uint8Array stays a Buffer (handled above).
-                    if obj_name != "Uint8Array"
-                        && crate::ir::typed_array_kind_for_name(obj_name).is_some()
+                    if crate::ir::typed_array_kind_for_name(obj_name).is_some()
                         && matches!(method_name, "from" | "of")
                     {
                         return Type::Named(obj_name.to_string());

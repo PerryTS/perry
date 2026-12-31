@@ -107,7 +107,7 @@ impl Plan {
     fn receiver(&mut self, ctx: &FnCtx<'_>, e: &Expr, site: u32) -> Option<u32> {
         let Expr::LocalGet(id) = e else { return None };
         let root = *self.aliases.get(id).unwrap_or(id);
-        if self.body_bindings.contains(&root) || !plain_binding(ctx, root) {
+        if self.body_bindings.contains(&root) || !readable_binding(ctx, root) {
             return None;
         }
         // R-TA-KIND: the kind the facts prove selects the width, and the
@@ -269,7 +269,9 @@ impl Plan {
             Expr::LocalGet(id) if *id == self.counter || self.locals.contains(id) => {
                 !self.aliases.contains_key(id)
             }
-            Expr::LocalGet(id) if !self.body_bindings.contains(id) && plain_binding(ctx, *id) => {
+            Expr::LocalGet(id)
+                if !self.body_bindings.contains(id) && readable_binding(ctx, *id) =>
+            {
                 self.inputs.insert(*id);
                 true
             }
@@ -736,18 +738,27 @@ fn numeric_function<'a>(
 }
 
 /// The owner fact for `id` at `kind`, read without recording a consumption.
+/// A captured binding has none here: the entry tests its value.
 fn owner_fact<'a>(
     ctx: &'a FnCtx<'_>,
     id: u32,
     kind: u8,
 ) -> Option<&'a crate::codegen::FactsIndexedOwner> {
-    if ctx.wpfacts_off {
+    if ctx.wpfacts_off || ctx.closure_captures.contains_key(&id) {
         return None;
     }
     ctx.wpfacts
         .indexed_owners
         .get(&id)
         .filter(|p| p.kind == kind)
+}
+
+/// The facts prove that local `id` holds a Number. As in [`owner_fact`], a
+/// captured binding is tested instead.
+fn number_fact(ctx: &FnCtx<'_>, id: u32) -> bool {
+    !ctx.wpfacts_off
+        && ctx.wpfacts.number_inputs.contains(&id)
+        && !ctx.closure_captures.contains_key(&id)
 }
 
 fn owner_proof<'a>(

@@ -224,17 +224,25 @@ pub(super) fn admit_cell(
     kind: u8,
     slow: &str,
 ) -> Storage {
-    let brand = crate::expr::byte_cell::brand_for_kind(kind);
+    // A Node `Buffer` is a Uint8Array cell with another prototype, and an
+    // integer index never reaches a prototype. The element accesses of such a
+    // binding hoist their proof for the same pair of brands.
+    let brand = [crate::expr::byte_cell::brand_for_kind(kind)];
+    let brands: &[u8] = if kind == 1 {
+        &crate::expr::u8_buffer_read::U8_BRANDS
+    } else {
+        &brand
+    };
     let proof = proof_reuse()
         .then(|| {
             ctx.receiver_descriptors
-                .byte_view_access(id, &[brand])
+                .byte_view_access(id, brands)
                 .cloned()
         })
         .flatten();
     let access = match &proof {
         Some(proof) => crate::expr::byte_cell::proven_access(ctx, proof, boxed, slow),
-        None => crate::expr::byte_cell::resolve(ctx, boxed, &[brand], Owners::MaybeShared, slow),
+        None => crate::expr::byte_cell::resolve(ctx, boxed, brands, Owners::MaybeShared, slow),
     };
     let disallowed = ctx.block().and(
         I64,

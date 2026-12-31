@@ -223,6 +223,29 @@ fn load_closure_capture_bits_inline(
     blk.load(I64, &slot_ptr)
 }
 
+/// The running closure holds the value of the captured binding `id` itself,
+/// not a box or an int cell: [`read_unboxed_capture`] is what a read of `id`
+/// gives.
+pub(crate) fn is_unboxed_capture(ctx: &FnCtx<'_>, id: u32) -> bool {
+    ctx.closure_captures.contains_key(&id)
+        && !ctx.boxed_vars.contains(&id)
+        && !ctx.scalar_replaced.contains_key(&id)
+        && !ctx.pod_records.contains_key(&id)
+        && !ctx.closure_object_unread
+        && ctx.resume_locals.is_none()
+        && (ctx.current_closure_slot.is_some() || ctx.current_closure_ptr.is_some())
+        && !crate::scope_env::int_cell::is_int_cell(ctx, id)
+}
+
+/// The value of an [`is_unboxed_capture`] binding: two loads, no call.
+pub(crate) fn read_unboxed_capture(ctx: &mut FnCtx<'_>, id: u32) -> String {
+    let index = ctx.closure_captures[&id];
+    let closure = super::shadow_slot::try_current_closure_ptr_value(ctx)
+        .expect("is_unboxed_capture requires the closure");
+    let bits = load_closure_capture_bits_inline(ctx, &closure, index);
+    ctx.block().bitcast_i64_to_double(&bits)
+}
+
 /// The private continuation proves this capture layout and index. Birth
 /// selects the existing generic JSValue scan for its fixed slots, so writes
 /// need no dynamic mask updates. The exact generation-gated barrier remains.
