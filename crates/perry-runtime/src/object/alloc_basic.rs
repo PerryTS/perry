@@ -113,10 +113,8 @@ pub(crate) fn object_alloc_created(
         // The shape traces exactly `width` slots, but the birth writes every
         // slot the allocation has: a key add makes a slot of the floor live
         // by storing into it, and that store reads the slot's old word.
-        // This newborn may be the row's only carrier: the owner bit is the
-        // floor record's, and this birth may have another width.
         unsafe {
-            shapes::note_keyless_stamp(shape);
+            shapes::debug_assert_keyless_stamp(shape);
             init_unpublished(fast, 0, alloc_width, LayoutWord(shape));
         }
         fast
@@ -144,8 +142,7 @@ pub(crate) fn object_alloc_created(
         if !no_collection {
             if crate::arena::pointer_in_nursery(obj as usize) {
                 // GC_STORE_AUDIT(POINTER_FREE): birth publication is a ShapeId.
-                // The row's only carrier, as above.
-                shapes::note_keyless_stamp(shape);
+                shapes::debug_assert_keyless_stamp(shape);
                 crate::object::layout_desc::debug_assert_word_admits(obj, 0, LayoutWord(shape));
                 (*obj).parent_class_id = shape;
             } else {
@@ -374,12 +371,7 @@ fn object_alloc_with_parent_impl<
             crate::object::shapes::birth_publish_object_shape(ptr, field_count)
         };
         if memo {
-            // Births stamp the memo's row without a note: the memo carries it.
-            // What it stops naming is noted here.
-            let replaced = KEYLESS_BIRTH.with(|birth| birth.replace(id.0));
-            if replaced != 0 && replaced != id.0 {
-                crate::object::shapes::note_raw_stamps_of(replaced);
-            }
+            KEYLESS_BIRTH.with(|birth| birth.set(id.0));
             crate::object::shape_carriers::note_shape_id(id);
         }
 
@@ -503,9 +495,7 @@ fn object_alloc_born_impl(
             // A nursery newborn: no proof to retire, nobody inherits from it
             // and no old-generation carrier to note — the stamp is the store.
             // GC_STORE_AUDIT(POINTER_FREE): a ShapeId, never a heap reference.
-            // The row is held by the birth word that named it, which no
-            // collection may have scanned yet.
-            crate::object::shapes::note_keyless_stamp(shape_id.0);
+            crate::object::shapes::debug_assert_keyless_stamp(shape_id.0);
             crate::object::layout_desc::debug_assert_word_admits(ptr, 0, shape_id);
             (*ptr).parent_class_id = shape_id.0;
         } else {

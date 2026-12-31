@@ -108,6 +108,37 @@ unsafe fn for_each_row_word(record: Option<ShapeRecordRef>, visit: &mut dyn FnMu
     }
 }
 
+/// The row check: what is wrong with the row the live object at `user` names? `stays` says
+/// whether the cell a row word names is there after the collection.
+///
+/// # Safety
+/// `user` is a live object that is not forwarded.
+pub(crate) unsafe fn cmark_row_fault(user: usize, stays: &dyn Fn(u64) -> bool) -> Option<String> {
+    let word = crate::object::shapes::object_shape_stamp(user as *const _);
+    let Some(record) = shape_record_of_receiver(word.0) else {
+        return is_layout_word(word.0 & !crate::codegen_abi::LAYOUT_SHADOW_BIT)
+            .then(|| format!("row {:#x} is retired", word.0));
+    };
+    for (what, slot) in [
+        ("keys", crate::object::gc_shape_keys_edge_slot(Some(record))),
+        (
+            "prototype",
+            crate::object::gc_shape_prototype_edge_slot(Some(record), true),
+        ),
+        ("holder", evaluation_holder_slot(Some(record), true)),
+    ] {
+        if let Some(slot) = slot
+            && !stays(*slot)
+        {
+            return Some(format!(
+                "row {:#x}: its {what} {:#x} is dead",
+                word.0, *slot
+            ));
+        }
+    }
+    None
+}
+
 /// Check mode's class table: which row word of the object at `parent` names
 /// `child` (both user pointers).
 pub(crate) fn cmark_row_word_kind(parent: usize, child: usize) -> &'static str {

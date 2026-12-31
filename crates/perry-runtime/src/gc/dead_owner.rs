@@ -249,6 +249,9 @@ pub(super) fn prune_dead_owner_side_tables_post_trace(
     if let Some(prune) = object_door!(PRUNE_WEAK_HOLDERS, crate::weakref::prune_dead_weak_holders) {
         prune(&|addr| probe.owner_is_dead(addr, Some(GC_TYPE_OBJECT)));
     }
+    if synchronous_full_trace {
+        crate::pheap::cmark::check_rows_after_prune();
+    }
 }
 
 /// Owner domain recorded by the remaining address-keyed prune inventory.

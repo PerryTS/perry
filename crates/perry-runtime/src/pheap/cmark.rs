@@ -91,7 +91,7 @@ mod plain;
 mod slots;
 mod stack;
 mod words;
-pub use check::check_after_trace;
+pub use check::{check_after_trace, check_rows_after_prune};
 use check::{
     closing_holders_report, closing_stack_report, judge_pairs, judge_stack_ids, t0_cell, t0_check,
     t0_copy,
@@ -917,7 +917,11 @@ fn step_in(cm: &mut Cm, mut budget: usize) -> bool {
                 if cm.check >= 2 {
                     cm.scanned_cells.push(header);
                 }
-                unsafe { follow_row(cm, header) };
+                // The question of the loop that ships, so the check judges its answer.
+                let words = (entry >> LEN_SHIFT) as usize;
+                if unsafe { plain::row_due(plain::Rows::of(cm), header, words) }.0 {
+                    unsafe { follow_row(cm, header) };
+                }
                 if !cm.exact() && unsafe { crate::weakref::is_weak_holder_header(header as *mut _) }
                 {
                     cm.weak.push(header);
@@ -937,6 +941,7 @@ fn step_in(cm: &mut Cm, mut budget: usize) -> bool {
         budget -= words;
         let cells = cm.cells;
         if cm.check != 0 {
+            check::same_lookup(cm, from, to);
             check::read_run(cm, from, to);
         } else {
             for at in (from..to).step_by(8) {
@@ -1820,10 +1825,14 @@ pub(super) fn close(h: &mut Heap) {
     h.cm.stack = stack::MarkStack::new();
     drop(h.cm.inbox.take());
     (h.cm.cur, h.cm.cur_end) = (0, 0);
+    // The marker's carried notes say that IT followed the rows. The exact trace that comes
+    // now takes a carried row's words for followed by itself
+    // (`gc::mark::leaf_objects::shape_discharged`), so it starts without them.
+    if h.cm.sab2 & S2_EXACTNOTES == 0 || !complete {
+        crate::object::shapes::clear_carried_notes_after_abort();
+    }
     if !complete {
         h.cm.abandoned += 1;
-        // The marker made carried notes, and nothing followed what they stand for.
-        crate::object::shapes::clear_carried_notes_after_abort();
         clear_fmark(h);
         (h.cm.t0_cells, h.cm.t0_words, h.cm.t0_young, h.cm.t0_stack) =
             (Vec::new(), Vec::new(), Vec::new(), (0, Vec::new()));
@@ -1896,14 +1905,23 @@ pub(super) fn kept_at_end(parent: *mut u8) -> bool {
     !super::contains(parent as usize) || in_row(parent as usize)
 }
 
-/// Whoever asks for a full wants the dead young cells too, and the end of an
-/// open cycle takes none: a young collection runs first.
+/// R-END-READS-YOUNG: a young collection runs in the same stop before the end by the
+/// marker's row, always.
+///
+/// INVARIANT: at the end no young cell is unread. A cell's words need no reading
+/// ([`begin_end`]), but the shape row it names is no word of it and no edge of t0: the
+/// table holds a row weakly, and a birth may take one that no other cell names. The young
+/// collection reads every young cell that lives and gives its row to the marker, words
+/// and carrier notes ([`young_scanned`]); the marker scans what that adds, and only then
+/// are rows retired and old cells freed. No program code runs in between. So no birth of
+/// a young cell notes its row. A cell born old is read by no young collection: whoever
+/// makes it the row's old carrier notes the row (`shapes::note_carrier_born_old`).
 pub fn owes_young_before_end() -> bool {
     let h = heap();
     matches!(h.cm.phase, Phase::Marking | Phase::Done)
         && !h.cm.closing
-        && h.cm.late == 0
         && !h.cm.exact()
+        && h.cm.sab2 & S2_ENDUNREAD == 0
 }
 
 /// `fmark` of an old cell of this heap, also of one born after t0 (`target`
@@ -1944,15 +1962,6 @@ pub fn begin_end() -> Vec<usize> {
     lap("begin");
     super::note_peak();
     super::alloc::retire_all();
-    // A young cell no collection has scanned may carry the layout of a spread copy.
-    if heap().cm.sab & SAB_NOCOPIES == 0
-        && let Some(note) = crate::object_value_doors::object_door!(
-            NOTE_COPIES,
-            crate::object::spread::note_copies_at_cycle_end
-        )
-    {
-        note();
-    }
     let h = heap();
     // The log is finished: every reference the program dropped since the
     // marker's stack ran empty.

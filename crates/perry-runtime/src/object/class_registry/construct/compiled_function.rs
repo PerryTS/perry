@@ -239,9 +239,7 @@ pub(super) unsafe fn construct_ordinary_compiled_function(
                 // GC_STORE_AUDIT(POINTER_FREE): the existing weak class-id-zero / ShapeId pair.
                 (*crate::meta_read!(crate::meta_obj_runtime_born!(ptr as *mut _))).instance_birth =
                     u64::from(shape.0) << 32;
-                crate::object::shapes::note_old_generation_carrier(
-                    crate::object::shapes::shape_record_for_word(shape),
-                );
+                crate::object::shapes::note_carrier_born_old(shape);
             }
             let instance = crate::value::js_nanbox_pointer(obj as i64);
             return Some(run_constructor_body(
@@ -286,10 +284,7 @@ pub(super) unsafe fn construct_ordinary_compiled_function(
         (*crate::meta_read!(crate::meta_obj_runtime_born!(ptr as *mut _))).instance_birth =
             u64::from(shape.0) << 32;
         // The birth word is a second carrier, on a record that may be young.
-        crate::object::shapes::log_stamped_shape_keys(shape.0);
-        crate::object::shapes::note_old_generation_carrier(
-            crate::object::shapes::shape_record_for_word(shape),
-        );
+        crate::object::shapes::note_carrier_born_old(shape);
     }
     let instance = crate::value::js_nanbox_pointer(obj as i64);
     Some(run_constructor_body(
