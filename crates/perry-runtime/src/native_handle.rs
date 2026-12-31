@@ -1005,7 +1005,7 @@ mod tests {
             "first recorder wins; later calls are no-ops"
         );
     }
-    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     static FINALIZER_CALLS: AtomicUsize = AtomicUsize::new(0);
     static NULL_FINALIZER_CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -1154,16 +1154,17 @@ mod tests {
         assert!(!known_handles::holds(cell));
     }
 
-    static HANDLE_IN_FINALIZER: AtomicU64 = AtomicU64::new(0);
-    static REFUSED_IN_FINALIZER: AtomicUsize = AtomicUsize::new(0);
+    thread_local! {
+        /// The handle a finalizer uses, and whether that was refused.
+        static IN_FINALIZER: std::cell::Cell<(f64, bool)> = const { std::cell::Cell::new((0.0, false)) };
+    }
 
     unsafe extern "C" fn use_the_handle_again(_resource: *mut c_void, _hint: *mut c_void) {
-        let value = f64::from_bits(HANDLE_IN_FINALIZER.load(Ordering::SeqCst));
-        if catch_runtime_throw(|| {
+        let (value, _) = IN_FINALIZER.get();
+        let refused = catch_runtime_throw(|| {
             unwrap_created_here(value, type_id("A"));
-        }) {
-            REFUSED_IN_FINALIZER.fetch_add(1, Ordering::SeqCst);
-        }
+        });
+        IN_FINALIZER.set((value, refused));
     }
 
     /// While its finalizer runs, a handle still has its resource and owner,
@@ -1179,10 +1180,10 @@ mod tests {
             "A".as_ptr(),
             1,
         );
-        HANDLE_IN_FINALIZER.store(value.to_bits(), Ordering::SeqCst);
+        IN_FINALIZER.set((value, false));
         assert_eq!(unwrap_created_here(value, type_id("A")), 0x1234);
         assert_eq!(js_native_handle_dispose(value), 1);
-        assert_eq!(REFUSED_IN_FINALIZER.load(Ordering::SeqCst), 1);
+        assert!(IN_FINALIZER.get().1);
     }
 
     /// Only a handle that asks for its creator's thread takes the short way.
