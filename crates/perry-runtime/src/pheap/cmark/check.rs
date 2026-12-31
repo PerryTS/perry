@@ -832,6 +832,87 @@ unsafe fn key_has_mark(cm: &Cm, key: u64) -> bool {
     }
 }
 
+/// Is `ty` a kind whose cells name a shape row by a word of their own?
+fn carries_row(ty: u8) -> bool {
+    crate::gc_type_is_object!(ty)
+}
+
+/// THE ROW CHECK (`PHEAP_VERIFY` or `PHEAP_CMARK_CHECK`), at the end of every full collection,
+/// by the marker's row or exact, after the rows were retired and before a cell is freed. A
+/// cell that stays names a row that is present, and the row's keys, prototype and holder stay.
+/// The equality check cannot see a lost row: it compares cells, a row is none, and the exact
+/// trace it compares with reads the young cells the end by the row leaves unread. At that end
+/// every young cell stays ([`begin_end`]).
+pub fn check_rows_after_prune() {
+    let h = heap();
+    if !(h.verify || h.cm.check != 0) {
+        return;
+    }
+    let (mut lost, mut first) = (0u64, String::new());
+    super::super::for_each_cell(&mut |cell| {
+        let header = cell.header as usize;
+        let ty = type_of(header);
+        // SAFETY: an allocated cell, on its thread.
+        let forwarded = unsafe { (*(header as *const crate::gc::GcHeader)).gc_flags }
+            & crate::gc::GC_FLAG_FORWARDED
+            != 0;
+        if !carries_row(ty) || forwarded || !super::super::test_mark(cell.header) {
+            return;
+        }
+        // SAFETY: a live object that is not forwarded.
+        let fault = unsafe {
+            crate::object::shapes::cmark_row_fault(header + HEADER, &|word| {
+                let child = word_addr(word).wrapping_sub(HEADER);
+                !super::super::is_cell_start(child) || super::super::test_mark(child as *mut u8)
+            })
+        };
+        if let Some(fault) = fault {
+            lost += 1;
+            if first.is_empty() {
+                first = format!(
+                    "{header:#x} type={ty} young={}: {fault}",
+                    !super::super::is_old(cell.header)
+                );
+            }
+        }
+    });
+    if lost != 0 {
+        fatal(format!(
+            "[row-check] FATAL: {lost} live cells lose what their shape row holds (cycle={} by_row={}); first {first}",
+            h.cm.cycles, h.judge
+        ));
+    }
+}
+
+/// The plain loop's look-up ([`plain::find`]) against this loop's ([`target`]), for the words
+/// the slice is about to read: the check judges the marks of the loop that ships.
+pub(super) fn same_lookup(cm: &Cm, from: usize, to: usize) {
+    if !cm.probe.reads_descriptors() || cm.ids_on {
+        return;
+    }
+    let (low, high) = cm.malloc_range;
+    let malloc = (low, high.saturating_sub(low));
+    for at in (from..to).step_by(8) {
+        let word = load_word(at);
+        let header = word_addr(word).wrapping_sub(HEADER);
+        let ships = plain::find(&cm.probe, malloc, word);
+        // The large and the malloc way ask `target` and the registry themselves.
+        let same = match (&ships, target(cm, header, true)) {
+            (plain::Found::Small(p, _, i, _), Some(Target::Small(q, _, j))) => {
+                p.0 == q.0 && *i == j
+            }
+            (plain::Found::Small(..), Some(Target::Large(_))) => false,
+            (plain::Found::Nothing, Some(_)) => false,
+            _ => true,
+        };
+        if !same {
+            fatal(format!(
+                "[cmark-check] FATAL: the plain loop and the other one differ on word {word:#x} at {at:#x}"
+            ));
+        }
+    }
+}
+
 /// THE EQUALITY CHECK. Called after the exact stop-the-world trace of the
 /// full collection that ends a complete cycle, before anything is freed.
 /// missed = old when marking ended, without `fmark`, reached by the exact

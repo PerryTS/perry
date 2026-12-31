@@ -461,7 +461,7 @@
           "crates/perry-runtime/src/gc/cycle.rs": "16ba82edc337c1b69d104fff6e5ad6b482405956dfc2cb48b2ec1ee414d4212d",
           "crates/perry-runtime/src/gc/barrier/mod.rs": "41f484bf7962cf03822d75ff97720c898c66a5a79dbc49a5993a53e33696d1c5",
           "crates/perry-runtime/src/arena/inline.rs": "be64916154465f023fe5ffbfc28bde2a852b8d98d893a86b00fb74c089c34c0f",
-          "crates/perry-runtime/src/gc/mod.rs": "4d1e36d890fddbc880e82ab34febf993ba32af1961a4c57c2eea5f7e08f71d81",
+          "crates/perry-runtime/src/gc/mod.rs": "fefd62d6121798ee7708ec4f08ba344ead7ec14ff6bcb419aa6d5b57e85ee383",
           "crates/perry-runtime/src/gc/policy.rs": "239dfaff91ec518e66bbcf0c492aeaf3b8634094a7434a9cac2a0d237911f4fe",
           "crates/perry-runtime/src/gc/progress.rs": "4ae530846dbe6c99facfec1c4ad52efb2b4d36914dda72c912bb5d87b149fb4f",
           "crates/perry-runtime/src/gc/allocation_pacing.rs": "b3c6fecb90e983f179aaa7b4397cb690fca7f5e10a71d91dd24cc6b80fff1a72",
@@ -2274,10 +2274,10 @@
           "crates/perry-runtime/src/gc/barrier/satb.rs": "ec5de010ad29e8aca0a8349fd3531372d02904a0ddac4eaf8444ee1e933cbd9e",
           "crates/perry-runtime/src/gc/barrier/mod.rs": "41f484bf7962cf03822d75ff97720c898c66a5a79dbc49a5993a53e33696d1c5",
           "crates/perry-runtime/src/gc/policy/budgeted.rs": "ca7019f3fd3c28c6ac51a9fd7dba4589b33a684731a75d459d025aab062d3d42",
-          "crates/perry-runtime/src/gc/mod.rs": "4d1e36d890fddbc880e82ab34febf993ba32af1961a4c57c2eea5f7e08f71d81",
+          "crates/perry-runtime/src/gc/mod.rs": "fefd62d6121798ee7708ec4f08ba344ead7ec14ff6bcb419aa6d5b57e85ee383",
           "crates/perry-runtime/src/gc/minor_in_cycle.rs": "d40fc4168936cd630ca0048e090451277908d1a6ded22d9238d849b717684eb5",
           "crates/perry-runtime/src/gc/pheap_cycle.rs": "f865a10a856fc94c449550def486d531d0374b435c8bd028bf888af34ebf806c",
-          "crates/perry-runtime/src/pheap/cmark.rs": "8bb2f1a792dcd8e680f74af78494c83a389d5a5af8d6f2b21cab80f4cf15a4ce"
+          "crates/perry-runtime/src/pheap/cmark.rs": "f28440db3d6a45126df97428c97eaaa89d197cfeedac82570347440acf9a1584"
         }
       }
     },

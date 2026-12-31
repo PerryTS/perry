@@ -462,17 +462,6 @@ impl SpreadWay {
     }
 }
 
-impl SpreadWay {
-    /// A young cell may carry this row's layout and nothing else name it: note
-    /// it for the open marking cycle. A retired layout has no record.
-    unsafe fn note_layout(&self) {
-        let word = LayoutWord((self.layout >> 32) as u32);
-        if shapes::shape_record_for_word(word).is_some() {
-            shapes::log_stamped_shape_keys(word.0);
-        }
-    }
-}
-
 impl Spreads {
     /// The rows a copy may be in.
     fn rows(key: u64, keys: SpreadKeys) -> impl Iterator<Item = usize> {
@@ -526,15 +515,8 @@ impl Spreads {
     }
 
     /// Row `at` becomes `way`. The emitted copy stamps a row's layout without a
-    /// note: the table carries it. What it stops naming is noted here.
+    /// note: the table carries it, and a young collection reads the copy itself.
     unsafe fn put(&self, at: usize, way: SpreadWay) {
-        let old = &*self.0.add(at);
-        if old.key != 0
-            && old.layout != way.layout
-            && !crate::pheap::cmark::sabotaged(crate::pheap::cmark::SAB_NORAWNOTE)
-        {
-            old.note_layout();
-        }
         // GC_STORE_AUDIT(POINTER_FREE): layout words and an address of the program, in
         // native memory.
         self.0.add(at).write(way);
@@ -549,44 +531,6 @@ impl Spreads {
 /// a row again.
 pub(super) fn forget_copies() {
     SPREADS.with(|table| *table.borrow_mut() = Spreads(ptr::null_mut()));
-}
-
-/// A row of the table names the layout `id`, in place of the one that did.
-#[cfg(test)]
-pub(crate) fn test_spread_row(id: u32) {
-    SPREADS.with(|table| unsafe {
-        let mut table = table.borrow_mut();
-        if table.0.is_null() {
-            // SAFETY: `ROWS` rows, zeroed as `learn` makes them.
-            table.0 = std::alloc::alloc_zeroed(Spreads::memory()).cast();
-            crate::agent_ptrs::publish_spreads(table.0.cast_const().cast());
-        }
-        table.put(0, SpreadWay::of(1, id));
-    });
-}
-
-/// The end of a marking cycle, while its log is open: a young cell no
-/// collection has scanned may carry the layout of any row, also of one whose
-/// source layout is dead. Each is noted, and the table is dropped: what no
-/// copy asks for again is held for this one cycle only.
-pub(crate) fn note_copies_at_cycle_end() {
-    SPREADS.with(|table| {
-        let table = table.borrow();
-        if table.0.is_null() {
-            return;
-        }
-        for at in 0..perry_abi::spread_table::ROWS {
-            // SAFETY: the table has `ROWS` rows; a layout word is a live or a
-            // retired row's, which the note tells apart.
-            unsafe {
-                let way = &*table.0.add(at);
-                if way.key != 0 {
-                    way.note_layout();
-                }
-            }
-        }
-    });
-    forget_copies();
 }
 
 /// Whether a row has a copy onto `layout`.

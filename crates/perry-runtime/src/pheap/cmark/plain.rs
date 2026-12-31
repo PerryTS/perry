@@ -35,6 +35,51 @@ fn shifted_addr(word: u64) -> usize {
     word_addr(word)
 }
 
+/// The sabotage words of [`row_due`].
+#[derive(Clone, Copy)]
+pub(super) struct Rows {
+    given: bool,
+    meta_dropped: bool,
+}
+impl Rows {
+    #[inline(always)]
+    pub(super) fn of(cm: &Cm) -> Rows {
+        Rows {
+            given: cm.sab2 & S2_PLAINROWS != 0,
+            meta_dropped: cm.sab2 & S2_METAROWS != 0,
+        }
+    }
+}
+
+/// R-ROW-ONCE, for both loops: does the cell taken off the stack owe the marker the row it
+/// names? Not if the row was given and has its notes, as the row most objects name. Only an
+/// object and an object-meta cell name a row (the first test of `follow_row`): a string, an
+/// array or a closure asks for nothing. `words`: the length its entry carries. Also: is it
+/// an object whose run is open to [`slots::object_run`], and of how many slots.
+///
+/// # Safety
+/// `header` is a popped cell.
+#[inline(always)]
+pub(super) unsafe fn row_due(rows: Rows, header: usize, words: usize) -> (bool, bool, usize) {
+    let (ty, flags) = unsafe {
+        let cell = &*(header as *const GcHeader);
+        (cell.obj_type, cell.gc_flags)
+    };
+    let object_type = crate::gc_type_is_object!(ty);
+    let object = object_type && flags & GC_FLAG_FORWARDED == 0 && words != 0;
+    let (given, slots) = if object {
+        unsafe { crate::object::shapes::cmark_object_row(header + HEADER) }
+    } else {
+        (false, 0)
+    };
+    let due = if object_type {
+        !(object && (rows.given || given))
+    } else {
+        ty == crate::gc::GC_TYPE_OBJECT_META && !rows.meta_dropped
+    };
+    (due, object, slots)
+}
+
 /// What a slice adds to the cycle's sums: bytes marked, bytes scanned, cells scanned.
 struct Sums {
     live: usize,
@@ -80,6 +125,43 @@ pub(super) fn drop_leaf(cm: &mut Cm) {
     }
 }
 
+/// What [`find`] says of a word.
+pub(super) enum Found {
+    Nothing,
+    Malloc(usize),
+    Large(usize),
+    Small(Page, &'static Geom, usize, usize),
+}
+
+/// The cell `word` names, for the loop: nothing is marked and no mark is asked.
+#[inline(always)]
+pub(super) fn find(probe: &crate::arena::PagedProbe, malloc: (usize, usize), word: u64) -> Found {
+    let header = plain_addr(word).wrapping_sub(HEADER);
+    let Some(base) = probe.paged_base(header) else {
+        if header.wrapping_sub(malloc.0) <= malloc.1 && header & 7 == 0 {
+            return Found::Malloc(header);
+        }
+        return Found::Nothing;
+    };
+    let small = header - base < REGION
+        && unsafe { AtomicU8::from_ptr(Region(base).kind_ptr(Region::page_index(header))) }
+            .load(Relaxed)
+            == K_SMALL;
+    if !small {
+        return Found::Large(header);
+    }
+    let pg = Page::of(header);
+    let class = unsafe { AtomicU8::from_ptr((pg.0 + 2) as *mut u8).load(Relaxed) } as usize;
+    if class >= SMALL_CLASSES {
+        return Found::Nothing;
+    }
+    let g = &GEOM[class];
+    match g.cell_at(header - pg.0) {
+        Some(i) => Found::Small(pg, g, i, header),
+        None => Found::Nothing,
+    }
+}
+
 /// Mark the old cell `word` names, and push it unless it is a leaf ([`is_leaf`]).
 /// The look-up is the filter: a number lies outside the reservation, a word that is no
 /// reference names no cell start. So nothing is tested before it.
@@ -92,29 +174,11 @@ fn visit(
     all_arrays: bool,
     sums: &mut Sums,
 ) {
-    let header = plain_addr(word).wrapping_sub(HEADER);
-    let Some(base) = probe.paged_base(header) else {
-        if header.wrapping_sub(malloc.0) <= malloc.1 && header & 7 == 0 {
-            visit_malloc(cm, header);
-        }
-        return;
-    };
-    let small = header - base < REGION
-        && unsafe { AtomicU8::from_ptr(Region(base).kind_ptr(Region::page_index(header))) }
-            .load(Relaxed)
-            == K_SMALL;
-    if !small {
-        visit_large(cm, header);
-        return;
-    }
-    let pg = Page::of(header);
-    let class = unsafe { AtomicU8::from_ptr((pg.0 + 2) as *mut u8).load(Relaxed) } as usize;
-    if class >= SMALL_CLASSES {
-        return;
-    }
-    let g = &GEOM[class];
-    let Some(i) = g.cell_at(header - pg.0) else {
-        return;
+    let (pg, g, i, header) = match find(probe, malloc, word) {
+        Found::Nothing => return,
+        Found::Malloc(header) => return visit_malloc(cm, header),
+        Found::Large(header) => return visit_large(cm, header),
+        Found::Small(pg, g, i, header) => (pg, g, i, header),
     };
     let (w, b) = (i >> 6, 1u64 << (i & 63));
     if row(pg, g, 3, w).load(Relaxed) & b != 0
@@ -148,9 +212,8 @@ pub(super) fn step_plain(cm: &mut Cm, mut budget: usize) -> bool {
     // An empty range has its low end above every header, and no width.
     let (low, high) = cm.malloc_range;
     let malloc = (low, high.saturating_sub(low));
-    let rows_given = cm.sab2 & S2_PLAINROWS != 0;
+    let rows = Rows::of(cm);
     let (mut cur, mut end) = (cm.cur, cm.cur_end);
-    let meta_rows_dropped = cm.sab2 & S2_METAROWS != 0;
     let all_arrays = cm.sab2 & S2_LEAFARRAYS != 0;
     let mut sums = Sums {
         live: 0,
@@ -173,25 +236,7 @@ pub(super) fn step_plain(cm: &mut Cm, mut budget: usize) -> bool {
             sums.scanned += HEADER;
             let words = (entry >> LEN_SHIFT) as usize;
             // SAFETY: a popped cell is allocated until the cycle ends.
-            let (ty, flags) = unsafe {
-                let cell = &*(header as *const GcHeader);
-                (cell.obj_type, cell.gc_flags)
-            };
-            let object_type = crate::gc_type_is_object!(ty);
-            let object = object_type && flags & GC_FLAG_FORWARDED == 0 && words != 0;
-            let (given, slots) = if object {
-                unsafe { crate::object::shapes::cmark_object_row(header + HEADER) }
-            } else {
-                (false, 0)
-            };
-            // R-ROW-ONCE, asked in line: the row most objects name was given to the marker
-            // and has its notes. Only an object and an object-meta cell name a row (the first
-            // test of `follow_row`): a string, an array or a closure asks for nothing.
-            let row_due = if object_type {
-                !(object && (rows_given || given))
-            } else {
-                ty == crate::gc::GC_TYPE_OBJECT_META && !meta_rows_dropped
-            };
+            let (row_due, object, slots) = unsafe { row_due(rows, header, words) };
             if row_due {
                 unsafe { follow_row(cm, header) };
             }

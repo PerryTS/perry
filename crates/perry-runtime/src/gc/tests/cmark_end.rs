@@ -119,79 +119,92 @@ fn raw_birth(slot: u32, id: u32) {
     js_shadow_slot_set(slot, born);
 }
 
+/// A young cell no collection has read names a row no other cell names. The end reads it
+/// first (R-END-READS-YOUNG), whoever made the birth: compiled code, a copied layout, a
+/// constructor's layout.
 #[test]
-fn nocopies_retires_the_row_of_a_spread_copy() {
-    let kept: fn(u32) -> bool = |sab| {
+fn the_end_keeps_the_row_only_an_unread_young_cell_names() {
+    let kept: fn(u32) -> bool = |sab2| {
         let _fixture = fixture();
         let id = dying_keyed_row();
-        start(sab);
-        crate::object::test_spread_row(id);
+        start(0);
+        cmark::sabotage2_in_tests(sab2);
         raw_birth(B, id);
         end();
+        cmark::sabotage2_in_tests(0);
         let kept = row_lives(id);
         js_shadow_slot_set(B, UNDEFINED);
         swept();
         kept
     };
-    // The first round keeps the row with the word on too: it proves nothing.
-    let _ = kept(cmark::SAB_NOCOPIES);
-    bites("nocopies", cmark::SAB_NOCOPIES, kept);
+    assert!(kept(0), "endunread: wrong without the word");
+    assert!(
+        !kept(cmark::S2_ENDUNREAD),
+        "endunread: the fixture does not depend on it"
+    );
 }
 
+/// A cell born old in the cycle is read by no collection: its row is noted at the birth.
 #[test]
-fn a_replaced_spread_row_notes_the_row_it_named() {
-    bites("norawnote", cmark::SAB_NORAWNOTE, |sab| {
+fn a_birth_in_the_old_space_notes_its_row() {
+    let kept: fn(u32) -> bool = |sab2| {
         let _fixture = fixture();
         let id = dying_keyed_row();
-        start(sab);
-        crate::object::test_spread_row(id);
-        raw_birth(B, id);
-        crate::object::test_spread_row(0);
+        start(0);
+        cmark::sabotage2_in_tests(sab2);
+        // SAFETY: an old object of two slots, stamped as an old layout birth stamps it.
+        unsafe {
+            let (born, _) = alloc_old_test_object(2);
+            (*born).parent_class_id = id;
+            shapes::note_carrier_born_old(crate::codegen_abi::LayoutWord(id));
+            js_shadow_slot_set(B, ptr_bits(born as usize));
+        }
+        // The object is known to the marker, as every old birth is, and never scanned.
         end();
+        cmark::sabotage2_in_tests(0);
         let kept = row_lives(id);
         js_shadow_slot_set(B, UNDEFINED);
         swept();
         kept
-    });
+    };
+    assert!(kept(0), "oldunnoted: wrong without the word");
+    assert!(
+        !kept(cmark::S2_OLDUNNOTED),
+        "oldunnoted: the fixture does not depend on it"
+    );
 }
 
+/// The exact trace after a complete cycle follows every row itself: it does not take the
+/// marker's notes for its own.
 #[test]
-fn a_replaced_birth_memo_notes_the_row_it_named() {
-    bites("norawnote", cmark::SAB_NORAWNOTE, |sab| {
+fn the_exact_trace_after_a_cycle_follows_the_rows_itself() {
+    let kept: fn(u32) -> bool = |sab2| {
         let _fixture = fixture();
-        // SAFETY: a live newborn.
-        let id = unsafe { shapes::object_shape_stamp(object(young(5))) }.0;
-        start(sab);
-        // The memo's row, stamped raw; then another width takes the memo.
-        js_shadow_slot_set(B, young(5));
-        let stamped = unsafe { shapes::object_shape_stamp(object(js_shadow_slot_get(B))) }.0;
-        assert_eq!(stamped, id, "the memo's row");
-        let _ = young(6);
-        end();
-        let kept = row_lives(id);
-        js_shadow_slot_set(B, UNDEFINED);
-        swept();
-        kept
-    });
-}
-
-#[test]
-fn a_raw_keyless_birth_notes_its_row() {
-    bites("norawnote", cmark::SAB_NORAWNOTE, |sab| {
-        let _fixture = fixture();
-        // SAFETY: a live newborn.
-        let id = unsafe { shapes::object_shape_stamp(object(young(5))) }.0;
-        // The memo names another row from here on.
-        let _ = young(6);
-        start(sab);
-        unsafe { shapes::note_keyless_stamp(id) };
-        raw_birth(B, id);
-        end();
-        let kept = row_lives(id);
-        js_shadow_slot_set(B, UNDEFINED);
-        swept();
-        kept
-    });
+        // An old object without references, alone on a row whose prototype only the row names.
+        js_shadow_slot_set(A, old_bits());
+        let proto = crate::object::js_object_create(f64::from_bits(js_shadow_slot_get(A)));
+        js_shadow_slot_set(B, proto.to_bits());
+        for _ in 0..4 {
+            let _ = gc_collect_minor();
+        }
+        let held = js_shadow_slot_get(A);
+        js_shadow_slot_set(A, UNDEFINED);
+        cmark::configure(true, 0, 0);
+        assert!(cmark::request_start());
+        let _ = gc_collect_minor();
+        cmark::run_to_end(0);
+        cmark::sabotage2_in_tests(sab2);
+        let _ = gc_collect_old_reclaim(GcTriggerSnapshot::capture(GcTriggerKind::OldGenBytes));
+        cmark::sabotage2_in_tests(0);
+        pheap_cycle::finish_pending_sweep();
+        cmark::configure(false, 0, 0);
+        alive(held)
+    };
+    assert!(kept(0), "exactnotes: wrong without the word");
+    assert!(
+        !kept(cmark::S2_EXACTNOTES),
+        "exactnotes: the fixture does not depend on it"
+    );
 }
 
 #[test]

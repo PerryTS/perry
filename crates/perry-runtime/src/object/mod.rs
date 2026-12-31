@@ -59,8 +59,6 @@ pub(crate) mod alloc_plain;
 mod assign;
 pub(crate) mod spread;
 pub use spread::js_object_spread_fresh;
-#[cfg(test)]
-pub(crate) use spread::test_spread_row;
 pub(crate) use spread::{plain_data_entry, plain_data_len};
 #[cfg(test)]
 mod own_body_tests;

@@ -50,7 +50,6 @@ mod slots {
     pub(crate) static SHAPE_SEED: Hook<fn()> = Hook::empty();
     pub(crate) static SETTLE_SHAPES: Hook<fn(bool)> = Hook::empty();
     /// The rows only a table of spread copies names (`pheap::cmark::begin_end`).
-    pub(crate) static NOTE_COPIES: Hook<fn()> = Hook::empty();
     pub(crate) static SHRINK_SHAPES: Hook<fn()> = Hook::empty();
     pub(crate) static REPORT_SHAPES: Hook<fn(&str)> = Hook::empty();
     pub(crate) static PRUNE_WEAK_HOLDERS: Hook<fn(&dyn Fn(usize) -> bool)> = Hook::empty();
@@ -98,7 +97,6 @@ pub(crate) fn install() {
         RUNTIME_ATOMS.set(crate::object::runtime_layouts::atom_list::runtime_atoms);
         SHAPE_SEED.set(crate::object::static_shapes::run_static_seed);
         SETTLE_SHAPES.set(crate::gc::settle_shapes_after_full_trace);
-        NOTE_COPIES.set(crate::object::spread::note_copies_at_cycle_end);
         SHRINK_SHAPES.set(crate::object::shapes::shrink_shape_tables);
         REPORT_SHAPES.set(crate::object::shapes::report_dynamic_rows);
         PRUNE_WEAK_HOLDERS.set(crate::weakref::prune_dead_weak_holders);

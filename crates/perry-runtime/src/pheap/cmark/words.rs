@@ -32,8 +32,6 @@ pub const SAB_NOIDS: u32 = 8192;
 /// `nonotes`: the marker follows a row's words but leaves no carrier note.
 pub const SAB_NONOTES: u32 = 16384;
 
-/// `nocopies`: the end does not note the layouts the table of spread copies names.
-pub const SAB_NOCOPIES: u32 = 1 << 15;
 /// `noyoungholders`: the end judges old weak holders only.
 pub const SAB_NOYOUNGHOLDERS: u32 = 1 << 16;
 /// `noyoungpages`: a young collection ages pages the last cycle left unswept.
@@ -43,8 +41,6 @@ pub const SAB_NOYOUNGPAGES: u32 = 1 << 17;
 pub const SAB_NOYOUNGLARGE: u32 = 1 << 18;
 /// `noendlist`: the end forgets the remembered parents.
 pub const SAB_NOENDLIST: u32 = 1 << 19;
-/// `norawnote`: a raw birth, a replaced memo and a replaced spread row note nothing.
-pub const SAB_NORAWNOTE: u32 = 1 << 20;
 /// `nosweptbase`: external bytes the sweep releases stay in the baseline.
 pub const SAB_NOSWEPTBASE: u32 = 1 << 21;
 /// `nogrowth`: the baseline holds the births of the cycle.
@@ -71,7 +67,7 @@ pub const SAB_LEADALL: u32 = 1 << 31;
 
 /// The marker's `PHEAP_SABOTAGE` words. `scan::SABOTAGE_WORDS` lists them too:
 /// a word that is not there ends the process.
-pub const WORDS: [(&str, u32); 33] = [
+pub const WORDS: [(&str, u32); 31] = [
     ("nostart", SAB_NOSTART),
     ("noyoungsnap", SAB_NOYOUNGSNAP),
     ("nobornmark", SAB_NOBORNMARK),
@@ -88,12 +84,10 @@ pub const WORDS: [(&str, u32); 33] = [
     ("nomalloc", SAB_NOMALLOC),
     ("noids", SAB_NOIDS),
     ("nonotes", SAB_NONOTES),
-    ("nocopies", SAB_NOCOPIES),
     ("noyoungholders", SAB_NOYOUNGHOLDERS),
     ("noyoungpages", SAB_NOYOUNGPAGES),
     ("noyounglarge", SAB_NOYOUNGLARGE),
     ("noendlist", SAB_NOENDLIST),
-    ("norawnote", SAB_NORAWNOTE),
     ("nosweptbase", SAB_NOSWEPTBASE),
     ("nogrowth", SAB_NOGROWTH),
     ("nopay", SAB_NOPAY),
@@ -166,7 +160,16 @@ pub const S2_DISPOSESILENT: u32 = 1 << 24;
 pub const S2_RAISELOGS: u32 = 1 << 25;
 /// `stackunasked`: the check does not ask which ids the end's own stack scan offers.
 pub const S2_STACKUNASKED: u32 = 1 << 26;
-pub const WORDS2: [(&str, u32); 27] = [
+/// `endunread`: a cycle ends with young cells no collection has read (R-END-READS-YOUNG).
+pub const S2_ENDUNREAD: u32 = 1 << 27;
+/// `exactnotes`: the exact trace after a cycle starts with the marker's carried notes.
+pub const S2_EXACTNOTES: u32 = 1 << 28;
+/// `oldunnoted`: a cell born old in a cycle does not note its row.
+pub const S2_OLDUNNOTED: u32 = 1 << 29;
+pub const WORDS2: [(&str, u32); 30] = [
+    ("endunread", S2_ENDUNREAD),
+    ("exactnotes", S2_EXACTNOTES),
+    ("oldunnoted", S2_OLDUNNOTED),
     ("stackunasked", S2_STACKUNASKED),
     ("unsweptall", S2_UNSWEPTALL),
     ("emptywalk", S2_EMPTYWALK),

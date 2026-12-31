@@ -104,7 +104,9 @@ mod shapes_cmark;
 #[path = "shapes_linked_birth.rs"]
 mod shapes_linked_birth;
 use shapes_cmark::log_stamped_shape_keys_marking;
-pub(crate) use shapes_cmark::{cmark_object_row, cmark_row_word_kind, cmark_row_words};
+pub(crate) use shapes_cmark::{
+    cmark_object_row, cmark_row_fault, cmark_row_word_kind, cmark_row_words,
+};
 #[path = "shapes_prototype.rs"]
 mod shapes_prototype;
 #[cfg(test)]
@@ -3274,23 +3276,13 @@ pub(crate) fn debug_assert_keyless_stamp(id: u32) {
     );
 }
 
-/// A raw birth stamp of a keyless row that nothing else need carry. The
-/// newborn is young and the end of a marking cycle reads no young cell, so
-/// the row is noted at the stamp while a cycle is open.
-#[inline(always)]
-pub(crate) unsafe fn note_keyless_stamp(id: u32) {
-    debug_assert_keyless_stamp(id);
-    note_raw_stamps_of(id);
-}
-
-/// A row that raw stamps name without a note loses its other holder, or is
-/// stamped raw now: it is noted while a cycle is open.
-#[inline(always)]
-pub(crate) unsafe fn note_raw_stamps_of(id: u32) {
-    if crate::gc::satb_marking()
-        && !crate::pheap::cmark::sabotaged(crate::pheap::cmark::SAB_NORAWNOTE)
-    {
-        log_stamped_shape_keys_marking(id);
+/// A cell no young collection reads names row `id` from its birth on: it was born old, or
+/// it is a prototype's birth word. The row's old carrier, and while a cycle marks its words
+/// go to the marker, for that cell is never scanned (`pheap::cmark::owes_young_before_end`).
+pub(crate) unsafe fn note_carrier_born_old(id: LayoutWord) {
+    note_old_generation_carrier(shape_record_for_word(id));
+    if !crate::pheap::cmark::sabotaged2(crate::pheap::cmark::S2_OLDUNNOTED) {
+        log_stamped_shape_keys(id.0);
     }
 }
 
@@ -4099,7 +4091,7 @@ pub(crate) unsafe fn try_birth_stamp_preinstalled_shape(
     (*obj).parent_class_id =
         super::layout_desc::carry_shadow((*obj).parent_class_id, runtime_shape_id).0;
     if !crate::arena::pointer_in_nursery(obj as usize) {
-        note_old_generation_carrier(descriptor.record_ref());
+        note_carrier_born_old(runtime_shape_id);
     }
     debug_assert_object_shape_parity(obj);
     store_kind::check_store_facts(obj);
