@@ -672,6 +672,10 @@ pub extern "C" fn js_private_field_site_set(
 /// `op` 0/1) that owns a per-site cache word (#10501). A field access records
 /// no hint when no fresh evaluation is involved, so a cache hit returns the
 /// receiver with no other effect; everything else is `js_private_guard`.
+///
+/// A compiled read of an instance GETTER (`kind` 2 or 4, `op` 0) comes here on
+/// its miss. The site word then only lets the next read of that shape call the
+/// getter directly; this read still records the hint its by-name get consumes.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_private_guard_site(
     obj: f64,
@@ -696,6 +700,18 @@ pub extern "C" fn js_private_guard_site(
                 unsafe { private_field_site_publish(obj, declaring_class_id, site, proof) };
                 return obj;
             }
+        }
+    } else if matches!(kind, 2 | 4)
+        && op == 0
+        && declaring_class_id != 0
+        && !field_name_ptr.is_null()
+        && field_name_len != 0
+    {
+        let name = unsafe { std::slice::from_raw_parts(field_name_ptr, field_name_len as usize) };
+        if let Some(proof) =
+            private_instance_access_is_proven(obj, brand_owner, declaring_class_id, name, kind)
+        {
+            unsafe { private_site_publish(declaring_class_id, site, proof) };
         }
     }
     js_private_guard(

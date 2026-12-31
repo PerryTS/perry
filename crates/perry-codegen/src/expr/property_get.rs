@@ -146,6 +146,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             }
         )
     {
+        if let Some(getter) = super::private_getter::direct_getter(ctx, object) {
+            let receiver = lower_expr(ctx, getter.receiver)?;
+            return super::private_getter::emit(ctx, &getter, &receiver, property);
+        }
         let receiver = lower_expr(ctx, object)?;
         return Ok(super::private_field_site::emit_private_member_get(
             ctx, &receiver, property,
