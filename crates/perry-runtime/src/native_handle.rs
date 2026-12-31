@@ -1042,6 +1042,15 @@ pub extern "C" fn js_native_handle_dispose(value: f64) -> i32 {
         if handle.is_null() {
             return 0;
         }
+        if (*handle).finalized == 0 {
+            // SATB: a finalized cell names nothing any more, for the marker of a cycle too,
+            // and the program may have taken what it named before the marker came. Only here:
+            // the collector finalizes dead cells, and a thread that ends has no cycle.
+            crate::gc::satb_pre_store(std::ptr::addr_of!((*handle).owner) as *const u64);
+            if let Some(slot) = crate::native_payload::callback_slot_address(handle) {
+                crate::gc::satb_pre_store(slot);
+            }
+        }
         if finalize_once(handle) {
             1
         } else {
