@@ -209,7 +209,7 @@ pub(crate) fn temp_root_len() -> usize {
 
 /// Drop every slot at or above `depth` (WASI handlers restore compiled
 /// slots by depth; see `crate::exception`).
-#[cfg(any(test, target_os = "wasi"))]
+#[cfg(any(target_os = "wasi", all(test, not(windows))))]
 pub(crate) fn temp_roots_truncate_to(depth: usize) {
     TEMP_ROOTS.with(|cell| unsafe {
         let s = &mut *cell.get();

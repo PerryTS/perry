@@ -1226,7 +1226,7 @@ fn create_dir_long_paths() {
         return;
     }
     // Increase the length of the path.
-    path.extend(iter::repeat(OsStr::new("a")).take(PATH_LEN - utf16_len));
+    path.extend(iter::repeat_n(OsStr::new("a"), PATH_LEN - utf16_len));
 
     // This should succeed.
     h::create_dir(&start, &path).unwrap();

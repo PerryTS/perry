@@ -1832,8 +1832,10 @@ pub(crate) fn build_and_run_link(link: LinkInvocation<'_>) -> Result<LinkCacheSt
         &ctx.cache_dir,
         target,
         &cmd,
-        obj_paths,
-        obj_fingerprints,
+        LinkObjects {
+            paths: obj_paths,
+            fingerprints: obj_fingerprints,
+        },
         exe_path,
         kept_symbols,
         ctx.pass_results.as_deref().map(|kept| &kept.link),

@@ -19,10 +19,12 @@ struct OsNetworkAddress {
     scopeid: Option<u32>,
 }
 
+#[cfg(any(unix, test))]
 fn prefix_len_ipv4(netmask: Ipv4Addr) -> u32 {
     u32::from(netmask).count_ones()
 }
 
+#[cfg(any(unix, test))]
 fn prefix_len_ipv6(netmask: Ipv6Addr) -> u32 {
     netmask.octets().iter().map(|byte| byte.count_ones()).sum()
 }

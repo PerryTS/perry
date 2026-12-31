@@ -139,14 +139,13 @@ pub(crate) use crate::io_error::{
     fs_error_no_path, fs_error_with_dest,
 };
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::io_error::fs_error_description;
 
     /// #10451: an fs error message carries libuv's description of the errno,
     /// as Node's does, not Rust's "No such file or directory (os error 2)".
-    #[cfg(unix)]
     #[test]
     fn fs_error_description_uses_libuv_text() {
         let described = |errno| fs_error_description(&std::io::Error::from_raw_os_error(errno));
@@ -162,7 +161,6 @@ mod tests {
     /// whose failures are errors, never a bare `None` the Buffer forms would return as
     /// `null`/`undefined`. A missing file must fail the `open` and name the path;
     /// a directory opens and must fail the `read`, which Node reports pathless.
-    #[cfg(unix)]
     #[test]
     fn read_file_failures_keep_the_os_error_and_failing_syscall() {
         let _global = crate::gc::global_side_table_test_lock();

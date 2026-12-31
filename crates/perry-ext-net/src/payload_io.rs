@@ -343,7 +343,7 @@ pub(crate) extern "C" fn sink(completion: *const tl::NetCompletion) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(super) fn deliver_for_test(completion: &tl::NetCompletion) {
     sink(completion);
 }

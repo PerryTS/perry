@@ -9,8 +9,9 @@ use super::{
 use cap_fs_ext::{
     DirExt, FileTypeExt, FollowSymlinks, MetadataExt, OpenOptionsFollowExt, OpenOptionsMaybeDirExt,
 };
-use cap_std::fs::{Dir, File, Metadata, OpenOptions};
+use cap_std::fs::{Dir, Metadata, OpenOptions};
 use std::{
+    fs::File,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -64,7 +65,7 @@ impl Descriptor {
     }
     fn metadata(&self) -> FsResult<Metadata> {
         Ok(match &self.object {
-            Object::File(f) => f.metadata()?,
+            Object::File(f) => Metadata::from_file(f)?,
             Object::Directory(d) => d.dir_metadata()?,
         })
     }
@@ -302,11 +303,9 @@ impl HostDescriptor for State {
         let a = timestamp(access)?;
         let m = timestamp(modification)?;
         match &d.object {
-            Object::File(f) => SetTimes::set_times(
-                &f.try_clone()?.into_std(),
-                standard_timestamp(a),
-                standard_timestamp(m),
-            )?,
+            Object::File(f) => {
+                SetTimes::set_times(f.as_ref(), standard_timestamp(a), standard_timestamp(m))?
+            }
             Object::Directory(d) => DirExt::set_times(d.as_ref(), ".", a, m)?,
         }
         Ok(())
@@ -451,7 +450,7 @@ impl HostDescriptor for State {
         let object = if directory {
             Object::Directory(Arc::new(Dir::from_std_file(file.into_std())))
         } else {
-            Object::File(Arc::new(file))
+            Object::File(Arc::new(file.into_std()))
         };
         Ok(self.table.push(Descriptor {
             object,

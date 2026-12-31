@@ -68,7 +68,7 @@ pub(crate) fn to_primitive_levels_unwind_to(sp: usize) {
     });
 }
 
-#[cfg(any(test, target_os = "wasi"))]
+#[cfg(any(target_os = "wasi", all(test, not(windows))))]
 pub(crate) fn to_primitive_levels_restore_depth(depth: usize) {
     TO_PRIMITIVE_LEVELS.with(|levels| levels.borrow_mut().restore_depth(depth));
 }

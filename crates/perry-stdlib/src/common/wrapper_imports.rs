@@ -27,9 +27,11 @@ macro_rules! wrapper_symbols {
 macro_rules! wrapper_symbols {
     ($(fn $name:ident($($arg:ident: $ty:ty),* $(,)?) $(-> $ret:ty)?;)*) => {
         $(
+            /// # Safety
+            /// None to uphold: it only aborts.
             #[unsafe(no_mangle)]
             #[linkage = "weak"]
-            pub extern "C" fn $name($($arg: $ty),*) $(-> $ret)? {
+            pub unsafe extern "C" fn $name($($arg: $ty),*) $(-> $ret)? {
                 let _ = ($($arg,)*);
                 wrapper_not_linked(stringify!($name))
             }

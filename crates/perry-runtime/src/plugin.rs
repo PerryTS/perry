@@ -94,11 +94,7 @@ unsafe fn lookup_symbol(handle: RawLibHandle, name: &str) -> Option<*mut libc::c
     // `Option<unsafe extern "system" fn() -> isize>` — None means "symbol
     // not found", which is what we want to forward up the call chain.
     let c_name = CString::new(name).ok()?;
-    let p = GetProcAddress(handle, c_name.as_ptr() as *const u8);
-    match p {
-        Some(f) => Some(f as *mut libc::c_void),
-        None => None,
-    }
+    GetProcAddress(handle, c_name.as_ptr() as *const u8).map(|f| f as *mut libc::c_void)
 }
 
 #[cfg(unix)]

@@ -1327,6 +1327,9 @@ pub extern "C" fn js_gc_init() {
     unsafe { js_gc_init_with_layouts(&crate::object::class_image::runtime_layout_image()) };
 }
 /// The image header must be bound before any runtime state / ShapeTable exists.
+///
+/// # Safety
+/// `image` is null (refused) or a layout image that lives as long as the process.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_gc_init_with_layouts(
     image: *const crate::codegen_abi::PerryLayoutImageV1,

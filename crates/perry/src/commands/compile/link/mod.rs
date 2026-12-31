@@ -80,10 +80,10 @@ mod winui_assets;
 use archive_cache::{PreparedArchiveInputs, prepare_well_known_archives};
 pub(super) use build_and_run::{LinkInvocation, build_and_run_link};
 pub(super) use elf_linker::debug_build_linker;
-use link_cache::prepare_link_cache_status;
 pub(super) use link_cache::{
     ByStamp, KeptLink, LinkCacheStatus, file_stamp, input_file_digest, is_archive, keep_link,
 };
+use link_cache::{LinkObjects, prepare_link_cache_status};
 pub(super) use link_inputs::{LinkInputState, LinkInputs};
 pub(super) use linux_dylib_libs::push_unix_dylib_output;
 pub(crate) use platform::LinkPlatform;
@@ -963,8 +963,10 @@ mod response_file_tests {
         let path = "C:\\ñ\\a.o";
         let bytes = response_file_bytes(path.into(), true);
         let units: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
+            .as_chunks()
+            .0
+            .iter()
+            .map(|&unit| u16::from_le_bytes(unit))
             .collect();
         assert_eq!(units[0], 0xFEFF);
         assert_eq!(String::from_utf16(&units[1..]).unwrap(), path);

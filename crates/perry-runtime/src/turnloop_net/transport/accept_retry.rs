@@ -115,6 +115,7 @@ enum Next {
     Now,
     Later,
     /// Nothing more can arrive.
+    #[cfg(unix)]
     Never,
 }
 
@@ -162,6 +163,7 @@ pub(super) unsafe fn accept_failed(
     match after_failure(entry.handle, entry.channel, error.code) {
         Next::Now => resume(c, link),
         Next::Later => wait(c, link, error),
+        #[cfg(unix)]
         Next::Never => report_error(c.route, link, &[], 0, error, true),
     }
 }
@@ -203,7 +205,7 @@ pub(in crate::turnloop_net) fn accept_failed_id(
     };
     match after_failure(handle, false, error.code) {
         Next::Now => resume_id(id, subsystem),
-        Next::Later | Next::Never => wait_id(id, subsystem, error),
+        _ => wait_id(id, subsystem, error),
     }
 }
 

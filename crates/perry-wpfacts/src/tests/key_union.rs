@@ -101,8 +101,10 @@ fn the_prefixes_of_a_key_are_one_shape_and_each_constant_a_name() {
     assert!(m.key_may_name_str(proto[0], "constructor"));
     // Negative controls: a key per entry, a union that lacks an entry.
     for (sabotage, len) in [(1, 258), (2, 3)] {
-        let mut m = Model::default();
-        m.key_union_sabotage = sabotage;
+        let mut m = Model {
+            key_union_sabotage: sabotage,
+            ..Model::default()
+        };
         let keys = keys_of(&mut m, &["get", "7"], &all);
         assert_eq!(keys.len(), len);
         let names = |p: &String| {

@@ -39,6 +39,7 @@ static RESIZE_PENDING: AtomicBool = AtomicBool::new(false);
 static CACHED_COLS: AtomicI32 = AtomicI32::new(0);
 static CACHED_ROWS: AtomicI32 = AtomicI32::new(0);
 /// Whether SIGWINCH has been installed yet (idempotent install).
+#[cfg(unix)]
 static SIGWINCH_INSTALLED: AtomicBool = AtomicBool::new(false);
 static TTY_PROTOTYPES_INITIALIZED: AtomicBool = AtomicBool::new(false);
 
@@ -1117,7 +1118,7 @@ fn write_all_fd(fd: i32, bytes: &[u8]) -> bool {
     #[cfg(not(unix))]
     {
         use std::io::Write;
-        let ok = if fd == 2 {
+        if fd == 2 {
             crate::agent_state::stdio::stderr()
                 .lock()
                 .write_all(bytes)
@@ -1127,8 +1128,7 @@ fn write_all_fd(fd: i32, bytes: &[u8]) -> bool {
                 .lock()
                 .write_all(bytes)
                 .is_ok()
-        };
-        ok
+        }
     }
 }
 

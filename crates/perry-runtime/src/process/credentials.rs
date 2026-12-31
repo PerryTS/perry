@@ -163,6 +163,7 @@ pub extern "C" fn js_process_getegid() -> f64 {
 /// forms (Node accepts `process.setuid("alice")` and resolves via NSS);
 /// passing a string here is a no-op — supporting the username form needs
 /// `getpwnam_r` plumbing that's out of scope for the surface-level fix.
+#[cfg(unix)]
 fn unix_id_arg(value: f64) -> Option<u32> {
     let v = value;
     if v.is_finite() {
