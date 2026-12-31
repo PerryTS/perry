@@ -369,7 +369,8 @@ fn direct_matches(
         } else {
             full.end()
         };
-        let text = copies.copy_value(full.start(), full.end(), budget)?;
+        let text = copies.copy(full.start(), full.end(), budget)?;
+        let text = crate::value::js_nanbox_string(text as i64);
         if found.is_none() {
             let text = scope.root_nanbox_f64(text);
             let mut list = List::new(scope)?;
