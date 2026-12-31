@@ -108,6 +108,27 @@ pub(super) unsafe fn key_usage_sequence(
     bits: u64,
     what: &str,
 ) -> Result<u32, (String, &'static str)> {
+    let mut usages = 0;
+    string_sequence(bits, what, |index, name| {
+        let bit = usage_bit(&name).ok_or_else(|| {
+            (
+                format!("{what}[{index}] '{name}' is not a valid enum value of type KeyUsage."),
+                "ERR_INVALID_ARG_VALUE",
+            )
+        })?;
+        usages |= bit;
+        Ok(())
+    })?;
+    Ok(usages)
+}
+
+/// WebIDL `sequence<DOMString>` of the value messages call `what`: `each` gets
+/// the index and the text of an element before the next one is requested.
+pub(super) unsafe fn string_sequence(
+    bits: u64,
+    what: &str,
+    mut each: impl FnMut(usize, String) -> Result<(), (String, &'static str)>,
+) -> Result<(), (String, &'static str)> {
     let value = f64::from_bits(bits);
     let iterator = if JSValue::from_bits(bits).is_pointer() {
         perry_runtime::symbol::iterator_of(value)
@@ -126,7 +147,6 @@ pub(super) unsafe fn key_usage_sequence(
     let next = scope.root_nanbox_f64(perry_runtime::array::js_iterator_next_method(
         iterator.get_nanbox_f64(),
     ));
-    let mut usages = 0;
     let mut index = 0;
     loop {
         let mut item = f64::from_bits(JSValue::undefined().bits());
@@ -144,19 +164,10 @@ pub(super) unsafe fn key_usage_sequence(
                 "ERR_INVALID_ARG_TYPE",
             ));
         }
-        let name = js_string(item.to_bits());
-        match usage_bit(&name) {
-            Some(bit) => usages |= bit,
-            None => {
-                return Err((
-                    format!("{what}[{index}] '{name}' is not a valid enum value of type KeyUsage."),
-                    "ERR_INVALID_ARG_VALUE",
-                ));
-            }
-        }
+        each(index, js_string(item.to_bits()))?;
         index += 1;
     }
-    Ok(usages)
+    Ok(())
 }
 
 /// The `keyUsages` argument of a `SubtleCrypto` method, its `nth` one.

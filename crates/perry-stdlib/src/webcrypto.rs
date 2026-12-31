@@ -12,6 +12,7 @@ mod digest;
 mod encapsulation;
 mod hmac;
 mod jwk;
+mod jwk_limits;
 mod kdf;
 mod key_der;
 mod key_object;

@@ -1,3 +1,4 @@
+use super::jwk_limits::{Limits, integer};
 use super::key_der::{from_der, has_bare_material, to_der, uncompressed};
 use super::*;
 
@@ -21,8 +22,12 @@ pub(crate) unsafe extern "C" fn js_webcrypto_import_key(
     extractable_bits: f64,
     usages_bits: f64,
 ) -> *mut Promise {
+    // Owned out here: a getter that throws in `import_key` runs no destructor
+    // there, and this holds the text of a private key.
+    let mut jwk = None;
     rejecting(|| {
         import_key(
+            &mut jwk,
             format_bits,
             key_bits,
             algo_bits,
@@ -33,6 +38,7 @@ pub(crate) unsafe extern "C" fn js_webcrypto_import_key(
 }
 
 unsafe fn import_key(
+    limits: &mut Option<Limits>,
     format_bits: f64,
     key_bits: f64,
     algo_bits: f64,
@@ -64,6 +70,14 @@ unsafe fn import_key(
     {
         return reject_with_dom_exception("NotSupportedError", "Unsupported key format");
     }
+    // Before the other arguments, whose getters could change it.
+    if format_lower == "jwk" {
+        match super::jwk_limits::read_import(&key_bits) {
+            Ok(read) => *limits = Some(read),
+            Err(rejection) => return rejection,
+        }
+    }
+    let limits = &*limits;
     let usages = match key_usages_argument(&usages_bits, "importKey", "5th") {
         Ok(usages) => usages,
         Err(rejection) => return rejection,
@@ -89,11 +103,17 @@ unsafe fn import_key(
         format_lower.as_str(),
         "raw" | "raw-public" | "spki" | "pkcs8" | "jwk"
     );
+    // The member that makes a JWK a private one.
+    let private_member = if akp_key_algo_from_name(&algo_upper).is_some() {
+        "priv"
+    } else {
+        "d"
+    };
+    let is_private_jwk = limits
+        .as_ref()
+        .is_some_and(|jwk| jwk.text(private_member).is_some());
     let bare_material_kind = || {
-        let private = format_lower == "pkcs8"
-            || format_lower == "jwk"
-                && object_field_string(key_bits.get_nanbox_u64(), b"d").is_some();
-        if private {
+        if format_lower == "pkcs8" || is_private_jwk {
             KeyKind::Private
         } else {
             KeyKind::Public
@@ -199,12 +219,7 @@ unsafe fn import_key(
                 let message = format!("Unable to import {name} using {format_lower} format");
                 return reject_with_dom_exception("NotSupportedError", &message);
             } else if format_lower == "jwk" {
-                let kind = if object_field_string(key_bits.get_nanbox_u64(), b"priv").is_some() {
-                    KeyKind::Private
-                } else {
-                    KeyKind::Public
-                };
-                (key_algo, HashAlgo::Sha256, kind)
+                (key_algo, HashAlgo::Sha256, bare_material_kind())
             } else {
                 return reject_with_dom_exception(
                     "NotSupportedError",
@@ -217,14 +232,7 @@ unsafe fn import_key(
             && (format_lower == "spki" || format_lower == "pkcs8" || format_lower == "jwk")
         {
             let hash = extract_algorithm_hash(algo_bits.get_nanbox_u64(), HashAlgo::Sha1);
-            let kind = if format_lower == "pkcs8"
-                || (format_lower != "spki"
-                    && object_field_string(key_bits.get_nanbox_u64(), b"d").is_some())
-            {
-                KeyKind::Private
-            } else {
-                KeyKind::Public
-            };
+            let kind = bare_material_kind();
             let key_algo = match algo_upper.as_str() {
                 "RSA-OAEP" => KeyAlgo::RsaOaep,
                 "RSASSA-PKCS1-V1_5" => KeyAlgo::RsassaPkcs1,
@@ -239,8 +247,10 @@ unsafe fn import_key(
             );
         };
 
-    // Of these private keys, the key data is checked before empty usages.
-    let empty_allowed = kind == KeyKind::Public || has_bare_material(key_algo);
+    // Of a JWK and of these private keys, the key data is checked before empty
+    // usages.
+    let empty_allowed =
+        kind == KeyKind::Public || format_lower == "jwk" || has_bare_material(key_algo);
     let empty_message = if kind == KeyKind::Secret {
         "Usages cannot be empty when importing a secret key."
     } else {
@@ -282,16 +292,16 @@ unsafe fn import_key(
         Ok(u) => u,
         Err((name, message)) => return reject_with_dom_exception(name, message),
     };
-    if format_lower == "jwk" && is_akp_key_algo(key_algo) {
-        if !jwk_key_ops_match(key_bits.get_nanbox_u64(), key_algo, kind, usages) {
-            return reject_with_dom_exception("DataError", "Key operations and usage mismatch");
-        }
-        let alg = object_field_string(key_bits.get_nanbox_u64(), b"alg");
-        if alg.is_some() && alg.as_deref() != akp_algorithm_name(key_algo) {
-            return reject_with_dom_exception(
-                "DataError",
-                "JWK \"alg\" Parameter and algorithm name mismatch",
-            );
+    if let Some(limits) = limits {
+        let request = super::jwk_limits::Request {
+            algo: key_algo,
+            hash,
+            kind,
+            extractable,
+            usages,
+        };
+        if let Err(message) = limits.check(request) {
+            return reject_with_dom_exception("DataError", message);
         }
     }
 
@@ -309,13 +319,10 @@ unsafe fn import_key(
         return super::encapsulation::reject_type_error_with_code(message, "ERR_INVALID_ARG_TYPE");
     }
 
-    let mut key_bytes = if format_lower == "jwk" {
-        match jwk_import_key_bytes(key_bits.get_nanbox_u64(), key_algo, kind) {
+    let mut key_bytes = if let Some(jwk) = limits {
+        match jwk_import_key_bytes(jwk, key_algo, kind) {
             Some(bytes) => bytes,
-            None if matches!(key_algo, KeyAlgo::Kmac128 | KeyAlgo::Kmac256) => {
-                return reject_with_dom_exception("DataError", "Invalid keyData");
-            }
-            None => Vec::new(),
+            None => return reject_with_dom_exception("DataError", "Invalid keyData"),
         }
     } else if is_akp_key_algo(key_algo) && format_lower == "raw-public" {
         // The encoded public key; stored as SPKI like every ML-KEM / ML-DSA key.
@@ -334,6 +341,12 @@ unsafe fn import_key(
     } else {
         bytes_from_jsvalue(key_bits.get_nanbox_u64())
     };
+    if let Some(limits) = limits
+        && let Err(message) = limits.check_secret(key_algo, key_bytes.len())
+    {
+        zeroize::Zeroize::zeroize(&mut key_bytes);
+        return reject_with_dom_exception("DataError", message);
+    }
     if is_akp_key_algo(key_algo) && key_bytes.is_empty() {
         return reject_with_dom_exception("DataError", "Invalid keyData");
     }
@@ -450,7 +463,7 @@ unsafe fn import_key(
             return reject_with_dom_exception("DataError", message);
         }
     }
-    if kind == KeyKind::Private && usages == 0 && has_bare_material(key_algo) {
+    if usages == 0 && kind != KeyKind::Public {
         zeroize::Zeroize::zeroize(&mut key_bytes);
         return reject_with_dom_exception("SyntaxError", empty_message);
     }
@@ -695,11 +708,6 @@ unsafe fn export_key(format_bits: f64, key_bits: f64) -> *mut Promise {
     resolve_with_bytes(&key_bytes)
 }
 
-pub(super) unsafe fn jwk_uint_field(obj_bits: u64, name: &[u8]) -> Option<RsaBigUint> {
-    let value = object_field_string(obj_bits, name)?;
-    b64u_decode_uint(&value)
-}
-
 pub(super) fn rsa_jwk_alg(algo: KeyAlgo, hash: HashAlgo) -> &'static str {
     match (algo, hash) {
         (KeyAlgo::RsaOaep, HashAlgo::Sha1) => "RSA-OAEP",
@@ -727,83 +735,34 @@ pub(super) fn aes_ocb_jwk_alg(key_len: usize) -> Option<&'static str> {
     }
 }
 
-pub(super) unsafe fn jwk_ec_bytes(
-    obj_bits: u64,
-    key_algo: KeyAlgo,
-    kind: KeyKind,
-) -> Option<Vec<u8>> {
-    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
-    let obj_bits = arguments.root_nanbox_u64(obj_bits);
+fn jwk_ec_bytes(jwk: &Limits, key_algo: KeyAlgo, kind: KeyKind) -> Option<Vec<u8>> {
     let curve = ec_curve_for_key_algo(key_algo)?;
-    let kty = object_field_string(obj_bits.get_nanbox_u64(), b"kty")?;
-    let crv = object_field_string(obj_bits.get_nanbox_u64(), b"crv")?;
-    if kty != "EC" || crv != ec_curve_name(curve) {
-        return None;
-    }
     let coord_len = ec_curve_private_len(curve);
-    if kind == KeyKind::Private {
-        let d = object_field_string(obj_bits.get_nanbox_u64(), b"d")?;
-        let bytes = perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(d.as_bytes())
-            .ok()?;
-        return if bytes.len() == coord_len {
-            Some(bytes)
-        } else {
-            None
-        };
-    }
-    let x = object_field_string(obj_bits.get_nanbox_u64(), b"x")?;
-    let y = object_field_string(obj_bits.get_nanbox_u64(), b"y")?;
-    let x_bytes = perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(x.as_bytes())
-        .ok()?;
-    let y_bytes = perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(y.as_bytes())
-        .ok()?;
-    if x_bytes.len() != coord_len || y_bytes.len() != coord_len {
-        return None;
-    }
     let mut sec1 = Vec::with_capacity(ec_curve_public_len(curve));
     sec1.push(0x04);
-    sec1.extend_from_slice(&x_bytes);
-    sec1.extend_from_slice(&y_bytes);
-    Some(sec1)
+    sec1.extend(integer(jwk.text("x")?, coord_len)?);
+    sec1.extend(integer(jwk.text("y")?, coord_len)?);
+    if kind == KeyKind::Public {
+        return Some(sec1);
+    }
+    let mut private = zeroize::Zeroizing::new(integer(jwk.text("d")?, coord_len)?);
+    let public = super::public_key::public_key_material(key_algo, &private)?;
+    (public == sec1).then(|| std::mem::take(&mut *private))
 }
 
-pub(super) unsafe fn jwk_okp_bytes(
-    obj_bits: u64,
-    key_algo: KeyAlgo,
-    kind: KeyKind,
-) -> Option<Vec<u8>> {
-    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
-    let obj_bits = arguments.root_nanbox_u64(obj_bits);
-    let kty = object_field_string(obj_bits.get_nanbox_u64(), b"kty")?;
-    let crv = object_field_string(obj_bits.get_nanbox_u64(), b"crv")?;
-    let expected_crv = match key_algo {
-        KeyAlgo::Ed25519 => "Ed25519",
-        KeyAlgo::Ed448 => "Ed448",
-        KeyAlgo::X25519 => "X25519",
-        KeyAlgo::X448 => "X448",
-        _ => return None,
-    };
-    if kty != "OKP" || crv != expected_crv {
-        return None;
+fn jwk_okp_bytes(jwk: &Limits, key_algo: KeyAlgo, kind: KeyKind) -> Option<Vec<u8>> {
+    let public = jwk.bytes("x")?;
+    if kind == KeyKind::Public {
+        let expected_len = match key_algo {
+            KeyAlgo::X448 => 56,
+            KeyAlgo::Ed448 => 57,
+            _ => 32,
+        };
+        return (public.len() == expected_len).then_some(public);
     }
-    let field = if kind == KeyKind::Private { b"d" } else { b"x" };
-    let value = object_field_string(obj_bits.get_nanbox_u64(), field)?;
-    let bytes = perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(value.as_bytes())
-        .ok()?;
-    let expected_len = match key_algo {
-        KeyAlgo::X448 => 56,
-        KeyAlgo::Ed448 => 57,
-        _ => 32,
-    };
-    if bytes.len() == expected_len {
-        Some(bytes)
-    } else {
-        None
-    }
+    let mut private = zeroize::Zeroizing::new(jwk.bytes("d")?);
+    let derived = super::public_key::public_key_material(key_algo, &private)?;
+    (derived == public).then(|| std::mem::take(&mut *private))
 }
 
 unsafe fn key_ops_array(usages: u32) -> JSValue {
@@ -823,135 +782,42 @@ unsafe fn key_ops_array(usages: u32) -> JSValue {
     JSValue::array_ptr(crate::crypto::util::string_array(&names))
 }
 
-pub(super) unsafe fn jwk_key_ops_match(
-    obj_bits: u64,
-    key_algo: KeyAlgo,
-    kind: KeyKind,
-    requested_usages: u32,
-) -> bool {
-    // `key_ops` is optional; only a present one constrains the usages.
-    let Some(bits) = object_field_bits(obj_bits, b"key_ops") else {
-        return true;
-    };
-    let Some(key_ops) = key_usages_from_jsvalue(bits) else {
-        return false;
-    };
-    key_ops & !supported_usages(key_algo, kind) == 0 && requested_usages & !key_ops == 0
-}
-
-pub(super) unsafe fn jwk_akp_bytes(
-    obj_bits: u64,
-    key_algo: KeyAlgo,
-    kind: KeyKind,
-) -> Option<Vec<u8>> {
-    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
-    let obj_bits = arguments.root_nanbox_u64(obj_bits);
-    let kty = object_field_string(obj_bits.get_nanbox_u64(), b"kty")?;
-    if kty != "AKP" {
-        return None;
-    }
-    let alg = object_field_string(obj_bits.get_nanbox_u64(), b"alg")?;
-    if alg != akp_algorithm_name(key_algo)? {
-        return None;
-    }
-    let public_value = object_field_string(obj_bits.get_nanbox_u64(), b"pub")?;
-    let public_bytes = perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(public_value.as_bytes())
-        .ok()?;
+fn jwk_akp_bytes(jwk: &Limits, key_algo: KeyAlgo, kind: KeyKind) -> Option<Vec<u8>> {
+    let public_bytes = jwk.bytes("pub")?;
     if kind == KeyKind::Public {
         return akp_public_der_from_bytes(key_algo, &public_bytes);
     }
-
-    let private_value = object_field_string(obj_bits.get_nanbox_u64(), b"priv")?;
-    let seed_bytes = perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(private_value.as_bytes())
-        .ok()?;
+    let seed_bytes = zeroize::Zeroizing::new(jwk.bytes("priv")?);
     let (private_der, public_der) = akp_der_pair_from_seed(key_algo, &seed_bytes)?;
+    let mut private_der = zeroize::Zeroizing::new(private_der);
     let derived_public = akp_public_bytes_from_der(key_algo, &public_der)?;
-    if derived_public == public_bytes {
-        Some(private_der)
-    } else {
-        None
-    }
+    (derived_public == public_bytes).then(|| std::mem::take(&mut *private_der))
 }
 
-pub(super) unsafe fn jwk_import_key_bytes(
-    obj_bits: u64,
-    key_algo: KeyAlgo,
-    kind: KeyKind,
-) -> Option<Vec<u8>> {
-    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
-    let obj_bits = arguments.root_nanbox_u64(obj_bits);
-    let kty = object_field_string(obj_bits.get_nanbox_u64(), b"kty")?;
+/// The key of a checked JWK, in the encoding a CryptoKey of `key_algo` stores.
+fn jwk_import_key_bytes(jwk: &Limits, key_algo: KeyAlgo, kind: KeyKind) -> Option<Vec<u8>> {
     if is_ec_key_algo(key_algo) {
-        return jwk_ec_bytes(obj_bits.get_nanbox_u64(), key_algo, kind);
+        return jwk_ec_bytes(jwk, key_algo, kind);
     }
     if matches!(
         key_algo,
         KeyAlgo::Ed25519 | KeyAlgo::Ed448 | KeyAlgo::X25519 | KeyAlgo::X448
     ) {
-        return jwk_okp_bytes(obj_bits.get_nanbox_u64(), key_algo, kind);
+        return jwk_okp_bytes(jwk, key_algo, kind);
     }
     if is_akp_key_algo(key_algo) {
-        return jwk_akp_bytes(obj_bits.get_nanbox_u64(), key_algo, kind);
+        return jwk_akp_bytes(jwk, key_algo, kind);
     }
-    if matches!(
-        key_algo,
-        KeyAlgo::Hmac
-            | KeyAlgo::Kmac128
-            | KeyAlgo::Kmac256
-            | KeyAlgo::AesGcm
-            | KeyAlgo::AesKw
-            | KeyAlgo::AesCbc
-            | KeyAlgo::AesCtr
-            | KeyAlgo::ChaCha20Poly1305
-            | KeyAlgo::AesOcb
-    ) {
-        if kty != "oct" {
-            return None;
-        }
-        if let Some(alg) = object_field_string(obj_bits.get_nanbox_u64(), b"alg") {
-            let expected_alg = match key_algo {
-                KeyAlgo::Kmac128 => Some("K128"),
-                KeyAlgo::Kmac256 => Some("K256"),
-                _ => None,
-            };
-            if let Some(expected) = expected_alg
-                && alg != expected
-            {
-                return None;
-            }
-        }
-        let k = object_field_string(obj_bits.get_nanbox_u64(), b"k")?;
-        let decoded =
-            perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(k.as_bytes());
-        let bytes = if matches!(key_algo, KeyAlgo::Kmac128 | KeyAlgo::Kmac256) {
-            decoded.unwrap_or_default()
-        } else {
-            decoded.ok()?
-        };
-        if key_algo == KeyAlgo::AesOcb
-            && let Some(alg) = object_field_string(obj_bits.get_nanbox_u64(), b"alg")
-            && let Some(expected) = aes_ocb_jwk_alg(bytes.len())
-            && alg != expected
-        {
-            return None;
-        }
-        return Some(bytes);
+    if kind == KeyKind::Secret {
+        return jwk.bytes("k");
     }
-    if !matches!(
-        key_algo,
-        KeyAlgo::RsaOaep | KeyAlgo::RsassaPkcs1 | KeyAlgo::RsaPss
-    ) || kty != "RSA"
-    {
-        return None;
-    }
-    let n = jwk_uint_field(obj_bits.get_nanbox_u64(), b"n")?;
-    let e = jwk_uint_field(obj_bits.get_nanbox_u64(), b"e")?;
+    let number = |name| {
+        let bytes = zeroize::Zeroizing::new(jwk.bytes(name)?);
+        Some(RsaBigUint::from_bytes_be(&bytes))
+    };
+    let (n, e) = (number("n")?, number("e")?);
     if kind == KeyKind::Private {
-        let d = jwk_uint_field(obj_bits.get_nanbox_u64(), b"d")?;
-        let p = jwk_uint_field(obj_bits.get_nanbox_u64(), b"p")?;
-        let q = jwk_uint_field(obj_bits.get_nanbox_u64(), b"q")?;
+        let (d, p, q) = (number("d")?, number("p")?, number("q")?);
         let private_key = rsa_private_key_from_components(&n, &e, &d, &[&p, &q])?;
         let der = private_key.to_pkcs8_der().ok()?;
         Some(der.as_bytes().to_vec())
