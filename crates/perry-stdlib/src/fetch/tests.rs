@@ -302,9 +302,12 @@ fn fetch_root_scanner_rewrites_relocated_slots_in_place() {
     };
     let signal_before = js_request_get_signal(request);
 
-    gc::scan_fetch_roots_with(&mut Relocate {
-        targets: vec![form_before.to_bits(), signal_before.to_bits()],
-    });
+    gc::scan_fetch_roots_with(
+        &mut Relocate {
+            targets: vec![form_before.to_bits(), signal_before.to_bits()],
+        },
+        false,
+    );
 
     // The cache HIT path must hand back the relocated value, not the planted one.
     assert_eq!(

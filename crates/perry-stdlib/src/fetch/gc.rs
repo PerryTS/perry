@@ -139,7 +139,7 @@ extern "C" fn scan_fetch_roots_ffi(
         lifecycle::visit_young_handles(&mut visitor);
         return;
     }
-    scan_fetch_roots_with(&mut visitor);
+    scan_fetch_roots_with(&mut visitor, perry_runtime::gc::perry_ffi_gc_cycle_starts());
 }
 
 #[cfg(test)]
@@ -147,7 +147,7 @@ pub(super) fn scan_fetch_roots(mark: &mut dyn FnMut(f64)) {
     let mut visitor = perry_runtime::gc::RuntimeRootVisitor::for_copy(mark);
     visit_pending_fetch_body_iterable(&mut visitor);
     abort_bridge::visit_pending(&mut visitor);
-    scan_fetch_roots_with(&mut visitor);
+    scan_fetch_roots_with(&mut visitor, false);
 }
 
 /// The slots visited while it lives are the edges of record `id`.
@@ -155,8 +155,10 @@ fn record_edges(id: usize) -> perry_runtime::gc::HandleRecordEdges {
     perry_runtime::gc::HandleRecordEdges::of(id, || lifecycle::next_trace_judges(id))
 }
 
-/// Visit every heap-value slot the Fetch registries own.
-pub(super) fn scan_fetch_roots_with<V: FetchRootVisitor>(visitor: &mut V) {
+/// Visit every heap-value slot the Fetch registries own. The start of a marking
+/// cycle asks for the ids a record names too (`names_ids`): the record can hand
+/// one out and drop it before the end, when nothing would tell the marker.
+pub(super) fn scan_fetch_roots_with<V: FetchRootVisitor>(visitor: &mut V, names_ids: bool) {
     // Each mutator visits only the records it owns (`lifecycle::owns`).
     if let Ok(mut responses) = FETCH_RESPONSES.lock() {
         for (id, record) in responses.iter_mut() {
@@ -195,6 +197,11 @@ pub(super) fn scan_fetch_roots_with<V: FetchRootVisitor>(visitor: &mut V) {
             }
             for bits in record.method_values.values_mut() {
                 visitor.visit_nanbox_u64_slot(bits);
+            }
+            if names_ids {
+                for mut file in record.file_handles() {
+                    visitor.visit_nanbox_f64_slot(&mut file);
+                }
             }
         }
     }
