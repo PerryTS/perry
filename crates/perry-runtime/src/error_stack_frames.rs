@@ -976,10 +976,7 @@ pub(crate) fn render_frames(blob: &[u8], limit: usize) -> Option<String> {
                     out.push('\n');
                 }
                 out.push_str("    at ");
-                out.push_str(&crate::install_root::resolve_frame_label(
-                    name,
-                    entry as *const u8,
-                ));
+                out.push_str(&crate::install_root::resolve(name, entry as *const u8));
                 if !name.starts_with("Object.<anonymous> (") && !name.starts_with("file://") {
                     out.push_str(" (<anonymous>)");
                 }
@@ -1022,10 +1019,7 @@ pub(crate) fn render_frames(blob: &[u8], limit: usize) -> Option<String> {
             out.push_str("    at ");
             // A module label of an `@entry` program names its file below the
             // install root.
-            out.push_str(&crate::install_root::resolve_frame_label(
-                name,
-                lookup_ip as *const u8,
-            ));
+            out.push_str(&crate::install_root::resolve(name, lookup_ip as *const u8));
             if lookup_ip.saturating_sub(start) > MAX_FUNCTION_SPAN / 2 {
                 // The registry has starts, not exact extents. Preserve the JS
                 // name inside the accepted span, but expose the raw address in

@@ -137,8 +137,10 @@ fn fold_string_initializers(module: &mut Module) {
         if written.contains(id) {
             continue;
         }
-        if let Expr::String(text) = init {
-            known.insert(*id, text.clone());
+        if let Expr::String(_) = init {
+            if let Some(text) = known_string(init, &known) {
+                known.insert(*id, text);
+            }
             continue;
         }
         if !is_string_concat(init) {
@@ -168,6 +170,8 @@ fn is_string_concat(expr: &Expr) -> bool {
 /// literals and `known` bindings.
 fn known_string(expr: &Expr, known: &HashMap<LocalId, String>) -> Option<String> {
     match expr {
+        // A path below the run-time install root is known only then.
+        Expr::String(text) if perry_hir::source_remap::is_install_relative(text) => None,
         Expr::String(text) => Some(text.clone()),
         Expr::LocalGet(id) => known.get(id).cloned(),
         // A TDZ-checked read of a binding declared earlier: the check passes.
@@ -741,6 +745,20 @@ mod string_initializer_tests {
         fold_string_initializers(&mut m);
         assert!(matches!(init_of(&m, 1), Expr::String(s) if s == "~effect/Effect/args"));
         assert!(matches!(init_of(&m, 2), Expr::String(s) if s == "~effect/Effect/args/x"));
+    }
+
+    #[test]
+    fn a_path_below_the_run_time_root_is_not_joined() {
+        let mut m = Module::new("tpl");
+        let folder = perry_hir::source_remap::INSTALL_ROOT_MARK;
+        m.init = vec![
+            let_const(1, false, Expr::String(folder.into())),
+            let_const(2, false, template(1, " (see https://example.com/a)")),
+            let_const(3, false, template(2, "/x")),
+        ];
+        fold_string_initializers(&mut m);
+        assert!(!matches!(init_of(&m, 1), Expr::String(_)));
+        assert!(!matches!(init_of(&m, 2), Expr::String(_)));
     }
 
     #[test]
