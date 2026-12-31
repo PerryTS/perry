@@ -833,7 +833,7 @@ pub(crate) unsafe extern "C" fn napi_coerce_to_number(
         crate::builtins::js_number_coerce(f64::from_bits(bits))
     }) {
         Ok(value) => write_handle(env, value.to_bits(), result),
-        Err(status) => status,
+        Err(_) => set_status(env, NapiStatus::NumberExpected, "the conversion threw"),
     }
 }
 
@@ -851,7 +851,7 @@ pub(crate) unsafe extern "C" fn napi_coerce_to_string(
         f64::from_bits(string_bits(ptr))
     }) {
         Ok(value) => write_handle(env, value.to_bits(), result),
-        Err(status) => status,
+        Err(_) => set_status(env, NapiStatus::StringExpected, "the conversion threw"),
     }
 }
 

@@ -872,6 +872,30 @@ fn a_callback_returns_the_object_it_built_in_its_own_closed_scope() {
     assert_eq!(read_int32(env, master), 31);
 }
 
+/// A conversion that throws leaves the exception pending and gives the status
+/// of the type it wanted.
+#[test]
+fn a_conversion_that_throws_reports_the_wanted_type() {
+    let env = test_env();
+    let mut symbol = std::ptr::null_mut();
+    let mut result = std::ptr::null_mut();
+    assert_eq!(
+        unsafe { napi_create_symbol(env, std::ptr::null_mut(), &mut symbol) },
+        NapiStatus::Ok
+    );
+    for (convert, expected) in [
+        (
+            napi_coerce_to_string as unsafe extern "C" fn(_, _, _) -> _,
+            NapiStatus::StringExpected,
+        ),
+        (napi_coerce_to_number, NapiStatus::NumberExpected),
+    ] {
+        assert_eq!(unsafe { convert(env, symbol, &mut result) }, expected);
+        assert!(pending_exception(env).is_some());
+        with_env_mut(env, |env| env.pending_exception_bits = None);
+    }
+}
+
 #[test]
 fn a_returned_handle_whose_slot_was_reused_throws() {
     let env = test_env();

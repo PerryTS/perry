@@ -2,6 +2,8 @@ A3 3 true true false 41 3
 true My My: m
 bare true true
 method true
+through the receiver
+console object
 null true true
 apply true true
 callback true true

@@ -21,6 +21,8 @@ const attempt = (label, run) => {
 const { receiver, resolved, rejected } = addon
 console.log('bare', receiver() === globalThis, (0, addon.receiver)() === globalThis)
 console.log('method', addon.receiver() === addon)
+receiver().process.stdout.write('through the receiver\n')
+receiver().console.log('console', typeof receiver().process.stdout)
 console.log('null', receiver.call(null) === globalThis, receiver.call(undefined) === globalThis)
 console.log('apply', receiver.apply(undefined, []) === globalThis, Reflect.apply(receiver, null, []) === globalThis)
 console.log('callback', [0].map(receiver)[0] === globalThis, receiver.bind(null)() === globalThis)
