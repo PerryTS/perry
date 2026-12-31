@@ -144,7 +144,10 @@ pub const S2_FORGETSILENT: u32 = 16384;
 pub const S2_LEAFARRAYS: u32 = 1 << 15;
 /// The plain word loop does not follow the row an object-meta cell names.
 pub const S2_METAROWS: u32 = 1 << 16;
-pub const WORDS2: [(&str, u32); 17] = [
+/// `emptywalk`: the carrier notes are taken from tables without an entry too (R-NOTE-GATE).
+pub const S2_EMPTYWALK: u32 = 1 << 17;
+pub const WORDS2: [(&str, u32); 18] = [
+    ("emptywalk", S2_EMPTYWALK),
     ("runslices", S2_RUNSLICES),
     ("hookslast", S2_HOOKSLAST),
     ("bandofall", S2_BANDOFALL),

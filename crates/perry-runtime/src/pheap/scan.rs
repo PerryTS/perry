@@ -297,7 +297,8 @@ pub const ENVWORDS: u16 = 8192;
 pub const LIVE_HANDLES: u16 = 4096;
 
 /// Every `PHEAP_SABOTAGE` word. The scan, the cycle and the heap each decode their own words from it.
-pub const SABOTAGE_WORDS: [&str; 82] = [
+pub const SABOTAGE_WORDS: [&str; 83] = [
+    "emptywalk",
     "envwords",
     "askgives",
     "pairgives",
