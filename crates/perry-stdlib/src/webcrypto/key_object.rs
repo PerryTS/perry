@@ -67,9 +67,12 @@ pub(crate) unsafe fn key_object_jwk(text: &str, kind: KeyObjectKind, asym_type: 
             let secret = parse_x25519_private_surrogate(text);
             okp_jwk_object("X25519", &public, secret.as_ref())
         }),
-        _ => throw_type_error(
-            "KeyObject.export({ format: \"jwk\" }) is not supported for this key type",
-        ),
+        _ => match pq_raw_from_pem(text) {
+            Some((alg, public, seed)) => akp_jwk_object(alg, &public, seed.as_ref()),
+            None => throw_type_error(
+                "KeyObject.export({ format: \"jwk\" }) is not supported for this key type",
+            ),
+        },
     };
     match object {
         Some(obj) => f64::from_bits(JSValue::pointer(obj as *const u8).bits()),
@@ -91,6 +94,22 @@ unsafe fn okp_jwk_object(
     let mut fields: Vec<(&[u8], &str)> = vec![(b"kty", "OKP"), (b"crv", crv), (b"x", &x)];
     if let Some(d) = &d {
         fields.push((b"d", d));
+    }
+    string_fields_object(&fields)
+}
+
+/// node's AKP JWK member order: `kty`, `alg`, `pub`, then `priv` for a private
+/// key.
+unsafe fn akp_jwk_object(
+    alg: &str,
+    public: &[u8],
+    seed: Option<&Zeroizing<Vec<u8>>>,
+) -> Option<*mut perry_runtime::ObjectHeader> {
+    let public = b64u(public);
+    let seed = seed.map(|seed| Zeroizing::new(b64u(seed)));
+    let mut fields: Vec<(&[u8], &str)> = vec![(b"kty", "AKP"), (b"alg", alg), (b"pub", &public)];
+    if let Some(seed) = &seed {
+        fields.push((b"priv", seed));
     }
     string_fields_object(&fields)
 }

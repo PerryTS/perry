@@ -45,7 +45,7 @@ Install `ethers` from npm:
 | Ciphers | AES in CBC, CCM, CFB, CTR, ECB, GCM, OFB and key-wrap mode, `chacha20-poly1305` and `des-ede3-cbc` work; `getCiphers()` lists the names. AES in CTS, GCM-SIV, OCB, SIV, XTS and padded or inverse key-wrap mode, the other DES modes, `chacha20`, ARIA, Camellia and SM4 do not. |
 | Curves | `P-256`, `P-384`, `P-521`, `secp256k1`, Ed25519 and X25519 work. Ed448 and X448 do not. |
 | Other keys | DSA, DH, Ed448, X448 and SLH-DSA keys, RSA keys with more than two primes, and EC keys on other curves can be read and written as `pkcs8`, but every other use throws. |
-| Old encrypted keys | PEM files with `Proc-Type` and `DEK-Info` lines are not read. Convert them to PKCS#8. |
+| Encrypted keys | A private key can be encrypted with AES-128, AES-192 or AES-256 in CBC mode, or with `des-ede3-cbc`. Another cipher throws `ERR_CRYPTO_UNKNOWN_CIPHER`. |
 | `paramEncoding: "explicit"` | Accepted, but the key still names its curve. |
 | Ed25519 JWK | A public key that is no point of the curve is refused when you import it; Node.js refuses it when you use it. |
 | `crypto.argon2` | `associatedData` may have 32 bytes at most. |

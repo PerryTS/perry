@@ -5858,6 +5858,7 @@ dependencies = [
  "aes-gcm",
  "cbc 0.2.1",
  "der",
+ "des 0.9.0",
  "getrandom 0.4.4",
  "pbkdf2",
  "rand_core 0.10.1",

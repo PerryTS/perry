@@ -1,6 +1,7 @@
 //! Node's `{ format, type, cipher, passphrase }` options: the encoding of a
 //! generated or exported key, and the DER of an imported one.
 use super::ec_sign::{is_ec_asym_type, parse_ec_public_key_pem, parse_ec_signing_key_pem};
+use super::pem_encryption::{EMPTY_PASSPHRASE, KeyEncryption};
 use super::*;
 use pkcs8::der::pem;
 
@@ -17,7 +18,7 @@ pub(crate) struct KeyEncoding {
     format: KeyFormat,
     /// `spki`, `pkcs8`, `pkcs1` or `sec1`; empty for a JWK that names none.
     kind: &'static str,
-    passphrase: Option<Zeroizing<Vec<u8>>>,
+    encryption: Option<KeyEncryption>,
 }
 
 fn throw_incompatible(encoding: &str, reason: &str) -> ! {
@@ -69,11 +70,11 @@ pub(crate) unsafe fn parse_key_encoding(
     if kind == "sec1" && key_type != "ec" {
         throw_incompatible(kind, "can only be used for EC keys");
     }
-    let passphrase = match key_kind {
+    let encryption = match key_kind {
         KeyKind::Public => None,
         KeyKind::Private => {
             let der_only = format == KeyFormat::Der && matches!(kind, "pkcs1" | "sec1");
-            encryption_passphrase(options.get_nanbox_f64().to_bits(), name, || {
+            key_encryption(options.get_nanbox_f64().to_bits(), name, || {
                 if der_only {
                     throw_incompatible(kind, "does not support encryption");
                 }
@@ -83,7 +84,7 @@ pub(crate) unsafe fn parse_key_encoding(
     KeyEncoding {
         format,
         kind,
-        passphrase: passphrase.map(Zeroizing::new),
+        encryption,
     }
 }
 
@@ -109,7 +110,7 @@ pub(super) unsafe fn keygen_encoding(
     }
     let encoding = parse_key_encoding(value, &name, key_kind, key_type);
     // Node returns such a JWK in the clear; this refuses the request.
-    if encoding.format == KeyFormat::Jwk && encoding.passphrase.is_some() {
+    if encoding.format == KeyFormat::Jwk && encoding.encryption.is_some() {
         throw_jwk_encryption();
     }
     Some(encoding)
@@ -128,23 +129,26 @@ impl KeyEncoding {
         if self.format == KeyFormat::Jwk {
             return crate::webcrypto::key_object_jwk(text, key_kind, asym_type);
         }
-        // shortcut: an encrypted `pkcs1` / `sec1` PEM is written as encrypted
-        // PKCS#8, not as OpenSSL's `DEK-Info` PEM; needs that KDF to change.
-        let kind = match &self.passphrase {
-            Some(_) => "pkcs8",
-            None => self.kind,
-        };
+        let kind = self.kind;
         if asym_type == ASYM_UNSUPPORTED
             && kind != "pkcs8"
             && (kind != "spki" || unsupported_public_key(text).is_none())
         {
             throw_key_refusal(UNSUPPORTED_KEY_TYPE);
         }
+        let encryption = self.encryption.as_ref();
+        if kind == "sec1" && encryption.is_some_and(KeyEncryption::has_empty_passphrase) {
+            throw_key_refusal(EMPTY_PASSPHRASE);
+        }
         let pem = key_pem(text, key_kind, asym_type, kind)
             .map(Zeroizing::new)
-            .and_then(|pem| match &self.passphrase {
-                Some(passphrase) => encrypt_private_pem(&pem, passphrase).map(Zeroizing::new),
-                None => Some(pem),
+            .and_then(|pem| {
+                match encryption {
+                    Some(encryption) if kind == "pkcs8" => encryption.encrypt_pkcs8(&pem),
+                    Some(encryption) => encryption.encrypt_traditional(&pem),
+                    None => return Some(pem),
+                }
+                .map(Zeroizing::new)
             });
         let Some(pem) = pem else {
             perry_runtime::fs::validate::throw_error_with_code(
