@@ -80,6 +80,32 @@ pub(crate) struct InterpFn {
     /// Whether assignments in this function use strict PutValue semantics.
     pub strict: bool,
     pub node_functions: RefCell<HashMap<usize, Rc<InterpFn>>>,
+    /// What a call has to set up before the first statement runs.
+    pub prologue: Prologue,
+}
+
+/// The part of a call's set-up that the text decides (prepass).
+pub(crate) struct Prologue {
+    /// The text may read `arguments`: by name, or through a direct `eval`.
+    /// Nested functions count, so an arrow finds the object of its owner.
+    /// Not so when a plain parameter has that name and hides the object.
+    pub reads_arguments: bool,
+    /// The text may hold a direct `eval`.
+    pub may_eval: bool,
+    /// When every parameter is a plain name: the names a call binds, each
+    /// once, with the parameter that gives its value (`None`: `undefined`).
+    /// `None` when a parameter runs code (a pattern or a default).
+    pub names: Option<Vec<(String, Option<usize>)>>,
+}
+
+impl Default for Prologue {
+    fn default() -> Self {
+        Prologue {
+            reads_arguments: true,
+            may_eval: true,
+            names: None,
+        }
+    }
 }
 
 pub(crate) enum InterpBody {
@@ -542,6 +568,7 @@ fn eval_script_in_entered(
         strings_allowed,
         wasm_allowed,
         owner_fn: script_id,
+        may_eval: true,
     };
     let _ = interp::exec_script_stmts(&ctx, statements, env_idx);
     let result = root_get(ret_idx);
@@ -662,6 +689,7 @@ fn eval_direct_in_entered(
         strings_allowed,
         wasm_allowed,
         owner_fn: script_id,
+        may_eval: true,
     };
     let _ = interp::exec_direct_eval_stmts(&ctx, statements, lexical_env_idx, variable_env_idx);
     let result = root_get(ret_idx);
@@ -684,6 +712,7 @@ fn register_script(statements: Vec<ast::Stmt>) -> (f64, function_owner::Function
         hoisted_vars: Vec::new(),
         strict,
         node_functions: RefCell::new(HashMap::new()),
+        prologue: Prologue::default(),
     });
     let pin = function_owner::pin_function(id).expect("just registered script");
     (id, pin)
