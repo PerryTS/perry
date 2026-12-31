@@ -12,7 +12,7 @@ fn trace(root: usize, keep: bool) -> (usize, usize) {
     let peak = counts::peak_of(keep, || {
         let mut list = TraceList::new();
         let header = unsafe { header_from_user_ptr(root as *const u8) };
-        crate::gc::mark_state::set_marked(header);
+        unsafe { crate::gc::mark_state::set_marked(header) };
         list.push(header);
         while !list.is_empty() {
             taken += drain_trace_worklist_step_remembering::<{ cfg!(test) }>(
