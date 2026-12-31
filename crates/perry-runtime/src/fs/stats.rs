@@ -170,7 +170,6 @@ fn ensure_stats_date_accessors_registered() {
     });
 }
 
-/// The fields a stat reports.
 /// What the metadata of Windows does not have: only an open handle tells it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct FileLinks {
@@ -187,6 +186,7 @@ impl FileLinks {
     };
 }
 
+/// The fields a stat reports.
 pub(crate) struct StatFields {
     pub(crate) is_file: bool,
     pub(crate) is_dir: bool,
