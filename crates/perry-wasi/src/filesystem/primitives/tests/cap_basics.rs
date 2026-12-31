@@ -154,14 +154,8 @@ fn symlinks() {
     }
     #[cfg(windows)]
     {
-        error_contains!(
-            h::open(&dir, "link/red.txt"),
-            "The system cannot find the file specified."
-        );
-        error_contains!(
-            h::open(&dir, "link/../green.txt"),
-            "The system cannot find the file specified."
-        );
+        error!(h::open(&dir, "link/red.txt"), 2);
+        error!(h::open(&dir, "link/../green.txt"), 2);
     }
 
     check!(h::open(&dir, "./dir/.././/link/..///./red.txt"));
@@ -181,14 +175,8 @@ fn symlinks() {
     }
     #[cfg(windows)]
     {
-        error_contains!(
-            h::open(&dir, "./dir/.././/link/..///./not.txt"),
-            "The system cannot find the file specified."
-        );
-        error_contains!(
-            h::open(&dir, "link/other.txt"),
-            "The system cannot find the file specified."
-        );
+        error!(h::open(&dir, "./dir/.././/link/..///./not.txt"), 2);
+        error!(h::open(&dir, "link/other.txt"), 2);
     }
 }
 

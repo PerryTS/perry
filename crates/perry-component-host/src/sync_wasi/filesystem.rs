@@ -756,6 +756,20 @@ mod tests {
         HostDescriptor::write(&mut state, borrow(&file), b"abcd".to_vec(), 0).unwrap();
         state.set_size(borrow(&file), 3).unwrap();
         let before = state.metadata_hash(borrow(&file)).unwrap();
+        // cap-std opens a path that may be a directory without FILE_SHARE_DELETE,
+        // so Windows refuses to move the file until its descriptor is dropped.
+        #[cfg(windows)]
+        {
+            state
+                .rename_at(
+                    borrow(&root),
+                    "data".into(),
+                    borrow(&root),
+                    "sub/moved".into(),
+                )
+                .unwrap_err();
+            HostDescriptor::drop(&mut state, file).unwrap();
+        }
         state
             .rename_at(
                 borrow(&root),
@@ -764,6 +778,13 @@ mod tests {
                 "sub/moved".into(),
             )
             .unwrap();
+        #[cfg(windows)]
+        let file = open(
+            &mut state,
+            &root,
+            "sub/moved",
+            DescriptorFlags::READ | DescriptorFlags::WRITE,
+        );
         let after = state
             .metadata_hash_at(borrow(&root), PathFlags::empty(), "sub/moved".into())
             .unwrap();
