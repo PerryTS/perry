@@ -74,7 +74,14 @@ unsafe extern "C" {
     );
     fn perry_ffi_gc_register_pool_handle_liveness(is_live: extern "C" fn(u64) -> bool);
     fn perry_ffi_gc_thread_is_mutator() -> bool;
+    fn perry_ffi_gc_handle_handed_out(bits: u64);
+    static PERRY_GC_SATB_MARKING: std::sync::atomic::AtomicU8;
 }
+
+#[cfg(all(test, not(feature = "runtime-link")))]
+static PERRY_GC_SATB_MARKING: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+#[cfg(all(test, not(feature = "runtime-link")))]
+unsafe extern "C" fn perry_ffi_gc_handle_handed_out(_bits: u64) {}
 
 #[cfg(all(test, not(feature = "runtime-link")))]
 #[unsafe(no_mangle)]
@@ -529,6 +536,19 @@ impl crate::GcRootVisitor<'_> {
                 self.judged_edges_of(0);
             }
             _ => visit(self),
+        }
+    }
+}
+
+/// Native code boxes the id in `word`, so the program may hold it from now on: a marking
+/// cycle hears of it. One byte load while none runs.
+#[inline]
+pub(crate) fn note_handed_out(word: u64) {
+    // SAFETY: the runtime's marking byte, and an entry that takes any word.
+    #[allow(unused_unsafe)]
+    unsafe {
+        if PERRY_GC_SATB_MARKING.load(Ordering::Relaxed) != 0 {
+            perry_ffi_gc_handle_handed_out(word);
         }
     }
 }

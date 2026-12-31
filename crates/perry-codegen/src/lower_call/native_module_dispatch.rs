@@ -331,18 +331,18 @@ pub fn lower_native_module_dispatch(
             llvm_args.iter().map(|(t, s)| (*t, s.as_str())).collect();
 
         match sig.ret {
-            NativeRetKind::HandleId => {
+            // The id may be of an old record that only native memory names: the runtime's
+            // constructor tells a marking cycle of it (R-HANDED-ID).
+            NativeRetKind::HandleId | NativeRetKind::Reference => {
+                let boxed = match sig.ret {
+                    NativeRetKind::HandleId => "js_nanbox_handle",
+                    _ => "js_nanbox_pointer",
+                };
+                ctx.pending_declares
+                    .push((boxed.to_string(), DOUBLE, vec![I64]));
                 let blk = ctx.block();
                 let raw = blk.call(I64, sig.runtime, &arg_slices);
-                Ok(crate::expr::nanbox_inline::nanbox_handle_inline(blk, &raw))
-            }
-
-            NativeRetKind::Reference => {
-                let blk = ctx.block();
-                let raw = blk.call(I64, sig.runtime, &arg_slices);
-                Ok(crate::expr::nanbox_inline::nanbox_reference_inline(
-                    blk, &raw,
-                ))
+                Ok(blk.call(DOUBLE, boxed, &[(I64, &raw)]))
             }
 
             NativeRetKind::NullableGcPtr => {
