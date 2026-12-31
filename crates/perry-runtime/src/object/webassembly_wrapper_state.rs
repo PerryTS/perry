@@ -28,6 +28,7 @@ const TYPE_ID: u64 = 0x1179_8efb_4213_c8ae;
 static VTABLE: crate::native_payload::PayloadVTable = crate::native_payload::PayloadVTable {
     drop: drop_state,
     stream: None,
+    release: crate::native_payload::ReleaseKind::Leaf,
 };
 unsafe extern "C" fn drop_state(resource: *mut c_void, _: *mut c_void) {
     drop(Box::from_raw(resource.cast::<WrapperState>()));

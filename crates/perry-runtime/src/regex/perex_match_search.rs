@@ -267,8 +267,8 @@ fn matches(
     dispatch::set_last_index(receiver, 0.0)?;
     let scope = RuntimeHandleScope::new();
     let array = scope.root_raw_mut_ptr(api::caught(|| crate::array::js_array_alloc(0))?);
-    let subject = subject(*input)?;
-    let reuse = api::Reuse::new(&scope, receiver, *input, &subject, budget);
+    let subject = subject(input.dup())?;
+    let reuse = api::Reuse::new(&scope, receiver, input.dup(), &subject, budget);
     let length = input.with_const_ptr::<StringHeader, _>(|s| unsafe { (*s).utf16_len as usize });
     let mut count = 0u32;
     loop {

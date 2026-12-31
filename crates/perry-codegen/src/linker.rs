@@ -29,33 +29,11 @@ use linker_temp::{
 };
 pub(crate) use spooled_units::compile_spooled_units_to_object;
 
-/// The shared pass string that inserts every statepoint, relocation and
-/// downstream-use rewrite after codegen retypes root allocas to
-/// `ptr addrspace(1)`.
-///
-/// `always-inline` must run first. Once RS4GC rewrites a call to a statepoint,
-/// LLVM's normal optimization pipeline can no longer honor the callee's
-/// `alwaysinline` attribute. The function passes are also load-bearing:
-/// `mem2reg` exposes root allocas as SSA values for RS4GC, while SCCP converges
-/// textual and native-C-API constant folding before root liveness is assigned.
-///
-/// Both the external and in-process backends consume this constant so their
-/// native-roots correctness pipelines cannot drift.
-pub(crate) const STATEPOINT_REWRITE_PASSES: &str =
-    "always-inline,function(mem2reg,sccp,dce),rewrite-statepoints-for-gc";
-
-/// [`STATEPOINT_REWRITE_PASSES`] in two runs, for the in-process pass that
-/// works on inlined bodies before their calls become statepoints
-/// (`inprocess/stack_checks.rs`). Same passes, same order.
-pub(crate) const STATEPOINT_INLINE_PASS: &str = "always-inline";
-#[cfg(test)]
-pub(crate) const STATEPOINT_REWRITE_AFTER_INLINE: &str =
-    "function(mem2reg,sccp,dce),rewrite-statepoints-for-gc";
-/// [`STATEPOINT_REWRITE_AFTER_INLINE`] in two runs, so the inline-chain
-/// stamps (`inprocess/inline_frames.rs`) are the last change before the
-/// rewrite. Same passes, same order.
-pub(crate) const STATEPOINT_PRE_REWRITE_CLEANUP: &str = "function(mem2reg,sccp,dce)";
-pub(crate) const STATEPOINT_REWRITE_ONLY: &str = "rewrite-statepoints-for-gc";
+/// The inlining perry runs before LLVM's own pipeline on a scan target, and
+/// the cleanup after it. Two strings because perry's passes work between
+/// them (`inprocess/stack_checks.rs`, `inprocess/inline_frames.rs`).
+pub(crate) const EARLY_INLINE_PASS: &str = "always-inline";
+pub(crate) const EARLY_CLEANUP_PASSES: &str = "function(mem2reg,sccp,dce)";
 
 /// Cached result of the pre-flight clang probe — evaluated once per process.
 /// `Some(default_triple)` if the probe succeeded, `None` if it failed.
@@ -269,10 +247,6 @@ struct ClangCompilePlan {
     ll_path: PathBuf,
     obj_path: PathBuf,
     stderr_remarks_path: PathBuf,
-    /// Set when the stack map is being compacted: clang emits assembly here
-    /// instead of an object, the stack-map block is rewritten (see
-    /// `crate::gc_map`), and the result is assembled to `obj_path`.
-    asm_path: Option<PathBuf>,
 }
 
 /// The CPU every object for `effective_target` is compiled for when nothing
@@ -438,13 +412,48 @@ impl ClangCompilePlan {
     }
 }
 
+/// Code compiled for a scan target is found by the collector's scan of the machine
+/// stack, which names an object only by a word inside `[header, end]` of it.
+/// The LLVM passes whose job is to replace an address base by another value
+/// are therefore off for every function perry emits: loop strength reduction
+/// (it steps a pointer `a - 8k` for `a[i - k]`, and keeps `q - p` beside `p`
+/// in place of `q`), and on aarch64 the backend's GEP split (it hoists
+/// `base + c * 8` with a negative `c`). The first runs on the loops without
+/// an address (`inprocess/loop_reduce.cpp`). Both are codegen-pipeline options of
+/// the process (`inprocess::global_init`), and clang arguments on the external
+/// path. Not a proof that no other pass makes such a value: the pipeline test
+/// below pins the pass list so that a new LLVM cannot add one unseen.
+///
+/// The same holds on wasm, where the words are the ones `stack_stores` writes.
+///
+/// `keep` is true for a shadow target (its roots are precise), and under
+/// `PERRY_KEEP_LSR=1`, the test word of the pipeline assertion below.
+pub(crate) fn base_rewrite_off_options(keep: bool, aarch64: bool) -> Vec<&'static str> {
+    let mut options = Vec::new();
+    if !keep {
+        options.push("-disable-lsr");
+        if aarch64 {
+            options.push("-aarch64-enable-gep-opt=false");
+        }
+    }
+    options
+}
+
+pub(crate) fn keeps_base_rewrites(effective_target: &str) -> bool {
+    !crate::codegen::helpers::scan_target(effective_target)
+        || std::env::var_os("PERRY_KEEP_LSR").is_some()
+}
+
+pub(crate) fn targets_aarch64(effective_target: &str) -> bool {
+    effective_target.starts_with("aarch64") || effective_target.starts_with("arm64")
+}
+
 fn build_clang_compile_plan(
     clang: PathBuf,
     ll_path: PathBuf,
     obj_path: PathBuf,
     target_triple: Option<&str>,
     debug_symbols: bool,
-    compact_gc_map: bool,
 ) -> ClangCompilePlan {
     let effective_target = target_triple
         .map(|s| s.to_string())
@@ -460,18 +469,7 @@ fn build_clang_compile_plan(
     // no implicit module-size-driven policy change.
     let opt_flag = application_opt_flag_from_env();
 
-    // Compacting the stack map means going through assembly, because that is
-    // where LLVM prints the map's function addresses as symbol *names* — the
-    // one form that needs neither relocation parsing nor a second link. Only
-    // the statepoint backends emit a stack map, so only they pay for it, and
-    // the cost is small: `-S` takes the same time as `-c` (codegen is the
-    // cost, printing text is free) and assembling is ~0.02s per module.
-    let asm_path = compact_gc_map.then(|| PathBuf::from(format!("{}.s", obj_path.display())));
-
-    let mut clang_args = vec![
-        if compact_gc_map { "-S" } else { "-c" }.to_string(),
-        opt_flag.to_string(),
-    ];
+    let mut clang_args = vec!["-c".to_string(), opt_flag.to_string()];
     // A parameter rather than an env probe so a test can pin what `-g` does
     // and does not reach — measured in #7144: on a Perry `.ll` it produces a
     // byte-identical object with no `.debug_*` sections, because Perry's
@@ -480,6 +478,12 @@ fn build_clang_compile_plan(
         clang_args.push("-g".to_string());
     }
     clang_args.push("-fno-math-errno".to_string());
+    for option in base_rewrite_off_options(
+        keeps_base_rewrites(&effective_target),
+        targets_aarch64(&effective_target),
+    ) {
+        clang_args.extend(["-mllvm".to_string(), option.to_string()]);
+    }
     // Inline-hot-small (#6850 follow-up): raise LLVM's `-inlinehint-threshold`
     // so `inlinehint`-marked callees (Perry stamps that ONLY on small functions
     // with an in-loop call site — see codegen/function.rs) actually inline into
@@ -499,7 +503,7 @@ fn build_clang_compile_plan(
     }
     clang_args.push(ll_path.display().to_string());
     clang_args.push("-o".to_string());
-    clang_args.push(asm_path.as_ref().unwrap_or(&obj_path).display().to_string());
+    clang_args.push(obj_path.display().to_string());
     clang_args.push("-target".to_string());
     clang_args.push(effective_target.clone());
 
@@ -542,194 +546,6 @@ fn build_clang_compile_plan(
         ll_path,
         obj_path,
         stderr_remarks_path,
-        asm_path,
-    }
-}
-
-/// Compile LLVM IR text to an object file using the system `clang`, returning
-/// the object file bytes.
-///
-/// We write the `.ll` to a temp file (LLVM text is big and clang reads it
-/// more reliably from disk than from stdin), invoke `clang -c`, read the
-/// resulting `.o`, and clean up both on success. On failure the temp files
-/// are left behind for debugging — the caller can `grep /tmp/perry_llvm_*`.
-/// #7174 research pipe: run `opt -passes='function(mem2reg),
-/// rewrite-statepoints-for-gc'` over the module before clang when
-/// mandatory native statepoints. mem2reg promotes the retyped `ptr addrspace(1)` root
-/// allocas into SSA (their only uses are the surgery's loads/stores, so
-/// promotion always succeeds), and RS4GC then owns every statepoint,
-/// relocation, and downstream-use rewrite. Fails the compile loudly when no
-/// `opt` is available or the pass pipeline errors — a silent skip would be a
-/// vacuous mode.
-/// The refusal for a module whose EH lowered to WinEH funclet pads under
-/// RS4GC, or `None` when the module is safe to pipe through the pass.
-///
-/// windows-msvc `try` lowers to `catchswitch`/`catchpad` funclets (#7302), and
-/// LLVM's `rewrite-statepoints-for-gc` does not support funclet EH: it crashes
-/// outright — measured on opt 22.1.3 as an access violation (0xC0000005) with
-/// a symbol-less stack dump, reproducible from an eight-line module carrying
-/// one `invoke` that unwinds to a `catchswitch` (#7354). Detect the shape
-/// BEFORE spawning the pass and name the actual limitation; the alternative on
-/// the external path is a crash pointing at LLVM's bug tracker, and on the
-/// in-process path it would take the whole compiler process down.
-///
-/// Matched on the ` within ` instruction syntax rather than the bare opcode
-/// names so a user string literal containing "catchpad" cannot trip it.
-pub(crate) fn rs4gc_funclet_refusal(ll_text: &str) -> Option<String> {
-    [
-        "catchswitch within ",
-        "catchpad within ",
-        "cleanuppad within ",
-    ]
-    .iter()
-    .any(|needle| ll_text.contains(needle))
-    .then(|| {
-        "native statepoints: this module contains a `try`/`catch` that lowered to \
-             WinEH funclet pads (catchswitch/catchpad — the windows-msvc EH \
-             shape), and LLVM's rewrite-statepoints-for-gc pass does not \
-             support funclet EH: it crashes with an access violation rather \
-             than reporting anything. Refusing before the pass runs. \
-             This WinEH shape cannot currently be compiled for native \
-             modules on Windows. Tracked in #7354."
-            .to_string()
-    })
-}
-
-fn maybe_rs4gc_preprocess(ll_text: &str, native_roots: bool) -> Result<Option<String>> {
-    if !native_roots {
-        return Ok(None);
-    }
-    if let Some(refusal) = rs4gc_funclet_refusal(ll_text) {
-        return Err(anyhow!(refusal));
-    }
-    // The in-process backend runs RS4GC itself, against the same LLVM that
-    // emits the object (see `inprocess::optimize_and_emit`). Shelling out to a
-    // separate `opt` here as well would both duplicate the rewrite and
-    // reintroduce the version skew the in-process path exists to remove.
-    #[cfg(feature = "llvm-inprocess")]
-    if inprocess_requested(native_roots) {
-        return Ok(None);
-    }
-    let opt = find_opt().context(
-        "native statepoints require an LLVM `opt` binary: set PERRY_LLVM_OPT, \
-             install Homebrew LLVM, or put `opt` on PATH",
-    )?;
-    // The same non-integral GC address space the in-process compile declares.
-    let gc_text = with_gc_data_layout(ll_text, &opt);
-    let ll_text: &str = &gc_text;
-    let passes_arg = format!("-passes={STATEPOINT_REWRITE_PASSES}");
-    let mut child = Command::new(&opt)
-        .arg(&passes_arg)
-        .args(["-S", "-"])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .with_context(|| format!("failed to spawn {}", opt.display()))?;
-    use std::io::Write as _;
-    child
-        .stdin
-        .take()
-        .expect("piped stdin")
-        .write_all(ll_text.as_bytes())?;
-    let output = child.wait_with_output()?;
-    if !output.status.success() {
-        // The IR went to `opt` through a pipe, so unlike a failed clang
-        // compile nothing was on disk to debug from — an `opt` crash (probe
-        // 09 on Windows: access violation inside rewrite-statepoints-for-gc)
-        // left only a symbol-less stack dump. Write the exact input next to
-        // the other failure artifacts and name it, so the crash is
-        // reproducible with one command.
-        let ir_path = env::temp_dir().join(format!("perry_rs4gc_failed_{}.ll", std::process::id()));
-        let ir_note = match fs::write(&ir_path, ll_text) {
-            Ok(()) => format!("input IR left at: {}", ir_path.display()),
-            Err(error) => format!("(could not write input IR: {error})"),
-        };
-        return Err(anyhow!(
-            "native statepoints: opt pipeline failed ({}).\n{}\n\
-             reproduce: {} -passes='{}' -S {}\n\
-             \n\
-             stderr:\n{}",
-            output.status,
-            ir_note,
-            opt.display(),
-            STATEPOINT_REWRITE_PASSES,
-            ir_path.display(),
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
-    // The rewrite has placed every relocation; the root boxes go back to
-    // plain casts before clang optimizes (`inprocess/root_box.rs`). A box
-    // the lowering leaves (an `invoke`) is reported as in-process.
-    let lowered = crate::function::lower_root_boxes_text(&String::from_utf8(output.stdout)?);
-    crate::function::check_root_boxes_left(&crate::function::root_boxes_left_text(&lowered))?;
-    Ok(Some(lowered))
-}
-
-/// The target machine's datalayout with the GC address space declared
-/// non-integral (`ni:1`): a `ptr addrspace(1)` is a GC reference whose bits
-/// may change at any safepoint, so no pass may invent an integer round trip
-/// through it. Targets whose layout already lists non-integral spaces (wasm:
-/// `ni:1:10:20`) keep theirs, with 1 added if missing.
-pub(crate) fn gc_data_layout(layout: &str) -> String {
-    let mut parts: Vec<String> = layout.split('-').map(str::to_string).collect();
-    match parts.iter_mut().find(|p| p.starts_with("ni:")) {
-        Some(ni) if ni[3..].split(':').any(|space| space == "1") => {}
-        Some(ni) => ni.push_str(":1"),
-        None => parts.push("ni:1".to_string()),
-    }
-    parts.join("-")
-}
-
-/// `ll_text` with its datalayout declaring the GC address space non-integral
-/// ([`gc_data_layout`]), for the external `opt`. Front-end text names only
-/// its triple; the layout `opt` would infer for it is read from `opt` itself
-/// (an empty module with that triple). Unchanged when neither is available.
-fn with_gc_data_layout<'a>(ll_text: &'a str, opt: &Path) -> std::borrow::Cow<'a, str> {
-    use std::borrow::Cow;
-    const LAYOUT: &str = "target datalayout = \"";
-    const TRIPLE: &str = "target triple = \"";
-    let quoted = |line: &str, prefix: &str| -> Option<String> {
-        Some(line.strip_prefix(prefix)?.split_once('"')?.0.to_string())
-    };
-    let header = |prefix: &str| ll_text.lines().find(|l| l.starts_with(prefix));
-    if let Some(line) = header(LAYOUT) {
-        let Some(layout) = quoted(line, LAYOUT) else {
-            return Cow::Borrowed(ll_text);
-        };
-        let fixed = gc_data_layout(&layout);
-        if fixed == layout {
-            return Cow::Borrowed(ll_text);
-        }
-        return Cow::Owned(ll_text.replacen(line, &format!("{LAYOUT}{fixed}\""), 1));
-    }
-    let Some(triple_line) = header(TRIPLE) else {
-        return Cow::Borrowed(ll_text);
-    };
-    let inferred = (|| -> Option<String> {
-        let mut child = Command::new(opt)
-            .args(["-S", "-"])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .ok()?;
-        child
-            .stdin
-            .take()?
-            .write_all(format!("{triple_line}\n").as_bytes())
-            .ok()?;
-        let output = child.wait_with_output().ok()?;
-        let text = String::from_utf8(output.stdout).ok()?;
-        text.lines().find_map(|l| quoted(l, LAYOUT))
-    })();
-    match inferred {
-        Some(layout) => Cow::Owned(ll_text.replacen(
-            triple_line,
-            &format!("{LAYOUT}{}\"\n{triple_line}", gc_data_layout(&layout)),
-            1,
-        )),
-        None => Cow::Borrowed(ll_text),
     }
 }
 
@@ -808,8 +624,8 @@ fn which_in_path(name: &str) -> Option<PathBuf> {
 }
 
 pub fn compile_ll_to_object(ll_text: &str, target_triple: Option<&str>) -> Result<Vec<u8>> {
-    let native_roots = crate::codegen::helpers::native_stack_roots_enabled();
-    compile_ll_to_object_with_native_roots(ll_text, target_triple, native_roots)
+    let scan_roots = crate::codegen::helpers::scan_roots();
+    compile_ll_to_object_with_scan_roots(ll_text, target_triple, scan_roots)
 }
 
 /// Owned text path: LLVM releases the input immediately after parsing it.
@@ -817,37 +633,34 @@ pub(crate) fn compile_owned_ll_to_object(
     ll_text: String,
     target_triple: Option<&str>,
 ) -> Result<Vec<u8>> {
-    let native_roots = crate::codegen::helpers::native_stack_roots_enabled();
-    compile_owned_ll_with_native_roots(ll_text, target_triple, native_roots)
+    let scan_roots = crate::codegen::helpers::scan_roots();
+    compile_owned_ll_with_scan_roots(ll_text, target_triple, scan_roots)
 }
 
-fn compile_owned_ll_with_native_roots(
+fn compile_owned_ll_with_scan_roots(
     mut ll_text: String,
     target_triple: Option<&str>,
-    native_roots: bool,
+    scan_roots: bool,
 ) -> Result<Vec<u8>> {
     let tmp_dir = env::temp_dir();
     reap_stale_llvm_scratch_once(&tmp_dir);
     if let Some(debug) = crate::debug_info::attach_line_tables(&ll_text) {
         ll_text = debug;
     }
-    if let Some(rewritten) = maybe_rs4gc_preprocess(&ll_text, native_roots)? {
-        ll_text = rewritten;
-    }
     compile_input_to_object_in_with_retention(
         &tmp_dir,
         std::borrow::Cow::Owned(ll_text),
         target_triple,
         TempFilePolicy::from_env(),
-        native_roots,
+        scan_roots,
         &PROCESS_FAILURE_RETENTION,
     )
 }
 
-fn compile_ll_to_object_with_native_roots(
+fn compile_ll_to_object_with_scan_roots(
     ll_text: &str,
     target_triple: Option<&str>,
-    native_roots: bool,
+    scan_roots: bool,
 ) -> Result<Vec<u8>> {
     let tmp_dir = env::temp_dir();
     reap_stale_llvm_scratch_once(&tmp_dir);
@@ -855,14 +668,12 @@ fn compile_ll_to_object_with_native_roots(
     // metadata. Only markers present means `--debug-symbols` emitted them.
     let debug_ll = crate::debug_info::attach_line_tables(ll_text);
     let ll_text: &str = debug_ll.as_deref().unwrap_or(ll_text);
-    let rs4gc_ll = maybe_rs4gc_preprocess(ll_text, native_roots)?;
-    let ll_text: &str = rs4gc_ll.as_deref().unwrap_or(ll_text);
     compile_ll_to_object_in_with_retention(
         &tmp_dir,
         ll_text,
         target_triple,
         TempFilePolicy::from_env(),
-        native_roots,
+        scan_roots,
         &PROCESS_FAILURE_RETENTION,
     )
 }
@@ -900,7 +711,7 @@ pub fn compile_native_mode_object(
 /// instruction: the one `--march` names, else the baseline of the target.
 #[cfg(feature = "llvm-inprocess")]
 pub fn has_crc32c(target_triple: Option<&str>) -> Result<bool> {
-    let (effective_target, args) = native_plan_args(target_triple, false);
+    let (effective_target, args) = native_plan_args(target_triple);
     crate::inprocess::has_crc32c(&effective_target, &args)
 }
 
@@ -941,94 +752,28 @@ pub(crate) fn cpu_has_crc32c(triple: &str, cpu: &str) -> Result<bool> {
 ///   CPU tuning cannot drift. The paths in the argv are placeholders the
 ///   in-process interpreter skips.
 #[cfg(feature = "llvm-inprocess")]
-pub(crate) fn native_plan_args(
-    target_triple: Option<&str>,
-    native_roots: bool,
-) -> (String, Vec<String>) {
+pub(crate) fn native_plan_args(target_triple: Option<&str>) -> (String, Vec<String>) {
     let plan = build_clang_compile_plan(
         PathBuf::from("(in-process)"),
         PathBuf::from("(native-module)"),
         PathBuf::from("(native-object)"),
         target_triple,
         perry_hir::compile_settings::get().debug_symbols,
-        native_roots,
     );
     (plan.effective_target, plan.clang_args)
 }
 
-/// Finish an in-process emission whose plan asked for `-S`.
-///
-/// **#7982.** The statepoint backends compact the stack map at ASSEMBLY time
-/// (#7314) — that is where LLVM prints the map's function addresses as symbol
-/// names — so `build_clang_compile_plan` puts `-S` in the argv and what comes
-/// back from `optimize_and_emit_module` is assembler TEXT, not an object. The
-/// textual in-process path has always run the rewrite-and-assemble step; the
-/// **native** construction path returned the bytes straight to the object
-/// cache, which wrote assembly into a `.o` and killed the link with
-/// `ld: unknown file type`.
-///
-/// That defect was invisible for as long as native construction could not
-/// build `ptr addrspace(1)` at all: the run died earlier, in the reader. Fixing
-/// the reader is what exposed it, which is the usual shape — a gate that fails
-/// early hides everything behind it.
-///
-/// A plan without `-S` (the non-statepoint backends) passes its bytes through
-/// untouched.
-#[cfg(feature = "llvm-inprocess")]
-pub(crate) fn finish_native_emission(
-    bytes: Vec<u8>,
-    effective_target: &str,
-    clang_args: &[String],
-) -> Result<Vec<u8>> {
-    if !clang_args.iter().any(|a| a == "-S") {
-        return Ok(bytes);
-    }
-    // A debug build's unit is already an object with its compact map
-    // (`inprocess::direct_object`).
-    if crate::inprocess::is_object(&bytes) {
-        return Ok(bytes);
-    }
-    let pid = std::process::id();
-    let counter = TEMP_NONCE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let scratch = std::env::temp_dir().join(format!("perry_native_asm_{pid:x}_{counter:x}"));
-    let _cleanup = TempPathGuard::with(&scratch, false);
-    fs::create_dir_all(&scratch)
-        .with_context(|| format!("Failed to create {}", scratch.display()))?;
-    let asm_path = scratch.join("module.s");
-    let obj_path = scratch.join("module.o");
-    fs::write(&asm_path, &bytes)
-        .with_context(|| format!("Failed to write {}", asm_path.display()))?;
-    let assembled = crate::gc_map::compact_and_assemble(
-        None,
-        effective_target,
-        &asm_path,
-        &obj_path,
-        clang_args,
-    )
-    .and_then(|()| {
-        fs::read(&obj_path)
-            .with_context(|| format!("Failed to read assembled {}", obj_path.display()))
-    });
-    let _ = fs::remove_dir_all(&scratch);
-    assembled
-}
-
-/// [`finish_native_emission`] for every piece the in-process backend emitted,
-/// then one linker input: the piece itself when there is one, otherwise the
+/// One linker input for the pieces the in-process backend emitted: the piece itself when there is one, otherwise the
 /// pieces combined exactly as codegen units are (#10586 — the fast-emit
 /// budget's offenders are emitted apart from their siblings).
 pub(crate) fn finish_native_pieces(
     pieces: Vec<Vec<u8>>,
     effective_target: &str,
-    clang_args: &[String],
 ) -> Result<Vec<u8>> {
-    let mut objs = pieces
+    let mut objs: Vec<Vec<u8>> = pieces
         .into_iter()
-        .map(|piece| {
-            finish_native_emission(piece, effective_target, clang_args)
-                .map(|obj| finish_object(obj, effective_target))
-        })
-        .collect::<Result<Vec<_>>>()?;
+        .map(|piece| finish_object(piece, effective_target))
+        .collect();
     match objs.len() {
         0 => Err(anyhow!("the in-process backend emitted no object")),
         1 => Ok(objs.pop().expect("one piece")),
@@ -1055,10 +800,10 @@ pub(crate) fn finish_native_pieces(
 ///
 /// The value participates in both the build cache and the object cache keys,
 /// so the backends can never share a cached object.
-pub(crate) fn inprocess_requested(native_roots: bool) -> bool {
+pub(crate) fn inprocess_requested(scan_roots: bool) -> bool {
     // Native rooting requires the same LLVM pipeline that publishes frame homes.
     // Transport preferences cannot bypass the linear statepoint lowering.
-    if native_roots {
+    if scan_roots {
         return true;
     }
     match env::var("PERRY_LLVM_INPROCESS").as_deref() {
@@ -1082,7 +827,7 @@ fn compile_ll_inprocess_in(
     ll_text: std::borrow::Cow<'_, str>,
     target_triple: Option<&str>,
     policy: TempFilePolicy,
-    native_roots: bool,
+    scan_roots: bool,
     failure_retention: &FailureRetention,
 ) -> Result<Vec<u8>> {
     let (paths, _pid, _nonce) = llvm_temp_paths(tmp_dir, &ll_text);
@@ -1101,7 +846,6 @@ fn compile_ll_inprocess_in(
         paths.obj_path.clone(),
         target_triple,
         policy.debug_symbols,
-        native_roots,
     );
     if policy.for_speed {
         plan.optimize_for_speed();
@@ -1132,18 +876,13 @@ fn compile_ll_inprocess_in(
     let stored = crate::unit_cache::current().map(|store| {
         // The plan's paths belong to this call; what the backend reads of them
         // is the module name, a hash of the text.
-        let paths = [
-            Some(&plan.ll_path),
-            Some(&plan.obj_path),
-            plan.asm_path.as_ref(),
-        ]
-        .map(|path| path.map(|path| path.display().to_string()));
+        let paths = [&plan.ll_path, &plan.obj_path].map(|path| Some(path.display().to_string()));
         let args = plan
             .clang_args
             .iter()
             .filter(|arg| !paths.iter().flatten().any(|path| path == *arg))
             .map(String::as_str);
-        let mut key = store.key(&plan.effective_target, args, native_roots);
+        let mut key = store.key(&plan.effective_target, args, scan_roots);
         key.field(b"text");
         key.field(ll_text.as_bytes());
         store.entry(key)
@@ -1175,13 +914,13 @@ fn compile_ll_inprocess_in(
         &plan.effective_target,
         &plan.clang_args,
         &module_name,
-        native_roots,
+        scan_roots,
     ) {
         // A unit whose fast-emit offenders were emitted apart (#10586): each
         // piece is finished on its own and the pieces are merged.
         Ok(pieces) if pieces.len() > 1 => {
-            let obj = finish_native_pieces(pieces, &plan.effective_target, &plan.clang_args)
-                .map_err(retain_failure)?;
+            let obj = finish_native_pieces(pieces, &plan.effective_target)
+                .map_err(|error| retain_failure(error))?;
             if policy.keep {
                 let _ = fs::create_dir_all(&paths.scratch_dir);
                 if let Err(e) = fs::write(&plan.obj_path, &obj) {
@@ -1196,52 +935,6 @@ fn compile_ll_inprocess_in(
                 let _ = fs::remove_dir_all(&paths.scratch_dir);
             }
             Ok(obj)
-        }
-        // Statepoint plans ask for `-S`: #7314's compact-map rewriter operates
-        // on assembly. Rewrite and assemble those bytes before returning them.
-        // Not a debug build's unit: that one is an object with its map already
-        // (`inprocess::direct_object`) and takes the arm below.
-        Ok(mut pieces)
-            if plan.asm_path.is_some()
-                && !pieces
-                    .last()
-                    .is_some_and(|piece| crate::inprocess::is_object(piece)) =>
-        {
-            let bytes = pieces.pop().expect("one piece");
-            let asm_path = plan.asm_path.as_ref().expect("checked");
-            if let Some(parent) = asm_path.parent() {
-                fs::create_dir_all(parent).ok();
-            }
-            fs::write(asm_path, &bytes)
-                .with_context(|| format!("Failed to write {}", asm_path.display()))
-                .map_err(retain_failure)?;
-            crate::gc_map::compact_and_assemble(
-                None,
-                &plan.effective_target,
-                asm_path,
-                &plan.obj_path,
-                &plan.clang_args,
-            )
-            .map_err(retain_failure)?;
-            let obj = fs::read(&plan.obj_path)
-                .with_context(|| format!("Failed to read assembled {}", plan.obj_path.display()))
-                .map_err(retain_failure)?;
-            if policy.keep {
-                // This arm retains the object too — `compact_and_assemble`
-                // wrote it to `plan.obj_path` and the scratch dir survives
-                // below — but it never said so. `PERRY_LLVM_KEEP_IR`'s contract
-                // is that the location is PRINTED, and every consumer that
-                // parses `kept object:` went blind the moment statepoints
-                // became the default backend and this arm started handling the
-                // ordinary compile (#8087: all 11 compiler-output-regression
-                // workloads fail on exactly this, never reaching their subject).
-                eprintln!("[perry-codegen] kept object: {}", plan.obj_path.display());
-            } else {
-                // Remove the whole private directory so assembler side-files
-                // and the directory itself cannot leak (#8072).
-                let _ = fs::remove_dir_all(&paths.scratch_dir);
-            }
-            Ok(finish_object(obj, &plan.effective_target))
         }
         Ok(mut pieces) => {
             let bytes = pieces.pop().expect("one piece");
@@ -1286,7 +979,7 @@ fn compile_ll_inprocess_in(
     _ll_text: std::borrow::Cow<'_, str>,
     _target_triple: Option<&str>,
     _policy: TempFilePolicy,
-    _native_roots: bool,
+    _scan_roots: bool,
     _failure_retention: &FailureRetention,
 ) -> Result<Vec<u8>> {
     // Fail loudly rather than silently falling back: an A/B arm that asked
@@ -1305,7 +998,7 @@ fn compile_ll_to_object_in_with_retention(
     ll_text: &str,
     target_triple: Option<&str>,
     policy: TempFilePolicy,
-    native_roots: bool,
+    scan_roots: bool,
     failure_retention: &FailureRetention,
 ) -> Result<Vec<u8>> {
     compile_input_to_object_in_with_retention(
@@ -1313,7 +1006,7 @@ fn compile_ll_to_object_in_with_retention(
         std::borrow::Cow::Borrowed(ll_text),
         target_triple,
         policy,
-        native_roots,
+        scan_roots,
         failure_retention,
     )
 }
@@ -1323,16 +1016,16 @@ fn compile_input_to_object_in_with_retention(
     ll_text: std::borrow::Cow<'_, str>,
     target_triple: Option<&str>,
     policy: TempFilePolicy,
-    native_roots: bool,
+    scan_roots: bool,
     failure_retention: &FailureRetention,
 ) -> Result<Vec<u8>> {
-    if inprocess_requested(native_roots) {
+    if inprocess_requested(scan_roots) {
         return compile_ll_inprocess_in(
             tmp_dir,
             ll_text,
             target_triple,
             policy,
-            native_roots,
+            scan_roots,
             failure_retention,
         );
     }
@@ -1388,7 +1081,6 @@ fn compile_input_to_object_in_with_retention(
         obj_path.clone(),
         target_triple,
         policy.debug_symbols,
-        native_roots,
     );
     if policy.for_speed {
         plan.optimize_for_speed();
@@ -1462,17 +1154,6 @@ fn compile_input_to_object_in_with_retention(
             hint
         );
         return Err(failed_scratch.finish(error));
-    }
-
-    if let Some(asm_path) = &plan.asm_path {
-        crate::gc_map::compact_and_assemble(
-            Some(&plan.clang),
-            &plan.effective_target,
-            asm_path,
-            &obj_path,
-            &plan.clang_args,
-        )
-        .map_err(|error| failed_scratch.finish(error))?;
     }
 
     let bytes = fs::read(&obj_path)
@@ -1555,14 +1236,14 @@ pub fn compile_units_to_object(units: &[String], target_triple: Option<&str>) ->
     // Unit workers must receive it explicitly: fresh threads start with the
     // thread-local target/override cells unset and would otherwise silently
     // compile precise-root IR without RS4GC or a compact map (#8070).
-    let native_roots = crate::codegen::helpers::native_stack_roots_enabled();
+    let scan_roots = crate::codegen::helpers::scan_roots();
     let mut compiled: Vec<Option<Result<Vec<u8>>>> = (0..units.len()).map(|_| None).collect();
     if jobs <= 1 {
         for (i, unit) in units.iter().enumerate() {
-            compiled[i] = Some(compile_ll_to_object_with_native_roots(
+            compiled[i] = Some(compile_ll_to_object_with_scan_roots(
                 unit,
                 target_triple,
-                native_roots,
+                scan_roots,
             ));
         }
     } else {
@@ -1581,10 +1262,10 @@ pub fn compile_units_to_object(units: &[String], target_triple: Option<&str>) ->
                             if i >= units.len() {
                                 break;
                             }
-                            let out = compile_ll_to_object_with_native_roots(
+                            let out = compile_ll_to_object_with_scan_roots(
                                 &units[i],
                                 target_triple,
-                                native_roots,
+                                scan_roots,
                             );
                             *slots[i].lock().expect("codegen-unit slot poisoned") = Some(out);
                         }
@@ -1621,7 +1302,7 @@ pub(crate) fn compile_streamed_units_to_object(
         return compile_owned_ll_to_object(String::new(), target_triple);
     }
     let jobs = crate::workers::unit_workers().max(1).min(total);
-    let native_roots = crate::codegen::helpers::native_stack_roots_enabled();
+    let scan_roots = crate::codegen::helpers::scan_roots();
     let (sender, receiver) = std::sync::mpsc::sync_channel::<(usize, String)>(jobs);
     let receiver = std::sync::Arc::new(std::sync::Mutex::new(receiver));
     let (results, completed) = std::sync::mpsc::channel();
@@ -1641,7 +1322,7 @@ pub(crate) fn compile_streamed_units_to_object(
                             break;
                         };
                         let result =
-                            compile_owned_ll_with_native_roots(text, target_triple, native_roots);
+                            compile_owned_ll_with_scan_roots(text, target_triple, scan_roots);
                         if results.send((index, result)).is_err() {
                             break;
                         }
@@ -2242,3 +1923,275 @@ mod tests;
 #[cfg(test)]
 #[path = "linker_temp_lifecycle_tests.rs"]
 mod linker_temp_lifecycle_tests;
+
+#[cfg(test)]
+mod base_rewrite_pipeline_tests {
+    use super::*;
+
+    const CHILD: &str = "PERRY_BASE_REWRITE_PIPELINE_CHILD";
+    const NAME: &str =
+        "linker::base_rewrite_pipeline_tests::codegen_pipeline_has_no_base_rewriting_pass";
+    const LOOP_IR: &str = "define void @walk(ptr %p, i64 %n) {\nentry:\n  br label %loop\nloop:\n  %i = phi i64 [ 3, %entry ], [ %next, %loop ]\n  %back = sub i64 %i, 3\n  %from = getelementptr i64, ptr %p, i64 %back\n  %v = load i64, ptr %from\n  %to = getelementptr i64, ptr %p, i64 %i\n  store i64 %v, ptr %to\n  %next = add i64 %i, 1\n  %more = icmp ult i64 %next, %n\n  br i1 %more, label %loop, label %done\ndone:\n  ret void\n}\n";
+
+    /// The IR-level passes of the codegen pipeline (everything LLVM runs on
+    /// IR after perry's own pipeline and before instruction selection), as
+    /// `-debug-pass=Structure` prints them, for one target.
+    fn ir_passes_before_selection(triple: &str) -> Vec<String> {
+        let exe = std::env::current_exe().unwrap();
+        let out = std::process::Command::new(exe)
+            .args(["--exact", NAME, "--nocapture", "--test-threads=1"])
+            .env(CHILD, triple)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(
+            out.status.success(),
+            "the child compile failed for {triple}:\n{text}"
+        );
+        let mut passes = Vec::new();
+        let mut inside = false;
+        for line in text.lines() {
+            let name = line.trim();
+            if name == "ModulePass Manager" {
+                inside = true;
+                passes.clear();
+                continue;
+            }
+            if inside {
+                if name.contains("Instruction Selection") {
+                    return passes;
+                }
+                passes.push(name.to_string());
+            }
+        }
+        panic!(
+            "no pass structure up to instruction selection in the child's output for {triple}:\n{text}"
+        );
+    }
+
+    fn child(triple: &str) {
+        let dir = std::env::temp_dir();
+        let plan = build_clang_compile_plan(
+            PathBuf::from("clang"),
+            dir.join("perry_base_rewrite_pipeline.ll"),
+            dir.join("perry_base_rewrite_pipeline.o"),
+            Some(triple),
+            false,
+        );
+        let mut args = plan.clang_args.clone();
+        args.extend(["-mllvm".to_string(), "-debug-pass=Structure".to_string()]);
+        crate::inprocess::compile_ll_to_object_inprocess(
+            LOOP_IR,
+            &plan.effective_target,
+            &args,
+            "perry_base_rewrite_pipeline",
+            false,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn the_options_name_both_passes() {
+        assert_eq!(base_rewrite_off_options(false, false), ["-disable-lsr"]);
+        assert_eq!(
+            base_rewrite_off_options(false, true),
+            ["-disable-lsr", "-aarch64-enable-gep-opt=false"]
+        );
+        assert!(base_rewrite_off_options(true, true).is_empty());
+        assert!(
+            targets_aarch64("aarch64-unknown-linux-gnu") && targets_aarch64("arm64-apple-macosx")
+        );
+        assert!(!targets_aarch64("x86_64-unknown-linux-gnu"));
+    }
+
+    /// Compiled in a child process through the real plan and the real
+    /// process-global option setup, without roots. The pass list is pinned: a
+    /// pass that a new LLVM adds before instruction selection fails here and
+    /// has to be judged (can it replace an address base?) before the list
+    /// moves.
+    #[test]
+    fn codegen_pipeline_has_no_base_rewriting_pass() {
+        if let Ok(triple) = std::env::var(CHILD) {
+            return child(&triple);
+        }
+        for (triple, pinned) in [
+            ("x86_64-unknown-linux-gnu", PINNED_X86_64),
+            ("aarch64-unknown-linux-gnu", PINNED_AARCH64),
+        ] {
+            let passes = ir_passes_before_selection(triple);
+            for banned in [
+                "Loop Strength Reduction",
+                "Split GEPs to a variable base and a constant offset",
+            ] {
+                assert!(
+                    !passes.iter().any(|p| p == banned),
+                    "{triple}: `{banned}` runs on code compiled without roots:\n{}",
+                    passes.join("\n")
+                );
+            }
+            let pinned: Vec<&str> = pinned
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .collect();
+            assert_eq!(
+                passes,
+                pinned,
+                "{triple}: the IR-level codegen passes changed; the list now is:\n{}",
+                passes.join("\n")
+            );
+        }
+    }
+
+    const PINNED_X86_64: &str = "
+        FunctionPass Manager
+        Dominator Tree Construction
+        Basic Alias Analysis (stateless AA impl)
+        Function Alias Analysis Results
+        ObjC ARC contraction
+        Pre-ISel Intrinsic Lowering
+        FunctionPass Manager
+        Expand IR instructions
+        Expand Atomic instructions
+        Lower AMX intrinsics
+        Lower AMX type for load/store
+        Dominator Tree Construction
+        Basic Alias Analysis (stateless AA impl)
+        Lower Garbage Collection Instructions
+        Shadow Stack GC Lowering
+        Remove unreachable blocks from the CFG
+        Natural Loop Information
+        Post-Dominator Tree Construction
+        Branch Probability Analysis
+        Block Frequency Analysis
+        Constant Hoisting
+        Replace intrinsics with calls to vector library
+        Lazy Branch Probability Analysis
+        Lazy Block Frequency Analysis
+        Optimization Remark Emitter
+        Partially inline calls to library functions
+        Instrument function entry/exit with calls to e.g. mcount() (post inlining)
+        Scalarize Masked Memory Intrinsics
+        Expand reduction intrinsics
+        Interleaved Access Pass
+        X86 Partial Reduction
+        Expand indirectbr instructions
+        Natural Loop Information
+        Post-Dominator Tree Construction
+        Branch Probability Analysis
+        Block Frequency Analysis
+        CodeGen Prepare
+        Dominator Tree Construction
+        Exception handling preparation
+        Prepare inline asm insts
+        Safe Stack instrumentation pass
+        Insert stack protectors
+        Basic Alias Analysis (stateless AA impl)
+        Function Alias Analysis Results
+        Natural Loop Information
+        Post-Dominator Tree Construction
+        Branch Probability Analysis
+        Assignment Tracking Analysis
+        Lazy Branch Probability Analysis
+        Lazy Block Frequency Analysis
+    ";
+    const PINNED_AARCH64: &str = "
+        FunctionPass Manager
+        Dominator Tree Construction
+        Basic Alias Analysis (stateless AA impl)
+        Function Alias Analysis Results
+        ObjC ARC contraction
+        Pre-ISel Intrinsic Lowering
+        FunctionPass Manager
+        Expand IR instructions
+        Expand Atomic instructions
+        SVE intrinsics optimizations
+        FunctionPass Manager
+        Dominator Tree Construction
+        FunctionPass Manager
+        Simplify the CFG
+        Dominator Tree Construction
+        Natural Loop Information
+        Canonicalize natural loops
+        Lazy Branch Probability Analysis
+        Lazy Block Frequency Analysis
+        Optimization Remark Emitter
+        Scalar Evolution Analysis
+        Loop Data Prefetch
+        Falkor HW Prefetch Fix
+        Basic Alias Analysis (stateless AA impl)
+        Lower Garbage Collection Instructions
+        Shadow Stack GC Lowering
+        Remove unreachable blocks from the CFG
+        Natural Loop Information
+        Post-Dominator Tree Construction
+        Branch Probability Analysis
+        Block Frequency Analysis
+        Constant Hoisting
+        Replace intrinsics with calls to vector library
+        Lazy Branch Probability Analysis
+        Lazy Block Frequency Analysis
+        Optimization Remark Emitter
+        Partially inline calls to library functions
+        Instrument function entry/exit with calls to e.g. mcount() (post inlining)
+        Scalarize Masked Memory Intrinsics
+        Expand reduction intrinsics
+        Stack Safety Analysis
+        FunctionPass Manager
+        Dominator Tree Construction
+        Natural Loop Information
+        Scalar Evolution Analysis
+        Stack Safety Local Analysis
+        FunctionPass Manager
+        Dominator Tree Construction
+        Basic Alias Analysis (stateless AA impl)
+        Function Alias Analysis Results
+        AArch64 Stack Tagging
+        Natural Loop Information
+        Loop Pass Manager
+        SVE Shuffle Optimizations
+        Complex Deinterleaving Pass
+        Function Alias Analysis Results
+        Memory SSA
+        Interleaved Load Combine Pass
+        Dominator Tree Construction
+        Interleaved Access Pass
+        Natural Loop Information
+        Type Promotion
+        Post-Dominator Tree Construction
+        Branch Probability Analysis
+        Block Frequency Analysis
+        CodeGen Prepare
+        Dominator Tree Construction
+        Exception handling preparation
+        AArch64 Promote Constant
+        FunctionPass Manager
+        Dominator Tree Construction
+        FunctionPass Manager
+        Merge internal globals
+        Prepare inline asm insts
+        Safe Stack instrumentation pass
+        Insert stack protectors
+        Analysis containing CSE Info
+        Dominator Tree Construction
+        Natural Loop Information
+        Post-Dominator Tree Construction
+        Branch Probability Analysis
+        Basic Alias Analysis (stateless AA impl)
+        Function Alias Analysis Results
+        IRTranslator
+        AArch64O0PreLegalizerCombiner
+        Localizer
+        Analysis containing CSE Info
+        Analysis for ComputingKnownBits
+        Legalizer
+        AArch64PostLegalizerLowering
+        RegBankSelect
+        Analysis for ComputingKnownBits
+        Lazy Branch Probability Analysis
+        Lazy Block Frequency Analysis
+        InstructionSelect
+        ResetMachineFunction
+        Assignment Tracking Analysis
+    ";
+}

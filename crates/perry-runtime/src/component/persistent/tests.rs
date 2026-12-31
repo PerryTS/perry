@@ -424,7 +424,6 @@ extern "C-unwind" fn context_import(
 fn returned_invocation_context_survives_public_promise_collection_and_later_callbacks() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let _ops = host::TestOpsGuard::install(&OPS);
     let scope = RuntimeHandleScope::new();
@@ -556,9 +555,9 @@ fn hook(
 }
 #[test]
 fn nested_disposal_preserves_all_native_ready_results_before_trimming_origins() {
+    crate::pheap::scan::test_force_scan();
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let _ops = host::TestOpsGuard::install(&OPS);
     let scope = RuntimeHandleScope::new();
@@ -602,7 +601,6 @@ fn nested_disposal_preserves_all_native_ready_results_before_trimming_origins() 
 fn async_import_rejection_preserves_the_original_managed_error() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let _ops = host::TestOpsGuard::install(&OPS);
     let scope = RuntimeHandleScope::new();
@@ -704,11 +702,11 @@ extern "C" fn take_resource(
     crate::closure::js_closure_set_capture_f64(closure.cast_mut(), 0, undefined());
     value.get_nanbox_f64()
 }
+
 #[test]
 fn sync_import_results_remain_rooted_until_their_native_ownership_receipt() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let _ops = host::TestOpsGuard::install(&OPS);
     let scope = RuntimeHandleScope::new();
@@ -771,10 +769,9 @@ fn sync_import_results_remain_rooted_until_their_native_ownership_receipt() {
     // Inspect the actual managed plan instead of strengthening the weak edge.
     let list = crate::array::js_array_get_f64(array_pointer(plan).unwrap(), 0);
     let pair = records::row(list, 0);
-    assert_ne!(
-        records::get(pair, 0).to_bits(),
-        original,
-        "the retained response wrapper must actually evacuate"
+    assert!(
+        crate::gc::testing::kept(records::get(pair, 0).to_bits(), original),
+        "the retained response wrapper must be reached in place"
     );
     unsafe {
         (*engine(component.get_nanbox_f64())).events = vec![(
@@ -879,9 +876,9 @@ extern "C-unwind" fn dispose_on_init(
 }
 #[test]
 fn public_submission_rechecks_disposal_after_the_promise_init_hook() {
+    crate::pheap::scan::test_force_scan();
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let _ops = host::TestOpsGuard::install(&OPS);
     let scope = RuntimeHandleScope::new();

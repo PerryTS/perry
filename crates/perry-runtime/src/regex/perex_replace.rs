@@ -159,8 +159,8 @@ pub(crate) fn regexp_owned(
             None => dispatch::set_last_index(&receiver, 0.0)?,
         }
     }
-    let bound = subject(input)?;
-    let reuse = api::Reuse::new(&scope, &receiver, input, &bound, &mut budget);
+    let bound = subject(input.dup())?;
+    let reuse = api::Reuse::new(&scope, &receiver, input.dup(), &bound, &mut budget);
     if super::perex_replace_direct::admissible(&receiver, &reuse) {
         return super::perex_replace_direct::replace(
             &scope,
@@ -261,7 +261,7 @@ pub(crate) fn regexp_owned(
         args.reset(count + 4)?;
         // SAFETY: `args` is not reset again before `local` is dropped at the
         // end of this iteration (or by an early return).
-        unsafe { args.root(&local) };
+        let _rooted = unsafe { args.root(&local) };
         args.set(0, boxed(&matched));
         for capture in 1..=count {
             let capture_scope = RuntimeHandleScope::new();
@@ -480,8 +480,8 @@ pub(crate) fn string(
     } else {
         Some(text(&scope, &replacement)?)
     };
-    let source = subject(input)?;
-    let pattern = subject(needle)?;
+    let source = subject(input.dup())?;
+    let pattern = subject(needle.dup())?;
     let mut positions = Offsets::new();
     super::perex_literal_search::positions(
         &source,

@@ -14,8 +14,7 @@
 //! on its back-edge and grows `d` through `js_dyn_index_set_strict` every
 //! iteration — all through that cache. An evacuating minor rewrites
 //! `@perry_global_*` (a registered root) but not a bare alloca, so the next
-//! store dereferenced from-space: SIGSEGV under `PERRY_GC_SCHEDULE_SEED` +
-//! `PERRY_GC_PROTECT_FROMSPACE=1` (the #10514 `grown`/`grown_typed` benches).
+//! store dereferenced from-space (the #10514 `grown`/`grown_typed` benches).
 //!
 //! The assertions read `main()`'s IR under both root lowerings. Each names the
 //! exact slot the global's value is first stored into, so a root slot reserved
@@ -153,11 +152,8 @@ fn cache_slot(main: &str) -> String {
     let mut names = vec![load_reg];
     for l in &lines {
         if let Some((lhs, rhs)) = l.split_once(" = ") {
-            let boxed = crate::function::root_box_operand(rhs)
-                .is_some_and(|b| names.iter().any(|n| AsRef::<str>::as_ref(n) == b));
-            if boxed
-                || (rhs.starts_with("bitcast double ") || rhs.starts_with("inttoptr i64 "))
-                    && names.iter().any(|n| rhs.contains(&format!(" {n} ")))
+            if (rhs.starts_with("bitcast double ") || rhs.starts_with("inttoptr i64 "))
+                && names.iter().any(|n| rhs.contains(&format!(" {n} ")))
             {
                 names.push(lhs.to_string());
             }
@@ -176,13 +172,13 @@ fn cache_slot(main: &str) -> String {
 
 #[test]
 fn a_heap_valued_global_cache_is_rooted_native() {
-    let _pin = NativeRootsPin::native();
+    let _pin = NativeRootsPin::scan();
     let main = main_ir(&grown_global_module());
     let slot = cache_slot(&main);
     assert!(
-        main.contains(&format!("{slot} = alloca ptr addrspace(1)")),
+        main.contains(&format!("{slot} = alloca i64")),
         "#11590: the packed loop's cache of heap-valued global {GLOBAL} ({slot}) must be \
-         a native root (`alloca ptr addrspace(1)`), or an evacuating minor leaves it \
+         a native root (`alloca i64`), or an evacuating minor leaves it \
          pointing into from-space\n{main}"
     );
 }

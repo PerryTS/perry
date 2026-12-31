@@ -451,22 +451,22 @@ pub(crate) fn is_callable_value(value: f64) -> bool {
     !crate::closure::extract_closure_ptr(value).is_null()
 }
 
-pub(crate) fn collect_args(args: *const ArrayHeader) -> Vec<f64> {
+pub(crate) fn collect_args(args: *const ArrayHeader) -> crate::gc::HeldValues {
     if args.is_null() {
-        return Vec::new();
+        return crate::gc::HeldValues::new();
     }
     let len = crate::array::js_array_length(args);
-    let mut out = Vec::with_capacity(len as usize);
+    let mut out = crate::gc::HeldValues::with_capacity(len as usize);
     for i in 0..len {
         out.push(crate::array::js_array_get_f64(args, i));
     }
     out
 }
 
-pub(crate) fn collect_rest_args(rest: f64) -> Vec<f64> {
+pub(crate) fn collect_rest_args(rest: f64) -> crate::gc::HeldValues {
     let raw = raw_ptr_from_value(rest);
     if raw < 0x10000 {
-        return Vec::new();
+        return crate::gc::HeldValues::new();
     }
     collect_args(raw as *const ArrayHeader)
 }

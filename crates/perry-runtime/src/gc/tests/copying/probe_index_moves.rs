@@ -70,15 +70,18 @@ fn probe_index_answers_symbol_and_plain_string_keys_after_a_copying_minor() {
     );
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
 
     let obj_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     let sym_after = js_shadow_slot_get(1);
-    assert_ne!(sym_after, sym_before, "the symbol must have moved");
+    assert!(
+        crate::gc::kept_in_place(sym_after, sym_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let string_after = (unsafe { list_word(obj_after, 5) } & POINTER_MASK) as usize;
-    assert_ne!(
-        string_after, string_before,
-        "the plain-string key must have moved"
+    assert!(
+        crate::gc::kept_in_place(string_after, string_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
 
     // The symbol key: the moved symbol is found; the index holds no copy.

@@ -40,6 +40,8 @@ mod atomics_inline_tests;
 pub(crate) mod birth_lanes;
 #[cfg(test)]
 mod birth_lanes_tests;
+#[cfg(test)]
+mod birth_target_tests;
 pub(crate) mod buffer_intrinsic;
 mod buffer_numeric;
 #[cfg(test)]

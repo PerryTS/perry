@@ -40,7 +40,6 @@
 1 1 crates/perry-runtime/src/media_playback.rs
 1 0 crates/perry-runtime/src/messaging.rs
 1 0 crates/perry-runtime/src/node_api_host/tsfn.rs
-1 0 crates/perry-runtime/src/node_repl.rs
 2 0 crates/perry-runtime/src/node_submodules/blob.rs
 4 0 crates/perry-runtime/src/node_submodules/diagnostics.rs
 2 0 crates/perry-runtime/src/node_submodules/diagnostics_tail.rs

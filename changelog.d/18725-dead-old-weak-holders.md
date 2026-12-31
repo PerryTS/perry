@@ -1,0 +1,2 @@
+### Fixed
+- A `WeakRef`, a `FinalizationRegistry`, a `v8.Serializer` or a `v8.Deserializer` that was old when the program dropped it is freed again by a full collection that marks in slices, and so is the entry of a `WeakMap` that keeps getting new entries when the entry's value names its key. The young collection that starts such a cycle took the weak tables' questions about them for references, so they stayed for good. With `async_hooks` on, every promise left a `WeakRef` behind this way.

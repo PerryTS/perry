@@ -1,3 +1,4 @@
+// parity-gc: stress
 // #7498: `[...obj.arr]` when the enclosing function is small enough to INLINE.
 //
 // TWO LOWERINGS, TWO BUGS. Out of line, the spread calls `js_iterator_to_array`
@@ -14,7 +15,7 @@
 //
 //   * `req_handle_symbol_fallback` (`symbol/get.rs`) read the receiver into a
 //     `usize`, then interned a `"_req"` key — an allocation — and read a field
-//     off the PRE-move address. `PERRY_GC_PROTECT_FROMSPACE=1` faults there on
+//     off the PRE-move address. Protected from-space faulted there on
 //     a 40-byte `GC_TYPE_ARRAY`: the pre-move copy's `keys_array`. It runs on
 //     EVERY heap-object symbol read whose own-symbol lookup missed, so the
 //     window is unconditional — the fault is 5/5, not intermittent.
@@ -33,7 +34,6 @@
 // prints the right checksum before and after, on both link modes. Only
 // unmapping retired from-space turns the latent read into a signal:
 //
-//     PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_PROTECT_FROMSPACE_DEPTH=200 ./out
 //
 // THE PROTECTED RUN IS NOT CLEAN AFTER #7498. The two faults above are gone;
 // the walk now reaches further and faults at two OTHER sites, each filed

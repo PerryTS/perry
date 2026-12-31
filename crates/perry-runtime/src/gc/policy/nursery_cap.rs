@@ -23,6 +23,37 @@ pub(in crate::gc) fn next_arena_trigger_base() -> usize {
     }
 }
 
+/// Set and arm the arena-bytes trigger. Where the page heap's window rules
+/// ([`committed_trigger_base`]) the ladder does not read it, and an answer it
+/// gave stands: each `JSON.parse` sets it.
+pub(in crate::gc) fn set_arena_trigger(bytes: usize) {
+    if committed_trigger_base().is_none() {
+        GC_NEXT_TRIGGER_BYTES.with(|c| c.set_unread(bytes));
+        GC_TRIGGER_ARMED.with(|a| a.set_unread(true));
+    } else {
+        GC_NEXT_TRIGGER_BYTES.with(|c| c.set(bytes));
+        GC_TRIGGER_ARMED.with(|a| a.set(true));
+    }
+}
+
+/// [`next_arena_trigger_base`] where committed bytes ask for a young
+/// collection, `None` where the page heap's young window alone does.
+///
+/// The trigger re-arms at the committed bytes plus a fixed headroom. That
+/// assumes a young collection gives capacity back: one that copies out
+/// empties its blocks, and what it promoted untraced is credited. A heap that
+/// promotes in place keeps every surviving byte where it is, so its committed
+/// bytes grow with the data and the trigger fires once per headroom for ever.
+/// The page heap bounds its window by the data held instead
+/// (`pheap::held_bound_bytes`). With the nursery cap off nothing reads that
+/// window, and the trigger stays.
+pub(in crate::gc) fn committed_trigger_base() -> Option<usize> {
+    if nursery_cap_active() && crate::pheap::young_window_governs() {
+        return None;
+    }
+    Some(next_arena_trigger_base())
+}
+
 /// True when the young generation (Eden + active survivor space) has
 /// reached the effective scavenge nursery cap.
 ///
@@ -37,6 +68,10 @@ pub(in crate::gc) fn next_arena_trigger_base() -> usize {
 /// (near-zero infant mortality), a saturated survivor space, and 1427
 /// collections for a run that allocates ~1.4 GB.
 pub(in crate::gc) fn young_scavenge_cap_due() -> bool {
+    // The published answer covers this rung too.
+    if super::trigger_watermark::nothing_due() {
+        return false;
+    }
     young_scavenge_cap_probe().due
 }
 
@@ -54,9 +89,7 @@ pub(super) fn young_scavenge_cap_probe() -> YoungScavengeCapProbe {
             reading: None,
         };
     }
-    // One read of the cached occupancy also says whether no young leaf lives.
-    let (from_space_in_use, leaf_free) =
-        crate::arena::copying_from_space_in_use_bytes_and_leaf_free();
+    let from_space_in_use = crate::arena::copying_from_space_in_use_bytes();
     // The current Eden block's share of that reading: the inline offset,
     // whenever the inline allocator is initialized (see
     // `synced_current_eden_block_bytes`). Read here, before anything else
@@ -64,46 +97,21 @@ pub(super) fn young_scavenge_cap_probe() -> YoungScavengeCapProbe {
     let inline_offset = {
         // SAFETY: this thread's own inline allocator state, read only.
         let inline = unsafe { &*crate::arena::hot_inline_state() };
-        (!inline.data.is_null()).then_some(inline.offset)
+        // The page heap's young bytes ARE the reading; the
+        // watermark bound is then the limit itself (`nothing_due` compares the
+        // same live quantity).
+        if crate::pheap::ALL_CELLS_PAGED {
+            Some(from_space_in_use)
+        } else {
+            (!inline.data.is_null()).then_some(inline.offset)
+        }
     };
-    // #8122: before the first copying minor has measured survivors, denominate
-    // the FIRST cap in this program's objects too (one header walk, once per
-    // process, halfway to the base cap). Not while a collection is in
-    // progress or a budgeted cycle is active — the young generation is being
-    // rewritten then and the walk would read forwarding stubs.
-    //
-    // The seeded test comes first because the seed can happen only once: in
-    // steady state this is one thread-local read instead of three.
-    if !super::tenuring::object_census_seeded()
-        && GC_FLAGS.with(|f| f.get()) & GC_FLAG_IN_ALLOC == 0
-        && !gc_budgeted_cycle_active()
-    {
-        super::tenuring::maybe_seed_object_census_from_allocation(from_space_in_use);
-    }
-    let cap = scavenge_nursery_cap_dueness_bytes();
-    // #10698: while the census is unseeded, the first reading at or past the
-    // seed point seeds it and re-denominates the cap, so "not due" only
-    // holds below whichever comes first.
-    let limit = if super::tenuring::object_census_seeded() {
-        cap
-    } else {
-        cap.min(super::tenuring::object_census_seed_point_bytes())
-    };
-    // Growing the inline small allocation can cross the leaf window before
-    // the copying cap. Publish the same residual bound to the fast shortcut.
-    // With no young leaf alive this is the not-taken branch of a flag the
-    // occupancy read already produced.
-    let (leaf_due, limit) = if leaf_free {
-        (false, limit)
-    } else {
-        let (due, small_limit) = leaf_memory_due_at_cap(cap, from_space_in_use);
-        (due, limit.min(small_limit))
-    };
+    let cap = dueness_limit(from_space_in_use);
     YoungScavengeCapProbe {
-        due: from_space_in_use >= cap || leaf_due,
+        due: from_space_in_use >= cap,
         reading: Some(super::trigger_watermark::YoungArmReading {
             from_space_in_use,
-            limit,
+            limit: cap,
             inline_offset,
         }),
     }
@@ -122,6 +130,25 @@ pub(crate) fn young_generation_holds_a_nursery() -> bool {
         && crate::arena::copying_from_space_in_use_bytes() >= gc_scavenge_nursery_cap_bytes()
 }
 
+/// R-WINDOW-FLOOR: a limit `in_use` can be compared with in place of the cap. No window
+/// of the page heap's rule is below its floor, so below the floor nothing is due whatever
+/// the window is, and the window is not worked out: a program of large and external
+/// births asks at each of them. The watermark gets the floor then, and the first
+/// question past it reads the window.
+pub(in crate::gc) fn dueness_limit(in_use: usize) -> usize {
+    #[cfg(test)]
+    if let Some(bytes) = GC_NURSERY_CAP_TEST_DUE_BYTES.with(TriggerInput::get) {
+        return bytes;
+    }
+    if crate::pheap::ALL_CELLS_PAGED
+        && let Some(floor) = crate::pheap::young_window_floor()
+        && in_use < floor
+    {
+        return floor;
+    }
+    scavenge_nursery_cap_dueness_bytes()
+}
+
 /// The cap value [`young_scavenge_cap_due`] compares against.
 ///
 /// Split out only so a test can make the cap due without allocating the real
@@ -130,7 +157,7 @@ pub(crate) fn young_generation_holds_a_nursery() -> bool {
 /// which is shared by every libtest thread; see #7946). It deliberately does
 /// NOT feed `effective_next_arena_trigger`: this is about *dueness*, and a test
 /// that also moved the trigger clamp would be changing two things at once.
-pub(super) fn scavenge_nursery_cap_dueness_bytes() -> usize {
+pub(in crate::gc) fn scavenge_nursery_cap_dueness_bytes() -> usize {
     #[cfg(test)]
     if let Some(bytes) = GC_NURSERY_CAP_TEST_DUE_BYTES.with(TriggerInput::get) {
         return bytes;
@@ -260,10 +287,7 @@ pub(in crate::gc) fn effective_next_arena_trigger() -> usize {
     base.min(super::tenuring::scavenge_nursery_cap_effective_bytes())
 }
 
-/// Default base nursery high-water cap, in MiB. Named rather than inline
-/// because `docs/src/internals/gc-pacing.md` documents it and
-/// `scripts/check/check_gc_doc_claims.py` re-derives the documented number from this
-/// definition.
+/// Default base nursery high-water cap, in MiB.
 pub(in crate::gc) const SCAVENGE_NURSERY_CAP_DEFAULT_MB: usize = 16;
 
 /// Nursery high-water cap, applied while moving-loop polls are on

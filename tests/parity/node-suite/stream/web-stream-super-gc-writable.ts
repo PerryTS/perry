@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1 PERRY_GC_PROTECT_FROMSPACE=1
+// parity-gc: stress
 declare function gc(): void;
 class Child extends WritableStream<number> {
   constructor(...args: any[]) { super(...args); }

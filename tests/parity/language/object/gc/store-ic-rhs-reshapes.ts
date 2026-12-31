@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_SCHEDULE_SEED=41 PERRY_GC_SCHEDULE_ALLOC_KB=0
+// parity-gc: stress
 // The static-key store IC reads the receiver's ShapeId AFTER the RHS. An RHS
 // that changes the receiver's shape — deletes or adds a key, installs a
 // setter, makes the key non-writable, freezes — must send the store to the

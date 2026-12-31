@@ -378,7 +378,11 @@ pub(crate) unsafe fn call_entry_filled(
         call_entry_cells(callee, entry, this, cells)
     } else {
         let mut cells = Vec::new();
-        cells.resize_with(count, MaybeUninit::uninit);
+        cells.resize_with(count, || MaybeUninit::new(std::cell::UnsafeCell::new(0.0)));
+        // No scan reads this storage, and it may be the only place that names
+        // the values, while `fill` runs and until the body has read them.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let _held = scope.hold_buffer(cells.as_ptr().cast(), count);
         fill(&mut cells);
         let cells = std::slice::from_raw_parts(cells.as_ptr().cast(), count);
         call_entry_cells(callee, entry, this, cells)

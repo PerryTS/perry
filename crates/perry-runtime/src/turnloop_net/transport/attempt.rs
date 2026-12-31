@@ -9,7 +9,7 @@ use super::*;
 fn attempt_name(c: &TransportCore, link: OwnerLink) -> Name {
     Name::Link {
         route: c.route,
-        cell: link.0,
+        cell: link.as_raw(),
     }
 }
 
@@ -54,7 +54,7 @@ fn emit_attempt(route: u8, link: OwnerLink, kind: u64, addr: SocketAddr, err: Op
     let ip = addr.ip().to_string();
     sink::emit(
         route,
-        NetCompletion::attempt(link.0 as i64, kind, &ip, addr.port(), err).linked(),
+        NetCompletion::attempt(link.as_raw() as i64, kind, &ip, addr.port(), err).linked(),
     );
 }
 
@@ -143,7 +143,7 @@ pub(super) unsafe fn connect_addr(
 ) -> NetResult<()> {
     let name = Name::Link {
         route: c.route,
-        cell: link.0,
+        cell: link.as_raw(),
     };
     let handle = driver
         .tcp_connect(
@@ -186,7 +186,7 @@ pub(super) unsafe fn attempt_next_address(link: OwnerLink) {
             });
             sink::emit(
                 route,
-                NetCompletion::error(link.0 as i64, 0, 0, err, true).linked(),
+                NetCompletion::error(link.as_raw() as i64, 0, 0, err, true).linked(),
             );
             return;
         };

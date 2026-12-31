@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import * as net from "node:net";
 import * as tls from "node:tls";
 import { readdirSync, readFileSync } from "node:fs";
@@ -27,7 +28,9 @@ const leave = {
 };
 
 const descriptors = () =>
-  readdirSync(process.platform === "darwin" ? "/dev/fd" : "/proc/self/fd").length;
+  process.platform === "win32"
+    ? Number(execFileSync("powershell", ["-NoProfile", "-Command", `(Get-Process -Id ${process.pid}).HandleCount`]))
+    : readdirSync(process.platform === "darwin" ? "/dev/fd" : "/proc/self/fd").length;
 
 // What a server does with the clients that never finish the handshake.
 export async function unfinishedHandshakes(createServer) {
@@ -86,7 +89,8 @@ export async function unfinishedHandshakes(createServer) {
     }
   };
   const settled = async (expected, most) => {
-    for (let tries = 0; tries < 300 && (refused < expected || descriptors() > most); tries++) {
+    const limit = Date.now() + 5000;
+    while (Date.now() < limit && (refused < expected || descriptors() > most)) {
       await sleep(10);
     }
     return descriptors();

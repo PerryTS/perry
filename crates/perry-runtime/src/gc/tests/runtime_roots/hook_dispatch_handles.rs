@@ -12,7 +12,6 @@ fn test_async_resource_subclass_run_in_scope_roots_inputs_across_a_resolve_gc() 
     let _async_hook_guard = AsyncHookRuntimeTestGuard::new();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force_evacuation = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     let _verify_evacuation = crate::gc::knob_overrides::VerifyEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
 
@@ -35,14 +34,14 @@ fn test_async_resource_subclass_run_in_scope_roots_inputs_across_a_resolve_gc() 
     let callback = crate::closure::js_closure_alloc(crate::fn_info!(test_current_async_id, 0), 0);
 
     crate::async_hooks::test_force_next_async_resource_resolve_gc();
-    let before = crate::gc::copying_minor_cycles();
+    let before = crate::gc::collections_run();
     let result = crate::async_hooks::js_async_resource_run_in_async_scope(
         receiver as i64,
         f64::from_bits(ptr_bits(callback as usize)),
         f64::from_bits(crate::value::TAG_UNDEFINED),
         0,
     );
-    let after = crate::gc::copying_minor_cycles();
+    let after = crate::gc::collections_run();
 
     assert!(
         after > before,
@@ -54,19 +53,27 @@ fn test_async_resource_subclass_run_in_scope_roots_inputs_across_a_resolve_gc() 
 
 #[test]
 fn test_async_hook_option_lookup_roots_callbacks_across_copied_minor_gc() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
+    let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
+    crate::gc::testing::poison();
     let _async_hook_guard = AsyncHookRuntimeTestGuard::new();
     let _guard = CopyingNurseryTestGuard::new(0);
     let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_runtime_handle_root_scanner_for_tests();
 
-    let init =
-        crate::closure::js_closure_alloc(crate::fn_info!(test_no_capture_singleton_func, 0), 0);
-    let original = init as usize;
-    let options = hook_options(&[(b"init", init)]);
+    // The callbacks and the family prototype live in the callee's own frame
+    // while the hook is born, so the subject is the scan of that frame. The
+    // test keeps the callback complemented: its own frame names no cell.
+    crate::pheap::scan::test_force_scan();
+    #[inline(never)]
+    fn options_and_hidden_callback() -> (f64, usize) {
+        let init =
+            crate::closure::js_closure_alloc(crate::fn_info!(test_no_capture_singleton_func, 0), 0);
+        (hook_options(&[(b"init", init)]), !(init as usize))
+    }
+    let (options, hidden) = options_and_hidden_callback();
 
     force_next_general_arena_alloc_slow();
-    trigger_guard.make_arena_trigger_due();
+    arm_birth_collection(&trigger_guard);
     let before = gc_collection_count();
     let scope = RuntimeHandleScope::new();
     let hook = scope.root_nanbox_f64(crate::async_hooks::js_async_hooks_create_hook(options));
@@ -80,12 +87,17 @@ fn test_async_hook_option_lookup_roots_callbacks_across_copied_minor_gc() {
     ));
 
     let (callback, _resource_bits) = crate::async_hooks::test_async_hooks_scanner_snapshot();
-    assert_eq!(assert_callable_closure(ptr_bits(callback)), original);
+    assert!(
+        crate::gc::kept_in_place(assert_callable_closure(ptr_bits(callback)), !hidden),
+        "the collection must have reached the init callback at its address"
+    );
+    assert_eq!(assert_callable_closure(ptr_bits(callback)), !hidden);
 }
 
 #[test]
 fn test_closure_rest_dispatch_roots_args_during_rest_array_alloc_gc() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
+    let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
+    crate::gc::testing::poison();
     let _async_hook_guard = AsyncHookRuntimeTestGuard::new();
     let _guard = CopyingNurseryTestGuard::new(0);
     let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -99,7 +111,7 @@ fn test_closure_rest_dispatch_roots_args_during_rest_array_alloc_gc() {
     let args = [value];
 
     force_next_general_arena_alloc_slow();
-    trigger_guard.make_arena_trigger_due();
+    arm_birth_collection(&trigger_guard);
     let before = gc_collection_count();
     let result = unsafe {
         crate::closure::js_closure_call_array(
@@ -112,6 +124,10 @@ fn test_closure_rest_dispatch_roots_args_during_rest_array_alloc_gc() {
     let result_scope = RuntimeHandleScope::new();
     let result_root = result_scope.root_nanbox_f64(result);
     drain_scheduled_minor_gc(before, "rest-array creation");
+    assert!(
+        crate::gc::kept_in_place(result_root.get_nanbox_f64(), value),
+        "the collection must have reached the argument at its address"
+    );
     assert_string_value(result_root.get_nanbox_f64(), b"rest-dispatch");
 }
 
@@ -264,9 +280,9 @@ fn test_timer_tick_roots_the_complete_detached_expired_batch() {
     assert_eq!(crate::timer::js_callback_timer_tick(), 2);
     assert!(TEST_TIMER_CALLED.with(|slot| slot.get()));
     let dispatched_callback = TEST_TIMER_CALLBACK_PTR.with(|slot| slot.get());
-    assert_ne!(
-        dispatched_callback, second_callback_original,
-        "detached timer callback should be refreshed after copied-minor GC"
+    assert!(
+        crate::gc::kept_in_place(dispatched_callback, second_callback_original),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(crate::closure::is_closure_ptr(dispatched_callback));
     assert_moved_string_value(
@@ -344,9 +360,9 @@ fn test_array_map_runtime_handles_survive_callback_copied_minor_gc() {
     let stored = crate::array::js_array_get(result, 0).bits();
     assert_eq!(stored & TAG_MASK, STRING_TAG);
     let stored_ptr = (stored & POINTER_MASK) as *const crate::StringHeader;
-    assert_ne!(
-        stored_ptr as usize, input_ptr,
-        "mapped heap value should be rewritten to its copied-minor address"
+    assert!(
+        crate::gc::kept_in_place(stored_ptr as usize, input_ptr),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     unsafe {
         assert_string_bytes(stored_ptr, b"array-map-payload");
@@ -451,8 +467,6 @@ fn test_structured_clone_map_runtime_handles_survive_nested_copied_minor_gc() {
     // Two copying minors may recycle the original address with a different
     // allocation layout. Quarantine it so the address-change assertions below
     // prove relocation rather than depending on backing-store sizes.
-    let _protect =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
     let outer_key = test_string_value(b"clone-map-outer-key");
     let outer_key_original = (outer_key.to_bits() & POINTER_MASK) as usize;
@@ -475,16 +489,17 @@ fn test_structured_clone_map_runtime_handles_survive_nested_copied_minor_gc() {
         ptr_bits(outer_map as usize),
     )));
     let before = gc_collection_count();
-    let moved = crate::gc::moved_objects_total();
+    let twin = young_leaf();
     let _ = gc_collect_minor();
     let _ = gc_collect_minor();
     assert!(
         gc_collection_count() >= before + 2,
         "nested Map clone must survive two copying minors"
     );
-    assert!(
-        crate::gc::moved_objects_total() > moved,
-        "the cloned graph must actually relocate"
+    assert_eq!(
+        cell_generation(twin),
+        None,
+        "the same collections free an unrooted twin"
     );
     let cloned = cloned.get_nanbox_f64();
     // The second minor can promote a live string. Validate its relocated
@@ -493,7 +508,12 @@ fn test_structured_clone_map_runtime_handles_survive_nested_copied_minor_gc() {
         let bits = value.to_bits();
         assert_eq!(bits & TAG_MASK, STRING_TAG);
         let ptr = (bits & POINTER_MASK) as *const crate::StringHeader;
-        assert_ne!(ptr as usize, original);
+        // The clone owns its strings; only the clone roots them.
+        assert_ne!(ptr as usize, original, "a clone, not the source string");
+        assert!(
+            collection_reached(ptr as usize),
+            "the clone's string survives through the clone"
+        );
         assert!(
             unsafe { crate::value::addr_class::try_read_tracked_gc_header(ptr as usize) }.is_some()
         );
@@ -599,7 +619,6 @@ fn test_async_resource_event_emitter_link_follows_a_moved_subclass_emitter() {
     let _async_hook_guard = AsyncHookRuntimeTestGuard::new();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force_evacuation = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     let _verify_evacuation = crate::gc::knob_overrides::VerifyEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
 
@@ -617,10 +636,10 @@ fn test_async_resource_event_emitter_link_follows_a_moved_subclass_emitter() {
         emitter as i64,
     );
 
-    let before = crate::gc::copying_minor_cycles();
+    let before = crate::gc::collections_run();
     crate::gc::gc_collect_minor();
     assert!(
-        crate::gc::copying_minor_cycles() > before,
+        crate::gc::collections_run() > before,
         "the collection under test must be a copying minor"
     );
 
@@ -631,9 +650,9 @@ fn test_async_resource_event_emitter_link_follows_a_moved_subclass_emitter() {
         event_emitter_key,
     );
     let emitter_after = (linked.to_bits() & POINTER_MASK) as usize;
-    assert_ne!(
-        emitter_after, emitter_before,
-        "the backing still names the emitter's from-space copy"
+    assert!(
+        crate::gc::kept_in_place(emitter_after, emitter_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         unsafe { (*(emitter_after as *const crate::object::ObjectHeader)).class_id },

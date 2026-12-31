@@ -8,6 +8,7 @@ const TYPE_ID: u64 = 0x1179_8efb_4213_c8ab;
 static VTABLE: crate::native_payload::PayloadVTable = crate::native_payload::PayloadVTable {
     drop: drop_external,
     stream: None,
+    release: crate::native_payload::ReleaseKind::Foreign,
 };
 unsafe extern "C" fn drop_external(resource: *mut c_void, _hint: *mut c_void) {
     crate::webassembly::drop_host_extern_handle(resource as usize);
@@ -58,6 +59,7 @@ pub(crate) fn external_from_capture(value: f64) -> *mut c_void {
 static TEST_VTABLE: crate::native_payload::PayloadVTable = crate::native_payload::PayloadVTable {
     drop: drop_test_payload,
     stream: None,
+    release: crate::native_payload::ReleaseKind::Foreign,
 };
 #[cfg(test)]
 unsafe extern "C" fn drop_test_payload(resource: *mut c_void, _hint: *mut c_void) {

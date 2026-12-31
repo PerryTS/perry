@@ -137,6 +137,12 @@ pub(super) fn note_reconstruct_objects_walked(objects: usize) {
     });
 }
 
+/// Has this thread's remembered set been rebuilt from the heap? Before that
+/// the barrier records nothing.
+pub(super) fn remembered_set_reconstructed() -> bool {
+    REMEMBERED_SET_RECONSTRUCTED.with(Cell::get)
+}
+
 /// Arm the barrier and rebuild this thread's remembered set from the heap, if
 /// that has not happened yet. Called by [`remembered_dirty_snapshot`] — i.e.
 /// on the read side, before any collector observes the log.
@@ -176,6 +182,9 @@ pub(super) fn arm_and_reconstruct_remembered_set_if_unarmed<const DIAGNOSTICS: b
     ) {
         reconstruct();
     }
+    // The page heap's half (no old block exists for the
+    // walk above to visit).
+    super::pheap_cycle::reconstruct_remembered();
 
     RECONSTRUCT_CENSUS.with(|cell| {
         let mut census = cell.get();

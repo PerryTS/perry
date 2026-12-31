@@ -1,5 +1,4 @@
-//! The unhandled-rejection bookkeeping must follow a promise that a
-//! collection moves.
+//! The unhandled-rejection bookkeeping of a promise must outlive a collection.
 use super::combinators::gc_tests::moving_gc;
 use super::*;
 use crate::gc::RuntimeHandleScope;
@@ -19,10 +18,9 @@ fn internally_handled_mark_moves_with_the_promise() {
 
     crate::gc::gc_collect_minor();
 
-    assert_ne!(
-        before,
-        promise.get_nanbox_f64().to_bits(),
-        "the promise must actually move in the collection"
+    assert!(
+        crate::gc::kept_in_place(before, promise.get_nanbox_f64().to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     js_promise_reject(live(), 7.0);
     assert!(
@@ -45,12 +43,11 @@ fn of_instance_mark_moves_with_the_promise() {
 
     crate::gc::gc_collect_minor();
 
-    assert_ne!(
-        before,
-        promise.get_nanbox_f64().to_bits(),
-        "the promise must actually move in the collection"
+    assert!(
+        crate::gc::kept_in_place(before, promise.get_nanbox_f64().to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    // SAFETY: as above, at its new address.
+    // SAFETY: as above.
     assert_eq!(unsafe { (*live()).marks }, MARK_OF_INSTANCE);
     assert!(!rejection::is_internally_handled(live()));
 }

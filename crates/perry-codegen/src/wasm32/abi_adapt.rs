@@ -340,12 +340,16 @@ fn convert(
     }
 }
 
+/// What a call that cannot reach the collector carries.
+const LEAF_MARK: &str = " \"gc-leaf-function\"";
+
 fn adapter(
     name: &str,
     sig: &Sig,
     call_ret: &str,
     call_args: &[&str],
     adapter_name: &str,
+    leaf: bool,
 ) -> String {
     let (real_ret, real_params) = sig.ir_shape();
     let mut body = String::new();
@@ -374,7 +378,10 @@ fn adapter(
         .enumerate()
         .map(|(i, t)| format!("{t} %a{i}"))
         .collect();
-    let call = format!("call {real_ret} @{name}({})", real_args.join(", "));
+    // The mark of the sites that take this adapter: once it is inlined, the
+    // call in it is the site.
+    let mark = if leaf { LEAF_MARK } else { "" };
+    let call = format!("call {real_ret} @{name}({}){mark}", real_args.join(", "));
     if real_ret == "void" {
         let _ = writeln!(body, "  {call}");
     } else {
@@ -430,8 +437,8 @@ pub(crate) fn adapt_runtime_abi(
 
 fn adapt_with<'t>(ir: &str, table: &dyn Fn(&str) -> Option<&'t Sig>) -> String {
     let mut out = String::with_capacity(ir.len() + 4096);
-    // (symbol, call ret, call arg types) -> adapter name
-    let mut adapters: HashMap<(String, String, Vec<String>), String> = HashMap::new();
+    // (symbol, call ret, call arg types, leaf) -> adapter name
+    let mut adapters: HashMap<(String, String, Vec<String>, bool), String> = HashMap::new();
     let mut defs = String::new();
     for line in ir.split_inclusive('\n') {
         let body = line.trim_end_matches('\n');
@@ -453,17 +460,19 @@ fn adapt_with<'t>(ir: &str, table: &dyn Fn(&str) -> Option<&'t Sig>) -> String {
             let (real_ret, real_params) = sig.ir_shape();
             let call_args: Vec<&str> = site.args.iter().map(|(t, _)| *t).collect();
             if site.ret != real_ret || call_args != real_params {
+                let leaf = site.tail.contains(LEAF_MARK);
                 let key = (
                     site.name.to_string(),
                     site.ret.to_string(),
                     call_args.iter().map(|s| s.to_string()).collect(),
+                    leaf,
                 );
                 let next = adapters.len();
                 let adapter_name = adapters
                     .entry(key)
                     .or_insert_with(|| {
                         let an = format!("__perry_wabi.{}.{next}", site.name);
-                        defs.push_str(&adapter(site.name, sig, site.ret, &call_args, &an));
+                        defs.push_str(&adapter(site.name, sig, site.ret, &call_args, &an, leaf));
                         an
                     })
                     .clone();

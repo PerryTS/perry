@@ -6,8 +6,6 @@ use std::ptr;
 
 #[path = "push_pop/growth.rs"]
 mod growth;
-#[cfg(test)]
-pub(crate) use growth::GrowInPlaceTestGuard;
 use growth::initialize_growth_slack;
 pub(super) use growth::install_array_growth_forwarding_with;
 
@@ -79,17 +77,14 @@ crate::cteval!(pure);
 /// room, so a regrowth no longer pays the generic push (`push_spec_if_plain`,
 /// the descriptor guard, a handle scope, the classifying slot store).
 ///
-/// The head returned has `capacity > length`, and is either `arr` itself
-/// (extended in place, see [`growth::try_extend_in_place`]) or a young
-/// replacement with a forwarding stub left at `arr`. Null means "declined,
+/// The head returned has `capacity > length`, and is a young replacement with a forwarding stub left at `arr`. Null means "declined,
 /// nothing changed": anything this would have to collect for, a receiver the
 /// cheap header re-check does not admit, an old or large source. The caller
 /// then takes its complete push.
 ///
 /// Never collects, never runs JavaScript, never throws: the caller's value and
-/// receiver registers stay valid across the call. Not a GC leaf: a large grow
-/// births young-large storage, which arms the loop poll
-/// (`arm_young_after_large_birth`), so its class is `AllocOnly`.
+/// receiver registers stay valid across the call. Its class is
+/// `AllocOnly`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_grow_for_push(arr: *mut ArrayHeader) -> *mut ArrayHeader {
     let Some(header) = (unsafe { value::addr_class::try_read_gc_header(arr as usize) }) else {
@@ -108,12 +103,6 @@ pub extern "C" fn js_array_grow_for_push(arr: *mut ArrayHeader) -> *mut ArrayHea
         // is declined here with every other receiver that has one.
         if length != (*arr).capacity || length >= 100_000_000 || !(*arr).named.is_null() {
             return ptr::null_mut();
-        }
-        // The in-place arm first, on the header just read: it needs none of
-        // `grow_backing`'s re-classification.
-        let header = (arr as *mut u8).sub(gc::GC_HEADER_SIZE) as *mut gc::GcHeader;
-        if growth::try_extend_in_place(arr, header, grown_capacity(length, length + 1)) {
-            return arr;
         }
         grow_backing::<false>(arr, length + 1)
     }
@@ -185,6 +174,21 @@ unsafe fn grow_backing_to<const MAY_COLLECT: bool>(
         return arr;
     }
     unsafe { grow_backing_unguarded::<MAY_COLLECT>(arr, min_capacity, exact) }
+}
+
+/// Is the array young, so that its replacement may be? Asked before the
+/// replacement's birth, and again after a collection that may have aged it.
+///
+/// # Safety
+/// `arr` is a live, forwarding-resolved array head.
+#[inline(always)]
+unsafe fn young_growth_source(arr: *mut ArrayHeader) -> bool {
+    let header = arr.cast::<u8>().sub(gc::GC_HEADER_SIZE) as *const gc::GcHeader;
+    (*header).gc_flags & gc::GC_FLAG_TENURED == 0
+        && matches!(
+            crate::arena::classify_heap_generation(arr as usize),
+            crate::arena::HeapGeneration::Nursery
+        )
 }
 
 /// [`grow_backing_to`] without the integrity refusal: the store of a sealed
@@ -269,17 +273,6 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
         // in front of logical element 0, so `capacity` excludes them on both
         // sides and the element copy below is verbatim at the same byte offset.
         let old_header = (arr as *mut u8).sub(gc::GC_HEADER_SIZE) as *mut gc::GcHeader;
-        // The common case of a loop filling a fresh array: nothing was
-        // allocated after it, so the open nursery block can lengthen it where
-        // it stands. No copy, no forwarding stub, no new address for an alias
-        // to chase (see `try_extend_in_place`).
-        if growth::try_extend_in_place(arr, old_header, new_capacity) {
-            return if sparse_source {
-                growth::adopt_sparse_indices(arr, old_capacity)
-            } else {
-                arr
-            };
-        }
         let reserve = crate::array::key_attrs_reserve(arr);
         // The source is a live allocation, so its size is within the ceiling.
         // The no-collect form declined a target past it above; only the
@@ -313,12 +306,9 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
         // forwarding word is a root every collector visits, copies through and
         // rewrites (`gc::image_cells::install_image_forwarding`), so a young
         // target is as safe behind it as behind any remembered image slot.
-        let source_generation = crate::arena::classify_heap_generation(arr as usize);
         let source_is_image =
             growth::growth_stub_source(arr as usize) == growth::GrowthStubSource::Image;
-        let source_requires_old_target = !source_is_image
-            && ((*old_header).gc_flags & gc::GC_FLAG_TENURED != 0
-                || !matches!(source_generation, crate::arena::HeapGeneration::Nursery));
+        let source_requires_old_target = !source_is_image && !young_growth_source(arr);
         if !MAY_COLLECT
             && (source_requires_old_target
                 || crate::gc_type_is_not_array!((*old_header).obj_type)
@@ -346,10 +336,24 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
         } else {
             let scope = gc::RuntimeHandleScope::new();
             let source = scope.root_raw_mut_ptr(arr);
-            let target =
-                crate::arena::arena_alloc_gc_old_born_tenured(new_size, 8, gc::GC_TYPE_ARRAY)
-                    as *mut ArrayHeader;
-            (target, source.get_raw_mut_ptr::<ArrayHeader>())
+            let mut target = ptr::null_mut();
+            if !source_requires_old_target {
+                // The young birth declined because a collection may be owed:
+                // ask here, then keep a source that is still young young.
+                gc::gc_check_trigger();
+                if source_is_image || source.with_mut_ptr(|arr| young_growth_source(arr)) {
+                    target =
+                        crate::arena::arena_alloc_gc_young_owing(new_size, 8, gc::GC_TYPE_ARRAY);
+                }
+            }
+            if target.is_null() {
+                target =
+                    crate::arena::arena_alloc_gc_old_born_tenured(new_size, 8, gc::GC_TYPE_ARRAY);
+            }
+            (
+                target as *mut ArrayHeader,
+                source.get_raw_mut_ptr::<ArrayHeader>(),
+            )
         };
         let shifted = array_front_offset(arr) != reserve;
         (*new_ptr).length = (*arr).length;
@@ -445,17 +449,12 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
         // handles, synthetic pointers, and unrelated allocations are rejected
         // before a header dereference.
         let installed =
-            install_array_growth_forwarding_with(arr as usize, new_ptr as *mut u8, |addr| {
-                if matches!(source_generation, crate::arena::HeapGeneration::Unknown) {
-                    // The resolver has a native-storage exception; keep the
-                    // ownership classifier when no R2 region proved this head.
-                    value::addr_class::try_read_tracked_gc_header(addr)
-                } else {
-                    // R2 proved ownership, and any collecting allocation
-                    // refreshed the source through its handle.
-                    std::ptr::NonNull::new(old_header)
-                }
-            });
+            // The canonical tracked-header read proves ownership for every source.
+            install_array_growth_forwarding_with(
+                arr as usize,
+                new_ptr as *mut u8,
+                |addr| value::addr_class::try_read_tracked_gc_header(addr),
+            );
         // The installer admits by the source's shape (`growth_stub_source`):
         // an arena cell or an image cell; anything else is not an Array this
         // runtime births, so a refusal here is a broken invariant.
@@ -2257,7 +2256,7 @@ pub extern "C" fn js_array_unshift_variadic(
     // Give every item a mutable runtime root before growth can allocate.
     let item_handles = unsafe {
         if items.is_null() {
-            Vec::new()
+            crate::gc::RootedSlice::new()
         } else {
             scope.root_nanbox_f64_slice(std::slice::from_raw_parts(items, count as usize))
         }
@@ -2353,7 +2352,7 @@ fn object_word(recv: *mut ArrayHeader) -> *const ArrayHeader {
 fn unshift_array_spec_path(arr: *mut ArrayHeader, items: &[f64]) -> *mut ArrayHeader {
     let scope = gc::RuntimeHandleScope::new();
     let arr_handle = scope.root_raw_mut_ptr(arr);
-    let item_handles: Vec<_> = items
+    let item_handles: crate::gc::RootedSlice<'_> = items
         .iter()
         .map(|value| scope.root_nanbox_f64(*value))
         .collect();

@@ -6,51 +6,42 @@ use super::super::telemetry::{CollectionCounts, GcLogTestGuard, test_last_counts
 use super::super::*;
 use super::support::*;
 
-fn minor_counts(n: u32, survivals: u8) -> (CollectionCounts, u64, u64) {
+/// `n` rooted leaves, `rounds` young collections: the last line's counts and
+/// the leaves' cell bytes.
+fn minor_counts(n: u32, rounds: u32) -> (CollectionCounts, u64) {
     let _guard = CopyingNurseryTestGuard::new(n);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _tenuring = crate::gc::tenuring::set_survivals_for_test(survivals);
+    let _conservative = ConservativeScanDisabledGuard::new();
+    full_collection_precise();
     let _log = GcLogTestGuard::force_on();
-    for i in 0..n {
-        js_shadow_slot_set(i, ptr_bits(young_leaf()));
-    }
-    let _ = collect_minor_trace(GcTriggerKind::Direct);
-    let (counts, young) = test_last_counts().expect("the minor logged a line");
     let mut bytes = 0u64;
     for i in 0..n {
-        let after = (js_shadow_slot_get(i) & POINTER_MASK) as usize;
-        bytes += old_test_header_and_size(after).1 as u64;
+        let leaf = young_leaf();
+        bytes += crate::pheap::cell_of(leaf - GC_HEADER_SIZE).unwrap().bytes as u64;
+        js_shadow_slot_set(i, ptr_bits(leaf));
     }
-    (counts, young, bytes)
+    for _ in 0..rounds {
+        let _ = collect_minor_trace(GcTriggerKind::Direct);
+    }
+    (
+        test_last_counts().expect("the minor logged a line").0,
+        bytes,
+    )
 }
 
+/// Red control: drop the `promoted_*` assignments in `GcCycleState`'s sweep end.
 #[test]
-fn minor_counts_copied_objects_and_bytes() {
-    let (a, young_a, bytes_a) = minor_counts(5, 4);
-    assert_eq!(a.copied_objects, 5);
-    assert_eq!(a.copied_bytes, bytes_a);
-    assert_eq!(a.promoted_objects, 0);
-    assert_eq!(a.promoted_bytes, 0);
-    // The survivors are the young bytes left in use.
-    assert!(young_a >= bytes_a, "young {young_a} < survivors {bytes_a}");
-    // Twin: more survivors, more copies.
-    let (b, young_b, bytes_b) = minor_counts(9, 4);
-    assert_eq!(b.copied_objects, 9);
-    assert_eq!(b.copied_bytes, bytes_b);
-    assert!(bytes_b > bytes_a);
-    assert!(young_b > young_a);
-}
-
-#[test]
-fn minor_counts_promoted_objects_and_bytes() {
-    let (a, _, bytes_a) = minor_counts(4, 1);
-    assert_eq!(a.promoted_objects, 4, "{a:?}");
-    assert_eq!(a.promoted_bytes, bytes_a);
-    assert_eq!(a.copied_objects, 0, "{a:?}");
-    // Twin: a heap that must age first promotes nothing in this minor.
-    let (b, _, _) = minor_counts(4, 4);
-    assert_eq!(b.promoted_objects, 0);
-    assert_eq!(b.copied_objects, 4);
+fn a_young_collection_counts_what_it_made_old() {
+    let promoted = |n, rounds| {
+        let (counts, bytes) = minor_counts(n, rounds);
+        (counts.promoted_objects, counts.promoted_bytes, bytes)
+    };
+    let (first, ..) = promoted(5, 1);
+    let (a, a_bytes, a_leaves) = promoted(5, 2);
+    let (b, b_bytes, b_leaves) = promoted(9, 2);
+    assert!(first < a, "one survival promotes nothing: {first} {a}");
+    assert_eq!(b - a, 4);
+    assert_eq!(b_bytes - a_bytes, b_leaves - a_leaves);
 }
 
 fn full_counts(live: u32, dead: u32) -> (CollectionCounts, u64) {
@@ -67,8 +58,9 @@ fn full_counts(live: u32, dead: u32) -> (CollectionCounts, u64) {
     // Settle: what earlier fixtures left behind dies here.
     full();
     let mut size = 0u64;
+    // A full counts the dead cells it finalizes, so the dead ones are Maps.
     for _ in 0..dead {
-        let _ = unsafe { alloc_old_test_object(2) };
+        let _ = crate::map::js_map_alloc(4);
     }
     for i in 0..live {
         let (obj, _) = unsafe { alloc_old_test_object(2) };

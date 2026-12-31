@@ -1507,6 +1507,7 @@ fn altname_error(host: &str, cert_value: f64, reason: String) -> f64 {
         message.as_ptr(),
         message.len() as u32,
     ));
+    let mut fields_keep = crate::gc::RootedSlice::new();
     let fields = [
         ("code", "ERR_TLS_CERT_ALTNAME_INVALID"),
         ("reason", reason.as_str()),
@@ -1515,8 +1516,10 @@ fn altname_error(host: &str, cert_value: f64, reason: String) -> f64 {
     .into_iter()
     .map(|(name, value)| {
         (
-            scope.root_string_ptr(key(name)),
-            scope.root_nanbox_f64(string_value(value)),
+            scope.root_string_ptr(key(name)).held(&mut fields_keep),
+            scope
+                .root_nanbox_f64(string_value(value))
+                .held(&mut fields_keep),
         )
     })
     .collect::<Vec<_>>();

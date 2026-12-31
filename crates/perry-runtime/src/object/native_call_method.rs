@@ -692,7 +692,8 @@ unsafe fn native_call_method_apply(
     } else {
         crate::array::js_array_length(arr) as usize
     };
-    let buf: Vec<f64> = (0..len)
+    // The array may die once it is read: the copy holds the arguments.
+    let buf: crate::gc::HeldValues = (0..len)
         .map(|i| crate::array::js_array_get_f64(arr, i as u32))
         .collect();
     let (args_ptr, args_len) = if buf.is_empty() {

@@ -329,7 +329,7 @@ unsafe fn bundle_rest_and_call(
     let k = fixed_arity as usize;
     let provided = args.len();
     let arg_scope = crate::gc::RuntimeHandleScope::new();
-    let arg_handles: Vec<_> = args
+    let arg_handles: crate::gc::RootedSlice<'_> = args
         .iter()
         .map(|value| arg_scope.root_nanbox_f64(*value))
         .collect();
@@ -441,7 +441,7 @@ unsafe fn bundle_rest_and_call(
             // #10420: 16+ fixed params. Lay out the full ABI — fixed params, rest
             // array, then the `arguments` object when the body has one — and
             // call through the padded ladder.
-            let mut slots: Vec<f64> = Vec::with_capacity(k + 2);
+            let mut slots = crate::gc::HeldValues::with_capacity(k + 2);
             slots.extend((0..k).map(arg_at));
             slots.push(rest_double);
             if let Some(arguments_double) = all_arguments_double {

@@ -50,7 +50,8 @@ fn a_symbols_description_survives_reclamation_of_the_string_it_came_from() {
     // `debt_pacer` tests do. The moving default's rooting coverage for these
     // helpers is the program cases in `gc/` folders plus the
     // rate-1 schedule + from-space-protect runs, not this vehicle.
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
+    let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
+    crate::gc::testing::poison();
     let _guard = CopyingNurseryTestGuard::new(1);
     let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_runtime_handle_root_scanner_for_tests();
@@ -63,7 +64,7 @@ fn a_symbols_description_survives_reclamation_of_the_string_it_came_from() {
     js_shadow_slot_set(0, symbol_ptr_bits(sym));
 
     force_next_general_arena_alloc_slow();
-    trigger_guard.make_arena_trigger_due();
+    arm_birth_collection(&trigger_guard);
     let before = gc_collection_count();
     let _drive = crate::string::js_string_from_bytes(b"drive".as_ptr(), 5);
     drain_scheduled_minor_gc(before, "description string reclamation");
@@ -77,6 +78,10 @@ fn a_symbols_description_survives_reclamation_of_the_string_it_came_from() {
 
     let sym_after = (js_shadow_slot_get(0) & POINTER_MASK) as *mut SymbolHeader;
     unsafe {
+        assert!(
+            crate::gc::kept_in_place((*sym_after).description as usize, desc_addr_before),
+            "the collection must have reached the description at its address"
+        );
         let rendered =
             crate::symbol::js_symbol_to_string(f64::from_bits(symbol_ptr_bits(sym_after)));
         assert_string_bytes(rendered as *const crate::StringHeader, b"Symbol(k)");

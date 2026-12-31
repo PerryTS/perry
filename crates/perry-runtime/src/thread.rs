@@ -950,6 +950,7 @@ unsafe fn parallel_map_impl(array_val: f64, closure_val: f64, literal_prepare: i
                 // #6185: results are already serialized into agent-independent
                 // form; this arena is about to go away with the scope, so purge
                 // anything this worker left in a global queue.
+                drop(callback);
                 drop(gc_scope);
                 crate::agent::retire_agent(worker_agent);
                 (idx, results, thrown)
@@ -1189,6 +1190,7 @@ unsafe fn parallel_filter_impl(array_val: f64, closure_val: f64, literal_prepare
 
                 // #6185: see parallel_map's worker — purge this agent's queue
                 // entries before its arena goes away.
+                drop(callback);
                 drop(gc_scope);
                 crate::agent::retire_agent(worker_agent);
                 (idx, kept, thrown)
@@ -1249,16 +1251,18 @@ unsafe fn single_thread_filter(
     for i in 0..len {
         // Sparse-safe element read (see `parallel_map_impl`); re-derived from
         // the rooted handle each iteration because the callback can move it.
-        let arg = crate::array::js_array_get_f64(
+        // The callback can take the element out of the array.
+        let step = crate::gc::RuntimeHandleScope::new();
+        let arg = step.root_nanbox_f64(crate::array::js_array_get_f64(
             arr_handle.get_raw_mut_ptr::<crate::array::ArrayHeader>(),
             i as u32,
-        );
-        let result = call_callback(callback, &[arg]);
+        ));
+        let result = call_callback(callback, &[arg.get_nanbox_f64()]);
         let keep = is_truthy_bits(result.to_bits());
         if keep {
             let result_arr = result_handle.get_raw_mut_ptr::<crate::array::ArrayHeader>();
             // GC_STORE_AUDIT(BARRIERED): single-thread filter result slot uses the shared array slot-store helper.
-            store_thread_array_slot(result_arr, count as usize, arg.to_bits());
+            store_thread_array_slot(result_arr, count as usize, arg.get_nanbox_u64());
             count += 1;
         }
     }

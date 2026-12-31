@@ -253,7 +253,10 @@ extern "C" fn hook(
     let limit = scope.root_nanbox_f64(limit);
     let before = input.get_nanbox_f64().to_bits();
     gc_collect_minor();
-    assert_ne!(before, input.get_nanbox_f64().to_bits());
+    assert!(
+        crate::gc::kept_in_place(input.get_nanbox_f64().to_bits(), before),
+        "the hook's rooted input is reached by the collection"
+    );
     assert!(crate::proxy::reflect_value_is_object(
         limit.get_nanbox_f64()
     ));
@@ -275,7 +278,6 @@ fn perex_split_symbol_hook_precedes_coercion_and_preserves_arbitrary_result() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let input = object(&scope);
@@ -344,7 +346,10 @@ extern "C" fn matrix_hook(
     let before = receiver.get_nanbox_f64().to_bits();
     event(4);
     gc_collect_minor();
-    assert_ne!(receiver.get_nanbox_f64().to_bits(), before);
+    assert!(
+        crate::gc::kept_in_place(receiver.get_nanbox_f64().to_bits(), before),
+        "the hook's rooted receiver is reached by the collection"
+    );
     input.get_nanbox_f64()
 }
 
@@ -377,7 +382,6 @@ fn perex_string_methods_ignore_primitive_hooks_and_preserve_boxed_hooks_after_gc
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     // Sixty complete cases mirror the exact Node 26.5.1 hook matrix. Both
     // sides include Number, Boolean, String, BigInt and Symbol arguments.
@@ -641,10 +645,10 @@ extern "C" fn empty_exec(
 
 #[test]
 fn perex_split_species_order_zero_limit_and_empty_input() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let receiver = object(&scope);
@@ -762,7 +766,6 @@ fn perex_split_custom_exec_capture_values_reentrancy_and_limit_short_circuit() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let re = object(&scope);
@@ -805,7 +808,10 @@ fn perex_split_custom_exec_capture_values_reentrancy_and_limit_short_circuit() {
         input.get_nanbox_f64(),
         -1.0,
     )));
-    assert_ne!(before, input.get_nanbox_f64().to_bits());
+    assert!(
+        crate::gc::kept_in_place(before, input.get_nanbox_f64().to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(get(&out, b"length"), 4.0);
     assert_eq!(bytes(item(&out, 0)), b"a");
     assert_eq!(item(&out, 1).to_bits(), capture.get_nanbox_f64().to_bits());
@@ -834,12 +840,12 @@ extern "C" fn throwing_hook(
     gc_collect_minor();
     crate::exception::test_throw(984.0)
 }
+
 #[test]
 fn perex_split_collecting_throw_releases_native_arguments() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let input = text(&scope, b"abc");
@@ -858,7 +864,10 @@ fn perex_split_collecting_throw_releases_native_arguments() {
     assert_eq!(error, 984.0);
     assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);
     assert_eq!(external_side_live_bytes(), live);
-    assert_ne!(previous.get_nanbox_f64().to_bits(), before);
+    assert!(
+        crate::gc::kept_in_place(previous.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
 }
 
 #[test]
@@ -900,7 +909,6 @@ fn perex_split_raw_copy_reacquires_moved_storage_and_cleans_up_partial_output() 
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let mut source = vec![b'a'; 4096];
@@ -941,7 +949,10 @@ fn perex_split_raw_copy_reacquires_moved_storage_and_cleans_up_partial_output() 
         });
     }
     assert!(polls > 20);
-    assert_ne!(handle_address::<crate::StringHeader>(&input), before);
+    assert!(
+        crate::gc::kept_in_place(handle_address::<crate::StringHeader>(&input), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);
     assert_eq!(external_side_live_bytes(), live);
     // 242 polls finish measurement; this cancellation occurs while a rooted,
@@ -1011,10 +1022,10 @@ extern "C" fn primitive_string_hint(
 
 #[test]
 fn perex_abstract_string_conversion_rejects_symbols_after_collecting_object_hooks() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let symbol_value = scope.root_nanbox_f64(unsafe { crate::symbol::js_symbol_new_empty() });
@@ -1073,7 +1084,6 @@ fn perex_construction_uses_strict_string_conversion_for_pattern_and_flags() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let symbol_value = scope.root_nanbox_f64(unsafe { crate::symbol::js_symbol_new_empty() });
@@ -1141,10 +1151,10 @@ extern "C" fn separator_text(
 
 #[test]
 fn perex_split_fallback_coercion_order_including_zero_limit() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let input = object(&scope);
@@ -1196,7 +1206,6 @@ fn perex_numeric_arguments_reject_bigint_after_observable_primitive_conversion()
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let big = scope.root_nanbox_f64(crate::value::js_nanbox_bigint(
@@ -1279,7 +1288,6 @@ fn perex_split_short_ascii_captures_are_inline_and_survive_collection() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let input = text(&scope, b"a\0b,12345,123456,");
@@ -1291,9 +1299,9 @@ fn perex_split_short_ascii_captures_are_inline_and_survive_collection() {
         assert!(crate::value::JSValue::from_bits(item(&out, index).to_bits()).is_short_string());
     }
     assert!(crate::value::JSValue::from_bits(item(&out, 6).to_bits()).is_string());
-    let cycles = copying_minor_cycles();
+    let cycles = crate::gc::collections_run();
     gc_collect_minor();
-    assert!(copying_minor_cycles() > cycles);
+    assert!(crate::gc::collections_run() > cycles);
     check(
         &out,
         &[
@@ -1324,7 +1332,6 @@ fn perex_split_forward_search_matches_the_sticky_specification() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     type Parts = &'static [Option<&'static [u8]>];
     type Case<'a> = (&'a [u8], &'a str, &'a [u8], f64, Parts);
@@ -1454,7 +1461,6 @@ fn perex_split_user_species_regexp_keeps_the_observable_sticky_loop() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let re = regex(&scope, b",", b"");
@@ -1524,7 +1530,6 @@ fn perex_split_and_match_all_construct_through_a_subclass_inherited_species() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let re = regex(&scope, b",", b"g");

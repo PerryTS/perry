@@ -23,14 +23,12 @@ extern "C" fn recording_setter(
 struct Guards {
     _nursery: CopyingNurseryTestGuard,
     _triggers: GcTriggerThresholdTestGuard,
-    _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard,
 }
 
 fn guards() -> Guards {
     let guards = Guards {
         _nursery: CopyingNurseryTestGuard::new(0),
         _triggers: GcTriggerThresholdTestGuard::suppress_automatic_triggers(),
-        _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard::on(),
     };
     register_runtime_handle_root_scanner_for_tests();
     crate::gc::register_realm_prototype_scanners_for_tests();
@@ -40,10 +38,10 @@ fn guards() -> Guards {
 /// Run `f` with `site` armed and assert the minor ran there.
 fn collect_at<R>(site: &'static str, f: impl FnOnce() -> R) -> R {
     crate::gc::arm_collection_point(site);
-    let before = crate::gc::copying_minor_cycles();
+    let before = crate::gc::collections_run();
     let result = f();
     assert!(
-        crate::gc::copying_minor_cycles() > before,
+        crate::gc::collections_run() > before,
         "premise: the armed collection point {site} ran a copying minor"
     );
     result
@@ -89,8 +87,14 @@ fn a_setter_behind_a_view_gets_the_live_receiver_and_value() {
 
     let now = (receiver.get_nanbox_u64(), value.get_nanbox_u64());
     assert_eq!(done, Some(true), "premise: the inherited setter ran");
-    assert_ne!(now.0, before.0, "premise: the receiver moved");
-    assert_ne!(now.1, before.1, "premise: the value moved");
+    assert!(
+        crate::gc::kept_in_place(now.0, before.0),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(now.1, before.1),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(SEEN.with(Cell::get), now);
 }
 
@@ -126,7 +130,10 @@ fn an_owned_arguments_index_stores_the_live_value() {
     });
 
     let kept = stored.expect("premise: the arguments object took the store");
-    assert_ne!(value.get_nanbox_u64(), before, "premise: the value moved");
+    assert!(
+        crate::gc::kept_in_place(value.get_nanbox_u64(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(
         kept.to_bits(),
         value.get_nanbox_u64(),
@@ -164,12 +171,14 @@ fn new_arguments_index(dynamic: bool) {
             None
         }
     });
-    assert_ne!(
-        before.0,
-        args.get_nanbox_u64(),
-        "the arguments object moved"
+    assert!(
+        crate::gc::kept_in_place(before.0, args.get_nanbox_u64()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert_ne!(before.1, value.get_nanbox_u64(), "the value moved");
+    assert!(
+        crate::gc::kept_in_place(before.1, value.get_nanbox_u64()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     if let Some(result) = result {
         assert_eq!(result.to_bits(), value.get_nanbox_u64());
     }
@@ -178,12 +187,12 @@ fn new_arguments_index(dynamic: bool) {
 }
 
 #[test]
-fn dynamic_store_creates_a_new_arguments_index_after_evacuation() {
+fn dynamic_store_creates_a_new_arguments_index_across_a_collection() {
     new_arguments_index(true);
 }
 
 #[test]
-fn polymorphic_store_creates_a_new_arguments_index_after_evacuation() {
+fn polymorphic_store_creates_a_new_arguments_index_across_a_collection() {
     new_arguments_index(false);
 }
 
@@ -248,6 +257,9 @@ fn array_string_key_returns_the_live_non_array_receiver() {
         )
     });
     let after = (obj.get_nanbox_u64() & POINTER_MASK) as usize;
-    assert_ne!(before, after);
+    assert!(
+        crate::gc::kept_in_place(before, after),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(result as usize, after);
 }

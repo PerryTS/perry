@@ -161,7 +161,7 @@ pub(super) fn decl_prototype_born_final(class_id: u32, parent_bits: u64) -> Opti
     // kept by the class holder; rooted here too across the allocations
     // below).
     let ctor = class_constructor_ref_value(class_id);
-    let mut values = Vec::with_capacity(members.len() + 1);
+    let mut values = crate::gc::RootedSlice::with_capacity(members.len() + 1);
     values.push(scope.root_nanbox_f64(ctor));
     let mut entries = vec![METHOD_ENTRY];
     for member in &members {

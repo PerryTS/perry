@@ -261,7 +261,7 @@ fn with_promise_hook_callbacks(
         return;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
-    let callbacks: Vec<_> = enabled_callbacks()
+    let callbacks: crate::gc::RootedSlice<'_> = enabled_callbacks()
         .iter()
         .map(&phase)
         .filter(|callback| !callback.is_null())
@@ -269,7 +269,7 @@ fn with_promise_hook_callbacks(
         .collect();
     crate::gc::HookWindow::run(
         || {
-            for callback in &callbacks {
+            for callback in callbacks.iter() {
                 callback.with_const_ptr(&mut f);
             }
         },

@@ -117,7 +117,7 @@ class RouteTests(unittest.TestCase):
                                   suite=suite)["jobs"], [suite])
         self.assertEqual(plan("maintenance.yml", event="workflow_dispatch", ref="refs/tags/v1.2.3", suite="docs")["jobs"], ["docs"])
         self.assertEqual(plan("compiler-runtime.yml", event="release")["jobs"], ["benchmark"])
-        self.assertEqual(len(plan("gc.yml", event="push", ref="refs/tags/v1.2.3")["jobs"]), 6)
+        self.assertEqual(len(plan("gc.yml", event="push", ref="refs/tags/v1.2.3")["jobs"]), 5)
 
     def test_suites_on_a_pull_request_need_their_label(self):
         code = ["crates/perry-runtime/src/gc/mod.rs"]

@@ -122,22 +122,27 @@ unsafe fn an_old_holder_keeps_the_young_head(slot: Slot) {
         crate::arena::pointer_in_nursery(head as usize),
         "premise: a young head"
     );
-    reset_remembered_set();
     let head_bits = ptr_bits(head as usize);
+    assert_eq!(
+        cell_generation(head as usize),
+        Some(crate::pheap::Gen::New),
+        "premise: no collection has reached the head"
+    );
     js_array_field_head_store(holder_value, boxed_key, f64::from_bits(head_bits));
     assert_eq!(read(), head_bits, "the store");
-    assert!(
-        remembered_set_size() > 0,
-        "the store remembers the old holder"
-    );
 
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert!(trace.copying_nursery.eligible, "premise: a copying minor");
+    // The stack scan is off for this collection: the old holder's record is
+    // the only thing that names the young head.
+    let scan = ConservativeScanDisabledGuard::new();
+    let _ = collect_minor_trace(GcTriggerKind::Direct);
+    drop(scan);
     assert_eq!(js_shadow_slot_get(0), holder_bits, "the holder stays");
-    let after = (read() & POINTER_MASK) as *const crate::array::ArrayHeader;
-    assert_ne!(after, head.cast_const(), "the head was copied");
-    let header = header_from_user_ptr(after.cast());
-    assert_eq!((*header).gc_flags & GC_FLAG_FORWARDED, 0, "a live head");
+    assert_eq!(read(), head_bits, "the head keeps its address");
+    assert!(
+        collection_reached(head as usize),
+        "the store remembers the old holder: the young collection reached the head through it"
+    );
+    let after = head.cast_const();
     assert_eq!(crate::array::js_array_length(after), 64);
     assert_eq!(crate::array::js_array_get_f64(after, 63), 63.0);
     js_shadow_slot_set(0, 0);

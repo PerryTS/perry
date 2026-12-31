@@ -306,6 +306,8 @@ const FFI_ROOT_SLOT_NANBOX_U64: u32 = 5;
 unsafe extern "C" {
     fn perry_ffi_gc_register_root_scanner(scanner: PerryFfiRootScanner);
     fn perry_ffi_gc_root_visitor_is_full_mark(ctx: *mut c_void) -> bool;
+    fn perry_ffi_gc_cycle_starts() -> bool;
+    fn perry_ffi_gc_judged_edges_of(id: u64);
     fn perry_ffi_gc_register_mutable_root_scanner_named(
         source_ptr: *const u8,
         source_len: usize,
@@ -397,10 +399,33 @@ pub type GcMutableRootScanner = for<'a> fn(&mut GcRootVisitor<'a>);
 pub struct GcRootVisitor<'a> {
     visit: PerryFfiMutableRootVisitor,
     ctx: *mut c_void,
+    scan: RootScan,
     _marker: PhantomData<&'a mut ()>,
 }
 
+/// What a root scan is to the payloads only JS values own.
+#[derive(Clone, Copy)]
+pub(crate) enum RootScan {
+    /// It decides about them.
+    Full,
+    /// A young collection, the start of a marking cycle that will.
+    CycleStart,
+    Other,
+}
+
 impl<'a> GcRootVisitor<'a> {
+    pub(crate) fn scan(&self) -> RootScan {
+        self.scan
+    }
+    /// A young collection, the start of a marking cycle. It asks for the handle ids that
+    /// native code names, as a full mark does, but reads no payload: they may be visited
+    /// inside a registry walk.
+    pub fn is_cycle_start(&self) -> bool {
+        matches!(self.scan, RootScan::CycleStart)
+    }
+    pub(crate) fn judged_edges_of(&mut self, id: u64) {
+        unsafe { perry_ffi_gc_judged_edges_of(id) };
+    }
     /// Whether this visitor is performing a full reachability mark.
     pub fn is_full_mark(&self) -> bool {
         unsafe { perry_ffi_gc_root_visitor_is_full_mark(self.ctx) }
@@ -408,9 +433,17 @@ impl<'a> GcRootVisitor<'a> {
 
     #[inline]
     fn new(visit: PerryFfiMutableRootVisitor, ctx: *mut c_void) -> Self {
+        let scan = if unsafe { perry_ffi_gc_root_visitor_is_full_mark(ctx) } {
+            RootScan::Full
+        } else if unsafe { perry_ffi_gc_cycle_starts() } {
+            RootScan::CycleStart
+        } else {
+            RootScan::Other
+        };
         Self {
             visit,
             ctx,
+            scan,
             _marker: PhantomData,
         }
     }
@@ -488,11 +521,20 @@ impl<'a> GcRootVisitor<'a> {
 /// `T` must be `Send + Sync + 'static` — the registry is shared
 /// across threads (tokio workers may resolve promises that touch
 /// handle data while the main thread is also touching it).
+///
+/// This is an allocation point: a handle trace the registry owes runs here,
+/// before the registration, as a cell allocation may collect. Hold no lock a
+/// root scanner takes, and root a JS value whose only copy lies in native heap
+/// memory.
 pub fn register_handle<T: 'static + Send + Sync>(value: T) -> Handle {
+    crate::handle_lifecycle::birth_point();
     crate::event_pump::ensure_handle_tick_hook_registered();
     ensure_handle_exists_probe_registered();
     crate::handle_lifecycle::note_registration();
-    let identity = match REGISTRATIONS.begin_registration(NativeRegistrationKind::Payload) {
+    let begin = || REGISTRATIONS.begin_registration(NativeRegistrationKind::Payload);
+    let identity = match begin()
+        .or_else(|error| crate::handle_lifecycle::retry_with_freed_ids(error, begin))
+    {
         Ok(identity) => identity,
         Err(error) => {
             drop(value);
@@ -1846,18 +1888,15 @@ fn scan_native_payload_roots(visitor: &mut GcRootVisitor<'_>) {
     // owner (`ParkedPayloadOwner::edges`); minors and relocation scans
     // rewrite every bag. The bags have their own lock and the visitor runs no
     // registry code, so the shard read locks may stay held.
-    let full_mark = visitor.is_full_mark();
     for entry in HANDLES.iter() {
-        if full_mark && !crate::handle_lifecycle::payload_edges_are_rooted(*entry.key()) {
-            continue;
-        }
-        entry.with_props_slot(|slot| visitor.visit_nanbox_u64_slot(slot));
+        visitor.payload(*entry.key(), |visitor| {
+            entry.with_props_slot(|slot| visitor.visit_nanbox_u64_slot(slot));
+        });
     }
     for (id, cell) in DEFERRED.snapshot() {
-        if full_mark && !crate::handle_lifecycle::payload_edges_are_rooted(id) {
-            continue;
-        }
-        cell.with_props_slot(|slot| visitor.visit_nanbox_u64_slot(slot));
+        visitor.payload(id, |visitor| {
+            cell.with_props_slot(|slot| visitor.visit_nanbox_u64_slot(slot));
+        });
     }
 }
 /// Called by the host's existing allocation-range teardown hook.

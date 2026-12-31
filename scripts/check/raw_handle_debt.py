@@ -92,9 +92,13 @@ PAT = re.compile(
 )
 
 # The accessors and scoped-pointer combinators are DEFINED here and call each
-# other; counting this file would make the ratchet count its own implementation
-# and rise every time a combinator is added. Exclude it.
-EXCLUDE = {"crates/perry-runtime/src/gc/roots/runtime_handles.rs"}
+# other; counting these files would make the ratchet count its own implementation
+# and rise every time a combinator is added. Exclude them.
+EXCLUDE = {
+    "crates/perry-runtime/src/gc/roots/runtime_handles.rs",
+    "crates/perry-runtime/src/gc/roots/runtime_handles/scoped_native.rs",
+    "crates/perry-runtime/src/gc/roots/runtime_handles/scoped_wasm.rs",
+}
 
 # Test code is out of scope (owner decision 2026-11-04): a raw read in a test
 # is not a rooting hazard in the shipped runtime. Three shapes are recognised,
@@ -307,7 +311,7 @@ def check_per_module(per_file):
 
     All three directions are closed, and the third is the one that makes the
     list shrink rather than drift: an entry that no longer matches anything is
-    a FAILURE, exactly as in `gc_root_dominance_allowlist.json`. Without it a
+    a FAILURE, exactly as in `gc_root_dominance_check.py`. Without it a
     cleaned module keeps its line forever and quietly re-permits the debt the
     next time someone edits that file.
     """

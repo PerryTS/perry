@@ -65,26 +65,6 @@ fn discover_sabotaged() -> bool {
     }
 }
 
-#[cfg(test)]
-thread_local! {
-    /// Test twin: a full rewrites a weak key without recording its slot in
-    /// the set the cycle restores.
-    pub(in crate::gc) static KEY_REWRITE_UNRECORDED: std::cell::Cell<bool> =
-        const { std::cell::Cell::new(false) };
-}
-
-#[inline(always)]
-fn rewrite_unrecorded() -> bool {
-    #[cfg(test)]
-    {
-        KEY_REWRITE_UNRECORDED.with(std::cell::Cell::get)
-    }
-    #[cfg(not(test))]
-    {
-        false
-    }
-}
-
 /// Publishing a weak pair owes generational coverage and conditional work,
 /// never unconditional insertion shading. In particular, growth copies old
 /// weak pairs whose keys are not live mutator arguments.
@@ -132,27 +112,16 @@ pub(super) fn clear_seeds() {
     let _ = EPHEMERON_SEEDS.try_with(|seeds| seeds.borrow_mut().clear());
 }
 
-/// The queued tables, taken out of the queue (`gc::minor_in_cycle`).
-pub(super) fn take_seeds() -> Vec<*mut WeakStorage> {
-    EPHEMERON_SEEDS.with(|seeds| std::mem::take(&mut *seeds.borrow_mut()))
-}
-
-pub(super) fn queue_seeds(tables: impl IntoIterator<Item = *mut WeakStorage>) {
-    EPHEMERON_SEEDS.with(|seeds| seeds.borrow_mut().extend(tables));
-}
-
-#[cfg(test)]
-pub(super) fn seed_is_queued(table: usize) -> bool {
-    EPHEMERON_SEEDS.with(|seeds| seeds.borrow().iter().any(|&t| t as usize == table))
-}
-
 #[inline]
 pub(super) unsafe fn discover(header: *mut GcHeader) {
     if (*header).obj_type == GC_TYPE_WEAK_STORAGE {
         EPHEMERON_SEEDS.with(|seeds| {
-            seeds
-                .borrow_mut()
-                .push((header as *mut u8).add(GC_HEADER_SIZE).cast())
+            let table = (header as *mut u8).add(GC_HEADER_SIZE).cast();
+            let mut seeds = seeds.borrow_mut();
+            // A remembered large table is met once per range of due slots.
+            if seeds.last() != Some(&table) {
+                seeds.push(table);
+            }
         });
     }
 }
@@ -181,38 +150,6 @@ impl Ephemerons {
         for table in seeds {
             self.add(table);
         }
-    }
-
-    /// Take the young tables out before a minor moves or frees them. The
-    /// cursors keep their place in the tables that stay.
-    pub(super) unsafe fn take_young(&mut self) -> Vec<*mut WeakStorage> {
-        let mut young = Vec::new();
-        let (ready_table, clear_table) = (self.ready_table, self.clear_table);
-        let mut kept = Vec::with_capacity(self.tables.len());
-        for (n, &table) in self.tables.iter().enumerate() {
-            if !crate::arena::pointer_in_nursery(table as usize) {
-                kept.push(table);
-                continue;
-            }
-            for (cursor, table_cursor, entry_cursor) in [
-                (ready_table, &mut self.ready_table, &mut self.ready_entry),
-                (clear_table, &mut self.clear_table, &mut self.clear_entry),
-            ] {
-                if n < cursor {
-                    *table_cursor -= 1;
-                } else if n == cursor {
-                    *entry_cursor = 0;
-                }
-            }
-            self.seen.remove(&(table as usize));
-            for i in 0..(*table).len {
-                let entry = (*table).entries().add(i as usize);
-                self.enabled.remove(&(entry as usize));
-            }
-            young.push(table);
-        }
-        self.tables = kept;
-        young
     }
 
     pub(super) fn has_pending_work(&self) -> bool {
@@ -262,7 +199,21 @@ impl Ephemerons {
                     // A newly enabled conditional edge requires another bounded
                     // round, even when its value is already marked.
                     self.ready_changed |= self.enabled.insert(entry as usize);
-                    try_mark_value((*entry).value, valid);
+                    let follows = !minor || {
+                        let key = (*entry).key;
+                        let header = crate::weakref::weak_target_header(key, valid);
+                        crate::pheap::cmark::pair_follows(key, header)
+                    };
+                    // Not given to the marker, the value is still an edge of an old
+                    // table onto a young cell. (No young collection frees a malloc
+                    // cell, and one with a young child is on the remembered list.)
+                    if follows
+                        || crate::arena::pointer_in_nursery(barrier::decode_heap_addr(
+                            (*entry).value,
+                        ))
+                    {
+                        try_mark_value((*entry).value, valid);
+                    }
                 }
                 if let Some(sticky) = sticky.as_deref_mut() {
                     let header = header_from_user_ptr(table.cast());
@@ -322,7 +273,7 @@ impl Ephemerons {
                 let current = crate::weakref::weak_target_current((*entry).key, valid);
                 if current != (*entry).key {
                     (*entry).key = current;
-                    if let Some(sticky) = sticky.as_deref_mut().filter(|_| !rewrite_unrecorded()) {
+                    if let Some(sticky) = sticky.as_deref_mut() {
                         let header = header_from_user_ptr(table.cast());
                         remember_evacuated_old_to_young_slot(sticky, header, &mut (*entry).key);
                     }
@@ -332,168 +283,4 @@ impl Ephemerons {
         }
         self.clear_table == self.tables.len()
     }
-}
-
-impl<const PAR: bool> CopyingNurseryCollector<PAR> {
-    /// Values are copied only after their key is live through another edge.
-    pub(super) unsafe fn shade_ephemerons<const DIAGNOSTICS: bool>(&mut self) {
-        self.ephemerons.absorb();
-        // Visiting a value can grow the collector, but cannot move a table
-        // already scanned (it is in to-space or old/malloc storage).
-        for n in 0..self.ephemerons.tables.len() {
-            let table = self.ephemerons.tables[n];
-            let header = header_from_user_ptr(table.cast());
-            // The entries are inline in the table, so the table's generation
-            // is every value slot's: outside the old arena (a malloc table) is
-            // `GcMutableSlot::external`'s answer, and needs the `(page, owner)`
-            // remembered form.
-            let external = !matches!(
-                crate::arena::classify_heap_generation(table as usize),
-                crate::arena::HeapGeneration::Old
-            );
-            for i in 0..(*table).len {
-                let entry = (*table).entries().add(i as usize);
-                if let Some(bits) = self.rewrite_value_bits((*entry).key) {
-                    (*entry).key = bits;
-                }
-                if (*entry).key != crate::value::TAG_UNDEFINED
-                    && !crate::weakref::weak_target_should_clear_copied(
-                        (*entry).key,
-                        &self.heap.ptrs,
-                    )
-                {
-                    // Bypass the weak-slot skip for this proven conditional edge.
-                    self.visit_slot_with_weak_fact::<DIAGNOSTICS>(
-                        &mut (*entry).value,
-                        header,
-                        false,
-                        external,
-                    );
-                }
-            }
-        }
-    }
-
-    pub(super) unsafe fn finish_ephemerons(&mut self) {
-        self.ephemerons.absorb();
-        for &table in &self.ephemerons.tables {
-            let header = header_from_user_ptr(table.cast());
-            for i in 0..(*table).len {
-                let entry = (*table).entries().add(i as usize);
-                if (*entry).key == crate::value::TAG_UNDEFINED {
-                    continue;
-                }
-                if crate::weakref::weak_target_should_clear_copied((*entry).key, &self.heap.ptrs) {
-                    (*entry).key = crate::value::TAG_UNDEFINED;
-                    (*entry).value = crate::value::TAG_UNDEFINED;
-                } else {
-                    if let Some(bits) = self.rewrite_value_bits((*entry).key) {
-                        (*entry).key = bits;
-                    }
-                    if let Some(bits) = self.rewrite_value_bits((*entry).value) {
-                        (*entry).value = bits;
-                    }
-                    if !self.heap.skip_remembering {
-                        remember_evacuated_old_to_young_slot(
-                            &mut self.sticky,
-                            header,
-                            &mut (*entry).key,
-                        );
-                        remember_evacuated_old_to_young_slot(
-                            &mut self.sticky,
-                            header,
-                            &mut (*entry).value,
-                        );
-                    }
-                }
-            }
-            (*table).rebuild();
-        }
-        super::minor_in_cycle::note_judged_tables(&self.ephemerons.tables);
-    }
-}
-
-impl CopyingNurseryPreflight {
-    /// Roots and dirty parents share one fixed point: a rooted key can enable
-    /// a conditional pinned value in an old dirty table.
-    pub(super) fn check_dirty_roots<const DIAGNOSTICS: bool>(&mut self) {
-        let snapshot = remembered_dirty_snapshot::<DIAGNOSTICS>();
-        scan_remembered_dirty_slots_copying::<DIAGNOSTICS>(
-            &snapshot,
-            None,
-            |slot, _, _, _| unsafe {
-                self.check_bits_with_reason(
-                    slot.read(),
-                    CopiedMinorFallbackReason::PinnedYoungDirtySlot,
-                );
-            },
-        );
-    }
-
-    /// May the weak key at `addr` live through this minor? Asked before the
-    /// trace, so "yes" is the safe answer: it only checks the value for a pin.
-    /// A key that is the stub of an array that grew lives when any cell of its
-    /// chain does: a strong slot may name the stub or the array. This walk
-    /// does not record young large cells in `seen`, so one always counts.
-    unsafe fn weak_key_may_live(&self, mut addr: usize, mut ptr: CopyingPointer) -> bool {
-        for _ in 0..64 {
-            if !crate::arena::pointer_in_nursery(addr)
-                || matches!(ptr.kind, CopyingPointerKind::YoungLarge)
-                || self.seen.contains(&(ptr.header as usize))
-            {
-                return true;
-            }
-            if (*ptr.header).gc_flags & GC_FLAG_FORWARDED == 0
-                || crate::weakref::growth_stub_judged_at_itself()
-            {
-                return false;
-            }
-            addr = forwarding_address(ptr.header) as usize;
-            match self.ptrs().classify(addr) {
-                Some(next) => ptr = next,
-                None => return false,
-            }
-        }
-        true
-    }
-
-    pub(super) unsafe fn check_ephemerons(&mut self) {
-        self.ephemerons.absorb();
-        for n in 0..self.ephemerons.tables.len() {
-            let table = self.ephemerons.tables[n];
-            for i in 0..(*table).len {
-                let entry = (*table).entries().add(i as usize);
-                if (*entry).key == crate::value::TAG_UNDEFINED {
-                    continue;
-                }
-                let live = match self.ptrs().decode_bits_for_preflight((*entry).key) {
-                    Ok(Some((addr, ptr))) => self.weak_key_may_live(addr, ptr),
-                    // Permanent symbols and runtime handle identities are not GC objects.
-                    Ok(None) => true,
-                    Err(_) => false,
-                };
-                if live {
-                    self.check_bits_with_reason(
-                        (*entry).value,
-                        CopiedMinorFallbackReason::PinnedYoungTransitive,
-                    );
-                }
-            }
-        }
-    }
-}
-
-/// Currency only, just like WEAK_HOLDERS. This queue is GC work, never a
-/// strong owner: the map's meta edge is the sole source of storage liveness.
-pub(crate) fn scan_ephemeron_seeds_roots_mut(visitor: &mut RuntimeRootVisitor<'_>) {
-    if !visitor.is_metadata_rewrite_phase() {
-        return;
-    }
-    EPHEMERON_SEEDS.with(|seeds| {
-        for table in seeds.borrow_mut().iter_mut() {
-            let mut address = *table as usize;
-            visitor.visit_metadata_usize_slot(&mut address);
-            *table = address as *mut WeakStorage;
-        }
-    });
 }

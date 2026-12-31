@@ -1,12 +1,12 @@
 //! Shared process.nextTick and emitted-argument decoding.
 use crate::array::ArrayHeader;
 
-pub(crate) fn collect_emit_args(args: *const ArrayHeader) -> Vec<f64> {
+pub(crate) fn collect_emit_args(args: *const ArrayHeader) -> crate::gc::HeldValues {
     if args.is_null() {
-        return Vec::new();
+        return crate::gc::HeldValues::new();
     }
     let len = crate::array::js_array_length(args) as usize;
-    let mut values = Vec::with_capacity(len);
+    let mut values = crate::gc::HeldValues::with_capacity(len);
     for i in 0..len {
         values.push(crate::array::js_array_get_f64(args, i as u32));
     }

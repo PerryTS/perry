@@ -139,13 +139,10 @@ pub(super) fn call_values(
         .map_err(|_| StorageError::Allocation)?;
     slots.extend(values.iter().copied().map(std::cell::UnsafeCell::new));
     let scope = RuntimeHandleScope::new();
-    for cell in &slots {
-        // SAFETY: `slots` is neither moved nor dropped before `scope`.
-        unsafe {
-            scope.root_nanbox_cell(cell);
-        }
-    }
+    // SAFETY: `slots` is neither moved nor dropped before the guard.
+    let rooted = unsafe { scope.root_cells(&slots) };
     let result = invoke(method, receiver, &slots, memory);
+    drop(rooted);
     drop(scope);
     result
 }
@@ -262,17 +259,22 @@ impl NativeArgs {
         Ok(())
     }
 
-    /// Root every cell in `scope`.
+    /// Root every cell in `scope`, until the guard is dropped.
     ///
     /// # Safety
-    /// The buffer is not reset, moved or dropped before `scope` is dropped,
+    /// The buffer is not reset, moved or dropped before the guard is dropped,
     /// and every cell holds a value the collector may trace (`reset` leaves
     /// `undefined`; `set` writes the rest).
-    pub(super) unsafe fn root(&self, scope: &RuntimeHandleScope) {
-        for cell in &self.slots {
-            unsafe {
-                scope.root_nanbox_cell(cell);
-            }
+    pub(super) unsafe fn root<'s>(
+        &self,
+        scope: &'s RuntimeHandleScope,
+    ) -> crate::gc::HeldBuffer<'s> {
+        // SAFETY: as this function's. The guard borrows the scope only: `set`
+        // stores through a shared borrow while it is alive.
+        unsafe {
+            let cells: &'s [std::cell::UnsafeCell<f64>] =
+                std::slice::from_raw_parts(self.slots.as_ptr(), self.slots.len());
+            scope.root_cells(cells)
         }
     }
 
@@ -305,11 +307,12 @@ pub(super) fn call_native(
     let count = args.slots.len();
     args.reset(count)?;
     let scope = RuntimeHandleScope::new();
-    // SAFETY: `args` is borrowed until `scope` is dropped below.
-    unsafe { args.root(&scope) };
+    // SAFETY: `args` is borrowed until the guard is dropped below.
+    let rooted = unsafe { args.root(&scope) };
     let args = &*args;
     fill(&mut |i, value| args.set(i, value))?;
     let result = invoke(method, receiver, args.cells(), memory);
+    drop(rooted);
     drop(scope);
     result
 }

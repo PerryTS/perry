@@ -68,7 +68,6 @@ static SEVEN: JsFunctionInfo = JsFunctionInfo::of(seven as JsBody0<ClosureHeader
 fn a_closure_keeps_one_id_and_marked_strings_round_trip() {
     let _nursery = gc::CopyingNurseryTestGuard::new(0);
     let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = gc::knob_overrides::ForcedEvacuationTestGuard::on();
     gc::register_runtime_handle_root_scanner_for_tests();
 
     let f = closure(&PAIR);
@@ -83,7 +82,10 @@ fn a_closure_keeps_one_id_and_marked_strings_round_trip() {
     assert_eq!(roots(f), 1);
     gc::gc_collect_minor();
     let moved = super::closure(id).unwrap();
-    assert_ne!(moved.to_bits(), f.to_bits());
+    assert!(
+        crate::gc::kept_in_place(moved.to_bits(), f.to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(mark(moved), marker);
     assert_eq!(perry_web_ffi_closure(id), moved.to_bits());
 
@@ -104,7 +106,6 @@ fn a_closure_keeps_one_id_and_marked_strings_round_trip() {
 fn a_call_passes_this_and_rooted_arguments() {
     let _nursery = gc::CopyingNurseryTestGuard::new(0);
     let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = gc::knob_overrides::ForcedEvacuationTestGuard::on();
     gc::register_runtime_handle_root_scanner_for_tests();
 
     let (id, _) = hand_out(closure(&PAIR)).unwrap();
@@ -116,7 +117,10 @@ fn a_call_passes_this_and_rooted_arguments() {
     gc::gc_collect_minor();
     let result = f64::from_bits(perry_web_ffi_call(id));
     assert_eq!(perry_web_ffi_status(), 0);
-    assert_ne!(result.to_bits(), first.to_bits());
+    assert!(
+        crate::gc::kept_in_place(result, first),
+        "the queued argument is rooted across the collection"
+    );
     assert_eq!(
         text_of(result),
         "the first argument, long enough for the heap"
@@ -139,9 +143,9 @@ static COLLECTING_NAME: JsFunctionInfo =
 
 #[test]
 fn an_error_survives_a_collection_while_it_is_described() {
+    crate::pheap::scan::test_force_scan();
     let _nursery = gc::CopyingNurseryTestGuard::new(0);
     let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = gc::knob_overrides::ForcedEvacuationTestGuard::on();
     gc::register_runtime_handle_root_scanner_for_tests();
 
     let scope = RuntimeHandleScope::new();
@@ -239,8 +243,10 @@ fn a_page_object_is_released_once_the_program_drops_it() {
     gc::register_runtime_handle_root_scanner_for_tests();
 
     let scope = RuntimeHandleScope::new();
-    let promise = scope.root_nanbox_f64(f64::from_bits(perry_web_ffi_page_new()));
-    let kept = scope.root_nanbox_f64(f64::from_bits(perry_web_ffi_page_new()));
+    let mut held_objects = crate::gc::RootedSlice::new();
+    held_objects.push(scope.root_nanbox_f64(f64::from_bits(perry_web_ffi_page_new())));
+    held_objects.push(scope.root_nanbox_f64(f64::from_bits(perry_web_ffi_page_new())));
+    let (promise, kept) = (&held_objects[0], &held_objects[1]);
     for _ in 2..MIN_SWEEP {
         perry_web_ffi_page_new();
     }
@@ -560,13 +566,13 @@ fn an_array_that_inherits_to_json_crosses_as_its_result() {
 
 #[test]
 fn page_objects_keep_their_ids_and_one_shape_across_a_moving_collection() {
+    crate::pheap::scan::test_force_scan();
     let _nursery = gc::CopyingNurseryTestGuard::new(0);
     let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = gc::knob_overrides::ForcedEvacuationTestGuard::on();
     gc::register_runtime_handle_root_scanner_for_tests();
 
     let scope = RuntimeHandleScope::new();
-    let objects: Vec<_> = (0..4)
+    let objects: crate::gc::RootedSlice<'_> = (0..4)
         .map(|_| scope.root_nanbox_f64(f64::from_bits(perry_web_ffi_page_new())))
         .collect();
     let shape = |bits: u64| unsafe {
@@ -600,7 +606,9 @@ fn every_dropped_page_object_is_released_and_no_kept_one() {
     gc::register_runtime_handle_root_scanner_for_tests();
 
     let scope = RuntimeHandleScope::new();
-    let kept = scope.root_nanbox_f64(f64::from_bits(perry_web_ffi_page_new()));
+    let mut held_objects = crate::gc::RootedSlice::new();
+    held_objects.push(scope.root_nanbox_f64(f64::from_bits(perry_web_ffi_page_new())));
+    let kept = &held_objects[0];
     for _ in 1..(2 * MIN_SWEEP) {
         perry_web_ffi_page_new();
     }

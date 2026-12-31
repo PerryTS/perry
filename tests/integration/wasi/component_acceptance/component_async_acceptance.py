@@ -5,10 +5,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
+
+import gc_stress
 
 
 def main():
@@ -64,20 +65,14 @@ def main():
         name = "moving" if moving else "ordinary"
         executable = out / ("host-" + name + (".exe" if sys.platform == "win32" else ""))
         executables.append(executable)
-        instruments = {key: "1" for key in [
-            "PERRY_GC_FORCE_EVACUATE", "PERRY_GC_VERIFY_EVACUATION",
-            "PERRY_GC_PROTECT_FROMSPACE", "PERRY_GC_DIAG", "PERRY_GC_INSTRUMENTS"]} if moving else {}
+        instruments = dict(gc_stress.ENV) if moving else {}
         run("compile-" + name, [args.perry.resolve(), "compile", out / "host.ts",
                                "--no-auto-optimize", "--no-cache", "-o", executable], instruments)
         run(name, [executable, out / "clock.wasm"], instruments)
         log = (out / (name + ".log")).read_text()
         assert marker in log, "async acceptance subject did not finish"
         if moving:
-            copied = sum(int(n) for n in re.findall(
-                r"\[gc-copy-minor\][^\n]*\bcopied_objects=(\d+)", log))
-            assert copied > 0 and "evacuation_ok" in log, "no verified copying collection ran"
-            protected = re.findall(r"\[gc-fromspace-protect\] mode=ProtectPages retired_set=#\d+[^\n]*\bbytes_protected=([1-9]\d*)", log)
-            assert protected, "no protected from-space pages were observed"
+            assert gc_stress.collections(log)["passed"], "the stress run did not collect"
     identity = {str(p): hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in [*executables, out / "clock.wasm", out / "generated/bindings.ts"]}
     (out / "artifact-identity.json").write_text(json.dumps(identity, indent=2) + "\n")

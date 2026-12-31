@@ -43,7 +43,7 @@ fn with_source<T>(
         if crate::embedded::is_virtual_path(&path) {
             return Err(FsReadFailure::open(enoent_os_error(), &path));
         }
-        let mut file = open_file_for_read_flag(&path, &read_file_flag(options_value))
+        let mut file = fs::open_with(&mut read_file_open_options(options_value), &path)
             .map_err(|error| FsReadFailure::open(error, &path))?;
         let hint = file
             .metadata()

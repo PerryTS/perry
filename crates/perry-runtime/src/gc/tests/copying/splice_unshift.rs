@@ -33,11 +33,17 @@ fn promoted_array_keeps_new_unshift_and_splice_children_through_minor_and_full_g
     js_shadow_slot_set(0, ptr_bits(arr as usize));
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     let first_after = (array::js_array_get_f64(arr, 0).to_bits() & POINTER_MASK) as usize;
     let second_after = (array::js_array_get_f64(arr, 3).to_bits() & POINTER_MASK) as usize;
-    assert_ne!(first_after, first);
-    assert_ne!(second_after, second);
+    assert!(
+        crate::gc::kept_in_place(first_after, first),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(second_after, second),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(first_after));
     assert!(crate::arena::pointer_in_nursery(second_after));
 
@@ -58,7 +64,7 @@ fn promoted_array_keeps_new_unshift_and_splice_children_through_minor_and_full_g
 fn old_array_unshift_translates_a_young_edge_across_a_page_boundary() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let arr = unsafe { promote_young_large(array::js_array_alloc(OLD_BORN_ELEMENTS)) };
+    let arr = unsafe { age_young_large(array::js_array_alloc(OLD_BORN_ELEMENTS)) };
     js_shadow_slot_set(0, ptr_bits(arr as usize));
 
     let slots = unsafe { array::array_elements_ptr(arr) };
@@ -83,14 +89,17 @@ fn old_array_unshift_translates_a_young_edge_across_a_page_boundary() {
     assert_ne!(
         crate::arena::generation_page_for_addr(unsafe { destination.sub(1) } as usize),
         crate::arena::generation_page_for_addr(destination as usize),
-        "the moved child must cross into a different remembered-set page"
+        "premise: the shift moves the young edge onto another page"
     );
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     let child_after =
         (array::js_array_get_f64(arr, (source_index + 1) as u32).to_bits() & POINTER_MASK) as usize;
-    assert_ne!(child_after, child);
+    assert!(
+        crate::gc::kept_in_place(child_after, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(child_after));
     js_shadow_slot_set(0, crate::value::TAG_UNDEFINED);
 }
@@ -127,12 +136,18 @@ fn splice_roots_receiver_and_inserted_pointer_values_across_species_allocation()
     let rooted_arr = (js_shadow_slot_get(0) & POINTER_MASK) as *mut ArrayHeader;
     let first_after = (js_shadow_slot_get(1) & POINTER_MASK) as usize;
     let second_after = (js_shadow_slot_get(2) & POINTER_MASK) as usize;
-    assert_ne!(rooted_arr, arr, "the receiver fixture must move");
+    assert!(
+        crate::gc::kept_in_place(rooted_arr, arr),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(out, rooted_arr, "splice must return the rewritten receiver");
-    assert_ne!(first_after, first, "the first inserted fixture must move");
-    assert_ne!(
-        second_after, second,
-        "the second inserted fixture must move"
+    assert!(
+        crate::gc::kept_in_place(first_after, first),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(second_after, second),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert_eq!(
         array::js_array_get_f64(out, 1).to_bits() & POINTER_MASK,
@@ -152,7 +167,7 @@ fn splice_roots_receiver_and_inserted_pointer_values_across_species_allocation()
 fn old_array_splice_translates_a_young_edge_left_across_a_page_boundary() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let arr = unsafe { promote_young_large(array::js_array_alloc(OLD_BORN_ELEMENTS)) };
+    let arr = unsafe { age_young_large(array::js_array_alloc(OLD_BORN_ELEMENTS)) };
     js_shadow_slot_set(0, ptr_bits(arr as usize));
 
     let slots = unsafe { array::array_elements_ptr(arr) };
@@ -180,14 +195,17 @@ fn old_array_splice_translates_a_young_edge_left_across_a_page_boundary() {
     assert_ne!(
         crate::arena::generation_page_for_addr(destination as usize),
         crate::arena::generation_page_for_addr(unsafe { destination.add(1) } as usize),
-        "the moved child must cross into a different remembered-set page"
+        "premise: the shift moves the young edge onto another page"
     );
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_young_collection(&trace);
     let child_after =
         (array::js_array_get_f64(arr, (source_index - 1) as u32).to_bits() & POINTER_MASK) as usize;
-    assert_ne!(child_after, child);
+    assert!(
+        crate::gc::kept_in_place(child_after, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_nursery(child_after));
     js_shadow_slot_set(0, crate::value::TAG_UNDEFINED);
 }

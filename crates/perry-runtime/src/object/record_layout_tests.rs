@@ -177,6 +177,7 @@ fn static_layout_node_timing_snapshot_keeps_managed_values_after_gc() {
 
 #[test]
 fn static_layout_record_buffer_keeps_values_across_collection() {
+    crate::pheap::scan::test_force_scan();
     crate::gc::initialize_runtime_fixture();
     super::runtime_layouts::runtime_record!(record, RECORD_F418_0);
     let bytes = vec![b'x'; 8192];

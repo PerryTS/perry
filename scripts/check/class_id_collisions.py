@@ -46,8 +46,7 @@ USAGE
 
 Exit status is non-zero on a collision, or if the scan finds implausibly few
 constants — a scan that silently matches nothing reports "no collisions" and
-means nothing. That floor is the same discipline `gc_root_dominance_corpus.sh`
-applies with MIN_COMPILED.
+means nothing.
 """
 
 from __future__ import annotations

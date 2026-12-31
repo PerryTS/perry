@@ -60,6 +60,8 @@ const ERROR_FLAG_STACK_DELETED: u32 = 1 << 4;
 /// One of Node's internal (`ERR_*`) errors, whose stack, `toString` and
 /// inspect headline name the code: `TypeError [ERR_X]: message`.
 const ERROR_FLAG_NODE_INTERNAL: u32 = 1 << 3;
+/// Made by `new repl.Recoverable(err)`: `instanceof repl.Recoverable` reads it.
+const ERROR_FLAG_REPL_RECOVERABLE: u32 = 1 << 5;
 
 /// Special class IDs for `instanceof` checks (must match perry-codegen/src/expr.rs)
 pub const CLASS_ID_ERROR: u32 = 0xFFFF0001;
@@ -344,6 +346,15 @@ pub(crate) unsafe fn error_mark_node_internal(error: *mut ErrorHeader) {
 
 pub(crate) unsafe fn error_is_node_internal(error: *const ErrorHeader) -> bool {
     (*error).flags & ERROR_FLAG_NODE_INTERNAL != 0
+}
+
+/// Mark `error` as a `repl.Recoverable`.
+pub(crate) unsafe fn error_mark_repl_recoverable(error: *mut ErrorHeader) {
+    (*error).flags |= ERROR_FLAG_REPL_RECOVERABLE;
+}
+
+pub(crate) unsafe fn error_is_repl_recoverable(error: *const ErrorHeader) -> bool {
+    (*error).flags & ERROR_FLAG_REPL_RECOVERABLE != 0
 }
 
 pub(crate) unsafe fn error_set_cause(error: *mut ErrorHeader, cause: f64) {
@@ -1051,7 +1062,8 @@ pub extern "C" fn js_error_new_with_cause_from_value(value: f64, cause: f64) -> 
     // The message conversion (a `toString` runs JS) and the error allocation
     // can run a moving collection: `cause` is read from its root after them.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let cause = scope.root_args(&[cause]);
+    let cause_buf = [cause];
+    let cause = scope.root_args(&cause_buf);
     unsafe {
         let ptr = js_error_new_from_value(value);
         error_set_cause(ptr, cause.at(0));

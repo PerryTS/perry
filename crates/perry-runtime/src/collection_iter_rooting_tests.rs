@@ -22,18 +22,12 @@ const VALUE_ID: f64 = 4.0;
 struct MovingGc {
     _nursery: crate::gc::CopyingNurseryTestGuard,
     _triggers: crate::gc::GcTriggerThresholdTestGuard,
-    _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard,
-    _poison: crate::arena::ProtectionModeGuard,
 }
 
 fn moving_gc() -> MovingGc {
     let guards = MovingGc {
         _nursery: crate::gc::CopyingNurseryTestGuard::new(0),
         _triggers: crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers(),
-        _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard::on(),
-        _poison: crate::arena::ProtectionModeGuard::set(
-            crate::arena::FromSpaceProtection::PoisonOnly,
-        ),
     };
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     crate::gc::gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
@@ -229,10 +223,9 @@ fn check(
     });
 
     assert_eq!(ADDER_CALLS.with(Cell::get), 1, "{kind}: the adder ran once");
-    assert_ne!(
-        iterator.get_nanbox_f64().to_bits(),
-        before,
-        "{kind}: the iterator moved"
+    assert!(
+        crate::gc::kept_in_place(iterator.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let (key, value) = ADDED.with(Cell::get);
     let thrown = result.expect_err("the adder's throw leaves the constructor");

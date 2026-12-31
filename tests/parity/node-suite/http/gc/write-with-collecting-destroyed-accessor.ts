@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_MOVING_LOOP_POLLS=1 PERRY_GC_SCHEDULE_SEED=1 PERRY_GC_SCHEDULE_RATE=1 PERRY_GC_SCHEDULE_ALLOC_KB=0 PERRY_GC_PROTECT_FROMSPACE=1
+// parity-gc: stress
 // `write()` reads `destroyed`, here an accessor whose allocations move the
 // chunk, the callback and the response.
 import http from "node:http";

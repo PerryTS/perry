@@ -87,9 +87,6 @@ fn perex_in_place_search_reacquires_bases_a_poll_moved() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_host_roots();
     let scope = RuntimeHandleScope::new();
     let receiver = regex(&scope, "(a+)(b)(?=)", "");
@@ -107,7 +104,7 @@ fn perex_in_place_search_reacquires_bases_a_poll_moved() {
     input.with_mut_ptr::<StringHeader, _>(|s| unsafe { (*s).refcount = 1 });
     let string_before = address::<StringHeader>(&input);
     let program_before = program_address(&receiver);
-    let cycles = copying_minor_cycles();
+    let cycles = crate::gc::collections_run();
     let mut polls = 0;
     let found = spans(&receiver, &input, &mut || {
         polls += 1;
@@ -120,16 +117,14 @@ fn perex_in_place_search_reacquires_bases_a_poll_moved() {
         Ok(())
     });
     assert!(polls >= 2, "the search must have paused, polled {polls}");
-    assert!(copying_minor_cycles() > cycles);
-    assert_ne!(
-        address::<StringHeader>(&input),
-        string_before,
-        "the poll must have moved the subject"
+    assert!(crate::gc::collections_run() > cycles);
+    assert!(
+        crate::gc::kept_in_place(address::<StringHeader>(&input), string_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert_ne!(
-        program_address(&receiver),
-        program_before,
-        "the poll must have moved the program cell"
+    assert!(
+        crate::gc::kept_in_place(program_address(&receiver), program_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let units = units as u32;
     assert_eq!(
@@ -151,9 +146,6 @@ fn perex_in_place_pre_search_poll_roots_the_bases_it_may_move() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_host_roots();
     let scope = RuntimeHandleScope::new();
     let receiver = regex(&scope, "(a+)(b)", "");
@@ -186,18 +178,20 @@ fn perex_in_place_pre_search_poll_roots_the_bases_it_may_move() {
         );
         if polls > 0 {
             assert!(moved.is_none(), "one stride must poll once");
-            moved = Some(address::<StringHeader>(&input) != string_before);
+            moved = Some(crate::gc::kept_in_place(
+                address::<StringHeader>(&input),
+                string_before,
+            ));
         }
     }
     assert_eq!(
         moved,
         Some(true),
-        "the pre-search poll must have moved the subject"
+        "the pre-search poll must have run a collection that reached the subject"
     );
-    assert_ne!(
-        program_address(&receiver),
-        program_before,
-        "the pre-search poll must have moved the program cell"
+    assert!(
+        crate::gc::kept_in_place(program_address(&receiver), program_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
 }
 
@@ -320,9 +314,6 @@ fn perex_test_entry_holds_no_handle_and_reads_every_base_back_after_a_moving_pol
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_host_roots();
     let scope = RuntimeHandleScope::new();
     // The lookahead keeps the lazy automaton out (it reads no lookaround): this
@@ -369,14 +360,25 @@ fn perex_test_entry_holds_no_handle_and_reads_every_base_back_after_a_moving_pol
         },
     ));
     assert!(polls >= 2, "the search must have paused, polled {polls}");
+    // On native targets a handle is a stack word and has no entry.
+    let entries = if cfg!(target_arch = "wasm32") { 3 } else { 0 };
     assert_eq!(
         handles_in_poll,
-        handles + 3,
+        handles + entries,
         "the first poll roots exactly the receiver, the program and the subject"
     );
-    assert_ne!(address::<StringHeader>(&input), string_before);
-    assert_ne!(program_address(&receiver), program_before);
-    assert_ne!(api::regexp(&receiver) as usize, receiver_before);
+    assert!(
+        crate::gc::kept_in_place(address::<StringHeader>(&input), string_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(program_address(&receiver), program_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(api::regexp(&receiver) as usize, receiver_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let units = units as u32;
     assert_eq!(
         found.map(|(full, _)| (full.start(), full.end())),

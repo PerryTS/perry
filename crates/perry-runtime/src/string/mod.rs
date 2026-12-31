@@ -328,9 +328,7 @@ pub use split::{js_string_split_js, js_string_split_n};
 pub(crate) use intern::intern_lookup_bytes;
 
 #[cfg(test)]
-pub(crate) use format::{
-    test_clear_small_int_cache_root, test_seed_small_int_cache_root, test_small_int_cache_root,
-};
+pub(crate) use format::test_seed_small_int_cache_root;
 
 /// Reserved-header spelling for immutable executable strings. Heap strings
 /// use these bits only for survival age and never acquire this marker.
@@ -810,8 +808,7 @@ pub(crate) fn json_output_storage_alloc(capacity: u32) -> (*mut StringHeader, *m
 
 /// The young generation holds at least the leaf's own bytes and at least one
 /// nursery's worth of data (so a minor is what comes next, which is the only
-/// time tracking the leaf costs a whole-young trace), and was not measured as
-/// dying. Below a nursery the malloc path stays: a loop that stringifies a
+/// time tracking the leaf costs a whole-young trace). Below a nursery the malloc path stays: a loop that stringifies a
 /// small parsed input into document-sized results never collects at all, and
 /// born-old results would only trade malloc's recycled pages for fresh arena
 /// pages (measured: +17 % CPU on a 1 MB stringify loop). See
@@ -821,7 +818,6 @@ pub(crate) fn json_leaf_prefers_arena(capacity: u32) -> bool {
     crate::gc::gen_gc_enabled()
         && crate::arena::moving_from_space_in_use_bytes() >= capacity as usize
         && crate::gc::allocation_pacing::moving_young_generation_holds_a_nursery()
-        && !crate::gc::young_generation_measured_dying()
 }
 
 /// Maximum number of UTF-16 code units in one Perry string. Mirrors V8's
@@ -1338,8 +1334,9 @@ pub(crate) use intern::{
     short_key_atom_indexed,
 };
 pub(crate) use intern::{
-    is_program_atom, is_property_atom, property_atom, property_atom_from_value, property_atom_hash,
-    prune_property_atoms, scan_property_atoms,
+    forget_name_judging, is_program_atom, is_property_atom, judge_names, open_name_judging,
+    property_atom, property_atom_from_value, property_atom_hash, prune_property_atoms,
+    scan_property_atoms,
 };
 #[cfg(feature = "external-gc")]
 pub(crate) use intern::{

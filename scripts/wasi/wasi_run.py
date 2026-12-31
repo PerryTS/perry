@@ -28,6 +28,22 @@ GAP_SAMPLES = [
     "language/regex/regexp-advanced", "language/async/async-advanced", "language/error/error-extensions",
     "language/object/object-methods",
 ]
+# Programs that collect while runtime loops, callbacks, recursion and exceptions
+# hold values. The stress suite runs each with a collection at every allocation
+# that may collect and with freed memory overwritten.
+STRESS = [
+    "language/function/gc/array-held-by-field-address", "language/function/gc/recursion-collects",
+    "language/function/gc/callbacks-collect",
+    "language/function/gc/callback-results-held-by-runtime",
+    "language/scope/closures", "language/string/string-methods", "language/map/map-set-extended",
+    "language/error/error-extensions",
+]
+# The archive that `wasi_image_selftest.py` builds reads them, the shipped one does not:
+# name its directory in PERRY_RUNTIME_DIR.
+STRESS_KNOBS = {"PHEAP_STRESS": "everyalloc", "PHEAP_POISON": "1"}
+# Without the stack scan, and without the handles of runtime frames, a value in
+# use is freed: at least one program of the suite must then fail.
+STRESS_CONTROLS = ["nostack", "nohandles"]
 CORE_ACCEPTANCE = {"bytes", "date", "filesystem", "gc", "tagged_values", "timer"}
 # The two output flavours. `p2` is a component (`--target wasi`); `p1` is a core
 # module that imports only `wasi_snapshot_preview1` (`--target wasi --wasi-preview 1`) and
@@ -62,7 +78,8 @@ def normalized(data: bytes) -> str:
 
 def run_case(perry: Path, wasmtime: str, source: Path, output: Path,
              timeout: int, expected_output: str | None = None,
-             keep_intermediates: bool = False, flavour: str = "p2") -> dict:
+             keep_intermediates: bool = False, flavour: str = "p2",
+             knobs: dict[str, str] | None = None) -> dict:
     name = source.stem
     wasm = output / f"{name}.wasm"
     wasm.unlink(missing_ok=True)
@@ -112,7 +129,8 @@ def run_case(perry: Path, wasmtime: str, source: Path, output: Path,
                 return result
         try:
             executed = subprocess.run(
-                [wasmtime, "run", *WASMTIME_FLAGS[flavour], *config.get("wasmtime_args", []), str(wasm),
+                [wasmtime, "run", *WASMTIME_FLAGS[flavour], *knob_args(knobs or {}),
+                 *config.get("wasmtime_args", []), str(wasm),
                  *config.get("program_args", []), *peer_args],
                 cwd=output, capture_output=True, timeout=timeout,
                 # `stdin` pipes the text to the program; without it the runner's own stdin is inherited.
@@ -138,6 +156,22 @@ def run_case(perry: Path, wasmtime: str, source: Path, output: Path,
     return result
 
 
+def knob_args(knobs: dict[str, str]) -> list[str]:
+    return [arg for knob, value in knobs.items() for arg in ("--env", f"{knob}={value}")]
+
+
+def breaks_without(control: str, wasmtime: str, wasm: Path, expected: str, timeout: int, flavour: str) -> bool:
+    """Does the stressed program go wrong when the collector is not told `control`?"""
+    knobs = STRESS_KNOBS | {"PHEAP_SABOTAGE": control}
+    try:
+        executed = subprocess.run(
+            [wasmtime, "run", *WASMTIME_FLAGS[flavour], *knob_args(knobs), str(wasm)],
+            cwd=wasm.parent, capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return False  # no verdict
+    return normalized(executed.stdout) + f"exit {executed.returncode}\n" != expected
+
+
 def main() -> int:
     # Compiler diagnostics may contain Unicode even in a legacy Windows
     # console. A diagnostic must not crash the runner before its JSON report.
@@ -147,8 +181,8 @@ def main() -> int:
     parser.add_argument("--wasmtime", default=os.environ.get("WASMTIME", "wasmtime"))
     parser.add_argument("--flavour", choices=sorted(TARGETS), default="p2",
                         help="p2: component via --target wasi; p1: core module via --target wasi --wasi-preview 1")
-    parser.add_argument("--suite", choices=["smoke", "core", "acceptance", "gap"], default="smoke")
-    parser.add_argument("--node", default="node", help="pinned Node oracle for --suite gap")
+    parser.add_argument("--suite", choices=["smoke", "core", "acceptance", "gap", "gc-stress"], default="smoke")
+    parser.add_argument("--node", default="node", help="pinned Node oracle for --suite gap and gc-stress")
     parser.add_argument("--filter", action="append", default=[], help="name substring; repeat to select a union")
     parser.add_argument("--timeout", type=int, default=120, help="seconds per compile/run")
     parser.add_argument("--output", type=Path, help="retain logs and JSON report here")
@@ -162,8 +196,9 @@ def main() -> int:
     fixtures = ROOT / "tests/integration/wasi" / ("smoke" if args.suite == "smoke" else "acceptance")
     if args.flavour == "p1" and args.suite == "acceptance":
         fixtures /= "p1"
-    sources = ([ROOT / "tests/parity" / f"{name}.ts" for name in GAP_SAMPLES]
-               if args.suite == "gap" else sorted(fixtures.glob("*.ts")))
+    parity = {"gap": GAP_SAMPLES, "gc-stress": STRESS}.get(args.suite)
+    sources = ([ROOT / "tests/parity" / f"{name}.ts" for name in parity]
+               if parity else sorted(fixtures.glob("*.ts")))
     if args.suite == "core":
         missing = CORE_ACCEPTANCE - {p.stem for p in sources}
         if missing:
@@ -177,7 +212,7 @@ def main() -> int:
     perry = args.perry.resolve()
     if not perry.is_file():
         parser.error(f"compiler not found: {perry}")
-    if args.suite == "gap":
+    if parity:
         required = "v" + (ROOT / ".node-version").read_text().strip().removeprefix("v")
         version = subprocess.check_output([args.node, "--version"], text=True).strip()
         if version != required:
@@ -188,11 +223,13 @@ def main() -> int:
         # Each test gets its own cwd so preopen fixtures and emitted sidecars
         # cannot affect later tests. Paths containing spaces stay single argv.
         results = []
+        stress = args.suite == "gc-stress"
+        broken = dict.fromkeys(STRESS_CONTROLS, 0)
         for source in sources:
             case_output = output / source.stem
             case_output.mkdir(exist_ok=True)
             expected = None
-            if args.suite == "gap":
+            if parity:
                 oracle = subprocess.run(
                     [args.node, "--experimental-strip-types", str(source)],
                     capture_output=True, timeout=args.timeout, cwd=case_output)
@@ -205,11 +242,21 @@ def main() -> int:
                 expected = normalized(oracle.stdout) + "exit 0\n"
                 (case_output / "oracle.stdout").write_text(expected, encoding="utf-8")
             result = run_case(perry, args.wasmtime, source, case_output, args.timeout, expected,
-                              args.keep_intermediates, args.flavour)
+                              args.keep_intermediates, args.flavour, STRESS_KNOBS if stress else None)
             results.append(result)
             print(f"{'ok' if result['passed'] else 'FAIL'} {result['name']} ({result['stage']})", flush=True)
             if not result["passed"]:
                 print(result.get("detail", ""), flush=True)
+            elif stress:
+                wasm = case_output / f"{source.stem}.wasm"
+                for control in STRESS_CONTROLS:
+                    broken[control] += breaks_without(control, args.wasmtime, wasm, expected,
+                                                      args.timeout, args.flavour)
+        if stress:
+            # A stress run that nothing can turn red proves nothing.
+            for control, count in broken.items():
+                print(f"{'ok' if count else 'FAIL'} control {control}: {count} programs go wrong", flush=True)
+                results.append({"name": f"control {control}", "stage": "control", "passed": count > 0})
         (output / "report.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
         passed = sum(r["passed"] for r in results)
         print(f"{passed}/{len(results)} passed")

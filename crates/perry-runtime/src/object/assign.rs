@@ -1451,6 +1451,8 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
                     crate::array::array_named_property_get_by_name(arr, &name).map(|v| (name, v))
                 })
                 .collect();
+        // A setter of the target can delete or replace a source property.
+        let _expandos = crate::gc::PinnedValues::new(expandos.iter().map(|entry| entry.1));
         for i in 0..n {
             // Re-derive from the handle: `js_string_from_bytes` and the write
             // funnel both allocate, so the previous iteration may have moved the

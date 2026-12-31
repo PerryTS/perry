@@ -52,7 +52,7 @@ fn a_handle_dropped_during_incremental_marking_reaches_the_provider() {
     let edge = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
     let handle = handle_bits(crate::value::addr_class::FETCH_HANDLE_BAND_START);
     unsafe { fields.write(handle) };
-    let valid = build_valid_pointer_set();
+    let valid = ValidPointerSet::new();
     EDGE.with(|slot| slot.set(ptr_bits(edge as usize)));
     OBSERVED.with(|seen| seen.set(false));
     perry_ffi_gc_register_fetch_trace(phase, observe, everything_live);
@@ -93,7 +93,7 @@ fn a_handle_dropped_during_incremental_marking_reaches_the_provider() {
 #[test]
 fn only_fetch_band_words_reach_the_provider() {
     let _guard = GcTestIsolationGuard::new();
-    let valid = build_valid_pointer_set();
+    let valid = ValidPointerSet::new();
     perry_ffi_gc_register_fetch_trace(phase, counting_observe, everything_live);
     begin_full_trace();
     CALLS.with(|calls| calls.set(0));
@@ -146,7 +146,7 @@ extern "C" fn pool_observe(
 #[test]
 fn only_pool_band_words_reach_the_pool_provider() {
     let _guard = GcTestIsolationGuard::new();
-    let valid = build_valid_pointer_set();
+    let valid = ValidPointerSet::new();
     POOL_ARM.with(|arm| arm.set(true));
     perry_ffi_gc_register_pool_handle_trace(pool_phase, pool_observe);
     begin_full_trace();
@@ -193,7 +193,7 @@ extern "C" fn pool_phase_unregistered(_: u32) -> bool {
 #[test]
 fn a_pool_provider_with_nothing_parked_costs_no_observation() {
     let _guard = GcTestIsolationGuard::new();
-    let valid = build_valid_pointer_set();
+    let valid = ValidPointerSet::new();
     POOL_ARM.with(|arm| arm.set(false));
     perry_ffi_gc_register_pool_handle_trace(pool_phase, pool_observe);
     begin_full_trace();
@@ -227,7 +227,7 @@ fn pool_id_dropped_during_marking(sabotaged: bool) -> usize {
     clear_mark_seeds();
     let (parent, fields) = unsafe { alloc_old_test_object(1) };
     unsafe { fields.write(ptr_bits(7)) };
-    let valid = build_valid_pointer_set();
+    let valid = ValidPointerSet::new();
     POOL_ARM.with(|arm| arm.set(true));
     perry_ffi_gc_register_pool_handle_trace(pool_phase, pool_observe);
     begin_full_trace();
@@ -277,7 +277,7 @@ fn provider_edges_obey_the_precise_jsvalue_contract() {
     clear_marks();
     clear_mark_seeds();
     let target = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let valid = build_valid_pointer_set();
+    let valid = ValidPointerSet::new();
     perry_ffi_gc_register_fetch_trace(phase, observe, everything_live);
     let handle = handle_bits(crate::value::addr_class::FETCH_HANDLE_BAND_START);
     for (edge, should_mark) in [(target as u64, false), (ptr_bits(target as usize), true)] {
@@ -314,12 +314,12 @@ fn a_request_during_a_full_outlives_it() {
     let _guard = GcTestIsolationGuard::new();
     let pending = || policy::GC_OLD_RECLAIM_PENDING.with(|pending| pending.get());
     begin_full_trace();
-    perry_ffi_gc_request_handle_collection();
+    perry_ffi_gc_request_handle_collection(1, 2);
     finish_full_trace();
-    finish_full_old_reclaim_baseline(0);
+    finish_full_old_reclaim_baseline(0, 0);
     assert!(pending(), "the running full answers no request");
     begin_full_trace();
     finish_full_trace();
-    finish_full_old_reclaim_baseline(0);
+    finish_full_old_reclaim_baseline(0, 0);
     assert!(!pending(), "the next one does");
 }

@@ -184,7 +184,6 @@ fn a_full_collection_keeps_the_class_statics_bag() {
 fn young_values_in_an_old_class_survive_moving_minors() {
     let _copying_nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force_evacuation = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     let cid = 0x6B04;
     register(cid);
@@ -206,9 +205,9 @@ fn young_values_in_an_old_class_survive_moving_minors() {
     }
     let linked = class_decl_prototype_link(cid);
     assert!(!linked.is_null());
-    assert_ne!(
-        linked as usize, before,
-        "forced evacuation must have moved the young prototype"
+    assert!(
+        crate::gc::kept_in_place(linked as usize, before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let field = crate::object::js_object_get_field(linked, 0);
     assert_eq!(field.bits(), 4242.0f64.to_bits());
@@ -228,7 +227,6 @@ fn young_values_in_an_old_class_survive_moving_minors() {
 fn write_once_then_minors(cid: u32) -> bool {
     let _copying_nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force_evacuation = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     let _age = crate::gc::pin_tenuring_survivals_for_test(4);
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     register(cid);
@@ -236,31 +234,43 @@ fn write_once_then_minors(cid: u32) -> bool {
     let proto = crate::object::js_object_alloc(cid + 1, 1);
     crate::object::js_object_set_field(proto, 0, crate::value::JSValue::number(777.0));
     class_decl_prototype_link_store(cid, proto);
-    let slot = unsafe { prototype_link_slot(closure) } as usize;
     assert!(
-        crate::gc::old_slot_page_is_remembered_for_test(slot),
+        unsafe {
+            crate::value::addr_class::try_read_gc_header(closure as usize)
+                .unwrap()
+                .gc_flags
+                & crate::pheap::REMEMBERED
+                != 0
+        },
         "the write must have remembered the class"
     );
     let mut moved_from = proto as usize;
     for minor in 1..=3 {
         let _ = crate::gc::gc_collect_minor();
-        // No write since the first store. The referent must still be young
-        // (age < 4), so the entry must still be present.
-        if !crate::gc::old_slot_page_is_remembered_for_test(slot) {
-            return false;
-        }
+        // No write since the first store. While the referent is young (a new
+        // cell is a survivor after its first collection and old after its
+        // second) the entry must still be present; an old referent owes none.
         let linked = class_decl_prototype_link(cid);
         assert!(!linked.is_null());
+        let young = crate::pheap::is_young_cell(linked as usize);
         assert!(
-            matches!(
-                crate::arena::classify_heap_generation(linked as usize),
-                crate::arena::HeapGeneration::Nursery
-            ),
-            "minor {minor}: the referent must still be young"
+            young || minor > 1,
+            "minor {minor}: the referent must still be young after its first collection"
         );
-        assert_ne!(
-            linked as usize, moved_from,
-            "minor {minor}: it must have moved"
+        if young
+            && !(unsafe {
+                crate::value::addr_class::try_read_gc_header(closure as usize)
+                    .unwrap()
+                    .gc_flags
+                    & crate::pheap::REMEMBERED
+                    != 0
+            })
+        {
+            return false;
+        }
+        assert!(
+            crate::gc::kept_in_place(linked as usize, moved_from),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         moved_from = linked as usize;
         let field = crate::object::js_object_get_field(linked, 0);
@@ -450,7 +460,6 @@ fn ordinary_closures_and_numbers_are_not_class_values() {
 fn constructor_parent_word_is_authoritative_and_traced() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     let cid = 0x6B44;
     register(cid);
@@ -474,7 +483,10 @@ fn constructor_parent_word_is_authoritative_and_traced() {
     }
     let after = unsafe { constructor_parent_bits(constructor) };
     let ptr = (after & crate::value::POINTER_MASK) as *const crate::object::ObjectHeader;
-    assert_ne!(ptr as usize, before, "parent survived moving collection");
+    assert!(
+        crate::gc::kept_in_place(ptr as usize, before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(crate::object::js_object_get_field(ptr, 0).as_number(), 17.0);
     assert_eq!(
         crate::object::js_object_get_prototype_of(class_value(cid)).to_bits(),

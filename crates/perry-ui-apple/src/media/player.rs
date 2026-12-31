@@ -44,7 +44,7 @@ thread_local! {
     static TAKES_COMMANDS: Cell<bool> = const { Cell::new(false) };
 }
 
-perry_ui::media_player!(PLAYERS);
+perry_ui::media_player!(PLAYERS, crate::gc::ensure_gc_scanner_registered);
 
 // ---------------------------------------------------------------------------
 // String helpers

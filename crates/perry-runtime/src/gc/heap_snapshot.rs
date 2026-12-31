@@ -331,6 +331,9 @@ pub(crate) fn gc_build_v8_heap_snapshot_json_with_format(format: HeapSnapshotFor
     // The collection runs on precise roots like every other one: a top-level local that
     // is unrooted here is the bug `scripts/gc/gc_root_dominance_check.py` gates.
     js_gc_collect();
+    // `recs` holds plain addresses of cells, and a label can allocate (a function's `name`
+    // is made at its first read): no collection until the last of them was read.
+    let _no_collect = GcSuppressScope::new();
 
     // Free-list slots are dead-but-unreclaimed space inside live
     // blocks; exclude them from the dump.
@@ -635,6 +638,7 @@ mod tests {
 
     #[test]
     fn snapshot_keeps_shared_image_string_nodes_and_element_edges() {
+        crate::pheap::scan::test_force_scan();
         let _lock = crate::gc::global_side_table_test_lock();
         crate::gc::register_runtime_handle_root_scanner_for_tests();
         let scope = crate::gc::RuntimeHandleScope::new();

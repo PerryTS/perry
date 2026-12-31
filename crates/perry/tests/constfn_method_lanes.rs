@@ -19,8 +19,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-#[path = "support/gc_verify.rs"]
-mod gc_verify;
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
 
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
@@ -46,7 +46,6 @@ fn compile(dir: &Path, source: &str, constfn: Option<&str>) -> (PathBuf, String)
     let mut cmd = Command::new(perry_bin());
     clean(&mut cmd)
         .current_dir(dir)
-        .envs(gc_verify::COMPILE_ENV)
         .env("PERRY_NO_CACHE", "1")
         .env("PERRY_SAVE_LL", &ll_dir);
     if let Some(value) = constfn {
@@ -77,14 +76,14 @@ fn run(exe: &Path, envs: &[(&str, &str)]) -> (String, String) {
         cmd.env(k, v);
     }
     // A run that asks for the verifier must show it ran.
-    let verified = envs.contains(&gc_verify::COMPILE_ENV[0]);
+    let verified = envs.contains(&gc_stress::ENV[0]);
     if verified {
-        cmd.envs(gc_verify::RUN_ENV);
+        cmd.envs(gc_stress::ENV);
     }
     let out = cmd.output().expect("run");
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     if verified {
-        gc_verify::assert_verified(&stderr, &format!("{envs:?}"));
+        gc_stress::assert_ran(&stderr, &format!("{envs:?}"));
     }
     assert!(
         out.status.success(),
@@ -222,14 +221,7 @@ fn completed_shapes_call_their_body_and_every_mutation_is_seen() {
     }
     let (out, stderr) = run(&exe, &[]);
     assert_eq!(out, MUTATIONS_NODE, "{stderr}");
-    let (moved, stderr) = run(
-        &exe,
-        &[
-            ("PERRY_GC_FORCE_EVACUATE", "1"),
-            ("PERRY_GC_VERIFY_EVACUATION", "1"),
-            ("PERRY_GC_POISON_FROMSPACE", "1"),
-        ],
-    );
+    let (moved, stderr) = run(&exe, &[gc_stress::STRESS, gc_stress::POISON]);
     assert_eq!(moved, MUTATIONS_NODE, "{stderr}");
 
     let off_dir = tempfile::tempdir().unwrap();
@@ -361,13 +353,7 @@ main();
         !static_hit_calls(&ll).is_empty(),
         "drive's site must have a static lane"
     );
-    for envs in [
-        &[][..],
-        &[
-            ("PERRY_GC_FORCE_EVACUATE", "1"),
-            ("PERRY_GC_VERIFY_EVACUATION", "1"),
-        ][..],
-    ] {
+    for envs in [&[][..], &[gc_stress::STRESS, gc_stress::POISON][..]] {
         let (out, stderr) = run(&exe, envs);
         assert_eq!(out, "624750 624750 624750", "{envs:?}\n{stderr}");
     }
@@ -472,14 +458,7 @@ fn object_create_values_call_the_prototype_body_directly_and_a_wrong_candidate_m
             "{name}: the candidate dispatch must be a direct call"
         );
     }
-    for envs in [
-        &[][..],
-        &[
-            ("PERRY_GC_FORCE_EVACUATE", "1"),
-            ("PERRY_GC_VERIFY_EVACUATION", "1"),
-            ("PERRY_GC_POISON_FROMSPACE", "1"),
-        ][..],
-    ] {
+    for envs in [&[][..], &[gc_stress::STRESS, gc_stress::POISON][..]] {
         let (out, stderr) = run(&exe, envs);
         assert_eq!(out, OBJECT_CREATE_NODE, "{envs:?}\n{stderr}");
     }

@@ -572,10 +572,14 @@ pub(crate) unsafe fn apply_argument_list(
     callee: f64,
     receiver: f64,
     args_arr_val: f64,
-) -> (f64, f64, Vec<f64>) {
+) -> (f64, f64, crate::gc::HeldValues) {
     let mut callee = callee;
     let mut receiver = receiver;
-    fn rooted(callee: &mut f64, receiver: &mut f64, gather: impl FnOnce() -> Vec<f64>) -> Vec<f64> {
+    fn rooted(
+        callee: &mut f64,
+        receiver: &mut f64,
+        gather: impl FnOnce() -> crate::gc::HeldValues,
+    ) -> crate::gc::HeldValues {
         let scope = crate::gc::RuntimeHandleScope::new();
         let callee_h = scope.root_nanbox_f64(*callee);
         let receiver_h = scope.root_nanbox_f64(*receiver);
@@ -613,7 +617,7 @@ pub(crate) unsafe fn apply_argument_list(
     }
     // IsArray follows proxy targets; their handles must never be
     // interpreted as ArrayHeader pointers, even for wrapped arrays.
-    let buf: Vec<f64> = if crate::proxy_hooks::proxy_is_proxy(args_arr_val) == 1 {
+    let buf: crate::gc::HeldValues = if crate::proxy_hooks::proxy_is_proxy(args_arr_val) == 1 {
         rooted(&mut callee, &mut receiver, || {
             generic_array_like_to_vec(args_arr_val)
         })
@@ -646,7 +650,7 @@ pub(crate) unsafe fn apply_argument_list(
             }
         }
     } else {
-        Vec::new()
+        crate::gc::HeldValues::new()
     };
     (callee, receiver, buf)
 }

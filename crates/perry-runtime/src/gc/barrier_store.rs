@@ -96,6 +96,23 @@ pub(crate) fn runtime_store_jsvalue_slot_layout_deferred(
     super::layout::layout_pointer_bearing_bits(value_bits)
 }
 
+/// The first store into slot `slot_addr` of a newborn: the caller's birth left
+/// the slot unwritten and writes it once, so there is no old word to log
+/// ([`runtime_store_jsvalue_slot_layout_deferred`] reads one). The child is
+/// recorded as for any store.
+#[inline]
+pub(crate) fn runtime_store_newborn_jsvalue_slot(
+    parent_user: usize,
+    slot_addr: usize,
+    value_bits: u64,
+) {
+    unsafe {
+        // GC_STORE_AUDIT(BARRIERED): the newborn's slot barrier follows.
+        std::ptr::write(slot_addr as *mut u64, value_bits);
+        runtime_write_barrier_resolved_slot(parent_user, slot_addr, value_bits);
+    }
+}
+
 /// Object-inline owner store. Retire the numeric-prefix proof before
 /// writing any bits, then perform string alias demotion and the generational
 /// barrier. Object tracing reads the ShapeId rep, so it needs no layout note.
@@ -172,9 +189,14 @@ pub(crate) fn runtime_write_barrier_gc_slot(parent_addr: usize, slot_addr: usize
     // gives the bitmap: one lookup, where the parent was classified here and
     // again for its bitmap.
     let pointer_field = super::barrier::child_may_name_pointer_field(child_bits);
-    if !pointer_field && let Some(bits) = crate::arena::remembered_bits_for_old(parent_addr) {
-        super::barrier::old_arena_parent_store(bits, parent_addr, slot_addr, child_addr);
-        return;
+    if !pointer_field {
+        if super::barrier::paged_parent_store(parent_addr, slot_addr, child_addr) {
+            return;
+        }
+        if let Some(bits) = crate::arena::remembered_bits_for_old(parent_addr) {
+            super::barrier::old_arena_parent_store(bits, parent_addr, slot_addr, child_addr);
+            return;
+        }
     }
     let parent_is_malloc_gc = matches!(
         crate::arena::classify_heap_generation(parent_addr),
@@ -290,7 +312,6 @@ macro_rules! validated_parent_hit_test {
             || !super::barrier::incremental_mark_barrier_globally_idle()
             || !super::policy::gc_trace_known_off()
             || !barrier_remembering_armed()
-            || super::leaf_escape::store_needs_probe(child_addr)
         {
             #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             {
@@ -301,7 +322,20 @@ macro_rules! validated_parent_hit_test {
                 return validated_parent_store_general(parent_user, slot_addr, child);
             }
         }
-        let Some(bits) = crate::arena::remembered_bits_for_old(parent_user as usize) else {
+        let settled = super::barrier::paged_store_settled(
+            parent_user as usize,
+            slot_addr as usize,
+            child_addr,
+        );
+        if settled == Some(true) {
+            return;
+        }
+        // A page-heap parent has no block bitmap: the general entry.
+        let bits = match settled {
+            None => crate::arena::remembered_bits_for_old(parent_user as usize),
+            Some(_) => None,
+        };
+        let Some(bits) = bits else {
             #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             {
                 become validated_parent_store_general(parent_user, slot_addr, child);
@@ -343,8 +377,10 @@ macro_rules! validated_parent_hit_test {
 /// The body is the hit test only, a leaf: a store that leaves nothing to do
 /// (a word that is no address, or a heap child stored into an old slot whose
 /// remembered bit is already set, with no cycle, trace or escape probe owed)
-/// returns without a call or a register save. A clear bit goes straight to
-/// the remembered-set half; every other case takes
+/// returns without a call or a register save. So does a store into a page-heap
+/// parent that owes nothing, or whose record is one bit
+/// ([`paged_store_settled`](super::barrier::paged_store_settled)). A clear bit goes
+/// straight to the remembered-set half; every other case takes
 /// [`validated_parent_store_general`], the full barrier.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_write_barrier_slot_validated_parent(

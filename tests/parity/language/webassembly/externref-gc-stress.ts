@@ -1,6 +1,6 @@
-// parity-env: PERRY_GC_MOVING_LOOP_POLLS=1 PERRY_GC_SCHEDULE_SEED=17167 PERRY_GC_SCHEDULE_RATE=1 PERRY_GC_SCHEDULE_ALLOC_KB=0 PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_VERIFY_EVACUATION=1
+// parity-env: PHEAP_STRESS=everyalloc PHEAP_POISON=1
 // `externref`s in arguments, results, tables and globals while collections run
-// at every chance and move what they keep. The module is:
+// at every chance and overwrite what they free. The module is:
 // (module
 //   (import "env" "make" (func $make (param i32) (result externref)))
 //   (import "env" "see" (func $see (param externref)))

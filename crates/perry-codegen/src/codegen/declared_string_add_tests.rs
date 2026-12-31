@@ -699,28 +699,53 @@ fn a_boxed_capture_self_append_uses_the_amortized_path() {
         "the captured owner must be dereferenced and written through its box:\n{ir}"
     );
 
-    let mut decoded_cells = 0;
-    for line in ir.lines() {
-        let Some((capture, _)) = line
-            .trim()
-            .split_once(" = call i64 @js_closure_get_capture_bits(")
+    // Every access of the cell reads the capture slot of the closure again, by
+    // the accessor or by the one load the accessor does, and untags its word.
+    let body = ir
+        .split_once("@perry_closure_declared_string_add_ts__2(i64 %this_closure")
+        .and_then(|(_, rest)| rest.split_once("\n}"))
+        .map(|(body, _)| body)
+        .expect("the closure body is defined");
+    let definition = |register: &str| {
+        body.lines()
+            .find_map(|line| {
+                line.trim()
+                    .split_once(" = ")
+                    .filter(|(name, _)| *name == register)
+            })
+            .map(|(_, value)| value)
+            .unwrap_or_else(|| panic!("no definition of {register}:\n{ir}"))
+    };
+    let untag = format!(", {}", crate::nanbox::POINTER_MASK_I64);
+    let mut cells = std::collections::HashSet::new();
+    for line in body.lines() {
+        let Some((_, operands)) = line
+            .split_once("@js_box_get_bits(i64 ")
+            .or_else(|| line.split_once("@js_box_set_bits(i64 "))
         else {
             continue;
         };
-        let unwrap = format!(" = and i64 {capture}, {}", crate::nanbox::POINTER_MASK_I64);
-        let cell = ir
-            .lines()
-            .find_map(|line| line.trim().split_once(&unwrap).map(|(cell, _)| cell))
+        let cell = operands.split([',', ')']).next().unwrap();
+        let word = definition(cell)
+            .strip_prefix("and i64 ")
+            .and_then(|value| value.strip_suffix(untag.as_str()))
             .expect("a boxed capture must decode its tagged cell before raw access");
+        let read = definition(word);
         assert!(
-            ir.contains(&format!("@js_box_get_bits(i64 {cell})"))
-                || ir.contains(&format!("@js_box_set_bits(i64 {cell},")),
-            "the decoded capture cell must feed the raw box accessor:\n{ir}"
+            read.starts_with("call i64 @js_closure_get_capture_bits(")
+                || read.strip_prefix("load i64, ptr ").is_some_and(|slot| {
+                    definition(slot)
+                        .strip_prefix("inttoptr i64 ")
+                        .and_then(|value| value.strip_suffix(" to ptr"))
+                        .is_some_and(|address| definition(address).starts_with("add i64 "))
+                }),
+            "the cell must come from the capture slot, not {read}:\n{ir}"
         );
-        decoded_cells += 1;
+        assert!(cells.insert(cell), "{cell} is used by two accesses:\n{ir}");
     }
-    assert!(
-        decoded_cells >= 3,
+    assert_eq!(
+        cells.len(),
+        3,
         "append load, store, and return must each reload the captured owner:\n{ir}"
     );
 }

@@ -3,7 +3,7 @@
 
 The component must be built from tests/integration/wasi/components/http-guest using matching
 Perry compiler and WASI runtime archives. Native archives must also match the
-compiler. Results distinguish guest moving GC from native moving GC.
+compiler. Results distinguish the GC stress run of the guest from that of the native host.
 """
 import argparse
 import asyncio
@@ -13,12 +13,13 @@ import json
 import os
 from pathlib import Path
 import queue
-import re
 import shutil
 import ssl
 import subprocess
 import threading
 import time
+
+import gc_stress
 
 LENGTHS = [0, 7, 3145865, 17]
 CASES = ["success", "large", "explicit-error", "reused", "retire-1", "retire-2", "retire-4"]
@@ -133,7 +134,7 @@ def main():
     env = os.environ.copy()
     env.update(PERRY_RUNTIME_DIR=str(args.runtime_dir.resolve()), PERRY_NO_AUTO_OPTIMIZE="1",
                PERRY_CODEGEN_CPU_SLOTS="4")
-    assert not any(key.startswith("PERRY_GC_") for key in env), "set GC modes through this harness"
+    assert not any(key.startswith(("PERRY_GC_", "PHEAP_")) for key in env), "set GC modes through this harness"
     results = []
 
     def record(name, code, started, **details):
@@ -170,9 +171,7 @@ def main():
     for native in ([False, True] if args.moving_gc else [False]):
         run_env = env.copy()
         if native:
-            for key in ["PERRY_GC_FORCE_EVACUATE", "PERRY_GC_VERIFY_EVACUATION", "PERRY_GC_DIAG",
-                        "PERRY_GC_PROTECT_FROMSPACE", "PERRY_GC_INSTRUMENTS"]:
-                run_env[key] = "1"
+            run_env.update(gc_stress.ENV)
         executable = out / ("host-moving" if native else "host")
         run("compile-" + executable.name, [args.perry.resolve(), "compile", out / "fixture/host.ts",
             "--no-cache", "--no-auto-optimize", "-o", executable], run_env)
@@ -248,21 +247,16 @@ def main():
                     code = 1
                     failure = failure or "backend receipts mismatch or unauthorized requests"
                 diagnostics = (out / (name + "-stderr.log")).read_text()
-                scopes = re.findall(r"HTTP-GUEST-GC-START\n(.*?)HTTP-GUEST-GC-END", diagnostics, re.S)
-                guest_diag = "\n".join(scopes)
-                native_diag = re.sub(r"HTTP-GUEST-GC-START\n.*?HTTP-GUEST-GC-END", "", diagnostics, flags=re.S)
-
-                def copied(text):
-                    return sum(map(int, re.findall(r"\[gc-copy-minor\][^\n]*\bcopied_objects=(\d+)", text)))
-
-                guest_copies, native_copies = copied(guest_diag), copied(native_diag)
-                if guest and (guest_copies == 0 or "evacuation_ok" not in guest_diag):
-                    code, failure = 1, failure or "guest moving GC witness missing"
-                if native and (native_copies == 0 or "evacuation_ok" not in native_diag or "[gc-fromspace-protect]" not in native_diag):
-                    code, failure = 1, failure or "native moving GC/quarantine witness missing"
+                collects = diagnostics.count("HTTP-GUEST-GC-END")
+                native_collections = gc_stress.collections(diagnostics)
+                guest_quarantined = gc_stress.guest_quarantined(diagnostics)
+                if guest and (collects == 0 or not guest_quarantined):
+                    code, failure = 1, failure or "the guest stress run did not collect"
+                if native and not native_collections["passed"]:
+                    code, failure = 1, failure or "the native stress run did not collect"
                 record(name, code, started, incoming=replies, outgoing=receipts, backendErrors=backend_errors,
-                       guestCollections=len(scopes), guestCopiedObjects=guest_copies,
-                       outsideGuestCollectionCopiedObjects=native_copies, failure=failure)
+                       guestCollections=collects, guestQuarantined=guest_quarantined,
+                       nativeCollections=native_collections, failure=failure)
 
 
 if __name__ == "__main__":

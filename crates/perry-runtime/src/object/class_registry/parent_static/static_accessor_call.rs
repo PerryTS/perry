@@ -74,7 +74,7 @@ pub(crate) unsafe fn try_static_accessor_value_call(
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let arg_handles = if args_ptr.is_null() || args_len == 0 {
-        Vec::new()
+        crate::gc::RootedSlice::new()
     } else {
         scope.root_nanbox_f64_slice(std::slice::from_raw_parts(args_ptr, args_len))
     };

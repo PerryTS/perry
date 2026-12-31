@@ -43,16 +43,11 @@ fn builtin_namespace_survives_copying_and_is_independent_per_thread() {
                     "subject: bulk Math with all members inline"
                 );
                 let before = abs.get_nanbox_u64();
-                let trace = collect_minor_trace(GcTriggerKind::Direct);
+                collect_minor_trace(GcTriggerKind::Direct);
                 assert!(
-                    trace.copying_nursery.copied_objects > 0,
-                    "the collector must copy"
-                );
-                assert_ne!(
-                    before,
-                    abs.get_nanbox_u64(),
-                    "the method itself must relocate"
-                );
+ crate::gc::kept_in_place(before, abs.get_nanbox_u64()),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
                 assert_eq!(get("abs").to_bits(), abs.get_nanbox_u64());
                 let result = unsafe {
                     crate::closure::call_value(
@@ -111,9 +106,11 @@ fn json_reflect_namespace_methods_survive_copying_and_thread_mutation() {
                         "subject: complete inline namespace"
                     );
                     let before = function.get_nanbox_u64();
-                    let trace = collect_minor_trace(GcTriggerKind::Direct);
-                    assert!(trace.copying_nursery.copied_objects > 0);
-                    assert_ne!(before, function.get_nanbox_u64(), "method must relocate");
+                    collect_minor_trace(GcTriggerKind::Direct);
+                    assert!(
+ crate::gc::kept_in_place(before, function.get_nanbox_u64()),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
                     assert_eq!(get().to_bits(), function.get_nanbox_u64());
                     let (argument, expected) = if namespace == "JSON" {
                         (7.0, 7.0f64.to_bits())

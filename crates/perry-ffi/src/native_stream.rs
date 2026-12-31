@@ -27,7 +27,7 @@
 use std::ffi::c_void;
 
 /// Revision of the stream ABI this file is written against.
-const STREAM_ABI_VERSION: u8 = 2;
+const STREAM_ABI_VERSION: u8 = 3;
 
 /// Which stream the family is.
 #[repr(transparent)]
@@ -148,6 +148,28 @@ pub struct PayloadVTable {
     pub drop: unsafe extern "C" fn(resource: *mut c_void, hint: *mut c_void),
     /// The family's stream hooks (`None` for a family that is not a stream).
     pub stream: Option<&'static StreamHooks>,
+    /// What `drop` may touch ([`ReleaseKind`]).
+    pub release: ReleaseKind,
+}
+
+/// What the release of a payload may touch; the runtime's
+/// `native_payload::ReleaseKind`, same values. A collection queues the drop
+/// of a dead payload, and the kind decides where the program runs it.
+#[repr(usize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ReleaseKind {
+    /// The drop frees memory the payload alone owns and does nothing else: no
+    /// state shared with another object or a thread-local, no connection, no
+    /// descriptor, no callback. It may run under any runtime frame.
+    Leaf = 0,
+    /// Anything else. It runs only where no runtime frame holds state.
+    Foreign = 1,
+}
+
+/// A type that may be a payload: it names the kind of its own release.
+pub trait Payload: 'static {
+    /// `Leaf` is a claim about every field's drop.
+    const RELEASE: ReleaseKind;
 }
 
 // SAFETY: as `StreamHooks`.
@@ -161,10 +183,11 @@ unsafe extern "C" fn drop_box<T>(resource: *mut c_void, _hint: *mut c_void) {
 
 /// The vtable of a payload type `T`, for a `static`:
 /// `static GZIP_VTABLE: PayloadVTable = payload_vtable::<Gzip>(Some(&GZIP_HOOKS));`
-pub const fn payload_vtable<T: 'static>(stream: Option<&'static StreamHooks>) -> PayloadVTable {
+pub const fn payload_vtable<T: Payload>(stream: Option<&'static StreamHooks>) -> PayloadVTable {
     PayloadVTable {
         drop: drop_box::<T>,
         stream,
+        release: T::RELEASE,
     }
 }
 
@@ -261,7 +284,7 @@ mod tests {
         // `Option<&'static StreamHooks>` is a nullable pointer.
         assert_eq!(
             std::mem::size_of::<PayloadVTable>(),
-            2 * std::mem::size_of::<usize>()
+            3 * std::mem::size_of::<usize>()
         );
     }
 }

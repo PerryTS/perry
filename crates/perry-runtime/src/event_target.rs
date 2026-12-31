@@ -1265,6 +1265,9 @@ unsafe fn dispatch_records(
     // Native callback checkpoints must not report errors inside this dispatch.
     crate::node_submodules::diagnostics::suppress_uncaught_drain(|| {
         result = crate::exception::catch_thrown(|| {
+            // Outlives the walk below: a listener can remove a later record,
+            // which then nothing else holds.
+            let mut callbacks_keep = crate::gc::RootedSlice::new();
             let callbacks = {
                 let _gc = crate::gc::GcSuppressScope::new();
                 let mut callbacks = Vec::new();
@@ -1278,8 +1281,10 @@ unsafe fn dispatch_records(
                         let record = f64::from_bits(js_array_get(arr, i).bits());
                         if !listener_record_removed(record) {
                             callbacks.push((
-                                scope.root_nanbox_f64(record),
-                                scope.root_nanbox_f64(listener_record_callback(record)),
+                                scope.root_nanbox_f64(record).held(&mut callbacks_keep),
+                                scope
+                                    .root_nanbox_f64(listener_record_callback(record))
+                                    .held(&mut callbacks_keep),
                                 listener_record_once(record),
                                 listener_record_node(record),
                             ));

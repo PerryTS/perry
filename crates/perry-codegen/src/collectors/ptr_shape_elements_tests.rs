@@ -1625,8 +1625,7 @@ fn an_empty_region_answers_no_query() {
 /// evacuating minor would move the object without rewriting it.
 ///
 /// Sabotage: make `array_type_keeps_element_slot` return `true` and this
-/// fails — with a silent wrong answer under `PERRY_GC_FORCE_EVACUATE`, not a
-/// compile error.
+/// fails.
 #[test]
 fn a_number_typed_array_annotation_denies_the_fact() {
     let c = class_c();

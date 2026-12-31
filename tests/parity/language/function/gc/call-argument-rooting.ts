@@ -47,7 +47,7 @@
 // it. That is the same shape of blind spot `js_implicit_this_set` (#7226) and
 // `js_regexp_new` (#7227) each cost a round for.
 //
-// parity-env: PERRY_GC_MOVING_LOOP_POLLS=1 PERRY_GC_SCHEDULE_SEED=1 PERRY_GC_SCHEDULE_RATE=1 PERRY_GC_SCHEDULE_ALLOC_KB=4 PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_VERIFY_EVACUATION=1
+// parity-gc: stress
 // LIVE BY CONSTRUCTION. `churn` keeps allocating AFTER the back-edge poll that
 // collects, so the abandoned from-space bytes are recycled before the callee
 // reads them — a stale read returns wrong text instead of the right answer out
@@ -57,9 +57,9 @@
 // The literal arm needs the collection EARLY: a string literal is allocated by
 // `__perry_init_strings_*` at startup, so it is young for the first couple of
 // minors and tenured after that, and only a young object is evacuated. Under
-// `PERRY_GC_SCHEDULE_RATE=1` the first back-edge poll inside `churn` already runs an
+// the old collector's densest schedule the first back-edge poll inside `churn` already runs an
 // evacuating minor, so iteration 0 is where the literal arm bites. The loop is
-// short on purpose — rate 1 collects at every safepoint.
+// short on purpose — the stress run collects at every birth.
 
 import { joinArgs } from "../../../../fixtures/programs/fixtures/gc_call_arg_rooting_pkg/callee.ts";
 

@@ -170,6 +170,22 @@ fn ensure_stats_date_accessors_registered() {
     });
 }
 
+/// What the metadata of Windows does not have: only an open handle tells it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct FileLinks {
+    pub(crate) nlink: f64,
+    dev: u64,
+    ino: u64,
+}
+
+impl FileLinks {
+    const ONE: Self = Self {
+        nlink: 1.0,
+        dev: 0,
+        ino: 0,
+    };
+}
+
 /// The fields a stat reports.
 pub(crate) struct StatFields {
     pub(crate) is_file: bool,
@@ -179,7 +195,7 @@ pub(crate) struct StatFields {
     pub(crate) mode: u32,
     pub(crate) uid: f64,
     pub(crate) gid: f64,
-    pub(crate) nlink: f64,
+    pub(crate) links: FileLinks,
     pub(crate) atime_ms: f64,
     pub(crate) mtime_ms: f64,
     pub(crate) ctime_ms: f64,
@@ -195,7 +211,7 @@ pub(crate) unsafe fn build_stats_object(
         mode,
         uid,
         gid,
-        nlink,
+        links,
         atime_ms,
         mtime_ms,
         ctime_ms,
@@ -204,7 +220,7 @@ pub(crate) unsafe fn build_stats_object(
     bigint: bool,
     meta_extra: Option<&fs::Metadata>,
 ) -> f64 {
-    let (dev, rdev, blksize, ino, blocks) = metadata_node_extra_fields(meta_extra);
+    let (dev, rdev, blksize, ino, blocks) = metadata_node_extra_fields(meta_extra, links);
     let (is_block_device, is_character_device, is_fifo, is_socket) =
         metadata_special_file_predicates(meta_extra);
     // Real nanosecond timestamps when we have a Metadata in hand; otherwise
@@ -270,7 +286,7 @@ pub(crate) unsafe fn build_stats_object(
         set(16, bigint_u64_value(mode as u64));
         set(17, bigint_i64_value(uid as i64));
         set(18, bigint_i64_value(gid as i64));
-        set(19, bigint_i64_value(nlink as i64));
+        set(19, bigint_i64_value(links.nlink as i64));
         set(20, bigint_u64_value(dev));
         set(21, bigint_u64_value(rdev));
         set(22, bigint_u64_value(blksize));
@@ -289,7 +305,7 @@ pub(crate) unsafe fn build_stats_object(
         set(12, mode as f64);
         set(13, uid);
         set(14, gid);
-        set(15, nlink);
+        set(15, links.nlink);
         set(16, dev as f64);
         set(17, rdev as f64);
         set(18, blksize as f64);
@@ -387,13 +403,8 @@ pub(crate) fn metadata_owner_ids(meta: &fs::Metadata) -> (f64, f64) {
     }
 }
 
-/// The link count of an open file; `meta` is its metadata.
-pub(crate) fn file_nlink(file: &fs::File, meta: &fs::Metadata) -> f64 {
-    #[cfg(unix)]
-    {
-        let _ = file;
-        meta.nlink() as f64
-    }
+/// The link count and identity of an open file; `meta` is its metadata.
+pub(crate) fn file_links(file: &fs::File, meta: &fs::Metadata) -> FileLinks {
     #[cfg(windows)]
     {
         use std::os::windows::io::AsRawHandle;
@@ -404,20 +415,42 @@ pub(crate) fn file_nlink(file: &fs::File, meta: &fs::Metadata) -> f64 {
         let mut info = BY_HANDLE_FILE_INFORMATION::default();
         // SAFETY: the handle is open for the whole call and `info` is writable.
         match unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } {
-            0 => 1.0,
-            _ => f64::from(info.nNumberOfLinks),
+            0 => FileLinks::ONE,
+            _ => FileLinks {
+                nlink: f64::from(info.nNumberOfLinks),
+                dev: u64::from(info.dwVolumeSerialNumber),
+                ino: u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow),
+            },
         }
     }
-    #[cfg(not(any(unix, windows)))]
+    #[cfg(not(windows))]
     {
-        let _ = (file, meta);
-        1.0
+        let _ = file;
+        metadata_links(meta)
     }
 }
 
-/// The metadata of `path` and its link count. `follow` is `stat`, not `lstat`.
-pub(crate) fn metadata_and_nlink(path: &str, follow: bool) -> std::io::Result<(fs::Metadata, f64)> {
-    // The metadata of Windows has no link count, so one handle answers both.
+/// What the metadata alone tells.
+fn metadata_links(meta: &fs::Metadata) -> FileLinks {
+    #[cfg(unix)]
+    return FileLinks {
+        nlink: meta.nlink() as f64,
+        dev: meta.dev(),
+        ino: meta.ino(),
+    };
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        FileLinks::ONE
+    }
+}
+
+/// The metadata of `path` and its links. `follow` is `stat`, not `lstat`.
+pub(crate) fn metadata_and_links(
+    path: &str,
+    follow: bool,
+) -> std::io::Result<(fs::Metadata, FileLinks)> {
+    // One handle answers both on Windows.
     // A file that does not open, being locked, still has metadata.
     #[cfg(windows)]
     {
@@ -437,8 +470,8 @@ pub(crate) fn metadata_and_nlink(path: &str, follow: bool) -> std::io::Result<(f
         match opened {
             Ok(file) => {
                 let meta = file.metadata()?;
-                let nlink = file_nlink(&file, &meta);
-                return Ok((meta, nlink));
+                let links = file_links(&file, &meta);
+                return Ok((meta, links));
             }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Err(err),
             Err(_) => {}
@@ -448,28 +481,27 @@ pub(crate) fn metadata_and_nlink(path: &str, follow: bool) -> std::io::Result<(f
         true => fs::metadata(path)?,
         false => fs::symlink_metadata(path)?,
     };
-    #[cfg(unix)]
-    let nlink = meta.nlink() as f64;
-    #[cfg(not(unix))]
-    let nlink = 1.0;
-    Ok((meta, nlink))
+    let links = metadata_links(&meta);
+    Ok((meta, links))
 }
 
-pub(crate) fn metadata_node_extra_fields(meta: Option<&fs::Metadata>) -> (u64, u64, u64, u64, u64) {
+/// `dev`, `rdev`, `blksize`, `ino` and `blocks`.
+fn metadata_node_extra_fields(
+    meta: Option<&fs::Metadata>,
+    links: FileLinks,
+) -> (u64, u64, u64, u64, u64) {
     #[cfg(unix)]
-    {
-        if let Some(meta) = meta {
-            return (
-                meta.dev(),
-                meta.rdev(),
-                meta.blksize(),
-                meta.ino(),
-                meta.blocks(),
-            );
-        }
+    if let Some(meta) = meta {
+        return (
+            links.dev,
+            meta.rdev(),
+            meta.blksize(),
+            links.ino,
+            meta.blocks(),
+        );
     }
     let _ = meta;
-    (0, 0, 0, 0, 0)
+    (links.dev, 0, 0, links.ino, 0)
 }
 
 fn metadata_special_file_predicates(meta: Option<&fs::Metadata>) -> (bool, bool, bool, bool) {
@@ -523,7 +555,7 @@ unsafe fn build_embedded_stats(meta: crate::embedded::EmbeddedMetadata, bigint: 
             mode,
             uid: -1.0,
             gid: -1.0,
-            nlink: 1.0,
+            links: FileLinks::ONE,
             atime_ms: 0.0,
             mtime_ms: 0.0,
             ctime_ms: 0.0,
@@ -577,7 +609,7 @@ pub extern "C" fn js_fs_stat_sync_options(path_value: f64, options_value: f64) -
                         mode: 0,
                         uid: -1.0,
                         gid: -1.0,
-                        nlink: 0.0,
+                        links: FileLinks::default(),
                         atime_ms: 0.0,
                         mtime_ms: 0.0,
                         ctime_ms: 0.0,
@@ -591,8 +623,8 @@ pub extern "C" fn js_fs_stat_sync_options(path_value: f64, options_value: f64) -
         if let Some(stats) = embedded_stats(&path_str, bigint) {
             return stats;
         }
-        match metadata_and_nlink(&path_str, true) {
-            Ok((meta, nlink)) => {
+        match metadata_and_links(&path_str, true) {
+            Ok((meta, links)) => {
                 let is_file = meta.is_file();
                 let is_dir = meta.is_dir();
                 let is_symlink = meta.file_type().is_symlink();
@@ -616,7 +648,7 @@ pub extern "C" fn js_fs_stat_sync_options(path_value: f64, options_value: f64) -
                         mode,
                         uid,
                         gid,
-                        nlink,
+                        links,
                         atime_ms: atime,
                         mtime_ms: mtime,
                         ctime_ms: ctime,
@@ -659,7 +691,7 @@ pub extern "C" fn js_fs_lstat_sync_options(path_value: f64, options_value: f64) 
                         mode: 0,
                         uid: -1.0,
                         gid: -1.0,
-                        nlink: 0.0,
+                        links: FileLinks::default(),
                         atime_ms: 0.0,
                         mtime_ms: 0.0,
                         ctime_ms: 0.0,
@@ -673,8 +705,8 @@ pub extern "C" fn js_fs_lstat_sync_options(path_value: f64, options_value: f64) 
         if let Some(stats) = embedded_stats(&path_str, bigint) {
             return stats;
         }
-        match metadata_and_nlink(&path_str, false) {
-            Ok((meta, nlink)) => {
+        match metadata_and_links(&path_str, false) {
+            Ok((meta, links)) => {
                 let ft = meta.file_type();
                 let size = meta.len();
                 #[cfg(unix)]
@@ -696,7 +728,7 @@ pub extern "C" fn js_fs_lstat_sync_options(path_value: f64, options_value: f64) 
                         mode,
                         uid,
                         gid,
-                        nlink,
+                        links,
                         atime_ms: atime,
                         mtime_ms: mtime,
                         ctime_ms: ctime,
@@ -739,7 +771,7 @@ mod tests {
                     mode: 0o644,
                     uid: 0.0,
                     gid: 0.0,
-                    nlink: 1.0,
+                    links: FileLinks::ONE,
                     atime_ms: 0.0,
                     mtime_ms: 0.0,
                     ctime_ms: 0.0,

@@ -45,63 +45,6 @@ impl Drop for ClosureCountGuard {
     }
 }
 
-/// Leaves room for exactly the selected number of clone allocations.
-unsafe fn leave_rebind_space(clones: usize) -> usize {
-    leave_nursery_bytes(
-        clones * ((GC_HEADER_SIZE + crate::closure::closure_payload_size(2) + 7) & !7),
-    )
-}
-
-fn nursery_block_remaining() -> usize {
-    crate::arena::sync_inline_arena_state();
-    let arena = unsafe { &*crate::arena::hot_arena() };
-    let block = &arena.blocks[arena.current];
-    block.size - block.offset
-}
-
-/// Fill the current nursery block with initialized, dead GC arrays, leaving
-/// exactly `free` bytes, and return the next allocation's address. Naked arena
-/// bytes are not padding: every walker must see a valid object header and payload.
-/// Trigger arming happens AFTER padding, and no padding allocation collects.
-unsafe fn leave_nursery_bytes(free: usize) -> usize {
-    let cycles = copying_minor_cycles();
-    let remaining = nursery_block_remaining();
-    assert!(remaining >= free);
-    let mut padding = remaining - free;
-    let minimum = GC_HEADER_SIZE + std::mem::size_of::<crate::array::ArrayHeader>();
-    while padding != 0 {
-        assert!(padding >= minimum, "padding must fit a complete GC array");
-        let mut total = padding.min(crate::gc::LARGE_OBJECT_THRESHOLD_BYTES);
-        if padding - total != 0 && padding - total < minimum {
-            total -= minimum;
-        }
-        let payload = total - GC_HEADER_SIZE;
-        let raw = crate::arena::arena_alloc_gc_no_collect(payload, 8, GC_TYPE_ARRAY);
-        assert!(!raw.is_null(), "padding must use the current nursery block");
-        let arr = raw as *mut crate::array::ArrayHeader;
-        let capacity = (payload - std::mem::size_of::<crate::array::ArrayHeader>()) / 8;
-        (*arr).length = 0;
-        (*arr).capacity = capacity as u32;
-        (*arr).named = std::ptr::null_mut();
-        let slots = arr.add(1) as *mut u64;
-        for index in 0..capacity {
-            slots.add(index).write(crate::value::TAG_HOLE);
-        }
-        crate::gc::layout_init_pointer_free(raw);
-        padding -= total;
-    }
-    assert_eq!(
-        copying_minor_cycles(),
-        cycles,
-        "padding is outside the clone window"
-    );
-    crate::arena::sync_inline_arena_state();
-    let arena = &*crate::arena::hot_arena();
-    let block = &arena.blocks[arena.current];
-    assert_eq!(block.size - block.offset, free);
-    block.data.add(block.offset + GC_HEADER_SIZE) as usize
-}
-
 unsafe fn assert_rebind_source(handle: &crate::gc::RuntimeHandle<'_>) {
     let header = addr_of(handle.get_nanbox_f64()) as *const crate::closure::ClosureHeader;
     assert_eq!(
@@ -182,6 +125,7 @@ unsafe fn check_array_pair(
 
 #[test]
 fn descriptor_snapshot_named_array_accessors_copy_in_each_rebind_window() {
+    crate::gc::testing::poison();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _counts = ClosureCountGuard::new();
     let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
@@ -198,7 +142,7 @@ fn descriptor_snapshot_named_array_accessors_copy_in_each_rebind_window() {
         // and proxy trap lookup may allocate before the actual clone window.
         // Their observable merge behavior has separate public-entry coverage.
         for setter_window in [false, true] {
-            let trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+            let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
             let scope = RuntimeHandleScope::new();
             let receiver = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
                 crate::array::js_array_alloc(0) as i64,
@@ -244,11 +188,11 @@ fn descriptor_snapshot_named_array_accessors_copy_in_each_rebind_window() {
             let before_set = addr_of(set.get_nanbox_f64());
             assert_rebind_source(&get);
             assert_rebind_source(&set);
-            let expected_first_get = leave_rebind_space(usize::from(setter_window));
-            let cycles = copying_minor_cycles();
-            let moved = moved_objects_total();
+            let cycles = crate::gc::collections_run();
             let allocations = crate::closure::closure_allocs_on_this_thread();
-            trigger.make_arena_trigger_due();
+            // The collection runs at the first closure birth (the getter
+            // clone), or at the second (the setter clone).
+            crate::gc::arm_collect_at_birth(1 + usize::from(setter_window), Some(GC_TYPE_CLOSURE));
             assert_eq!(
                 crate::object::define_array_property(
                     addr_of(receiver.get_nanbox_f64()) as *mut crate::object::ObjectHeader,
@@ -264,14 +208,26 @@ fn descriptor_snapshot_named_array_accessors_copy_in_each_rebind_window() {
                 2
             );
             assert_eq!(
-                copying_minor_cycles() - cycles,
+                crate::gc::collections_run() - cycles,
                 1,
                 "one collection belongs to the selected rebind window"
             );
-            assert!(moved_objects_total() > moved);
-            assert_ne!(addr_of(receiver.get_nanbox_f64()), before_receiver);
-            assert_ne!(addr_of(get.get_nanbox_f64()), before_get);
-            assert_ne!(addr_of(set.get_nanbox_f64()), before_set);
+            assert!(
+                crate::gc::disarm_collect_at_birth(),
+                "the selected birth collected"
+            );
+            assert!(
+                crate::gc::kept_in_place(addr_of(receiver.get_nanbox_f64()), before_receiver),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            );
+            assert!(
+                crate::gc::kept_in_place(addr_of(get.get_nanbox_f64()), before_get),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            );
+            assert!(
+                crate::gc::kept_in_place(addr_of(set.get_nanbox_f64()), before_set),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            );
             let pair = crate::object::get_accessor_descriptor(
                 addr_of(receiver.get_nanbox_f64()),
                 "rebind_named",
@@ -280,18 +236,15 @@ fn descriptor_snapshot_named_array_accessors_copy_in_each_rebind_window() {
             assert_ne!(pair.get, get.get_nanbox_u64(), "getter must really clone");
             assert_ne!(pair.set, set.get_nanbox_u64(), "setter must really clone");
             if setter_window {
-                // This deliberately inspected from-space header is test
-                // evidence only. The default unit arm does not protect it.
-                // It proves the first new getter existed before the minor
-                // in the second clone and was relocated to the installed
-                // getter. No test handle independently retains that clone.
-                let header = header_from_user_ptr(expected_first_get as *const u8);
-                assert_eq!((*header).obj_type, GC_TYPE_CLOSURE);
-                assert_ne!((*header).gc_flags & GC_FLAG_FORWARDED, 0);
-                assert_eq!(
-                    forwarding_address(header) as usize,
-                    (pair.get & POINTER_MASK) as usize
+                // The getter clone was born before the collection, which must
+                // have reached it through the call's own roots.
+                let first_get = (pair.get & POINTER_MASK) as usize;
+                assert!(
+                    collection_reached(first_get),
+                    "the first clone survived the collection in the second window"
                 );
+                let header = header_from_user_ptr(first_get as *const u8);
+                assert_eq!((*header).obj_type, GC_TYPE_CLOSURE);
             }
             check_array_pair(&receiver, &cell, "rebind_named");
         }
@@ -300,6 +253,7 @@ fn descriptor_snapshot_named_array_accessors_copy_in_each_rebind_window() {
 
 #[test]
 fn descriptor_snapshot_named_array_retained_accessor_halves_survive_rebind_copying() {
+    crate::gc::testing::poison();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _counts = ClosureCountGuard::new();
     let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
@@ -313,7 +267,7 @@ fn descriptor_snapshot_named_array_retained_accessor_halves_survive_rebind_copyi
     super::super::dead_owner_side_tables::register_array_side_table_scanners();
     unsafe {
         for replace_get in [false, true] {
-            let trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+            let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
             let scope = RuntimeHandleScope::new();
             let receiver = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
                 crate::array::js_array_alloc(0) as i64,
@@ -373,11 +327,10 @@ fn descriptor_snapshot_named_array_retained_accessor_halves_survive_rebind_copyi
             let before_receiver = addr_of(receiver.get_nanbox_f64());
             assert_rebind_source(&get);
             assert_rebind_source(&set);
-            leave_rebind_space(0);
-            let cycles = copying_minor_cycles();
-            let moved = moved_objects_total();
+            let cycles = crate::gc::collections_run();
             let allocations = crate::closure::closure_allocs_on_this_thread();
-            trigger.make_arena_trigger_due();
+            // The collection runs at the birth of the one clone.
+            crate::gc::arm_collect_at_birth(1, Some(GC_TYPE_CLOSURE));
             // Direct decoded application isolates the rebind window for an
             // existing key from the public current-record builder allocation.
             assert_eq!(
@@ -390,9 +343,15 @@ fn descriptor_snapshot_named_array_retained_accessor_halves_survive_rebind_copyi
                 ),
                 Some(true)
             );
-            assert_eq!(copying_minor_cycles() - cycles, 1);
-            assert!(moved_objects_total() > moved);
-            assert_ne!(addr_of(receiver.get_nanbox_f64()), before_receiver);
+            assert_eq!(crate::gc::collections_run() - cycles, 1);
+            assert!(
+                crate::gc::disarm_collect_at_birth(),
+                "the clone birth collected"
+            );
+            assert!(
+                crate::gc::kept_in_place(addr_of(receiver.get_nanbox_f64()), before_receiver),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            );
             assert_eq!(
                 crate::closure::closure_allocs_on_this_thread() - allocations,
                 1
@@ -404,9 +363,9 @@ fn descriptor_snapshot_named_array_retained_accessor_halves_survive_rebind_copyi
             .unwrap();
             let retained_before = if replace_get { prior.set } else { prior.get };
             let retained_after = if replace_get { pair.set } else { pair.get };
-            assert_ne!(
-                retained_after, retained_before,
-                "the omitted prior half must relocate"
+            assert!(
+                crate::gc::kept_in_place(retained_after, retained_before),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
             );
             let expected = if replace_get {
                 expected_set.get_nanbox_u64()
@@ -583,20 +542,19 @@ fn descriptor_snapshot_named_array_rebind_merge_through_public_entries() {
 #[test]
 fn reflect_own_keys_survives_a_copying_minor_at_each_allocation() {
     const SYMBOLS: usize = 20;
+    crate::gc::testing::poison();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _poison =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_handle_scanner();
     gc_register_mutable_root_scanner(crate::object::scan_object_cache_roots_mut);
     gc_register_mutable_root_scanner(crate::object::scan_shape_cache_roots_mut);
     gc_register_mutable_root_scanner(crate::object::scan_transition_cache_roots_mut);
     gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
     let mut collecting_windows = 0;
-    for free in (0..=1024).step_by(16) {
-        let trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    for k in 1.. {
+        let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
         let scope = RuntimeHandleScope::new();
         let object = scope.root_nanbox_f64(object_value(crate::object::js_object_alloc(0, 0)));
         unsafe {
@@ -606,7 +564,7 @@ fn reflect_own_keys_survives_a_copying_minor_at_each_allocation() {
                 1.0,
             );
         }
-        let symbols: Vec<_> = (0..SYMBOLS)
+        let symbols: crate::gc::RootedSlice<'_> = (0..SYMBOLS)
             .map(|_| unsafe {
                 let symbol = scope.root_nanbox_f64(crate::symbol::js_symbol_new_empty());
                 crate::symbol::js_object_set_symbol_property(
@@ -617,29 +575,34 @@ fn reflect_own_keys_survives_a_copying_minor_at_each_allocation() {
                 symbol
             })
             .collect();
-        unsafe { leave_nursery_bytes(free) };
-        let moved = moved_objects_total();
-        trigger.make_arena_trigger_due();
+        let cycles = crate::gc::collections_run();
+        crate::gc::arm_collect_at_birth(k, None);
         let keys = crate::proxy::js_reflect_own_keys(object.get_nanbox_f64());
-        collecting_windows += usize::from(moved_objects_total() > moved);
+        let fired = crate::gc::disarm_collect_at_birth();
+        assert_eq!(crate::gc::collections_run() > cycles, fired, "birth {k}");
+        collecting_windows += usize::from(fired);
         let keys = addr_of(keys) as *const crate::array::ArrayHeader;
         assert_eq!(
             crate::array::js_array_length(keys) as usize,
             1 + SYMBOLS,
-            "{free} free bytes"
+            "birth {k}"
         );
         let name = crate::array::js_array_get_f64(keys, 0);
         assert_eq!(
             crate::string::with_string_value_bytes(name, |bytes| bytes == b"name"),
             Some(true),
-            "{free} free bytes"
+            "birth {k}"
         );
         for (index, symbol) in symbols.iter().enumerate() {
             assert_eq!(
                 crate::array::js_array_get_f64(keys, 1 + index as u32).to_bits(),
                 symbol.get_nanbox_u64(),
-                "symbol {index}, {free} free bytes"
+                "symbol {index}, birth {k}"
             );
+        }
+        // The call made fewer than `k` births: every birth has had its turn.
+        if !fired {
+            break;
         }
     }
     assert!(collecting_windows > 1, "no window collected");
@@ -651,12 +614,11 @@ fn reflect_own_keys_survives_a_copying_minor_at_each_allocation() {
 #[test]
 fn own_property_names_survive_a_copying_minor_at_each_allocation() {
     const CLASS_ID: u32 = 0x0075_6200;
+    crate::gc::testing::poison();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _poison =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_handle_scanner();
     gc_register_mutable_root_scanner(crate::object::scan_object_cache_roots_mut);
     gc_register_mutable_root_scanner(crate::object::scan_shape_cache_roots_mut);
@@ -708,22 +670,25 @@ fn own_property_names_survive_a_copying_minor_at_each_allocation() {
         assert!(expected.iter().any(|name| name == "length" || name == "0"));
         let mut collecting_windows = 0;
         // The list and its names take less than this.
-        for free in (0..=64 + 48 * expected.len()).step_by(16) {
-            let trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        for k in 1.. {
+            let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
             let scope = RuntimeHandleScope::new();
-            // A full block first, so that arming the trigger below allocates
-            // nothing; then a block with room for the receiver and the window.
-            crate::arena::fill_one_young_block();
-            while nursery_block_remaining() < 4096 {
-                crate::array::js_array_alloc(32);
-            }
             let receiver = scope.root_nanbox_f64(make());
-            unsafe { leave_nursery_bytes(free) };
-            let cycles = copying_minor_cycles();
-            trigger.make_arena_trigger_due();
+            let cycles = crate::gc::collections_run();
+            crate::gc::arm_collect_at_birth(k, None);
             let names = list(receiver.get_nanbox_f64());
-            collecting_windows += usize::from(copying_minor_cycles() > cycles);
-            assert_eq!(names, expected, "{kind}, {free} free bytes");
+            let fired = crate::gc::disarm_collect_at_birth();
+            assert_eq!(
+                crate::gc::collections_run() > cycles,
+                fired,
+                "{kind}, birth {k}"
+            );
+            collecting_windows += usize::from(fired);
+            assert_eq!(names, expected, "{kind}, birth {k}");
+            // The call made fewer than `k` births: every birth has had its turn.
+            if !fired {
+                break;
+            }
         }
         assert!(collecting_windows > 1, "{kind}: no window collected");
     }

@@ -43,6 +43,10 @@ macro_rules! closure_call_dispatch {
             if let Some(entry) = info.call_entry() {
                 return unsafe { crate::closure::body_call::call_entry_cells(closure, entry, this, &[$(std::cell::UnsafeCell::new($a)),*]) };
             }
+            // The out-of-line ladder ran the point before it came here.
+            if checked.is_none() {
+                crate::gc::value_call_point(closure, this, || -> [f64; $n] { [$($a),*] });
+            }
             match resolve_strategy(info).kind() {
                 DispatchKind::BoundMethod => unsafe {
                     dispatch_bound_method(closure, this, &[$($a),*])
@@ -153,6 +157,8 @@ macro_rules! closure_call_entry {
                     return unsafe { crate::closure::body_call::call_entry_cells(closure, entry, this, &[$(std::cell::UnsafeCell::new($a)),*]) };
                 }
                 if enters_builtin_body(info, $n) {
+                    // As in `$slow`: the body may create a native handle.
+                    crate::gc::value_call_point(closure, this, || -> [f64; $n] { [$($a),*] });
                     crate::stack_guard::check_native_stack();
                     let absent = f64::from_bits(crate::value::TAG_UNDEFINED);
                     // SAFETY: a fixed-parameter body of the live function
@@ -173,10 +179,13 @@ macro_rules! closure_call_entry {
         #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         #[inline(never)]
         extern $abi fn $slow(closure: *const ClosureHeader, this: JsThis $(, $a: f64)*) -> f64 {
+            // Owed foreign releases run before native code that may create
+            // more (R-RELEASE-ENTRY). `closure` and the arguments are in this
+            // frame.
+            crate::gc::value_call_point(closure, this, || -> [f64; $n] { [$($a),*] });
             // The entry validated this exact live closure and declined its
-            // plain call before tail-jumping here. No allocation, safepoint
-            // or user code separates that proof from this immutable info
-            // load, so neither admission needs to be repeated.
+            // plain call before tail-jumping here. A cell does not move and its
+            // info is immutable, so neither admission needs to be repeated.
             let info = unsafe { &*(*closure).info };
             native_bound_call!(closure, info; $($a),*);
             if info.flags & crate::codegen_abi::FN_REST_NATIVE_ARGS != 0 {
@@ -324,6 +333,7 @@ pub(super) unsafe fn dispatch_body_slice(
         }
         return crate::closure::body_call::call_entry_slice(closure, entry, this, args);
     }
+    crate::gc::value_call_point(closure, this, || args);
     match resolve_strategy(info).kind() {
         DispatchKind::BoundMethod => dispatch_bound_method(closure, this, args),
         DispatchKind::BoundFunction => dispatch_bound_function(closure, args),

@@ -16,7 +16,6 @@ fn live_obj(receiver: f64) -> *mut ObjectHeader {
 fn the_elements_edge_survives_moving_gc_and_keeps_the_inner_array_alive() {
     let _copying_nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force_evacuation = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     crate::gc::gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
 
@@ -45,9 +44,9 @@ fn the_elements_edge_survives_moving_gc_and_keeps_the_inner_array_alive() {
     crate::array::js_array_set_f64(grown, 0, 11.0);
     assert_eq!(unsafe { (*grown).length }, 4);
 
-    let before_cycles = crate::gc::copying_minor_cycles();
+    let before_cycles = crate::gc::collections_run();
     let _ = crate::gc::gc_collect_minor();
-    assert!(crate::gc::copying_minor_cycles() > before_cycles);
+    assert!(crate::gc::collections_run() > before_cycles);
 
     let live = live_obj(receiver_h.get_nanbox_f64());
     let elements = unsafe { elements_of(live) };
@@ -55,9 +54,9 @@ fn the_elements_edge_survives_moving_gc_and_keeps_the_inner_array_alive() {
         !elements.is_null(),
         "the edge must be rewritten, not dropped"
     );
-    assert_ne!(
-        elements, grown,
-        "forced evacuation must have moved the inner array"
+    assert!(
+        crate::gc::kept_in_place(elements, grown),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let header = unsafe { crate::value::addr_class::try_read_gc_header(elements as usize) }
         .expect("the moved inner array is a live heap object");
@@ -82,13 +81,13 @@ fn the_elements_edge_survives_moving_gc_and_keeps_the_inner_array_alive() {
 /// codegen fallbacks call, and across a forced-evacuation minor GC.
 #[test]
 fn hot_entries_route_to_the_elements_store() {
+    crate::pheap::scan::test_force_scan();
     use super::subclass::{
         array_subclass_fast_index_get, array_subclass_fast_index_set, array_subclass_fast_length,
         array_subclass_fast_pop, array_subclass_fast_push_one,
     };
     let _copying_nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force_evacuation = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     crate::gc::gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
 

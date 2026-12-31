@@ -398,7 +398,7 @@ fn math_minmax_array(arr_ptr: i64, is_min: bool) -> f64 {
 fn math_minmax_from(mut acc: MinMax, arr: *const crate::ArrayHeader, done: u32, len: u32) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let source = scope.root_raw_const_ptr(arr);
-    let values: Vec<_> = (done..len)
+    let values: crate::gc::RootedSlice<'_> = (done..len)
         .map(|i| {
             scope.root_nanbox_f64(source.with_const_ptr::<crate::ArrayHeader, _>(|arr| {
                 crate::array::js_array_get_f64(arr, i)

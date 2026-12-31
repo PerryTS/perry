@@ -13,13 +13,6 @@ fn mark_user_ptr(ptr: usize) {
     }
 }
 
-fn clear_mark_user_ptr(ptr: usize) {
-    unsafe {
-        let header = header_from_user_ptr(ptr as *const u8);
-        crate::gc::mark_state::clear_marked(header);
-    }
-}
-
 /// SATB form of the closure-capture barrier test: no insertion half shades the
 /// stored child; overwriting a capture while a full cycle marks logs the word
 /// the capture drops, so a child held only there at the snapshot survives.
@@ -33,7 +26,7 @@ fn test_incremental_barrier_marks_closure_capture_store() {
     let closure = js_closure_alloc(crate::fn_info!(test_captured_singleton_func, 0), 1);
     crate::closure::js_closure_set_capture_ptr(closure, 0, old_child as i64);
     mark_user_ptr(closure as usize);
-    let valid_ptrs = build_valid_pointer_set();
+    let valid_ptrs = ValidPointerSet::new();
     {
         let _barrier = IncrementalMarkBarrierTestGuard::new(&valid_ptrs);
         assert!(crate::gc::barrier::satb::satb_marking());
@@ -52,7 +45,6 @@ fn test_incremental_barrier_marks_closure_capture_store() {
             "SATB has no insertion half: the stored child is not logged"
         );
     }
-    clear_mark_user_ptr(closure as usize);
     clear_marks();
     remembered_set_clear();
 }
@@ -75,7 +67,6 @@ fn test_mark_invariant_verifier_rejects_incremental_barrier_bypass() {
         result.is_err(),
         "raw pointer-capable stores into marked parents must fail the mark verifier"
     );
-    clear_mark_user_ptr(obj as usize);
     clear_marks();
     remembered_set_clear();
 }
@@ -83,7 +74,7 @@ fn test_mark_invariant_verifier_rejects_incremental_barrier_bypass() {
 #[test]
 fn test_store_outside_incremental_mark_keeps_generational_behavior_only() {
     let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     clear_marks();
     assert!(!incremental_mark_barrier_active());
     let child = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
@@ -99,10 +90,10 @@ fn test_store_outside_incremental_mark_keeps_generational_behavior_only() {
             "inactive incremental barrier must not mark the stored child"
         );
     }
-    assert!(
-        remembered_set_size() > 0,
-        "inactive incremental barrier must leave old-to-young remembered-set behavior intact"
+    assert_remembered_parent_keeps(
+        obj as usize,
+        child,
+        "a store outside a marking window keeps the generational record",
     );
     clear_marks();
-    remembered_set_clear();
 }

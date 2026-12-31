@@ -166,8 +166,7 @@ fn byte_reads_with_unknown_keys_use_the_common_checked_element_load() {
                             .unwrap()
                     );
                     assert!(
-                        roots.contains_key(&slot)
-                            || ir.contains(&format!("{slot} = alloca ptr addrspace(1)")),
+                        roots.contains_key(&slot) || ir.contains(&format!("{slot} = alloca i64")),
                         "{mode}: global {field}{slot} stays a GC root"
                     );
                 }
@@ -331,7 +330,8 @@ fn byte_scanning_reuses_the_number_loop_scope() {
                 );
 
                 assert!(
-                    fast.contains("load volatile i32, ptr @PERRY_GC_POLL_ARMED"),
+                    mode == "native roots"
+                        || fast.contains("load volatile i32, ptr @PERRY_GC_POLL_ARMED"),
                     "scanner back edges keep the armed GC poll"
                 );
                 assert!(

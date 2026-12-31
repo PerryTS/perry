@@ -725,28 +725,29 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
     }
     Some(match property {
         "method" => {
-            with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| string_value(&req.method))
-                .unwrap_or_else(undefined_value)
+            // This text and the ones below are copied out: a collection scans
+            // the payload, so no string is made while it is borrowed.
+            with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| req.method.clone())
+                .map_or_else(undefined_value, |text| string_value(&text))
         }
         "agent" => crate::request_agent::property(handle)?,
         "protocol" => with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
             url::Url::parse(&req.url)
-                .map(|u| string_value(&format!("{}:", u.scheme())))
-                .unwrap_or_else(|_| string_value(""))
+                .map(|u| format!("{}:", u.scheme()))
+                .unwrap_or_default()
         })
-        .unwrap_or_else(undefined_value),
+        .map_or_else(undefined_value, |text| string_value(&text)),
         "host" => with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-            let host = url::Url::parse(&req.url)
+            url::Url::parse(&req.url)
                 .ok()
                 .and_then(|u| crate::request_target::bare_host(&u).map(String::from))
-                .unwrap_or_default();
-            string_value(&host)
+                .unwrap_or_default()
         })
-        .unwrap_or_else(undefined_value),
+        .map_or_else(undefined_value, |text| string_value(&text)),
         "path" => with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-            string_value(&crate::request_target::path(req))
+            crate::request_target::path(req)
         })
-        .unwrap_or_else(undefined_value),
+        .map_or_else(undefined_value, |text| string_value(&text)),
         "aborted" => js_http_client_request_aborted(handle),
         "destroyed" => js_http_client_request_destroyed(handle),
         "closed" => state_bool(handle, "closed"),

@@ -49,8 +49,9 @@ Three ideas explain most of the runtime:
 - **A JavaScript value is one 64-bit word.** Numbers are plain doubles; everything else is a tag
   with a pointer or a small payload. Where a type is proved, the compiler uses the native value
   instead. [Memory model](../internals/memory-model.md) has the tags.
-- **The collector moves objects.** A pointer that the collector does not know about becomes wrong
-  after a collection. Read [the rooting invariant](../internals/gc-rooting-invariant.md) before you
+- **The collector frees what it cannot reach, and moves nothing.** It finds a pointer on the stack of
+  a native target by itself. A pointer that is only in a Rust container or a static needs a root, or
+  its object is freed. Read [the rooting invariant](../internals/gc-rooting-invariant.md) before you
   keep one.
 - **One event loop per thread.** Turnloop runs timers, sockets and files. Tokio is not used, and CI
   refuses it.

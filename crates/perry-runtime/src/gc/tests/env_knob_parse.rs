@@ -10,9 +10,8 @@
 //! failure direction is the dangerous one — a confident wrong answer rather
 //! than a visible error.
 //!
-//! It was also *inconsistent with its immediate neighbours*:
-//! `PERRY_GC_PROTECT_FROMSPACE` two modules over has parsed its value properly
-//! all along, so `=0` really was off there. Two adjacent GC knobs with
+//! It was also *inconsistent with its immediate neighbours*, which parsed their
+//! value properly all along, so `=0` really was off there. Two adjacent GC knobs with
 //! opposite conventions is the drift CLAUDE.md's knob kill-policy exists to
 //! prevent, so this file asserts the *shared vocabulary* rather than one
 //! knob's behaviour — a future knob that hand-rolls its own `matches!` is the
@@ -258,7 +257,6 @@ fn the_live_readers_are_off_when_their_knobs_are_unset() {
         "PERRY_GC_VERIFY_MARK",
         "PERRY_GC_VERIFY_EVACUATION",
         "PERRY_GC_VERIFY_RS_NONFATAL",
-        "PERRY_GC_FORCE_EVACUATE",
     ] {
         if std::env::var_os(name).is_some() {
             // An operator running the suite under a knob is not a test

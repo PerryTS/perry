@@ -47,6 +47,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_CODEGEN_UNITS",
     "PERRY_CODEGEN_UNIT_BYTES",
     "PERRY_CODEGEN_UNIT_LOCALITY",
+    "PERRY_CODEGEN_UNIT_SABOTAGE",
     "PERRY_CODEGEN_UNIT_SIZE",
     "PERRY_COERCED_STORE",
     "PERRY_COLD_ARM_SABOTAGE",
@@ -60,7 +61,6 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_COUNTED_WHILE",
     "PERRY_CTEVAL",
     "PERRY_CTEVAL_NO_GATE",
-    "PERRY_DEBUG_ASM_MAP",
     "PERRY_DEBUG_INIT",
     "PERRY_DEFINITE_INIT_SABOTAGE",
     "PERRY_DISABLE_BUFFER_FAST_PATH",
@@ -278,13 +278,9 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FULL_OUTLINE_IC_MIN_FUNCS",
     "PERRY_GC_BUDGETED_OLD_RECLAIM",
     "PERRY_GC_CENSUS",
-    "PERRY_GC_FROMSPACE_SCAN",
-    "PERRY_GC_FROMSPACE_SCAN_ABORT",
     "PERRY_GC_INSTRUMENTS",
     "PERRY_GC_MOVING_LOOP_POLLS",
-    "PERRY_GC_PROTECT_FROMSPACE",
     "PERRY_GC_PROTECT_OLD_SWEEP",
-    "PERRY_GC_SAFEPOINT_ONLY",
     "PERRY_GC_SCHEDULE_SEED",
     "PERRY_GC_TRACE",
     "PERRY_GC_VERIFY_MARK",
@@ -302,6 +298,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_INLINE_CTOR",
     "PERRY_INLINE_FRAMES",
     "PERRY_INLINE_FRAMES_STATS",
+    "PERRY_INLINE_FRAMES_STDPIPE",
     "PERRY_INLINE_HOT_SMALL",
     "PERRY_INLINE_HOT_SMALL_CAP",
     "PERRY_INLINE_HOT_SMALL_MAX_SITES",
@@ -334,7 +331,9 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_IOM_VALUE_READS",
     "PERRY_IOS_SYSROOT",
     "PERRY_ISUM_DUMP",
+    "PERRY_KEEP_LSR",
     "PERRY_KEEP_SYMBOLS",
+    "PERRY_KEEP_UNIT_OBJECTS",
     "PERRY_LAYOUT_LATE_BUDGET",
     "PERRY_LAYOUT_LATE_EVIDENCE",
     "PERRY_LD",
@@ -362,7 +361,6 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_LLVM_OBJCOPY",
     "PERRY_LLVM_OPT",
     "PERRY_LL_OPT_LEVEL",
-    "PERRY_LL_RS4GC_MAX_INSTRS",
     "PERRY_LL_SIZE_OPT",
     "PERRY_LOCKDOWN",
     "PERRY_LOOP_BISECT_BOUND",
@@ -593,6 +591,14 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     (
         "PERRY_FACTS_WHY_SYMREAD",
         "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_BASE_REWRITE_PIPELINE_CHILD",
+        "Marks the child process of a unit test; no compile reads it.",
+    ),
+    (
+        "PERRY_LOOP_REDUCE_CHILD",
+        "Marks the child process of a unit test; no compile reads it.",
     ),
     (
         "PERRY_GUARD_BIND_TEST_CHILD",
@@ -1299,10 +1305,6 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
         "Writes IR/report files or diagnostic output without changing emitted objects.",
     ),
     (
-        "PERRY_STATEPOINT_REPORT",
-        "Writes IR/report files or diagnostic output without changing emitted objects.",
-    ),
-    (
         "PERRY_STATIC_SHAPE_IDS_REPORT",
         "Prints lowering diagnostics; no emitted instructions depend on the report.",
     ),
@@ -1389,18 +1391,6 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     (
         "PERRY_REST_DIAG",
         "Prints the at-rest element lowering form per site to stderr; no emitted instructions depend on the report.",
-    ),
-    (
-        "PERRY_DIRECT_OBJECT_PAIRS",
-        "Read only by an ignored perry-codegen unit test: the two object directories it compares; the compiler never reads it.",
-    ),
-    (
-        "PERRY_DIRECT_OBJECT_TARGET",
-        "Read only by an ignored perry-codegen unit test: the target of the PERRY_DIRECT_OBJECT_UNITS units; the compiler never reads it.",
-    ),
-    (
-        "PERRY_DIRECT_OBJECT_UNITS",
-        "Read only by an ignored perry-codegen unit test: the directory of kept units it emits; the compiler never reads it.",
     ),
     (
         "PERRY_TEST_DEBUG_UNIT_CHILD",

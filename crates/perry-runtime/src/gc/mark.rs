@@ -4,16 +4,19 @@ use super::*;
 mod field_word;
 pub(in crate::gc) use field_word::FieldWord;
 
+#[path = "mark/leaf_objects.rs"]
+mod leaf_objects;
+#[cfg(test)]
+pub(crate) use leaf_objects::sabotage as leaf_object_sabotage;
+
 #[path = "mark/mark_slots.rs"]
 mod mark_slots;
 #[cfg(test)]
-pub(crate) use mark_slots::{
-    full_mark_decode_sabotage, mark_hoist_sabotage, remembered_mark_sabotage,
+pub(crate) use mark_slots::{mark_hoist_sabotage, remembered_mark_sabotage};
+pub(super) use mark_slots::{
+    trace_heap_rewrite_slots, trace_heap_rewrite_slots_in, trace_heap_rewrite_slots_keeping,
+    trace_heap_rewrite_slots_remembering,
 };
-pub(super) use mark_slots::{trace_heap_rewrite_slots, trace_heap_rewrite_slots_remembering};
-
-#[path = "mark/promotion_record.rs"]
-pub(crate) mod promotion_record;
 
 #[cold]
 fn note_forwarded_stub_membership_recovery() {
@@ -55,10 +58,49 @@ pub(super) fn classifier_valid_object_start(addr: usize) -> bool {
         return false;
     }
     let header = unsafe { header_from_user_ptr(addr as *const u8) };
+    // One page-heap lookup answers for every address inside this thread's
+    // page heap: an object only at the start of an allocated cell (exact,
+    // from the page) whose header is an arena object's or a forwarding
+    // stub's. A malloc object is never inside a page-heap mapping (the
+    // mapping is the reservation's own), so the registry is not asked there.
+    match crate::pheap::place_of(header as usize) {
+        crate::pheap::Place::Outside => classifier_outside_page_heap(addr, header),
+        crate::pheap::Place::NoCell => false,
+        crate::pheap::Place::Cell(_) => unsafe { paged_cell_header_is_object(header) },
+    }
+}
+
+/// The header test of [`classifier_valid_object_start`] for the start of an
+/// allocated page-heap cell: a plausible arena header, or an array-growth
+/// forwarding stub (#9717, see the general form below).
+///
+/// The two tests share one gate and differ only in `GC_FLAG_FORWARDED`, so
+/// the gate is evaluated once. Their null test is the caller's: both callers
+/// return before the lookup for an address below `GC_HEADER_SIZE + 0x1000`.
+#[inline(always)]
+unsafe fn paged_cell_header_is_object(header: *mut GcHeader) -> bool {
+    match super::barrier::plausible_arena_header_flags(header) {
+        None => false,
+        Some(flags) => {
+            if flags & GC_FLAG_FORWARDED != 0 {
+                note_forwarded_stub_membership_recovery();
+            }
+            true
+        }
+    }
+}
+
+/// [`classifier_valid_object_start`] for an address whose header is outside
+/// this thread's page heap: main's union, unchanged.
+fn classifier_outside_page_heap(addr: usize, header: *mut GcHeader) -> bool {
+    // A page-heap address is an object only at the
+    // start of an allocated cell (exact, from the page); a word that names a
+    // free cell or the inside of one is not marked.
     let arena_page = !matches!(
         crate::arena::classify_heap_generation(addr),
         crate::arena::HeapGeneration::Unknown
-    );
+    ) && (!crate::pheap::contains(addr)
+        || crate::pheap::is_cell_start(addr - GC_HEADER_SIZE));
     if arena_page && unsafe { super::barrier::plausible_arena_user_ptr_header(header).is_some() } {
         return true;
     }
@@ -88,8 +130,8 @@ pub(super) fn classifier_valid_object_start(addr: usize) -> bool {
 }
 
 crate::perry_thread_local! {
-    pub(super) static MARK_SEEDS: std::cell::UnsafeCell<Vec<*mut GcHeader>> =
-        const { std::cell::UnsafeCell::new(Vec::new()) };
+    pub(super) static MARK_SEEDS: std::cell::UnsafeCell<TraceList> =
+        const { std::cell::UnsafeCell::new(TraceList::new()) };
 }
 
 /// The membership oracle a cycle traces through.
@@ -117,10 +159,6 @@ pub(crate) struct ValidPointerSet {
 }
 
 impl ValidPointerSet {
-    pub(super) fn new() -> Self {
-        Self::for_cycle(false)
-    }
-
     /// The membership oracle of a cycle whose sweep frees unmarked malloc
     /// objects when `malloc_swept`.
     pub(super) fn for_cycle(malloc_swept: bool) -> Self {
@@ -139,10 +177,11 @@ impl ValidPointerSet {
     pub(crate) fn contains(&self, ptr: &usize) -> bool {
         classifier_valid_object_start(*ptr)
     }
-}
 
-pub(crate) fn build_valid_pointer_set() -> ValidPointerSet {
-    ValidPointerSet::new()
+    #[cfg(test)]
+    pub(super) fn new() -> Self {
+        Self::for_cycle(false)
+    }
 }
 
 /// Test oracle: which addresses are objects the heap holds now.
@@ -191,6 +230,27 @@ pub(super) fn enclosing_arena_objects(addrs: &[usize], out: &mut [usize]) {
     debug_assert!(addrs.windows(2).all(|pair| pair[0] < pair[1]));
     if addrs.is_empty() {
         return;
+    }
+    // Every arena cell is a page-heap cell; the cell
+    // that holds a word is found from its page (`pheap::cell_of`), not by
+    // parsing a block. A free cell, a page header or an unwritten finalize
+    // cell resolves to no object.
+    for (i, &addr) in addrs.iter().enumerate() {
+        if !crate::pheap::contains(addr) {
+            continue;
+        }
+        let Some(cell) = crate::pheap::cell_of(addr) else {
+            continue;
+        };
+        let header = cell.header as *const GcHeader;
+        let user = cell.header as usize + GC_HEADER_SIZE;
+        let (total, obj_type) = unsafe { ((*header).size as usize, (*header).obj_type) };
+        if addr >= user
+            && addr < cell.header as usize + total.max(GC_HEADER_SIZE + 1)
+            && crate::gc::gc_type_is_arena_walkable(obj_type)
+        {
+            out[i] = user;
+        }
     }
     let mut cursor = crate::arena::ArenaObjectCursor::new(crate::arena::ArenaWalkOrder::Address);
     while let Some((_block_idx, data, offset, size)) = cursor.next_whole_block() {
@@ -295,7 +355,7 @@ pub(super) fn mark_conservative_words(
         };
         unsafe {
             let header = header_from_user_ptr(target as *const u8);
-            if crate::gc::mark_state::is_marked(header)
+            if crate::gc::mark_state::meet(header) & GC_FLAG_MARKED != 0
                 || super::pin::pinned_counts_as_marked((*header).gc_flags)
             {
                 continue;
@@ -329,8 +389,21 @@ pub(super) fn push_mark_seed(header: *mut GcHeader) {
     });
 }
 
+/// Push the cells of `headers` in their order.
+pub(super) fn push_mark_seeds(headers: TraceList) {
+    #[cfg(perry_gc_instruments)]
+    {
+        let mut headers = headers;
+        while let Some(header) = headers.take() {
+            push_mark_seed(header);
+        }
+    }
+    #[cfg(not(perry_gc_instruments))]
+    MARK_SEEDS.with(|cell| unsafe { (*cell.get()).append(headers) });
+}
+
 #[inline]
-pub(super) fn take_mark_seeds() -> Vec<*mut GcHeader> {
+pub(super) fn take_mark_seeds() -> TraceList {
     MARK_SEEDS.with(|cell| unsafe { std::mem::take(&mut *cell.get()) })
 }
 
@@ -343,7 +416,7 @@ pub(super) fn clear_mark_seeds() {
     // consume these seeds. `try_with` keeps normal cleanup identical while
     // making the teardown path order-independent.
     let _ = MARK_SEEDS.try_with(|cell| unsafe {
-        (*cell.get()).clear();
+        *cell.get() = TraceList::new();
     });
 }
 
@@ -389,7 +462,7 @@ pub(crate) fn try_mark_value(value_bits: u64, valid_ptrs: &ValidPointerSet) -> b
     unsafe {
         let header = header_from_user_ptr(ptr_val as *const u8);
         let bits = crate::gc::mark_state::bits_of(header);
-        let flags = crate::gc::mark_state::flags_in(bits, header);
+        let flags = crate::gc::mark_state::meet_in(bits, header);
         if flags & GC_FLAG_MARKED != 0 || super::pin::pinned_counts_as_marked(flags) {
             return false; // Already marked
         }
@@ -412,7 +485,7 @@ pub(super) fn try_mark_raw_root_addr(addr: usize, valid_ptrs: &ValidPointerSet) 
     unsafe {
         let header = header_from_user_ptr(addr as *const u8);
         let bits = crate::gc::mark_state::bits_of(header);
-        let flags = crate::gc::mark_state::flags_in(bits, header);
+        let flags = crate::gc::mark_state::meet_in(bits, header);
         if flags & GC_FLAG_MARKED != 0 || super::pin::pinned_counts_as_marked(flags) {
             return false;
         }
@@ -430,7 +503,7 @@ pub(super) fn try_mark_raw_root_addr(addr: usize, valid_ptrs: &ValidPointerSet) 
 pub(super) unsafe fn mark_field_into_worklist(
     val_bits: u64,
     valid_ptrs: &ValidPointerSet,
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
     proxy_trace_active: bool,
 ) -> bool {
     // `proxy_trace_active` is `super::full_trace::handle_trace_active()`, read by
@@ -450,24 +523,194 @@ pub(super) unsafe fn mark_field_into_worklist(
 pub(super) unsafe fn mark_decoded_field_into_worklist(
     ptr_val: usize,
     valid_ptrs: &ValidPointerSet,
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
     proxy_trace_active: bool,
 ) -> bool {
+    mark_decoded_field_edge(ptr_val, valid_ptrs, worklist, proxy_trace_active).newly_marked
+}
+
+/// What [`mark_decoded_field_edge`] found at the end of an edge.
+#[derive(Clone, Copy)]
+pub(super) struct EdgeMark {
+    /// The child was unmarked and is marked now.
+    pub(super) newly_marked: bool,
+    /// The word names the start of an allocated page-heap cell whose age bit
+    /// is clear: a cell that is still young after a young collection
+    /// (`pheap::stays_young`). A parent that is old after it stays listed.
+    pub(super) stays_young: bool,
+}
+
+/// What one drain step, or one walked object outside a drain, reads once and
+/// keeps in registers for every cell and edge.
+///
+/// `handles_active`, `full_trace` and `layout_scan_trace` are the three trace
+/// flags the slot walk read per object. They are set where a trace begins and
+/// cleared where it ends (`full_trace::begin`/`end`, `full_trace.rs`;
+/// `telemetry::begin_layout_scan_trace`/its end) and nowhere in between, so a
+/// step of the drain sees one value. The edge facts are `pheap::EdgeFacts`.
+#[derive(Clone, Copy)]
+pub(super) struct TraceFacts {
+    pub(super) edge: crate::pheap::EdgeFacts,
+    pub(super) handles_active: bool,
+    pub(super) full_trace: bool,
+    pub(super) layout_scan_trace: bool,
+}
+
+impl TraceFacts {
+    #[inline]
+    pub(super) fn read() -> Self {
+        Self {
+            edge: crate::pheap::EdgeFacts::read(),
+            handles_active: super::full_trace::handle_trace_active(),
+            full_trace: full_trace_active(),
+            layout_scan_trace: layout_scan_trace_active(),
+        }
+    }
+}
+
+/// [`mark_decoded_field_edge_in`] for a caller outside the slot walk: the edge
+/// facts are read here.
+#[inline(always)]
+pub(super) unsafe fn mark_decoded_field_edge(
+    ptr_val: usize,
+    valid_ptrs: &ValidPointerSet,
+    worklist: &mut TraceList,
+    proxy_trace_active: bool,
+) -> EdgeMark {
+    mark_decoded_field_edge_in(
+        &crate::pheap::EdgeFacts::read(),
+        ptr_val,
+        valid_ptrs,
+        worklist,
+        proxy_trace_active,
+    )
+}
+
+/// THE EDGE STEP. A word that names a cell of this thread's page heap takes
+/// one page lookup (`pheap::place_of_in`): "allocated cell start", the age bit
+/// and the test-and-set of the mark all read the place it returns. Only an
+/// address outside the page heap asks the general classifier.
+///
+/// A cell whose mark is already set owes nothing (the answer below is the one
+/// the header test, the pin test and `Start::mark_in` each gave for it), so
+/// its header is not read: the header test runs only where a mark is about to
+/// be set. A marked forwarding stub is therefore no longer counted as a
+/// membership recovery each time another edge names it; the edge that marked
+/// it was.
+///
+/// The full marker (`pheap::cmark`) counts and notes what this step marks in a
+/// collection that runs inside its cycle, ends it or checks it. One test here
+/// tells those collections from the others, whose step has none of it.
+///
+/// On wasm the slot walks call one copy: six expansions of this body were a twelfth
+/// of the code of a small module, which is loaded whole before it runs.
+#[inline(always)]
+pub(super) unsafe fn mark_decoded_field_edge_in(
+    facts: &crate::pheap::EdgeFacts,
+    ptr_val: usize,
+    valid_ptrs: &ValidPointerSet,
+    worklist: &mut TraceList,
+    proxy_trace_active: bool,
+) -> EdgeMark {
+    if facts.marker || cfg!(target_family = "wasm") {
+        return marker_edge_step(facts, ptr_val, valid_ptrs, worklist, proxy_trace_active);
+    }
+    edge_step::<false>(facts, ptr_val, valid_ptrs, worklist, proxy_trace_active)
+}
+
+/// [`edge_step`] out of line, one copy: of a collection the marker counts in, and on a
+/// target without a marker of every collection.
+#[inline(never)]
+unsafe fn marker_edge_step(
+    facts: &crate::pheap::EdgeFacts,
+    ptr_val: usize,
+    valid_ptrs: &ValidPointerSet,
+    worklist: &mut TraceList,
+    proxy_trace_active: bool,
+) -> EdgeMark {
+    edge_step::<{ crate::pheap::cmark::BUILT }>(
+        facts,
+        ptr_val,
+        valid_ptrs,
+        worklist,
+        proxy_trace_active,
+    )
+}
+
+/// The body of [`mark_decoded_field_edge_in`]. `MARKER`: see `pheap::EdgeFacts::marker`.
+#[inline(always)]
+unsafe fn edge_step<const MARKER: bool>(
+    facts: &crate::pheap::EdgeFacts,
+    ptr_val: usize,
+    valid_ptrs: &ValidPointerSet,
+    worklist: &mut TraceList,
+    proxy_trace_active: bool,
+) -> EdgeMark {
+    const NO_EDGE: EdgeMark = EdgeMark {
+        newly_marked: false,
+        stays_young: false,
+    };
     // Range gate + exact lookup. No enclosing_object fallback:
     // trace-phase field words always store user pointers at object
     // starts, not interior pointers (those only arise in conservative
     // stack scanning, which uses `try_mark_value_or_raw`).
-    if !valid_ptrs.contains(&ptr_val) {
-        return false;
+    if ptr_val < GC_HEADER_SIZE + 0x1000 {
+        return NO_EDGE;
     }
-
     let header = header_from_user_ptr(ptr_val as *const u8);
-    let bits = crate::gc::mark_state::bits_of(header);
-    let flags = crate::gc::mark_state::flags_in(bits, header);
-    if flags & GC_FLAG_MARKED != 0 || super::pin::pinned_counts_as_marked(flags) {
-        return false;
-    }
-    crate::gc::mark_state::set_marked_in(bits, header);
+    let (flags, stays_young, paged) =
+        match crate::pheap::place_of_in::<MARKER>(facts, header as usize) {
+            crate::pheap::Place::NoCell => return NO_EDGE,
+            crate::pheap::Place::Cell(start) => {
+                let stays_young = !start.aged();
+                if start.marked() {
+                    // cmark, the start rule: the starting young collection met an old cell.
+                    if facts.cm_start && !stays_young {
+                        facts.start_old(start, header as usize);
+                    }
+                    return EdgeMark {
+                        newly_marked: false,
+                        stays_young,
+                    };
+                }
+                if !paged_cell_header_is_object(header) {
+                    return EdgeMark {
+                        newly_marked: false,
+                        stays_young,
+                    };
+                }
+                let flags = (*header).gc_flags;
+                if super::pin::pinned_counts_as_marked(flags) {
+                    return EdgeMark {
+                        newly_marked: false,
+                        stays_young,
+                    };
+                }
+                if facts.collection_off {
+                    crate::pheap::collector_only("mark_state::set_marked");
+                }
+                if start.mark_in::<MARKER>(facts, header as *mut u8).was_set {
+                    return EdgeMark {
+                        newly_marked: false,
+                        stays_young,
+                    };
+                }
+                (flags, stays_young, true)
+            }
+            crate::pheap::Place::Outside => {
+                let _ = valid_ptrs;
+                if !classifier_outside_page_heap(ptr_val, header) {
+                    return NO_EDGE;
+                }
+                let bits = crate::gc::mark_state::bits_of(header);
+                let flags = crate::gc::mark_state::meet_in(bits, header);
+                if flags & GC_FLAG_MARKED != 0 || super::pin::pinned_counts_as_marked(flags) {
+                    return NO_EDGE;
+                }
+                crate::gc::mark_state::set_marked_in(bits, header);
+                (flags, false, false)
+            }
+        };
     #[cfg(perry_gc_instruments)]
     super::life_why::marked(header as usize);
     // #10182: tracing a pointer-free object that is not a forwarding stub does
@@ -493,9 +736,15 @@ pub(super) unsafe fn mark_decoded_field_into_worklist(
     if !forwarded
         && (gc_type_rewrite_descriptor_kind((*header).obj_type) == GcRewriteDescriptorKind::Leaf
             || ((!proxy_gate || !super::full_trace::object_words_may_name_handles(header))
-                && gc_object_yields_no_child_slots(header)))
+                && gc_object_yields_no_child_slots(header))
+            || (paged
+                && !proxy_gate
+                && leaf_objects::owes_no_scan::<MARKER>(facts, header, stays_young)))
     {
-        return true;
+        return EdgeMark {
+            newly_marked: true,
+            stays_young,
+        };
     }
     // Push directly onto the caller's worklist. No MARK_SEEDS push —
     // that's only needed for root-phase callers that don't own a
@@ -503,7 +752,10 @@ pub(super) unsafe fn mark_decoded_field_into_worklist(
     // mark_remembered_set_roots, mark_stack_roots). The trace drain
     // already owns and consumes this worklist.
     worklist.push(header);
-    true
+    EdgeMark {
+        newly_marked: true,
+        stays_young,
+    }
 }
 
 /// Sabotage switches for the zero-slot skip (#10362). Test builds only.
@@ -600,7 +852,7 @@ pub(super) fn try_mark_young_user_ptr_as_seed(
     unsafe {
         let header = header_from_user_ptr(ptr_val as *const u8);
         let bits = crate::gc::mark_state::bits_of(header);
-        let flags = crate::gc::mark_state::flags_in(bits, header);
+        let flags = crate::gc::mark_state::meet_in(bits, header);
         if flags & GC_FLAG_MARKED != 0 || super::pin::pinned_counts_as_marked(flags) {
             return false;
         }
@@ -623,7 +875,7 @@ pub(super) fn try_mark_young_user_ptr_as_seed(
 /// by `O(young live set + RS roots)` instead of `O(all live)`.
 #[cfg(test)]
 pub(super) fn drain_trace_worklist<const DIAGNOSTICS: bool>(
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
     valid_ptrs: &ValidPointerSet,
 ) {
     drain_trace_worklist_inner::<DIAGNOSTICS>(worklist, valid_ptrs, false);
@@ -631,47 +883,34 @@ pub(super) fn drain_trace_worklist<const DIAGNOSTICS: bool>(
 
 #[cfg(test)]
 pub(super) fn drain_trace_worklist_inner<const DIAGNOSTICS: bool>(
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
     valid_ptrs: &ValidPointerSet,
     minor_only: bool,
 ) {
-    let mut cursor = 0;
-    while !drain_trace_worklist_step::<DIAGNOSTICS>(
-        worklist,
-        &mut cursor,
-        valid_ptrs,
-        minor_only,
-        usize::MAX,
-    ) {}
+    while !worklist.is_empty() {
+        drain_trace_worklist_step_remembering::<DIAGNOSTICS>(
+            worklist,
+            valid_ptrs,
+            minor_only,
+            usize::MAX,
+            None,
+        );
+    }
 }
 
-#[cfg(test)]
-pub(super) fn drain_trace_worklist_step<const DIAGNOSTICS: bool>(
-    worklist: &mut Vec<*mut GcHeader>,
-    cursor: &mut usize,
-    valid_ptrs: &ValidPointerSet,
-    minor_only: bool,
-    budget: usize,
-) -> bool {
-    drain_trace_worklist_step_impl::<DIAGNOSTICS, false>(
-        worklist, cursor, valid_ptrs, minor_only, budget, None,
-    )
-}
-
+/// Trace at most `budget` cells of the list, the longest waiting first; returns how many.
 pub(super) fn drain_trace_worklist_step_remembering<const DIAGNOSTICS: bool>(
-    worklist: &mut Vec<*mut GcHeader>,
-    cursor: &mut usize,
+    worklist: &mut TraceList,
     valid_ptrs: &ValidPointerSet,
     minor_only: bool,
     budget: usize,
     sticky: Option<&mut StickyRememberedSet>,
-) -> bool {
+) -> usize {
     // Choose once per drain, rather than adding a remembering-mode branch to
     // every young object in a minor's existing mark traversal.
     if let Some(sticky) = sticky {
         drain_trace_worklist_step_impl::<DIAGNOSTICS, true>(
             worklist,
-            cursor,
             valid_ptrs,
             minor_only,
             budget,
@@ -679,33 +918,38 @@ pub(super) fn drain_trace_worklist_step_remembering<const DIAGNOSTICS: bool>(
         )
     } else {
         drain_trace_worklist_step_impl::<DIAGNOSTICS, false>(
-            worklist, cursor, valid_ptrs, minor_only, budget, None,
+            worklist, valid_ptrs, minor_only, budget, None,
         )
     }
 }
 
 fn drain_trace_worklist_step_impl<const DIAGNOSTICS: bool, const REMEMBER: bool>(
-    worklist: &mut Vec<*mut GcHeader>,
-    cursor: &mut usize,
+    worklist: &mut TraceList,
     valid_ptrs: &ValidPointerSet,
     minor_only: bool,
     budget: usize,
     mut sticky: Option<&mut StickyRememberedSet>,
-) -> bool {
+) -> usize {
     let mut remaining = budget;
-    while remaining > 0 && *cursor < worklist.len() {
-        let header = worklist[*cursor];
+    // Read once per step: nothing a step runs begins or ends a trace, changes
+    // the heap's mode or moves the reservation (see `TraceFacts`).
+    let facts = TraceFacts::read();
+    while remaining > 0 {
+        let Some(header) = worklist.take() else { break };
         // #10182: the drain visits headers in queue order and each one is a
         // cold DRAM read on a heap larger than the cache (a 20 MB JSON tree);
         // start the read of the entry a few places ahead, as the copying
         // minor's drain already does. A prefetch cannot fault.
-        if let Some(&ahead) = worklist.get(*cursor + super::prefetch::PREFETCH_DISTANCE) {
+        if let Some(ahead) = worklist.ahead(super::prefetch::PREFETCH_DISTANCE - 1) {
             super::prefetch::prefetch_read(ahead as usize);
         }
-        *cursor += 1;
         #[cfg(perry_gc_instruments)]
         super::life_why::parent(header as usize);
+        if facts.edge.parents {
+            facts.edge.cm_parent(header as usize);
+        }
         trace_one_worklist_header::<DIAGNOSTICS, REMEMBER>(
+            &facts,
             header,
             valid_ptrs,
             worklist,
@@ -714,15 +958,24 @@ fn drain_trace_worklist_step_impl<const DIAGNOSTICS: bool, const REMEMBER: bool>
         );
         #[cfg(perry_gc_instruments)]
         super::life_why::parent(0);
+        if facts.edge.parents {
+            facts.edge.cm_parent(0);
+        }
         remaining -= 1;
     }
-    *cursor >= worklist.len()
+    // One cell per header taken (`pheap::note_traced_cell`).
+    let taken = budget - remaining;
+    facts.edge.note_traced_cells(taken);
+    taken
 }
 
+/// In line: it is the body of the drain, once per cell.
+#[inline(always)]
 fn trace_one_worklist_header<const DIAGNOSTICS: bool, const REMEMBER: bool>(
+    facts: &TraceFacts,
     header: *mut GcHeader,
     valid_ptrs: &ValidPointerSet,
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
     minor_only: bool,
     sticky: Option<&mut StickyRememberedSet>,
 ) {
@@ -741,12 +994,17 @@ fn trace_one_worklist_header<const DIAGNOSTICS: bool, const REMEMBER: bool>(
             let new_user = forwarding_address(header) as usize;
             if new_user >= 0x1000 && valid_ptrs.contains(&new_user) {
                 let new_header = header_from_user_ptr(new_user as *const u8);
-                if !crate::gc::mark_state::is_marked(new_header) {
+                if crate::gc::mark_state::meet(new_header) & GC_FLAG_MARKED == 0 {
                     crate::gc::mark_state::set_marked(new_header);
                     #[cfg(perry_gc_instruments)]
                     super::life_why::marked(new_header as usize);
                     worklist.push(new_header);
                 }
+            }
+            if minor_only {
+                // A stub that is old after this young
+                // collection keeps its young target through the list.
+                super::pheap_cycle::repair_after_scan(header);
             }
             return;
         }
@@ -767,7 +1025,13 @@ fn trace_one_worklist_header<const DIAGNOSTICS: bool, const REMEMBER: bool>(
             // hold pointers to young-gen children, and skipping their
             // fields without a write barrier on every store leaves those
             // children unmarked.
-            let is_old_arena = crate::arena::pointer_in_old_gen(user_ptr as usize);
+            // A page-heap cell on this worklist was
+            // unmarked when the young collection reached it, so it was young
+            // (an old cell carries its mark and is never queued). If it has
+            // TENURED now, `pheap::set_mark` promoted it a moment ago and it
+            // owes its one scan. Only non-arena headers take main's test.
+            let paged = (*header).gc_flags & crate::gc::GC_FLAG_ARENA != 0;
+            let is_old_arena = !paged && crate::arena::pointer_in_old_gen(user_ptr as usize);
             let is_tenured = (*header).gc_flags & GC_FLAG_TENURED != 0;
             if is_tenured && is_old_arena {
                 return;
@@ -775,12 +1039,66 @@ fn trace_one_worklist_header<const DIAGNOSTICS: bool, const REMEMBER: bool>(
         }
         if REMEMBER {
             trace_heap_rewrite_slots_remembering::<DIAGNOSTICS>(
-                header, valid_ptrs, worklist, sticky,
+                facts, header, valid_ptrs, worklist, sticky,
             );
+        } else if minor_only && super::pheap_cycle::owes_repair(header) {
+            // Promotion repair in the scan itself: a
+            // cell that is old after this collection is listed by the slot
+            // that reaches a cell which stays young. The kinds the walk
+            // cannot answer for (it says so) take the second walk.
+            if !trace_heap_rewrite_slots_keeping::<DIAGNOSTICS>(
+                facts,
+                header,
+                valid_ptrs,
+                worklist,
+                &crate::pheap::DueSlots::ALL,
+            ) {
+                super::pheap_cycle::keep_young_children(header, 0, usize::MAX);
+            }
+            return;
         } else {
-            trace_heap_rewrite_slots::<DIAGNOSTICS>(header, valid_ptrs, worklist);
+            trace_heap_rewrite_slots_in::<DIAGNOSTICS>(facts, header, valid_ptrs, worklist);
+        }
+        if minor_only {
+            // Promotion repair (see the callee).
+            super::pheap_cycle::repair_after_scan(header);
         }
     }
+}
+
+/// The user address a forwarding stub names, if
+/// `header` is one.
+pub(super) unsafe fn forwarded_user(header: *mut GcHeader) -> Option<usize> {
+    ((*header).gc_flags & GC_FLAG_FORWARDED != 0).then(|| forwarding_address(header) as usize)
+}
+
+/// Scan a remembered parent of a young collection with
+/// the mark loop itself (weak slots, ephemeron storage and handle observers
+/// keep their rules): every unmarked child is marked and pushed. A stub's
+/// one edge is its target.
+///
+/// Only the reference slots `due` names are read; one that holds a cell which
+/// stays young lists the parent again, in the same walk. False: the walk did
+/// not answer that (a stub, a weak holder, ephemeron storage, an active
+/// handle observer) and the caller asks `pheap_cycle::keep_young_children`.
+pub(super) unsafe fn trace_remembered_parent(
+    facts: &TraceFacts,
+    header: *mut GcHeader,
+    valid_ptrs: &ValidPointerSet,
+    worklist: &mut TraceList,
+    due: &crate::pheap::DueSlots,
+) -> bool {
+    if let Some(new_user) = forwarded_user(header) {
+        if new_user >= 0x1000 && valid_ptrs.contains(&new_user) {
+            let new_header = header_from_user_ptr(new_user as *const u8);
+            if !crate::gc::mark_state::is_marked(new_header) {
+                crate::gc::mark_state::set_marked(new_header);
+                worklist.push(new_header);
+            }
+        }
+        return false;
+    }
+    trace_heap_rewrite_slots_keeping::<false>(facts, header, valid_ptrs, worklist, due)
 }
 
 /// Trace from marked objects: follow references iteratively using a worklist.
@@ -870,7 +1188,7 @@ pub(super) fn mark_block_persisting_arena_objects_remembering<const DIAGNOSTICS:
     valid_ptrs: &ValidPointerSet,
     mut sticky: Option<&mut StickyRememberedSet>,
 ) -> BlockPersistTraceStats {
-    let mut worklist: Vec<*mut GcHeader> = Vec::new();
+    let mut worklist = TraceList::new();
     let mut stats = BlockPersistTraceStats::default();
     loop {
         stats.iterations += 1;
@@ -951,15 +1269,15 @@ pub(super) fn mark_block_persisting_arena_objects_remembering<const DIAGNOSTICS:
         // requiring another round to pick them up (but only within the
         // recent window — old blocks' newly-traced marks don't re-enter
         // the block-persist pump).
-        let mut cursor = 0;
-        while !drain_trace_worklist_step_remembering::<DIAGNOSTICS>(
-            &mut worklist,
-            &mut cursor,
-            valid_ptrs,
-            false,
-            usize::MAX,
-            sticky.as_deref_mut(),
-        ) {}
+        while !worklist.is_empty() {
+            drain_trace_worklist_step_remembering::<DIAGNOSTICS>(
+                &mut worklist,
+                valid_ptrs,
+                false,
+                usize::MAX,
+                sticky.as_deref_mut(),
+            );
+        }
     }
     stats
 }
@@ -972,7 +1290,7 @@ pub(super) fn mark_block_persisting_arena_objects_remembering<const DIAGNOSTICS:
 pub(super) unsafe fn trace_array(
     user_ptr: *mut u8,
     valid_ptrs: &ValidPointerSet,
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
 ) {
     // Issue #233: a runtime-installed FORWARDED flag (from
     // js_array_grow) means this user_ptr's first 8 bytes hold the
@@ -1001,7 +1319,7 @@ pub(super) unsafe fn trace_array(
 pub(super) unsafe fn trace_object(
     user_ptr: *mut u8,
     valid_ptrs: &ValidPointerSet,
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
 ) {
     let header = (user_ptr as *const u8).sub(GC_HEADER_SIZE) as *mut GcHeader;
     trace_heap_rewrite_slots::<{ cfg!(test) }>(header, valid_ptrs, worklist);
@@ -1015,7 +1333,7 @@ pub(super) unsafe fn trace_object(
 pub(super) unsafe fn trace_closure(
     user_ptr: *mut u8,
     valid_ptrs: &ValidPointerSet,
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
 ) {
     let header = (user_ptr as *const u8).sub(GC_HEADER_SIZE) as *mut GcHeader;
     trace_heap_rewrite_slots::<{ cfg!(test) }>(header, valid_ptrs, worklist);
@@ -1029,6 +1347,11 @@ pub(super) fn clear_marks() {
     crate::arena::arena_walk_objects(|header_ptr| {
         let header = header_ptr as *mut GcHeader;
         unsafe {
+            // A page-heap cell's mark is its page's
+            // bit; only a collection clears it (`pheap::begin_full`).
+            if (*header).gc_flags & GC_FLAG_ARENA != 0 {
+                return;
+            }
             crate::gc::mark_state::clear_marked(header);
         }
     });

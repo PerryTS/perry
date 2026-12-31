@@ -38,7 +38,6 @@ fn c_task_cancel_is_idempotent_and_blocks_all_further_task_execution() {
 fn cancellation_discards_c_frame_jobs_before_drop_and_preserves_the_sibling() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     unsafe {
         let a = perry_component_frame_task_new();
@@ -62,7 +61,10 @@ fn cancellation_discards_c_frame_jobs_before_drop_and_preserves_the_sibling() {
         perry_component_frame_drop(a);
         let before = frame(b).get(log).to_bits();
         crate::gc::gc_collect_minor();
-        assert_ne!(before, frame(b).get(log).to_bits());
+        assert!(crate::gc::testing::kept(
+            before,
+            frame(b).get(log).to_bits()
+        ));
         assert_eq!(perry_component_frame_task_ready(b), 0);
         assert_eq!(perry_component_frame_task_checkpoint(b), 0);
         assert!(

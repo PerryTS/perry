@@ -31,15 +31,26 @@ fn test_remembered_set_restores_live_old_young_after_full_gc() {
         fields as u64,
         POINTER_TAG | young as u64,
     );
-    assert_eq!(remembered_set_size(), 1);
-    // Run a full collection.
-    let _freed = gc_collect_inner();
-    assert!(
-        remembered_set_size() > 0,
-        "live old-to-young edges should be re-remembered after gc_collect_inner"
+    assert!(parent_remembered(old as usize));
+    register_runtime_handle_root_scanner_for_tests();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let _rooted = scope.root_raw_mut_ptr(old);
+    let twin = young_leaf();
+    // `gc_collect_inner` answers with a young collection; ask for the full.
+    let _ =
+        gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+    assert_eq!(
+        cell_generation(twin),
+        None,
+        "the full frees an unrooted twin"
     );
-    let stats = verify_old_to_young_edges_covered();
-    assert_eq!(stats.missing_edges, 0);
+    assert_eq!(unsafe { *fields }, POINTER_TAG | young as u64);
+    assert_eq!(
+        cell_generation(young),
+        Some(crate::pheap::Gen::Old),
+        "a full leaves no young cell, so the live edge needs no listing"
+    );
+    assert_parent_not_remembered(old as usize, "after the full");
 }
 
 #[test]

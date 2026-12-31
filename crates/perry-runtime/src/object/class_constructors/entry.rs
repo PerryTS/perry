@@ -90,9 +90,7 @@ pub(super) unsafe fn call_class_object_captured_entry(
             undef
         };
     }
-    for slot in &slots[..total_params as usize] {
-        scope.root_nanbox_cell(slot);
-    }
+    let _slots = scope.root_cells(&slots[..total_params as usize]);
     for i in 0..sig_caps as usize {
         *slots[user_params + i].get() =
             captures.with_const_ptr::<crate::array::ArrayHeader, _>(|array| {
