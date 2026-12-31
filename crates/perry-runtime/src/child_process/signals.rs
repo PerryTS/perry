@@ -90,7 +90,7 @@ pub(crate) fn cp_signal_number(name: &str) -> Option<i32> {
 pub(crate) fn cp_signal_from_value(signal: f64) -> i32 {
     match requested_signal(signal) {
         // Windows ends the child whatever the signal, and Node reports these alone.
-        number if cfg!(windows) && !matches!(number, 2 | 3 | 9 | CP_SIGTERM) => 9,
+        number if cfg!(windows) && !matches!(number, 0 | 2 | 3 | 9 | CP_SIGTERM) => 9,
         number => number,
     }
 }
