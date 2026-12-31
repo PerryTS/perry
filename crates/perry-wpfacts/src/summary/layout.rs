@@ -84,6 +84,7 @@ impl Model {
         }
         let c = BORN - 1 - self.sum.made.len() as CallId;
         self.sum.made.push((site, maker));
+        self.sum.made_vc.push(vc);
         self.sum.made_of.insert(key, c);
         c
     }

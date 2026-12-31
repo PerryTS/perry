@@ -13,4 +13,5 @@ throwing[Symbol.iterator] = function(): any {
   throw new Error("iterator-boom");
 };
 
+(globalThis as any).gc?.();
 invoke(new Receiver(), throwing);

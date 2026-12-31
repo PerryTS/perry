@@ -6,6 +6,7 @@
 //! complete operation.
 
 use super::ObjectHeader;
+use crate::byte_cell_support::TypedArrayCell;
 use crate::typedarray_hook_slots::TypedArrayHeader;
 use crate::value::{POINTER_MASK, POINTER_TAG};
 
@@ -595,16 +596,15 @@ unsafe fn declared_method_value(obj: usize, method: &DeclaredMethod) -> Option<u
 ///
 /// # Safety
 /// `recv` is any NaN-boxed value.
-unsafe fn declared_method_receiver(
-    recv: f64,
-    method: &DeclaredMethod,
-) -> Option<*mut TypedArrayHeader> {
+unsafe fn declared_method_receiver(recv: f64, method: &DeclaredMethod) -> Option<TypedArrayCell> {
     let bits = recv.to_bits();
     if bits & !POINTER_MASK != POINTER_TAG {
         return None;
     }
     let addr = (bits & POINTER_MASK) as usize;
-    let kind = crate::typedarray_hook_slots::lookup_typed_array_kind(addr)?;
+    // A Node `Buffer` has a cell type of its own, which is not admitted.
+    let cell = TypedArrayCell::admit(addr)?;
+    let kind = cell.kind();
     let bag = crate::buffer::store::bag(addr);
     if !bag.is_null()
         && !crate::buffer::store::bag_lacks_each(
@@ -612,10 +612,6 @@ unsafe fn declared_method_receiver(
             [method.key, crate::buffer::store::PROTOTYPE_KEY.as_bytes()],
         )
     {
-        return None;
-    }
-    // A Node `Buffer` is a Uint8Array cell (its brand needs a cell proof).
-    if kind == crate::typedarray::KIND_UINT8 && crate::buffer::is_node_buffer(addr) {
         return None;
     }
     let ta_proto = typed_array_prototype();
@@ -635,7 +631,7 @@ unsafe fn declared_method_receiver(
         }
     }
     let Some(ta_proto) = ta_proto else {
-        return Some(addr as *mut TypedArrayHeader);
+        return Some(cell);
     };
     if on_declared_layout(
         ta_proto,
@@ -644,7 +640,7 @@ unsafe fn declared_method_receiver(
         // Every declared slot still holds its birth fill: the key at
         // `method.position` is the method's builtin (`typed_array_method_position`
         // proved the position from the declaration).
-        return Some(addr as *mut TypedArrayHeader);
+        return Some(cell);
     }
     let method_bits = declared_method_value(ta_proto, method)?;
     if method_bits & !POINTER_MASK != POINTER_TAG {
@@ -652,7 +648,7 @@ unsafe fn declared_method_receiver(
     }
     let closure = (method_bits & POINTER_MASK) as *const crate::closure::ClosureHeader;
     let info = crate::closure::closure_info(closure)?;
-    (info.code == method.code).then_some(addr as *mut TypedArrayHeader)
+    (info.code == method.code).then_some(cell)
 }
 
 /// `recv.subarray(begin, end)` at a site the compiler folded to the typed-array
@@ -671,9 +667,16 @@ pub unsafe extern "C-unwind" fn js_typed_array_subarray_call(
     end: f64,
     argc: i32,
 ) -> f64 {
-    if let Some(ta) = declared_method_receiver(recv, &subarray_method()) {
+    if let Some(cell) = declared_method_receiver(recv, &subarray_method()) {
+        if let Some(view) = crate::typedarray_view::default_subarray(
+            &cell,
+            (argc >= 1).then_some(begin),
+            (argc >= 2).then_some(end),
+        ) {
+            return crate::value::js_nanbox_pointer(view as i64);
+        }
         let view = crate::typedarray_hook_slots::js_typed_array_subarray(
-            ta,
+            cell.ptr(),
             i32::from(argc >= 1),
             begin,
             i32::from(argc >= 2),
@@ -699,6 +702,27 @@ pub unsafe extern "C-unwind" fn js_typed_array_subarray_call(
         8,
         args.as_ptr(),
         argc,
+    )
+}
+
+/// The bytes of `recv.subarray(begin, end)` when that call would only make a
+/// view of them ([`crate::typedarray_view::default_subarray_bytes`]). For a
+/// site that reads the view once and drops it. GC leaf: it allocates nothing
+/// and runs no code.
+///
+/// # Safety
+/// `recv`, `begin` and `end` are NaN-boxed values; `argc` is 0, 1 or 2.
+pub(crate) unsafe fn subarray_call_bytes(
+    recv: f64,
+    begin: f64,
+    end: f64,
+    argc: i32,
+) -> Option<(*const u8, usize)> {
+    let cell = declared_method_receiver(recv, &subarray_method())?;
+    crate::typedarray_view::default_subarray_bytes(
+        &cell,
+        (argc >= 1).then_some(begin),
+        (argc >= 2).then_some(end),
     )
 }
 

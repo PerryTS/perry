@@ -116,6 +116,7 @@ fn compile_and_run_forced_evacuation(dir: &std::path::Path, source: &str) -> Str
         String::from_utf8_lossy(&run.stdout),
         String::from_utf8_lossy(&run.stderr)
     );
+    gc_stress::assert_ran(&String::from_utf8_lossy(&run.stderr), "forced evacuation");
     String::from_utf8_lossy(&run.stdout).into_owned()
 }
 

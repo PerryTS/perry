@@ -30,6 +30,7 @@ unsafe extern "C" {
     fn js_node_http_response_mark_destroyed(response: f64, closed: bool);
     fn js_node_http_response_clear_send_date(response: f64);
     fn js_node_http_response_set_max_requests_per_socket(response: f64, n: f64);
+    fn js_node_http_response_set_should_keep_alive(response: f64, keep: bool);
 }
 fn value(handle: i64) -> f64 {
     f64::from_bits(perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits())
@@ -383,6 +384,12 @@ pub(crate) fn set_max_requests_per_socket(handle: i64, n: f64) {
         unsafe { js_node_http_response_set_max_requests_per_socket(value(handle), n) };
     }
 }
+/// `res.shouldKeepAlive = keep`.
+pub(crate) fn set_should_keep_alive(handle: i64, keep: bool) {
+    if is_response(handle) {
+        unsafe { js_node_http_response_set_should_keep_alive(value(handle), keep) };
+    }
+}
 pub(crate) fn truthy(v: f64) -> bool {
     unsafe { js_is_truthy(v) != 0 }
 }
@@ -490,28 +497,36 @@ pub(crate) fn emit(handle: i64, event: &str) {
 }
 /// The fields a program may have written, read into the native state before
 /// the head is rendered (node reads them in `_implicitHeader` and
-/// `_storeHeader`).
-pub(crate) fn sync_head_fields(handle: i64) {
+/// `_storeHeader`). Returns a `statusCode` that `writeHead` refuses.
+pub(crate) fn sync_head_fields(handle: i64) -> Option<f64> {
     if !is_response(handle) {
-        return;
+        return None;
     }
     let roots = TransientRootScope::enter();
     let owner = roots.root_nanbox(value(handle));
     let get = |name: &'static [u8]| unsafe { perry_ffi::runtime_get(owner.get(), name) };
-    let code = JsValue::from_bits(get(b"statusCode").to_bits()).to_number();
+    let status = roots.root_nanbox(get(b"statusCode"));
+    let code = super::response::status_code(status.get());
+    if let Some(code) = code
+        && !JsValue::from_bits(status.get().to_bits()).is_number()
+    {
+        // node's `this.statusCode = statusCode`: a later read converts nothing.
+        unsafe { perry_ffi::runtime_set(owner.get(), b"statusCode", f64::from(code)) };
+    }
     let message = JsValue::from_bits(get(b"statusMessage").to_bits()).to_owned_string();
     let send_date = truthy(get(b"sendDate"));
     let strict = truthy(get(b"strictContentLength"));
+    let keep_alive = truthy(get(b"shouldKeepAlive"));
     if let Some(s) = unsafe { state((owner.get().to_bits() & PTR_MASK) as i64) } {
-        if code.is_finite() && code > 0.0 && !s.header_committed {
-            s.status_code = code as u16;
-        }
         if !s.header_committed {
+            s.status_code = code.unwrap_or(s.status_code);
             s.status_message = message;
         }
         s.send_date = send_date;
         s.strict_content_length = strict;
+        s.should_keep_alive = Some(keep_alive);
     }
+    code.is_none().then(|| status.get())
 }
 /// Explicit writeHead supplies the status and reads its current message in
 /// write_head_fields. Only the rendering options need synchronizing here.
@@ -523,9 +538,11 @@ pub(crate) fn sync_head_options(handle: i64) {
     let owner = roots.root_nanbox(value(handle));
     let send_date = truthy(unsafe { perry_ffi::runtime_get(owner.get(), b"sendDate") });
     let strict = truthy(unsafe { perry_ffi::runtime_get(owner.get(), b"strictContentLength") });
+    let keep_alive = truthy(unsafe { perry_ffi::runtime_get(owner.get(), b"shouldKeepAlive") });
     if let Some(s) = unsafe { state((owner.get().to_bits() & PTR_MASK) as i64) } {
         s.send_date = send_date;
         s.strict_content_length = strict;
+        s.should_keep_alive = Some(keep_alive);
     }
 }
 /// node's `writeHead(statusCode[, reason])` field writes: `statusMessage`

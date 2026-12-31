@@ -189,6 +189,7 @@ fn an_upgrade_or_connect_waits_for_its_end() {
         upgrade,
         websocket: false,
         body_limit: None,
+        hostless: false,
     };
     assert!(streams(&building("POST", false)));
     assert!(!streams(&building("GET", true)));
@@ -279,6 +280,10 @@ fn a_head_without_host_is_refused_unless_it_tunnels() {
         "GET / HTTP/1.1\r\nX: Host: a\r\n\r\n",
         "GET / HTTP/1.1\r\nConnection: upgrade\r\nUpgrade: x\r\n\r\n",
         "GET / HTTP/1.1\r\nHost: a\r\nhost: b\r\n\r\n",
+        "GET / HTTP/1.1\r\nHost:\r\nhost: b\r\n\r\n",
+        "GET / HTTP/1.1\r\nHost:\r\n\r\n",
+        "GET / HTTP/1.1\r\nHost:  \r\nX-A: b\r\n\r\n",
+        "CONNECT a:1 HTTP/1.1\r\nHost: \r\n\r\n",
         "CONNECT a:1 HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n",
     ] {
         let Step::Failed(error) = receive(&mut conn(), refused.as_bytes()) else {
@@ -301,7 +306,7 @@ fn an_http2_server_keeps_the_limits_of_its_http1_connections() {
         base: crate::server::http_server::HttpServer::with_handler(0),
         settings: Default::default(),
         allow_http1: true,
-        resets: Default::default(),
+        budget: Default::default(),
     });
     assert!(set_http1_limit(server, "maxRequestsPerSocket", 2.0));
     assert!(set_http1_limit(server, "keepAliveTimeout", 7_000.0));
@@ -384,4 +389,52 @@ fn the_last_chunk_and_the_end_marker_are_one_buffer() {
     );
     assert_eq!(end(Framing::Chunked, b"", &[]), b"HEAD0\r\n\r\n");
     assert_eq!(end(Framing::NoBody, b"", &[]), b"HEAD");
+}
+
+/// `res.shouldKeepAlive` can give up the connection, and not win back one the
+/// request gave up: the decoder takes no further request, so the head must not
+/// promise it.
+#[test]
+fn should_keep_alive_only_gives_the_connection_up() {
+    use crate::server::response::{FirstChunk, RemovedHeaders};
+    for (request, asked, kept) in [
+        ("GET / HTTP/1.1\r\nHost: a\r\n\r\n", Some(true), true),
+        ("GET / HTTP/1.1\r\nHost: a\r\n\r\n", Some(false), false),
+        (
+            "GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+            Some(true),
+            false,
+        ),
+        ("GET / HTTP/1.0\r\n\r\n", Some(true), false),
+        (
+            "GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n",
+            Some(true),
+            true,
+        ),
+        (
+            "GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n",
+            None,
+            true,
+        ),
+    ] {
+        let mut c = conn();
+        dispatched(receive(&mut c, request.as_bytes()));
+        let mut shape = ResponseShape {
+            status: 200,
+            status_message: None,
+            headers: vec![("Content-Length".into(), "1".into())],
+            trailers: Vec::new(),
+            body: Vec::new(),
+            auto_content_length: false,
+            removed: RemovedHeaders::default(),
+            should_keep_alive: asked,
+            first: FirstChunk::Other,
+        };
+        prepare_headers(&mut c, &mut shape);
+        let mut fields = shape.headers.iter();
+        let connection = fields.find(|(name, _)| name == "Connection").unwrap();
+        let expected = if kept { "keep-alive" } else { "close" };
+        assert_eq!(connection.1, expected, "{request:?} {asked:?}");
+        assert_eq!(c.active.unwrap().keep_alive, kept, "{request:?} {asked:?}");
+    }
 }

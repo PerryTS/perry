@@ -33,7 +33,12 @@ fn set(scope: &RuntimeHandleScope, object: &RuntimeHandle, name: &[u8], value: f
     });
 }
 
+/// More than one read of the export comes here, so a member it has stays.
 pub fn decorate_bun_plugin(value: f64) -> f64 {
+    let raw = JSValue::from_bits(value.to_bits()).as_pointer::<u8>();
+    if crate::closure::closure_get_own_dynamic_prop(raw as usize, "clearAll").is_some() {
+        return value;
+    }
     let scope = RuntimeHandleScope::new();
     let plugin = scope.root_nanbox_f64(value);
     let clear = scope.root_nanbox_f64(noop());

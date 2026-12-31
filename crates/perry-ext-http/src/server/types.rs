@@ -1,7 +1,7 @@
 //! Shared NaN-boxing constants, runtime extern declarations, and
 //! port/host extraction helpers.
 
-use perry_ffi::{ArrayHeader, BufferHeader, JsString, JsValue, StringHeader, read_bytes};
+use perry_ffi::{ArrayHeader, BufferHeader, JsString, JsValue, StringHeader, read_utf8};
 
 pub const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
 pub const PTR_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
@@ -310,13 +310,9 @@ pub fn jsvalue_to_body_bytes(value: f64) -> Option<Vec<u8>> {
     if v.is_undefined() || v.is_null() {
         return None;
     }
-    // Inline strings already contain their wire bytes. Copy them directly
-    // instead of materializing a transient GC StringHeader on every write.
-    // Heap strings retain their existing header-backed read below.
+    // An inline string needs no transient GC StringHeader.
     if v.is_short_string() {
-        let mut buffer = [0; perry_ffi::SHORT_STRING_MAX_LEN];
-        let len = v.short_string_to_buf(&mut buffer)?;
-        return Some(buffer[..len].to_vec());
+        return v.short_string_utf8();
     }
     if v.is_any_string() {
         let ptr = unsafe { js_get_string_pointer_unified(value) } as *mut StringHeader;
@@ -372,14 +368,13 @@ pub fn jsvalue_to_body_bytes(value: f64) -> Option<Vec<u8>> {
 /// Read a `StringHeader` as a Rust `String`, copying its bytes.
 pub(crate) fn read_string_header(ptr: *mut StringHeader) -> Option<String> {
     let handle = unsafe { JsString::from_raw(ptr) };
-    read_bytes(handle).map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+    read_utf8(handle).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// Read a `StringHeader` as raw bytes — used when the payload is
-/// not necessarily UTF-8 (Buffer / Uint8Array round-trip).
+/// The bytes of a `StringHeader` as they go on the wire.
 pub(crate) fn read_string_header_bytes(ptr: *mut StringHeader) -> Option<Vec<u8>> {
     let handle = unsafe { JsString::from_raw(ptr) };
-    read_bytes(handle).map(<[u8]>::to_vec)
+    read_utf8(handle).map(std::borrow::Cow::into_owned)
 }
 
 #[cfg(test)]

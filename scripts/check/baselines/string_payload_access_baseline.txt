@@ -4,7 +4,6 @@
 # Counts may only decrease; a new crate starts at zero.
 
 inline-offset | perry-ext-http | 1
-inline-offset | perry-ext-net | 1
 inline-offset | perry-ffi | 3
 inline-offset | perry-runtime | 296
 inline-offset | perry-stdlib | 15

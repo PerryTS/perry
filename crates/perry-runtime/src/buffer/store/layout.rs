@@ -760,6 +760,14 @@ pub(crate) fn is_foreign_backed_buffer(addr: usize) -> bool {
 /// tenant of the address writes its own. Without this the attribute entries
 /// would leak and a recycled address would inherit them (the #6080 ABA class).
 pub(crate) fn finalize_collected_dead_buffer(addr: usize) {
+    // A view, and a cell with its bytes inline, own nothing outside the heap,
+    // and only a foreign-backed cell can have a finalizer (`set_foreign_finalizer`).
+    let header = unsafe { &*super::super::store::header(addr) };
+    if crate::gc::is_byte_view_type(header.obj_type)
+        || header._reserved & crate::gc::GC_BUFFER_FOREIGN_DATA == 0
+    {
+        return;
+    }
     drop(take_owned_backing(addr));
     #[cfg(feature = "native-host-objects")]
     if is_foreign_backed_buffer(addr) {

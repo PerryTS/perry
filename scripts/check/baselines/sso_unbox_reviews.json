@@ -175,7 +175,7 @@
       "path": "crates/perry-runtime/src/object/store_key.rs",
       "function": "interned_heap_key",
       "body_sha256": "88f6e311735205e259844ecaa40878fe0d463c93737dddc239d52828eefa545b",
-      "claim": "The production caller own_overwrite_first in object/property_ops/put_value.rs routes is_short_string keys to interned_key_for_store first; failed probes return Err(key) to normal Set.",
+      "claim": "The production caller own_overwrite_first in object/property_ops/put_value.rs routes is_short_string keys to interned_key_for_store first; failed probes return Err(key) to normal Set. Re-audited 2026-12-31 (699d33b9e3): only the key-list view that find_slot passes changed; own_overwrite_first still sends short strings to interned_key_for_store.",
       "rule": "mask-cast",
       "support_files": [
         "crates/perry-runtime/src/object/property_ops/put_value.rs"
@@ -185,7 +185,7 @@
       "path": "crates/perry-runtime/src/object/store_key.rs",
       "function": "interned_heap_key",
       "body_sha256": "88f6e311735205e259844ecaa40878fe0d463c93737dddc239d52828eefa545b",
-      "claim": "The production caller own_overwrite_first in object/property_ops/put_value.rs routes is_short_string keys to interned_key_for_store first; failed probes return Err(key) to normal Set.",
+      "claim": "The production caller own_overwrite_first in object/property_ops/put_value.rs routes is_short_string keys to interned_key_for_store first; failed probes return Err(key) to normal Set. Re-audited 2026-12-31 (699d33b9e3): only the key-list view that find_slot passes changed; own_overwrite_first still sends short strings to interned_key_for_store.",
       "rule": "heap-tag-only",
       "support_files": [
         "crates/perry-runtime/src/object/property_ops/put_value.rs"

@@ -21,6 +21,7 @@ pub(in crate::builtins) fn iterate_in(
     region: NodeId,
 ) -> NodeId {
     let site = m.calls[call as usize].site;
+    let v = m.own_operand(v);
     let out = m.node_l("b-iterated");
     m.set_native_frame(out, m.call_run(call));
     let ik = m.iter_key();
@@ -111,6 +112,7 @@ pub(in crate::builtins) fn iterate_async(
     v: NodeId,
     rej: NodeId,
 ) -> NodeId {
+    let v = m.own_operand(v);
     let out = m.node_l("b-async-iterated");
     m.set_native_frame(out, m.call_run(call));
     let site = m.calls[call as usize].site;

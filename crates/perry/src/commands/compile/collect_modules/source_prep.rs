@@ -42,7 +42,7 @@ use super::super::{
 };
 use super::ModuleWalk;
 use super::import_helpers::collect_js_module_imports;
-use super::import_meta_require::import_meta_require_may_apply;
+use super::import_meta_require::{import_meta_require_may_apply, name_created_requires};
 use super::json_module::synthesize_json_module;
 use super::node_specifier_literals;
 use super::static_require_transform::transform_static_literal_requires_with_bunfs;
@@ -252,6 +252,15 @@ pub(super) struct PrepClass {
     pub(super) is_entry: bool,
 }
 
+impl PrepClass {
+    /// The file's own text is program code. A JSON or text module's text is
+    /// data: `require('./x.node')` or `import.meta.require` in it names
+    /// nothing to load, and it need not parse as a program.
+    pub(super) fn is_code(&self) -> bool {
+        !self.is_json && !self.is_text
+    }
+}
+
 /// A module's source ready for parsing, with the context effects the walk
 /// applies and the diagnostics it prints.
 #[derive(Clone)]
@@ -419,8 +428,8 @@ pub(super) fn prepare_from_raw(
     // delta to the prefix so the wrapped-line → original-line subtraction is
     // computed against the FINAL parsed source.
     let lines_before_transform = source.bytes().filter(|&b| b == b'\n').count();
-    let source = if perry_hir::NATIVE_FRONTEND_HOST {
-        source
+    let (source, required) = if perry_hir::NATIVE_FRONTEND_HOST {
+        (source, HashSet::new())
     } else {
         transform_static_literal_requires_with_bunfs(
             &source,
@@ -430,6 +439,11 @@ pub(super) fn prepare_from_raw(
             inputs.bunfs_root,
             !was_cjs_wrapped,
         )
+    };
+    let source = if was_cjs_wrapped || required.is_empty() {
+        source
+    } else {
+        name_created_requires(source, canonical, inputs.bunfs_root, &required)
     };
     // #8547: a builtin reached through `require("http")` never appears in the
     // ESM import walk, so `needs_stdlib` stayed false, the link came out
@@ -521,14 +535,18 @@ pub(super) fn prepare_plain(
     debug_assert!(inputs.bunfs_root.is_none());
     let raw_source = reads::read_to_string(canonical)
         .map_err(|e| anyhow!("Failed to read {}: {}", canonical.display(), e))?;
-    if import_meta_require_may_apply(&raw_source) {
+    if class.is_code() && import_meta_require_may_apply(&raw_source) {
         return Ok(ReadSource::NeedsWalk(raw_source));
     }
     // CJS wrapping consumes literal `require()` sites and replaces them with
     // generated loader calls. The walk queues native targets before that
     // rewrite so the graph still authenticates and packages the selected
     // `.node` binary.
-    let require_specs = extract_require_specifiers(&raw_source);
+    let require_specs = if class.is_code() {
+        extract_require_specifiers(&raw_source)
+    } else {
+        Vec::new()
+    };
     let node_targets = require_specs
         .iter()
         .filter_map(|specifier| {

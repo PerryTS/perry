@@ -1094,7 +1094,7 @@ pub(crate) struct FnCtx<'a> {
     /// `CrossModuleCtx::funcs_reading_dynamic_this` (#3576).
     pub funcs_reading_dynamic_this: &'a std::collections::HashSet<u32>,
     /// `CrossModuleCtx::funcs_counting_arguments`.
-    pub funcs_counting_arguments: &'a std::collections::HashSet<u32>,
+    pub funcs_counting_arguments: &'a crate::codegen::arguments::ArgumentSlots,
     /// Type alias map (name → Type) aggregated from all modules. Used
     /// to resolve `Named` types in function signatures and dispatch.
     pub type_aliases: &'a crate::TypeAliases,
@@ -1664,6 +1664,10 @@ pub(crate) struct FnCtx<'a> {
     /// innermost fast loop. Its scalar fingerprints are revalidated at each
     /// iteration entry before these live array handles may be consumed.
     pub versioned_indexed_loop_facts: Vec<VersionedIndexedLoopFact>,
+
+    /// The copy of an outer loop that is being lowered rarely runs
+    /// (`stmt::int_lane_loop::in_rare_copy`).
+    pub in_rare_loop_copy: bool,
 
     /// Scoped direct Array/Array-subclass iteration facts. The preheader
     /// descriptor contains scalar layout data only; `live_receiver_handle`
@@ -3631,9 +3635,8 @@ mod closure;
 mod sort_numeric_codegen_tests;
 pub(crate) use closure::{plain_async_step_release_ids, push_capture_word};
 mod compare;
-pub(crate) use compare::ordinary_object_allocation;
 pub(crate) mod region_guard;
-pub(crate) use compare::lower_string_literal_strict_eq;
+pub(crate) use compare::{lower_string_literal_strict_eq, ordinary_object_allocation};
 #[cfg(test)]
 mod compare_tests;
 mod conditional;

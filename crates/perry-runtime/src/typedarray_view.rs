@@ -2,6 +2,7 @@
 //! Each view names its flattened owner and byte offset; no cached data address
 //! or view metadata table participates in access or collection.
 
+use crate::byte_cell_support::TypedArrayCell;
 use crate::typedarray_hook_slots::{
     TypedArrayHeader, clean_ta_ptr, elem_size_for_kind, js_typed_array_new, name_for_kind,
     throw_range_error,
@@ -137,6 +138,97 @@ pub extern "C" fn js_typed_array_view(
         requested.is_none(),
     )
     .cast()
+}
+
+/// `cell.subarray(begin, end)` when nothing on the way can be observed: both
+/// arguments are numbers or absent (no conversion runs code), the species is
+/// the runtime's own (`species::default_certain`), and the range lies in the
+/// owner's present extent. The result is then a view of the owner, made here
+/// in one step: no `ArrayBuffer` object is built for it (`buffer` builds that
+/// when a program asks). `None` means: take the steps of the specification,
+/// which also throw what there is to throw.
+pub(crate) fn default_subarray(
+    cell: &TypedArrayCell,
+    begin: Option<f64>,
+    end: Option<f64>,
+) -> Option<*mut TypedArrayHeader> {
+    let (offset, count) = default_subarray_range(cell, begin, end)?;
+    let brand = crate::typedarray_hook_slots::type_for_kind(cell.kind());
+    let view = crate::buffer::store::new_view(brand, cell.addr(), offset, count, false);
+    Some(view.cast())
+}
+
+/// The bytes of the view [`default_subarray`] makes, without making it. They
+/// are borrowed: nothing may collect or run user code while they are read.
+pub(crate) fn default_subarray_bytes(
+    cell: &TypedArrayCell,
+    begin: Option<f64>,
+    end: Option<f64>,
+) -> Option<(*const u8, usize)> {
+    let (offset, count) = default_subarray_range(cell, begin, end)?;
+    let data = unsafe { crate::buffer::store::data(cell.addr()) };
+    let bytes = count as usize * elem_size_for_kind(cell.kind());
+    // An empty range may have no memory at all.
+    (bytes != 0 && !data.is_null())
+        .then(|| (data.wrapping_add(offset as usize).cast_const(), bytes))
+}
+
+/// The byte offset in `cell` and the element count of [`default_subarray`].
+#[inline]
+fn default_subarray_range(
+    cell: &TypedArrayCell,
+    begin: Option<f64>,
+    end: Option<f64>,
+) -> Option<(u32, u32)> {
+    let addr = cell.addr();
+    let len = cell.length() as f64;
+    let index = |value: Option<f64>, default: f64| -> Option<f64> {
+        let Some(value) = value else {
+            return Some(default);
+        };
+        let boxed = crate::value::JSValue::from_bits(value.to_bits());
+        if boxed.is_undefined() {
+            return Some(default);
+        }
+        if !boxed.is_number() {
+            return None;
+        }
+        // NaN is 0; a negative index counts from the end.
+        let n = if value.is_nan() { 0.0 } else { value.trunc() };
+        Some(if n < 0.0 {
+            (n + len).max(0.0)
+        } else {
+            n.min(len)
+        })
+    };
+    let from = index(begin, 0.0)? as usize;
+    let to = index(end, len)? as usize;
+    let count = to.saturating_sub(from);
+    let kind = cell.kind();
+    unsafe {
+        use crate::buffer::store;
+        let owner = store::owner(addr);
+        let owner_header = &*store::header(owner);
+        // The fields of a native arena are others: its extent is not read here.
+        if owner_header.obj_type == crate::gc::GC_TYPE_NATIVE_ARENA_OWNER
+            || owner_header._reserved & crate::buffer::DETACHED != 0
+            || is_view_length_tracking(addr)
+            || !crate::typedarray::species::default_certain(addr, kind)
+        {
+            return None;
+        }
+        let size = elem_size_for_kind(kind);
+        let offset = from * size;
+        let base = if store::is_view(addr) {
+            store::capacity(addr) as usize
+        } else {
+            0
+        };
+        if base + offset + count * size > store::owner_byte_length(owner) {
+            return None;
+        }
+        Some((offset as u32, count as u32))
+    }
 }
 
 pub(crate) use crate::buffer::view::lookup as view_meta_of;

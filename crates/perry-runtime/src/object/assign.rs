@@ -800,27 +800,16 @@ unsafe fn object_assign_enumerated_source(
 /// and `length`, which is not enumerable. No code of the program can run, so
 /// the units go straight into the elements of the new object. A string longer
 /// than an elements store takes [`rest_by_key`].
-pub(super) unsafe fn rest_of_string(
-    source: f64,
-    excluded: *const crate::array::ArrayHeader,
-) -> *mut ObjectHeader {
+pub(super) unsafe fn rest_of_string(source: f64, left_out: LeftOut<'_>) -> *mut ObjectHeader {
     use crate::array::plain_elements;
     // Nothing collects before the allocation of the new object, and neither
-    // the string nor the list is read after it.
+    // the string nor the names are read after it.
     let units = crate::string::code_units(source);
     if units.len() > plain_elements::PLAIN_ELEMENTS_MAX_INDEX as usize {
-        return rest_by_key(source, excluded);
+        return rest_by_key(source, left_out);
     }
-    let mut left_out = Vec::new();
-    if !excluded.is_null() {
-        let mut short = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-        for i in 0..crate::array::js_array_length(excluded) {
-            let entry = crate::array::js_array_get(excluded, i);
-            let name = crate::string::js_string_key_bytes(entry, &mut short);
-            left_out.extend(name.and_then(super::canonical_array_index_bytes));
-        }
-    }
-    let kept = |index: usize| !left_out.contains(&(index as u32));
+    let indices = left_out.indices();
+    let kept = |index: usize| !indices.contains(&(index as u32));
     let rest = super::js_object_alloc_plain(0);
     if !(0..units.len()).any(kept) {
         return rest;
@@ -834,39 +823,79 @@ pub(super) unsafe fn rest_of_string(
 
 /// The object an object-rest pattern binds for a source whose properties are
 /// not all slots of its key list: CopyDataProperties without the names and
-/// symbols in `excluded` (an array, or null).
-pub(super) unsafe fn rest_by_key(
-    source: f64,
-    excluded: *const crate::array::ArrayHeader,
-) -> *mut ObjectHeader {
+/// symbols of `left_out`.
+pub(super) unsafe fn rest_by_key(source: f64, left_out: LeftOut<'_>) -> *mut ObjectHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let excluded_h = scope.root_raw_const_ptr(excluded);
     let source_h = scope.root_nanbox_f64(js_object_coerce(source));
     let rest_h = scope.root_raw_mut_ptr(js_object_alloc(0, 0));
     let (_, rest) = rest_h.across_mut::<ObjectHeader, _>(|| {
         rest_h.with_mut_ptr::<ObjectHeader, _>(|rest| {
             let source = source_h.get_nanbox_f64();
-            copy_enumerated_source(true, rest, false, source, Some(&excluded_h))
+            copy_enumerated_source(true, rest, false, source, Some(left_out))
         })
     });
     rest
 }
 
-/// Is `key`, a string or a symbol, one of the entries of `excluded`?
-unsafe fn rest_excludes(excluded: &crate::gc::RuntimeHandle<'_>, key: JSValue) -> bool {
+/// The keys an object-rest pattern names, which its rest object lacks.
+#[derive(Clone, Copy)]
+pub(super) enum LeftOut<'a> {
+    /// A rooted array of strings and symbols, or null, and its length.
+    List(&'a crate::gc::RuntimeHandle<'a>, u32),
+    /// The names of a pattern without a computed key.
+    Names(&'a [&'static [u8]]),
+}
+
+impl LeftOut<'_> {
+    /// Neither the reads nor a comparison in `test` can collect.
+    #[inline(always)]
+    unsafe fn any_listed(self, mut test: impl FnMut(JSValue) -> bool) -> bool {
+        let LeftOut::List(list, count) = self else {
+            return false;
+        };
+        list.with_const_ptr::<crate::array::ArrayHeader, _>(|list| {
+            (0..count).any(|i| test(crate::array::js_array_get(list, i)))
+        })
+    }
+
+    #[inline(always)]
+    pub(super) unsafe fn has_name(self, name: &[u8]) -> bool {
+        match self {
+            LeftOut::Names(names) => names.contains(&name),
+            LeftOut::List(..) => {
+                self.any_listed(|entry| crate::string::js_string_key_matches_bytes(entry, name))
+            }
+        }
+    }
+
+    pub(super) unsafe fn has_symbol(self, symbol: JSValue) -> bool {
+        self.any_listed(|entry| entry.bits() == symbol.bits())
+    }
+
+    /// The names that are array indices.
+    unsafe fn indices(self) -> Vec<u32> {
+        let index = super::canonical_array_index_bytes;
+        if let LeftOut::Names(names) = self {
+            return names.iter().filter_map(|name| index(name)).collect();
+        }
+        let mut indices = Vec::new();
+        self.any_listed(|entry| {
+            let mut short = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+            let name = crate::string::js_string_key_bytes(entry, &mut short);
+            indices.extend(name.and_then(index));
+            false
+        });
+        indices
+    }
+}
+
+/// Is `key`, a string or a symbol, one that `left_out` names?
+unsafe fn rest_excludes(left_out: LeftOut<'_>, key: JSValue) -> bool {
     let mut short = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-    let name = crate::string::js_string_key_bytes(key, &mut short);
-    // Neither the reads nor the comparison can collect.
-    excluded.with_const_ptr::<crate::array::ArrayHeader, _>(|list| {
-        !list.is_null()
-            && (0..crate::array::js_array_length(list)).any(|i| {
-                let entry = crate::array::js_array_get(list, i);
-                match name {
-                    Some(name) => crate::string::js_string_key_matches_bytes(entry, name),
-                    None => entry.bits() == key.bits(),
-                }
-            })
-    })
+    match crate::string::js_string_key_bytes(key, &mut short) {
+        Some(name) => left_out.has_name(name),
+        None => left_out.has_symbol(key),
+    }
 }
 
 /// [`object_assign_enumerated_source`] that skips the keys in `excluded`
@@ -876,7 +905,7 @@ unsafe fn copy_enumerated_source(
     target: *mut ObjectHeader,
     target_is_array: bool,
     source_f64: f64,
-    excluded: Option<&crate::gc::RuntimeHandle<'_>>,
+    excluded: Option<LeftOut<'_>>,
 ) {
     // Snapshot all own keys before any getter or target setter runs. Recheck
     // each descriptor below: earlier user code may delete or redefine a key.

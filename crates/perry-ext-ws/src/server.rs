@@ -122,9 +122,7 @@ pub(super) unsafe fn object_field_by_name(object: JsValue, key: *const StringHea
 
 pub(super) fn value_string(value: JsValue) -> Option<String> {
     if value.is_short_string() {
-        let mut bytes = [0; 5];
-        let len = value.short_string_to_buf(&mut bytes)?;
-        Some(String::from_utf8_lossy(&bytes[..len]).into_owned())
+        value.to_owned_string()
     } else {
         unsafe { read_str(value.as_string_ptr()) }
     }

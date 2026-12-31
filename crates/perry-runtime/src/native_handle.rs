@@ -317,6 +317,9 @@ unsafe fn handle_from_value(value: f64) -> *mut NativeHandleHeader {
     if handle.is_null() || !crate::value::addr_class::is_plausible_heap_addr(handle as usize) {
         return ptr::null_mut();
     }
+    if known_handles::holds(handle as usize) {
+        return handle;
+    }
     let gc_header =
         (handle as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
     if !crate::gc::gc_malloc_header_is_tracked(gc_header) {
@@ -328,7 +331,50 @@ unsafe fn handle_from_value(value: f64) -> *mut NativeHandleHeader {
     if (*handle).magic != NATIVE_HANDLE_MAGIC {
         return ptr::null_mut();
     }
+    known_handles::add(handle as usize);
     handle
+}
+
+/// The handles this thread proved last: a program passes the same few objects
+/// to a native library again and again, and each proof is a search in the
+/// table of all `gc_malloc` cells. An entry leaves when its cell is freed.
+mod known_handles {
+    use std::cell::Cell;
+
+    const SLOTS: usize = 8;
+
+    crate::perry_thread_local! {
+        static KNOWN: [Cell<usize>; SLOTS] = const { [const { Cell::new(0) }; SLOTS] };
+    }
+
+    fn slot(cell: usize) -> usize {
+        (cell >> 4) % SLOTS
+    }
+
+    #[inline]
+    pub(super) fn holds(cell: usize) -> bool {
+        KNOWN
+            .try_with(|known| known[slot(cell)].get() == cell)
+            .unwrap_or(false)
+    }
+
+    pub(super) fn add(cell: usize) {
+        // The cells of a host heap leave without a word.
+        #[cfg(feature = "external-gc")]
+        if crate::gc::host_active() {
+            return;
+        }
+        let _ = KNOWN.try_with(|known| known[slot(cell)].set(cell));
+    }
+
+    pub(super) fn forget(cell: usize) {
+        let _ = KNOWN.try_with(|known| {
+            let known = &known[slot(cell)];
+            if known.get() == cell {
+                known.set(0);
+            }
+        });
+    }
 }
 
 unsafe fn finalize_once(handle: *mut NativeHandleHeader) -> bool {
@@ -428,6 +474,7 @@ const OWED_RELEASE_BATCH: usize = 64;
 /// drop frees. (Kept charged until the drop, they re-based every band on dead
 /// bytes: fulls 177 -> 34 and peak RSS 332 -> 1000 MB on the GCC1 zlib bench.)
 pub(crate) unsafe fn finalize_native_handle_for_gc(handle: *mut NativeHandleHeader) {
+    known_handles::forget(handle as usize);
     #[cfg(debug_assertions)]
     if !(*handle).resource_ptr.is_null() {
         crate::native_object::assert_not_in_table(handle);
@@ -1153,6 +1200,28 @@ mod tests {
                 "{addr:#x} must not unwrap as a native handle"
             );
         }
+    }
+
+    /// Unwrapping remembers the cell; freeing it makes the next proof search
+    /// again, so a new tenant of the address is never taken for the old one.
+    #[test]
+    fn a_freed_handle_is_no_longer_known() {
+        let value = borrowed(0x1234, "A");
+        let cell = crate::value::JSValue::from_bits(value.to_bits()).as_pointer::<u8>() as usize;
+        assert!(!known_handles::holds(cell));
+        let unwrap = || {
+            js_native_handle_unwrap(
+                value,
+                type_id("A"),
+                0,
+                OWNERSHIP_BORROWED as i32,
+                THREAD_ANY as i32,
+            )
+        };
+        assert_eq!((unwrap(), unwrap()), (0x1234, 0x1234));
+        assert!(known_handles::holds(cell));
+        unsafe { finalize_native_handle_for_gc(cell as *mut NativeHandleHeader) };
+        assert!(!known_handles::holds(cell));
     }
 
     #[test]

@@ -443,6 +443,30 @@ fn generator_body_rejected_at_construction() {
     assert!(msg.contains("generator"), "got: {msg}");
 }
 
+#[test]
+fn a_named_member_is_the_computed_one() {
+    for (value, names) in [
+        (
+            "new TypeError('a')",
+            "toString constructor hasOwnProperty message length",
+        ),
+        ("Promise.resolve(1)", "then constructor toString length"),
+        ("1", "toFixed constructor valueOf length"),
+        ("true", "toString constructor length"),
+        ("'abc'", "slice constructor length"),
+        ("[1, 2]", "map constructor length"),
+        ("new ArrayBuffer(4)", "slice byteLength constructor length"),
+        ("new Map()", "get size constructor length"),
+        ("({ length: 'own' })", "length toString"),
+    ] {
+        for name in names.split(' ') {
+            let source = format!("var v = {value}; return v.{name} === v['{name}']");
+            let same = call(dyn_fn(&[source.as_str()]), &[]);
+            assert!(bridge::truthy(same), "{value}.{name}");
+        }
+    }
+}
+
 // ── host bridging: interpreted → host ──────────────────────────────────────
 
 extern "C" fn host_double_thunk(

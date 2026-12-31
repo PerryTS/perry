@@ -9,6 +9,7 @@ out.descriptor = [
   setupDescriptor.configurable,
 ].join(",");
 adapter.setup();
+globalThis.gc?.();
 
 const stableAlias = adapter;
 const stable = stableAlias.createEntity(5);
@@ -69,6 +70,7 @@ const foreignReceiver = {
 };
 out.foreignReceiver = extracted.call(foreignReceiver, 10).id;
 
+globalThis.gc?.();
 const proxy = new Proxy(adapter, {
   get(target, key) {
     return target[key];

@@ -120,6 +120,16 @@ pub extern "C" fn perry_ffi_native_async_attach_handle(
     0
 }
 
+/// Refused, as on a thread without a loop: the caller runs the job itself.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ffi_pool_submit(
+    _ctx: *mut c_void,
+    _run_on_pool: extern "C" fn(*mut c_void),
+    _deliver_on_owner: extern "C" fn(*mut c_void, i32),
+) -> u64 {
+    0
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_pool_cancel(_job: u64) -> i32 {
     0

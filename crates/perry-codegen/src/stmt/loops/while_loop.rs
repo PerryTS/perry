@@ -58,6 +58,19 @@ fn lower_while_after_bases(
             lower_while_impl(c, condition, body)
         });
     }
+    if super::int_lane_loop::lower(ctx, Some(condition), None, body, &mut |ctx| {
+        lower_while_number_tiers(ctx, condition, body)
+    })? {
+        return Ok(());
+    }
+    lower_while_number_tiers(ctx, condition, body)
+}
+
+fn lower_while_number_tiers(
+    ctx: &mut FnCtx<'_>,
+    condition: &perry_hir::Expr,
+    body: &[Stmt],
+) -> Result<()> {
     // A while loop is the same Number induction with no init/update clause.
     if super::number_local_loop::lower(ctx, None, Some(condition), None, body)? {
         return Ok(());

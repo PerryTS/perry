@@ -404,6 +404,7 @@ while (Atomics.load(view, 0) === 0) {
     }
 }
 export const late = 1234567890123456789012345678901234567890n + BigInt(Atomics.load(view, 1));
+(globalThis as any).gc?.();
 Atomics.store(view, 1, 1);
 Atomics.notify(view, 1);
 console.log(await result);

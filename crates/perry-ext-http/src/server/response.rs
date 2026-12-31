@@ -164,11 +164,17 @@ pub struct ResponseState {
     /// post-`writeHead` `setHeaders()` still throws `ERR_HTTP_HEADERS_SENT`
     /// like Node (#4965).
     pub header_committed: bool,
+    /// The length of the whole body, when `end()` had it before the program's
+    /// own `writeHead` ran: node's `_contentLength`.
+    pub(crate) known_length: Option<u64>,
     pub writable_ended: bool,
     pub writable_finished: bool,
     pub send_date: bool,
     /// What `removeHeader()` keeps the head from getting by itself.
     pub removed: RemovedHeaders,
+    /// `res.shouldKeepAlive` as the head read it; `None` for a response that
+    /// has no such field, which goes by its request.
+    pub(crate) should_keep_alive: Option<bool>,
     pub strict_content_length: bool,
     /// The body bytes that `strict_content_length` has let through.
     pub strict_written: u64,
@@ -267,6 +273,7 @@ pub struct ResponseShape {
     /// rather than the application setting it explicitly.
     pub auto_content_length: bool,
     pub removed: RemovedHeaders,
+    pub should_keep_alive: Option<bool>,
     pub first: FirstChunk,
 }
 
@@ -296,6 +303,41 @@ impl ServerResponse {
         self
     }
 }
+/// The code `writeHead(status)` sends: node's `status |= 0`, from 100 to 999.
+pub(crate) fn status_code(status: f64) -> Option<u16> {
+    unsafe extern "C" {
+        fn js_dynamic_bitor(a: f64, b: f64) -> f64;
+    }
+    // Throws for a BigInt or a symbol, as the operator does.
+    let code = unsafe { js_dynamic_bitor(status, 0.0) };
+    (100.0..=999.0).contains(&code).then_some(code as u16)
+}
+
+#[cold]
+fn throw_invalid_status(status: f64) -> ! {
+    unsafe extern "C" {
+        fn js_util_format(args: *const perry_ffi::ArrayHeader) -> f64;
+    }
+    let scope = perry_ffi::TransientRootScope::enter();
+    let status = scope.root_nanbox(status);
+    let format = scope.root_nanbox(f64::from_bits(
+        JsValue::from_string_ptr(alloc_string("Invalid status code: %s").as_raw()).bits(),
+    ));
+    // SAFETY: both values are read from their roots after each allocation.
+    let message = unsafe {
+        let args = perry_ffi::js_array_alloc(2);
+        let args = perry_ffi::js_array_push(args, JsValue::from_bits(format.get().to_bits()));
+        let args = perry_ffi::js_array_push(args, JsValue::from_bits(status.get().to_bits()));
+        js_util_format(args)
+    };
+    let message = JsValue::from_bits(message.to_bits()).to_owned_string();
+    perry_ffi::throw_with_code(
+        &message.unwrap_or_default(),
+        "ERR_HTTP_INVALID_STATUS_CODE",
+        perry_ffi::ErrorKind::RangeError,
+    )
+}
+
 /// node's `STATUS_CODES[statusCode] || 'unknown'`.
 pub(crate) fn status_text(code: u16) -> &'static str {
     http::StatusCode::from_u16(code)
@@ -331,11 +373,13 @@ impl ResponseState {
             raw_header_names: HashMap::new(),
             header_order: Vec::new(),
             header_committed: false,
+            known_length: None,
             headers_sent: false,
             writable_ended: false,
             writable_finished: false,
             send_date: true,
             removed: RemovedHeaders::default(),
+            should_keep_alive: None,
             strict_content_length: false,
             strict_written: 0,
             req_handle: 0,
@@ -392,7 +436,7 @@ impl ResponseState {
         if self.send_date && !self.native_headers.contains_key("date") {
             out.push((
                 "Date".to_string(),
-                httpdate::fmt_http_date(std::time::SystemTime::now()),
+                crate::server::http_date::with_now(str::to_string),
             ));
         }
         out
@@ -408,6 +452,30 @@ impl ResponseState {
         self.trailers.clone()
     }
 
+    /// HTTP/2 frames the body, and Node says no length there.
+    fn h1_route(&self) -> bool {
+        !matches!(
+            self.turnloop,
+            Some((
+                crate::server::turnloop_route::ResponseConnection::H2Session(_),
+                _
+            ))
+        )
+    }
+
+    /// The length that a head gets which the program's own `writeHead`
+    /// committed inside `end()`.
+    pub(crate) fn late_length(&self) -> Option<u64> {
+        let length = self.known_length.filter(|_| self.header_committed)?;
+        let framing = ["content-length", "transfer-encoding", "trailer"];
+        let framed = self
+            .committed_headers
+            .iter()
+            .flatten()
+            .any(|(name, _)| framing.iter().any(|field| name.eq_ignore_ascii_case(field)));
+        (!framed && !self.removed.content_length && self.trailers.is_empty()).then_some(length)
+    }
+
     /// Auto-fill `Content-Length` only while the header block is still open.
     /// Return whether this call synthesized the header.
     pub(crate) fn ensure_content_length(&mut self) -> bool {
@@ -415,17 +483,13 @@ impl ResponseState {
         // the body length alone doesn't bound the response (trailing headers
         // still follow), and some clients/proxies treat a present
         // Content-Length as "body complete, no trailers expected".
-        if self.header_committed || !self.trailers.is_empty() {
+        if self.header_committed {
+            return self.late_length().is_some();
+        }
+        if !self.trailers.is_empty() {
             return false;
         }
-        // HTTP/2 frames the body, and Node says no length there.
-        if matches!(
-            self.turnloop,
-            Some((
-                crate::server::turnloop_route::ResponseConnection::H2Session(_),
-                _
-            ))
-        ) {
+        if !self.h1_route() {
             return false;
         }
         if !self.removed.content_length
@@ -856,9 +920,20 @@ pub unsafe extern "C" fn js_node_http_res_write_head(
     let response_root = response_scope.root_addr(handle);
     let arg2 = response_scope.root_nanbox(f64::from_bits(arg2 as u64));
     let arg3 = response_scope.root_nanbox(f64::from_bits(arg3 as u64));
+    let status = response_scope.root_nanbox(status);
     if response_headers_sent(response_root.get()) {
         throw_headers_sent(response_root.get(), "write");
     }
+    let code = if response_state(response_root.get()).is_some_and(|sr| sr.http2_compat) {
+        let code = JsValue::from_bits(status.get().to_bits()).to_number();
+        (code.is_finite() && code > 0.0).then_some(code as u16)
+    } else {
+        let code = status_code(status.get());
+        if code.is_none() {
+            throw_invalid_status(status.get());
+        }
+        code
+    };
     heap::sync_head_options(response_root.get());
     let arg2 = arg2.get().to_bits() as i64;
     let arg3 = arg3.get().to_bits() as i64;
@@ -890,9 +965,7 @@ pub unsafe extern "C" fn js_node_http_res_write_head(
         if sr.headers_sent {
             return response_root.get();
         }
-        if status.is_finite() && status > 0.0 {
-            sr.status_code = status as u16;
-        }
+        sr.status_code = code.unwrap_or(sr.status_code);
         sr.commit_status_message(status_message);
         if let Some(headers) = direct_headers {
             sr.committed_headers = Some(headers);
@@ -905,7 +978,7 @@ pub unsafe extern "C" fn js_node_http_res_write_head(
     }
     if heap::is_response(response_root.get()) {
         // The public writeHead already read the program's head fields above.
-        finish_heap_head(response_root.get(), status, status_message_arg);
+        finish_heap_head(response_root.get(), status_message_arg);
     } else if response_state(response_root.get()).is_some_and(|s| s.committed_headers.is_none()) {
         let headers = header_values::snapshot(response_root.get());
         if let Some(sr) = response_state_mut(response_root.get()) {
@@ -920,10 +993,10 @@ pub unsafe extern "C" fn js_node_http_res_write_head(
 /// the head itself (`_header`) is stored where its bytes are encoded
 /// ([`store_encoded_head`]), once the body framing is known: `end()` without
 /// a head still picks `Content-Length` (node sets `_contentLength` first).
-fn heap_implicit_head(handle: i64) {
+pub(crate) fn heap_implicit_head(handle: i64, last: Option<f64>) {
     let scope = perry_ffi::TransientRootScope::enter();
     let owner = scope.root_addr(handle);
-    implicit_header(owner.get());
+    implicit_header(owner.get(), last);
     if !heap::is_response(owner.get())
         || response_state(owner.get()).is_none_or(|sr| sr.header_committed || sr.writable_ended)
     {
@@ -968,36 +1041,36 @@ unsafe extern "C" {
 /// replacement normally ends in the intrinsic, which commits the head. While
 /// `writeHead` is the intrinsic, only its message rule runs here
 /// (`statusMessage ||= STATUS_CODES[statusCode]`): the caller's native commit
-/// is that call.
-pub(crate) fn implicit_header(handle: i64) {
+/// is that call. `last` is the chunk of an `end()`, which makes the length of
+/// the body known to the head.
+fn implicit_header(handle: i64, last: Option<f64>) {
     let scope = perry_ffi::TransientRootScope::enter();
     let owner = scope.root_addr(handle);
-    // The status of record is the response's own `statusCode` field.
-    if response_state(owner.get())
-        .is_some_and(|sr| !(sr.headers_sent || sr.header_committed || sr.writable_ended))
-    {
-        heap::sync_head_fields(owner.get());
+    let headless =
+        |sr: &&ResponseState| !(sr.headers_sent || sr.header_committed || sr.writable_ended);
+    if response_state(owner.get()).filter(headless).is_none() {
+        return;
     }
-    let status = match response_state(owner.get()) {
-        Some(sr) if !(sr.headers_sent || sr.header_committed || sr.writable_ended) => {
-            f64::from(sr.status_code)
+    let last = last.map(|chunk| scope.root_nanbox(chunk));
+    let read = |name: &'static [u8]| {
+        // SAFETY: a property read on the live response value; `owner` keeps the
+        // response current across any collection the read runs.
+        unsafe {
+            js_get_property(
+                handle_to_pointer_f64(owner.get()),
+                name.as_ptr() as i64,
+                name.len() as i64,
+            )
         }
-        _ => return,
     };
-    let name = b"writeHead";
-    // SAFETY: a property read on the live response value; `owner` keeps the
-    // response current across any collection the read runs.
-    let method = unsafe {
-        js_get_property(
-            handle_to_pointer_f64(owner.get()),
-            name.as_ptr() as i64,
-            name.len() as i64,
-        )
-    };
+    let method = scope.root_nanbox(read(b"writeHead"));
     // SAFETY: `method` is the value just read; only a closure is inspected.
-    if unsafe { js_value_is_closure(method.to_bits() as i64) } == 0
-        || unsafe { super::response_methods::is_intrinsic_write_head(method) }
+    if unsafe { js_value_is_closure(method.get().to_bits() as i64) } == 0
+        || unsafe { super::response_methods::is_intrinsic_write_head(method.get()) }
     {
+        if let Some(status) = heap::sync_head_fields(owner.get()) {
+            throw_invalid_status(status);
+        }
         // The intrinsic `writeHead(this.statusCode)` the caller commits
         // natively: it carries no reason.
         if let Some(sr) = response_state_mut(owner.get()) {
@@ -1005,9 +1078,22 @@ pub(crate) fn implicit_header(handle: i64) {
         }
         return;
     }
+    if let Some(chunk) = &last {
+        let length = jsvalue_to_body_bytes(chunk.get()).map_or(0, |bytes| bytes.len() as u64);
+        if let Some(sr) = response_state_mut(owner.get()).filter(|sr| sr.h1_route()) {
+            sr.known_length = Some(length);
+            heap::set_content_length(owner.get(), length as f64);
+        }
+    }
+    // The replacement gets the program's value as it is, and may mend it.
+    let status = if heap::is_response(owner.get()) {
+        read(b"statusCode")
+    } else {
+        response_state(owner.get()).map_or(200.0, |sr| f64::from(sr.status_code))
+    };
     let this = perry_ffi::JsThis::from_f64(handle_to_pointer_f64(owner.get()));
-    // SAFETY: `method` is a live closure read above with no allocation since.
-    unsafe { perry_ffi::call_value(method, this, &[status]) };
+    // SAFETY: `method` is a live closure in its root.
+    unsafe { perry_ffi::call_value(method.get(), this, &[status]) };
 }
 
 /// `ServerResponse.prototype._implicitHeader`, called by a program
@@ -1036,14 +1122,10 @@ pub(super) fn call_write_head(handle: i64) -> f64 {
 
 /// node's `writeHead` on a heap response: `statusMessage`, `statusCode`, then
 /// `_header` (`_storeHeader`).
-fn finish_heap_head(handle: i64, status: f64, reason: Option<String>) {
+fn finish_heap_head(handle: i64, reason: Option<String>) {
     let scope = perry_ffi::TransientRootScope::enter();
     let owner = scope.root_addr(handle);
-    let code = if status.is_finite() && status > 0.0 {
-        status as u16
-    } else {
-        response_state(owner.get()).map_or(200, |sr| sr.status_code)
-    };
+    let code = response_state(owner.get()).map_or(200, |sr| sr.status_code);
     heap::write_head_fields(owner.get(), code, reason);
     if response_state(owner.get()).is_some_and(|s| s.committed_headers.is_none()) {
         let headers = header_values::snapshot(owner.get());
@@ -1151,7 +1233,7 @@ pub extern "C" fn js_node_http_res_write(handle: i64, chunk: f64) -> i32 {
     if let Some(below_hwm) = stream_write(response_root.get(), &bytes) {
         return below_hwm as i32;
     }
-    heap_implicit_head(response_root.get());
+    heap_implicit_head(response_root.get(), None);
     if let Some(sr) = response_state_mut(response_root.get())
         && !sr.writable_ended
     {
@@ -1327,7 +1409,7 @@ pub extern "C" fn js_node_http_res_write_full(
     }
     let mut below_hwm = true;
     let mut accepted = false;
-    heap_implicit_head(response_root.get());
+    heap_implicit_head(response_root.get(), None);
     if let Some(sr) = response_state_mut(response_root.get())
         && !sr.writable_ended
     {
@@ -1406,7 +1488,7 @@ pub(crate) fn finalize_buffered_end(
     let chunk_root = response_scope.root_nanbox(chunk);
     // A heap response commits its head on the object (node's `_implicitHeader`
     // writes `statusCode`, `statusMessage`, `_header`) before the wire reads it.
-    heap_implicit_head(response_root.get());
+    heap_implicit_head(response_root.get(), Some(chunk_root.get()));
     let chunk = chunk_root.get();
     let v = JsValue::from_bits(chunk.to_bits());
     let final_chunk = if v.is_undefined() || v.is_null() {
@@ -1527,6 +1609,7 @@ pub(crate) fn finalize_buffered_end(
         body,
         auto_content_length,
         removed: sr.removed,
+        should_keep_alive: sr.should_keep_alive,
         first: sr.first,
     };
     let turnloop = sr.turnloop;
@@ -1620,7 +1703,7 @@ pub(crate) fn begin_streaming_head(handle: i64, defer_head: bool) -> bool {
         });
     if heap_head {
         // The streamed head is the object's committed head, as in `end`.
-        heap_implicit_head(response_root.get());
+        heap_implicit_head(response_root.get(), None);
     }
     let mut fields = header_values::dated_snapshot(response_root.get());
     let Some(sr) = response_state_mut(response_root.get()) else {
@@ -1651,6 +1734,7 @@ pub(crate) fn begin_streaming_head(handle: i64, defer_head: bool) -> bool {
         body: Vec::new(),
         auto_content_length: false,
         removed: sr.removed,
+        should_keep_alive: sr.should_keep_alive,
         first: sr.first,
     };
     let conn = conn.root(response_socket(response_root.get()));
@@ -1733,7 +1817,7 @@ pub(crate) fn drain_ready(handle: i64) -> bool {
 pub extern "C" fn js_node_http_res_flush_headers(handle: i64) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
-    heap_implicit_head(response_root.get());
+    heap_implicit_head(response_root.get(), None);
     if !begin_streaming(response_root.get()) {
         if let Some(sr) = response_state_mut(response_root.get()) {
             sr.headers_sent = true;
@@ -2128,7 +2212,7 @@ pub extern "C" fn js_node_http_res_write_with_cb(handle: i64, chunk: f64, callba
     if refuse_ended_write(response_root.get(), callback_root.get()) {
         return 0;
     }
-    implicit_header(response_root.get());
+    implicit_header(response_root.get(), None);
     let bytes = jsvalue_to_body_bytes(chunk_root.get());
     // Honor streaming mode (after `res.flushHeaders()` / a prior streamed
     // `res.write`) exactly like `js_node_http_res_write`: the chunk must go down
@@ -2216,7 +2300,7 @@ pub(crate) mod turnloop_shape;
 pub(crate) use turnloop_shape::{
     ResponseRoute, alloc_h2_writer, alloc_http1_server_response_for_turnloop,
     alloc_server_response_for_turnloop, exchange_response, limit_exchange, req_handle_of,
-    response_route, stream_receiver_gone,
+    request_keeps_alive, response_route, stream_receiver_gone,
 };
 pub(crate) use turnloop_shape::{retire_h2, write_interim};
 

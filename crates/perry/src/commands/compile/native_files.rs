@@ -218,6 +218,32 @@ pub(crate) fn signatures(
         .collect())
 }
 
+/// The native symbol behind each function that regular code imports, by the
+/// symbol of the function that converts its arguments and calls it. Only for a
+/// function exported under its own name: then both symbols are named after it.
+pub(crate) fn direct_calls(ctx: &CompilationContext) -> Vec<(String, String)> {
+    let mut calls = Vec::new();
+    for (path, file) in &ctx.native_files {
+        let prefix = super::resolve::compute_module_prefix(
+            &path.to_string_lossy(),
+            &ctx.project_root,
+            &ctx.module_prefix_overrides,
+        );
+        for export in &file.module.exports {
+            let perry_hir::Export::Named { local, exported } = export else {
+                continue;
+            };
+            if local == exported && file.module.functions.iter().any(|f| f.name == *local) {
+                calls.push((
+                    perry_codegen::symbol_names::function(&prefix, local),
+                    perry_codegen::native_mode::symbol(&file.prefix, local),
+                ));
+            }
+        }
+    }
+    calls
+}
+
 /// Why `--native-sanitize` cannot build this, if it cannot. A library has no
 /// program of its own to put the sanitizer into, and the libraries of a
 /// sanitizer are those of the clang of this system.

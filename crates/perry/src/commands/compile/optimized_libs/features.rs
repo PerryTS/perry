@@ -670,7 +670,12 @@ pub(crate) fn auto_optimized_cross_features(
     {
         cross_features.push("perry-runtime/async-hooks".to_string());
     }
-    if ctx.uses_proxy || super::resolves_builtins_at_run_time(ctx) || addon_world {
+    // `mock.property` of `node:test` returns a Proxy that the runtime makes.
+    if ctx.uses_proxy
+        || needs_node_test(ctx)
+        || super::resolves_builtins_at_run_time(ctx)
+        || addon_world
+    {
         cross_features.push("perry-runtime/proxy".to_string());
     }
     if ctx.uses_turnloop

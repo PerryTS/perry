@@ -69,12 +69,40 @@ pub(super) fn original_source_from_map_file(map_path: &Path) -> Option<PathBuf> 
 /// `.d.ts` back to the `.ts` it describes, so its `sources` are the cleanest
 /// path to the original source. The JS source map is the fallback.
 pub(super) fn original_source_via_map(entry: &Path) -> Option<PathBuf> {
-    if let Some(declaration) = declaration_sidecar_for_implementation(entry)
-        && let Some(source) = original_source_from_map_file(&append_map_extension(&declaration))
-    {
-        return Some(source);
+    match source_named_by_maps(entry) {
+        NamedSource::File(source) => Some(source),
+        NamedSource::OneOfABundle | NamedSource::None => None,
     }
-    original_source_from_map_file(&append_map_extension(entry))
+}
+
+enum NamedSource {
+    File(PathBuf),
+    /// The declaration map names one source, the JavaScript map several.
+    OneOfABundle,
+    None,
+}
+
+/// A bundle has no single source, whatever its declaration map says: a bundled
+/// declaration's map omits an entry file that only re-exports, and then lists
+/// just the module behind it, whose export names can differ (#15179,
+/// `@ai-sdk/provider-utils/experimental-decision`).
+fn source_named_by_maps(entry: &Path) -> NamedSource {
+    let js_map = append_map_extension(entry);
+    let declared = declaration_sidecar_for_implementation(entry)
+        .and_then(|declaration| original_source_from_map_file(&append_map_extension(&declaration)));
+    match declared {
+        Some(_) if map_lists_several_sources(&js_map) => NamedSource::OneOfABundle,
+        Some(source) => NamedSource::File(source),
+        None => original_source_from_map_file(&js_map).map_or(NamedSource::None, NamedSource::File),
+    }
+}
+
+fn map_lists_several_sources(map_path: &Path) -> bool {
+    reads::read_to_string(map_path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|map| map.get("sources")?.as_array().map(|s| s.len() > 1))
+        .unwrap_or(false)
 }
 
 /// A published CommonJS package can ship a TypeScript input that is not
@@ -145,7 +173,7 @@ pub(super) fn package_entry_requires_cjs_emit(package_dir: &Path) -> bool {
 /// A package's TypeScript sources stand in for its published JavaScript
 /// only when they are self-contained: every import of every source reachable
 /// (by relative imports) from the sources its manifest's JavaScript targets
-/// map to resolves, relatively, to a package installed beside it, or to a
+/// map to or mirror resolves, relatively, to a package installed beside it, or to a
 /// built-in. Sources written against their monorepo do not run as shipped:
 /// `tsconfig` path aliases (`@posthog/core`'s `@/utils`) and unpublished
 /// workspace packages the published build bundles (`@supabase/supabase-js`'s
@@ -187,18 +215,32 @@ pub(super) fn sources_resolve(package_dir: &Path) -> bool {
     if let Some(exports) = manifest.get("exports") {
         leaves(exports, &mut targets);
     }
-    let mut queue: Vec<PathBuf> = targets
+    let entries = targets
         .iter()
         .filter(|t| !t.contains('*'))
         .filter_map(|t| resolve_with_extensions(&package_dir.join(t.trim_start_matches("./"))))
-        .filter(|entry| is_js_file(entry))
-        .filter_map(|entry| original_source_via_map(&entry))
-        .collect();
+        .filter(|entry| is_js_file(entry));
+    let mut queue: Vec<PathBuf> = Vec::new();
+    for entry in entries {
+        let named = source_named_by_maps(&entry);
+        let bundled = matches!(named, NamedSource::OneOfABundle);
+        let source = match named {
+            NamedSource::File(source) => Some(source),
+            _ => prefer_ts_source_for_package_entry(package_dir, entry),
+        };
+        match source {
+            Some(source) => queue.push(source),
+            // This target runs its bundle: other targets on their sources
+            // would load the modules they share with it a second time.
+            None if bundled => return false,
+            None => {}
+        }
+    }
     queue.extend(resolve_with_extensions(
         &package_dir.join("src").join("index"),
     ));
-    queue.retain(|source| is_typescript_source(source));
-    let mut seen: HashSet<PathBuf> = queue.iter().cloned().collect();
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    queue.retain(|source| is_typescript_source(source) && seen.insert(source.clone()));
     while let Some(file) = queue.pop() {
         let Ok(text) = reads::read_to_string(&file) else {
             continue;

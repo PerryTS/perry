@@ -184,6 +184,9 @@ fn declared_static_compound_writes_share_the_direct_read_cell_in_both_modes() {
                 String::from_utf8_lossy(&result.stdout),
                 String::from_utf8_lossy(&result.stderr)
             );
+            if force_evacuation {
+                gc_stress::assert_ran(&String::from_utf8_lossy(&result.stderr), label);
+            }
             assert_eq!(
                 String::from_utf8_lossy(&result.stdout),
                 EXPECTED,

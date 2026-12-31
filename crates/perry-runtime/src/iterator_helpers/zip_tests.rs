@@ -236,3 +236,77 @@ fn zip_strict_tail_probe_never_reads_value() {
         }
     }
 }
+
+/// Closing a zip checks what `return` gave: a symbol is not an Object.
+#[test]
+fn zip_close_rejects_a_symbol_result() {
+    extern "C" fn close(_: *const crate::closure::ClosureHeader, _: JsThis) -> f64 {
+        let symbol = crate::symbol::well_known_symbol("iterator");
+        f64::from_bits(JSValue::pointer(symbol as *const u8).bits())
+    }
+    init();
+    unsafe {
+        let close = js_nanbox_pointer(
+            crate::closure::js_closure_alloc(crate::fn_info!(close, 0), 0) as i64,
+        );
+        let open = object(&[("return", close)]);
+        // The empty first iterator ends the zip, which closes the second one.
+        let it = zip(array_of(&[array_of(&[]), open]), undefined());
+        let caught = crate::exception::catch_js_throw(|| next(it)).unwrap_err();
+        assert_eq!(error_name(caught), "TypeError");
+        assert!(next(it).is_none());
+    }
+}
+
+/// A native object (`Response`) is an Object wherever zip and zipKeyed ask.
+#[test]
+fn zip_takes_a_native_handle_for_an_object() {
+    init();
+    unsafe {
+        let handle = crate::value::js_nanbox_handle(
+            crate::value::addr_class::FETCH_HANDLE_BAND_START as i64 + 1,
+        );
+        let keyed = |iterables, options| {
+            zip_keyed_thunk(
+                std::ptr::null(),
+                JsThis::from_f64(undefined()),
+                iterables,
+                options,
+            )
+        };
+        let longest = || object(&[("mode", string("longest")), ("padding", handle)]);
+
+        // As options: no `mode`, so the shortest one ends it.
+        let it = zip(array_of(&[array_of(&[1.0]), array_of(&[])]), handle);
+        assert!(next(it).is_none());
+        let it = keyed(object(&[("a", array_of(&[1.0]))]), handle);
+        assert_eq!(super::get(next(it).unwrap(), b"a"), 1.0);
+
+        // As padding: zipKeyed reads its keys, zip iterates it.
+        let it = keyed(
+            object(&[("a", array_of(&[1.0])), ("b", array_of(&[]))]),
+            longest(),
+        );
+        let record = next(it).unwrap();
+        assert_eq!(super::get(record, b"a"), 1.0);
+        assert!(JSValue::from_bits(super::get(record, b"b").to_bits()).is_undefined());
+        let message = |caught| {
+            let text = super::get(caught, b"message");
+            crate::string::with_string_value_bytes(text, |b| {
+                String::from_utf8_lossy(b).into_owned()
+            })
+            .unwrap_or_default()
+        };
+        let caught =
+            crate::exception::catch_js_throw(|| zip(array_of(&[array_of(&[1.0])]), longest()))
+                .unwrap_err();
+        assert_eq!(message(caught), "object is not iterable");
+
+        // As the iterables, and as one of them: an iterator without `next`.
+        let caught = crate::exception::catch_js_throw(|| zip(handle, undefined())).unwrap_err();
+        assert_eq!(message(caught), "object is not iterable");
+        let it = zip(array_of(&[handle]), undefined());
+        let caught = crate::exception::catch_js_throw(|| next(it)).unwrap_err();
+        assert_eq!(error_name(caught), "TypeError");
+    }
+}

@@ -53,6 +53,7 @@ js_argon2_verify	ptr	i64,i64,i64
 js_arguments_bundle_call_spread	f64	f64,f64,i64,f64,f64
 js_arguments_bundle_get_slow	f64	f64,f64,f64,ptr,i32s
 js_arguments_bundle_index_get	f64	f64,f64
+js_arguments_bundle_values	void	f64,i32u,ptr
 js_arguments_call_spread	f64	f64,f64,i64,f64,f64
 js_arguments_forward_apply	f64	f64,f64,f64,f64
 js_arguments_length_value	f64	f64
@@ -1621,8 +1622,10 @@ js_fs_fchmod_callback	f64	f64,f64,f64
 js_fs_fchmod_sync	i32s	f64,f64
 js_fs_fchown_callback	f64	f64,f64,f64,f64
 js_fs_fchown_sync	i32s	f64,f64,f64
+js_fs_fd_source	i32s	f64,ptr
 js_fs_fdatasync_callback	f64	f64,f64
 js_fs_fdatasync_sync	i32s	f64
+js_fs_filehandle_fd	f64	f64
 js_fs_fstat_callback	f64	f64,f64,f64
 js_fs_fstat_sync	f64	f64
 js_fs_fstat_sync_options	f64	f64,f64
@@ -1656,6 +1659,7 @@ js_fs_mkdtemp_sync_options	i64	f64,f64
 js_fs_open_as_blob	f64	f64,f64
 js_fs_open_as_blob_sync	f64	f64,f64
 js_fs_open_callback	f64	f64,f64,f64,f64
+js_fs_open_on_pool	f64	f64,f64
 js_fs_open_sync	f64	f64,f64,f64
 js_fs_opendir_callback	f64	f64,f64,f64
 js_fs_opendir_sync	f64	f64,f64
@@ -1817,7 +1821,6 @@ js_handle_bag_holds_only_listeners	i32s	ptr
 js_handle_clear_side_tables	void	i64
 js_handle_count	i64	
 js_handle_method_dispatch	f64	i64,ptr,usize,ptr,usize
-js_handle_own_property_names_dispatch	f64	i64
 js_handle_property_dispatch	f64	i64,ptr,usize
 js_handle_property_set_dispatch	void	i64,ptr,usize,f64
 js_handle_prototype_dispatch	f64	i64,bool
@@ -2203,6 +2206,8 @@ js_native_abi_is_bytes_result	i32s	f64
 js_native_abi_materialize_i64	f64	i64
 js_native_abi_materialize_u64	f64	i64
 js_native_abi_promise_rejects_error	void	f64,ptr,i64
+js_native_abi_to_bigint_i64	i64	f64
+js_native_abi_to_bigint_u64	i64	f64
 js_native_access_bounds_failed	void	i32s,i32s
 js_native_arena_alloc	ptr	i64
 js_native_arena_dispose	void	i64
@@ -2535,6 +2540,7 @@ js_node_http_response_mark_header_sent	void	f64
 js_node_http_response_prototype_method	f64	i32s,ptr,usize
 js_node_http_response_set_content_length	void	f64,f64
 js_node_http_response_set_max_requests_per_socket	void	f64,f64
+js_node_http_response_set_should_keep_alive	void	f64,bool
 js_node_http_response_set_status	void	f64,f64,f64
 js_node_http_response_state_get	f64	f64
 js_node_http_response_state_set	void	f64,f64
@@ -3610,7 +3616,6 @@ js_register_global_headers_prototype	void	ptr
 js_register_handle_method_dispatch	void	ptr
 js_register_handle_method_dispatch_extension	void	ptr
 js_register_handle_method_missing_probe	void	ptr
-js_register_handle_own_property_names_dispatch	void	ptr
 js_register_handle_property_dispatch	void	ptr
 js_register_handle_property_dispatch_extension	void	ptr
 js_register_handle_property_set_dispatch	void	ptr
@@ -4300,6 +4305,7 @@ js_template_string_coerce	ptr	f64
 js_template_string_coerce_box	f64	f64
 js_text_decoder_decode	i64	i64
 js_text_decoder_decode_llvm	i64	f64,f64
+js_text_decoder_decode_subarray	i64	f64,f64,f64,f64,i32s
 js_text_decoder_encoding	ptr	f64
 js_text_decoder_fatal	f64	f64
 js_text_decoder_ignore_bom	f64	f64

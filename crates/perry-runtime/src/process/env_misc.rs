@@ -27,7 +27,7 @@ fn timer_handle_id(value: f64) -> Option<i64> {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_ref(value: f64) -> f64 {
     if let Some(id) = timer_handle_id(value) {
-        crate::timer::js_timer_ref(id);
+        crate::timer::set_handle_ref(value, id, true);
     }
     undefined_value()
 }
@@ -35,7 +35,7 @@ pub extern "C" fn js_process_ref(value: f64) -> f64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_unref(value: f64) -> f64 {
     if let Some(id) = timer_handle_id(value) {
-        crate::timer::js_timer_unref(id);
+        crate::timer::set_handle_ref(value, id, false);
     }
     undefined_value()
 }

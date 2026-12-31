@@ -395,6 +395,32 @@ fn flat_string_argument(ctx: &mut FnCtx<'_>, val: &str) -> String {
     ctx.block().phi(DOUBLE, &[(val, &entry), (&flat, &flat_l)])
 }
 
+/// The 64 bits of a `bigint` parameter, by `helper` of the runtime.
+fn lower_bigint_param(
+    ctx: &mut FnCtx<'_>,
+    descriptor: &NativeAbiType,
+    js_argument_index: usize,
+    abi_slot_index: usize,
+    check: (&'static str, &'static str),
+    val: &str,
+) -> String {
+    let raw = ctx.block().call(I64, check.0, &[(DOUBLE, val)]);
+    let native = match descriptor {
+        NativeAbiType::BigI64 => LoweredValue::i64(raw.clone()),
+        _ => LoweredValue::u64(raw.clone()),
+    };
+    record_native_abi_param(
+        ctx,
+        descriptor,
+        js_argument_index,
+        abi_slot_index,
+        &native,
+        Some(check),
+        "bigint.checked",
+    );
+    raw
+}
+
 pub(super) fn lower_manifest_param(
     ctx: &mut FnCtx<'_>,
     descriptor: &NativeAbiType,
@@ -672,19 +698,13 @@ pub(super) fn lower_manifest_param(
                 true => ("js_native_abi_check_bigint_i64", "bigint_i64_range"),
                 false => ("js_native_abi_check_bigint_u64", "bigint_u64_range"),
             };
-            let raw = ctx.block().call(I64, helper, &[(DOUBLE, val)]);
-            let native = match is_signed {
-                true => LoweredValue::i64(raw.clone()),
-                false => LoweredValue::u64(raw.clone()),
-            };
-            record_native_abi_param(
+            let raw = lower_bigint_param(
                 ctx,
                 descriptor,
                 js_argument_index,
                 abi_slot_index,
-                &native,
-                Some((helper, range)),
-                "bigint.checked",
+                (helper, range),
+                val,
             );
             lowered.push(raw);
             arg_types.push(I64);
@@ -1252,6 +1272,25 @@ pub fn try_lower_extern_func_call(
                     &mut pod_types,
                 )?;
                 staged.push((StagedArg::Pod(pod_lowered, pod_types), abi_slot_index));
+                abi_slot_index += descriptor.abi_slot_count();
+                continue;
+            }
+            // `f(BigInt(x))`: the conversion is made where it stands and gives
+            // the 64 bits the callee takes; no BigInt is born for them.
+            if let (Some(descriptor), Expr::BigIntCoerce(number)) = (manifest_kind, a)
+                && let Some(check) = match descriptor {
+                    NativeAbiType::BigI64 => {
+                        Some(("js_native_abi_to_bigint_i64", "bigint_i64_range"))
+                    }
+                    NativeAbiType::BigU64 => {
+                        Some(("js_native_abi_to_bigint_u64", "bigint_u64_range"))
+                    }
+                    _ => None,
+                }
+            {
+                let number = lower_expr(ctx, number)?;
+                let bits = lower_bigint_param(ctx, descriptor, idx, abi_slot_index, check, &number);
+                staged.push((StagedArg::Pod(vec![bits], vec![I64]), abi_slot_index));
                 abi_slot_index += descriptor.abi_slot_count();
                 continue;
             }

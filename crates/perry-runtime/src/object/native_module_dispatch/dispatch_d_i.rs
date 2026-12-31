@@ -445,7 +445,14 @@ pub(crate) unsafe fn nm_dispatch_http(ctx: &NmCtx, module_name: &str, method_nam
         | ("https", "createServer")
         | ("https", "Server")
         | ("http2", "createServer")
-        | ("http2", "createSecureServer") => {
+        | (
+            "http2",
+            "createSecureServer"
+            | "connect"
+            | "getDefaultSettings"
+            | "getPackedSettings"
+            | "getUnpackedSettings",
+        ) => {
             let ptr =
                 crate::value::JS_NATIVE_HTTP_DISPATCH.load(std::sync::atomic::Ordering::SeqCst);
             if ptr.is_null() {

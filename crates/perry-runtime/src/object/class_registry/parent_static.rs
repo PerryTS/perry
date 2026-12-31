@@ -834,6 +834,21 @@ fn property_key_bytes(property_key: f64) -> Option<Vec<u8>> {
     }
 }
 
+/// Does the class body define static `name` by a literal key after the
+/// evaluated member `definition_order`? The class was born with its literal
+/// members, so that later definition is already in place. Only literal static
+/// members have a recorded order: evaluated names differ per evaluation.
+fn literal_static_follows(class_id: u32, name: &[u8], definition_order: u32) -> bool {
+    let orders = super::state::CLASS_STRING_MEMBER_ORDERS.read().ok();
+    super::registration::class_string_member_order(
+        orders.as_ref().and_then(|guard| guard.as_ref()),
+        class_id,
+        true,
+        name,
+    )
+    .is_some_and(|order| order != u32::MAX && order > definition_order)
+}
+
 /// Register a computed-key ClassBody method when the class definition
 /// evaluates its key. A static one with a string key is a ClassBody static
 /// method like any other: `entry` is the `JsFunctionInfo` of its
@@ -919,16 +934,21 @@ pub(crate) unsafe extern "C" fn js_register_class_computed_method(
         Some(name) => name,
         None => return,
     };
-    super::registration::record_class_string_member_order(
-        class_id,
-        name.clone(),
-        is_static != 0,
-        definition_order as u32,
-    );
+    if is_static == 0 {
+        super::registration::record_class_string_member_order(
+            class_id,
+            name.clone(),
+            false,
+            definition_order as u32,
+        );
+    }
     if is_static != 0 && name == b"prototype" {
         throw_object_type_error(b"Classes may not have a static property named 'prototype'");
     }
     if is_static != 0 {
+        if literal_static_follows(class_id, &name, definition_order as u32) {
+            return;
+        }
         let scope = crate::gc::RuntimeHandleScope::new();
         let home = if is_class_object_value(owner.get_nanbox_f64()) {
             owner.get_nanbox_f64()
@@ -952,6 +972,11 @@ pub(crate) unsafe extern "C" fn js_register_class_computed_method(
         let key = scope.root_nanbox_f64(property_key.get_nanbox_f64());
         // A computed method is an ordinary own property. Its exact key lives
         // on the holder's shape, without a string-keyed dispatch registration.
+        // It replaces an accessor that the class body defined before it.
+        crate::object::descriptor_state::clear_accessor_descriptor_bytes(
+            crate::value::js_nanbox_get_pointer(home.get_nanbox_f64()) as usize,
+            &name,
+        );
         let target = home.get_nanbox_f64();
         let addr = crate::value::js_nanbox_get_pointer(target) as usize;
         if crate::closure::is_closure_ptr(addr) {
@@ -981,7 +1006,6 @@ pub(crate) unsafe extern "C" fn js_register_class_computed_method(
         if crate::closure::is_closure_ptr(addr) {
             crate::closure::shape::refresh_closure_shape(addr);
         }
-        crate::object::class_value::note_intrinsic_registration_bytes(class_id, &name);
     } else {
         // The member's declaration carries its body; this evaluation names
         // it, which also installs it when the decl prototype is waiting for
@@ -1058,12 +1082,14 @@ pub(crate) unsafe extern "C" fn js_register_class_computed_accessor(
         return;
     }
     if let Some(name) = property_key_bytes(property_key.get_nanbox_f64()) {
-        super::registration::record_class_string_member_order(
-            class_id,
-            name.clone(),
-            is_static != 0,
-            definition_order as u32,
-        );
+        if is_static == 0 {
+            super::registration::record_class_string_member_order(
+                class_id,
+                name.clone(),
+                false,
+                definition_order as u32,
+            );
+        }
         if is_static != 0 && name == b"prototype" {
             throw_object_type_error(b"Classes may not have a static property named 'prototype'");
         }
@@ -1077,7 +1103,33 @@ pub(crate) unsafe extern "C" fn js_register_class_computed_accessor(
                 super::declarations::MemberName::Str(name),
                 property_key.get_nanbox_f64(),
             );
-        } else if is_class_object_value(owner.get_nanbox_f64()) {
+            return;
+        }
+        // The accessor that the class has now: a method defined in between
+        // replaced the halves before it.
+        let own = if is_class_object_value(owner.get_nanbox_f64()) {
+            let class = crate::value::js_nanbox_get_pointer(owner.get_nanbox_f64()) as usize;
+            crate::object::accessor_pair::own_accessor(class, &name)
+        } else {
+            crate::object::class_value::class_static_own_accessor_bytes(class_id, &name)
+                .map(|(pair, ..)| pair)
+        };
+        let (mut getter_ptr, mut setter_ptr) = (getter_ptr, setter_ptr);
+        if literal_static_follows(class_id, &name, definition_order as u32) {
+            // A literal method replaced this half, a literal accessor takes
+            // the half that it does not define.
+            let Some(own) = own else { return };
+            if own.get != 0 {
+                getter_ptr = 0;
+            }
+            if own.set != 0 {
+                setter_ptr = 0;
+            }
+            if getter_ptr == 0 && setter_ptr == 0 {
+                return;
+            }
+        }
+        if is_class_object_value(owner.get_nanbox_f64()) {
             // As for a computed method: an own property of this evaluation,
             // under the name that it computed.
             let class = crate::value::js_nanbox_get_pointer(owner.get_nanbox_f64());
@@ -1100,6 +1152,9 @@ pub(crate) unsafe extern "C" fn js_register_class_computed_accessor(
                     .or_default()
                     .entry(name.clone())
                     .or_default();
+                if own.is_none() {
+                    *entry = Default::default();
+                }
                 if getter_ptr != 0 {
                     entry.get = getter_ptr as usize;
                 }
@@ -1112,15 +1167,9 @@ pub(crate) unsafe extern "C" fn js_register_class_computed_accessor(
     }
 }
 
-/// Look up a static method by name in `CLASS_STATIC_METHODS`, walking the
-/// class_id parent chain (so a subclass inherits a parent's static method).
 /// Own-only static method lookup (no parent-chain walk) — for
 /// `getOwnPropertyDescriptor(C, name)`, where inherited statics must NOT be
 /// reported as own properties of `C`.
-pub(crate) fn class_has_own_static_method(class_id: u32, name: &str) -> bool {
-    class_has_own_static_method_bytes(class_id, name.as_bytes())
-}
-
 pub(crate) fn class_has_own_static_method_bytes(class_id: u32, name: &[u8]) -> bool {
     CLASS_STATIC_METHODS
         .read()

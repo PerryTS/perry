@@ -162,6 +162,7 @@ pub(crate) use class_heritage::lower_class_heritage_expr;
 use class_heritage::*;
 pub(crate) use from_ast::lower_class_from_ast;
 pub(crate) use member_helpers::capture_class_source;
+pub(super) use member_helpers::static_method_key;
 use member_helpers::{
     define_named_method, generic_computed_member_key, lower_generic_computed_class_member,
     noncomputed_member_registration_name, record_class_accessor, runtime_instance_accessor_names,
@@ -399,14 +400,17 @@ fn lower_class_decl_strict(
     // Resolve through any active scope-local rename so a disambiguated
     // duplicate class registers (and self-references) under its unique name.
     let name = ctx.resolve_class_name(class_decl.ident.sym.as_str());
+    let with_body = |class: ast::Class| ast::ClassDecl {
+        ident: class_decl.ident.clone(),
+        declare: class_decl.declare,
+        class: Box::new(class),
+    };
+    let last_definitions =
+        super::repeated_member_keys::with_last_definitions(&class_decl.class).map(with_body);
+    let class_decl = last_definitions.as_ref().unwrap_or(class_decl);
     let synthesized =
-        super::class_field_assign::with_synthesized_constructor(ctx, &class_decl.class).map(
-            |class| ast::ClassDecl {
-                ident: class_decl.ident.clone(),
-                declare: class_decl.declare,
-                class: Box::new(class),
-            },
-        );
+        super::class_field_assign::with_synthesized_constructor(ctx, &class_decl.class)
+            .map(with_body);
     let class_decl = synthesized.as_ref().unwrap_or(class_decl);
     let field_inits = super::class_field_assign::assigned_field_inits(ctx, &class_decl.class);
     // #11157: consume the declaration arm's request before anything below can

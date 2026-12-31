@@ -627,9 +627,17 @@ pub enum Cons {
     /// The node holds the constructor a built-in makes its result with
     /// (the `this` of `Array.from`/`Array.of`, an array's species): a
     /// program constructor (a class or function of the program's code) is
-    /// constructed by `call`. The realm's own constructors, `%Array%` among
-    /// them, make the built-in's own array, which the built-in's rule makes.
-    NewProgram { call: CallId },
+    /// constructed by `call`. `own`: the intrinsic the built-in's own result
+    /// stands for (`%Array%` for ArraySpeciesCreate, `Array.from`,
+    /// `Array.of`): that token constructs nothing, the own result is it,
+    /// and every other value is constructed as `new` constructs it
+    /// (ECMA-262 10.4.2.3 step 8, 23.1.2.1 steps 5.a and 11.a, 23.1.2.3
+    /// step 4.a: Construct(C, « length »)). `None`: the realm's own
+    /// constructors all make the built-in's own result.
+    NewProgram {
+        call: CallId,
+        own: Option<BuiltinNs>,
+    },
     /// The target of Reflect.construct; allocation is selected by new_target.
     ReflectNew { call: CallId, new_target: NodeId },
     /// New-target values paired with one target, rebuilt from ReflectNew.
@@ -830,6 +838,12 @@ pub enum Cons {
         unknown: bool,
         dst: NodeId,
     },
+    /// Rule R-LIT-EQ: a local `x` where `x === s` held for one of the
+    /// String literals `strs` (`||`, the clauses of a `switch`): `dst` gains
+    /// the literals a value of `x` may be, and nothing else. ECMA-262
+    /// 7.2.14 IsStrictlyEqual: values of two types are never equal, Strings
+    /// are equal only with the same code units. ⊤ may be each of them.
+    StrEqual { strs: StrSet, dst: NodeId },
     /// A failed `x instanceof ArrayBuffer` (`shared`: `SharedArrayBuffer`)
     /// of the intrinsic binding: the values but the built-in buffer objects
     /// of that kind flow into `dst`. The compiled program answers the bare
@@ -914,6 +928,10 @@ pub enum Cons {
     /// kind (`guard::BOXED_NUM` .. `BOXED_OTHER`, `builtins::to_object_into`). A rule of the program text, like
     /// `NotNullish`.
     Objects { dst: NodeId },
+    /// Rule R-KEY-RUN: the node is the key argument of calls that run once
+    /// per key object: each object goes to the parameters of the runs of its
+    /// layout (`SumState::key_splits`), and nowhere else.
+    KeySplit { split: u32 },
     /// Rule TYPEOF-CALL: the objects `typeof x === "object"` (`function`
     /// false) or `"function"` (`function` true) leaves `x` (ECMA-262 13.5.3
     /// typeof table: an Object without [[Call]] is "object", one with
@@ -1909,6 +1927,7 @@ impl Cons {
                 | Cons::EventsPart { .. }
                 | Cons::SpreadForeign { .. }
                 | Cons::TypeIs { .. }
+                | Cons::StrEqual { .. }
                 | Cons::NotUndefined { .. }
                 | Cons::PrimEqual { .. }
                 | Cons::PrimNoneOf { .. }
@@ -2020,6 +2039,7 @@ impl Cons {
                 | Cons::EventsPart { .. }
                 | Cons::SpreadForeign { .. }
                 | Cons::TypeIs { .. }
+                | Cons::StrEqual { .. }
                 | Cons::NotUndefined { .. }
                 | Cons::Falsy { .. }
         )
@@ -2091,6 +2111,7 @@ impl Cons {
             Cons::SpreadForeign { .. } => "spreadforeign",
             Cons::RestSpread { .. } => "restspread",
             Cons::TypeIs { .. } => "typeis",
+            Cons::StrEqual { .. } => "strequal",
             Cons::NotBuffer { .. } => "notbuffer",
             Cons::CallableValues { .. } => "callablevalues",
             Cons::StackOverride { .. } => "stackoverride",
@@ -2101,6 +2122,7 @@ impl Cons {
             Cons::NotRegExp { .. } => "notregexp",
             Cons::ProtoObjects { .. } => "protoobjects",
             Cons::Objects { .. } => "objects",
+            Cons::KeySplit { .. } => "keysplit",
             Cons::TypeofObject { .. } => "typeofobject",
             Cons::Brand { .. } => "brand",
             Cons::Hard { .. } => "hard",
@@ -2248,8 +2270,10 @@ impl Cons {
             | Cons::EventsPart { .. }
             | Cons::SpreadForeign { .. }
             | Cons::TypeIs { .. }
+            | Cons::StrEqual { .. }
             | Cons::Falsy { .. }
             | Cons::Objects { .. }
+            | Cons::KeySplit { .. }
             | Cons::TypeofObject { .. }
             | Cons::Brand { .. }
             | Cons::FieldTruthy { .. }

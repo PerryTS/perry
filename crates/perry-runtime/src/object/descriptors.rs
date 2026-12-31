@@ -1264,13 +1264,6 @@ fn js_object_get_own_property_names_shape(obj_value: f64) -> f64 {
         if obj_jv.is_handle() {
             let raw = obj_jv.as_handle();
             {
-                if let Some(dispatch) = super::class_registry::handle_own_property_names_dispatch()
-                {
-                    let names = dispatch(raw as i64);
-                    if names.to_bits() != crate::value::TAG_UNDEFINED {
-                        return names;
-                    }
-                }
                 // #6363: the handle's own properties are the user-assigned
                 // expandos (`handle.foo = v`, `Object.defineProperty(handle, …)`).
                 // `getOwnPropertyNames` reports them regardless of enumerability.

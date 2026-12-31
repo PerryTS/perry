@@ -91,6 +91,44 @@ fn platform_payload_inherits_only_a_declared_wrapper_opt_in() {
     assert_eq!(record.package, "@demo/addon");
 }
 
+/// `@img/sharp-win32-x64` is approved by its own name and exports the versions
+/// that `sharp` reads by a computed name.
+#[test]
+fn an_approved_platform_package_gives_its_exported_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ctx = CompilationContext::new(dir.path().to_path_buf());
+    for (name, platform, taken) in [
+        ("demo-win32-x64", r#""os":["win32"],"cpu":["x64"],"#, true),
+        ("demo-x64", r#""cpu":["x64"],"#, true),
+        ("demo", "", false),
+    ] {
+        let package = dir.path().join("node_modules").join(name);
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::write(
+            package.join("package.json"),
+            format!(
+                r#"{{"name":"{name}",{platform}"exports":{{"./versions":"./versions.json","./demo.node":"./index.cjs"}}}}"#
+            ),
+        )
+        .unwrap();
+        for file in ["versions.json", "index.cjs"] {
+            std::fs::write(package.join(file), "{}").unwrap();
+        }
+        ctx.native_addon_packages.insert(name.to_string());
+        let index = package.join("index.cjs");
+        let modules = ModuleWalk::run(&mut ctx, |walk| {
+            anyhow::Ok(super::platform_package_modules(walk, &index))
+        })
+        .unwrap();
+        let names: Vec<_> = modules
+            .iter()
+            .map(|file| file.file_name().unwrap().to_str().unwrap())
+            .collect();
+        assert_eq!(names.contains(&"versions.json"), taken, "{name}: {names:?}");
+        assert!(names.contains(&"index.cjs"), "{name}: {names:?}");
+    }
+}
+
 fn collect_entry(root: &std::path::Path, entry: &std::path::Path) -> anyhow::Result<()> {
     let mut ctx = CompilationContext::new(root.to_path_buf());
     ctx.entry_canonical = Some(entry.canonicalize().unwrap());

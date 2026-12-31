@@ -1,0 +1,1 @@
+- A counted loop that stores numbers into an array through an untyped variable or parameter (`d[j] = v`, `d` without a type) now uses the fast copy of the loop in most cases, as a declared `number[]` does.

@@ -134,6 +134,7 @@ const accessor: any = {
 
 const spread: any = { ...{ x: 1 }, method() { return 2; } };
 
+(globalThis as any).gc?.();
 console.log(
   order + ":" + Object.keys(fast).join(",") + ":" + fast.captured(5) + ":" +
   fast.dynamicThis(5) + ":" + fast.captured.name + ":" + fast.dynamicThis.name +
@@ -173,6 +174,9 @@ console.log(
             String::from_utf8_lossy(&run.stdout),
             String::from_utf8_lossy(&run.stderr)
         );
+        if force_evacuation {
+            gc_stress::assert_ran(&String::from_utf8_lossy(&run.stderr), "forced evacuation");
+        }
         assert_eq!(
             String::from_utf8_lossy(&run.stdout),
             "ab:first,captured,dynamicThis,last:12:6:captured:dynamicThis:11:9:11:1:3\n"

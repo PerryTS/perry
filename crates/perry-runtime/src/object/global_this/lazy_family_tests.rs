@@ -1122,6 +1122,38 @@ fn species_key() -> f64 {
     crate::value::js_nanbox_pointer(crate::symbol::well_known_symbol("species") as i64)
 }
 
+/// A builtin constructor is born with the species getter `species_of` knows,
+/// the first time (no layout is remembered) and again; another accessor in the
+/// same slot is not it.
+#[test]
+fn species_of_a_builtin_constructor_is_told_from_a_replaced_one() {
+    use crate::object::shaped_symbols::Species;
+    let _lock = crate::gc::global_side_table_test_lock();
+    let answers = std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| unsafe {
+            js_get_global_this();
+            let ctor = js_get_global_this_builtin_value(b"Promise".as_ptr(), 7);
+            crate::array::intrinsic_prototype_addr(
+                crate::object::BuiltinConstructorIdentity::Promise,
+            );
+            let addr = crate::value::js_nanbox_get_pointer(ctor) as usize;
+            let symbol = crate::symbol::well_known_symbol("species") as usize;
+            let ask = || crate::closure::props::fn_species(addr);
+            let born = [ask(), ask()];
+            let (get, _) = crate::object::shaped_symbols::accessor(addr, symbol).unwrap();
+            crate::object::shaped_symbols::define_accessor(addr, symbol, 0, get);
+            let replaced = ask();
+            crate::object::shaped_symbols::define_accessor(addr, symbol, get, 0);
+            (born, replaced, ask())
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    let intrinsic = Species::Intrinsic;
+    assert!(answers == ([intrinsic; 2], Species::Other, intrinsic));
+}
+
 /// GC review fixture 4: the descriptors of a family born again after an
 /// unwound birth are a clean birth's: `prototype` is {writable: false,
 /// enumerable: false, configurable: false} and names the born prototype;

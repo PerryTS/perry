@@ -147,7 +147,7 @@ impl PrivateStorageKey {
             let keys = unsafe { crate::object::object_keys(object) };
             let pos = unsafe {
                 crate::object::keys_find_private_slot_by_bytes(
-                    keys.arr(),
+                    keys,
                     keys.count(),
                     self.as_bytes(),
                 )
@@ -169,7 +169,7 @@ impl PrivateStorageKey {
             }
             let index = unsafe {
                 crate::object::keys_find_private_slot_by_bytes(
-                    keys.arr(),
+                    keys,
                     keys.count(),
                     self.as_bytes(),
                 )
@@ -230,7 +230,7 @@ impl PrivateStorageKey {
                 return false;
             }
             let Some(index) = crate::object::keys_find_private_slot_by_bytes(
-                keys.arr(),
+                keys,
                 keys.count(),
                 self.as_bytes(),
             ) else {
@@ -696,7 +696,7 @@ impl IntrinsicPrivateReadSite {
         let keys = unsafe { crate::object::object_keys(object) };
         let index = unsafe {
             crate::object::keys_find_private_slot_by_bytes(
-                keys.arr(),
+                keys,
                 keys.count(),
                 self.spelling(),
             )

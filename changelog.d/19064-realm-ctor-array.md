@@ -1,0 +1,1 @@
+- Fixed a wrong value in programs that make arrays through `Array.prototype.slice`/`map`/`filter` and similar methods, `Array.from` or `Array.of` with a built-in constructor other than `Array`.

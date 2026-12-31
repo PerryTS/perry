@@ -151,6 +151,54 @@ impl SlotIndex {
         }
     }
 
+    /// Make room for `extra` more slots at once, so filling them never grows
+    /// the table step by step.
+    pub(crate) fn reserve(&mut self, extra: u32) {
+        let need = (self.len as usize + extra as usize) * 8;
+        if need > self.capacity() * 7 {
+            self.resize(need.div_ceil(7).next_power_of_two().max(MIN_CELLS));
+        }
+    }
+
+    /// Record the slots `end - 1`, `end - 2`, ... under `hashes`, in that
+    /// order, and return the first slot not recorded (`end` minus how many
+    /// hashes there were). The slots are new to the table and
+    /// [`Self::reserve`] made their room, so a cell is only put, never
+    /// compared.
+    #[inline]
+    pub(crate) fn fill_down(&mut self, hashes: impl Iterator<Item = u64>, end: u32) -> u32 {
+        let mut at = end;
+        if end > NARROW_MAX_SLOT {
+            for hash in hashes {
+                at -= 1;
+                self.insert(Self::tag_of(hash), at);
+            }
+            return at;
+        }
+        match &mut self.cells {
+            SlotCells::Narrow(cells) if !cells.is_empty() => {
+                let mask = cells.len() - 1;
+                for hash in hashes {
+                    at -= 1;
+                    let tag = Self::tag_of(hash);
+                    let mut pos = Self::home(tag, mask);
+                    while cells[pos] != NARROW_EMPTY {
+                        pos = (pos + 1) & mask;
+                    }
+                    cells[pos] = (tag << 16) | at;
+                }
+                self.len += end - at;
+            }
+            _ => {
+                for hash in hashes {
+                    at -= 1;
+                    self.insert(Self::tag_of(hash), at);
+                }
+            }
+        }
+        at
+    }
+
     /// Every slot recorded under `hash`, in probe order. Each must still be
     /// validated against the key bytes by the caller.
     pub(crate) fn candidates(&self, hash: u64) -> SlotCandidates<'_> {
@@ -209,7 +257,10 @@ impl SlotIndex {
     }
 
     fn grow(&mut self) {
-        let new_capacity = (self.capacity() * 2).max(MIN_CELLS);
+        self.resize((self.capacity() * 2).max(MIN_CELLS));
+    }
+
+    fn resize(&mut self, new_capacity: usize) {
         let pairs = self.drain_pairs();
         self.cells = match self.cells {
             SlotCells::Narrow(_) => SlotCells::Narrow(vec![NARROW_EMPTY; new_capacity].into()),
@@ -278,6 +329,83 @@ impl Iterator for SlotCandidates<'_> {
             }
         }
         None
+    }
+}
+
+impl super::ShapeIndex {
+    pub(crate) fn new() -> Self {
+        super::ShapeIndex {
+            indexed_len: 0,
+            slots: SlotIndex::new(),
+        }
+    }
+
+    /// How many leading slots of its list this index covers.
+    #[inline]
+    pub(crate) fn covered(&self) -> u32 {
+        self.indexed_len
+    }
+
+    /// The hashes the trie gave are those of the listed names.
+    #[cfg(debug_assertions)]
+    unsafe fn assert_names(&self, keys: *const super::ArrayHeader, from: u32, to: u32) {
+        let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+        let (slots, len) = crate::object::keys_array_dense_slots(keys);
+        for i in from..to.min(len as u32) {
+            let word = crate::JSValue::from_bits((*slots.add(i as usize)).to_bits());
+            if let Some(name) = crate::string::js_string_key_bytes(word, &mut sso) {
+                let hash = crate::object::key_bytes_hash(name.as_ptr(), name.len());
+                assert!(
+                    self.names_slot(hash, i),
+                    "key list slot {i} is not indexed by its name"
+                );
+            }
+        }
+    }
+
+    /// Is `slot` recorded under `hash`?
+    #[cfg(any(test, debug_assertions))]
+    pub(crate) fn names_slot(&self, hash: u64, slot: u32) -> bool {
+        self.slots.candidates(hash).any(|at| at == slot)
+    }
+
+    /// Cover the first `count` slots of `keys`. `hashes` yields what the
+    /// list's owner already knows: the text hash of slot `count - 1`, then of
+    /// `count - 2`, and so on; it may stop early, and the slots it leaves are
+    /// hashed from their text.
+    ///
+    /// # Safety
+    /// `keys` is a live key list of at least `count` slots.
+    pub(crate) unsafe fn cover(
+        &mut self,
+        keys: *const super::ArrayHeader,
+        count: u32,
+        hashes: impl Iterator<Item = u64>,
+    ) {
+        let missing = count.saturating_sub(self.indexed_len);
+        self.slots.reserve(missing);
+        let known_from = self.slots.fill_down(hashes.take(missing as usize), count);
+        super::index_range(self, keys, known_from);
+        self.indexed_len = count;
+        #[cfg(debug_assertions)]
+        self.assert_names(keys, known_from, count);
+    }
+}
+
+impl super::ListShapes {
+    #[inline]
+    pub(crate) fn index_mut(&mut self) -> Option<&mut super::ShapeIndex> {
+        self.index.as_deref_mut()
+    }
+
+    /// Give a backing owner its index; the caller tells the trie that this
+    /// state owns heap memory now.
+    #[inline]
+    pub(crate) fn install_index(
+        &mut self,
+        index: Box<super::ShapeIndex>,
+    ) -> &mut super::ShapeIndex {
+        self.index.insert(index)
     }
 }
 

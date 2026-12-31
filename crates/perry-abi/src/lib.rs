@@ -34,6 +34,8 @@ mod realm_cells;
 pub use realm_cells::*;
 pub mod builtin_records;
 pub mod facts;
+mod file_source;
+pub use file_source::FileSource;
 pub mod layouts;
 pub mod pheap_classes;
 pub mod shape_record;
@@ -1459,6 +1461,7 @@ pub mod component_host;
 pub mod component_io;
 pub mod native_class_ids;
 pub mod wasm_host;
+pub mod wtf8;
 
 /// Slot 3: address of the existing compiled-class function directory.
 pub const AGENT_PTR_CLASS_VALUES: usize = 3;

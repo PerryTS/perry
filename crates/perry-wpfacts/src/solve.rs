@@ -610,7 +610,9 @@ impl Model {
                 | Cons::EventsPart { .. }
                 | Cons::SpreadForeign { .. }
                 | Cons::TypeIs { .. }
+                | Cons::StrEqual { .. }
                 | Cons::Objects { .. }
+                | Cons::KeySplit { .. }
                 | Cons::TypeofObject { .. }
                 | Cons::Brand { .. }
                 | Cons::NotUndefined { .. }
@@ -1679,6 +1681,7 @@ impl Model {
                 | Cons::IntegerEqual { .. }
                 | Cons::PrimEqual { .. }
                 | Cons::PrimNoneOf { .. }
+                | Cons::StrEqual { .. }
                 | Cons::TypeofValue { .. }
                 | Cons::ProxyArmTarget { .. }
                 | Cons::Load { .. }

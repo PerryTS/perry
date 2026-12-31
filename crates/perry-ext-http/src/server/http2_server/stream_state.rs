@@ -93,6 +93,8 @@ pub(crate) struct StreamState {
     pub(crate) trailers: Trailers,
     /// The head waits for what the program sends in this turn.
     pub(crate) head_waits: bool,
+    /// The writable side ended, and the transport still sends a file.
+    pub(crate) sending: bool,
     /// Node asks for the trailers before `'finish'` when the last data leaves
     /// at once, and after it when that has to wait.
     pub(crate) asks_first: bool,
@@ -131,6 +133,7 @@ impl StreamState {
             client: false,
             trailers: Trailers::None,
             head_waits: false,
+            sending: false,
             asks_first: false,
         }
     }

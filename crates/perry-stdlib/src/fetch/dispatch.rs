@@ -198,19 +198,17 @@ pub extern "C" fn js_response_body_init_ptr(value: f64) -> i64 {
     string as i64
 }
 
-/// Read a body `*const StringHeader` losslessly as raw bytes (no UTF-8
-/// validation). Mirrors `string_from_header` but never round-trips through
-/// `str::from_utf8`, so a binary body materialized by `js_response_body_init_ptr`
-/// (a Buffer / Uint8Array / ArrayBuffer copied verbatim into a StringHeader)
-/// keeps every byte instead of being dropped when the bytes aren't valid UTF-8.
-/// Refs #5435. `None` for a null/sub-page pointer (no body).
+/// The bytes of a text body as they go on the wire. A binary body never comes
+/// here: `js_response_body_init_ptr` hands its bytes over on their own.
+/// `None` for a null/sub-page pointer (no body).
 pub(crate) unsafe fn body_bytes_from_header(ptr: *const StringHeader) -> Option<Vec<u8>> {
     if ptr.is_null() || (ptr as usize) < 0x1000 {
         return None;
     }
     let len = (*ptr).byte_len as usize;
     let data_ptr = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
-    Some(std::slice::from_raw_parts(data_ptr, len).to_vec())
+    let text = std::slice::from_raw_parts(data_ptr, len);
+    Some(perry_runtime::string::wire_payload(ptr, text).into_owned())
 }
 
 /// If `value` is a binary body — a typed array, Buffer/Uint8Array, or

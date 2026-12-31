@@ -105,6 +105,10 @@ pub struct Graph {
     pub loose: Vec<bool>,
     /// Per global data symbol: the functions its own section names.
     pub held_by_symbol: HashMap<String, Vec<usize>>,
+    /// Per data symbol that holds no address the archives know (a hook slot,
+    /// a counter), demangled: the functions whose code names it, or names
+    /// data that does.
+    pub users_of_data: HashMap<String, Vec<usize>>,
     /// Per node: a std `LocalKey<T>` method that names a thread-local key's
     /// own code or storage (its key was a constant: `crate::local_key`).
     pub key_code: Vec<bool>,
@@ -116,6 +120,19 @@ pub struct DataSection {
     pub obj: std::sync::Arc<str>,
     pub names: Vec<String>,
     pub targets: Vec<String>,
+}
+/// The symbol a reference to data names: a relocation against a local symbol
+/// names its section (`.bss.<symbol>#<index>`). LLVM splits a static into its
+/// fields (`<symbol>.0`): each part is the static.
+fn symbol_of_data(name: &str) -> &str {
+    let name = rx!(r"^\.(bss|data|data\.rel\.ro|rodata|tbss|tdata)\.")
+        .find(name)
+        .map_or(name, |m| &name[m.end()..]);
+    let name = plain_llvm(name.split('#').next().unwrap_or(name));
+    name.trim_end_matches(|c: char| c.is_ascii_digit())
+        .strip_suffix('.')
+        .filter(|whole| !whole.is_empty())
+        .unwrap_or(name)
 }
 fn plain_llvm(s: &str) -> &str {
     rx!(r"(\s*\(\.llvm\.\d+\)|\.llvm\.\d+)$")
@@ -214,6 +231,7 @@ impl Graph {
         // Per data section: the functions and the data sections it names.
         let mut data_fns: Vec<Vec<usize>> = vec![Vec::new(); held.len()];
         let mut data_sub: Vec<Vec<usize>> = vec![Vec::new(); held.len()];
+        let mut data_plain: Vec<Vec<&str>> = vec![Vec::new(); held.len()];
         let mut in_data = vec![false; nodes.len()];
         for (d, sec) in held.iter().enumerate() {
             for t in &sec.targets {
@@ -224,12 +242,15 @@ impl Graph {
                     }
                 } else if let Some(ds) = data_of(&data_local, &data_global, &sec.obj, t) {
                     data_sub[d].extend(ds.iter().copied().filter(|&s| s != d));
+                } else {
+                    data_plain[d].push(t);
                 }
             }
         }
         let mut taken = vec![false; nodes.len()];
         let mut taken_by: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
         let mut data_seen = vec![false; held.len()];
+        let mut plain_data: HashMap<&str, Vec<usize>> = HashMap::new();
         for (i, n) in nodes.iter().enumerate() {
             let mut mine: BTreeSet<usize> = BTreeSet::new();
             let mut visited: HashSet<usize> = HashSet::new();
@@ -242,6 +263,8 @@ impl Graph {
                     }
                 } else if let Some(ds) = data_of(&data_local, &data_global, &n.obj, t) {
                     stack.extend(ds.iter().copied());
+                } else {
+                    plain_data.entry(t).or_default().push(i);
                 }
             }
             // An address the data this code names holds, at any depth.
@@ -251,6 +274,9 @@ impl Graph {
                 }
                 data_seen[d] = true;
                 mine.extend(data_fns[d].iter().copied());
+                for t in &data_plain[d] {
+                    plain_data.entry(t).or_default().push(i);
+                }
                 stack.extend(data_sub[d].iter().copied());
             }
             mine.remove(&i);
@@ -286,6 +312,13 @@ impl Graph {
                 .map(|d| format!("{d:#}"))
                 .unwrap_or_else(|_| s.to_owned())
         };
+        let mut users_of_data: HashMap<String, Vec<usize>> = HashMap::new();
+        for (name, users) in plain_data {
+            users_of_data
+                .entry(demangled(symbol_of_data(name)))
+                .or_default()
+                .extend(users);
+        }
         let key_code = nodes
             .iter()
             .map(|n| {
@@ -332,6 +365,7 @@ impl Graph {
             taken_by,
             loose,
             held_by_symbol,
+            users_of_data,
             key_code,
         })
     }

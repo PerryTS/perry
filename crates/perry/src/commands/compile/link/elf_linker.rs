@@ -164,6 +164,17 @@ pub(super) fn add_link_args(cmd: &mut Command, mode: Mode) {
     }
 }
 
+/// A debug build is linked again after every edit: lld merges no equal strings
+/// and constants (`-O0`; the executable grows by the copies), computes no
+/// build ID (nothing here or in the runtime reads the note) and writes no
+/// symbol table that `strip` would only take out again.
+pub(super) fn add_debug_link_args(cmd: &mut Command, without_symbols: bool) {
+    cmd.args(["-Wl,-O0", "-Wl,--build-id=none"]);
+    if without_symbols {
+        cmd.arg("-Wl,--strip-all");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,6 +204,17 @@ mod tests {
         // A normal build: the switch alone decides, as before.
         assert_eq!(requested(None, false, &[]), Mode::Gnu);
         assert_eq!(requested(Some("1"), false, &[]), Mode::Lld);
+    }
+
+    #[test]
+    fn a_debug_link_leaves_the_symbols_out_when_nothing_reads_them() {
+        let args = |without_symbols| {
+            let mut cmd = Command::new("cc");
+            add_debug_link_args(&mut cmd, without_symbols);
+            cmd.get_args().map(|a| a.to_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(args(false), ["-Wl,-O0", "-Wl,--build-id=none"]);
+        assert_eq!(args(true).last().unwrap(), "-Wl,--strip-all");
     }
 
     #[test]

@@ -287,9 +287,7 @@ fn prototype_accessor(start: f64, name: &[u8]) -> Option<(usize, Accessor)> {
         // If a farther accessor answers, the second walk proves that none of
         // these skipped data holders shadows it.
         let slot = (shape.summary() & ka::SUMMARY_ACCESSOR != 0)
-            .then(|| unsafe {
-                ka::keys_find_accessor_slot_resolved(keys, shape.logical_key_count(), name)
-            })
+            .then(|| unsafe { ka::keys_find_accessor_slot_resolved(shape.keys_view(), name) })
             .flatten();
         if let Some(slot) = slot {
             if unsafe { ka::keys_entry(keys, slot) } & ka::ENTRY_ACCESSOR == 0 {

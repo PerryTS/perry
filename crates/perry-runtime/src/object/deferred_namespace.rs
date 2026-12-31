@@ -26,7 +26,7 @@ unsafe fn evaluate(value: f64) -> f64 {
     let receiver = scope.root_nanbox_f64(value);
     let obj = JSValue::from_bits(receiver.get_nanbox_u64()).as_pointer::<ObjectHeader>();
     let keys = object_keys(obj);
-    let pos = keys_find_private_slot_by_bytes(keys.arr(), keys.count(), EVALUATE_SLOT)
+    let pos = keys_find_private_slot_by_bytes(keys, keys.count(), EVALUATE_SLOT)
         .expect("deferred namespace evaluator slot");
     let address = key_attrs::private_element_word(obj, keys.storage_slot(pos))
         .expect("deferred namespace evaluator value");
@@ -153,7 +153,7 @@ pub extern "C" fn js_create_deferred_namespace(evaluate: i64) -> f64 {
         });
         obj.with_mut_ptr::<ObjectHeader, _>(|current| {
             let keys = object_keys(current);
-            let pos = keys_find_private_slot_by_bytes(keys.arr(), keys.count(), EVALUATE_SLOT)
+            let pos = keys_find_private_slot_by_bytes(keys, keys.count(), EVALUATE_SLOT)
                 .expect("new evaluator private slot");
             let slot = keys.storage_slot(pos);
             assert!(slot < object_live_slot_count(current));

@@ -622,6 +622,8 @@ pub fn lower_module_full_with_class_ids(
     let ast_module = specialized.as_ref().unwrap_or(ast_module);
     let folded = super::builder_fold::fold_builder_sequences(ast_module);
     let ast_module = folded.as_ref().unwrap_or(ast_module);
+    let named_keys = crate::lower_decl::constant_member_keys::name_constant_member_keys(ast_module);
+    let ast_module = named_keys.as_ref().unwrap_or(ast_module);
     let declared_statics = assign_class_fields
         .then(|| crate::lower_decl::class_field_assign::declare_uninitialized_statics(ast_module))
         .flatten();

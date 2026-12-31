@@ -1,0 +1,1 @@
+A loop that computes bounded integers from `charCodeAt` of a string, such as the FNV-1a hash of an ETag, runs on 64-bit integers when its values and strings pass one test in front of it. An ASCII string keeps the loop it had where that one is integer code already: the counter has a step of its own and no value needs more than 32 bits.

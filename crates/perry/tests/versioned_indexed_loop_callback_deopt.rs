@@ -363,6 +363,9 @@ runFixture();
             String::from_utf8_lossy(&run.stdout),
             String::from_utf8_lossy(&run.stderr)
         );
+        if force_evacuation {
+            gc_stress::assert_ran(&String::from_utf8_lossy(&run.stderr), "forced evacuation");
+        }
         assert_eq!(
             String::from_utf8_lossy(&run.stdout),
             "10:235:5:1:1x3:4:0:4:8:1:13:cold update:2:2:1\n"

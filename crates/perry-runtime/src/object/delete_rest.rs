@@ -3,6 +3,7 @@
 //!
 //! Split out of `object.rs` (issue #1103). Pure relocation.
 
+use super::assign::LeftOut;
 use super::*;
 
 /// Box a `delete` operation's success bit into a JS boolean, throwing a
@@ -878,7 +879,7 @@ pub extern "C" fn js_object_delete_dynamic(obj: *mut ObjectHeader, key: f64) -> 
 
 unsafe fn copy_rest_symbol_properties(
     src_handle: &crate::gc::RuntimeHandle<'_>,
-    exclude_handle: &crate::gc::RuntimeHandle<'_>,
+    left_out: LeftOut<'_>,
     rest_handle: &crate::gc::RuntimeHandle<'_>,
 ) {
     // `src_boxed` re-derives the NaN-boxed receiver from the ROOT every time
@@ -898,24 +899,12 @@ unsafe fn copy_rest_symbol_properties(
     let symbols_handle = scope.root_raw_mut_ptr(symbols);
     let symbol_count = symbols_handle
         .with_const_ptr::<crate::array::ArrayHeader, _>(crate::array::js_array_length);
-    let exclude_count = exclude_handle.with_const_ptr::<crate::array::ArrayHeader, _>(|p| {
-        if p.is_null() {
-            0
-        } else {
-            crate::array::js_array_length(p)
-        }
-    });
 
     for i in 0..symbol_count {
         let symbol = symbols_handle
             .with_const_ptr::<crate::array::ArrayHeader, _>(|p| crate::array::js_array_get(p, i));
         let symbol_bits = symbol.bits();
-        // `js_array_get` cannot collect, so one scoped read of the exclude
-        // array covers the whole scan.
-        let excluded = exclude_handle.with_const_ptr::<crate::array::ArrayHeader, _>(|ex| {
-            (0..exclude_count).any(|j| crate::array::js_array_get(ex, j).bits() == symbol_bits)
-        });
-        if excluded {
+        if left_out.has_symbol(symbol) {
             continue;
         }
 
@@ -972,35 +961,38 @@ pub extern "C" fn js_object_rest(
     source: f64,
     exclude_keys: *const ArrayHeader,
 ) -> *mut ObjectHeader {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let list = scope.root_raw_const_ptr(exclude_keys);
+    let count = if exclude_keys.is_null() {
+        0
+    } else {
+        crate::array::js_array_length(exclude_keys)
+    };
+    rest_without(source, LeftOut::List(&list, count))
+}
+
+/// [`js_object_rest`] without the keys of `left_out`.
+pub(super) fn rest_without(source: f64, left_out: LeftOut<'_>) -> *mut ObjectHeader {
     let value = crate::JSValue::from_bits(source.to_bits());
     if value.is_any_string() {
-        return unsafe { super::assign::rest_of_string(source, exclude_keys) };
+        return unsafe { super::assign::rest_of_string(source, left_out) };
     }
     if !value.is_pointer() {
         return js_object_alloc(0, 0);
     }
     let src = value.as_pointer::<ObjectHeader>();
     if unsafe { !rest_reads_slots(src) } {
-        return unsafe { super::assign::rest_by_key(source, exclude_keys) };
+        return unsafe { super::assign::rest_by_key(source, left_out) };
     }
     unsafe {
         let scope = crate::gc::RuntimeHandleScope::new();
         let src_handle = scope.root_raw_const_ptr(src);
-        let exclude_handle = scope.root_raw_const_ptr(exclude_keys);
 
         // A native module's namespace holds only its `__module__` marker; its
         // members come from the module's tables, as for `{...ns}`.
         if (*src).class_id == super::native_module::NATIVE_MODULE_CLASS_ID {
             let rest_handle = scope.root_raw_mut_ptr(js_object_alloc(0, 0));
-            let excluded = |name: &str| {
-                !exclude_keys.is_null()
-                    && exclude_handle.with_const_ptr::<ArrayHeader, _>(|ex| {
-                        (0..crate::array::js_array_length(ex)).any(|j| {
-                            let key = crate::array::js_array_get(ex, j);
-                            crate::string::js_string_key_matches_bytes(key, name.as_bytes())
-                        })
-                    })
-            };
+            let excluded = |name: &str| left_out.has_name(name.as_bytes());
             let copied = src_handle.with_const_ptr::<ObjectHeader, _>(|src| {
                 super::native_module::copy_native_module_exports(src, excluded, |key, value| {
                     rest_handle.with_mut_ptr::<ObjectHeader, _>(|rest| {
@@ -1010,7 +1002,7 @@ pub extern "C" fn js_object_rest(
             });
             if copied {
                 let (_, rest_ptr) = rest_handle.across_mut::<ObjectHeader, _>(|| {
-                    copy_rest_symbol_properties(&src_handle, &exclude_handle, &rest_handle)
+                    copy_rest_symbol_properties(&src_handle, left_out, &rest_handle)
                 });
                 return rest_ptr;
             }
@@ -1034,13 +1026,6 @@ pub extern "C" fn js_object_rest(
         let keys = keys_view.arr();
         let keys_handle = scope.root_raw_mut_ptr(keys);
         let key_count = keys_view.count() as usize;
-        let exclude_count = if exclude_keys.is_null() {
-            0
-        } else {
-            exclude_handle.with_const_ptr::<crate::array::ArrayHeader, _>(|p| {
-                crate::array::js_array_length(p)
-            }) as usize
-        };
 
         // Collect present, enumerable keys outside the exclude list.
         // Read both source and excluded names through the SSO-aware key API.
@@ -1075,15 +1060,7 @@ pub extern "C" fn js_object_rest(
                 continue;
             }
 
-            // Neither the key read nor byte comparison can collect; one read of the
-            // exclude array covers the whole scan.
-            let excluded = exclude_handle.with_const_ptr::<crate::array::ArrayHeader, _>(|ex| {
-                (0..exclude_count).any(|j| {
-                    let ex_val = crate::array::js_array_get(ex, j as u32);
-                    crate::string::js_string_key_matches_bytes(ex_val, &key_bytes)
-                })
-            });
-            if excluded {
+            if left_out.has_name(&key_bytes) {
                 continue;
             }
             // A number key belongs in ascending order, not in list order, and a
@@ -1093,7 +1070,7 @@ pub extern "C" fn js_object_rest(
             {
                 return src_handle.with_const_ptr::<ObjectHeader, _>(|src| {
                     let source = crate::value::js_nanbox_pointer(src as i64);
-                    exclude_handle.with_const_ptr(|ex| super::assign::rest_by_key(source, ex))
+                    super::assign::rest_by_key(source, left_out)
                 });
             }
             include_indices.push(i);
@@ -1131,7 +1108,7 @@ pub extern "C" fn js_object_rest(
         // As above: the symbol copy can collect, so the returned address comes
         // from the root after it, not from a pointer read before it.
         let (_, rest_ptr) = rest_handle.across_mut::<ObjectHeader, _>(|| {
-            copy_rest_symbol_properties(&src_handle, &exclude_handle, &rest_handle)
+            copy_rest_symbol_properties(&src_handle, left_out, &rest_handle)
         });
         rest_ptr
     }

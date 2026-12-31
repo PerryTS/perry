@@ -1279,15 +1279,34 @@ fn restore_execution_scope() {
     CURRENT_EXECUTION_RESOURCE.with(|c| c.set(prev.2));
 }
 
-fn after_with_kind(async_id: u64, is_promise: bool) {
-    if async_id == 0 {
-        return;
-    }
+fn emit_after(async_id: u64, is_promise: bool) {
     let public = async_id_to_js_number(async_id);
     with_hook_callbacks(HookPhase::After, is_promise, |callback| {
         js_closure_call1(callback, crate::closure::plain_call_receiver(), public);
     });
+}
+
+fn after_with_kind(async_id: u64, is_promise: bool) {
+    if async_id == 0 {
+        return;
+    }
+    emit_after(async_id, is_promise);
     restore_execution_scope();
+}
+
+/// The first half of [`after`]: tell the hooks that the callback has returned.
+/// Its microtasks still run in the scope, which [`leave`] ends.
+pub fn after_callback(async_id: u64) {
+    if async_id != 0 {
+        emit_after(async_id, false);
+    }
+}
+
+/// The second half of [`after`].
+pub fn leave(async_id: u64) {
+    if async_id != 0 {
+        restore_execution_scope();
+    }
 }
 
 pub fn after(async_id: u64) {

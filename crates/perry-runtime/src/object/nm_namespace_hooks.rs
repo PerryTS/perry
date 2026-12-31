@@ -133,6 +133,43 @@ pub(crate) unsafe fn nm_is_fs_accessor(obj: *const ObjectHeader, key: f64) -> bo
     )
 }
 
+/// Did the program define `prop` of the namespace `obj` as an accessor or as
+/// read-only? An assignment then is the ordinary `[[Set]]`, which calls the
+/// setter or refuses, and stores nothing in the override table.
+///
+/// # Safety
+/// `obj` must point to a live namespace object.
+pub(crate) unsafe fn nm_defined_unassignable(obj: *const ObjectHeader, prop: &str) -> bool {
+    super::native_module::native_namespace_has_attrs(obj)
+        && (super::get_property_attrs(obj as usize, prop).is_some_and(|attrs| !attrs.writable())
+            || super::descriptor_state::get_accessor_descriptor(obj as usize, prop).is_some())
+}
+
+/// A member that the program defined is also an own key of the namespace, and
+/// a read may take its slot: an assignment stored in the override table is
+/// written there too. Can collect; the caller uses no heap value after it.
+///
+/// # Safety
+/// `obj` must point to a live namespace object.
+pub(crate) unsafe fn nm_store_defined_slot(obj: *mut ObjectHeader, prop: &str, value: f64) {
+    if !super::native_module::native_namespace_has_attrs(obj)
+        || super::descriptor_state::get_accessor_descriptor(obj as usize, prop).is_some()
+    {
+        return;
+    }
+    let view = super::object_keys(obj);
+    if let Some(position) =
+        super::keys_find_property_slot_by_bytes(view, view.count(), prop.as_bytes())
+    {
+        super::field_get_set::store_object_key_field(
+            obj,
+            view.arr(),
+            position,
+            crate::value::JSValue::from_bits(value.to_bits()),
+        );
+    }
+}
+
 /// The module name under which the override table lists the accessors of `fs`
 /// that a definition or a delete replaced: an assignment leaves the accessor in
 /// place, so a stored value alone does not tell.
@@ -194,7 +231,8 @@ unsafe fn nm_name<R>(
 /// non-configurable is kept: `Some(0)`. A
 /// described or stored member is marked deleted in the override table, then
 /// `None`: the caller's ordinary delete drops any own field, accessor or
-/// attributes of the key and answers `true`.
+/// attributes of the key and answers `true`. A key that is no string is
+/// converted once, so its delete is finished here.
 #[inline(never)]
 pub(crate) unsafe fn nm_delete_member(obj: f64, key: f64) -> Option<i32> {
     let ops = nm_namespace_ops()?;
@@ -205,6 +243,16 @@ pub(crate) unsafe fn nm_delete_member(obj: f64, key: f64) -> Option<i32> {
         && (*ptr).class_id == super::native_module::NATIVE_MODULE_CLASS_ID)
     {
         return None;
+    }
+    if !crate::value::JSValue::from_bits(key.to_bits()).is_any_string()
+        && crate::symbol::js_is_symbol(key) == 0
+    {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let obj = scope.root_nanbox_f64(obj);
+        let key = scope.root_nanbox_f64(super::js_to_property_key(key));
+        let (obj, key) = (|| obj.get_nanbox_f64(), || key.get_nanbox_f64());
+        return nm_delete_member(obj(), key())
+            .or_else(|| Some(super::delete_rest::delete_dynamic_value(obj(), key())));
     }
     // Both names borrow heap strings: nothing below allocates before the
     // override store has copied them.

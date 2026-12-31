@@ -486,6 +486,7 @@ pub(crate) fn inherited_constructor_name(receiver: f64) -> Option<String> {
         )
     });
     if !crate::JSValue::from_bits(constructor.get_nanbox_f64().to_bits()).is_pointer()
+        || !crate::object::value_is_callable(constructor.get_nanbox_f64())
         || chain_may_run_user_code(constructor.get_nanbox_f64(), "name")
     {
         return None;
@@ -497,6 +498,55 @@ pub(crate) fn inherited_constructor_name(receiver: f64) -> Option<String> {
         return None;
     }
     key_to_rust_string(name).filter(|name| !name.is_empty())
+}
+
+/// Whether the `toString` that `receiver` has or inherits is the one of
+/// `%Object.prototype%`. Never runs an accessor or a Proxy trap.
+#[cold]
+pub(crate) fn has_default_to_string(receiver: f64) -> bool {
+    let read = |value: f64| unsafe {
+        crate::value::js_get_property(value, b"toString".as_ptr() as i64, 8)
+    };
+    if chain_may_run_user_code(receiver, "toString") {
+        return false;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let own = scope.root_nanbox_f64(read(receiver));
+    let prototype = crate::array::object_prototype_addr();
+    let default = read(crate::value::js_nanbox_pointer(prototype as i64));
+    own.get_nanbox_f64().to_bits() == default.to_bits()
+}
+
+/// The string that `receiver`'s chain holds as its data `Symbol.toStringTag`.
+/// Never runs an accessor or a Proxy trap.
+#[cold]
+pub(crate) fn data_to_string_tag(receiver: f64) -> Option<String> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cur = scope.root_nanbox_f64(receiver);
+    for _ in 0..64 {
+        if crate::proxy_hooks::proxy_is_proxy(cur.get_nanbox_f64()) != 0
+            || !crate::JSValue::from_bits(cur.get_nanbox_f64().to_bits()).is_pointer()
+        {
+            return None;
+        }
+        let symbol = crate::symbol::well_known_symbol("toStringTag");
+        let own = crate::object::js_object_get_own_property_descriptor(
+            cur.get_nanbox_f64(),
+            crate::value::js_nanbox_pointer(symbol as i64),
+        );
+        if own.to_bits() != crate::value::TAG_UNDEFINED {
+            // The descriptor of an accessor has no `value`.
+            let tag = unsafe { crate::value::js_get_property(own, b"value".as_ptr() as i64, 5) };
+            return crate::JSValue::from_bits(tag.to_bits())
+                .is_any_string()
+                .then(|| key_to_rust_string(tag))
+                .flatten();
+        }
+        cur.set_nanbox_f64(crate::object::js_object_get_prototype_of(
+            cur.get_nanbox_f64(),
+        ));
+    }
+    None
 }
 
 /// Whether reading `key` through `value`'s chain may run user code: an
@@ -1169,7 +1219,7 @@ fn object_array_numeric_write_slots(
     ) -> Option<(
         *mut crate::ObjectHeader,
         u32,
-        *mut crate::array::ArrayHeader,
+        crate::object::ObjectKeys,
         u32,
         u32,
     )> {
@@ -1206,26 +1256,22 @@ fn object_array_numeric_write_slots(
         Some((
             obj,
             shape_id.0,
-            keys,
+            shape.keys_view(),
             shape.logical_key_count,
             shape.live_inline_slot_count,
         ))
     }
 
     unsafe fn find_slot(
-        keys: *mut crate::array::ArrayHeader,
+        keys: crate::object::ObjectKeys,
         key_count: u32,
         key: *const crate::StringHeader,
     ) -> Option<u32> {
         if key_count > 4096 {
             return None;
         }
-        crate::object::keys_find_slot_by_key_ptr(
-            crate::object::ObjectKeys::new(keys, key_count),
-            key_count,
-            key,
-        )
-        .map(|position| crate::object::key_attrs::key_storage_slot(keys, position))
+        crate::object::keys_find_slot_by_key_ptr(keys, key_count, key)
+            .map(|position| keys.storage_slot(position))
     }
 
     let elements = unsafe { crate::array::array_elements_ptr(arr) as *const f64 };

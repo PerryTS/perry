@@ -241,6 +241,9 @@ fn run(binary: &Path, dir: &Path, label: &str, force_evacuation: bool) {
         String::from_utf8_lossy(&run.stdout),
         String::from_utf8_lossy(&run.stderr)
     );
+    if force_evacuation {
+        gc_stress::assert_ran(&String::from_utf8_lossy(&run.stderr), label);
+    }
     assert_eq!(
         String::from_utf8_lossy(&run.stdout),
         EXPECTED,

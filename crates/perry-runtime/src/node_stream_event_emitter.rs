@@ -7,6 +7,7 @@ use crate::value::JSValue;
 
 #[path = "node_stream_event_emitter_shape.rs"]
 mod shape;
+pub(crate) use shape::own_plain_value;
 #[cfg(test)]
 pub(super) use shape::shape_method;
 use shape::*;

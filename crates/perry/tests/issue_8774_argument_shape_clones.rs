@@ -9,7 +9,9 @@ mod gc_stress;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::Once;
+
+#[path = "support/runtime_archive.rs"]
+mod runtime_archive;
 
 const GC_ENV_OVERRIDES: &[&str] = &[
     "PERRY_GEN_GC",
@@ -43,55 +45,6 @@ fn workspace_root() -> PathBuf {
         .expect("canonicalize workspace root")
 }
 
-fn target_debug_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("PERRY_TEST_RUNTIME_DIR") {
-        return PathBuf::from(dir);
-    }
-    let target = std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| workspace_root().join("target"));
-    if cfg!(windows) {
-        target.join("x86_64-pc-windows-msvc").join("debug")
-    } else {
-        target.join("debug")
-    }
-}
-
-fn ensure_runtime_archive() {
-    static BUILD_RUNTIME: Once = Once::new();
-    BUILD_RUNTIME.call_once(|| {
-        let runtime_dir = target_debug_dir();
-        let runtime_name = if cfg!(windows) {
-            "perry_runtime.lib"
-        } else {
-            "libperry_runtime.a"
-        };
-        let stdlib_name = if cfg!(windows) {
-            "perry_stdlib.lib"
-        } else {
-            "libperry_stdlib.a"
-        };
-        if runtime_dir.join(runtime_name).is_file() && runtime_dir.join(stdlib_name).is_file() {
-            return;
-        }
-        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-        let mut command = Command::new(cargo);
-        command
-            .current_dir(workspace_root())
-            .arg("build")
-            .arg("--profile=dev")
-            .arg("-p")
-            .arg("perry-runtime-static")
-            .arg("-p")
-            .arg("perry-stdlib-static");
-        if cfg!(windows) {
-            command.arg("--target").arg("x86_64-pc-windows-msvc");
-        }
-        let build = command.output().expect("build static runtime archives");
-        assert_success("static runtime build", &build);
-    });
-}
-
 fn assert_success(label: &str, output: &Output) {
     assert!(
         output.status.success(),
@@ -99,23 +52,9 @@ fn assert_success(label: &str, output: &Output) {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    // The GC effects sidecar beside the archives just built: perry reads it
-    // before codegen and refuses archives without one in the workspace.
-    assert!(
-        std::process::Command::new("bash")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../scripts/gc_call_effects/sidecars.sh"
-            ))
-            .args(["--cargo-profile", "debug"])
-            .status()
-            .is_ok_and(|status| status.success()),
-        "scripts/gc_call_effects/sidecars.sh failed"
-    );
 }
 
 fn compile(dir: &Path, entry: &str, explain: bool) -> (PathBuf, Output) {
-    ensure_runtime_archive();
     let output = dir.join(format!("{entry}.bin"));
     let mut command = Command::new(perry_bin());
     command
@@ -128,7 +67,7 @@ fn compile(dir: &Path, entry: &str, explain: bool) -> (PathBuf, Output) {
         .arg("--trace")
         .arg("llvm")
         .env("PERRY_NO_AUTO_OPTIMIZE", "1")
-        .env("PERRY_RUNTIME_DIR", target_debug_dir());
+        .env("PERRY_RUNTIME_DIR", runtime_archive::runtime_dir());
     if explain {
         command.arg("--opt-report=json").arg("--explain-lowering");
     }
@@ -152,11 +91,13 @@ fn run(binary: &Path, dir: &Path, moving: bool) -> Output {
             .env("PERRY_GC_MOVING_LOOP_POLLS", "1")
             .envs(gc_stress::ENV)
             .env("PERRY_GC_INCREMENTAL", "0")
-            .env("PERRY_CONSERVATIVE_STACK_SCAN", "off")
-            .env("PERRY_GC_DIAG", "1");
+            .env("PERRY_CONSERVATIVE_STACK_SCAN", "off");
     }
     let output = command.output().expect("run compiled fixture");
     assert_success("compiled fixture", &output);
+    if moving {
+        gc_stress::assert_ran(&String::from_utf8_lossy(&output.stderr), "moving GC");
+    }
     output
 }
 
@@ -232,7 +173,7 @@ fn read_native_records(dir: &Path) -> Vec<serde_json::Value> {
 }
 
 #[test]
-fn stable_argument_clones_are_direct_reported_and_moving_gc_safe() {
+fn proven_arguments_are_read_in_place_and_moving_gc_safe() {
     let temp = tempfile::tempdir().expect("tempdir");
     std::fs::copy(
         workspace_root().join("tests/parity/language/class/argument-shape-clones.ts"),
@@ -259,52 +200,36 @@ fn stable_argument_clones_are_direct_reported_and_moving_gc_safe() {
 
     let ir = std::fs::read_to_string(temp.path().join(".perry-trace/llvm/valid_ts.ll"))
         .expect("read valid LLVM IR");
+    let main = function_body(&ir, "@main(");
     for method in ["add", "hash", "clear"] {
         let public = format!("perry_method_valid_ts__Registry__{method}");
-        let clone = format!("{public}$pshape_args");
-        let clone_body = function_body(&ir, &format!("@{clone}("));
+        // The facts prove receiver and argument, so the method itself reads
+        // the fields in place and the call needs no argument clone.
+        let entry = [format!("{public}$sig"), public]
+            .into_iter()
+            .find(|entry| main.contains(&format!("call double @{entry}(")))
+            .unwrap_or_else(|| panic!("the loop must call {method} directly:\n{main}"));
+        let body = function_body(&ir, &format!("@{entry}("));
         assert!(
-            clone_body.contains("getelementptr double") && clone_body.contains("inttoptr i64"),
-            "{clone} must use fixed-offset field access:\n{clone_body}"
+            body.contains("inttoptr i64"),
+            "{entry} must use fixed-offset field access:\n{body}"
         );
         assert!(
-            !clone_body.contains("shape_descriptor_by_id")
-                && !clone_body.contains("js_typed_feedback_class_field_get_guard")
-                && !clone_body.contains("class_field_inline."),
-            "{clone} rebuilt a field IC diamond:\n{clone_body}"
+            !body.contains("@perry_probe_get") && !body.contains("@js_object_get_field"),
+            "{entry} looks a field up by its key:\n{body}"
         );
-        assert!(ir.contains(&format!("call double @{clone}(")));
-        assert!(ir.contains(&format!("call double @{public}(")));
     }
     assert!(
-        !ir.contains("pshape_arg.fallback"),
-        "fresh contained locals should not repay their exact-shape proof at the call site"
+        !main.contains("js_native_call_method") && !main.contains("pshape_arg.fallback"),
+        "a proven receiver and argument need no fallback:\n{main}"
     );
-
-    let records = read_native_records(temp.path());
-    for method in ["add", "hash", "clear"] {
-        let suffix = format!("Registry__{method}$pshape_args");
-        assert!(
-            records.iter().any(|record| {
-                record["consumer"] == "proven_shape_argument_method_call"
-                    && record["notes"].as_array().is_some_and(|notes| {
-                        notes.iter().any(|note| {
-                            note.as_str().is_some_and(|note| {
-                                note.starts_with("argument_clone=") && note.ends_with(&suffix)
-                            })
-                        })
-                    })
-            }),
-            "missing explain-lowering selection for {method}: {records:#?}"
-        );
-    }
 }
 
 #[test]
 fn guard_failures_match_node_and_unsafe_parameters_stay_generic() {
     let temp = tempfile::tempdir().expect("tempdir");
     copy_semantic_fixture(temp.path());
-    let (binary, _) = compile(temp.path(), "main.ts", false);
+    let (binary, _) = compile(temp.path(), "main.ts", true);
     let node = run_node(temp.path(), "main.ts");
     let ordinary = run(&binary, temp.path(), false);
     let moving = run(&binary, temp.path(), true);
@@ -331,9 +256,28 @@ fn guard_failures_match_node_and_unsafe_parameters_stay_generic() {
             "aliased/reassigned parameter must stay generic: {method}\n{ir}"
         );
     }
+    let clone = "perry_method_main_ts__Registry__read$pshape_args";
+    assert!(ir.contains(&format!("call double @{clone}(")));
+    let clone_body = function_body(&ir, &format!("@{clone}("));
+    // The one argument of `ForeignReader.read` is proven, so its body needs
+    // no clone to know the imported layout.
+    let foreign_body = function_body(&ir, "@perry_method_main_ts__ForeignReader__read$sig(");
+    for body in [clone_body, foreign_body] {
+        assert!(
+            !body.contains("@perry_probe_get") && !body.contains("@js_object_get_field"),
+            "a known argument layout must be read in place:\n{body}"
+        );
+    }
     assert!(
-        ir.contains("ForeignReader__read$pshape_args"),
-        "a local method must be able to guard an imported argument layout:\n{ir}"
+        read_native_records(temp.path()).iter().any(|record| {
+            record["consumer"] == "proven_shape_argument_method_call"
+                && record["notes"].as_array().is_some_and(|notes| {
+                    notes
+                        .iter()
+                        .any(|note| note.as_str() == Some(&format!("argument_clone={clone}")))
+                })
+        }),
+        "missing explain-lowering selection of {clone}"
     );
     let alias_clone = "perry_method_main_ts__AliasReader__read$pshape_args";
     let _alias_clone_body = function_body(&ir, &format!("@{alias_clone}("));

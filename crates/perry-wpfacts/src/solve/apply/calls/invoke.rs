@@ -57,9 +57,9 @@ impl Model {
                     self.view_species(call, view, t);
                 }
             }
-            Cons::NewProgram { call } => {
+            Cons::NewProgram { call, own } => {
                 for &t in toks {
-                    self.construct_program(call, t);
+                    self.construct_program(call, t, own);
                 }
             }
             Cons::FromArrayLike { dst } => {

@@ -42,7 +42,11 @@ impl Model {
             Cons::CallThis { call, this } => format!("callthis {n} {call} {this}"),
             Cons::New { call } => format!("new {n} {call}"),
             Cons::NewViewSpecies { call, view } => format!("newviewspecies {n} {call} {view}"),
-            Cons::NewProgram { call } => format!("newprogram {n} {call}"),
+            Cons::NewProgram { call, own: None } => format!("newprogram {n} {call}"),
+            Cons::NewProgram {
+                call,
+                own: Some(own),
+            } => format!("newprogram {n} {call} {own:?}"),
             Cons::FromArrayLike { dst } => format!("fromarraylike {n} {dst}"),
             Cons::ReflectNew { call, new_target } => format!("reflectnew {n} {call} {new_target}"),
             Cons::ReflectNewTarget { call, target } => {
@@ -109,6 +113,7 @@ impl Model {
                 d,
                 ..
             } => format!("restspread {n} src={src} joined={joined} foreign={foreign} d={d}"),
+            Cons::StrEqual { strs, dst } => format!("strequal {n} {strs} {dst}"),
             Cons::TypeIs { mask, unknown, dst } => {
                 let known = if *unknown { "" } else { " known" };
                 format!("typeis {n} {mask:#x} {dst}{known}")
@@ -130,6 +135,7 @@ impl Model {
             Cons::NotInstance { ns, hook, dst } => format!("notinstance {n} {ns:?} {hook} {dst}"),
             Cons::ProtoObjects { dst } => format!("protoobjects {n} {dst}"),
             Cons::Objects { dst } => format!("objects {n} {dst}"),
+            Cons::KeySplit { split } => format!("keysplit {n} {split}"),
             Cons::TypeofObject { function, dst } => format!("typeofobject {n} {function} {dst}"),
             Cons::Brand { proto, dst } => format!("brand {n} {dst} proto={proto}"),
             Cons::TopIfAny { dst, from, reason } => format!(

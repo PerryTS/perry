@@ -496,7 +496,18 @@ fn find_request(
         }
         return resolve_file(&package_dir).ok_or(ResolveError::NotFound);
     }
-    Err(ResolveError::NotFound)
+    addon_package_module(base, specifier).ok_or(ResolveError::NotFound)
+}
+
+/// The module of an addon package whose directory is not on this machine. The
+/// nearest copy wins, as on disk; an isolated store (pnpm) keeps the package
+/// outside every directory above `base`, and there the only copy is the one.
+fn addon_package_module(base: &std::path::Path, specifier: &str) -> Option<std::path::PathBuf> {
+    let module = crate::node_api_host::hooks::module_of_request(specifier)?;
+    let tail = std::path::Path::new("node_modules").join(module);
+    base.ancestors()
+        .find_map(|ancestor| resolve_file_candidate(&ancestor.join(&tail)))
+        .or_else(|| MODULE_PATH_REGISTRY.with(|registry| registry.only_path_ending(&tail)))
 }
 
 fn object_ptr(value: f64) -> *mut crate::object::ObjectHeader {
@@ -1537,7 +1548,11 @@ pub extern "C" fn js_require_resolve_node_modules(from_dir: f64, specifier: f64)
         }
         match dir.parent() {
             Some(parent) => dir = parent,
-            None => return f64::from_bits(TAG_UNDEFINED),
+            None => {
+                return addon_package_module(std::path::Path::new(&from), &spec)
+                    .map(|path| string_value(&path.to_string_lossy()))
+                    .unwrap_or_else(undefined);
+            }
         }
     }
 }

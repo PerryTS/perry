@@ -889,13 +889,24 @@ impl ShapeRecordRef {
         if slots.is_null() || len < count {
             return None;
         }
-        // SSO is canonical (length and bytes in the bits), so an SSO entry
-        // names the key exactly when its bits are the key's SSO form.
-        let sso = crate::JSValue::try_short_string(key_bytes).map(|value| value.bits());
-        let pos = (0..count).find(|&i| {
-            let bits = (*slots.add(i)).to_bits();
-            bits == key_bits || stored_bits_name(key_bytes, sso, bits)
-        });
+        let pos = if r.logical_key_count >= super::KEYS_INDEX_THRESHOLD {
+            super::keys_lookup::key_list_position(
+                self.keys_view(),
+                r.logical_key_count,
+                key_bits,
+                key_bytes,
+                super::key_bytes_hash(key_bytes.as_ptr(), key_bytes.len()),
+            )
+            .map(|i| i as usize)
+        } else {
+            // SSO is canonical (length and bytes in the bits), so an SSO entry
+            // names the key exactly when its bits are the key's SSO form.
+            let sso = crate::JSValue::try_short_string(key_bytes).map(|value| value.bits());
+            (0..count).find(|&i| {
+                let bits = (*slots.add(i)).to_bits();
+                bits == key_bits || stored_bits_name(key_bytes, sso, bits)
+            })
+        };
         match pos {
             None => Some(None),
             // An accessor key's slot holds its pair, not a value.
@@ -1004,7 +1015,7 @@ mod shapes_ordinary_dir;
 pub(crate) use shapes_ordinary_dir::slot_guess_confirmed;
 pub(crate) use shapes_ordinary_dir::{
     coloured_intrinsic_member, dir_atoms, function_receiver_record_in, ordinary_dir_addr,
-    plain_positional_key_words, publish_agent_atoms, retract_agent_atoms,
+    plain_positional_key_words, plain_positional_keys, publish_agent_atoms, retract_agent_atoms,
 };
 
 /// Byte equality without a libc call for the short keys property names are.
@@ -5833,7 +5844,10 @@ unsafe fn index_range(shape: &mut ShapeIndex, keys: *const ArrayHeader, key_coun
 /// `build` gates first-time index construction (callers keep their
 /// historical thresholds: write path ≥ `KEYS_INDEX_THRESHOLD`, read path
 /// ≥ `WIDE_KEY_INDEX_MIN_KEYS`) — but an entry that already exists is
-/// consulted regardless, so a read may reuse the index a write built.
+/// consulted regardless, so a read may reuse the index a write built. It is
+/// asked for OWNED lists only: a delete drops an owned list's index, while a
+/// canonical list's prefix never changes, so its index is built on the first
+/// lookup and stays complete.
 /// A key-index consultation's answer, distinguishing "this COMPLETE index
 /// proves the key absent" from "the index cannot answer".
 pub(crate) enum KeysIndexVerdict {
@@ -5878,16 +5892,8 @@ pub(crate) unsafe fn shape_slot_lookup_verdict(
     let node = shape_keys.node_for(key_count);
     if node != NO_NODE {
         let verdict =
-            crate::object::canonical_keys::with_backing_shapes(keys, key_count, node, |list| {
-                let shape = match &mut list.index {
-                    Some(shape) => shape,
-                    None if !build => return KeysIndexVerdict::Unindexed,
-                    index @ None => index.insert(Box::new(ShapeIndex {
-                        indexed_len: 0,
-                        slots: SlotIndex::new(),
-                    })),
-                };
-                consult_shape_index(shape, keys, key_bytes, key_hash, key_count)
+            crate::object::canonical_keys::with_backing_index(keys, key_count, node, |index| {
+                consult_shape_index(index, keys, key_bytes, key_hash, key_count)
             });
         if let Some(verdict) = verdict {
             return verdict;
@@ -5920,10 +5926,10 @@ pub(crate) unsafe fn shape_slot_lookup_verdict(
                 return KeysIndexVerdict::Unindexed;
             }
             inner.note_young_keys(keys_id as u64);
-            inner.owned_indices.entry(keys_id).or_insert(ShapeIndex {
-                indexed_len: 0,
-                slots: SlotIndex::new(),
-            })
+            inner
+                .owned_indices
+                .entry(keys_id)
+                .or_insert_with(ShapeIndex::new)
         }
     };
     consult_shape_index(shape, keys, key_bytes, key_hash, key_count)

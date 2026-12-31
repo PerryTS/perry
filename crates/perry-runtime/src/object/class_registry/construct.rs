@@ -860,6 +860,10 @@ unsafe fn construct_registered_class_ref_entry(
     let _buffer = unsafe { scope.hold_buffer(args_ptr, args_len) };
     let args = scope.root_args_raw(args_ptr, args_len);
     let new_target_root = scope.root_nanbox_f64(new_target);
+    if target_cid == instance_cid && crate::promise::subclass::constructs_directly(new_target) {
+        return crate::promise::subclass::construct(new_target_root.get_nanbox_f64(), args.at(0));
+    }
+    let new_target = new_target_root.get_nanbox_f64();
     // GetPrototypeFromConstructor(newTarget) (ECMA-262 10.1.13) for a
     // newTarget that is no class (`Reflect.construct(C, [], function F() {})`):
     // the instance's [[Prototype]] is `F.prototype`, read before the birth

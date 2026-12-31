@@ -79,6 +79,11 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_text_encoder_encode_llvm", I64, &[DOUBLE]);
     // decode(handle, input) -> string ptr
     module.declare_function("js_text_decoder_decode_llvm", I64, &[DOUBLE, DOUBLE]);
+    module.declare_function(
+        "js_text_decoder_decode_subarray",
+        I64,
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, I32],
+    );
     module.declare_function("js_text_decoder_encoding", I64, &[DOUBLE]);
     module.declare_function("js_text_decoder_fatal", DOUBLE, &[DOUBLE]);
     module.declare_function("js_text_decoder_ignore_bom", DOUBLE, &[DOUBLE]);

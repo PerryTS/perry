@@ -34,6 +34,14 @@
  ],
  "entries": [
   {
+   "file": "crates/perry-runtime/src/object/shaped_symbols.rs",
+   "names": [
+    "LISTED"
+   ],
+   "verdict": "no_heap_address",
+   "why": "species_of's 64 AtomicU64 sites, each a process-global, never-reused ordinary ShapeId with the slot and inline bound where that layout keeps @@species, or a not-listed marker. They store no receiver, key list, getter or arena address, and a read compares the word with the live receiver's before it uses the slot."
+  },
+  {
    "file": "crates/perry-runtime/src/runtime_state_key.rs",
    "names": [
     "MEMO"
@@ -826,14 +834,6 @@
    ],
    "verdict": "no_heap_address",
    "why": "ExtensionTable of extension-crate dispatcher function pointers registered via register_extension (class_handles.rs:786); inline AtomicPtr slots plus a leaked Box<[*mut ()]> overflow list of code pointers, no GC heap addresses."
-  },
-  {
-   "file": "crates/perry-runtime/src/object/class_handles.rs",
-   "names": [
-    "HANDLE_OWN_PROPERTY_NAMES_DISPATCH_PTR"
-   ],
-   "verdict": "no_heap_address",
-   "why": "AtomicPtr holding a single extern \"C\" probe/dispatch function pointer, written only by its js_register_* entry point (`HANDLE_OWN_PROPERTY_NAMES_DISPATCH_PTR.store(f as *mut ())`, class_handles.rs:794); code address."
   },
   {
    "file": "crates/perry-runtime/src/object/class_handles.rs",

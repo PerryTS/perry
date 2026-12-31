@@ -1325,6 +1325,8 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         DOUBLE,
         &[DOUBLE, DOUBLE, DOUBLE, PTR, I32],
     );
+    // R-ARGV: a body that holds its arguments by value.
+    module.declare_function("js_arguments_bundle_values", VOID, &[DOUBLE, I32, PTR]);
     module.declare_function("js_array_like_to_array", I64, &[DOUBLE]);
     module.declare_function("js_object_get_class_id", I32, &[I64]);
     module.declare_function("js_object_alloc_with_parent", I64, &[I32, I32, I32]);

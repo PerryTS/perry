@@ -13,10 +13,12 @@ class WideReceiver {
 class Tail extends Array<any> {}
 
 function invoke(instance: any, prefix: string, args: any[]): string {
+  (globalThis as any).gc?.();
   return instance.run(prefix, ...args);
 }
 
 function invokeWide(instance: any, prefix: string, args: any[]): string {
+  (globalThis as any).gc?.();
   return instance.run(prefix, ...args);
 }
 

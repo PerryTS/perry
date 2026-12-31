@@ -160,7 +160,7 @@ pub fn map_cons(
             call: k(call),
             view,
         },
-        NewProgram { call } => NewProgram { call: k(call) },
+        NewProgram { call, own } => NewProgram { call: k(call), own },
         FromArrayLike { dst } => FromArrayLike { dst: n(dst) },
         ReflectNew { call, new_target } => ReflectNew {
             call: k(call),
@@ -226,6 +226,7 @@ pub fn map_cons(
             unknown,
             dst: n(dst),
         },
+        StrEqual { strs, dst } => StrEqual { strs, dst: n(dst) },
         ProtoObjects { dst } => ProtoObjects { dst: n(dst) },
         NotRegExp { dst } => NotRegExp { dst: n(dst) },
         NotBuffer { shared, dst } => NotBuffer {
@@ -261,6 +262,7 @@ pub fn map_cons(
             dst: n(dst),
         },
         Objects { dst } => Objects { dst: n(dst) },
+        KeySplit { split } => KeySplit { split },
         TypeofObject { function, dst } => TypeofObject {
             function,
             dst: n(dst),
@@ -1051,6 +1053,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | SpreadForeign { .. }
             | RestSpread { .. }
             | TypeIs { .. }
+            | StrEqual { .. }
             | Objects { .. }
             | TypeofObject { .. }
             | PrimEqual { .. }

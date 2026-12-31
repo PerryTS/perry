@@ -280,6 +280,9 @@ pub struct Gen<'a> {
     /// Negative control of rule AND-JOIN (`gen/narrow.rs`,
     /// `PERRY_FACTS_SABOTAGE=andjoin`): the right operand's side alone.
     pub and_join_sabotage: bool,
+    /// `PERRY_FACTS_SABOTAGE=liteq`: rule R-LIT-EQ narrows where `x === s`
+    /// is false too.
+    pub lit_eq_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=g1true`): a failed
     /// `x.f === true` is taken for a falsy `x.f`.
     pub g1_sabotage: bool,
@@ -308,6 +311,10 @@ pub struct Gen<'a> {
     /// `(module, byte offset, argument nodes)` of each method call site
     /// (`bindings::ModuleBindings::call_arg_ranges`).
     pub(crate) call_args_at: Vec<(u32, u32, Vec<NodeId>)>,
+    /// The `this` a sloppy function's body reads (`sloppy_this`), by
+    /// function: what a fact about `this` inside that body describes
+    /// (`Gen::body_this`).
+    pub(crate) this_views: FxHashMap<FnIdx, NodeId>,
     /// `(module, byte offset, result node)` of each call site with a source
     /// offset (`bindings::ModuleBindings::number_calls`).
     pub(crate) call_results_at: Vec<(u32, u32, NodeId)>,
@@ -1031,6 +1038,7 @@ impl<'a> Gen<'a> {
             module_lets: Default::default(),
             cell_guard_sabotage: false,
             and_join_sabotage: false,
+            lit_eq_sabotage: false,
             g1_sabotage: false,
             elem_guard_sabotage: false,
             elem_clean: Default::default(),
@@ -1040,6 +1048,7 @@ impl<'a> Gen<'a> {
             webs: webs::WebsCount::from_env(),
             narrow_consts: Default::default(),
             call_args_at: Vec::new(),
+            this_views: Default::default(),
             call_results_at: Vec::new(),
             new_callees_at: Vec::new(),
             owner_facts: Default::default(),

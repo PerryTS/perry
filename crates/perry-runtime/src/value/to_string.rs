@@ -57,7 +57,9 @@ unsafe fn object_field_to_owned_string(
     }
     let len = (*s_ptr).byte_len as usize;
     let data = (s_ptr as *const u8).add(std::mem::size_of::<crate::string::StringHeader>());
-    Some(String::from_utf8_lossy(std::slice::from_raw_parts(data, len)).into_owned())
+    Some(crate::string::to_owned_utf8(std::slice::from_raw_parts(
+        data, len,
+    )))
 }
 
 /// Convert a NaN-boxed f64 value to a string pointer.
@@ -153,6 +155,20 @@ pub(crate) fn reference_to_string(
             return js_jsvalue_to_string_impl(target, reject_symbol);
         }
         return crate::string::js_string_from_bytes(b"[object Object]".as_ptr(), 15);
+    }
+    // ToPrimitive(value, string) of a native handle, by property reads alone:
+    // its payload is an id, so none of the header probes below apply.
+    if jsval.is_handle() && !skip_to_primitive {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let handle = scope.root_nanbox_f64(value);
+        // SAFETY: both accept any value and read a handle through its dispatchers.
+        let primitive = unsafe { crate::symbol::js_to_primitive(value, 2) };
+        if primitive.to_bits() != value.to_bits() {
+            return js_jsvalue_to_string_impl(primitive, reject_result);
+        }
+        if let Some(primitive) = unsafe { ordinary_to_primitive_string(handle.get_nanbox_f64()) } {
+            return js_jsvalue_to_string_impl(primitive, reject_result);
+        }
     }
     // Only a *real heap pointer* (above the whole synthetic handle band)
     // may enter the object-deref block below. The prior `>= 0x10000` floor

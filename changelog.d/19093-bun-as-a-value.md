@@ -1,0 +1,1 @@
+**`Bun` can be used as a value: `const B = Bun; B.serve(...)`.** It threw a ReferenceError without `--platform bun`, and with it `B.serve(...)` returned `undefined`. `typeof Bun` stays `"undefined"` without the flag, as in Node.

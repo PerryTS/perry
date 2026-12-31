@@ -4,6 +4,7 @@
 //! move of the single ~1770-line orchestrator; all helpers it calls remain in
 //! the parent `link` module and are pulled in via `use super::*`.
 
+use super::super::post_link::KeptSymbolTable;
 use super::*;
 use rayon::prelude::*;
 
@@ -42,6 +43,10 @@ pub(crate) struct LinkInvocation<'a> {
     /// `--debug-symbols`: keep symbols / emit a PDB so RUST_BACKTRACE
     /// panics in the compiled app symbolize. Windows-active today.
     pub(crate) debug_symbols: bool,
+    /// What stays of the symbol table in the finished executable.
+    pub(in crate::commands::compile) kept_symbols: KeptSymbolTable,
+    /// Something reads the symbols of this link's executable.
+    pub(crate) symbols_are_read: bool,
     /// `--verbose` (#6899): print the exact linker invocation before spawning
     /// it and its exit status after. The hang reported in #6899 sits between
     /// the `[strip-dedup]` line and the `Wrote executable:` line, a window that logs
@@ -80,9 +85,12 @@ pub(crate) fn build_and_run_link(link: LinkInvocation<'_>) -> Result<LinkCacheSt
         exe_path,
         format,
         debug_symbols,
+        kept_symbols,
+        symbols_are_read,
         verbose,
         lazy_import_candidates,
     } = link;
+    let mut stripped = false;
     // #498 - supply-chain gate. Before any prebuilt archive hits the
     // linker, hash it and compare against `perry.lock`. First build
     // writes the lockfile; subsequent builds verify. Mismatch fails
@@ -285,6 +293,10 @@ pub(crate) fn build_and_run_link(link: LinkInvocation<'_>) -> Result<LinkCacheSt
             }
             if let Some(mode) = lld {
                 super::elf_linker::add_link_args(&mut cmd, mode);
+                if super::super::bootstrap::is_debug_build() {
+                    stripped = kept_symbols == KeptSymbolTable::Nothing && !symbols_are_read;
+                    super::elf_linker::add_debug_link_args(&mut cmd, stripped);
+                }
             }
             // An Android program is a shared object, and a shared object
             // exports every default-visibility symbol: each one is a
@@ -1839,8 +1851,10 @@ pub(crate) fn build_and_run_link(link: LinkInvocation<'_>) -> Result<LinkCacheSt
         obj_paths,
         obj_fingerprints,
         exe_path,
-        super::super::post_link::keeps_debug_data(ctx, target, false),
+        kept_symbols,
+        ctx.pass_results.as_deref().map(|kept| &kept.link),
     );
+    link_cache_status.stripped = stripped;
     if !link_cache_status.linked {
         if let Some(path) = embedded_info_plist_path {
             let _ = fs::remove_file(path);

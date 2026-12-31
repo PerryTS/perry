@@ -1,33 +1,67 @@
 //! Default-derived Construct uses the original argument list. Its own-field
 //! entry and constructor kind are immutable ClassDeclaration image facts.
 use super::class_registry::declarations::{CLASS_DECL_DEFAULT_DERIVED, class_declaration};
-use super::class_value::class_value_id;
 use perry_abi::layouts::CLASS_DECL_ONLY_SUPER;
 
-/// The classes [`constructs_only_promise`] looks at: a bound on its walk. A
-/// deeper chain only loses the fast path.
+/// The classes [`promise_chain`] looks at: a bound on its walk. A deeper
+/// chain only loses the fast path.
 const MAX_PROMISE_CHAIN: usize = 32;
+
+/// %Promise%, when `ctor` is a class whose superclasses end there and `accepts`
+/// says yes to each class function and its id. Every step is the
+/// [[Prototype]] a class has now, as `super()` reads it, so
+/// `Object.setPrototypeOf` on a class is seen here.
+fn promise_chain(ctor: f64, accepts: impl Fn(usize, u32) -> bool) -> Option<usize> {
+    let promise = crate::array::intrinsic_constructor_addr_if_bound(
+        super::BuiltinConstructorIdentity::Promise,
+    );
+    let mut bits = ctor.to_bits();
+    for _ in 0..=MAX_PROMISE_CHAIN {
+        if bits & crate::value::TAG_MASK != crate::value::POINTER_TAG
+            || !crate::closure::is_closure_bits(bits)
+        {
+            return None;
+        }
+        let ptr = (bits & crate::value::POINTER_MASK) as usize;
+        if ptr == promise {
+            return Some(ptr);
+        }
+        let closure = ptr as *mut crate::closure::ClosureHeader;
+        // SAFETY: a live closure cell, proven above.
+        unsafe {
+            let class_id = super::class_value::class_closure_id_unchecked(closure)?;
+            if !accepts(ptr, class_id) {
+                return None;
+            }
+            bits = super::class_value::constructor_parent_bits(closure);
+        }
+    }
+    None
+}
 
 /// Whether `new ctor(executor)` only runs %Promise% and gives the result the
 /// prototype of `ctor`: a chain of classes with nothing of their own to
 /// construct (an image fact of each declaration) that ends at the intrinsic.
-/// The superclass is the [[Prototype]] each class has now, as `super()` reads
-/// it, so `Object.setPrototypeOf` on a class is seen here.
 pub(crate) fn constructs_only_promise(ctor: f64) -> bool {
-    let mut ctor = ctor;
-    for _ in 0..MAX_PROMISE_CHAIN {
-        let plain = class_value_id(ctor)
-            .and_then(class_declaration)
-            .is_some_and(|declaration| declaration.flags & CLASS_DECL_ONLY_SUPER != 0);
-        if !plain {
-            return false;
-        }
-        ctor = super::js_object_get_prototype_of(ctor);
-        if ctor.to_bits() == super::builtin_constructor_value("Promise").to_bits() {
-            return true;
-        }
-    }
-    false
+    promise_chain(ctor, |_, class_id| {
+        class_declaration(class_id)
+            .is_some_and(|declaration| declaration.flags & CLASS_DECL_ONLY_SUPER != 0)
+    })
+    .is_some()
+}
+
+/// Whether `ctor[@@species]` is `ctor`, answered by the getter %Promise% was
+/// born with: no class of the chain owns the key and %Promise% still has its
+/// own. No code of the program runs to ask.
+pub(crate) fn has_promise_species(ctor: f64) -> bool {
+    use super::shaped_symbols::Species;
+    use crate::closure::props::fn_species;
+    // SAFETY: `promise_chain` hands out live closure cells.
+    promise_chain(
+        ctor,
+        |class, _| unsafe { fn_species(class) } == Species::Absent,
+    )
+    .is_some_and(|promise| unsafe { fn_species(promise) } == Species::Intrinsic)
 }
 
 pub(crate) unsafe fn try_construct(

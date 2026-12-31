@@ -49,6 +49,7 @@ pub(crate) mod compat_response;
 mod controls;
 pub(crate) mod dispatch;
 pub(crate) mod emitter;
+mod file_response;
 pub(crate) mod headers;
 pub(crate) mod parked;
 mod pump;
@@ -70,8 +71,8 @@ pub(crate) use pump::{
 #[cfg(test)]
 pub(crate) use session::tests::client_session as test_client_session;
 pub(crate) use session::{
-    local_client_connect_ready, local_server_handle_for_client, local_server_session_event_ready,
-    mark_server_sessions_closed,
+    js_node_http2_connect, local_client_connect_ready, local_server_handle_for_client,
+    local_server_session_event_ready, mark_server_sessions_closed,
 };
 pub(crate) use turnloop_glue::{
     announce_session, bind_turnloop_client_port, bind_turnloop_session, complete_turnloop_ping,
@@ -170,8 +171,8 @@ pub struct Http2SecureServer {
     pub settings: Http2SettingsState,
     /// Node's `allowHTTP1`: what an ALPN negotiation of `http/1.1` means.
     pub allow_http1: bool,
-    /// `streamResetBurst` and `streamResetRate`.
-    pub(crate) resets: crate::server::turnloop_h2::conn::ResetBudget,
+    /// What one peer may do and hold.
+    pub(crate) budget: crate::server::turnloop_h2::budget::PeerBudget,
 }
 
 pub struct Http2SessionHandle {
@@ -591,7 +592,7 @@ pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handl
         }
         let opts_f64 = opts.get();
 
-        let (settings, allow_http1, resets) = turnloop_listen::server_options(opts_f64);
+        let (settings, allow_http1, budget) = turnloop_listen::server_options(opts_f64);
         let handler = handler.get();
         register_handle(Http2SecureServer {
             handler,
@@ -601,7 +602,7 @@ pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handl
             base: HttpServer::with_handler(handler),
             settings,
             allow_http1,
-            resets,
+            budget,
         })
     }
 }
@@ -628,7 +629,7 @@ pub unsafe extern "C" fn js_node_http2_create_server(first_arg: f64, second_arg:
         };
         let scope = perry_ffi::TransientRootScope::enter();
         let handler = scope.root_addr(handler);
-        let (settings, allow_http1, resets) = turnloop_listen::server_options(options);
+        let (settings, allow_http1, budget) = turnloop_listen::server_options(options);
         let handler = handler.get();
         register_handle(Http2SecureServer {
             handler,
@@ -638,7 +639,7 @@ pub unsafe extern "C" fn js_node_http2_create_server(first_arg: f64, second_arg:
             base: HttpServer::with_handler(handler),
             settings,
             allow_http1,
-            resets,
+            budget,
         })
     }
 }

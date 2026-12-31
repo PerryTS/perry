@@ -1,0 +1,1 @@
+- An HTTP/1 server does less work for each request: the timer of a connection moves only when a limit ends sooner than it is set for, and the text of the `Date` header is made once a second. The limits end when they did before.

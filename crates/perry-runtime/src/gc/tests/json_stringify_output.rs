@@ -8,7 +8,7 @@ fn large_native_json_output_is_an_individually_tracked_leaf() {
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
 
     let text = format!("[\"{}\"]", "abcdefgh".repeat(128 * 1024));
-    let result = crate::json::json_string_from_native_output_bytes(text.as_bytes());
+    let result = crate::json::json_string_from_native_output(&text);
 
     assert!(malloc_user_ptr_tracked(result.cast()));
     unsafe {
@@ -20,7 +20,7 @@ fn large_native_json_output_is_an_individually_tracked_leaf() {
     }
 
     let unicode = format!("[\"{}\"]", "é😀".repeat(128 * 1024));
-    let unicode_result = crate::json::json_string_from_native_output_bytes(unicode.as_bytes());
+    let unicode_result = crate::json::json_string_from_native_output(&unicode);
     assert!(malloc_user_ptr_tracked(unicode_result.cast()));
     unsafe {
         assert_eq!(

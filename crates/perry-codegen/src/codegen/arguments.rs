@@ -26,6 +26,34 @@ pub(crate) enum ArgumentsCallee<'a> {
     CurrentClosure,
 }
 
+/// What the trailing slot of a body holds instead of the argument bundle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArgumentSlot {
+    /// R-ARGC: the argument count, a Number.
+    Count,
+    /// R-ARGV: the address, in the bits of a double, of `1 + width` words in
+    /// the caller's frame: the argument count and the first `width` arguments,
+    /// `undefined` where the call passed fewer. The body copies them into
+    /// roots of its own before anything can collect
+    /// ([`unpack_argument_values`]).
+    Values(u32),
+}
+
+/// The plain functions whose body takes no bundle, by FuncId.
+pub(crate) type ArgumentSlots = std::collections::HashMap<u32, ArgumentSlot>;
+
+/// The most leading arguments a call hands over by value.
+const MAX_ARGUMENT_VALUES: u32 = 8;
+
+/// The roots of a body that takes [`ArgumentSlot::Values`].
+#[derive(Clone, Debug)]
+pub(crate) struct ArgumentValues {
+    /// The argument count, a Number.
+    count: String,
+    /// One rooted slot per leading argument.
+    slots: Vec<String>,
+}
+
 /// Every compiler-selected arguments length representation uses the same
 /// lowering. The object form validates the live birth shape at each read.
 pub(crate) fn lower_arguments_length(
@@ -286,6 +314,7 @@ pub(crate) fn materialize_arguments_object(
     params: &[Param],
     body: Option<&[Stmt]>,
     callee: ArgumentsCallee<'_>,
+    values: Option<ArgumentValues>,
 ) {
     let Some(synth_param) = params.iter().find(|p| p.arguments_object.is_some()) else {
         return;
@@ -307,6 +336,18 @@ pub(crate) fn materialize_arguments_object(
             &synth_param.ty,
             perry_hir::types::Type::Named(name) if name == SYNTHETIC_ARGUMENTS_LENGTH_TYPE
         ) {
+            if let Some(values) = values {
+                ctx.elided_arguments.insert(
+                    synth_param.id,
+                    ElidedArguments {
+                        restricted_callee: meta.restricted_callee,
+                        callee: callee.into(),
+                        length_slot: values.count.clone(),
+                        deferred: None,
+                        values: Some(values),
+                    },
+                );
+            }
             return;
         }
         let Some(arguments_slot) = ctx.locals.get(&synth_param.id).cloned() else {
@@ -320,20 +361,14 @@ pub(crate) fn materialize_arguments_object(
         let len = ctx.block().uitofp(I32, &len, DOUBLE);
         let length_slot = ctx.func.alloca_entry(DOUBLE);
         ctx.block().store(DOUBLE, &len, &length_slot);
-        let callee = match callee {
-            ArgumentsCallee::Undefined => ElidedArgumentsCallee::Undefined,
-            ArgumentsCallee::FunctionWrapper(wrapper) => {
-                ElidedArgumentsCallee::FunctionWrapper(wrapper.to_string())
-            }
-            ArgumentsCallee::CurrentClosure => ElidedArgumentsCallee::CurrentClosure,
-        };
         ctx.elided_arguments.insert(
             synth_param.id,
             ElidedArguments {
                 restricted_callee: meta.restricted_callee,
-                callee,
+                callee: callee.into(),
                 length_slot,
                 deferred: None,
+                values: None,
             },
         );
         return;
@@ -351,19 +386,13 @@ pub(crate) fn materialize_arguments_object(
     // An inline constructor shares its caller's native frame, so reset at
     // this dynamic entry too (a constructor site may execute in a loop).
     ctx.block().store(I8, "0", &ready);
-    let callee = match callee {
-        ArgumentsCallee::Undefined => ElidedArgumentsCallee::Undefined,
-        ArgumentsCallee::FunctionWrapper(wrapper) => {
-            ElidedArgumentsCallee::FunctionWrapper(wrapper.to_string())
-        }
-        ArgumentsCallee::CurrentClosure => ElidedArgumentsCallee::CurrentClosure,
-    };
     ctx.elided_arguments.insert(
         synth_param.id,
         ElidedArguments {
             restricted_callee: meta.restricted_callee,
-            callee,
+            callee: callee.into(),
             length_slot: String::new(),
+            values: None,
             deferred: Some(DeferredArguments {
                 params: params.to_vec(),
                 ready,
@@ -572,6 +601,16 @@ pub(crate) enum ElidedArgumentsCallee {
     CurrentClosure,
 }
 
+impl From<ArgumentsCallee<'_>> for ElidedArgumentsCallee {
+    fn from(callee: ArgumentsCallee<'_>) -> Self {
+        match callee {
+            ArgumentsCallee::Undefined => Self::Undefined,
+            ArgumentsCallee::FunctionWrapper(wrapper) => Self::FunctionWrapper(wrapper.into()),
+            ArgumentsCallee::CurrentClosure => Self::CurrentClosure,
+        }
+    }
+}
+
 /// A function-local `arguments` binding whose slot holds the raw bundle
 /// instead of an Arguments object (either [`ArgumentsElision`]).
 #[derive(Clone, Debug)]
@@ -582,6 +621,8 @@ pub(crate) struct ElidedArguments {
     /// the prologue.
     pub(crate) length_slot: String,
     pub(crate) deferred: Option<DeferredArguments>,
+    /// R-ARGV: the arguments themselves; the binding has no bundle.
+    values: Option<ArgumentValues>,
 }
 
 #[derive(Clone, Debug)]
@@ -609,6 +650,11 @@ pub(crate) struct DeferredArguments {
 /// Parameter defaults are scanned with the body: they evaluate in the
 /// function's scope and see the same binding.
 pub(crate) fn arguments_elision(params: &[Param], body: &[Stmt]) -> Option<ArgumentsElision> {
+    classify_arguments(params, body).map(|(elision, _)| elision)
+}
+
+/// [`arguments_elision`] with the uses it rests on.
+fn classify_arguments(params: &[Param], body: &[Stmt]) -> Option<(ArgumentsElision, LocalUses)> {
     if crate::codegen::helpers::body_has_fixed_generator_state(body) {
         return None;
     }
@@ -619,7 +665,7 @@ pub(crate) fn arguments_elision(params: &[Param], body: &[Stmt]) -> Option<Argum
         return None;
     }
     if uses.index_reads == 0 && uses.spread_reads == 0 {
-        return Some(ArgumentsElision::LengthOnly);
+        return Some((ArgumentsElision::LengthOnly, uses));
     }
     if uses.captured {
         return None;
@@ -633,7 +679,7 @@ pub(crate) fn arguments_elision(params: &[Param], body: &[Stmt]) -> Option<Argum
             }
         }
     }
-    Some(ArgumentsElision::Reads)
+    Some((ArgumentsElision::Reads, uses))
 }
 
 /// Syntactic uses of one local, as [`arguments_elision`] classifies them.
@@ -648,6 +694,9 @@ struct LocalUses {
     length_reads: usize,
     /// `id[k]` reads.
     index_reads: usize,
+    /// How many leading arguments the `id[k]` reads name, `None` once one of
+    /// them has a key that is not an integer literal.
+    indexed: Option<u32>,
     /// `...id` operands directly in an `Expr::CallSpread`'s argument list.
     /// Every other spread form (`[...id]`, `new F(...id)`, `super(...id)`,
     /// `Math.max(...id)`, `a.push(...id)`) is an unclassified use.
@@ -665,7 +714,10 @@ impl LocalUses {
             .iter()
             .filter_map(|p| p.default.clone().map(Stmt::Expr))
             .collect();
-        let mut uses = Self::default();
+        let mut uses = Self {
+            indexed: Some(0),
+            ..Self::default()
+        };
         let mut refs = Vec::new();
         let mut visited_closures = HashSet::new();
         for stmt in body.iter().chain(&defaults) {
@@ -698,8 +750,14 @@ impl LocalUses {
             Expr::PropertyGet {
                 object, property, ..
             } if property == "length" && is_local(object) => self.length_reads += 1,
-            Expr::IndexGet { object, .. } | Expr::RegionOut { object, .. } if is_local(object) => {
-                self.index_reads += 1
+            Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. }
+                if is_local(object) =>
+            {
+                self.index_reads += 1;
+                self.indexed = self
+                    .indexed
+                    .zip(literal_index(index))
+                    .map(|(width, k)| width.max(k + 1));
             }
             Expr::Delete(target) if is_member(target) => self.reference_uses += 1,
             Expr::Call { callee, .. }
@@ -779,6 +837,13 @@ pub(crate) fn try_lower_elided_arguments_index_get(
     if elided.deferred.is_some() {
         return Ok(None);
     }
+    if let Some(values) = &elided.values {
+        // An index the call did not pass is an ordinary `[[Get]]` on the
+        // Arguments object, whose prototype `%Object.prototype%` never gains
+        // an index (DEC 250): `undefined`, as its slot holds.
+        let k = literal_index(index).expect("a body takes its arguments by value for literal keys");
+        return Ok(Some(ctx.block().load(DOUBLE, &values.slots[k as usize])));
+    }
     crate::rooting::with_operands_rooted(ctx, &[object, index], |ctx, vals| {
         let (raw_args, key) = (vals[0].clone(), vals[1].clone());
         let own = ctx.block().call(
@@ -837,6 +902,100 @@ pub(crate) fn try_lower_elided_arguments_index_get(
             ctx.block()
                 .phi(DOUBLE, &[(&own, &own_end), (&slow, &slow_end)]),
         ))
+    })
+}
+
+/// Write the words of [`ArgumentSlot::Values`] into `buffer`.
+pub(crate) fn write_argument_values(
+    blk: &mut LlBlock,
+    buffer: &str,
+    count: &str,
+    values: &[String],
+) {
+    blk.store(DOUBLE, count, buffer);
+    for (i, value) in values.iter().enumerate() {
+        let word = blk.gep(DOUBLE, buffer, &[(I64, &(i + 1).to_string())]);
+        blk.store(DOUBLE, value, &word);
+    }
+}
+
+/// The slot value that names `buffer` ([`ArgumentSlot::Values`]).
+pub(crate) fn argument_values_slot(blk: &mut LlBlock, buffer: &str) -> String {
+    let address = blk.ptrtoint(buffer, I64);
+    blk.bitcast_i64_to_double(&address)
+}
+
+/// The trailing slot of a direct call that passes `args` to a body which takes
+/// `slot`. Nothing may collect between this and the call.
+pub(crate) fn pass_argument_slot(
+    ctx: &mut FnCtx<'_>,
+    slot: ArgumentSlot,
+    args: &[String],
+) -> String {
+    let count = double_literal(args.len() as f64);
+    let ArgumentSlot::Values(width) = slot else {
+        return count;
+    };
+    let mut values: Vec<String> = args.iter().take(width as usize).cloned().collect();
+    let undefined = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+    values.resize(width as usize, undefined);
+    let buffer = ctx.func.alloca_entry_array(DOUBLE, values.len() + 1);
+    let blk = ctx.block();
+    write_argument_values(blk, &buffer, &count, &values);
+    argument_values_slot(blk, &buffer)
+}
+
+/// The shadow roots [`unpack_argument_values`] binds.
+pub(crate) fn value_roots(slot: Option<ArgumentSlot>) -> u32 {
+    match slot {
+        Some(ArgumentSlot::Values(width)) => width,
+        _ => 0,
+    }
+}
+
+/// R-ARGV: copy the caller's words into roots of this body, the first at
+/// shadow index `first_root`, and leave the count in the trailing slot. It
+/// belongs to the entry block, ahead of the first operation that can collect:
+/// the caller's words are not roots.
+pub(crate) fn unpack_argument_values(
+    lf: &mut crate::function::LlFunction,
+    params: &[Param],
+    slot: Option<ArgumentSlot>,
+    locals: &std::collections::HashMap<u32, String>,
+    first_root: u32,
+) -> Option<ArgumentValues> {
+    let Some(ArgumentSlot::Values(width)) = slot else {
+        return None;
+    };
+    let param = locals.get(&params.last()?.id)?;
+    let blk = lf.block_mut(0).expect("parameter entry");
+    let address = blk.load(DOUBLE, param);
+    let address = blk.bitcast_double_to_i64(&address);
+    let words = blk.inttoptr(I64, &address);
+    let count = blk.load(DOUBLE, &words);
+    blk.store(DOUBLE, &count, param);
+    let values: Vec<String> = (1..=width)
+        .map(|i| {
+            let word = blk.gep(DOUBLE, &words, &[(I64, &i.to_string())]);
+            blk.load(DOUBLE, &word)
+        })
+        .collect();
+    let slots = values
+        .iter()
+        .enumerate()
+        .map(|(i, value)| {
+            let slot = blk.alloca(DOUBLE);
+            blk.store(DOUBLE, value, &slot);
+            if crate::codegen::helpers::precise_root_analysis_enabled() {
+                let root = (first_root + i as u32).to_string();
+                blk.call_void("js_shadow_slot_bind", &[(I32, &root), (PTR, &slot)]);
+            }
+            slot
+        })
+        .collect();
+    Some(ArgumentValues {
+        count: param.clone(),
+        slots,
     })
 }
 
@@ -944,17 +1103,44 @@ pub(crate) fn method_supports_arguments_length_direct_abi(method: &perry_hir::Fu
 /// array, a closure that captures the binding can outlive the call, and any
 /// other use needs the arguments: those bodies keep the bundle.
 pub(crate) fn reads_only_argument_count(params: &[Param], body: &[Stmt]) -> bool {
-    let Some(synth_param) = params.last().filter(|p| p.arguments_object.is_some()) else {
-        return false;
-    };
-    !params
-        .iter()
-        .any(|p| p.is_rest && p.arguments_object.is_none())
-        && arguments_elision(params, body) == Some(ArgumentsElision::LengthOnly)
-        && !LocalUses::scan(body, params, synth_param.id).captured
+    argument_slot(params, body) == Some(ArgumentSlot::Count)
 }
 
-/// The parameters of a body [`reads_only_argument_count`] admits, its
+/// The form in which a body takes `arguments` when its trailing slot needs no
+/// bundle: the count alone, or with it the leading arguments when every
+/// `arguments[k]` it reads names one of them by a literal. A user rest
+/// parameter keeps its own array, and `...arguments` needs all of them.
+pub(crate) fn argument_slot(params: &[Param], body: &[Stmt]) -> Option<ArgumentSlot> {
+    params.last().filter(|p| p.arguments_object.is_some())?;
+    if params
+        .iter()
+        .any(|p| p.is_rest && p.arguments_object.is_none())
+    {
+        return None;
+    }
+    let (elision, uses) = classify_arguments(params, body)?;
+    if elision == ArgumentsElision::LengthOnly {
+        return (!uses.captured).then_some(ArgumentSlot::Count);
+    }
+    let width = uses.indexed.filter(|_| uses.spread_reads == 0)?;
+    (width <= MAX_ARGUMENT_VALUES).then_some(ArgumentSlot::Values(width))
+}
+
+/// The element an integer literal key names, if it can be passed by value.
+fn literal_index(key: &Expr) -> Option<u32> {
+    match key {
+        Expr::Integer(k) => u32::try_from(*k).ok(),
+        Expr::Number(k)
+            if k.fract() == 0.0 && (0.0..f64::from(MAX_ARGUMENT_VALUES)).contains(k) =>
+        {
+            Some(*k as u32)
+        }
+        _ => None,
+    }
+    .filter(|k| *k < MAX_ARGUMENT_VALUES)
+}
+
+/// The parameters of a body [`argument_slot`] admits, its
 /// trailing slot typed as the count.
 pub(crate) fn count_params(params: &[Param]) -> Vec<Param> {
     let mut params = params.to_vec();
@@ -966,7 +1152,8 @@ pub(crate) fn count_params(params: &[Param]) -> Vec<Param> {
 }
 
 /// Whether the slot of local `id` holds the call's argument count itself
-/// ([`count_params`]): `id.length` is the slot's value.
+/// ([`count_params`]; [`unpack_argument_values`] leaves it there):
+/// `id.length` is the slot's value.
 pub(crate) fn slot_is_argument_count(ctx: &FnCtx<'_>, id: u32) -> bool {
     matches!(ctx.local_type_hint(&id), Some(perry_hir::types::Type::Named(name)) if name == SYNTHETIC_ARGUMENTS_LENGTH_TYPE)
 }
@@ -1059,7 +1246,10 @@ mod length_only_tests {
 
 #[cfg(test)]
 mod elision_tests {
-    use super::{ArgumentsElision, arguments_elision, reads_only_argument_count};
+    use super::{
+        ArgumentSlot, ArgumentsElision, MAX_ARGUMENT_VALUES, argument_slot, arguments_elision,
+        reads_only_argument_count,
+    };
     use perry_hir::types::Type;
     use perry_hir::{ArgumentsObjectMeta, Expr, Param, Stmt};
 
@@ -1136,6 +1326,40 @@ mod elision_tests {
                 0,
             ),
         ]
+    }
+
+    #[test]
+    fn a_body_takes_the_arguments_its_literal_keys_name() {
+        let slot = |params: &[Param], reads: Vec<Expr>| {
+            argument_slot(
+                params,
+                &reads.into_iter().map(Stmt::Expr).collect::<Vec<_>>(),
+            )
+        };
+        let last = i64::from(MAX_ARGUMENT_VALUES) - 1;
+        assert_eq!(
+            slot(&params(false), vec![length()]),
+            Some(ArgumentSlot::Count)
+        );
+        assert_eq!(
+            slot(&params(false), vec![index(2), length(), index(0)]),
+            Some(ArgumentSlot::Values(3))
+        );
+        assert_eq!(
+            slot(&params(true), vec![index(last)]),
+            Some(ArgumentSlot::Values(MAX_ARGUMENT_VALUES))
+        );
+        // Any key that is not one of the leading arguments needs the bundle.
+        for key in [last + 1, -1] {
+            assert_eq!(slot(&params(false), vec![index(0), index(key)]), None);
+        }
+        assert_eq!(argument_slot(&params(false), &reads()), None);
+        // So does the binding itself, and a user rest parameter.
+        let escapes = vec![index(0), Expr::LocalGet(ARGUMENTS)];
+        assert_eq!(slot(&params(false), escapes), None);
+        let mut with_rest = params(false);
+        with_rest[0].is_rest = true;
+        assert_eq!(slot(&with_rest, vec![index(0)]), None);
     }
 
     #[test]

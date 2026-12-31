@@ -75,14 +75,6 @@ pub(crate) unsafe extern "C" fn js_handle_property_set_dispatch(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn js_handle_own_property_names_dispatch(handle: i64) -> f64 {
-    if crate::string_decoder::is_string_decoder_handle(handle) {
-        return crate::string_decoder::string_decoder_own_property_names(handle);
-    }
-    f64::from_bits(perry_runtime::JSValue::undefined().bits())
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn js_handle_prototype_dispatch(handle: i64, for_method_call: bool) -> f64 {
     unsafe {
         if crate::string_decoder::is_string_decoder_handle(handle) {
@@ -122,7 +114,6 @@ pub extern "C" fn js_stdlib_init_dispatch() {
             fn js_register_handle_property_set_dispatch(
                 f: unsafe extern "C" fn(i64, *const u8, usize, f64),
             );
-            fn js_register_handle_own_property_names_dispatch(f: unsafe extern "C" fn(i64) -> f64);
             fn js_register_handle_prototype_dispatch(f: unsafe extern "C" fn(i64, bool) -> f64);
             fn js_register_native_property_bag_dispatch(
                 f: unsafe extern "C" fn(i64, u32, u64, *mut u64) -> bool,
@@ -163,7 +154,6 @@ pub extern "C" fn js_stdlib_init_dispatch() {
         js_register_handle_method_missing_probe(js_handle_method_missing);
         js_register_handle_property_dispatch(js_handle_property_dispatch);
         js_register_handle_property_set_dispatch(js_handle_property_set_dispatch);
-        js_register_handle_own_property_names_dispatch(js_handle_own_property_names_dispatch);
         js_register_handle_prototype_dispatch(js_handle_prototype_dispatch);
         js_register_native_property_bag_dispatch(native_property_bag_dispatch);
         // R-STDLIB-BIRTH: stdlib init builds no object. `StringDecoder.prototype`

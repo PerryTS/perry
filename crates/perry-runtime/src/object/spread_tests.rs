@@ -824,6 +824,41 @@ fn a_rest_object_has_one_layout_per_source_and_pattern() {
     }
 }
 
+/// Where the layout of the source does not answer, the names of the pattern are
+/// compared as they are: none becomes a string.
+#[test]
+fn a_rest_of_other_sources_makes_no_string_of_the_names() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _suppress = crate::gc::GcSuppressScope::new();
+    unsafe {
+        let names = "a name that only this pattern has\0b\x001\0";
+        let pattern = constant(names, 0, 3);
+        let text = crate::string::js_string_from_bytes(b"four".as_ptr(), 4);
+        let list = crate::array::js_array_alloc_with_length(3);
+        for i in 0..3 {
+            crate::array::js_array_set(list, i, crate::JSValue::number(f64::from(i)));
+        }
+        let accessor = object(&[("a", 1.0), ("b", 2.0)]);
+        let getter = crate::closure::js_closure_alloc(crate::fn_info!(seven, 0), 0);
+        define_getter(accessor, "got", closure_value(getter));
+        for (source, left) in [
+            (5.0, vec![]),
+            (f64::from_bits(crate::value::TAG_TRUE), vec![]),
+            (
+                crate::value::js_nanbox_string(text as i64),
+                vec!["0", "2", "3"],
+            ),
+            (crate::value::js_nanbox_pointer(list as i64), vec!["0", "2"]),
+            (accessor, vec!["a", "got"]),
+        ] {
+            assert_eq!(own_names(js_object_rest_keys(source, pattern)), left);
+        }
+        let name = names.split('\0').next().unwrap().as_bytes();
+        let hash = crate::object::key_bytes_hash(name.as_ptr(), name.len());
+        assert!(crate::string::atom_lookup(name, hash).is_none());
+    }
+}
+
 /// The keys of a literal keep the place of their first definition and the
 /// value of the last, on one layout for equal sources.
 #[test]

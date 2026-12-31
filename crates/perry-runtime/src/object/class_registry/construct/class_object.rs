@@ -278,6 +278,12 @@ fn allocate_class_instance(class_cid: u32, args: &[f64]) -> (*mut ObjectHeader, 
     (js_object_alloc(class_cid, width), width)
 }
 
+/// The instance `new C(...)` starts from, for the class function `class`.
+pub(crate) fn allocate_plain_instance(class: f64) -> f64 {
+    let class_id = super::super::class_value::class_value_id(class).unwrap_or(0);
+    crate::value::js_nanbox_pointer(allocate_class_instance(class_id, &[]).0 as i64)
+}
+
 /// Object's constructor has special newTarget semantics: when invoked as the
 /// super-constructor of a derived class it ignores `value` and performs
 /// OrdinaryCreateFromConstructor(newTarget). Calling the ordinary Object thunk

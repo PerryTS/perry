@@ -125,7 +125,7 @@ pub use spec_combinators::{
     js_promise_with_resolvers_spec,
 };
 pub use subclass::js_promise_subclass_init;
-pub(crate) use subclass::subclass_backing_promise;
+pub(crate) use subclass::{own_backing_promise, subclass_backing_promise};
 pub(crate) use then::js_promise_bound_method;
 pub(crate) use then::{
     box_promise_ptr, js_promise_attach_handlers, promise_has_own_constructor,
@@ -588,6 +588,13 @@ pub unsafe fn try_attach_step_completion(promise: *mut Promise, completion: Clos
     true
 }
 
+/// The runtime marked this promise handled on the user's behalf (Node's
+/// `markPromiseAsHandled`, `js_promise_mark_internally_handled`): its rejection
+/// is never reported as unhandled.
+pub(crate) const MARK_HANDLED: u8 = 1;
+/// An instance of a class that extends `Promise` holds this promise.
+pub(crate) const MARK_OF_INSTANCE: u8 = 2;
+
 /// A Promise represents an eventual completion (or failure) of an async operation
 #[repr(C)]
 pub struct Promise {
@@ -599,11 +606,9 @@ pub struct Promise {
     /// paths (`js_promise_resolve` / `js_promise_reject`) and by
     /// `remove_token_from_registry` for a token dropped without settling.
     pub(crate) native_pinned: u8,
-    /// Non-zero once the runtime marks this promise handled on the user's
-    /// behalf (Node's `markPromiseAsHandled`, `js_promise_mark_internally_handled`):
-    /// its rejection is never reported as unhandled. It is a bit on the promise
-    /// itself, so it moves with the promise when a collection relocates it.
-    pub(crate) internally_handled: u8,
+    /// [`MARK_HANDLED`] and [`MARK_OF_INSTANCE`]. They are bits on the promise
+    /// itself, so they move with the promise when a collection relocates it.
+    pub(crate) marks: u8,
     /// What the manifest declares of a native `promise<T>` result while it is
     /// pending, or 0: that its rejection is an `Error` (every build), and in
     /// verify-facts builds the payload kind (VFPROM1). Its settlement
@@ -672,7 +677,7 @@ impl Promise {
         Promise {
             state: PromiseState::Pending,
             native_pinned: 0,
-            internally_handled: 0,
+            marks: 0,
             vf_payload: 0,
             _shape_word_pad: [0; 4],
             value: 0.0,
@@ -746,8 +751,8 @@ pub(crate) enum Task {
         u64,
     ),
     /// NewPromiseResolveThenableJob(outer, inner, %Promise.prototype.then%)
-    /// for a native `inner` whose `then` is the intrinsic (27.2.2.2): the
-    /// resolving functions are unobservable, so the job names both promises.
+    /// for a native `inner`, or a subclass instance, whose `then` is the
+    /// intrinsic (27.2.2.2): the job names both promises.
     /// `inner` is the boxed promise; the ids are the job's async resource.
     Adopt {
         inner: f64,

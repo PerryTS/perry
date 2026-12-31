@@ -23,7 +23,7 @@ use crate::lower_string_concat::str_operand_handle_tag_dispatched;
 // `.length` as a single i32 load."
 const STRING_HEADER_UTF16_LEN_OFFSET: &str = "0";
 const STRING_HEADER_BYTE_LEN_OFFSET: &str = "4";
-const STRING_HEADER_SIZE: &str = "20";
+pub(crate) const STRING_HEADER_SIZE: &str = "20";
 /// Bit offset of an SSO string's length byte; must match
 /// `perry-runtime::value::tags::SHORT_STRING_LEN_SHIFT`.
 const SHORT_STRING_LEN_SHIFT: &str = "40";
@@ -114,6 +114,18 @@ pub(super) fn emit_string_receiver_entry_test(
     recv_box: &str,
     fail_label: &str,
 ) -> String {
+    let (ascii, validated) = emit_heap_string_entry_test(ctx, pre, recv_box, fail_label);
+    ctx.block().and(I1, &ascii, &validated)
+}
+
+/// [`emit_string_receiver_entry_test`] with the header's two answers apart:
+/// `utf16_len == byte_len`, and whether the payload's encoding is validated.
+pub(super) fn emit_heap_string_entry_test(
+    ctx: &mut FnCtx<'_>,
+    pre: &str,
+    recv_box: &str,
+    fail_label: &str,
+) -> (String, String) {
     use crate::nanbox::POINTER_MASK_I64;
     let bits = ctx.block().bitcast_double_to_i64(recv_box);
     let tag = ctx.block().lshr(I64, &bits, "48");
@@ -149,7 +161,7 @@ pub(super) fn emit_string_receiver_entry_test(
     let flags = ctx.block().load(I32, &flags_ptr);
     let validated = ctx.block().and(I32, &flags, "4");
     let validated = ctx.block().icmp_ne(I32, &validated, "0");
-    ctx.block().and(I1, &same_lengths, &validated)
+    (same_lengths, validated)
 }
 
 /// Which character read the inline body answers.

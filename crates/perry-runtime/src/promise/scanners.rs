@@ -605,14 +605,11 @@ pub(crate) fn test_current_microtask_value() -> f64 {
 /// The resolve/reject are closures that settle the promise when called.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_promise_with_resolvers() -> *mut crate::object::ObjectHeader {
-    use crate::closure::js_closure_alloc;
     crate::object::runtime_layouts::runtime_record!(obj, RECORD_F473_0);
     obj.set(0, crate::JSValue::pointer(js_promise_new().cast()));
-    let resolve = js_closure_alloc(crate::fn_info!(with_resolvers_resolve_handler, 1), 1);
-    crate::closure::js_closure_set_capture_f64(resolve, 0, f64::from_bits(obj.get(0).bits()));
+    let (resolve, reject) =
+        super::combinators::make_resolving_functions(obj.get(0).as_pointer::<Promise>().cast_mut());
     obj.set(1, crate::JSValue::pointer(resolve.cast()));
-    let reject = js_closure_alloc(crate::fn_info!(with_resolvers_reject_handler, 1), 1);
-    crate::closure::js_closure_set_capture_f64(reject, 0, f64::from_bits(obj.get(0).bits()));
     obj.set(2, crate::JSValue::pointer(reject.cast()));
     obj.finish()
 }
@@ -637,28 +634,6 @@ pub(crate) unsafe fn test_store_with_resolvers_result_fields(
     reject_box: f64,
 ) {
     store_with_resolvers_result_fields(obj, promise_box, resolve_box, reject_box);
-}
-
-extern "C" fn with_resolvers_resolve_handler(
-    closure: *const crate::closure::ClosureHeader,
-    _this: crate::closure::JsThis,
-    value: f64,
-) -> f64 {
-    let promise_box = crate::closure::js_closure_get_capture_f64(closure, 0);
-    let promise_ptr = (f64::to_bits(promise_box) & crate::value::POINTER_MASK) as *mut Promise;
-    js_promise_resolve(promise_ptr, value);
-    f64::from_bits(crate::value::TAG_UNDEFINED)
-}
-
-extern "C" fn with_resolvers_reject_handler(
-    closure: *const crate::closure::ClosureHeader,
-    _this: crate::closure::JsThis,
-    value: f64,
-) -> f64 {
-    let promise_box = crate::closure::js_closure_get_capture_f64(closure, 0);
-    let promise_ptr = (f64::to_bits(promise_box) & crate::value::POINTER_MASK) as *mut Promise;
-    js_promise_reject(promise_ptr, value);
-    f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
 /// A cancellation snapshot is outside TASK_QUEUE while native releases can GC.
@@ -728,11 +703,4 @@ pub(super) fn root_pending_tasks<'s>(
         }
     }
     (roots, contexts)
-}
-
-// Exact current runtime endpoints and their real allocation capture layouts.
-#[cfg(feature = "native-host-jobs")]
-pub(crate) fn native_promise_internal_shape(code: *const u8, captures: u32) -> bool {
-    (code == with_resolvers_resolve_handler as *const u8 && matches!(captures, 1))
-        || (code == with_resolvers_reject_handler as *const u8 && matches!(captures, 1))
 }

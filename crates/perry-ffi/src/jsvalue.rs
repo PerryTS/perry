@@ -247,6 +247,14 @@ impl JsValue {
         Some(len)
     }
 
+    /// The bytes of an inline string as they leave the program, see
+    /// [`crate::read_utf8`]. `None` for any other value.
+    pub fn short_string_utf8(self) -> Option<Vec<u8>> {
+        let mut buffer = [0; SHORT_STRING_MAX_LEN];
+        let len = self.short_string_to_buf(&mut buffer)?;
+        Some(perry_abi::wtf8::to_utf8(&buffer[..len]).into_owned())
+    }
+
     /// Copy a string value — heap `STRING_TAG` or inline SSO — into an owned
     /// `String`, replacing invalid UTF-8 lossily. Returns `None` for every
     /// non-string value (#11519).
@@ -259,7 +267,9 @@ impl JsValue {
         if self.is_short_string() {
             let mut buf = [0u8; SHORT_STRING_MAX_LEN];
             let len = self.short_string_to_buf(&mut buf)?;
-            return Some(String::from_utf8_lossy(&buf[..len]).into_owned());
+            return Some(
+                String::from_utf8_lossy(&perry_abi::wtf8::to_utf8(&buf[..len])).into_owned(),
+            );
         }
         if self.is_string() {
             // SAFETY: a STRING_TAG value carries a live `StringHeader`, and

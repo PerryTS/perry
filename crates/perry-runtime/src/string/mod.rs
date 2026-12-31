@@ -136,7 +136,8 @@ mod pad;
 mod provenance;
 pub(crate) mod short_pair;
 use provenance::combine_string_flags;
-pub(crate) use provenance::{header_proves_utf8, is_utf8, raw_string_metadata};
+pub(crate) use provenance::{header_proves_utf8, is_utf8, raw_string_metadata, utf16_len_of};
+pub use provenance::{to_owned_utf8, utf8_payload, wire_payload};
 pub(crate) mod literal_replace;
 #[cfg(test)]
 mod provenance_tests;
@@ -354,7 +355,7 @@ pub(crate) unsafe fn is_image_string(s: *const StringHeader) -> bool {
 
 /// Flag: string bytes contain WTF-8 lone-surrogate sequences (U+D800..U+DFFF).
 /// Set by js_string_from_wtf8_bytes. Checked by isWellFormed/toWellFormed.
-pub const STRING_FLAG_HAS_LONE_SURROGATES: u32 = 1;
+pub const STRING_FLAG_HAS_LONE_SURROGATES: u32 = perry_abi::wtf8::STRING_FLAG_HAS_LONE_SURROGATES;
 /// The payload came from an unescaped JSON token, so quoting it requires no
 /// byte-level escape scan. String-producing mutations do not propagate this
 /// provenance bit unless they independently prove the resulting payload.
@@ -368,7 +369,7 @@ pub(crate) const STRING_FLAG_JSON_ESCAPE_FREE: u32 = 1 << 1;
 /// Regex uses the SAME proof for `BoundSubject::new_counted`; its checked
 /// binding can also establish it for an otherwise unproved header (#10166).
 /// No header size or payload ABI changes, and no second validity authority.
-pub(crate) const STRING_FLAG_WTF8_VALIDATED: u32 = 1 << 2;
+pub(crate) const STRING_FLAG_WTF8_VALIDATED: u32 = perry_abi::wtf8::STRING_FLAG_WTF8_VALIDATED;
 
 /// Complete a successful checked regex binding's header proof. Legacy byte
 /// producers may have counted WTF-8 without deriving the surrogate flag; the

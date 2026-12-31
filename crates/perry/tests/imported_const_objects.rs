@@ -52,6 +52,9 @@ fn build(dir: &Path, files: &[(&str, &str)], env: &[(&str, &str)]) -> (PathBuf, 
         ran.status,
         String::from_utf8_lossy(&ran.stderr)
     );
+    if env.contains(&gc_stress::STRESS) {
+        gc_stress::assert_ran(&String::from_utf8_lossy(&ran.stderr), "moving GC");
+    }
     let stdout = String::from_utf8_lossy(&ran.stdout).trim().to_string();
     (ll, stdout)
 }

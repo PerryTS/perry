@@ -193,7 +193,10 @@ fn a_cell_that_names_a_row_or_is_weak_is_no_leaf() {
     // and the walk of its slots is asked for at the pop.
     let outside = (0..=GC_TYPE_MAX).filter(|ty| gc_type_has_outside_slots(*ty));
     let outside: Vec<u8> = outside.collect();
-    assert_eq!(outside, [GC_TYPE_ASYNC_SNAPSHOT, GC_TYPE_ASYNC_RESOURCE_STATE]);
+    assert_eq!(
+        outside,
+        [GC_TYPE_ASYNC_SNAPSHOT, GC_TYPE_ASYNC_RESOURCE_STATE]
+    );
     for ty in outside {
         assert!(!gc_type_info(ty).unwrap().pointer_free, "{ty}");
         assert!(crate::gc_type_is_not_array!(ty), "{ty}");

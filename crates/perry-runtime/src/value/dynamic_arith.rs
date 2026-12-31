@@ -219,8 +219,9 @@ pub(crate) unsafe fn object_to_primitive_for_add(value: f64) -> f64 {
         return crate::value::to_string::class_ref_to_primitive(value, 0);
     }
 
+    // The payload of a native handle is an id, which can be this small.
     let ptr = jsval.reference_payload();
-    if ptr < 0x1000 {
+    if ptr < 0x1000 && !jsval.is_handle() {
         return value;
     }
 

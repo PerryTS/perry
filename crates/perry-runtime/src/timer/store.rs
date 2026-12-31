@@ -186,8 +186,21 @@ impl Entry {
         }
     }
 
-    /// A copy of an interval entry to put back in the heap while the popped
-    /// one is dispatched. libuv re-arms a repeating timer before calling its
+    /// Whether the program holds a `Timeout` that can start this one-shot again.
+    pub(super) fn is_one_shot_of_program(&self) -> bool {
+        self.class == Class::Timeout && self.js_handle.to_bits() != crate::value::TAG_UNDEFINED
+    }
+
+    /// `Timeout._idleStart`: the loop clock, in milliseconds since `origin`, from
+    /// which the delay counts.
+    pub(super) fn idle_start(&self, origin: Instant) -> f64 {
+        self.written_start.unwrap_or_else(|| {
+            let due = self.deadline.saturating_duration_since(origin).as_millis() as f64;
+            due - self.delay_ms as f64
+        })
+    }
+
+    /// A copy of a fired entry for the store while the popped one is dispatched. libuv re-arms a repeating timer before calling its
     /// callback, so `clearInterval` from inside the callback has something to
     /// cancel; the dispatching copy is rooted separately for the call.
     ///
@@ -543,6 +556,15 @@ impl AgentTimers {
             return None;
         }
         self.heap_detach(index);
+        if self.slab[index].as_ref()?.is_one_shot_of_program() {
+            // Node looks at a one-shot again after its callback, so `refresh()`
+            // in there arms it. Until then it is in the slab and in no heap.
+            let mut fired = self.slab[index].take()?;
+            let mut kept = fired.duplicate_for_rearm();
+            kept.written_start = fired.written_start;
+            self.slab[index] = Some(kept);
+            return Some(fired);
+        }
         self.take(index)
     }
 
@@ -659,10 +681,44 @@ impl AgentTimers {
         self.firing_interval = firing_interval;
     }
 
-    /// The interval's callback returned. Its microtasks run next, and Node has
-    /// started the interval anew by then: `set_idle_start` reaches it again.
-    pub(super) fn end_firing_interval(&mut self) {
+    /// The callback of a timer returned or threw, and its microtasks run next.
+    /// Node has started an interval anew by then: `set_idle_start` reaches it
+    /// again.
+    ///
+    /// Returns a `kept` one-shot ([`Entry::is_one_shot_of_program`]) that is over:
+    /// the callback did not arm it again, and a clear took it out itself. The
+    /// caller drops the entry after it released the store.
+    pub(super) fn end_callback(&mut self, id: i64, kept: bool) -> Option<Entry> {
         self.firing_interval = 0;
+        if !kept {
+            return None;
+        }
+        let index = *self.by_id.get(&id)?;
+        let entry = self.slab.get(index)?.as_ref()?;
+        if entry.heap_pos != NO_POS {
+            return None;
+        }
+        self.take(index)
+    }
+
+    /// The async resource of a timer that `kept_start::refresh` started. False
+    /// when an `init` hook has cleared the timer.
+    pub(super) fn set_resource(
+        &mut self,
+        id: i64,
+        context: crate::async_context::AsyncContextSnapshot,
+        ids: AsyncResourceIds,
+    ) -> bool {
+        let Some(&index) = self.by_id.get(&id) else {
+            return false;
+        };
+        let Some(entry) = self.slab_entry_mut(index) else {
+            return false;
+        };
+        entry.context = context;
+        entry.async_id = ids.async_id;
+        entry.trigger_async_id = ids.trigger_async_id;
+        true
     }
 
     /// The next entry of the phase that `begin_phase` started. An interval is
@@ -748,7 +804,9 @@ impl AgentTimers {
             return true;
         }
         let class = entry.class;
-        if class.is_timer() {
+        if class.is_timer() && entry.heap_pos == NO_POS {
+            entry.refed = refed;
+        } else if class.is_timer() {
             self.heap_detach(index);
             self.slab[index].as_mut().expect("live entry").refed = refed;
             self.heap_push(index);
@@ -793,18 +851,10 @@ impl AgentTimers {
         true
     }
 
-    /// `Timeout._idleStart` of a queued timer: the loop clock, in milliseconds
-    /// since `origin`, from which its delay counts.
+    /// [`Entry::idle_start`] of a timer in the store.
     pub(super) fn idle_start(&self, id: i64, origin: Instant) -> Option<f64> {
         let entry = self.slab.get(*self.by_id.get(&id)?)?.as_ref()?;
-        if !entry.class.is_timer() {
-            return None;
-        }
-        if entry.written_start.is_some() {
-            return entry.written_start;
-        }
-        let due = entry.deadline.saturating_duration_since(origin).as_millis() as f64;
-        Some(due - entry.delay_ms as f64)
+        entry.class.is_timer().then(|| entry.idle_start(origin))
     }
 
     /// Writing `Timeout._idleStart` moves the deadline. The timer keeps its
@@ -817,7 +867,7 @@ impl AgentTimers {
         let Some(entry) = self.slab.get(index).and_then(|e| e.as_ref()) else {
             return false;
         };
-        if !entry.class.is_timer() || id == self.firing_interval {
+        if !entry.class.is_timer() || entry.heap_pos == NO_POS || id == self.firing_interval {
             return false;
         }
         // A negative sum is long due; the cast saturates. A start beyond this
@@ -899,7 +949,7 @@ impl AgentTimers {
         self.slab
             .iter()
             .flatten()
-            .filter(|e| matches!(e.class, Class::Timeout | Class::Interval))
+            .filter(|e| matches!(e.class, Class::Timeout | Class::Interval) && e.heap_pos != NO_POS)
             .count()
     }
 

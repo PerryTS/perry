@@ -666,6 +666,12 @@ pub struct CompilationContext {
     /// Whether this build exposes Perry's Bun compatibility namespace as the
     /// real `Bun` / `globalThis.Bun` global. Off by default.
     pub bun_platform: bool,
+    /// Whether `import.meta` has Bun's `dir`, `file` and `path`.
+    /// Starts in `run_pipeline::context` and is settled by
+    /// `import_meta_bun_names::settle` once every module is known.
+    pub import_meta_bun_names: bool,
+    /// A module was lowered without those names and may have read one.
+    pub import_meta_bun_names_missed: bool,
     pub native_browser_code_type: Option<perry_hir::BrowserCodeType>,
     /// Whether perry/ui module is imported (needs UI library linking).
     /// On the harmonyos target this is forced back to false after the
@@ -832,6 +838,9 @@ pub struct CompilationContext {
     /// body at module scope, no factory; rule R-CJS-FLAT). `settle` checks
     /// that the program lowered from those sources is closed too.
     pub cjs_wrap_closed: bool,
+    /// A module of the program installs reflect-metadata, so every module
+    /// starts with the install (`lowered_program::settle`).
+    pub reflect_metadata_installed: bool,
     /// #1680 (Phase 2 of #1677): build-time codegen steps declared in the
     /// host `package.json` `perry.codegen`. Each is a shell command run
     /// (in `codegen_dir`) before module collection, so a codegen library
@@ -988,6 +997,9 @@ pub struct CompilationContext {
     /// `Headers`, ...), and some module constructs a class of such a name. Each
     /// selects the table only with a `realm_reach` that has one of the globals.
     pub names_global_webfetch_member: bool,
+    /// Some module spells `serve` as a member or key: the server of `Bun`, if
+    /// the program has the `bun` module.
+    pub names_serve_member: bool,
     pub constructs_global_webfetch_class: bool,
     /// `process.send`/`disconnect`/`connected`/`channel` — installs `proc-ipc`.
     pub uses_proc_ipc: bool,
@@ -1038,6 +1050,10 @@ pub struct CompilationContext {
     /// (`RealmTop::DynamicModule`). Every CommonJS
     /// wrapper is one, so a reader also looks at the lowered module.
     pub possible_events_loads: std::collections::BTreeSet<PathBuf>,
+    /// The modules whose source loads any module by a name that is no
+    /// constant, or lets a loader reach another module
+    /// (`RealmTop::DynamicModule`). Read with the lowered module, as above.
+    pub computed_loads: std::collections::BTreeSet<PathBuf>,
     /// What each module takes from the runtime, kept when
     /// [`Self::checks_stdlib_uses`].
     pub stdlib_uses:
@@ -1562,6 +1578,8 @@ impl CompilationContext {
             declaration_sidecars: BTreeMap::new(),
             needs_wasm_runtime: false,
             bun_platform: false,
+            import_meta_bun_names: false,
+            import_meta_bun_names_missed: false,
             native_browser_code_type: None,
             needs_ui: false,
             web_dom_is_closed: false,
@@ -1605,6 +1623,7 @@ impl CompilationContext {
             native_addon_wrapper_roots: BTreeSet::new(),
             cjs_demanded_exports: BTreeMap::new(),
             cjs_wrap_closed: false,
+            reflect_metadata_installed: false,
             codegen_steps: Vec::new(),
             codegen_dir: None,
             type_checker: None,
@@ -1653,6 +1672,7 @@ impl CompilationContext {
             uses_global_webcrypto: false,
             uses_global_webfetch: false,
             names_global_webfetch_member: false,
+            names_serve_member: false,
             constructs_global_webfetch_class: false,
             uses_proc_ipc: false,
             uses_intl_locale: false,
@@ -1664,6 +1684,7 @@ impl CompilationContext {
             uses_node_test: false,
             uses_get_builtin_module: false,
             possible_events_loads: Default::default(),
+            computed_loads: Default::default(),
             stdlib_uses: Default::default(),
             free_texts: Default::default(),
             global_object_escapes: false,

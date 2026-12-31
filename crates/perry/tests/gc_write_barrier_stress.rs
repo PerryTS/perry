@@ -133,6 +133,7 @@ fn assert_ok_output(run: &std::process::Output, expected: &str) {
         String::from_utf8_lossy(&run.stdout),
         String::from_utf8_lossy(&run.stderr)
     );
+    gc_stress::assert_ran(&String::from_utf8_lossy(&run.stderr), "forced evacuation");
     let stdout = String::from_utf8_lossy(&run.stdout);
     assert_eq!(
         stdout,

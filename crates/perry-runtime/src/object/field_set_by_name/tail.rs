@@ -220,7 +220,13 @@ pub(crate) fn set_field_by_name_object_tail(
             // statically link the namespace override machinery. Unarmed +
             // matching class_id is unreachable (only the arming bootstrap
             // assigns NATIVE_MODULE_CLASS_ID).
-            if let Some(ops) = super::nm_namespace_ops()
+            let name = std::slice::from_raw_parts(
+                crate::string::string_data(key),
+                (*key).byte_len as usize,
+            );
+            if !std::str::from_utf8(name)
+                .is_ok_and(|name| super::nm_namespace_hooks::nm_defined_unassignable(obj, name))
+                && let Some(ops) = super::nm_namespace_ops()
                 && (ops.field_set_override)(obj, key, value)
             {
                 return;
@@ -470,7 +476,11 @@ pub(crate) fn set_field_by_name_object_tail(
                 crate::proxy::set_interceptor(receiver, property_key, value, receiver)
             {
                 if !done {
-                    crate::error::throw_immutable_write(0, &key_to_str_for_diag(key));
+                    // The setter walk can collect.
+                    let name = key_handle
+                        .with_const_ptr::<crate::StringHeader, _>(|key| key_to_str_for_diag(key));
+                    let obj = obj_handle.with_mut_ptr::<ObjectHeader, _>(|obj| obj);
+                    crate::error::throw_frozen_write(obj, &name);
                 }
                 return;
             }
@@ -821,7 +831,7 @@ pub(crate) fn set_field_by_name_object_tail(
                         super::super::get_property_attrs_bytes(obj as usize, own_name.as_bytes())
                         && !attrs.writable()
                     {
-                        crate::error::throw_immutable_write(0, &name);
+                        crate::error::throw_frozen_write(obj, &name);
                     }
                 } else {
                     crate::error::throw_immutable_write(1, &name);
@@ -1042,7 +1052,7 @@ pub(crate) fn set_field_by_name_object_tail(
                     && let Some(attrs) = super::super::get_property_attrs_bytes(obj as usize, k)
                     && !attrs.writable()
                 {
-                    crate::error::throw_immutable_write(0, &key_to_str_for_diag(key));
+                    crate::error::throw_frozen_write(obj, &key_to_str_for_diag(key));
                 }
                 let i = crate::object::key_attrs::key_storage_slot(keys, i as u32) as usize;
                 if i < alloc_limit {

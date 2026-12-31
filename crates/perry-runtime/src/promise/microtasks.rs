@@ -1607,37 +1607,8 @@ fn propagate_callback_result(result: f64, next: *mut Promise) {
     if next.is_null() {
         return;
     }
-    // The result-capability's [[Resolve]] is the Promise Resolve Function
-    // (27.2.1.3.2). Two spec steps the old direct-store path skipped:
-    //
-    //   step 6 — SameValue(resolution, promise): a reaction that returns its own
-    //     chained promise is a cycle → reject `next` with a TypeError.
-    //   steps 8-12 — Get(resolution, "then") and, if callable, assimilate the
-    //     thenable (running its `then` as a job) rather than fulfilling with the
-    //     thenable object verbatim. A throwing `then` getter rejects `next`.
-    //
-    // `promise_resolve_assimilating` performs steps 8-12 (and keeps the native-
-    // promise fast adopt path, so the steady-state async case is unchanged).
-    let bits = result.to_bits();
-    if (bits & crate::value::TAG_MASK) == crate::value::POINTER_TAG {
-        let ptr = (bits & crate::value::POINTER_MASK) as usize;
-        if ptr == next as usize {
-            // #5437: `result == next` is only a genuine chaining cycle when
-            // `next` is still PENDING (`p = x.then(() => p)`). In the async-step
-            // steady state, `js_async_step_done` already resolved this result
-            // promise before the thunk returned it, so `next` is already
-            // fulfilled and re-resolving it with itself is a harmless no-op,
-            // NOT a cycle. Only reject when still pending.
-            if unsafe { (*next).state } != PromiseState::Pending {
-                return;
-            }
-            let msg = b"Chaining cycle detected for promise #<Promise>";
-            let s = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
-            let err_ptr = crate::error::js_typeerror_new(s);
-            let err = f64::from_bits(crate::value::JSValue::pointer(err_ptr as *const u8).bits());
-            js_promise_reject(next, err);
-            return;
-        }
-    }
+    // The result capability's [[Resolve]] (27.2.1.3.2). A `next` that is already
+    // settled stays as it is: an async step settles its result promise before
+    // the thunk returns that same promise.
     crate::promise::assimilate::promise_resolve_assimilating(next, result);
 }

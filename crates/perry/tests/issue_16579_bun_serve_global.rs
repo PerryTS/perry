@@ -23,7 +23,7 @@ fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
 }
 
-fn compile(dir: &Path, source: &str) -> PathBuf {
+fn compile_with(dir: &Path, source: &str, flags: &[&str]) -> PathBuf {
     let entry = dir.join("main.ts");
     let output = dir.join("main_bin");
     std::fs::write(&entry, source).expect("write entry");
@@ -33,6 +33,7 @@ fn compile(dir: &Path, source: &str) -> PathBuf {
         .arg(&entry)
         .arg("-o")
         .arg(&output)
+        .args(flags)
         .output()
         .expect("run perry compile");
     assert!(
@@ -42,6 +43,10 @@ fn compile(dir: &Path, source: &str) -> PathBuf {
         String::from_utf8_lossy(&compile.stderr)
     );
     output
+}
+
+fn compile(dir: &Path, source: &str) -> PathBuf {
+    compile_with(dir, source, &[])
 }
 
 /// Kills the server when the test ends, also on a failed assertion.
@@ -155,4 +160,92 @@ console.log("listening " + server.port);
     let (status, body) = get(port);
     assert_eq!(status, "HTTP/1.1 200 OK");
     assert_eq!(body, "GET / 127.0.0.1\n");
+}
+
+/// A server that is reached through a value of `Bun` instead of a direct call.
+#[track_caller]
+fn check_served_through(flags: &[&str], serve: &str) {
+    check_served_through_modules(flags, &[], serve);
+}
+
+/// The same with other modules of the program: `(file name, source)`.
+#[track_caller]
+fn check_served_through_modules(flags: &[&str], modules: &[(&str, &str)], serve: &str) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (name, source) in modules {
+        std::fs::write(dir.path().join(name), source).expect("write module");
+    }
+    let source = format!(
+        r#"
+{serve}
+const server = serve({{ hostname: "127.0.0.1", port: 0, fetch: () => new Response("ok") }});
+console.log("up " + server.port);
+"#
+    );
+    let bin = compile_with(dir.path(), &source, flags);
+    let (_server, line) = start(&bin, &[]);
+    let port: u16 = line
+        .strip_prefix("up ")
+        .and_then(|p| p.parse().ok())
+        .unwrap_or_else(|| panic!("unexpected first line {line:?}"));
+    assert_eq!(get(port), ("HTTP/1.1 200 OK".into(), "ok".into()));
+}
+
+#[test]
+fn an_alias_of_bun_serves() {
+    check_served_through(&[], "const B = Bun; const serve = (o: any) => B.serve(o);");
+}
+
+#[test]
+fn an_alias_of_bun_serves_on_the_bun_platform() {
+    check_served_through(
+        &["--platform", "bun"],
+        "const B = Bun; const serve = (o: any) => B.serve(o);",
+    );
+}
+
+#[test]
+fn a_member_taken_from_bun_serves() {
+    check_served_through(&[], "const { serve } = Bun as any;");
+}
+
+#[test]
+fn bun_as_a_shorthand_property_serves() {
+    check_served_through(
+        &[],
+        "const o = { Bun }; const serve = (options: any) => o.Bun.serve(options);",
+    );
+}
+
+#[test]
+fn a_dynamic_import_of_bun_serves() {
+    check_served_through(
+        &[],
+        "const bun: any = await import(\"bun\"); const serve = (o: any) => bun.serve(o);",
+    );
+}
+
+#[test]
+fn a_serve_exported_again_by_another_module_serves() {
+    check_served_through_modules(
+        &[],
+        &[("again.ts", "export { serve } from \"bun\";\n")],
+        "import { serve } from \"./again\";",
+    );
+}
+
+#[test]
+fn an_imported_serve_kept_in_a_variable_serves() {
+    check_served_through(
+        &[],
+        "import { serve as imported } from \"bun\"; const serve: any = [imported][0];",
+    );
+}
+
+#[test]
+fn bun_of_the_global_object_serves_on_the_bun_platform() {
+    check_served_through(
+        &["--platform", "bun"],
+        "const serve = (o: any) => (globalThis as any).Bun.serve(o);",
+    );
 }

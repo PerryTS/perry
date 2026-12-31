@@ -65,9 +65,13 @@ A package with `.node` files works if it uses **Node-API**. Name it exactly:
 ```
 
 - npm must have installed the file for the system that you build for.
-- The addon is loaded by a `require` with a literal name, in CommonJS or through
-  `createRequire(import.meta.url)`. An `import` of a `.node` file does not work.
-- Perry puts the addon into the directory `<program>.perry-native`. Ship it next to the program.
+- The addon is loaded by a `require`, in CommonJS or through `createRequire(import.meta.url)`. The name
+  may be computed when the addon is in the package or in one of its dependencies. An `import` of a
+  `.node` file does not work.
+- Perry puts the addon into the directory `<program>.perry-native`. Ship it next to the program. The
+  program does not need `node_modules`. A loader that lists the directories of its package with
+  `fs.readdirSync`, such as `node-gyp-build`, or asks `fs.existsSync` for its addon finds what
+  Perry put there.
 - Perry answers for `argon2`, `bcrypt`, `better-sqlite3`, `sharp` and `@parcel/watcher` with its own
   version. To use the npm package, also list it in [`compilePackages`](../cli/package-json.md).
 - Addons for V8, NAN or libuv do not work, and on phones none do. The build says so.

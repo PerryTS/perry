@@ -3,9 +3,10 @@
 //! however many modules import it.
 
 use super::super::CompilationContext;
+use super::super::collect_modules::walk_view::WalkView;
 use super::super::kept_answers::{Asked, KeptAnswers, Request};
-use super::super::resolve::resolve_import_known;
-use perry_hir::{Export, ImportSpecifier, Module, ModuleKind, TypeExport};
+use super::kept_links::Linked;
+use perry_hir::{Export, ImportSpecifier, ModuleKind, TypeExport};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -67,8 +68,10 @@ pub(super) struct ExportTable<'a> {
 struct Node<'a> {
     path: PathBuf,
     /// `None`: not compiled from source in this graph.
-    module: Option<&'a Module>,
+    module: Option<Linked<'a>>,
     declared: Option<Rc<Declared<'a>>>,
+    /// Where the specifiers asked for so far lead from here.
+    leads: HashMap<String, Option<(usize, ModuleKind)>>,
 }
 
 /// What a module itself says about its exports.
@@ -108,18 +111,19 @@ impl<'a> ExportTable<'a> {
             augmentations: None,
         };
         for (path, module) in &ctx.native_modules {
-            table.add(path.clone(), Some(module));
+            table.add(path.clone(), Some(Linked::of(module)));
         }
         table
     }
 
-    fn add(&mut self, path: PathBuf, module: Option<&'a Module>) -> usize {
+    fn add(&mut self, path: PathBuf, module: Option<Linked<'a>>) -> usize {
         let node = self.nodes.len();
         self.index.insert(path.clone(), node);
         self.nodes.push(Node {
             path,
             module,
             declared: None,
+            leads: HashMap::new(),
         });
         node
     }
@@ -139,8 +143,14 @@ impl<'a> ExportTable<'a> {
 
     /// The module `source` names from `node`.
     fn target(&mut self, node: usize, source: &str) -> Option<(usize, ModuleKind)> {
-        let (target, kind) = resolve_import_known(source, &self.nodes[node].path, self.ctx)?;
-        Some((self.node(&target), kind))
+        if let Some(known) = self.nodes[node].leads.get(source) {
+            return *known;
+        }
+        let answer = WalkView::of(self.ctx).leads_to(source, &self.nodes[node].path);
+        let answer = answer.map(|(target, kind)| (self.node(&target), kind));
+        let leads = &mut self.nodes[node].leads;
+        leads.insert(source.to_owned(), answer);
+        answer
     }
 
     /// As [`Self::target`], when it is compiled from source.
@@ -151,12 +161,12 @@ impl<'a> ExportTable<'a> {
         }
     }
 
-    fn declared(&mut self, node: usize, module: &'a Module) -> Rc<Declared<'a>> {
+    fn declared(&mut self, node: usize, module: Linked<'a>) -> Rc<Declared<'a>> {
         if let Some(declared) = &self.nodes[node].declared {
             return declared.clone();
         }
         let mut declared = Declared::default();
-        for export in &module.exports {
+        for export in module.exports() {
             let name = match export {
                 Export::Named { exported, .. } | Export::ReExport { exported, .. } => exported,
                 Export::NamespaceReExport { name, .. } => name,
@@ -168,7 +178,7 @@ impl<'a> ExportTable<'a> {
             };
             declared.names.entry(name).or_default().values.push(export);
         }
-        for (position, entry) in module.type_exports.iter().enumerate() {
+        for (position, entry) in module.type_exports().iter().enumerate() {
             match entry {
                 TypeExport::Name { exported } | TypeExport::From { exported, .. } => {
                     let entries = declared.names.entry(exported).or_default();
@@ -216,7 +226,7 @@ impl<'a> ExportTable<'a> {
     fn compute(
         &mut self,
         node: usize,
-        module: &'a Module,
+        module: Linked<'a>,
         name: &'a str,
         space: Space,
         declared: &Declared<'a>,
@@ -231,7 +241,7 @@ impl<'a> ExportTable<'a> {
                         merge(&mut result, Availability::TypeOnly);
                         continue;
                     }
-                    let imported_binding = module.imports.iter().any(|import| {
+                    let imported_binding = module.imports().iter().any(|import| {
                         !import.type_only
                             && import.specifiers.iter().any(|specifier| match specifier {
                                 ImportSpecifier::Named { local: l, .. }
@@ -313,7 +323,7 @@ impl<'a> ExportTable<'a> {
     fn undeclared(
         &mut self,
         node: usize,
-        module: &Module,
+        module: Linked<'_>,
         name: &str,
         space: Space,
         declared: &Declared<'a>,
@@ -340,7 +350,7 @@ impl<'a> ExportTable<'a> {
             None => {
                 let mut declared: HashMap<&'a str, Vec<(usize, &'a str)>> = HashMap::new();
                 for (declaring, node) in self.nodes.iter().enumerate() {
-                    for augmentation in node.module.iter().flat_map(|m| &m.type_augmentations) {
+                    for augmentation in node.module.iter().flat_map(|m| m.type_augmentations()) {
                         for name in &augmentation.names {
                             let sources = declared.entry(name).or_default();
                             sources.push((declaring, &augmentation.source));
@@ -376,7 +386,7 @@ impl<'a> ExportTable<'a> {
 }
 
 /// Whether the types `path` exports are not all in `Module::type_exports`.
-fn type_exports_unreadable(path: &Path, module: &Module) -> bool {
+fn type_exports_unreadable(path: &Path, module: Linked<'_>) -> bool {
     module.is_commonjs_wrap()
         || !super::named_exports::is_typescript_importer(path)
         || is_declaration_file(path)

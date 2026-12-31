@@ -75,7 +75,13 @@ impl Model {
                 call,
                 self.packet_token(view, packet)
             ),
-            Cons::NewProgram { call } => format!("NewProgram call={:?}", call),
+            Cons::NewProgram { call, own: None } => format!("NewProgram call={:?}", call),
+            Cons::NewProgram {
+                call,
+                own: Some(own),
+            } => {
+                format!("NewProgram call={:?} own={:?}", call, own)
+            }
             Cons::FromArrayLike { dst } => format!("FromArrayLike dst={:?}", dst),
             Cons::ReflectNew { call, new_target } => {
                 format!("ReflectNew call={:?} new_target={:?}", call, new_target)
@@ -158,6 +164,7 @@ impl Model {
             Cons::SpreadForeign { tm, dst } => {
                 format!("SpreadForeign tm={tm} dst={:?}", dst)
             }
+            Cons::StrEqual { strs, dst } => format!("StrEqual {strs} {dst}"),
             Cons::TypeIs { mask, unknown, dst } => {
                 format!("TypeIs mask={mask:#x} unknown={unknown} dst={:?}", dst)
             }
@@ -187,6 +194,7 @@ impl Model {
                 format!("NotBuffer shared={shared} dst={:?}", dst)
             }
             Cons::Objects { dst } => format!("Objects dst={:?}", dst),
+            Cons::KeySplit { split } => format!("KeySplit split={split}"),
             Cons::TypeofObject { function, dst } => {
                 format!("TypeofObject function={function} dst={:?}", dst)
             }

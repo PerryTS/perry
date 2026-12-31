@@ -205,10 +205,7 @@ unsafe fn standalone_end(handle: i64, chunk: f64, callback: i64) {
                     sr.strict_content_length = strict;
                 }
             } else {
-                super::response_payload::sync_head_fields(response_root.get());
-                let code = super::response::response_state(response_root.get())
-                    .map_or(200, |sr| sr.status_code);
-                super::response_payload::write_head_fields(response_root.get(), code, None);
+                super::response::heap_implicit_head(response_root.get(), Some(chunk));
             }
         }
         let original_headers =
@@ -963,8 +960,16 @@ extern "C" fn close_tick(closure: *const RawClosureHeader, _this: JsThis) -> f64
 /// `_storeHeader`): the headers so far, framed as nothing more is known yet.
 pub(crate) fn render_head(handle: i64) -> Option<Vec<u8>> {
     let sr = super::response::response_state_mut(handle)?;
+    let status = sr.status_code;
+    let method = sr.standalone_req_method.as_deref().unwrap_or("GET");
+    let late = (!wire::body_forbidden(status, method))
+        .then(|| sr.late_length())
+        .flatten();
     if let Some(mut headers) = sr.committed_headers.take() {
+        let own = headers.len();
+        headers.extend(late.map(|length| ("Content-Length".to_string(), length.to_string())));
         let head = render_fields(sr, &mut headers);
+        headers.truncate(own);
         sr.committed_headers = Some(headers);
         return head;
     }

@@ -455,10 +455,10 @@ pub(crate) unsafe fn layout_keys_entry(keys: *const ArrayHeader, pos: u32) -> u8
 /// # Safety
 /// `keys` belongs to a live shape, with no intervening allocation or safepoint.
 pub(crate) unsafe fn keys_find_accessor_slot_resolved(
-    keys: *const ArrayHeader,
-    count: u32,
+    view: crate::object::ObjectKeys,
     key: &[u8],
 ) -> Option<u32> {
+    let (keys, count) = (view.arr().cast_const(), view.count());
     if crate::object::overflow::is_table(keys) {
         let pos = crate::object::overflow::find_bytes(keys.cast(), key)?;
         return (keys_entry(keys, pos) & ENTRY_ACCESSOR != 0).then_some(pos);
@@ -467,6 +467,11 @@ pub(crate) unsafe fn keys_find_accessor_slot_resolved(
     let attrs = keys_attrs(keys);
     if attrs.is_null() {
         return None;
+    }
+    if count >= crate::object::KEYS_INDEX_THRESHOLD {
+        // The name's one (highest) position answers for the whole list.
+        let pos = crate::object::keys_find_slot_by_bytes_resolved(view, count, key)?;
+        return (keys_entry(keys, pos) & ENTRY_ACCESSOR != 0).then_some(pos);
     }
     let (entries, entry_len) = words(attrs);
     let (slots, slot_len) = crate::object::keys_array_dense_slots_resolved(keys);
@@ -494,11 +499,8 @@ pub(crate) unsafe fn keys_find_accessor_slot_resolved(
         }
         let value = crate::JSValue::from_bits((*slots.add(i)).to_bits());
         if crate::string::js_string_key_bytes(value, &mut sso) == Some(key) {
-            return (crate::object::keys_find_slot_by_bytes_resolved(
-                crate::object::ObjectKeys::new(keys as *mut _, count),
-                count,
-                key,
-            ) == Some(i as u32))
+            return (crate::object::keys_find_slot_by_bytes_resolved(view, count, key)
+                == Some(i as u32))
             .then_some(i as u32);
         }
     }
@@ -1239,7 +1241,7 @@ pub(crate) unsafe fn object_home_private_only(
 ) -> bool {
     let keys = crate::object::object_keys(obj);
     !keys.is_null()
-        && crate::object::keys_find_private_slot_by_bytes(keys.arr(), keys.count(), key).is_some()
+        && crate::object::keys_find_private_slot_by_bytes(keys, keys.count(), key).is_some()
         && crate::object::keys_find_property_slot_by_bytes(keys, keys.count(), key).is_none()
 }
 
@@ -1278,8 +1280,7 @@ pub(crate) unsafe fn object_home_private_present(
     if keys.is_null() {
         return false;
     }
-    let Some(pos) = crate::object::keys_find_private_slot_by_bytes(keys.arr(), keys.count(), key)
-    else {
+    let Some(pos) = crate::object::keys_find_private_slot_by_bytes(keys, keys.count(), key) else {
         return false;
     };
     // An overflow table lists present keys only.
@@ -1332,7 +1333,7 @@ pub(crate) unsafe fn object_home_optional_private_slot(
     if keys.is_null() {
         return None;
     }
-    crate::object::keys_find_private_slot_by_bytes(keys.arr(), keys.count(), key)
+    crate::object::keys_find_private_slot_by_bytes(keys, keys.count(), key)
         .filter(|&pos| keys_entry(keys.arr(), pos) & ENTRY_OPTIONAL != 0)
         .map(|pos| keys.storage_slot(pos))
 }
@@ -1687,7 +1688,7 @@ unsafe fn find_positions(
             continue;
         };
         let found = if matches!(edit, AttrsEdit::Private(_)) {
-            crate::object::keys_find_private_slot_by_bytes(keys.arr(), count, key)
+            crate::object::keys_find_private_slot_by_bytes(keys, count, key)
         } else {
             crate::object::keys_find_property_slot_by_bytes(keys, count, key)
         };
@@ -1828,7 +1829,7 @@ pub(crate) unsafe fn object_home_key_present(
     let keys = crate::object::object_keys(obj);
     !keys.is_null()
         && (if private {
-            crate::object::keys_find_private_slot_by_bytes(keys.arr(), keys.count(), key)
+            crate::object::keys_find_private_slot_by_bytes(keys, keys.count(), key)
         } else {
             crate::object::keys_find_property_slot_by_bytes(keys, keys.count(), key)
         })
