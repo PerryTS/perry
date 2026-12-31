@@ -408,9 +408,7 @@ pub(super) fn young_roots(valid_ptrs: &super::mark::ValidPointerSet) {
             due.for_each_range(&mut |lo, hi| keep_young_children(header, lo, hi));
         }
     });
-    for header in reached {
-        super::mark::push_mark_seed(header);
-    }
+    super::mark::push_mark_seeds(reached);
 }
 
 /// THE NURSERY POLICY'S READINGS. Main's copying minor ends by telling its
