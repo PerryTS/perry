@@ -53,8 +53,6 @@ pub(crate) const DERIVED_CONSTRUCTOR: &str = "perry dyn constructor";
 /// The home object of a method, whose prototype `super.x` reads.
 pub(crate) const HOME: &str = "perry dyn home";
 
-pub(super) type KeyCache = HashMap<Box<str>, *const crate::string::StringHeader, FastKeyHasher>;
-
 thread_local! {
     /// identifier name → its cached `StringHeader`, so a scope-chain read / write does not
     /// allocate a fresh heap `StringHeader` for the key (`js_string_from_bytes` never
@@ -64,7 +62,7 @@ thread_local! {
     /// never swept/moved — issue #179, the `PARSE_KEY_CACHE` precedent) and reuse
     /// the pointer. Rooted by `scan_env_key_cache_mut` (called from
     /// `scan_dyn_eval_roots_mut`).
-    static ENV_KEY_CACHE: RefCell<KeyCache> =
+    static ENV_KEY_CACHE: RefCell<HashMap<Box<str>, *const crate::string::StringHeader, FastKeyHasher>> =
         const { RefCell::new(HashMap::with_hasher(FastKeyHasher)) };
 }
 

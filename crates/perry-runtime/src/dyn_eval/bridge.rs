@@ -14,6 +14,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use crate::fast_hash::FastKeyHasher;
+
 use super::{root_get, root_push, roots_truncate};
 
 thread_local! {
@@ -24,8 +26,8 @@ thread_local! {
     /// is the dominant `get_field_by_name` cost (#6693). Interning each name
     /// once (in the longlived arena, then registered canonical) lets repeated
     /// reads hit the read-plan IC. Rooted by `scan_member_key_cache_mut`.
-    static MEMBER_KEY_CACHE: RefCell<super::env::KeyCache> =
-        const { RefCell::new(HashMap::with_hasher(crate::fast_hash::FastKeyHasher)) };
+    static MEMBER_KEY_CACHE: RefCell<HashMap<Box<str>, *const crate::string::StringHeader, FastKeyHasher>> =
+        const { RefCell::new(HashMap::with_hasher(FastKeyHasher)) };
 }
 
 fn cached_member_key(name: &str) -> Option<*const crate::string::StringHeader> {
