@@ -132,3 +132,25 @@ main();
         )
     );
 }
+
+/// The named import, `require` and a computed read reach one function, whose
+/// members are made once.
+#[test]
+fn bun_function_members_keep_their_identity() {
+    let stdout = compile_and_run(
+        r#"
+import * as bun from "bun";
+import { hash, plugin } from "bun";
+const xx = hash.xxHash64;
+const clear = (plugin as any).clearAll;
+const again = require("bun");
+const key: any = ["hash", "plugin"];
+console.log(again.hash === hash, again.hash.xxHash64 === xx, hash.xxHash64 === xx);
+console.log((bun as any)[key[0]].xxHash64 === xx, hash.xxHash64 === xx);
+console.log(again.plugin.clearAll === clear, (bun as any)[key[1]].clearAll === clear);
+(hash as any).xxHash64 = () => "mine";
+console.log(again.hash.xxHash64("abc"), (bun as any)[key[0]].xxHash64("abc"));
+"#,
+    );
+    assert_eq!(stdout, "true true true\ntrue true\ntrue true\nmine mine\n");
+}
