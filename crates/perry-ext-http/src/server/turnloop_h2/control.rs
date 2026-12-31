@@ -269,7 +269,7 @@ pub(crate) fn session_destroy(conn_id: impl Into<Target>, code: u32) {
     if let Some(socket) = conn_id.socket() {
         perry_ext_net::native_transport::discard_unread(socket.value());
     }
-    conn::destroy_connection(conn_id);
+    conn::destroy_after_goaway(conn_id);
 }
 
 #[cfg(test)]

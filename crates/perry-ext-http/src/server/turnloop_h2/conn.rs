@@ -1334,6 +1334,22 @@ pub(crate) fn graceful_close(id: impl Into<Target>) {
 /// `session.destroy()` / a transport error: no GOAWAY, no drain.
 pub(crate) fn destroy_connection(id: impl Into<Target>) {
     let id = id.into();
+    end_connection(id);
+    id.fail();
+}
+
+/// [`destroy_connection`] for `session.destroy()`, whose GOAWAY the peer reads.
+/// Windows resets a closed socket that data still arrives at, and the reset
+/// takes the GOAWAY from the peer. The end of the shutdown closes instead.
+pub(super) fn destroy_after_goaway(id: Target) {
+    end_connection(id);
+    match id {
+        Target::Client(client) if cfg!(windows) && tl::shutdown(client, 0).is_ok() => {}
+        _ => id.fail(),
+    }
+}
+
+fn end_connection(id: Target) {
     let existed = with_owned(id, |conn| {
         conn.closing = true;
         conn.destroyed = true;
@@ -1350,7 +1366,6 @@ pub(crate) fn destroy_connection(id: impl Into<Target>) {
         crate::server::http2_server::mark_turnloop_session_closed(session);
     }
     id.cancel_timer();
-    id.fail();
 }
 
 /// End the write side and close once it has drained. turnloop orders a
