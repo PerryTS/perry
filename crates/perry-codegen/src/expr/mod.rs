@@ -226,7 +226,8 @@ pub(crate) use i32_fast_path::{
 pub(crate) use i32_fast_path::{clamp_calls, exact as exact_sum, temps as i32_temps};
 pub(crate) use index::lower_index_set_fast;
 pub(crate) use logical_collections::{
-    emit_private_site_cache, emit_private_site_guard, emit_private_site_probe, emit_private_template_inert,
+    emit_private_site_cache, emit_private_site_guard, emit_private_site_probe,
+    emit_private_template_inert,
 };
 pub(crate) use nanbox_inline::{
     i32_bool_to_nanbox, i32_to_nanbox, nanbox_bigint_inline, nanbox_pointer_inline,
