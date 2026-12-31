@@ -971,15 +971,31 @@ pub extern "C" fn js_array_alloc_literal(capacity: u32) -> *mut ArrayHeader {
         8,
         crate::gc::GC_TYPE_ARRAY,
     ) as *mut ArrayHeader;
-    unsafe {
-        (*ptr).length = capacity;
-        (*ptr).capacity = capacity;
-        (*ptr).named = std::ptr::null_mut();
-        (*ptr).ek_prefix = 0;
-        (*ptr).ek_kind = 0;
-        initialize_fresh_array_layout(ptr, false, false);
+    unsafe { finish_literal_header(ptr, capacity) };
+    ptr
+}
+
+/// [`js_array_alloc_literal`] in the open block; null where that could collect.
+pub(crate) fn array_alloc_literal_no_collect(capacity: u32) -> *mut ArrayHeader {
+    let ptr = crate::arena::arena_alloc_gc_no_collect(
+        array_byte_size(capacity as usize),
+        8,
+        crate::gc::GC_TYPE_ARRAY,
+    ) as *mut ArrayHeader;
+    if !ptr.is_null() {
+        unsafe { finish_literal_header(ptr, capacity) };
     }
     ptr
+}
+
+#[inline(always)]
+unsafe fn finish_literal_header(ptr: *mut ArrayHeader, capacity: u32) {
+    (*ptr).length = capacity;
+    (*ptr).capacity = capacity;
+    (*ptr).named = std::ptr::null_mut();
+    (*ptr).ek_prefix = 0;
+    (*ptr).ek_kind = 0;
+    initialize_fresh_array_layout(ptr, false, false);
 }
 
 /// #5391: build an array literal from a stack buffer of `n` pre-evaluated
@@ -1040,11 +1056,25 @@ pub(crate) unsafe fn fill_newborn_array(arr: *mut ArrayHeader, values: *const f6
 ///
 /// # Safety
 /// As stated: `arr` is that newborn and no collection ran since its birth.
+#[inline]
 pub(crate) unsafe fn publish_newborn_elements(arr: *mut ArrayHeader, n: usize) {
     let elems = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const u64;
-    if !(0..n).any(|i| crate::gc::layout_pointer_bearing_bits(*elems.add(i))) {
-        return;
+    let pointer =
+        |bits: u64| !is_ordinary_number(bits) && crate::gc::layout_pointer_bearing_bits(bits);
+    if (0..n).any(|i| pointer(*elems.add(i))) {
+        publish_newborn_pointers(arr, elems, n);
     }
+}
+
+/// A positive normal Number: the cheapest proof that a slot holds no pointer
+/// and no hole, and true of nearly every number a program stores.
+#[inline(always)]
+pub(crate) fn is_ordinary_number(bits: u64) -> bool {
+    bits.wrapping_sub(1 << 52) < 0x7FE << 52
+}
+
+#[inline(never)]
+unsafe fn publish_newborn_pointers(arr: *mut ArrayHeader, elems: *const u64, n: usize) {
     crate::array::clear_array_numeric_layout_ptr(arr as usize);
     crate::gc::layout_mark_unknown(arr as *mut u8);
     if crate::gc::newborn_parent_needs_barrier(arr as usize) {

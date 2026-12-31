@@ -96,19 +96,39 @@ pub(crate) fn dense_spread_source(value: f64) -> Option<*const ArrayHeader> {
 /// on from there with the ordinary `Get`; the count is 0 for any other array.
 #[inline]
 pub(crate) fn dense_number_prefix(arr: *const ArrayHeader, each: impl FnMut(f64)) -> u32 {
-    let arr = crate::array::clean_arr_ptr(arr);
+    // SAFETY: the resolver's answer.
+    unsafe { dense_prefix(crate::array::clean_arr_ptr(arr), is_number, each) }
+}
+
+/// [`dense_number_prefix`] of any values, up to the first hole, whose `Get`
+/// asks the prototype. `arr` is an answer of `clean_arr_ptr`, or null.
+#[inline(always)]
+pub(crate) unsafe fn dense_value_prefix(arr: *const ArrayHeader, each: impl FnMut(f64)) -> u32 {
+    let no_hole = |value: f64| value.to_bits() != crate::value::TAG_HOLE;
+    dense_prefix(arr, no_hole, each)
+}
+
+fn is_number(value: f64) -> bool {
+    crate::value::JSValue::from_bits(value.to_bits()).is_number()
+}
+
+/// `arr` is an answer of `clean_arr_ptr`.
+#[inline(always)]
+unsafe fn dense_prefix(
+    arr: *const ArrayHeader,
+    takes: impl Fn(f64) -> bool,
+    each: impl FnMut(f64),
+) -> u32 {
     if arr.is_null() || super::header::receiver_may_be_registered_exotic(arr) {
         return 0;
     }
-    // SAFETY: `arr` is a live, forwarding-resolved plain Array, `length` slots
-    // are inside its store, and nothing below can collect or resize it.
-    unsafe {
-        let len = (*arr).length;
-        if len > (*arr).capacity || crate::array::array_has_element_descriptors_resolved(arr) {
-            return 0;
-        }
-        number_prefix_resolved(arr, each)
+    // `arr` is a live, forwarding-resolved plain Array, `length` slots are
+    // inside its store, and nothing below can collect or resize it.
+    let len = (*arr).length;
+    if len > (*arr).capacity || crate::array::array_has_element_descriptors_resolved(arr) {
+        return 0;
     }
+    prefix_resolved(arr, takes, each)
 }
 
 /// [`dense_number_prefix`] of an array [`dense_spread_source`] answered.
@@ -116,14 +136,20 @@ pub(crate) fn dense_number_prefix(arr: *const ArrayHeader, each: impl FnMut(f64)
 /// # Safety
 /// `arr` is that answer, and `each` neither collects nor resizes it.
 #[inline]
-pub(crate) unsafe fn number_prefix_resolved(
+pub(crate) unsafe fn number_prefix_resolved(arr: *const ArrayHeader, each: impl FnMut(f64)) -> u32 {
+    prefix_resolved(arr, is_number, each)
+}
+
+#[inline(always)]
+unsafe fn prefix_resolved(
     arr: *const ArrayHeader,
+    takes: impl Fn(f64) -> bool,
     mut each: impl FnMut(f64),
 ) -> u32 {
     let elements = crate::array::array_elements_ptr(arr) as *const f64;
     for i in 0..(*arr).length {
         let value = *elements.add(i as usize);
-        if !crate::value::JSValue::from_bits(value.to_bits()).is_number() {
+        if !takes(value) {
             return i;
         }
         each(value);
@@ -139,7 +165,7 @@ pub(crate) unsafe fn number_prefix_resolved(
 /// `%Array.prototype%`. That is the same one-word shape test used by the other
 /// array fast paths. Every mismatch is deliberately inconclusive and falls
 /// through to [`dense_spread_source`]'s complete proof.
-#[inline]
+#[inline(always)]
 pub(crate) fn plain_call_spread_source(value: f64) -> Option<*const ArrayHeader> {
     if crate::array::array_iteration_facts() & 3 != 0 {
         return None;
