@@ -111,11 +111,17 @@ fn dying_keyed_row() -> u32 {
     js_shadow_slot_set(A, UNDEFINED);
     id
 }
-/// A birth as compiled code makes it: the shape word is stored, nothing noted.
+/// A birth as compiled code makes it: the values and the shape word are stored, nothing noted.
+/// The row says that both slots hold doubles.
 fn raw_birth(slot: u32, id: u32) {
     let born = young(2);
     // SAFETY: a young newborn of two slots.
-    unsafe { (*object(born)).parent_class_id = id };
+    unsafe {
+        let slots = object(born).add(1).cast::<u64>();
+        *slots = 1.0f64.to_bits();
+        *slots.add(1) = 1.0f64.to_bits();
+        (*object(born)).parent_class_id = id;
+    }
     js_shadow_slot_set(slot, born);
 }
 
@@ -217,11 +223,14 @@ fn a_large_young_run_crosses_the_end() {
         end();
         assert!(crate::pheap::is_large_cell(header(run) as *mut u8) && !is_old(run));
         swept();
-        let kept = alive(run);
         js_shadow_slot_set(B, UNDEFINED);
+        if !alive(run) {
+            // The word freed it, and its pages may be freed once only.
+            return false;
+        }
         let _ = gc_collect_minor();
         assert!(!alive(run), "its own collection judges it");
-        kept
+        true
     });
 }
 

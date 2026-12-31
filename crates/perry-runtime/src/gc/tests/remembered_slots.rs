@@ -513,7 +513,12 @@ fn a_dead_malloc_parent_leaves_the_remembered_list_before_it_is_freed() {
     };
     crate::pheap::remember(header as *mut u8, header as usize);
     assert!(crate::pheap::listed_parents().contains(&(header as usize)));
-    crate::gc::oldgen::sweep_malloc_objects();
+    {
+        // As in a collection: what a sweep frees is freed inside a heap change.
+        use crate::gc::heap_generation::{HeapChange, HeapChangeKind};
+        let _change = HeapChange::begin(HeapChangeKind::Sweep);
+        crate::gc::oldgen::sweep_malloc_objects();
+    }
     assert!(
         !crate::gc::malloc::gc_malloc_header_is_tracked(header as *const GcHeader),
         "fixture: the sweep frees the parent"

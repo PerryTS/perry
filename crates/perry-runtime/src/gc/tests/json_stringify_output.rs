@@ -201,11 +201,13 @@ fn exercise_large_parse_output_debt(use_result_entry: bool, block_boundary: bool
                 "post-parse accounting must not cancel the completed 32 MiB output request"
             );
         }
-        // Model the caller's back-edge after JSON.parse returns. Allocation
-        // checks deliberately defer copying to this precise safepoint.
+        // The caller's back-edge after JSON.parse returns. Compiled code that is
+        // scanned holds no poll there: the next parse's own allocation collects.
         let result_scope = RuntimeHandleScope::new();
         let result = result_scope.root_nanbox_u64(value.bits());
-        js_gc_loop_safepoint();
+        if !crate::pheap::scan::any_point() {
+            js_gc_loop_safepoint();
+        }
         assert_eq!(
             crate::object::js_object_get_field(
                 crate::JSValue::from_bits(result.get_nanbox_u64()).as_pointer(),

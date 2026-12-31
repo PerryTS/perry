@@ -307,9 +307,9 @@ fn weakmap_index_revalidates_a_cached_slot_tombstoned_between_slices() {
     );
 }
 
-#[cfg(perry_gc_instruments)]
+/// The index of a WeakMap finds its key right after a full collection.
 #[test]
-fn weakmap_index_survives_explicit_full_gc_with_forced_movement() {
+fn weakmap_index_survives_explicit_full_gc() {
     let _guard = guard(3);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _schedule =
@@ -327,8 +327,12 @@ fn weakmap_index_survives_explicit_full_gc_with_forced_movement() {
     let copies_before = crate::gc::collections_run();
     js_gc_collect();
     assert!(crate::gc::collections_run() > copies_before);
-    assert_ne!(rooted(1).to_bits(), key_before);
-    assert_ne!(rooted(2).to_bits(), value_before);
+    for (before, slot) in [(key_before, 1), (value_before, 2)] {
+        assert!(
+            crate::gc::kept_in_place(rooted(slot).to_bits(), before),
+            "slot {slot} names the same cell, and the collection reached it"
+        );
+    }
     assert_eq!(
         js_weakmap_get(rooted(0), rooted(1)).to_bits(),
         rooted(2).to_bits()
@@ -441,9 +445,8 @@ fn weakmap_ephemeron_value_backedge_should_not_root_key() {
     );
 }
 
-/// #12087: the independent C witness's movement/control verdict, run as an
-/// always-active runtime regression so it needs no prebuilt static archive.
-#[cfg(perry_gc_instruments)]
+/// #12087: the verdict of the independent C witness, with its control, as a runtime
+/// regression that needs no prebuilt static archive.
 #[test]
 fn weakmap_ephemeron_backedge_and_weak_only_control_die_after_explicit_gc() {
     let _guard = guard(4);
@@ -463,7 +466,10 @@ fn weakmap_ephemeron_backedge_and_weak_only_control_die_after_explicit_gc() {
     let copies_before = crate::gc::collections_run();
     js_gc_collect();
     assert!(crate::gc::collections_run() > copies_before);
-    assert_ne!(old_ref, rooted(2).to_bits(), "the rooted holder must move");
+    assert!(
+        crate::gc::kept_in_place(rooted(2).to_bits(), old_ref),
+        "the rooted holder is the same cell, and the collection reached it"
+    );
     assert_eq!(
         crate::weakref::js_weakref_deref(rooted(3)).to_bits(),
         crate::value::TAG_UNDEFINED,
