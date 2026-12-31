@@ -128,7 +128,7 @@ fn pwrite(mut file: &fs::File, buf: &[u8], position: u64) -> io::Result<usize> {
     if let Ok(stands) = stands {
         let _ = file.seek(SeekFrom::Start(stands));
     }
-    written
+    written.map_err(wrong_direction)
 }
 
 #[cfg(target_os = "wasi")]
@@ -147,6 +147,19 @@ impl From<fs::File> for FdEntry {
     }
 }
 
+/// A descriptor that is open for the other direction only. Windows says "access
+/// denied"; libuv answers EBADF for a read or a write.
+pub(super) fn wrong_direction(err: io::Error) -> io::Error {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_INVALID_FLAGS};
+        if err.raw_os_error() == Some(ERROR_ACCESS_DENIED.cast_signed()) {
+            return io::Error::from_raw_os_error(ERROR_INVALID_FLAGS.cast_signed());
+        }
+    }
+    err
+}
+
 impl Read for FdEntry {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match self {
@@ -154,6 +167,7 @@ impl Read for FdEntry {
             FdEntry::Adopted(file) => file.read(buf),
             FdEntry::Embedded(bytes) => bytes.read(buf),
         }
+        .map_err(wrong_direction)
     }
 
     fn read_to_end(&mut self, buf: &mut Vec<u8>) -> io::Result<usize> {
@@ -162,6 +176,7 @@ impl Read for FdEntry {
             FdEntry::Adopted(file) => file.read_to_end(buf),
             FdEntry::Embedded(bytes) => bytes.read_to_end(buf),
         }
+        .map_err(wrong_direction)
     }
 }
 
@@ -172,6 +187,7 @@ impl Write for FdEntry {
             FdEntry::Adopted(file) => file.write(buf),
             FdEntry::Embedded(_) => Err(super::errors::ebadf_os_error()),
         }
+        .map_err(wrong_direction)
     }
 
     fn write_vectored(&mut self, bufs: &[io::IoSlice<'_>]) -> io::Result<usize> {
@@ -180,6 +196,7 @@ impl Write for FdEntry {
             FdEntry::Adopted(file) => file.write_vectored(bufs),
             FdEntry::Embedded(_) => Err(super::errors::ebadf_os_error()),
         }
+        .map_err(wrong_direction)
     }
 
     fn flush(&mut self) -> io::Result<()> {

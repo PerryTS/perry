@@ -29,7 +29,8 @@ fn with_source<T>(
                     file.stream_position()
                         .map_or(0, |at| m.len().saturating_sub(at))
                 });
-                read(file, hint).map_err(FsReadFailure::read)
+                read(file, hint)
+                    .map_err(|error| FsReadFailure::read(fd_entry::wrong_direction(error)))
             });
         }
         let Some(path) = decode_path_value(path_value) else {
