@@ -832,14 +832,8 @@ pub fn transform_generator_function_with_extra_captures(
     // are all captured-by-reference into the synthesized next/return/throw/
     // step closures (they're in `mutable_captures` of those closures).
     // Without an explicit box, the captures lower to NaN-boxed VALUES
-    // (TAG_FALSE / TAG_UNDEFINED / 0), and the closure cache at
-    // `js_closure_alloc_with_captures_singleton` (closure.rs:712) keys on
-    // capture-bit-equality — every call to f() produces the same bits, so
-    // the cache returns the SAME closure, whose slots still hold the
-    // terminal-state values (done=true) from call 1. Subsequent calls
-    // hit the `if (__gen_done) return iter_result(undefined, true)` short-
-    // circuit and never run the body. Symptom: call 1 of any state-
-    // machined fn returns the right value; calls 2+ return undefined.
+    // (TAG_FALSE / TAG_UNDEFINED / 0): each closure keeps a copy of its own
+    // and none sees what another one writes.
     //
     // Emit a `Stmt::PreallocateBoxes` BEFORE the Lets. This:
     //   1. Marks every listed id in `ctx.boxed_vars` via

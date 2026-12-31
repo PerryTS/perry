@@ -3581,7 +3581,7 @@ pub(crate) mod class_first_evaluation;
 mod closure;
 #[cfg(test)]
 mod sort_numeric_codegen_tests;
-pub(crate) use closure::{plain_async_step_release_ids, push_capture_word};
+pub(crate) use closure::{is_plain_async_step, push_capture_word};
 mod compare;
 pub(crate) mod region_guard;
 pub(crate) use compare::{lower_string_literal_strict_eq, ordinary_object_allocation};
