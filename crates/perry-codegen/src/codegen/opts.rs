@@ -196,9 +196,9 @@ pub enum ExportReceiver {
     Ignored,
     /// It reads `this`; its value wrapper takes the slots of its public symbol.
     Bound,
-    /// It reads `this`, and its value wrapper's trailing slot is the argument
-    /// count (R-ARGC).
-    BoundCounted,
+    /// It reads `this`, and its value wrapper's trailing slot is no bundle
+    /// (R-ARGC, R-ARGV).
+    BoundCounted(super::arguments::ArgumentSlot),
 }
 
 impl ExportReceiver {
@@ -206,8 +206,8 @@ impl ExportReceiver {
     pub fn of_function(f: &perry_hir::Function) -> Self {
         if !perry_hir::analysis::body_reads_dynamic_this(&f.body) {
             ExportReceiver::Ignored
-        } else if super::arguments::reads_only_argument_count(&f.params, &f.body) {
-            ExportReceiver::BoundCounted
+        } else if let Some(slot) = super::arguments::argument_slot(&f.params, &f.body) {
+            ExportReceiver::BoundCounted(slot)
         } else {
             ExportReceiver::Bound
         }
@@ -1225,10 +1225,11 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// sloppy/strict `this` resolution sees "no receiver" instead of a
     /// leaked receiver from an enclosing method dispatch (#3576).
     pub funcs_reading_dynamic_this: std::collections::HashSet<u32>,
-    /// R-ARGC: FuncIds of plain functions that use `arguments` only for its
-    /// `.length` (`arguments::reads_only_argument_count`). Their body takes
-    /// the argument count; the public symbol adapts a caller's bundle to it.
-    pub funcs_counting_arguments: std::collections::HashSet<u32>,
+    /// R-ARGC, R-ARGV: the plain functions whose body takes the argument count,
+    /// or it and the leading arguments, and no bundle
+    /// (`arguments::argument_slot`), by FuncId. The public symbol adapts a
+    /// caller's bundle to it.
+    pub funcs_counting_arguments: std::collections::HashMap<u32, super::arguments::ArgumentSlot>,
     /// #10906: closed-shape object-literal method closure `func_id` ->
     /// the `__AnonShape_*` class its literal allocates. A guarded-candidate
     /// class for `this` in that method body (see

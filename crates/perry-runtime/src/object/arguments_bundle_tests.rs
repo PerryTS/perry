@@ -171,6 +171,18 @@ fn declined_keys_answer_what_the_object_answers() {
 }
 
 #[test]
+fn a_bundle_fills_the_words_of_a_body_that_takes_values() {
+    let s = string("own");
+    let mut words = [7.0; 4];
+    unsafe { js_arguments_bundle_values(bundle(&[s, 20.0]), 3, words.as_mut_ptr()) };
+    let expected = [2.0, s, 20.0, undefined()].map(f64::to_bits);
+    assert_eq!(words.map(f64::to_bits), expected);
+    // The count is the call's, also past the words.
+    unsafe { js_arguments_bundle_values(bundle(&[1.0, 2.0, 3.0]), 1, words.as_mut_ptr()) };
+    assert_eq!(words[..2], [3.0, 1.0]);
+}
+
+#[test]
 fn a_sloppy_fallback_sees_the_callee_it_was_given() {
     let raw = bundle(&[1.0]);
     let callee = string("stand-in callee");

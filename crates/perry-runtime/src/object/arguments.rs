@@ -853,6 +853,32 @@ pub extern "C" fn js_arguments_bundle_get_slow(
     )
 }
 
+/// R-ARGV: write the element count of an argument bundle and its first `width`
+/// elements, `undefined` past the end, to the words at `out`.
+///
+/// # Safety
+/// `out` has room for `1 + width` words. The words are not roots: the emitted
+/// adapter passes them to the body, which copies them on entry.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_arguments_bundle_values(raw_args: f64, width: u32, out: *mut f64) {
+    let raw = crate::value::js_nanbox_get_pointer(raw_args) as *const ArrayHeader;
+    // The length read is the last step that can collect; the elements are
+    // read from the array it leaves behind.
+    let length = crate::array::js_array_length(raw);
+    let arr = crate::array::clean_arr_ptr(raw);
+    // GC_STORE_AUDIT(STACK): `out` is the adapter's own frame.
+    out.write(f64::from(length));
+    for i in 0..width {
+        let value = if i < length {
+            f64::from_bits(crate::array::js_array_get(arr, i).bits())
+        } else {
+            f64::from_bits(crate::value::TAG_UNDEFINED)
+        };
+        // GC_STORE_AUDIT(STACK): `out` is the adapter's own frame.
+        out.add(i as usize + 1).write(value);
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn js_arguments_object_map_index(
     obj: *mut ObjectHeader,

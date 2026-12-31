@@ -1218,6 +1218,7 @@ pub(super) fn compile_method(
         &method.params,
         Some(method_body),
         super::arguments::ArgumentsCallee::Undefined,
+        None,
     );
     for p in &method.params {
         crate::expr::int32_shadow::materialize(&mut ctx, p.id)?;
