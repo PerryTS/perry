@@ -516,7 +516,7 @@ fn pipe_through_rejects_locked_endpoints_before_starting() {
 }
 
 #[test]
-fn buffered_tee_demand_skips_only_the_cold_source_hop() {
+fn a_first_tee_demand_queues_one_job() {
     let _serial = serial_guard();
     // Keep this assertion about jobs scheduled by the calls below, not work
     // left behind by an earlier stream test on the same worker thread.
