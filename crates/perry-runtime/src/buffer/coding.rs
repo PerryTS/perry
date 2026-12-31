@@ -119,6 +119,7 @@ pub fn hex_encode_into_string(input: &[u8]) -> *mut StringHeader {
 ///   (skip invalid, stop at first `=`).
 #[inline]
 pub fn base64_decode_into_buffer(input: &[u8]) -> *mut BufferHeader {
+    let input = &*base64_text(input);
     let max_out = input.len().saturating_mul(3) / 4 + 3;
     let buf = super::pool::copy(max_out as u32);
     if input.is_empty() {
@@ -335,8 +336,15 @@ pub fn encode_hex(input: &[u8]) -> Vec<u8> {
     out
 }
 
+/// The characters of a string as Node's decoder looks at them: the low byte of
+/// each UTF-16 code unit, so U+754C is an `L`.
+fn base64_text(input: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    super::from::string_bytes_in_encoding(input, 4)
+}
+
 /// Base64-decode to bytes the runtime keeps for itself; no Buffer is created.
 pub fn decode_base64(input: &[u8]) -> Vec<u8> {
+    let input = &*base64_text(input);
     let mut out: Vec<u8> = Vec::with_capacity(input.len().saturating_mul(3) / 4 + 3);
     unsafe {
         let written = base64_decode_raw(input, out.as_mut_ptr());

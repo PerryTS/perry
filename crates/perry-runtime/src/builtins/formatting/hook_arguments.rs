@@ -3,7 +3,8 @@
 
 use super::settings::{
     Getters, InspectSettingsGuard, Sorted, break_length, break_length_option, inspect_settings,
-    max_array_length, max_array_length_option, user_options,
+    max_array_length, max_array_length_option, max_string_length, max_string_length_option,
+    user_options,
 };
 use crate::closure::{ClosureHeader, JsThis, js_closure_alloc, js_closure_get_capture_ptr};
 use crate::gc::RuntimeHandleScope;
@@ -106,7 +107,7 @@ pub(crate) fn settled_options(options: f64) -> f64 {
     settled.get_nanbox_f64()
 }
 
-const LENGTH_NAMES: [&str; 2] = ["maxArrayLength", "breakLength"];
+const LENGTH_NAMES: [&str; 3] = ["maxArrayLength", "maxStringLength", "breakLength"];
 
 /// The primitive entries of `options`, and `sorted`, which `console.dir` calls.
 /// It keeps what else it is given, so a hook must not get another program
@@ -200,6 +201,11 @@ pub(super) fn depth_and_options(level: usize) -> (f64, f64) {
     let default = max_array_length_option(options.get_nanbox_f64());
     if default.map(f64::to_bits) != Some(length.to_bits()) {
         set(&options, "maxArrayLength", length);
+    }
+    let length = max_string_length();
+    let default = max_string_length_option(options.get_nanbox_f64());
+    if default.map(f64::to_bits) != Some(length.to_bits()) {
+        set(&options, "maxStringLength", length);
     }
     let length = break_length();
     let default = break_length_option(options.get_nanbox_f64());

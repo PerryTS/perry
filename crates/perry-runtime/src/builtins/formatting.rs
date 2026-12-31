@@ -56,7 +56,7 @@ use settings::past_depth;
 mod sorting;
 pub(crate) use settings::{
     Getters, InspectSettings, InspectSettingsGuard, Sorted, break_length_option, inspect_settings,
-    is_compact_true, max_array_length_option, retire_inspect_settings,
+    is_compact_true, max_array_length_option, max_string_length_option, retire_inspect_settings,
 };
 mod strip_vt;
 mod tag;
