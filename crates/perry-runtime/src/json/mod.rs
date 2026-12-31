@@ -307,6 +307,9 @@ crate::perry_thread_local! {
     /// completions can test this bit without borrowing the hash table.
     pub(super) static PARSE_KEY_CACHE_OVERSIZED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 
+    /// `scan_parser_roots_mut` is registered on this thread.
+    static PARSER_ROOTS_SCANNED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+
 }
 
 /// The walk of a value is over: no `toJSON` verdict made for it, in either cell,
@@ -367,8 +370,29 @@ pub(crate) const MAX_FAST_DEPTH: u32 = 128;
 
 // ─── Parse-roots helpers ─────────────────────────────────────────────────────
 
+/// Whoever fills a table of the parser registers its scan on this thread. Native callers parse
+/// in programs that never install the JSON engine.
+#[inline]
+pub(crate) fn own_parser_roots() {
+    if !PARSER_ROOTS_SCANNED.with(std::cell::Cell::get) {
+        register_parser_roots();
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn register_parser_roots() {
+    crate::gc::gc_register_mutable_root_scanner_named_once(
+        "crate::json::scan_parser_roots_mut",
+        scan_parser_roots_mut,
+    );
+    crate::json_hooks::install_carriers_note();
+    PARSER_ROOTS_SCANNED.with(|scanned| scanned.set(true));
+}
+
 #[inline]
 pub(crate) fn parse_root_push(v: JSValue) -> usize {
+    own_parser_roots();
     PARSE_ROOTS.with(|r| {
         let mut r = r.borrow_mut();
         let idx = r.len();
@@ -480,6 +504,7 @@ pub(crate) fn parse_key_slot(key: &[u8]) -> usize {
 
 #[inline]
 pub(crate) fn cache_parse_key(key: Vec<u8>, ptr: *const StringHeader) {
+    own_parser_roots();
     PARSE_KEY_CACHE.with(|c| {
         let mut cache = c.borrow_mut();
         cache.insert(key, ptr);
@@ -810,7 +835,10 @@ pub fn scan_parse_roots(mark: &mut dyn FnMut(f64)) {
 }
 
 pub fn scan_parse_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
-    crate::json_hooks::scan_parser_roots(visitor);
+    // In a program `own_parser_roots` registers this one apart. Scanner fixtures name their
+    // roots themselves.
+    #[cfg(test)]
+    scan_parser_roots_mut(visitor);
     // Stringify templates hold raw keys-array pointers across user toJSON
     // calls, which can collect. Reentrant calls push frames so every live
     // template remains visible to both marking and rewriting (see SHAPE_CACHE).
@@ -854,7 +882,7 @@ pub fn scan_parse_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     });
 }
 
-/// Parser-owned caches are reachable only through the engine installer.
+/// The parser's own tables, registered by `own_parser_roots`.
 pub(crate) fn scan_parser_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     PARSE_ROOTS.with(|r| {
         for v in r.borrow_mut().iter_mut() {
@@ -1882,3 +1910,7 @@ mod parse_key_table_tests;
 
 #[cfg(test)]
 mod wtf8_stringify_tests;
+
+#[cfg(test)]
+#[path = "parser_roots_tests.rs"]
+mod parser_roots_tests;

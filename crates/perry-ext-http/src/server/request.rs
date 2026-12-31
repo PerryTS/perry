@@ -1825,7 +1825,7 @@ impl perry_ffi::handle_lifecycle::ParkedPayloadOwner for ServerRequestPayloads {
     fn edges(&self, id: perry_ffi::Handle, out: &mut Vec<u64>) {
         out.extend(perry_ffi::native_handle_props(id));
         let _ = perry_ffi::with_handle::<IncomingMessage, _, _>(id, |im| {
-            out.extend([im.signal_controller.to_bits(), im.signal.to_bits()]);
+            out.extend([im.signal_controller, im.signal, im.error].map(f64::to_bits));
             if im.owner_agent == perry_ffi::agent_post::current_agent() {
                 out.push(im.socket_value.to_bits());
             }
@@ -2212,3 +2212,7 @@ mod add_header_line_tests {
         assert_eq!(js_node_http_im_destroyed(handle), 1);
     }
 }
+
+#[cfg(test)]
+#[path = "request_edges_tests.rs"]
+mod edges_tests;

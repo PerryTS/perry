@@ -348,8 +348,7 @@ fn scan_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
         let Ok(mut state) = state.try_borrow_mut() else {
             // The only borrow a collection can land inside is a `deliver`
             // closure's: it runs JS, so it can allocate and collect. That job's
-            // entry is already out of the table and its roots have moved into
-            // the closure's own frame, which the ordinary stack scan reaches;
+            // entry is already out of the table and `deliver` roots its values;
             // every other entry is untouched. The table's other borrows —
             // submit, cancel, the take in `deliver` — hold it across nothing
             // but `HashMap` operations, which allocate from the system
@@ -584,7 +583,7 @@ where
     let (Some(work), Some(deliver)) = (work, deliver_slot.borrow_mut().take()) else {
         return false;
     };
-    deliver(Delivery::Done(work()), inline_roots);
+    deliver_rooted(inline_roots, |roots| deliver(Delivery::Done(work()), roots));
     false
 }
 
@@ -648,6 +647,14 @@ pub fn dispatch(completion: Completion) {
 /// Take a job out of the table and run its `deliver`, accounting for exactly
 /// one outcome. A stale id (a completion for a job already delivered at
 /// shutdown) is dropped.
+/// The values of a job that has left the table: `deliver` allocates before it reads them, and
+/// their list lies where no scan of the stack reads.
+fn deliver_rooted(roots: Vec<u64>, deliver: impl FnOnce(Vec<u64>)) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let _rooted = scope.root_nanbox_u64_slice_iter(&roots);
+    deliver(roots);
+}
+
 fn deliver(id: u64, delivery: Delivery<Erased>) {
     let Some(job) = POOL.with(|state| {
         state
@@ -669,7 +676,7 @@ fn deliver(id: u64, delivery: Delivery<Erased>) {
     let _outstanding = OutstandingGuard;
     // Outside the table borrow: `deliver` runs JS, which can collect (and so
     // re-enter `scan_roots_mut`) and can submit another job.
-    deliver(delivery, roots);
+    deliver_rooted(roots, |roots| deliver(delivery, roots));
 }
 
 /// Holds the one `OUTSTANDING` reference a delivery is retiring, and releases

@@ -56,7 +56,9 @@ fn js_fs_opendir_value_inner(
                 });
             }
         };
-        let mut entries = Vec::new();
+        // The building of the next entry can collect: the list roots the finished ones.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let mut entries = crate::gc::RootedValues::new(&scope);
         let mut items: Vec<(Vec<u8>, std::fs::FileType)> = Vec::new();
         for entry in read_dir.flatten() {
             if let Ok(ft) = entry.file_type() {
@@ -73,6 +75,13 @@ fn js_fs_opendir_value_inner(
                 DirentKind::from_file_type(&ft),
             ));
         }
-        Ok(build_dir_object(alloc_dir_state(entries), &path))
+        Ok(build_dir_object(
+            alloc_dir_state(entries.iter().collect()),
+            &path,
+        ))
     }
 }
+
+#[cfg(test)]
+#[path = "opendir_birth_tests.rs"]
+mod birth_tests;

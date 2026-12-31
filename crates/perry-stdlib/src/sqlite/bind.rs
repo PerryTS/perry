@@ -509,6 +509,7 @@ pub(crate) unsafe fn set_object_keys_from_names(obj: *mut ObjectHeader, names: &
     js_object_set_keys(obj, keys);
 }
 
+/// Allocates before it reads `values`: the caller roots them.
 pub(crate) unsafe fn make_null_proto_object(
     names: &[String],
     values: &[JSValue],
@@ -544,7 +545,8 @@ pub(crate) unsafe fn node_sqlite_row_value_with_mode(
     }
 
     let mut names = Vec::with_capacity(column_count as usize);
-    let mut values = Vec::with_capacity(column_count as usize);
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let mut values = perry_runtime::gc::RootedSlice::with_capacity(column_count as usize);
     for index in 0..column_count {
         let name_ptr = ffi::sqlite3_column_name(raw_stmt, index);
         let name = if name_ptr.is_null() {
@@ -553,9 +555,15 @@ pub(crate) unsafe fn node_sqlite_row_value_with_mode(
             CStr::from_ptr(name_ptr).to_string_lossy().into_owned()
         };
         names.push(name);
-        values.push(node_sqlite_column_value(raw_stmt, index, read_bigints));
+        let value = node_sqlite_column_value(raw_stmt, index, read_bigints);
+        values.push(scope.root_nanbox_u64(value.bits()));
     }
-    JSValue::object_ptr(make_null_proto_object(&names, &values) as *mut u8)
+    // `values` roots them until the object holds them.
+    let row: Vec<_> = values
+        .iter()
+        .map(|value| JSValue::from_bits(value.get_nanbox_u64()))
+        .collect();
+    JSValue::object_ptr(make_null_proto_object(&names, &row) as *mut u8)
 }
 
 /// Build packed keys (null-separated) and a shape_id from column names.
