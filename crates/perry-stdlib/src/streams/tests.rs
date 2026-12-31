@@ -540,11 +540,11 @@ fn buffered_tee_demand_skips_only_the_cold_source_hop() {
 
     assert_eq!(
         buffered_jobs, 1,
-        "a pre-buffered source needs only the fanout reaction job"
+        "a pre-buffered source needs only the delivery job"
     );
     assert_eq!(
-        empty_jobs, 2,
-        "an empty cold source must retain the Flight-calibrated demand hop"
+        empty_jobs, 1,
+        "an empty cold source is pulled from the demand hop, not in a second job"
     );
 
     state::test_remove(&[buffered, empty]);
