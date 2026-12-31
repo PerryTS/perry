@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::value::{JSValue, value_addr};
+use crate::value::JSValue;
 
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
@@ -87,7 +87,7 @@ pub extern "C" fn js_buffer_copy_bytes_from(
     offset_value: f64,
     length_value: f64,
 ) -> *mut BufferHeader {
-    let addr = value_addr(view);
+    let addr = crate::value::addr_class::object_ref_addr(view);
     if addr < 0x1000 {
         throw_invalid_view(view);
     }

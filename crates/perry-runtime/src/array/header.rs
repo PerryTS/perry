@@ -753,6 +753,24 @@ pub(crate) fn receiver_may_be_registered_exotic(arr: *const ArrayHeader) -> bool
     }
 }
 
+/// The address of a receiver whose header names another kind than `Array`: the
+/// header read of [`normalize_array_receiver`], for an entry that asks about
+/// byte cells before it. An `Array` costs one load and one compare.
+#[inline(always)]
+pub(crate) fn non_array_receiver_addr(arr: *const ArrayHeader) -> Option<usize> {
+    let addr = crate::value::addr_class::word_payload_addr(arr as u64);
+    if !crate::value::addr_class::is_above_handle_band(addr) {
+        return None;
+    }
+    // SAFETY: as in `normalize_array_receiver`, a payload above the handle band
+    // follows a GC header.
+    let obj_type = unsafe {
+        (*((addr as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader))
+            .obj_type
+    };
+    crate::gc_type_is_not_array!(obj_type).then_some(addr)
+}
+
 /// Normalize an Array.prototype method receiver into a real ArrayHeader.
 ///
 /// `Array.prototype.<method>.call(arrayLike, ...)` lets a *generic array-like
@@ -790,11 +808,7 @@ pub(crate) fn normalize_array_receiver(arr: *const ArrayHeader) -> *const ArrayH
     // can probe the GC header. Mirrors the tag-strip in clean_arr_ptr /
     // flat_clone's array-like detection.
     let bits = arr as u64;
-    let raw_addr = if (bits >> 48) >= 0x7FF8 {
-        (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else {
-        bits as usize
-    };
+    let raw_addr = crate::value::addr_class::word_payload_addr(bits);
     // Reject the small-handle band (fetch/zlib/proxy/registry ids, #5432)
     // BEFORE any GcHeader deref. A folded `headersHandle.forEach(cb)` can reach
     // here with a fetch Headers handle (0x40000 band) when the static
@@ -841,6 +855,12 @@ pub(crate) fn normalize_array_receiver(arr: *const ArrayHeader) -> *const ArrayH
             // `join`/`indexOf` (which funnel through here) silently saw an empty
             // array. The registry membership IS the liveness check; return the
             // raw address so the caller's typed-array / buffer dispatch fires.
+            //
+            // An `ArrayBuffer`, `SharedArrayBuffer` or `DataView` has neither
+            // elements nor a `length`: an empty array-like.
+            if is_buffer && !crate::buffer::is_uint8_view_buffer(raw_addr) {
+                return crate::array::js_array_alloc(0);
+            }
             if is_typed_array || is_buffer {
                 return raw_addr as *const ArrayHeader;
             }

@@ -1183,7 +1183,7 @@ pub unsafe extern "C" fn js_register_path_module_table(rows: *const PathModuleRo
 /// Run-time registration of one path -> initializer mapping for a path no
 /// program table holds. A second, different initializer for a path is
 /// rejected (an alias can never create a second module initialization).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn register_path_init_for_test(key: &str, init_addr: usize) -> bool {
     MODULE_PATH_REGISTRY.with(|registry| registry.register_init(key.to_owned(), init_addr))
 }

@@ -77,11 +77,11 @@ fn without_the_names_a_read_is_undefined_and_reported() {
 fn the_object_has_the_names_only_when_the_program_does() {
     let source = "export const meta = import.meta;";
     let (with, missed) = lower(source, true);
-    assert!(import_meta_keys(&with).contains(&"dir".to_string()));
+    assert!(import_meta_keys(&with).iter().any(|key| key == "dir"));
     assert!(!missed);
     let (without, missed) = lower(source, false);
     let keys = import_meta_keys(&without);
-    assert!(keys.contains(&"dirname".to_string()) && !keys.contains(&"dir".to_string()));
+    assert!(keys.iter().any(|key| key == "dirname") && !keys.iter().any(|key| key == "dir"));
     assert!(missed);
 }
 

@@ -27,7 +27,7 @@ use super::{
     nanbox_bigint_inline, nanbox_pointer_inline, record_collection_number_key_fallback,
     record_collection_number_key_selected, record_collection_string_key_fallback,
     record_collection_string_key_selected, record_collection_typed_value_fallback,
-    record_collection_typed_value_selected, unbox_collection_receiver, unbox_to_i64,
+    record_collection_typed_value_selected, unbox_cell_or_zero, unbox_collection_receiver,
 };
 
 fn number_coerce_operand_is_already_primitive_number(ctx: &FnCtx<'_>, operand: &Expr) -> bool {
@@ -544,7 +544,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let arr_box = rooted_values[0].clone();
             let cmp_box = rooted_values[1].clone();
             let blk = ctx.block();
-            let arr_handle = unbox_to_i64(blk, &arr_box);
+            let arr_handle = unbox_cell_or_zero(blk, &arr_box);
             // #2796: validate the comparator (function | undefined) before
             // sorting — throws TypeError for any other value, returns 0
             // (default sort) for undefined.
@@ -623,7 +623,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 ctx.block()
                     .call(I64, "js_validate_array_callback", &[(DOUBLE, &cb_box)]);
             let arr_box = rooted_group.reread(ctx, 0)?;
-            let arr_handle = unbox_to_i64(ctx.block(), &arr_box);
+            let arr_handle = unbox_cell_or_zero(ctx.block(), &arr_box);
             let (has_init, init_use) = if initial.is_some() {
                 ("1", rooted_group.reread(ctx, 2)?)
             } else {

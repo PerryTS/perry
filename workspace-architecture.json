@@ -54,6 +54,7 @@
       "perry-native-registration",
       "perry-parser",
       "perry-perex",
+      "perry-realm-gen",
       "perry-realm-table",
       "perry-runtime",
       "perry-runtime-manifest",
@@ -85,6 +86,7 @@
       "perry-math",
       "perry-parser",
       "perry-perex",
+      "perry-realm-gen",
       "perry-realm-table",
       "perry-runtime-manifest",
       "perry-tls-session",
@@ -260,6 +262,11 @@
       "category": "runtime-core",
       "decision": "keep",
       "what": "Perex patterns over native memory, for the CLI, the watcher binding and the analyzer."
+    },
+    "perry-realm-gen": {
+      "category": "compiler-core",
+      "decision": "keep",
+      "what": "Generates the realm tables from the runtime sources, in build scripts. Separate from perry-runtime-manifest because it compiles runtime sources into itself, and a runtime edit must not rebuild what the compiler links."
     },
     "perry-realm-table": {
       "category": "compiler-core",

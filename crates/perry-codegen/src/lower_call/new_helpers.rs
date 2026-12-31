@@ -1145,8 +1145,8 @@ pub(crate) fn emit_ctor_return_override(
 ) -> String {
     // The run's check proved the `this` from before the constructor that has
     // just completed. That one may have returned another object.
+    ctx.this_run.left = None;
     if let Some(body) = ctx.inline_ctor_return.last_mut() {
-        body.family_run = None;
         body.this_replaced = true;
     }
     let override_idx = ctx.new_block("ctor_ret.override");

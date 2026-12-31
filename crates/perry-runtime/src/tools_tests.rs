@@ -128,10 +128,12 @@ fn arguments_come_only_from_own_properties() {
     );
 }
 
+#[cfg(unix)]
 fn mcp(line: &str) -> Option<String> {
     super::mcp::reply(line)
 }
 
+#[cfg(unix)]
 #[test]
 fn the_mcp_server_initializes_and_lists_named_tools() {
     register_calc();
@@ -153,6 +155,7 @@ fn the_mcp_server_initializes_and_lists_named_tools() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn the_mcp_server_calls_tools_through_the_table() {
     register_calc();

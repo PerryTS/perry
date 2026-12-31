@@ -2,7 +2,6 @@
 mod create_dir_unchecked;
 mod create_file_at_w;
 mod dir_entry_inner;
-mod dir_options_ext;
 mod dir_utils;
 mod file_type_ext;
 mod get_path;
@@ -38,7 +37,6 @@ pub(crate) use crate::filesystem::primitives::{
 
 pub(crate) use create_dir_unchecked::*;
 pub(crate) use dir_entry_inner::*;
-pub(crate) use dir_options_ext::*;
 pub(crate) use dir_utils::*;
 pub(crate) use file_type_ext::*;
 pub(crate) use hard_link_unchecked::*;

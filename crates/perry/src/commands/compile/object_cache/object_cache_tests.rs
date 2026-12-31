@@ -134,6 +134,27 @@ fn key_changes_with_perry_version() {
     assert_ne!(a, b);
 }
 
+/// The realm table id is a key field of its own: the build id, which can be
+/// pinned, is the same for both compilers here.
+#[test]
+fn key_changes_with_realm_table_id() {
+    let key = |table: &str| {
+        compute_object_cache_key(
+            &ObjectEnv::of_tables(|_| None, table),
+            &empty_opts(),
+            1,
+            "0.5.156",
+        )
+    };
+    assert_eq!(key("aa"), key("aa"));
+    assert_ne!(key("aa"), key("ab"));
+    // A build's keys carry the id of this compiler's own tables.
+    assert_eq!(
+        key(perry_codegen::realm_manifest::REALM_TABLE_ID),
+        compute_object_cache_key_with_env(&empty_opts(), 1, "0.5.156", |_| None)
+    );
+}
+
 /// The runtime call-effect table is part of the key: the same module compiled
 /// under a table with one different row is a different object, and the same
 /// rows built twice are the same key.

@@ -6,72 +6,12 @@
 //! declaration in the parent.
 
 use super::*;
-
-/// x86-64 `CONTEXT` (winnt.h): 1232 bytes, 16-byte aligned. Declared by
-/// hand because perry-runtime links no Windows API crate; only the
-/// integer registers are read, so the FP/vector tail is opaque padding.
-/// The compile-time asserts below pin the offsets this module relies on.
-#[repr(C, align(16))]
-struct Context {
-    p_home: [u64; 6],
-    context_flags: u32,
-    mx_csr: u32,
-    seg: [u16; 6],
-    e_flags: u32,
-    dr: [u64; 6],
-    rax: u64,
-    rcx: u64,
-    rdx: u64,
-    rbx: u64,
-    rsp: u64,
-    rbp: u64,
-    rsi: u64,
-    rdi: u64,
-    r8: u64,
-    r9: u64,
-    r10: u64,
-    r11: u64,
-    r12: u64,
-    r13: u64,
-    r14: u64,
-    r15: u64,
-    rip: u64,
-    /// XMM_SAVE_AREA32 (512) + 26 `M128A` vector registers (416) +
-    /// VectorControl/DebugControl/LastBranch and LastException pairs (48).
-    tail: [u8; 512 + 26 * 16 + 6 * 8],
-}
-
-// A drifted field offset would hand every walk garbage registers, so pin
-// the layout at compile time rather than trusting the declaration above.
-const _: () = assert!(std::mem::size_of::<Context>() == 1232);
-const _: () = assert!(std::mem::offset_of!(Context, rax) == 0x78);
-const _: () = assert!(std::mem::offset_of!(Context, rsp) == 0x98);
-const _: () = assert!(std::mem::offset_of!(Context, rbp) == 0xA0);
-const _: () = assert!(std::mem::offset_of!(Context, rip) == 0xF8);
-const _: () = assert!(std::mem::offset_of!(Context, tail) == 0x100);
+use crate::eh::{
+    Context, GetCurrentThreadStackLimits, RtlCaptureContext, RtlLookupFunctionEntry,
+    RtlVirtualUnwind,
+};
 
 const UNW_FLAG_NHANDLER: u32 = 0;
-
-unsafe extern "system" {
-    fn RtlCaptureContext(context: *mut Context);
-    fn RtlLookupFunctionEntry(
-        control_pc: u64,
-        image_base: *mut u64,
-        history_table: *mut core::ffi::c_void,
-    ) -> *mut core::ffi::c_void;
-    fn RtlVirtualUnwind(
-        handler_type: u32,
-        image_base: u64,
-        control_pc: u64,
-        function_entry: *mut core::ffi::c_void,
-        context: *mut Context,
-        handler_data: *mut *mut core::ffi::c_void,
-        establisher_frame: *mut u64,
-        context_pointers: *mut core::ffi::c_void,
-    ) -> *mut core::ffi::c_void;
-    fn GetCurrentThreadStackLimits(low_limit: *mut usize, high_limit: *mut usize);
-}
-
 /// The frame's value of a root's base register, or `None` for a register
 /// the virtual unwind cannot have restored.
 ///
@@ -136,7 +76,7 @@ pub(super) fn visit<F: FnMut(ResolvedRoot)>(
                 // be resolved and bounds-checked. Pre-validate every base
                 // and derived location, then hand the record to the
                 // shared visitor with a resolve that can no longer fail.
-                let mut validate = |location: StackMapLocation| -> bool {
+                let validate = |location: StackMapLocation| -> bool {
                     let Some(base) = frame_base(&context, location.dwarf_reg) else {
                         return false;
                     };

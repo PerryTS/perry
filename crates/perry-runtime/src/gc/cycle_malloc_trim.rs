@@ -215,6 +215,7 @@ pub(super) fn run_malloc_trim(_progress_kind: GcProgressKind) -> MallocTrimOutco
     #[cfg(test)]
     record_test_malloc_trim_call();
 
+    #[cfg(any(target_env = "gnu", target_os = "macos"))]
     let trim_start = Instant::now();
     // Native pages belong to run_allocator_purge, which is major-only.
     // Purging them here discards reusable GC scratch on nonmoving minors

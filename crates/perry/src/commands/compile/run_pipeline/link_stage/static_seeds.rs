@@ -1386,12 +1386,11 @@ mod atom_census_tests {
         let junk = dir.path().join("junk.a");
         fs::write(&junk, "junk").unwrap();
         assert_eq!(read(&[&good, &junk]), (true, false));
-        // A directory: unix opens it and cannot read it, Windows does not open it.
         assert_eq!(read(&[&good, &dir.path().to_path_buf()]), (true, false));
 
+        // A file that opens and cannot be read. Windows opens no directory.
         let failed = std::cell::Cell::new(false);
-        // Open for writing only, so a read fails.
-        let file = fs::File::create(dir.path().join("written")).unwrap();
+        let file = fs::OpenOptions::new().write(true).open(&junk).unwrap();
         let mut file = NotedFile {
             file,
             failed: &failed,

@@ -239,7 +239,7 @@ fn hosts_file_path() -> std::path::PathBuf {
     {
         let root = crate::agent_state::env::std_var("SystemRoot")
             .unwrap_or_else(|_| "C:\\Windows".to_string());
-        return std::path::PathBuf::from(format!("{root}\\System32\\drivers\\etc\\hosts"));
+        std::path::PathBuf::from(format!("{root}\\System32\\drivers\\etc\\hosts"))
     }
     #[cfg(not(windows))]
     std::path::PathBuf::from("/etc/hosts")

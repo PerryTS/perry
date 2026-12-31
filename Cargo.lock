@@ -4696,6 +4696,7 @@ dependencies = [
  "perry-abi",
  "perry-dispatch",
  "perry-perex",
+ "perry-realm-gen",
  "perry-runtime-manifest",
  "regex",
  "rustc-demangle",
@@ -4797,9 +4798,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "perry-realm-gen"
+version = "0.6.0"
+dependencies = [
+ "perry-abi",
+ "perry-runtime-manifest",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "perry-realm-table"
 version = "0.6.0"
 dependencies = [
+ "perry-realm-gen",
  "perry-runtime-manifest",
 ]
 
@@ -4848,6 +4860,7 @@ dependencies = [
  "perry-intl-data",
  "perry-math",
  "perry-parser",
+ "perry-realm-gen",
  "perry-runtime",
  "perry-runtime-manifest",
  "perry-wasm-host-native",
@@ -5303,6 +5316,7 @@ dependencies = [
  "perry-dispatch",
  "perry-hir",
  "perry-parser",
+ "perry-realm-gen",
  "perry-realm-table",
  "perry-runtime-manifest",
  "perry-transform",

@@ -217,7 +217,7 @@ fn require_registry(this: f64, method: &str) {
 
 /// FinalizationRegistry.prototype.register(target, heldValue, unregisterToken).
 /// Named apart from the other runtime `register` functions: the identity audit
-/// (perry-runtime-manifest realm_identity_audit) follows calls by name, and a bare
+/// (perry-realm-gen realm_identity_audit) follows calls by name, and a bare
 /// `register` made every `X::new -> .register(..)` path look like it reached this
 /// SameValue check.
 fn finalization_registry_register(this: f64, target: f64, held: f64, token: f64) -> f64 {

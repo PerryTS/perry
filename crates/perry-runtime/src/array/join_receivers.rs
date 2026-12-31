@@ -75,7 +75,7 @@ pub(crate) fn join_receivers_unwind_to(sp: usize) {
     });
 }
 
-#[cfg(any(test, target_os = "wasi"))]
+#[cfg(any(target_os = "wasi", all(test, not(windows))))]
 pub(crate) fn join_receivers_restore_depth(depth: usize) {
     JOIN_RECEIVERS.with(|receivers| receivers.borrow_mut().restore_depth(depth));
 }

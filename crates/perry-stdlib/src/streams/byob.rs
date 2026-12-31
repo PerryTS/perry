@@ -75,7 +75,7 @@ struct ViewInfo {
 }
 
 pub(super) unsafe fn view_class(view_bits: u64) -> Option<(ViewClass, usize)> {
-    let addr = raw_pointer_addr(view_bits)?;
+    let addr = pointer_addr(view_bits)?;
     if addr < 0x1000 {
         return None;
     }
@@ -101,7 +101,7 @@ pub(super) unsafe fn view_class(view_bits: u64) -> Option<(ViewClass, usize)> {
 }
 
 unsafe fn view_info(view_bits: u64) -> Option<ViewInfo> {
-    let addr = raw_pointer_addr(view_bits)?;
+    let addr = pointer_addr(view_bits)?;
     let value = f64::from_bits(JSValue::pointer(addr as *const u8).bits());
     let pin = perry_runtime::buffer::bytes::pin(value).ok()?;
     Some(ViewInfo {

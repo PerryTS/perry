@@ -896,7 +896,8 @@ unsafe fn statfs_type(c_path: *const libc::c_char) -> u64 {
     target_os = "linux",
     target_os = "macos",
     target_os = "tvos",
-    target_os = "watchos"
+    target_os = "watchos",
+    windows
 )))]
 unsafe fn statfs_type(_c_path: *const libc::c_char) -> u64 {
     0

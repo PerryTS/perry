@@ -1355,6 +1355,9 @@ fn family_stores_enabled(ctx: &FnCtx<'_>) -> bool {
         || ctx.target_triple.contains("wasm"))
 }
 
+#[path = "this_run.rs"]
+pub(crate) mod this_run;
+
 /// One store of a family constructor's run (object model step 2c): `ok` (an
 /// `i1`) is the run's check (`perry_family_run_admits`, which proved the
 /// receiver a family object of the constructor's class or a descendant),
@@ -1375,12 +1378,13 @@ pub(crate) struct RunArm {
 }
 
 /// A constructor run in flight in the innermost constructor body
-/// (`InlineCtorReturn::family_run`): its check `ok` (an `i1`) and the key
+/// ([`this_run`]): its check `ok` (an `i1`) and the key
 /// position its last plain store wrote.
 #[derive(Clone)]
 pub(crate) struct FamilyRun {
     pub ok: String,
-    /// The class whose descendants the check admits.
+    /// The class whose descendants the check admits; 0 for the run of an
+    /// ordinary function constructor.
     pub class_id: u32,
     pub last_pos: u32,
     /// R-FIELD-HOLE (/root/GCCONC3/DESIGN_p4_fieldhole.md): the run began at
@@ -1502,6 +1506,7 @@ pub(crate) fn family_run_plan(
     ctx: &mut FnCtx<'_>,
     property: &str,
     value: &Expr,
+    run_in: Option<&FamilyRun>,
 ) -> Option<RunPlan> {
     if ctx.inline_ctor_return.is_empty() {
         return None;
@@ -1511,20 +1516,20 @@ pub(crate) fn family_run_plan(
     // The check of one class says nothing about the slots of a class below it,
     // unless `this` is still the instance born for the lowest one.
     let class_id = plan.class_id;
-    plan.run_in = body
-        .family_run
-        .take()
-        .filter(|run| !body.this_replaced || run.class_id == class_id);
+    plan.run_in = run_in
+        .filter(|run| run.class_id != 0)
+        .filter(|run| !body.this_replaced || run.class_id == class_id)
+        .cloned();
     body.bind_watch = (plan.value == RunValue::Bind && plan.run_in.is_some()).then_some(None);
     Some(plan)
 }
 
 /// [`family_run_plan`] for a field definition (`lower_call::field_init`).
-/// A base class's fields are defined at its constructor's entry, before the
-/// body exists: their run is the phase's own, kept in `local`, and ends with
-/// the phase. Inside a body (a derived class's fields, at its `super()`) it
-/// is the body's run. `birth`: the definition is of the birth phase and no
-/// code but the phase's run stores ran since the allocation ([`RunPlan::birth`]).
+/// The run is the phase's own, kept in `local`, and ends with the phase: a
+/// base class's fields are defined at its constructor's entry, a derived
+/// class's at its `super()`, which no store directly follows. `birth`: the
+/// definition is of the birth phase and no code but the phase's run stores
+/// ran since the allocation ([`RunPlan::birth`]).
 pub(crate) fn field_run_plan(
     ctx: &mut FnCtx<'_>,
     property: &str,
@@ -1532,11 +1537,12 @@ pub(crate) fn field_run_plan(
     local: &mut Option<FamilyRun>,
     birth: bool,
 ) -> Option<RunPlan> {
+    let run_in = local.take();
     let mut plan = if !ctx.inline_ctor_return.is_empty() {
-        family_run_plan(ctx, property, value)?
+        family_run_plan(ctx, property, value, run_in.as_ref())?
     } else {
         let mut plan = run_target(ctx, property, value)?;
-        plan.run_in = local.take();
+        plan.run_in = run_in;
         plan
     };
     plan.birth = birth;
@@ -1595,38 +1601,8 @@ fn run_target(ctx: &mut FnCtx<'_>, property: &str, value: &Expr) -> Option<RunPl
 /// continues when the value runs no user code and the store writes a later
 /// key position than the run's last plain store, else a fresh check. Returns
 /// the arm (`None`: the store takes the site alone, the run continuing) and
-/// records the run that follows the store in the body.
+/// the run that follows the store.
 pub(crate) fn family_run_arm(
-    ctx: &mut FnCtx<'_>,
-    plan: RunPlan,
-    this_bits: &str,
-    property: &str,
-) -> Option<RunArm> {
-    let (out, run) = run_arm(ctx, plan, this_bits, property);
-    if let Some(body) = ctx.inline_ctor_return.last_mut() {
-        body.family_run = Some(run);
-    }
-    out
-}
-
-/// [`family_run_arm`] for a field definition planned by [`field_run_plan`]:
-/// the run that follows it goes back where the plan took it from.
-pub(crate) fn field_run_arm(
-    ctx: &mut FnCtx<'_>,
-    plan: RunPlan,
-    this_bits: &str,
-    property: &str,
-    local: &mut Option<FamilyRun>,
-) -> Option<RunArm> {
-    if !ctx.inline_ctor_return.is_empty() {
-        return family_run_arm(ctx, plan, this_bits, property);
-    }
-    let (out, run) = run_arm(ctx, plan, this_bits, property);
-    *local = Some(run);
-    out
-}
-
-fn run_arm(
     ctx: &mut FnCtx<'_>,
     plan: RunPlan,
     this_bits: &str,

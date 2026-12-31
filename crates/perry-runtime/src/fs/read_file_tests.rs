@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(unix)]
 use std::io::Write;
 
 fn boxed(text: &str) -> f64 {

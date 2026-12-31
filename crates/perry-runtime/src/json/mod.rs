@@ -44,7 +44,7 @@ mod stringify;
 mod stringify_api;
 mod stringify_buffer;
 mod stringify_calls;
-#[cfg(any(test, target_os = "wasi"))]
+#[cfg(any(target_os = "wasi", all(test, not(windows))))]
 pub(crate) use stringify_calls::stringify_calls_restore_depth;
 pub(crate) use stringify_calls::{
     CallerState, stringify_calls_check_marks, stringify_calls_unwind_to, stringify_enter,

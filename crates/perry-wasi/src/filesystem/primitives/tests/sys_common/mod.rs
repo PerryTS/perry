@@ -82,7 +82,7 @@ pub fn symlink_supported() -> bool {
         }
     };
     std::fs::remove_file(&src).unwrap();
-    return result;
+    result
 }
 
 #[cfg(not(windows))]

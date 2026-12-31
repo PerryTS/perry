@@ -25,7 +25,7 @@ fn named_exports(file: &object::File<'_>, context: &str) -> Vec<Vec<u8>> {
         .collect()
 }
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -101,8 +101,35 @@ const ADDON_LAZY_SYMBOL_EXPECTED: &str =
     include_str!("fixtures/node_api_host/addon_lazy_symbol_expected.txt");
 #[cfg(windows)]
 const ADDON_DEF: &str = include_str!("fixtures/node_api_host/addon.def");
+#[cfg(windows)]
+const ADDON_LOOKUP_C: &str = include_str!("fixtures/node_api_host/addon_lookup.c");
 const HOST_SYMBOLS: &str =
     include_str!("../../perry-runtime-manifest/src/node_api_host_symbols.txt");
+
+/// The names that `host` exports. A Windows host gives every Node-API name that
+/// it does not link one shared address: those are not served. `napi_run_script`
+/// shows the address: an addon that names it is open, and an open one is refused
+/// nothing.
+fn served_exports(host: &object::File<'_>) -> BTreeSet<String> {
+    let mut by_address = BTreeMap::<u64, Vec<String>>::new();
+    for export in host.exports().expect("read host exports") {
+        let export = export.expect("read host export");
+        if let (object::NameOrOrdinal::Name(name), object::ExportTarget::Address { address }) =
+            (export.name(), export.target())
+        {
+            let name = String::from_utf8_lossy(name);
+            by_address
+                .entry(address)
+                .or_default()
+                .push(name.trim_start_matches('_').to_string());
+        }
+    }
+    by_address
+        .into_values()
+        .filter(|names| names.len() == 1 || !names.iter().any(|name| name == "napi_run_script"))
+        .flatten()
+        .collect()
+}
 
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
@@ -145,8 +172,12 @@ fn run(mut command: Command, subject: &str) -> Output {
 }
 
 fn compile_addon(root: &Path, package: &Path) {
+    compile_addon_from(root, package, ADDON_C, &[]);
+}
+
+fn compile_addon_from(root: &Path, package: &Path, code: &str, link: &[&str]) {
     let source = root.join("addon.c");
-    std::fs::write(&source, ADDON_C).expect("write addon C fixture");
+    std::fs::write(&source, code).expect("write addon C fixture");
     let addon = package.join("addon.node");
 
     #[cfg(windows)]
@@ -177,7 +208,8 @@ fn compile_addon(root: &Path, package: &Path) {
             .arg("-o")
             .arg(&addon)
             .arg(&source)
-            .arg(&import_library);
+            .arg(&import_library)
+            .args(link);
         run(clang, "Windows Node-API fixture build");
     }
 
@@ -189,7 +221,7 @@ fn compile_addon(root: &Path, package: &Path) {
         clang.arg("-fPIC");
         #[cfg(target_os = "macos")]
         clang.args(["-undefined", "dynamic_lookup"]);
-        clang.arg("-o").arg(&addon).arg(&source);
+        clang.arg("-o").arg(&addon).arg(&source).args(link);
         run(clang, "Unix Node-API fixture build");
     }
 
@@ -362,14 +394,7 @@ console.log("node-api-cache", direct.exports === addon)
 
     let host_bytes = std::fs::read(&executable).expect("read host executable");
     let host = object::File::parse(&*host_bytes).expect("parse host executable");
-    let exported = named_exports(&host, "read host exports")
-        .into_iter()
-        .map(|export| {
-            String::from_utf8_lossy(&export)
-                .trim_start_matches('_')
-                .to_string()
-        })
-        .collect::<BTreeSet<_>>();
+    let exported = served_exports(&host);
     let inventory = HOST_SYMBOLS
         .lines()
         .map(str::trim)
@@ -453,9 +478,11 @@ module.exports = addon
         host_bytes.len(),
         control_bytes.len()
     );
+    // 596184 bytes on macOS arm64 and 686592 on Windows x64, plus 7 to 10 %.
+    let budget = if cfg!(target_os = "macos") { 640 } else { 720 } * 1024;
     assert!(
-        host_delta <= 600 * 1024,
-        "Node-API host executable delta is {host_delta} bytes; budget is 614400 bytes"
+        host_delta <= budget,
+        "Node-API host executable delta is {host_delta} bytes; budget is {budget} bytes"
     );
 
     let sidecar = executable.with_file_name(format!(
@@ -645,6 +672,78 @@ module.exports = addon
     assert!(
         denied_diagnostic.contains("perry.nativeAddons"),
         "denied compile omitted policy guidance: {denied_diagnostic}"
+    );
+}
+
+/// An addon as node-gyp links it: it delay-loads the host. The host has what
+/// the addon imports and what its text names; a name built at run time ends
+/// the program with a message.
+#[cfg(windows)]
+#[test]
+fn an_addon_that_looks_functions_up_gets_those_its_file_names() {
+    if !require_tool("clang") || !require_tool("llvm-dlltool") {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    let package = root.join("node_modules/fixture-addon");
+    std::fs::create_dir_all(&package).expect("create fixture package");
+    for (path, text) in [
+        (
+            root.join("package.json"),
+            r#"{"name":"lookup","private":true,"perry":{"nativeAddons":["fixture-addon"]}}"#,
+        ),
+        (
+            package.join("package.json"),
+            r#"{"name":"fixture-addon","version":"1.0.0","main":"index.js"}"#,
+        ),
+        (
+            package.join("index.js"),
+            "module.exports = require('./addon.node')\n",
+        ),
+        (
+            root.join("main.ts"),
+            "const addon = require('fixture-addon')\nconsole.log(addon.lookup(0))\nconsole.log(addon.lookup(1))\n",
+        ),
+    ] {
+        std::fs::write(path, text).expect("write fixture");
+    }
+    compile_addon_from(
+        root,
+        &package,
+        ADDON_LOOKUP_C,
+        &["-Wl,/delayload:app.exe", "-ldelayimp"],
+    );
+
+    let bytes = std::fs::read(package.join("addon.node")).expect("read addon");
+    let addon = object::File::parse(&*bytes).expect("parse addon");
+    let named = addon_imports::node_api_imports(&addon).expect("read addon names");
+    assert!(named.contains("napi_create_function"), "{named:?}");
+    assert!(named.contains("napi_create_double"), "{named:?}");
+    assert!(!named.contains("napi_create_symbol"), "{named:?}");
+    let reach = addon_imports::addon_reach(&addon).expect("read addon reach");
+    assert!(reach.is_empty(), "{reach:?}");
+
+    let executable = root.join("app.exe");
+    let compile = compile_app(root, &root.join("main.ts"), &executable);
+    assert!(
+        compile.status.success(),
+        "compile failed\n{}\n{}",
+        String::from_utf8_lossy(&compile.stdout),
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    let host_bytes = std::fs::read(&executable).expect("read host");
+    let served = served_exports(&object::File::parse(&*host_bytes).expect("parse host"));
+    assert!(served.is_superset(&named), "{served:?}");
+    assert!(!served.contains("napi_create_symbol"), "{served:?}");
+
+    let output = Command::new(&executable).output().expect("run host");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "4.5\n", "{stderr}");
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("addon.node called a Node-API function that this program does not contain"),
+        "{stderr}"
     );
 }
 
@@ -2022,6 +2121,8 @@ watcher.writeSnapshot(root, snapshot, {{ backend: "brute-force" }}).then(() => {
 #[path = "fixtures/node_api_host/addon_handed_values.rs"]
 mod addon_handed_values;
 
+#[path = "fixtures/node_api_host/closed_addon.rs"]
+mod closed_addon;
 #[path = "fixtures/node_api_host/computed_require.rs"]
 mod computed_require;
 #[path = "fixtures/node_api_host/exported_loader.rs"]

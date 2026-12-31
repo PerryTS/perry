@@ -1747,6 +1747,7 @@ mod coff_archive;
 mod nm_command;
 mod stub_symbols;
 pub(super) use android_jni::localize_bundled_jni_in_stdlib;
+pub(super) use archive_symbols::index_defines;
 use archive_symbols::{
     MemberNames, collect_archive_global_symbols_by_member, collect_archive_global_symbols_flat,
     collect_archive_provided_symbols_by_member, collect_archive_provided_symbols_named,

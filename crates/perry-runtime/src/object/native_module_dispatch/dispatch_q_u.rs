@@ -373,14 +373,7 @@ pub(crate) unsafe fn nm_dispatch_timers(ctx: &NmCtx, module_name: &str, method_n
         ("timers", "setTimeout") if args_len >= 2 => {
             let cb = arg(0);
             let delay = arg(1);
-            let cb_handle = {
-                let bits = cb.to_bits();
-                if (bits >> 48) >= 0x7FF8 {
-                    (bits & 0x0000_FFFF_FFFF_FFFF) as i64
-                } else {
-                    bits as i64
-                }
-            };
+            let cb_handle = unsafe { crate::timer::js_timer_validate_callback(cb, 0) };
             if args_len > 2 {
                 let extra_ptr = unsafe { args_ptr.add(2) };
                 return f64::from_bits(
@@ -399,14 +392,7 @@ pub(crate) unsafe fn nm_dispatch_timers(ctx: &NmCtx, module_name: &str, method_n
         }
         ("timers", "setImmediate") if args_len >= 1 => {
             let cb = arg(0);
-            let cb_handle = {
-                let bits = cb.to_bits();
-                if (bits >> 48) >= 0x7FF8 {
-                    (bits & 0x0000_FFFF_FFFF_FFFF) as i64
-                } else {
-                    bits as i64
-                }
-            };
+            let cb_handle = unsafe { crate::timer::js_timer_validate_callback(cb, 2) };
             if args_len > 1 {
                 let extra_ptr = unsafe { args_ptr.add(1) };
                 return f64::from_bits(
@@ -426,12 +412,7 @@ pub(crate) unsafe fn nm_dispatch_timers(ctx: &NmCtx, module_name: &str, method_n
         ("timers", "setInterval") if args_len >= 2 => {
             let cb = arg(0);
             let delay = arg(1);
-            let bits = cb.to_bits();
-            let cb_handle = if (bits >> 48) >= 0x7FF8 {
-                (bits & 0x0000_FFFF_FFFF_FFFF) as i64
-            } else {
-                bits as i64
-            };
+            let cb_handle = unsafe { crate::timer::js_timer_validate_callback(cb, 1) };
             if args_len > 2 {
                 let extra_ptr = unsafe { args_ptr.add(2) };
                 return f64::from_bits(

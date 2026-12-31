@@ -203,7 +203,7 @@ pub(super) fn read(runtime_src: &Path) -> Result<Value, String> {
     for (file, source) in &sources {
         result.extend(declarations(
             source,
-            &file.strip_prefix(crates).unwrap().to_string_lossy(),
+            &super::source_path(file.strip_prefix(crates).unwrap()),
             |body| symbols.resolve(body, file),
         )?);
     }

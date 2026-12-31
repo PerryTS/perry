@@ -27,18 +27,7 @@ pub(super) unsafe fn finish_native_object(
 
 pub(super) unsafe fn apply_prototype(result: f64, proto: Option<crate::gc::RuntimeHandle<'_>>) {
     if let Some(proto) = proto {
-        let bits = result.to_bits();
-        let addr = if (bits >> 48) == 0x7FFD {
-            (bits & crate::value::POINTER_MASK) as usize
-        } else if (bits >> 48) == 0
-            && crate::buffer::buffer_family_type_owned(bits as usize).is_some()
-        {
-            // ArrayBuffer and SharedArrayBuffer are represented by a
-            // raw BufferHeader pointer rather than a NaN-boxed object.
-            bits as usize
-        } else {
-            0
-        };
+        let addr = crate::value::addr_class::object_ref_addr(result);
         if crate::closure::is_closure_ptr(addr) {
             crate::closure::closure_set_static_prototype(addr, proto.get_nanbox_u64());
         } else if addr != 0 {

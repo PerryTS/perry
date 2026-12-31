@@ -94,11 +94,13 @@ fn case_first_order(left: &str, right: &str, case_first: &str) -> Ordering {
     Ordering::Equal
 }
 
+type Collate = fn(i32, &[u8], &[u8]) -> Ordering;
+
 /// The CLDR collation algorithm (ICU4X: UCA root plus the locale tailorings),
 /// configured as V8 configures ICU for ECMA-402. Filled by the
 /// `intl-collation` install, which the compiler selects for a program that
 /// names `localeCompare` or `Collator`; the data is about 1 MB.
-static COLLATE: Hook<fn(i32, &[u8], &[u8]) -> Ordering> = Hook::empty();
+static COLLATE: Hook<Collate> = Hook::empty();
 
 /// Order two WTF-8 payloads by the packed configuration `id`
 /// ([`super::config::pack`]), 0 being the default collator. `None` without
@@ -135,7 +137,7 @@ mod icu {
     /// search-collation provider (`usage: "search"`).
     enum IcuCollator {
         Compiled(CollatorBorrowed<'static>),
-        Search(Collator),
+        Search(Box<Collator>),
     }
 
     struct Prepared {
@@ -251,7 +253,7 @@ mod icu {
             if let Ok(collator) =
                 Collator::try_new_unstable(&SearchCollationProvider, prefs, options)
             {
-                return IcuCollator::Search(collator);
+                return IcuCollator::Search(Box::new(collator));
             }
         }
         IcuCollator::Compiled(

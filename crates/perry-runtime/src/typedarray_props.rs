@@ -141,34 +141,22 @@ unsafe fn typed_array_owner_set(owner: usize, index: u32, value: f64) {
     }
 }
 
+/// The typed array an entry's receiver WORD names: a `POINTER_TAG` value, or
+/// the bare address of an entry whose parameter is an object pointer. A bare
+/// word may still be a Number (the receiver of a computed key), so it must be
+/// a cell the allocator owns.
+pub(crate) fn typed_array_addr_from_word(word: u64) -> Option<usize> {
+    let addr = word as usize;
+    if word >> 48 == 0 && word & 0x7 == 0 && crate::buffer::header_is_owned(addr) {
+        return typed_array_owner_kind(addr).map(|_| addr);
+    }
+    typed_array_addr_from_value(f64::from_bits(word))
+}
+
+/// The typed array `value` is, decoded by its tag alone.
 pub(crate) fn typed_array_addr_from_value(value: f64) -> Option<usize> {
-    let jsval = crate::value::JSValue::from_bits(value.to_bits());
-    let valid_addr_shape = |addr: usize| {
-        (addr > 0x10000 && addr <= crate::value::POINTER_MASK as usize && addr & 0x7 == 0)
-            .then_some(addr)
-    };
-    let valid_addr =
-        |addr: usize| valid_addr_shape(addr).filter(|addr| typed_array_owner_kind(*addr).is_some());
-    if jsval.is_pointer() {
-        return valid_addr(jsval.as_pointer::<u8>() as usize);
-    }
-    // The two legacy decodings below turn a NUMBER into a candidate address
-    // (its raw bits, or its integer value — a raw Web Streams id is exactly
-    // such a number). The probes read the cell's header (#10694: the brand is
-    // the type byte), so the allocator must vouch for the word first.
-    let owned_addr = |addr: usize| {
-        valid_addr_shape(addr)
-            .filter(|&addr| crate::buffer::header_is_owned(addr))
-            .and_then(valid_addr)
-    };
-    let bits = value.to_bits();
-    if let Some(addr) = owned_addr(bits as usize) {
-        return Some(addr);
-    }
-    if value.is_finite() && value.fract() == 0.0 && value > 0.0 {
-        return owned_addr(value as usize);
-    }
-    None
+    let addr = crate::value::addr_class::object_ref_addr(value);
+    (addr > 0x10000 && addr & 0x7 == 0 && typed_array_owner_kind(addr).is_some()).then_some(addr)
 }
 
 unsafe fn string_header_str<'a>(key: *const crate::string::StringHeader) -> Option<&'a str> {
@@ -345,11 +333,7 @@ pub(crate) unsafe fn typed_array_define_own_property(
         return true;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
-    // typed_array_addr_from_value admits tagged and legacy raw receivers.
-    // Normalize at this boundary before the numeric value conversion can run JS.
-    let receiver = scope.root_nanbox_f64(crate::object::object_ops::normalize_descriptor_operand(
-        obj_value,
-    ));
+    let receiver = scope.root_nanbox_f64(obj_value);
     let owner_root = scope.root_raw_mut_ptr(ta);
     let owner = ta as usize;
     let len = typed_array_owner_length(owner);
@@ -927,7 +911,7 @@ unsafe fn typed_array_get_numeric_index_for(
 }
 
 pub(crate) unsafe fn typed_array_index_get_dynamic(owner_bits: usize, key: f64) -> f64 {
-    let resolved = typed_array_addr_from_value(f64::from_bits(owner_bits as u64))
+    let resolved = typed_array_addr_from_word(owner_bits as u64)
         .and_then(|owner| typed_array_owner_kind(owner).map(|kind| (owner, kind)));
     let (owner, kind) = match resolved {
         Some(pair) => pair,
@@ -1066,7 +1050,7 @@ pub extern "C" fn js_typed_array_index_set_dynamic(
     key: f64,
     value: f64,
 ) -> f64 {
-    let Some(owner) = typed_array_addr_from_value(f64::from_bits(ta as u64)) else {
+    let Some(owner) = typed_array_addr_from_word(ta as u64) else {
         // #5989: BufferHeader-backed receivers (subarray/slice results) —
         // mirror the get-side fallback so statically-typed `r[i] = v`
         // stores aren't silently dropped.

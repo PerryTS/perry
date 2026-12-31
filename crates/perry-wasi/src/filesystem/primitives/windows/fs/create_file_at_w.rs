@@ -69,7 +69,7 @@ const FILE_ATTRIBUTE_VALID_FLAGS: FILE_FLAGS_AND_ATTRIBUTES = FILE_ATTRIBUTE_EA
     | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
 
 /// Like Windows' `CreateFileW`, but takes a `dir` argument to use as the
-/// root directory.
+/// root directory, and no template file: extended attributes are not implemented.
 ///
 /// Also, the `lpfilename` is a Rust slice instead of a C-style NUL-terminated
 /// array, because that's what our callers have and it's closer to what
@@ -83,7 +83,6 @@ pub unsafe fn CreateFileAtW(
     lpsecurityattributes: *const SECURITY_ATTRIBUTES,
     dwcreationdisposition: FILE_CREATION_DISPOSITION,
     dwflagsandattributes: FILE_FLAGS_AND_ATTRIBUTES,
-    htemplatefile: HANDLE,
 ) -> HandleOrInvalid {
     // Absolute paths are not yet implemented here.
     //
@@ -97,12 +96,6 @@ pub unsafe fn CreateFileAtW(
     //
     // [unofficial blog posts]: https://mecanik.dev/en/posts/convert-dos-and-nt-paths-using-rtl-functions/
     assert!(dir != 0 as HANDLE);
-
-    // Extended attributes are not implemented yet.
-    if htemplatefile != 0 as HANDLE {
-        SetLastError(ERROR_NOT_SUPPORTED);
-        return HandleOrInvalid::from_raw_handle(INVALID_HANDLE_VALUE as _);
-    }
 
     // Convert `dwcreationdisposition` to the `createdisposition` argument
     // to `NtCreateFile`. Do this before converting `lpfilename` so that
@@ -120,7 +113,7 @@ pub unsafe fn CreateFileAtW(
     };
 
     // Convert `lpfilename` to a `UNICODE_STRING`.
-    let byte_length = lpfilename.len() * mem::size_of::<u16>();
+    let byte_length = mem::size_of_val(lpfilename);
     let length: u16 = match byte_length.try_into() {
         Ok(length) => length,
         Err(_) => {
@@ -147,10 +140,10 @@ pub unsafe fn CreateFileAtW(
     // the expected behavior on Windows.
     let mut attributes = 0;
     if dwflagsandattributes & FILE_FLAG_POSIX_SEMANTICS != 0 {
-        attributes |= OBJ_CASE_INSENSITIVE as u32;
+        attributes |= OBJ_CASE_INSENSITIVE;
     };
     if !lpsecurityattributes.is_null() && (*lpsecurityattributes).bInheritHandle != 0 {
-        attributes |= OBJ_INHERIT as u32;
+        attributes |= OBJ_INHERIT;
     }
 
     // Compute the `objectattributes` argument to `NtCreateFile`.
@@ -243,7 +236,7 @@ pub unsafe fn CreateFileAtW(
     let status = NtCreateFile(
         &mut handle,
         desiredaccess,
-        &mut objectattributes,
+        &objectattributes,
         &mut iostatusblock,
         null_mut(),
         fileattributes,

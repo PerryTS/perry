@@ -12,4 +12,4 @@ workspace = true
 perry-runtime-manifest.workspace = true
 
 [build-dependencies]
-perry-runtime-manifest.workspace = true
+perry-realm-gen.workspace = true

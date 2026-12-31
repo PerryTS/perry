@@ -601,7 +601,7 @@ impl CoreError {
     /// of a core error: every other own property the runtime writes on one
     /// (`code`, `errno`, `syscall`, `path`, ...) holds a primitive. The
     /// compiler's realm table lists each call's literal `key`
-    /// (perry-runtime-manifest `realm_core_error.rs`, read from this source;
+    /// (perry-realm-gen `realm_core_error.rs`, read from this source;
     /// a non-literal key, or an `ExoticKind::Error` write outside this
     /// function, fails the table build), and the facts solver gives the
     /// shared core-error token that own property (`CORE_ERROR_OWN`).
@@ -1781,10 +1781,10 @@ pub extern "C" fn js_error_get_cause(error: *mut ErrorHeader) -> f64 {
 
 /// Get the errors array of an AggregateError (raw ArrayHeader pointer).
 ///
-/// Codegen lowers EVERY `obj.errors` property read (regardless of `obj`'s
-/// static type — frequently `any`) to this accessor and then unconditionally
-/// re-applies `POINTER_TAG` to the result. That is only sound when `obj` is a
-/// genuine native error: the `errors` field lives at a fixed byte offset in
+/// `error` must come from a value whose tag names an object; compiled code
+/// reads `obj.errors` as an ordinary property. A caller that re-applies
+/// `POINTER_TAG` to the result is only sound when `obj` is a genuine native
+/// error: the `errors` field lives at a fixed byte offset in
 /// `ErrorHeader`, so applying it to a *regular* user object reads an unrelated
 /// property slot. Observed in the wild: a plain object whose `+48` slot held
 /// NaN-boxed `undefined`
@@ -2042,12 +2042,10 @@ pub(crate) fn throw_refused_write(receiver: f64, key: f64) -> ! {
             == crate::value::TAG_UNDEFINED;
     let name =
         unsafe { crate::object::object_ops::describe_value_for_type_error(key.get_nanbox_f64()) };
-    if !is_new {
-        if let Some(noun) = object_display_name(receiver.get_nanbox_f64()) {
-            crate::collection_iter::throw_type_error(&format!(
-                "Cannot assign to read only property '{name}' of object '{noun}'"
-            ));
-        }
+    if !is_new && let Some(noun) = object_display_name(receiver.get_nanbox_f64()) {
+        crate::collection_iter::throw_type_error(&format!(
+            "Cannot assign to read only property '{name}' of object '{noun}'"
+        ));
     }
     throw_immutable_write(u32::from(is_new), &name)
 }

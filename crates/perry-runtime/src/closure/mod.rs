@@ -148,8 +148,6 @@ pub fn extract_closure_ptr(v: f64) -> *const ClosureHeader {
         && !crate::value::is_growing_string_bits(bits)
     {
         (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else if top16 == 0 {
-        bits as usize
     } else {
         return std::ptr::null();
     };

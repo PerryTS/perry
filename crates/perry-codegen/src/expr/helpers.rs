@@ -404,6 +404,9 @@ pub(crate) fn lower_js_args_array(
 /// `*StringHeader` (reading `byte_len`, copying the UTF-8 bytes, …) will
 /// segfault or return garbage on SSO inputs.
 ///
+/// The mask means nothing for a Number either, so it is for values proven to be cells (a tag test, an emitted box, a facts
+/// proof). A DECLARED type is no such proof: use [`unbox_cell_or_zero`].
+///
 /// SSO-vulnerable callsites must route through [`unbox_str_handle`].
 /// Issue #214 lineage: `Array.indexOf`, every `String.prototype.*` method,
 /// `arr.join(sep)`, `obj[dynamicKey]`, `string.match(re)`, crypto digest
@@ -412,6 +415,22 @@ pub(crate) fn lower_js_args_array(
 pub(crate) fn unbox_to_i64(blk: &mut LlBlock, boxed: &str) -> String {
     let bits = blk.bitcast_double_to_i64(boxed);
     blk.and(I64, &bits, POINTER_MASK_I64)
+}
+
+/// [`unbox_to_i64`] for a value only its declared type calls a cell: the
+/// payload when the tag carries a cell, a handle or an immediate, `0` for a
+/// Number and for an inline short string, which name none.
+pub(crate) fn unbox_cell_or_zero(blk: &mut LlBlock, boxed: &str) -> String {
+    use crate::nanbox::{BIGINT_TAG, HANDLE_TAG, STRING_TAG, i64_literal};
+    let bits = blk.bitcast_double_to_i64(boxed);
+    let top = blk.lshr(I64, &bits, "48");
+    let offset = blk.sub(I64, &top, &i64_literal(BIGINT_TAG >> 48));
+    let span = ((STRING_TAG - BIGINT_TAG) >> 48) + 1;
+    let tagged = blk.icmp_ult(I64, &offset, &span.to_string());
+    let handle = blk.icmp_eq(I64, &top, &i64_literal(HANDLE_TAG >> 48));
+    let carries = blk.or(crate::types::I1, &tagged, &handle);
+    let payload = blk.and(I64, &bits, POINTER_MASK_I64);
+    blk.select(crate::types::I1, &carries, I64, &payload, "0")
 }
 
 /// The object address a value names, decoded by its tag alone: the payload of
@@ -435,7 +454,7 @@ pub(crate) fn unbox_pointer_or_null(blk: &mut LlBlock, boxed: &str) -> String {
 /// `unbox_to_i64` for an argument a native entry reads as a
 /// `*const StringHeader` (#11430): an SSO string is copied into a scratch
 /// header by `js_ffi_arg_ptr` instead of being masked into a garbage address.
-/// Every other value unboxes exactly as `unbox_to_i64` does.
+/// A value that names no cell (a Number, `undefined`, `null`, a boolean) is `0`.
 pub(crate) fn unbox_ffi_str_arg(blk: &mut LlBlock, boxed: &str) -> String {
     blk.call(I64, "js_ffi_arg_ptr", &[(DOUBLE, boxed)])
 }
@@ -634,6 +653,30 @@ pub(crate) fn is_global_this_builtin_name(name: &str) -> bool {
 /// while preserving the heap-string fast path internally.
 pub(crate) fn unbox_str_handle(blk: &mut LlBlock, boxed: &str) -> String {
     blk.call(I64, "js_get_string_pointer_unified", &[(DOUBLE, boxed)])
+}
+
+/// [`unbox_str_handle`] of a value nothing proves to be a string: null for an
+/// object, whose own address `unbox_str_handle` would answer.
+pub(crate) fn unbox_str_handle_or_null(blk: &mut LlBlock, boxed: &str) -> String {
+    let bits = blk.bitcast_double_to_i64(boxed);
+    let tag = blk.lshr(I64, &bits, "48");
+    let is_object = blk.icmp_eq(I64, &tag, crate::nanbox::POINTER_TAG_TOP16_I64);
+    let undefined = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+    let value = blk.select(crate::types::I1, &is_object, DOUBLE, &undefined, boxed);
+    unbox_str_handle(blk, &value)
+}
+
+/// The name `process.env[key]` reads or deletes, as a string's header: null for
+/// a Symbol, which names no variable.
+pub(crate) fn env_key_handle(ctx: &mut FnCtx<'_>, key: &Expr) -> Result<String> {
+    let key_box = lower_expr(ctx, key)?;
+    if crate::type_analysis::string_value_is_runtime_guaranteed(ctx, key) {
+        return Ok(unbox_str_handle(ctx.block(), &key_box));
+    }
+    let key_box = ctx
+        .block()
+        .call(DOUBLE, "js_to_property_key", &[(DOUBLE, &key_box)]);
+    Ok(unbox_str_handle_or_null(ctx.block(), &key_box))
 }
 
 /// [`unbox_str_handle`] for a call that only reads the text and neither keeps

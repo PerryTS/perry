@@ -528,14 +528,15 @@ pub(super) fn cp_register_live_child(
     // On unix every pipe slot is a socket the caller attached; the child has
     // no std pipes left to take.
     #[cfg(not(unix))]
-    let stdout_pipe = child.stdout.take().map(cp_pipe_from_child_stdout);
-    #[cfg(not(unix))]
-    let stderr_pipe = child.stderr.take().map(cp_pipe_from_child_stderr);
-    #[cfg(not(unix))]
-    let stdin_pipe = child
-        .stdin
-        .take()
-        .map(|pipe| CpStdin::new(Box::new(pipe) as CpWriter));
+    let pipes = ChildPipes {
+        stdin: child
+            .stdin
+            .take()
+            .map(|pipe| CpStdin::new(Box::new(pipe) as CpWriter)),
+        stdout: child.stdout.take().map(cp_pipe_from_child_stdout),
+        stderr: child.stderr.take().map(cp_pipe_from_child_stderr),
+        extra: extra_pipes,
+    };
     let waiter: CpWaiter = Box::new(move || match child.wait() {
         Ok(status) => {
             #[cfg(unix)]
@@ -557,39 +558,31 @@ pub(super) fn cp_register_live_child(
             stdin_obj,
         },
         #[cfg(not(unix))]
-        extra_pipes,
+        pipes,
         readable_sockets,
-        pid,
-        #[cfg(not(unix))]
-        stdin_pipe,
-        #[cfg(not(unix))]
-        stdout_pipe,
-        #[cfg(not(unix))]
-        stderr_pipe,
-        waiter,
+        ChildProcess {
+            pid,
+            waiter,
+            #[cfg(windows)]
+            win_proc_handle,
+        },
         ipc,
         ipc_advanced,
         KillAfter {
             timeout,
             kill_signal,
         },
-        #[cfg(windows)]
-        win_proc_handle,
     )
 }
 
 #[cfg(windows)]
 pub(super) fn cp_register_windows_live_child(
-    cp: f64,
-    stdout_obj: f64,
-    stderr_obj: f64,
-    stdin_obj: f64,
+    objects: ChildObjects,
     extra_pipes: Vec<(usize, f64, std::fs::File)>,
     child: super::windows_fork::WindowsForkChild,
     ipc: IpcStream,
     ipc_advanced: bool,
-    timeout: Option<Duration>,
-    kill_signal: i32,
+    kill_after: KillAfter,
 ) -> u64 {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::System::Threading::{
@@ -623,31 +616,42 @@ pub(super) fn cp_register_windows_live_child(
     });
 
     cp_register_live_child_parts(
-        ChildObjects {
-            cp,
-            stdout_obj,
-            stderr_obj,
-            stdin_obj,
+        objects,
+        ChildPipes {
+            stdin: stdin.map(|pipe| CpStdin::new(Box::new(pipe) as CpWriter)),
+            stdout: stdout.map(cp_pipe_from_file),
+            stderr: stderr.map(cp_pipe_from_file),
+            extra: extra_pipes,
         },
-        extra_pipes,
         0,
-        pid,
-        stdin.map(|pipe| CpStdin::new(Box::new(pipe) as CpWriter)),
-        // `cp_register_live_child_parts` takes `Option<CpPipe>`, not a boxed
-        // reader: the pipe is stored as an owned handle and only turned into a
-        // reader at read time (`streams.rs`'s `CpPipe::into_reader`). macOS and
-        // Linux never compile this arm, so only a Windows build catches it.
-        stdout.map(cp_pipe_from_file),
-        stderr.map(cp_pipe_from_file),
-        waiter,
+        ChildProcess {
+            pid,
+            waiter,
+            win_proc_handle,
+        },
         Some(ipc),
         ipc_advanced,
-        KillAfter {
-            timeout,
-            kill_signal,
-        },
-        win_proc_handle,
+        kill_after,
     )
+}
+
+/// The parent's ends of the child's pipes. The readers stay owned handles and
+/// become readers at read time (`CpPipe::into_reader`).
+#[cfg(not(unix))]
+struct ChildPipes {
+    stdin: Option<CpStdin>,
+    stdout: Option<CpPipe>,
+    stderr: Option<CpPipe>,
+    /// Each with its descriptor number and stream object.
+    extra: Vec<(usize, f64, std::fs::File)>,
+}
+
+/// The process itself and how its end is waited for.
+struct ChildProcess {
+    pid: u32,
+    waiter: CpWaiter,
+    #[cfg(windows)]
+    win_proc_handle: isize,
 }
 
 fn cp_register_live_child_parts(
@@ -657,20 +661,25 @@ fn cp_register_live_child_parts(
         stderr_obj,
         stdin_obj,
     }: ChildObjects,
-    #[cfg(not(unix))] extra_pipes: Vec<(usize, f64, std::fs::File)>,
+    #[cfg(not(unix))] ChildPipes {
+        stdin: stdin_pipe,
+        stdout: stdout_pipe,
+        stderr: stderr_pipe,
+        extra: extra_pipes,
+    }: ChildPipes,
     readable_sockets: u32,
-    pid: u32,
-    #[cfg(not(unix))] stdin_pipe: Option<CpStdin>,
-    #[cfg(not(unix))] stdout_pipe: Option<CpPipe>,
-    #[cfg(not(unix))] stderr_pipe: Option<CpPipe>,
-    waiter: CpWaiter,
+    ChildProcess {
+        pid,
+        waiter,
+        #[cfg(windows)]
+        win_proc_handle,
+    }: ChildProcess,
     ipc: Option<IpcStream>,
     ipc_advanced: bool,
     KillAfter {
         timeout,
         kill_signal,
     }: KillAfter,
-    #[cfg(windows)] win_proc_handle: isize,
 ) -> u64 {
     // Every field store allocates its key, and each async-hooks `init` can run
     // user code: the ChildProcess and its stdio objects are rooted, and the

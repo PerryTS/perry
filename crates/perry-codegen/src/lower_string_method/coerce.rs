@@ -44,8 +44,7 @@ use perry_hir::Expr;
 use crate::expr::{FnCtx, unbox_str_handle};
 use crate::rooting::{EmittedValue, Repr, RootedGroup, any_operand_may_collect, open_rooted_group};
 use crate::type_analysis::{
-    expr_produces_canonical_raw_f64, is_numeric_expr, is_string_expr,
-    string_value_is_runtime_guaranteed,
+    expr_produces_canonical_raw_f64, is_numeric_expr, string_value_is_runtime_guaranteed,
 };
 use crate::types::{DOUBLE, I32, I64};
 
@@ -83,7 +82,7 @@ pub(super) fn dispatch_arg_coercion(property: &str, i: usize) -> Option<ArgCoerc
 ///
 /// The same predicate the emitting helpers use to decide whether to emit the
 /// coercion call at all: a number needs no `ToNumber`, a string no `ToString`
-/// (the arms already skip `js_string_coerce` for an `is_string_expr` operand).
+/// (`pre_coerce_string` skips its call for the same operands).
 pub(super) fn coercion_may_collect(ctx: &FnCtx<'_>, coercion: ArgCoercion, arg: &Expr) -> bool {
     match coercion {
         ArgCoercion::Number => {
@@ -246,19 +245,17 @@ pub(super) fn pre_coerce_string(
             .block()
             .bitcast_i64_to_double(crate::nanbox::TAG_UNDEFINED_I64),
     };
-    let is_str = args.get(i).is_some_and(|a| is_string_expr(ctx, a));
-    let search_is_str = args
+    let is_str = args
         .get(i)
         .is_some_and(|a| string_value_is_runtime_guaranteed(ctx, a));
     let blk = ctx.block();
     let handle = match how {
-        StringCoercion::Search(_) if search_is_str => unbox_str_handle(blk, &value),
+        _ if is_str => unbox_str_handle(blk, &value),
         StringCoercion::Search(method_id) => blk.call(
             I64,
             "js_string_search_value_to_string",
             &[(DOUBLE, &value), (I32, method_id)],
         ),
-        _ if is_str => unbox_str_handle(blk, &value),
         StringCoercion::Plain => blk.call(I64, "js_string_coerce", &[(DOUBLE, &value)]),
         StringCoercion::PadFill => blk.call(I64, "js_string_pad_fill", &[(DOUBLE, &value)]),
     };

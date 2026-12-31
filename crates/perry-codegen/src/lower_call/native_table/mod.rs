@@ -52,7 +52,7 @@ pub(super) enum NativeArgKind {
     /// NaN-boxed value → extract/stringify to a raw i64 StringHeader pointer.
     /// Use for Rust signatures like `*const StringHeader`.
     StrPtr,
-    /// NaN-boxed closure/pointer → unbox to i64 via the standard mask.
+    /// NaN-boxed closure/pointer → its address, `0` for any other value.
     PtrI64,
     /// Pass the NaN-boxed JSValue bits as-is (bitcast f64 → i64, no
     /// unboxing). Use for Rust signatures where the function receives
