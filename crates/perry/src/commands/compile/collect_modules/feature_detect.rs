@@ -17,6 +17,7 @@ mod process_ipc;
 mod regex_members;
 mod regex_unicode;
 mod run_time_loads;
+pub(crate) use run_time_loads::has_loader;
 mod text_gates;
 mod usage;
 
@@ -68,7 +69,7 @@ pub(crate) fn detect_program_optional_feature_usage(ctx: &mut CompilationContext
     for (path, module) in &modules {
         // A native-browser program links no perry-stdlib.
         if ctx.native_browser_code_type.is_none()
-            && ((ctx.possible_events_loads.contains(path) && run_time_loads::has_loader(module))
+            && ((ctx.possible_events_loads.contains(path) && has_loader(module))
                 || module_reads_process_by_key(module))
         {
             ctx.needs_stdlib = true;

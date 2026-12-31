@@ -1056,6 +1056,10 @@ pub struct CompilationContext {
     /// (`RealmTop::DynamicModule`). Every CommonJS
     /// wrapper is one, so a reader also looks at the lowered module.
     pub possible_events_loads: std::collections::BTreeSet<PathBuf>,
+    /// The modules whose source loads any module by a name that is no
+    /// constant, or lets a loader reach another module
+    /// (`RealmTop::DynamicModule`). Read with the lowered module, as above.
+    pub computed_loads: std::collections::BTreeSet<PathBuf>,
     /// What each module takes from the runtime, kept when
     /// [`Self::checks_stdlib_uses`].
     pub stdlib_uses:
@@ -1682,6 +1686,7 @@ impl CompilationContext {
             uses_node_test: false,
             uses_get_builtin_module: false,
             possible_events_loads: Default::default(),
+            computed_loads: Default::default(),
             stdlib_uses: Default::default(),
             free_texts: Default::default(),
             global_object_escapes: false,

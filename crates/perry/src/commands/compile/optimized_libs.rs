@@ -314,10 +314,10 @@ pub(crate) fn installs_dyn_eval(ctx: &CompilationContext) -> bool {
 }
 
 /// Whether the program can name a builtin module by a run-time string: a
-/// `process.getBuiltinModule` call the feature scan saw, or interpreted source
-/// it cannot see.
+/// `process.getBuiltinModule` call the feature scan saw, a loader of
+/// `node:module` used as a value, or interpreted source it cannot see.
 pub(crate) fn resolves_builtins_at_run_time(ctx: &CompilationContext) -> bool {
-    ctx.uses_get_builtin_module || installs_dyn_eval(ctx)
+    ctx.uses_get_builtin_module || ctx.loads_builtins_by_value || installs_dyn_eval(ctx)
 }
 
 /// The modules whose wrapper install hooks the entry prologue calls: the

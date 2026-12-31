@@ -875,11 +875,13 @@ fn collect_module_one(
         ctx.out.free_texts.extend(scanned.free_texts);
     }
     let reach = perry_hir::realm_reach::scan(dynamic_ast, perry_codegen::realm_manifest::REALM);
-    if reach.names.contains("node:events")
-        || reach
-            .top
-            .contains(&perry_hir::realm_reach::RealmTop::DynamicModule)
-    {
+    let computed_load = reach
+        .top
+        .contains(&perry_hir::realm_reach::RealmTop::DynamicModule);
+    if computed_load {
+        ctx.out.computed_loads.insert(canonical.clone());
+    }
+    if computed_load || reach.names.contains("node:events") {
         ctx.out.possible_events_loads.insert(canonical.clone());
     }
     for module in &reach.loaded {
