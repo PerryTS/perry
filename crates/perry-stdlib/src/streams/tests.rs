@@ -516,7 +516,7 @@ fn pipe_through_rejects_locked_endpoints_before_starting() {
 }
 
 #[test]
-fn buffered_tee_demand_skips_only_the_cold_source_hop() {
+fn a_first_tee_demand_queues_one_job() {
     let _serial = serial_guard();
     // Keep this assertion about jobs scheduled by the calls below, not work
     // left behind by an earlier stream test on the same worker thread.
@@ -540,11 +540,11 @@ fn buffered_tee_demand_skips_only_the_cold_source_hop() {
 
     assert_eq!(
         buffered_jobs, 1,
-        "a pre-buffered source needs only the fanout reaction job"
+        "a pre-buffered source needs only the delivery job"
     );
     assert_eq!(
-        empty_jobs, 2,
-        "an empty cold source must retain the Flight-calibrated demand hop"
+        empty_jobs, 1,
+        "an empty cold source is pulled from the demand hop, not in a second job"
     );
 
     state::test_remove(&[buffered, empty]);
