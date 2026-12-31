@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::Once;
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 const GC_ENV_OVERRIDES: &[&str] = &[
     "PERRY_GEN_GC",
     "PERRY_GC_SCAVENGE",
@@ -121,6 +124,7 @@ fn compile(dir: &Path, entry: &str) -> PathBuf {
         .env("PERRY_NO_AUTO_OPTIMIZE", "1")
         .env("PERRY_RUNTIME_DIR", target_debug_dir());
     remove_gc_env_overrides(&mut command);
+    command.envs(gc_verify::COMPILE_ENV);
     let compiled = command.output().expect("compile fixture");
     assert_success("perry compile", &compiled);
     output
@@ -135,11 +139,14 @@ fn run(binary: &Path, dir: &Path, moving_gc: bool) -> String {
             .env("PERRY_GC_SCAVENGE", "1")
             .env("PERRY_GC_SCAVENGE_NURSERY_MB", "1")
             .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .env("PERRY_GC_VERIFY_EVACUATION", "1")
+            .envs(gc_verify::RUN_ENV)
             .env("PERRY_GC_INCREMENTAL", "0");
     }
     let output = command.output().expect("run compiled fixture");
     assert_success("compiled fixture", &output);
+    if moving_gc {
+        gc_verify::assert_verified(&String::from_utf8_lossy(&output.stderr), "moving GC");
+    }
     String::from_utf8(output.stdout).expect("fixture stdout is UTF-8")
 }
 
@@ -167,7 +174,7 @@ fn run_failure(binary: &Path, dir: &Path, moving_gc: bool) -> Output {
             .env("PERRY_GC_SCAVENGE", "1")
             .env("PERRY_GC_SCAVENGE_NURSERY_MB", "1")
             .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .env("PERRY_GC_VERIFY_EVACUATION", "1")
+            .envs(gc_verify::RUN_ENV)
             .env("PERRY_GC_INCREMENTAL", "0");
     }
     let output = command.output().expect("run failing compiled fixture");
@@ -175,6 +182,9 @@ fn run_failure(binary: &Path, dir: &Path, moving_gc: bool) -> Output {
         !output.status.success(),
         "compiled fixture unexpectedly passed"
     );
+    if moving_gc {
+        gc_verify::assert_verified(&String::from_utf8_lossy(&output.stderr), "moving GC");
+    }
     output
 }
 
@@ -292,6 +302,7 @@ fn mixed_math_fixed_prefix_and_spread_tail_matches_node_under_moving_gc() {
         r#"
 const rows = [[], [0], [0, 1], [2, 3], [3, 4, 5]];
 for (const values of rows) {
+  (globalThis as any).gc?.();
   console.log(JSON.stringify({
     values,
     max: Math.max(-1, ...values),

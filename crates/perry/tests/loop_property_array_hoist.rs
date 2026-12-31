@@ -11,6 +11,13 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[path = "support/gc_verified_run.rs"]
+mod gc_verified_run;
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
+use gc_verified_run::compile_and_run_verified;
+
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
 }
@@ -43,10 +50,6 @@ fn compile(dir: &Path, source: &str, hoist: bool) -> PathBuf {
 fn run(bin: &Path, dir: &Path) -> Output {
     Command::new(bin)
         .current_dir(dir)
-        // The hoisted value is an ordinary local, so it is GC-tracked like any
-        // other binding; forcing evacuation proves that rather than assuming it.
-        .env("PERRY_GC_FORCE_EVACUATE", "1")
-        .env("PERRY_GC_VERIFY_EVACUATION", "1")
         .output()
         .expect("run compiled binary")
 }
@@ -61,6 +64,65 @@ fn stdout_of(bin: &Path, dir: &Path) -> String {
         String::from_utf8_lossy(&out.stderr)
     );
     String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// The hoisted value is an ordinary local, so the collector has to update it. The
+/// loop allocates enough for collections while the hoisted array is live; the
+/// loops of the other tests are too short for one. The array has to be small:
+/// a large one is in storage that never moves.
+#[test]
+fn the_hoisted_array_is_followed_by_a_moving_collection() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let run = compile_and_run_verified(
+        dir.path(),
+        r#"
+        const holder: { arr: string[] } = { arr: [] };
+        for (let i = 0; i < 2000; i++) holder.arr.push("item " + i);
+        let length = 0;
+        let last = "";
+        for (let i = 0; i < holder.arr.length; i++) {
+          last = "<" + holder.arr[i] + ">".repeat(2000);
+          length += last.length;
+        }
+        console.log(length, last);
+        "#,
+        &[],
+        &[
+            ("PERRY_GC_FORCE_EVACUATE", "1"),
+            ("PERRY_GC_SCAVENGE", "1"),
+            ("PERRY_GC_SCAVENGE_NURSERY_MB", "1"),
+            ("PERRY_GC_INCREMENTAL", "0"),
+        ],
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        format!("4018890 <item 1999{}\n", ">".repeat(2000))
+    );
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        stderr.lines().any(is_a_copy_of_the_hoisted_array),
+        "no collection copied the hoisted array:\n{}",
+        stderr
+            .lines()
+            .filter(|line| line.starts_with("[gc-survival]"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+/// `[gc-survival]   minor=N origin=… type=array objects=N bytes=N promoted_bytes=0`:
+/// arrays that a collection copied and did not promote. 2,000 elements are
+/// 16,000 bytes, more than any other array of the program.
+fn is_a_copy_of_the_hoisted_array(line: &str) -> bool {
+    let field = |name: &str| {
+        line.split_whitespace()
+            .find_map(|word| word.strip_prefix(name)?.strip_prefix('='))
+    };
+    let number = |name: &str| field(name).and_then(|value| value.parse::<u64>().ok());
+    line.starts_with("[gc-survival]")
+        && field("type") == Some("array")
+        && number("bytes").is_some_and(|bytes| bytes >= 16_000)
+        && number("promoted_bytes") == Some(0)
 }
 
 /// Compiles `source` twice and asserts both builds print `expected`. Running

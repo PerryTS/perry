@@ -5,6 +5,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
 }
@@ -30,7 +33,8 @@ fn compile(dir: &Path, source: &str, retain_artifacts: bool) -> (PathBuf, String
         .arg(&output)
         .arg("--no-cache")
         .arg("--no-auto-optimize")
-        .env("PERRY_RUNTIME_DIR", runtime_dir());
+        .env("PERRY_RUNTIME_DIR", runtime_dir())
+        .envs(gc_verify::COMPILE_ENV);
     if retain_artifacts {
         command
             .env("PERRY_LLVM_KEEP_IR", "1")
@@ -56,9 +60,13 @@ fn run(binary: &Path, dir: &Path, moving_gc: bool) -> Output {
     if moving_gc {
         command
             .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .env("PERRY_GC_VERIFY_EVACUATION", "1");
+            .envs(gc_verify::RUN_ENV);
     }
-    command.output().expect("run compiled fixture")
+    let output = command.output().expect("run compiled fixture");
+    if moving_gc {
+        gc_verify::assert_verified(&String::from_utf8_lossy(&output.stderr), "moving GC");
+    }
+    output
 }
 
 fn assert_output(output: &Output, expected: &str, moving_gc: bool) {
@@ -130,7 +138,10 @@ function setup(entityCount: number) {
 
 const run = setup(1_000);
 let checksum = 0;
-for (let i = 0; i < 2_000; i++) checksum = run();
+for (let i = 0; i < 2_000; i++) {
+  if (i % 500 === 0) gc();
+  checksum = run();
+}
 console.log(checksum);
 "#;
     let (binary, stderr) = compile(dir.path(), source, true);
@@ -353,7 +364,9 @@ function make() {
     }
   };
 }
-make()();
+const scan = make();
+gc();
+scan();
 "#;
     let (binary, _) = compile(dir.path(), source, false);
     for moving_gc in [false, true] {
@@ -401,7 +414,9 @@ function make() {
   };
 }
 
-console.log(make()());
+const scan = make();
+gc();
+console.log(scan());
 "#;
     let (binary, _) = compile(dir.path(), source, false);
     for moving_gc in [false, true] {

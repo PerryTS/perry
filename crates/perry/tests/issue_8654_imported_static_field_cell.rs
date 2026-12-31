@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Once;
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 const EXPECTED: &str = "primary:ok\nreads:ok\necs:ok\n";
 
 const GC_ENV_OVERRIDES: &[&str] = &[
@@ -204,6 +207,7 @@ fn compile(dir: &Path, label: &str, prebuilt_runtime: bool) -> PathBuf {
         .env_remove("PERRY_NO_AUTO_OPTIMIZE")
         .env_remove("PERRY_RUNTIME_DIR");
     remove_gc_env_overrides(&mut command);
+    command.envs(gc_verify::COMPILE_ENV);
     if prebuilt_runtime {
         ensure_runtime_archive();
         command
@@ -229,7 +233,7 @@ fn run(binary: &Path, dir: &Path, label: &str, force_evacuation: bool) {
             .env("PERRY_GC_SCAVENGE", "1")
             .env("PERRY_GC_SCAVENGE_NURSERY_MB", "1")
             .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .env("PERRY_GC_VERIFY_EVACUATION", "1")
+            .envs(gc_verify::RUN_ENV)
             .env("PERRY_GC_INCREMENTAL", "0");
     }
     let run = command.output().expect("run compiled fixture");
@@ -239,6 +243,9 @@ fn run(binary: &Path, dir: &Path, label: &str, force_evacuation: bool) {
         String::from_utf8_lossy(&run.stdout),
         String::from_utf8_lossy(&run.stderr)
     );
+    if force_evacuation {
+        gc_verify::assert_verified(&String::from_utf8_lossy(&run.stderr), label);
+    }
     assert_eq!(
         String::from_utf8_lossy(&run.stdout),
         EXPECTED,

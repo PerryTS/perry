@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::Once;
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 const GC_ENV_OVERRIDES: &[&str] = &[
     "PERRY_GEN_GC",
     "PERRY_GC_SCAVENGE",
@@ -120,6 +123,7 @@ fn compile(dir: &Path, entry: &str, explain: bool) -> PathBuf {
         command.arg("--opt-report=json").arg("--explain-lowering");
     }
     remove_gc_env_overrides(&mut command);
+    command.envs(gc_verify::COMPILE_ENV);
     let output = command.output().expect("run Perry compile");
     assert_success("Perry compile", &output);
     binary
@@ -134,11 +138,14 @@ fn run(binary: &Path, dir: &Path, moving_gc: bool) -> String {
             .env("PERRY_GC_SCAVENGE", "1")
             .env("PERRY_GC_SCAVENGE_NURSERY_MB", "1")
             .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .env("PERRY_GC_VERIFY_EVACUATION", "1")
+            .envs(gc_verify::RUN_ENV)
             .env("PERRY_GC_INCREMENTAL", "0");
     }
     let output = command.output().expect("run compiled fixture");
     assert_success("compiled fixture", &output);
+    if moving_gc {
+        gc_verify::assert_verified(&String::from_utf8_lossy(&output.stderr), "moving GC");
+    }
     String::from_utf8(output.stdout).expect("fixture stdout is UTF-8")
 }
 

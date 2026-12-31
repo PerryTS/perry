@@ -7,6 +7,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 fn clean(cmd: &mut Command) -> &mut Command {
     for (key, _) in std::env::vars() {
         if key.starts_with("PERRY_") || key == "NODE_OPTIONS" {
@@ -49,6 +52,9 @@ fn build(dir: &Path, files: &[(&str, &str)], env: &[(&str, &str)]) -> (PathBuf, 
         ran.status,
         String::from_utf8_lossy(&ran.stderr)
     );
+    if env.contains(&gc_verify::COMPILE_ENV[0]) {
+        gc_verify::assert_verified(&String::from_utf8_lossy(&ran.stderr), "moving GC");
+    }
     let stdout = String::from_utf8_lossy(&ran.stdout).trim().to_string();
     (ll, stdout)
 }
@@ -321,6 +327,7 @@ export const list: number[] = [1, 2, 3];
         ("PERRY_GC_INSTRUMENTS", "1"),
         ("PERRY_GC_FORCE_EVACUATE", "1"),
         ("PERRY_GC_VERIFY_EVACUATION", "1"),
+        ("PERRY_GC_DIAG", "1"),
         ("PERRY_GC_PROTECT_FROMSPACE", "1"),
     ];
     assert_eq!(build(dir.path(), &files, &moving).1, "160000 399 3");

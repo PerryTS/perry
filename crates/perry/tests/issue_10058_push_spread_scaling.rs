@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::Once;
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 const GC_ENV_OVERRIDES: &[&str] = &[
     "PERRY_GEN_GC",
     "PERRY_GC_SCAVENGE",
@@ -113,6 +116,7 @@ fn compile(dir: &Path) -> (PathBuf, String) {
         .env("PERRY_LLVM_KEEP_IR", "1")
         .env("PERRY_RUNTIME_DIR", target_debug_dir());
     remove_gc_env_overrides(&mut command);
+    command.envs(gc_verify::COMPILE_ENV);
     let compiled = command.output().expect("compile fixture");
     assert_success("perry compile", &compiled);
     (
@@ -129,7 +133,7 @@ fn run(binary: &Path, moving_gc: bool) -> Output {
             .env("PERRY_GC_SCAVENGE", "1")
             .env("PERRY_GC_SCAVENGE_NURSERY_MB", "1")
             .env("PERRY_GC_FORCE_EVACUATE", "1")
-            .env("PERRY_GC_VERIFY_EVACUATION", "1")
+            .envs(gc_verify::RUN_ENV)
             .env("PERRY_GC_INCREMENTAL", "0");
     }
     command.output().expect("run compiled fixture")
@@ -168,6 +172,9 @@ fn spread_push_is_iterator_correct_and_gc_safe_on_reused_destinations() {
         let perry = run(&binary, moving_gc);
         let mode = if moving_gc { "moving GC" } else { "plain" };
         assert_success(&format!("compiled fixture ({mode})"), &perry);
+        if moving_gc {
+            gc_verify::assert_verified(&String::from_utf8_lossy(&perry.stderr), mode);
+        }
         assert_eq!(
             perry.stdout,
             node.stdout,
