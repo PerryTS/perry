@@ -1368,8 +1368,15 @@ fn the_text_decides_what_a_call_sets_up() {
             ("c".to_string(), None)
         ]
     );
-    let lexical = prologue(&["a", "var b; let c, { d } = a; { let e } class F {}"]);
-    assert_eq!(lexical.prologue.lexical, ["c", "d", "F"]);
+    let lexical = prologue(&["a", "var b; let c; const { d } = a; { let e } class F {}"]);
+    assert_eq!(
+        lexical.prologue.lexical,
+        [
+            ("c".to_string(), false),
+            ("d".to_string(), true),
+            ("F".to_string(), false)
+        ]
+    );
     let twice = prologue(&["a", "a", "return a"]);
     assert_eq!(
         twice.prologue.names.as_deref().unwrap(),
