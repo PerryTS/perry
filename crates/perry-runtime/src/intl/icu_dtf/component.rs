@@ -122,14 +122,14 @@ impl Fields<'_> {
                 None => Some(pattern),
             };
         }
-        const LENGTHS: [&str; 4] = ["full", "long", "medium", "short"];
+        const STYLES: [&str; 4] = ["full", "long", "medium", "short"];
         let id: Locale = locale.parse().ok()?;
         let chain = super::numeric_date::date_chain(&id);
         let style = |kind: &str, style: Option<&str>| {
             let Some(style) = style else {
                 return Some(None);
             };
-            let at = LENGTHS.iter().position(|length| *length == style)?;
+            let at = STYLES.iter().position(|length| *length == style)?;
             let row = crate::intl::cldr::INTERVALS.get(&chain, &format!("{kind}/{style}"))?;
             Some(Some((at, row)))
         };

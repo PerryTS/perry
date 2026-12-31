@@ -37,6 +37,18 @@
   "holders": [
     {
       "file": "crates/perry-runtime/src/intl/icu_dtf/kept.rs",
+      "name": "GENERATORS",
+      "verdict": "not_a_gc_pointer",
+      "why": "At most 128 locale names (Rust Strings) with the CLDR patterns of the locale, an Rc of the Rust heap. No JSValue and no GC pointer."
+    },
+    {
+      "file": "crates/perry-runtime/src/intl/icu_dtf/kept.rs",
+      "name": "PLANS",
+      "verdict": "not_a_gc_pointer",
+      "why": "At most 128 sets of format fields (Rust Strings) with their compiled pattern, an Rc of the Rust heap. No JSValue and no GC pointer."
+    },
+    {
+      "file": "crates/perry-runtime/src/intl/icu_dtf/kept.rs",
       "name": "JOINTS",
       "verdict": "not_a_gc_pointer",
       "why": "At most 128 locale names (Rust Strings) with the CLDR text that joins a date and a time, an Rc<str> of the Rust heap. No JSValue and no GC pointer."

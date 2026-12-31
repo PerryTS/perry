@@ -218,7 +218,7 @@ pub(super) struct Generator {
     decimal: char,
 }
 
-const LENGTHS: [&str; 4] = ["full", "long", "medium", "short"];
+const STYLES: [&str; 4] = ["full", "long", "medium", "short"];
 
 impl Generator {
     /// The generator of a locale in the Gregorian calendar.
@@ -236,8 +236,7 @@ impl Generator {
         let row = |key: &str| INTERVALS.get(&chain, key);
         let mut made = Self {
             entries: Vec::new(),
-            joints: LENGTHS
-                .map(|length| row(&format!("glue/atTime/{length}")).unwrap_or("{1} {0}")),
+            joints: STYLES.map(|length| row(&format!("glue/atTime/{length}")).unwrap_or("{1} {0}")),
             append: NAMES.map(|name| row(&format!("append/{name}")).unwrap_or("{0} {1}")),
             decimal: crate::intl::number_format::locale_decimal(locale),
         };
@@ -245,7 +244,7 @@ impl Generator {
             made.add(letter, None, false);
         }
         for kind in ["timeFormat", "dateFormat"] {
-            for length in LENGTHS {
+            for length in STYLES {
                 if let Some(pattern) = row(&format!("{kind}/{length}")) {
                     made.add(pattern, None, false);
                 }
