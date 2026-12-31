@@ -24,9 +24,13 @@ fn module_ir(source: &str) -> String {
 }
 
 fn calls(ir: &str, name: &str) -> usize {
-    ir.lines()
-        .filter(|l| l.contains(" call ") && l.contains(&format!("@{name}(")))
-        .count()
+    ir.lines().filter(|l| is_call(l, name)).count()
+}
+fn is_call(line: &str, name: &str) -> bool {
+    line.contains(" call ") && line.contains(&format!("@{name}("))
+}
+fn first_call(ir: &str, name: &str) -> usize {
+    ir.lines().position(|l| is_call(l, name)).unwrap()
 }
 
 #[test]
@@ -75,8 +79,10 @@ fn a_decode_of_a_range_and_a_subarray_call_their_entry() {
     assert_eq!(calls(&ir, "js_buffer_view_direct"), 1, "{ir}");
     let split =
         module_ir("export function f(b: any, o: any) { return b.toString(o.e, o.a, o.b); }");
-    let at = |name: &str| split.find(&format!("@{name}(")).unwrap();
-    assert!(at("js_buffer_numeric_plain") < at("js_buffer_text_direct"));
+    let at = |name: &str| first_call(&split, name);
+    // The question comes before the first argument is read.
+    assert!(at("js_buffer_numeric_plain") < at("js_object_get_field_value"));
+    assert!(at("js_object_get_field_value") < at("js_buffer_text_direct"));
     assert!(calls(&split, "js_buffer_member_builtin") > 0);
 }
 
