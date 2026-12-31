@@ -343,7 +343,7 @@ fn native_dispatch_certificate_selects_direct_entries() {
         SITE_DIRECT_STRING,
     );
     assert!(
-        calls(build_body(&string), "js_string_trim"),
+        calls(build_body(&string), "js_string_b_trim0"),
         "{}",
         build_body(&string)
     );

@@ -8,15 +8,18 @@ use crate::value::JSValue;
 #[unsafe(no_mangle)]
 pub extern "C" fn js_string_index_get_number(value: f64, key: f64) -> f64 {
     const UNDEFINED: f64 = f64::from_bits(crate::value::TAG_UNDEFINED);
+    if let Some(own) = super::growing::read::ascii_index(value, key) {
+        return own;
+    }
     let receiver = JSValue::from_bits(value.to_bits());
     if receiver.is_any_string() && JSValue::from_bits(key.to_bits()).is_number() {
         let own = if receiver.is_short_string() {
             short_string_index_get(receiver, key)
         } else {
-            let header = super::growing::js_string_lend_pointer(value);
-            Some(super::heap_string_index_get(
-                header as *const crate::StringHeader,
+            Some(long_string_index_get(
+                value,
                 key,
+                super::heap_string_index_get,
             ))
         };
         if let Some(own) = own.filter(|v| v.to_bits() != crate::value::TAG_UNDEFINED) {
@@ -37,12 +40,32 @@ pub extern "C" fn js_string_index_get_number(value: f64, key: f64) -> f64 {
     }
 }
 
+/// `value[key]` of a string that is not inline, for a Number `key`.
+#[inline(always)]
+fn long_string_index_get(
+    value: f64,
+    key: f64,
+    flat: impl FnOnce(*const crate::StringHeader, f64) -> f64,
+) -> f64 {
+    let bits = value.to_bits();
+    if crate::value::is_growing_string_bits(bits) {
+        return super::growing::read::index_get(value, key);
+    }
+    flat(
+        super::growing::js_string_lend_pointer(value) as *const crate::StringHeader,
+        key,
+    )
+}
+
 pub(crate) fn index_get_boxed(value: f64, key: f64) -> f64 {
     js_string_index_get_boxed(value, key)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_string_index_get_boxed(value: f64, key: f64) -> f64 {
+    if let Some(own) = super::growing::read::ascii_index(value, key) {
+        return own;
+    }
     let receiver = JSValue::from_bits(value.to_bits());
     if !receiver.is_any_string() {
         return crate::value::js_dyn_index_get(value, key);
@@ -56,10 +79,9 @@ pub extern "C" fn js_string_index_get_boxed(value: f64, key: f64) -> f64 {
         let own = if receiver.is_short_string() {
             short_string_index_get(receiver, key)
         } else {
-            Some(js_string_index_get(
-                super::growing::js_string_lend_pointer(value) as *const crate::StringHeader,
-                key,
-            ))
+            Some(long_string_index_get(value, key, |s, key| {
+                js_string_index_get(s, key)
+            }))
         };
         if let Some(own) = own.filter(|v| v.to_bits() != crate::value::TAG_UNDEFINED) {
             return own;
@@ -83,8 +105,7 @@ pub(crate) fn string_property_get_canonical(value: f64, key: f64) -> f64 {
             return if receiver.is_short_string() {
                 receiver.short_string_utf16_len() as f64
             } else {
-                let header = super::growing::js_string_lend_pointer(value);
-                unsafe { (*(header as *const crate::StringHeader)).utf16_len as f64 }
+                crate::value::js_value_length_f64(value)
             };
         }
         // Past the string's own characters, a getter added to

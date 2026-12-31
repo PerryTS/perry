@@ -46,7 +46,7 @@ fn parts(value: f64, sso: &mut [u8; SHORT_STRING_MAX_LEN]) -> Option<(*const u8,
         if is_growing_string_bits(bits) {
             let c = cell_of(bits);
             let data = string_data((*c).buffer).add((*c).start as usize);
-            return Some((data, (*c).byte_len, (*c).utf16_len, (*c).flags));
+            return Some((data, (*c).byte_len, (*c).utf16_len, text_flags(c)));
         }
         if crate::value::is_heap_string_bits(bits) {
             let h = JSValue::from_bits(bits).as_string_ptr();
@@ -147,7 +147,7 @@ pub(crate) fn append(l: f64, r: f64) -> Option<f64> {
             // Nothing moved, so `rdata` still holds.
             unsafe {
                 let c = init_cell(raw, units, total, flags);
-                write_tail(buffer, start, c, rdata, rlen);
+                write_tail(buffer, start, c, rdata, rlen, runits);
                 if crate::gc::incremental_mark_barrier_globally_idle() {
                     // GC_STORE_AUDIT(INIT): the cell was born young just now,
                     // so no old-to-young edge appears.
@@ -183,15 +183,15 @@ pub(crate) fn append(l: f64, r: f64) -> Option<f64> {
                 })
             }
         };
-        write_tail(buffer, start, c, rdata, rlen);
+        write_tail(buffer, start, c, rdata, rlen, runits);
         set_buffer(c, buffer, start);
     }
     Some(boxed(c))
 }
 
-/// Writes the last `rlen` bytes of `c` into `buffer`, where `c` is to start
-/// at `start`. The header describes the longest string that starts at 0, for
-/// [`lend`].
+/// Writes the last `rlen` bytes (`runits` code units) of `c` into `buffer`,
+/// where `c` is to start at `start`. The header describes the whole buffer, for
+/// [`lend`] and [`lend_from`].
 #[inline(always)]
 unsafe fn write_tail(
     buffer: *mut StringHeader,
@@ -199,43 +199,184 @@ unsafe fn write_tail(
     c: *mut GrowingString,
     rdata: *const u8,
     rlen: u32,
+    runits: u32,
 ) {
     let end = start + (*c).byte_len;
     let to = string_data(buffer).cast_mut().add((end - rlen) as usize);
     super::super::concat::copy_bytes_small(rdata, to, rlen as usize);
     (*buffer).byte_len = end;
-    (*buffer).utf16_len = (*c).utf16_len;
-    (*buffer).flags = (*c).flags;
+    if start == 0 {
+        (*buffer).utf16_len = (*c).utf16_len;
+        (*buffer).flags = (*c).flags;
+    } else {
+        (*buffer).utf16_len += runits;
+        (*buffer).flags &= (*c).flags;
+    }
 }
 
-/// The code units of `value` from `from` on, as a view of the same buffer.
-/// `None` unless `value` is ASCII and the rest is no inline string.
-#[cfg(any(test, perry_gc_instruments))]
-pub(crate) fn suffix(value: f64, from: u32) -> Option<f64> {
-    let (_, len, ascii) = str_bytes_ascii_from_jsvalue(value, &mut [0; SHORT_STRING_MAX_LEN])?;
-    let rest = len.checked_sub(from)?;
-    if !ascii || rest as usize <= SHORT_STRING_MAX_LEN {
+/// The code units of `s` from `from` on, for a program that takes a text apart
+/// from the front. `cell_skip` is `None` when `s` is the string itself, and
+/// where the string starts in `s` when `s` is the buffer of a cell. `None`:
+/// an ordinary copy will do.
+#[inline(always)]
+pub(crate) fn rest(s: *const StringHeader, from: u32, cell_skip: Option<u32>) -> Option<f64> {
+    if unsafe { (*s).byte_len } < min_rest_bytes() {
         return None;
     }
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let value = scope.root_nanbox_f64(value);
-    let c = new_cell(rest, rest, STRING_FLAG_WTF8_VALIDATED);
-    let bits = value.get_nanbox_u64();
-    unsafe {
-        if is_growing_string_bits(bits) {
-            let old = cell_of(bits);
-            set_buffer(c, (*old).buffer, (*old).start + from);
-        } else {
-            let h = JSValue::from_bits(bits).as_string_ptr().cast_mut();
-            // This header is out, so its bytes must never count as open. The
-            // test comes first: a string of the program image is read-only.
-            if (*h).refcount == OPEN {
-                (*h).refcount = 0;
-            }
-            set_buffer(c, h, from);
-        }
+    long_rest(s, from, cell_skip)
+}
+
+#[inline(always)]
+fn min_rest_bytes() -> u32 {
+    #[cfg(any(test, perry_gc_instruments))]
+    if switch_is_on() {
+        return SHORT_STRING_MAX_LEN as u32 + 1;
     }
-    Some(boxed(c))
+    MIN_REST_BYTES
+}
+
+#[inline(never)]
+fn long_rest(s: *const StringHeader, from: u32, cell_skip: Option<u32>) -> Option<f64> {
+    let (units, byte_len, capacity, flags) =
+        unsafe { ((*s).utf16_len, (*s).byte_len, (*s).capacity, (*s).flags) };
+    if flags & STRING_FLAG_HAS_LONE_SURROGATES != 0 {
+        return None;
+    }
+    let ascii = is_ascii_string(s);
+    let at = if ascii {
+        from as usize
+    } else {
+        let bytes = unsafe { std::slice::from_raw_parts(string_data(s), byte_len as usize) };
+        let at = slice_range::boundary_at(s, bytes, from as usize);
+        if at.low {
+            return None;
+        }
+        at.byte
+    };
+    let len = byte_len - at as u32;
+    if len < min_rest_bytes() {
+        return None;
+    }
+    let units = units - from;
+    let proof = if ascii {
+        STRING_FLAG_WTF8_VALIDATED
+    } else {
+        flags & STRING_FLAG_WTF8_VALIDATED
+    };
+    #[cfg(any(test, perry_gc_instruments))]
+    if switch_is_on() && is_collected(s) {
+        return Some(view_of(
+            s,
+            at as u32,
+            len,
+            units,
+            proof,
+            cell_skip.is_some(),
+        ));
+    }
+    // A cell that starts inside its buffer is a rest already.
+    let in_a_row = cell_skip.is_some_and(|skip| skip > 0) || flags & STRING_RESTS == STRING_RESTS;
+    if in_a_row
+        && len >= capacity.max(byte_len) / 2
+        && !OFF.load(std::sync::atomic::Ordering::Relaxed)
+        && is_collected(s)
+    {
+        return Some(view_of(
+            s,
+            at as u32,
+            len,
+            units,
+            proof,
+            cell_skip.is_some(),
+        ));
+    }
+    let count = if in_a_row {
+        STRING_RESTS
+    } else {
+        next_rest(flags)
+    };
+    let copy = string_copy_range(s, at, len, units, proof);
+    // A new header takes only proofs about the text.
+    unsafe { (*copy).flags |= count };
+    Some(crate::value::js_nanbox_string(copy as i64))
+}
+
+/// Whether a reference keeps `s` alive: not so for storage of a native owner.
+fn is_collected(s: *const StringHeader) -> bool {
+    (unsafe { is_image_string(s) })
+        || !matches!(
+            crate::arena::classify_heap_space(s as usize),
+            crate::arena::HeapSpace::Unknown
+        )
+}
+
+/// The last `len` bytes of `s`, from byte `start` on, as a cell. `of_cell`:
+/// `s` is the buffer of a cell, not a string whose header is out.
+fn view_of(
+    s: *const StringHeader,
+    start: u32,
+    len: u32,
+    units: u32,
+    flags: u32,
+    of_cell: bool,
+) -> f64 {
+    let raw =
+        crate::arena::arena_alloc_gc_no_collect(CELL_BYTES, 8, crate::gc::GC_TYPE_GROWING_STRING);
+    let (s, c) = if raw.is_null() {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let s = scope.root_string_ptr(s);
+        let c = new_cell(units, len, flags);
+        (s.with_const_ptr(|s: *const StringHeader| s), c)
+    } else {
+        (s, unsafe { init_cell(raw, units, len, flags) })
+    };
+    let s = s.cast_mut();
+    unsafe {
+        // The header of a flat string is out, so its bytes must never count as
+        // open. The test comes first: a string of the program image is
+        // read-only.
+        if !of_cell && (*s).refcount == OPEN {
+            (*s).refcount = 0;
+        }
+        set_buffer(c, s, start);
+    }
+    boxed(c)
+}
+
+#[cfg(test)]
+pub(super) fn test_cell(b: *mut StringHeader, start: u32, len: u32, units: u32, flags: u32) -> f64 {
+    view_of(b, start, len, units, flags, true)
+}
+
+/// The code units of `value` from `from` on as a cell, whatever the policy of
+/// [`rest`] says. `None` unless `value` is ASCII and the rest is no inline string.
+#[cfg(test)]
+pub(crate) fn suffix(value: f64, from: u32) -> Option<f64> {
+    let (_, len, ascii) = str_bytes_ascii_from_jsvalue(value, &mut [0; SHORT_STRING_MAX_LEN])?;
+    let len = len.checked_sub(from)?;
+    if !ascii || len as usize <= SHORT_STRING_MAX_LEN {
+        return None;
+    }
+    let bits = value.to_bits();
+    let (s, start, of_cell) = if is_growing_string_bits(bits) {
+        unsafe {
+            (
+                (*cell_of(bits)).buffer.cast_const(),
+                (*cell_of(bits)).start,
+                true,
+            )
+        }
+    } else {
+        (JSValue::from_bits(bits).as_string_ptr(), 0, false)
+    };
+    Some(view_of(
+        s,
+        start + from,
+        len,
+        len,
+        STRING_FLAG_WTF8_VALIDATED,
+        of_cell,
+    ))
 }
 
 /// A heap string in the growing form: a view into the middle of a buffer that
@@ -259,7 +400,7 @@ pub(super) fn from_flat(value: f64) -> f64 {
     let value = scope.root_nanbox_f64(value);
     let capacity = len.saturating_mul(2).saturating_add(PAD);
     let (b, _) = string_storage_alloc(capacity);
-    unsafe { init_string_header(b, 0, PAD + len, capacity, OPEN, 0) };
+    unsafe { init_string_header(b, PAD + units, PAD + len, capacity, OPEN, flags) };
     let b = scope.root_string_ptr(b);
     let c = new_cell(
         units,
