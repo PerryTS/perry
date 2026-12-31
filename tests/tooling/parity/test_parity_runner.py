@@ -1110,6 +1110,13 @@ class Joined(Repo):
                 self.assertEqual((code, set(statuses.values()), compiles), (0, {"pass"}, want))
         self.assertEqual(self.run_cli("--unpinned-oracle", "--join-all", "--mode", "auto")[0], 2)
 
+    def test_a_joined_program_never_imports_a_drive_letter(self):
+        case, work = self.case("node-suite/x/a"), self.root / "work"
+        work.mkdir()
+        specifier = parity.joined_specifier(case, work)
+        self.assertNotRegex(specifier, r"^[A-Za-z]:")
+        self.assertTrue((work / specifier).samefile(case))
+
     def test_groups_are_bounded(self):
         cases = [(f"node-suite/x/{i:02}", self.case(f"node-suite/x/{i:02}")) for i in range(parity.JOINED_CASES + 2)]
         self.assertEqual([len(g) for g in parity.join_cases(self.root, cases, False)], [parity.JOINED_CASES, 2])
