@@ -537,3 +537,24 @@ console.log("ok");
         "NATIVE_CTOR_EVENT_EMITTER is not emitted: {defined:?}"
     );
 }
+
+/// `percentiles` of a histogram is a Map, `uniqueHeaders` of a server a Set.
+/// The program names neither, and reads a member that no inline path answers.
+#[test]
+fn collections_of_node_modules_reach_their_prototype() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (stdout, layouts, _) = compile_and_run(
+        dir.path(),
+        r#"import { createHistogram } from "node:perf_hooks";
+import * as http from "node:http";
+const h: any = createHistogram();
+h.record(5);
+h.percentiles.forEach((value: any, key: any) => console.log(typeof key, value));
+const server: any = (http.createServer as any)({ uniqueHeaders: ["A"] }, () => {});
+const key = Object.getOwnPropertySymbols(server).find((k) => k.description === "kUniqueHeaders")!;
+console.log(typeof server[key].forEach, "size" in server[key]);
+"#,
+    );
+    assert_eq!(stdout, "number 5\nnumber 5\nfunction true\n");
+    assert!(layouts.contains("MAP_PROTOTYPE") && layouts.contains("SET_PROTOTYPE"));
+}

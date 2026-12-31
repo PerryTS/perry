@@ -1,0 +1,1 @@
+A program that gets a Map or Set from Node's modules and does not name `Map` or `Set` itself can read every member of it: `percentiles` of a `node:perf_hooks` histogram and the `uniqueHeaders` of an HTTP server. It ended with "the program's realm does not reach it" on `forEach`, `keys`, `in` or a missing member.
