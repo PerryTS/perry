@@ -1,0 +1,1 @@
+After a program read `Array.prototype` of a `vm` context before its own, `[1].constructor === Array` was false, and `DataView`, `URL` and `URLSearchParams` had the same fault. `vm.SourceTextModule` reads its text with the parser, `link()` waits for the linker and rejects what Node rejects, import cycles link every module, and the methods work on a module held anywhere.
