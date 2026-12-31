@@ -252,6 +252,15 @@ pub(super) struct PrepClass {
     pub(super) is_entry: bool,
 }
 
+impl PrepClass {
+    /// The file's own text is program code. A JSON or text module's text is
+    /// data: `require('./x.node')` or `import.meta.require` in it names
+    /// nothing to load, and it need not parse as a program.
+    pub(super) fn is_code(&self) -> bool {
+        !self.is_json && !self.is_text
+    }
+}
+
 /// A module's source ready for parsing, with the context effects the walk
 /// applies and the diagnostics it prints.
 #[derive(Clone)]
@@ -526,14 +535,18 @@ pub(super) fn prepare_plain(
     debug_assert!(inputs.bunfs_root.is_none());
     let raw_source = reads::read_to_string(canonical)
         .map_err(|e| anyhow!("Failed to read {}: {}", canonical.display(), e))?;
-    if import_meta_require_may_apply(&raw_source) {
+    if class.is_code() && import_meta_require_may_apply(&raw_source) {
         return Ok(ReadSource::NeedsWalk(raw_source));
     }
     // CJS wrapping consumes literal `require()` sites and replaces them with
     // generated loader calls. The walk queues native targets before that
     // rewrite so the graph still authenticates and packages the selected
     // `.node` binary.
-    let require_specs = extract_require_specifiers(&raw_source);
+    let require_specs = if class.is_code() {
+        extract_require_specifiers(&raw_source)
+    } else {
+        Vec::new()
+    };
     let node_targets = require_specs
         .iter()
         .filter_map(|specifier| {

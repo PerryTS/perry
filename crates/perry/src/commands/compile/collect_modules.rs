@@ -523,14 +523,23 @@ fn collect_module_one(
             // execution uses only the authenticated sidecar id. Run before the
             // Bun virtual-literal asset scan so a `.node` call target ships once
             // in the sidecar rather than also being embedded as inert data.
-            let raw_source =
-                rewrite_import_meta_require_addons(&raw_source, &canonical, ctx, target)?;
+            // A JSON or text module's own text is data, not a program.
+            let raw_source = if prep_class.is_code() {
+                rewrite_import_meta_require_addons(&raw_source, &canonical, ctx, target)?
+            } else {
+                raw_source
+            };
             register_bunfs_literal_assets(&raw_source, ctx);
             // CJS wrapping consumes literal `require()` sites and replaces them
             // with generated loader calls. Queue native targets before that
             // rewrite so the graph still authenticates and packages the
             // selected `.node` binary.
-            for specifier in super::cjs_wrap::extract_require_specifiers(&raw_source) {
+            let literal_requires = if prep_class.is_code() {
+                super::cjs_wrap::extract_require_specifiers(&raw_source)
+            } else {
+                Vec::new()
+            };
+            for specifier in literal_requires {
                 ensure_bunfs_import_resolves(&specifier, &canonical, ctx)?;
                 if let Some(target) =
                     super::resolve::resolve_relative_import_path(&specifier, &canonical)
