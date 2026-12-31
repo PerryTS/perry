@@ -131,13 +131,15 @@ pub(super) fn initialize_windows_ipc(fd_var: Option<String>, serialization_mode:
 
 #[cfg(any(unix, windows))]
 fn spawn_ipc_reader(sock: IpcStream, advanced: bool) {
-    // Cluster workers (#4962) need a recvmsg-based reader to receive SCM_RIGHTS
-    // connection fds for SCHED_RR in both serialization modes. Plain forks
-    // keep the lighter framing-specific readers.
-    #[cfg(unix)]
+    // The primary sends a cluster worker sockets between the messages, in both
+    // serializations. Plain forks keep the lighter framing-specific readers.
     if crate::cluster::is_cluster_worker() {
+        #[cfg(windows)]
+        use crate::cluster_sched::indexed::windows::worker_recv_loop;
+        #[cfg(unix)]
+        use crate::cluster_sched::worker_recv_loop;
         std::thread::spawn(move || {
-            crate::cluster_sched::worker_recv_loop(
+            worker_recv_loop(
                 sock,
                 advanced,
                 |line| push_ipc_event(IpcEvent::Message(line)),

@@ -3043,7 +3043,7 @@ js_perry_net_link_accept_start	i32s	ptr,usize,ptr
 js_perry_net_link_adopt_descriptor	i32s	ptr,usize,i32s,ptr
 js_perry_net_link_adopt_stream	i32s	ptr,usize,i64,ptr
 js_perry_net_link_close	i32s	ptr,usize,ptr,ptr
-js_perry_net_link_cluster_listen	i32s	ptr,usize,ptr,usize,i16u,i32u,i32s,ptr,ptr,ptr
+js_perry_net_link_cluster_listen	i32s	ptr,usize,ptr,usize,i16u,i32u,i32s,i32s,ptr,ptr,ptr
 js_perry_net_link_deadline_arm	i32s	ptr,usize,i64,ptr
 js_perry_net_link_deadline_cancel	i32s	ptr,usize,ptr
 js_perry_net_link_deadline_park	i32s	ptr,usize,ptr

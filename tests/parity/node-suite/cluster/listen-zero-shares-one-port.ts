@@ -13,6 +13,9 @@ import http from "node:http";
 const NUM_WORKERS = 3;
 const TOTAL_REQS = 12;
 
+// Node's default on Windows is SCHED_NONE, where the system picks the worker.
+// @ts-ignore — assignable per Node (CJS export)
+cluster.schedulingPolicy = cluster.SCHED_RR;
 if (process.env.PERRY_TEST_SCHED === "none") {
   // @ts-ignore — assignable per Node (CJS export)
   cluster.schedulingPolicy = cluster.SCHED_NONE;

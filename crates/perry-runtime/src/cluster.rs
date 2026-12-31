@@ -10,7 +10,7 @@
 //! the primary-coordinated shared ephemeral port for `listen(0)` are tracked
 //! in #4962.
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) mod listen_index;
 
 use std::cell::{Cell, RefCell};
@@ -1314,7 +1314,7 @@ pub(crate) fn consume_internal_message(worker: f64, message: f64) -> bool {
     if let Some(act) = value_to_string(get_field(message.get_nanbox_f64(), b"act")) {
         match act.as_str() {
             "online" => mark_worker_online(worker.get_nanbox_f64()),
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             "queryListener" | "closeListener" => {
                 let Some(handle) = worker_reactor_handle(worker.get_nanbox_f64()) else {
                     return true;
@@ -1397,7 +1397,7 @@ fn primary_handle_query_server(_worker: f64, _message: f64) {}
 
 /// The reactor registry handle (`__cpHandle`) backing a decorated worker — the
 /// key used to send IPC frames/fds to that specific child.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn worker_reactor_handle(worker: f64) -> Option<u64> {
     let h = get_field(worker, b"__cpHandle");
     let jv = JSValue::from_bits(h.to_bits());
@@ -1410,7 +1410,7 @@ fn worker_reactor_handle(worker: f64) -> Option<u64> {
 
 /// Read a numeric field off a parsed IPC message (handles both raw-f64 and
 /// int32-tagged number representations).
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn number_field(message: f64, name: &[u8]) -> i32 {
     let v = get_field(message, name);
     v as i32
@@ -1571,7 +1571,7 @@ extern "C" fn cluster_internal_exit(
     set_field(worker, b"state", box_string("dead"));
     mark_worker_disconnected(worker);
     // #4962 — drop the dead worker from any SCHED_RR rotation it joined.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     if let Some(handle) = worker_reactor_handle(worker) {
         crate::cluster_sched::primary_remove_worker(handle);
     }
