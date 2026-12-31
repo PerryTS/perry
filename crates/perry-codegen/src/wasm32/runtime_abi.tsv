@@ -409,11 +409,13 @@ js_async_local_storage_static_bind_direct	f64	f64,i64
 js_async_local_storage_static_snapshot_direct	f64	i64
 js_async_local_storage_subclass_init	f64	f64
 js_async_module_configure	void	i64,i64,i64,i64,i64
+js_async_module_deferred_evaluate	f64	i64
 js_async_module_entry	void	i64
 js_async_module_entry_reporting	void	i64,i32s
 js_async_module_import	f64	i64
+js_async_module_import_defer	f64	i64,f64
+js_async_module_request	void	i64,i64,i32s
 js_async_module_require	void	i64
-js_async_module_visit	void	i64,i64,i64
 js_async_resource_async_id	f64	i64
 js_async_resource_bind	i64	i64,f64,f64
 js_async_resource_emit_destroy	f64	i64
@@ -1237,7 +1239,7 @@ js_declared_map_get	f64	f64,f64
 js_decode_uri	i64	f64
 js_decode_uri_component	i64	f64
 js_decompression_stream_new	f64	
-js_deferred_module_ready	i32s	i64,i64,i32s
+js_deferred_module_ready	i32s	i64,i64
 js_deferred_namespace_not_ready	f64	
 js_delete_result	f64	i32s,i32s
 js_derived_super_bind_current	f64	f64,i32u,f64

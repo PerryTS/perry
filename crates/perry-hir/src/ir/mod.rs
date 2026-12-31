@@ -59,7 +59,7 @@ pub use constants::{
 // ---- module.rs ----
 pub use module::{
     BrowserCodeType, ClassFamilySyntax, FunctionSourceMetadata, LocalSourceSpan, Module,
-    NativeModuleFacts, program_is_cjs_closed,
+    ModuleRequest, NativeModuleFacts, program_is_cjs_closed,
 };
 pub use source_text::SourceText;
 

@@ -183,7 +183,6 @@ extern "C" fn ready_a_dependencies() -> i32 {
         deferred_namespace::js_deferred_module_ready(
             READY_B.as_ptr() as i64,
             ready_b_dependencies as *const () as i64,
-            0,
         )
     }
 }
@@ -192,38 +191,58 @@ extern "C" fn ready_b_dependencies() -> i32 {
         deferred_namespace::js_deferred_module_ready(
             READY_A.as_ptr() as i64,
             ready_a_dependencies as *const () as i64,
-            0,
         )
     }
 }
 
 #[test]
 fn deferred_namespace_readiness_prunes_evaluated_cycles_and_clears_visited() {
-    let ready = |has_tla| unsafe {
+    let ready = || unsafe {
         deferred_namespace::js_deferred_module_ready(
             READY_A.as_ptr() as i64,
             ready_a_dependencies as *const () as i64,
-            has_tla,
         )
     };
     READY_A.store(0, Ordering::SeqCst);
     READY_B.store(0, Ordering::SeqCst);
-    assert_eq!(ready(0), 1, "linked cycle is ready");
+    assert_eq!(ready(), 1, "linked cycle is ready");
     READY_B.store(1, Ordering::SeqCst);
-    assert_eq!(ready(0), 0, "evaluating dependency blocks readiness");
-    assert_eq!(ready(0), 0, "visited state never leaks into the next check");
+    assert_eq!(ready(), 0, "evaluating dependency blocks readiness");
+    assert_eq!(ready(), 0, "visited state never leaks into the next check");
     READY_A.store(2, Ordering::SeqCst);
-    assert_eq!(ready(0), 1, "evaluated module prunes its dependencies");
-    READY_A.store(0, Ordering::SeqCst);
-    READY_B.store(0, Ordering::SeqCst);
-    assert_eq!(ready(0), 1);
-    assert_eq!(
-        ready(1),
-        0,
-        "unexecuted TLA cannot be evaluated synchronously"
-    );
-    READY_A.store(2, Ordering::SeqCst);
-    assert_eq!(ready(1), 1);
+    assert_eq!(ready(), 1, "evaluated module prunes its dependencies");
+}
+
+/// The guard bytes of a chain of linked modules.
+const CHAIN: usize = 24;
+thread_local! {
+    static GUARDS: [std::cell::Cell<u8>; CHAIN] = const { [const { std::cell::Cell::new(0) }; CHAIN] };
+    static ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn chain_ready(module: usize) -> i32 {
+    unsafe {
+        deferred_namespace::js_deferred_module_ready(
+            GUARDS.with(|guards| guards[module].as_ptr() as i64),
+            chain_dependencies as *const () as i64,
+        )
+    }
+}
+
+/// Each module requests the next one twice.
+extern "C" fn chain_dependencies() -> i32 {
+    let next = ASKED.get() + 1;
+    ASKED.set(next);
+    if next == CHAIN {
+        return 1;
+    }
+    chain_ready(next) & chain_ready(next)
+}
+
+#[test]
+fn deferred_namespace_readiness_asks_a_shared_module_once() {
+    assert_eq!(chain_ready(0), 1);
+    assert_eq!(ASKED.get(), CHAIN);
 }
 
 #[test]

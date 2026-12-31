@@ -135,7 +135,11 @@ impl SH for Module {
         }
         imports.hash(h);
         exports.hash(h);
-        requested_modules.hash(h);
+        (requested_modules.len() as u64).hash(h);
+        for request in requested_modules {
+            request.specifier.hash(h);
+            request.deferred.hash(h);
+        }
         locally_redeclared_imports.hash(h);
         for g in imported_globals {
             tag(h, 0x4947);
