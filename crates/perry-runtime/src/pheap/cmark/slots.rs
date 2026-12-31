@@ -133,6 +133,9 @@ fn grown(cm: &mut Cm, ty: u8, header: usize, size: usize) -> Run {
     if !crate::gc_type_is_array!(ty) {
         return (first + 8, end);
     }
+    if cm.sab2 & S2_GROWNWORDS != 0 {
+        return (end, end);
+    }
     let named = std::mem::offset_of!(crate::array::ArrayHeader, named);
     visit_word(cm, load_word(first + named));
     (

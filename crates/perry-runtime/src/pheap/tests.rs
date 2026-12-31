@@ -4,6 +4,10 @@
 //!
 //! Test objects: `GcHeader` (size = the object's total bytes), one word with
 //! the object's id, then reference slots (a header address or 0) to the end.
+//! The marker takes the references of a cell from the slots its type gives it (R-SLOTS), so
+//! a test object has a type of its own ([`TYPE`]), which no cell of a program has: all its
+//! words are one run of slots, in which a slice may stop as in an object's. The id is among
+//! them; to the exact trace, which the test hosts are, it is no slot.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,9 +18,10 @@ use super::*;
 
 const ARENA: u8 = GC_FLAG_ARENA;
 const TENURED: u8 = GC_FLAG_TENURED;
+const TYPE: u64 = super::cmark::MODEL_CELL_TYPE as u64;
 
 fn put_header(c: usize, total: usize, flags: u8) {
-    unsafe { *(c as *mut u64) = 7 | (flags as u64) << 8 | (total as u64) << 32 }
+    unsafe { *(c as *mut u64) = TYPE | (flags as u64) << 8 | (total as u64) << 32 }
 }
 fn total_of(c: usize) -> usize {
     unsafe { (*(c as *const u64) >> 32) as usize }

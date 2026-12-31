@@ -168,7 +168,11 @@ pub const S2_EXACTNOTES: u32 = 1 << 28;
 pub const S2_OLDUNNOTED: u32 = 1 << 29;
 /// `fnrows`: a function is no carrier of the shape row it names.
 pub const S2_FNROWS: u32 = 1 << 30;
-pub const WORDS2: [(&str, u32); 31] = [
+/// `grownwords`: the marker does not read the store an array had before it grew. Its growth
+/// logs the elements as well, so they are lost only with `nolog` beside it.
+pub const S2_GROWNWORDS: u32 = 1 << 31;
+pub const WORDS2: [(&str, u32); 32] = [
+    ("grownwords", S2_GROWNWORDS),
     ("fnrows", S2_FNROWS),
     ("endunread", S2_ENDUNREAD),
     ("exactnotes", S2_EXACTNOTES),
@@ -201,3 +205,8 @@ pub const WORDS2: [(&str, u32); 31] = [
     ("disposesilent", S2_DISPOSESILENT),
     ("raiselogs", S2_RAISELOGS),
 ];
+
+/// The type of the objects of the page heap's own unit tests (`pheap::tests`), whose slots no
+/// descriptor knows: the type table has no such row.
+#[cfg(test)]
+pub(crate) const MODEL_CELL_TYPE: u8 = crate::gc::GC_TYPE_MAX;

@@ -548,6 +548,11 @@ pub(crate) unsafe fn insert_key_bits_in<const META: bool>(
         // reported while nothing has changed; an add-locked intrinsic refuses it.
         Home::<META>::note_add(home.with_mut_ptr::<u8, _>(|home| home as usize), key);
         let t = Home::<META>::table(home.with_mut_ptr::<u8, _>(|home| home as usize));
+        // No log entry, as in `overflow::append_plain`.
+        #[cfg(test)]
+        if crate::pheap::cmark::sabotaged2(crate::pheap::cmark::S2_RAISELOGS) {
+            crate::gc::satb_pre_store(value_at(t, slot) as *const u64);
+        }
         *key_at(t, slot) = key;
         *value_at(t, slot) = val.get_nanbox_f64().to_bits();
         *attrs_at(t, slot) = attrs as u64;
