@@ -495,7 +495,7 @@
       "access": "local_type_hint",
       "count": 1,
       "classification": "runtime-validated",
-      "reason": "The declaration only decides whether a loop that reads nothing but a receiver's length gets a second copy. It licenses no load: the entry test in front of the copy checks that the live value is a heap string with an ASCII payload, and a miss runs the ordinary loop."
+      "reason": "The declaration only decides whether a loop that reads nothing but a receiver's length gets a second copy. It licenses no load: the entry test in front of the copy checks that the live value is a heap string with a validated payload, and a miss runs the ordinary loop."
     },
     {
       "path": "crates/perry-codegen/src/stmt/loops/packed_numeric/bindings.rs",

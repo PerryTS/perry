@@ -23,7 +23,7 @@ use crate::lower_string_concat::str_operand_handle_tag_dispatched;
 // `.length` as a single i32 load."
 const STRING_HEADER_UTF16_LEN_OFFSET: &str = "0";
 const STRING_HEADER_BYTE_LEN_OFFSET: &str = "4";
-const STRING_HEADER_SIZE: &str = "20";
+pub(crate) const STRING_HEADER_SIZE: &str = "20";
 /// Bit offset of an SSO string's length byte; must match
 /// `perry-runtime::value::tags::SHORT_STRING_LEN_SHIFT`.
 const SHORT_STRING_LEN_SHIFT: &str = "40";

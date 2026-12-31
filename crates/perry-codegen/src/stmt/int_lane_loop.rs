@@ -39,13 +39,10 @@ use perry_hir::types::Type;
 use perry_hir::{BinaryOp, CompareOp, Expr, LogicalOp, Stmt, UpdateOp};
 
 use crate::expr::{FnCtx, SlotRep, int64_local, lower_expr, with_non_escaping_read};
+use crate::lower_string_method::STRING_HEADER_SIZE;
 use crate::nanbox::{POINTER_MASK_I64, double_literal};
 use crate::types::{DOUBLE, I1, I8, I32, I64, PTR};
 use ranges::{Bound, Node, Plan, Span};
-
-/// Bytes of a string header in front of its payload
-/// (`lower_string_method::char_code_at::STRING_HEADER_SIZE`).
-const STRING_HEADER_SIZE: &str = "20";
 
 /// The value of `id` at the loop's entry. Only its bits are tested, so the
 /// read does not mark a string held: `s += x` in front of the next such loop
