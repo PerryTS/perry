@@ -1,5 +1,6 @@
 use super::spread::{
-    js_object_literal_store, js_object_spread_fresh_leading, js_object_spread_keys,
+    js_object_literal_store, js_object_rest_keys, js_object_spread_fresh_leading,
+    js_object_spread_keys,
 };
 use super::*;
 
@@ -779,6 +780,48 @@ unsafe fn literal(names: &'static str, before: &[f64], source: f64, after: &[f64
         js_object_literal_store(result, key, value, (slots >> (8 * at)) as u32 & 0xff);
     }
     result
+}
+
+/// Rest objects of equal sources are one layout, which lacks the named keys
+/// and keeps the order of the others, whether a row knew them or not.
+#[test]
+fn a_rest_object_has_one_layout_per_source_and_pattern() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _suppress = crate::gc::GcSuppressScope::new();
+    unsafe {
+        let long = "a key of more than one short string";
+        let source = object(&[("a", 1.0), (long, 2.0), ("b", 3.0), ("c", 4.0)]);
+        let word = (*receiver(source)).shape_word();
+        for (names, count, left) in [
+            ("a\0b\0", 2, vec![(long, 2.0), ("c", 4.0)]),
+            ("c\0absent\0", 2, vec![("a", 1.0), (long, 2.0), ("b", 3.0)]),
+            (
+                "a key of more than one short string\0",
+                1,
+                vec![("a", 1.0), ("b", 3.0), ("c", 4.0)],
+            ),
+        ] {
+            let pattern = constant(names, 0, count);
+            let made = [(); 3].map(|()| js_object_rest_keys(source, pattern));
+            let layouts = made.map(|rest| (*receiver(rest)).shape_word());
+            assert_eq!(layouts, [layouts[0]; 3], "{names:?}");
+            assert_ne!(layouts[0], word);
+            for rest in made {
+                let keys = object_keys(receiver(rest));
+                assert_eq!(keys.count() as usize, left.len());
+                for (slot, &(name, value)) in left.iter().enumerate() {
+                    let key = keys.get(slot as u32);
+                    assert!(crate::string::js_string_key_matches_bytes(
+                        key,
+                        name.as_bytes()
+                    ));
+                    assert_eq!(get(rest, name), value);
+                }
+            }
+        }
+        assert_eq!((*receiver(source)).shape_word(), word);
+        assert_eq!(get(source, "a"), 1.0);
+    }
 }
 
 /// The keys of a literal keep the place of their first definition and the

@@ -55,6 +55,11 @@ on:
 # nightly) and in npm-publish before the first `npm publish`.
 env:
   NPM_PACKED_SIZE_BUDGET: "180000000"
+  # A slow static.crates.io must not end a release build: cargo's own defaults
+  # are 3 retries and 30 s without data. The containers get both by name below;
+  # a called workflow inherits no `env`, so release-wasi.yml repeats them.
+  CARGO_NET_RETRY: "10"
+  CARGO_HTTP_TIMEOUT: "120"
 
 permissions:
   contents: write
@@ -1189,6 +1194,8 @@ jobs:
             --user "$(id -u):$(id -g)" \
             --env HOME=/tmp/perry-home \
             --env CARGO_HOME=/tmp/cargo-home \
+            --env CARGO_NET_RETRY \
+            --env CARGO_HTTP_TIMEOUT \
             --env RUSTUP_HOME=/tmp/rustup-home \
             --env LLVM_SYS_231_PREFIX=/usr/lib/llvm-23 \
             --env CARGO_TARGET_DIR=/work/target-glibc231 \
@@ -1277,6 +1284,8 @@ jobs:
             --user "$(id -u):$(id -g)" \
             --env HOME=/tmp/perry-home \
             --env CARGO_HOME=/tmp/cargo-home \
+            --env CARGO_NET_RETRY \
+            --env CARGO_HTTP_TIMEOUT \
             --env RUSTUP_HOME=/tmp/rustup-home \
             --env CARGO_TARGET_DIR=/work/target-musl \
             --env PERRY_RELEASE_WASI \

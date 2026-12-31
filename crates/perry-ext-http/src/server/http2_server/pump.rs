@@ -424,6 +424,7 @@ pub(super) fn event_handles(event: &Http2PendingEvent) -> (Option<i64>, Option<i
         | Http2PendingEvent::ClientDrain { stream_handle }
         | Http2PendingEvent::StreamWritten { stream_handle }
         | Http2PendingEvent::StreamSent { stream_handle }
+        | Http2PendingEvent::StreamWantsTrailers { stream_handle, .. }
         | Http2PendingEvent::ClientStreamOver { stream_handle, .. }
         | Http2PendingEvent::ClientStreamCancel { stream_handle, .. }
         | Http2PendingEvent::ClientStreamClose { stream_handle } => (None, Some(*stream_handle)),
@@ -579,6 +580,10 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
             server_stream::all_written(stream_handle)
         }
         Http2PendingEvent::StreamSent { stream_handle } => server_stream::sent(stream_handle),
+        Http2PendingEvent::StreamWantsTrailers {
+            stream_handle,
+            stalled,
+        } => trailers::want(stream_handle, stalled),
         Http2PendingEvent::ClientStreamOver { stream_handle, how } => {
             client_stream::on_over(stream_handle, how)
         }

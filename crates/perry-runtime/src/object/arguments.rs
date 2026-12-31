@@ -1551,13 +1551,15 @@ pub(crate) unsafe fn arguments_object_to_array(
 /// the elements).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_like_to_array(value: f64) -> *mut ArrayHeader {
-    let jsv = JSValue::from_bits(value.to_bits());
-    if jsv.is_pointer()
+    if crate::value::addr_class::pointer_value_header(value.to_bits())
+        .is_some_and(|header| crate::gc_type_is_array!(header.obj_type))
+        && let Some(arr) = crate::array::plain_call_spread_source(value)
+    {
+        return arr as *mut ArrayHeader;
+    }
+    if JSValue::from_bits(value.to_bits()).is_pointer()
         && crate::array::js_array_is_array(value).to_bits() == crate::value::TAG_TRUE
     {
-        if let Some(arr) = crate::array::plain_call_spread_source(value) {
-            return arr as *mut ArrayHeader;
-        }
         if let Some(arr) = crate::array::dense_spread_source(value) {
             return arr as *mut ArrayHeader;
         }

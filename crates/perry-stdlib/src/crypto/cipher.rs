@@ -2,8 +2,7 @@ use super::*;
 use crate::string_decoder::{DecodingMode, StringDecoderHandle, canonical_encoding_name};
 
 /// Per-handle cipher state. `buffer` holds the input `update()` has not
-/// emitted yet: a CBC/ECB partial (or held-back) block, or the whole input
-/// of key wrap and AEAD decryption, which `final()` needs at once.
+/// emitted yet: a CBC/ECB partial (or held-back) block.
 /// The payload of a `Cipheriv` / `Decipheriv` object (#11919 P0,
 /// `perry_runtime::native_payload`): plain Rust data, no JS values.
 pub struct CipherState {
@@ -32,9 +31,15 @@ pub struct CipherState {
     /// AEAD: the authenticator, built at the first `update()`
     /// (AAD is fixed from then on) and consumed by `final()`.
     aead_mac: Option<AeadMac>,
-    /// Key wrap: an `update()` wrapped or unwrapped its input. OpenSSL wraps
-    /// each `update()` as one message, so later ones are rejected.
-    wrapped: bool,
+    /// Key wrap and CCM: an `update()` took its input, which is the whole
+    /// message, so later ones are rejected.
+    message_done: bool,
+    /// CCM: `final()` has to fail.
+    ccm_failed: bool,
+    /// CCM: the length `setAAD()` announced.
+    plaintext_len: Option<usize>,
+    /// CTR, CFB and OFB: the bytes of the message so far.
+    offset: u64,
     /// Set by the first `update()` or `final()` that asks for a string: it
     /// carries the characters a chunk leaves incomplete into the next one.
     decoder: Option<StringDecoderHandle>,
@@ -127,10 +132,9 @@ pub(super) unsafe fn create_cipher_handle(
 ) -> f64 {
     // A throw skips Rust drops, so every copied input is released first.
     let alg_bytes = name_bytes_from_ptr(alg_ptr);
-    let kind = CipherKind::parse(std::str::from_utf8(&alg_bytes).unwrap_or(""));
-    drop(alg_bytes);
+    let kind = cipher_by_name(std::str::from_utf8(&alg_bytes).unwrap_or(""));
     let Some(kind) = kind else {
-        drop(key);
+        drop((key, alg_bytes));
         perry_runtime::fs::validate::throw_error_with_code(
             "Unknown cipher",
             "ERR_CRYPTO_UNKNOWN_CIPHER",
@@ -142,39 +146,41 @@ pub(super) unsafe fn create_cipher_handle(
     } else {
         utf8_bytes_from_ptr(iv_ptr)
     };
-    // node validates the IV before the key. GCM accepts any non-empty IV,
-    // ChaCha20-Poly1305 a 96-bit nonce (RFC 8439), ECB none, key wrap 8
-    // bytes and CBC one block.
-    let iv_ok = if kind.is_gcm() {
-        !iv.is_empty()
-    } else if kind == CipherKind::ChaCha20Poly1305 {
-        iv.len() == 12
-    } else if kind.is_ecb() {
-        iv.is_empty()
-    } else if kind.is_wrap() {
-        iv.len() == 8
-    } else {
-        iv.len() == 16
-    };
-    let tag_required = kind.is_gcm() || (kind.is_aead() && auth_tag_len.is_some());
+    // node validates the IV, then the tag length, then the key.
+    let iv_ok = kind.accepts_iv_len(iv.len());
+    let tag_missing = kind.mode == Mode::Ccm && auth_tag_len.is_none();
+    let tag_required =
+        kind.is_aead() && (kind.mode != Mode::ChaCha20Poly1305 || auth_tag_len.is_some());
     let auth_tag_len = match auth_tag_len {
-        Some(len) if kind.is_aead() => len,
-        _ if kind.is_aead() => 16,
-        _ => 0,
+        _ if !kind.is_aead() => 0,
+        Some(len) => len,
+        None => 16,
     };
-    let tag_ok = match kind {
-        _ if kind.is_gcm() => matches!(auth_tag_len, 4 | 8 | 12..=16),
-        CipherKind::ChaCha20Poly1305 => matches!(auth_tag_len, 1..=16),
-        _ => true,
-    };
-    if !iv_ok || !tag_ok || key.len() != kind.key_len() {
+    let tag_ok = kind.accepts_tag_len(auth_tag_len);
+    if !iv_ok || tag_missing || !tag_ok || key.len() != kind.key_len {
         drop((key, iv));
         if !iv_ok {
+            drop(alg_bytes);
             perry_runtime::fs::validate::throw_type_error_with_code(
                 "Invalid initialization vector",
                 "ERR_CRYPTO_INVALID_IV",
             );
         }
+        if tag_missing {
+            // The caller's spelling of a name that is known, so ASCII.
+            let message = format!(
+                "authTagLength required for {}",
+                String::from_utf8_lossy(&alg_bytes)
+            );
+            let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
+            drop((message, alg_bytes));
+            perry_runtime::node_submodules::register_error_code_pub(
+                msg,
+                "ERR_CRYPTO_INVALID_AUTH_TAG",
+            );
+            perry_runtime::exception::throw_core(perry_runtime::error::CoreError::type_error(msg));
+        }
+        drop(alg_bytes);
         if !tag_ok {
             throw_auth_tag_length(auth_tag_len);
         }
@@ -198,7 +204,10 @@ pub(super) unsafe fn create_cipher_handle(
         updated: false,
         stream_out: Vec::new(),
         aead_mac: None,
-        wrapped: false,
+        message_done: false,
+        ccm_failed: false,
+        plaintext_len: None,
+        offset: 0,
         decoder: None,
     };
     let bytes = cipher_external_bytes(&state);
@@ -342,7 +351,7 @@ extern "C" fn cipher_set_auth_tag_thunk(
     tag: f64,
     enc: f64,
 ) -> f64 {
-    unsafe { dispatch_decoded(this.as_f64(), "setAuthTag", tag, enc) }
+    unsafe { dispatch_decoded(this.as_f64(), "setAuthTag", tag, enc, None) }
 }
 
 extern "C" fn cipher_set_aad_thunk(
@@ -357,20 +366,29 @@ extern "C" fn cipher_set_aad_thunk(
     let options = scope.root_nanbox_f64(options);
     unsafe {
         let encoding = scope.root_nanbox_f64(encoding_option(options.get_nanbox_f64()));
-        uint_option(options.get_nanbox_f64(), "plaintextLength");
+        let plaintext_len = uint_option(options.get_nanbox_f64(), "plaintextLength");
         let encoding = encoding.get_nanbox_f64();
         dispatch_decoded(
             this.get_nanbox_f64(),
             "setAAD",
             aad.get_nanbox_f64(),
             encoding,
+            plaintext_len,
         )
     }
 }
 
 /// Calls `method` with a string `data` replaced by the Buffer of its bytes in
-/// `encoding`. node checks both before it looks at the cipher's state.
-unsafe fn dispatch_decoded(this: f64, method: &str, data: f64, encoding: f64) -> f64 {
+/// `encoding`, and the `plaintextLength` of `setAAD`. node checks all of them
+/// before it looks at the cipher's state.
+unsafe fn dispatch_decoded(
+    this: f64,
+    method: &str,
+    data: f64,
+    encoding: f64,
+    plaintext_len: Option<usize>,
+) -> f64 {
+    let plaintext_len = plaintext_len.map_or(nanbox_undefined(), |len| len as f64);
     let name = if method == "setAAD" {
         "aadbuf"
     } else {
@@ -378,7 +396,7 @@ unsafe fn dispatch_decoded(this: f64, method: &str, data: f64, encoding: f64) ->
     };
     check_bytes_argument(data, name);
     let Some(tag) = string_encoding(data, encoding) else {
-        return dispatch_cipher(this, method, &[data]);
+        return dispatch_cipher(this, method, &[data, plaintext_len]);
     };
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(this);
@@ -386,7 +404,7 @@ unsafe fn dispatch_decoded(this: f64, method: &str, data: f64, encoding: f64) ->
     let data = nanbox_pointer_f64(
         alloc_buffer_from_slice(&encoded_argument_bytes(data, Some(tag))) as usize,
     );
-    dispatch_cipher(this.get_nanbox_f64(), method, &[data])
+    dispatch_cipher(this.get_nanbox_f64(), method, &[data, plaintext_len])
 }
 
 /// `createCipheriv`/`createDecipheriv` after node's argument checks, in its
@@ -492,8 +510,12 @@ pub(super) unsafe fn dispatch_cipher(this: f64, method: &str, args: &[f64]) -> f
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CipherFailure {
-    /// GCM / ChaCha20-Poly1305 authentication failed.
+    /// An AEAD's authentication failed.
     Auth,
+    /// The cipher takes no more input, or not this one.
+    Rejected,
+    /// A CCM message too long for its nonce.
+    MessageLength,
     /// The codec rejected the input (bad padding).
     Failed,
     /// A CBC/ECB input that is not whole blocks where no padding fills it.
@@ -509,10 +531,13 @@ impl CipherFailure {
     const WRONG_LENGTH_CODE: u32 = 4;
     const FINAL_AFTER_FINAL_CODE: u32 = 5;
     const UNSUPPORTED_CODE: u32 = 6;
+    const MESSAGE_LENGTH_CODE: u32 = 7;
 
     fn code(self) -> u32 {
         match self {
             CipherFailure::Auth => Self::AUTH_CODE,
+            CipherFailure::Rejected => Self::UPDATE_REJECTED_CODE,
+            CipherFailure::MessageLength => Self::MESSAGE_LENGTH_CODE,
             CipherFailure::Failed => Self::FAILED_CODE,
             CipherFailure::WrongLength => Self::WRONG_LENGTH_CODE,
             CipherFailure::Unsupported => Self::UNSUPPORTED_CODE,
@@ -520,56 +545,122 @@ impl CipherFailure {
     }
 }
 
-/// The output of `update(bytes)`, as OpenSSL emits it: an AEAD emits every
-/// byte, and `final()` only makes or checks the tag. CBC/ECB emit every whole
-/// block (decryption with padding holds the last one back for `final()` to
-/// unpad). Key wrap treats its input as one message.
-fn update_output(state: &mut CipherState, bytes: &[u8]) -> Option<Vec<u8>> {
-    if state.kind.is_aead() {
-        if state.aead_mac.is_none() {
-            state.aead_mac = Some(AeadMac::new(state.kind, &state.key, &state.iv, &state.aad)?);
+/// The output of `update(bytes)`, as OpenSSL emits it: GCM, ChaCha20-Poly1305
+/// and the stream modes emit every byte, and `final()` of an AEAD only makes or
+/// checks the tag. CBC/ECB emit every whole block (decryption with padding holds
+/// the last one back for `final()` to unpad). Key wrap and CCM treat their input
+/// as one message.
+fn update_output(state: &mut CipherState, bytes: &[u8]) -> Result<Vec<u8>, CipherFailure> {
+    use CipherFailure::Rejected;
+    let kind = state.kind;
+    match kind.mode {
+        Mode::Ccm => ccm_update(state, bytes),
+        Mode::Gcm | Mode::ChaCha20Poly1305 => aead_update(state, bytes).ok_or(Rejected),
+        Mode::Wrap => {
+            if state.message_done {
+                return Err(Rejected);
+            }
+            let output = if bytes.is_empty() {
+                Vec::new()
+            } else {
+                key_wrap(kind, state.encrypt, &state.key, &state.iv, bytes).ok_or(Rejected)?
+            };
+            state.message_done = true;
+            Ok(output)
         }
-        let mac = state.aead_mac.as_mut()?;
-        let mut output = bytes.to_vec();
-        let at = mac.ct_len;
-        // The authenticator reads the ciphertext, on either side.
-        if !state.encrypt {
-            mac.absorb(bytes);
+        Mode::Ctr | Mode::Cfb | Mode::Cfb1 | Mode::Cfb8 | Mode::Ofb => {
+            let mut output = bytes.to_vec();
+            let (key, iv, at) = (&state.key, &mut state.iv, state.offset);
+            let done = if kind.mode == Mode::Ctr {
+                ctr_crypt(key, iv, at, &mut output)
+            } else {
+                feedback_crypt(kind, key, iv, at, state.encrypt, &mut output)
+            };
+            done.ok_or(Rejected)?;
+            state.offset += bytes.len() as u64;
+            Ok(output)
         }
-        aead_keystream(state.kind, &state.key, &state.iv, at, &mut output)?;
-        if state.encrypt {
-            mac.absorb(&output);
+        Mode::Cbc | Mode::Ecb => {
+            state.buffer.extend_from_slice(bytes);
+            let len = state.buffer.len();
+            let block = kind.block_len();
+            let ready = if !state.encrypt && state.auto_padding {
+                len.saturating_sub(1) / block * block
+            } else {
+                len / block * block
+            };
+            let mut output: Vec<u8> = state.buffer.drain(..ready).collect();
+            block_crypt(kind, &state.key, &mut state.iv, state.encrypt, &mut output)
+                .ok_or(Rejected)?;
+            Ok(output)
         }
-        return Some(output);
     }
-    if state.kind.is_wrap() {
-        if state.wrapped {
-            return None;
-        }
-        let output = if bytes.is_empty() {
-            Vec::new()
-        } else {
-            key_wrap(state.kind, state.encrypt, &state.key, &state.iv, bytes)?
-        };
-        state.wrapped = true;
-        return Some(output);
+}
+
+/// GCM and ChaCha20-Poly1305.
+fn aead_update(state: &mut CipherState, bytes: &[u8]) -> Option<Vec<u8>> {
+    if state.aead_mac.is_none() {
+        state.aead_mac = Some(AeadMac::new(state.kind, &state.key, &state.iv, &state.aad)?);
     }
-    state.buffer.extend_from_slice(bytes);
-    let len = state.buffer.len();
-    let ready = if !state.encrypt && state.auto_padding {
-        len.saturating_sub(1) / 16 * 16
-    } else {
-        len / 16 * 16
-    };
-    let mut output: Vec<u8> = state.buffer.drain(..ready).collect();
-    block_crypt(
+    let mac = state.aead_mac.as_mut()?;
+    let mut output = bytes.to_vec();
+    let at = mac.ct_len;
+    // The authenticator reads the ciphertext, on either side.
+    if !state.encrypt {
+        mac.absorb(bytes);
+    }
+    aead_keystream(state.kind, &state.key, &state.iv, at, &mut output)?;
+    if state.encrypt {
+        mac.absorb(&output);
+    }
+    Some(output)
+}
+
+/// A CCM message comes in one `update()`. Its failure to authenticate shows in
+/// `final()`, as in node; the text is withheld at once.
+fn ccm_update(state: &mut CipherState, bytes: &[u8]) -> Result<Vec<u8>, CipherFailure> {
+    if bytes.len() > ccm_max_message(state.iv.len()) {
+        return Err(CipherFailure::MessageLength);
+    }
+    if state.encrypt && state.message_done && !state.ccm_failed && bytes.is_empty() {
+        // The tag stays that of the message. OpenSSL computes another one here,
+        // which does not open it.
+        return Ok(Vec::new());
+    }
+    let length_ok = state.plaintext_len.is_none_or(|len| len == bytes.len());
+    if state.message_done || (state.encrypt && !length_ok) {
+        // node still verifies a decrypted message after a second update().
+        state.ccm_failed |= state.encrypt;
+        state.message_done = true;
+        return Err(CipherFailure::Rejected);
+    }
+    state.message_done = true;
+    let mut output = bytes.to_vec();
+    let tag = ccm_crypt(
         state.kind,
         &state.key,
-        &mut state.iv,
+        &state.iv,
+        &state.aad,
+        state.auth_tag_len,
         state.encrypt,
         &mut output,
-    )?;
-    Some(output)
+    )
+    .ok_or(CipherFailure::Rejected)?;
+    if state.encrypt {
+        state.auth_tag = Some(tag[..state.auth_tag_len].to_vec());
+        return Ok(output);
+    }
+    let verified = length_ok
+        && state
+            .auth_tag
+            .as_ref()
+            .is_some_and(|given| given.len() == state.auth_tag_len && tag_prefix_eq(given, &tag));
+    if !verified {
+        state.ccm_failed = true;
+        output.fill(0);
+        output.clear();
+    }
+    Ok(output)
 }
 
 // ─── the stream side (node's LazyTransform `_transform` / `_flush`) ────────
@@ -618,7 +709,7 @@ unsafe extern "C" fn cipher_stream_step(
                 } else {
                     std::slice::from_raw_parts(op.input, op.len)
                 };
-                update_output(state, input).ok_or(CipherFailure::UPDATE_REJECTED_CODE)
+                update_output(state, input).map_err(CipherFailure::code)
             }
         }
         StreamOp::FINAL => {
@@ -656,7 +747,7 @@ unsafe extern "C" fn cipher_stream_error(_owner: f64, code: u32) -> f64 {
     cipher_failure_error(code).value()
 }
 
-/// node's error for a failed step, streamed or a direct `final()`: a GCM
+/// node's error for a failed step, streamed or direct: an AEAD's
 /// authentication failure and an `update()` after `final()` are plain Errors
 /// (no `code`), a rejected padding or length is an OpenSSL provider error.
 unsafe fn cipher_failure_error(code: u32) -> perry_runtime::error::CoreError {
@@ -666,6 +757,15 @@ unsafe fn cipher_failure_error(code: u32) -> perry_runtime::error::CoreError {
         CipherFailure::UNSUPPORTED_CODE => ("Unsupported state", None),
         CipherFailure::FINAL_AFTER_FINAL_CODE => {
             ("Invalid state", Some("ERR_CRYPTO_INVALID_STATE"))
+        }
+        CipherFailure::MESSAGE_LENGTH_CODE => {
+            let message = "Invalid message length";
+            let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
+            perry_runtime::node_submodules::register_error_code_pub(
+                msg,
+                "ERR_CRYPTO_INVALID_MESSAGELEN",
+            );
+            return perry_runtime::error::CoreError::range_error(msg);
         }
         CipherFailure::WRONG_LENGTH_CODE => return openssl_cipher_error(WRONG_FINAL_BLOCK_LENGTH),
         _ => return openssl_cipher_error(BAD_DECRYPT),
@@ -697,280 +797,35 @@ unsafe extern "C" fn cipher_stream_release(owner: f64) {
 /// so the stream step and the `final()` method share it.
 fn final_output(state: &mut CipherState) -> Result<Vec<u8>, CipherFailure> {
     state.finished = true;
-    let plaintext_or_ct = std::mem::take(&mut state.buffer);
-    let block_mode = !state.kind.is_aead() && !state.kind.is_wrap();
-    // Padded decryption also needs one whole block to strip the padding from.
-    let len = plaintext_or_ct.len();
-    let unpadded = !state.encrypt && state.auto_padding && len == 0;
-    if block_mode && (((!state.encrypt || !state.auto_padding) && len % 16 != 0) || unpadded) {
-        return Err(CipherFailure::WrongLength);
-    }
-    let output: Vec<u8> = match (state.kind, state.encrypt) {
-        (CipherKind::Aes256Cbc, true) => {
-            let block_size = 16;
-            let padded_len = if state.auto_padding {
-                (plaintext_or_ct.len() / block_size + 1) * block_size
-            } else {
-                plaintext_or_ct.len()
-            };
-            let mut buf = vec![0u8; padded_len];
-            buf[..plaintext_or_ct.len()].copy_from_slice(&plaintext_or_ct);
-            let cipher = match Aes256CbcEnc::new_from_slices(&state.key, &state.iv) {
-                Ok(c) => c,
-                Err(_) => return Err(CipherFailure::Failed),
-            };
-            if state.auto_padding {
-                match cipher.encrypt_padded::<Pkcs7>(&mut buf, plaintext_or_ct.len()) {
-                    Ok(ct) => ct.to_vec(),
-                    Err(_) => return Err(CipherFailure::Failed),
-                }
-            } else {
-                match cipher.encrypt_padded::<NoPadding>(&mut buf, plaintext_or_ct.len()) {
-                    Ok(ct) => ct.to_vec(),
-                    Err(_) => return Err(CipherFailure::Failed),
-                }
-            }
-        }
-        (CipherKind::Aes128Cbc, true) => {
-            let block_size = 16;
-            let padded_len = if state.auto_padding {
-                (plaintext_or_ct.len() / block_size + 1) * block_size
-            } else {
-                plaintext_or_ct.len()
-            };
-            let mut buf = vec![0u8; padded_len];
-            buf[..plaintext_or_ct.len()].copy_from_slice(&plaintext_or_ct);
-            let cipher = match Aes128CbcEnc::new_from_slices(&state.key, &state.iv) {
-                Ok(c) => c,
-                Err(_) => return Err(CipherFailure::Failed),
-            };
-            if state.auto_padding {
-                match cipher.encrypt_padded::<Pkcs7>(&mut buf, plaintext_or_ct.len()) {
-                    Ok(ct) => ct.to_vec(),
-                    Err(_) => return Err(CipherFailure::Failed),
-                }
-            } else {
-                match cipher.encrypt_padded::<NoPadding>(&mut buf, plaintext_or_ct.len()) {
-                    Ok(ct) => ct.to_vec(),
-                    Err(_) => return Err(CipherFailure::Failed),
-                }
-            }
-        }
-        (CipherKind::Aes192Cbc, true) => {
-            let block_size = 16;
-            let padded_len = if state.auto_padding {
-                (plaintext_or_ct.len() / block_size + 1) * block_size
-            } else {
-                plaintext_or_ct.len()
-            };
-            let mut buf = vec![0u8; padded_len];
-            buf[..plaintext_or_ct.len()].copy_from_slice(&plaintext_or_ct);
-            let cipher = match Aes192CbcEnc::new_from_slices(&state.key, &state.iv) {
-                Ok(c) => c,
-                Err(_) => return Err(CipherFailure::Failed),
-            };
-            if state.auto_padding {
-                match cipher.encrypt_padded::<Pkcs7>(&mut buf, plaintext_or_ct.len()) {
-                    Ok(ct) => ct.to_vec(),
-                    Err(_) => return Err(CipherFailure::Failed),
-                }
-            } else {
-                match cipher.encrypt_padded::<NoPadding>(&mut buf, plaintext_or_ct.len()) {
-                    Ok(ct) => ct.to_vec(),
-                    Err(_) => return Err(CipherFailure::Failed),
-                }
-            }
-        }
-        (CipherKind::Aes256Ecb, true) => {
-            let block_size = 16;
-            let padded_len = if state.auto_padding {
-                (plaintext_or_ct.len() / block_size + 1) * block_size
-            } else {
-                plaintext_or_ct.len()
-            };
-            let mut buf = vec![0u8; padded_len];
-            buf[..plaintext_or_ct.len()].copy_from_slice(&plaintext_or_ct);
-            let cipher =
-                Aes256EcbEnc::new_from_slice(&state.key).unwrap_or_else(|_| unreachable!());
-            if state.auto_padding {
-                match cipher.encrypt_padded::<EcbPkcs7>(&mut buf, plaintext_or_ct.len()) {
-                    Ok(ct) => ct.to_vec(),
-                    Err(_) => return Err(CipherFailure::Failed),
-                }
-            } else {
-                match cipher.encrypt_padded::<EcbNoPadding>(&mut buf, plaintext_or_ct.len()) {
-                    Ok(ct) => ct.to_vec(),
-                    Err(_) => return Err(CipherFailure::Failed),
-                }
-            }
-        }
-        (CipherKind::Aes192Ecb, true) => {
-            let block_size = 16;
-            let padded_len = if state.auto_padding {
-                (plaintext_or_ct.len() / block_size + 1) * block_size
-            } else {
-                plaintext_or_ct.len()
-            };
-            let mut buf = vec![0u8; padded_len];
-            buf[..plaintext_or_ct.len()].copy_from_slice(&plaintext_or_ct);
-            let cipher =
-                Aes192EcbEnc::new_from_slice(&state.key).unwrap_or_else(|_| unreachable!());
-            if state.auto_padding {
-                match cipher.encrypt_padded::<EcbPkcs7>(&mut buf, plaintext_or_ct.len()) {
-                    Ok(ct) => ct.to_vec(),
-                    Err(_) => return Err(CipherFailure::Failed),
-                }
-            } else {
-                match cipher.encrypt_padded::<EcbNoPadding>(&mut buf, plaintext_or_ct.len()) {
-                    Ok(ct) => ct.to_vec(),
-                    Err(_) => return Err(CipherFailure::Failed),
-                }
-            }
-        }
-        (CipherKind::Aes128Ecb, true) => {
-            let block_size = 16;
-            let padded_len = if state.auto_padding {
-                (plaintext_or_ct.len() / block_size + 1) * block_size
-            } else {
-                plaintext_or_ct.len()
-            };
-            let mut buf = vec![0u8; padded_len];
-            buf[..plaintext_or_ct.len()].copy_from_slice(&plaintext_or_ct);
-            let cipher =
-                Aes128EcbEnc::new_from_slice(&state.key).unwrap_or_else(|_| unreachable!());
-            if state.auto_padding {
-                match cipher.encrypt_padded::<EcbPkcs7>(&mut buf, plaintext_or_ct.len()) {
-                    Ok(ct) => ct.to_vec(),
-                    Err(_) => return Err(CipherFailure::Failed),
-                }
-            } else {
-                match cipher.encrypt_padded::<EcbNoPadding>(&mut buf, plaintext_or_ct.len()) {
-                    Ok(ct) => ct.to_vec(),
-                    Err(_) => return Err(CipherFailure::Failed),
-                }
-            }
-        }
-        (CipherKind::Aes256Cbc, false) => {
-            let mut buf = plaintext_or_ct.clone();
-            let cipher = match Aes256CbcDec::new_from_slices(&state.key, &state.iv) {
-                Ok(c) => c,
-                Err(_) => return Err(CipherFailure::Failed),
-            };
-            if state.auto_padding {
-                match cipher.decrypt_padded::<Pkcs7>(&mut buf) {
-                    Ok(pt) => pt.to_vec(),
-                    Err(_) => return Err(CipherFailure::Failed),
-                }
-            } else {
-                match cipher.decrypt_padded::<NoPadding>(&mut buf) {
-                    Ok(pt) => pt.to_vec(),
-                    Err(_) => return Err(CipherFailure::Failed),
-                }
-            }
-        }
-        (CipherKind::Aes128Cbc, false) => {
-            let mut buf = plaintext_or_ct.clone();
-            let cipher = match Aes128CbcDec::new_from_slices(&state.key, &state.iv) {
-                Ok(c) => c,
-                Err(_) => return Err(CipherFailure::Failed),
-            };
-            if state.auto_padding {
-                match cipher.decrypt_padded::<Pkcs7>(&mut buf) {
-                    Ok(pt) => pt.to_vec(),
-                    Err(_) => return Err(CipherFailure::Failed),
-                }
-            } else {
-                match cipher.decrypt_padded::<NoPadding>(&mut buf) {
-                    Ok(pt) => pt.to_vec(),
-                    Err(_) => return Err(CipherFailure::Failed),
-                }
-            }
-        }
-        (CipherKind::Aes192Cbc, false) => {
-            let mut buf = plaintext_or_ct.clone();
-            let cipher = match Aes192CbcDec::new_from_slices(&state.key, &state.iv) {
-                Ok(c) => c,
-                Err(_) => return Err(CipherFailure::Failed),
-            };
-            if state.auto_padding {
-                match cipher.decrypt_padded::<Pkcs7>(&mut buf) {
-                    Ok(pt) => pt.to_vec(),
-                    Err(_) => return Err(CipherFailure::Failed),
-                }
-            } else {
-                match cipher.decrypt_padded::<NoPadding>(&mut buf) {
-                    Ok(pt) => pt.to_vec(),
-                    Err(_) => return Err(CipherFailure::Failed),
-                }
-            }
-        }
-        (CipherKind::Aes256Ecb, false) => {
-            let mut buf = plaintext_or_ct.clone();
-            let cipher =
-                Aes256EcbDec::new_from_slice(&state.key).unwrap_or_else(|_| unreachable!());
-            if state.auto_padding {
-                match cipher.decrypt_padded::<EcbPkcs7>(&mut buf) {
-                    Ok(pt) => pt.to_vec(),
-                    Err(_) => return Err(CipherFailure::Failed),
-                }
-            } else {
-                match cipher.decrypt_padded::<EcbNoPadding>(&mut buf) {
-                    Ok(pt) => pt.to_vec(),
-                    Err(_) => return Err(CipherFailure::Failed),
-                }
-            }
-        }
-        (CipherKind::Aes192Ecb, false) => {
-            let mut buf = plaintext_or_ct.clone();
-            let cipher =
-                Aes192EcbDec::new_from_slice(&state.key).unwrap_or_else(|_| unreachable!());
-            if state.auto_padding {
-                match cipher.decrypt_padded::<EcbPkcs7>(&mut buf) {
-                    Ok(pt) => pt.to_vec(),
-                    Err(_) => return Err(CipherFailure::Failed),
-                }
-            } else {
-                match cipher.decrypt_padded::<EcbNoPadding>(&mut buf) {
-                    Ok(pt) => pt.to_vec(),
-                    Err(_) => return Err(CipherFailure::Failed),
-                }
-            }
-        }
-        (CipherKind::Aes128Ecb, false) => {
-            let mut buf = plaintext_or_ct.clone();
-            let cipher =
-                Aes128EcbDec::new_from_slice(&state.key).unwrap_or_else(|_| unreachable!());
-            if state.auto_padding {
-                match cipher.decrypt_padded::<EcbPkcs7>(&mut buf) {
-                    Ok(pt) => pt.to_vec(),
-                    Err(_) => return Err(CipherFailure::Failed),
-                }
-            } else {
-                match cipher.decrypt_padded::<EcbNoPadding>(&mut buf) {
-                    Ok(pt) => pt.to_vec(),
-                    Err(_) => return Err(CipherFailure::Failed),
-                }
-            }
-        }
+    let kind = state.kind;
+    match kind.mode {
+        Mode::Cbc | Mode::Ecb => final_block(state),
+        Mode::Ctr | Mode::Cfb | Mode::Cfb1 | Mode::Cfb8 | Mode::Ofb => Ok(Vec::new()),
         // Key wrap ran at `update()`; final only fails when none succeeded.
-        (kind, _) if kind.is_wrap() => {
-            if !state.wrapped {
-                return Err(CipherFailure::Unsupported);
+        Mode::Wrap if state.message_done => Ok(Vec::new()),
+        Mode::Wrap => Err(CipherFailure::Unsupported),
+        Mode::Ccm => {
+            // An encryption without update() is one of the empty message; node
+            // wants an update() for every decryption.
+            if !state.message_done {
+                state.ccm_failed = !state.encrypt || ccm_update(state, &[]).is_err();
             }
-            Vec::new()
+            if state.ccm_failed {
+                state.auth_tag = None;
+                return Err(CipherFailure::Auth);
+            }
+            Ok(Vec::new())
         }
-        // AEAD: update emitted every byte, so final only finishes the running
+        // `update()` emitted every byte, so final only finishes the running
         // authenticator, into the tag for getAuthTag() or against the given one.
-        (kind, encrypt) if kind.is_aead() => {
+        Mode::Gcm | Mode::ChaCha20Poly1305 => {
             let mac = match state.aead_mac.take() {
                 Some(mac) => mac,
-                None => match AeadMac::new(kind, &state.key, &state.iv, &state.aad) {
-                    Some(mac) => mac,
-                    None => return Err(CipherFailure::Failed),
-                },
+                None => AeadMac::new(kind, &state.key, &state.iv, &state.aad)
+                    .ok_or(CipherFailure::Failed)?,
             };
             let tag = mac.finish();
-            if encrypt {
+            if state.encrypt {
                 state.auth_tag = Some(tag[..state.auth_tag_len].to_vec());
             } else if let Some(given) = &state.auth_tag {
                 if given.len() != state.auth_tag_len || !tag_prefix_eq(given, &tag) {
@@ -979,11 +834,36 @@ fn final_output(state: &mut CipherState) -> Result<Vec<u8>, CipherFailure> {
             } else if state.tag_required {
                 return Err(CipherFailure::Auth);
             }
-            Vec::new()
+            Ok(Vec::new())
         }
-        _ => return Err(CipherFailure::Failed),
-    };
-    Ok(output)
+    }
+}
+
+/// The last block of CBC/ECB, with its padding added or taken off.
+fn final_block(state: &mut CipherState) -> Result<Vec<u8>, CipherFailure> {
+    let mut data = std::mem::take(&mut state.buffer);
+    let block = state.kind.block_len();
+    let partial = data.len() % block;
+    if state.encrypt && state.auto_padding {
+        let pad = block - partial;
+        data.resize(data.len() + pad, pad as u8);
+    } else if partial != 0 || (state.auto_padding && data.is_empty()) {
+        // Padded decryption also needs one whole block to take the padding from.
+        return Err(CipherFailure::WrongLength);
+    }
+    block_crypt(
+        state.kind,
+        &state.key,
+        &mut state.iv,
+        state.encrypt,
+        &mut data,
+    )
+    .ok_or(CipherFailure::Failed)?;
+    if !state.encrypt && state.auto_padding {
+        let len = unpadded_len(&data, block).ok_or(CipherFailure::Failed)?;
+        data.truncate(len);
+    }
+    Ok(data)
 }
 
 fn decoding_mode(tag: EncodingTag) -> DecodingMode {
@@ -1129,7 +1009,7 @@ unsafe fn cipher_step(
             {
                 invalid_state_for = Some("setAuthTag")
             }
-            "getAuthTag" if !g.finished || !g.encrypt || !g.kind.is_aead() => {
+            "getAuthTag" if !g.finished || !g.encrypt || g.auth_tag.is_none() => {
                 invalid_state_for = Some("getAuthTag")
             }
             "setAAD" if g.updated || g.finished || !g.kind.is_aead() => {
@@ -1165,9 +1045,10 @@ unsafe fn cipher_step(
             state.updated = true;
             let output = update_output(state, &bytes);
             drop(bytes);
-            let Some(output) = output else {
-                throw_plain_error(UPDATE_REJECTED_MESSAGE)
-            };
+            let output = output.unwrap_or_else(|failure| {
+                restate_external_bytes(state, this_root);
+                perry_runtime::exception::throw_core(cipher_failure_error(failure.code()))
+            });
             output_value(state_ptr, this_root, output, &encoding, false)
         }
         // `final(outputEncoding)`. For AEAD encryption `final_output` also
@@ -1216,21 +1097,36 @@ unsafe fn cipher_step(
             this_root.get_nanbox_f64()
         }
         // `.setAAD(buf)` — bind additional authenticated data. Each call adds
-        // to the data of the calls before it.
+        // to the data of the calls before it; in CCM it replaces them, as in
+        // OpenSSL, and needs the length of the message.
         "setAAD" => {
             // After-update / after-final rejection handled in the pre-lock
             // guard above.
             let aad = args.first().copied().unwrap_or_else(nanbox_undefined);
             check_bytes_argument(aad, "aadbuf");
+            if state.kind.mode == Mode::Ccm {
+                let Some(&length) = args.get(1) else {
+                    perry_runtime::fs::validate::throw_type_error_with_code(
+                        "options.plaintextLength required for CCM mode with AAD",
+                        "ERR_MISSING_ARGS",
+                    )
+                };
+                if length as usize > ccm_max_message(state.iv.len()) {
+                    perry_runtime::exception::throw_core(cipher_failure_error(
+                        CipherFailure::MESSAGE_LENGTH_CODE,
+                    ));
+                }
+                state.plaintext_len = Some(length as usize);
+                state.aad.clear();
+            }
             state.aad.extend_from_slice(&argument_bytes(aad));
             this_root.get_nanbox_f64()
         }
-        // `.setAutoPadding([autoPadding])` — Node defaults to PKCS#7
-        // padding for CBC/ECB and allows callers to disable it for exact
-        // block-size inputs. Return `this` for chaining.
+        // `.setAutoPadding([autoPadding])` — PKCS#7 padding for CBC/ECB is on
+        // until this call; without an argument it goes off, as in Node.
         "setAutoPadding" => {
             // After-final rejection handled in the pre-lock guard above.
-            state.auto_padding = args.first().copied().map(js_truthy).unwrap_or(true);
+            state.auto_padding = args.first().copied().is_some_and(js_truthy);
             this_root.get_nanbox_f64()
         }
         _ => nanbox_undefined(),
@@ -1249,88 +1145,6 @@ mod zeroize_tests {
 }
 
 #[cfg(test)]
-mod ecb_tests {
-    use super::*;
-
-    #[test]
-    fn aes_128_ecb_matches_the_fips_197_block_vector() {
-        let key = perry_codec::hex::decode("000102030405060708090a0b0c0d0e0f").unwrap();
-        let mut block = perry_codec::hex::decode("00112233445566778899aabbccddeeff").unwrap();
-        let expected = perry_codec::hex::decode("69c4e0d86a7b0430d8cdb78070b4c55a").unwrap();
-
-        let encrypted = Aes128EcbEnc::new_from_slice(&key)
-            .unwrap()
-            .encrypt_padded::<EcbNoPadding>(&mut block, 16)
-            .unwrap()
-            .to_vec();
-        assert_eq!(encrypted, expected);
-
-        let mut encrypted = encrypted;
-        let decrypted = Aes128EcbDec::new_from_slice(&key)
-            .unwrap()
-            .decrypt_padded::<EcbNoPadding>(&mut encrypted)
-            .unwrap();
-        assert_eq!(
-            decrypted,
-            perry_codec::hex::decode("00112233445566778899aabbccddeeff").unwrap()
-        );
-    }
-
-    #[test]
-    fn aes_ecb_pkcs7_round_trips_all_supported_key_widths() {
-        let plaintext = b"Perry ECB 0.2";
-
-        let mut aes128 = vec![0; 16];
-        aes128[..plaintext.len()].copy_from_slice(plaintext);
-        let encrypted = Aes128EcbEnc::new_from_slice(&[0x11; 16])
-            .unwrap()
-            .encrypt_padded::<EcbPkcs7>(&mut aes128, plaintext.len())
-            .unwrap()
-            .to_vec();
-        let mut encrypted128 = encrypted;
-        assert_eq!(
-            Aes128EcbDec::new_from_slice(&[0x11; 16])
-                .unwrap()
-                .decrypt_padded::<EcbPkcs7>(&mut encrypted128)
-                .unwrap(),
-            plaintext
-        );
-
-        let mut aes192 = vec![0; 16];
-        aes192[..plaintext.len()].copy_from_slice(plaintext);
-        let encrypted = Aes192EcbEnc::new_from_slice(&[0x22; 24])
-            .unwrap()
-            .encrypt_padded::<EcbPkcs7>(&mut aes192, plaintext.len())
-            .unwrap()
-            .to_vec();
-        let mut encrypted192 = encrypted;
-        assert_eq!(
-            Aes192EcbDec::new_from_slice(&[0x22; 24])
-                .unwrap()
-                .decrypt_padded::<EcbPkcs7>(&mut encrypted192)
-                .unwrap(),
-            plaintext
-        );
-
-        let mut aes256 = vec![0; 16];
-        aes256[..plaintext.len()].copy_from_slice(plaintext);
-        let encrypted = Aes256EcbEnc::new_from_slice(&[0x33; 32])
-            .unwrap()
-            .encrypt_padded::<EcbPkcs7>(&mut aes256, plaintext.len())
-            .unwrap()
-            .to_vec();
-        let mut encrypted256 = encrypted;
-        assert_eq!(
-            Aes256EcbDec::new_from_slice(&[0x33; 32])
-                .unwrap()
-                .decrypt_padded::<EcbPkcs7>(&mut encrypted256)
-                .unwrap(),
-            plaintext
-        );
-    }
-}
-
-#[cfg(test)]
 #[path = "cipher_error_tests.rs"]
 mod cipher_error_tests;
 
@@ -1339,9 +1153,13 @@ mod stream_step_tests {
     use super::*;
     use perry_runtime::native_payload::{StepIn, StepOut, StepStatus, StreamOp};
 
+    fn named(name: &str) -> CipherKind {
+        cipher_by_name(name).unwrap()
+    }
+
     fn gcm_state(encrypt: bool) -> CipherState {
         CipherState {
-            kind: CipherKind::Aes256Gcm,
+            kind: named("aes-256-gcm"),
             encrypt,
             key: Zeroizing::new(vec![0; 32]),
             iv: vec![0; 12],
@@ -1355,7 +1173,10 @@ mod stream_step_tests {
             updated: false,
             stream_out: Vec::new(),
             aead_mac: None,
-            wrapped: false,
+            message_done: false,
+            ccm_failed: false,
+            plaintext_len: None,
+            offset: 0,
             decoder: None,
         }
     }
@@ -1458,7 +1279,7 @@ mod stream_step_tests {
     #[test]
     fn cbc_decrypt_of_a_partial_block_is_a_length_error_not_bad_decrypt() {
         let cbc = |encrypt| CipherState {
-            kind: CipherKind::Aes128Cbc,
+            kind: named("aes-128-cbc"),
             key: vec![0; 16].into(),
             iv: vec![0; 16],
             tag_required: false,
@@ -1481,6 +1302,24 @@ mod stream_step_tests {
         );
     }
 
+    #[test]
+    fn an_empty_update_after_a_ccm_message_keeps_a_tag_that_opens_it() {
+        let ccm = |encrypt| CipherState {
+            kind: named("aes-128-ccm"),
+            key: vec![1; 16].into(),
+            ..gcm_state(encrypt)
+        };
+        let mut enc = ccm(true);
+        let text = update_output(&mut enc, b"hello").unwrap();
+        assert!(update_output(&mut enc, &[]).unwrap().is_empty());
+        final_output(&mut enc).unwrap();
+
+        let mut dec = ccm(false);
+        dec.auth_tag = enc.auth_tag;
+        assert_eq!(update_output(&mut dec, &text).unwrap(), b"hello");
+        assert!(final_output(&mut dec).is_ok());
+    }
+
     fn chunked(state: &mut CipherState, input: &[u8], sizes: &[usize]) -> (Vec<Vec<u8>>, Vec<u8>) {
         let mut writes = Vec::new();
         let mut rest = input;
@@ -1500,10 +1339,10 @@ mod stream_step_tests {
     fn aead_encryption_is_incremental_and_matches_the_one_shot_tag() {
         let plain: Vec<u8> = (0..1000u32).map(|i| i as u8).collect();
         for (kind, key_len, iv) in [
-            (CipherKind::Aes128Gcm, 16, vec![7; 12]),
-            (CipherKind::Aes256Gcm, 32, vec![7; 12]),
-            (CipherKind::Aes192Gcm, 24, vec![7; 20]),
-            (CipherKind::ChaCha20Poly1305, 32, vec![7; 12]),
+            (named("aes-128-gcm"), 16, vec![7; 12]),
+            (named("aes-256-gcm"), 32, vec![7; 12]),
+            (named("aes-192-gcm"), 24, vec![7; 20]),
+            (named("chacha20-poly1305"), 32, vec![7; 12]),
         ] {
             let key = vec![3; key_len];
             let aad = b"header".to_vec();
@@ -1530,23 +1369,11 @@ mod stream_step_tests {
     #[test]
     fn cbc_and_ecb_emit_whole_blocks_per_update() {
         let plain: Vec<u8> = (0..100u32).map(|i| i as u8).collect();
-        for kind in [CipherKind::Aes128Cbc, CipherKind::Aes256Ecb] {
+        for kind in [named("aes-128-cbc"), named("aes-256-ecb")] {
             let block_state = |encrypt| CipherState {
                 kind,
-                key: vec![
-                    5;
-                    if kind == CipherKind::Aes128Cbc {
-                        16
-                    } else {
-                        32
-                    }
-                ]
-                .into(),
-                iv: if kind.is_ecb() {
-                    Vec::new()
-                } else {
-                    vec![9; 16]
-                },
+                key: vec![5; kind.key_len].into(),
+                iv: vec![9; kind.iv_len],
                 tag_required: false,
                 ..gcm_state(encrypt)
             };

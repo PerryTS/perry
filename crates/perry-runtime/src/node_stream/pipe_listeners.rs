@@ -174,6 +174,115 @@ pub(super) extern "C" fn pipe_finish_callback(
     f64::from_bits(TAG_UNDEFINED)
 }
 
+/// The captures of [`pipe_drain_callback`].
+const DRAIN_SRC: u32 = 0;
+const DRAIN_DEST: u32 = 1;
+const DRAIN_IS_DUE: u32 = 2;
+
+/// The first 'drain' listener of `src`'s pipes that `is` accepts.
+fn find_drain_listener(src: f64, is: impl Fn(*const ClosureHeader) -> bool) -> Option<f64> {
+    let listeners = get_hidden_value(src, Slot::PipeDrainListeners)?;
+    let listeners = raw_ptr_from_value(listeners) as *const crate::array::ArrayHeader;
+    (0..crate::array::js_array_length(listeners))
+        .map(|i| crate::array::js_array_get_f64(listeners, i))
+        .find(|listener| is(raw_ptr_from_value(*listener) as *const ClosureHeader))
+}
+
+fn drain_listener_for(src: f64, dest: f64) -> Option<f64> {
+    find_drain_listener(src, |listener| {
+        js_closure_get_capture_f64(listener, DRAIN_DEST).to_bits() == dest.to_bits()
+    })
+}
+
+/// node's `pause()` of a pipe: `dest` took a chunk and is full now, so `src`
+/// waits until every full destination has drained. A `dest` that was unpiped
+/// during the write is not waited for.
+pub(super) fn pause_until_drained(
+    src: &crate::gc::RuntimeHandle<'_>,
+    dest: &crate::gc::RuntimeHandle<'_>,
+) {
+    // A destroyed source cannot pause, and never resumes.
+    if stream_destroyed(src.get_nanbox_f64())
+        || !pipe_destination_contains(src.get_nanbox_f64(), dest.get_nanbox_f64())
+    {
+        return;
+    }
+    let due = f64::from_bits(TAG_TRUE);
+    if let Some(listener) = drain_listener_for(src.get_nanbox_f64(), dest.get_nanbox_f64()) {
+        let listener = raw_ptr_from_value(listener) as *mut ClosureHeader;
+        js_closure_set_capture_f64(listener, DRAIN_IS_DUE, due);
+    } else {
+        let listener =
+            js_closure_alloc(crate::fn_info!(pipe_drain_callback, 0; with_declared(0)), 3);
+        js_closure_set_capture_f64(listener, DRAIN_SRC, src.get_nanbox_f64());
+        js_closure_set_capture_f64(listener, DRAIN_DEST, dest.get_nanbox_f64());
+        js_closure_set_capture_f64(listener, DRAIN_IS_DUE, due);
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let listener = scope.root_nanbox_f64(pipe_listener_value(listener));
+        let listeners = ensure_hidden_array(src.get_nanbox_f64(), Slot::PipeDrainListeners);
+        let listeners = scope.root_nanbox_f64(listeners);
+        rooted_array_push(&listeners, listener.get_nanbox_f64());
+        set_hidden_value(
+            src.get_nanbox_f64(),
+            Slot::PipeDrainListeners,
+            listeners.get_nanbox_f64(),
+        );
+        destination_listener(
+            dest.get_nanbox_f64(),
+            b"drain",
+            listener.get_nanbox_f64(),
+            false,
+        );
+    }
+    pause_readable_stream(src.get_nanbox_f64());
+}
+
+/// `dest` is no longer piped to. As the last one that `src` waited for, it
+/// sets `src` going.
+pub(super) fn forget_drain_of(
+    src: &crate::gc::RuntimeHandle<'_>,
+    dest: &crate::gc::RuntimeHandle<'_>,
+) {
+    let Some(listener) = drain_listener_for(src.get_nanbox_f64(), dest.get_nanbox_f64()) else {
+        return;
+    };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let listener = scope.root_nanbox_f64(listener);
+    let listeners = |src| ensure_hidden_array(src, Slot::PipeDrainListeners);
+    if let Some(rest) = without_value(&scope, src, &listener, listeners) {
+        set_hidden_value(
+            src.get_nanbox_f64(),
+            Slot::PipeDrainListeners,
+            rest.get_nanbox_f64(),
+        );
+    }
+    destination_listener(
+        dest.get_nanbox_f64(),
+        b"drain",
+        listener.get_nanbox_f64(),
+        true,
+    );
+    resume_drained(src);
+}
+
+/// Resume `src` unless one of its destinations is still full or nobody is left
+/// to take its data.
+fn resume_drained(src: &crate::gc::RuntimeHandle<'_>) {
+    let is_due =
+        |listener| js_closure_get_capture_f64(listener, DRAIN_IS_DUE).to_bits() == TAG_TRUE;
+    if readable_is_flowing(src.get_nanbox_f64())
+        || find_drain_listener(src.get_nanbox_f64(), is_due).is_some()
+    {
+        return;
+    }
+    let pipes = raw_ptr_from_value(pipe_destinations(src.get_nanbox_f64()));
+    if crate::array::js_array_length(pipes as *const crate::array::ArrayHeader) > 0
+        || stream_listener_count_for_event(src.get_nanbox_f64(), literal_string_value(b"data")) > 0
+    {
+        resume_readable_stream(src.get_nanbox_f64());
+    }
+}
+
 pub(super) extern "C" fn pipe_drain_callback(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -182,28 +291,16 @@ pub(super) extern "C" fn pipe_drain_callback(
         return f64::from_bits(TAG_UNDEFINED);
     }
     let scope = crate::gc::RuntimeHandleScope::new();
-    let src = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
-    let dest = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 1));
+    let src = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, DRAIN_SRC));
+    js_closure_set_capture_f64(
+        closure as *mut ClosureHeader,
+        DRAIN_IS_DUE,
+        f64::from_bits(TAG_FALSE),
+    );
     // A job of the stream the state came from can have taken it back.
     let given = follow_replaced_state(src.get_nanbox_f64());
-    let listener = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 2));
-    destination_listener(
-        dest.get_nanbox_f64(),
-        b"drain",
-        listener.get_nanbox_f64(),
-        true,
-    );
-    if pipe_destination_contains(src.get_nanbox_f64(), dest.get_nanbox_f64())
-        && !stream_destroyed(src.get_nanbox_f64())
-    {
-        if stream_hidden_ended(src.get_nanbox_f64())
-            && pending_readable_chunk_count(src.get_nanbox_f64()) == 0
-        {
-            set_readable_flowing(src.get_nanbox_f64(), f64::from_bits(TAG_TRUE));
-            schedule_readable_end(src.get_nanbox_f64());
-            return f64::from_bits(TAG_UNDEFINED);
-        }
-        let _ = resume_readable_stream_from_pipe(src.get_nanbox_f64());
+    if !stream_destroyed(src.get_nanbox_f64()) {
+        resume_drained(&src);
     } else if given && !has_writable_side(src.get_nanbox_f64()) {
         // In node a full destination does not pause a destroyed source.
         let flowing = f64::from_bits(TAG_TRUE);

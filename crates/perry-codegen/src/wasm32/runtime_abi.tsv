@@ -2837,6 +2837,7 @@ js_object_has_property	f64	f64,f64
 js_object_is	f64	f64,f64
 js_object_is_extensible	f64	f64
 js_object_is_frozen	f64	f64
+js_object_is_plain_data	i32s	f64
 js_object_is_sealed	f64	f64
 js_object_keys	ptr	ptr
 js_object_keys_value	ptr	f64
@@ -2863,6 +2864,7 @@ js_object_record_get_by_bytes	i64	ptr,ptr,usize
 js_object_record_set_by_bytes	i32s	ptr,ptr,usize,i64
 js_object_rest	ptr	f64,ptr
 js_object_rest_get	f64	f64,f64
+js_object_rest_keys	f64	f64,ptr
 js_object_rest_lanes	f64	f64,i32s
 js_object_rest_set	f64	f64,f64,f64,i32s
 js_object_seal	f64	f64

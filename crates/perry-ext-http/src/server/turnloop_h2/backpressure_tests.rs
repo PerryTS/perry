@@ -191,6 +191,27 @@ fn a_write_callback_waits_for_its_own_bytes() {
     assert_eq!(await_sent(target, 1), None);
 }
 
+/// The program names the trailers when the last byte left, not when it ended the
+/// body, and is asked once.
+#[test]
+fn a_stream_asks_for_its_trailers_once_its_body_left() {
+    use super::super::stream::pump_outbox;
+    let f = Fixture::new();
+    with_owned(f.conn, |c| {
+        c.streams[0].headers_sent = true;
+        c.streams[0].awaits_trailers = true;
+        pump_outbox(c);
+        assert!(!c.streams[0].trailers_asked, "the body is open");
+        c.streams[0].outbox.push(&[0; 10]);
+        c.streams[0].outbox_end = true;
+        pump_outbox(c);
+        assert!(!c.streams[0].trailers_asked && c.streams[0].stalled);
+        c.streams[0].outbox.consume(10);
+        pump_outbox(c);
+        assert!(c.streams[0].trailers_asked && !c.streams[0].local_end);
+    });
+}
+
 /// Node's compat response has no `destroyed`, so no parity case can see it.
 #[test]
 fn a_response_destroyed_after_its_end_says_so() {

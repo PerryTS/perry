@@ -149,19 +149,19 @@ fn key_wrap_uses_the_callers_iv() {
     // Ciphertexts from node 26.12.1: key bytes 7, IV bytes 3, data bytes 0x41.
     for (kind, expected) in [
         (
-            CipherKind::Aes128Wrap,
+            named("aes-128-wrap"),
             "a619b1ac915f09138e456b5f01b21905b365b7d8556267b1",
         ),
         (
-            CipherKind::Aes192Wrap,
+            named("aes-192-wrap"),
             "80e72a309f91c5d4baf43dffa8ca5457fdf33e9567f310e8",
         ),
         (
-            CipherKind::Aes256Wrap,
+            named("aes-256-wrap"),
             "c209b20dd5fdbe679a7a70a9e24e6c550e9f5b54b25616f2",
         ),
     ] {
-        let key = vec![7; kind.key_len()];
+        let key = vec![7; kind.key_len];
         let wrapped = hex(expected);
         let wrap = |data: &[u8]| key_wrap(kind, true, &key, &[3; 8], data);
         let unwrap = |iv: &[u8], data: &[u8]| key_wrap(kind, false, &key, iv, data);
@@ -178,12 +178,18 @@ fn key_wrap_uses_the_callers_iv() {
 }
 
 #[test]
-fn every_listed_cipher_name_is_accepted() {
-    assert!(CIPHER_NAMES.is_sorted());
-    for name in CIPHER_NAMES {
-        assert!(CipherKind::parse(name).is_some(), "{name} is rejected");
-        assert!(cipher_info_for_name(name).is_some(), "{name} has no info");
+fn cipher_names_and_nids_are_unambiguous() {
+    let names = cipher_names();
+    assert!(names.is_sorted_by(|a, b| a < b), "a name is listed twice");
+    for name in names {
+        let kind = named(name);
+        assert_eq!(cipher_by_nid(kind.nid).unwrap().name, kind.name);
+        assert!(kind.accepts_iv_len(kind.iv_len), "{name}");
     }
+}
+
+fn named(name: &str) -> CipherKind {
+    cipher_by_name(name).unwrap()
 }
 
 fn feed_err(alg: &str, key: &[u8], iv: &[u8], input: &[u8]) -> (f64, f64) {

@@ -2,82 +2,172 @@
 //! in, bytes out, no JS values.
 use super::*;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum CipherKind {
-    Aes128Cbc,
-    Aes192Cbc,
-    Aes256Cbc,
-    Aes128Ecb,
-    Aes192Ecb,
-    Aes256Ecb,
-    Aes128Wrap,
-    Aes192Wrap,
-    Aes256Wrap,
-    Aes128Gcm,
-    Aes192Gcm,
-    Aes256Gcm,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Mode {
+    Cbc,
+    Ccm,
+    Cfb,
+    Cfb1,
+    Cfb8,
     ChaCha20Poly1305,
+    Ctr,
+    Ecb,
+    Gcm,
+    Ofb,
+    Wrap,
 }
 
-impl CipherKind {
-    pub(super) fn parse(alg: &str) -> Option<Self> {
-        match alg.to_ascii_lowercase().as_str() {
-            "aes-128-cbc" | "aes128" => Some(Self::Aes128Cbc),
-            "aes-192-cbc" | "aes192" => Some(Self::Aes192Cbc),
-            "aes-256-cbc" | "aes256" => Some(Self::Aes256Cbc),
-            "aes-128-ecb" => Some(Self::Aes128Ecb),
-            "aes-192-ecb" => Some(Self::Aes192Ecb),
-            "aes-256-ecb" => Some(Self::Aes256Ecb),
-            "id-aes128-wrap" | "aes128-wrap" | "aes-128-wrap" => Some(Self::Aes128Wrap),
-            "id-aes192-wrap" | "aes192-wrap" | "aes-192-wrap" => Some(Self::Aes192Wrap),
-            "id-aes256-wrap" | "aes256-wrap" | "aes-256-wrap" => Some(Self::Aes256Wrap),
-            "aes-128-gcm" | "id-aes128-gcm" => Some(Self::Aes128Gcm),
-            "aes-192-gcm" | "id-aes192-gcm" => Some(Self::Aes192Gcm),
-            "aes-256-gcm" | "id-aes256-gcm" => Some(Self::Aes256Gcm),
-            "chacha20-poly1305" => Some(Self::ChaCha20Poly1305),
-            _ => None,
-        }
-    }
+/// One cipher: `createCipheriv`, `getCiphers` and `getCipherInfo` all read it.
+#[derive(Debug)]
+pub(super) struct CipherSpec {
+    /// The name `getCipherInfo` reports; `aliases` are accepted and listed too.
+    pub(super) name: &'static str,
+    aliases: &'static [&'static str],
+    pub(super) nid: i32,
+    pub(super) mode: Mode,
+    pub(super) key_len: usize,
+    /// The default for GCM and CCM, 0 for a mode without IV.
+    pub(super) iv_len: usize,
+}
 
-    pub(super) fn key_len(self) -> usize {
-        match self {
-            Self::Aes128Cbc | Self::Aes128Ecb | Self::Aes128Wrap | Self::Aes128Gcm => 16,
-            Self::Aes192Cbc | Self::Aes192Ecb | Self::Aes192Wrap | Self::Aes192Gcm => 24,
-            Self::Aes256Cbc | Self::Aes256Ecb | Self::Aes256Wrap | Self::Aes256Gcm => 32,
-            Self::ChaCha20Poly1305 => 32,
-        }
-    }
+pub(super) type CipherKind = &'static CipherSpec;
 
-    pub(super) fn is_gcm(self) -> bool {
-        matches!(self, Self::Aes128Gcm | Self::Aes192Gcm | Self::Aes256Gcm)
-    }
-
-    /// The AEAD ciphers: the GCM family and ChaCha20-Poly1305. They share
-    /// the auth-tag / AAD state machine of `Cipheriv` / `Decipheriv`.
-    pub(super) fn is_aead(self) -> bool {
-        self.is_gcm() || self == Self::ChaCha20Poly1305
-    }
-
-    pub(super) fn is_ecb(self) -> bool {
-        matches!(self, Self::Aes128Ecb | Self::Aes192Ecb | Self::Aes256Ecb)
-    }
-
-    pub(super) fn is_wrap(self) -> bool {
-        matches!(self, Self::Aes128Wrap | Self::Aes192Wrap | Self::Aes256Wrap)
+const fn cipher(
+    name: &'static str,
+    aliases: &'static [&'static str],
+    nid: i32,
+    mode: Mode,
+    key_len: usize,
+    iv_len: usize,
+) -> CipherSpec {
+    CipherSpec {
+        name,
+        aliases,
+        nid,
+        mode,
+        key_len,
+        iv_len,
     }
 }
 
-// CBC type aliases (Aes256CbcEnc/Dec already exist above for aes-256-cbc).
-pub(super) type Aes128CbcEnc = Encryptor<Aes128>;
-pub(super) type Aes128CbcDec = Decryptor<Aes128>;
-pub(super) type Aes192CbcEnc = Encryptor<Aes192>;
-pub(super) type Aes192CbcDec = Decryptor<Aes192>;
-pub(super) type Aes128EcbEnc = ecb::Encryptor<Aes128>;
-pub(super) type Aes128EcbDec = ecb::Decryptor<Aes128>;
-pub(super) type Aes192EcbEnc = ecb::Encryptor<Aes192>;
-pub(super) type Aes192EcbDec = ecb::Decryptor<Aes192>;
-pub(super) type Aes256EcbEnc = ecb::Encryptor<Aes256>;
-pub(super) type Aes256EcbDec = ecb::Decryptor<Aes256>;
+const TRIPLE_DES: &str = "des-ede3-cbc";
+
+#[rustfmt::skip]
+static CIPHERS: &[CipherSpec] = &[
+    cipher("aes-128-cbc", &["aes128"], 419, Mode::Cbc, 16, 16),
+    cipher("aes-192-cbc", &["aes192"], 423, Mode::Cbc, 24, 16),
+    cipher("aes-256-cbc", &["aes256"], 427, Mode::Cbc, 32, 16),
+    cipher("id-aes128-ccm", &["aes-128-ccm"], 896, Mode::Ccm, 16, 12),
+    cipher("id-aes192-ccm", &["aes-192-ccm"], 899, Mode::Ccm, 24, 12),
+    cipher("id-aes256-ccm", &["aes-256-ccm"], 902, Mode::Ccm, 32, 12),
+    cipher("aes-128-cfb", &[], 421, Mode::Cfb, 16, 16),
+    cipher("aes-192-cfb", &[], 425, Mode::Cfb, 24, 16),
+    cipher("aes-256-cfb", &[], 429, Mode::Cfb, 32, 16),
+    cipher("aes-128-cfb1", &[], 650, Mode::Cfb1, 16, 16),
+    cipher("aes-192-cfb1", &[], 651, Mode::Cfb1, 24, 16),
+    cipher("aes-256-cfb1", &[], 652, Mode::Cfb1, 32, 16),
+    cipher("aes-128-cfb8", &[], 653, Mode::Cfb8, 16, 16),
+    cipher("aes-192-cfb8", &[], 654, Mode::Cfb8, 24, 16),
+    cipher("aes-256-cfb8", &[], 655, Mode::Cfb8, 32, 16),
+    cipher("aes-128-ctr", &[], 904, Mode::Ctr, 16, 16),
+    cipher("aes-192-ctr", &[], 905, Mode::Ctr, 24, 16),
+    cipher("aes-256-ctr", &[], 906, Mode::Ctr, 32, 16),
+    cipher("aes-128-ecb", &[], 418, Mode::Ecb, 16, 0),
+    cipher("aes-192-ecb", &[], 422, Mode::Ecb, 24, 0),
+    cipher("aes-256-ecb", &[], 426, Mode::Ecb, 32, 0),
+    cipher("id-aes128-gcm", &["aes-128-gcm"], 895, Mode::Gcm, 16, 12),
+    cipher("id-aes192-gcm", &["aes-192-gcm"], 898, Mode::Gcm, 24, 12),
+    cipher("id-aes256-gcm", &["aes-256-gcm"], 901, Mode::Gcm, 32, 12),
+    cipher("aes-128-ofb", &[], 420, Mode::Ofb, 16, 16),
+    cipher("aes-192-ofb", &[], 424, Mode::Ofb, 24, 16),
+    cipher("aes-256-ofb", &[], 428, Mode::Ofb, 32, 16),
+    cipher("id-aes128-wrap", &["aes-128-wrap", "aes128-wrap"], 788, Mode::Wrap, 16, 8),
+    cipher("id-aes192-wrap", &["aes-192-wrap", "aes192-wrap"], 789, Mode::Wrap, 24, 8),
+    cipher("id-aes256-wrap", &["aes-256-wrap", "aes256-wrap"], 790, Mode::Wrap, 32, 8),
+    cipher("chacha20-poly1305", &[], 1018, Mode::ChaCha20Poly1305, 32, 12),
+    cipher(TRIPLE_DES, &["des3"], 44, Mode::Cbc, 24, 8),
+];
+
+pub(super) fn cipher_by_name(name: &str) -> Option<CipherKind> {
+    CIPHERS
+        .iter()
+        .find(|c| c.names().any(|known| known.eq_ignore_ascii_case(name)))
+}
+
+pub(super) fn cipher_by_nid(nid: i32) -> Option<CipherKind> {
+    CIPHERS.iter().find(|c| c.nid == nid)
+}
+
+/// Every accepted name, in node's sorted order.
+pub(super) fn cipher_names() -> Vec<&'static str> {
+    let mut names: Vec<_> = CIPHERS.iter().flat_map(CipherSpec::names).collect();
+    names.sort_unstable();
+    names
+}
+
+impl CipherSpec {
+    fn names(&'static self) -> impl Iterator<Item = &'static str> {
+        std::iter::once(self.name).chain(self.aliases.iter().copied())
+    }
+
+    /// The AEAD ciphers share the auth-tag / AAD state machine of `Cipheriv` /
+    /// `Decipheriv`.
+    pub(super) fn is_aead(&self) -> bool {
+        matches!(self.mode, Mode::Gcm | Mode::Ccm | Mode::ChaCha20Poly1305)
+    }
+
+    /// The modes that work on whole blocks and pad the last one.
+    pub(super) fn is_block_mode(&self) -> bool {
+        matches!(self.mode, Mode::Cbc | Mode::Ecb)
+    }
+
+    /// The block of the cipher under the mode.
+    pub(super) fn block_len(&self) -> usize {
+        if self.name == TRIPLE_DES { 8 } else { 16 }
+    }
+
+    /// `getCipherInfo().blockSize`: `None` where node leaves it out.
+    pub(super) fn reported_block_size(&self) -> Option<usize> {
+        match self.mode {
+            Mode::ChaCha20Poly1305 => None,
+            Mode::Wrap => Some(8),
+            _ if self.is_block_mode() => Some(self.block_len()),
+            _ => Some(1),
+        }
+    }
+
+    pub(super) fn mode_name(&self) -> &'static str {
+        match self.mode {
+            Mode::Cbc => "cbc",
+            Mode::Ccm => "ccm",
+            Mode::Cfb | Mode::Cfb1 | Mode::Cfb8 => "cfb",
+            Mode::ChaCha20Poly1305 => "stream",
+            Mode::Ctr => "ctr",
+            Mode::Ecb => "ecb",
+            Mode::Gcm => "gcm",
+            Mode::Ofb => "ofb",
+            Mode::Wrap => "wrap",
+        }
+    }
+
+    pub(super) fn accepts_iv_len(&self, len: usize) -> bool {
+        match self.mode {
+            Mode::Gcm => len > 0,
+            Mode::Ccm => (7..=13).contains(&len),
+            _ => len == self.iv_len,
+        }
+    }
+
+    pub(super) fn accepts_tag_len(&self, len: usize) -> bool {
+        match self.mode {
+            Mode::Gcm => matches!(len, 4 | 8 | 12..=16),
+            Mode::Ccm => matches!(len, 4 | 6 | 8 | 10 | 12 | 14 | 16),
+            Mode::ChaCha20Poly1305 => (1..=16).contains(&len),
+            _ => true,
+        }
+    }
+}
+
 pub(super) type Aes128Ctr32Be = ctr::Ctr32BE<Aes128>;
 pub(super) type Aes192Ctr32Be = ctr::Ctr32BE<Aes192>;
 pub(super) type Aes256Ctr32Be = ctr::Ctr32BE<Aes256>;
@@ -237,11 +327,11 @@ pub(super) fn encrypt_gcm_for_kind(
     plaintext: &[u8],
     auth_tag_len: usize,
 ) -> Option<(Vec<u8>, Vec<u8>)> {
-    let (ciphertext, tag) = match kind {
-        CipherKind::Aes256Gcm => encrypt_gcm::<Aes256, Aes256Ctr32Be>(key, iv, aad, plaintext)?,
-        CipherKind::Aes192Gcm => encrypt_gcm::<Aes192, Aes192Ctr32Be>(key, iv, aad, plaintext)?,
-        CipherKind::Aes128Gcm => encrypt_gcm::<Aes128, Aes128Ctr32Be>(key, iv, aad, plaintext)?,
-        CipherKind::ChaCha20Poly1305 => encrypt_chacha20_poly1305(key, iv, aad, plaintext)?,
+    let (ciphertext, tag) = match (kind.mode, kind.key_len) {
+        (Mode::Gcm, 32) => encrypt_gcm::<Aes256, Aes256Ctr32Be>(key, iv, aad, plaintext)?,
+        (Mode::Gcm, 24) => encrypt_gcm::<Aes192, Aes192Ctr32Be>(key, iv, aad, plaintext)?,
+        (Mode::Gcm, 16) => encrypt_gcm::<Aes128, Aes128Ctr32Be>(key, iv, aad, plaintext)?,
+        (Mode::ChaCha20Poly1305, _) => encrypt_chacha20_poly1305(key, iv, aad, plaintext)?,
         _ => return None,
     };
     Some((ciphertext, tag[..auth_tag_len.min(tag.len())].to_vec()))
@@ -286,11 +376,11 @@ where
 impl AeadMac {
     pub(super) fn new(kind: CipherKind, key: &[u8], iv: &[u8], aad: &[u8]) -> Option<Self> {
         use aes::cipher::{KeyIvInit, StreamCipher};
-        let mut hash = match kind {
-            CipherKind::Aes128Gcm => gcm_mac::<Aes128>(key, iv)?,
-            CipherKind::Aes192Gcm => gcm_mac::<Aes192>(key, iv)?,
-            CipherKind::Aes256Gcm => gcm_mac::<Aes256>(key, iv)?,
-            CipherKind::ChaCha20Poly1305 => {
+        let mut hash = match (kind.mode, kind.key_len) {
+            (Mode::Gcm, 16) => gcm_mac::<Aes128>(key, iv)?,
+            (Mode::Gcm, 24) => gcm_mac::<Aes192>(key, iv)?,
+            (Mode::Gcm, 32) => gcm_mac::<Aes256>(key, iv)?,
+            (Mode::ChaCha20Poly1305, _) => {
                 // RFC 8439: the one-time key is the first 32 bytes of block 0.
                 let mut otk = [0u8; 32];
                 chacha20::ChaCha20::new_from_slices(key, iv)
@@ -349,10 +439,28 @@ where
     C: aes::cipher::BlockCipherEncrypt + aes::cipher::KeyInit,
     S: aes::cipher::KeyIvInit + aes::cipher::StreamCipher + aes::cipher::StreamCipherSeek,
 {
-    let counter = gcm_inc32(gcm_j0::<C>(key, iv)?);
-    let mut stream = S::new_from_slices(key, &counter).ok()?;
+    keystream::<S>(key, &gcm_inc32(gcm_j0::<C>(key, iv)?), offset, data)
+}
+
+/// XORs `data` with the keystream of `S` from byte `offset` on.
+fn keystream<S>(key: &[u8], counter: &[u8], offset: u64, data: &mut [u8]) -> Option<()>
+where
+    S: aes::cipher::KeyIvInit + aes::cipher::StreamCipher + aes::cipher::StreamCipherSeek,
+{
+    let mut stream = S::new_from_slices(key, counter).ok()?;
     stream.try_seek(offset).ok()?;
     stream.try_apply_keystream(data).ok()
+}
+
+/// AES-CTR over `data`, which starts at byte `offset` of the message.
+/// `counter` is the first counter block and counts in all its 128 bits.
+pub(super) fn ctr_crypt(key: &[u8], counter: &[u8], offset: u64, data: &mut [u8]) -> Option<()> {
+    match key.len() {
+        16 => keystream::<ctr::Ctr128BE<Aes128>>(key, counter, offset, data),
+        24 => keystream::<ctr::Ctr128BE<Aes192>>(key, counter, offset, data),
+        32 => keystream::<ctr::Ctr128BE<Aes256>>(key, counter, offset, data),
+        _ => None,
+    }
 }
 
 /// XORs `data` with the AEAD keystream from byte `offset` of the message on.
@@ -363,55 +471,61 @@ pub(super) fn aead_keystream(
     offset: u64,
     data: &mut [u8],
 ) -> Option<()> {
-    use aes::cipher::{KeyIvInit, StreamCipher, StreamCipherSeek};
-    match kind {
-        CipherKind::Aes128Gcm => gcm_keystream::<Aes128, Aes128Ctr32Be>(key, iv, offset, data),
-        CipherKind::Aes192Gcm => gcm_keystream::<Aes192, Aes192Ctr32Be>(key, iv, offset, data),
-        CipherKind::Aes256Gcm => gcm_keystream::<Aes256, Aes256Ctr32Be>(key, iv, offset, data),
-        CipherKind::ChaCha20Poly1305 => {
-            let mut stream = chacha20::ChaCha20::new_from_slices(key, iv).ok()?;
-            // Block 0 keys Poly1305; the message starts at block 1.
-            stream.try_seek(64 + offset).ok()?;
-            stream.try_apply_keystream(data).ok()
-        }
+    match (kind.mode, kind.key_len) {
+        (Mode::Gcm, 16) => gcm_keystream::<Aes128, Aes128Ctr32Be>(key, iv, offset, data),
+        (Mode::Gcm, 24) => gcm_keystream::<Aes192, Aes192Ctr32Be>(key, iv, offset, data),
+        (Mode::Gcm, 32) => gcm_keystream::<Aes256, Aes256Ctr32Be>(key, iv, offset, data),
+        // Block 0 keys Poly1305; the message starts at block 1.
+        (Mode::ChaCha20Poly1305, _) => keystream::<chacha20::ChaCha20>(key, iv, 64 + offset, data),
         _ => None,
     }
 }
 
-fn block_crypt_with<C>(key: &[u8], chain: &mut [u8], encrypt: bool, data: &mut [u8]) -> Option<()>
-where
-    C: aes::cipher::BlockCipherEncrypt + aes::cipher::BlockCipherDecrypt + aes::cipher::KeyInit,
-{
-    let cipher = <C as aes::cipher::KeyInit>::new_from_slice(key).ok()?;
-    let cbc = chain.len() == 16;
-    for block in data.as_chunks_mut::<16>().0 {
-        let input: [u8; 16] = *block;
-        if encrypt && cbc {
-            block
-                .iter_mut()
-                .zip(chain.iter())
-                .for_each(|(b, c)| *b ^= c);
-        }
-        let mut array = aes::cipher::Array::try_from(&block[..]).ok()?;
-        if encrypt {
-            cipher.encrypt_block(&mut array);
-        } else {
-            cipher.decrypt_block(&mut array);
-        }
-        block.copy_from_slice(&array);
-        if cbc {
+enum BlockCipher {
+    Aes128(Aes128),
+    Aes192(Aes192),
+    Aes256(Aes256),
+    TripleDes(des::TdesEde3),
+}
+
+impl BlockCipher {
+    fn new(kind: CipherKind, key: &[u8]) -> Option<Self> {
+        use aes::cipher::KeyInit;
+        Some(match kind.key_len {
+            _ if kind.name == TRIPLE_DES => {
+                Self::TripleDes(des::TdesEde3::new_from_slice(key).ok()?)
+            }
+            16 => Self::Aes128(Aes128::new_from_slice(key).ok()?),
+            24 => Self::Aes192(Aes192::new_from_slice(key).ok()?),
+            _ => Self::Aes256(Aes256::new_from_slice(key).ok()?),
+        })
+    }
+
+    /// `block` is one block of the cipher.
+    fn crypt(&self, encrypt: bool, block: &mut [u8]) {
+        fn with<C>(cipher: &C, encrypt: bool, block: &mut [u8])
+        where
+            C: aes::cipher::BlockCipherEncrypt + aes::cipher::BlockCipherDecrypt,
+        {
+            let block = <&mut aes::cipher::Array<u8, C::BlockSize>>::try_from(block)
+                .expect("one block of the cipher");
             if encrypt {
-                chain.copy_from_slice(block);
+                cipher.encrypt_block(block);
             } else {
-                block
-                    .iter_mut()
-                    .zip(chain.iter())
-                    .for_each(|(b, c)| *b ^= c);
-                chain.copy_from_slice(&input);
+                cipher.decrypt_block(block);
             }
         }
+        match self {
+            Self::Aes128(cipher) => with(cipher, encrypt, block),
+            Self::Aes192(cipher) => with(cipher, encrypt, block),
+            Self::Aes256(cipher) => with(cipher, encrypt, block),
+            Self::TripleDes(cipher) => with(cipher, encrypt, block),
+        }
     }
-    Some(())
+}
+
+fn xor(into: &mut [u8], with: &[u8]) {
+    into.iter_mut().zip(with).for_each(|(a, b)| *a ^= b);
 }
 
 /// CBC/ECB over whole blocks, no padding. For CBC, `chain` is the IV going
@@ -424,18 +538,182 @@ pub(super) fn block_crypt(
     encrypt: bool,
     data: &mut [u8],
 ) -> Option<()> {
-    match kind {
-        CipherKind::Aes128Cbc | CipherKind::Aes128Ecb => {
-            block_crypt_with::<Aes128>(key, chain, encrypt, data)
-        }
-        CipherKind::Aes192Cbc | CipherKind::Aes192Ecb => {
-            block_crypt_with::<Aes192>(key, chain, encrypt, data)
-        }
-        CipherKind::Aes256Cbc | CipherKind::Aes256Ecb => {
-            block_crypt_with::<Aes256>(key, chain, encrypt, data)
-        }
-        _ => None,
+    match kind.key_len {
+        _ if kind.name == TRIPLE_DES => crypt_blocks::<des::TdesEde3>(key, chain, encrypt, data),
+        16 => crypt_blocks::<Aes128>(key, chain, encrypt, data),
+        24 => crypt_blocks::<Aes192>(key, chain, encrypt, data),
+        _ => crypt_blocks::<Aes256>(key, chain, encrypt, data),
     }
+}
+
+fn crypt_blocks<C>(key: &[u8], chain: &mut [u8], encrypt: bool, data: &mut [u8]) -> Option<()>
+where
+    C: aes::cipher::BlockCipherEncrypt + aes::cipher::BlockCipherDecrypt + aes::cipher::KeyInit,
+{
+    use aes::cipher::Block;
+
+    let cipher = C::new_from_slice(key).ok()?;
+    let (blocks, _) = Block::<C>::slice_as_chunks_mut(data);
+    if chain.is_empty() {
+        for block in blocks {
+            if encrypt {
+                cipher.encrypt_block(block);
+            } else {
+                cipher.decrypt_block(block);
+            }
+        }
+        return Some(());
+    }
+    let chain = <&mut Block<C>>::try_from(chain).ok()?;
+    for block in blocks {
+        if encrypt {
+            xor_block(block, chain);
+            cipher.encrypt_block(block);
+            chain.clone_from(block);
+        } else {
+            let input = block.clone();
+            cipher.decrypt_block(block);
+            xor_block(block, chain);
+            *chain = input;
+        }
+    }
+    Some(())
+}
+
+/// [`xor`] of a length known at compile time, which needs no loop over bytes.
+fn xor_block<N: aes::cipher::array::ArraySize>(
+    into: &mut aes::cipher::Array<u8, N>,
+    with: &aes::cipher::Array<u8, N>,
+) {
+    into.iter_mut().zip(with).for_each(|(a, b)| *a ^= b);
+}
+
+/// The length of `data` without its PKCS#7 padding, `None` when that is
+/// malformed.
+pub(super) fn unpadded_len(data: &[u8], block_len: usize) -> Option<usize> {
+    let pad = usize::from(*data.last()?);
+    let start = data.len().checked_sub(pad)?;
+    let wrong = data[start..]
+        .iter()
+        .fold(0, |acc, &b| acc | (b ^ pad as u8));
+    ((1..=block_len).contains(&pad) && wrong == 0).then_some(start)
+}
+
+/// AES in CFB, CFB8, CFB1 or OFB. `register` is the IV going in and the state
+/// of the mode coming out; `offset` is the place of `data` in the message.
+pub(super) fn feedback_crypt(
+    kind: CipherKind,
+    key: &[u8],
+    register: &mut [u8],
+    offset: u64,
+    encrypt: bool,
+    data: &mut [u8],
+) -> Option<()> {
+    let cipher = BlockCipher::new(kind, key)?;
+    let mut at = (offset % 16) as usize;
+    let mut stream = [0u8; 16];
+    for byte in data {
+        let input = *byte;
+        match kind.mode {
+            // The register holds the keystream; CFB puts the ciphertext over
+            // the part it has used.
+            Mode::Cfb | Mode::Ofb => {
+                if at == 0 {
+                    cipher.crypt(true, register);
+                }
+                *byte ^= register[at];
+                if kind.mode == Mode::Cfb {
+                    register[at] = if encrypt { *byte } else { input };
+                }
+                at = (at + 1) % 16;
+            }
+            Mode::Cfb8 => {
+                stream.copy_from_slice(register);
+                cipher.crypt(true, &mut stream);
+                *byte ^= stream[0];
+                register.rotate_left(1);
+                register[15] = if encrypt { *byte } else { input };
+            }
+            Mode::Cfb1 => {
+                for bit in (0..8).rev() {
+                    stream.copy_from_slice(register);
+                    cipher.crypt(true, &mut stream);
+                    *byte ^= (stream[0] >> 7) << bit;
+                    let sent = if encrypt { *byte } else { input };
+                    let mut carry = (sent >> bit) & 1;
+                    for part in register.iter_mut().rev() {
+                        (*part, carry) = ((*part << 1) | carry, *part >> 7);
+                    }
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(())
+}
+
+/// The longest CCM message under a nonce of `iv_len` bytes: node's limit, and
+/// the length field has the 15 - `iv_len` bytes that the nonce leaves.
+pub(super) fn ccm_max_message(iv_len: usize) -> usize {
+    match iv_len {
+        13 => (1 << 16) - 1,
+        12 => (1 << 24) - 1,
+        _ => i32::MAX as usize,
+    }
+}
+
+/// AES-CCM (RFC 3610, NIST SP 800-38C) over a whole message, in place. Returns
+/// the 16-byte tag, of which the caller uses `tag_len` bytes; the first block
+/// of the MAC holds that length, so a shorter tag is no prefix of a longer.
+pub(super) fn ccm_crypt(
+    kind: CipherKind,
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    tag_len: usize,
+    encrypt: bool,
+    data: &mut [u8],
+) -> Option<[u8; 16]> {
+    let cipher = BlockCipher::new(kind, key)?;
+    let length_bytes = 15 - nonce.len();
+    let mut counter = [0u8; 16];
+    counter[0] = length_bytes as u8 - 1;
+    counter[1..=nonce.len()].copy_from_slice(nonce);
+
+    let mut mac = counter;
+    mac[0] |= (((tag_len as u8 - 2) / 2) << 3) | (u8::from(!aad.is_empty()) << 6);
+    let length = (data.len() as u64).to_be_bytes();
+    let used = length_bytes.min(8);
+    mac[16 - used..].copy_from_slice(&length[8 - used..]);
+    cipher.crypt(true, &mut mac);
+
+    let mut absorb = |bytes: &[u8]| {
+        for block in bytes.chunks(16) {
+            xor(&mut mac, block);
+            cipher.crypt(true, &mut mac);
+        }
+    };
+    if !aad.is_empty() {
+        let length = (aad.len() as u64).to_be_bytes();
+        let mut head = match aad.len() as u64 {
+            0..0xff00 => length[6..].to_vec(),
+            0xff00..=0xffff_ffff => [&[0xff, 0xfe], &length[4..]].concat(),
+            _ => [&[0xff, 0xff], &length[..]].concat(),
+        };
+        let first = aad.len().min(16 - head.len());
+        head.extend_from_slice(&aad[..first]);
+        absorb(&head);
+        absorb(&aad[first..]);
+    }
+    if encrypt {
+        absorb(data);
+    }
+    ctr_crypt(key, &counter, 16, data)?;
+    if !encrypt {
+        absorb(data);
+    }
+    ctr_crypt(key, &counter, 0, &mut mac)?;
+    Some(mac)
 }
 
 /// One AES key wrap (RFC 3394) or unwrap of `input` under the caller's 8-byte
@@ -448,10 +726,10 @@ pub(super) fn key_wrap(
     iv: &[u8],
     input: &[u8],
 ) -> Option<Vec<u8>> {
-    match kind {
-        CipherKind::Aes128Wrap => key_wrap_with::<Aes128>(key, iv, encrypt, input),
-        CipherKind::Aes192Wrap => key_wrap_with::<Aes192>(key, iv, encrypt, input),
-        CipherKind::Aes256Wrap => key_wrap_with::<Aes256>(key, iv, encrypt, input),
+    match kind.key_len {
+        16 => key_wrap_with::<Aes128>(key, iv, encrypt, input),
+        24 => key_wrap_with::<Aes192>(key, iv, encrypt, input),
+        32 => key_wrap_with::<Aes256>(key, iv, encrypt, input),
         _ => None,
     }
 }

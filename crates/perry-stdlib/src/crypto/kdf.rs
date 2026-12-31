@@ -678,185 +678,17 @@ pub extern "C" fn js_crypto_get_hashes() -> *mut perry_runtime::array::ArrayHead
     }
 }
 
-/// Exactly the names `CipherKind::parse` accepts, in node's sorted order.
-pub(super) const CIPHER_NAMES: &[&str] = &[
-    "aes-128-cbc",
-    "aes-128-ecb",
-    "aes-128-gcm",
-    "aes-128-wrap",
-    "aes-192-cbc",
-    "aes-192-ecb",
-    "aes-192-gcm",
-    "aes-192-wrap",
-    "aes-256-cbc",
-    "aes-256-ecb",
-    "aes-256-gcm",
-    "aes-256-wrap",
-    "aes128",
-    "aes128-wrap",
-    "aes192",
-    "aes192-wrap",
-    "aes256",
-    "aes256-wrap",
-    "chacha20-poly1305",
-    "id-aes128-gcm",
-    "id-aes128-wrap",
-    "id-aes192-gcm",
-    "id-aes192-wrap",
-    "id-aes256-gcm",
-    "id-aes256-wrap",
-];
-
 #[unsafe(no_mangle)]
 pub extern "C" fn js_crypto_get_ciphers() -> *mut perry_runtime::array::ArrayHeader {
-    unsafe { string_array(CIPHER_NAMES) }
-}
-
-pub(super) struct CipherInfo {
-    name: &'static str,
-    nid: f64,
-    /// `None` for a stream cipher: node reports `blockSize: undefined`.
-    block_size: Option<f64>,
-    iv_len: Option<f64>,
-    key_len: f64,
-    mode: &'static str,
-}
-
-pub(super) fn cipher_info_for_name(name: &str) -> Option<CipherInfo> {
-    match name.to_ascii_lowercase().as_str() {
-        "aes-128-cbc" | "aes128" => Some(CipherInfo {
-            name: "aes-128-cbc",
-            nid: 419.0,
-            block_size: Some(16.0),
-            iv_len: Some(16.0),
-            key_len: 16.0,
-            mode: "cbc",
-        }),
-        "aes-192-cbc" | "aes192" => Some(CipherInfo {
-            name: "aes-192-cbc",
-            nid: 423.0,
-            block_size: Some(16.0),
-            iv_len: Some(16.0),
-            key_len: 24.0,
-            mode: "cbc",
-        }),
-        "aes-256-cbc" | "aes256" => Some(CipherInfo {
-            name: "aes-256-cbc",
-            nid: 427.0,
-            block_size: Some(16.0),
-            iv_len: Some(16.0),
-            key_len: 32.0,
-            mode: "cbc",
-        }),
-        "aes-128-ecb" => Some(CipherInfo {
-            name: "aes-128-ecb",
-            nid: 418.0,
-            block_size: Some(16.0),
-            iv_len: None,
-            key_len: 16.0,
-            mode: "ecb",
-        }),
-        "aes-192-ecb" => Some(CipherInfo {
-            name: "aes-192-ecb",
-            nid: 422.0,
-            block_size: Some(16.0),
-            iv_len: None,
-            key_len: 24.0,
-            mode: "ecb",
-        }),
-        "aes-256-ecb" => Some(CipherInfo {
-            name: "aes-256-ecb",
-            nid: 426.0,
-            block_size: Some(16.0),
-            iv_len: None,
-            key_len: 32.0,
-            mode: "ecb",
-        }),
-        "id-aes128-wrap" | "aes128-wrap" | "aes-128-wrap" => Some(CipherInfo {
-            name: "id-aes128-wrap",
-            nid: 788.0,
-            block_size: Some(8.0),
-            iv_len: Some(8.0),
-            key_len: 16.0,
-            mode: "wrap",
-        }),
-        "id-aes192-wrap" | "aes192-wrap" | "aes-192-wrap" => Some(CipherInfo {
-            name: "id-aes192-wrap",
-            nid: 789.0,
-            block_size: Some(8.0),
-            iv_len: Some(8.0),
-            key_len: 24.0,
-            mode: "wrap",
-        }),
-        "id-aes256-wrap" | "aes256-wrap" | "aes-256-wrap" => Some(CipherInfo {
-            name: "id-aes256-wrap",
-            nid: 790.0,
-            block_size: Some(8.0),
-            iv_len: Some(8.0),
-            key_len: 32.0,
-            mode: "wrap",
-        }),
-        "aes-128-gcm" | "id-aes128-gcm" => Some(CipherInfo {
-            name: "id-aes128-gcm",
-            nid: 895.0,
-            block_size: Some(1.0),
-            iv_len: Some(12.0),
-            key_len: 16.0,
-            mode: "gcm",
-        }),
-        "aes-192-gcm" | "id-aes192-gcm" => Some(CipherInfo {
-            name: "id-aes192-gcm",
-            nid: 898.0,
-            block_size: Some(1.0),
-            iv_len: Some(12.0),
-            key_len: 24.0,
-            mode: "gcm",
-        }),
-        "aes-256-gcm" | "id-aes256-gcm" => Some(CipherInfo {
-            name: "id-aes256-gcm",
-            nid: 901.0,
-            block_size: Some(1.0),
-            iv_len: Some(12.0),
-            key_len: 32.0,
-            mode: "gcm",
-        }),
-        "chacha20-poly1305" => Some(CipherInfo {
-            name: "chacha20-poly1305",
-            nid: 1018.0,
-            block_size: None,
-            iv_len: Some(12.0),
-            key_len: 32.0,
-            mode: "stream",
-        }),
-        _ => None,
-    }
-}
-
-pub(super) fn cipher_info_for_nid(nid: i32) -> Option<CipherInfo> {
-    match nid {
-        419 => cipher_info_for_name("aes-128-cbc"),
-        418 => cipher_info_for_name("aes-128-ecb"),
-        423 => cipher_info_for_name("aes-192-cbc"),
-        422 => cipher_info_for_name("aes-192-ecb"),
-        427 => cipher_info_for_name("aes-256-cbc"),
-        426 => cipher_info_for_name("aes-256-ecb"),
-        788 => cipher_info_for_name("id-aes128-wrap"),
-        789 => cipher_info_for_name("id-aes192-wrap"),
-        790 => cipher_info_for_name("id-aes256-wrap"),
-        895 => cipher_info_for_name("aes-128-gcm"),
-        898 => cipher_info_for_name("aes-192-gcm"),
-        901 => cipher_info_for_name("aes-256-gcm"),
-        1018 => cipher_info_for_name("chacha20-poly1305"),
-        _ => None,
-    }
+    unsafe { string_array(&cipher_names()) }
 }
 
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn js_crypto_get_cipher_info(alg_bits: f64, options_bits: f64) -> f64 {
     let info = if let Some(name) = string_from_jsvalue(alg_bits.to_bits()) {
-        cipher_info_for_name(&name)
-    } else if alg_bits.is_finite() {
-        cipher_info_for_nid(alg_bits as i32)
+        cipher_by_name(&name)
+    } else if alg_bits.fract() == 0.0 {
+        cipher_by_nid(alg_bits as i32)
     } else {
         None
     };
@@ -868,32 +700,27 @@ pub(crate) unsafe extern "C" fn js_crypto_get_cipher_info(alg_bits: f64, options
         return f64::from_bits(JSValue::undefined().bits());
     };
 
-    if key_length.is_some_and(|length| length as f64 != info.key_len) {
+    let iv_len = iv_length.map_or(info.iv_len, |length| length as usize);
+    // A GCM length of 0 is no request in node, though the info leaves it out.
+    let iv_ok = info.accepts_iv_len(iv_len) || info.mode == Mode::Gcm;
+    if !iv_ok || key_length.is_some_and(|length| length as usize != info.key_len) {
         return f64::from_bits(JSValue::undefined().bits());
-    }
-    let mut iv_len = info.iv_len;
-    if let Some(requested) = iv_length {
-        if info.mode == "gcm" && requested > 0 {
-            iv_len = Some(requested as f64);
-        } else if Some(requested as f64) != info.iv_len {
-            return f64::from_bits(JSValue::undefined().bits());
-        }
     }
 
     let obj = scope.root_raw_mut_ptr(js_object_alloc(0, 6));
+    let number = |name: &[u8], value: usize| {
+        set_object_value_field(obj.get_raw_mut_ptr(), name, value as f64)
+    };
+    set_object_string_field(obj.get_raw_mut_ptr(), b"mode", info.mode_name());
     set_object_string_field(obj.get_raw_mut_ptr(), b"name", info.name);
-    set_object_value_field(obj.get_raw_mut_ptr(), b"nid", info.nid);
-    set_object_value_field(
-        obj.get_raw_mut_ptr(),
-        b"blockSize",
-        info.block_size
-            .unwrap_or(f64::from_bits(JSValue::undefined().bits())),
-    );
-    if let Some(iv_len) = iv_len {
-        set_object_value_field(obj.get_raw_mut_ptr(), b"ivLength", iv_len);
+    number(b"nid", info.nid as usize);
+    number(b"keyLength", info.key_len);
+    if let Some(block_size) = info.reported_block_size() {
+        number(b"blockSize", block_size);
     }
-    set_object_value_field(obj.get_raw_mut_ptr(), b"keyLength", info.key_len);
-    set_object_string_field(obj.get_raw_mut_ptr(), b"mode", info.mode);
+    if iv_len != 0 {
+        number(b"ivLength", iv_len);
+    }
     f64::from_bits(JSValue::pointer(obj.get_raw_mut_ptr::<u8>()).bits())
 }
 

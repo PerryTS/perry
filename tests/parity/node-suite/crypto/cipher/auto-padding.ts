@@ -26,3 +26,12 @@ decPaddedAsRaw.setAutoPadding(false);
 const rawPadded = Buffer.concat([decPaddedAsRaw.update(paddedCt), decPaddedAsRaw.final()]);
 console.log("cbc padded raw len:", rawPadded.length);
 console.log("cbc padded raw suffix:", rawPadded.subarray(-16).toString("hex"));
+
+for (const args of [[], [undefined], [null], [0], [1], [true]] as any[][]) {
+  const c = crypto.createCipheriv("aes-128-cbc", key, iv) as any;
+  c.setAutoPadding(...args);
+  console.log("setAutoPadding", args.length, args[0], c.update(plain).length + c.final().length);
+}
+const bare = crypto.createCipheriv("aes-128-cbc", key, iv);
+bare.setAutoPadding();
+console.log("setAutoPadding()", bare.update(plain).length + bare.final().length);

@@ -180,10 +180,11 @@ mod tests;
 mod typed_array_receiver_tests;
 
 pub(crate) use self::alloc::{
-    array_length_range_error, fill_capacity_with_holes_from, fill_newborn_array,
-    js_array_alloc_canonical_keys, js_array_alloc_key_list, js_array_alloc_key_list_reserved,
-    js_array_alloc_pointer_elements, js_array_alloc_tag_scanned, js_array_alloc_with_length_exact,
-    js_array_try_alloc_tag_scanned_unfilled, publish_newborn_elements,
+    array_alloc_literal_no_collect, array_length_range_error, fill_capacity_with_holes_from,
+    fill_newborn_array, is_ordinary_number, js_array_alloc_canonical_keys, js_array_alloc_key_list,
+    js_array_alloc_key_list_reserved, js_array_alloc_pointer_elements, js_array_alloc_tag_scanned,
+    js_array_alloc_with_length_exact, js_array_try_alloc_tag_scanned_unfilled,
+    publish_newborn_elements,
 };
 pub use self::alloc::{
     js_array_alloc, js_array_alloc_literal, js_array_alloc_with_length,
@@ -425,8 +426,8 @@ pub(crate) use self::alloc::{
     arraylike_has_no_indexed_properties, js_array_from_arraylike, js_array_from_string_codepoints,
 };
 pub(crate) use self::flat_clone::{
-    dense_number_prefix, dense_spread_copy, dense_spread_source, flattenable_array_ptr,
-    number_prefix_resolved, plain_call_spread_source,
+    dense_number_prefix, dense_spread_copy, dense_spread_source, dense_value_prefix,
+    flattenable_array_ptr, number_prefix_resolved, plain_call_spread_source,
 };
 pub(crate) use self::header::{
     MIN_ARRAY_CAPACITY, NumericArrayLayout, array_byte_size, array_byte_size_within_ceiling,

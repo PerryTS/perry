@@ -309,6 +309,8 @@ pub(super) fn register_stream(session_handle: i64, peer: Option<(i64, i64)>) -> 
         headers_sent: client,
         sent_headers: f64::from_bits(TAG_UNDEFINED),
         sent_entries: None,
+        sent_trailers: f64::from_bits(TAG_UNDEFINED),
+        sent_info_headers: f64::from_bits(TAG_UNDEFINED),
         listeners: HashMap::new(),
         turnloop_conn: conn_id,
         exchange: None,

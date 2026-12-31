@@ -591,21 +591,52 @@ unsafe fn apply_with_spread_text_impl(
     ) {
         super::throw_not_callable_named(callee_text);
     }
-    if !callee_text.is_null() {
-        super::throw_unless_callable_named(
-            (closure_box.to_bits() & crate::value::POINTER_MASK) as *const ClosureHeader,
-            callee_text,
-        );
+    let closure = (closure_box.to_bits() & crate::value::POINTER_MASK) as *const ClosureHeader;
+    if !callee_text.is_null() && crate::closure::closure_info(closure).is_none() {
+        super::throw_unless_callable_named(closure, callee_text);
     }
-    unsafe {
-        js_closure_call_apply_with_spread(
-            closure_box,
-            this,
-            regular_args,
-            regular_count,
-            spread_arr_handle,
-        )
-    }
+    // The emitted call hands on what `js_array_like_to_array` answered: a heap
+    // array, which its own header admits.
+    let arr = crate::value::js_nanbox_pointer(spread_arr_handle).to_bits();
+    let arr = crate::array::clean_arr_ptr(arr as *const crate::array::ArrayHeader);
+    unsafe { apply_with_spread_array(closure_box, this, regular_args, regular_count, arr) }
+}
+
+/// Call `entry`, the compiled entry of `closure`, with `regular` and the
+/// `spread` elements of `arr` in cells of this frame: the entry reads its
+/// arguments from there, and roots the ones it keeps across a collection.
+unsafe fn apply_through_entry(
+    closure: *const ClosureHeader,
+    entry: *const u8,
+    this: crate::closure::JsThis,
+    regular: &[f64],
+    arr: *const crate::array::ArrayHeader,
+    spread: u32,
+) -> f64 {
+    use std::cell::UnsafeCell;
+    let total = regular.len() + spread as usize;
+    crate::closure::body_call::call_entry_filled(closure, entry, this, total, |cells| {
+        let (before, after) = cells.split_at_mut(regular.len());
+        if let ([cell], [value]) = (&mut *before, regular) {
+            // One store: the loop below becomes a call of `memcpy`.
+            cell.write(UnsafeCell::new(*value));
+        } else {
+            for (cell, value) in before.iter_mut().zip(regular) {
+                cell.write(UnsafeCell::new(*value));
+            }
+        }
+        let mut plain = after.iter_mut();
+        let done = crate::array::dense_value_prefix(arr, |value| {
+            if let Some(cell) = plain.next() {
+                cell.write(UnsafeCell::new(value));
+            }
+        });
+        for (index, cell) in after.iter_mut().enumerate().skip(done as usize) {
+            // A hole, or an element that is no plain slot.
+            let value = crate::array::js_array_get_f64(arr, index as u32);
+            cell.write(UnsafeCell::new(value));
+        }
+    })
 }
 
 /// Closure call with regular + spread args: `cb(reg0, reg1, ..., ...spread_arr)`.
@@ -613,9 +644,9 @@ unsafe fn apply_with_spread_text_impl(
 /// Codegen lowers `closure(...args)` (or `closure(a, b, ...rest)`) at the
 /// CallSpread arm by collecting regular arg slots into a stack buffer,
 /// unboxing the spread source to an array handle, and calling this helper.
-/// We concatenate `regular_args[0..regular_count]` with the array's
-/// elements into a scratch buffer, then dispatch through
-/// `js_closure_call_array`.
+/// A compiled callee is entered with `regular_args[0..regular_count]` and the
+/// array's elements in its argument cells ([`apply_through_entry`]). For any
+/// other, both go to a scratch buffer and through `js_closure_call_array`.
 ///
 /// `closure_box` is a NaN-boxed closure value (the same shape that
 /// `lower_expr` produces for a closure-typed expression). A null/undefined
@@ -628,8 +659,27 @@ pub(crate) unsafe extern "C" fn js_closure_call_apply_with_spread(
     regular_count: i64,
     spread_arr_handle: i64,
 ) -> f64 {
-    use crate::array::ArrayHeader;
+    // #6518: resolve a push-grown array's forwarding stub (#233, the #6486
+    // family) before reading length. In-tree codegen callsites pre-resolve
+    // the spread source through `js_array_like_to_array` (whose real-Array
+    // arm runs `clean_arr_ptr`), but this helper is `#[unsafe(no_mangle)]` and
+    // declared to stdlib FFI — a caller passing a raw handle to a grown
+    // array would read the forwarding pointer's bytes as the spread length.
+    // Don't lean on upstream cleaning for memory safety here; the re-clean
+    // on an already-resolved pointer is cheap.
+    let arr = crate::array::clean_arr_ptr(spread_arr_handle as *const crate::array::ArrayHeader);
+    apply_with_spread_array(closure_box, this, regular_args, regular_count, arr)
+}
 
+/// `arr` is what `clean_arr_ptr` answered for the array of the spread values.
+#[inline(always)]
+unsafe fn apply_with_spread_array(
+    closure_box: f64,
+    this: crate::closure::JsThis,
+    regular_args: *const f64,
+    regular_count: i64,
+    arr: *const crate::array::ArrayHeader,
+) -> f64 {
     let bits = closure_box.to_bits();
     let closure_ptr = (bits & 0x0000_FFFF_FFFF_FFFF) as *const ClosureHeader;
     if closure_ptr.is_null() {
@@ -642,15 +692,6 @@ pub(crate) unsafe extern "C" fn js_closure_call_apply_with_spread(
         regular_count as usize
     };
 
-    // #6518: resolve a push-grown array's forwarding stub (#233, the #6486
-    // family) before reading length. In-tree codegen callsites pre-resolve
-    // the spread source through `js_array_like_to_array` (whose real-Array
-    // arm runs `clean_arr_ptr`), but this helper is `#[unsafe(no_mangle)]` and
-    // declared to stdlib FFI — a caller passing a raw handle to a grown
-    // array would read the forwarding pointer's bytes as the spread length.
-    // Don't lean on upstream cleaning for memory safety here; the re-clean
-    // on an already-resolved pointer is cheap.
-    let arr = crate::array::clean_arr_ptr(spread_arr_handle as *const ArrayHeader);
     let spread_n: usize = if arr.is_null() {
         0
     } else {
@@ -658,6 +699,16 @@ pub(crate) unsafe extern "C" fn js_closure_call_apply_with_spread(
     };
 
     let total = reg_n + spread_n;
+    if let Some(info) = crate::closure::closure_info(closure_ptr)
+        && let Some(entry) = info.call_entry()
+    {
+        let regular: &[f64] = if regular_args.is_null() || reg_n == 0 {
+            &[]
+        } else {
+            std::slice::from_raw_parts(regular_args, reg_n)
+        };
+        return apply_through_entry(closure_ptr, entry, this, regular, arr, spread_n as u32);
+    }
 
     // Small fast path: stack buffer for up to 16 args (matches js_closure_call16).
     let mut stack_buf: [f64; 16] = [0.0; 16];

@@ -42,6 +42,7 @@ Install `ethers` from npm:
 
 | Subject | Limit |
 |---|---|
+| Ciphers | AES in CBC, CCM, CFB, CTR, ECB, GCM, OFB and key-wrap mode, `chacha20-poly1305` and `des-ede3-cbc` work; `getCiphers()` lists the names. AES in CTS, GCM-SIV, OCB, SIV, XTS and padded or inverse key-wrap mode, the other DES modes, `chacha20`, ARIA, Camellia and SM4 do not. |
 | Curves | `P-256`, `P-384`, `P-521`, `secp256k1`, Ed25519 and X25519 work. Ed448 and X448 do not. |
 | Other keys | DSA, DH, Ed448, X448 and SLH-DSA keys, RSA keys with more than two primes, and EC keys on other curves can be read and written as `pkcs8`, but every other use throws. |
 | Old encrypted keys | PEM files with `Proc-Type` and `DEK-Info` lines are not read. Convert them to PKCS#8. |

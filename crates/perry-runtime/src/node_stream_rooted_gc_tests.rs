@@ -903,3 +903,143 @@ fn failed_pipeline_rereads_callback_and_error_after_collecting_destroy() {
     assert_eq!(seen.len(), 1, "the live callback must run once: {seen:?}");
     assert_eq!(seen[0].1, err.get_nanbox_f64().to_bits());
 }
+
+// ── listeners that collect inside a method of the stream ────────────────
+
+/// Runs `call` on a readable that holds `"abc"`, where a listener of `event`
+/// collects, and asserts that the call answers with the live stream.
+fn returns_live_stream(event: &'static [u8], setup: fn(f64), call: fn(f64) -> f64) {
+    let _gc = moving_gc();
+    let scope = RuntimeHandleScope::new();
+    let (stream, _) = buffered_readable(&scope, &[b"abc"], None);
+    listen(
+        stream.get_nanbox_f64(),
+        event,
+        closure_value(crate::fn_info!(collecting_listener, 1; with_declared(1))),
+    );
+    setup(stream.get_nanbox_f64());
+    let before = bits(&[&stream]);
+
+    let returned = call(stream.get_nanbox_f64());
+
+    assert_eq!(COLLECTIONS.with(Cell::get), 1, "the listener must collect");
+    assert_all_moved(&before, &bits(&[&stream]));
+    assert_eq!(returned.to_bits(), stream.get_nanbox_u64());
+}
+
+#[test]
+fn pause_returns_the_live_stream_after_a_collecting_listener() {
+    returns_live_stream(b"pause", |_| {}, pause_readable_stream);
+}
+
+#[test]
+fn unpipe_returns_the_live_stream_after_a_collecting_listener() {
+    returns_live_stream(
+        b"pause",
+        |stream| {
+            let scope = RuntimeHandleScope::new();
+            let stream = scope.root_nanbox_f64(stream);
+            let dest = js_node_stream_writable_new(undefined());
+            add_pipe_destination(stream.get_nanbox_f64(), dest);
+        },
+        |stream| js_node_stream_method_unpipe(raw_ptr_from_value(stream) as i64, undefined()),
+    );
+}
+
+#[test]
+fn unshift_rereads_stream_after_a_collecting_data_listener() {
+    let _gc = moving_gc();
+    let scope = RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(js_node_stream_readable_new(undefined()));
+    listen(
+        stream.get_nanbox_f64(),
+        b"data",
+        closure_value(crate::fn_info!(collecting_listener, 1; with_declared(1))),
+    );
+    // Not the default mark, which a stale stream would answer with.
+    set_hidden_value(stream.get_nanbox_f64(), hidden_hwm_key(), 2.0);
+    let before = bits(&[&stream]);
+
+    let chunk = buffer_value_from_bytes(b"abc");
+    let room = unshift_chunk(stream.get_nanbox_f64(), chunk, UTF8_TAG);
+
+    assert_eq!(COLLECTIONS.with(Cell::get), 1, "the listener must collect");
+    assert_all_moved(&before, &bits(&[&stream]));
+    assert_eq!(room.to_bits(), TAG_FALSE, "3 bytes are past the mark of 2");
+}
+
+#[test]
+fn collected_chunks_are_those_of_the_live_stream() {
+    let _gc = moving_gc();
+    let scope = RuntimeHandleScope::new();
+    let stream = readable_with_collecting_read(&scope);
+    let before = bits(&[&stream]);
+
+    let bytes = js_node_stream_collect_bytes(stream.get_nanbox_f64());
+
+    assert_eq!(COLLECTIONS.with(Cell::get), 1, "_read must collect");
+    assert_all_moved(&before, &bits(&[&stream]));
+    assert_eq!(bytes, b"abc");
+}
+
+/// A full destination pauses the source, whose 'pause' listener collects.
+/// Its 'drain' must find the live source and set it going.
+#[test]
+fn drain_resumes_the_live_source_after_a_collecting_pause_listener() {
+    let _gc = moving_gc();
+    let scope = RuntimeHandleScope::new();
+    let (source, _) = buffered_readable(&scope, &[b"abc"], None);
+    let dest = scope.root_nanbox_f64(js_node_stream_writable_new(undefined()));
+    add_pipe_destination(source.get_nanbox_f64(), dest.get_nanbox_f64());
+    listen(
+        source.get_nanbox_f64(),
+        b"pause",
+        closure_value(crate::fn_info!(collecting_listener, 1; with_declared(1))),
+    );
+    let before = bits(&[&source, &dest]);
+
+    pause_until_drained(&source, &dest);
+
+    assert_eq!(COLLECTIONS.with(Cell::get), 1, "the listener must collect");
+    assert_all_moved(&before, &bits(&[&source, &dest]));
+    assert!(readable_is_paused(source.get_nanbox_f64()));
+    let event = literal_string_value(b"drain");
+    let _ = emit_stream_event(dest.get_nanbox_f64(), event, &[]);
+    assert!(readable_is_flowing(source.get_nanbox_f64()));
+}
+
+/// The source waits for every full destination, and an unpiped one no longer
+/// holds it up.
+#[test]
+fn source_waits_for_every_full_destination() {
+    let _gc = moving_gc();
+    let scope = RuntimeHandleScope::new();
+    let (source, _) = buffered_readable(&scope, &[b"abc"], None);
+    let dests: Vec<_> = (0..3)
+        .map(|_| scope.root_nanbox_f64(js_node_stream_writable_new(undefined())))
+        .collect();
+    for dest in &dests {
+        add_pipe_destination(source.get_nanbox_f64(), dest.get_nanbox_f64());
+    }
+    for dest in &dests[..2] {
+        pause_until_drained(&source, dest);
+        // A second refusal adds no second listener.
+        pause_until_drained(&source, dest);
+        let event = literal_string_value(b"drain");
+        let count = stream_listener_count_for_event(dest.get_nanbox_f64(), event);
+        assert_eq!(count, 1);
+    }
+
+    let event = literal_string_value(b"drain");
+    let _ = emit_stream_event(dests[0].get_nanbox_f64(), event, &[]);
+    assert!(
+        readable_is_paused(source.get_nanbox_f64()),
+        "one is still full"
+    );
+    unpipe_destination(source.get_nanbox_f64(), dests[1].get_nanbox_f64());
+    assert!(readable_is_flowing(source.get_nanbox_f64()));
+
+    // Refused by a destination that was unpiped during the write.
+    pause_until_drained(&source, &dests[1]);
+    assert!(readable_is_flowing(source.get_nanbox_f64()));
+}

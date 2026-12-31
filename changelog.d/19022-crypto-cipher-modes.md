@@ -1,0 +1,1 @@
+- `crypto.createCipheriv` and `createDecipheriv` have AES in CTR, CCM, CFB, CFB8, CFB1 and OFB mode, and `des-ede3-cbc` (`des3`). `getCiphers()`, `getCipherInfo()` and the two functions read one table. `getCipherInfo()` lists its properties in node's order, omits `blockSize` for `chacha20-poly1305`, and knows the nonce lengths of CCM (#17746).

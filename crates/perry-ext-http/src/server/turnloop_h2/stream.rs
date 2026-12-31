@@ -125,7 +125,13 @@ pub(crate) struct H2Stream {
     /// Once `outbox` drains, END_STREAM goes with the last frame.
     pub(crate) outbox_end: bool,
     /// Trailers to send instead of END_STREAM on the last DATA frame.
-    pub(crate) send_trailers: Vec<(String, String)>,
+    pub(crate) send_trailers: Vec<Header>,
+    /// The program names the trailers once the body left: the end waits.
+    pub(crate) awaits_trailers: bool,
+    /// The program was told that the body left.
+    pub(crate) trailers_asked: bool,
+    /// The peer had to make room for the last of the body.
+    pub(crate) stalled: bool,
     pub(crate) headers_sent: bool,
     pub(crate) remote_end: bool,
     pub(crate) local_end: bool,
@@ -159,6 +165,9 @@ impl H2Stream {
             outbox: Outbox::default(),
             outbox_end: false,
             send_trailers: Vec::new(),
+            awaits_trailers: false,
+            trailers_asked: false,
+            stalled: false,
             headers_sent: false,
             remote_end: false,
             local_end: false,
@@ -709,7 +718,7 @@ pub(crate) fn h2_send_response(conn_id: impl Into<Target>, h2_id: u32, shape: Re
         let stream = &mut conn.streams[i];
         stream.outbox = body.into();
         stream.outbox_end = true;
-        stream.send_trailers = shape.trailers;
+        stream.send_trailers = trailer_fields(&shape.trailers);
         pump_outbox(conn);
         flush(conn);
     });
@@ -731,6 +740,21 @@ pub(crate) fn send_informational(
         Some(())
     });
     sent.flatten().is_some()
+}
+
+/// `stream.additionalHeaders()`: any block of 1xx headers. One without a status
+/// ends the stream here, as the peer would answer it.
+pub(crate) fn send_info(target: Target, h2_id: u32, headers: Vec<Header>) {
+    super::conn::with_owned(target, |conn| {
+        let Some(core) = conn.core.as_mut() else {
+            return;
+        };
+        if core.send_headers(h2_id, &headers, false).is_err() {
+            let _ = core.reset(h2_id, PROTOCOL_ERROR);
+            on_reset(conn, h2_id, PROTOCOL_ERROR);
+        }
+        flush(conn);
+    });
 }
 
 /// `res.flushHeaders()` / the first `res.write(...)`: send the head now, or
@@ -815,11 +839,54 @@ pub(crate) fn h2_finish_body(
             return;
         };
         conn.streams[i].outbox_end = true;
-        conn.streams[i].send_trailers = trailers.to_vec();
+        // Those of `sendTrailers()` are set on their own.
+        if !conn.streams[i].awaits_trailers {
+            conn.streams[i].send_trailers = trailer_fields(trailers);
+        }
         pump_outbox(conn);
         open_pending(conn);
         flush(conn);
     });
+}
+
+fn trailer_fields(trailers: &[(String, String)]) -> Vec<Header> {
+    let field = |(name, value): &(String, String)| {
+        let value = crate::latin1::encode_h2_field(name, value)?;
+        Some(Header::new(&name.to_ascii_lowercase(), value))
+    };
+    trailers.iter().filter_map(field).collect()
+}
+
+/// The body of `h2_id` ends only with [`release_trailers`].
+pub(crate) fn await_trailers(target: Target, h2_id: u32) {
+    super::conn::with_owned(target, |conn| {
+        if let Some(i) = index_of(conn, h2_id) {
+            conn.streams[i].awaits_trailers = true;
+        }
+    });
+}
+
+pub(crate) fn set_trailers(target: Target, h2_id: u32, trailers: Vec<Header>) {
+    super::conn::with_owned(target, |conn| {
+        if let Some(i) = index_of(conn, h2_id) {
+            conn.streams[i].send_trailers = trailers;
+        }
+    });
+}
+
+/// End the body of `h2_id` with its trailers. As in Node, a block without
+/// fields is an empty DATA frame.
+pub(crate) fn release_trailers(target: Target, h2_id: u32) {
+    super::conn::with_owned(target, |conn| {
+        let Some(i) = index_of(conn, h2_id) else {
+            return;
+        };
+        conn.streams[i].awaits_trailers = false;
+        pump_outbox(conn);
+        open_pending(conn);
+        flush(conn);
+    });
+    maybe_drain(target);
 }
 
 /// `res.destroy()` / `stream.close(code)` — one stream, not the connection.
@@ -888,7 +955,7 @@ pub(crate) fn pump_outbox(conn: &mut H2Conn) {
         loop {
             let (end, remaining) = {
                 let s = &conn.streams[i];
-                (s.outbox_end, s.outbox.len() - sent)
+                (s.outbox_end && !s.awaits_trailers, s.outbox.len() - sent)
             };
             if remaining == 0 && !end {
                 break;
@@ -912,18 +979,12 @@ pub(crate) fn pump_outbox(conn: &mut H2Conn) {
                 if end_with_data {
                     conn.streams[i].local_end = true;
                 } else {
-                    let trailers: Vec<Header> = conn.streams[i]
-                        .send_trailers
-                        .iter()
-                        .filter_map(|(k, v)| {
-                            let value = crate::latin1::encode_h2_field(k, v)?;
-                            Some(Header::new(&k.to_ascii_lowercase(), value))
-                        })
-                        .collect();
-                    let Some(core) = conn.core.as_mut() else {
+                    let H2Conn { core, streams, .. } = &mut *conn;
+                    let Some(core) = core.as_mut() else {
                         break;
                     };
-                    if core.send_headers(h2_id, &trailers, true).is_err() {
+                    let trailers = &streams[i].send_trailers;
+                    if core.send_headers(h2_id, trailers, true).is_err() {
                         refused.push(h2_id);
                         break;
                     }
@@ -940,6 +1001,18 @@ pub(crate) fn pump_outbox(conn: &mut H2Conn) {
         let stream = &mut conn.streams[i];
         stream.outbox.consume(sent);
         stream.sent += sent as u64;
+        if stream.awaits_trailers && stream.outbox_end && refused.last() != Some(&h2_id) {
+            let left = stream.outbox.is_empty();
+            stream.stalled |= !left;
+            if left && !std::mem::replace(&mut stream.trailers_asked, true) {
+                crate::server::http2_server::push_h2_event(
+                    Http2PendingEvent::StreamWantsTrailers {
+                        stream_handle: stream.handle,
+                        stalled: stream.stalled,
+                    },
+                );
+            }
+        }
         let mut heard = stream.outbox.is_empty();
         while stream
             .unsent_writes

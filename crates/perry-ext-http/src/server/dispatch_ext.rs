@@ -351,6 +351,8 @@ fn is_h2_stream_member(name: &str) -> bool {
             | "rstCode"
             | "headersSent"
             | "sentHeaders"
+            | "sentTrailers"
+            | "sentInfoHeaders"
             | "session"
             | "state"
             | "bufferSize"
