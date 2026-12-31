@@ -189,6 +189,41 @@ pub fn remember_range(parent: *mut u8, slots: usize, count: usize, due: impl Fn(
     }
 }
 
+/// `copy` is a verbatim copy of `source`, both old cells: every slot that is
+/// due in `source` is due in `copy`, which is listed if there is one. The work
+/// is the dirty pages of the source. False, and nothing done, unless both are
+/// large runs and `copy` has the pages of `source`.
+pub fn carry_due(source: *mut u8, copy: *mut u8) -> bool {
+    let (Some(from), Some(to)) = (large_run_of(source), large_run_of(copy)) else {
+        return false;
+    };
+    if run_pages(to) < run_pages(from) || heap().sabotage_record {
+        return false;
+    }
+    if unsafe { *flags_of(source) } & REMEMBERED == 0 {
+        // Not listed: no slot of it names a cell that is not old.
+        return true;
+    }
+    let (dirty, count) = dirty_words(from);
+    for w in 0..count {
+        let mut pages = unsafe { *dirty.add(w) };
+        while pages != 0 {
+            let first = (w * 64 + pages.trailing_zeros() as usize) * SLOT_WORDS;
+            pages &= pages - 1;
+            for word in first..first + SLOT_WORDS {
+                let bits = unsafe { *slot_words(from).add(word) };
+                if bits != 0 {
+                    let at = word * 512;
+                    // Lists the copy, and starts its slot words, with the first one.
+                    remember(copy, to + at + bits.trailing_zeros() as usize * 8);
+                    unsafe { mark_due(to, at, bits) };
+                }
+            }
+        }
+    }
+    true
+}
+
 /// A reference to a cell that is not old was stored into `slot` of `parent`.
 /// Parents that are not old cells or malloc objects need no record.
 pub fn remember(parent: *mut u8, slot: usize) {

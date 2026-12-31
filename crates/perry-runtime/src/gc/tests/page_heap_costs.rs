@@ -379,3 +379,94 @@ fn growth_replays_an_array_of_references_as_one_range() {
 fn growth_does_not_read_a_pointer_free_array() {
     assert!(grown(GC_LAYOUT_POINTER_FREE, 0).is_empty());
 }
+
+/// Growth of a 70,000-slot array (its dirty bits are longer than one word) by
+/// the record alone: `(carried, due slots of the copy)`. Slot 5 lost its young
+/// child behind the barrier's back, so only the source's record names it.
+fn carried(young_source: bool, sabotaged: u16) -> (bool, Vec<usize>) {
+    const SLOTS: usize = 70_000;
+    isolated(move || unsafe {
+        let bytes = std::mem::size_of::<crate::array::ArrayHeader>() + SLOTS * 8;
+        let (source, from) = if young_source {
+            let source =
+                crate::arena::arena_alloc_gc_large_young_no_collect(bytes, 8, GC_TYPE_ARRAY)
+                    as *mut crate::array::ArrayHeader;
+            assert!(!source.is_null());
+            (*source).length = SLOTS as u32;
+            (*source).capacity = SLOTS as u32;
+            (*source).named = std::ptr::null_mut();
+            let from = crate::array::array_elements_ptr(source) as *mut u64;
+            std::ptr::write_bytes(from, 0, SLOTS);
+            (source, from)
+        } else {
+            alloc_old_test_array(SLOTS as u32)
+        };
+        for index in [3usize, 5, 700, 69_000] {
+            store(
+                source as usize,
+                from.add(index),
+                string_bits(young_text()),
+            );
+        }
+        *from.add(5) = 0;
+        let (copy, to) = alloc_old_test_array(2 * SLOTS as u32);
+        std::ptr::copy_nonoverlapping(from, to, SLOTS);
+        let _off = (sabotaged != 0).then(|| sabotage::Guard::arm(sabotaged));
+        let done = crate::gc::relocate_copied_old_object_remembered_slots(
+            copy as usize,
+            source as usize,
+            copy as usize,
+            bytes,
+        );
+        (done, due_slots(copy as usize, to, 2 * SLOTS))
+    })
+}
+
+#[test]
+fn growth_carries_the_record_of_an_old_large_array() {
+    assert_eq!(carried(false, 0), (true, vec![3, 5, 700, 69_000]));
+    assert_eq!(carried(false, sabotage::COPY), (true, vec![]));
+}
+
+/// The record of a young array is empty and proves nothing.
+#[test]
+fn growth_of_a_young_array_carries_nothing() {
+    assert_eq!(carried(true, 0), (false, vec![]));
+}
+
+/// The strings of an old array of 1024 that is grown by the runtime, after a
+/// young collection: how many are left.
+fn grown_strings_survive(sabotaged: u16) -> usize {
+    isolated(move || unsafe {
+        let (source, from) = alloc_old_test_array(1024);
+        let mut root = ptr_bits(source as usize);
+        js_gc_register_global_root(&mut root as *mut u64 as i64);
+        let texts: Vec<usize> = (0..1024)
+            .map(|index| {
+                let text = young_text();
+                store(source as usize, from.add(index), string_bits(text));
+                text
+            })
+            .collect();
+        let grown = {
+            let _off = (sabotaged != 0).then(|| sabotage::Guard::arm(sabotaged));
+            crate::array::js_array_grow(source, 2048)
+        };
+        assert_ne!(grown, source);
+        root = ptr_bits(grown as usize);
+        std::hint::black_box(&root);
+        // The outgrown array lists the same strings; without its slots the
+        // copy is all that keeps them.
+        let header = header_from_user_ptr(source as *const u8) as *mut u8;
+        crate::pheap::remset_retain(&mut |parent| parent != header);
+        let _verify_off = crate::gc::verify::PostCollectionVerifyOff::new();
+        young();
+        texts.iter().filter(|&&text| alive(text)).count()
+    })
+}
+
+#[test]
+fn strings_of_a_grown_old_array_survive() {
+    assert_eq!(grown_strings_survive(0), 1024);
+    assert_eq!(grown_strings_survive(sabotage::COPY), 0);
+}

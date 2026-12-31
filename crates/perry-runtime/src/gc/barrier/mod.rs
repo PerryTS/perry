@@ -1288,7 +1288,42 @@ pub(crate) fn relocate_copied_old_object_remembered_slots(
     if !incremental_mark_barrier_globally_idle() {
         return false;
     }
+    if new_base == new_parent_addr && carry_paged_slots(old_base, new_parent_addr) {
+        return true;
+    }
     relocate_old_object_remembered_slots(new_parent_addr, old_base, new_base, copied_bytes)
+}
+
+/// [`relocate_copied_old_object_remembered_slots`] for a verbatim copy at
+/// offset 0 of the old large page-heap cell `source` into the old large cell
+/// `copy`: what is due in the source is due in the copy.
+///
+/// It rests on the rule the young collection reads by (`verify_remembered`
+/// checks it): every slot of an old parent that names a cell which is not old
+/// is recorded, by the store or by the collection that made the parent old.
+/// So the source must be old; the record of a young one is empty and proves
+/// nothing. False: one of the two is another kind of cell, or the copy is
+/// counted, and nothing was done.
+fn carry_paged_slots(source: usize, copy: usize) -> bool {
+    if !barrier_remembering_active() || !super::policy::gc_trace_known_off() {
+        return false;
+    }
+    let probe = crate::arena::PagedProbe::read();
+    let old_cell = |user: usize| {
+        let header = user.wrapping_sub(GC_HEADER_SIZE);
+        let old = GC_FLAG_ARENA | GC_FLAG_TENURED;
+        (probe.paged_base(header).is_some()
+            && unsafe { (*(header as *const GcHeader)).gc_flags } & old == old)
+            .then_some(header as *mut u8)
+    };
+    let (Some(source), Some(copy)) = (old_cell(source), old_cell(copy)) else {
+        return false;
+    };
+    #[cfg(test)]
+    if crate::arena::sabotage::skipping(crate::arena::sabotage::COPY) {
+        return crate::pheap::is_large_cell(source);
+    }
+    crate::pheap::carry_due(source, copy)
 }
 
 /// Move remembered bits for a no-safepoint slot move within one parent (shift,
