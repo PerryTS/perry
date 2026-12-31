@@ -124,6 +124,58 @@ pub(super) unsafe fn visit_gc_layout_slot_descriptors_generic<const DIAGNOSTICS:
 ) where
     F: FnMut(GcMutableSlotDescriptor) + ?Sized,
 {
+    if (*header).obj_type == GC_TYPE_CLOSURE && (*header).gc_flags & GC_FLAG_FORWARDED == 0 {
+        let closure = (header as *mut u8).add(GC_HEADER_SIZE) as *mut crate::closure::ClosureHeader;
+        if let Some(row) = crate::object::shapes::closure_shape_record(closure) {
+            visit_closure_row(closure as usize, row, &mut |slot| visit(slot));
+        }
+    }
+    visit_gc_layout_own_slots::<DIAGNOSTICS, _>(header, visit);
+}
+
+/// The notes and edges of the row a function names: those of an object
+/// ([`visit_object_layout_slots`]). Out of line, as hardly any function has a row of its own.
+#[cold]
+#[inline(never)]
+unsafe fn visit_closure_row(
+    closure: usize,
+    row: crate::object::shapes::ShapeRecordRef,
+    visit: &mut dyn FnMut(GcMutableSlotDescriptor),
+) {
+    use crate::object::shapes;
+    let (full, row) = (full_trace_active(), Some(row));
+    if full {
+        shapes::note_full_trace_carrier(row);
+    }
+    if !shapes::old_generation_carrier_already_noted(row)
+        && !crate::arena::pointer_in_nursery(closure)
+    {
+        shapes::note_old_generation_carrier(row);
+    }
+    for slot in [
+        crate::object::gc_shape_keys_edge_slot(row),
+        crate::object::gc_shape_prototype_edge_slot(row, full),
+        shapes::evaluation_holder_slot(row, full),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        visit(
+            GcMutableSlotDescriptor::Slot(GcMutableSlot::runtime_root(slot))
+                .with_layout(HeapChildSlotReadKind::Prefix),
+        );
+    }
+}
+
+/// The slots of a cell, without the row a function names (the marker of a cycle gives
+/// that itself, `cmark_slots`).
+#[inline(always)]
+pub(super) unsafe fn visit_gc_layout_own_slots<const DIAGNOSTICS: bool, F>(
+    header: *mut GcHeader,
+    visit: &mut F,
+) where
+    F: FnMut(GcMutableSlotDescriptor) + ?Sized,
+{
     let mut child_slots = gc_child_slots(header);
     // #8112: the authoritative ordered-keys edge, taken from the shape record
     // `gc_child_slots` already resolved for this receiver. It is the boxed
@@ -444,7 +496,8 @@ unsafe fn visit_gc_rewrite_slot_descriptors_with<
             layout_descriptors!();
         }
         GcRewriteDescriptorKind::Closure => {
-            // Captures and the own-property bag edge (`ClosureCaptures`).
+            // Captures, the own-property bag edge (`ClosureCaptures`), and the
+            // words of the shape row the function names.
             layout_descriptors!();
         }
         GcRewriteDescriptorKind::Promise => {

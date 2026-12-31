@@ -57,6 +57,7 @@ mod full_mark_remembered;
 mod full_mark_word;
 mod function_birth_satb;
 mod function_prototype_ownership;
+mod function_shape_rows;
 mod gc_counts;
 mod gc_log_direct;
 mod global_bootstrap;

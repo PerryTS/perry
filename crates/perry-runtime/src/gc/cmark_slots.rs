@@ -1,9 +1,11 @@
 //! The slots of ONE cell as the marker of a cycle takes them (R-SLOTS, `pheap::cmark::slots`):
 //! the descriptors of the exact trace, without the words of the shape row the cell names.
 //! The marker gives a row once per cycle and leaves its notes itself (`cmark::follow_row`);
-//! the walk of an object would leave them a second time and hide that one is missing.
+//! the walk of an object or a function would leave them a second time and hide that one is missing.
 
-use super::layout_slot_visit::{visit_gc_rewrite_slot_descriptors_shared, visit_meta_own_slots};
+use super::layout_slot_visit::{
+    visit_gc_layout_own_slots, visit_gc_rewrite_slot_descriptors_shared, visit_meta_own_slots,
+};
 use super::*;
 
 pub(crate) enum CellSlots {
@@ -28,6 +30,9 @@ pub(crate) unsafe fn cmark_cell_slots(header: usize, visit: &mut dyn FnMut(CellS
     if ty == GC_TYPE_OBJECT_META {
         let meta = user as *mut crate::object::ObjectMeta;
         return visit_meta_own_slots(meta, |slot| visit(given(slot)));
+    }
+    if ty == GC_TYPE_CLOSURE {
+        return visit_gc_layout_own_slots::<false, _>(cell, &mut |slot| visit(given(slot)));
     }
     if !crate::gc_type_is_object!(ty) {
         return visit_gc_rewrite_slot_descriptors_shared::<false>(cell, &mut |slot| {

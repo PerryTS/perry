@@ -58,7 +58,7 @@ unsafe fn arguments_slots(
 /// [`scan_shape_table_keys_mut`], in the starting collection as in a full.
 ///
 /// # Safety
-/// `user` is a live object, or an `ObjectMeta` cell when `ty` says so.
+/// `user` is a live object, or a function or an `ObjectMeta` cell when `ty` says so.
 pub(crate) unsafe fn cmark_row_words(ty: u8, user: usize, notes: bool, visit: &mut dyn FnMut(u64)) {
     let record = if ty == crate::gc::GC_TYPE_OBJECT_META {
         let word = ((*(user as *const crate::object::ObjectMeta)).instance_birth >> 32) as u32;
@@ -66,6 +66,8 @@ pub(crate) unsafe fn cmark_row_words(ty: u8, user: usize, notes: bool, visit: &m
             return;
         }
         shape_record_for_word(LayoutWord(word))
+    } else if ty == crate::gc::GC_TYPE_CLOSURE {
+        closure_shape_record(user as *const crate::closure::ClosureHeader)
     } else {
         object_shape_record(user as *const crate::object::ObjectHeader)
     };
@@ -108,13 +110,22 @@ unsafe fn for_each_row_word(record: Option<ShapeRecordRef>, visit: &mut dyn FnMu
     }
 }
 
-/// The row check: what is wrong with the row the live object at `user` names? `stays` says
+/// The row check: what is wrong with the row the live object or function at `user` names? `stays` says
 /// whether the cell a row word names is there after the collection.
 ///
 /// # Safety
-/// `user` is a live object that is not forwarded.
+/// `user` is a live object or function that is not forwarded.
 pub(crate) unsafe fn cmark_row_fault(user: usize, stays: &dyn Fn(u64) -> bool) -> Option<String> {
-    let word = crate::object::shapes::object_shape_stamp(user as *const _);
+    let header = &*crate::gc::header_from_trusted_user_ptr(user as *const u8);
+    let word = if header.obj_type == crate::gc::GC_TYPE_CLOSURE {
+        let word = (*(user as *const crate::closure::ClosureHeader)).shape_id;
+        if perry_abi::layouts::is_function_family_word(word.0) {
+            return None;
+        }
+        word
+    } else {
+        crate::object::shapes::object_shape_stamp(user as *const _)
+    };
     let Some(record) = shape_record_of_receiver(word.0) else {
         return is_layout_word(word.0 & !crate::codegen_abi::LAYOUT_SHADOW_BIT)
             .then(|| format!("row {:#x} is retired", word.0));
@@ -139,12 +150,17 @@ pub(crate) unsafe fn cmark_row_fault(user: usize, stays: &dyn Fn(u64) -> bool) -
     None
 }
 
-/// Check mode's class table: which row word of the object at `parent` names
+/// Check mode's class table: which row word of the object or function at `parent` names
 /// `child` (both user pointers).
 pub(crate) fn cmark_row_word_kind(parent: usize, child: usize) -> &'static str {
     const A: u64 = 0x0000_FFFF_FFFF_FFFF;
     unsafe {
-        let record = object_shape_record(parent as *mut crate::object::ObjectHeader);
+        let header = &*crate::gc::header_from_trusted_user_ptr(parent as *const u8);
+        let record = if header.obj_type == crate::gc::GC_TYPE_CLOSURE {
+            closure_shape_record(parent as *const crate::closure::ClosureHeader)
+        } else {
+            object_shape_record(parent as *const crate::object::ObjectHeader)
+        };
         let names = |slot: Option<*mut u64>| slot.is_some_and(|s| (*s & A) as usize == child);
         if names(crate::object::gc_shape_keys_edge_slot(record)) {
             "keys"

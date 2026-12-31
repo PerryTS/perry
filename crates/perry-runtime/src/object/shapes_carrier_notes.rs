@@ -1,10 +1,57 @@
 //! The carrier notes that keep a shape descriptor alive: a full trace that
 //! visited a receiver, an external (compiler-owned) carrier, and a cache entry.
+//! A function is a receiver like an object: [`closure_shape_record`] is the row it carries.
 use super::{
     RECORD_FLAG_BIRTH_OWNER, RECORD_FLAG_CACHE_CARRIER, RECORD_FLAG_CARRIED_SEEN,
     RECORD_FLAG_EXTERNAL_CARRIER, RECORD_FLAG_OLD_CARRIER, RECORD_FLAG_OLD_CARRIER_SEEN,
-    ShapeDescriptor, ShapeRecord, ShapeRecordRef, ShapeSlab, note_shape_carrier_candidate,
+    ShapeDescriptor, ShapeRecord, ShapeRecordRef, ShapeSlab, log_stamped_shape_keys,
+    note_old_generation_carrier, note_shape_carrier_candidate, shape_record_of_receiver,
 };
+use crate::closure::ClosureHeader;
+
+/// Unit tests: the collector takes a function for no carrier of its row.
+#[cfg(test)]
+#[thread_local]
+pub(crate) static FUNCTION_ROWS_DROPPED: std::cell::Cell<bool> = std::cell::Cell::new(false);
+
+/// The row a function carries, for the collector: its keys list and its [[Prototype]] live
+/// as long as a live function names them, as those of an object do. `None` on a family
+/// word, which nearly every function has: a family row is static, has no heap words, and
+/// its prototype is an intrinsic of the realm.
+///
+/// # Safety
+/// `closure` is a live function that is not forwarded.
+#[inline(always)]
+pub(crate) unsafe fn closure_shape_record(closure: *const ClosureHeader) -> Option<ShapeRecordRef> {
+    let word = (*closure).shape_id.0;
+    if perry_abi::layouts::is_function_family_word(word) {
+        return None;
+    }
+    #[cfg(test)]
+    if FUNCTION_ROWS_DROPPED.get() {
+        return None;
+    }
+    shape_record_of_receiver(word)
+}
+
+/// What the stamp of an object does after the word is written
+/// (`stamp_object_shape_id_with_carrier_note`), for a function: the marker of an open cycle
+/// is given the new row, a function no young collection visits is noted as an old carrier,
+/// and a program cell is remembered.
+///
+/// # Safety
+/// `closure` is a live function whose ShapeId was written just now.
+pub(crate) unsafe fn note_closure_stamped(closure: *const ClosureHeader) {
+    let Some(record) = closure_shape_record(closure) else {
+        return;
+    };
+    log_stamped_shape_keys((*closure).shape_id.0);
+    if !crate::arena::pointer_in_nursery(closure as usize) {
+        note_old_generation_carrier(Some(record));
+        note_shape_carrier_candidate(record.keys());
+        crate::gc::image_cells::note_program_cell_restamped(closure as usize);
+    }
+}
 
 /// Note that a complete full trace visited a receiver carrying this shape.
 /// Unlike the old-generation gate, this answers receiver liveness regardless

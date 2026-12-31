@@ -166,7 +166,10 @@ pub const S2_ENDUNREAD: u32 = 1 << 27;
 pub const S2_EXACTNOTES: u32 = 1 << 28;
 /// `oldunnoted`: a cell born old in a cycle does not note its row.
 pub const S2_OLDUNNOTED: u32 = 1 << 29;
-pub const WORDS2: [(&str, u32); 30] = [
+/// `fnrows`: a function is no carrier of the shape row it names.
+pub const S2_FNROWS: u32 = 1 << 30;
+pub const WORDS2: [(&str, u32); 31] = [
+    ("fnrows", S2_FNROWS),
     ("endunread", S2_ENDUNREAD),
     ("exactnotes", S2_EXACTNOTES),
     ("oldunnoted", S2_OLDUNNOTED),
