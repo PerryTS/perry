@@ -74,18 +74,13 @@ mod list_relative_plural;
 mod number_format;
 mod number_format_digits;
 mod number_format_options;
+mod number_operand;
 mod numbering_system;
 use numbering_system::{is_well_formed_numbering_system, resolve_numbering_system};
 mod canon_aliases;
-mod collator_locale;
-mod numeric_text;
-pub(crate) mod segmenter;
-#[cfg(feature = "intl-full-data")]
-mod segmenter_dict;
-pub mod segments_view;
-use numeric_text::{format_number_parts, split_numeric_parts};
 #[cfg(any(feature = "intl-display-names", feature = "intl-datetime"))]
 mod cldr;
+mod collator_locale;
 #[cfg(feature = "intl-display-names")]
 mod currency_data;
 #[cfg(feature = "intl-display-names")]
@@ -102,6 +97,10 @@ mod number_pattern;
 mod percent_pattern;
 #[cfg(feature = "intl-full-data")]
 mod relative_data;
+pub(crate) mod segmenter;
+#[cfg(feature = "intl-full-data")]
+mod segmenter_dict;
+pub mod segments_view;
 #[cfg(any(feature = "intl-display-names", feature = "intl-datetime"))]
 mod static_rows;
 use canon_aliases::canonicalize_unicode_extension_types;

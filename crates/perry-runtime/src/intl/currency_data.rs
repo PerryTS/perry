@@ -112,6 +112,8 @@ const CURRENCY: char = '\u{e001}';
 #[derive(Clone)]
 pub(crate) struct CurrencyPattern {
     symbol: String,
+    /// Around `NaN` and `∞` no space keeps a symbol of letters apart.
+    tight: String,
     positive: String,
     /// The explicit pattern of a negative amount, which has a `-` where the
     /// sign goes, or none (`(¤#,##0.00)`).
@@ -131,6 +133,15 @@ pub(crate) fn currency_pattern(
 ) -> Option<CurrencyPattern> {
     let loc = data_locale(locale)?;
     let currency = CurrencyType::try_from_str(&code.to_ascii_lowercase()).ok()?;
+    // ICU4X has no symbol where it is the code, and gives a parent's (`de-CH` `EUR`).
+    let row = if display == "narrowSymbol" {
+        "narrowCodes"
+    } else {
+        "codes"
+    };
+    let is_code = super::cldr::PERCENT
+        .get(&super::cldr::chain(locale), row)
+        .is_some_and(|codes| codes.split(' ').any(|own| own.eq_ignore_ascii_case(code)));
     let mut buffer = tinystr::TinyAsciiStr::EMPTY;
     let mut load_symbol = |width| {
         let attributes = CurrencySymbolsV1::make_attributes(currency, width, &mut buffer);
@@ -147,6 +158,7 @@ pub(crate) fn currency_pattern(
     };
     let (symbol, starts_alpha, ends_alpha) = match display {
         "code" => None,
+        _ if is_code => None,
         "narrowSymbol" => {
             load_symbol(CurrencySymbolsV1::NARROW).or_else(|| load_symbol(CurrencySymbolsV1::SHORT))
         }
@@ -166,6 +178,11 @@ pub(crate) fn currency_pattern(
     )
     .ok()?;
     let essentials = essentials.payload.get();
+    let tight = if accounting {
+        essentials.get_positive_accounting(false, false)
+    } else {
+        essentials.get_positive(false, false)
+    };
     let (positive, negative) = if accounting {
         (
             essentials.get_positive_accounting(starts_alpha, ends_alpha),
@@ -180,6 +197,7 @@ pub(crate) fn currency_pattern(
     let places = (NUMBER.to_string(), CURRENCY.to_string());
     Some(CurrencyPattern {
         symbol,
+        tight: tight.interpolate_to_string(&places),
         positive: positive.interpolate_to_string(&places),
         negative: negative.map(|pattern| pattern.interpolate_to_string(&places)),
         separators,
@@ -197,7 +215,9 @@ impl CurrencyPattern {
     ) -> Option<Vec<(&'static str, String)>> {
         let negative = sign.iter().any(|(kind, _)| *kind == "minusSign");
         let explicit = self.negative.as_deref().filter(|_| negative);
-        let text = explicit.unwrap_or(&self.positive);
+        let digits = number.iter().any(|(kind, _)| *kind == "integer");
+        let positive = if digits { &self.positive } else { &self.tight };
+        let text = explicit.unwrap_or(positive);
         let (mut number, mut symbol) = (Some(number), Some(self.symbol.clone()));
         let mut parts = Vec::new();
         let mut sign = Some(sign);

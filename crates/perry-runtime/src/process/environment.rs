@@ -81,9 +81,25 @@ pub(super) fn contains(name: &str) -> bool {
     }
 }
 
+/// glibc's `localtime_r` keeps the zone of its first call until `tzset`.
+fn zone_changed(name: &str) {
+    #[cfg(unix)]
+    if name == "TZ" {
+        unsafe extern "C" {
+            fn tzset();
+        }
+        unsafe { tzset() };
+    }
+    #[cfg(not(unix))]
+    let _ = name;
+}
+
 pub(super) fn set(name: &str, value: &str) {
     match current() {
-        Environment::Os => unsafe { std::env::set_var(name, value) },
+        Environment::Os => {
+            unsafe { std::env::set_var(name, value) };
+            zone_changed(name);
+        }
         Environment::Private(entries) => {
             let mut entries = entries.lock().unwrap();
             if let Some((_, previous)) = entries.iter_mut().find(|(key, _)| key == name) {
@@ -98,7 +114,10 @@ pub(super) fn set(name: &str, value: &str) {
 
 pub(super) fn remove(name: &str) {
     match current() {
-        Environment::Os => unsafe { std::env::remove_var(name) },
+        Environment::Os => {
+            unsafe { std::env::remove_var(name) };
+            zone_changed(name);
+        }
         Environment::Private(entries) => entries.lock().unwrap().retain(|(key, _)| key != name),
     }
     super::env_cache::note_write();
