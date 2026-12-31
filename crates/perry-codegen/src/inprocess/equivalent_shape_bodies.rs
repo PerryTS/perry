@@ -224,6 +224,43 @@ define void @caller() {
         assert!(module.get_function("perry_method_C_visit$pshape").is_some());
     }
 
+    /// The proven-shape clone of a body with an exception edge is folded into the
+    /// ordinary body, which stays as it was, edge and landing pad included.
+    #[test]
+    fn exception_bodies_remain_intact() {
+        let context = Context::create();
+        let body = r#"
+entry:
+  %value = invoke double @collect(double %x) to label %ok unwind label %fail
+ok:
+  ret double %value
+fail:
+  %pad = landingpad { ptr, i32 } cleanup
+  %again = call double @collect(double 0.0)
+  resume { ptr, i32 } %pad
+"#;
+        let ir = format!(
+            r#"
+declare double @collect(double)
+declare i32 @personality(...)
+define double @perry_method_C_keep(double %x) personality ptr @personality {{ {body} }}
+define double @perry_method_C_keep$pshape(double %x) personality ptr @personality {{ {body} }}
+"#
+        );
+        let module = super::super::parse_ir_text(&context, &ir, "exception_shape").unwrap();
+        module.verify().unwrap();
+        let kept = |module: &inkwell::module::Module<'_>| {
+            let kept = module.get_function("perry_method_C_keep").unwrap();
+            kept.print_to_string().to_string()
+        };
+        let before = kept(&module);
+        assert!(before.contains("invoke") && before.contains("landingpad"));
+        apply(&module);
+        module.verify().unwrap();
+        assert!(module.get_function("perry_method_C_keep$pshape").is_none());
+        assert_eq!(before, kept(&module));
+    }
+
     #[test]
     fn parameter_abi_gc_personality_and_other_attributes_must_match() {
         for (params, prefix, suffix) in [

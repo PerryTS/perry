@@ -720,3 +720,25 @@ fn canonical_prefix_and_full_list_survive_element_rewrites() {
         full.with_mut_ptr(|a| assert_eq!(full_again.as_ptr(), a));
     }
 }
+
+/// The carriers of a full whose steps let the program run in between are not all
+/// noted, so it retires no shape; the next full in one stop does. Red control: the
+/// answer of `GcCycleState::trace_is_receiver_census` is always yes.
+#[test]
+fn a_full_in_steps_does_not_retire_from_a_partial_carrier_census() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _triggers = super::support::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    shapes::test_clear_shape_table();
+    let shape = build_unrooted_keyless_semantic_shape(0);
+    let mut state = GcCycleState::new_full(GcTriggerSnapshot::capture(GcTriggerKind::Manual));
+    state.set_progress_kind(GcProgressKind::NormalIncremental);
+    while !state.step(GcWorkBudget::bounded(1)).completed {}
+    let _ = state.take_outcome();
+    assert!(
+        shapes::test_descriptor_for_retained_word(LayoutWord(shape)).is_some(),
+        "retired from a partial census"
+    );
+    collect_synchronous_full_trace();
+    assert!(shapes::shape_is_retired(LayoutWord(shape)));
+    shapes::test_clear_shape_table();
+}
