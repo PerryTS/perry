@@ -83,12 +83,13 @@ fn normalized_default_encoding(opts: &RuntimeHandle<'_>) -> f64 {
 pub(super) use crate::validators::validate_encoding as validate_stream_encoding;
 // #1537: the platform-default highWaterMark, settable at runtime via
 // `stream.setDefaultHighWaterMark(objectMode, value)`. Node's defaults are
-// 65536 bytes for byte streams and 16 for objectMode; both are mutable for
+// `STREAM_HIGH_WATER_MARK` for byte streams and 16 for objectMode; both are mutable for
 // the lifetime of the process (Perry tracks them per-thread, matching its
 // per-thread runtime model). Streams constructed without an explicit
 // `highWaterMark` inherit the current default for their mode.
 thread_local! {
-    static DEFAULT_HWM_BYTE: std::cell::Cell<f64> = const { std::cell::Cell::new(65536.0) };
+    static DEFAULT_HWM_BYTE: std::cell::Cell<f64> =
+        const { std::cell::Cell::new(perry_abi::STREAM_HIGH_WATER_MARK as f64) };
     static DEFAULT_HWM_OBJECT: std::cell::Cell<f64> = const { std::cell::Cell::new(16.0) };
 }
 

@@ -239,7 +239,10 @@ fn readable_state_view_reads_live_stream_state() {
         view.to_bits()
     );
     let read = |name: &'static [u8]| js_object_get_field_by_name_f64(view_obj, hidden_key(name));
-    assert_eq!(read(b"highWaterMark"), 65536.0);
+    assert_eq!(
+        read(b"highWaterMark"),
+        perry_abi::STREAM_HIGH_WATER_MARK as f64
+    );
     assert_eq!(read(b"length"), 0.0);
     assert_eq!(read(b"ended").to_bits(), TAG_FALSE);
     assert_eq!(read(b"flowing").to_bits(), TAG_NULL);
@@ -275,7 +278,10 @@ fn writable_state_view_reads_live_stream_state() {
     let view_obj = raw_ptr_from_value(view) as *const ObjectHeader;
     assert!(!view_obj.is_null());
     let read = |name: &'static [u8]| js_object_get_field_by_name_f64(view_obj, hidden_key(name));
-    assert_eq!(read(b"highWaterMark"), 65536.0);
+    assert_eq!(
+        read(b"highWaterMark"),
+        perry_abi::STREAM_HIGH_WATER_MARK as f64
+    );
     assert_eq!(read(b"ended").to_bits(), TAG_FALSE);
     mark_writable_ended(stream);
     assert_eq!(read(b"ended").to_bits(), TAG_TRUE);
