@@ -227,11 +227,9 @@ pub(crate) fn copy_preserve_timestamps(src: &Path, dst: &Path, follow: bool) {
         return;
     };
     let (atime, mtime, _, _) = metadata_times_ms(&meta);
-    // `set_path_times` is unix-only (utimensat); on other targets timestamp
-    // preservation is a no-op, matching the cfg-gated callers in fs/mod.rs.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     let _ = set_path_times_result(dst, atime / 1000.0, mtime / 1000.0, !follow);
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     let _ = (dst, atime, mtime, follow);
 }
 

@@ -25,6 +25,32 @@ fn seconds_to_timespec(seconds: f64) -> libc::timespec {
     }
 }
 
+#[cfg(windows)]
+fn file_times(atime: f64, mtime: f64) -> std::fs::FileTimes {
+    use std::time::{Duration, UNIX_EPOCH};
+    const TICKS_PER_SECOND: u64 = 10_000_000;
+    let time = |seconds: f64| {
+        let safe = if seconds.is_finite() {
+            seconds
+        } else {
+            current_unix_timestamp_seconds()
+        };
+        // Whole ticks of the Windows clock, cut as libuv cuts them.
+        let ticks = (safe * TICKS_PER_SECOND as f64) as i64;
+        let distance = ticks.unsigned_abs();
+        let nanos = (distance % TICKS_PER_SECOND) as u32 * 100;
+        let distance = Duration::new(distance / TICKS_PER_SECOND, nanos);
+        let time = match ticks < 0 {
+            true => UNIX_EPOCH.checked_sub(distance),
+            false => UNIX_EPOCH.checked_add(distance),
+        };
+        time.unwrap_or(UNIX_EPOCH)
+    };
+    std::fs::FileTimes::new()
+        .set_accessed(time(atime))
+        .set_modified(time(mtime))
+}
+
 fn current_unix_timestamp_seconds() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -105,6 +131,30 @@ pub(crate) fn set_path_times_result(
     }
 }
 
+#[cfg(windows)]
+pub(crate) fn set_path_times_result(
+    path: &std::path::Path,
+    atime: f64,
+    mtime: f64,
+    nofollow: bool,
+) -> Result<(), crate::error::CoreError> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_WRITE_ATTRIBUTES,
+    };
+    let (syscall, link) = match nofollow {
+        true => ("lutime", FILE_FLAG_OPEN_REPARSE_POINT),
+        false => ("utime", 0),
+    };
+    std::fs::OpenOptions::new()
+        .access_mode(FILE_WRITE_ATTRIBUTES)
+        // Without it a directory does not open.
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | link)
+        .open(crate::agent_state::os_path(path))
+        .and_then(|file| file.set_times(file_times(atime, mtime)))
+        .map_err(|err| unsafe { crate::io_error::fs_error(&err, syscall, &path.to_string_lossy()) })
+}
+
 /// Shared `utimes`/`lutimes` op for sync/callback/promise wrappers (#2745).
 pub(crate) unsafe fn js_fs_utimes_result(
     path_value: f64,
@@ -119,11 +169,11 @@ pub(crate) unsafe fn js_fs_utimes_result(
         Some(s) => s,
         None => return Ok(()),
     };
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     {
         set_path_times_result(path.as_path(), atime, mtime, nofollow)
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = (path, atime, mtime, nofollow);
         Ok(())
@@ -194,7 +244,12 @@ pub(crate) unsafe fn js_fs_futimes_result(
                 ))
             }
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            file.set_times(file_times(atime, mtime))
+                .map_err(|err| crate::io_error::fs_error_no_path(&err, "futime"))
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = (file, atime, mtime);
             Ok(())
