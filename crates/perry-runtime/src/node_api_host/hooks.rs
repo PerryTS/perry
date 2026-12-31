@@ -17,6 +17,7 @@ pub(crate) struct NodeApiHost {
     has_active_work: fn() -> bool,
     shutdown_current_env: fn(),
     resolve_addon_request: fn(&str) -> Result<PathBuf, String>,
+    module_of_request: fn(&str) -> Option<String>,
     load_addon_or_throw: fn(&str) -> f64,
     dlopen: fn(f64, f64, f64) -> f64,
 }
@@ -28,6 +29,7 @@ static ENTRY_POINTS: NodeApiHost = NodeApiHost {
     has_active_work: super::has_active_work,
     shutdown_current_env: super::shutdown_current_env,
     resolve_addon_request: super::resolve_addon_request,
+    module_of_request: super::module_of_request,
     load_addon_or_throw: super::load_addon_or_throw,
     dlopen: super::process_dlopen,
 };
@@ -72,6 +74,13 @@ pub(crate) fn shutdown_current_env() {
 pub(crate) fn resolve_addon_request(request: &str) -> Option<PathBuf> {
     HOST.get()
         .and_then(|host| (host.resolve_addon_request)(request).ok())
+}
+
+/// The compiled module, as a path from `node_modules` on, that an addon
+/// package's `exports` answers `request` with.
+pub(crate) fn module_of_request(request: &str) -> Option<String> {
+    HOST.get()
+        .and_then(|host| (host.module_of_request)(request))
 }
 
 /// Load an addon `require` resolved to a `.node` file. `None` without the host.
