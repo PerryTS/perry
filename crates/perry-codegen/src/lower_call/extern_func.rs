@@ -166,21 +166,26 @@ pub(super) fn lower_number_array_param(
     };
     let kind = kind.to_string();
     let nullable = if *nullable { "1" } else { "0" };
+    // One question to the runtime: it proves the array only once.
+    let length_slot = ctx.func.alloca_entry(I32);
     let first = ctx.block().call(
         I64,
-        "js_native_number_array_data",
-        &[(DOUBLE, val), (I32, &kind), (I32, nullable)],
+        "js_native_number_array",
+        &[
+            (DOUBLE, val),
+            (I32, &kind),
+            (I32, nullable),
+            (PTR, &length_slot),
+        ],
     );
-    let length = ctx
-        .block()
-        .call(I32, "js_native_number_array_length", &[(DOUBLE, val)]);
+    let length = ctx.block().load(I32, &length_slot);
     record_native_abi_param(
         ctx,
         descriptor,
         js_argument_index,
         abi_slot_index,
         &LoweredValue::native_handle(first.clone()),
-        Some(("js_native_number_array_data", "typed_array_class")),
+        Some(("js_native_number_array", "typed_array_class")),
         "number_array.data",
     );
     record_native_abi_param(
@@ -189,7 +194,7 @@ pub(super) fn lower_number_array_param(
         js_argument_index,
         abi_slot_index + 1,
         &LoweredValue::u32(length.clone()),
-        Some(("js_native_number_array_length", "typed_array_class")),
+        Some(("js_native_number_array", "typed_array_class")),
         "number_array.length",
     );
     lowered.push(first);
@@ -396,6 +401,15 @@ fn flat_string_argument(ctx: &mut FnCtx<'_>, val: &str) -> String {
 }
 
 /// The 64 bits of a `bigint` parameter, by `helper` of the runtime.
+/// The `i32` constant for `val`, when it is the literal of a whole number from
+/// `min` to `max`: what the runtime's check would answer, known now. Any other
+/// literal keeps the check, which throws.
+fn whole_constant(val: &str, min: i64, max: i64) -> Option<String> {
+    let number: f64 = val.parse().ok()?;
+    let whole = number as i64;
+    (whole as f64 == number && (min..=max).contains(&whole)).then(|| (whole as i32).to_string())
+}
+
 fn lower_bigint_param(
     ctx: &mut FnCtx<'_>,
     descriptor: &NativeAbiType,
@@ -580,9 +594,12 @@ pub(super) fn lower_manifest_param(
             arg_types.push(I16);
         }
         NativeAbiType::I32 => {
-            let raw = ctx
-                .block()
-                .call(I32, "js_native_abi_check_i32", &[(DOUBLE, val)]);
+            let raw = match whole_constant(val, i32::MIN.into(), i32::MAX.into()) {
+                Some(constant) => constant,
+                None => ctx
+                    .block()
+                    .call(I32, "js_native_abi_check_i32", &[(DOUBLE, val)]),
+            };
             let native = LoweredValue::i32(raw.clone());
             record_native_abi_param(
                 ctx,
@@ -648,9 +665,12 @@ pub(super) fn lower_manifest_param(
             arg_types.push(I16);
         }
         NativeAbiType::U32 | NativeAbiType::BufferLen => {
-            let raw = ctx
-                .block()
-                .call(I32, "js_native_abi_check_u32", &[(DOUBLE, val)]);
+            let raw = match whole_constant(val, u32::MIN.into(), u32::MAX.into()) {
+                Some(constant) => constant,
+                None => ctx
+                    .block()
+                    .call(I32, "js_native_abi_check_u32", &[(DOUBLE, val)]),
+            };
             let native = if matches!(descriptor, NativeAbiType::BufferLen) {
                 LoweredValue::buffer_len(raw.clone())
             } else {
