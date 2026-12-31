@@ -164,7 +164,7 @@ pub const S2_DISPOSESILENT: u32 = 1 << 24;
 pub const S2_RAISELOGS: u32 = 1 << 25;
 /// `stackunasked`: the check does not ask which ids the end's own stack scan offers.
 pub const S2_STACKUNASKED: u32 = 1 << 26;
-/// `endunread`: a cycle ends with young cells no collection has read (R-END-READS-YOUNG).
+/// `endunread`: a cycle ends without asking the young cells for their rows (R-END-READS-YOUNG).
 pub const S2_ENDUNREAD: u32 = 1 << 27;
 /// `exactnotes`: the exact trace after a cycle starts with the marker's carried notes.
 pub const S2_EXACTNOTES: u32 = 1 << 28;

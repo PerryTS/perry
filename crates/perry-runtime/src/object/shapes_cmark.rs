@@ -52,6 +52,37 @@ unsafe fn arguments_slots(
     crate::object::gc_field_slot_count(object, Some(record)).unwrap_or(0)
 }
 
+/// R-ROW-ONCE for a young cell, whose row needs no old carrier's notes: may the cell at
+/// `header` name a row that was not given to the marker in this cycle? Only an object, a
+/// function and an object-meta cell name one, and few functions have a row of their own.
+/// `last`: the shape word of the object asked before; cells born in a row mostly share it,
+/// and the caller gave its row to the marker if it was due.
+///
+/// # Safety
+/// `header` is an allocated cell of this thread.
+#[inline(always)]
+pub(crate) unsafe fn cmark_young_row_due(header: usize, last: &mut u32) -> bool {
+    let cell = &*(header as *const crate::gc::GcHeader);
+    let user = header + crate::gc::GC_HEADER_SIZE;
+    let ty = cell.obj_type;
+    if cell.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0 {
+        return false;
+    }
+    let record = if crate::gc_type_is_object!(ty) {
+        let object = user as *const crate::object::ObjectHeader;
+        let word = crate::object::shapes::object_shape_stamp(object).0;
+        if word == std::mem::replace(last, word) {
+            return false;
+        }
+        object_shape_record(object)
+    } else if ty == crate::gc::GC_TYPE_CLOSURE {
+        closure_shape_record(user as *const crate::closure::ClosureHeader)
+    } else {
+        return ty == crate::gc::GC_TYPE_OBJECT_META;
+    };
+    record.is_some_and(|row| !row.carried_in_full_trace())
+}
+
 /// cmark: the row the live cell at `user` names, for the marker: the edges
 /// and the notes `gc::layout_slot_visit` emits for that cell in a full trace.
 /// Rows are no roots; a row with a carrier note is reported by

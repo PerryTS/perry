@@ -125,29 +125,70 @@ fn raw_birth(slot: u32, id: u32) {
     js_shadow_slot_set(slot, born);
 }
 
-/// A young cell no collection has read names a row no other cell names. The end reads it
-/// first (R-END-READS-YOUNG), whoever made the birth: compiled code, a copied layout, a
-/// constructor's layout.
-#[test]
-fn the_end_keeps_the_row_only_an_unread_young_cell_names() {
-    let kept: fn(u32) -> bool = |sab2| {
-        let _fixture = fixture();
-        let id = dying_keyed_row();
-        start(0);
-        cmark::sabotage2_in_tests(sab2);
-        raw_birth(B, id);
-        end();
-        cmark::sabotage2_in_tests(0);
-        let kept = row_lives(id);
-        js_shadow_slot_set(B, UNDEFINED);
-        swept();
-        kept
-    };
-    assert!(kept(0), "endunread: wrong without the word");
+/// Does the row of a dying object live when `name_it` leaves it to one young cell in the cycle?
+fn row_kept_by(name_it: fn(u32), sab2: u32) -> bool {
+    let _fixture = fixture();
+    let id = dying_keyed_row();
+    start(0);
+    cmark::sabotage2_in_tests(sab2);
+    name_it(id);
+    end();
+    cmark::sabotage2_in_tests(0);
+    let kept = row_lives(id);
+    js_shadow_slot_set(B, UNDEFINED);
+    swept();
+    kept
+}
+fn the_end_reads_the_row_of(name_it: fn(u32)) {
+    assert!(row_kept_by(name_it, 0), "endunread: wrong without the word");
     assert!(
-        !kept(cmark::S2_ENDUNREAD),
+        !row_kept_by(name_it, cmark::S2_ENDUNREAD),
         "endunread: the fixture does not depend on it"
     );
+}
+
+/// A young cell no collection has read names a row no other cell names. The end asks it
+/// for the row (R-END-READS-YOUNG), whoever made the birth: compiled code, a copied layout,
+/// a constructor's layout.
+#[test]
+fn the_end_keeps_the_row_only_an_unread_young_cell_names() {
+    the_end_reads_the_row_of(|id| raw_birth(B, id));
+}
+
+/// The same of a survivor: it was read under another row, and is on no page the window
+/// was born into alone.
+#[test]
+fn the_end_keeps_the_row_only_a_survivor_names() {
+    the_end_reads_the_row_of(|id| {
+        js_shadow_slot_set(B, young(2));
+        let _ = gc_collect_minor();
+        let held = js_shadow_slot_get(B);
+        assert!(alive(held) && !is_old(held), "a survivor");
+        // SAFETY: a live object of two slots; the row says that both hold doubles.
+        unsafe {
+            let slots = object(held).add(1).cast::<u64>();
+            *slots = 1.0f64.to_bits();
+            *slots.add(1) = 1.0f64.to_bits();
+            (*object(held)).parent_class_id = id;
+        }
+    });
+}
+
+/// The same of a young cell with pages of its own.
+#[test]
+fn the_end_keeps_the_row_only_a_large_young_cell_names() {
+    the_end_reads_the_row_of(|id| {
+        let born = young(1000);
+        assert!(crate::pheap::is_large_cell(header(born) as *mut u8));
+        // SAFETY: a young newborn; the row counts its first two slots, which hold doubles.
+        unsafe {
+            let slots = object(born).add(1).cast::<u64>();
+            *slots = 1.0f64.to_bits();
+            *slots.add(1) = 1.0f64.to_bits();
+            (*object(born)).parent_class_id = id;
+        }
+        js_shadow_slot_set(B, born);
+    });
 }
 
 /// A cell born old in the cycle is read by no collection: its row is noted at the birth.
