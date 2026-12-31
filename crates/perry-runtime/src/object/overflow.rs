@@ -1127,6 +1127,22 @@ pub(crate) unsafe fn own_get_key(
     home::own_get_key_in::<false>(obj as usize, key_bits)
 }
 
+/// [`own_get_key`] that runs no getter: `None` also for an accessor.
+///
+/// # Safety
+/// `obj` is a live object word.
+pub(crate) unsafe fn own_data_value(obj: *const ObjectHeader, key_bits: u64) -> Option<u64> {
+    let t = table(obj);
+    if t.is_null() {
+        return None;
+    }
+    let i = find(t, overflow_key(key_bits)?)?;
+    if super::key_attrs::key_is_accessor_at(t.cast(), i) {
+        return None;
+    }
+    get_from(t, obj, i)
+}
+
 /// Whether `key_bits` (a string or a symbol) is an own key of `obj`, when
 /// its overflow can say: an entry answers yes. On an ordinary object with no
 /// indexed elements the overflow holds every own key, so a miss (or a string

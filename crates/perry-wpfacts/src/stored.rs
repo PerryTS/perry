@@ -398,7 +398,7 @@ structs! {
     crate::TemplateFacts { id, display, kind, module, class_id, escape, hard, chain, prefix_stable, fixed_layout, own_slot_chain, adds_keys, late_keys, deleted, birth_keys, fields, statics, proto_consts, sabotaged, ancestors, record, record_elems }
     crate::FieldFacts { key, private, slot, definite, declared, reserved, adds_past_hole, cedes_slot, data_field, readonly, writers_ctor, writers_post, kind, ta_stable, ta_kind, fns, rep, zero_tol, rest, absent, booleans, nullish_booleans }
     crate::KindFact { prims, objs, funcs, builtin_objs, top }
-    crate::SiteFacts { diagnostic_unit, diagnostic_copies, module, byte_offset, key, is_call, access, receivers, receiver_values, receiver_prims, top, verdict, method_call, builtin_dispatch, intrinsic_callee, pure_read, map_arm, fixed_shape, targets, target_fns, target_bodies, proto_body, closed_methods, class_targets, class_absent, holder_class, bodies }
+    crate::SiteFacts { diagnostic_unit, diagnostic_copies, module, byte_offset, key, is_call, access, receivers, receiver_values, receiver_prims, top, verdict, method_call, builtin_dispatch, intrinsic_callee, pure_read, known_read, map_arm, fixed_shape, targets, target_fns, target_bodies, proto_body, closed_methods, class_targets, class_absent, holder_class, bodies }
     crate::records::RecordArray { tmpl, display, elems_of, verdict }
     crate::records::RecordLayout { fields, words }
     crate::records::Rejected { why, at }
@@ -451,6 +451,10 @@ enums! {
         0 Read,
         1 Set { strict, uint_value },
         2 UpdateGet,
+    }
+    crate::KnownRead {
+        0 Undefined,
+        1 Number(a),
     }
     crate::derive::IntrinsicCallee {
         0 Exact(a),
