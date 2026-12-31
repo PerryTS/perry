@@ -51,8 +51,7 @@ fn state(handle: i64) -> Option<f64> {
 pub(crate) fn is_lean(handle: i64) -> bool {
     state(handle).is_some()
 }
-/// The fields, and whether the program gave the response no key and no
-/// prototype of its own.
+/// The fields, and whether the response is still on its exact layout.
 fn fields(handle: i64) -> ([JsValue; FIELDS], bool) {
     let mut out = [TAG_UNDEFINED; FIELDS];
     let on_layout = unsafe { js_node_http_response_head_fields(value(handle), out.as_mut_ptr()) };

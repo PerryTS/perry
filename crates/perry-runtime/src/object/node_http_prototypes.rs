@@ -448,18 +448,10 @@ pub extern "C" fn js_node_http_response_lean_state(response: f64) -> f64 {
         .map_or_else(undefined, f64::from_bits)
 }
 
-/// Whether the program gave a response no key and no prototype of its own.
-unsafe fn response_adds_nothing(obj: *const ObjectHeader) -> bool {
-    crate::object::shapes::adds_nothing_to_runtime_base(
-        (*obj).parent_class_id,
-        layouts::SERVER_RESPONSE::WORD,
-    )
-}
-
 /// The fields the head is built from, in `out`: `_header`, `statusCode`,
 /// `statusMessage`, `sendDate`, `strictContentLength`, `finished`,
 /// `_maxRequestsPerSocket`, `req` (an absent key is `undefined`, and so is an
-/// accessor: nothing runs). Whether [`response_adds_nothing`].
+/// accessor: nothing runs). Whether the response is on its exact layout.
 ///
 /// # Safety
 /// `response` is a live value and `out` has room for eight words.
@@ -470,7 +462,7 @@ pub unsafe extern "C" fn js_node_http_response_head_fields(response: f64, out: *
     else {
         return false;
     };
-    let on_layout = response_adds_nothing(obj);
+    let on_layout = (*obj).parent_class_id == layouts::SERVER_RESPONSE::WORD;
     let fields = (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
     for (i, (slot, name)) in [
         (s::HEADER, "_header"),
@@ -500,8 +492,8 @@ pub unsafe extern "C" fn js_node_http_response_head_fields(response: f64, out: *
 }
 
 /// Whether every method and accessor the response inherits is the runtime's
-/// own: the program added none ([`response_adds_nothing`]), and its prototype
-/// is the sealed `ServerResponse.prototype`, every one of its chain unwritten
+/// own: it is on its exact layout, and its prototype is the sealed
+/// `ServerResponse.prototype` with every prototype of its chain unwritten
 /// (`node_stream::http_incoming::pristine` is the same for a request). Then
 /// `this.writeHead(...)` can only be the runtime's. Nothing runs.
 ///
@@ -509,16 +501,19 @@ pub unsafe extern "C" fn js_node_http_response_head_fields(response: f64, out: *
 /// `response` is a live value.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_response_inherits_unchanged(response: f64) -> bool {
-    use crate::node_stream::instance_birth::sealed_chain;
+    use crate::node_stream::instance_birth::{instance_layout, sealed_chain};
     let Some(obj) = crate::object::field_get_set::runtime_read_site::object_receiver(response)
     else {
         return false;
     };
-    if !response_adds_nothing(obj) {
+    if (*obj).parent_class_id != layouts::SERVER_RESPONSE::WORD {
         return false;
     }
+    let Some(layout) = instance_layout(obj) else {
+        return false;
+    };
     let proto = crate::object::shapes::object_prototype_word(obj);
-    sealed_chain(f64::from_bits(proto), layouts::SERVER_RESPONSE::desc())
+    sealed_chain(f64::from_bits(proto), layout)
 }
 
 unsafe fn captured_name(closure: *const ClosureHeader) -> (*const u8, usize) {

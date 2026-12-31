@@ -65,21 +65,6 @@ pub(crate) fn runtime_base_of_word(word: u32) -> u32 {
     }
 }
 
-/// Whether an object on `word` has the keys and the prototype of the runtime
-/// layout `base` and nothing else: optional keys may be filled in any order.
-pub(crate) fn adds_nothing_to_runtime_base(word: u32, base: u32) -> bool {
-    if word == base {
-        return true;
-    }
-    let record = |word| ShapeSlab::agent_record_for_word_present(LayoutWord(word));
-    runtime_base_of_word(word) == base
-        && record(word).zip(record(base)).is_some_and(|(own, layout)| {
-            // SAFETY: present slab records of this agent.
-            let (own, layout) = unsafe { (&*own, &*layout) };
-            own.logical_key_count == layout.logical_key_count && own.proto_id == layout.proto_id
-        })
-}
-
 /// The inline slot of `[[NativePayload]]` on an object whose unshadowed
 /// layout word is `word`: the payload slot of the runtime layout it is on or
 /// descends from (`INCOMING_MESSAGE`, `SERVER_RESPONSE`), slot 0 for a
