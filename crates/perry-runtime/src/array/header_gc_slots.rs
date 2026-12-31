@@ -535,14 +535,13 @@ pub(crate) unsafe fn replay_array_growth_write_barriers(arr: *mut ArrayHeader) {
         return;
     }
 
-    let slots = array_elements_ptr(arr);
-    if crate::gc::layout_visit_pointer_slots_for_user(arr as usize, dense_prefix, |index| {
-        let slot = slots.add(index);
-        crate::gc::runtime_write_barrier_slot(arr as usize, slot as usize, *slot);
-    }) {
+    // The layout says that no element holds a reference: nothing to record.
+    let layout = super::header::array_object_flags_resolved(arr) & crate::gc::GC_LAYOUT_STATE_MASK;
+    if layout == crate::gc::GC_LAYOUT_POINTER_FREE {
         return;
     }
 
+    let slots = array_elements_ptr(arr);
     // One parent, one contiguous slot run — the loop form of the barrier, whose
     // per-store entry point would re-derive the parent classification `length`
     // times and re-assert a page-granular fact ~512 times per page. See

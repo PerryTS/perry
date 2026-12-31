@@ -327,3 +327,55 @@ fn the_finalize_walk_meets_every_cell_with_exit_work() {
         assert!(short.len() < all.len());
     });
 }
+
+/// The slots of the array `parent` that the next young collection reads.
+unsafe fn due_slots(parent: usize, elements: *mut u64, slots: usize) -> Vec<usize> {
+    let header = header_from_user_ptr(parent as *const u8) as *mut u8;
+    (0..slots)
+        .filter(|&i| crate::pheap::reads_slot(header, elements.add(i) as usize))
+        .collect()
+}
+
+fn young_text() -> usize {
+    crate::arena::arena_alloc_gc(24, 8, GC_TYPE_STRING) as usize
+}
+
+const PRECISE: u16 = GC_LAYOUT_SIDE_MASK | GC_LAYOUT_ALL_POINTERS;
+
+/// The due slots after the replay of a growth into an old array of 4096 slots
+/// whose header says `layout`: young strings at 0, 1, 600 and 4095, and an old
+/// string, a number and a hole between them.
+fn grown(layout: u16, sabotaged: u16) -> Vec<usize> {
+    isolated(move || unsafe {
+        let (parent, elements) = alloc_old_test_array(4096);
+        let old = crate::arena::arena_alloc_gc_old_born_tenured(24, 8, GC_TYPE_STRING) as usize;
+        *elements.add(2) = string_bits(old);
+        *elements.add(3) = 7f64.to_bits();
+        *elements.add(4) = crate::value::TAG_HOLE;
+        for index in [0usize, 1, 600, 4095] {
+            *elements.add(index) = string_bits(young_text());
+        }
+        let header = header_from_user_ptr(parent as *const u8) as *mut GcHeader;
+        let kept = (*header)._reserved & !(GC_LAYOUT_STATE_MASK | GC_LAYOUT_ALL_POINTERS);
+        (*header)._reserved = kept | layout;
+        let _off = (sabotaged != 0).then(|| sabotage::Guard::arm(sabotaged));
+        crate::array::replay_array_growth_write_barriers(parent);
+        due_slots(parent as usize, elements, 4096)
+    })
+}
+
+/// An array that only ever held references is replayed as one range: the word
+/// that only the range form obeys leaves the first child alone.
+#[test]
+fn growth_replays_an_array_of_references_as_one_range() {
+    assert_eq!(grown(PRECISE, 0), [0, 1, 600, 4095]);
+    assert_eq!(grown(PRECISE, sabotage::REPLAY_FIRST), [0]);
+    assert_eq!(grown(GC_LAYOUT_UNKNOWN, 0), [0, 1, 600, 4095]);
+}
+
+/// An array whose layout says "no reference" is not read: the young strings
+/// put into it behind the layout's back stay unrecorded.
+#[test]
+fn growth_does_not_read_a_pointer_free_array() {
+    assert!(grown(GC_LAYOUT_POINTER_FREE, 0).is_empty());
+}
