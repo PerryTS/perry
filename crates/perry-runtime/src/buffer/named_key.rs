@@ -40,7 +40,7 @@ unsafe fn default_buffer(target: f64, key: f64) -> Option<(usize, *mut ObjectHea
         return None;
     }
     let bag = store::bag(addr);
-    if !bag.is_null() && store::bag_holds(bag, store::PROTOTYPE_KEY.as_bytes()) {
+    if !bag.is_null() && store::bag_holds(bag, store::PROTOTYPE_KEY) {
         return None;
     }
     Some((addr, bag))
@@ -61,8 +61,9 @@ fn buffer_prototype() -> Option<crate::JSValue> {
 pub(crate) unsafe fn try_get(target: f64, key: f64) -> Option<f64> {
     let (_, bag) = default_buffer(target, key)?;
     if !bag.is_null() {
-        if let Some(value) = crate::object::overflow::own_get_key(bag, key.to_bits()) {
-            return Some(f64::from_bits(value.bits()));
+        // A getter must take the Buffer as `this`, not its bag.
+        if let Some(value) = crate::object::overflow::own_data_value(bag, key.to_bits()) {
+            return Some(f64::from_bits(value));
         }
         if crate::object::overflow::own_has_key(bag, key.to_bits()) != Some(false) {
             return None;

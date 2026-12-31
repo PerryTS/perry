@@ -64,6 +64,17 @@ const late: any = Buffer.alloc(2);
 put(late, "x", 1);
 Object.defineProperty(late, "x", { writable: false });
 console.log("late ro", put(late, "x", 2), get(late, "x"), put(late, "y", 3), get(late, "y"));
+const turned: any = Buffer.from([7, 8]);
+put(turned, "x", 1);
+put(turned, "readUInt8", 2);
+for (const k of ["x", "readUInt8"]) {
+  Object.defineProperty(turned, k, {
+    get(this: any) { return [this === turned, this.length, this[0]].join(); },
+    set(this: any, v: any) { seen.push(`${k}${v}${this === turned}`); },
+    configurable: true,
+  });
+}
+console.log("turned", get(turned, "x"), get(turned, "readUInt8"), put(turned, "x", 3), get(turned, "x"), seen.join());
 
 // Locked Buffers.
 for (const lock of [Object.preventExtensions, Object.seal, Object.freeze] as any[]) {

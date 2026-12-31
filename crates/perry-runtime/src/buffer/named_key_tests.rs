@@ -102,6 +102,23 @@ fn a_locked_buffer_a_view_and_a_relinked_buffer_decline_the_store() {
     assert!(!put(u8, "extra", 1.0));
 }
 
+/// A getter takes the Buffer as `this`, which only the complete `[[Get]]` gives
+/// it: the bag that holds the pair must not reach program code.
+#[test]
+fn an_own_value_that_becomes_an_accessor_declines() {
+    let buf = buffer(4);
+    let addr = JSValue::from_bits(buf.to_bits()).as_pointer::<u8>() as usize;
+    for name in ["was_data", "readUInt8", "third"] {
+        assert!(put(buf, name, 1.0));
+    }
+    let accessor = crate::object::AccessorDescriptor { get: 0, set: 0 };
+    crate::object::set_accessor_descriptor(addr, "readUInt8".to_string(), accessor);
+    assert_eq!(get(buf, "readUInt8"), None);
+    assert!(!put(buf, "readUInt8", 2.0));
+    assert_eq!(get(buf, "was_data"), Some(1.0));
+    assert_eq!(get(buf, "third"), Some(1.0));
+}
+
 /// A collection where `try_put` mints the atom moves the key and the value.
 /// The caller goes on with the operands it gets back, whether the name was
 /// stored or is left to the complete `[[Set]]`.
@@ -127,7 +144,7 @@ fn the_operands_survive_a_collection_at_the_mint() {
             let buf = scope.root_nanbox_f64(buffer(4));
             let addr = JSValue::from_bits(buf.get_nanbox_u64()).as_pointer::<u8>() as usize;
             if listed {
-                unsafe { store::bag_set(addr, "listed", 1.0, false) };
+                unsafe { store::bag_set(addr, b"listed", 1.0, false) };
             }
             let raw_key =
                 crate::value::js_nanbox_string(crate::string::js_string_from_str(&name) as i64);
