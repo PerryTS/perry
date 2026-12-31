@@ -13,6 +13,7 @@ mod encapsulation;
 mod hmac;
 mod jwk;
 mod kdf;
+mod key_der;
 mod key_object;
 mod keys;
 pub(crate) mod pq;
