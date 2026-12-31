@@ -160,7 +160,7 @@ fn int_bits(value: f64, n: usize) -> u64 {
 
 /// `ToPrimitive(value, number)`, which each of Node's relational and bitwise
 /// BigInt operations runs on the value.
-fn to_primitive_number(value: f64) -> f64 {
+pub(crate) fn to_primitive_number(value: f64) -> f64 {
     use crate::value::OrdinaryToPrimitiveOutcome::*;
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);

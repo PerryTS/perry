@@ -757,6 +757,8 @@ fn generate<'a>(
     };
     g.m.eq_presence_sabotage = cfg.sabotage.as_deref() == Some("eqpresence");
     g.m.absent_key_sabotage = cfg.sabotage.as_deref() == Some("absentkey");
+    g.m.escrows_sabotage = cfg.sabotage.as_deref() == Some("escrows");
+    g.m.escrow_top_sabotage = cfg.sabotage.as_deref() == Some("escrowtop");
     g.m.prim_eq_sabotage = cfg.sabotage.as_deref() == Some("primeq");
     g.m.prim_eq_sym_sabotage = cfg.sabotage.as_deref() == Some("primeqsym");
     g.m.switch_total_sabotage = cfg.sabotage.as_deref() == Some("switchtotal");
@@ -801,10 +803,20 @@ fn generate<'a>(
     g.m.copy_len_sabotage = cfg.sabotage.as_deref() == Some("copylen");
     g.m.rest_len_sabotage = cfg.sabotage.as_deref() == Some("restlen");
     g.m.str_finite_sabotage = cfg.sabotage.as_deref() == Some("strfinite");
-    g.m.split_const_sabotage = cfg.sabotage.as_deref() == Some("splitconst");
-    g.m.text_sabotage = ["htmltag", "htmlrun", "textthis", "normkeep"]
+    g.m.replace_sabotage = ["replrecv", "replentry"]
         .into_iter()
         .find(|s| cfg.sabotage.as_deref() == Some(*s));
+    g.m.split_const_sabotage = cfg.sabotage.as_deref() == Some("splitconst");
+    g.m.text_sabotage = [
+        "htmltag",
+        "htmlrun",
+        "textthis",
+        "normkeep",
+        "keyprogtext",
+        "keyprogleaf",
+    ]
+    .into_iter()
+    .find(|s| cfg.sabotage.as_deref() == Some(*s));
     g.m.idx_self.sabotage = cfg.sabotage.as_deref() == Some("idxself");
     g.m.rest_spread_sabotage = match cfg.sabotage.as_deref() {
         Some("restspread") => 1,
@@ -949,6 +961,7 @@ fn generate<'a>(
         Some("defkey-nowiden") => 5,
         Some("defkey-nosetter") => 6,
         Some("defkey-onerule") => 7,
+        Some("defkey-realm") => 8,
         _ => 0,
     };
     g.m.key_replay_sabotage = match cfg.sabotage.as_deref() {
@@ -1045,6 +1058,11 @@ fn generate<'a>(
     g.m.named_delete_sabotage = cfg.verify_facts && cfg.sabotage.as_deref() == Some("nameddelete");
     g.m.path_copy_sabotage = cfg.sabotage.as_deref() == Some("pathcopy");
     g.m.forin_own_get_sabotage = cfg.sabotage.as_deref() == Some("forinownget");
+    g.m.forin_self_sabotage = match cfg.sabotage.as_deref() {
+        Some("forinself") => 1,
+        Some("forinself-drop") => 2,
+        _ => 0,
+    };
     g.m.assign_index_sabotage = cfg.sabotage.as_deref() == Some("assignindex");
     g.m.forin_meet_sabotage = cfg.sabotage.as_deref() == Some("forinmeet");
     g.m.json_wild_parent_sabotage = cfg.sabotage.as_deref() == Some("jsonwildparent");

@@ -112,6 +112,52 @@ fn own_count(list: f64) -> Option<(*mut crate::object::ObjectHeader, u32, f64)> 
     (!count.is_nan()).then_some((bag, slot, count))
 }
 
+/// The place of `kEmitting` among the own keys of a list the emitter made: an
+/// Array's bag is born with room for `@@iterator` alone.
+const COUNT_KEY: u32 = 1;
+
+/// [`own_count`] of an ordinary bag that names `kEmitting` at [`COUNT_KEY`]
+/// and holds a Number in a slot of any type: [`store_number`] may write it.
+fn born_count(bag: *mut crate::object::ObjectHeader) -> Option<f64> {
+    // SAFETY: a live bag; its layout's key list is dense and never a table.
+    unsafe {
+        if crate::object::overflow::shadowed(bag) {
+            return None;
+        }
+        let record = crate::object::shapes::shape_record_of_receiver((*bag).shape_word())?;
+        let keys = record.keys() as usize as *const ArrayHeader;
+        if record.logical_key_count() <= COUNT_KEY
+            || record.lane(COUNT_KEY) != crate::object::field_rep::REP_ANY
+            || !record.kind_is(crate::object::shapes::ShapeObjectKind::Ordinary)
+            || *crate::array::array_elements_ptr(keys).add(COUNT_KEY as usize)
+                != k_emitting().to_bits()
+            || crate::object::key_attrs::layout_keys_entry(keys, COUNT_KEY) != 0
+            || crate::object::key_attrs::key_storage_slot(keys, COUNT_KEY) != COUNT_KEY
+            || record.live_inline_slot_count() <= COUNT_KEY
+        {
+            return None;
+        }
+        let bits = slot_bits(bag, COUNT_KEY);
+        JSValue::from_bits(bits)
+            .is_number()
+            .then_some(f64::from_bits(bits))
+    }
+}
+
+/// `bag[COUNT_KEY] = count` over a Number: neither word names a cell.
+///
+/// # Safety
+/// [`born_count`] answered for the live `bag`, which still has that layout.
+unsafe fn store_number(bag: *mut crate::object::ObjectHeader, count: f64) {
+    // GC_STORE_AUDIT(POINTER_FREE): a Number over a Number.
+    unsafe {
+        crate::meta_slots_of!(crate::meta_obj_runtime_born!(bag))
+            .cast::<u64>()
+            .add(COUNT_KEY as usize)
+            .write(count.to_bits());
+    }
+}
+
 /// `list[kEmitting]`.
 pub(super) fn emitting(list: f64) -> f64 {
     own_count(list).map_or_else(|| get_key(list, k_emitting()), |(_, _, count)| count)
@@ -125,10 +171,25 @@ pub(super) fn emitting(list: f64) -> f64 {
 pub(super) struct CountSlot {
     word: u32,
     slot: u32,
+    /// [`born_count`] found it.
+    born: bool,
 }
 
 /// node's `handler[kEmitting]++` before the walk.
 pub(super) fn enter(list: &RuntimeHandle<'_>) -> Option<CountSlot> {
+    if let Some(bag) = bag_of(list.get_nanbox_f64())
+        && let Some(count) = born_count(bag)
+    {
+        // SAFETY: the count was found on the live bag.
+        unsafe {
+            store_number(bag, count + 1.0);
+            return Some(CountSlot {
+                word: (*bag).parent_class_id,
+                slot: COUNT_KEY,
+                born: true,
+            });
+        }
+    }
     let Some((bag, slot, count)) = own_count(list.get_nanbox_f64()) else {
         step_generic(list, true);
         return None;
@@ -138,13 +199,29 @@ pub(super) fn enter(list: &RuntimeHandle<'_>) -> Option<CountSlot> {
         let word = (*bag).parent_class_id;
         crate::object::store_object_field_slot(bag, slot as usize, (count + 1.0).to_bits());
         (word == (*bag).parent_class_id && word & crate::object::overflow::SHADOW_BIT == 0)
-            .then_some(CountSlot { word, slot })
+            .then_some(CountSlot {
+                word,
+                slot,
+                born: false,
+            })
     }
 }
 
 /// node's `handler[kEmitting]--` in the `finally` of the walk.
 pub(super) fn leave(list: &RuntimeHandle<'_>, held: Option<CountSlot>) {
     let value = list.get_nanbox_f64();
+    if let Some(held) = held.filter(|held| held.born)
+        && let Some(bag) = bag_of(value)
+    {
+        // SAFETY: a live bag; under the same word it is the one `enter` found.
+        unsafe {
+            let bits = slot_bits(bag, COUNT_KEY);
+            if (*bag).parent_class_id == held.word && JSValue::from_bits(bits).is_number() {
+                store_number(bag, f64::from_bits(bits) - 1.0);
+                return;
+            }
+        }
+    }
     let found = held
         .and_then(|held| count_at(value, held))
         .or_else(|| own_count(value));
@@ -276,6 +353,8 @@ mod tests {
         on();
         let walked = scope.root_nanbox_f64(list());
         assert_eq!(emitting(walked.get_nanbox_f64()), 0.0);
+        let bag = bag_of(walked.get_nanbox_f64()).unwrap();
+        assert!(born_count(bag).is_some());
         let outer = enter(&walked);
         let inner = enter(&walked);
         assert!(outer.is_some() && inner.is_some());

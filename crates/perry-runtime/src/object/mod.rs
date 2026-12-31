@@ -196,7 +196,7 @@ pub(crate) use global_this::{
 #[path = "runtime_layouts/builtin_chain_image.rs"]
 pub(crate) mod builtin_chain_image;
 mod builtin_method;
-pub(crate) use builtin_method::call_enters;
+pub(crate) use builtin_method::{call_enters, enters_body};
 pub(crate) mod builtin_namespace;
 pub mod builtin_proto;
 pub(crate) mod builtin_proto_entries;

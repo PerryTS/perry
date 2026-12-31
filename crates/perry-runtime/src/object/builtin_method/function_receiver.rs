@@ -207,7 +207,7 @@ pub(super) unsafe fn function_member_slot(recv: f64, name: &[u8]) -> Option<f64>
 /// Is `value` the realm's own function whose body is `body` (the function
 /// record's code identity: `Function.prototype.call` or `.apply`)?
 #[inline(always)]
-unsafe fn is_intrinsic_body(value: f64, body: *const u8) -> bool {
+pub(crate) unsafe fn is_intrinsic_body(value: f64, body: *const u8) -> bool {
     let Some(h) = heap_cell(value) else {
         return false;
     };

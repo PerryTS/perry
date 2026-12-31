@@ -40,6 +40,11 @@ pub(super) struct Kept {
 crate::perry_thread_local! {
     static KEPT: RefCell<HashMap<Key, Option<Rc<Kept>>>> = RefCell::new(HashMap::new());
     static FORMATTERS: RefCell<Vec<Built>> = const { RefCell::new(Vec::new()) };
+    /// The pattern generators, and the compiled patterns of whole formats.
+    pub(super) static GENERATORS: RefCell<HashMap<String, Option<Rc<super::generator::Generator>>>> =
+        RefCell::new(HashMap::new());
+    pub(super) static PLANS: RefCell<HashMap<String, Option<Rc<super::Plan>>>> =
+        RefCell::new(HashMap::new());
     /// The joint of a date and a time, by locale, as the other tables here.
     pub(super) static JOINTS: RefCell<HashMap<String, Option<Rc<str>>>> =
         RefCell::new(HashMap::new());

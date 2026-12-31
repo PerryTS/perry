@@ -1053,3 +1053,55 @@ fn chain_fact_is_shape_owned_and_rejected_after_mutation() {
     crate::proxy::js_put_value_set(b_value, key_value, 2.0, b_value, 0);
     assert!(!super::super::obj_value_has_own_key(b_value, key_value));
 }
+
+/// The append writes the key where the generic store does, or changes nothing.
+#[test]
+fn an_append_of_an_absent_key_refuses_what_is_no_plain_name() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let text = |name: &str| {
+        crate::value::nanbox_string_key(crate::string::js_string_from_bytes(
+            name.as_ptr(),
+            name.len() as u32,
+        ))
+    };
+    unsafe {
+        let obj = super::super::js_object_alloc_null_proto(0, 0);
+        super::super::alloc_plain::mark_object_plain_ordinary(obj);
+        for refused in ["__proto__", "#hidden", "0", "12"] {
+            assert!(!append_absent_key(obj, text(refused), 1.0), "{refused}");
+        }
+        assert!(super::super::overflow::table(obj).is_null());
+        // Past the room of the first table and past the direct compare of a few.
+        for at in 0..20 {
+            assert!(append_absent_key(
+                obj,
+                text(&format!("event{at}")),
+                at as f64
+            ));
+        }
+        let table = super::super::overflow::table(obj);
+        // The entries of the inline slots, which have no key, come first.
+        let first = (*table).length - 20;
+        for at in first..first + 20 {
+            let number = at - first;
+            let name = format!("event{number}");
+            let key = text(&name);
+            let entry = super::super::overflow::find_text(table, key.to_bits(), name.as_bytes());
+            assert_eq!(entry, Some(at));
+            assert_eq!(
+                super::super::overflow::get(obj, at),
+                Some((number as f64).to_bits())
+            );
+        }
+        let named = super::super::js_object_alloc_null_proto(0, 0);
+        super::super::js_object_set_field_by_name(
+            named,
+            crate::string::canonical_key(b"laidOut"),
+            1.0,
+        );
+        if (*named).parent_class_id & super::super::overflow::SHADOW_BIT == 0 {
+            assert!(!append_absent_key(named, text("late"), 1.0));
+        }
+    }
+}

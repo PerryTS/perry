@@ -18,6 +18,7 @@ use super::number_format::{
     DecimalGrouping, NfResolved, compact_round, decimal_msd_exponent, grouping_enabled,
     push_grouped_integer, round_fraction_or_increment, round_to_significant, set_round_ctx,
 };
+use super::number_operand::Operand;
 
 pub(crate) type Part = (&'static str, String);
 
@@ -32,9 +33,8 @@ pub(crate) struct Layers {
     pub(crate) middle_key: String,
     /// Identity of the outer long-name handler (unit/currency + width), if any.
     pub(crate) outer_key: Option<String>,
-    /// The rounded magnitude as a plain decimal string (plural operands) and its compact exponent.
+    /// The rounded magnitude as a plain decimal string (plural operands).
     pub(crate) digits: String,
-    pub(crate) exponent: u8,
     /// The long name has no `{0}` (ar `ساعة` for 1): `format` shows only the
     /// name, while a range still shows the number.
     pub(crate) number_hidden: bool,
@@ -795,18 +795,8 @@ enum Width {
 }
 
 /// Format `value` (already coerced) into ICU's three layers.
-pub(crate) fn layers(r: &NfResolved, value: f64, approx: bool) -> Layers {
-    layers_exact(r, value, None, approx)
-}
-
-/// [`layers`] with the magnitude given as exact integer digits (a BigInt);
-/// `value` then only carries the sign (and zero-ness).
-pub(crate) fn layers_exact(
-    r: &NfResolved,
-    value: f64,
-    exact: Option<&str>,
-    approx: bool,
-) -> Layers {
+pub(crate) fn layers(r: &NfResolved, operand: &Operand, approx: bool) -> Layers {
+    let value = operand.value;
     let data = NumberData::new(&r.locale, &r.numbering_system);
     let is_currency = r.style == "currency";
     let unit = if r.style == "unit" {
@@ -861,12 +851,8 @@ pub(crate) fn layers_exact(
         None
     };
 
-    let negative = !value.is_nan() && (value < 0.0 || (value == 0.0 && value.is_sign_negative()));
+    let negative = !value.is_nan() && operand.negative();
     set_round_ctx(&r.rounding_mode, negative);
-    let mut abs = value.abs();
-    if r.style == "percent" {
-        abs *= 100.0;
-    }
 
     let mut inner: Vec<Part> = Vec::new();
     let digits: String;
@@ -877,13 +863,7 @@ pub(crate) fn layers_exact(
     if value.is_nan() {
         inner.push(("nan", data.symbol("nan").to_string()));
         digits = "0".into();
-    } else if abs.is_infinite() {
-        inner.push(("infinity", data.symbol("infinity").to_string()));
-        digits = "0".into();
-    } else {
-        let shortest = exact
-            .map(str::to_string)
-            .unwrap_or_else(|| format!("{abs}"));
+    } else if let Some(shortest) = operand.magnitude(r.style == "percent") {
         let (int_part, frac_part) = shortest.split_once('.').unwrap_or((&shortest, ""));
         match r.notation.as_str() {
             "scientific" | "engineering" => {
@@ -920,6 +900,9 @@ pub(crate) fn layers_exact(
                 inner = body(r, &data, grouping, &i, &f);
             }
         }
+    } else {
+        inner.push(("infinity", data.symbol("infinity").to_string()));
+        digits = "0".into();
     }
     if value.is_nan() {
         rounded_zero = true;
@@ -1008,7 +991,6 @@ pub(crate) fn layers_exact(
         middle_key,
         outer_key,
         digits,
-        exponent,
         number_hidden,
     };
     super::number_format::transliterate_parts_digits(&mut out.inner, &r.numbering_system);
@@ -1016,15 +998,15 @@ pub(crate) fn layers_exact(
 }
 
 /// `format` / `formatToParts` parts.
-pub(crate) fn format_parts(r: &NfResolved, value: f64) -> Vec<Part> {
+pub(crate) fn format_parts(r: &NfResolved, value: &Operand) -> Vec<Part> {
     layers(r, value, false).parts()
 }
 
 /// ICU NumberRangeFormatterImpl (collapse "auto", identity fallback "approximately").
 pub(crate) fn range_parts(
     r: &NfResolved,
-    x: f64,
-    y: f64,
+    x: &Operand,
+    y: &Operand,
 ) -> Vec<(&'static str, String, &'static str)> {
     let a = layers(r, x, false);
     let b = layers(r, y, false);

@@ -127,6 +127,31 @@ pub struct RuntimeHandleScope {
     stack: StackRef,
 }
 
+/// Consecutive rooted values ([`RuntimeHandleScope::root_nanbox_run`]).
+pub(crate) struct RootedRun<'scope> {
+    first: RuntimeHandle<'scope>,
+    len: usize,
+}
+
+impl RootedRun<'_> {
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+
+    /// The value at `at` as it is now (a collection may have moved it).
+    #[inline]
+    pub(crate) fn get(&self, at: usize) -> f64 {
+        assert!(at < self.len);
+        RuntimeHandle {
+            index: self.first.index + at,
+            stack: self.first.stack,
+            _scope: PhantomData,
+        }
+        .get_nanbox_f64()
+    }
+}
+
 impl RuntimeHandleScope {
     /// Borrow the binding's existing dispatch scope without owning its exit.
     /// # Safety
@@ -196,6 +221,23 @@ impl RuntimeHandleScope {
             .iter()
             .map(|value| self.root_nanbox_f64(*value))
             .collect()
+    }
+
+    /// Root `values` one after the other, as one run of this scope's handles.
+    #[inline]
+    pub(crate) fn root_nanbox_run<'scope>(&'scope self, values: &[f64]) -> RootedRun<'scope> {
+        let start = self.stack.len();
+        for value in values {
+            self.root_nanbox_f64(*value);
+        }
+        RootedRun {
+            first: RuntimeHandle {
+                index: start,
+                stack: self.stack,
+                _scope: PhantomData,
+            },
+            len: values.len(),
+        }
     }
 
     /// Root a stable native argument cell through the existing runtime-handle

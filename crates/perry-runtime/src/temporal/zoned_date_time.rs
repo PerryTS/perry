@@ -258,11 +258,13 @@ pub fn call(recv: f64, z: &ZonedDateTime, name: &str, args: &[f64]) -> f64 {
                 raw_arg(args, 1),
             );
             let epoch_ms = z.epoch_milliseconds() as f64;
-            crate::intl::temporal_locale_string(
+            let zone = z.time_zone().identifier().unwrap_or_default();
+            crate::intl::temporal_locale_string_at(
                 epoch_ms,
                 raw_arg(args, 0),
                 raw_arg(args, 1),
                 crate::intl::TemporalLocaleCtx::ZonedDateTime,
+                Some((epoch_ms, &zone)),
             )
         }
         "valueOf" => dispatch::throw_value_of(TYPE_NAME),

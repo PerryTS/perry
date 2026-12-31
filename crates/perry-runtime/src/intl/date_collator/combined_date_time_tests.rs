@@ -341,7 +341,8 @@ fn an_era_only_instant_formats_as_the_date_of_the_same_instant() {
         options.get_nanbox_f64(),
         TemporalLocaleCtx::Instant,
     ));
-    assert_eq!(instant, date, "Temporal.Instant.prototype.toLocaleString");
+    // The era is a field of an Instant, so it needs no default fields.
+    assert_eq!(instant, "A", "Temporal.Instant.prototype.toLocaleString");
     let global = crate::object::js_get_global_this();
     let ctor = unsafe {
         let intl = crate::value::js_get_property(global, "Intl".as_ptr() as i64, 4);
@@ -362,14 +363,14 @@ fn an_era_only_instant_formats_as_the_date_of_the_same_instant() {
     let kind = Some(crate::temporal::TemporalKind::Instant);
     assert_eq!(
         format_ms_with_dtf_obj(&dtf_slots(obj), 0.0, kind),
-        date,
+        "A",
         "format(Instant)"
     );
     let parts: String = format_parts_with_dtf_obj(&dtf_slots(obj), 0.0, kind)
         .into_iter()
         .map(|(_, v)| v)
         .collect();
-    assert_eq!(parts, date, "formatToParts(Instant)");
+    assert_eq!(parts, "A", "formatToParts(Instant)");
 }
 
 /// A component time formats with the `a` period (zh-TW `上午`), while its
@@ -425,7 +426,7 @@ fn an_instant_takes_the_locale_pattern_and_the_time_zone() {
         f64::from_bits(unsafe { crate::json::js_json_parse(ptr) }.bits())
     };
     let locales = scope.root_nanbox_f64(string_value("en"));
-    let options = scope.root_nanbox_f64(json(r#"{"era":"short","timeZone":"Asia/Taipei"}"#));
+    let options = scope.root_nanbox_f64(json(r#"{"timeZone":"Asia/Taipei"}"#));
     let instant = value_to_string(super::temporal::temporal_locale_string(
         0.0,
         locales.get_nanbox_f64(),
@@ -434,14 +435,9 @@ fn an_instant_takes_the_locale_pattern_and_the_time_zone() {
     ));
     assert_eq!(
         instant,
-        date_to_locale(
-            "toLocaleString",
-            "en",
-            r#"{"era":"short","timeZone":"Asia/Taipei"}"#,
-            0.0
-        )
+        date_to_locale("toLocaleString", "en", r#"{"timeZone":"Asia/Taipei"}"#, 0.0)
     );
-    assert_eq!(instant, "1/1/1970 AD, 8:00:00 AM");
+    assert_eq!(instant, "1/1/1970, 8:00:00 AM");
 
     let global = crate::object::js_get_global_this();
     let ctor = unsafe {

@@ -332,6 +332,20 @@
     },
     {
       "file": "crates/perry-runtime/src/intl/icu_dtf/kept.rs",
+      "name": "GENERATORS",
+      "verdict": "removed_elsewhere",
+      "site": "crates/perry-runtime/src/intl/icu_dtf/kept.rs::of_locale",
+      "why": "Every lookup goes through of_locale, which takes the table as an argument and clears it at 128 entries."
+    },
+    {
+      "file": "crates/perry-runtime/src/intl/icu_dtf/kept.rs",
+      "name": "PLANS",
+      "verdict": "removed_elsewhere",
+      "site": "crates/perry-runtime/src/intl/icu_dtf/kept.rs::of_locale",
+      "why": "Every lookup goes through of_locale, which takes the table as an argument and clears it at 128 entries."
+    },
+    {
+      "file": "crates/perry-runtime/src/intl/icu_dtf/kept.rs",
       "name": "JOINTS",
       "verdict": "removed_elsewhere",
       "site": "crates/perry-runtime/src/intl/icu_dtf/kept.rs::of_locale",

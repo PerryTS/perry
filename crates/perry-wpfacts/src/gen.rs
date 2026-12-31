@@ -13,6 +13,7 @@ mod define_keys;
 mod export;
 mod exports_key;
 mod for_in;
+mod forin_self;
 pub(crate) mod glue;
 mod heritage;
 pub(crate) mod in_bounds;
@@ -419,6 +420,9 @@ pub struct Gen<'a> {
     /// A presence narrowing's nodes (`gen/narrow.rs`) -> the node narrowed.
     pub(crate) presence_src: crate::pts::FxHashMap<NodeId, NodeId>,
     pub(crate) tail_rest: Option<NodeId>,
+    /// Rule R-FORIN-SELF (`gen/forin_self.rs`): the right side of the store
+    /// `X[k] = f(.., X[k], ..)` being walked.
+    pub(crate) forin_self: Option<forin_self::Pending>,
     /// Negative control `nativeexport`: an import of a body-less extern
     /// binds nothing (the pre-NATRET1 empty callee), `link_exports`.
     pub native_export_sabotage: bool,
@@ -1081,6 +1085,7 @@ impl<'a> Gen<'a> {
             tail_terms: Default::default(),
             presence_src: Default::default(),
             tail_rest: None,
+            forin_self: None,
             native_export_sabotage: false,
             ns_var_early_sabotage: false,
             ext_result_sabotage: false,
