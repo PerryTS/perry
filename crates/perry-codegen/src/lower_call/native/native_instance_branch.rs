@@ -427,7 +427,8 @@
 
     if module == "array" && (method == "pop_back" || method == "pop") {
         if !args.is_empty() {
-            bail!("array.pop expects 0 args, got {}", args.len());
+            // The general arm evaluates the arguments it ignores.
+            return crate::lower_array_method::lower_array_method(ctx, recv, "pop", args);
         }
         let arr_box = lower_expr(ctx, recv)?;
         // Inline plain-array tier with `js_array_pop_f64` behind it
