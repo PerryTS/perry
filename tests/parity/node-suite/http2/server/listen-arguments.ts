@@ -7,7 +7,9 @@ import { join } from "node:path";
 
 
 const make = (): any => http2.createServer();
-const socketPath = join(tmpdir(), `http2-listen-${process.pid}.sock`);
+const socketPath = process.platform === "win32"
+  ? `\\\\.\\pipe\\http2-listen-${process.pid}`
+  : join(tmpdir(), `http2-listen-${process.pid}.sock`);
 const missing = join(tmpdir(), "no-such-directory", "s.sock");
 
 const probe = net.createServer();
