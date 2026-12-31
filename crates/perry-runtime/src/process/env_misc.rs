@@ -1419,25 +1419,8 @@ unsafe fn env_name_from_header(name_ptr: *const StringHeader) -> Option<String> 
         .map(str::to_owned)
 }
 
-struct EnvCacheMutationGuard<'a> {
-    active: &'a std::cell::Cell<bool>,
-    previous: bool,
-}
-
-impl Drop for EnvCacheMutationGuard<'_> {
-    fn drop(&mut self) {
-        self.active.set(self.previous);
-    }
-}
-
 fn with_env_cache_mutation<R>(f: impl FnOnce() -> R) -> R {
-    ENV_CACHE_MUTATION.with(|active| {
-        let _guard = EnvCacheMutationGuard {
-            active,
-            previous: active.replace(true),
-        };
-        f()
-    })
+    ENV_CACHE_MUTATION.with(|active| crate::exception::with_flag_set(active, f))
 }
 
 fn env_cache_mutation_active() -> bool {
@@ -1594,6 +1577,12 @@ pub(crate) fn process_env_set_field(
     }
     js_setenv(key, value);
     true
+}
+
+/// Does a store on `addr` belong to [`process_env_set_field`]? `false` for the
+/// mirror's own writes.
+pub(crate) fn process_env_takes_store(addr: usize) -> bool {
+    is_process_env_ptr(addr) && !env_cache_mutation_active()
 }
 
 /// Intercept a generic property delete on an aliased `process.env` object.

@@ -211,6 +211,9 @@ pub extern "C" fn js_put_value_set(
         && target.to_bits() & !POINTER_MASK == POINTER_TAG
         && crate::value::is_heap_string_bits(property_key.to_bits())
     {
+        if unsafe { crate::object::named_setter::try_set(target, property_key, value) } {
+            return value_handle.get_nanbox_f64();
+        }
         let mut may_move = false;
         if let Some(stored) = unsafe {
             crate::object::shape_store::try_store_with_refresh(

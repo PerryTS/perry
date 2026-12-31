@@ -256,6 +256,9 @@ pub(crate) unsafe fn define_own_property_decoded(
     ) {
         return result;
     }
+    if let Some(defined) = super::super::named_setter::try_define(receiver, key, descriptor) {
+        return defined;
+    }
     define_own_property_decoded_ordinary(scope, receiver, key, descriptor)
 }
 

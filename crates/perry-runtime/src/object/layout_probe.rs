@@ -2247,13 +2247,16 @@ pub(crate) unsafe fn own_set<const COMPUTED: bool>(
     // A1_UNPROVEN: record-first: probe receiver before its record (kind-A/B question for S0f).
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
     if !meta.is_null() {
-        // A prototype's store is noted (`note_value_store`): the role bit.
-        let rest = if COMPUTED {
-            crate::object::OBJECT_META_FLAG_IS_PROTOTYPE
-                | crate::object::meta_flags::OBJECT_META_FLAG_SEALED_INTRINSIC
-        } else {
-            crate::object::OBJECT_META_FLAG_IS_PROTOTYPE
-        };
+        // A prototype's store is noted (`note_value_store`): the role bit. An
+        // exotic receiver may run a host setter (`named_setter`), which the
+        // complete store probe asks ([`set_front`]).
+        let rest = crate::object::OBJECT_META_FLAG_IS_PROTOTYPE
+            | crate::object::OBJECT_META_FLAG_EXOTIC_READ_RECEIVER
+            | if COMPUTED {
+                crate::object::meta_flags::OBJECT_META_FLAG_SEALED_INTRINSIC
+            } else {
+                0
+            };
         if (*meta).flags & rest != 0 {
             return OwnSet::Rest;
         }
@@ -2598,21 +2601,22 @@ unsafe fn set_front(
     } else {
         value.to_bits()
     };
+    // A1_UNPROVEN: record-first: probe receiver before its record (kind-A/B question for S0f).
+    let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
+    if crate::object::named_setter::takes_store(obj, meta) {
+        return Stored(0);
+    }
     // A clear shadow bit proves there is no overflow. Otherwise its
     // entries, when present, own every current key and attribute.
-    if word & crate::object::overflow::SHADOW_BIT != 0 {
-        // A1_UNPROVEN: record-first: probe receiver before its record (kind-A/B question for S0f).
-        let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
-        if !meta.is_null() && (*meta).overflow != 0 {
-            return Stored(store_target::overflow(
-                obj,
-                r,
-                (*meta).overflow as usize as *mut _,
-                key_bits,
-                hash,
-                bits,
-            ));
-        }
+    if word & crate::object::overflow::SHADOW_BIT != 0 && !meta.is_null() && (*meta).overflow != 0 {
+        return Stored(store_target::overflow(
+            obj,
+            r,
+            (*meta).overflow as usize as *mut _,
+            key_bits,
+            hash,
+            bits,
+        ));
     }
     Err((obj, r, bits))
 }

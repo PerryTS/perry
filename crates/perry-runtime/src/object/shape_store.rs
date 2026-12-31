@@ -223,7 +223,7 @@ unsafe fn record_own_overwrite(
     key: *const crate::StringHeader,
     value: f64,
 ) -> Option<bool> {
-    if !record.object_kind().is_ordinary_layout() {
+    if !record.object_kind().is_ordinary_layout() || super::named_setter::object_takes_store(obj) {
         return Some(false);
     }
     if record.kind_is(shapes::ShapeObjectKind::Ordinary)

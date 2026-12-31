@@ -54,6 +54,13 @@ pub(crate) fn storage_set_field(
     true
 }
 
+/// Does a store on `addr` belong to [`storage_set_field`]? `false` for this
+/// module's own mirror writes.
+pub(crate) fn storage_takes_store(addr: usize) -> bool {
+    storage_kind_from_value(crate::value::js_nanbox_pointer(addr as i64)).is_some()
+        && !MIRROR_WRITE.with(|m| m.get())
+}
+
 /// A program [[Delete]] of String key `key` on a storage object: WebIDL
 /// 3.9.4 legacy platform object [[Delete]]: a key the area holds (a visible
 /// named property: not one of the prototype's member names) is
@@ -343,6 +350,12 @@ pub(crate) fn test_read_storage_globals() {
     storage_global_value(StorageKind::Session);
 }
 
+/// The area's own record of `key`, not the mirror.
+#[cfg(test)]
+pub(crate) fn test_local_item(key: &str) -> Option<String> {
+    with_store(StorageKind::Local, |store| store.get(key).cloned())
+}
+
 fn storage_clear_impl(kind: StorageKind) -> f64 {
     with_store_mut(kind, |store| {
         let keys: Vec<String> = store.keys().cloned().collect();
@@ -596,14 +609,16 @@ fn sync_named_property(kind: StorageKind, key: &str, value: Option<&str>) {
         return;
     }
     let key_hdr = string(key);
-    MIRROR_WRITE.with(|m| m.set(true));
-    match value {
-        Some(value) => crate::object::js_object_set_field_by_name(obj, key_hdr, boxed_str(value)),
-        None => {
-            crate::object::js_object_delete_field(obj, key_hdr);
-        }
-    }
-    MIRROR_WRITE.with(|m| m.set(false));
+    MIRROR_WRITE.with(|writing| {
+        crate::exception::with_flag_set(writing, || match value {
+            Some(value) => {
+                crate::object::js_object_set_field_by_name(obj, key_hdr, boxed_str(value));
+            }
+            None => {
+                crate::object::js_object_delete_field(obj, key_hdr);
+            }
+        })
+    });
 }
 
 fn update_length(kind: StorageKind, len: usize) {

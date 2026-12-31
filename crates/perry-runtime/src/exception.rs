@@ -362,6 +362,15 @@ pub fn catch_thrown<R>(f: impl FnOnce() -> R) -> Result<R, Caught> {
     }
 }
 
+/// Run `f` with `flag` set, and give `flag` its former value back when `f`
+/// returns or throws. A drop guard would not do: a throw runs no Rust drop.
+pub(crate) fn with_flag_set<R>(flag: &std::cell::Cell<bool>, f: impl FnOnce() -> R) -> R {
+    let former = flag.replace(true);
+    let result = catch_thrown(f);
+    flag.set(former);
+    result.unwrap_or_else(|caught| rethrow_caught(caught))
+}
+
 /// The pending exception (as [`js_get_exception`], without clearing it) as
 /// a [`Caught`]: the other funnel that makes one.
 pub fn pending_exception() -> Caught {
