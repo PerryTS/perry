@@ -8,13 +8,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "language/class/prop-plan-cache-invalidation": {
-      "status": "parity_fail",
-      "issue": "8271",
-      "added": "2026-07-22",
-      "category": "bug-open",
-      "reason": "Root-caused 2026-08-16, no longer 'needs triage'. The test is written for SLOPPY mode (its own comments say \"writes must be dropped\" / \"silent no-op\") but runs as ESM, which is strict, so cases 3 and 4 throw instead. Node AND Perry both correctly throw; they differ only in the message. Node names the constructor -- \"of object '#<H>'\" -- while Perry hardcodes \"'#<Object>'\" at error.rs:1726, because js_throw_type_error_immutable_write takes (kind, key_ptr, key_len) and no receiver. normalize_failure_output keeps the full error line, so the messages diverge. Real Perry parity bug, not a snapshot artifact: 14 callers, all behind the throw_immutable_write wrapper, so a receiver-aware variant fixes it without a codegen ABI change."
-    },
     "language/class/stripe-proto-methods": {
       "status": "parity_fail",
       "issue": null,
