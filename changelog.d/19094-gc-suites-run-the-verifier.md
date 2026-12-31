@@ -1,0 +1,1 @@
+**The moving-GC suites of `perry` run the evacuation verifier.** Eighteen suites asked for it only at run time, where it is not linked in, so it checked nothing. A run without a verifier pass now fails.

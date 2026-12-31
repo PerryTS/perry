@@ -81,6 +81,7 @@ const results: any[] = [];
 
 const exact = new Entity(2);
 exact.components.push(1, 2);
+(globalThis as any).gc?.();
 results.push(registry.read(exact));
 
 // Wrong class and multiple caller layouts exercise the explicit generic arm.

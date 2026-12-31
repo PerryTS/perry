@@ -64,6 +64,9 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
 }
@@ -84,7 +87,8 @@ fn compile_and_run_forced_evacuation(dir: &std::path::Path, source: &str) -> Str
         .arg(&entry)
         .arg("-o")
         .arg(&output)
-        .arg("--no-cache");
+        .arg("--no-cache")
+        .envs(gc_verify::COMPILE_ENV);
     if cfg!(target_os = "macos") {
         let extra = match std::env::var("PERRY_EXTRA_LINK_ARGS") {
             Ok(existing) if !existing.trim().is_empty() => {
@@ -105,7 +109,7 @@ fn compile_and_run_forced_evacuation(dir: &std::path::Path, source: &str) -> Str
     let run = Command::new(&output)
         .current_dir(dir)
         .env("PERRY_GC_FORCE_EVACUATE", "1")
-        .env("PERRY_GC_VERIFY_EVACUATION", "1")
+        .envs(gc_verify::RUN_ENV)
         .output()
         .expect("run compiled binary");
     assert!(
@@ -115,6 +119,7 @@ fn compile_and_run_forced_evacuation(dir: &std::path::Path, source: &str) -> Str
         String::from_utf8_lossy(&run.stdout),
         String::from_utf8_lossy(&run.stderr)
     );
+    gc_verify::assert_verified(&String::from_utf8_lossy(&run.stderr), "forced evacuation");
     String::from_utf8_lossy(&run.stdout).into_owned()
 }
 
