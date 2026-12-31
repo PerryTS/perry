@@ -102,13 +102,7 @@ pub extern "C" fn js_native_object_address(value: f64, type_id: i64, nullable: i
     if nullable != 0 && value.to_bits() == crate::value::TAG_NULL {
         return 0;
     }
-    crate::native_handle::js_native_handle_unwrap(
-        value,
-        type_id,
-        0,
-        crate::native_handle::OWNERSHIP_BORROWED.into(),
-        crate::native_handle::THREAD_CREATOR.into(),
-    )
+    crate::native_handle::unwrap_created_here(value, type_id)
 }
 
 /// The array itself: every value a program made with a typed array's
@@ -124,52 +118,58 @@ fn typed_array_cell(value: f64) -> Option<TypedArrayCell> {
 }
 
 /// The first element of a typed array that a native function works on until it
-/// returns. `kind` is the class it takes; `null` gives 0 where it may.
+/// returns, and in `length` how many it has. `kind` is the class it takes;
+/// `null` gives 0 and no elements where it may.
+///
+/// # Safety
+/// `length` is valid for a write.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_native_number_array_data(value: f64, kind: i32, nullable: i32) -> i64 {
-    if nullable != 0 && value.to_bits() == crate::value::TAG_NULL {
-        return 0;
-    }
+pub unsafe extern "C" fn js_native_number_array(
+    value: f64,
+    kind: i32,
+    nullable: i32,
+    length: *mut u32,
+) -> i64 {
     // A detached array has no memory, but it is not `null` either.
     const NO_ELEMENTS: i64 = 16;
-    if let Some(cell) = typed_array_cell(value)
+    let (first, count) = if nullable != 0 && value.to_bits() == crate::value::TAG_NULL {
+        (0, 0)
+    } else if let Some(cell) = typed_array_cell(value)
         && i32::from(cell.kind()) == kind
     {
-        return crate::buffer::bytes::span_of_cell(&cell)
-            .map_or(NO_ELEMENTS, |span| span.ptr as i64);
-    }
+        crate::buffer::bytes::span_of_cell(&cell)
+            .map_or((NO_ELEMENTS, 0), |span| (span.ptr as i64, cell.length()))
+    } else {
+        array_of_other_origin(value, kind).unwrap_or((NO_ELEMENTS, 0))
+    };
+    *length = count;
+    first
+}
+
+/// An array that is no cell of its own class, by its brand; `None` when it is
+/// detached.
+#[cold]
+#[inline(never)]
+fn array_of_other_origin(value: f64, kind: i32) -> Option<(i64, u32)> {
     let brand = crate::object::view_brand::view_brand(value).filter(|brand| brand.has_storage());
-    if brand
+    let own = brand
         .and_then(|brand| brand.typed_array_kind())
-        .map(i32::from)
-        != Some(kind)
-    {
+        .filter(|own| i32::from(*own) == kind);
+    let Some(own) = own else {
         crate::native_handle::throw_type_error(
             "Expected a typed array of the class the native function declares",
         );
-    }
-    crate::buffer::bytes::no_gc(|_| {
-        crate::buffer::bytes::span(value, false).map_or(NO_ELEMENTS, |span| span.ptr as i64)
-    })
-}
-
-/// How many elements that array has.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_native_number_array_length(value: f64) -> u32 {
-    if let Some(cell) = typed_array_cell(value) {
-        return crate::buffer::bytes::span_of_cell(&cell).map_or(0, |_| cell.length());
-    }
-    let kind = crate::object::view_brand::view_brand(value).and_then(|b| b.typed_array_kind());
-    let Some(kind) = kind else {
-        return 0;
     };
-    let bytes = crate::buffer::bytes::no_gc(|_| {
-        crate::buffer::bytes::span(value, false).map_or(0, |span| span.len)
-    });
-    let length = bytes / crate::typedarray::elem_size_for_kind(kind);
-    u32::try_from(length).unwrap_or_else(|_| {
+    let (first, bytes) = crate::buffer::bytes::no_gc(|_| {
+        crate::buffer::bytes::span(value, false)
+            .ok()
+            .map(|span| (span.ptr as i64, span.len))
+    })?;
+    let count = bytes / crate::typedarray::elem_size_for_kind(own);
+    let count = u32::try_from(count).unwrap_or_else(|_| {
         crate::native_handle::throw_type_error("A native function takes at most 2^32 - 1 elements")
-    })
+    });
+    Some((first, count))
 }
 
 /// Takes the handles this collection found dead out of the table.
