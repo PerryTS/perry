@@ -5,9 +5,11 @@
 //! the Bun-facing objects (`Subprocess`, stream consumers, and `Terminal`).
 
 use super::*;
+#[cfg(unix)]
+use crate::child_process::{CpFn, TAG_FALSE_F64, TAG_NULL_F64, TAG_TRUE_F64, cp_build_object};
 use crate::child_process::{
-    CpFn, TAG_FALSE_F64, TAG_NULL_F64, TAG_TRUE_F64, cp_array_ptr, cp_box_ptr, cp_box_string,
-    cp_build_object, cp_get_field, cp_object_ptr, cp_set_field, cp_undefined,
+    cp_array_ptr, cp_box_ptr, cp_box_string, cp_get_field, cp_object_ptr, cp_set_field,
+    cp_undefined,
 };
 use crate::closure::{
     ClosureHeader, js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
@@ -17,14 +19,22 @@ use crate::value::JSValue;
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
 
+#[cfg(unix)]
 const BUN_TERMINAL_SHAPE_ID: u32 = 0x7FFF_FC40;
+#[cfg(unix)]
 const BUN_PTY_SUBPROCESS_SHAPE_ID: u32 = 0x7FFF_FC60;
 
+#[cfg(unix)]
 const TERMINAL_MARKER: &[u8] = b"__perryBunTerminal";
+#[cfg(unix)]
 const TERMINAL_CURRENT: &[u8] = b"__perryBunTerminalCurrent";
+#[cfg(unix)]
 const TERMINAL_DATA_CB: &[u8] = b"__perryBunTerminalData";
+#[cfg(unix)]
 const TERMINAL_EXIT_CB: &[u8] = b"__perryBunTerminalExit";
+#[cfg(unix)]
 const TERMINAL_DRAIN_CB: &[u8] = b"__perryBunTerminalDrain";
+#[cfg(unix)]
 const TERMINAL_REFED: &[u8] = b"__perryBunTerminalRefed";
 const SUBPROCESS_ON_EXIT: &[u8] = b"__perryBunOnExit";
 
@@ -54,6 +64,7 @@ fn number_i32(value: f64) -> Option<i32> {
     None
 }
 
+#[cfg(unix)]
 fn bool_field(object: f64, key: &[u8]) -> bool {
     cp_get_field(object, key).to_bits() == TAG_TRUE_F64.to_bits()
 }
@@ -76,6 +87,7 @@ fn call_value(callback: f64, args: &[f64]) -> f64 {
     }
 }
 
+#[cfg(unix)]
 fn call_method(receiver: f64, name: &[u8], args: &[f64]) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
@@ -585,6 +597,7 @@ fn terminal_set_refed(terminal: f64, refed: bool) {
     );
 }
 
+#[cfg(unix)]
 extern "C" fn bun_terminal_write(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -593,7 +606,6 @@ extern "C" fn bun_terminal_write(
     let scope = crate::gc::RuntimeHandleScope::new();
     let terminal = scope.root_nanbox_f64(captured_at(closure, 0));
     let data = scope.root_nanbox_f64(data);
-    #[cfg(unix)]
     if let Some(current) = terminal_current(terminal.get_nanbox_f64()) {
         let current = scope.root_nanbox_f64(current);
         let bytes = crate::child_process::cp_value_to_bytes(data.get_nanbox_f64());
@@ -608,6 +620,7 @@ extern "C" fn bun_terminal_write(
     0.0
 }
 
+#[cfg(unix)]
 extern "C" fn bun_terminal_resize(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -625,13 +638,13 @@ extern "C" fn bun_terminal_resize(
     }
     cp_set_field(terminal.get_nanbox_f64(), b"cols", columns as f64);
     cp_set_field(terminal.get_nanbox_f64(), b"rows", rows as f64);
-    #[cfg(unix)]
     if let Some(current) = terminal_current(terminal.get_nanbox_f64()) {
         let _ = call_method(current, b"resize", &[columns as f64, rows as f64]);
     }
     cp_undefined()
 }
 
+#[cfg(unix)]
 extern "C" fn bun_terminal_set_raw_mode(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -645,7 +658,6 @@ extern "C" fn bun_terminal_set_raw_mode(
         b"rawMode",
         if enabled { TAG_TRUE_F64 } else { TAG_FALSE_F64 },
     );
-    #[cfg(unix)]
     if let Some(current) = terminal_current(terminal.get_nanbox_f64())
         && let Some(handle) = crate::pty::pty_handle_of(current)
     {
@@ -654,28 +666,29 @@ extern "C" fn bun_terminal_set_raw_mode(
     cp_undefined()
 }
 
+#[cfg(unix)]
 extern "C" fn bun_terminal_ref(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
 ) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let terminal = scope.root_nanbox_f64(captured_at(closure, 0));
-    #[cfg(unix)]
     terminal_set_refed(terminal.get_nanbox_f64(), true);
     terminal.get_nanbox_f64()
 }
 
+#[cfg(unix)]
 extern "C" fn bun_terminal_unref(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
 ) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let terminal = scope.root_nanbox_f64(captured_at(closure, 0));
-    #[cfg(unix)]
     terminal_set_refed(terminal.get_nanbox_f64(), false);
     terminal.get_nanbox_f64()
 }
 
+#[cfg(unix)]
 extern "C" fn bun_terminal_close(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -685,7 +698,6 @@ extern "C" fn bun_terminal_close(
     if bool_field(terminal.get_nanbox_f64(), b"closed") {
         return cp_undefined();
     }
-    #[cfg(unix)]
     if let Some(current) = terminal_current(terminal.get_nanbox_f64()) {
         let current = scope.root_nanbox_f64(current);
         let signal = scope.root_nanbox_f64(cp_box_string("SIGHUP"));
@@ -700,6 +712,7 @@ extern "C" fn bun_terminal_close(
     cp_undefined()
 }
 
+#[cfg(unix)]
 fn terminal_options_i32(options: f64, key: &[u8], default: i32) -> i32 {
     number_i32(cp_get_field(options, key))
         .filter(|value| *value > 0 && *value <= u16::MAX as i32)

@@ -558,7 +558,7 @@ pub fn shutdown_current_env() {
     let Some((queue, instance_data)) = state else {
         return;
     };
-    super::async_work::cancel_env_async_work(env_pointer);
+    super::async_work::settle_env_async_work(env_pointer);
     for (_, step) in queue {
         match step {
             CleanupStep::Hook(callback, argument) => {
@@ -592,6 +592,8 @@ pub fn shutdown_current_env() {
     crate::buffer::enqueue_all_foreign_finalizers();
     super::metadata::enqueue_all_object_finalizers();
     super::process_pending();
+    // A hook or a finalizer may have queued more.
+    super::async_work::settle_env_async_work(env_pointer);
     super::scopes::forget_foreign_releases(env_pointer);
     super::loader::close_loaded_addons(env_pointer);
 }

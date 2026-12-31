@@ -1,28 +1,11 @@
-use perry_runtime_manifest::realm_codegen;
+use std::path::PathBuf;
 
 fn main() {
-    let manifest_dir = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
-    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-    let frames = manifest_dir.join("../perry-runtime/src/error.rs");
-    println!("cargo:rerun-if-changed={}", frames.display());
-    let source = std::fs::read_to_string(frames).expect("read structured stack factory");
-    let methods = perry_runtime_manifest::realm_source::stack_frame_table(&source)
-        .expect("derive structured stack method values");
-    std::fs::write(out.join("stack_frame_methods.rs"), methods).expect("write stack method table");
-    let core_error_own = perry_runtime_manifest::realm_source::core_error_own_table(
-        &manifest_dir.join("../perry-runtime/src"),
-    )
-    .expect("derive the own properties core-error producers declare");
-    std::fs::write(out.join("core_error_own.rs"), core_error_own)
-        .expect("write core error own table");
+    let manifest_dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     let runtime_src = manifest_dir.join("../perry-runtime/src");
-    let cteval = perry_runtime_manifest::cteval::read(&runtime_src)
-        .expect("read the runtime cteval! declarations");
-    std::fs::write(
-        out.join("cteval_entries.rs"),
-        perry_runtime_manifest::cteval::table_rs(&cteval),
-    )
-    .expect("write cteval entry list");
-    realm_codegen::generate(&manifest_dir.join("../perry-runtime/src"), &out)
-        .expect("generate compiler realm table from runtime declarations");
+    let tables = perry_realm_gen::realm_codegen::generate(&runtime_src, &out)
+        .expect("generate the compiler realm tables from the runtime's declarations");
+    tables.write(&out).expect("write the compiler realm tables");
+    println!("cargo:rustc-env=PERRY_REALM_TABLE_ID={}", tables.id());
 }

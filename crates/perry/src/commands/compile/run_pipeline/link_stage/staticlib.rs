@@ -33,8 +33,8 @@ pub(super) fn link(
     } = *libs;
 
     let runtime_lib_for_manifest = find_runtime_library(target.as_deref()).ok();
-    if let Some(runtime) = &runtime_lib_for_manifest {
-        ensure_runtime_library_compatible(runtime)?;
+    for archive in runtime_lib_for_manifest.iter().chain(stdlib_lib_resolved) {
+        ensure_runtime_library_compatible(archive)?;
     }
     let windows_target = is_windows_target(target.as_deref());
     // Best-effort: drop a stale archive first so `ar` doesn't append to a

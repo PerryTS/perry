@@ -110,7 +110,7 @@ names the folder; it never asks for more rights. It has no partial downloads and
 such as "beta".
 
 It replaces the program and nothing beside it, on every system. The folder
-`<program>.perry-native` of a program with [native addons](../packages/porting.md#native-addons)
+`<program>.perry-native` of a program with [native addons](../packages/native-addons.md)
 stays as it is, and the new version refuses an addon that it was not built with. Use an
 installer for a release that changes an addon. Only a whole `.app` on macOS contains the folder.
 

@@ -409,6 +409,7 @@ pub(crate) fn send_to(
 /// by an `on()` for the same signal would otherwise reuse the id while the
 /// first subscription's terminal completion is still in flight, and that
 /// completion would then release the new entry instead of the old one.
+#[cfg(unix)]
 pub(crate) fn signal_start(signal: turnloop::Signal, owner: Owner) -> ProcResult<u64> {
     with_driver(|driver| {
         let id = PROC.with(|state| mint_id(&mut state.borrow_mut()));
@@ -429,6 +430,7 @@ pub(crate) fn signal_start(signal: turnloop::Signal, owner: Owner) -> ProcResult
 
 /// Unsubscribe from a signal. The handle survives until its terminal
 /// completion, exactly like every other close here.
+#[cfg(unix)]
 pub(crate) fn signal_stop(id: u64) {
     let _ = with_driver(|driver| {
         PROC.with(|state| {

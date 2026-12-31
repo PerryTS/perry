@@ -17,7 +17,7 @@
 # It deletes nothing while another build runs or a program from the worktree is open.
 #
 # Everything goes to target/perry-dev. The archives bundle perry-ext-http, -net,
-# -ws, -zlib and -bcrypt, so those need no `-p` and no `--features`.
+# -ws and -zlib, so those need no `-p` and no `--features`.
 #
 # `--no-incremental` before the command builds without the incremental cache,
 # for a worktree that builds a tree once. The worktree remembers it; only `clean`
@@ -87,7 +87,7 @@ build() {
   # An optional archive that was built here once stays fresh. In this command:
   # alone, its features would build another runtime.
   local name optional=()
-  for name in wasm_host ui_windows ext_{argon2,better_sqlite3,bun,parcel_watcher,sharp}; do
+  for name in wasm_host ui_windows ext_bun; do
     [[ ! -f "$out/${lib}perry_$name$ext" ]] || optional+=(-p "perry-${name//_/-}")
   done
   cargo build --profile perry-dev -p perry "${archives[@]}" ${optional[@]+"${optional[@]}"}

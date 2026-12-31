@@ -856,6 +856,10 @@ pub struct CompilationContext {
     /// body at module scope, no factory; rule R-CJS-FLAT). `settle` checks
     /// that the program lowered from those sources is closed too.
     pub cjs_wrap_closed: bool,
+    /// A module of the first walk's program names the CommonJS cache, given to
+    /// the second walk's wrap: a class that a module declares is a new one when
+    /// the module is evaluated again.
+    pub cjs_wrap_reloads: bool,
     /// A module of the program installs reflect-metadata, so every module
     /// starts with the install (`lowered_program::settle`).
     pub reflect_metadata_installed: bool,
@@ -1260,15 +1264,6 @@ pub struct CompilationContext {
     /// name (for `node_modules/<pkg>/...` files) is derived at
     /// diagnostic-emission time. Empty until `collect_modules` runs.
     pub js_runtime_importers: Vec<PathBuf>,
-    /// Bare npm package names that were routed to a bundled well-known
-    /// binding whose `compat` is `Partial` (see `well_known.rs`), even
-    /// though a `node_modules/<name>` copy is present on disk. Perry
-    /// auto-prefers the binding (this is the "just works" path), but the
-    /// wrapper is not an audited full drop-in — so the choice is surfaced
-    /// with a one-line note after collection (and, under
-    /// `PERRY_REQUIRE_FAITHFUL_BINDINGS=1`, refused). Insertion-ordered
-    /// dedup so the summary is stable. Empty until `collect_modules` runs.
-    pub partial_binding_autoprefers: std::collections::BTreeSet<String>,
     /// #501: host-controlled per-package capability policy. Map of
     /// `<package_name>` (or `"*"` for the default) → allowed
     /// capability token list (e.g. `["fs:read", "net:fetch"]`).
@@ -1514,7 +1509,7 @@ impl CompilationContext {
     }
 
     /// The Node-API symbols the host links and exports: what its addons
-    /// import. An open addon can look any export up at run time (`dlsym`, a
+    /// name. An open addon can look any export up at run time (`dlsym`, a
     /// library of its own), so with one the host exports its whole inventory.
     pub fn node_api_host_exports(&self) -> Vec<&'static str> {
         let open = self.native_addons_reach(perry_runtime_manifest::NodeApiReach::World);
@@ -1527,6 +1522,16 @@ impl CompilationContext {
                             .values()
                             .any(|addon| addon.node_api_imports.contains(*symbol)))
             })
+            .collect()
+    }
+
+    /// The rest of the inventory. On Windows the host exports these names as a
+    /// function that ends the program with a message: an addon can still ask
+    /// for one by a name that it builds at run time.
+    pub fn node_api_host_refusals(&self) -> Vec<&'static str> {
+        let exports = self.node_api_host_exports();
+        perry_runtime_manifest::node_api_host_symbols()
+            .filter(|symbol| !self.native_addons.is_empty() && !exports.contains(symbol))
             .collect()
     }
 
@@ -1641,6 +1646,7 @@ impl CompilationContext {
             native_addon_wrapper_roots: BTreeSet::new(),
             cjs_demanded_exports: BTreeMap::new(),
             cjs_wrap_closed: false,
+            cjs_wrap_reloads: false,
             reflect_metadata_installed: false,
             codegen_steps: Vec::new(),
             codegen_dir: None,
@@ -1744,7 +1750,6 @@ impl CompilationContext {
             strict_unimplemented: false,
             allow_dynamic_stdlib_packages: HashSet::new(),
             js_runtime_importers: Vec::new(),
-            partial_binding_autoprefers: std::collections::BTreeSet::new(),
             permissions: std::collections::BTreeMap::new(),
             host_package_name: None,
             allow_unsandboxed_build: Vec::new(),
@@ -1804,7 +1809,8 @@ pub struct NativeAddonModule {
     /// marks of its Node-API imports (`node_api_host_symbols.txt`).
     /// `NodeApiReach::World` makes it open, a dynamic-code site.
     pub reach: BTreeSet<perry_runtime_manifest::NodeApiReach>,
-    /// The Node-API symbols the addon imports (`napi_*`, `node_api_*`).
+    /// The Node-API symbols the addon imports, or names in its text where it
+    /// can look them up (`napi_*`, `node_api_*`).
     pub node_api_imports: BTreeSet<String>,
     /// WASI: the addon's wasm32 archives, linked into the program; empty for
     /// a loaded (sidecar) addon.

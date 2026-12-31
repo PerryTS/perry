@@ -247,7 +247,7 @@ fn run() -> Result<()> {
                 let (name, text) = o
                     .split_once('=')
                     .ok_or_else(|| anyhow::anyhow!("--override wants Realm.path={{ effects }}"))?;
-                let json = perry_runtime_manifest::realm_source::effects::parse_text(text)
+                let json = perry_realm_gen::realm_source::effects::parse_text(text)
                     .map_err(|e| anyhow::anyhow!("--override {name}: {e}"))?;
                 let effects: Vec<perry_gc_effects::effects::realm_effect::RealmEffect> =
                     serde_json::from_str(&json)?;

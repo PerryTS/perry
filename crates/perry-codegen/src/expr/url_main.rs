@@ -34,7 +34,7 @@ use crate::types::{DOUBLE, I1, I32, I64};
 
 use super::{
     FnCtx, lower_expr, lower_url_string_getter, nanbox_pointer_inline, nanbox_string_inline,
-    unbox_to_i64,
+    unbox_pointer_or_null,
 };
 
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
@@ -193,7 +193,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // collect. Root both, unbox from the reloaded receiver.
             rooting::with_operands_rooted(ctx, &[url, value], |ctx, vals| {
                 let (url_v, val_v) = (vals[0].clone(), vals[1].clone());
-                let url_handle = unbox_to_i64(ctx.block(), &url_v);
+                let url_handle = unbox_pointer_or_null(ctx.block(), &url_v);
                 let (_, kept) = super::helpers::store_keeping_value(
                     ctx,
                     &val_v,
@@ -369,7 +369,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // allocates; everything below it is pure.
             let str_ptr = rooting::with_operands_rooted(ctx, &[params, name], |ctx, vals| {
                 let (p_v, n_v) = (vals[0].clone(), vals[1].clone());
-                let p_ptr = unbox_to_i64(ctx.block(), &p_v);
+                let p_ptr = unbox_pointer_or_null(ctx.block(), &p_v);
                 Ok(ctx.block().call(
                     I64,
                     "js_url_search_params_get",
@@ -411,7 +411,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // attached to one of them — #7462's mistake in the sibling arm.
             let raw = rooting::with_operands_rooted(ctx, &operand_exprs, |ctx, vals| {
                 let (p_v, n_v) = (vals[0].clone(), vals[1].clone());
-                let p_ptr = unbox_to_i64(ctx.block(), &p_v);
+                let p_ptr = unbox_pointer_or_null(ctx.block(), &p_v);
                 // Runtime returns 0.0 / 1.0 as a plain f64 — not NaN-boxed.
                 // Translate to TAG_TRUE / TAG_FALSE so `typeof` and strict-eq
                 // behave correctly.
@@ -459,7 +459,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // window it was meant to close.
             rooting::with_operands_rooted(ctx, &[params, name, value], |ctx, vals| {
                 let (p_v, n_v, val_v) = (vals[0].clone(), vals[1].clone(), vals[2].clone());
-                let p_ptr = unbox_to_i64(ctx.block(), &p_v);
+                let p_ptr = unbox_pointer_or_null(ctx.block(), &p_v);
                 ctx.block().call_void(
                     "js_url_search_params_set",
                     &[(I64, &p_ptr), (DOUBLE, &n_v), (DOUBLE, &val_v)],
@@ -488,7 +488,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // window it was meant to close.
             rooting::with_operands_rooted(ctx, &[params, name, value], |ctx, vals| {
                 let (p_v, n_v, val_v) = (vals[0].clone(), vals[1].clone(), vals[2].clone());
-                let p_ptr = unbox_to_i64(ctx.block(), &p_v);
+                let p_ptr = unbox_pointer_or_null(ctx.block(), &p_v);
                 ctx.block().call_void(
                     "js_url_search_params_append",
                     &[(I64, &p_ptr), (DOUBLE, &n_v), (DOUBLE, &val_v)],
@@ -527,7 +527,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // so there is nothing to attach to one arm.
             rooting::with_operands_rooted(ctx, &operand_exprs, |ctx, vals| {
                 let (p_v, n_v) = (vals[0].clone(), vals[1].clone());
-                let p_ptr = unbox_to_i64(ctx.block(), &p_v);
+                let p_ptr = unbox_pointer_or_null(ctx.block(), &p_v);
                 if value.is_some() {
                     let v_v = vals[2].clone();
                     ctx.block().call_void(
@@ -549,7 +549,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
 
         Expr::UrlSearchParamsToString(params) => {
             let p_v = lower_expr(ctx, params)?;
-            let p_ptr = unbox_to_i64(ctx.block(), &p_v);
+            let p_ptr = unbox_pointer_or_null(ctx.block(), &p_v);
             let str_ptr = ctx
                 .block()
                 .call(I64, "js_url_search_params_to_string", &[(I64, &p_ptr)]);
@@ -561,7 +561,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // it through unchanged. See `js_url_search_params_entries_arr`
             // rustdoc.
             let p_v = lower_expr(ctx, params)?;
-            let p_ptr = unbox_to_i64(ctx.block(), &p_v);
+            let p_ptr = unbox_pointer_or_null(ctx.block(), &p_v);
             let arr =
                 ctx.block()
                     .call(DOUBLE, "js_url_search_params_entries_arr", &[(I64, &p_ptr)]);
@@ -570,7 +570,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
 
         Expr::UrlSearchParamsKeys(params) => {
             let p_v = lower_expr(ctx, params)?;
-            let p_ptr = unbox_to_i64(ctx.block(), &p_v);
+            let p_ptr = unbox_pointer_or_null(ctx.block(), &p_v);
             Ok(ctx
                 .block()
                 .call(DOUBLE, "js_url_search_params_keys_arr", &[(I64, &p_ptr)]))
@@ -578,7 +578,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
 
         Expr::UrlSearchParamsValues(params) => {
             let p_v = lower_expr(ctx, params)?;
-            let p_ptr = unbox_to_i64(ctx.block(), &p_v);
+            let p_ptr = unbox_pointer_or_null(ctx.block(), &p_v);
             Ok(ctx
                 .block()
                 .call(DOUBLE, "js_url_search_params_values_arr", &[(I64, &p_ptr)]))
@@ -586,7 +586,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
 
         Expr::UrlSearchParamsSort(params) => {
             let p_v = lower_expr(ctx, params)?;
-            let p_ptr = unbox_to_i64(ctx.block(), &p_v);
+            let p_ptr = unbox_pointer_or_null(ctx.block(), &p_v);
             ctx.block()
                 .call_void("js_url_search_params_sort", &[(I64, &p_ptr)]);
             Ok(ctx
@@ -608,7 +608,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             }
             rooting::with_operands_rooted(ctx, &operand_exprs, |ctx, vals| {
                 let (p_v, cb_v) = (vals[0].clone(), vals[1].clone());
-                let p_ptr = unbox_to_i64(ctx.block(), &p_v);
+                let p_ptr = unbox_pointer_or_null(ctx.block(), &p_v);
                 let this_v = if this_arg.is_some() {
                     vals[2].clone()
                 } else {
@@ -634,7 +634,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // of one of the two rooted values.
             let raw_f64 = rooting::with_operands_rooted(ctx, &[params, name], |ctx, vals| {
                 let (p_v, n_v) = (vals[0].clone(), vals[1].clone());
-                let p_ptr = unbox_to_i64(ctx.block(), &p_v);
+                let p_ptr = unbox_pointer_or_null(ctx.block(), &p_v);
                 // Returns f64 with the raw array pointer bit-cast in; the
                 // runtime does not NaN-box it, so tag it here with POINTER_TAG.
                 Ok(ctx.block().call(

@@ -16,15 +16,7 @@ pub(super) fn js_object_entries_shape(obj: *const ObjectHeader) -> *mut ArrayHea
     if let Some(result) = registered_buffer_enum(strip_nanbox_addr(obj), MapSetEnum::Entries) {
         return result;
     }
-    let stripped = {
-        let bits = obj as u64;
-        let top16 = bits >> 48;
-        if top16 == 0x7FFD || top16 >= 0x7FF8 {
-            (bits & 0x0000_FFFF_FFFF_FFFF) as *const ObjectHeader
-        } else {
-            obj
-        }
-    };
+    let stripped = crate::value::addr_class::word_payload_addr(obj as u64) as *const ObjectHeader;
     // Map/Set receiver → no own enumerable properties; see the matching
     // guard in `js_object_keys` for the rationale.
     if crate::map::is_registered_map(stripped as usize)
@@ -32,9 +24,7 @@ pub(super) fn js_object_entries_shape(obj: *const ObjectHeader) -> *mut ArrayHea
     {
         return map_set_exotic_enum(stripped, MapSetEnum::Entries);
     }
-    if let Some(addr) =
-        crate::typedarray_props::typed_array_addr_from_value(f64::from_bits(obj as u64))
-    {
+    if let Some(addr) = crate::typedarray_props::typed_array_addr_from_word(obj as u64) {
         return unsafe {
             crate::typedarray_props::typed_array_own_enumerable_entries(
                 addr as *const crate::typedarray_hook_slots::TypedArrayHeader,

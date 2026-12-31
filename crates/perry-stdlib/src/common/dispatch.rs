@@ -21,7 +21,6 @@ mod fastify_net;
 mod init;
 mod method_dispatch;
 mod property_dispatch;
-mod sqlite;
 
 // Re-export the no_mangle FFI entry points and helper dispatchers that the
 // rest of the crate (and the linker) reach by their original paths. The
@@ -33,9 +32,6 @@ pub use init::{js_handle_prototype_dispatch, js_stdlib_init_dispatch};
 pub(crate) use method_dispatch::js_handle_method_dispatch;
 pub use method_dispatch::js_handle_method_missing;
 pub(crate) use property_dispatch::js_handle_property_dispatch;
-
-#[cfg(feature = "database-sqlite")]
-pub(crate) use sqlite::{dispatch_sqlite_db, dispatch_sqlite_stmt};
 
 #[cfg(all(
     feature = "external-net-pump",

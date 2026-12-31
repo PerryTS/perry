@@ -17,7 +17,7 @@ use perry_hir::types::Type as HirType;
 
 use crate::expr::{
     FnCtx, TypedFeedbackContract, TypedFeedbackKind, emit_typed_feedback_register_site,
-    i32_bool_to_nanbox, lower_expr, nanbox_pointer_inline, unbox_to_i64,
+    i32_bool_to_nanbox, lower_expr, nanbox_pointer_inline, unbox_cell_or_zero, unbox_to_i64,
 };
 use crate::nanbox::double_literal;
 use crate::native_value::LoweredValue;
@@ -134,74 +134,10 @@ pub fn try_lower_native_chain_method_call(
 /// - A `NativeMethodCall { module }` is directly that module's value (the
 ///   call-site `native_module_lookup` then decides whether the outer
 ///   `property` is a real method of it).
-/// - A nested `Call { PropertyGet { object, property } }` is itself a chained
-///   method call: it evaluates to `object`'s module iff that module's
-///   `property` returns another instance of the same module (a fluent
-///   transform). This recursion is what lets
-///   `sharp(input).resize(w,h).jpeg().toBuffer()` keep dispatching natively
-///   past the first link instead of falling to the generic
-///   "(number) is not a function" runtime error. cheerio doesn't need it —
-///   its chains are already rewritten to nested `NativeMethodCall`s by the
-///   HIR `fix_local_native_instances` pass, so its receiver is matched by the
-///   `NativeMethodCall` arm directly.
 pub(crate) fn native_receiver_module(expr: &Expr) -> Option<&str> {
     match expr {
         Expr::NativeMethodCall { module, .. } => Some(module.as_str()),
-        Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } => {
-            if let Expr::PropertyGet {
-                object, property, ..
-            } = callee.as_ref()
-            {
-                let module = native_receiver_module(object.as_ref())?;
-                if native_method_returns_self_instance(module, property) {
-                    return Some(module);
-                }
-            }
-            None
-        }
         _ => None,
-    }
-}
-
-/// `(module, method)` pairs whose return value is another instance of the
-/// SAME native module — fluent/builder methods that can be chained. Used by
-/// [`native_receiver_module`] to thread a module identity through a chained
-/// call. Terminals are intentionally excluded so a value of a different type
-/// can't masquerade as a same-module instance (sharp `toBuffer`/`toFile`/
-/// `metadata` → Promise, `width`/`height` → number).
-fn native_method_returns_self_instance(module: &str, method: &str) -> bool {
-    match module {
-        // sharp image transforms, plus the factory call itself
-        // (`sharp(input)` lowers to method "default"/"sharp"). Each returns
-        // the Sharp instance for further chaining.
-        //
-        // This list mirrors the *dispatchable* fluent methods — every name
-        // here also has an instance-returning (`NR_PTR`) row in
-        // `native_table/media.rs`. Add a name here only together with its
-        // `media.rs` row, otherwise `recv.<name>()` wouldn't resolve and the
-        // chain's terminal would run on a garbage receiver.
-        "sharp" => matches!(
-            method,
-            "default"
-                | "sharp"
-                | "resize"
-                | "rotate"
-                | "flip"
-                | "flop"
-                | "grayscale"
-                | "blur"
-                | "sharpen"
-                | "extract"
-                | "autoOrient"
-                | "extend"
-                | "trim"
-                | "composite"
-                | "jpeg"
-                | "png"
-                | "webp"
-                | "avif"
-        ),
-        _ => false,
     }
 }
 
@@ -328,7 +264,7 @@ pub fn try_lower_index_get_call(
             // #11789 sweep: the server is held across the (ignored) arguments.
             let (recv_box, _discarded, group) = super::lower_operands_rooted(ctx, object, args)?;
             let blk = ctx.block();
-            let handle = unbox_to_i64(blk, &recv_box);
+            let handle = unbox_cell_or_zero(blk, &recv_box);
             blk.call_void("js_net_server_close", &[(I64, &handle), (I64, "0")]);
             let undef = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
             let promise_handle = blk.call(I64, "js_promise_resolved", &[(DOUBLE, &undef)]);

@@ -46,3 +46,45 @@ fn a_constructor_with_a_suffixed_symbol_keeps_its_layout() {
     assert!(ir.contains("Far$dup1$ctor_layout"), "{ir}");
     assert_eq!(ir.matches(ADMITS).count(), 1);
 }
+
+/// The checks in a constructor that starts with `this.a = 1; this.b = 2;
+/// this.c = 3;`, one run, and goes on with `rest`.
+fn checks_after(rest: &str) -> usize {
+    let src = format!(
+        "export function Far(i) {{ this.a = 1; this.b = 2; this.c = 3; {rest} }}
+         function g() {{ return 7; }}
+         function act(o) {{ Object.freeze(o); return 1; }}"
+    );
+    ir(&src, true).matches(ADMITS).count() - 1
+}
+
+#[test]
+fn a_run_goes_on_only_into_a_store_that_directly_follows() {
+    for (rest, checks) in [
+        // A value that is a call asks anew; the next store follows it.
+        ("this.a = g(); this.b = 5;", 1),
+        ("this.a = g(), this.b = 5;", 1),
+        ("this.b = this.a = g();", 1),
+        ("this.a = g(), this.c = this.b = null;", 1),
+        // Code between two stores of one statement.
+        ("this.a = g(), act(this), this.b = 5;", 2),
+        ("this.a = g(), i.x, this.b = 5;", 2),
+        ("this.a = g(), `${i}`, this.b = 5;", 2),
+        ("this.a = g(), i && act(this), this.b = 5;", 2),
+        ("this.a = g(), (act(this), this.b = 5);", 2),
+        // A store that is not the step itself neither takes nor leaves a run.
+        ("(this.a = g()) && act(this) && (this.b = 5);", 2),
+        ("act((this.a = g(), 1), act(this), (this.b = 5, 1));", 2),
+        ("this.c = (this.a = g(), act(this), this.b = 5);", 3),
+        ("this.zz = act(this); this.b = 5;", 1),
+        // The code between is a loop's, not a statement of the list. This loop
+        // is lowered in two versions, each body with its own check.
+        ("for (this.a = g(); act(this);) { this.b = 5; }", 3),
+        (
+            "x: { this.a = g(); if (act(this)) break x; } this.b = 5;",
+            2,
+        ),
+    ] {
+        assert_eq!(checks_after(rest), checks, "{rest}");
+    }
+}

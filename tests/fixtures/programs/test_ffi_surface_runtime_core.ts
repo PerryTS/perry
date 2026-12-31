@@ -120,9 +120,6 @@ crates/perry-runtime/src/closure.rs:
   - js_lodash_upper_first
   - js_new_from_handle
   - js_ratelimit_create
-  - js_sharp_negate
-  - js_sharp_quality
-  - js_sharp_to_format
 crates/perry-runtime/src/color_parse.rs:
   - js_color_parse_channel
 crates/perry-runtime/src/date.rs:

@@ -169,15 +169,7 @@ pub(crate) unsafe fn object_field(object_value: f64, name: &str) -> JSValue {
 }
 
 pub(crate) fn raw_addr_from_value(value: f64) -> usize {
-    let bits = value.to_bits();
-    let top16 = bits >> 48;
-    if (0x7FF8..=0x7FFF).contains(&top16) {
-        (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else if top16 == 0 && bits >= 0x1000 {
-        bits as usize
-    } else {
-        0
-    }
+    perry_runtime::value::addr_class::object_ref_addr(value)
 }
 
 pub(crate) fn closure_ptr_from_value(value: f64) -> Option<*const ClosureHeader> {

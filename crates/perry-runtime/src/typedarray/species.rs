@@ -53,10 +53,7 @@ pub(crate) unsafe fn cell_plain(addr: usize) -> bool {
     bag.is_null() || {
         let [ctor, proto] = crate::buffer::store::bag_holds_each(
             bag,
-            [
-                b"constructor",
-                crate::buffer::store::PROTOTYPE_KEY.as_bytes(),
-            ],
+            [b"constructor", crate::buffer::store::PROTOTYPE_KEY],
         );
         !ctor && !proto
     }

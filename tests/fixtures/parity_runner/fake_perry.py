@@ -38,6 +38,7 @@ def replay(text):
     sleep = re.search(r"^// perry-sleep: (\d+)$", text, re.M)
     body = [
         "import os, sys, time",
+        "sys.stdout.reconfigure(encoding='utf-8')",  # The code page of Windows is another one.
         "print(%r, end='')" % "".join(line + "\n" for line in lines),
         "print(os.environ.get('PARITY_PROBE', ''), end='')",
         "sys.stdout.flush()",

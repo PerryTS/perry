@@ -92,7 +92,8 @@ pub(crate) use private_members::{
 };
 pub(crate) use static_init::{
     build_interleaved_static_init_stmts_after_computed_names,
-    computed_field_key_initializers_with_order,
+    computed_field_key_initializers_with_order, define_static_over_accessor,
+    static_accessor_can_own,
 };
 pub(crate) use switch_stmt::lower_switch_stmt;
 pub(crate) use type_alias::lower_type_alias_decl;

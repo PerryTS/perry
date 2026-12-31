@@ -13,6 +13,7 @@ members = [
     "crates/perry-codegen",
     "crates/perry-dispatch",
     "crates/perry-runtime-manifest",
+    "crates/perry-realm-gen",
     "crates/perry-abi",
     "crates/perry-runtime",
     "crates/perry-runtime-contract-tests",
@@ -24,17 +25,11 @@ members = [
     "crates/perry-http-client",
     "crates/perry-http-server",
     "crates/perry-native-registration",
-    "crates/perry-ext-bcrypt",
-    "crates/perry-ext-argon2",
     "crates/perry-perex",
-    "crates/perry-ext-better-sqlite3",
     "crates/perry-ext-zlib",
-    "crates/perry-ext-sharp",
-
     "crates/perry-ext-ws",
     "crates/perry-ext-net",
     "crates/perry-ext-http",
-    "crates/perry-ext-parcel-watcher",
     "crates/perry-ext-bun",
     "crates/perry-wasm-host",
     "crates/perry-wit",
@@ -107,10 +102,6 @@ default-members = [
     "crates/perry-runtime-static",
     "crates/perry-stdlib-static",
     "crates/perry-wasm-host",
-    "crates/perry-ext-argon2",
-    "crates/perry-ext-better-sqlite3",
-    "crates/perry-ext-parcel-watcher",
-    "crates/perry-ext-sharp",
     "crates/perry-ext-bun",
 ]
 
@@ -214,6 +205,8 @@ codegen-units = 1
 # The realm generator runs in the perry-runtime and perry-realm-table build
 # scripts, which cargo compiles at opt-level 0 unless their package says
 # otherwise; unoptimized, each run takes ~17 s instead of ~5 s.
+[profile.release.package.perry-realm-gen]
+opt-level = 3
 [profile.release.package.perry-runtime-manifest]
 opt-level = 3
 
@@ -262,7 +255,9 @@ codegen-units = 256
 [profile.dev.package.perry-stdlib]
 opt-level = 0
 
-# See `profile.release.package.perry-runtime-manifest`.
+# See `profile.release.package.perry-realm-gen`.
+[profile.dev.package.perry-realm-gen]
+opt-level = 3
 [profile.dev.package.perry-runtime-manifest]
 opt-level = 3
 
@@ -647,6 +642,7 @@ perry-transform = { path = "crates/perry-transform" }
 perry-codegen = { path = "crates/perry-codegen" }
 perry-dispatch = { path = "crates/perry-dispatch" }
 perry-runtime-manifest = { path = "crates/perry-runtime-manifest" }
+perry-realm-gen = { path = "crates/perry-realm-gen" }
 perry-abi = { path = "crates/perry-abi" }
 # Math.* as Node computes it; perry-runtime adds the C math names (`c-abi`).
 perry-math = { path = "crates/perry-math" }
@@ -686,8 +682,6 @@ perry-http-client = { path = "crates/perry-http-client" }
 # crate instead of those bindings taking an edge to perry-ext-http.
 perry-http-server = { path = "crates/perry-http-server" }
 perry-native-registration = { path = "crates/perry-native-registration" }
-perry-ext-argon2 = { path = "crates/perry-ext-argon2" }
-perry-ext-bcrypt = { path = "crates/perry-ext-bcrypt" }
 perry-perex = { path = "crates/perry-perex" }
 # The sidecar format only (no analyzer): see crates/perry-gc-effects/Cargo.toml.
 perry-gc-effects = { path = "crates/perry-gc-effects", default-features = false }

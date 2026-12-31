@@ -3,7 +3,7 @@
 use crate::value::JSValue;
 
 /// Throws `ERR_UNKNOWN_ENCODING` unless `value` names an encoding.
-pub(crate) fn validate_encoding(value: f64) {
+pub fn validate_encoding(value: f64) {
     if crate::buffer::js_buffer_is_encoding(value) == 0 {
         throw_unknown_encoding(value);
     }

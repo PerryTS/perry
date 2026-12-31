@@ -1,7 +1,5 @@
 //! Common utilities for stdlib modules
 
-use std::borrow::Cow;
-
 use perry_runtime::{StringHeader, string::str_bytes_from_jsvalue, value::JSValue};
 
 pub mod handle;
@@ -46,6 +44,8 @@ pub use handle::*;
     feature = "web-fetch"
 ))]
 pub(crate) unsafe fn string_from_header(ptr: *const StringHeader) -> Option<String> {
+    use std::borrow::Cow;
+
     map_string_header_bytes(ptr, |bytes| {
         // SAFETY: `map_string_header_bytes` read these bytes behind `ptr`.
         let text = unsafe { perry_runtime::string::wire_payload(ptr, bytes) };

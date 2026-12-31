@@ -99,6 +99,14 @@ pub(crate) enum RetiredKind {
 #[derive(Clone, Copy)]
 struct RetiredSpan {
     header: usize,
+    #[cfg(unix)]
+    freed: Freed,
+}
+
+/// What the fault reporter says of a retired object.
+#[cfg(unix)]
+#[derive(Clone, Copy)]
+struct Freed {
     total_size: usize,
     obj_type: u8,
     kind: RetiredKind,
@@ -144,11 +152,14 @@ pub(crate) unsafe fn retire_swept_object(header: usize, total_size: usize, kind:
     }
     let span = RetiredSpan {
         header,
-        total_size,
-        obj_type: (*(header as *const crate::gc::GcHeader)).obj_type,
-        kind,
-        sweep_seq: SWEEP_SEQ.load(Ordering::Relaxed),
-        budgeted: SWEEP_BUDGETED.load(Ordering::Relaxed),
+        #[cfg(unix)]
+        freed: Freed {
+            total_size,
+            obj_type: (*(header as *const crate::gc::GcHeader)).obj_type,
+            kind,
+            sweep_seq: SWEEP_SEQ.load(Ordering::Relaxed),
+            budgeted: SWEEP_BUDGETED.load(Ordering::Relaxed),
+        },
     };
     static THREAD_EXIT_HOOK: std::sync::Once = std::sync::Once::new();
     THREAD_EXIT_HOOK.call_once(|| {
@@ -212,25 +223,27 @@ fn install_fault_reporter() {
     }
 }
 
+#[cfg(unix)]
 fn find_span(spans: &[RetiredSpan], addr: usize) -> Option<RetiredSpan> {
     spans
         .iter()
         .rev()
-        .find(|span| addr >= span.header && addr < span.header + span.total_size)
+        .find(|span| addr >= span.header && addr < span.header + span.freed.total_size)
         .copied()
 }
 
+#[cfg(unix)]
 fn describe(what: &str, value: usize, span: RetiredSpan) {
     eprintln!(
         "  {what}={value:#x} is inside a freed object: header={:#x} +{} obj_type={} size={} \
          {:?} freed_by_sweep={} budgeted={} (sweeps so far: {})",
         span.header,
         value - span.header,
-        span.obj_type,
-        span.total_size,
-        span.kind,
-        span.sweep_seq,
-        span.budgeted,
+        span.freed.obj_type,
+        span.freed.total_size,
+        span.freed.kind,
+        span.freed.sweep_seq,
+        span.freed.budgeted,
         SWEEP_SEQ.load(Ordering::Relaxed),
     );
 }
@@ -327,11 +340,14 @@ mod tests {
     fn span_at(header: usize) -> RetiredSpan {
         RetiredSpan {
             header,
-            total_size: 64,
-            obj_type: 0,
-            kind: RetiredKind::Old,
-            sweep_seq: 1,
-            budgeted: false,
+            #[cfg(unix)]
+            freed: Freed {
+                total_size: 64,
+                obj_type: 0,
+                kind: RetiredKind::Old,
+                sweep_seq: 1,
+                budgeted: false,
+            },
         }
     }
 

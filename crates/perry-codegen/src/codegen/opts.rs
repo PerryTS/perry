@@ -1622,7 +1622,7 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// Per-module mapping: local class/binding name → import source spec.
     /// Built once in `compile_module` from `hir.imports`. Used by
     /// `lower_builtin_new` to disambiguate ambiguously-named built-in
-    /// constructors. Without this, `import Client from "better-sqlite3"`
+    /// constructors. Without this, `import Client from "bun:sqlite"`
     /// (where `Client` is a default-import alias for the sqlite Database
     /// class) silently dispatches through the pg `Client` arm and emits
     /// an undefined `_js_pg_client_new` reference. With this map, the

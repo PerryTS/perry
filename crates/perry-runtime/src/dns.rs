@@ -599,12 +599,7 @@ fn resolver_object_from_handle(handle: i64) -> Option<*mut ObjectHeader> {
     if handle == 0 {
         return None;
     }
-    let bits = handle as u64;
-    let ptr = if (bits >> 48) >= 0x7FF8 {
-        (bits & 0x0000_FFFF_FFFF_FFFF) as *mut ObjectHeader
-    } else {
-        bits as *mut ObjectHeader
-    };
+    let ptr = crate::value::addr_class::word_payload_addr(handle as u64) as *mut ObjectHeader;
     if ptr.is_null() || (ptr as usize) < crate::gc::GC_HEADER_SIZE + 0x1000 {
         None
     } else {

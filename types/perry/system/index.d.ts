@@ -368,8 +368,7 @@ export function audioUnregisterCallback(): void;
 //
 // Photo-library picker (`imagePickerPick`) needs NO manifest entries: iOS
 // PHPickerViewController is sandboxed and Android's ACTION_PICK_IMAGES /
-// ACTION_GET_CONTENT both run out-of-process. Image compression (`sharp` from
-// perry-stdlib / perry-ext-sharp) is pure userspace and also needs nothing.
+// ACTION_GET_CONTENT both run out-of-process.
 // -----------------------------------------------------------------------------
 
 /**

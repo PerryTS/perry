@@ -395,7 +395,7 @@ pub(super) fn bigint_value_to_i64(value: f64) -> i64 {
     // (Expr::BigInt) — POINTER_TAG (0x7FFD). Both encode the lower 48 bits
     // as the heap address. Detect either and use `clean_bigint_ptr` to
     // strip and validate the address before reading the limb.
-    if top16 >= 0x7FF8 {
+    if top16 == crate::value::BIGINT_TAG >> 48 || top16 == crate::value::POINTER_TAG >> 48 {
         let ptr = (bits & 0x0000_FFFF_FFFF_FFFF) as *const crate::bigint::BigIntHeader;
         let cleaned = crate::bigint::clean_bigint_ptr(ptr);
         if cleaned.is_null() {

@@ -217,7 +217,7 @@ fn an_ascii_string_gets_a_copy_where_the_ordinary_loop_is_no_integer_code() {
         (BinaryOp::UShr, 0),
     ] {
         let read = hash(get(C), op, by);
-        assert!(!ascii(counted(&[read.clone()])), "{op:?}");
+        assert!(!ascii(counted(std::slice::from_ref(&read))), "{op:?}");
         let body = [read, Stmt::Expr(next())];
         assert!(!ascii(plan(&below(get(B)), None, &body)), "{op:?}");
         // `a.charCodeAt(c++)`

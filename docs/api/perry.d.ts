@@ -1,6 +1,6 @@
 // Auto-generated from Perry's API manifest (#465). Do not edit by hand.
 // Source: perry-api-manifest::API_MANIFEST
-// Coverage: 2175 entries across 102 modules
+// Coverage: 2147 entries across 89 modules
 
 type PerryI8 = number & { readonly __perryI8?: never };
 type PerryI16 = number & { readonly __perryI16?: never };
@@ -64,74 +64,6 @@ declare module "@lydell/node-pty" {
   export default _default;
   /** stdlib */
   export function spawn(...args: any[]): any;
-}
-
-declare module "@parcel/watcher" {
-  /** stdlib */
-  export function __nativeEventCount(): number;
-  /** stdlib */
-  export function getEventsSince(dir: string, snapshot: string, options: any): Promise<any>;
-  /** stdlib */
-  export function subscribe(dir: string, callback: any, options: any): Promise<any>;
-  /** stdlib */
-  export function unsubscribe(dir: string, callback: any, options: any): Promise<any>;
-  /** stdlib */
-  export function writeSnapshot(dir: string, snapshot: string, options: any): Promise<any>;
-}
-
-declare module "@parcel/watcher-darwin-arm64" {
-  /** stdlib */
-  export function subscribe(...args: any[]): any;
-}
-
-declare module "@parcel/watcher-darwin-x64" {
-  /** stdlib */
-  export function subscribe(...args: any[]): any;
-}
-
-declare module "@parcel/watcher-linux-arm64-glibc" {
-  /** stdlib */
-  export function subscribe(...args: any[]): any;
-}
-
-declare module "@parcel/watcher-linux-arm64-musl" {
-  /** stdlib */
-  export function subscribe(...args: any[]): any;
-}
-
-declare module "@parcel/watcher-linux-x64-glibc" {
-  /** stdlib */
-  export function subscribe(...args: any[]): any;
-}
-
-declare module "@parcel/watcher-linux-x64-musl" {
-  /** stdlib */
-  export function subscribe(...args: any[]): any;
-}
-
-declare module "@parcel/watcher-win32-arm64" {
-  /** stdlib */
-  export function subscribe(...args: any[]): any;
-}
-
-declare module "@parcel/watcher-win32-x64" {
-  /** stdlib */
-  export function subscribe(...args: any[]): any;
-}
-
-declare module "argon2" {
-  /** stdlib */
-  export const argon2d: any;
-  /** stdlib */
-  export const argon2i: any;
-  /** stdlib */
-  export const argon2id: any;
-  /** stdlib */
-  export function hash(password: any, options?: any): any;
-  /** stdlib */
-  export function needsRehash(digest: string, options?: any): boolean;
-  /** stdlib */
-  export function verify(digest: string, password: any, options?: any): any;
 }
 
 declare module "assert" {
@@ -250,26 +182,6 @@ declare module "async_hooks" {
   export function executionAsyncResource(...args: any[]): any;
   /** stdlib */
   export function triggerAsyncId(...args: any[]): any;
-}
-
-declare module "bcrypt" {
-  /** stdlib */
-  export function compare(plaintext: string, hash: string): any;
-  /** stdlib */
-  export function compareSync(plaintext: string, hash: string): boolean;
-  /** stdlib */
-  export function genSalt(rounds?: number): any;
-  /** stdlib */
-  export function genSaltSync(rounds?: number): string;
-  /** stdlib */
-  export function hash(password: string, saltOrRounds: any): any;
-  /** stdlib */
-  export function hashSync(password: string, saltOrRounds: any): string;
-}
-
-declare module "better-sqlite3" {
-  /** stdlib */
-  export default function (filename?: string, options?: any): any;
 }
 
 declare module "buffer" {
@@ -3874,13 +3786,6 @@ declare module "sea" {
   export function getRawAsset(...args: any[]): any;
   /** stdlib */
   export function isSea(...args: any[]): any;
-}
-
-declare module "sharp" {
-  /** stdlib */
-  export default function (p0: string): any;
-  /** stdlib */
-  export function sharp(p0: string): any;
 }
 
 declare module "sqlite" {

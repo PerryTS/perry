@@ -81,64 +81,6 @@
       "crates/perry-runtime/src/stdlib_stubs.rs",
       "crates/perry-stdlib/src/fetch/body_clone.rs"
     ],
-    "js_sqlite_begin_transaction": [
-      "crates/perry-ext-better-sqlite3/src/lib.rs",
-      "crates/perry-stdlib/src/sqlite/better.rs"
-    ],
-    "js_sqlite_close": [
-      "crates/perry-ext-better-sqlite3/src/database.rs",
-      "crates/perry-stdlib/src/sqlite/better.rs"
-    ],
-    "js_sqlite_commit": [
-      "crates/perry-ext-better-sqlite3/src/lib.rs",
-      "crates/perry-stdlib/src/sqlite/better.rs"
-    ],
-    "js_sqlite_exec": [
-      "crates/perry-ext-better-sqlite3/src/lib.rs",
-      "crates/perry-stdlib/src/sqlite/better.rs"
-    ],
-    "js_sqlite_in_transaction": [
-      "crates/perry-ext-better-sqlite3/src/lib.rs",
-      "crates/perry-stdlib/src/sqlite/better.rs"
-    ],
-    "js_sqlite_is_db_handle": [
-      "crates/perry-ext-better-sqlite3/src/lib.rs",
-      "crates/perry-stdlib/src/lib.rs",
-      "crates/perry-stdlib/src/sqlite/better.rs"
-    ],
-    "js_sqlite_is_stmt_handle": [
-      "crates/perry-ext-better-sqlite3/src/lib.rs",
-      "crates/perry-stdlib/src/lib.rs",
-      "crates/perry-stdlib/src/sqlite/better.rs"
-    ],
-    "js_sqlite_prepare": [
-      "crates/perry-ext-better-sqlite3/src/lib.rs",
-      "crates/perry-stdlib/src/sqlite/better.rs"
-    ],
-    "js_sqlite_rollback": [
-      "crates/perry-ext-better-sqlite3/src/lib.rs",
-      "crates/perry-stdlib/src/sqlite/better.rs"
-    ],
-    "js_sqlite_stmt_all": [
-      "crates/perry-ext-better-sqlite3/src/lib.rs",
-      "crates/perry-stdlib/src/sqlite/better.rs"
-    ],
-    "js_sqlite_stmt_columns": [
-      "crates/perry-ext-better-sqlite3/src/lib.rs",
-      "crates/perry-stdlib/src/sqlite/better.rs"
-    ],
-    "js_sqlite_stmt_get": [
-      "crates/perry-ext-better-sqlite3/src/lib.rs",
-      "crates/perry-stdlib/src/sqlite/better.rs"
-    ],
-    "js_sqlite_stmt_raw": [
-      "crates/perry-ext-better-sqlite3/src/lib.rs",
-      "crates/perry-stdlib/src/sqlite/better.rs"
-    ],
-    "js_sqlite_stmt_run": [
-      "crates/perry-ext-better-sqlite3/src/lib.rs",
-      "crates/perry-stdlib/src/sqlite/better.rs"
-    ],
     "js_stdlib_init_dispatch": [
       "crates/perry-runtime/src/stdlib_stubs.rs",
       "crates/perry-stdlib/src/common/dispatch/init.rs"

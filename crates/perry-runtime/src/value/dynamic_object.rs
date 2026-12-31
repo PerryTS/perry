@@ -163,36 +163,6 @@ pub extern "C" fn js_value_length_f64(value: f64) -> f64 {
         }
     }
 
-    // Raw pointer bitcast to f64 (no NaN-box tag — top16 == 0).
-    // TypedArrays are allocated via `std::alloc` and the codegen
-    // sometimes hands their pointer through as `bitcast i64 → double`
-    // without a POINTER_TAG. Without this path, `Int32Array.length`
-    // returned 0 because the value's top16 was 0, not 0x7FFD.
-    // #1136: use the same canonical platform range for raw-pointer-bitcast
-    // values too, so a Buffer/TypedArray pointer handed through as
-    // `bitcast i64 → double` resolves to its real length on every target.
-    // A raw word is also what a subnormal number looks like, and the probes
-    // below read the cell's header (#10694), so the allocator vouches first.
-    if top16 == 0
-        && is_length_heap_addr(bits as usize)
-        && crate::buffer::header_is_owned(bits as usize)
-    {
-        let handle = bits as usize;
-        if let Some(value) = unsafe {
-            crate::typedarray_props::typed_array_get_property_value_by_name(handle, "length")
-        } {
-            return value;
-        }
-        if crate::buffer::is_registered_buffer(handle) {
-            let buf = handle as *const crate::buffer::BufferHeader;
-            return unsafe { crate::buffer::store::length(buf as usize) as f64 };
-        }
-        if crate::typedarray_hook_slots::lookup_typed_array_kind(handle).is_some() {
-            let ta = handle as *const crate::typedarray_hook_slots::TypedArrayHeader;
-            return unsafe { crate::buffer::store::length(ta as usize) as f64 };
-        }
-    }
-
     // Everything else — undefined, null, booleans, int32, plain
     // doubles, BigInt pointers — has no `.length`.
     0.0
@@ -922,7 +892,7 @@ mod length_handle_band_tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn low_macos_allocation_reaches_both_length_dispatch_paths() {
+    fn low_macos_allocation_reaches_length_dispatch() {
         let _lock = crate::gc::global_side_table_test_lock();
         crate::gc::initialize_runtime_fixture();
         let scope = crate::gc::RuntimeHandleScope::new();
@@ -946,8 +916,8 @@ mod length_handle_band_tests {
         );
         assert_eq!(
             js_value_length_f64(f64::from_bits(addr as u64)),
-            37.0,
-            "raw-bitcast length dispatch must accept the same allocation"
+            0.0,
+            "a Number with the allocation's address as its bits has no length"
         );
     }
 

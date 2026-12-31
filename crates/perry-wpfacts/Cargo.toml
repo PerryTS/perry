@@ -28,3 +28,4 @@ libc.workspace = true
 
 [dev-dependencies]
 perry-parser.workspace = true
+perry-realm-gen.workspace = true

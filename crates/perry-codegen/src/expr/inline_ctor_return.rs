@@ -15,10 +15,6 @@ pub(crate) struct InlineCtorReturn {
     /// `return`s a non-object, non-undefined value throws a TypeError; a base
     /// ctor silently ignores it and keeps `this`.
     pub is_derived: bool,
-    /// Object model step 2c: the body's run of family stores in flight
-    /// (`layout_read::family_run_plan`); every statement that is not a
-    /// `this.k = v` store ends it.
-    pub family_run: Option<crate::expr::layout_read::FamilyRun>,
     /// A parent constructor has completed in this body, so `this` may be an
     /// object that it returned, of any class.
     pub this_replaced: bool,

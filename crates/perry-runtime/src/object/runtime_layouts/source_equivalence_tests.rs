@@ -255,38 +255,6 @@ fn legacy_runtime_descriptor_facts_survive_single_source_migration() {
             &[(ATOM_SYMBOL_ITERATOR.hash, 0, 0)],
             &[u32::MAX, 0],
         );
-        check(
-            SQLITE_COLUMN_METADATA::desc(),
-            "SQLITE_COLUMN_METADATA",
-            0x53514c01,
-            crate::codegen_abi::native_layout_word("SQLITE_COLUMN_METADATA", 0),
-            crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
-            &[
-                (SQLITE_ATOM_0.hash, 0, 0),
-                (SQLITE_ATOM_1.hash, 1, 0),
-                (SQLITE_ATOM_2.hash, 2, 0),
-                (SQLITE_ATOM_3.hash, 3, 0),
-                (SQLITE_ATOM_4.hash, 4, 0),
-            ],
-            &[
-                u32::MAX,
-                u32::MAX,
-                u32::MAX,
-                u32::MAX,
-                u32::MAX,
-                u32::MAX,
-                2,
-                0,
-                1,
-                u32::MAX,
-                u32::MAX,
-                u32::MAX,
-                u32::MAX,
-                4,
-                u32::MAX,
-                3,
-            ],
-        );
     }
 }
 

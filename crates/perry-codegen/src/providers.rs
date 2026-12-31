@@ -532,15 +532,17 @@ mod tests {
     fn table_row_constructor_and_variant_surfaces_name_their_providers() {
         assert!(providers_of(vec![]).is_empty());
         // The dispatch-table row lowering picks (prefix-net owner).
-        let watcher = Expr::NativeMethodCall {
+        let transpiler = Expr::NativeMethodCall {
             byte_offset: 0,
-            module: "@parcel/watcher".into(),
+            module: "bun".into(),
             class_name: None,
             object: None,
-            method: "subscribe".into(),
+            method: "Transpiler".into(),
             args: vec![],
         };
-        assert!(providers_of(vec![watcher]).contains(&OwnerKind::WellKnown("@parcel/watcher")));
+        assert!(
+            providers_of(vec![transpiler]).contains(&OwnerKind::WellKnown("perry/bun-transpiler"))
+        );
         // `new globalThis.File(...)` reaches the builtin constructor arm.
         let file = Expr::NewDynamic {
             cjs_class_ref: None,
@@ -563,7 +565,7 @@ mod tests {
         // A method the table does not list for the module adds nothing.
         let unknown = Expr::NativeMethodCall {
             byte_offset: 0,
-            module: "@parcel/watcher".into(),
+            module: "bun".into(),
             class_name: None,
             object: None,
             method: "notARealMethod".into(),

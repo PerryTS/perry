@@ -10,7 +10,6 @@
 
 #![forbid(unsafe_code)]
 
-extern crate perry_ext_bcrypt;
 extern crate perry_ext_http;
 extern crate perry_ext_net;
 extern crate perry_ext_ws;

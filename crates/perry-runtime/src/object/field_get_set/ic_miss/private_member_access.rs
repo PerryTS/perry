@@ -27,7 +27,7 @@ pub(crate) fn private_member_access_hints_unwind_to(sp: usize) {
     });
 }
 
-#[cfg(any(test, target_os = "wasi"))]
+#[cfg(any(target_os = "wasi", all(test, not(windows))))]
 pub(crate) fn private_member_access_hints_restore_depth(depth: usize) {
     PRIVATE_MEMBER_ACCESS_HINTS.with(|hints| {
         hints.borrow_mut().restore_depth(depth);
@@ -771,7 +771,7 @@ mod repeated_evaluation_tests {
                 CID,
                 0,
                 1,
-                b"x\0".as_ptr(),
+                c"x".as_ptr().cast(),
                 2,
             ));
             object.with_mut_ptr::<ObjectHeader, _>(|object| {

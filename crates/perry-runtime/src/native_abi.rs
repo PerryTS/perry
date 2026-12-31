@@ -341,6 +341,11 @@ pub extern "C" fn js_native_abi_check_f32(value: f64) -> f32 {
 /// Validate and lower a manifest `i32` parameter.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_i32(value: f64) -> i32 {
+    // Nearly every argument. What is no number is NaN here, equal to nothing.
+    let whole = value as i32;
+    if f64::from(whole) == value {
+        return whole;
+    }
     let number = strict_integer(
         value,
         "Expected int32-compatible number for native i32 parameter",
@@ -384,6 +389,11 @@ pub extern "C" fn js_native_abi_check_i64(value: f64) -> i64 {
 /// Validate and lower a manifest `u32` or standalone `buffer_len` parameter.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_u32(value: f64) -> u32 {
+    // As in `js_native_abi_check_i32`.
+    let whole = value as u32;
+    if f64::from(whole) == value {
+        return whole;
+    }
     let number = strict_integer(
         value,
         "Expected uint32-compatible number for native u32 parameter",
@@ -685,6 +695,38 @@ mod tests {
 
     fn boxed_ptr<T>(ptr: *const T) -> f64 {
         crate::value::js_nanbox_pointer(ptr as i64)
+    }
+
+    #[test]
+    fn guards_for_32_bits_accept_exactly_their_whole_numbers() {
+        for value in [0, 1, -1, i32::MIN, i32::MAX] {
+            assert_eq!(js_native_abi_check_i32(f64::from(value)), value);
+        }
+        for value in [0, 1, 1 << 31, u32::MAX] {
+            assert_eq!(js_native_abi_check_u32(f64::from(value)), value);
+        }
+        assert_eq!(js_native_abi_check_i32(-0.0), 0);
+        assert_eq!(js_native_abi_check_u32(-0.0), 0);
+        let strange = [0.5, f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
+        let others = [TAG_TRUE, TAG_FALSE, crate::value::TAG_UNDEFINED].map(f64::from_bits);
+        for value in strange.into_iter().chain(others) {
+            assert!(catch_runtime_throw(|| {
+                js_native_abi_check_i32(value);
+            }));
+            assert!(catch_runtime_throw(|| {
+                js_native_abi_check_u32(value);
+            }));
+        }
+        for value in [-2_147_483_649.0, 2_147_483_648.0] {
+            assert!(catch_runtime_throw(|| {
+                js_native_abi_check_i32(value);
+            }));
+        }
+        for value in [-1.0, 4_294_967_296.0] {
+            assert!(catch_runtime_throw(|| {
+                js_native_abi_check_u32(value);
+            }));
+        }
     }
 
     #[test]

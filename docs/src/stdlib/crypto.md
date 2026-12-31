@@ -1,7 +1,6 @@
 # Cryptography
 
-`node:crypto` and `crypto.subtle` work without a package. For passwords, Perry has its own
-versions of `bcrypt` and `argon2`: import them by those names. `jsonwebtoken` and `ethers` are compiled
+`node:crypto` and `crypto.subtle` work without a package. `jsonwebtoken` and `ethers` are compiled
 from npm.
 
 ```typescript
@@ -10,17 +9,14 @@ from npm.
 
 ## Passwords
 
-```typescript
-{{#include ../../examples/stdlib/crypto/snippets.ts:argon2}}
-```
+`node:crypto` has `argon2` and `scrypt`:
 
 ```typescript
-{{#include ../../examples/stdlib/crypto/snippets.ts:bcrypt}}
+{{#include ../../examples/stdlib/crypto/snippets.ts:passwords}}
 ```
 
-`argon2` has `hash`, `verify` and `needsRehash`, with the options, defaults and limits of the npm
-package. Two things differ: `associatedData` may have 32 bytes at most, and a cost that is no whole
-number is refused.
+The npm packages `argon2` and `bcrypt` have a native addon and work after you
+[name them in package.json](../packages/native-addons.md).
 
 ## JSON Web Tokens
 

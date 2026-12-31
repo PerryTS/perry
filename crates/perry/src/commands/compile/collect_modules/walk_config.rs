@@ -62,32 +62,21 @@ pub(crate) struct WalkConfig<'a> {
     // What the first walk found; empty during it.
     pub(crate) cjs_demanded_exports: &'a BTreeMap<PathBuf, BTreeSet<String>>,
     pub(crate) cjs_wrap_closed: bool,
+    pub(crate) cjs_wrap_reloads: bool,
     pub(crate) cross_module_class_field_types: &'a perry_hir::ImportedClassFields,
     pub(crate) cross_module_class_accessors: &'a perry_hir::ImportedClassAccessors,
     pub(crate) export_prunes: Option<&'a BTreeMap<PathBuf, Prune>>,
 }
 
 impl<'a> WalkConfig<'a> {
-    /// Whether the npm package's own code answers for `package`, not a version
-    /// that Perry carries. `compilePackages` decides, except for the watcher:
-    /// Perry's facade serves its names until `nativeAddons` approves
-    /// `@parcel/watcher` itself, whose code then loads the platform package.
-    pub(super) fn npm_package_answers(&self, package: &str) -> bool {
-        self.compile_packages.contains(package)
-            && (!package.starts_with("@parcel/watcher") || self.watcher_original(package))
-    }
-
-    /// The same for a `require`d name. Perry's own version of the package is
+    /// Whether the npm package's own code answers for a `require`d name, not a
+    /// version that Perry carries. Perry's own version of the package is
     /// then not linked. A builtin of Node wins over a package of its name.
     pub(super) fn npm_package_answers_require(&self, specifier: &str) -> bool {
         !perry_hir::is_node_builtin_module(specifier)
-            && self.npm_package_answers(
-                &crate::commands::compile::resolve::parse_package_specifier(specifier).0,
-            )
-    }
-
-    fn watcher_original(&self, package: &str) -> bool {
-        package == "@parcel/watcher" && self.native_addon_packages.contains(package)
+            && self
+                .compile_packages
+                .contains(&crate::commands::compile::resolve::parse_package_specifier(specifier).0)
     }
 
     pub(crate) fn of(ctx: &'a CompilationContext) -> Self {
@@ -133,6 +122,7 @@ impl<'a> WalkConfig<'a> {
             precompile_results: &ctx.precompile_results,
             cjs_demanded_exports: &ctx.cjs_demanded_exports,
             cjs_wrap_closed: ctx.cjs_wrap_closed,
+            cjs_wrap_reloads: ctx.cjs_wrap_reloads,
             cross_module_class_field_types: &ctx.cross_module_class_field_types,
             cross_module_class_accessors: &ctx.cross_module_class_accessors,
             export_prunes: ctx.export_demand.plan.as_ref(),

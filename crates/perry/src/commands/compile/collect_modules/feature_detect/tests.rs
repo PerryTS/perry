@@ -653,10 +653,34 @@ fn bigint_views_select_the_bigint_producer() {
         "const b = new BigInt64Array(2)[0]; console.log(String(b));",
         "const b = BigUint64Array.from([]); console.log(b.length);",
         "const v = new DataView(new ArrayBuffer(8)); console.log(String(v.getBigUint64(0)));",
+        "export const read = (raw: any) => typeof raw.readBigUInt64LE(0);",
+        "import { hrtime } from 'node:process'; const k: any = process.argv[2]; console.log(typeof (hrtime as any)[k]());",
     ] {
         assert!(detect_for_source(source).uses_bigint, "{source}");
     }
     assert!(!detect_for_source("console.log(new Float64Array(2)[0]);").uses_bigint);
+}
+
+#[test]
+fn a_console_read_of_the_global_object_is_no_read_of_another_global() {
+    let guarded = "console.log(Math.cos(Number('1')));";
+    let mut pairs = perry_hir::PatchedBuiltins::new();
+    pairs.namespace_pairs = true;
+    perry_hir::set_patched_builtins(std::sync::Arc::new(pairs));
+    let ast = perry_parser::parse_typescript(guarded, "entry.ts").expect("parse");
+    let hir = perry_hir::lower_module(&ast, "entry", "/tmp/feature-detect/entry.ts");
+    let hir = format!("{:?}", hir.expect("lower").init);
+    let guarded_uses_proxy = detect_for_source(guarded).uses_proxy;
+    perry_hir::clear_patched_builtins();
+    assert!(hir.contains("GlobalThisExpr"), "{hir}");
+    assert!(!guarded_uses_proxy, "{hir}");
+    for other in [
+        "console.log(globalThis.self);",
+        "const g = globalThis; console.log(g);",
+        "console.log((globalThis as any)[String(process.argv[2])]);",
+    ] {
+        assert!(detect_for_source(other).uses_proxy, "{other}");
+    }
 }
 
 #[test]

@@ -15,6 +15,10 @@ from unittest import mock
 
 WRAPPER = Path(__file__).resolve().parents[3] / "scripts/build" / "rustc_cutoff.py"
 sys.path.insert(0, str(WRAPPER.parent))
+if os.name == "nt":
+    # Windows starts no wrapper by its `#!` line, so scripts/dev_build.sh sets none there.
+    print("skipped: rustc_cutoff.py does not run on Windows")
+    sys.exit()
 import rustc_cutoff as cutoff
 
 # Counts its runs, and writes a dep-info, an output and a message like rustc.

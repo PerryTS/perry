@@ -203,16 +203,16 @@ fn node_named_reexports_lower_to_synthetic_native_imports() {
 
 #[test]
 fn bundled_package_named_reexports_lower_to_synthetic_native_imports() {
-    let module = lower_result(r#"export { hash } from "bcrypt";"#)
+    let module = lower_result(r#"export { spawn } from "node-pty";"#)
         .expect("valid bundled-package re-export should lower");
 
     assert!(module.imports.iter().any(|import| {
         import.is_native
-            && import.source == "bcrypt"
+            && import.source == "node-pty"
             && matches!(
                 import.specifiers.as_slice(),
                 [perry_hir::ImportSpecifier::Named { imported, local }]
-                    if imported == "hash"
+                    if imported == "spawn"
                         && local.starts_with("__perry_builtin_reexport_")
             )
     }));
@@ -221,7 +221,7 @@ fn bundled_package_named_reexports_lower_to_synthetic_native_imports() {
             export,
             perry_hir::Export::Named { local, exported }
                 if local.starts_with("__perry_builtin_reexport_")
-                    && exported == "hash"
+                    && exported == "spawn"
         )
     }));
 }
@@ -230,22 +230,18 @@ fn bundled_package_named_reexports_lower_to_synthetic_native_imports() {
 /// `perry-api-manifest` API_MANIFEST, which only carries rows for the
 /// exports someone has bothered to document per native package — it is not
 /// exhaustive for anything but node-core builtins (see its own doc comment).
-/// `bcrypt.hash`, which the test above re-exports, has a manifest row, so it
+/// `node-pty.spawn`, which the test above re-exports, has a manifest row, so it
 /// cannot tell a node-core-scoped existence check apart from an
-/// unconditional one. `bcrypt` IS a
-/// recognized `NATIVE_MODULES` entry (a real bundled native wrapper, not a
-/// Node builtin) whose manifest rows cover `hash`/`compare`, the sync forms
-/// and `genSalt`/`genSaltSync` — real `bcrypt` also exports `getRounds`,
-/// which is not in the manifest at all, so
-/// `module_has_public_named_export("bcrypt", "getRounds")` is `false`. The existence
-/// check is scoped to `is_node_core_module`: gating every native module through it
-/// would make this re-export hit `lower_bail!` and fail to compile even though
-/// `bcrypt.getRounds` is a real export. For `bcrypt` the check is skipped and the
-/// re-export gets the same permissive synthetic-import treatment `hash` gets.
+/// unconditional one. `node-pty` is a `NATIVE_MODULES` entry and not a Node
+/// builtin, and the real package also exports `open`, which the manifest lacks.
+/// The existence check is scoped to `is_node_core_module`: gating every native
+/// module through it would make this re-export hit `lower_bail!`. For `node-pty`
+/// the check is skipped and the re-export gets the same permissive
+/// synthetic-import treatment `spawn` gets.
 #[test]
 fn native_npm_package_export_missing_from_manifest_reexports_lower_to_synthetic_import() {
-    let module = lower_result(r#"export { getRounds } from "bcrypt";"#).expect(
-        "bcrypt.getRounds is a real export of the bcrypt package but has no \
+    let module = lower_result(r#"export { open } from "node-pty";"#).expect(
+        "node-pty.open is a real export of the node-pty package but has no \
          perry-api-manifest row; its \
          existence cannot be checked from the manifest, so lowering must \
          fall back to the permissive synthetic-import treatment instead of \
@@ -254,11 +250,11 @@ fn native_npm_package_export_missing_from_manifest_reexports_lower_to_synthetic_
 
     assert!(module.imports.iter().any(|import| {
         import.is_native
-            && import.source == "bcrypt"
+            && import.source == "node-pty"
             && matches!(
                 import.specifiers.as_slice(),
                 [perry_hir::ImportSpecifier::Named { imported, local }]
-                    if imported == "getRounds"
+                    if imported == "open"
                         && local.starts_with("__perry_builtin_reexport_")
             )
     }));
@@ -267,7 +263,7 @@ fn native_npm_package_export_missing_from_manifest_reexports_lower_to_synthetic_
             export,
             perry_hir::Export::Named { local, exported }
                 if local.starts_with("__perry_builtin_reexport_")
-                    && exported == "getRounds"
+                    && exported == "open"
         )
     }));
 }

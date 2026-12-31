@@ -9,8 +9,9 @@ use super::{
 use cap_fs_ext::{
     DirExt, FileTypeExt, FollowSymlinks, MetadataExt, OpenOptionsFollowExt, OpenOptionsMaybeDirExt,
 };
-use cap_std::fs::{Dir, File, Metadata, OpenOptions};
+use cap_std::fs::{Dir, Metadata, OpenOptions};
 use std::{
+    fs::File,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -64,7 +65,7 @@ impl Descriptor {
     }
     fn metadata(&self) -> FsResult<Metadata> {
         Ok(match &self.object {
-            Object::File(f) => f.metadata()?,
+            Object::File(f) => Metadata::from_file(f)?,
             Object::Directory(d) => d.dir_metadata()?,
         })
     }
@@ -302,11 +303,9 @@ impl HostDescriptor for State {
         let a = timestamp(access)?;
         let m = timestamp(modification)?;
         match &d.object {
-            Object::File(f) => SetTimes::set_times(
-                &f.try_clone()?.into_std(),
-                standard_timestamp(a),
-                standard_timestamp(m),
-            )?,
+            Object::File(f) => {
+                SetTimes::set_times(f.as_ref(), standard_timestamp(a), standard_timestamp(m))?
+            }
             Object::Directory(d) => DirExt::set_times(d.as_ref(), ".", a, m)?,
         }
         Ok(())
@@ -451,7 +450,7 @@ impl HostDescriptor for State {
         let object = if directory {
             Object::Directory(Arc::new(Dir::from_std_file(file.into_std())))
         } else {
-            Object::File(Arc::new(file))
+            Object::File(Arc::new(file.into_std()))
         };
         Ok(self.table.push(Descriptor {
             object,
@@ -757,6 +756,20 @@ mod tests {
         HostDescriptor::write(&mut state, borrow(&file), b"abcd".to_vec(), 0).unwrap();
         state.set_size(borrow(&file), 3).unwrap();
         let before = state.metadata_hash(borrow(&file)).unwrap();
+        // cap-std opens a path that may be a directory without FILE_SHARE_DELETE,
+        // so Windows refuses to move the file until its descriptor is dropped.
+        #[cfg(windows)]
+        {
+            state
+                .rename_at(
+                    borrow(&root),
+                    "data".into(),
+                    borrow(&root),
+                    "sub/moved".into(),
+                )
+                .unwrap_err();
+            HostDescriptor::drop(&mut state, file).unwrap();
+        }
         state
             .rename_at(
                 borrow(&root),
@@ -765,6 +778,13 @@ mod tests {
                 "sub/moved".into(),
             )
             .unwrap();
+        #[cfg(windows)]
+        let file = open(
+            &mut state,
+            &root,
+            "sub/moved",
+            DescriptorFlags::READ | DescriptorFlags::WRITE,
+        );
         let after = state
             .metadata_hash_at(borrow(&root), PathFlags::empty(), "sub/moved".into())
             .unwrap();

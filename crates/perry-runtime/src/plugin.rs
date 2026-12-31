@@ -94,11 +94,7 @@ unsafe fn lookup_symbol(handle: RawLibHandle, name: &str) -> Option<*mut libc::c
     // `Option<unsafe extern "system" fn() -> isize>` — None means "symbol
     // not found", which is what we want to forward up the call chain.
     let c_name = CString::new(name).ok()?;
-    let p = GetProcAddress(handle, c_name.as_ptr() as *const u8);
-    match p {
-        Some(f) => Some(f as *mut libc::c_void),
-        None => None,
-    }
+    GetProcAddress(handle, c_name.as_ptr() as *const u8).map(|f| f as *mut libc::c_void)
 }
 
 #[cfg(unix)]
@@ -433,8 +429,7 @@ pub(crate) unsafe fn test_store_tool_metadata_fields(
 
 /// Call a closure pointer with one f64 argument
 unsafe fn call_closure_1(handler_bits: u64, arg: f64) -> f64 {
-    let ptr_mask: u64 = 0x0000_FFFF_FFFF_FFFF;
-    let closure_ptr = (handler_bits & ptr_mask) as *const crate::closure::ClosureHeader;
+    let closure_ptr = crate::closure::extract_closure_ptr(f64::from_bits(handler_bits));
     if closure_ptr.is_null() {
         return f64::from_bits(JSValue::undefined().bits());
     }
@@ -666,9 +661,8 @@ pub extern "C" fn perry_plugin_unregister_service(api_handle: i64, name: f64) ->
             .iter()
             .position(|s| s.plugin_id == plugin_id && s.name == svc_name)
     {
-        let ptr_mask: u64 = 0x0000_FFFF_FFFF_FFFF;
-        let stop_bits = reg.services[idx].stop_fn;
-        let stop_ptr = (stop_bits & ptr_mask) as *const crate::closure::ClosureHeader;
+        let stop_ptr =
+            crate::closure::extract_closure_ptr(f64::from_bits(reg.services[idx].stop_fn));
         if stop_ptr.is_null() {
             reg.services.remove(idx);
         } else {

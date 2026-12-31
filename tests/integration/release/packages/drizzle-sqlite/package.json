@@ -6,12 +6,13 @@
   "description": "Tier-3 fixture: drizzle-orm + better-sqlite3 round-trip — schema declaration, insert, query with where clause, ordered select. SQLite chosen over postgres so the fixture has zero external service dependency. Note: pg-dialect-specific bugs (issue #585 shape) won't surface against sqlite — see drizzle-pg-pgproxy/ for that path (separate fixture).",
   "dependencies": {
     "drizzle-orm": "^0.45.2",
-    "better-sqlite3": "^11.0.0"
+    "better-sqlite3": "^13.2.0"
   },
   "perry": {
-    "compilePackages": ["drizzle-orm"],
+    "nativeAddons": ["better-sqlite3"],
+    "compilePackages": ["drizzle-orm", "better-sqlite3"],
     "allow": {
-      "compilePackages": ["drizzle-orm"]
+      "compilePackages": ["drizzle-orm", "better-sqlite3"]
     }
   }
 }

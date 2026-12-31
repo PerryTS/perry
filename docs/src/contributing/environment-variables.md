@@ -725,7 +725,6 @@ them: `PERRY_REJECTION_DIAG`, `PERRY_MT_PROFILE`, `PERRY_FAMILY_DIAG`, `PERRY_BI
 | `PERRY_HANDLE_OFF_MUTATOR_FATAL` | `1` | Stops the program when a native handle is freed on a wrong thread. |
 | `PERRY_P6_DEBUG` | `1` | Prints the steps of HTTP client requests. |
 | `PERRY_DETERMINISTIC_NET` | `1` | Answers DNS and UDP inside the process, for tests that must not use the network. |
-| `PERRY_DYN_FAST_SCOPE` | `1` | Uses a faster lookup of variables in interpreted code; an experiment. |
 | `PERRY_JSON_PATH` | `1` | Prints the first calls that a web stream receives. |
 | `PERRY_WASM_TRACE` | `1` | Prints each WebAssembly module, instance and call. |
 | `PERRY_WINUI_DIAG` | `1` | Prints how WinUI started. |
@@ -826,6 +825,7 @@ Perry can run the start of a program at compile time and store the result in the
 | `PERRY_BUILD_WORKSPACE_ROOT` | directory | The source tree in which this Perry was built. |
 | `PERRY_HOST_TRIPLE` | target | The system for which this Perry was built. |
 | `PERRY_RUNTIME_BUILD_ID` | hash | The identity of the runtime sources. |
+| `PERRY_REALM_TABLE_ID` | hash | The identity of the realm tables of this Perry, and of a runtime. The two must agree. |
 | `PERRY_RUNTIME_TARGET` | target | The system for which this runtime was built. |
 | `PERRY_RUNTIME_INSTRUMENTS` | `1` | Builds the runtime with the tools of the collector. |
 | `PERRY_RUNTIME_CTEVAL_RUNNER` | `1` | Builds the runtime that runs start code at compile time. |

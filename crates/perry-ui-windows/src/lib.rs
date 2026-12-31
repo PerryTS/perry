@@ -17,6 +17,25 @@ pub mod keyboard;
 pub mod media_playback;
 pub mod pointer;
 pub mod unsupported;
+// The host archive that provides `perry_ffi_*` is not in a unit test binary.
+#[cfg(test)]
+#[path = "../../perry-ext-net/src/test_async_shims.rs"]
+mod test_async_shims;
+/// Cargo links `windows.lib` of the XAML projection into a test binary. It names
+/// the enclave library `vertdll.dll` first for these functions, and a thread of
+/// std that waits through that one crashes. Perry does not link that file.
+#[cfg(test)]
+mod wait_on_address {
+    #[link(name = "api-ms-win-core-synch-l1-2-0", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn WaitOnAddress();
+        fn WakeByAddressSingle();
+        fn WakeByAddressAll();
+    }
+    #[used]
+    static FIRST: [unsafe extern "system" fn(); 3] =
+        [WaitOnAddress, WakeByAddressSingle, WakeByAddressAll];
+}
 
 // Install a vectored exception handler that prints crash info to stderr.
 mod crash_handler {

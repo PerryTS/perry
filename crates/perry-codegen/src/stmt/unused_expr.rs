@@ -60,7 +60,7 @@ pub(super) fn lower_unused_expr(ctx: &mut FnCtx<'_>, expr: &perry_hir::Expr) -> 
                 return Ok(true);
             }
             let blk = ctx.block();
-            let arr_handle = crate::expr::unbox_to_i64(blk, &arr_box);
+            let arr_handle = crate::expr::unbox_cell_or_zero(blk, &arr_box);
             // #4091: throw TypeError for a non-callable callback before iterating
             // (the discarded-result path still validates per spec).
             let cb_handle = blk.call(

@@ -897,7 +897,7 @@ pub(super) fn answer(socket_id: i64, answer: Answer) {
                     conn.accepted.answer_protocol(chosen);
                 }
             }
-            let asked = asking.next();
+            let asked = asking.proceed();
             let question = follow(socket_id, conn, asked)?;
             Some((conn.server_id, question))
         });

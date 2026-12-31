@@ -55,15 +55,11 @@ macro_rules! runtime_layout_refs {
 
 runtime_layout_refs!(
     RECORD_V026,
-    RECORD_F0_0,
     RECORD_F6_0,
     RECORD_F7_0,
     RECORD_F13_0,
     RECORD_F17_0,
     RECORD_F20_0,
-    RECORD_F29_0,
-    RECORD_F30_0,
-    RECORD_F31_0,
     RECORD_F37_0,
     RECORD_F327_0,
     RECORD_F328_0,

@@ -81,19 +81,4 @@ crates/perry-stdlib/src/ratelimit.rs:
   - js_ratelimit_remaining
   - js_ratelimit_reset
   - js_ratelimit_reward
-crates/perry-stdlib/src/sqlite.rs:
-  - js_sqlite_begin_transaction
-  - js_sqlite_close
-  - js_sqlite_commit
-  - js_sqlite_exec
-  - js_sqlite_in_transaction
-  - js_sqlite_open
-  - js_sqlite_pragma
-  - js_sqlite_prepare
-  - js_sqlite_rollback
-  - js_sqlite_stmt_all
-  - js_sqlite_stmt_get
-  - js_sqlite_stmt_raw
-  - js_sqlite_stmt_run
-  - js_sqlite_transaction
 */

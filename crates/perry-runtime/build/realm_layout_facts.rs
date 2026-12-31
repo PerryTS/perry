@@ -1,5 +1,5 @@
 //! Test-only verification of compiler manifest facts against compiled births.
-use perry_runtime_manifest::realm_json::Value;
+use perry_realm_gen::realm_json::Value;
 use std::fmt::Write;
 use std::path::Path;
 

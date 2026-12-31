@@ -13,15 +13,8 @@ pub extern "C" fn js_buffer_to_string_range(
     start: i32,
     end: i32,
 ) -> *mut StringHeader {
-    let buf_ptr = {
-        let bits = buf_ptr as u64;
-        let top16 = bits >> 48;
-        if top16 >= 0x7FF8 {
-            (bits & 0x0000_FFFF_FFFF_FFFF) as *const BufferHeader
-        } else {
-            buf_ptr
-        }
-    };
+    let buf_ptr =
+        crate::value::addr_class::word_payload_addr(buf_ptr as u64) as *const BufferHeader;
     if buf_ptr.is_null() || (buf_ptr as usize) < 0x1000 {
         return js_string_from_bytes(ptr::null(), 0);
     }
@@ -54,15 +47,8 @@ pub extern "C" fn js_buffer_to_string(
     // NaN-boxes Buffer pointers with POINTER_TAG (0x7FFD), and the dispatch
     // path in `js_value_to_string_with_encoding` below passes the raw bits
     // straight through.
-    let buf_ptr = {
-        let bits = buf_ptr as u64;
-        let top16 = bits >> 48;
-        if top16 >= 0x7FF8 {
-            (bits & 0x0000_FFFF_FFFF_FFFF) as *const BufferHeader
-        } else {
-            buf_ptr
-        }
-    };
+    let buf_ptr =
+        crate::value::addr_class::word_payload_addr(buf_ptr as u64) as *const BufferHeader;
     if buf_ptr.is_null() || (buf_ptr as usize) < 0x1000 {
         return js_string_from_bytes(ptr::null(), 0);
     }
@@ -242,16 +228,11 @@ fn to_string_is_builtin(addr: usize) -> bool {
 
 /// The buffer behind `value` when `value.toString(arg)` reads `arg` as an
 /// encoding: its method is the builtin ([`to_string_is_builtin`]). A buffer is
-/// `POINTER_TAG`-boxed or a raw heap word; the payload of any other tag (the
-/// bytes of a short string, a string header) is no buffer address and must not
-/// be dereferenced as one.
+/// `POINTER_TAG`-boxed; any other word is no buffer address.
 fn encoding_receiver(value: f64) -> Option<*const BufferHeader> {
     let bits = value.to_bits();
     let addr = if crate::value::JSValue::from_bits(bits).is_pointer() {
         (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else if bits >> 48 == 0 && bits >= 0x1000 && super::header_is_owned(bits as usize) {
-        // Raw word: the allocator vouches before the brand read (#10694).
-        bits as usize
     } else {
         return None;
     };
@@ -263,7 +244,7 @@ fn encoding_receiver(value: f64) -> Option<*const BufferHeader> {
 /// `lower_call.rs` for chained `.toString(arg)` calls where the receiver
 /// type is not statically known.
 ///
-/// - If the receiver is a byte-indexed buffer (POINTER_TAG-boxed or raw),
+/// - If the receiver is a byte-indexed buffer (POINTER_TAG-boxed),
 ///   route to `js_buffer_to_string` with the encoding tag.
 /// - Otherwise fall through to `js_jsvalue_to_string` (encoding ignored,
 ///   matches Node behavior for non-Buffer values like numbers/objects).
@@ -341,15 +322,8 @@ crate::cteval!(pure);
 #[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_length(buf_ptr: *const BufferHeader) -> i32 {
     // Strip NaN-boxing tags if present (POINTER_TAG-boxed buffer pointers).
-    let buf_ptr = {
-        let bits = buf_ptr as u64;
-        let top16 = bits >> 48;
-        if top16 >= 0x7FF8 {
-            (bits & 0x0000_FFFF_FFFF_FFFF) as *const BufferHeader
-        } else {
-            buf_ptr
-        }
-    };
+    let buf_ptr =
+        crate::value::addr_class::word_payload_addr(buf_ptr as u64) as *const BufferHeader;
     if buf_ptr.is_null() || (buf_ptr as usize) < 0x1000 {
         return 0;
     }
@@ -362,14 +336,8 @@ pub extern "C" fn js_buffer_length(buf_ptr: *const BufferHeader) -> i32 {
 /// values rather than the byte buffer reinterpreted as f64s. Issue #578.
 pub fn buffer_to_array(buf_ptr: *const BufferHeader) -> *mut ArrayHeader {
     // Strip NaN-box if present.
-    let buf_ptr = {
-        let bits = buf_ptr as u64;
-        if (bits >> 48) >= 0x7FF8 {
-            (bits & 0x0000_FFFF_FFFF_FFFF) as *const BufferHeader
-        } else {
-            buf_ptr
-        }
-    };
+    let buf_ptr =
+        crate::value::addr_class::word_payload_addr(buf_ptr as u64) as *const BufferHeader;
     if buf_ptr.is_null() || (buf_ptr as usize) < 0x1000 {
         return crate::array::js_array_alloc(0);
     }

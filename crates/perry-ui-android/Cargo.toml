@@ -26,11 +26,6 @@ perry-audio-miniaudio = { workspace = true }
 # they lack stays undefined, and the app fails to load ("cannot locate symbol";
 # scripts/release/check_stdlib_runtime_build.sh).
 perry-runtime = { path = "../perry-runtime" }
-# Issue #552: native image processing (sharp). perry-stdlib doesn't cross-compile
-# to Android; perry-ext-sharp is the OpenSSL-free standalone with the same FFI
-# surface (`image` crate + perry-ffi only). Force-linked via `extern crate` in
-# lib.rs so libperry_ui_android.a bundles the symbols.
-perry-ext-sharp = { path = "../perry-ext-sharp" }
 libc.workspace = true
 jni = "0.22"
 tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }

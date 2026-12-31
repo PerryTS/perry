@@ -789,9 +789,11 @@ pub extern "C" fn js_array_sort_default(arr: *mut ArrayHeader) -> *mut ArrayHead
             return crate::typedarray_hook_slots::js_typed_array_sort_default(ta)
                 as *mut ArrayHeader;
         }
+        let receiver = arr;
         let arr = clean_arr_ptr(arr as *const ArrayHeader) as *mut ArrayHeader;
         if arr.is_null() {
-            return arr;
+            return crate::array::buffer_receiver_dispatch(receiver, "sort", &[])
+                .map_or(arr, crate::array::dispatch_result_as_array);
         }
         sort_array_receiver(arr, None)
     }
@@ -922,9 +924,12 @@ fn sort_with_comparator(
             return crate::typedarray_hook_slots::js_typed_array_sort_with_comparator(ta, comparator)
                 as *mut ArrayHeader;
         }
+        let receiver = arr;
         let arr = clean_arr_ptr(arr as *const ArrayHeader) as *mut ArrayHeader;
         if arr.is_null() {
-            return arr;
+            let args = [crate::array::callback_arg(comparator)];
+            return crate::array::buffer_receiver_dispatch(receiver, "sort", &args)
+                .map_or(arr, crate::array::dispatch_result_as_array);
         }
         sort_array_receiver(
             arr,

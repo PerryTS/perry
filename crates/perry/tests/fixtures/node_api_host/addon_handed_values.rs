@@ -1,3 +1,4 @@
+#[cfg(unix)]
 use super::*;
 
 /// An addon writes the objects it is handed (as an argument, `this`, a kept

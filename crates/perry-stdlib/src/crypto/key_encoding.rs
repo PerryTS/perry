@@ -237,7 +237,7 @@ pub(super) unsafe fn der_input_pem(
         decrypt_private_der(&der, &passphrase).map(Zeroizing::new)
     } else {
         drop(passphrase);
-        labels.iter().find_map(|label| {
+        let known = labels.iter().find_map(|label| {
             let pem = pem::encode_string(label, pem::LineEnding::LF, &der).ok()?;
             let pem = private_pem_or_surrogate(Zeroizing::new(pem));
             let private = label.ends_with("PRIVATE KEY");
@@ -251,15 +251,12 @@ pub(super) unsafe fn der_input_pem(
                 None if private => unsupported_private_key(&pem),
                 None => unsupported_public_key(&pem).map(Zeroizing::new),
             }
-        })
+        });
+        known.ok_or(UNSUPPORTED_KEY)
     };
     drop(der);
-    if pem.is_none() {
-        throw_key_refusal(if encrypted {
-            BAD_DECRYPT
-        } else {
-            UNSUPPORTED_KEY
-        });
+    match pem {
+        Ok(pem) => Some(private_pem_or_surrogate(pem)),
+        Err(refusal) => throw_key_refusal(refusal),
     }
-    pem.map(private_pem_or_surrogate)
 }

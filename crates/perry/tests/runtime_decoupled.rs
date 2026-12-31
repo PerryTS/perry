@@ -12,12 +12,14 @@
 //! - the files the perry binary's build read (rustc dep-info of the binary
 //!   and of each local crate it links, and their build scripts'
 //!   `rerun-if-changed` paths) include no file of a runtime-only crate, so no
-//!   `include_str!` or build script of codegen reads runtime sources;
+//!   `include_str!` or build script of codegen reads runtime sources. Two
+//!   reads are meant ([`SHARED_WITH_THE_RUNTIME`], [`TABLE_BUILDER`]);
 //! - before codegen, the pipeline reaches the runtime archives only through
 //!   the sidecar reader and the link-set lookups whose paths link after it.
 //!
 //! A runtime input here is a file of a local crate the runtime builds with
-//! and the compiler does not (today: perry-runtime itself).
+//! and the compiler does not link (today: perry-runtime and the generator of
+//! the realm tables, perry-realm-gen, which runs in build scripts only).
 //!
 //! Sabotage checks: make perry-runtime a normal dependency of perry again, or
 //! `include_str!` a perry-runtime source outside a test in perry-codegen, or
@@ -112,19 +114,53 @@ impl Graph {
         reached
     }
 
-    fn local_dirs(&self, closure: &HashMap<String, Vec<String>>) -> BTreeSet<PathBuf> {
-        closure
-            .keys()
+    fn local_dirs<'a>(&self, names: impl IntoIterator<Item = &'a String>) -> BTreeSet<PathBuf> {
+        names
+            .into_iter()
             .map(|name| self.packages[name].0.clone())
             .collect()
     }
 }
 
-/// Crate dirs the runtime builds from and the compiler does not.
-fn runtime_only_dirs(graph: &Graph) -> BTreeSet<PathBuf> {
-    let compiler = graph.local_dirs(&graph.closure("perry"));
+/// The one runtime file the compiler compiles into itself: the list of
+/// submodule exports, which codegen and the runtime's build share by name
+/// (perry-dispatch `native_submodule_export_list`).
+const SHARED_WITH_THE_RUNTIME: &str =
+    "crates/perry-runtime/src/node_submodules/native_submodule_exports.rs";
+
+/// The crate whose build script turns the runtime's realm declarations into
+/// the compiler's tables: it reads every runtime source.
+const TABLE_BUILDER: &str = "perry-realm-table";
+
+/// The local packages perry links on this host, with the features it turns on
+/// (`cargo tree`): the declared dependencies of a crate also list the optional
+/// ones perry leaves out, such as the archive analyzer's in perry-gc-effects.
+fn linked_packages(root: &Path, graph: &Graph) -> BTreeSet<String> {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+    let output = Command::new(cargo)
+        .current_dir(root)
+        .args(["tree", "--offline", "-p", "perry", "--edges", "normal"])
+        .args(["--prefix", "none", "--format", "{p}"])
+        .output()
+        .expect("run cargo tree");
+    assert!(
+        output.status.success(),
+        "cargo tree failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.split(' ').next())
+        .filter(|name| graph.packages.contains_key(*name))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Crate dirs the runtime builds from and the compiler does not link.
+fn runtime_only_dirs(graph: &Graph, linked: &BTreeSet<String>) -> BTreeSet<PathBuf> {
+    let compiler = graph.local_dirs(linked);
     graph
-        .local_dirs(&graph.closure("perry-runtime"))
+        .local_dirs(graph.closure("perry-runtime").keys())
         .into_iter()
         .filter(|dir| !compiler.contains(dir))
         .collect()
@@ -231,14 +267,19 @@ fn files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 /// Every file the build of the perry binary read, as rustc and the build
 /// scripts recorded it in the target dir cargo built this test's `perry`
 /// into: the dep-info of the binary and of every library build (an rlib, not
-/// a test harness) of each local crate in its closure, plus those packages'
-/// build-script `rerun-if-changed` paths. Both target layouts: `deps/` +
+/// a test harness) of each local crate it links, plus those packages'
+/// build-script `rerun-if-changed` paths, [`TABLE_BUILDER`]'s excepted. Both
+/// target layouts: `deps/` +
 /// `build/<pkg>-<hash>/output`, and `build/<pkg>/<hash>/{out,run/stdout}`.
-fn perry_build_inputs(root: &Path, graph: &Graph, exe: &Path) -> Vec<PathBuf> {
+fn perry_build_inputs(
+    root: &Path,
+    graph: &Graph,
+    linked: &BTreeSet<String>,
+    exe: &Path,
+) -> Vec<PathBuf> {
     let profile_dir = exe.parent().unwrap();
-    let closure = graph.closure("perry");
     let mut crates: BTreeSet<String> = BTreeSet::new();
-    for package in closure.keys() {
+    for package in linked {
         crates.extend(graph.packages[package].2.iter().cloned());
     }
     let is_library_output = |output: &Path| {
@@ -287,7 +328,7 @@ fn perry_build_inputs(root: &Path, graph: &Graph, exe: &Path) -> Vec<PathBuf> {
             .unwrap()
             .as_os_str()
             .to_string_lossy();
-        let package = closure.keys().find(|package| {
+        let package = linked.iter().find(|package| {
             *first == **package
                 || first
                     .strip_prefix(package.as_str())
@@ -296,7 +337,7 @@ fn perry_build_inputs(root: &Path, graph: &Graph, exe: &Path) -> Vec<PathBuf> {
                         hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit())
                     })
         });
-        let Some(package) = package else {
+        let Some(package) = package.filter(|package| *package != TABLE_BUILDER) else {
             continue;
         };
         let dir = &graph.packages[package].0;
@@ -325,7 +366,8 @@ fn perry_build_inputs(root: &Path, graph: &Graph, exe: &Path) -> Vec<PathBuf> {
 fn the_perry_binary_is_built_from_no_runtime_file() {
     let root = root();
     let graph = Graph::new(&metadata(&root));
-    let runtime_only = runtime_only_dirs(&graph);
+    let linked = linked_packages(&root, &graph);
+    let runtime_only = runtime_only_dirs(&graph, &linked);
     assert!(
         runtime_only
             .iter()
@@ -334,7 +376,7 @@ fn the_perry_binary_is_built_from_no_runtime_file() {
          the_cli_dependency_graph_never_reaches_perry_runtime)"
     );
     let exe = PathBuf::from(env!("CARGO_BIN_EXE_perry"));
-    let inputs = perry_build_inputs(&root, &graph, &exe);
+    let inputs = perry_build_inputs(&root, &graph, &linked, &exe);
     // The recorded inputs must cover the path dependencies, or this proves
     // nothing.
     assert!(
@@ -347,6 +389,7 @@ fn the_perry_binary_is_built_from_no_runtime_file() {
     let offending: BTreeSet<String> = inputs
         .iter()
         .filter(|p| runtime_only.iter().any(|dir| p.starts_with(dir)))
+        .filter(|p| **p != root.join(SHARED_WITH_THE_RUNTIME))
         .map(|p| p.display().to_string())
         .collect();
     assert!(
@@ -395,6 +438,7 @@ fn reaches_runtime_archives(ident: &str) -> bool {
                 | "sidecar_path"
                 | "build_optimized_libs"
                 | "compilation_gc_effects"
+                | "check_archives"
         )
 }
 
@@ -446,11 +490,14 @@ fn codegen_reads_the_runtime_only_through_the_sidecar() {
         .collect();
     // compilation_gc_effects: the sidecar, checked against the archive bytes;
     // its table's digest is the `gc_effects` object-key field.
+    // check_archives: refuses archives whose realm tables are not perry's own;
+    // what it reads decides nothing else.
     // find_runtime_library: the harmonyos "is a prebuilt runtime on disk"
     // check (a path, no bytes). find_wasm_host_library, build_optimized_libs:
     // the link set, whose paths are consumed by the link after codegen.
     let allowed: BTreeSet<&str> = [
         "compilation_gc_effects",
+        "check_archives",
         "find_runtime_library",
         "find_wasm_host_library",
         "build_optimized_libs",

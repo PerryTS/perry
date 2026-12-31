@@ -25,30 +25,32 @@ use wasmi::{
 };
 
 mod host_runtime;
+mod module_scan;
 mod wasi;
 use host_runtime::with_host_runtime;
 #[cfg(not(test))]
 use wasi::*;
 
-/// Numeric WebAssembly value used by the public Rust call API. JavaScript
-/// import callbacks additionally marshal `externref`, while `funcref` values
-/// cross the C boundary as opaque external handles.
+/// WebAssembly value used by the public Rust call API. An `externref` is the
+/// embedder's payload (see `externrefs`), while `funcref` values cross the C
+/// boundary as opaque external handles.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WasmVal {
     I32(i32),
     I64(i64),
     F32(f32),
     F64(f64),
+    ExternRef(u64),
 }
 
 impl WasmVal {
-    fn from_wasmi(v: &Val) -> Option<Self> {
+    fn from_wasmi(store: impl AsContext<Data = ()>, v: &Val) -> Option<Self> {
         match v {
             Val::I32(x) => Some(WasmVal::I32(*x)),
             Val::I64(x) => Some(WasmVal::I64(*x)),
             Val::F32(x) => Some(WasmVal::F32(f32::from_bits(x.to_bits()))),
             Val::F64(x) => Some(WasmVal::F64(f64::from_bits(x.to_bits()))),
-            _ => None,
+            _ => val_to_wire(store, v).map(|(_, payload)| WasmVal::ExternRef(payload)),
         }
     }
 }
@@ -68,6 +70,11 @@ struct ModuleInner {
     export_indices: Box<[usize]>,
     /// The export names in binary order: wasmi lists exports sorted by name.
     export_names: Box<[Box<str>]>,
+    /// The export names of the module's own `externref` tables and globals.
+    /// Names that `module_scan::expose` added are here and not above.
+    externref_places: Box<[Box<str>]>,
+    /// The export name of the start function, where `expose` took it out.
+    start: Option<Box<str>>,
 }
 
 impl ModuleInner {
@@ -96,12 +103,7 @@ fn trace_module(module: &ModuleInner, event: &str) {
         .map(|import| format!("{}.{}", import.module(), import.name()))
         .collect::<Vec<_>>()
         .join(",");
-    let exports = module
-        .module
-        .exports()
-        .map(|export| export.name())
-        .collect::<Vec<_>>()
-        .join(",");
+    let exports = module.export_names.join(",");
     eprintln!(
         "[perry-wasm] module#{} {event} bytes={} imports=[{imports}] exports=[{exports}]",
         module.diagnostic_id, module.byte_len
@@ -345,43 +347,17 @@ pub fn validate(bytes: &[u8]) -> bool {
     with_host_runtime(|runtime| Module::new(runtime.engine, bytes).is_ok()).unwrap_or(false)
 }
 
-/// The external indices and the names of the export section, in its order.
-#[derive(Default)]
-struct ExportOrder {
-    indices: Box<[usize]>,
-    names: Box<[Box<str>]>,
-}
-
-/// The export section's external indices. wasmi's `ExportType` carries only
-/// the name and type, and an external's identity is its index.
-fn export_order(bytes: &[u8]) -> Result<ExportOrder, WasmHostError> {
-    let compile_error =
-        |error: wasmparser::BinaryReaderError| WasmHostError::Compile(error.to_string());
-    for payload in wasmparser::Parser::new(0).parse_all(bytes) {
-        if let wasmparser::Payload::ExportSection(exports) = payload.map_err(compile_error)? {
-            let mut indices = Vec::new();
-            let mut names = Vec::new();
-            for export in exports {
-                let export = export.map_err(compile_error)?;
-                indices.push(export.index as usize);
-                names.push(Box::<str>::from(export.name));
-            }
-            return Ok(ExportOrder {
-                indices: indices.into(),
-                names: names.into(),
-            });
-        }
-    }
-    Ok(ExportOrder::default())
-}
-
 /// Compile bytes to a module. No imports resolved at this stage.
 pub fn compile(bytes: &[u8]) -> Result<WasmModuleHandle, WasmHostError> {
     with_host_runtime(|runtime| {
         let engine = runtime.engine.clone();
-        let module =
-            Module::new(&engine, bytes).map_err(|e| WasmHostError::Compile(e.to_string()))?;
-        let exports = export_order(bytes)?;
+        let compile =
+            |bytes| Module::new(&engine, bytes).map_err(|e| WasmHostError::Compile(e.to_string()));
+        let mut module = compile(bytes)?;
+        let exports = module_scan::scan(bytes)?;
+        if let Some(bytes) = &exports.exposed {
+            module = compile(bytes)?;
+        }
         let inner = Arc::new(ModuleInner {
             engine,
             module,
@@ -389,6 +365,8 @@ pub fn compile(bytes: &[u8]) -> Result<WasmModuleHandle, WasmHostError> {
             byte_len: bytes.len(),
             export_indices: exports.indices,
             export_names: exports.names,
+            externref_places: exports.externref_places,
+            start: exports.start,
         });
         trace_module(&inner, "compiled");
         Ok(WasmModuleHandle(inner))
@@ -482,30 +460,12 @@ fn instantiate_with_import_callbacks(
                         let mut arg_bits = Vec::with_capacity(params.len());
                         let mut numeric = true;
                         for param in params {
-                            if let Some((kind, bits)) = val_kind_bits(param) {
-                                arg_kinds.push(kind);
-                                arg_bits.push(bits);
-                                continue;
-                            }
-                            match param {
-                                Val::ExternRef(Ref::Null) => {
-                                    arg_kinds.push(WASM_VAL_KIND_EXTERNREF);
-                                    arg_bits.push(JS_NULL_BITS);
-                                }
-                                Val::ExternRef(Ref::Val(value)) => {
-                                    let Some(bits) = value.data(&caller).downcast_ref::<u64>()
-                                    else {
-                                        numeric = false;
-                                        break;
-                                    };
-                                    arg_kinds.push(WASM_VAL_KIND_EXTERNREF);
-                                    arg_bits.push(*bits);
-                                }
-                                _ => {
-                                    numeric = false;
-                                    break;
-                                }
-                            }
+                            let Some((kind, bits)) = val_to_wire(&caller, param) else {
+                                numeric = false;
+                                break;
+                            };
+                            arg_kinds.push(kind);
+                            arg_bits.push(bits);
                         }
                         let mut result_kinds = Vec::with_capacity(results.len());
                         let mut result_bits = vec![0u64; results.len().max(1)];
@@ -555,11 +515,7 @@ fn instantiate_with_import_callbacks(
                                     .zip(result_bits.iter())
                                 {
                                     *result = if *kind == WASM_VAL_KIND_EXTERNREF {
-                                        if *bits == JS_NULL_BITS {
-                                            Val::ExternRef(Ref::Null)
-                                        } else {
-                                            Val::from(ExternRef::new(&mut caller, *bits))
-                                        }
+                                        externref_val(&mut caller, *bits)
                                     } else {
                                         val_from_kind_bits(*kind, *bits)
                                     };
@@ -577,7 +533,27 @@ fn instantiate_with_import_callbacks(
         let store = &mut runtime.store;
         let instance = linker
             .instantiate_and_start(&mut *store, &module.0.module)
-            .map_err(|e| WasmHostError::Link(e.to_string()))?;
+            .map_err(|e| {
+                if !module.0.externref_places.is_empty() {
+                    note_failed_instance(&e);
+                }
+                WasmHostError::Link(e.to_string())
+            })?;
+        for name in &module.0.externref_places {
+            instance
+                .get_export(&*store, name)
+                .into_iter()
+                .for_each(add_place);
+        }
+        // After its places are known: a start function that traps can leave
+        // functions of this instance in an imported table.
+        if let Some(start) = &module.0.start {
+            instance
+                .get_func(&*store, start)
+                .ok_or_else(|| WasmHostError::Link("start function".into()))?
+                .call(&mut *store, &[], &mut [])
+                .map_err(|e| WasmHostError::Link(e.to_string()))?;
+        }
         Ok((host_runtime::host_store_ptr(), instance))
     })
     .unwrap_or_else(|| Err(WasmHostError::Link("host runtime is already in use".into())))?;
@@ -595,6 +571,15 @@ fn instantiate_with_import_callbacks(
     })
 }
 
+/// The argument `value` for a parameter of type `expected`: an `externref`
+/// as itself, a number as [`coerce_numeric_value`] converts it.
+fn param_val(store: impl AsContextMut, value: WasmVal, expected: ValType) -> Option<Val> {
+    match (value, expected) {
+        (WasmVal::ExternRef(payload), ValType::ExternRef) => Some(externref_val(store, payload)),
+        _ => coerce_numeric_value(value, expected),
+    }
+}
+
 fn coerce_numeric_value(value: WasmVal, expected: ValType) -> Option<Val> {
     match (value, expected) {
         (WasmVal::I32(value), ValType::I32) => return Some(Val::I32(value)),
@@ -606,6 +591,7 @@ fn coerce_numeric_value(value: WasmVal, expected: ValType) -> Option<Val> {
         WasmVal::I64(value) => value as f64,
         WasmVal::F32(value) => value as f64,
         WasmVal::F64(value) => value,
+        WasmVal::ExternRef(_) => return None,
     };
     match expected {
         ValType::I32 => Some(Val::I32(to_int32(number))),
@@ -674,7 +660,14 @@ fn call_resolved_export(
         }
         entry.args.clear();
         for (value, expected) in args.iter().copied().zip(entry.params.iter().copied()) {
-            let coerced = coerce_numeric_value(value, expected).ok_or_else(|| {
+            let coerced = match value {
+                WasmVal::ExternRef(_) => {
+                    with_host_runtime(|runtime| param_val(&mut runtime.store, value, expected))
+                        .flatten()
+                }
+                _ => coerce_numeric_value(value, expected),
+            };
+            let coerced = coerced.ok_or_else(|| {
                 WasmHostError::UnsupportedSignature(format!(
                     "{}: unsupported parameter type {expected:?}",
                     entry.name
@@ -732,7 +725,14 @@ fn resolved_export_results(
         .outs
         .iter()
         .map(|value| {
-            WasmVal::from_wasmi(value).ok_or_else(|| {
+            let decoded = match value {
+                Val::ExternRef(_) => {
+                    with_host_runtime(|runtime| WasmVal::from_wasmi(&runtime.store, value))
+                        .flatten()
+                }
+                _ => WasmVal::from_wasmi(inst.store(), value),
+            };
+            decoded.ok_or_else(|| {
                 WasmHostError::UnsupportedSignature(format!(
                     "{}: unsupported result type {:?}",
                     entry.name,
@@ -865,7 +865,7 @@ pub extern "C" fn perry_wasm_host_module_exports_len(module: *mut WasmModuleHand
         return 0;
     }
     let module = unsafe { &*module };
-    module.0.module.exports().count()
+    module.0.export_names.len()
 }
 
 #[unsafe(no_mangle)]
@@ -1124,6 +1124,8 @@ pub extern "C" fn perry_wasm_host_extern_drop(handle: *mut c_void) {
 }
 
 mod externals;
+mod externrefs;
+use externrefs::*;
 
 // The unit tests link no runtime to register with.
 #[cfg(not(test))]
@@ -1175,6 +1177,7 @@ fn call_export_c_abi(
             WASM_VAL_KIND_I64 => WasmVal::I64(bits[i] as i64),
             WASM_VAL_KIND_F32 => WasmVal::F32(f32::from_bits(bits[i] as u32)),
             WASM_VAL_KIND_F64 => WasmVal::F64(f64::from_bits(bits[i])),
+            WASM_VAL_KIND_EXTERNREF => WasmVal::ExternRef(bits[i]),
             other => {
                 capture_err(
                     out_err,
@@ -1213,6 +1216,7 @@ fn call_export_c_abi(
             WasmVal::I64(value) => (WASM_VAL_KIND_I64, value as u64),
             WasmVal::F32(value) => (WASM_VAL_KIND_F32, value.to_bits() as u64),
             WasmVal::F64(value) => (WASM_VAL_KIND_F64, value.to_bits()),
+            WasmVal::ExternRef(payload) => (WASM_VAL_KIND_EXTERNREF, payload),
         };
         unsafe {
             *out_kinds.add(offset) = kind;
@@ -2049,3 +2053,6 @@ mod shared_import_tests;
 
 #[cfg(test)]
 mod wasi_exit_tests;
+
+#[cfg(test)]
+mod externref_tests;

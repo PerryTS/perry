@@ -73,7 +73,8 @@ use super::{
     emit_layout_note_slot_on_block, emit_may_carry_heap_pointer_check,
     emit_root_nanbox_store_on_block, emit_typed_feedback_register_site,
     emit_write_barrier_slot_generation_tested, expr_has_numeric_pointer_free_array_layout,
-    lower_expr, lower_expr_native, nanbox_pointer_inline, raw_f64_layout_fact, unbox_to_i64,
+    lower_expr, lower_expr_native, nanbox_pointer_inline, raw_f64_layout_fact, unbox_cell_or_zero,
+    unbox_to_i64,
 };
 
 /// Runtime entry the inline push tier calls when only room failed: grows the
@@ -696,7 +697,7 @@ fn lower_array_push_spread_spec_order(
         let recv_bits = blk.bitcast_double_to_i64(&recv_box);
         let cur_bits = blk.bitcast_double_to_i64(&cur_box);
         let still_bound = blk.icmp_eq(I64, &cur_bits, &recv_bits);
-        let dst_handle = unbox_to_i64(blk, &recv_box);
+        let dst_handle = unbox_cell_or_zero(blk, &recv_box);
         let new_handle = blk.call(
             I64,
             "js_array_spread_append",
@@ -1763,7 +1764,7 @@ fn lower_inner(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Resul
             // a silent reopening.
             rooting::with_operands_rooted(ctx, &[source.as_ref(), &array_expr], |ctx, vals| {
                 let blk = ctx.block();
-                let dst_handle = unbox_to_i64(blk, &vals[1]);
+                let dst_handle = unbox_cell_or_zero(blk, &vals[1]);
                 let new_handle = blk.call(
                     I64,
                     "js_array_spread_append",

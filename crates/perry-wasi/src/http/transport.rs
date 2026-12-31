@@ -268,17 +268,13 @@ async fn connect(
         match deadline(io, at, Error::ConnectionTimeout, async {
             io.connect(address, turnloop::TcpOpts::default())
                 .await
-                .map_err(|e| {
-                    match e
-                        .os
-                        .map(std::io::Error::from_raw_os_error)
-                        .map(|e| e.kind())
-                    {
+                .map_err(
+                    |e| match e.os.map(perry_component_io::os_error).map(|e| e.kind()) {
                         Some(std::io::ErrorKind::ConnectionRefused) => Error::ConnectionRefused,
                         Some(std::io::ErrorKind::TimedOut) => Error::ConnectionTimeout,
                         _ => Error::DestinationUnavailable,
-                    }
-                })
+                    },
+                )
         })
         .await
         {

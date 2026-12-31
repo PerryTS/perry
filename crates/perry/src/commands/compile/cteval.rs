@@ -245,6 +245,9 @@ impl Session {
         let runtime = runner(runtime)?;
         super::runtime_compat::ensure_runtime_library_compatible(&runtime)?;
         let stdlib = stdlib.map(|s| runner(s)).transpose()?;
+        if let Some(stdlib) = &stdlib {
+            super::runtime_compat::ensure_runtime_library_compatible(stdlib)?;
+        }
         Ok((runtime, stdlib))
     }
 

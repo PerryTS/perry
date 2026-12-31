@@ -23,7 +23,7 @@ stays zero for N.
 | S | Registered synchronous C callback, through userdata | node:sqlite DatabaseSync UDF, aggregate/window, authorizer | `links_owner: true` |
 | A | Completion delivered later by the event pump | net/tls, http/ws, zlib/fs streams, fs.watch, child_process, readline, MessagePort | `links_owner: true` |
 | C | Callback arguments live for one call | sqlite Session/applyChangeset filter and onConflict | stack userdata with runtime handles |
-| N | No JS callbacks | crypto, StringDecoder, sync zlib, rustls verifier; bun:sqlite/better-sqlite3 | `links_owner: false` |
+| N | No JS callbacks | crypto, StringDecoder, sync zlib, rustls verifier; bun:sqlite | `links_owner: false` |
 
 Statements, SQLTagStore and iterators are S entries through their database owner, held in their own
 JS state. A one-shot zlib callback has no payload owner; its parked root callback keeps its existing

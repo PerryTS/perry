@@ -21,6 +21,7 @@ class InstallScript(unittest.TestCase):
         """The version the script chose, or None. It ends at the download, before it installs."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            tmp = root.as_posix()
             (root / 'latest').write_text(json.dumps(release(latest), indent=indent) + '\n')
             (root / 'list').write_text(json.dumps(listed, indent=indent) + '\n')
             for item in [release(latest), *listed]:
@@ -39,8 +40,12 @@ case "$*" in
 esac
 ''')
             curl.chmod(0o755)
+            # The script serves macOS and Linux; the release it picks does not depend on the host.
+            uname = root / 'uname'
+            uname.write_text('#!/bin/sh\n[ "$1" = -m ] && echo x86_64 || echo Linux\n')
+            uname.chmod(0o755)
             result = subprocess.run(['sh', str(SCRIPT), *args], capture_output=True, text=True, timeout=30,
-                                    env={**os.environ, 'PATH': tmp + os.pathsep + os.environ['PATH']})
+                                    env={**os.environ, 'PATH': str(root) + os.pathsep + os.environ['PATH']})
             self.assertNotEqual(result.returncode, 0)
             chosen = [line for line in result.stdout.splitlines() if line.startswith('Using version: ')]
             self.assertEqual(result.returncode, 7 if chosen else 1, result.stdout + result.stderr)

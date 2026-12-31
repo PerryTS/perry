@@ -1,0 +1,24 @@
+{
+  "private": true,
+  "perry": {
+    "nativeAddons": [
+      "@parcel/watcher"
+    ],
+    "compilePackages": [
+      "@parcel/watcher",
+      "detect-libc",
+      "is-extglob",
+      "is-glob",
+      "picomatch"
+    ],
+    "allow": {
+      "compilePackages": [
+        "@parcel/watcher",
+        "detect-libc",
+        "is-extglob",
+        "is-glob",
+        "picomatch"
+      ]
+    }
+  }
+}

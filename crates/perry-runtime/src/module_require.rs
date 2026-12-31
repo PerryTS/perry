@@ -431,6 +431,13 @@ fn package_parts(specifier: &str) -> (&str, Option<&str>) {
     }
 }
 
+/// A request naming a file from the directory of the module that asks. On
+/// Windows Node also takes a backslash after the dots.
+fn is_relative_request(specifier: &str) -> bool {
+    let rest = specifier.strip_prefix("..").or(specifier.strip_prefix('.'));
+    rest.is_some_and(|rest| rest.starts_with('/') || (cfg!(windows) && rest.starts_with('\\')))
+}
+
 /// A request naming a file by absolute path (`/x`, or `C:\x` on Windows).
 fn is_absolute_request(specifier: &str) -> bool {
     specifier.starts_with('/') || std::path::Path::new(specifier).is_absolute()
@@ -491,7 +498,7 @@ fn find_request(
     if is_absolute_request(specifier) {
         return resolve_file(std::path::Path::new(specifier)).ok_or(ResolveError::NotFound);
     }
-    if specifier.starts_with("./") || specifier.starts_with("../") {
+    if is_relative_request(specifier) {
         return resolve_file(&base.join(specifier)).ok_or(ResolveError::NotFound);
     }
     if let Some(payload) = crate::node_api_host::hooks::resolve_addon_request(specifier) {
@@ -933,7 +940,7 @@ pub(crate) extern "C" fn resolve_paths_thunk(
         return null();
     }
     let base = require_base_dir(closure);
-    let paths: Vec<_> = if specifier.starts_with("./") || specifier.starts_with("../") {
+    let paths: Vec<_> = if is_relative_request(&specifier) {
         vec![base.to_string_lossy().into_owned()]
     } else {
         base.ancestors()
@@ -1183,7 +1190,7 @@ pub unsafe extern "C" fn js_register_path_module_table(rows: *const PathModuleRo
 /// Run-time registration of one path -> initializer mapping for a path no
 /// program table holds. A second, different initializer for a path is
 /// rejected (an alias can never create a second module initialization).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn register_path_init_for_test(key: &str, init_addr: usize) -> bool {
     MODULE_PATH_REGISTRY.with(|registry| registry.register_init(key.to_owned(), init_addr))
 }
@@ -1496,7 +1503,7 @@ pub extern "C" fn js_require_resolve_node_modules(from_dir: f64, specifier: f64)
     let from = value_to_string(from_dir, "from");
     let spec = value_to_string(specifier, "specifier");
     if crate::node_api_host::hooks::installed() {
-        let request = if spec.starts_with("./") || spec.starts_with("../") {
+        let request = if is_relative_request(&spec) {
             std::path::Path::new(&from)
                 .join(&spec)
                 .to_string_lossy()
@@ -1508,7 +1515,7 @@ pub extern "C" fn js_require_resolve_node_modules(from_dir: f64, specifier: f64)
             return string_value(&payload.to_string_lossy());
         }
     }
-    if spec == "." || spec == ".." || spec.starts_with("./") || spec.starts_with("../") {
+    if spec == "." || spec == ".." || is_relative_request(&spec) {
         // Resolve from this CJS module, not the process cwd or the shared
         // createRequire instance. Reuse extension/directory lookup and realpath
         // handling so a resolve-only request has the same file identity.

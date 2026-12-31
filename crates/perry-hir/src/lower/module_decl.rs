@@ -267,15 +267,10 @@ pub(crate) fn lower_module_decl(
                                 );
                                 continue;
                             }
-                            // `import { derive } from "argon2"`: a name the
+                            // `import { derive } from "node-pty"`: a name the
                             // shim's manifest lacks binds nothing either.
                             if !is_node_core
                                 && imported != "default"
-                                && !(crate::is_bs3_owner(&source)
-                                    && matches!(
-                                        imported.as_str(),
-                                        "SqliteError" | "module.exports"
-                                    ))
                                 && perry_api_manifest::module_lacks_member(&source, &imported)
                                 // #1991: perry/ui's `Key`, `Modifier` and `MouseButton` are
                                 // const enums with no runtime export; they are registered as
@@ -438,7 +433,6 @@ pub(crate) fn lower_module_decl(
                             // registration function. Other native modules keep
                             // the historical namespace-object default.
                             let native_method = if source == "test"
-                                || crate::is_bs3_owner(&source)
                                 || is_cjs_style_native_default_import(&source)
                             {
                                 Some("default".to_string())
@@ -1058,7 +1052,7 @@ pub(crate) fn lower_module_decl(
                             }
 
                             // Check if this is a `new NativeClass(...)` expression
-                            // e.g., const db = new Database('mango.db') where Database is from better-sqlite3
+                            // e.g., const db = new Database('app.db') where Database is from bun:sqlite
                             if let ast::Expr::New(new_expr) = init.as_ref() {
                                 if let ast::Expr::Ident(class_ident) = new_expr.callee.as_ref() {
                                     let class_name_str = class_ident.sym.as_ref();
@@ -1156,11 +1150,6 @@ pub(crate) fn lower_module_decl(
                                             match (module_name.as_str(), method_name) {
                                                 ("mysql2" | "mysql2/promise", "getConnection") => {
                                                     Some("PoolConnection")
-                                                }
-                                                ("better-sqlite3", "prepare")
-                                                    if !crate::bs3_owner() =>
-                                                {
-                                                    Some("Statement")
                                                 }
                                                 _ => None,
                                             };

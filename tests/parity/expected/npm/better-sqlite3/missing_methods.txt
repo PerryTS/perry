@@ -1,5 +1,0 @@
-typed TypeError Perry does not support Database.table() of better-sqlite3
-undefined TypeError Perry does not support Database.explain() of better-sqlite3
-undefined TypeError Perry does not support Database.backup() of better-sqlite3
-undefined TypeError Perry does not support Database.table() of better-sqlite3
-own

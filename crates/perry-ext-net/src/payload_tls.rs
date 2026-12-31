@@ -753,7 +753,7 @@ fn note_hello(link: OwnerLink, name: Option<&str>) {
 fn next_question(link: OwnerLink) -> Option<Asked> {
     // SAFETY: a callback-free use of a projected payload.
     let layer = unsafe { (*p::socket_ptr(link).ok()?).ext.tls.as_mut() }?;
-    Some(layer.asking.as_mut()?.state.next())
+    Some(layer.asking.as_mut()?.state.proceed())
 }
 
 /// The callback in `field`, rooted by the caller; and the name the client sent

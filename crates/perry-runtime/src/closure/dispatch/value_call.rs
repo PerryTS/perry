@@ -264,8 +264,12 @@ pub(super) unsafe fn dispatch_explicit_this_call(
         if (top != 0 && (top & 0x7FF8) != 0x7FF8) || top == 0x7FFF || top == 0x7FFC {
             throw_not_callable();
         }
-        // Try treating the value directly as a pointer (for i64 representation)
-        func_value.to_bits() as *const ClosureHeader
+        // A subnormal Number has the shape of a raw pointer: the closure probe
+        // proves ownership before anything reads the cell.
+        if bits != 0 && !crate::closure::is_closure_ptr(bits as usize) {
+            throw_not_callable();
+        }
+        bits as *const ClosureHeader
     };
 
     if closure.is_null() {
@@ -681,7 +685,12 @@ unsafe fn apply_with_spread_array(
 ) -> f64 {
     let bits = closure_box.to_bits();
     let closure_ptr = (bits & 0x0000_FFFF_FFFF_FFFF) as *const ClosureHeader;
-    if closure_ptr.is_null() {
+    if closure_ptr.is_null()
+        || !matches!(
+            bits & crate::value::TAG_MASK,
+            crate::value::POINTER_TAG | crate::value::HANDLE_TAG
+        )
+    {
         throw_not_callable();
     }
 

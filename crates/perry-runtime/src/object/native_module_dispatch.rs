@@ -177,14 +177,7 @@ macro_rules! nm_general_closures {
                 f64::from_bits(0x7FFC_0000_0000_0003)
             }
         };
-        let $ptr_addr = |v: f64| -> usize {
-            let bits = v.to_bits();
-            if (bits >> 48) >= 0x7FF8 {
-                (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-            } else {
-                bits as usize
-            }
-        };
+        let $ptr_addr = |v: f64| -> usize { crate::value::addr_class::object_ref_addr(v) };
         let $optional_ptr_addr = |v: f64| -> usize {
             let value = JSValue::from_bits(v.to_bits());
             if value.is_undefined() || value.is_null() {

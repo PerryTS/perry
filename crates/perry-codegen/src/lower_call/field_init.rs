@@ -1230,13 +1230,9 @@ pub(crate) fn apply_field_initializers_recursive(
                 .unwrap_or_else(|| double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
             let fill = plan.and_then(|plan| {
                 let this_bits = ctx.block().bitcast_double_to_i64(&this_val);
-                let run = crate::expr::layout_read::field_run_arm(
-                    ctx,
-                    plan,
-                    &this_bits,
-                    &prop,
-                    &mut field_run,
-                );
+                let (arm, run) =
+                    crate::expr::layout_read::family_run_arm(ctx, plan, &this_bits, &prop);
+                field_run = Some(run);
                 let value_bits = ctx.block().bitcast_double_to_i64(&value);
                 crate::expr::layout_read::begin_family_init_store(
                     ctx,
@@ -1244,7 +1240,7 @@ pub(crate) fn apply_field_initializers_recursive(
                     &value,
                     &value_bits,
                     false,
-                    run.as_ref(),
+                    arm.as_ref(),
                 )
             });
             let key_idx = ctx.strings.intern(&prop);

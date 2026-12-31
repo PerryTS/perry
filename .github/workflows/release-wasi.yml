@@ -28,6 +28,7 @@ jobs:
       enabled: ${{ steps.profile.outputs.enabled }}
       wasip1: ${{ steps.profile.outputs.wasip1 }}
     env:
+      PERRY_BUILD_COMMIT: ${{ inputs.checkout-sha }}
       CARGO_BUILD_JOBS: "2"
       CARGO_INCREMENTAL: "0"
       # The values of release-packages.yml.

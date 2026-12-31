@@ -50,7 +50,7 @@ use perry_hir::Expr;
 
 use crate::expr::{
     FnCtx, emit_root_nanbox_store_on_block, lower_js_args_array, nanbox_pointer_inline,
-    nanbox_string_result, unbox_to_i64,
+    nanbox_string_result, unbox_cell_or_zero, unbox_to_i64,
 };
 use crate::nanbox::{TAG_UNDEFINED, double_literal};
 use crate::rooting;
@@ -119,7 +119,7 @@ fn emit_fill_with_writeback(
 ) -> Result<String> {
     emit_mutator_with_writeback(ctx, object, recv_box, |ctx| {
         let blk = ctx.block();
-        let recv_handle = unbox_to_i64(blk, recv_box);
+        let recv_handle = unbox_cell_or_zero(blk, recv_box);
         let mut call_args = vec![(I64, recv_handle.as_str())];
         call_args.extend_from_slice(rest);
         let result = blk.call(I64, callee, &call_args);
@@ -378,7 +378,7 @@ fn lower_array_arms(
             "join" => {
                 let sep_box = arg_or_undefined(arg_vals, 0);
                 let blk = ctx.block();
-                let recv_handle = unbox_to_i64(blk, recv_box);
+                let recv_handle = unbox_cell_or_zero(blk, recv_box);
                 let result_handle = blk.call(
                     I64,
                     "js_array_join_value",
@@ -406,7 +406,7 @@ fn lower_array_arms(
                 // is accepted but not yet applied.)
                 let cb_box = arg_or_undefined(arg_vals, 0);
                 let blk = ctx.block();
-                let recv_handle = unbox_to_i64(blk, recv_box);
+                let recv_handle = unbox_cell_or_zero(blk, recv_box);
                 // #4091: throw TypeError for a non-callable callback before iterating.
                 let cb_handle = blk.call(I64, "js_validate_array_callback", &[(DOUBLE, &cb_box)]);
                 let runtime_fn = if property == "some" {
@@ -450,7 +450,7 @@ fn lower_array_arms(
                 //
                 // The buffer stores are pure, so the group's re-read above them
                 // is the last thing that has to happen below a collection point.
-                let recv_handle = unbox_to_i64(ctx.block(), recv_box);
+                let recv_handle = unbox_cell_or_zero(ctx.block(), recv_box);
                 // No args: a null buffer + 0 count (concat() returns a copy).
                 // #10463: otherwise an entry-block buffer — allocated in the
                 // current block it grew the stack on every loop iteration.
@@ -475,11 +475,11 @@ fn lower_array_arms(
                 // re-read, one per path.
                 let result = if args.is_empty() {
                     let blk = ctx.block();
-                    let recv_handle = unbox_to_i64(blk, recv_box);
+                    let recv_handle = unbox_cell_or_zero(blk, recv_box);
                     blk.call(I64, "js_array_sort_default", &[(I64, &recv_handle)])
                 } else {
                     let blk = ctx.block();
-                    let recv_handle = unbox_to_i64(blk, recv_box);
+                    let recv_handle = unbox_cell_or_zero(blk, recv_box);
                     // #2796: validate comparator (function | undefined) before sorting.
                     let cb_handle = blk.call(
                         I64,
@@ -496,7 +496,7 @@ fn lower_array_arms(
             }
             "reverse" => {
                 let blk = ctx.block();
-                let recv_handle = unbox_to_i64(blk, recv_box);
+                let recv_handle = unbox_cell_or_zero(blk, recv_box);
                 let result = blk.call(I64, "js_array_reverse", &[(I64, &recv_handle)]);
                 Ok(nanbox_pointer_inline(blk, &result))
             }
@@ -546,7 +546,7 @@ fn lower_array_arms(
                 // 0-arg → runtime TypeError (pad undefined), not compile-fail.
                 let cb_box = arg_or_undefined(arg_vals, 0);
                 let blk = ctx.block();
-                let recv_handle = unbox_to_i64(blk, recv_box);
+                let recv_handle = unbox_cell_or_zero(blk, recv_box);
                 // #4091: throw TypeError for a non-callable callback before iterating.
                 let cb_handle = blk.call(I64, "js_validate_array_callback", &[(DOUBLE, &cb_box)]);
                 Ok(blk.call(
@@ -573,7 +573,7 @@ fn lower_array_arms(
                 // 0-arg → runtime TypeError (pad undefined), not compile-fail.
                 let cb_box = arg_or_undefined(arg_vals, 0);
                 let blk = ctx.block();
-                let recv_handle = unbox_to_i64(blk, recv_box);
+                let recv_handle = unbox_cell_or_zero(blk, recv_box);
                 // #4091: throw TypeError for a non-callable callback before iterating.
                 let cb_handle = blk.call(I64, "js_validate_array_callback", &[(DOUBLE, &cb_box)]);
                 let i32_v = blk.call(
@@ -598,7 +598,7 @@ fn lower_array_arms(
                 // 0-arg → runtime TypeError (pad undefined), not compile-fail.
                 let cb_box = arg_or_undefined(arg_vals, 0);
                 let blk = ctx.block();
-                let recv_handle = unbox_to_i64(blk, recv_box);
+                let recv_handle = unbox_cell_or_zero(blk, recv_box);
                 // #4091: throw TypeError for a non-callable callback before iterating.
                 let cb_handle = blk.call(I64, "js_validate_array_callback", &[(DOUBLE, &cb_box)]);
                 Ok(blk.call(
@@ -622,7 +622,7 @@ fn lower_array_arms(
                 // 0-arg → runtime TypeError (pad undefined), not compile-fail.
                 let cb_box = arg_or_undefined(arg_vals, 0);
                 let blk = ctx.block();
-                let recv_handle = unbox_to_i64(blk, recv_box);
+                let recv_handle = unbox_cell_or_zero(blk, recv_box);
                 // #4091: throw TypeError for a non-callable callback before iterating.
                 let cb_handle = blk.call(I64, "js_validate_array_callback", &[(DOUBLE, &cb_box)]);
                 let i32_v = blk.call(
@@ -642,7 +642,7 @@ fn lower_array_arms(
                     (0i32, "0.0".to_string())
                 };
                 let blk = ctx.block();
-                let recv_handle = unbox_to_i64(blk, recv_box);
+                let recv_handle = unbox_cell_or_zero(blk, recv_box);
                 // #4091: throw TypeError for a non-callable callback before iterating.
                 let cb_handle = blk.call(I64, "js_validate_array_callback", &[(DOUBLE, &cb_box)]);
                 let has_init_str = format!("{}", has_initial);
@@ -678,7 +678,7 @@ fn lower_array_arms(
                 // 0-arg → runtime TypeError (pad undefined), not compile-fail.
                 let cb_box = arg_or_undefined(arg_vals, 0);
                 let blk = ctx.block();
-                let recv_handle = unbox_to_i64(blk, recv_box);
+                let recv_handle = unbox_cell_or_zero(blk, recv_box);
                 // #4091: throw TypeError for a non-callable callback before iterating.
                 // `map` uses a receiver-aware validator (TypedArray.map renders its
                 // non-callable message differently than Array.prototype.map).
@@ -712,7 +712,7 @@ fn lower_array_arms(
                 // 0-arg → runtime TypeError (pad undefined), not compile-fail.
                 let cb_box = arg_or_undefined(arg_vals, 0);
                 let blk = ctx.block();
-                let recv_handle = unbox_to_i64(blk, recv_box);
+                let recv_handle = unbox_cell_or_zero(blk, recv_box);
                 // #4091: throw TypeError for a non-callable callback before iterating.
                 let cb_handle = blk.call(I64, "js_validate_array_callback", &[(DOUBLE, &cb_box)]);
                 let result = blk.call(
@@ -740,7 +740,7 @@ fn lower_array_arms(
                 // 0-arg → runtime TypeError (pad undefined), not compile-fail.
                 let cb_box = arg_or_undefined(arg_vals, 0);
                 let blk = ctx.block();
-                let recv_handle = unbox_to_i64(blk, recv_box);
+                let recv_handle = unbox_cell_or_zero(blk, recv_box);
                 // #4091: throw TypeError for a non-callable callback before iterating.
                 let cb_handle = blk.call(I64, "js_validate_array_callback", &[(DOUBLE, &cb_box)]);
                 blk.call_void(
@@ -761,7 +761,7 @@ fn lower_array_arms(
                     (val_box.clone(), "0")
                 };
                 let blk = ctx.block();
-                let recv_handle = unbox_to_i64(blk, recv_box);
+                let recv_handle = unbox_cell_or_zero(blk, recv_box);
                 // Use `js_array_includes_jsvalue` for deep equality so
                 // string values stored in arrays (from e.g. `Object.keys()`
                 // or `Object.getOwnPropertyNames()`) match by content, not
@@ -799,7 +799,7 @@ fn lower_array_arms(
                     (val_box.clone(), "0")
                 };
                 let blk = ctx.block();
-                let recv_handle = unbox_to_i64(blk, recv_box);
+                let recv_handle = unbox_cell_or_zero(blk, recv_box);
                 // Issue #214: route through `_jsvalue` so string elements
                 // match by content (handles SSO + heap-string mixed arrays
                 // — `arr.indexOf("hello")` on a `JSON.parse(...)`-derived
@@ -830,7 +830,7 @@ fn lower_array_arms(
                     (val_box.clone(), "0")
                 };
                 let blk = ctx.block();
-                let recv_handle = unbox_to_i64(blk, recv_box);
+                let recv_handle = unbox_cell_or_zero(blk, recv_box);
                 let i64_v = blk.call(
                     I64,
                     "js_array_last_index_of_jsvalue",
@@ -848,7 +848,7 @@ fn lower_array_arms(
                 // compile error.
                 let idx_box = arg_or_undefined(arg_vals, 0);
                 let blk = ctx.block();
-                let recv_handle = unbox_to_i64(blk, recv_box);
+                let recv_handle = unbox_cell_or_zero(blk, recv_box);
                 Ok(blk.call(
                     DOUBLE,
                     "js_array_at",
@@ -867,7 +867,7 @@ fn lower_array_arms(
                     double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
                 };
                 let blk = ctx.block();
-                let recv_handle = unbox_to_i64(blk, recv_box);
+                let recv_handle = unbox_cell_or_zero(blk, recv_box);
                 let result = blk.call(
                     I64,
                     "js_array_slice_values",
@@ -883,7 +883,7 @@ fn lower_array_arms(
                 // No-arg method; extras are evaluated for side effects then
                 // ignored — see the `pop` arm for why they are still operands.
                 let blk = ctx.block();
-                let recv_handle = unbox_to_i64(blk, recv_box);
+                let recv_handle = unbox_cell_or_zero(blk, recv_box);
                 Ok(blk.call(DOUBLE, "js_array_shift_f64", &[(I64, &recv_handle)]))
             }
             "fill" => {
@@ -1071,7 +1071,7 @@ fn lower_array_arms(
             // silently returned the receiver unchanged.
             "with" if args.len() >= 2 => {
                 let blk = ctx.block();
-                let recv_handle = unbox_to_i64(blk, recv_box);
+                let recv_handle = unbox_cell_or_zero(blk, recv_box);
                 let result = blk.call(
                     I64,
                     "js_array_with",
@@ -1196,7 +1196,7 @@ pub(crate) fn emit_array_method_on_values(
     arg_vals: &[String],
 ) -> String {
     let blk = ctx.block();
-    let recv_handle = unbox_to_i64(blk, recv_box);
+    let recv_handle = unbox_cell_or_zero(blk, recv_box);
     let result = match property {
         // ECMA-262 §23.1.3.10 `arr.flat(depth?)`. Default depth = 1. The
         // depth-aware path routes to `js_array_flat_depth` (handles 0 = shallow

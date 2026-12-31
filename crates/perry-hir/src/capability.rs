@@ -174,7 +174,7 @@ fn permissions_of(module: &str, member: &str) -> &'static [&'static str] {
         },
         "fs" | "fs/promises" => fs_permissions(member),
         "child_process" | "cluster" | "node-pty" | "bun-pty" | "@lydell/node-pty" => EXEC,
-        "crypto" | "bcrypt" | "argon2" => &["crypto"],
+        "crypto" => &["crypto"],
         "http" | "https" | "http2" => match member {
             "createServer" | "createSecureServer" | "Server" | "performServerHandshake" => LISTEN,
             "get"
@@ -234,7 +234,7 @@ fn permissions_of(module: &str, member: &str) -> &'static [&'static str] {
             _ if is_constant => NONE,
             _ => CONNECT,
         },
-        "sqlite" | "better-sqlite3" | "bun:sqlite" | "sharp" => FS,
+        "sqlite" | "bun:sqlite" => FS,
         "process" => match member {
             "env" => &["proc:env"],
             "argv" | "argv0" | "execArgv" => &["proc:argv"],
@@ -360,7 +360,6 @@ fn permissions_of(module: &str, member: &str) -> &'static [&'static str] {
         | "perry/i18n"
         | "perry/thread"
         | "perry/yoga" => NONE,
-        _ if module.starts_with("@parcel/watcher") => FS_READ,
         _ => ALL,
     }
 }
