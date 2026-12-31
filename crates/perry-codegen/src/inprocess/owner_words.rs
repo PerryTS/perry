@@ -45,7 +45,11 @@
 //! stays and costs that reload.
 //!
 //! Where roots of different paths meet in a phi, a phi of the roots is built
-//! beside it, one for every type they have.
+//! beside it, one for every type they have. The word that comes back round a
+//! loop may be made of an older and a newer result of one instruction; the phi
+//! then has the newer one. An address is made of one object and of numbers, so
+//! this loses an owner only if that instruction gave the object first and a
+//! number later.
 //!
 //! On the linear-memory stack (wasm) the marks are `llvm.fake.use` and run in
 //! front of `stack_stores`, which stores every reference that is used behind a
@@ -74,8 +78,6 @@ const BIAS: i64 = perry_abi::RECEIVER_HANDLE_FLOOR as i64;
 const TAGS: [u64; 3] = [0x7FFD, 0x7FFF, 0x7FFA];
 /// The text of a mark in machine code; `owner_marks.cpp` looks for it.
 const MARK: &std::ffi::CStr = c"${:comment} perry.owner";
-/// More roots of one word are not followed one by one.
-const MOST_ROOTS: usize = 8;
 
 /// Negative control: the module stays as it is.
 fn sabotaged() -> bool {
@@ -85,8 +87,17 @@ fn sabotaged() -> bool {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 enum Root {
     Value(u32),
-    /// Root `.1` of what meets in the phi `.0`.
+    /// What the phi `.0` has of the root `Value(.1)`. A word that goes round a
+    /// loop has one of these for every value of the function it is made of,
+    /// however often it goes round.
     Join(u32, u32),
+}
+
+impl Root {
+    fn base(self) -> u32 {
+        let (Root::Value(base) | Root::Join(_, base)) = self;
+        base
+    }
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -130,7 +141,7 @@ impl Form {
             Form::Plus {
                 offset,
                 address: true,
-            } => in_cell(offset),
+            } => in_cell(offset) || is_tag(offset as u64),
             Form::Plus { offset, .. } => {
                 offset == 0
                     || TAGS.iter().any(|tag| {
@@ -542,6 +553,24 @@ impl Function {
             if kind != LLVMAnd && origin(inst) == Origin::Never {
                 return Word::Number;
             }
+            let narrow = LLVMGetTypeKind(LLVMTypeOf(inst)) == LLVMTypeKind::LLVMVectorTypeKind
+                && matches!(
+                    kind,
+                    LLVMAdd
+                        | LLVMSub
+                        | LLVMMul
+                        | LLVMAnd
+                        | LLVMOr
+                        | LLVMXor
+                        | LLVMShl
+                        | LLVMLShr
+                        | LLVMAShr
+                )
+                && LLVMABISizeOfType(self.layout, LLVMGetElementType(LLVMTypeOf(inst))) * 8
+                    < u64::from(self.pointer);
+            if narrow {
+                return Word::Number;
+            }
             match kind {
                 LLVMPHI => self.phi(inst, n),
                 LLVMBitCast | LLVMFreeze | LLVMIntToPtr | LLVMPtrToInt | LLVMTrunc | LLVMZExt
@@ -684,7 +713,6 @@ impl Function {
         unsafe {
             let mut first: Option<Word> = None;
             let (mut named, mut same, mut equal, mut any) = (true, true, true, false);
-            let mut most = 1;
             for i in 0..LLVMCountIncoming(inst) {
                 let value = LLVMGetIncomingValue(inst, i);
                 if value == inst || LLVMIsUndef(value) != 0 || LLVMIsPoison(value) != 0 {
@@ -701,7 +729,6 @@ impl Function {
                     Word::Derived { .. } => any = true,
                 }
                 named &= !word.doubtful();
-                most = most.max(word.roots().len());
                 match &first {
                     None => first = Some(word),
                     Some(one) => {
@@ -720,10 +747,19 @@ impl Function {
             }
             if !same || join {
                 self.joins.insert(n);
+                // Those it had stay, so that the rounds end.
+                let mut bases = std::collections::BTreeSet::new();
+                let old = &self.words[n as usize];
+                bases.extend(old.roots().iter().filter_map(|&root| match root {
+                    Root::Join(phi, base) if phi == n => Some(base),
+                    _ => None,
+                }));
+                for i in 0..LLVMCountIncoming(inst) {
+                    let word = self.word(LLVMGetIncomingValue(inst, i));
+                    bases.extend(word.roots().iter().map(|root| root.base()));
+                }
                 return Word::Derived {
-                    roots: (0..most.min(MOST_ROOTS) as u32)
-                        .map(|i| Root::Join(n, i))
-                        .collect(),
+                    roots: bases.into_iter().map(|base| Root::Join(n, base)).collect(),
                     form: Form::Any,
                 };
             }
@@ -986,20 +1022,28 @@ impl Function {
         kept
     }
 
-    /// The owners that meet in `root`, with the block each comes from.
+    /// What `root` is on each way into its phi, with the block of that way.
     unsafe fn incoming(&self, root: Root) -> Vec<(LLVMBasicBlockRef, Option<Root>)> {
-        let Root::Join(phi, at) = root else {
+        let Root::Join(join, base) = root else {
             return Vec::new();
         };
         unsafe {
-            let phi = self.values[phi as usize];
+            let phi = self.values[join as usize];
             (0..LLVMCountIncoming(phi))
                 .map(|i| {
                     let word = self.word(LLVMGetIncomingValue(phi, i));
-                    (
-                        LLVMGetIncomingBlock(phi, i),
-                        word.roots().get(at as usize).copied(),
-                    )
+                    let of = |&&root: &&Root| root.base() == base;
+                    // The value itself is newer than what a phi has of it.
+                    let newest = word
+                        .roots()
+                        .iter()
+                        .filter(of)
+                        .min_by_key(|&&root| match root {
+                            Root::Value(_) => 0,
+                            Root::Join(phi, _) if phi != join => 1,
+                            Root::Join(..) => 2,
+                        });
+                    (LLVMGetIncomingBlock(phi, i), newest.copied())
                 })
                 .collect()
         }
@@ -1082,6 +1126,8 @@ impl Function {
             let mut owners = Owners {
                 function: self,
                 builder,
+                single: Owners::find_single(self),
+                groups: HashMap::new(),
                 types: HashMap::new(),
                 phis: HashMap::new(),
             };
@@ -1089,8 +1135,12 @@ impl Function {
             let mark = LLVMGetIntrinsicDeclaration(module, id, std::ptr::null_mut(), 0);
             let ty = LLVMIntrinsicGetType(context, id, std::ptr::null_mut(), 0);
             let mut made = 0;
+            let mut done = HashSet::new();
             for (spot, root) in wanted {
                 for owner in owners.of(root) {
+                    if !done.insert((spot, owner)) {
+                        continue;
+                    }
                     let mut value = owner;
                     match spot {
                         Spot::Before(b, i) => {
@@ -1152,20 +1202,122 @@ unsafe fn predecessors(block: LLVMBasicBlockRef) -> Vec<LLVMBasicBlockRef> {
 struct Owners<'a> {
     function: &'a Function,
     builder: LLVMBuilderRef,
+    /// The phis whose owners one phi can hold: every way in brings one.
+    single: HashSet<u32>,
+    /// By phi: its bases, in groups that one phi of owners can hold.
+    groups: HashMap<u32, Vec<Vec<u32>>>,
     types: HashMap<Root, Vec<LLVMTypeRef>>,
     phis: HashMap<(Root, LLVMTypeRef), LLVMValueRef>,
 }
 
 impl Owners<'_> {
-    /// The types of the roots that reach `root` through phis.
-    unsafe fn types_of(&mut self, root: Root) -> Vec<LLVMTypeRef> {
-        if let Some(types) = self.types.get(&root) {
+    /// Finds `single`: all of them at first, and none goes but by a way that
+    /// brings two owners.
+    unsafe fn find_single(function: &Function) -> HashSet<u32> {
+        let mut single = function.joins.clone();
+        loop {
+            let split: Vec<u32> = single
+                .iter()
+                .copied()
+                .filter(|&join| unsafe {
+                    let phi = function.values[join as usize];
+                    (0..LLVMCountIncoming(phi)).any(|i| {
+                        let word = function.word(LLVMGetIncomingValue(phi, i));
+                        let mut from = word.roots().iter().map(|&root| match root {
+                            Root::Join(phi, _) if single.contains(&phi) => Root::Join(phi, 0),
+                            other => other,
+                        });
+                        let first = from.next();
+                        from.any(|other| Some(other) != first)
+                    })
+                })
+                .collect();
+            if split.is_empty() {
+                return single;
+            }
+            split.iter().for_each(|join| {
+                single.remove(join);
+            });
+        }
+    }
+
+    /// The root that stands for the whole group of `root`. Two bases share a
+    /// phi when no way into it brings both.
+    unsafe fn leader(&mut self, root: Root) -> Root {
+        let Root::Join(join, base) = root else {
+            return root;
+        };
+        let (function, single) = (self.function, &self.single);
+        let groups = self.groups.entry(join).or_insert_with(|| {
+            if single.contains(&join) {
+                let roots = function.words[join as usize].roots();
+                return vec![roots.iter().map(|root| root.base()).collect()];
+            }
+            let mut groups: Vec<(Vec<u32>, Vec<Option<Root>>)> = Vec::new();
+            for root in function.words[join as usize].roots() {
+                let ways: Vec<_> = unsafe { function.incoming(*root) }
+                    .into_iter()
+                    .map(|(_, root)| match root {
+                        Some(Root::Join(phi, _)) if phi == join || single.contains(&phi) => {
+                            Some(Root::Join(phi, u32::MAX))
+                        }
+                        other => other,
+                    })
+                    .collect();
+                let fits = groups.iter_mut().find(|(_, taken)| {
+                    let mut both = taken.iter().zip(&ways);
+                    both.all(|(a, b)| a.is_none() || b.is_none() || a == b)
+                });
+                match fits {
+                    Some((bases, taken)) => {
+                        bases.push(root.base());
+                        for (a, b) in taken.iter_mut().zip(ways) {
+                            *a = a.or(b);
+                        }
+                    }
+                    None => groups.push((vec![root.base()], ways)),
+                }
+            }
+            groups.into_iter().map(|(bases, _)| bases).collect()
+        });
+        let group = groups.iter().find(|bases| bases.contains(&base));
+        Root::Join(join, group.map_or(base, |bases| bases[0]))
+    }
+
+    /// What the group of `leader` is on each way into its phi.
+    unsafe fn incoming(&mut self, leader: Root) -> Vec<(LLVMBasicBlockRef, Option<Root>)> {
+        let Root::Join(join, base) = leader else {
+            return Vec::new();
+        };
+        let group = self.groups[&join].iter().find(|bases| bases[0] == base);
+        let mut ways: Vec<(LLVMBasicBlockRef, Option<Root>)> = Vec::new();
+        for &base in group.expect("a leader") {
+            let more = unsafe { self.function.incoming(Root::Join(join, base)) };
+            if ways.is_empty() {
+                ways = more;
+            } else {
+                for (way, (_, root)) in ways.iter_mut().zip(more) {
+                    way.1 = way.1.or(root);
+                }
+            }
+        }
+        for way in &mut ways {
+            if let Some(root) = way.1 {
+                way.1 = Some(unsafe { self.leader(root) });
+            }
+        }
+        ways
+    }
+
+    /// The types of the roots that reach the group of `leader` through phis.
+    unsafe fn types_of(&mut self, leader: Root) -> Vec<LLVMTypeRef> {
+        if let Some(types) = self.types.get(&leader) {
             return types.clone();
         }
         unsafe {
             let mut types = Vec::new();
-            let mut seen = HashSet::from([root]);
-            let mut work = vec![root];
+            let mut seen = HashSet::from([leader]);
+            let mut work = vec![leader];
             while let Some(root) = work.pop() {
                 match root {
                     Root::Value(n) => {
@@ -1175,7 +1327,7 @@ impl Owners<'_> {
                         }
                     }
                     Root::Join(..) => {
-                        for (_, root) in self.function.incoming(root) {
+                        for (_, root) in self.incoming(root) {
                             if let Some(root) = root.filter(|&r| seen.insert(r)) {
                                 work.push(root);
                             }
@@ -1183,38 +1335,41 @@ impl Owners<'_> {
                     }
                 }
             }
-            self.types.insert(root, types.clone());
+            self.types.insert(leader, types.clone());
             types
         }
     }
 
     unsafe fn of(&mut self, root: Root) -> Vec<LLVMValueRef> {
         unsafe {
-            self.types_of(root)
+            let leader = self.leader(root);
+            self.types_of(leader)
                 .into_iter()
-                .map(|ty| self.typed(root, ty))
+                .map(|ty| self.typed(leader, ty))
                 .collect()
         }
     }
 
-    unsafe fn typed(&mut self, root: Root, ty: LLVMTypeRef) -> LLVMValueRef {
+    unsafe fn typed(&mut self, leader: Root, ty: LLVMTypeRef) -> LLVMValueRef {
         unsafe {
-            let Root::Join(n, _) = root else {
-                let Root::Value(n) = root else { unreachable!() };
-                let value = self.function.values[n as usize];
-                return if LLVMTypeOf(value) == ty {
-                    value
-                } else {
-                    LLVMConstNull(ty)
-                };
+            let n = match leader {
+                Root::Join(n, _) => n,
+                Root::Value(n) => {
+                    let value = self.function.values[n as usize];
+                    return if LLVMTypeOf(value) == ty {
+                        value
+                    } else {
+                        LLVMConstNull(ty)
+                    };
+                }
             };
-            if let Some(&phi) = self.phis.get(&(root, ty)) {
+            if let Some(&phi) = self.phis.get(&(leader, ty)) {
                 return phi;
             }
             LLVMPositionBuilderBefore(self.builder, self.function.values[n as usize]);
             let phi = LLVMBuildPhi(self.builder, ty, c"owner".as_ptr());
-            self.phis.insert((root, ty), phi);
-            for (from, incoming) in self.function.incoming(root) {
+            self.phis.insert((leader, ty), phi);
+            for (from, incoming) in self.incoming(leader) {
                 let mut value = match incoming {
                     Some(incoming) if self.types_of(incoming).contains(&ty) => {
                         self.typed(incoming, ty)

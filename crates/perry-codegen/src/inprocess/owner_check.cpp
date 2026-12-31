@@ -25,6 +25,8 @@
 // a doubtful word written to memory (`stored`) or returned (`returned`), and
 // one line of sums (`sum`) for every function.
 
+#include <set>
+
 #include "llvm/ADT/BitVector.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/MapVector.h"
@@ -32,6 +34,7 @@
 #include "llvm/ADT/SmallSet.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/Analysis/ValueTracking.h"
+#include "llvm/CodeGen/MachineConstantPool.h"
 #include "llvm/CodeGen/MachineDominators.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineInstr.h"
@@ -39,6 +42,7 @@
 #include "llvm/CodeGen/TargetInstrInfo.h"
 #include "llvm/CodeGen/TargetRegisterInfo.h"
 #include "llvm/CodeGen/TargetSubtargetInfo.h"
+#include "llvm/IR/Constants.h"
 #include "llvm/IR/InstrTypes.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Support/FileSystem.h"
@@ -60,7 +64,7 @@ constexpr int64_t IN_LOW = -8, IN_HIGH = 8;
 constexpr int64_t BIAS = 0x200000;
 constexpr uint64_t TAGS[] = {0x7FFD, 0x7FFF, 0x7FFA};
 
-// A root: a register, or (`join`) word `at` of the owners that meet in a phi.
+// A root: a register, or (`join`) what the phi `reg` has of the register `at`.
 struct Root {
   unsigned reg = 0;
   unsigned at = 0;
@@ -89,8 +93,9 @@ struct Word {
     if (kind != Derived || !exact)
       return false;
     auto good = [](int64_t o) { return (o >= IN_LOW && o <= IN_HIGH) || o == -BIAS; };
+    // A tag put on by an addition makes the box of it.
     if (masked || raw)
-      return good(offset);
+      return good(offset) || any_of(TAGS, [&](uint64_t tag) { return uint64_t(offset) == tag << 48; });
     if (offset == 0)
       return true;
     for (uint64_t tag : TAGS) {
@@ -282,7 +287,7 @@ public:
   }
   static bool floats(StringRef n) {
     static const char *const X86[] = {"ADDSD", "SUBSD", "MULSD", "DIVSD", "MINSD", "MAXSD",
-                                      "MINCSD", "MAXCSD", "SQRTSD", "ROUNDSD", "RNDSCALESD", "CVT",
+                                      "MINCSD", "MAXCSD", "SQRTSD", "ROUNDSD", "RNDSCALESD", "CVT", "PADDB", "PADDW", "PADDD", "PSUBB", "PSUBW", "PSUBD",
                                       "FMADD", "FNMADD", "FMSUB", "FNMSUB", "ADDPD", "SUBPD",
                                       "MULPD", "DIVPD", "MINPD", "MAXPD", "MINCPD", "MAXCPD",
                                       "SQRTPD", "ROUNDPD", "HADDPD", "ADDPS", "SUBPS", "MULPS",
@@ -302,7 +307,7 @@ public:
     return false;
   }
   static bool counts(StringRef n) {
-    static const char *const NAMES[] = {"IMUL", "MUL", "SMULL", "UMULL", "SMADDL", "UMADDL", "DIV",
+    static const char *const NAMES[] = {"ADC", "SBB", "IMUL", "MUL", "SMULL", "UMULL", "SMADDL", "UMADDL", "DIV",
                                         "IDIV", "SDIV", "UDIV", "POPCNT", "LZCNT", "TZCNT", "CLZ",
                                         "RBIT", "SETB", "MOVSX", "MOVZX", "MOVMSK", "PEXT", "CSINC",
                                         "BSR", "BSF", "SBFM", "PMOVMSK"};
@@ -352,6 +357,43 @@ public:
     return std::nullopt;
   }
 
+  // The constant in every 64-bit lane of an operand of `mi` that comes from
+  // the constant pool, at once or through a register.
+  std::optional<uint64_t> poolLanes(const MachineInstr &mi, bool through = true) const {
+    for (const MachineOperand &op : mi.uses()) {
+      if (op.isCPI()) {
+        const auto &entry = mi.getMF()->getConstantPool()->getConstants()[op.getIndex()];
+        if (entry.isMachineConstantPoolEntry())
+          return std::nullopt;
+        const Constant *c = entry.Val.ConstVal;
+        if (c->getType()->isVectorTy())
+          c = c->getSplatValue(true);
+        if (const auto *n = dyn_cast_or_null<ConstantInt>(c); n && n->getBitWidth() == 64)
+          return n->getZExtValue();
+        if (const auto *n = dyn_cast_or_null<ConstantFP>(c); n && n->getType()->isDoubleTy())
+          return n->getValueAPF().bitcastToAPInt().getZExtValue();
+      } else if (through && op.isReg() && op.getReg().isVirtual()) {
+        const MachineInstr *def = MRI->getVRegDef(op.getReg());
+        if (def && def->mayLoad())
+          if (auto c = poolLanes(*def, false))
+            return c;
+      }
+    }
+    return std::nullopt;
+  }
+  // `mi` is `x & ~(x >> 63)`: `x`, or 0 when it is negative.
+  const MachineOperand *orZero(const MachineInstr &mi) const {
+    const MachineInstr *sign = mi.getOperand(1).isReg() && mi.getOperand(1).getReg().isVirtual()
+                                   ? MRI->getVRegDef(mi.getOperand(1).getReg())
+                                   : nullptr;
+    const MachineOperand &x = mi.getOperand(2);
+    if (sign && StringRef(TII->getName(sign->getOpcode())).starts_with("SAR64ri") &&
+        sign->getOperand(2).getImm() == 63 && x.isReg() &&
+        sign->getOperand(1).getReg() == x.getReg())
+      return &x;
+    return nullptr;
+  }
+
   Word compute(const MachineInstr &mi, unsigned defAt) {
     const MachineOperand &out = mi.getOperand(defAt);
     Register reg = out.getReg();
@@ -390,6 +432,17 @@ public:
     }
     auto at = [&](unsigned i) -> const MachineOperand & { return mi.getOperand(i); };
     const unsigned n = mi.getNumExplicitOperands();
+
+    // Bits of a double, or tags put on the addresses of a vector.
+    if (StringRef x = name; !arm && (x.consume_front("V"), true) &&
+                            (x.starts_with("PAND") || x.starts_with("ANDP") || x.starts_with("POR") ||
+                             x.starts_with("ORP") || x.starts_with("PXOR") || x.starts_with("XORP")))
+      if (auto c = poolLanes(mi)) {
+        if (*c == uint64_t(1) << 63 || *c == ~(uint64_t(1) << 63))
+          return number();
+        if (isTag(*c) && x.contains("OR"))
+          return root(reg);
+      }
 
     // A word as memory holds it. The address may be written back.
     if (mi.mayLoad() && !mi.mayStore()) {
@@ -437,6 +490,9 @@ public:
       if (name.starts_with("BZHI64rm"))
         if (auto c = constant(mi.getOperand(mi.getNumExplicitOperands() - 1)))
           return masks(root(reg), *c >= 64 ? ~uint64_t(0) : (uint64_t(1) << *c) - 1);
+      if (name.starts_with("OR64rm"))
+        if (auto c = constant(at(1)))
+          return tagged(root(reg), *c, reg);
       if (name.starts_with("ANDN64rm"))
         if (auto c = constant(at(1)))
           return masks(root(reg), ~uint64_t(*c));
@@ -489,6 +545,14 @@ public:
       return plus(read(at(1)), 1);
     if (name.starts_with("DEC64r"))
       return plus(read(at(1)), -1);
+    if (name.starts_with("ANDN64rr"))
+      if (const MachineOperand *x = orZero(mi))
+        return read(*x);
+    // Two unknown words put together are the text of a short string. An
+    // address that is added by `or` has the flag.
+    if (name.starts_with("OR64rr") && !mi.getFlag(MachineInstr::Disjoint) && !constant(at(1)) &&
+        !constant(at(2)))
+      return number();
     if (name.starts_with("ANDN64rr"))
       if (auto c = constant(at(1)))
         return masks(read(at(2)), ~uint64_t(*c));
@@ -610,6 +674,16 @@ public:
   }
 
   DenseSet<const MachineInstr *> joins;
+  // What `d`, on a way into the phi `join`, has of the register `base`.
+  static std::optional<Root> newest(const Word &d, unsigned base, unsigned join) {
+    std::optional<Root> found;
+    auto rank = [&](const Root &r) { return !r.join ? 0 : r.reg != join ? 1 : 2; };
+    if (d.kind == Word::Derived)
+      for (const Root &r : d.roots)
+        if ((r.join ? r.at : r.reg) == base && (!found || rank(r) < rank(*found)))
+          found = r;
+    return found;
+  }
   Word phi(const MachineInstr &mi) {
     const unsigned self = mi.getOperand(0).getReg().virtRegIndex();
     bool names = true, same = true, exactSame = true, numbers = true, any = false;
@@ -650,11 +724,16 @@ public:
       joins.insert(&mi);
       Word w;
       w.kind = Word::Derived;
-      unsigned most = 1;
+      // Those it had stay, so that the rounds end.
+      std::set<unsigned> bases;
+      for (const Root &r : words[self].roots)
+        if (r.join && r.reg == self)
+          bases.insert(r.at);
       for (unsigned i = 1; i < mi.getNumOperands(); i += 2)
-        most = std::max<unsigned>(most, words[mi.getOperand(i).getReg().virtRegIndex()].roots.size());
-      for (unsigned i = 0; i < std::min(most, 8u); ++i)
-        w.roots.push_back({self, i, true});
+        for (const Root &r : words[mi.getOperand(i).getReg().virtRegIndex()].roots)
+          bases.insert(r.join ? r.at : r.reg);
+      for (unsigned base : bases)
+        w.roots.push_back({self, base, true});
       return w;
     }
     if (exactSame)
@@ -693,17 +772,18 @@ public:
     };
     for (unsigned i = 1; i < theirs->getNumOperands(); i += 2) {
       const Word &d = words[theirs->getOperand(i).getReg().virtRegIndex()];
-      if (d.kind != Word::Derived || r.at >= d.roots.size())
+      const auto q = newest(d, r.at, r.reg);
+      if (!q)
         continue;
       const MachineBasicBlock *from = theirs->getOperand(i + 1).getMBB();
-      const bool round = d.roots[r.at] == r;
+      const bool round = *q == r;
       bool all = true, any = false;
       for (const MachineInstr *phi : phis) {
         Register reg = incoming(phi, from);
         all &= reg == phi->getOperand(0).getReg();
         SmallVector<std::pair<unsigned, Root>, 4> assumed;
         any |= reg.isVirtual() && words[reg.virtRegIndex()].names() &&
-               holds(words[reg.virtRegIndex()], d.roots[r.at], assumed);
+               holds(words[reg.virtRegIndex()], *q, assumed);
       }
       if (!any && !(round && all))
         return false;
@@ -719,9 +799,10 @@ public:
     const MachineInstr *phi = MRI->getVRegDef(Register::index2VirtReg(r.reg));
     for (unsigned i = 1; i < phi->getNumOperands(); i += 2) {
       const Word &d = words[phi->getOperand(i).getReg().virtRegIndex()];
-      if (d.kind != Word::Derived || r.at >= d.roots.size() || d.roots[r.at] == r)
+      const auto found = newest(d, r.at, r.reg);
+      if (!found || *found == r)
         continue;
-      const Root &q = d.roots[r.at];
+      const Root q = *found;
       const MachineInstr *def = MRI->getVRegDef(Register::index2VirtReg(q.reg));
       if (!def || !tree.properlyDominates(def->getParent(), phi->getParent()))
         return false;
@@ -751,14 +832,15 @@ public:
     assumed.push_back({p, r});
     for (unsigned i = 1; i < theirs->getNumOperands(); i += 2) {
       const Word &d = words[theirs->getOperand(i).getReg().virtRegIndex()];
-      if (d.kind != Word::Derived || r.at >= d.roots.size())
+      const auto q = newest(d, r.at, r.reg);
+      if (!q)
         continue;
       const MachineBasicBlock *from = theirs->getOperand(i + 1).getMBB();
       const Word *w = nullptr;
       for (unsigned j = 1; j < mine->getNumOperands(); j += 2)
         if (mine->getOperand(j + 1).getMBB() == from)
           w = &words[mine->getOperand(j).getReg().virtRegIndex()];
-      if (!w || !w->names() || !holds(*w, d.roots[r.at], assumed))
+      if (!w || !w->names() || !holds(*w, *q, assumed))
         return false;
     }
     return true;
@@ -905,6 +987,7 @@ public:
     raw_string_ostream line(text);
     unsigned calls = 0, leaves = 0, doubts = 0, bare = 0, arguments = 0, stored = 0, returned = 0;
     SmallSet<std::pair<unsigned, unsigned>, 16> seen;
+    bool leaf = false;
     auto show = [&](StringRef kind, const MachineInstr &where, unsigned reg) {
       const MachineInstr *def = MRI->getVRegDef(Register::index2VirtReg(reg));
       line << MF.getName() << '\t' << kind << '\t'
@@ -940,11 +1023,13 @@ public:
     for (MachineBasicBlock *block : order) {
       BitVector live = out[block->getNumber()];
       const MachineInstr *call = nullptr;
+      leaf = false;
       BitVector over;
       back(*block, live, [&](MachineInstr &mi, BitVector &live) {
         if (mi.isCall()) {
           call = nullptr;
-          if (isLeaf(mi, collects)) {
+          leaf = isLeaf(mi, collects);
+          if (leaf) {
             ++leaves;
           } else {
             ++calls;
@@ -966,7 +1051,7 @@ public:
         // An argument in a register, a return value.
         if (mi.isCopy() && mi.getOperand(0).getReg().isPhysical()) {
           Word w = read(mi.getOperand(1));
-          if (!w.doubtful())
+          if (!w.doubtful() || leaf)
             return;
           const unsigned d = mi.getOperand(1).getReg().virtRegIndex();
           if (call) {
