@@ -104,7 +104,9 @@ mod shapes_cmark;
 #[path = "shapes_linked_birth.rs"]
 mod shapes_linked_birth;
 use shapes_cmark::log_stamped_shape_keys_marking;
-pub(crate) use shapes_cmark::{cmark_row_given, cmark_row_word_kind, cmark_row_words};
+pub(crate) use shapes_cmark::{
+    cmark_object_row, cmark_row_given, cmark_row_word_kind, cmark_row_words,
+};
 #[path = "shapes_prototype.rs"]
 mod shapes_prototype;
 #[cfg(test)]
