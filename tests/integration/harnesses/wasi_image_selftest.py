@@ -73,10 +73,13 @@ def main() -> int:
         source.write_text(
             'import { peer } from "./peer";\n'
             'import { collect } from "perry/gc";\n'
-            'const local = { wrt2cSharedKey: 23, localOnly: "local" };\n'
+            # A class instance: a layout in the image, whose keys are checked.
+            'class Keyed { wrt2cSharedKey = 1; value = 2; }\n'
+            'const keyed = new Keyed();\n'
+            'const local = { wrt2cSharedKey: 22, localOnly: "local" };\n'
             'const remote = peer();\n'
             'for (let i = 0; i < 4; i++) collect();\n'
-            'console.log(local.wrt2cSharedKey + remote.wrt2cSharedKey);\n'
+            'console.log(local.wrt2cSharedKey + remote.wrt2cSharedKey + keyed.wrt2cSharedKey);\n'
             'console.log(Object.keys(local).join(","), Object.keys(remote).join(","));\n'
             'console.log("image selftest program ran");\n')
         wasm = work / "selftest.wasm"
