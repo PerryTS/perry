@@ -41,7 +41,6 @@ tests/parity/language/bigint/bigint-controls.ts
 tests/parity/language/bigint/bigint-semantics.ts
 tests/parity/language/bigint/bigint-basics.ts
 tests/parity/language/class/fixtures/imported_class_spread_new/classes.ts
-tests/parity/language/class/private-field-array-subclass.ts
 tests/parity/language/class/class-union-matrix-decl.ts
 tests/parity/language/class/ocrun5-static-inherited-call.ts
 tests/parity/language/control-flow/boolean-truthiness.ts
