@@ -28,6 +28,19 @@ const fraction: any = setTimeout(() => log.push("fraction"), 20);
 fraction._idleStart = fraction._idleStart + 0.5;
 await wait(80);
 
+// A start reads back as it was written, so a shift can be undone.
+const shifted: any = setTimeout(() => log.push("shifted"), 25);
+const original = shifted._idleStart;
+for (const shift of [1e6, 1e13, 0.5]) {
+  shifted._idleStart -= shift;
+  console.log("reads back", shifted._idleStart === original - shift);
+  shifted._idleStart += shift;
+  shifted._idleStart += shift;
+  console.log("reads back", shifted._idleStart === original + shift);
+  shifted._idleStart = original;
+}
+await wait(80);
+
 // refresh() starts the delay again, whatever was written before.
 const again: any = setTimeout(() => log.push("refreshed"), 30);
 const begun = again._idleStart;

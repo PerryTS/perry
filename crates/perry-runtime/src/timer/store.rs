@@ -98,6 +98,8 @@ pub(super) struct Entry {
     pub(super) seq: u64,
     /// The delay `Timeout.refresh()` re-applies, and an interval's period.
     pub(super) delay_ms: u64,
+    /// The `_idleStart` the program wrote since the timer was last started.
+    pub(super) written_start: Option<f64>,
     pub(super) refed: bool,
     /// `Class::Promise` only.
     pub(super) promise: *mut Promise,
@@ -169,6 +171,7 @@ impl Entry {
             deadline,
             seq: 0,
             delay_ms,
+            written_start: None,
             refed: true,
             promise: std::ptr::null_mut(),
             value: 0.0,
@@ -202,6 +205,7 @@ impl Entry {
             deadline: self.deadline,
             seq: 0,
             delay_ms: self.delay_ms,
+            written_start: None,
             refed: self.refed,
             promise: self.promise,
             value: self.value,
@@ -231,6 +235,7 @@ impl Entry {
             deadline,
             seq: 0,
             delay_ms: 0,
+            written_start: None,
             refed,
             promise,
             value,
@@ -780,6 +785,7 @@ impl AgentTimers {
         {
             let entry = self.slab[index].as_mut().expect("live entry");
             entry.deadline = now + delay;
+            entry.written_start = None;
             entry.seq = self.next_seq;
         }
         self.next_seq += 1;
@@ -793,6 +799,9 @@ impl AgentTimers {
         let entry = self.slab.get(*self.by_id.get(&id)?)?.as_ref()?;
         if !entry.class.is_timer() {
             return None;
+        }
+        if entry.written_start.is_some() {
+            return entry.written_start;
         }
         let due = entry.deadline.saturating_duration_since(origin).as_millis() as f64;
         Some(due - entry.delay_ms as f64)
@@ -823,7 +832,9 @@ impl AgentTimers {
             deadline = deadline.max(now + std::time::Duration::from_millis(1));
         }
         self.heap_detach(index);
-        self.slab[index].as_mut().expect("live entry").deadline = deadline;
+        let entry = self.slab[index].as_mut().expect("live entry");
+        entry.deadline = deadline;
+        entry.written_start = Some(start);
         self.heap_push(index);
         true
     }
