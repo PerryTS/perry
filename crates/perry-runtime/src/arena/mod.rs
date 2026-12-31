@@ -215,9 +215,11 @@ pub(crate) use promote::{
 pub use quarantine::gc_collect_minor_poisoning_from_space;
 #[cfg(test)]
 pub(crate) use quarantine::{
-    FromSpaceProtection, ProtectionModeGuard, QUARANTINE_POISON_OBJ_TYPE, QUARANTINE_POISON_WORD,
-    parse_protection_mode, parse_quarantine_depth, quarantine_depth,
+    FromSpaceProtection, ProtectionModeGuard, QUARANTINE_POISON_WORD, parse_protection_mode,
+    parse_quarantine_depth,
 };
+#[cfg(all(test, perry_gc_instruments))]
+pub(crate) use quarantine::{QUARANTINE_POISON_OBJ_TYPE, quarantine_depth};
 pub use quarantine::{QuarantineStats, quarantine_stats};
 pub(crate) use quarantine::{copying_quarantine_from_spaces_and_flip, protect_fromspace_enabled};
 
