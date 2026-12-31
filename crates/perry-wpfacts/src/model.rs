@@ -4180,6 +4180,10 @@ pub struct Model {
     /// Negative control (`FactsConfig::sabotage` = `work`): the old work
     /// accounting, without the BOUND1 R-WORK charges (`charge_step`).
     pub work_sabotage: bool,
+    /// Negative control (`FactsConfig::sabotage` = `proxyfwd`): a Proxy's
+    /// forward names no root call, so a Proxy that reaches itself makes a class
+    /// per forward, without an end before `PROXY_FWD_CUT_CALLS`.
+    pub proxy_fwd_sabotage: bool,
     /// SKINROOT12: a copy's named `__proto__` stores (value node, site) into
     /// a receiver whose copy store has not reached `__proto__` yet.
     pub proto_copy_wait: crate::pts::FxHashMap<(SiteId, Tok), Vec<(NodeId, SiteId)>>,
