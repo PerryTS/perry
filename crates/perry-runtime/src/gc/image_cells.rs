@@ -411,12 +411,16 @@ pub(super) fn mark_image_roots(valid_ptrs: &ValidPointerSet, minor_only: bool) -
     if sabotage::knocked(sabotage::ROOTS) {
         return 0;
     }
+    // The start rule: the marker is owed every word a full reads here, old children included.
+    let young_only = minor_only && !crate::pheap::cmark::start_scans_whole_tables();
+    #[cfg(test)]
+    let young_only = young_only || minor_only && sabotage::knocked(sabotage::START);
     let mut marked = 0usize;
-    for header in root_cells(minor_only) {
+    for header in root_cells(young_only) {
         unsafe {
             visit_cell_slots(header, &mut |slot| {
                 let bits = slot.read();
-                let newly = if minor_only {
+                let newly = if young_only {
                     try_mark_young_value_as_seed(bits, valid_ptrs)
                 } else if bits >> 48 == 0 {
                     // A raw pointer word (a closure's `props`, a meta record):
@@ -528,6 +532,8 @@ pub(crate) mod sabotage {
 
     pub(crate) const BARRIER: u8 = 1 << 0;
     pub(crate) const ROOTS: u8 = 1 << 1;
+    /// The collection that starts a marking cycle reads the young children only.
+    pub(crate) const START: u8 = 1 << 2;
     pub(crate) const RECONSTRUCT: u8 = 1 << 4;
     /// The full trace's shape selection: no cell is visited for its shape.
     pub(crate) const DYNAMIC: u8 = 1 << 6;
