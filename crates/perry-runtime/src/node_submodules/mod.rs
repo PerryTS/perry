@@ -1068,24 +1068,24 @@ pub fn scan_node_submodule_singleton_roots_mut(visitor: &mut crate::gc::RuntimeR
             err.scan_roots(visitor);
         }
     });
-    if ANY_SINGLETON_ALLOCATED.load(Ordering::Acquire) == 0 {
-        return;
+    // Only the export tables: the tables below are filled on paths that make no singleton.
+    if ANY_SINGLETON_ALLOCATED.load(Ordering::Acquire) != 0 {
+        SUBMOD_SINGLETONS.with(|m| {
+            for slots in m.borrow_mut().iter_mut().flat_map(|all| all.iter_mut()) {
+                for closure_ptr in slots.exports.iter_mut().flat_map(|e| e.iter_mut()) {
+                    if closure_ptr.is_null() {
+                        continue;
+                    }
+                    visitor.visit_raw_mut_ptr_slot(closure_ptr);
+                }
+                for obj_ptr in [&mut slots.namespace, &mut slots.default_object] {
+                    if !obj_ptr.is_null() {
+                        visitor.visit_raw_mut_ptr_slot(obj_ptr);
+                    }
+                }
+            }
+        });
     }
-    SUBMOD_SINGLETONS.with(|m| {
-        for slots in m.borrow_mut().iter_mut().flat_map(|all| all.iter_mut()) {
-            for closure_ptr in slots.exports.iter_mut().flat_map(|e| e.iter_mut()) {
-                if closure_ptr.is_null() {
-                    continue;
-                }
-                visitor.visit_raw_mut_ptr_slot(closure_ptr);
-            }
-            for obj_ptr in [&mut slots.namespace, &mut slots.default_object] {
-                if !obj_ptr.is_null() {
-                    visitor.visit_raw_mut_ptr_slot(obj_ptr);
-                }
-            }
-        }
-    });
     TIMERS_PROMISES_SCHEDULER_OBJECT.with(|slot| {
         if let Some(ptr) = slot.borrow_mut().as_mut() {
             visitor.visit_raw_mut_ptr_slot(ptr);
