@@ -218,6 +218,7 @@ fn slow_alloc_body(state: *mut InlineArenaState, size: usize, trigger: impl FnOn
     raw
 }
 
+crate::cteval!(pure);
 /// The refill entry of generated code: `state` is a class state of the page
 /// heap, and the emitted arm tries again after this call. A new page is opened
 /// only while the trigger's published "nothing is due" holds; otherwise the
