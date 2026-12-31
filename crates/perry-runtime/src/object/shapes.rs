@@ -66,10 +66,13 @@ pub(crate) use shapes_own_data::{own_data_shape, plain_receiver_miss_is_final};
 
 #[path = "shapes_carrier_notes.rs"]
 mod shapes_carrier_notes;
+#[cfg(test)]
+pub(crate) use shapes_carrier_notes::FUNCTION_ROWS_DROPPED;
 pub(crate) use shapes_carrier_notes::{
-    clear_carried_notes_after_abort, note_cache_carrier, note_cache_carrier_record,
-    note_external_carrier_of_word, note_external_shape_carrier, note_full_trace_carrier,
-    release_external_carrier_of_word, rotate_old_carrier_epoch_after_full_trace,
+    clear_carried_notes_after_abort, closure_shape_record, note_cache_carrier,
+    note_cache_carrier_record, note_closure_stamped, note_external_carrier_of_word,
+    note_external_shape_carrier, note_full_trace_carrier, release_external_carrier_of_word,
+    rotate_old_carrier_epoch_after_full_trace,
 };
 
 #[path = "shapes_branded_birth.rs"]
@@ -4442,6 +4445,8 @@ fn retire_owned_shape_siblings(keys: u64, keep: LayoutWord) {
             id != keep
                 && table.slab().get_handle(id).is_some_and(|record| {
                     !record.has(RECORD_FLAG_CACHE_CARRIER | RECORD_FLAG_EXTERNAL_CARRIER)
+                        // The list is a function's bag's: the function still names this row.
+                        && !record.object_kind().is_function_layout()
                 })
         })
         .collect();

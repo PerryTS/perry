@@ -331,14 +331,14 @@ fn root_cells(minor_only: bool) -> Vec<*mut GcHeader> {
 }
 
 /// Does a full trace have to visit the program cell `header` for its shape's
-/// sake? Only an object carries a shape record the layout visitor notes
-/// (`gc_type_is_object`); every other heap word of any cell is a slot the
-/// barrier remembers when it is stored. A closure's ShapeId is never traced
-/// through the closure (its visit is captures and `props`): a keyed Function
-/// shape is an external carrier the shape table roots (`closure::shape`'s
-/// mint), and its own values and keys live in its bag, installed with the
-/// barrier.
+/// sake? Only an object and a function carry a shape record the layout visitor
+/// notes; every other heap word of any cell is a slot the barrier remembers
+/// when it is stored. A function on a family word needs no visit.
 unsafe fn program_cell_shape_needs_visit(header: *mut GcHeader) -> bool {
+    if (*header).obj_type == GC_TYPE_CLOSURE {
+        let closure = (header as *mut u8).add(GC_HEADER_SIZE);
+        return crate::object::shapes::closure_shape_record(closure.cast()).is_some();
+    }
     crate::gc_type_is_object!((*header).obj_type) && cell_shape_needs_visit(header)
 }
 

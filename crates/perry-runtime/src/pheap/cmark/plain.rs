@@ -52,9 +52,9 @@ impl Rows {
 }
 
 /// R-ROW-ONCE, for both loops: does the cell taken off the stack owe the marker the row it
-/// names? Not if the row was given and has its notes, as the row most objects name. Only an
-/// object and an object-meta cell name a row (the first test of `follow_row`): a string, an
-/// array or a closure asks for nothing. `words`: the length its entry carries. Also: is it
+/// names? Not if the row was given and has its notes, as the row most objects name. An object,
+/// a function and an object-meta cell name a row (the first test of `follow_row`), and few
+/// functions have a row of their own; a string or an array asks for nothing. `words`: the length its entry carries. Also: is it
 /// an object whose run is open to [`slots::object_run`], and of how many slots.
 ///
 /// # Safety
@@ -76,6 +76,13 @@ pub(super) unsafe fn row_due(rows: Rows, header: usize, words: usize) -> (bool, 
         !(object && (rows.given || given))
     } else {
         ty == crate::gc::GC_TYPE_OBJECT_META && !rows.meta_dropped
+            || ty == crate::gc::GC_TYPE_CLOSURE
+                && unsafe {
+                    crate::object::shapes::closure_shape_record(
+                        (header + HEADER) as *const crate::closure::ClosureHeader,
+                    )
+                }
+                .is_some()
     };
     (due, object, slots)
 }
@@ -98,8 +105,8 @@ struct Sums {
 /// marked and never scanned either. Asked in slices only, where the pop asks it too: a
 /// slice runs at an allocation, not between the log entry of a store and the store
 /// (`hand_over` reads the log there, and pushes).
-/// No cell that owes more than its words answers yes: an object and an object-meta cell
-/// (their row) and a weak holder are no pointer-free types.
+/// No cell that owes more than its words answers yes: an object, a function and an object-meta
+/// cell (their row) and a weak holder are no pointer-free types.
 #[inline(always)]
 fn is_leaf(cm: &Cm, all_arrays: bool, header: usize) -> bool {
     holds_no_reference(cm, header) || all_arrays && crate::gc_type_is_array!(type_of(header))

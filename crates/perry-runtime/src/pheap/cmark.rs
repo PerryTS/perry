@@ -1473,7 +1473,9 @@ pub(super) unsafe fn follow_row(cm: &mut Cm, header: usize) {
     }
     let ty = type_of(header);
     if cm.sab & SAB_NOROWS != 0
-        || !(crate::gc_type_is_object!(ty) || ty == crate::gc::GC_TYPE_OBJECT_META)
+        || !(crate::gc_type_is_object!(ty)
+            || ty == crate::gc::GC_TYPE_OBJECT_META
+            || ty == crate::gc::GC_TYPE_CLOSURE && cm.sab2 & S2_FNROWS == 0)
         || (*(header as *const crate::gc::GcHeader)).gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
     {
         return;

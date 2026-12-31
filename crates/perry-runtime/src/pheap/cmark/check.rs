@@ -662,7 +662,12 @@ fn classify(h: &mut Heap, missed: &[usize], unmarked: &[usize]) {
                 }
                 a += 8;
             }
-            if slot == "no-plain-word" && type_of(parent) == crate::gc::GC_TYPE_OBJECT {
+            if slot == "no-plain-word"
+                && matches!(
+                    type_of(parent),
+                    crate::gc::GC_TYPE_OBJECT | crate::gc::GC_TYPE_CLOSURE
+                )
+            {
                 slot = format!(
                     "row-{}",
                     crate::object::shapes::cmark_row_word_kind(parent + HEADER, c + HEADER)
@@ -834,7 +839,7 @@ unsafe fn key_has_mark(cm: &Cm, key: u64) -> bool {
 
 /// Is `ty` a kind whose cells name a shape row by a word of their own?
 fn carries_row(ty: u8) -> bool {
-    crate::gc_type_is_object!(ty)
+    crate::gc_type_is_object!(ty) || ty == crate::gc::GC_TYPE_CLOSURE
 }
 
 /// THE ROW CHECK (`PHEAP_VERIFY` or `PHEAP_CMARK_CHECK`), at the end of every full collection,
