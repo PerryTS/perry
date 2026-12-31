@@ -642,6 +642,12 @@
     },
     {
       "file": "crates/perry-runtime/src/json/mod.rs",
+      "name": "PARSER_ROOTS_SCANNED",
+      "verdict": "not_a_gc_pointer",
+      "why": "True once json::own_parser_roots registered the scan of the parser's tables on this thread. A bool, no address."
+    },
+    {
+      "file": "crates/perry-runtime/src/json/mod.rs",
       "name": "PARSE_KEY_CACHE_OVERSIZED",
       "verdict": "not_a_gc_pointer",
       "why": "Boolean latch recording whether this thread's JSON.parse key cache exceeded its bounded entry count. It stores only true/false; the process-wide companion is an AtomicUsize count, and neither value can contain a GC address or NaN-boxed value."
@@ -2034,31 +2040,10 @@
     },
     {
       "file": "crates/perry-runtime/src/json/mod.rs",
-      "name": "PARSE_KEY_CACHE",
-      "verdict": "covered_elsewhere",
-      "scanner": "gc::roots::scanner_shims -> json::scan_parse_roots_mut -> json_hooks::scan_parser_roots -> json::scan_parser_roots_mut",
-      "why": "Interned JSON.parse key strings. json::scan_parser_roots_mut marks each pointer with visit_tagged_raw_const_ptr_slot(STRING_TAG) and rewrites it when it moves; it is reached from the registered scanner shim through json_hooks::scan_parser_roots (SCAN_PARSE, installed with the JSON engine), so the same-file rule cannot see it."
-    },
-    {
-      "file": "crates/perry-runtime/src/json/mod.rs",
       "name": "PARSE_KEY_RING",
       "verdict": "covered_elsewhere",
-      "scanner": "gc::roots::scanner_shims -> json::scan_parse_roots_mut -> json_hooks::scan_parser_roots -> json::scan_parser_roots_mut",
-      "why": "Duplicate addresses of PARSE_KEY_CACHE strings; json::scan_parser_roots_mut rewrites each through visit_metadata_usize_slot after the cache has kept the strings alive (gc_rekeyed_key_tables.json records the same proof)."
-    },
-    {
-      "file": "crates/perry-runtime/src/json/mod.rs",
-      "name": "PARSE_SHAPE_CACHE",
-      "verdict": "covered_elsewhere",
-      "scanner": "gc::roots::scanner_shims -> json::scan_parse_roots_mut -> json_hooks::scan_parser_roots -> json::scan_parser_roots_mut",
-      "why": "Each entry keys_array (visit_raw_mut_ptr_slot) and every key string (visit_tagged_raw_const_ptr_slot) are visited by json::scan_parser_roots_mut, reached from the registered scanner shim through json_hooks::scan_parser_roots."
-    },
-    {
-      "file": "crates/perry-runtime/src/json/mod.rs",
-      "name": "PARSE_ROOTS",
-      "verdict": "covered_elsewhere",
-      "scanner": "gc::roots::scanner_shims -> json::scan_parse_roots_mut -> json_hooks::scan_parser_roots -> json::scan_parser_roots_mut",
-      "why": "In-progress JSON.parse values; json::scan_parser_roots_mut visits every one with visit_nanbox_f64_slot, reached from the registered scanner shim through json_hooks::scan_parser_roots."
+      "scanner": "json::own_parser_roots registers json::scan_parser_roots_mut at the first fill",
+      "why": "Duplicate addresses of strings PARSE_KEY_CACHE owns: json::scan_parser_roots_mut keeps those alive, nothing moves, and the ring is cleared with the cache."
     },
     {
       "file": "crates/perry-runtime/src/proxy/to_primitive.rs",
