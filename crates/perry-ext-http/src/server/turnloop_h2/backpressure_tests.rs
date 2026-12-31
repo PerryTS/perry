@@ -491,7 +491,11 @@ fn unread_bodies_keep_the_window_of_the_connection() {
         on_data(c, 1, vec![1; 1000], false);
         on_data(c, 3, vec![1; 7], false);
     });
-    let kept = || peek(f.conn, |c| c.streams.iter().map(|s| s.kept).collect::<Vec<_>>());
+    let kept = || {
+        peek(f.conn, |c| {
+            c.streams.iter().map(|s| s.kept).collect::<Vec<_>>()
+        })
+    };
     assert_eq!(kept(), Some(vec![0, 7]));
     grant_stream(Target::Client(f.conn), 1);
     assert_eq!(kept(), Some(vec![0, 0]));

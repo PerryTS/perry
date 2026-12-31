@@ -90,6 +90,10 @@ Fastify:
   handle of another server.
 - `http2`: an `'error'` of a session that nobody listens to does not end the program, and
   `setMaxListeners()` keeps no limit.
+- A connection of an `http2` server holds at most 10,000 streams at once, also with a larger
+  `maxConcurrentStreams`; the next one is refused. `maxSessionMemory` bounds them, and the responses
+  that wait for a client, as in Node.js. Request bodies that nobody reads stop the whole connection
+  at that size, or at 100 full stream windows where that is more.
 - An `http2` server also takes its address from `listen({ port, hostname })`, where Node.js listens
   on every address.
 
