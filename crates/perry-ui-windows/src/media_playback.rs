@@ -49,7 +49,7 @@ thread_local! {
     static PUMP_LAST_TICK_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-perry_ui::media_player!(PLAYERS);
+perry_ui::media_player!(PLAYERS, crate::gc::ensure_gc_scanner_registered);
 
 // ---------------------------------------------------------------------------
 // String helpers

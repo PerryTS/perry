@@ -75,12 +75,6 @@
       "why": "Primitive-method fallback histogram, written only when gc_diag_enabled() (PERRY_GC_DIAG) and printed at exit"
     },
     {
-      "file": "crates/perry-runtime/src/node_repl.rs",
-      "name": "RECOVERABLE_ERRORS",
-      "verdict": "open_leak",
-      "why": "HashSet of ErrorHeader addresses, one per new repl.Recoverable; never removed, so it grows and keeps stale addresses"
-    },
-    {
       "file": "crates/perry-runtime/src/node_submodules/blob.rs",
       "name": "FILE_BLOBS",
       "verdict": "open_leak",

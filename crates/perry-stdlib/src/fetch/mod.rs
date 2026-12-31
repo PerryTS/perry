@@ -521,7 +521,13 @@ fn take_pending_fetch_body() -> Option<Result<Vec<u8>, BodyFileError>> {
     PENDING_FETCH_BODY_BYTES.with(|pending| pending.replace(None))
 }
 
+fn set_pending_fetch_body_stream(value: f64) {
+    gc::ensure_gc_registered();
+    PENDING_FETCH_BODY_STREAM.with(|pending| pending.set(value.to_bits()));
+}
+
 fn set_pending_fetch_body_iterable(value: f64) {
+    gc::ensure_gc_registered();
     PENDING_FETCH_BODY_ITERABLE.with(|pending| pending.set(value.to_bits()));
 }
 

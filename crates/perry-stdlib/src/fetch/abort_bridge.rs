@@ -53,6 +53,7 @@ pub extern "C" fn js_fetch_notify_signal_aborted(signal_ptr: i64) {
 
 /// Root `bits`, the reason of an abort that is about to cancel requests.
 fn begin_abort(bits: u64) -> usize {
+    super::gc::ensure_gc_registered();
     PENDING.with(|r| {
         let mut r = r.borrow_mut();
         r.next = r.next.wrapping_add(1).max(1);
@@ -183,6 +184,11 @@ pub(super) fn signal_key(signal: &RuntimeHandle<'_>) -> usize {
 /// allocated on the main thread (never on a worker).
 pub(crate) fn abort_error_bits() -> u64 {
     perry_runtime::event_target_hook_slots::js_abort_error_value().to_bits()
+}
+
+#[cfg(test)]
+pub(super) fn store_reason_for_test() {
+    begin_abort(1.5f64.to_bits());
 }
 
 #[cfg(test)]

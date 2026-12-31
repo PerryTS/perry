@@ -1,0 +1,1 @@
+A `SyntaxError` with an `err` property could be reported as an instance of `repl.Recoverable` when an earlier `Recoverable` had been collected and the new error took its place in memory. The mark is now part of the error itself, which also ends a small leak per `Recoverable`.
