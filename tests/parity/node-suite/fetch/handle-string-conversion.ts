@@ -9,6 +9,7 @@ const make: [string, () => any][] = [
   ["Headers", () => new Headers()],
   ["StringDecoder", () => new StringDecoder("hex")],
   ["Hash", () => createHash("sha256")],
+  ["plain object", () => ({})],
 ];
 const attempt = (run: () => unknown) => {
   try {
@@ -37,6 +38,25 @@ for (const [name, create] of make) {
   const getter = create();
   Object.defineProperty(getter, "toString", { get: () => () => "from a getter" });
   show(name + " getter", getter);
+
+  // A Proxy is a method when its target is callable.
+  const proxied = create();
+  proxied.toString = new Proxy(function (this: any) { return this === proxied ? "proxied" : "wrong this"; }, {});
+  show(name + " Proxy toString", proxied);
+
+  const trapped = create();
+  trapped.toString = new Proxy(() => ({}), {});
+  trapped.valueOf = new Proxy(() => "target", { apply: (_t, self, args) => `trap ${self === trapped} ${args.length}` });
+  show(name + " Proxy valueOf", trapped);
+
+  const notCallable = create();
+  notCallable.toString = new Proxy({}, {});
+  notCallable.valueOf = () => "after a Proxy";
+  show(name + " Proxy of an object", notCallable);
+
+  const hinted = create();
+  hinted[Symbol.toPrimitive] = new Proxy((hint: string) => "proxied " + hint, {});
+  show(name + " Proxy toPrimitive", hinted);
 
   const none = create();
   none.toString = undefined;
