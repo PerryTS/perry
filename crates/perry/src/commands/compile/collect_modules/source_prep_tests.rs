@@ -613,3 +613,98 @@ fn an_added_class_and_a_new_import_order_leave_the_other_named_ids() {
         assert_eq!(after.get(class), Some(id), "{class:?}");
     }
 }
+
+/// The whole preparation of an ES module that loads packages through
+/// `createRequire`: each module is part of the program, and the call names it by
+/// the key it is registered under.
+#[test]
+fn a_created_require_names_the_modules_of_the_program() {
+    // The scans over the text take a quote for the end of a specifier.
+    for (project, mark) in [
+        ("plain", ""),
+        ("it's a project", ""),
+        ("marked", "\u{feff}"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap().join(project);
+        for (file, text) in [
+            (
+                "listed/package.json",
+                r#"{"exports":{"./x.node":"./index.cjs"}}"#,
+            ),
+            ("listed/index.cjs", "module.exports = 1;"),
+            ("unlisted/package.json", r#"{"main":"index.js"}"#),
+            ("unlisted/index.js", "module.exports = 2;"),
+            ("esm/package.json", r#"{"type":"module","main":"index.js"}"#),
+            ("esm/index.js", "export const a = 1;"),
+            ("events/package.json", r#"{"main":"events.js"}"#),
+            ("events/events.js", "module.exports = 3;"),
+        ] {
+            write(&root, &format!("node_modules/{file}"), text);
+        }
+        write(
+            &root,
+            "main.js",
+            &format!(
+                r#"{mark}import {{ createRequire }} from "node:module";
+const require = createRequire(import.meta.url);
+export const all = [
+  require("listed/x.node"),
+  createRequire(import.meta.url)('unlisted'),
+  require("unlisted/package.json"),
+  require("esm"),
+  createRequire(import.meta.url)("events/"),
+  () => require("events"),
+  () => require("missing"),
+  () => require("node:fs"),
+  () => require.resolve("listed/x.node"),
+  (require) => require("listed/x.node"),
+];
+"#
+            ),
+        );
+        let mut ctx = CompilationContext::new(root.clone());
+        ctx.compile_packages
+            .extend(["listed", "esm", "events"].map(String::from));
+        let entry = root.join("main.js");
+        ctx.entry_canonical = Some(entry.clone());
+        let raw = std::fs::read_to_string(&entry).unwrap();
+        let class = PrepClass {
+            wrap_eligible: true,
+            is_json: false,
+            is_text: false,
+            is_entry: true,
+        };
+        let inputs = super::source_prep::PrepInputs::of(&WalkConfig::of(&ctx), None);
+        let source = super::source_prep::prepare_from_raw(raw, &entry, class, &inputs)
+            .unwrap()
+            .source;
+        let module = |file: &str| root.join("node_modules").join(file);
+        for (call, file) in [
+            ("  require(", "listed/index.cjs"),
+            ("  createRequire(import.meta.url)(", "unlisted/index.js"),
+            ("  require(", "unlisted/package.json"),
+            ("  createRequire(import.meta.url)(", "events/events.js"),
+        ] {
+            let path = module(file).canonicalize().unwrap();
+            let key = perry_hir::source_remap::baked_path_of(&path).into_owned();
+            let call = format!("{call}{}),\n", serde_json::to_string(&key).unwrap());
+            assert!(source.contains(&call), "{project}: {call} in\n{source}");
+        }
+        for left in [
+            "() => require(\"missing\"),",
+            "() => require(\"node:fs\"),",
+            "() => require(\"events\"),",
+            "() => require.resolve(\"listed/x.node\"),",
+            "(require) => require(\"listed/x.node\"),",
+        ] {
+            assert!(source.contains(left), "{project}: {left} in\n{source}");
+        }
+
+        render_with(&root, &mut ctx);
+        for file in ["listed/index.cjs", "unlisted/package.json"] {
+            let path = module(file).canonicalize().unwrap();
+            assert!(ctx.native_modules.contains_key(&path), "{project}: {file}");
+        }
+    }
+}

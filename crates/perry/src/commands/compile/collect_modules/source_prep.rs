@@ -42,7 +42,7 @@ use super::super::{
 };
 use super::ModuleWalk;
 use super::import_helpers::collect_js_module_imports;
-use super::import_meta_require::import_meta_require_may_apply;
+use super::import_meta_require::{import_meta_require_may_apply, name_created_requires};
 use super::json_module::synthesize_json_module;
 use super::node_specifier_literals;
 use super::static_require_transform::transform_static_literal_requires_with_bunfs;
@@ -430,6 +430,11 @@ pub(super) fn prepare_from_raw(
             inputs.bunfs_root,
             !was_cjs_wrapped,
         )
+    };
+    let source = if was_cjs_wrapped || perry_hir::NATIVE_FRONTEND_HOST {
+        source
+    } else {
+        name_created_requires(source, canonical, inputs.bunfs_root)
     };
     // #8547: a builtin reached through `require("http")` never appears in the
     // ESM import walk, so `needs_stdlib` stayed false, the link came out

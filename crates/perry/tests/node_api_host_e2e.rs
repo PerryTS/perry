@@ -1530,6 +1530,68 @@ fn addon_with_an_undefined_symbol_on_an_unused_path_loads_lazily() {
     }
 }
 
+/// An ES module reaches an addon through a CommonJS file of its package, by
+/// `createRequire`, as sharp does. The program needs no `node_modules`, and the
+/// package is only in `nativeAddons`.
+#[test]
+fn a_created_require_of_a_package_survives_source_removal() {
+    if !require_tool("clang") {
+        return;
+    }
+    #[cfg(windows)]
+    if !require_tool("llvm-dlltool") {
+        return;
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    let package = root.join("node_modules/fixture-entry");
+    std::fs::create_dir_all(&package).expect("create fixture package");
+    for (file, text) in [
+        (
+            "package.json",
+            r#"{
+  "name": "perry-created-require-e2e",
+  "private": true,
+  "perry": { "nativeAddons": ["fixture-entry"] }
+}"#,
+        ),
+        (
+            "node_modules/fixture-entry/package.json",
+            r#"{"name":"fixture-entry","version":"1.2.3","exports":{"./x.node":"./index.cjs","./data.json":"./data.json"}}"#,
+        ),
+        (
+            "node_modules/fixture-entry/index.cjs",
+            "module.exports = require('./addon.node');",
+        ),
+        ("node_modules/fixture-entry/data.json", r#"{"data":7}"#),
+        (
+            "main.mjs",
+            r#"import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+console.log(require("fixture-entry/x.node").answer);
+console.log(createRequire(import.meta.url)("fixture-entry/data.json").data);
+"#,
+        ),
+    ] {
+        std::fs::write(root.join(file), text).expect("write fixture");
+    }
+    compile_addon(root, &package);
+
+    let executable = root.join(if cfg!(windows) { "app.exe" } else { "app" });
+    let compile = compile_app(root, &root.join("main.mjs"), &executable);
+    assert!(
+        compile.status.success(),
+        "created-require compile failed\nstderr:\n{}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    std::fs::remove_dir_all(root.join("node_modules")).expect("remove node_modules");
+    let mut command = Command::new(&executable);
+    command.current_dir(root);
+    let output = run(command, "program without node_modules");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "8523\n7\n");
+}
+
 #[test]
 fn bun_import_meta_require_project_addon_survives_source_removal() {
     if !require_tool("clang") {

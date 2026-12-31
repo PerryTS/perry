@@ -8,11 +8,15 @@
 //! portable logical id. A literal request through a
 //! `createRequire(import.meta.url)` function that names an approved addon is
 //! replaced the same way.
+//!
+//! Such a function looks a package up on disk. [`name_created_requires`] gives
+//! it the path of the module where the program contains it, so that the program
+//! needs no `node_modules` at run time.
 
 use anyhow::{Result, anyhow};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use swc_common::{GLOBALS, Globals, Mark, SyntaxContext};
+use swc_common::{GLOBALS, Globals, Mark, Spanned, SyntaxContext};
 use swc_ecma_ast as ast;
 use swc_ecma_ast::Pass;
 use swc_ecma_transforms_base::resolver;
@@ -22,7 +26,7 @@ use super::ModuleWalk;
 use super::native_addon::{
     collect_node_addon_request, is_approved_addon, is_other_target_package_addon,
 };
-use super::static_require_transform::resolve_static_require;
+use super::static_require_transform::{is_relative_or_absolute_specifier, resolve_static_require};
 
 fn strip_transparent_expr(mut expression: &ast::Expr) -> &ast::Expr {
     loop {
@@ -261,6 +265,8 @@ fn recover_path_bindings(
 struct RequireCall {
     start: usize,
     end: usize,
+    /// The first argument.
+    argument: Option<(usize, usize)>,
     specifier: Option<String>,
     direct: bool,
     created: bool,
@@ -294,7 +300,15 @@ impl Visit for CallScan<'_> {
             let specifier = (call.args.len() == 1 && call.args[0].spread.is_none())
                 .then(|| static_specifier(&call.args[0].expr, self.paths, self.unresolved_ctxt))
                 .flatten();
+            let argument = call.args.first().map(|argument| {
+                let span = argument.expr.span();
+                (
+                    span.lo.0.saturating_sub(1) as usize,
+                    span.hi.0.saturating_sub(1) as usize,
+                )
+            });
             self.calls.push(RequireCall {
+                argument,
                 start: call.span.lo.0.saturating_sub(1) as usize,
                 end: call.span.hi.0.saturating_sub(1) as usize,
                 specifier,
@@ -332,15 +346,9 @@ pub(super) fn import_meta_require_may_apply(source: &str) -> bool {
         && (source.contains("require") || source.contains("createRequire"))
 }
 
-pub(super) fn rewrite_import_meta_require_addons(
-    source: &str,
-    module_path: &Path,
-    ctx: &mut ModuleWalk<'_>,
-    compile_target: Option<&str>,
-) -> Result<String> {
-    if !import_meta_require_may_apply(source) {
-        return Ok(source.to_string());
-    }
+/// The calls of a `require` of this module in `source`, which starts with no
+/// byte order mark.
+fn require_calls(source: &str, module_path: &Path) -> Result<Vec<RequireCall>> {
     let filename = module_path.to_string_lossy();
     // A `.js` file that only uses `import.meta` has no import/export token for
     // the parser's script-vs-module heuristic. Append a zero-width-for-existing
@@ -387,10 +395,83 @@ pub(super) fn rewrite_import_meta_require_addons(
         calls: Vec::new(),
     };
     module.visit_with(&mut calls);
+    Ok(calls.calls)
+}
+
+/// Give a `createRequire(import.meta.url)` function the path of the module where
+/// a literal request names a package. The path is the key under which the
+/// program registers the module, so the run-time lookup needs no file.
+///
+/// `source` comes from the static-require pass. That pass imports the module of
+/// each request that stays a run-time call; a request without that import is
+/// left alone. It scans the text of a literal and knows no escapes, so a path
+/// must not be there before it.
+pub(super) fn name_created_requires(
+    source: String,
+    module_path: &Path,
+    bunfs_root: Option<&Path>,
+) -> String {
+    if !source.contains("import.meta") || !source.contains("createRequire") {
+        return source;
+    }
+    // Source that does not parse is reported where it is lowered.
+    let Ok(calls) = require_calls(&source, module_path) else {
+        return source;
+    };
+    let module_dir = module_path.parent().unwrap_or_else(|| Path::new("."));
+    let mut rewritten = source.clone();
+    let mut last = source.len();
+    let mut calls: Vec<_> = calls.into_iter().filter(|call| call.created).collect();
+    calls.sort_by_key(|call| std::cmp::Reverse(call.start));
+    for call in calls {
+        let (Some(specifier), Some((start, end))) = (call.specifier, call.argument) else {
+            continue;
+        };
+        // A builtin wins over an installed package of its name (`events`); the
+        // package is `events/`.
+        if is_relative_or_absolute_specifier(&specifier)
+            || specifier.starts_with("node:")
+            || perry_hir::is_node_builtin_module(&specifier)
+            || end > last
+            || source.get(start..end).is_none()
+        {
+            continue;
+        }
+        let Some(target) = resolve_static_require(module_dir, &specifier, bunfs_root) else {
+            continue;
+        };
+        if target
+            .extension()
+            .is_some_and(|extension| extension == "node")
+            || !source.contains(&format!(" from {:?};", target.to_string_lossy()))
+        {
+            continue;
+        }
+        let key = perry_hir::source_remap::baked_path_of(&target);
+        let key = serde_json::to_string(&key).expect("a path is JSON encodable");
+        rewritten.replace_range(start..end, &key);
+        last = start;
+    }
+    rewritten
+}
+
+pub(super) fn rewrite_import_meta_require_addons(
+    source: &str,
+    module_path: &Path,
+    ctx: &mut ModuleWalk<'_>,
+    compile_target: Option<&str>,
+) -> Result<String> {
+    if !import_meta_require_may_apply(source) {
+        return Ok(source.to_string());
+    }
+    let unchanged = source;
+    // SWC counts its bytes from after a byte order mark.
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let calls = require_calls(source, module_path)?;
 
     let mut replacements = Vec::new();
     let process_alias = unique_identifier(source, "__perry_import_meta_process", 0);
-    for (index, call) in calls.calls.into_iter().enumerate() {
+    for (index, call) in calls.into_iter().enumerate() {
         let Some(specifier) = call.specifier else {
             // #9742: direct calls can load ordinary JS chunks. Let the HIR
             // synchronous-require resolver handle their bounded candidate set
@@ -447,6 +528,9 @@ pub(super) fn rewrite_import_meta_require_addons(
     }
 
     replacements.sort_by_key(|(start, _, _)| *start);
+    if replacements.is_empty() {
+        return Ok(unchanged.to_string());
+    }
     let mut rewritten = source.to_string();
     for (start, end, replacement) in replacements.into_iter().rev() {
         rewritten.replace_range(start..end, &replacement);
@@ -539,6 +623,23 @@ function own(load) { return load("./native/addon.node"); }
         let rewritten = rewrite_import_meta_require_addons(source, &entry, &mut ctx, None).unwrap();
         assert_eq!(rewritten.matches(".dlopen(").count(), 2, "{rewritten}");
         assert_eq!(ctx.native_addons.len(), 1);
+    }
+
+    #[test]
+    fn a_byte_order_mark_does_not_shift_the_replacement() {
+        let (dir, relative_entry, mut ctx) = fixture();
+        let entry = dir.path().join(relative_entry);
+        let source = "const a = import.meta.require(\"./native/addon.node\"); export { a };";
+        let plain = rewrite_import_meta_require_addons(source, &entry, &mut ctx, None).unwrap();
+        assert!(plain.contains(".dlopen("), "{plain}");
+        let marked = format!("\u{feff}{source}");
+        let marked = rewrite_import_meta_require_addons(&marked, &entry, &mut ctx, None).unwrap();
+        assert_eq!(marked, plain);
+        let untouched = "\u{feff}import.meta.require(process.argv[2]);";
+        assert_eq!(
+            rewrite_import_meta_require_addons(untouched, &entry, &mut ctx, None).unwrap(),
+            untouched
+        );
     }
 
     #[test]

@@ -1,0 +1,2 @@
+- `createRequire(import.meta.url)("package")` in an ES module loads the module of the package that the program contains also when `node_modules` is not there. `import sharp from "sharp"` with the package from npm stopped at start without it.
+- A native addon loaded by an ES module that starts with a byte order mark no longer corrupts the source.

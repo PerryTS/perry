@@ -781,7 +781,7 @@ fn should_leave_runtime_require(specifier: &str, compile_packages: &HashSet<Stri
     !compile_packages.contains(&package_name)
 }
 
-fn is_relative_or_absolute_specifier(specifier: &str) -> bool {
+pub(super) fn is_relative_or_absolute_specifier(specifier: &str) -> bool {
     specifier.starts_with("./")
         || specifier.starts_with("../")
         || specifier.starts_with('/')
