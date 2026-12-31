@@ -49,8 +49,8 @@ fn an_old_reclaim_starts_a_cycle_and_ends_it_beside_the_young_requests() {
     assert!(cmark::phase() == cmark::Phase::Done);
     assert_eq!(
         old_reclaim(),
-        (1, 1),
-        "a cycle that is done ends at the request, behind its young collection"
+        (0, 1),
+        "a cycle that is done ends at the request"
     );
     assert_eq!(cmark::end_young_cells(), 0);
     assert!(cmark::phase() == cmark::Phase::Idle);
@@ -80,7 +80,7 @@ fn external_births_mark_the_open_cycle() {
         born += step;
     }
     assert!(cmark::phase() == cmark::Phase::Done && !cmark::is_the_old_reclaim());
-    assert_eq!(old_reclaim(), (1, 1), "the request that ends it");
+    assert_eq!(old_reclaim(), (0, 1), "the request that ends it");
     gc_note_external_side_free(born);
 }
 
@@ -233,7 +233,7 @@ fn fullroom_leaves_the_cycle_open_past_its_room() {
             gc_note_external_side_alloc(step);
             born += step;
         }
-        assert_eq!(old_reclaim(), (1, 1));
+        assert_eq!(old_reclaim(), (0, 1));
         gc_note_external_side_free(born);
         super::super::pheap_cycle::finish_pending_sweep();
         born <= room + step
@@ -253,7 +253,7 @@ fn nobirthsweep_grows_the_heap_beside_its_dead() {
         large_old(BYTES, false);
         assert_eq!(old_reclaim(), (1, 0));
         cmark::run_to_end(0);
-        assert_eq!(old_reclaim(), (1, 1));
+        assert_eq!(old_reclaim(), (0, 1));
         assert!(crate::pheap::sweep::pending());
         let committed = crate::pheap::committed_bytes();
         large_old(BYTES / 2, false);
