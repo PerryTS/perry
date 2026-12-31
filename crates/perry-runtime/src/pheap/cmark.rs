@@ -91,6 +91,7 @@ mod plain;
 mod slots;
 mod stack;
 mod words;
+mod young_rows;
 pub use check::{check_after_trace, check_rows_after_prune};
 use check::{
     closing_holders_report, closing_stack_report, judge_pairs, judge_stack_ids, t0_cell, t0_check,
@@ -1997,17 +1998,8 @@ pub(super) fn kept_at_end(parent: *mut u8) -> bool {
     !super::contains(parent as usize) || in_row(parent as usize)
 }
 
-/// R-END-READS-YOUNG: a young collection runs in the same stop before the end by the
-/// marker's row, always.
-///
-/// INVARIANT: at the end no young cell is unread. A cell's words need no reading
-/// ([`begin_end`]), but the shape row it names is no word of it and no edge of t0: the
-/// table holds a row weakly, and a birth may take one that no other cell names. The young
-/// collection reads every young cell that lives and gives its row to the marker, words
-/// and carrier notes ([`young_scanned`]); the marker scans what that adds, and only then
-/// are rows retired and old cells freed. No program code runs in between. So no birth of
-/// a young cell notes its row. A cell born old is read by no young collection: whoever
-/// makes it the row's old carrier notes the row (`shapes::note_carrier_born_old`).
+/// Whoever asks for a full wants the dead young cells too, and the end of an
+/// open cycle takes none: a young collection runs first.
 pub fn owes_young_before_end() -> bool {
     if !BUILT {
         return false;
@@ -2016,7 +2008,7 @@ pub fn owes_young_before_end() -> bool {
     matches!(h.cm.phase, Phase::Marking | Phase::Done)
         && !h.cm.closing
         && !h.cm.exact()
-        && h.cm.sab2 & S2_ENDUNREAD == 0
+        && h.cm.late == 0
 }
 
 /// `fmark` of an old cell of this heap, also of one born after t0 (`target`
@@ -2051,6 +2043,7 @@ pub(super) fn thread_exit(h: &mut Heap) {
 /// old one. Young at t0: the starting collection scanned it and gave its old
 /// words to the marker. Born later: each of its words was reachable at t0, or
 /// logged when it was read from a weak place, or names a cell born since.
+/// Only the shape row each names is asked for ([`young_rows`]).
 /// What is scanned is the roots and the stack, the weak holders, and any old
 /// cell one of these names that the marker does not have. The remembered list
 /// stays: it is the next young collection's. Returns the weak holders.
@@ -2067,6 +2060,10 @@ pub fn begin_end() -> Vec<usize> {
     // The log is finished: every reference the program dropped since the
     // marker's stack ran empty.
     crate::gc::cmark_log_flush();
+    if h.cm.sab2 & S2_ENDUNREAD == 0 {
+        young_rows::read(h);
+        lap("young_rows");
+    }
     let before = h.cm.cells;
     while !(h.cm.stack.is_empty() && h.cm.cur == h.cm.cur_end && h.cm.inbox.is_empty()) {
         step(&mut h.cm, usize::MAX);

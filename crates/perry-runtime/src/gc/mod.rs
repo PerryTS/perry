@@ -394,11 +394,6 @@ fn gc_collect_minor_with_trigger_inner(
     {
         return gc_collect_full_mark_sweep_with_trigger(trigger);
     }
-    run_minor(trigger, escalation)
-}
-
-/// The young collection itself.
-fn run_minor(trigger: GcTriggerSnapshot, escalation: FullEscalation) -> GcCollectOutcome {
     if let Some(run) = diagnostic_hooks::MINOR_COLLECTION.get() {
         run(trigger, escalation)
     } else {
@@ -731,14 +726,12 @@ fn cmark_before_full(trigger: GcTriggerSnapshot) {
     {
         // The start is the young collection the end below would owe.
         let _ = gc_collect_minor_with_trigger_inner(trigger, FullEscalation::Refused);
-    } else if cmark::owes_young_before_end() {
-        // R-END-READS-YOUNG. Not through the request's own door: a malloc sweep that is
-        // due would answer it with the full this end is.
-        if !crate::pheap::young_enabled() {
-            cmark::abandon();
-            return;
-        }
-        let _ = run_minor(trigger, FullEscalation::Refused);
+    } else if cmark::owes_young_before_end()
+        && wants_memory_now(trigger.kind)
+        && crate::pheap::young_enabled()
+        && !oldgen::copied_minor_malloc_sweep_due(trigger.kind)
+    {
+        let _ = gc_collect_minor_with_trigger_inner(trigger, FullEscalation::Refused);
     }
     cmark::run_to_end(trigger.kind.ffi_code());
     if cmark::ends_by_row() {
