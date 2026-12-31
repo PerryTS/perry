@@ -1762,48 +1762,62 @@ mod census;
 use census::ReflectUse;
 pub use census::{Births, FromHir, Heritage, KeyUse, ModuleCensus, Receivers};
 
-/// The `this.k = ...` keys a function body stores, in order (closures not
-/// entered: their `this` is another binding unless an arrow, and an arrow's
-/// stores follow the body's own anyway).
+/// The `this.k = ...` keys a function body stores, in the order it adds them
+/// (closures not entered: their `this` is another binding unless an arrow,
+/// and an arrow's stores follow the body's own anyway). A value is evaluated
+/// before its store, so `this.a = this.b = v` adds `b` first, and a comma
+/// expression (the form minifiers emit) stores operand by operand. The list
+/// only votes for slots: it changes neither the keys of a layout nor their
+/// order.
 fn this_store_keys(body: &[Stmt]) -> Vec<String> {
-    let mut keys: Vec<String> = Vec::new();
-    fn walk(s: &Stmt, keys: &mut Vec<String>) {
-        let mut note = |k: &str| {
-            if !keys.iter().any(|x| x == k) {
-                keys.push(k.to_string());
-            }
-        };
-        match s {
-            Stmt::Expr(Expr::PropertySet {
-                object, property, ..
-            }) if matches!(object.as_ref(), Expr::This) => note(property),
-            Stmt::Expr(Expr::PutValueSet { target, key, .. })
-                if matches!(target.as_ref(), Expr::This) =>
-            {
-                if let Expr::String(k) = key.as_ref() {
-                    note(k)
-                }
-            }
-            Stmt::If {
-                then_branch,
-                else_branch,
-                ..
-            } => {
-                for t in then_branch {
-                    walk(t, keys);
-                }
-                if let Some(b) = else_branch {
-                    for t in b {
-                        walk(t, keys);
-                    }
-                }
-            }
-            _ => {}
+    fn note(k: &str, keys: &mut Vec<String>) {
+        if !keys.iter().any(|x| x == k) {
+            keys.push(k.to_string());
         }
     }
-    for s in body {
-        walk(s, &mut keys);
+    fn stores(e: &Expr, keys: &mut Vec<String>) {
+        match e {
+            Expr::PropertySet {
+                object,
+                property,
+                value,
+                ..
+            } if matches!(object.as_ref(), Expr::This) => {
+                stores(value, keys);
+                note(property, keys);
+            }
+            Expr::PutValueSet {
+                target, key, value, ..
+            } if matches!(target.as_ref(), Expr::This) => {
+                stores(value, keys);
+                if let Expr::String(k) = key.as_ref() {
+                    note(k, keys);
+                }
+            }
+            Expr::Closure { .. } => {}
+            e => perry_hir::walker::walk_expr_children(e, &mut |child| stores(child, keys)),
+        }
     }
+    fn walk(body: &[Stmt], keys: &mut Vec<String>) {
+        for s in body {
+            match s {
+                Stmt::Expr(e) => stores(e, keys),
+                Stmt::If {
+                    then_branch,
+                    else_branch,
+                    ..
+                } => {
+                    walk(then_branch, keys);
+                    if let Some(b) = else_branch {
+                        walk(b, keys);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut keys = Vec::new();
+    walk(body, &mut keys);
     keys
 }
 
