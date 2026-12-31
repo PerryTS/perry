@@ -1,7 +1,7 @@
 //! `--output-type cdylib`: a shared C library made of native files only. A C
 //! program declares its functions by hand and calls them.
 
-// `--output-type cdylib` is refused on Windows.
+// `native_library_windows.rs` has the tests of Windows.
 #![cfg(not(windows))]
 
 use object::{Object, ObjectSymbol};
@@ -735,7 +735,7 @@ fn a_library_needs_a_system_with_native_mode() {
     }
     let message = refusal(&files, &["--target", "windows"]);
     assert!(
-        message.contains("--output-type cdylib is not available for Windows yet"),
+        message.contains("cannot link a library for windows on this system; with --no-link"),
         "{message}"
     );
 }
@@ -746,6 +746,8 @@ fn a_library_compiles_for_another_system() {
     for (target, arch) in [
         ("linux-x86_64", object::Architecture::X86_64),
         ("linux-aarch64", object::Architecture::Aarch64),
+        ("windows-x86_64", object::Architecture::X86_64),
+        ("windows-aarch64", object::Architecture::Aarch64),
     ] {
         let flags = ["--target", target, "--no-link", "-o", "calc.o"];
         let compiled = compile(dir.path(), &calc_files(), &flags);

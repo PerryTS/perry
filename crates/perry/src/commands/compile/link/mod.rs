@@ -74,7 +74,7 @@ pub(super) mod wasi;
 #[cfg(feature = "target-wasi")]
 mod wasm_symbols;
 mod watchos_frameworks;
-mod windows_link;
+pub(super) mod windows_link;
 mod winui_assets;
 
 use archive_cache::{PreparedArchiveInputs, prepare_well_known_archives};

@@ -37,16 +37,59 @@ fn links_here(triple: &str) -> bool {
         return cfg!(target_os = "macos");
     }
     let is_linux = triple.contains("-linux-") && !triple.contains("android");
-    is_linux && cfg!(target_os = "linux") && triple.starts_with(std::env::consts::ARCH)
+    let is_system =
+        (is_linux && cfg!(target_os = "linux")) || (triple.contains("-windows-") && cfg!(windows));
+    is_system && triple.starts_with(std::env::consts::ARCH)
 }
 
 /// The linker's list of the names C code may see.
-fn export_list(names: &[String], is_apple: bool) -> String {
-    if is_apple {
+fn export_list(names: &[String], triple: &str) -> String {
+    if triple.contains("-apple-") {
         return names.iter().map(|name| format!("_{name}\n")).collect();
+    }
+    if triple.contains("-windows-") {
+        let names: String = names.iter().map(|name| format!("  {name}\n")).collect();
+        return format!("EXPORTS\n{names}");
     }
     let names: String = names.iter().map(|name| format!(" {name};")).collect();
     format!("{{ global:{names} local: *; }};\n")
+}
+
+/// What a Windows program links to call the functions of a DLL: `calc.dll.lib`
+/// for `calc.dll`, since `calc.lib` is the static library.
+fn import_library(output: &Path) -> PathBuf {
+    let mut path = output.as_os_str().to_owned();
+    path.push(".lib");
+    PathBuf::from(path)
+}
+
+/// The command that links a DLL. `memcpy` and the code that starts a DLL are
+/// linked into it, and the rest of the C library is the one that Windows has, so
+/// it runs where no Visual C++ Redistributable is installed and shares the heap
+/// with the program that loads it.
+fn windows_link_command(
+    linker: &Path,
+    object: &Path,
+    list: &Path,
+    output: &Path,
+    imports: &Path,
+) -> Command {
+    let option = |name: &str, path: &Path| {
+        let mut option = std::ffi::OsString::from(name);
+        option.push(path);
+        option
+    };
+    let mut command = Command::new(linker);
+    command
+        .args(["/NOLOGO", "/DLL", "/Brepro", "/OPT:REF"])
+        .arg(object);
+    command.arg(option("/DEF:", list));
+    command.arg(option("/IMPLIB:", imports));
+    command.args(["/NODEFAULTLIB", "libcmt.lib", "libvcruntime.lib"]);
+    command.args(["ucrt.lib", "kernel32.lib"]);
+    command.args(link::extra_link_args());
+    command.arg(option("/OUT:", output));
+    command
 }
 
 /// The command that links `object` into the library `output`. The library
@@ -111,6 +154,14 @@ fn exported_names(library: &Path) -> Result<Vec<String>> {
             let name = String::from_utf8_lossy(name);
             names.push(name.strip_prefix('_').unwrap_or(&name).to_string());
         }
+    } else if file.format() == object::BinaryFormat::Pe {
+        for export in file.exports()? {
+            let export = export?;
+            let object::read::NameOrOrdinal::Name(name) = export.name() else {
+                bail!("the library has an export without a name; this is an error in Perry");
+            };
+            names.push(String::from_utf8_lossy(name).into_owned());
+        }
     } else {
         let symbols = file.dynamic_symbols();
         for symbol in symbols.filter(|symbol| symbol.is_definition() && symbol.is_global()) {
@@ -150,13 +201,23 @@ fn header_path(beside: &Path) -> PathBuf {
     beside.with_file_name(format!("{name}.h"))
 }
 
+/// A constant that LLVM names after its bits in an object file for Windows,
+/// such as `__real@3ff0000000000000`. Every object that needs it has it, and
+/// the linker keeps one of them, so it is in nobody's way.
+fn is_shared_constant(name: &str) -> bool {
+    let kinds = ["__real@", "__xmm@", "__ymm@", "__zmm@"];
+    kinds.iter().any(|kind| name.starts_with(kind))
+}
+
 /// The names an object file defines for other files, as it spells them.
 fn defined_names(object: &[u8]) -> Result<Vec<String>> {
     let file = object::File::parse(object)?;
     let mut names = Vec::new();
     for symbol in file.symbols() {
-        if symbol.is_definition() && symbol.is_global() {
-            names.push(symbol.name()?.to_string());
+        let name = symbol.name()?;
+        let is_shared = file.format() == object::BinaryFormat::Coff && is_shared_constant(name);
+        if symbol.is_definition() && symbol.is_global() && !is_shared {
+            names.push(name.to_string());
         }
     }
     Ok(names)
@@ -227,7 +288,7 @@ pub(super) fn build(
     }
     if kind == Kind::Static {
         let output = args.output.clone();
-        let output = output.unwrap_or_else(|| output_path::c_archive_path(&stem));
+        let output = output.unwrap_or_else(|| output_path::c_archive_path(target, &stem));
         let archive = archive(&object, &functions, triple.contains("-apple-"))?;
         fs::write(&output, archive).with_context(|| format!("writing {}", output.display()))?;
         write_header(&output)?;
@@ -250,10 +311,19 @@ pub(super) fn build(
     let object_path = directory.path().join("perry_native_files.o");
     fs::write(&object_path, object).context("writing the object file")?;
     let list = directory.path().join("exports");
-    fs::write(&list, export_list(&functions, triple.contains("-apple-")))
-        .context("writing the list of exports")?;
+    fs::write(&list, export_list(&functions, &triple)).context("writing the list of exports")?;
     let has_threads = library.has_threads;
-    let mut command = link_command(&triple, target, &object_path, &list, &output, has_threads)?;
+    // Beside it the linker leaves a file nobody needs.
+    let imports = directory.path().join("imports.lib");
+    let is_windows = triple.contains("-windows-");
+    let mut command = if is_windows {
+        let linker = link::windows_link::find_linker(target, false)?;
+        let mut command = windows_link_command(&linker, &object_path, &list, &output, &imports);
+        link::windows_link::set_library_paths(&mut command, target, false);
+        command
+    } else {
+        link_command(&triple, target, &object_path, &list, &output, has_threads)?
+    };
     let (status, errors) = tool_output::run_internal_tool_with_errors(&mut command, verbose)?;
     if !status.success() {
         if let Some(missing) = native_files::missing_c_functions(ctx, &errors) {
@@ -262,6 +332,10 @@ pub(super) fn build(
         bail!("Linking the library failed");
     }
     check_exports(&output, &functions)?;
+    if is_windows {
+        let path = import_library(&output);
+        fs::copy(&imports, &path).with_context(|| format!("writing {}", path.display()))?;
+    }
     write_header(&output)?;
     if args.keep_intermediates {
         let kept = directory.keep();
@@ -334,39 +408,56 @@ mod tests {
     #[test]
     fn the_export_list_names_each_function() {
         let names = ["add".to_string(), "sub".to_string()];
-        assert_eq!(export_list(&names, true), "_add\n_sub\n");
+        let list = |triple| export_list(&names, triple);
+        assert_eq!(list("arm64-apple-macosx"), "_add\n_sub\n");
         assert_eq!(
-            export_list(&names, false),
+            list("x86_64-unknown-linux-gnu"),
             "{ global: add; sub; local: *; };\n"
         );
+        assert_eq!(list("x86_64-pc-windows-msvc"), "EXPORTS\n  add\n  sub\n");
+    }
+
+    #[test]
+    fn a_dll_needs_no_redistributable_and_has_a_library_for_its_callers() {
+        let path = Path::new;
+        let output = path("out/calc.dll");
+        let command = windows_link_command(
+            path("link.exe"),
+            path("a.o"),
+            path("list"),
+            output,
+            path("i"),
+        );
+        let arguments = arguments(&command).join(" ");
+        assert!(arguments.starts_with("/NOLOGO /DLL "), "{arguments}");
+        assert!(arguments.contains(" /DEF:list /IMPLIB:i /NODEFAULTLIB "));
+        assert!(arguments.ends_with(" /OUT:out/calc.dll"), "{arguments}");
+        // These two would make it load `VCRUNTIME140.dll`.
+        for name in [" msvcrt.lib", " vcruntime.lib"] {
+            assert!(!arguments.contains(name), "{arguments}");
+        }
+        assert_eq!(import_library(output), path("out/calc.dll.lib"));
     }
 
     #[test]
     fn a_library_links_for_its_own_system_only() {
-        // Perry builds no C library for Windows.
-        assert_eq!(
-            links_here(&perry_codegen::linker::host_triple()),
-            !cfg!(windows)
-        );
+        assert!(links_here(&perry_codegen::linker::host_triple()));
         assert!(!links_here("aarch64-linux-android"));
-        assert!(!links_here("x86_64-pc-windows-msvc"));
+        let is_x86_64_windows = cfg!(all(windows, target_arch = "x86_64"));
+        assert_eq!(links_here("x86_64-pc-windows-msvc"), is_x86_64_windows);
         assert!(!links_here("riscv64-unknown-linux-gnu"));
     }
 
     #[test]
-    fn a_web_page_and_windows_have_no_library() {
+    fn a_web_page_has_no_library() {
         for output_type in ["cdylib", "cstaticlib"] {
-            assert_eq!(check_target(output_type, None).is_ok(), !cfg!(windows));
-            for (target, message) in [
-                ("web", "needs native mode"),
-                ("windows", "not available for Windows yet"),
-            ] {
-                let error = check_target(output_type, Some(target)).expect_err(target);
-                let error = error.to_string();
-                assert!(error.contains(message), "{error}");
-                assert!(error.contains(&format!("--output-type {output_type} ")));
-                assert!(check_target("executable", Some(target)).is_ok());
-            }
+            assert!(check_target(output_type, None).is_ok());
+            assert!(check_target(output_type, Some("windows")).is_ok());
+            let error = check_target(output_type, Some("web")).expect_err("web");
+            let error = error.to_string();
+            assert!(error.contains("needs native mode"), "{error}");
+            assert!(error.contains(&format!("--output-type {output_type} ")));
+            assert!(check_target("executable", Some("web")).is_ok());
         }
         assert!(Kind::of("staticlib").is_none());
         assert!(Kind::of("dylib").is_none());
