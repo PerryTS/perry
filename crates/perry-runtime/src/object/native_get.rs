@@ -315,7 +315,7 @@ unsafe fn try_data_lookup_key(
         super::key_bytes_hash(key.as_ptr(), key.len())
     };
     // The probe's own word: a hop whose list holds this very string answers
-    // without reading key bytes (`keys_find_slot_by_bytes_resolved_hashed`).
+    // without reading key bytes (`key_list_position`).
     let key_word = if key_value.is_string() || key_value.is_short_string() {
         key_bits
     } else {
@@ -325,15 +325,14 @@ unsafe fn try_data_lookup_key(
     let mut inherited = false;
     for _ in 0..32 {
         let addr = object as usize;
-        let (header, keys, key_count, live, summary, dictionary, proto_id) =
+        let (header, view, live, summary, dictionary, proto_id) =
             if let Some(shape) = first_shape.take() {
                 // The receiver's live ordinary shape already proved ObjectHeader
                 // layout. Reuse it on wide, semantic and absent-key reads too;
                 // these facts are consumed without allocation or user code.
                 (
                     &*crate::gc::header_from_trusted_user_ptr(object.cast()),
-                    shape.keys,
-                    shape.logical_key_count,
+                    shape.keys_view(),
                     shape.live_inline_slot_count,
                     shape.summary,
                     false, // The retained proof came from the ordinary ShapeId band.
@@ -360,8 +359,7 @@ unsafe fn try_data_lookup_key(
                 }
                 (
                     header,
-                    descriptor.keys,
-                    descriptor.logical_key_count,
+                    descriptor.keys_view(),
                     descriptor.live_inline_slot_count,
                     descriptor.summary,
                     super::overflow::has_overflow(object),
@@ -414,22 +412,13 @@ unsafe fn try_data_lookup_key(
                 return Some(Some(value));
             }
         } else {
-            let keys = keys as usize as *const crate::array::ArrayHeader;
+            let (keys, key_count) = (view.arr().cast_const(), view.count());
             if !keys.is_null() {
-                // A shared list's index hangs on its trie node, which only the
-                // owner's view carries.
-                let view = if key_count >= crate::object::KEYS_INDEX_BUILD_THRESHOLD {
-                    crate::object::object_keys(object)
-                } else {
-                    crate::object::ObjectKeys::new(keys as *mut _, key_count)
-                };
                 // Public reads skip intrinsic and class-private entries.
                 // These facts come from the live owner proof without another
                 // shape lookup or allocation.
                 let slot = if summary & super::key_attrs::SUMMARY_PRIVATE == 0 {
-                    super::keys_lookup::keys_find_slot_by_bytes_resolved_hashed(
-                        view, key_count, key_word, key, key_hash,
-                    )
+                    super::keys_lookup::key_list_position(view, key_count, key_word, key, key_hash)
                 } else {
                     super::keys_lookup::keys_find_property_slot_by_bytes_resolved_hashed(
                         view, key_count, key_word, key, key_hash,

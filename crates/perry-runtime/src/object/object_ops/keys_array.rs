@@ -264,7 +264,7 @@ unsafe fn ensure_key_in_keys_array_inner(
         let name_bytes = std::slice::from_raw_parts(name_ptr, name_len);
         let key_hash = super::super::key_bytes_hash(name_ptr, name_len);
         let existing = if super::super::key_attrs::entry_is_private(entry) {
-            super::super::keys_find_private_slot_by_bytes(keys.arr(), key_count as u32, name_bytes)
+            super::super::keys_find_private_slot_by_bytes(keys, key_count as u32, name_bytes)
         } else {
             super::super::keys_index_lookup_property(obj, keys, name_bytes, key_hash)
         };

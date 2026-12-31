@@ -44,6 +44,17 @@ pub const fn edge_hash_with_entry(hash: u64, entry: u64) -> u64 {
     }
 }
 
+/// The appended slot's own hash, taken back out of its edge hash: the inverse
+/// of [`edge_hash_with_entry`] for the same `entry`.
+#[inline]
+pub const fn slot_hash_of_edge(edge_hash: u64, entry: u64) -> u64 {
+    if entry == 0 {
+        edge_hash
+    } else {
+        edge_hash.rotate_right(29) ^ entry.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+    }
+}
+
 /// The per-key shape summary bits of a cumulative attribute word
 /// ([`crate::canonical_key_attribute_word`]): accessor, non-writable,
 /// non-enumerable, non-configurable, private, holes

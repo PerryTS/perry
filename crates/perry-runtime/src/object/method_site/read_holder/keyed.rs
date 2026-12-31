@@ -8,33 +8,22 @@ pub(super) enum KeyRef<'a> {
     Name { word: u64, bytes: &'a [u8] },
 }
 impl KeyRef<'_> {
-    pub(super) unsafe fn position(
-        self,
-        keys: *const crate::array::ArrayHeader,
-        count: u32,
-    ) -> Option<u32> {
+    pub(super) unsafe fn position(self, keys: crate::object::ObjectKeys) -> Option<u32> {
+        let count = keys.count();
         let Self::Name { word, bytes } = self;
         let hash = crate::object::key_bytes_hash(bytes.as_ptr(), bytes.len());
         // Wide records already own a content-validated shape index. Do not
         // precede its lookup with an unbounded word scan of the same keys.
         if count >= crate::object::KEYS_INDEX_THRESHOLD {
             return crate::object::keys_find_property_slot_by_bytes_resolved_hashed(
-                crate::object::ObjectKeys::new(keys as *mut _, count),
-                count,
-                0,
-                bytes,
-                hash,
+                keys, count, 0, bytes, hash,
             );
         }
         // The word is tried inside the one back-to-front scan, never in a pass
         // ahead of it: a later noncanonical spelling of the same text is the
         // most-derived declaration and wins (#10595).
         crate::object::keys_find_property_slot_by_bytes_resolved_hashed(
-            crate::object::ObjectKeys::new(keys as *mut _, count),
-            count,
-            word,
-            bytes,
-            hash,
+            keys, count, word, bytes, hash,
         )
     }
 }
@@ -116,7 +105,7 @@ pub(super) unsafe fn walk_to_key(
         }
         let keys = shape.keys as usize as *const crate::array::ArrayHeader;
         if !keys.is_null()
-            && let Some(s) = key.position(keys, shape.logical_key_count)
+            && let Some(s) = key.position(shape.keys_view())
         {
             // This exact slot, not another name walk, supplies the data
             // admission proof kept by the existing holder memo. Its

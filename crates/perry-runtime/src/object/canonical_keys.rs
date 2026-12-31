@@ -2191,7 +2191,7 @@ pub(crate) use stats::{
     node_publishes_for_test, published_lists_for_test, reset_for_test, sizes_for_test,
 };
 pub(crate) use views::{
-    for_each_list_shapes, node_publishes, note_latched_away, published_node_of,
+    for_each_list_shapes, node_publishes, note_latched_away, published_node_of, with_backing_index,
     with_backing_shapes, with_list_shapes,
 };
 
