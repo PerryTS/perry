@@ -270,7 +270,7 @@ pub(super) struct Cm {
     pub young_log: bool,
     pub sab: u32,
     /// The words of [`WORDS2`].
-    pub sab2: u8,
+    pub sab2: u16,
     /// Slices run in this cycle.
     pub slices: u64,
     /// `PHEAP_CMARK_OWED` and the root phase the collection is in (an `OW_*` bit).
@@ -700,11 +700,11 @@ fn shade_in(cm: &mut Cm, t: Target, validate: bool) -> bool {
 /// the start of an old cell (the reference form is `header + GC_HEADER_SIZE`).
 #[inline(never)]
 fn visit_word(cm: &mut Cm, word: u64) {
-    visit_word_in(cm, word);
+    visit_word_in::<false>(cm, word);
 }
-/// [`visit_word`] expanded in the word loop of any other slice.
+/// [`visit_word`] expanded in the word loop of any other slice (`SLICE`: R-LEAF).
 #[inline(always)]
-fn visit_word_in(cm: &mut Cm, word: u64) {
+fn visit_word_in<const SLICE: bool>(cm: &mut Cm, word: u64) {
     if cm.ids_on && crate::gc::is_provider_word(word) {
         push_id(cm, word);
         return;
@@ -716,7 +716,9 @@ fn visit_word_in(cm: &mut Cm, word: u64) {
     let strict = cm.sab & SAB_NOVALIDATE == 0;
     let header = a - HEADER;
     if let Some(t) = target(cm, header, strict) {
-        shade(cm, t);
+        if shade(cm, t) && SLICE {
+            plain::drop_leaf(cm);
+        }
     } else if header >= cm.malloc_range.0 && header <= cm.malloc_range.1 {
         visit_malloc(cm, header);
     }
@@ -930,12 +932,14 @@ fn step_in(cm: &mut Cm, mut budget: usize) -> bool {
         cm.cur = to;
         cm.scanned += words * 8;
         budget -= words;
+        let cells = cm.cells;
         for at in (from..to).step_by(8) {
             let w = load_word(at);
             if may_name(w) || cm.ids_on {
-                visit_word_in(cm, w);
+                visit_word_in::<true>(cm, w);
             }
         }
+        budget = budget.saturating_sub((cm.cells - cells) as usize);
         if cm.cur != cm.cur_end {
             return false;
         }
@@ -947,6 +951,10 @@ fn step_in(cm: &mut Cm, mut budget: usize) -> bool {
 /// says so now and did not at t0 changed by stores and removals, and each logged
 /// the word it took away. A forwarded cell names its successor. With a provider
 /// registered every word is read: its handles are no references of a layout.
+///
+/// So the answer holds at every point of a slice, whenever in the cycle it is asked:
+/// where the cell is marked (R-LEAF, `plain`) as where it is taken off the stack.
+#[inline(always)]
 fn holds_no_reference(cm: &Cm, header: usize) -> bool {
     if cm.ids_on {
         return false;
@@ -1114,7 +1122,7 @@ pub fn sabotaged(sab: u32) -> bool {
 }
 
 /// [`sabotaged`] for the words of [`WORDS2`].
-pub fn sabotaged2(bit: u8) -> bool {
+pub fn sabotaged2(bit: u16) -> bool {
     heap().cm.sab2 & bit != 0
 }
 
@@ -1983,7 +1991,7 @@ pub fn configure(on: bool, check: u8, sab: u32) {
 }
 /// Unit tests: these words of [`WORDS2`], set directly.
 #[cfg(test)]
-pub fn sabotage2_in_tests(bits: u8) {
+pub fn sabotage2_in_tests(bits: u16) {
     heap().cm.sab2 = bits;
 }
 /// Unit tests: the young cells the last end scanned, weak holders aside.
@@ -2020,6 +2028,12 @@ pub fn step_words(k: usize) -> bool {
     let h = heap();
     assert!(h.mode == Mode::Idle);
     h.cm.phase == Phase::Marking && step(&mut h.cm, k)
+}
+/// Unit tests: bytes marked, bytes scanned, cells scanned.
+#[cfg(test)]
+pub fn sums_in_tests() -> (usize, usize, u64) {
+    let cm = &heap().cm;
+    (cm.live_bytes, cm.scanned, cm.cells)
 }
 #[cfg(test)]
 pub fn t0_violations() -> u64 {

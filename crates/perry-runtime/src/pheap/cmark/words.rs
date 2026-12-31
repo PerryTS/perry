@@ -107,25 +107,28 @@ pub const WORDS: [(&str, u32); 33] = [
     ("leadall", SAB_LEADALL),
 ];
 
-/// More words, in a byte of their own (`Cm::sab2`). None of them turns the plain word loop off.
+/// More words, in a word of their own (`Cm::sab2`). None of them turns the plain word loop off.
 ///
 /// `runslices`: a slice at every run (R-SLICE-PAGE taken away).
-pub const S2_RUNSLICES: u8 = 1;
+pub const S2_RUNSLICES: u16 = 1;
 /// `hookslast`: a region's pages with hooks are swept after its others (R-HOOKS-FIRST).
-pub const S2_HOOKSLAST: u8 = 2;
+pub const S2_HOOKSLAST: u16 = 2;
 /// `bandofall`: the room is measured in the band of all bytes held (R-ROOM-BAND).
-pub const S2_BANDOFALL: u8 = 4;
+pub const S2_BANDOFALL: u16 = 4;
 /// `dueheld`: a window before a full that is due already may double the heap (R-DUE-WINDOW).
-pub const S2_DUEHELD: u8 = 8;
+pub const S2_DUEHELD: u16 = 8;
 /// `plainrows`: the plain word loop takes every shape row for given.
-pub const S2_PLAINROWS: u8 = 16;
+pub const S2_PLAINROWS: u16 = 16;
 /// To ask for a cell's mark gives an old cell to the starting marker (R-ASK; unit tests only).
-pub const S2_ASKGIVES: u8 = 32;
+pub const S2_ASKGIVES: u16 = 32;
 /// The start gives the marker a weak pair's old value whatever it knows of the key (R-PAIR).
-pub const S2_PAIRGIVES: u8 = 64;
+pub const S2_PAIRGIVES: u16 = 64;
 /// A registry whose cleanup job is recorded is not given to the marker (R-JOB).
-pub const S2_JOBSILENT: u8 = 128;
-pub const WORDS2: [(&str, u8); 8] = [
+pub const S2_JOBSILENT: u16 = 128;
+/// The marker takes an array it meets for one without references, whatever its layout
+/// says (R-LEAF).
+pub const S2_LEAFARRAYS: u16 = 256;
+pub const WORDS2: [(&str, u16); 9] = [
     ("runslices", S2_RUNSLICES),
     ("hookslast", S2_HOOKSLAST),
     ("bandofall", S2_BANDOFALL),
@@ -134,4 +137,5 @@ pub const WORDS2: [(&str, u8); 8] = [
     ("askgives", S2_ASKGIVES),
     ("pairgives", S2_PAIRGIVES),
     ("jobsilent", S2_JOBSILENT),
+    ("leafarrays", S2_LEAFARRAYS),
 ];
