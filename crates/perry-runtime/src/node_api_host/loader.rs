@@ -361,7 +361,7 @@ pub(crate) fn read_absent_dir(
 ) -> Option<Vec<crate::embedded::EmbeddedDirEntry>> {
     let request = normalize_request(path);
     let (_, directory) = request.rsplit_once("/node_modules/")?;
-    if Path::new(path).exists() {
+    if crate::agent_state::fs::path_exists(path) {
         return None;
     }
     let addons = listing().logical_ids.iter().map(String::as_str);

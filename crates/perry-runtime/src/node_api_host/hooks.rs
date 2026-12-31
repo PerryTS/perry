@@ -93,8 +93,11 @@ pub(crate) fn read_absent_dir(path: &str, recursive: bool) -> Option<Vec<Embedde
         .and_then(|host| (host.read_absent_dir)(path, recursive))
 }
 
-/// Whether [`read_absent_dir`] lists `path` in its directory.
-pub(crate) fn ships_absent_file(path: &str) -> bool {
+/// Whether `path` is a directory [`read_absent_dir`] answers for, or a file in one.
+pub(crate) fn ships_absent_path(path: &str) -> bool {
+    if read_absent_dir(path, false).is_some() {
+        return true;
+    }
     let path = std::path::Path::new(path);
     let (Some(parent), Some(name)) = (path.parent().and_then(|dir| dir.to_str()), path.file_name())
     else {

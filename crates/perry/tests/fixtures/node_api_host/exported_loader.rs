@@ -206,6 +206,7 @@ exports = module.exports;
 exports.found = [entry.isFile(), entry.name, list(path.join(__dirname, 'build/Release'))[0]].join();
 exports.other = list(path.join(__dirname, '../unlisted-addon/prebuilds'))[0];
 exports.exists = [
+  __dirname,
   path.join(prebuilds, tuple, entry.name),
   path.join(prebuilds, tuple, 'other.node'),
   path.join(__dirname, '../unlisted-addon/prebuilds', tuple, entry.name),
@@ -277,6 +278,6 @@ fn a_loader_that_lists_its_prebuilds_survives_relocation() {
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "8523 true,addon.node,ENOENT ENOENT true,false,false\n"
+        "8523 true,addon.node,ENOENT ENOENT true,true,false,false\n"
     );
 }
