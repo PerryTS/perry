@@ -1,17 +1,29 @@
-//! Linked wasm checks: bounds, weak atom identity and the agent's intern table.
+//! Linked wasm checks: bounds, atom records and the agent's intern table.
+use super::atom_record_rule::{Place, check_name, missing_record};
 use super::*;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn check_atoms() {
     let mut checked = 0;
     // The fixture's temporary heap input exists only to probe the real
     // intern entry point; no collection may run with that raw input live.
     let _no_gc = crate::gc::GcSuppressScope::new();
+    let (start, end) = atom_bounds();
+    let mut names = BTreeMap::<&[u8], Vec<(Place, usize)>>::new();
     unsafe {
-        for atom in records::<StaticAtom>(atom_bounds()) {
-            let Some(bytes) = atom_bytes(atom) else {
+        for atom in image_atoms() {
+            let Some(bytes) = atom_bytes(atom).filter(|bytes| !bytes.is_empty()) else {
                 continue;
             };
-            if bytes.is_empty() {
+            let place = match (*atom)._pad {
+                _ if !(start..end).contains(&(atom as usize)) => Place::Runtime,
+                [_, 0, 0] => Place::Site,
+                [1, 1, 0] => Place::Colour,
+                flags => panic!("invalid atom flags {flags:?} for {bytes:?}"),
+            };
+            let records = names.entry(bytes).or_default();
+            records.push((place, (*atom).string as usize));
+            if place == Place::Runtime {
                 continue;
             }
             assert!(crate::string::is_image_string((*atom).string));
@@ -27,34 +39,9 @@ pub(super) fn check_atoms() {
                 (*atom).string,
                 "program image atom must be the intern table's answer"
             );
-            let mut copies = 0;
-            let mut colours = 0;
-            for other in records::<StaticAtom>(atom_bounds()) {
-                if atom_bytes(other) != Some(bytes) {
-                    continue;
-                }
-                match (*other)._pad {
-                    [_, 0, 0] => copies += 1,
-                    [1, 1, 0] => colours += 1,
-                    flags => panic!("invalid atom flags {flags:?} for {bytes:?}"),
-                }
-            }
-            assert!(colours <= 1, "duplicate colour record for {bytes:?}");
-            // None beside a colour record: no site of the program names the key, or the
-            // runtime declares it and has its record in its own list.
-            assert!(
-                copies <= 1,
-                "weak_odr atom must have one program address: {copies} of {bytes:?}"
-            );
-            for other in image_atoms() {
-                assert!(
-                    atom_bytes(other) != Some(bytes) || (*other).string == (*atom).string,
-                    "the records of a name must share one string: {bytes:?}"
-                );
-            }
-            if bytes == b"wrt2cSharedKey" {
+            if bytes == b"wrt2cSharedKey" && place == Place::Site {
                 eprintln!(
-                    "wasm atom coalescing: wrt2cSharedKey atom={:p} string={:p} intern={:p} copies={copies}",
+                    "wasm atom coalescing: wrt2cSharedKey atom={:p} string={:p} intern={:p}",
                     atom,
                     (*atom).string,
                     interned
@@ -63,6 +50,38 @@ pub(super) fn check_atoms() {
             checked += 1;
         }
     }
+    for (name, records) in &names {
+        if let Err(fault) = check_name(records) {
+            panic!("atom {:?}: {fault}", String::from_utf8_lossy(name));
+        }
+    }
     eprintln!("wasm program image atoms: {checked} intern lookups passed");
+    check_layout_keys();
     super::literal_birth::check_image_indices();
+}
+
+/// Every atom a linked layout's key points at is a record of the image. A program
+/// without the runtime's object part links no list and looks no name up.
+fn check_layout_keys() {
+    if crate::object_value_doors::RUNTIME_ATOMS.get().is_none() {
+        return;
+    }
+    let records: BTreeSet<usize> = image_atoms().map(|atom| atom as usize).collect();
+    let mut keys = 0;
+    for desc in super::literal_birth::image_descriptors() {
+        let d = unsafe { &*desc };
+        if d.key_count == 0 {
+            continue;
+        }
+        let named = unsafe { std::slice::from_raw_parts(d.keys, d.key_count as usize) };
+        if let Some(atom) = missing_record(named.iter().map(|key| key.atom as usize), &records) {
+            let name = unsafe { atom_bytes(atom as *const StaticAtom) }.unwrap_or_default();
+            panic!(
+                "layout key without an atom record in the image: {:?} at {atom:#x}",
+                String::from_utf8_lossy(name)
+            );
+        }
+        keys += named.len();
+    }
+    eprintln!("wasm layout keys: {keys} atom records found");
 }

@@ -132,9 +132,12 @@ def main() -> int:
     seeds = re.search(r"wasm static seeds: (\d+) seeds, (\d+) image, (\d+) by-names mints", executed.stderr)
     if not seeds or int(seeds.group(1)) < 2 or seeds.group(1) != seeds.group(2) or int(seeds.group(3)) != 0:
         sys.exit("the linked fixture must install at least two image seeds and mint none by names")
-    atom = re.search(r"wrt2cSharedKey atom=(0x[0-9a-f]+) string=(0x[0-9a-f]+) intern=(0x[0-9a-f]+) copies=1", executed.stderr)
+    atom = re.search(r"wrt2cSharedKey atom=(0x[0-9a-f]+) string=(0x[0-9a-f]+) intern=(0x[0-9a-f]+)", executed.stderr)
     if not atom or atom.group(2) != atom.group(3):
         sys.exit("two-module atom coalescing / intern identity gate did not run")
+    keys = re.search(r"wasm layout keys: (\d+) atom records found", executed.stderr)
+    if not keys or int(keys.group(1)) < 4:
+        sys.exit("the check of the layouts' atom records did not run")
     if "42\nwrt2cSharedKey,localOnly wrt2cSharedKey,peerOnly\nimage selftest program ran\n" != executed.stdout:
         sys.exit("collections changed the fixture's values or keys")
     print(f"wasm image selftest passed: {passed} checks, {section_bytes}-byte perry_strings section; "
