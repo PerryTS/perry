@@ -1,7 +1,9 @@
 // `Symbol` reached as a value, and in source text that is compiled at run
 // time, has every well-known symbol that a compiled `Symbol.x` names.
 const compiled: Record<string, symbol> = {
+  asyncDispose: Symbol.asyncDispose,
   asyncIterator: Symbol.asyncIterator,
+  dispose: Symbol.dispose,
   hasInstance: Symbol.hasInstance,
   isConcatSpreadable: Symbol.isConcatSpreadable,
   iterator: Symbol.iterator,
