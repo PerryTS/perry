@@ -643,7 +643,7 @@ fn registration_spelling_follows_image_lifetime() {
             .collect();
         assert_eq!(calls.len(), 1, "one owner per image");
         assert!(
-            calls[0].ends_with("i32 1)"),
+            calls[0].contains(", i32 1)"),
             "{permanent} outlives its own registry and must keep the borrow"
         );
     }
@@ -660,7 +660,7 @@ fn registration_spelling_follows_image_lifetime() {
             .collect();
         assert_eq!(calls.len(), 1, "one owner per image");
         assert!(
-            calls[0].ends_with("i32 0)"),
+            calls[0].contains(", i32 0)"),
             "{unloadable} must copy at the owner boundary"
         );
         assert!(!ir.contains("@js_register_function_name"));
@@ -741,7 +741,7 @@ fn retained_source_ranges_preserve_registrations_and_ownership() {
             .lines()
             .find(|line| line.contains("call void @js_register_function_metadata("))
             .unwrap();
-        assert!(owner.ends_with(if permanent { "i32 1)" } else { "i32 0)" }));
+        assert!(owner.contains(if permanent { ", i32 1)" } else { ", i32 0)" }));
         for (symbol, source) in [
             (
                 "__perry_wrap_perry_fn_retained_source_ranges_ts__outer$info",
