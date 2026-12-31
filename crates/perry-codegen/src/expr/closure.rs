@@ -12,79 +12,51 @@ use crate::types::{DOUBLE, I32, I64, PTR};
 
 use super::{FnCtx, lower_expr, nanbox_pointer_inline};
 
-/// The activation cells of the compiler-private step closure for a lowered
-/// plain async activation: every id its terminal `ReleaseBoxes` arms name, or
-/// `None` for any other closure. `ReleaseBoxes` is emitted only in that
-/// closure's terminal arms; user-authored closures can never contain it.
-///
-/// Queued and running instances of this closure are already covered by the
-/// activation token's refcount. Counting those boxed capture slots as escaping
-/// GC-closure edges would make every cell in the complete activation frame
-/// wait for a full collection, even when no user closure can observe it. A
-/// cell from an ENCLOSING scope is not covered by that token (#10464: its
-/// owner frame now releases it at scope exit), so only these ids go uncounted.
-pub(crate) fn plain_async_step_release_ids(
-    stmts: &[Stmt],
-) -> Option<std::collections::HashSet<u32>> {
-    fn walk(stmts: &[Stmt], out: &mut Option<std::collections::HashSet<u32>>) {
-        for stmt in stmts {
-            match stmt {
-                Stmt::ReleaseBoxes(ids) => out
-                    .get_or_insert_with(Default::default)
-                    .extend(ids.iter().copied()),
-                Stmt::If {
-                    then_branch,
-                    else_branch,
-                    ..
-                } => {
-                    walk(then_branch, out);
-                    if let Some(else_branch) = else_branch {
-                        walk(else_branch, out);
-                    }
-                }
-                Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => walk(body, out),
-                Stmt::For { init, body, .. } => {
-                    if let Some(init) = init {
-                        walk(std::slice::from_ref(init.as_ref()), out);
-                    }
-                    walk(body, out);
-                }
-                Stmt::Try {
-                    body,
-                    catch,
-                    finally,
-                    ..
-                } => {
-                    walk(body, out);
-                    if let Some(catch) = catch {
-                        walk(&catch.body, out);
-                    }
-                    if let Some(finally) = finally {
-                        walk(finally, out);
-                    }
-                }
-                Stmt::Switch { cases, .. } => {
-                    for case in cases {
-                        walk(&case.body, out);
-                    }
-                }
-                Stmt::Labeled { body, .. } => walk(std::slice::from_ref(body.as_ref()), out),
-                Stmt::Let { .. }
-                | Stmt::Expr(_)
-                | Stmt::Return(_, _)
-                | Stmt::Break
-                | Stmt::Continue
-                | Stmt::LabeledBreak(_)
-                | Stmt::LabeledContinue(_)
-                | Stmt::Throw(_)
-                | Stmt::PreallocateBoxes(_)
-                | Stmt::PreallocateTdzBoxes(_) => {}
-            }
+/// Whether this is the body of the compiler-private step closure of a lowered
+/// plain async activation. Only the terminal arms of that closure contain
+/// `ReleaseBoxes`; a closure of the program never does.
+pub(crate) fn is_plain_async_step(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|stmt| match stmt {
+        Stmt::ReleaseBoxes(_) => true,
+        Stmt::If {
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            is_plain_async_step(then_branch)
+                || else_branch.as_deref().is_some_and(is_plain_async_step)
         }
-    }
-    let mut out = None;
-    walk(stmts, &mut out);
-    out
+        Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => is_plain_async_step(body),
+        Stmt::For { init, body, .. } => {
+            init.as_deref()
+                .is_some_and(|init| is_plain_async_step(std::slice::from_ref(init)))
+                || is_plain_async_step(body)
+        }
+        Stmt::Try {
+            body,
+            catch,
+            finally,
+            ..
+        } => {
+            is_plain_async_step(body)
+                || catch
+                    .as_ref()
+                    .is_some_and(|catch| is_plain_async_step(&catch.body))
+                || finally.as_deref().is_some_and(is_plain_async_step)
+        }
+        Stmt::Switch { cases, .. } => cases.iter().any(|case| is_plain_async_step(&case.body)),
+        Stmt::Labeled { body, .. } => is_plain_async_step(std::slice::from_ref(body.as_ref())),
+        Stmt::Let { .. }
+        | Stmt::Expr(_)
+        | Stmt::Return(_, _)
+        | Stmt::Break
+        | Stmt::Continue
+        | Stmt::LabeledBreak(_)
+        | Stmt::LabeledContinue(_)
+        | Stmt::Throw(_)
+        | Stmt::PreallocateBoxes(_)
+        | Stmt::PreallocateTdzBoxes(_) => false,
+    })
 }
 
 /// Push the word a fresh closure stores in the capture slot for `cap_id`:
@@ -202,12 +174,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // closure body can deref it via js_box_get/set. Without
             // this, each closure would get a snapshot of the box's
             // current value.
-            let plain_async_step_cells = plain_async_step_release_ids(body);
-            let uncounted_box_capture = |cap_id: &u32| {
-                plain_async_step_cells
-                    .as_ref()
-                    .is_some_and(|cells| cells.contains(cap_id))
-            };
+            let is_plain_async_step = is_plain_async_step(body);
             // The birth rule (`stmt::binding_cell`): every cell binding this
             // closure captures has its cell before any slot word is read.
             crate::stmt::binding_cell::ensure_capture_cells(ctx, &auto_captures);
@@ -274,49 +241,23 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let cap_count_val = if *captures_this && !*is_arrow {
                 total_caps_word
                     | crate::runtime_abi::CLOSURE_CAPTURES_THIS_FLAG
-                    | lexical_this_flag(plain_async_step_cells.is_some())
+                    | lexical_this_flag(is_plain_async_step)
             } else {
                 total_caps_word
             };
-            let cap_count = cap_count_val.to_string();
             // Closures with NO captures (and no `this` to patch) are
             // observationally identical across every call site that
             // produces them, so route through `js_closure_alloc_singleton`
             // to share a single ClosureHeader cached by body info.
             //
-            // Closures WITH captures route through
-            // `js_closure_alloc_with_captures_singleton` whenever none of
-            // those captures are mutated by the body (the common case
-            // for ECS callbacks like `(eid, arch, compId) => { ...
-            // changeset ... }` capturing `this._changeset`). The cache
-            // keys on (body info, capture_bits…) so distinct capture
-            // values still produce distinct closures; identical
-            // (func, captures) at a hot call site re-uses the cached
-            // ClosureHeader and skips gc_malloc + gc_check_trigger.
-            //
-            // We skip the captured-singleton path for closures whose
-            // body mutates an unboxed capture: those want fresh
-            // per-call identity because the captured slot itself holds
-            // mutable state for that invocation.
-            //
-            // Closures that capture `this` are still routable through
-            // the captured-singleton path — we include the `this` value
-            // in the cache buffer (at slot `auto_captures.len()`,
-            // matching the runtime layout), so distinct receivers
-            // produce distinct cache keys. Hot ECS class methods like
-            // `World.executeEntityCommands` benefit from this: their
-            // inner arrow `(eid, arch, compId) => ... changeset ...`
-            // is created per-call but always with the same `this` (the
-            // World) and same captures (`this._changeset`).
-            // Boxed captures may use the bulk cache helper, but codegen still
-            // follows it with `js_closure_set_box_capture_ptr` for only those
-            // slots. The idempotent write declares exact lifetime edges
-            // without guessing from arbitrary pointer-shaped values.
+            // A closure with captures is always a fresh one. A step closure
+            // captures the cells of its own activation, so a cache of them
+            // could never hit; as GC roots its entries would keep what
+            // finished activations last awaited.
             //
             // IDENTITY CAVEAT (#4831 follow-up — Stripe `protoExtend`):
-            // the singleton-sharing paths (`js_closure_alloc_singleton` /
-            // `js_closure_alloc_with_captures_singleton`) return ONE cached
-            // `ClosureHeader` for a given (body info[, capture-bits]) key, so two
+            // the singleton-sharing path (`js_closure_alloc_singleton`) returns
+            // ONE cached `ClosureHeader` for a given body info, so two
             // evaluations of the same closure literal observe the SAME function
             // object — and therefore the SAME `.prototype`. A non-arrow
             // `function` expression that is used as a CONSTRUCTOR must instead
@@ -326,32 +267,15 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             //   `const Constructor = function (...a) { Super.apply(this, a); };
             //    Constructor.prototype = Object.create(Super.prototype);
             //    Object.assign(Constructor.prototype, sub); return Constructor;`
-            // `Constructor` captures only the constant `Super`, so the
-            // (func_ptr, Super-bits) cache key was identical for every resource
-            // and they all shared ONE `Constructor`/`prototype`. Each
-            // `Object.assign(Constructor.prototype, methods)` then clobbered the
-            // previous resource's methods, so every `stripe.<resource>.<method>`
-            // resolved to the last-registered resource (e.g. `products.create`
-            // ran webhook_endpoints' method) — the `replace is not a function`
-            // symptom.
+            // With one `Constructor`/`prototype` for every resource, each
+            // `Object.assign(Constructor.prototype, methods)` clobbers the
+            // previous resource's methods, and every `stripe.<resource>.<method>`
+            // resolves to the last-registered resource (e.g. `products.create`
+            // runs webhook_endpoints' method).
             //
-            // The Stripe fix restricted the caches to arrows (no own
-            // `.prototype`, not constructable) plus non-arrow all-boxed
-            // captures. pi's boot showed that is still not enough: identity
-            // itself is observable (`===`, expandos, setPrototypeOf), not
-            // just `.prototype`, so ANY user literal is off-limits — see the
-            // identity gate below.
-            let mut write_ids = std::collections::HashSet::new();
-            crate::boxed_vars::collect_write_ids_in_stmts(body, &mut write_ids);
-            let writes_unboxed_capture = auto_captures
-                .iter()
-                .any(|cap_id| !ctx.boxed_vars.contains(cap_id) && write_ids.contains(cap_id));
-            let captures_all_boxed = !*captures_this
-                && !*captures_new_target
-                && !auto_captures.is_empty()
-                && auto_captures
-                    .iter()
-                    .all(|cap_id| ctx.boxed_vars.contains(cap_id));
+            // Arrows (no own `.prototype`, not constructable) are no
+            // exception: identity itself is observable, see the gate below.
+            //
             // IDENTITY GATE (pi boot blocker): a closure literal evaluation
             // must produce a FRESH function object every time it runs
             // (ECMA-262 OrdinaryFunctionCreate). Sharing one ClosureHeader
@@ -364,51 +288,19 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // came from the same arrow literal with bit-identical captures,
             // so its boot died on exactly that throw.
             //
-            // The singleton caches therefore only serve closures the
+            // The singleton cache therefore only serves closures the
             // COMPILER synthesized: the async-activation step closures
-            // recognized by `plain_async_step_release_ids` (their terminal
+            // recognized by `is_plain_async_step` (their terminal
             // `ReleaseBoxes` arms cannot appear in user code, and their
             // identity never escapes the runtime's promise machinery).
-            // Those are the closures the caches were built for — re-created
-            // per resume with the same per-activation box captures. User
-            // arrows and function expressions always mint fresh objects.
-            let is_plain_async_step = plain_async_step_cells.is_some();
-            let singleton_identity_safe = is_plain_async_step && (*is_arrow || captures_all_boxed);
             // A literal method whose function object no program code reads has
             // no observable identity either (wpfacts `method_identity`).
             let no_capture_singleton = total_caps == 0
                 && (is_plain_async_step && *is_arrow
                     || !ctx.wpfacts_off && ctx.wpfacts.unread_methods.contains(func_id));
-            let captured_singleton =
-                singleton_identity_safe && !no_capture_singleton && !writes_unboxed_capture;
-
-            let new_target_value_for_cache = if captured_singleton && *captures_new_target {
-                Some(crate::codegen::new_target::current(ctx))
-            } else {
-                None
-            };
-
-            // For captures_this, the cache buffer needs an extra slot for
-            // the `this` value so the cache key distinguishes closures with
-            // different receivers. We load `this` here (mirroring the
-            // post-create patch site below) when we're taking the
-            // captured-singleton path.
-            let this_value_for_cache = if captured_singleton && *captures_this {
-                let this_slot = ctx.this_stack.last().cloned();
-                Some(if let Some(slot) = this_slot {
-                    ctx.block().load(DOUBLE, &slot)
-                } else {
-                    // Issue #1845: never a 0.0 sentinel. See the matching
-                    // comment on the post-create patch path below.
-                    crate::expr::body_call::unbound_this_value(ctx)
-                })
-            } else {
-                None
-            };
-
             // Fresh closures can install boxed and ordinary captures in bulk.
             // The runtime roots and refreshes every word on its collecting arm.
-            let bulk_fresh_init = !no_capture_singleton && !captured_singleton && total_caps > 0;
+            let bulk_fresh_init = !no_capture_singleton && total_caps > 0;
             // The function object's kind (`%AsyncFunction.prototype%` and the
             // generator kinds) is in its info from `artifacts.rs`, which reads
             // `perry_hir::fn_proto::FnProtoKind` for every closure body.
@@ -481,37 +373,6 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let closure_handle = if no_capture_singleton {
                 let blk = ctx.block();
                 blk.call(I64, "js_closure_alloc_singleton", &[(PTR, &info_ref)])
-            } else if captured_singleton {
-                // Stack-allocate a `[u64; total_caps]` capture buffer
-                // (auto captures, plus `this` at the reserved slot if
-                // captures_this). The runtime helper copies these
-                // verbatim into the cached closure's capture slots.
-                let n_total = total_caps;
-                let buf = ctx.func.alloca_entry_array(I64, n_total);
-                {
-                    let blk = ctx.block();
-                    for (i, v_bits) in captured_value_bits.iter().enumerate() {
-                        let slot = blk.gep(I64, &buf, &[(I64, &format!("{}", i))]);
-                        blk.store(I64, v_bits, &slot);
-                    }
-                    if let Some(new_target_v) = &new_target_value_for_cache {
-                        let slot =
-                            blk.gep(I64, &buf, &[(I64, &format!("{}", new_target_capture_idx))]);
-                        let v_bits = blk.bitcast_double_to_i64(new_target_v);
-                        blk.store(I64, &v_bits, &slot);
-                    }
-                    if let Some(this_v) = &this_value_for_cache {
-                        let slot = blk.gep(I64, &buf, &[(I64, &format!("{}", this_capture_idx))]);
-                        let v_bits = blk.bitcast_double_to_i64(this_v);
-                        blk.store(I64, &v_bits, &slot);
-                    }
-                }
-                let blk = ctx.block();
-                blk.call(
-                    I64,
-                    "js_closure_alloc_with_captures_singleton",
-                    &[(PTR, &info_ref), (I32, &cap_count), (PTR, &buf)],
-                )
             } else {
                 let words: Vec<String> = (0..total_caps)
                     .map(|i| {
@@ -531,7 +392,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 ctx.block()
                     .note_fn_info(&func_name, |f| f.born_own_slots = Some(own_slots));
                 let own_slots = usize::from(own_slots);
-                let frame = if own_slots == 0 {
+                // A step closure outlives the call: a promise holds it.
+                let frame = if own_slots == 0 && !is_plain_async_step {
                     frame_birth(
                         ctx,
                         *func_id,
@@ -638,49 +500,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 }
             };
 
-            // The captured-singleton helper writes captures internally. Boxed
-            // slots still take the dedicated, idempotent setter afterward so
-            // their lifetime edges are declared; fresh closures need every
-            // slot initialized here. The compiler-private plain-async step
-            // closure is different: its activation refcount already covers
-            // every queued/running instance of its OWN cells, so declaring its
-            // whole boxed frame as escaped would delay every terminal cell
-            // until a full GC. User closures nested inside it still take the
-            // dedicated setter and therefore preserve #8213's escaped-cell
-            // lifetime, and so does a step closure's capture of an enclosing
-            // scope's cell (#10464).
-            let tracked_box_capture_slots = auto_captures
-                .iter()
-                .map(|cap_id| ctx.boxed_vars.contains(cap_id) && !uncounted_box_capture(cap_id))
-                .collect::<Vec<_>>();
-            // The allocation above collects: the setters below take the words
-            // as of here.
-            let captured_value_bits = if bulk_fresh_init {
-                captured_value_bits
-            } else {
-                birth.read(ctx)
-            };
+            // The allocation above collects: what follows takes the words as of
+            // here. Every slot was written by the birth.
             birth.release(ctx);
-            let blk = ctx.block();
-            for (idx, val_bits) in captured_value_bits.iter().enumerate() {
-                let track_box_capture = tracked_box_capture_slots[idx];
-                if bulk_fresh_init {
-                    // Every slot was written by the bulk birth helper.
-                    continue;
-                }
-                if !captured_singleton || track_box_capture {
-                    let idx_str = idx.to_string();
-                    let setter = if track_box_capture {
-                        "js_closure_set_box_capture_ptr"
-                    } else {
-                        "js_closure_set_capture_bits"
-                    };
-                    blk.call_void(
-                        setter,
-                        &[(I64, &closure_handle), (I32, &idx_str), (I64, val_bits)],
-                    );
-                }
-            }
             // Issue #291: when the closure is built inside a method
             // body (or constructor), the enclosing frame's `this` is the
             // topmost entry on `this_stack`; load and write that into
@@ -805,7 +627,7 @@ fn frame_birth(
 }
 
 /// The `this` a plain async activation's step closure (the compiler-private
-/// closure [`plain_async_step_release_ids`] recognizes) captures is the
+/// closure [`is_plain_async_step`] recognizes) captures is the
 /// receiver of the async call itself: lexical, like an arrow's. The closure is
 /// born with `NO_THIS_REBIND_FLAG`, so an explicit receiver handed to the step
 /// (a native host job entering it through `perry_host_function_rebind_this_v1`

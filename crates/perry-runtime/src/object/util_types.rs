@@ -400,18 +400,32 @@ pub extern "C" fn js_util_types_is_external(_value: f64) -> f64 {
     nanbox_bool(false)
 }
 
-crate::realm_decl! { "node:util/types.isModuleNamespaceObject", effects = { returns(prim(bool)) } }
-#[unsafe(no_mangle)]
-pub extern "C" fn js_util_types_is_module_namespace_object(value: f64) -> f64 {
+fn live_object_and_class(value: f64) -> Option<(*const ObjectHeader, u32)> {
     let v = JSValue::from_bits(value.to_bits());
     if !v.is_pointer() {
-        return nanbox_bool(false);
+        return None;
     }
     let ptr = v.as_pointer::<ObjectHeader>();
     if ptr.is_null() || !crate::object::is_valid_obj_ptr(ptr as *const u8) {
-        return nanbox_bool(false);
+        return None;
     }
     let class_id = unsafe { crate::object::class_registry::member_class_id((*ptr).class_id) };
+    Some((ptr, class_id))
+}
+
+/// Not the namespace of a builtin module, whose class is another one.
+pub(crate) fn is_es_module_namespace(value: f64) -> bool {
+    live_object_and_class(value).is_some_and(|(_, class_id)| {
+        class_id == crate::object::namespace_create::MODULE_NAMESPACE_CLASS_ID
+    })
+}
+
+crate::realm_decl! { "node:util/types.isModuleNamespaceObject", effects = { returns(prim(bool)) } }
+#[unsafe(no_mangle)]
+pub extern "C" fn js_util_types_is_module_namespace_object(value: f64) -> f64 {
+    let Some((ptr, class_id)) = live_object_and_class(value) else {
+        return nanbox_bool(false);
+    };
     if class_id == crate::object::namespace_create::MODULE_NAMESPACE_CLASS_ID {
         return nanbox_bool(true);
     }

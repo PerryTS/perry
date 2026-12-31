@@ -537,25 +537,30 @@ pub fn lower_module_full(
 }
 
 /// ESM [[RequestedModules]] of a module: static import / re-export
-/// specifiers in source order, type-only declarations excluded.
-fn requested_modules(ast_module: &ast::Module) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+/// requests in source order, type-only declarations excluded.
+fn requested_modules(ast_module: &ast::Module) -> Vec<ModuleRequest> {
+    let mut out: Vec<ModuleRequest> = Vec::new();
     for item in &ast_module.body {
         let ast::ModuleItem::ModuleDecl(decl) = item else {
             continue;
         };
-        let src = match decl {
-            ast::ModuleDecl::Import(import) if !import.type_only => &import.src,
-            ast::ModuleDecl::ExportAll(export) if !export.type_only => &export.src,
+        let (src, deferred) = match decl {
+            ast::ModuleDecl::Import(import) if !import.type_only => {
+                (&import.src, import.phase == ast::ImportPhase::Defer)
+            }
+            ast::ModuleDecl::ExportAll(export) if !export.type_only => (&export.src, false),
             ast::ModuleDecl::ExportNamed(export) if !export.type_only => match &export.src {
-                Some(src) => src,
+                Some(src) => (src, false),
                 None => continue,
             },
             _ => continue,
         };
-        let spec = src.value.as_str().unwrap_or("").to_string();
-        if !out.contains(&spec) {
-            out.push(spec);
+        let request = ModuleRequest {
+            specifier: src.value.as_str().unwrap_or("").to_string(),
+            deferred,
+        };
+        if !out.contains(&request) {
+            out.push(request);
         }
     }
     out

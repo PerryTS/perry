@@ -46,6 +46,15 @@ pub fn program_is_cjs_closed<'a>(modules: impl IntoIterator<Item = &'a Module>) 
         })
 }
 
+/// One ModuleRequest: a specifier and the phase it is imported in. The same
+/// specifier in both phases is two requests.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ModuleRequest {
+    pub specifier: String,
+    /// Requested by `import defer`.
+    pub deferred: bool,
+}
+
 /// Source range of a user-visible local binding.
 ///
 /// Offsets use SWC's 1-based `BytePos` coordinates. Keeping this metadata in a
@@ -314,12 +323,12 @@ pub struct Module {
     /// zero means no prologue (the common case — fully inert). Populated by
     /// lowering (`lower_fn_decl` / `lower_fn_expr`).
     pub gen_param_prologue_len: std::collections::HashMap<crate::types::FuncId, usize>,
-    /// ESM [[RequestedModules]]: the specifier of every static `import` and
+    /// ESM [[RequestedModules]]: one request for every static `import` and
     /// `export ... from` declaration, in source order. Module evaluation
     /// visits dependencies in this order across imports AND re-exports
     /// (`export * from "./a"` above `import * as b from "./b"` evaluates `a`
     /// first); `topo_sort_non_entry_modules` follows it.
-    pub requested_modules: Vec<String>,
+    pub requested_modules: Vec<ModuleRequest>,
     /// Local names of TypeScript named/default imports that a top-level
     /// declaration of this module repeats. Each is the early
     /// `SyntaxError: Identifier 'x' has already been declared` only if the

@@ -47,6 +47,9 @@ fn moving_gc() -> MovingGc {
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     crate::gc::gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
     crate::gc::gc_register_mutable_root_scanner(crate::object::scan_shape_cache_roots_mut);
+    // The queues of jobs and ticks: a collection can run before a drain ends.
+    crate::gc::gc_register_mutable_root_scanner(crate::promise::scan_promise_roots_mut);
+    crate::gc::gc_register_mutable_root_scanner(crate::builtins::scan_queued_microtask_roots_mut);
     // Stream construction reads the minted `events.EventEmitter` export (the
     // capture-rejections default consults its prototype). Production roots
     // and rewrites that cache through this `gc_init` scanner; without it a

@@ -1331,11 +1331,11 @@ pub(crate) fn graceful_close(id: impl Into<Target>) {
     finish_and_close(id);
 }
 
-/// `session.destroy()` / a transport error: no GOAWAY, no drain.
+/// `session.destroy()`: no GOAWAY, no drain.
 pub(crate) fn destroy_connection(id: impl Into<Target>) {
     let id = id.into();
     end_connection(id);
-    id.fail();
+    id.fail(false);
 }
 
 /// [`destroy_connection`] for `session.destroy()`, whose GOAWAY the peer reads.
@@ -1345,7 +1345,7 @@ pub(super) fn destroy_after_goaway(id: Target) {
     end_connection(id);
     match id {
         Target::Client(client) if cfg!(windows) && tl::shutdown(client, 0).is_ok() => {}
-        _ => id.fail(),
+        _ => id.fail(false),
     }
 }
 
@@ -1593,7 +1593,8 @@ pub(super) fn on_error(id: impl Into<Target>, code: Option<&str>, syscall: Optio
             crate::server::http2_server::fail_server_session(session, || {
                 perry_ext_net::socket_error_value(syscall, code, None)
             });
-            return destroy_connection(id);
+            end_connection(id);
+            return id.fail(true);
         }
         let target = match id {
             Target::Client(client) if syscall == "connect" => connect_target(client),

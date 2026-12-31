@@ -101,7 +101,17 @@ pub(crate) unsafe fn nm_ctor_vm(
             crate::node_vm::js_vm_script_new(code, options),
         ));
     }
-    None
+    let arg = |index| nm_ctor_arg(args_ptr, args_len, index);
+    match method {
+        "Module" => Some(crate::node_vm::js_vm_module_constructor_error()),
+        "SourceTextModule" => Some(crate::node_vm::js_vm_source_text_module_new(arg(0), arg(1))),
+        "SyntheticModule" => Some(crate::node_vm::js_vm_synthetic_module_new(
+            arg(0),
+            arg(1),
+            arg(2),
+        )),
+        _ => None,
+    }
 }
 
 #[inline(always)]

@@ -57,9 +57,8 @@
 //! - **State-machine idempotency (issue #1029)**: `Stmt::PreallocateBoxes` for the
 //!   state-machine internals (the state/done/sent captures of the next/return/throw/step
 //!   closures) is prepended in `transform_generator_function_with_extra_captures`, so
-//!   captures lower to box pointers (distinct per call). Without boxes,
-//!   `js_closure_alloc_with_captures_singleton` caches on capture-VALUE bits and reuses a
-//!   stale closure. This applies uniformly to top-level async fns and to async closures.
+//!   captures lower to box pointers (distinct per call) and
+//!   the closures share what they write. This applies uniformly to top-level async fns and to async closures.
 
 use perry_hir::ir::*;
 use perry_hir::types::{LocalId, Type};

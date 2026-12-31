@@ -87,6 +87,7 @@ caller exact perry_runtime::object::native_call_method::handle_methods::dispatch
 caller exact perry_runtime::array::splice_slice::byte_cell_slice -- calls dispatch_buffer_method for slice, and returns before that unless is_registered_buffer(addr) holds for its receiver
 caller exact perry_runtime::object::native_call_method::native_call_method_tower_keyed -- the inlined try_plain_buffer_method: the receiver is a pointer whose byte_cell_type is GC_TYPE_BUFFER and is_node_buffer(addr)
 caller exact perry_runtime::array::buffer_receiver::buffer_receiver_dispatch -- it returns None unless is_typed_array_buffer(addr) of its receiver, before both calls
+caller exact js_buffer_member_builtin -- compiled code calls it only where js_buffer_numeric_plain, the test before the arguments, answered for its receiver, which only a Node Buffer passes
 caller exact js_array_copy_within -- calls dispatch_buffer_method behind is_registered_buffer(addr) of its receiver
 caller exact perry_runtime::object::native_module::callable_exports::buffer_prototype_method_thunk -- it throws unless `this` is a pointer and is_uint8_view_buffer(addr)
 caller exact perry_runtime::object::typed_array_proto_thunks::uint8_codec_body -- reads UINT8_CODEC after uint8_receiver_or_throw(this), which throws unless `this` is a Uint8Array

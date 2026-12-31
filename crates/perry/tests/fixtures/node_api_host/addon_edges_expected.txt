@@ -1,0 +1,84 @@
+A3 3 true true false 41 3
+true My My: m
+bare true true
+method true
+through the receiver
+console object
+null true true
+apply true true
+callback true true
+native call true true
+number object true true
+string object true true
+boolean object true true
+bigint object true true
+symbol object true true
+isa TypeError ERR_NAPI_CONS_FUNCTION Constructor must be a function
+isa TypeError ERR_NAPI_CONS_FUNCTION Constructor must be a function
+isa TypeError undefined Cannot convert undefined or null to object
+isa TypeError undefined Cannot convert undefined or null to object
+isa TypeError ERR_NAPI_CONS_FUNCTION Constructor must be a function
+isa TypeError ERR_NAPI_CONS_FUNCTION Constructor must be a function
+isa TypeError ERR_NAPI_CONS_FUNCTION Constructor must be a function
+isa hook object TypeError ERR_NAPI_CONS_FUNCTION Constructor must be a function
+isa arrow TypeError undefined Function has non-object prototype 'undefined' in instanceof check
+isa arrow primitive false
+isa proxy true
+isa throws RangeError undefined hook
+isa class RangeError undefined hook
+tostr TypeError undefined Cannot convert a Symbol value to a string
+tostr TypeError undefined Cannot convert a Symbol value to a string
+tostr 1.5
+tostr 10
+tostr null
+tostr undefined
+tostr 1,2
+tostr [object Object]
+tostr x
+tostr true
+tostr primitive string
+tostr symbol result TypeError undefined Cannot convert a Symbol value to a string
+tostr no primitive TypeError undefined Cannot convert object to primitive value
+revoked put TypeError undefined Cannot perform 'set' on a proxy that has been revoked
+revoked get TypeError undefined Cannot perform 'get' on a proxy that has been revoked
+revoked call TypeError undefined Cannot perform 'apply' on a proxy that has been revoked
+revoked tostr TypeError undefined Cannot perform 'get' on a proxy that has been revoked
+revoked isa TypeError undefined Cannot perform 'getPrototypeOf' on a proxy that has been revoked
+revoked isa right TypeError undefined Cannot perform 'get' on a proxy that has been revoked
+41 41 41 true
+make true
+read TypeError undefined Illegal invocation
+value Error undefined Invalid argument
+unwrap Error undefined Invalid argument
+read TypeError undefined Illegal invocation
+value Error undefined Invalid argument
+unwrap Error undefined Invalid argument
+read TypeError undefined Illegal invocation
+value Error undefined Invalid argument
+unwrap Error undefined Invalid argument
+read TypeError undefined Illegal invocation
+value Error undefined Invalid argument
+unwrap Error undefined Invalid argument
+read TypeError undefined Illegal invocation
+value Error undefined Invalid argument
+unwrap Error undefined Invalid argument
+read TypeError undefined Illegal invocation
+value Error undefined Invalid argument
+unwrap Error undefined Invalid argument
+read TypeError undefined Illegal invocation
+value Error undefined Invalid argument
+unwrap Error undefined Invalid argument
+derived 41
+derived value 41
+no new true
+plain fulfilled 1
+object fulfilled { a: 1 }
+getter rejected Error: getter
+thenable fulfilled 2
+refuses rejected Error: no
+throws rejected Error: thrown
+reject fulfilled function
+nested fulfilled 3
+promise fulfilled 4
+rejecting rejected Error: five
+native fulfilled 6
