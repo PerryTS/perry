@@ -38,6 +38,17 @@ pub(in crate::stmt::loops) fn lower_packed_f64_versioned_for_with_protocol(
     else {
         return Ok(false);
     };
+    // A record's counter without an integer slot gets one for the fast copy,
+    // which writes the counter back to its own stack slot at the end. A module
+    // variable, a captured one and a boxed one have no such slot.
+    if protocol.is_some()
+        && !ctx.i32_counter_slots.contains_key(&matched.counter_id)
+        && (!ctx.locals.contains_key(&matched.counter_id)
+            || ctx.closure_captures.contains_key(&matched.counter_id)
+            || ctx.boxed_vars.contains(&matched.counter_id))
+    {
+        return Ok(false);
+    }
 
     // Before the guard: a copy that gives up in the middle of the loop, and a
     // refused guard, both reach the slow preheader, which reads this slot.
