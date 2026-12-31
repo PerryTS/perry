@@ -108,3 +108,29 @@ for (const [name, make] of Object.entries(itself)) {
   await turn();
   await show(`${name}, its own promise`);
 }
+
+// An array reads `then` as any object does: its own one hides the inherited one.
+const proto = Array.prototype as any;
+const inherited = function (this: any[], ok: (value: string) => void) {
+  ok(`inherited of ${this.length}`);
+};
+const arrays: Record<string, any> = {
+  inherits: [1],
+  "own number": Object.assign([1, 2], { then: 1 }),
+  "own undefined": Object.assign([1, 2, 3], { then: undefined }),
+  "own function": Object.assign([1], { then: (ok: (value: string) => void) => ok("own") }),
+  "no prototype": Object.setPrototypeOf([1], null),
+};
+for (const name of ["at once", "suspended"]) {
+  for (const [kind, value] of Object.entries(arrays)) {
+    const seen: string[] = [];
+    proto.then = inherited;
+    returned[name](value).then((result) => {
+      seen.push(result === value ? "itself" : String(result));
+    });
+    await turn();
+    await turn();
+    delete proto.then;
+    console.log(`${name}, ${kind}: ${seen}`);
+  }
+}
