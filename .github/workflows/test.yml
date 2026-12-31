@@ -3396,6 +3396,11 @@ jobs:
           cargo test -p perry-gc-effects
           PERRY_GC_EFFECTS_SIDECAR="$PWD/target/release/libperry_runtime.a.gc-effects" \
             cargo test -p perry-gc-effects --test workspace_sidecar -- --ignored
+      # The compiler leaves the typed-array code out of a program that never
+      # makes a byte cell. That rests on every native declaring the byte
+      # cells it makes: checked here on the machine code of the archives.
+      - name: Declared byte-cell births (runtime and stdlib archives)
+        run: scripts/gc_call_effects/births.sh target/release
       - name: std without its symbolizer (runtime archives)
         run: scripts/release/check_std_symbolizer.sh target/release/libperry_runtime.a target/release/libperry_stdlib.a
       # The runtime's default hot-text order (link/hot_text_order.txt) names
