@@ -265,8 +265,8 @@ fn run_callback_entry(entry: Entry) {
     // `queueMicrotask`/`Promise.then` queued inside this callback runs before
     // the next timer fires.
     crate::promise::microtasks::js_promise_run_microtasks_checkpoint();
-    if kept {
-        drop(store::with_current(|timers| timers.forget_fired(id)));
+    if kept && let Some(entry) = store::with_current(|timers| timers.forget_fired(id)) {
+        super::kept_start::keep(&js_handle, &callback, &args, entry.delay_ms, entry.refed);
     }
     leave_timer_callback_dispatch();
 

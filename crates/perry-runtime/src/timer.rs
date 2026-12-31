@@ -419,6 +419,7 @@ static NEXT_TIMER_ID: Mutex<i64> = Mutex::new(1);
 
 mod gc_scan;
 mod handle_object;
+mod kept_start;
 mod ref_states;
 #[cfg(test)] // #7680: not re-exported; reach via `crate::timer::test_shared_queues::`
 pub(crate) mod test_shared_queues;
@@ -682,8 +683,8 @@ pub extern "C" fn js_timer_unref(timer_id: i64) {
 /// cursor to one full interval from now. The handle's ref state is left alone —
 /// Node's `refresh()` re-inserts the timer and never re-refs it.
 ///
-/// A one-shot can be refreshed in its own callback and in the microtasks of it.
-/// Later it is out of the store and `refresh()` does nothing, unlike in Node.
+/// This finds a timer in the store: armed, or running its callback or the
+/// microtasks of it. `kept_start::refresh` is for the timers that fired before.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_timer_refresh(timer_id: i64) {
     if let Some(js_handle) = store::with_current(|timers| timers.take_over(timer_id)) {
@@ -1362,6 +1363,7 @@ fn arg_to_timer_id(arg: f64) -> Option<i64> {
 /// `clearTimeout(handleOrId)` — accepts the handle or its numeric id (#1213).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_clear_timeout_value(arg: f64) {
+    kept_start::take(arg);
     if let Some(id) = arg_to_timer_id(arg) {
         clearTimeout(id);
     }
@@ -1370,6 +1372,7 @@ pub extern "C" fn js_clear_timeout_value(arg: f64) {
 /// `clearInterval(handleOrId)` — accepts the handle or its numeric id (#1213).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_clear_interval_value(arg: f64) {
+    kept_start::take(arg);
     if let Some(id) = arg_to_timer_id(arg) {
         clearInterval(id);
     }

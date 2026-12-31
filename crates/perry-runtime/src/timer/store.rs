@@ -709,6 +709,13 @@ impl AgentTimers {
         std::mem::take(&mut entry.over).then_some(entry.js_handle)
     }
 
+    /// Bring back a one-shot that was dropped after its callback, as it was
+    /// then: in no heap, and over.
+    pub(super) fn restore_fired(&mut self, mut entry: Entry) {
+        entry.over = true;
+        self.alloc(entry);
+    }
+
     /// The new async resource of the timer that `take_over` named.
     pub(super) fn renew(
         &mut self,

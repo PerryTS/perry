@@ -183,10 +183,10 @@ extern "C" fn timer_proto_refresh_thunk(
     _this: crate::closure::JsThis,
 ) -> f64 {
     let (this, id) = timer_receiver(_this);
-    if let Some(id) = id {
-        js_timer_refresh(id);
+    match id {
+        Some(id) => kept_start::refresh(this, id),
+        None => this,
     }
-    this
 }
 
 /// `t._idleStart`: in Node an own field that `insert` writes. Next.js reads it
@@ -343,14 +343,12 @@ pub(crate) unsafe fn try_timer_method_fast_dispatch(object: f64, name: &[u8]) ->
             object
         }
         b"hasRef" => f64::from_bits(crate::value::JSValue::bool(js_timer_has_ref(id) != 0).bits()),
-        _ => {
-            js_timer_refresh(id);
-            object
-        }
+        _ => kept_start::refresh(object, id),
     })
 }
 
-fn clear_every_kind(id: i64) {
+fn clear_every_kind(timer: f64, id: i64) {
+    kept_start::take(timer);
     clearTimeout(id);
     clearInterval(id);
     clearImmediate(id);
@@ -362,7 +360,7 @@ extern "C" fn timer_proto_close_thunk(
 ) -> f64 {
     let (this, id) = timer_receiver(_this);
     if let Some(id) = id {
-        clear_every_kind(id);
+        clear_every_kind(this, id);
     }
     this
 }
@@ -372,9 +370,9 @@ extern "C" fn timer_proto_dispose_thunk(
     _c: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
-    let (_, id) = timer_receiver(this);
+    let (this, id) = timer_receiver(this);
     if let Some(id) = id {
-        clear_every_kind(id);
+        clear_every_kind(this, id);
     }
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
