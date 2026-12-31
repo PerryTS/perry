@@ -8,39 +8,39 @@ use crate::pheap::cmark;
 
 /// Shadow slots: an old object the marker has, and two places of the fixture.
 const KEEP: u32 = 0;
-const A: u32 = 1;
-const B: u32 = 2;
+pub(super) const A: u32 = 1;
+pub(super) const B: u32 = 2;
 const UNDEFINED: u64 = crate::value::TAG_UNDEFINED;
 
-fn object(width: u32) -> u64 {
+pub(super) fn object(width: u32) -> u64 {
     ptr_bits(crate::object::js_object_alloc(0, width) as usize)
 }
 fn set_field(parent: u64, value: u64) {
     let parent = (parent & POINTER_MASK) as *mut crate::ObjectHeader;
     crate::object::js_object_set_field(parent, 0, crate::JSValue::from_bits(value));
 }
-fn value(slot: u32) -> f64 {
+pub(super) fn value(slot: u32) -> f64 {
     f64::from_bits(js_shadow_slot_get(slot))
 }
-fn alive(bits: u64) -> bool {
+pub(super) fn alive(bits: u64) -> bool {
     crate::pheap::is_cell_start((bits & POINTER_MASK) as usize - GC_HEADER_SIZE)
 }
-fn is_old(bits: u64) -> bool {
+pub(super) fn is_old(bits: u64) -> bool {
     crate::pheap::is_old(((bits & POINTER_MASK) as usize - GC_HEADER_SIZE) as *mut u8)
 }
-fn grow_old() {
+pub(super) fn grow_old() {
     for _ in 0..4 {
         let _ = gc_collect_minor();
     }
 }
-fn fixture() -> impl Sized {
+pub(super) fn fixture() -> impl Sized {
     let guard = CopyingNurseryTestGuard::new(3);
     let triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let scan = ConservativeScanDisabledGuard::new();
     js_shadow_slot_set(KEEP, object(1));
     (scan, triggers, guard)
 }
-fn start(word: u32) {
+pub(super) fn start(word: u32) {
     cmark::configure(true, 0, 0);
     cmark::sabotage2_in_tests(word);
     cmark::end_by_row_in_tests();
@@ -48,7 +48,7 @@ fn start(word: u32) {
     let _ = gc_collect_minor();
     assert!(cmark::phase() == cmark::Phase::Marking, "the cycle started");
 }
-fn end() {
+pub(super) fn end() {
     cmark::run_to_end(0);
     let _ = gc_collect_old_reclaim(GcTriggerSnapshot::capture(GcTriggerKind::OldGenBytes));
     assert!(cmark::phase() == cmark::Phase::Idle);

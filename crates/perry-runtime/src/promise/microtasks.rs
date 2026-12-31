@@ -1011,6 +1011,11 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
         }
 
         loop {
+            // After a callback of this drain; this frame holds no heap address
+            // between two jobs. A host heap has its own policy.
+            if *ran != ran_before_checkpoint && !native_mode(mode) {
+                crate::gc::HookWindow::between_callbacks();
+            }
             let t0 = if prof {
                 Some(std::time::Instant::now())
             } else {

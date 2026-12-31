@@ -54,3 +54,57 @@ fn owned_edge() {
         "no registry retains a dead Set"
     );
 }
+
+/// An element that leaves the extent of an old store leaves no reference in the
+/// slot it had: the room past `used` names no cell.
+fn dropped_slots_hold_no_reference(drop: fn(*mut crate::set::SetHeader, &[f64])) {
+    const N: usize = 24;
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _scan = ConservativeScanDisabledGuard::new();
+    js_shadow_slot_set(0, ptr_bits(crate::set::js_set_alloc(64) as usize));
+    for _ in 0..8 {
+        let _ = gc_collect_minor();
+    }
+    let set = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::set::SetHeader;
+    let store = unsafe { crate::set::test_set_store_word(set) };
+    assert!(
+        crate::pheap::is_old((store - GC_HEADER_SIZE) as *mut u8),
+        "the store must be old"
+    );
+    let values: Vec<f64> = (0..N)
+        .map(|_| f64::from_bits(string_bits(young_leaf())))
+        .collect();
+    for &value in &values {
+        crate::set::js_set_add(set, value);
+    }
+    let (elements, _) = crate::set::test_set_side_allocation(set as usize).unwrap();
+    drop(set, &values);
+    let extent = unsafe { (*set).used } as usize;
+    assert!(extent < N, "the extent must shrink");
+    for i in extent..N {
+        assert_eq!(
+            unsafe { *((elements + i * 8) as *const u64) },
+            crate::value::TAG_UNDEFINED,
+            "a dropped slot must name no cell"
+        );
+    }
+    js_gc_collect();
+    let _ = gc_collect_minor();
+    assert_eq!(unsafe { (*set).size } as usize, extent);
+}
+
+#[test]
+fn clear_leaves_no_reference_past_the_extent() {
+    dropped_slots_hold_no_reference(|set, _| crate::set::js_set_clear(set));
+}
+
+#[test]
+fn compaction_leaves_no_reference_past_the_extent() {
+    dropped_slots_hold_no_reference(|set, values| {
+        for &value in &values[..20] {
+            assert_eq!(crate::set::js_set_delete(set, value), 1);
+        }
+        unsafe { crate::set::compact_if_holey_set(set) };
+    });
+}

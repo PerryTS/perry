@@ -281,6 +281,56 @@ fn literal_cases_are_tested_inline_and_other_cases_keep_the_helper() {
     );
 }
 
+/// A case expression can collect, and a property's value has no root of its
+/// own: each comparison reads the discriminant from its root, below the case
+/// expression, and one block releases that root on every way out of the tests.
+#[test]
+fn a_switch_value_is_read_from_its_root_after_every_collecting_case() {
+    let read = |id, name: &str| Expr::PropertyGet {
+        byte_offset: 0,
+        byte_end: 0,
+        object: Box::new(Expr::LocalGet(id)),
+        property: name.to_string(),
+    };
+    let switch = |tests| {
+        vec![
+            let_any(R, "r", Expr::Undefined),
+            switch_on(read(X, "url"), tests),
+        ]
+    };
+    let ir = init_ir(
+        "switch_collecting_cases",
+        switch(vec![read(Y, "a"), read(Y, "b")]),
+    );
+    let lines: Vec<&str> = ir.lines().map(str::trim).collect();
+    let mut compared = 0;
+    for (at, line) in lines.iter().enumerate() {
+        let Some((_, args)) = line.split_once("call i32 @js_switch_strict_equals(double ") else {
+            continue;
+        };
+        compared += 1;
+        let value = args.split(',').next().unwrap();
+        let defined = lines[..at]
+            .iter()
+            .rposition(|line| line.starts_with(&format!("{value} = ")))
+            .unwrap_or_else(|| panic!("no definition of {value}:\n{ir}"));
+        assert!(
+            !lines[defined..at]
+                .iter()
+                .any(|line| line.contains("@js_object_get_field")),
+            "the switch value {value} is older than the case value:\n{ir}"
+        );
+    }
+    assert_eq!(compared, 2, "{ir}");
+    assert!(ir.contains("switch.chosen"), "{ir}");
+
+    let ir = init_ir(
+        "switch_literal_cases",
+        switch(vec![Expr::String("a".to_string()), Expr::Bool(true)]),
+    );
+    assert!(!ir.contains("switch.chosen"), "{ir}");
+}
+
 // ---------------------------------------------------------------------------
 // Math.max / Math.min
 // ---------------------------------------------------------------------------

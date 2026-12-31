@@ -1059,12 +1059,10 @@ impl<'a> DirectParser<'a> {
                     }
                 } else {
                     let key_ptr = cached_parse_key_ptr(key_bytes);
-                    let warm_prefix_uses_old_key_identity =
-                        warm_shape_slot != 0 && !warm_shape_matches;
+                    let compare_bytes = (warm_shape_slot != 0 && !warm_shape_matches)
+                        || super::parse_key_is_uncached(key_bytes.len());
                     if let Some(existing) = keys.iter().position(|&ptr| {
-                        ptr == key_ptr
-                            || (warm_prefix_uses_old_key_identity
-                                && json_key_bytes_equal(ptr, key_bytes))
+                        ptr == key_ptr || (compare_bytes && json_key_bytes_equal(ptr, key_bytes))
                     }) {
                         values[existing] = value;
                     } else {
@@ -1089,18 +1087,18 @@ impl<'a> DirectParser<'a> {
                 } else {
                     cached_parse_key_ptr(key_bytes)
                 };
-                let warm_prefix_uses_old_key_identity = warm_shape_slot != 0 && !warm_shape_matches;
+                let compare_bytes = (warm_shape_slot != 0 && !warm_shape_matches)
+                    || super::parse_key_is_uncached(key_bytes.len());
                 // A matched prefix of a canonical shape already has unique
                 // keys in source order. A mismatch withdraws that proof and
                 // retains the content-aware duplicate search (including old
-                // key identities after a nested parse clears the key cache).
+                // key identities after a nested parse clears the key cache, and
+                // long keys, which have a new address each time).
                 let existing = if warm_shape_matches {
                     None
                 } else {
                     inline_keys[..inline_len].iter().position(|&ptr| {
-                        ptr == key_ptr
-                            || (warm_prefix_uses_old_key_identity
-                                && json_key_bytes_equal(ptr, key_bytes))
+                        ptr == key_ptr || (compare_bytes && json_key_bytes_equal(ptr, key_bytes))
                     })
                 };
                 if let Some(existing) = existing {

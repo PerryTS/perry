@@ -716,6 +716,8 @@ pub(crate) fn drain_queued_microtasks_count() -> i32 {
             }
             None => break,
         }
+        // The job's handles are gone.
+        crate::gc::HookWindow::between_callbacks();
     }
     ran
 }

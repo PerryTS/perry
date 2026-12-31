@@ -129,3 +129,30 @@ fn an_owed_collection_waits_for_compiled_code_where_the_scan_cannot_run() {
     assert!(gc_total_collection_count() > before);
     assert!(!armed());
 }
+
+/// Jobs and ticks without a loop reach no other safepoint before the queue is
+/// empty.
+#[test]
+fn a_refused_trigger_runs_once_between_two_callbacks() {
+    let _isolation = GcTestIsolationGuard::new();
+    let _pacing = policy::force_moving_gc_pacing();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    crate::gc::set_safepoint_pending(false);
+    let before = gc_total_collection_count();
+    crate::gc::arm_precise_safepoint();
+    HookWindow::between_callbacks();
+    assert_eq!(gc_total_collection_count(), before, "no window asked");
+    assert!(armed(), "the poll that armed it still answers");
+
+    let window = HookWindow::open();
+    js_gc_collect();
+    HookWindow::between_callbacks();
+    assert_eq!(gc_total_collection_count(), before, "the window is open");
+    drop(window);
+    HookWindow::between_callbacks();
+    let after = gc_total_collection_count();
+    assert!(after > before, "the owed collection must run here");
+    assert!(!armed());
+    HookWindow::between_callbacks();
+    assert_eq!(gc_total_collection_count(), after, "it is owed once");
+}

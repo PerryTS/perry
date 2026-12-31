@@ -36,6 +36,7 @@ mod cmark_requests;
 mod cmark_slots;
 mod cmark_weak_asks;
 mod cmark_weak_reads;
+mod cmark_weak_young;
 mod cmark_words;
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
 mod compiled_entry;

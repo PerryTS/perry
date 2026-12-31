@@ -1317,6 +1317,12 @@ fn transition_key_id(key: *const crate::StringHeader) -> (u64, u32) {
 
 const TRANSITION_SLOT_IDX_MASK: u32 = 0x00FF_FFFF;
 
+/// The longest property name, in bytes, that a cache keeps alive: the
+/// transition cache here, and the key and shape caches of `JSON.parse`. Each
+/// bounds its entries, and this bounds the bytes of one. An edge with a longer
+/// key takes the full path at each add.
+pub(crate) const CACHED_KEY_MAX_BYTES: u32 = 1024;
+
 /// Hash only stable key properties. The namespace changes how identity is
 /// checked, but an interned address must never select a table slot.
 #[inline(always)]
@@ -1699,6 +1705,10 @@ fn transition_cache_insert(
         return;
     }
     if slot_idx > TRANSITION_SLOT_IDX_MASK {
+        return;
+    }
+    // SAFETY: a key is null or a live string, as `transition_key_id` needs.
+    if !interned_key.is_null() && unsafe { (*interned_key).byte_len } > CACHED_KEY_MAX_BYTES {
         return;
     }
     let (kid, len_marker) = transition_key_id(interned_key);
