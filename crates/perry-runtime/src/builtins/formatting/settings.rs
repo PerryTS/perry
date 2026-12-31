@@ -94,6 +94,9 @@ pub(crate) struct InspectSettings {
     /// `None`: no `maxArrayLength` was asked for. Read it with
     /// [`max_array_length`].
     pub(crate) max_array_length: Option<f64>,
+    /// `None`: no `maxStringLength` was asked for. Read it with
+    /// [`max_string_length`].
+    pub(crate) max_string_length: Option<f64>,
     /// `None`: no `breakLength` was asked for. Read it with [`break_length`].
     pub(crate) break_length: Option<f64>,
     pub(crate) colors: bool,
@@ -110,6 +113,7 @@ impl InspectSettings {
         compact: true,
         is_compact_true: false,
         max_array_length: None,
+        max_string_length: None,
         break_length: None,
         colors: false,
     };
@@ -142,6 +146,11 @@ pub(super) fn max_array_length() -> f64 {
     inspect_settings().max_array_length.unwrap_or(100.0)
 }
 
+/// How many UTF-16 units of a string are shown, as [`max_array_length`].
+pub(super) fn max_string_length() -> f64 {
+    inspect_settings().max_string_length.unwrap_or(10_000.0)
+}
+
 /// How many of `len` items are shown, and how many are left. As in Node, a
 /// limit with a fraction shows one item more and keeps the fraction in the
 /// rest, and NaN ends no walk.
@@ -172,13 +181,18 @@ pub(super) fn is_too_wide(width: usize) -> bool {
 pub(super) fn begin_default_lengths() -> Option<InspectSettingsGuard> {
     let defaults = crate::object::util_inspect_default_options_if_made()?;
     let settings = inspect_settings();
-    if settings.max_array_length.is_some() && settings.break_length.is_some() {
+    if settings.max_array_length.is_some()
+        && settings.max_string_length.is_some()
+        && settings.break_length.is_some()
+    {
         return None;
     }
     let max_array_length = settings.max_array_length;
+    let max_string_length = settings.max_string_length;
     let break_length = settings.break_length;
     let settings = InspectSettings {
         max_array_length: max_array_length.or_else(|| max_array_length_option(defaults)),
+        max_string_length: max_string_length.or_else(|| max_string_length_option(defaults)),
         break_length: break_length.or_else(|| break_length_option(defaults)),
         ..settings
     };
@@ -190,6 +204,7 @@ pub(super) fn begin_default_lengths() -> Option<InspectSettingsGuard> {
 pub(super) fn keep_lengths() -> InspectSettingsGuard {
     let settings = InspectSettings {
         max_array_length: Some(max_array_length()),
+        max_string_length: Some(max_string_length()),
         break_length: Some(break_length()),
         ..inspect_settings()
     };
@@ -200,6 +215,11 @@ pub(super) fn keep_lengths() -> InspectSettingsGuard {
 /// run and gives none: [`super::settled_options`] has none left.
 pub(crate) fn max_array_length_option(options: f64) -> Option<f64> {
     numeric_option(options, "maxArrayLength", 5)
+}
+
+/// The `maxStringLength` of `options`, as [`max_array_length_option`].
+pub(crate) fn max_string_length_option(options: f64) -> Option<f64> {
+    numeric_option(options, "maxStringLength", 6)
 }
 
 /// The `breakLength` of `options`, as [`max_array_length_option`].
@@ -223,7 +243,7 @@ fn numeric_option(options: f64, name: &str, near: usize) -> Option<f64> {
         raw = payload;
     }
     let value = crate::value::JSValue::from_bits(raw.to_bits());
-    if value.is_null() && name == "maxArrayLength" {
+    if value.is_null() && name != "breakLength" {
         return Some(f64::INFINITY);
     }
     // Node compares and computes with what the program wrote.
