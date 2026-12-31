@@ -276,7 +276,7 @@ console.log("no throw");
     let stderr = String::from_utf8_lossy(&run.stderr);
     let stdout = String::from_utf8_lossy(&run.stdout);
     assert!(
-        !run.status.success() && stderr.contains("private elements twice"),
+        !run.status.success() && stderr.contains("private methods of class Derived twice"),
         "expected the second construction to throw the duplicate-brand \
          TypeError\nstatus: {:?}\nstdout:\n{stdout}\nstderr:\n{stderr}",
         run.status.code()
