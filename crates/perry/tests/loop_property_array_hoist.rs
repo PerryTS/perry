@@ -111,7 +111,7 @@ fn the_hoisted_array_is_followed_by_a_moving_collection() {
 }
 
 /// `[gc-survival]   minor=N origin=… type=array objects=N bytes=N promoted_bytes=0`:
-/// arrays that a collection copied and did not promote. 2,000 elements are
+/// one array that a collection copied and did not promote. 2,000 elements are
 /// 16,000 bytes, more than any other array of the program.
 fn is_a_copy_of_the_hoisted_array(line: &str) -> bool {
     let field = |name: &str| {
@@ -121,6 +121,7 @@ fn is_a_copy_of_the_hoisted_array(line: &str) -> bool {
     let number = |name: &str| field(name).and_then(|value| value.parse::<u64>().ok());
     line.starts_with("[gc-survival]")
         && field("type") == Some("array")
+        && number("objects") == Some(1)
         && number("bytes").is_some_and(|bytes| bytes >= 16_000)
         && number("promoted_bytes") == Some(0)
 }
