@@ -2,6 +2,9 @@
 // A listener removes the ones after it and drops the last references to them.
 // The dispatch walks its copy of the list, which must keep the removed records
 // alive to see that they are removed.
+import { setMaxListeners } from "node:events";
+
+setMaxListeners(0); // Node warns about more than ten listeners.
 const target = new EventTarget();
 const log: string[] = [];
 const later: ((event: Event) => void)[] = [];
