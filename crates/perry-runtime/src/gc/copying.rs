@@ -1044,6 +1044,19 @@ fn probe_rollback_keeps_marks(bounded_probe: bool) -> bool {
     }
 }
 
+/// See the call: false outside the sabotaged fixture.
+#[inline(always)]
+fn probe_rollback_keeps_weak_tables() -> bool {
+    #[cfg(test)]
+    {
+        probe_sabotage() == bounded_probe_sabotage::KEEP_WEAK_TABLES
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
+}
+
 #[cfg(test)]
 fn probe_sabotage() -> u8 {
     BOUNDED_PROBE_SABOTAGE.with(std::cell::Cell::get)
@@ -1063,6 +1076,8 @@ pub(in crate::gc) mod bounded_probe_sabotage {
     pub(in crate::gc) const COMMIT_TERMS: u8 = 5;
     /// R-PROBE-DISCARDS: the probe drops the opener term.
     pub(in crate::gc) const NO_OPENER_TERM: u8 = 6;
+    /// A capped probe's rollback leaves the weak tables it discovered queued.
+    pub(in crate::gc) const KEEP_WEAK_TABLES: u8 = 7;
 
     /// Arms one sabotage on this thread until dropped.
     pub(in crate::gc) struct Guard;
@@ -1906,6 +1921,12 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
             unsafe {
                 collector.clear_marks();
             }
+        }
+        // The capped drain stops before the weak pass takes the tables the probe
+        // discovered. The untraced retry sets and clears no marks, so its drain
+        // must find no table.
+        if !probe_rollback_keeps_weak_tables() {
+            super::ephemeron::clear_seeds();
         }
         crate::arena::undo_in_place_promotion_retag(&promotion);
         return CopiedMinorAttempt::ProbeCapped;
