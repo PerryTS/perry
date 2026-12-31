@@ -1431,6 +1431,11 @@ fn heal_moved_list(events: f64, event: f64, old: f64, new: f64) {
         let held =
             unsafe { crate::object::field_get_set::object_field_at_with_live(map, slot, live) };
         if held.bits() == old.to_bits() {
+            if slot >= live {
+                // Past the inline slots: the value was read from the spill.
+                crate::object::overflow_set(map as usize, slot as usize, new.to_bits());
+                return;
+            }
             // SAFETY: the same slot; the store funnel runs the barrier.
             unsafe { crate::object::store_object_field_slot(map, slot as usize, new.to_bits()) };
         }
