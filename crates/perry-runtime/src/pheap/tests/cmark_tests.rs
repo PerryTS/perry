@@ -59,8 +59,8 @@ fn family() -> (usize, Vec<usize>) {
         init(p, i, k);
         kids.push(k);
     }
-    // A stale word shaped like a reference, where the exact trace does not
-    // read (the id word): it names a young cell that dies at t0.
+    // A stale word shaped like a reference, in a slot of the marker's that the exact trace
+    // does not read (the id word): it names a young cell that dies at t0.
     let dead = super::young(32, false);
     unsafe { *((kids[2] + 8) as *mut usize) = dead + 8 };
     (p, kids)
@@ -86,6 +86,8 @@ fn cycle(k: usize, sab: u32, action: &mut dyn FnMut(&mut CmHost, usize, &[usize]
     assert!(cmark::request_start());
     collect_young(&mut h);
     assert!(cmark::phase() == cmark::Phase::Marking);
+    // The births of `action` must not finish the marking before its stores.
+    cmark::births_pay_nothing_in_tests();
     cmark::step_words(k);
     action(&mut h, if young { y } else { p }, &kids);
     cmark::step_words(k);

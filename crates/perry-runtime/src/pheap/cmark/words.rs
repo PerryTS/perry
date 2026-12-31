@@ -67,7 +67,11 @@ pub const SAB_LEADALL: u32 = 1 << 31;
 
 /// The marker's `PHEAP_SABOTAGE` words. `scan::SABOTAGE_WORDS` lists them too:
 /// a word that is not there ends the process.
-pub const WORDS: [(&str, u32); 31] = [
+/// `grownwords`: the marker does not read the store an array had before it grew. Its growth
+/// logs the elements as well, so they are lost only with `nolog` beside it.
+pub const SAB_GROWNWORDS: u32 = 1 << 15;
+pub const WORDS: [(&str, u32); 32] = [
+    ("grownwords", SAB_GROWNWORDS),
     ("nostart", SAB_NOSTART),
     ("noyoungsnap", SAB_NOYOUNGSNAP),
     ("nobornmark", SAB_NOBORNMARK),
@@ -205,3 +209,8 @@ pub const WORDS2: [(&str, u32); 32] = [
     ("disposesilent", S2_DISPOSESILENT),
     ("raiselogs", S2_RAISELOGS),
 ];
+
+/// The type of the objects of the page heap's own unit tests (`pheap::tests`), whose slots no
+/// descriptor knows: the type table has no such row.
+#[cfg(test)]
+pub(crate) const MODEL_CELL_TYPE: u8 = crate::gc::GC_TYPE_MAX;

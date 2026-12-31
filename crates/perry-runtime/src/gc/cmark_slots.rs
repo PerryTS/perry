@@ -27,6 +27,12 @@ pub(crate) unsafe fn cmark_cell_slots(header: usize, visit: &mut dyn FnMut(CellS
     if (*cell).gc_flags & GC_FLAG_FORWARDED != 0 {
         return;
     }
+    #[cfg(test)]
+    if ty == crate::pheap::cmark::MODEL_CELL_TYPE {
+        assert!(gc_type_info(ty).is_none(), "a type of the runtime");
+        let words = ((*cell).size as usize - GC_HEADER_SIZE) / 8;
+        return visit(CellSlots::Run(user, words));
+    }
     if ty == GC_TYPE_OBJECT_META {
         let meta = user as *mut crate::object::ObjectMeta;
         return visit_meta_own_slots(meta, |slot| visit(given(slot)));

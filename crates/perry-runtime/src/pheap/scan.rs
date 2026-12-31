@@ -300,10 +300,11 @@ pub const ALLWORDS: u16 = 16384;
 pub const LIVE_HANDLES: u16 = 4096;
 
 /// Every `PHEAP_SABOTAGE` word. The scan, the cycle and the heap each decode their own words from it.
-pub const SABOTAGE_WORDS: [&str; 96] = [
+pub const SABOTAGE_WORDS: [&str; 97] = [
     "stackunasked",
     "closestackonly",
     "raiselogs",
+    "grownwords",
     "overflowall",
     "paddingwords",
     "countwords",
