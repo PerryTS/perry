@@ -1824,6 +1824,12 @@ impl GcCycleState {
                     // back. Major-only, at the same point, outside the atomic
                     // tail.
                     let purge = run_allocator_purge(self.minor.is_none(), memory_owed);
+                    if matches!(self.progress_kind, GcProgressKind::EmergencyFull) {
+                        // An allocation waits for this memory.
+                        super::give_back::all_now();
+                    } else {
+                        super::give_back::settle();
+                    }
                     if self.minor.is_none() && !memory_owed {
                         // R-COMPLETION-OWES-PURGE: the pages wait for the
                         // allocator's delayed purge; the next park forces it.

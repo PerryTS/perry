@@ -784,7 +784,11 @@ impl Drop for Arena {
             }
             if !cfg!(test) {
                 super::thread_exit::release_freed_ranges(&crate::pheap::mapped_ranges());
-                crate::pheap::thread_exit();
+                // The main thread's locals end with the process, which gives
+                // everything back at once.
+                if !super::thread_exit::process_ends() {
+                    crate::pheap::thread_exit();
+                }
             }
         }
         for block in &self.blocks {

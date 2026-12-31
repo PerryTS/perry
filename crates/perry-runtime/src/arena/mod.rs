@@ -113,7 +113,9 @@ pub(crate) use region::block_contains as region_block_contains;
 pub(crate) use region::contains as region_contains;
 pub(crate) use region::reservation::cell_extent_end as region_cell_extent_end;
 pub(crate) use region::reservation::classify as region_classify;
-pub(crate) use region::reservation::{PagedProbe, map_paged, paged_span, unmap_paged};
+pub(crate) use region::reservation::{
+    PagedProbe, map_paged, paged_span, release_retired, unmap_paged,
+};
 pub(crate) use stats::arena_free_list_bytes;
 
 // --- Public API (explicit named re-exports) ---

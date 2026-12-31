@@ -497,6 +497,7 @@ fn finish_young(dead_owners_pruned: bool) -> PagedFullStats {
     // The policy has set the next window's limit; free regions
     // beyond what that window takes go back to the system.
     crate::pheap::return_surplus(super::tenuring::scavenge_nursery_cap_effective_bytes());
+    super::give_back::settle();
     let live = crate::pheap::used_bytes();
     PagedFullStats {
         freed_bytes: before.saturating_sub(live) as u64,

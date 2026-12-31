@@ -31,6 +31,8 @@ pub mod scan;
 pub mod sweep;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::test_region_taken_back;
 mod verify;
 #[cfg(all(feature = "wasm-image-selftest", target_family = "wasm"))]
 pub mod wasm_checks;
@@ -647,6 +649,12 @@ pub fn release_empty(next_limit: Option<usize>) {
 /// Regions returned to the system so far (`madvise` calls).
 pub fn returned_regions() -> u64 {
     heap().madvise_calls
+}
+
+/// The free pages of the region at `base`, handed over by a young collection, go
+/// to the system (any thread; `gc::give_back`).
+pub(crate) fn give_pages(base: usize) {
+    Region(base).give_pages();
 }
 
 struct HeapCell(UnsafeCell<Heap>);
