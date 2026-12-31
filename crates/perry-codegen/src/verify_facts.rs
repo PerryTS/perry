@@ -10,7 +10,7 @@
 use std::cell::{Cell, RefCell};
 use std::sync::{Mutex, OnceLock};
 mod absent;
-pub(crate) use absent::absent_key;
+pub(crate) use absent::{absent_key, known_number};
 mod coverage;
 pub(crate) mod life;
 pub(crate) mod life_measure;

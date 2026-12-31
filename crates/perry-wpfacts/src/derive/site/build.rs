@@ -286,6 +286,9 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
         let pure_read = !s.is_call && s.access == Access::Read && {
             pure_read(m, s.key, &set.toks, set.prims, dropped)
         };
+        let known_read = (!s.is_call && !s.value_call && s.access == Access::Read)
+            .then(|| known_read(m, &by_id, &key, s.key, &set.toks, set.prims, dropped))
+            .flatten();
         // MAPMIXED: the Map arm of a call over Maps and ordinary objects.
         let map_arm = s.is_call && !s.value_call && s.access == Access::Read && {
             !dropped
@@ -400,6 +403,7 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
             verdict,
             intrinsic_callee,
             pure_read,
+            known_read,
             map_arm,
             fixed_shape,
             targets: t,

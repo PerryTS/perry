@@ -315,6 +315,7 @@ mod json_wild_parent;
 mod key_replay;
 mod key_signs;
 mod key_strings;
+mod known_reads;
 mod large_sets;
 mod late_accessor;
 mod late_slots;
