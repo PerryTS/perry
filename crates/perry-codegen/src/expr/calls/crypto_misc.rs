@@ -302,16 +302,15 @@ pub(crate) fn arm_crypto_get_cipher_info(
     _callee: &Expr,
     args: &[Expr],
 ) -> Result<String> {
-    if args.is_empty() {
-        return Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
-    }
     let (arg_values, arg_group) =
         crate::lower_call::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
-    let alg_box = arg_values[0].clone();
-    let options_box = arg_values
-        .get(1)
-        .cloned()
-        .unwrap_or_else(|| double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
+    let arg = |i: usize| {
+        arg_values
+            .get(i)
+            .cloned()
+            .unwrap_or_else(|| double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)))
+    };
+    let (alg_box, options_box) = (arg(0), arg(1));
     let blk = ctx.block();
     let result = blk.call(
         DOUBLE,

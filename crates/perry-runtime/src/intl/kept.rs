@@ -14,11 +14,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 const PLACES: usize = 64;
 
 /// The number goes through an `f64` slot, exact up to 2^53.
-static NEXT: AtomicU64 = AtomicU64::new(1);
+static NEXT_KEPT: AtomicU64 = AtomicU64::new(1);
 
 /// Give the finished instance behind `slots` its number.
 pub(super) fn number(slots: &crate::gc::RuntimeHandle<'_>) {
-    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    let number = NEXT_KEPT.fetch_add(1, Ordering::Relaxed);
     set_internal_field_from_raw_handle(slots, KEY_KEPT, number as f64);
 }
 

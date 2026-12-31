@@ -56,7 +56,7 @@ mod tests {
         not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
         unsafe(link_section = "perry_layouts")
     )]
-    static mut LAYOUT: PerryLayoutDesc = PerryLayoutDesc {
+    static mut CLASS_LAYOUT: PerryLayoutDesc = PerryLayoutDesc {
         image_keys: std::ptr::null_mut(),
         shape_id: std::sync::atomic::AtomicU32::new(0),
         gc_plan: 0,
@@ -81,7 +81,7 @@ mod tests {
     };
 
     static DECLARATION: ClassDeclaration = ClassDeclaration {
-        instance_layout: std::ptr::addr_of!(LAYOUT),
+        instance_layout: std::ptr::addr_of!(CLASS_LAYOUT),
         ..ClassDeclaration::native(&[])
     };
 
@@ -90,7 +90,7 @@ mod tests {
         crate::gc::initialize_runtime_fixture();
         let _lock = crate::gc::global_side_table_test_lock();
         let scope = crate::gc::RuntimeHandleScope::new();
-        let desc = std::ptr::addr_of!(LAYOUT);
+        let desc = std::ptr::addr_of!(CLASS_LAYOUT);
         let fallback = scope.root_raw_mut_ptr(unsafe { perry_alloc_class_family(desc, 0, 3) });
         fallback.with_const_ptr::<ObjectHeader, _>(|obj| unsafe {
             assert_eq!((*obj).class_id, CHILD);
@@ -136,7 +136,7 @@ mod evaluation_layout_tests {
         not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
         unsafe(link_section = "perry_layouts")
     )]
-    static mut LAYOUT: PerryLayoutDesc = PerryLayoutDesc {
+    static mut CLASS_LAYOUT: PerryLayoutDesc = PerryLayoutDesc {
         image_keys: std::ptr::null_mut(),
         shape_id: std::sync::atomic::AtomicU32::new(0),
         gc_plan: 0,
@@ -161,7 +161,7 @@ mod evaluation_layout_tests {
     };
 
     static DECLARATION: ClassDeclaration = ClassDeclaration {
-        instance_layout: std::ptr::addr_of!(LAYOUT),
+        instance_layout: std::ptr::addr_of!(CLASS_LAYOUT),
         ..ClassDeclaration::native(&[])
     };
 
@@ -175,7 +175,7 @@ mod evaluation_layout_tests {
         let _lock = crate::gc::global_side_table_test_lock();
         let _no_move = crate::gc::GcSuppressScope::new();
         unsafe { js_register_class_declaration(CLASS, &DECLARATION) };
-        let desc = std::ptr::addr_of!(LAYOUT);
+        let desc = std::ptr::addr_of!(CLASS_LAYOUT);
         let link = |proto: *mut ObjectHeader| unsafe {
             let obj = perry_alloc_class_family(desc, 0, 0);
             assert_eq!((*obj).parent_class_id, (*desc).layout_id);
@@ -247,7 +247,7 @@ mod evaluation_layout_tests {
         let _lock = crate::gc::global_side_table_test_lock();
         let _no_move = crate::gc::GcSuppressScope::new();
         unsafe { js_register_class_declaration(CLASS, &DECLARATION) };
-        let desc = std::ptr::addr_of!(LAYOUT);
+        let desc = std::ptr::addr_of!(CLASS_LAYOUT);
         let proto = crate::object::js_object_alloc(0, 0);
         let proto_bits = crate::value::js_nanbox_pointer(proto as i64).to_bits();
         let class = crate::object::js_object_alloc(CLASS + 1, 0);
