@@ -1463,6 +1463,9 @@ fn start_target(h: &mut Heap, t: Target, header: usize, root: bool) {
 /// # Safety
 /// `header` is an allocated cell of this heap.
 pub(super) unsafe fn follow_row(cm: &mut Cm, header: usize) {
+    if !BUILT {
+        return;
+    }
     let ty = type_of(header);
     if cm.sab & SAB_NOROWS != 0
         || !(crate::gc_type_is_object!(ty) || ty == crate::gc::GC_TYPE_OBJECT_META)
@@ -1487,6 +1490,9 @@ pub(super) unsafe fn follow_row(cm: &mut Cm, header: usize) {
 /// `header` is an allocated cell this collection has reached.
 #[inline(always)]
 pub(super) unsafe fn young_scanned(h: *mut Heap, header: usize) {
+    if !BUILT {
+        return;
+    }
     let cell = &*(header as *const crate::gc::GcHeader);
     if !(*h).judge
         && crate::gc_type_is_object!(cell.obj_type)
