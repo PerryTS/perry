@@ -79,6 +79,7 @@ fn interpreter_function() -> u64 {
         hoisted_vars: Vec::new(),
         strict: false,
         node_functions: Default::default(),
+        prologue: Default::default(),
     })
     .to_bits()
 }
