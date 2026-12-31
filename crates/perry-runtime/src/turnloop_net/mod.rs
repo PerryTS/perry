@@ -528,7 +528,7 @@ fn open_listener(
     // on Unix, for IPv6 alone on Windows and WASI.
     #[cfg(windows)]
     if addr.is_ipv6() && !options.ipv6_only && !options.reuse_port {
-        return dual_stack_socket(addr, backlog, nodelay)
+        return listening_socket(addr, backlog, false, nodelay)
             .map_err(Error::from)
             .and_then(turnloop::Detached::from_socket)
             .and_then(|listener| driver.attach(listener, transport::LINK_NULL))
@@ -571,21 +571,24 @@ fn ipv6_only_listener(
 }
 
 #[cfg(windows)]
-fn dual_stack_socket(
+pub(crate) fn listening_socket(
     addr: SocketAddr,
     backlog: u32,
+    ipv6_only: bool,
     nodelay: bool,
 ) -> std::io::Result<AdoptedSocket> {
     use std::os::windows::io::AsRawSocket;
     use windows_sys::Win32::Networking::WinSock::{SO_EXCLUSIVEADDRUSE, SOL_SOCKET, setsockopt};
 
     let socket = socket2::Socket::new(
-        socket2::Domain::IPV6,
+        socket2::Domain::for_address(addr),
         socket2::Type::STREAM,
         Some(socket2::Protocol::TCP),
     )?;
-    // Fails only on a host without IPv4, where there is nothing to share.
-    let _ = socket.set_only_v6(false);
+    if addr.is_ipv6() {
+        // Fails only on a host without IPv4, where there is nothing to share.
+        let _ = socket.set_only_v6(ipv6_only);
+    }
     let exclusive = 1i32;
     // SAFETY: a live socket and an initialized integer option.
     let set = unsafe {
