@@ -560,7 +560,24 @@ pub(crate) fn install_builtin_constructor_statics(
                 crate::fn_info!(#[realm(Symbol.keyFor)] export crate::object::global_this::bigint_promise::symbol_key_for_thunk, 1; with_name("keyFor"), with_declared(1)),
                 1,
             );
-            for name in ["iterator", "asyncIterator"] {
+            // In the order of ECMA-262, as V8 lists them.
+            for name in [
+                "asyncIterator",
+                "hasInstance",
+                "isConcatSpreadable",
+                "iterator",
+                "match",
+                "matchAll",
+                "replace",
+                "search",
+                "species",
+                "split",
+                "toPrimitive",
+                "toStringTag",
+                "unscopables",
+                "dispose",
+                "asyncDispose",
+            ] {
                 let symbol = crate::symbol::well_known_symbol(name);
                 s.data(
                     name,
