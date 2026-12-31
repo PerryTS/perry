@@ -213,8 +213,10 @@ fn class_instances_carry_computed_fields(ctx: &FnCtx<'_>, class_name: &str) -> b
 /// The constructor-key half of [`class_instances_grow_past_layout`].
 pub(crate) fn class_constructors_add_keys(ctx: &FnCtx<'_>, class_name: &str) -> bool {
     let adds = |name: &str| {
-        ctx.classes.get(name).copied().is_some_and(|class| {
-            crate::lower_call::new_alloc::constructor_added_key_count(ctx, class) > 0
+        ctx.class_hierarchy.constructor_adds_keys(name, || {
+            ctx.classes.get(name).copied().is_some_and(|class| {
+                crate::lower_call::new_alloc::constructor_added_key_count(ctx, class) > 0
+            })
         })
     };
     adds(class_name) || transitive_subclasses(ctx, class_name).into_iter().any(adds)

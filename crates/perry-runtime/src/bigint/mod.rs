@@ -44,13 +44,6 @@ fn throw_bigint_range_error(message: &str) -> ! {
     crate::exception::throw_core(crate::error::CoreError::range_error(msg))
 }
 
-/// Throw a `SyntaxError` with the given message. Never returns.
-#[cold]
-fn throw_bigint_syntax_error(message: &[u8]) -> ! {
-    let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
-    crate::exception::throw_core(crate::error::CoreError::syntax_error(msg))
-}
-
 /// Match V8's implementation limit, rather than the old signed i1024 limit.
 const MAX_BIGINT_BITS: u64 = 1 << 30;
 
@@ -85,27 +78,6 @@ impl BigIntHeader {
                 (*ptr).limb_count,
             )
         }
-    }
-
-    /// A hash of the mathematical value, for the indexes of Map and Set: equal
-    /// values have the same one, whatever their limb counts. Reads whole words
-    /// and only those that say something: most values are one word and its sign.
-    ///
-    /// # Safety
-    /// As [`Self::all_limbs`].
-    pub unsafe fn value_hash(ptr: *const Self) -> u64 {
-        let limbs = unsafe { Self::all_limbs(ptr) };
-        let sign = |limb: u64| ((limb as i64) >> 63) as u64;
-        let mut n = limbs.len();
-        while n > 1 && limbs[n - 1] == sign(limbs[n - 2]) {
-            n -= 1;
-        }
-        let mut hash = n as u64; // not 0, which low limbs of 0 would leave as it is
-        for &limb in &limbs[..n] {
-            hash = (hash.rotate_left(27) ^ limb).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-            hash ^= hash >> 32;
-        }
-        hash
     }
 }
 

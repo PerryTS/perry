@@ -1264,7 +1264,9 @@ fn mid_stream_destroy_churn_keeps_buffers_and_rss_flat() {
         .map(|(name, input)| (*name, input[..input.len().min(16 * 1024)].to_vec()))
         .collect();
     let mut samples = Vec::new();
-    for batch in 0..8 {
+    // The young arena grows until its first block can be reused, once, in
+    // batch 6 or before. The samples start behind that peak.
+    for batch in 0..14 {
         for _ in 0..40 {
             for (name, input) in &short {
                 clear();
@@ -1278,7 +1280,7 @@ fn mid_stream_destroy_churn_keeps_buffers_and_rss_flat() {
             created, dropped,
             "a destroyed payload survived batch {batch}"
         );
-        if batch >= 2 {
+        if batch >= 8 {
             samples.push(rss());
         }
     }

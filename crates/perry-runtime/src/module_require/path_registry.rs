@@ -150,11 +150,7 @@ impl PathModuleTable {
             return None;
         }
         let root = crate::install_root::install_root(self.rows.as_ptr().cast());
-        let rest = key.strip_prefix(root)?;
-        let mut probe = String::with_capacity(mark.len() + rest.len());
-        probe.push_str(mark);
-        probe.push_str(rest);
-        search(probe.as_bytes())
+        search(crate::install_root::marked(key, root)?.as_bytes())
     }
 
     /// The run-time path of `row` (the inverse of [`Self::find`]).
@@ -1883,8 +1879,10 @@ mod path_module_registry_tests {
         ];
         let registry = PathModuleRegistry::default();
         registry.register_table(&ROWS);
+        // Spelled as a canonical path: Windows has another separator.
         let root = crate::install_root::install_root(ROWS.as_ptr().cast());
-        let key = format!("{root}/lib/m.js");
+        let key = std::path::Path::new(root).join("lib").join("m.js");
+        let key = key.to_str().unwrap().to_string();
         assert!(registry.contains_registered(&key));
         assert!(!registry.contains_registered(
             MARKED.trim_start_matches(crate::install_root::INSTALL_ROOT_MARK)

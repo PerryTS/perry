@@ -1,0 +1,1 @@
+- A program that lists both an addon package and its platform package in `perry.nativeAddons`, such as `@parcel/watcher` and `@parcel/watcher-win32-x64`, builds. It stopped with "has no Node-API addon matching target".
