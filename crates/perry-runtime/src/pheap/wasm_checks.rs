@@ -273,8 +273,12 @@ extern "C" fn both_live(
 /// has no poll of its own, and a runtime loop over it no other point. The
 /// callee and the operands live in wasm locals of the dispatcher, which keeps
 /// them in handles meanwhile (red under `PHEAP_SABOTAGE=nohandles`). Needs the
-/// object part of the runtime, so it runs after the program's installers.
+/// object part of the runtime, so it runs after the program's installers, and not
+/// in a program that links no objects.
 pub fn a_native_callee_is_called_after_what_is_owed() {
+    if crate::object_value_doors::IS_CALLABLE.get().is_none() {
+        return;
+    }
     without_stack(|| {
         let callee = crate::closure::js_closure_alloc(crate::fn_info!(both_live, 1), 0);
         let dead = string(5);

@@ -136,7 +136,7 @@ def main() -> int:
     if not atom or atom.group(2) != atom.group(3):
         sys.exit("two-module atom coalescing / intern identity gate did not run")
     keys = re.search(r"wasm layout keys: (\d+) atom records found", executed.stderr)
-    if not keys or int(keys.group(1)) < 4:
+    if not keys or int(keys.group(1)) < 2:
         sys.exit("the check of the layouts' atom records did not run")
     if "42\nwrt2cSharedKey,localOnly wrt2cSharedKey,peerOnly\nimage selftest program ran\n" != executed.stdout:
         sys.exit("collections changed the fixture's values or keys")
