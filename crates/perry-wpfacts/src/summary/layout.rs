@@ -5,7 +5,7 @@ use super::*;
 impl Model {
     /// The object lexical context `lay` names (a constructor run or a
     /// method instance of one object), and whether it is a method's.
-    fn lay_object(&self, lay: u32) -> Option<(Tok, bool)> {
+    pub(super) fn lay_object(&self, lay: u32) -> Option<(Tok, bool)> {
         let t = (lay & LAY_MASK) as Tok;
         let by_method = match lay & !LAY_MASK {
             LAY_BIRTH => false,

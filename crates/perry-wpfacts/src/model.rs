@@ -2048,6 +2048,14 @@ pub struct Model {
     /// captured variables only a closure writes are one for all runs of the
     /// closure's maker, as without rule R-ENV-RUN.
     pub env_run_off: bool,
+    /// Rule R-GEN-STEP-CTX off (`PERRY_FACTS_GEN_STEP=0`, or the negative
+    /// control `genstep`): what a generator's body creates belongs to no
+    /// call of the generator function.
+    pub gen_step_off: bool,
+    /// Negative control (`FactsConfig::sabotage` = `genstepdeep`): a
+    /// generator a generator's body made has a context of its own, and so
+    /// has one that delegates.
+    pub gen_step_deep: bool,
     /// Test-only negative control (`FactsConfig::sabotage` = `armcopy`): a
     /// closure that reaches its maker's result only through a copy made in
     /// an arm of a conditional does not make the function a closure maker,

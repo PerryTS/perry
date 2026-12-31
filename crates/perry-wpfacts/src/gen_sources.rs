@@ -42,7 +42,8 @@
 use crate::bindings::ModuleBindings;
 use crate::r#gen::Gen;
 use crate::model::{Model, NodeId, TOP, TmplKind, Tok, TokKind};
-use crate::pts::FxHashSet;
+use crate::pts::{FxHashMap, FxHashSet};
+use std::cell::RefCell;
 
 const UNDEF: u16 = crate::model::prim::UNDEF;
 const NULL: u16 = crate::model::prim::NULL;
@@ -123,11 +124,14 @@ fn intrinsic_generator(
 
 /// `t` is a `GetIterator` site's iterator object whose source holds only
 /// intrinsic generators (or `undefined`/`null`): it is never born (the
-/// module comment).
+/// module comment). The answer is one per source: the site has an iterator
+/// object per context it runs in, and all of them stand for the values of the
+/// one source node and its copies. `sources` holds the answers of this pass.
 fn unborn_iterator(
     m: &Model,
     t: Tok,
     copies: &crate::copies::Copies,
+    sources: &RefCell<FxHashMap<NodeId, bool>>,
     generator: &dyn Fn(Tok) -> bool,
 ) -> bool {
     let TokKind::Obj(tm, _) = m.toks[t as usize] else {
@@ -136,7 +140,10 @@ fn unborn_iterator(
     let Some(&src) = m.get_iterator_src.get(&tm) else {
         return false;
     };
-    std::iter::once(src)
+    if let Some(&known) = sources.borrow().get(&src) {
+        return known;
+    }
+    let unborn = std::iter::once(src)
         .chain(copies.of(src).iter().copied())
         .all(|n| {
             m.nodes.get(n as usize).is_some_and(|node| {
@@ -147,7 +154,9 @@ fn unborn_iterator(
                         .into_iter()
                         .all(|s| s != TOP && generator(s))
             })
-        })
+        });
+    sources.borrow_mut().insert(src, unborn);
+    unborn
 }
 
 pub(crate) fn collect(
@@ -177,6 +186,15 @@ pub(crate) fn collect(
         }
     }
     owned.extend(m.accessors.keys().map(|&(t, _)| t));
+    // The solve is over: what a value and a source are is asked once each.
+    let generators: RefCell<FxHashMap<Tok, bool>> = RefCell::default();
+    let sources: RefCell<FxHashMap<NodeId, bool>> = RefCell::default();
+    let generator = |t: Tok| {
+        *generators
+            .borrow_mut()
+            .entry(t)
+            .or_insert_with(|| intrinsic_generator(m, t, &keys, op, &owned))
+    };
     for (mi, mb) in bindings.iter_mut().enumerate().take(g.mods.len()) {
         for (id, b) in mb.locals.iter_mut() {
             let Some(&n) = g.mods[mi].locals.get(id) else {
@@ -203,10 +221,10 @@ pub(crate) fn collect(
                 }
                 continue;
             }
-            let generator = |t: Tok| intrinsic_generator(m, t, &keys, op, &owned);
             let ok = sabotage
                 || toks.iter().all(|&t| {
-                    t != TOP && (generator(t) || unborn_iterator(m, t, &g.copies, &generator))
+                    t != TOP
+                        && (generator(t) || unborn_iterator(m, t, &g.copies, &sources, &generator))
                 });
             b.generator_source = ok;
             if let Some(p) = probe.as_deref_mut() {

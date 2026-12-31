@@ -470,6 +470,9 @@ pub struct SumState {
     pub ctx_nodes: Vec<Vec<NodeId>>,
     /// Closure context id -> the lexical context it was made under.
     pub ctx_lay: Vec<u32>,
+    /// The sites a generator's step closure runs at in a run of its own
+    /// (rule R-GEN-STEP-CTX, `Model::in_step`).
+    pub step_sites: FxHashSet<CallId>,
     /// (closure, key) -> context id. The key is what the captured cells
     /// differ by (design §14.2): the creating instance's lexical context
     /// for a closure capturing its own frame, its closure context

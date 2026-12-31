@@ -925,6 +925,9 @@ fn generate<'a>(
         || std::env::var("PERRY_FACTS_FNBIRTH").is_ok_and(|v| v == "0");
     g.m.worker_report_off = cfg.sabotage.as_deref() == Some("workerreport");
     g.m.env_run_off = cfg.sabotage.as_deref() == Some("envrun");
+    g.m.gen_step_off = cfg.sabotage.as_deref() == Some("genstep")
+        || std::env::var("PERRY_FACTS_GEN_STEP").is_ok_and(|v| v == "0");
+    g.m.gen_step_deep = cfg.sabotage.as_deref() == Some("genstepdeep");
     g.m.arm_copy_off = cfg.sabotage.as_deref() == Some("armcopy");
     g.m.gate_callee_off = cfg.sabotage.as_deref() == Some("gatecallee")
         || std::env::var("PERRY_FACTS_GATE_CALLEE").is_ok_and(|v| v == "0");
