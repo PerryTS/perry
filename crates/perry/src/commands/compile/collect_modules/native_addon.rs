@@ -140,11 +140,11 @@ pub(super) fn note_native_addon_wrapper(ctx: &mut ModuleWalk<'_>, module: &std::
     }
 }
 
-/// The JavaScript files that stand for an addon (`"./addon.node": "./index.cjs"`
-/// in `exports`) in an approved package or in one that it depends on. `module`,
-/// a file of the approved package, may compute such a request for its platform,
-/// so no import edge leads to them.
-pub(super) fn exported_addon_loaders(
+/// The modules that `module`, a file of an approved package, may load by a name
+/// computed for its platform, so that no import edge leads to them: the
+/// JavaScript that stands for an addon (`"./addon.node": "./index.cjs"` in
+/// `exports`) and the JSON that a platform package exports.
+pub(super) fn platform_package_modules(
     ctx: &ModuleWalk<'_>,
     module: &std::path::Path,
 ) -> Vec<PathBuf> {
@@ -157,18 +157,36 @@ pub(super) fn exported_addon_loaders(
     }) else {
         return Vec::new();
     };
-    declared_dependencies(&root)
-        .iter()
-        .filter_map(|name| resolve_package_from(&root, name))
-        .chain([root.clone()])
-        .flat_map(|package| exported_requests(&package))
-        .filter(|(request, file)| {
-            request.ends_with(".node")
-                && file
-                    .extension()
-                    .is_some_and(|extension| extension != "node")
+    let platform = dependencies_in(&root, &["optionalDependencies"]);
+    wrapper_packages(&root)
+        .into_iter()
+        .flat_map(|(name, package)| {
+            let data = platform.contains(&name);
+            exported_requests(&package)
+                .into_iter()
+                .filter(move |(request, file)| {
+                    match file.extension().and_then(|extension| extension.to_str()) {
+                        Some("node") => false,
+                        Some("json") => data,
+                        _ => request.ends_with(".node"),
+                    }
+                })
         })
         .map(|(_, file)| file)
+        .collect()
+}
+
+/// The approved package at `root` and the packages it declares, by name.
+pub(in crate::commands::compile) fn wrapper_packages(
+    root: &std::path::Path,
+) -> Vec<(String, PathBuf)> {
+    declared_dependencies(root)
+        .into_iter()
+        .filter_map(|name| {
+            let package = resolve_package_from(root, &name)?;
+            Some((name, package))
+        })
+        .chain([(String::new(), root.to_path_buf())])
         .collect()
 }
 
@@ -182,13 +200,17 @@ fn resolve_package_from(from: &std::path::Path, name: &str) -> Option<PathBuf> {
 }
 
 fn declared_dependencies(package_root: &std::path::Path) -> Vec<String> {
+    dependencies_in(package_root, &["dependencies", "optionalDependencies"])
+}
+
+fn dependencies_in(package_root: &std::path::Path, sections: &[&str]) -> Vec<String> {
     let Some(manifest) = reads::read_to_string(package_root.join("package.json"))
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
     else {
         return Vec::new();
     };
-    ["dependencies", "optionalDependencies"]
+    sections
         .iter()
         .filter_map(|section| manifest.get(section).and_then(|value| value.as_object()))
         .flat_map(|dependencies| dependencies.keys().cloned())

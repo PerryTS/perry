@@ -76,9 +76,11 @@ use import_helpers::{
     ensure_bunfs_import_resolves, env_defines_for_lowering,
 };
 use import_meta_require::rewrite_import_meta_require_addons;
-pub(super) use native_addon::{collect_declared_addons, package_has_unsupported_node_addon};
+pub(super) use native_addon::{
+    collect_declared_addons, package_has_unsupported_node_addon, wrapper_packages,
+};
 use native_addon::{
-    collect_or_refuse_node_addon, exported_addon_loaders, note_native_addon_wrapper,
+    collect_or_refuse_node_addon, note_native_addon_wrapper, platform_package_modules,
     refuse_compile_package_native_addon,
 };
 use parse_error::annotate_parse_error;
@@ -244,10 +246,16 @@ fn collect_module_one(
         });
     }
 
-    for loader in exported_addon_loaders(ctx, &canonical) {
-        if aot_promotion_is_authorized(&loader, ctx) {
-            ctx.out.aot_discovered_modules.insert(loader.clone());
-            pending.push(loader);
+    for file in platform_package_modules(ctx, &canonical) {
+        // JSON is data: it needs no permission to be compiled.
+        if file
+            .extension()
+            .is_some_and(|extension| extension == "json")
+        {
+            pending.push(file);
+        } else if aot_promotion_is_authorized(&file, ctx) {
+            ctx.out.aot_discovered_modules.insert(file.clone());
+            pending.push(file);
         }
     }
 

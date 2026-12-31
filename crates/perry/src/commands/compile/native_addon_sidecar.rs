@@ -6,7 +6,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use super::collect_modules::exported_requests;
+use super::collect_modules::{exported_requests, wrapper_packages};
 use super::{CompilationContext, NativeAddonModule, host_target_triple, rust_target_triple};
 
 pub(super) const NODE_API_POLICY_VERSION: u32 = 1;
@@ -23,13 +23,13 @@ struct SidecarManifest {
     allowlist: Vec<String>,
     path_allowlist: Vec<String>,
     addons: Vec<ManifestAddon>,
+    module_requests: BTreeMap<String, String>,
 }
 
 #[derive(Serialize)]
 struct ManifestAddon {
     logical_id: String,
     require_aliases: Vec<String>,
-    module_requests: BTreeMap<String, String>,
     package: String,
     version: String,
     entry: String,
@@ -79,26 +79,22 @@ fn package_entry_aliases(addon: &NativeAddonModule) -> Vec<String> {
     }
 }
 
-/// The requests that the addon's package answers with a compiled module, and
-/// that module's path from `node_modules` on. The program knows its modules by
-/// their build paths; what a request names is in the package's `exports` only.
-fn package_module_requests(
-    ctx: &CompilationContext,
-    addon: &NativeAddonModule,
-) -> BTreeMap<String, String> {
-    if !addon.ship_package_payload {
-        return BTreeMap::new();
-    }
-    exported_requests(&addon.package_dir)
-        .into_iter()
+/// The requests that an approved package and its dependencies answer with a
+/// compiled module, and that module's path from `node_modules` on. The program
+/// knows its modules by their build paths; what a request names is in the
+/// `exports` of the package only.
+fn module_requests(ctx: &CompilationContext) -> BTreeMap<String, String> {
+    ctx.native_addon_wrapper_roots
+        .iter()
+        .flat_map(|root| wrapper_packages(root))
+        .flat_map(|(_, package)| exported_requests(&package))
         .filter(|(_, file)| ctx.native_modules.contains_key(file))
         .filter_map(|(request, file)| {
-            let name = file.ancestors().find_map(|dir| {
-                (dir.file_name()? == "node_modules")
-                    .then(|| file.strip_prefix(dir).ok().map(portable_path))
-                    .flatten()
-            })?;
-            Some((request, name))
+            let modules = file
+                .ancestors()
+                .find(|dir| dir.file_name().is_some_and(|name| name == "node_modules"))?;
+            let module = portable_path(file.strip_prefix(modules).ok()?);
+            Some((request, module))
         })
         .collect()
 }
@@ -485,7 +481,6 @@ pub(super) fn stage_native_addon_sidecar(
         manifest_addons.push(ManifestAddon {
             logical_id: addon.logical_id.clone(),
             require_aliases: package_entry_aliases(addon),
-            module_requests: package_module_requests(ctx, addon),
             package: addon.package.clone(),
             version: addon.version.clone(),
             entry: portable_path(&entry),
@@ -502,6 +497,7 @@ pub(super) fn stage_native_addon_sidecar(
         allowlist: ctx.native_addon_packages.iter().cloned().collect(),
         path_allowlist: ctx.native_addon_paths.values().cloned().collect(),
         addons: manifest_addons,
+        module_requests: module_requests(ctx),
     };
     fs::write(
         temporary.join("manifest.json"),
