@@ -911,13 +911,6 @@ pub(super) unsafe fn argument_bytes(value: f64) -> Vec<u8> {
     bytes_from_value_bits(value.to_bits()).unwrap_or_else(|| throw_not_bytes(value, "data"))
 }
 
-pub(crate) fn b64u_decode_uint(s: &str) -> Option<RsaBigUint> {
-    let bytes = perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(s.as_bytes())
-        .ok()?;
-    Some(RsaBigUint::from_bytes_be(&bytes))
-}
-
 pub(crate) fn b64u_uint(value: &RsaBigUint) -> String {
     perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(value.to_bytes_be())
 }
@@ -1099,8 +1092,11 @@ impl JwkMember<'_> {
         string_from_jsvalue(self.0.get_nanbox_f64().to_bits()).map(Zeroizing::new)
     }
 
+    /// The number of an RSA member, in any base64 that `Buffer.from()` reads.
     unsafe fn uint(&self) -> Option<RsaBigUint> {
-        b64u_decode_uint(&self.text()?)
+        let text = self.text()?;
+        let bytes = Zeroizing::new(perry_runtime::buffer::decode_base64(text.as_bytes()));
+        Some(RsaBigUint::from_bytes_be(&bytes))
     }
 
     /// The text of the private `d`: `None` when absent, empty when not a string.
