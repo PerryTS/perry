@@ -444,9 +444,9 @@ use handle_object::{timer_handle_id, timer_object};
 // test-gated.
 #[cfg(test)]
 pub(crate) use handle_object::TIMEOUT_CLASS_ID;
-pub(crate) use handle_object::timer_handle_parts;
 #[cfg(test)]
 pub(crate) use handle_object::timer_prototypes_for_tests;
+pub(crate) use handle_object::{set_handle_ref, timer_handle_parts};
 
 static WARNED_NEGATIVE_TIMER_DELAY: AtomicBool = AtomicBool::new(false);
 static WARNED_NAN_TIMER_DELAY: AtomicBool = AtomicBool::new(false);
@@ -519,7 +519,8 @@ fn next_timer_id() -> i64 {
 /// nothing of this entry's: both the closure and the arguments are rooted here,
 /// and re-read immediately before the call, because installing the receiver is
 /// itself a collecting boundary. Without a `js_handle` the callback gets the
-/// boxed id for a request object ([`Receiver::Job`]), else undefined.
+/// boxed id for a request object ([`Receiver::Job`]), else undefined. `left`
+/// runs when the callback is over (`with_uncaught_trap_and`).
 fn call_timer_callback_entry(
     scope: &crate::gc::RuntimeHandleScope,
     id: i64,
@@ -527,6 +528,7 @@ fn call_timer_callback_entry(
     args: &[crate::gc::RuntimeHandle<'_>],
     js_handle: &crate::gc::RuntimeHandle<'_>,
     job_receiver: bool,
+    left: impl FnOnce(),
 ) {
     let receiver = {
         let handle = js_handle.get_nanbox_f64();
@@ -537,7 +539,7 @@ fn call_timer_callback_entry(
         }
     };
     let this_handle = scope.root_nanbox_f64(receiver);
-    crate::exception::with_uncaught_trap(|| {
+    let call = || {
         let a = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(args);
         unsafe {
             crate::closure::js_closure_call_array(
@@ -547,7 +549,8 @@ fn call_timer_callback_entry(
                 a.len() as i64,
             );
         }
-    });
+    };
+    crate::exception::with_uncaught_trap_and(call, left);
 }
 
 fn timer_delay_text(delay_ms: f64) -> String {
@@ -683,20 +686,10 @@ pub extern "C" fn js_timer_unref(timer_id: i64) {
 /// cursor to one full interval from now. The handle's ref state is left alone —
 /// Node's `refresh()` re-inserts the timer and never re-refs it.
 ///
-/// This finds a timer in the store: armed, or running its callback or the
-/// microtasks of it. `kept_start::refresh` is for the timers that fired before.
+/// This finds a timer in the store: armed, or running its callback.
+/// `kept_start::refresh` is for the timers whose callback is over.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_timer_refresh(timer_id: i64) {
-    if let Some(js_handle) = store::with_current(|timers| timers.take_over(timer_id)) {
-        let scope = crate::gc::RuntimeHandleScope::new();
-        let ids = crate::async_hook_slots::init_scheduled_resource("Timeout", js_handle, None);
-        // Nothing but this scope holds the new state until `renew`.
-        if let Some(state) = crate::async_hook_slots::resource_state::get(ids.async_id) {
-            scope.root_raw_mut_ptr(state);
-        }
-        let context = crate::async_context::capture_context();
-        store::with_current(|timers| timers.renew(timer_id, context, ids));
-    }
     let now = loop_now(ensure_initialized());
     if store::with_current(|timers| timers.refresh(timer_id, now)) {
         sync_loop_timer();

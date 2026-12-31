@@ -239,7 +239,16 @@ pub fn trap<R>(f: impl FnOnce() -> R) -> Option<R> {
 /// runs under the next `trap`, so a throw out of that listener lands here
 /// again; that throw ends the process (exit 7), so the loop runs at most twice.
 pub(crate) fn with_uncaught_trap<F: FnOnce()>(f: F) {
+    with_uncaught_trap_and(f, || ());
+}
+
+/// [`with_uncaught_trap`], with `left` run once `f` has returned or thrown and
+/// before a listener hears of the throw. `left` runs no JS, but it may collect
+/// (a `GcSuppressScope` runs an owed collection when it ends), so what it holds
+/// is rooted.
+pub(crate) fn with_uncaught_trap_and<F: FnOnce(), L: FnOnce()>(f: F, left: L) {
     let mut f = Some(f);
+    let mut left = Some(left);
     loop {
         let completed = trap(|| {
             if let Some(f) = f.take() {
@@ -250,6 +259,9 @@ pub(crate) fn with_uncaught_trap<F: FnOnce()>(f: F) {
                 crate::os_hook_slots::emit_process_uncaught_exception(exc);
             }
         });
+        if let Some(left) = left.take() {
+            left();
+        }
         if completed.is_some() {
             break;
         }

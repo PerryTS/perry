@@ -259,18 +259,24 @@ fn run_callback_entry(entry: Entry) {
     );
 
     enter_timer_callback_dispatch();
-    call_timer_callback_entry(&scope, id, &callback, &args, &js_handle, job_receiver);
-    let kept_over = store::with_current(|timers| timers.end_callback(id, kept));
+    // A one-shot ends with its callback, as in Node: a refresh in a listener of
+    // 'uncaughtException' or in the microtasks below starts a new resource.
+    let mut kept_over = false;
+    let left = || {
+        if let Some(entry) = store::with_current(|timers| timers.end_callback(id, kept)) {
+            super::kept_start::keep(&js_handle, &callback, &args, &entry);
+            kept_over = true;
+        }
+    };
+    call_timer_callback_entry(&scope, id, &callback, &args, &js_handle, job_receiver, left);
+    crate::async_hook_slots::after_callback(async_id);
     // Node runs a microtask checkpoint after EACH macrotask callback, so a
     // `queueMicrotask`/`Promise.then` queued inside this callback runs before
     // the next timer fires.
     crate::promise::microtasks::js_promise_run_microtasks_checkpoint();
-    if kept && let Some(entry) = store::with_current(|timers| timers.forget_fired(id)) {
-        super::kept_start::keep(&js_handle, &callback, &args, entry.delay_ms, entry.refed);
-    }
     leave_timer_callback_dispatch();
 
-    crate::async_hook_slots::after(async_id);
+    crate::async_hook_slots::leave(async_id);
     // An interval keeps its resource alive across ticks; a one-shot timer's is
     // destroyed once it has run, unless its callback refreshed it.
     if kept_over || (!kept && class != Class::Interval) {

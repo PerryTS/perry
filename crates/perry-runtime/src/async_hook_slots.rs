@@ -83,6 +83,18 @@ pub fn after(async_id: u64) {
     AFTER.get().map_or((), |f| f(async_id))
 }
 
+static AFTER_CALLBACK: Hook<fn(u64)> = Hook::empty();
+#[inline]
+pub fn after_callback(async_id: u64) {
+    AFTER_CALLBACK.get().map_or((), |f| f(async_id))
+}
+
+static LEAVE: Hook<fn(u64)> = Hook::empty();
+#[inline]
+pub fn leave(async_id: u64) {
+    LEAVE.get().map_or((), |f| f(async_id))
+}
+
 static AFTER_PROMISE: Hook<fn(u64)> = Hook::empty();
 #[inline]
 pub fn after_promise(async_id: u64) {
@@ -743,6 +755,8 @@ pub(crate) fn install() {
     crate::perry_install_once!({
         ADOPT_ASYNC_RESOURCE_PROTOTYPE.set(crate::async_hooks::adopt_async_resource_prototype);
         AFTER.set(crate::async_hooks::after);
+        AFTER_CALLBACK.set(crate::async_hooks::after_callback);
+        LEAVE.set(crate::async_hooks::leave);
         AFTER_PROMISE.set(crate::async_hooks::after_promise);
         ASYNC_LOCAL_STORAGE_STATIC_SNAPSHOT_VALUE
             .set(crate::async_hooks::async_local_storage_static_snapshot_value);
