@@ -117,6 +117,8 @@ pub(super) struct Entry {
     pub(super) context: crate::async_context::AsyncContextSnapshot,
     pub(super) async_id: u64,
     pub(super) trigger_async_id: u64,
+    /// A fired one-shot whose callback returned: its async resource ended too.
+    over: bool,
     /// Position in the heap that currently holds this entry, or [`NO_POS`].
     heap_pos: usize,
 }
@@ -182,12 +184,17 @@ impl Entry {
             context,
             async_id,
             trigger_async_id,
+            over: false,
             heap_pos: NO_POS,
         }
     }
 
-    /// A copy of an interval entry to put back in the heap while the popped
-    /// one is dispatched. libuv re-arms a repeating timer before calling its
+    /// Whether the program holds a `Timeout` that can start this one-shot again.
+    pub(super) fn is_one_shot_of_program(&self) -> bool {
+        self.class == Class::Timeout && self.js_handle.to_bits() != crate::value::TAG_UNDEFINED
+    }
+
+    /// A copy of a fired entry for the store while the popped one is dispatched. libuv re-arms a repeating timer before calling its
     /// callback, so `clearInterval` from inside the callback has something to
     /// cancel; the dispatching copy is rooted separately for the call.
     ///
@@ -216,6 +223,7 @@ impl Entry {
             context: self.context.clone(),
             async_id: self.async_id,
             trigger_async_id: self.trigger_async_id,
+            over: false,
             heap_pos: NO_POS,
         }
     }
@@ -255,6 +263,7 @@ impl Entry {
             },
             async_id: 0,
             trigger_async_id: 0,
+            over: false,
             heap_pos: NO_POS,
         }
     }
@@ -543,6 +552,15 @@ impl AgentTimers {
             return None;
         }
         self.heap_detach(index);
+        if self.slab[index].as_ref()?.is_one_shot_of_program() {
+            // Node looks at a one-shot again after its callback, so `refresh()`
+            // in there arms it. Until then it is in the slab and in no heap.
+            let mut fired = self.slab[index].take()?;
+            let mut kept = fired.duplicate_for_rearm();
+            kept.written_start = fired.written_start;
+            self.slab[index] = Some(kept);
+            return Some(fired);
+        }
         self.take(index)
     }
 
@@ -659,10 +677,64 @@ impl AgentTimers {
         self.firing_interval = firing_interval;
     }
 
-    /// The interval's callback returned. Its microtasks run next, and Node has
-    /// started the interval anew by then: `set_idle_start` reaches it again.
-    pub(super) fn end_firing_interval(&mut self) {
+    /// The callback of a timer returned and its microtasks run next. Node has
+    /// started an interval anew by then: `set_idle_start` reaches it again.
+    ///
+    /// Returns whether the async resource of a `kept` one-shot
+    /// ([`Entry::is_one_shot_of_program`]) ended: not when the callback armed it
+    /// again, and a clear has queued the `destroy` itself.
+    pub(super) fn end_callback(&mut self, id: i64, kept: bool) -> bool {
         self.firing_interval = 0;
+        if !kept {
+            return false;
+        }
+        let Some(entry) = self.fired_entry(id) else {
+            return false;
+        };
+        entry.over = true;
+        entry.async_id = 0;
+        true
+    }
+
+    /// The one-shot `id` that fired and is not armed again.
+    fn fired_entry(&mut self, id: i64) -> Option<&mut Entry> {
+        let entry = self.slab.get_mut(*self.by_id.get(&id)?)?.as_mut()?;
+        (entry.class.is_timer() && entry.heap_pos == NO_POS).then_some(entry)
+    }
+
+    /// `refresh()` of a one-shot after its callback returned: the handle, for
+    /// the new async resource that Node gives it. `None` for any other timer.
+    pub(super) fn take_over(&mut self, id: i64) -> Option<f64> {
+        let entry = self.fired_entry(id)?;
+        std::mem::take(&mut entry.over).then_some(entry.js_handle)
+    }
+
+    /// Bring back a one-shot that was dropped after its callback, as it was
+    /// then: in no heap, and over.
+    pub(super) fn restore_fired(&mut self, mut entry: Entry) {
+        entry.over = true;
+        self.alloc(entry);
+    }
+
+    /// The new async resource of the timer that `take_over` named.
+    pub(super) fn renew(
+        &mut self,
+        id: i64,
+        context: crate::async_context::AsyncContextSnapshot,
+        ids: AsyncResourceIds,
+    ) {
+        if let Some(entry) = self.fired_entry(id) {
+            entry.context = context;
+            entry.async_id = ids.async_id;
+            entry.trigger_async_id = ids.trigger_async_id;
+        }
+    }
+
+    /// The microtasks of a one-shot's callback ran: drop it unless it is armed.
+    /// The caller drops the entry after it released the store.
+    pub(super) fn forget_fired(&mut self, id: i64) -> Option<Entry> {
+        self.fired_entry(id)?;
+        self.remove_by_id(id, |class| class == Class::Timeout)
     }
 
     /// The next entry of the phase that `begin_phase` started. An interval is
@@ -748,7 +820,9 @@ impl AgentTimers {
             return true;
         }
         let class = entry.class;
-        if class.is_timer() {
+        if class.is_timer() && entry.heap_pos == NO_POS {
+            entry.refed = refed;
+        } else if class.is_timer() {
             self.heap_detach(index);
             self.slab[index].as_mut().expect("live entry").refed = refed;
             self.heap_push(index);
@@ -817,7 +891,7 @@ impl AgentTimers {
         let Some(entry) = self.slab.get(index).and_then(|e| e.as_ref()) else {
             return false;
         };
-        if !entry.class.is_timer() || id == self.firing_interval {
+        if !entry.class.is_timer() || entry.heap_pos == NO_POS || id == self.firing_interval {
             return false;
         }
         // A negative sum is long due; the cast saturates. A start beyond this
@@ -899,7 +973,7 @@ impl AgentTimers {
         self.slab
             .iter()
             .flatten()
-            .filter(|e| matches!(e.class, Class::Timeout | Class::Interval))
+            .filter(|e| matches!(e.class, Class::Timeout | Class::Interval) && e.heap_pos != NO_POS)
             .count()
     }
 

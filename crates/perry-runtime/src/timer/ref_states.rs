@@ -142,6 +142,11 @@ fn timer_handle_state(id: i64) -> Option<TimerHandleState> {
     lock_states().as_ref().and_then(|states| states.get(id))
 }
 
+/// The ref state of an id that is no longer scheduled, if it is still held.
+pub(super) fn recorded_ref_state(id: i64) -> Option<bool> {
+    timer_handle_state(id).map(|state| state.has_ref)
+}
+
 /// Node's `hasRef()` default is `true`, so an id the registry does not hold
 /// reads as ref'd. A scheduled timer's id is always held (#10447).
 pub(super) fn timer_has_ref_state(id: i64) -> bool {

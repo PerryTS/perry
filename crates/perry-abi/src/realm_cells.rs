@@ -69,6 +69,8 @@ pub struct ObjectMeta {
     /// The boxed Number/String/Boolean/BigInt/Symbol primitive, NaN-boxed.
     /// This private child slot replaces the address-keyed payload table.
     /// Reuse a retired descriptor word so emitted metadata offsets stay fixed.
+    /// On a `Timeout` that fired: the array `refresh()` starts it again from
+    /// (`timer/kept_start.rs`). The class id says which of the two it is.
     pub boxed_primitive: u64,
     /// Private Reflect metadata record, a traced NaN-boxed object edge.
     pub reflect_metadata: u64,
