@@ -23,7 +23,7 @@ pub(crate) enum MetaReason {
     BuiltinSeal,
     RuntimePrototypeName,
     HttpPrototypes,
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     ClusterWorkerModule,
     ReflectMetadata,
     BoxedPrimitive,
@@ -91,7 +91,7 @@ impl MetaReason {
             MetaReason::BuiltinSeal => RuntimeBornOnly,
             MetaReason::RuntimePrototypeName => RuntimeBornOnly,
             MetaReason::HttpPrototypes => RuntimeBornOnly,
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             MetaReason::ClusterWorkerModule => RuntimeBornOnly,
             MetaReason::ReflectMetadata => Fact(P1),
             MetaReason::BoxedPrimitive => RuntimeBornOnly,
