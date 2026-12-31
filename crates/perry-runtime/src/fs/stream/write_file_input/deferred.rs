@@ -436,7 +436,7 @@ fn consume_result(id: usize, value: f64) -> Result<bool, f64> {
             Some(Destination::Path { file, path }) => file
                 .write_all(&bytes)
                 .map(|()| None)
-                .map_err(|error| (error, path.clone())),
+                .map_err(|error| (crate::fs::fd_entry::wrong_direction(error), path.clone())),
             None => Ok(None),
         }
     });

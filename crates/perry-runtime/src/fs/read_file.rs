@@ -49,7 +49,8 @@ fn with_source<T>(
             .ok()
             .filter(|m| m.is_file())
             .map_or(0, |m| m.len());
-        read(&mut file, hint).map_err(|error| FsReadFailure::read_at(error, &path))
+        read(&mut file, hint)
+            .map_err(|error| FsReadFailure::read_at(fd_entry::wrong_direction(error), &path))
     }
 }
 
