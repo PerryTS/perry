@@ -141,10 +141,12 @@ unsafe impl<T: Send> Send for NodeVec<T> {}
 unsafe impl<T: Sync> Sync for NodeVec<T> {}
 
 impl<T> NodeVec<T> {
-    const NONZERO: () = assert!(std::mem::size_of::<T>() != 0);
+    /// An element has a size, and a page (4 KB or more), where a mapping
+    /// starts, is aligned for it.
+    const ELEMENT: () = assert!(size_of::<T>() != 0 && align_of::<T>() <= 4096);
 
     pub const fn new() -> Self {
-        let () = Self::NONZERO;
+        let () = Self::ELEMENT;
         NodeVec {
             ptr: NonNull::dangling(),
             len: 0,
@@ -280,6 +282,23 @@ mod tests {
         assert_eq!(std::rc::Rc::strong_count(&rc), 1);
     }
 
+    /// The process can have the address space of a large array (`SPACE`,
+    /// here as a number, so that no test is skipped for a smaller one).
+    /// Without it an array grows by copying, and only its content is checked.
+    #[cfg(target_os = "macos")]
+    fn space_is_to_be_had() -> bool {
+        const SIZE: usize = 64 << 30;
+        // SAFETY: a new mapping, given back unused.
+        unsafe {
+            let (rw, own) = (
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANON,
+            );
+            let p = libc::mmap(std::ptr::null_mut(), SIZE, rw, own, -1, 0);
+            p != libc::MAP_FAILED && libc::munmap(p, SIZE) == 0
+        }
+    }
+
     /// macOS: a large array is mapped and grows in place, whole and in order. 40 bytes an
     /// element, so a page ends inside one.
     #[cfg(target_os = "macos")]
@@ -287,12 +306,14 @@ mod tests {
     fn node_vec_grows_a_large_array_in_place() {
         let at = |i: usize| [i as u64, !(i as u64), 1, 2, i as u64 * 3];
         let mut v = NodeVec::new();
+        let in_place = space_is_to_be_had();
         let mut large = None;
         for i in 0..20 * super::mapped::LARGE / 40 {
             v.push(at(i));
             if v.capacity() * 40 >= super::mapped::LARGE {
                 assert!(v.room >= v.capacity() * 40, "{i}: not mapped");
-                assert_eq!(*large.get_or_insert(v.as_ptr()), v.as_ptr(), "{i}");
+                let first = *large.get_or_insert(v.as_ptr());
+                assert!(!in_place || first == v.as_ptr(), "{i}: moved");
             }
         }
         assert!(v.iter().enumerate().all(|(i, x)| *x == at(i)));
@@ -308,6 +329,9 @@ mod tests {
     #[test]
     fn node_vec_growth_keeps_the_footprint() {
         const CHILD: &str = "NODE_VEC_FOOTPRINT_CHILD";
+        if !space_is_to_be_had() {
+            return;
+        }
         if std::env::var_os(CHILD).is_none() {
             let name = "model::node_vec::tests::node_vec_growth_keeps_the_footprint";
             let run = std::process::Command::new(std::env::current_exe().unwrap())
