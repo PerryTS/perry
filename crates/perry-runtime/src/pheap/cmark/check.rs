@@ -194,17 +194,27 @@ pub(super) fn t0_copy(h: &mut Heap) {
     }
 }
 
+/// Check mode: the closing step pushed the white old cell `header`. Its report is written
+/// by [`write_owed_reports`]; the first eight of a run are.
+pub(super) fn owe_stack_report(cm: &mut Cm, header: usize) {
+    cm.stack_reports += 1;
+    if cm.stack_reports <= 8 {
+        cm.owed_reports.push((header, cm.ctx.0));
+    }
+}
+pub(super) fn write_owed_reports(h: &mut Heap) {
+    for (header, phase) in std::mem::take(&mut h.cm.owed_reports) {
+        closing_stack_report(h, header, phase);
+    }
+}
+
 /// Check mode: the closing step's stack phase pushed the white old cell
 /// `header`. Which stack words name it (start or interior, as the
 /// conservative scan resolves them), what those slots held at t0, and the
 /// code addresses stored next to each slot (below: a return into the frame's
 /// own function; above: the return into its caller).
 #[inline(never)]
-pub(super) fn closing_stack_report(h: &mut Heap, header: usize) {
-    h.cm.stack_reports += 1;
-    if h.cm.stack_reports > 8 {
-        return;
-    }
+fn closing_stack_report(h: &mut Heap, header: usize, phase: &str) {
     let cm = &h.cm;
     let mut text: Vec<(usize, usize)> = Vec::new();
     if let (Ok(maps), Ok(exe)) = (
@@ -235,7 +245,7 @@ pub(super) fn closing_stack_report(h: &mut Heap, header: usize) {
     eprintln!(
         "[cmark-stack] cycle={} phase={} cell={header:#x} type={} bytes={} in_t0_copy={} sp={sp:#x} bottom={bottom:#x} t0_stack_from={:#x} text={:x?}",
         cm.cycles + 1,
-        cm.ctx.0,
+        phase,
         type_of(header),
         end - header,
         cm.t0_cells.binary_search_by_key(&header, |c| c.0).is_ok(),

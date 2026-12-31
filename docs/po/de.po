@@ -55008,7 +55008,9 @@ msgid "`PERRY_GC_BUDGETED_OLD_RECLAIM`"
 msgstr "`PERRY_UPDATE_MODE`"
 
 #: src/contributing/environment-variables.md:636
-msgid "Runs every full collection in small steps while the program goes on."
+msgid ""
+"Has no effect in a normal build. In a build with the collector's "
+"instruments it holds full collections back."
 msgstr ""
 
 #: src/contributing/environment-variables.md:637

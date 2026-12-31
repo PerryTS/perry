@@ -27,6 +27,7 @@ pub(crate) struct AsyncWorkInner {
 }
 
 pub(crate) struct AsyncWorkRecord {
+    pub token: usize,
     pub env_serial: u64,
     pub inner: Arc<AsyncWorkInner>,
 }
@@ -106,15 +107,15 @@ pub(crate) unsafe extern "C" fn napi_create_async_work(
         deleted: AtomicBool::new(false),
     });
     let handle = with_env_mut(env, |env| {
-        let mut record = Box::new(AsyncWorkRecord {
+        let token = fresh_token();
+        let record = Box::new(AsyncWorkRecord {
+            token,
             env_serial: env.serial,
             inner,
         });
-        let pointer = (&mut *record) as *mut AsyncWorkRecord as NapiAsyncWork;
-        env.async_work_lookup
-            .insert(pointer as usize, env.async_works.len());
+        env.async_work_lookup.insert(token, env.async_works.len());
         env.async_works.push(record);
-        pointer
+        token as NapiAsyncWork
     });
     let Some(handle) = handle else {
         return NapiStatus::InvalidArg;
@@ -257,12 +258,11 @@ pub(crate) unsafe extern "C" fn napi_delete_async_work(
     env: NapiEnv,
     handle: NapiAsyncWork,
 ) -> NapiStatus {
-    let Some(work) = work(env, handle) else {
+    let deleted = with_env_mut(env, |env| env.take_async_work(handle)).flatten();
+    let Some(record) = deleted else {
         return set_status(env, NapiStatus::InvalidArg, "async work is unknown");
     };
-    if work.deleted.swap(true, Ordering::AcqRel) {
-        return set_status(env, NapiStatus::InvalidArg, "async work is already deleted");
-    }
+    record.inner.deleted.store(true, Ordering::Release);
     ok(env)
 }
 

@@ -96,46 +96,6 @@ pub(crate) fn process_entry() -> usize {
     live_stack_address()
 }
 
-/// Where the static thread locals begin that lie in this thread's stack `[from, top)`; `top`
-/// if none do. glibc cuts them, and its own record above them, from the top of the stack of
-/// every thread it makes, whoever gave the memory: all frames lie below.
-///
-/// The loader names the block of each loaded object for the thread that asks. A block it made
-/// on demand is `malloc`'s and lies elsewhere, as do all of the process's first thread. No
-/// block moves. An object loaded later gets a block of `malloc`'s, or one of the reserve glibc
-/// keeps below the blocks it has already cut, still above the first frame: read as a frame
-/// would be, which is safe. So one question per thread is enough.
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
-pub(crate) fn thread_statics(from: usize, top: usize) -> usize {
-    struct Blocks {
-        from: usize,
-        lowest: usize,
-    }
-    unsafe extern "C" fn block(
-        object: *mut libc::dl_phdr_info,
-        size: libc::size_t,
-        blocks: *mut libc::c_void,
-    ) -> libc::c_int {
-        if size >= size_of::<libc::dl_phdr_info>() {
-            // SAFETY: the loader's record, as long as it says, and the caller's `Blocks`.
-            let (at, blocks) = unsafe {
-                (
-                    (*object).dlpi_tls_data as usize & !7,
-                    &mut *blocks.cast::<Blocks>(),
-                )
-            };
-            if at > blocks.from {
-                blocks.lowest = blocks.lowest.min(at);
-            }
-        }
-        0
-    }
-    let mut blocks = Blocks { from, lowest: top };
-    // SAFETY: `block` reads the records and writes `blocks`, which outlives the call.
-    unsafe { libc::dl_iterate_phdr(Some(block), (&raw mut blocks).cast()) };
-    blocks.lowest
-}
-
 /// The process main thread's bounds from `AT_EXECFN` and the stack rlimit;
 /// `None` on any other thread or when the derived mapping end fails its
 /// consistency check.

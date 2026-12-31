@@ -235,7 +235,11 @@ fn the_exact_trace_after_a_cycle_follows_the_rows_itself() {
             let _ = gc_collect_minor();
         }
         let held = js_shadow_slot_get(A);
+        // Named by an object, not by a root: a root is always scanned.
+        let child = crate::JSValue::from_bits(js_shadow_slot_get(B));
+        crate::object::js_object_set_field(object(js_shadow_slot_get(KEEP)), 0, child);
         js_shadow_slot_set(A, UNDEFINED);
+        js_shadow_slot_set(B, UNDEFINED);
         cmark::configure(true, 0, 0);
         assert!(cmark::request_start());
         let _ = gc_collect_minor();

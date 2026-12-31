@@ -688,9 +688,17 @@ struct ForeignBuffer {
     header: BufferHeader,
     data: *mut u8,
     owned: Option<super::super::backing::Backing>,
-    finalizer: Option<crate::node_api_host::FinalizerRecord>,
+    finalizer: Option<OwedFinalizer>,
     #[cfg(feature = "native-host-objects")]
     native_detach_key: Option<Vec<u16>>,
+}
+
+/// A Node-API finalizer and the foreign bytes it releases. The bytes count as
+/// external memory until the finalizer is queued. A detach leaves them with the
+/// addon and empties the cell's length, so their number is kept here.
+struct OwedFinalizer {
+    record: crate::node_api_host::FinalizerRecord,
+    bytes: usize,
 }
 
 crate::perry_thread_local! {
@@ -709,7 +717,11 @@ pub(crate) fn set_foreign_finalizer(
     assert!(is_foreign_backed_buffer(buffer as usize));
     let owed = finalizer.is_some();
     // Native callback/data/module identities are POD, never GC edges.
-    unsafe { (*(buffer as *mut ForeignBuffer)).finalizer = finalizer };
+    let bytes = unsafe { (*buffer).length } as usize;
+    unsafe {
+        (*(buffer as *mut ForeignBuffer)).finalizer =
+            finalizer.map(|record| OwedFinalizer { record, bytes });
+    }
     FOREIGN_FINALIZER_OWNERS.with(|owners| {
         let mut owners = owners.borrow_mut();
         if owed {
@@ -718,13 +730,17 @@ pub(crate) fn set_foreign_finalizer(
             owners.remove(&(buffer as usize));
         }
     });
+    if owed {
+        crate::gc::gc_note_external_side_alloc(bytes);
+    }
 }
 
 fn enqueue_foreign_finalizer(addr: usize) {
     if is_foreign_backed_buffer(addr)
         && let Some(finalizer) = unsafe { (*(addr as *mut ForeignBuffer)).finalizer.take() }
     {
-        crate::native_finalizer_hook::enqueue(finalizer);
+        crate::gc::gc_note_external_side_free(finalizer.bytes);
+        crate::native_finalizer_hook::enqueue(finalizer.record);
     }
     FOREIGN_FINALIZER_OWNERS.with(|owners| {
         owners.borrow_mut().remove(&addr);

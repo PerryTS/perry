@@ -60,76 +60,15 @@ fn the_scan_ends_where_the_process_was_entered() {
     assert!(!near(short, long), "the sabotage word: {short} and {long}");
 }
 
-thread_local! {
-    static OWN: std::cell::Cell<u64> = const { std::cell::Cell::new(7) };
-}
-
-/// Whether the scan of a new thread reads its frame, and whether a thread local of it; whether
-/// the runtime takes that thread local for a place the scan reads.
-fn a_threads_scan(sabotage: u16) -> (bool, bool, bool) {
-    std::thread::spawn(move || {
+/// A thread's stack does not hold the entry: it is read to its top.
+#[test]
+fn the_scan_of_a_thread_ends_at_the_top_of_its_stack() {
+    std::thread::spawn(|| {
         scan::test_force_scan();
-        scan::set_sabotage(sabotage);
-        let local = core::hint::black_box(0u64);
-        let frame = &raw const local as usize;
-        let own = OWN.with(|own| own.as_ptr() as usize);
-        let (low, top) = os::stack_bounds();
-        assert!(low < frame && frame < own && own < top, "premise: glibc");
-        let (mut reads_frame, mut reads_own) = (false, false);
-        scan::from_entry(|| {
-            scan::for_each_word(&mut |_, at| {
-                reads_frame |= at == frame;
-                reads_own |= at == own;
-            });
-        });
-        (reads_frame, reads_own, scan::on_this_stack(own))
+        let mut end = 0;
+        scan::from_entry(|| end = scan::for_each_word(&mut |_, _| {}).1);
+        assert_eq!(end, os::stack_bounds().1);
     })
     .join()
-    .unwrap()
-}
-
-/// A thread's stack does not hold the entry: its frames end at the thread's statics.
-#[test]
-fn the_scan_of_a_thread_ends_at_its_thread_locals() {
-    assert_eq!(a_threads_scan(0), (true, false, false));
-    assert_eq!(a_threads_scan(scan::ENVWORDS), (true, true, true));
-}
-
-/// The entry function of a thread is the outermost frame of the program: the scan reads it,
-/// on a stack of glibc's and on one its maker gave, which glibc cuts the same way.
-#[test]
-fn the_scan_of_a_thread_reads_its_entry_function() {
-    extern "C" fn entry(seen: *mut libc::c_void) -> *mut libc::c_void {
-        scan::test_force_scan();
-        let local = core::hint::black_box(0u64);
-        let own = OWN.with(|own| own.as_ptr() as usize);
-        let (mut frame, mut statics) = (false, false);
-        scan::from_entry(|| {
-            scan::for_each_word(&mut |_, at| {
-                frame |= at == &raw const local as usize;
-                statics |= at == own;
-            });
-        });
-        // SAFETY: the maker's pair, which it reads after the join.
-        unsafe { *seen.cast::<(bool, bool)>() = (frame, statics) };
-        std::ptr::null_mut()
-    }
-    const STACK: usize = 4 << 20;
-    let mut own_stack = vec![0u128; STACK / 16];
-    for given in [false, true] {
-        let mut seen = (false, true);
-        // SAFETY: plain pthread calls; stack and pair outlive the join.
-        unsafe {
-            let (mut attr, mut thread) = std::mem::zeroed::<(libc::pthread_attr_t, _)>();
-            assert_eq!(libc::pthread_attr_init(&mut attr), 0);
-            if given {
-                let at = own_stack.as_mut_ptr().cast();
-                assert_eq!(libc::pthread_attr_setstack(&mut attr, at, STACK), 0);
-            }
-            let made = libc::pthread_create(&mut thread, &attr, entry, (&raw mut seen).cast());
-            assert_eq!(made, 0);
-            assert_eq!(libc::pthread_join(thread, std::ptr::null_mut()), 0);
-        }
-        assert_eq!(seen, (true, false), "given={given}");
-    }
+    .unwrap();
 }

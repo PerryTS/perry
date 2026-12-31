@@ -104,6 +104,7 @@ const EMPTY: ClassState = ClassState {
 pub struct States(UnsafeCell<[ClassState; STATES]>);
 unsafe impl Sync for States {}
 
+crate::cteval!(pure);
 // No stable name on Windows: a `no_mangle` thread-local does not build there
 // (`agent_ptrs::PERRY_AGENT_PTRS`), and compiled code asks `js_pheap_states`.
 #[cfg_attr(not(windows), unsafe(no_mangle))]
