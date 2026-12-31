@@ -107,7 +107,9 @@ const HOST_SYMBOLS: &str =
     include_str!("../../perry-runtime-manifest/src/node_api_host_symbols.txt");
 
 /// The names that `host` exports. A Windows host gives every Node-API name that
-/// it does not link one shared address: those are not served.
+/// it does not link one shared address: those are not served. `napi_run_script`
+/// shows the address: an addon that names it is open, and an open one is refused
+/// nothing.
 fn served_exports(host: &object::File<'_>) -> BTreeSet<String> {
     let mut by_address = BTreeMap::<u64, Vec<String>>::new();
     for export in host.exports().expect("read host exports") {
@@ -124,7 +126,7 @@ fn served_exports(host: &object::File<'_>) -> BTreeSet<String> {
     }
     by_address
         .into_values()
-        .filter(|names| !cfg!(windows) || names.len() < 50)
+        .filter(|names| names.len() == 1 || !names.iter().any(|name| name == "napi_run_script"))
         .flatten()
         .collect()
 }

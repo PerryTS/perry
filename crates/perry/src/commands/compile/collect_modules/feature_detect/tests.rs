@@ -661,18 +661,23 @@ fn bigint_views_select_the_bigint_producer() {
 
 #[test]
 fn a_console_read_of_the_global_object_is_no_read_of_another_global() {
-    let named = |name: &str| {
-        format!("PropertyGet {{ object: GlobalThisExpr, property: \"{name}\", byte_offset: 0 }}")
-    };
-    let guarded = format!("{} {}", named("console"), named("Math"));
-    assert!(!super::module_scans::reads_global_object(&guarded));
+    let guarded = "console.log(Math.cos(Number('1')));";
+    let mut pairs = perry_hir::PatchedBuiltins::new();
+    pairs.namespace_pairs = true;
+    perry_hir::set_patched_builtins(std::sync::Arc::new(pairs));
+    let ast = perry_parser::parse_typescript(guarded, "entry.ts").expect("parse");
+    let hir = perry_hir::lower_module(&ast, "entry", "/tmp/feature-detect/entry.ts");
+    let hir = format!("{:?}", hir.expect("lower").init);
+    let guarded_uses_proxy = detect_for_source(guarded).uses_proxy;
+    perry_hir::clear_patched_builtins();
+    assert!(hir.contains("GlobalThisExpr"), "{hir}");
+    assert!(!guarded_uses_proxy, "{hir}");
     for other in [
-        named("self"),
-        "Let { init: Some(GlobalThisExpr) }".to_string(),
-        "IndexGet { object: GlobalThisExpr, index: LocalGet(1) }".to_string(),
+        "console.log(globalThis.self);",
+        "const g = globalThis; console.log(g);",
+        "console.log((globalThis as any)[String(process.argv[2])]);",
     ] {
-        let hir = format!("{guarded} {other}");
-        assert!(super::module_scans::reads_global_object(&hir), "{other}");
+        assert!(detect_for_source(other).uses_proxy, "{other}");
     }
 }
 
