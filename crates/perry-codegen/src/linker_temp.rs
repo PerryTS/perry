@@ -14,6 +14,7 @@ use std::time::SystemTime;
 
 use anyhow::Error;
 
+#[cfg(unix)]
 const SCRATCH_PREFIX: &str = "perry_llvm_scratch_";
 const FAILED_MARKER: &str = ".perry-failed";
 const EXPLICIT_KEEP_MARKER: &str = ".perry-keep";

@@ -579,194 +579,193 @@ pub fn try_lower_closure_typed_local_call(
             // Receiverless call of a closure-typed local: a plain call, the
             // body receives `undefined` as `this` (OrdinaryCallBindThis,
             // #3576) — no enclosing receiver can leak into it.
-            if let Some((func_id, declared_count)) = ctx.known_closure(*id) {
-                if direct_closure_body(ctx, *id, lowered_args.len()).is_some() {
-                    let closure_fn =
-                        crate::symbol_names::closure(ctx.strings.module_prefix(), func_id);
-                    let site_id = emit_typed_feedback_register_site(
-                        ctx,
-                        TypedFeedbackKind::ClosureCall,
-                        &format!("closure:{}", func_id),
-                        TypedFeedbackContract::closure_direct_call(),
-                    );
-                    let expected_arity = declared_count.to_string();
-                    let call_arity = lowered_args.len().to_string();
-                    let fast_idx = ctx.new_block("closure_direct.fast");
-                    let fallback_idx = ctx.new_cold_block("closure_direct.fallback");
-                    let merge_idx = ctx.new_block("closure_direct.merge");
-                    let fast_label = ctx.block_label(fast_idx);
-                    let fallback_label = ctx.block_label(fallback_idx);
-                    let merge_label = ctx.block_label(merge_idx);
-                    // Normal builds do not collect feedback (the same
-                    // dispensation `expr/index_get/guarded_array.rs` documents
-                    // for the array-read guard): decide the monomorphic case
-                    // with an inline identity probe and keep the out-of-line
-                    // guard — which records the observation — for the miss.
-                    // Everything else the guard validates is already a
-                    // compile-time fact at THIS site: `declared_count` and
-                    // `has_rest` were checked against the known func_id above,
-                    // and `expected_arity == call_arity` by the enclosing
-                    // `declared_count == lowered_args.len()` gate. The only
-                    // dynamic question is "is the value still the closure
-                    // whose body is `@closure_fn`", and two compare-only loads
-                    // answer it: the GcHeader's (type, flags) halfword is exactly
-                    // (CLOSURE, not FORWARDED) and its info word is
-                    // `@closure_fn$info` (`crate::fn_info`). A
-                    // forwarded (moved) closure fails the header compare and
-                    // takes the guard, which resolves forwarding as it always
-                    // did. A non-closure heap cell fails the header compare —
-                    // the kind is the GC type byte, not payload bytes; the
-                    // runtime's volatile-ordering
-                    // ceremony guards a transmute-and-call of an ARBITRARY
-                    // code pointer, which this compare-only probe never does.
-                    // #7170 R1 single-binding fact: identity holds with
-                    // FuncRef strength, so the runtime guard AND the probe
-                    // are both unnecessary — the value cannot be anything but
-                    // this closure. Branch straight into the fast arm; the
-                    // fallback stays only as the shared merge structure.
-                    let guard_free = ctx.is_guard_free_closure(*id);
-                    if guard_free {
-                        ctx.block().br(&fast_label);
-                    } else if !crate::expr::typed_feedback_emission_enabled() {
-                        let guard_call_idx = ctx.new_block("closure_direct.guard_call");
-                        let probe_idx = ctx.new_block("closure_direct.inline_probe");
-                        let guard_call_label = ctx.block_label(guard_call_idx);
-                        let probe_label = ctx.block_label(probe_idx);
-                        {
-                            let blk = ctx.block();
-                            let bits = blk.bitcast_double_to_i64(&recv_box);
-                            let top16 = blk.lshr(I64, &bits, "48");
-                            let is_pointer =
-                                blk.icmp_eq(I64, &top16, crate::nanbox::POINTER_TAG_TOP16_I64);
-                            let handle = blk.and(I64, &bits, crate::nanbox::POINTER_MASK_I64);
-                            // Above the small-handle id band: a real closure is
-                            // a GC allocation, and the band's ids are unmapped
-                            // low addresses the probe must never dereference.
-                            let above_band = blk.icmp_ugt(
-                                I64,
-                                &handle,
-                                crate::expr::receiver_range::HANDLE_BAND_TOP_LITERAL,
-                            );
-                            let plausible = blk.and(I1, &is_pointer, &above_band);
-                            blk.cond_br(&plausible, &probe_label, &guard_call_label);
-                        }
-                        ctx.current_block = probe_idx;
-                        {
-                            let info_offset =
-                                crate::target_layout::closure_info_offset_bytes(ctx.target_triple)
-                                    .to_string();
-                            let blk = ctx.block();
-                            let bits = blk.bitcast_double_to_i64(&recv_box);
-                            let handle = blk.and(I64, &bits, crate::nanbox::POINTER_MASK_I64);
-                            // GcHeader bytes 0..2 = (obj_type, gc_flags): the
-                            // closure kind with the FORWARDED bit clear.
-                            let hdr_addr = blk.sub(
-                                I64,
-                                &handle,
-                                &crate::runtime_abi::GC_HEADER_SIZE.to_string(),
-                            );
-                            let hdr_ptr = blk.inttoptr(I64, &hdr_addr);
-                            let kind_flags = blk.load(crate::types::I16, &hdr_ptr);
-                            let kind_mask =
-                                u16::from(crate::runtime_abi::GC_FLAG_FORWARDED) << 8 | 0xFF;
-                            let masked =
-                                blk.and(crate::types::I16, &kind_flags, &kind_mask.to_string());
-                            let kind_ok = blk.icmp_eq(
-                                crate::types::I16,
-                                &masked,
-                                &crate::runtime_abi::GC_TYPE_CLOSURE.to_string(),
-                            );
-                            let info_addr = blk.add(I64, &handle, &info_offset);
-                            let info_ptr = blk.inttoptr(I64, &info_addr);
-                            let info = blk.load(I64, &info_ptr);
-                            let expected_info = blk.fn_info_ref(&closure_fn);
-                            let expected_info = blk.ptrtoint(&expected_info, I64);
-                            let info_ok = blk.icmp_eq(I64, &info, &expected_info);
-                            let hit = blk.and(I1, &kind_ok, &info_ok);
-                            blk.cond_br(&hit, &fast_label, &guard_call_label);
-                        }
-                        ctx.current_block = guard_call_idx;
-                    }
-                    if !guard_free {
-                        // The guard compares the value's info with the body's.
-                        let expected_info = ctx.block().fn_info_ref(&closure_fn);
-                        let guard_ok = ctx.block().call(
-                            I32,
-                            "js_typed_feedback_closure_direct_call_guard",
-                            &[
-                                (I64, &site_id),
-                                (DOUBLE, &recv_box),
-                                (crate::types::PTR, &expected_info),
-                                (I32, &expected_arity),
-                                (I32, &call_arity),
-                            ],
+            if let Some((func_id, declared_count)) = ctx.known_closure(*id)
+                && direct_closure_body(ctx, *id, lowered_args.len()).is_some()
+            {
+                let closure_fn = crate::symbol_names::closure(ctx.strings.module_prefix(), func_id);
+                let site_id = emit_typed_feedback_register_site(
+                    ctx,
+                    TypedFeedbackKind::ClosureCall,
+                    &format!("closure:{}", func_id),
+                    TypedFeedbackContract::closure_direct_call(),
+                );
+                let expected_arity = declared_count.to_string();
+                let call_arity = lowered_args.len().to_string();
+                let fast_idx = ctx.new_block("closure_direct.fast");
+                let fallback_idx = ctx.new_cold_block("closure_direct.fallback");
+                let merge_idx = ctx.new_block("closure_direct.merge");
+                let fast_label = ctx.block_label(fast_idx);
+                let fallback_label = ctx.block_label(fallback_idx);
+                let merge_label = ctx.block_label(merge_idx);
+                // Normal builds do not collect feedback (the same
+                // dispensation `expr/index_get/guarded_array.rs` documents
+                // for the array-read guard): decide the monomorphic case
+                // with an inline identity probe and keep the out-of-line
+                // guard — which records the observation — for the miss.
+                // Everything else the guard validates is already a
+                // compile-time fact at THIS site: `declared_count` and
+                // `has_rest` were checked against the known func_id above,
+                // and `expected_arity == call_arity` by the enclosing
+                // `declared_count == lowered_args.len()` gate. The only
+                // dynamic question is "is the value still the closure
+                // whose body is `@closure_fn`", and two compare-only loads
+                // answer it: the GcHeader's (type, flags) halfword is exactly
+                // (CLOSURE, not FORWARDED) and its info word is
+                // `@closure_fn$info` (`crate::fn_info`). A
+                // forwarded (moved) closure fails the header compare and
+                // takes the guard, which resolves forwarding as it always
+                // did. A non-closure heap cell fails the header compare —
+                // the kind is the GC type byte, not payload bytes; the
+                // runtime's volatile-ordering
+                // ceremony guards a transmute-and-call of an ARBITRARY
+                // code pointer, which this compare-only probe never does.
+                // #7170 R1 single-binding fact: identity holds with
+                // FuncRef strength, so the runtime guard AND the probe
+                // are both unnecessary — the value cannot be anything but
+                // this closure. Branch straight into the fast arm; the
+                // fallback stays only as the shared merge structure.
+                let guard_free = ctx.is_guard_free_closure(*id);
+                if guard_free {
+                    ctx.block().br(&fast_label);
+                } else if !crate::expr::typed_feedback_emission_enabled() {
+                    let guard_call_idx = ctx.new_block("closure_direct.guard_call");
+                    let probe_idx = ctx.new_block("closure_direct.inline_probe");
+                    let guard_call_label = ctx.block_label(guard_call_idx);
+                    let probe_label = ctx.block_label(probe_idx);
+                    {
+                        let blk = ctx.block();
+                        let bits = blk.bitcast_double_to_i64(&recv_box);
+                        let top16 = blk.lshr(I64, &bits, "48");
+                        let is_pointer =
+                            blk.icmp_eq(I64, &top16, crate::nanbox::POINTER_TAG_TOP16_I64);
+                        let handle = blk.and(I64, &bits, crate::nanbox::POINTER_MASK_I64);
+                        // Above the small-handle id band: a real closure is
+                        // a GC allocation, and the band's ids are unmapped
+                        // low addresses the probe must never dereference.
+                        let above_band = blk.icmp_ugt(
+                            I64,
+                            &handle,
+                            crate::expr::receiver_range::HANDLE_BAND_TOP_LITERAL,
                         );
-                        let guard_pass = ctx.block().icmp_ne(I32, &guard_ok, "0");
-                        ctx.block()
-                            .cond_br(&guard_pass, &fast_label, &fallback_label);
+                        let plausible = blk.and(I1, &is_pointer, &above_band);
+                        blk.cond_br(&plausible, &probe_label, &guard_call_label);
                     }
+                    ctx.current_block = probe_idx;
+                    {
+                        let info_offset =
+                            crate::target_layout::closure_info_offset_bytes(ctx.target_triple)
+                                .to_string();
+                        let blk = ctx.block();
+                        let bits = blk.bitcast_double_to_i64(&recv_box);
+                        let handle = blk.and(I64, &bits, crate::nanbox::POINTER_MASK_I64);
+                        // GcHeader bytes 0..2 = (obj_type, gc_flags): the
+                        // closure kind with the FORWARDED bit clear.
+                        let hdr_addr = blk.sub(
+                            I64,
+                            &handle,
+                            &crate::runtime_abi::GC_HEADER_SIZE.to_string(),
+                        );
+                        let hdr_ptr = blk.inttoptr(I64, &hdr_addr);
+                        let kind_flags = blk.load(crate::types::I16, &hdr_ptr);
+                        let kind_mask =
+                            u16::from(crate::runtime_abi::GC_FLAG_FORWARDED) << 8 | 0xFF;
+                        let masked =
+                            blk.and(crate::types::I16, &kind_flags, &kind_mask.to_string());
+                        let kind_ok = blk.icmp_eq(
+                            crate::types::I16,
+                            &masked,
+                            &crate::runtime_abi::GC_TYPE_CLOSURE.to_string(),
+                        );
+                        let info_addr = blk.add(I64, &handle, &info_offset);
+                        let info_ptr = blk.inttoptr(I64, &info_addr);
+                        let info = blk.load(I64, &info_ptr);
+                        let expected_info = blk.fn_info_ref(&closure_fn);
+                        let expected_info = blk.ptrtoint(&expected_info, I64);
+                        let info_ok = blk.icmp_eq(I64, &info, &expected_info);
+                        let hit = blk.and(I1, &kind_ok, &info_ok);
+                        blk.cond_br(&hit, &fast_label, &guard_call_label);
+                    }
+                    ctx.current_block = guard_call_idx;
+                }
+                if !guard_free {
+                    // The guard compares the value's info with the body's.
+                    let expected_info = ctx.block().fn_info_ref(&closure_fn);
+                    let guard_ok = ctx.block().call(
+                        I32,
+                        "js_typed_feedback_closure_direct_call_guard",
+                        &[
+                            (I64, &site_id),
+                            (DOUBLE, &recv_box),
+                            (crate::types::PTR, &expected_info),
+                            (I32, &expected_arity),
+                            (I32, &call_arity),
+                        ],
+                    );
+                    let guard_pass = ctx.block().icmp_ne(I32, &guard_ok, "0");
+                    ctx.block()
+                        .cond_br(&guard_pass, &fast_label, &fallback_label);
+                }
 
-                    ctx.current_block = fast_idx;
-                    // A plain call: the body receives `undefined`.
-                    let direct_this_bits = crate::expr::body_call::JS_THIS_UNDEFINED;
-                    let fast_value = emit_known_closure_body_call(
+                ctx.current_block = fast_idx;
+                // A plain call: the body receives `undefined`.
+                let direct_this_bits = crate::expr::body_call::JS_THIS_UNDEFINED;
+                let fast_value = emit_known_closure_body_call(
+                    ctx,
+                    func_id,
+                    &closure_fn,
+                    &closure_handle,
+                    direct_this_bits,
+                    &lowered_args,
+                    args,
+                );
+                // R-CLOSURE-INLINE (B): a guard-free binding calls exactly
+                // this one body, so the call is a closed call of it. A
+                // typed clone sits behind entry guards and is no such call.
+                if guard_free
+                    && !ctx.typed_f64_closures.contains(&func_id)
+                    && !ctx.typed_i32_closures.contains(&func_id)
+                    && !ctx.typed_i1_closures.contains(&func_id)
+                    && !ctx.typed_string_closures.contains(&func_id)
+                {
+                    let target = crate::codegen::signature_entry::closure_call_target(
                         ctx,
                         func_id,
                         &closure_fn,
-                        &closure_handle,
-                        direct_this_bits,
-                        &lowered_args,
-                        args,
+                        lowered_args.len(),
                     );
-                    // R-CLOSURE-INLINE (B): a guard-free binding calls exactly
-                    // this one body, so the call is a closed call of it. A
-                    // typed clone sits behind entry guards and is no such call.
-                    if guard_free
-                        && !ctx.typed_f64_closures.contains(&func_id)
-                        && !ctx.typed_i32_closures.contains(&func_id)
-                        && !ctx.typed_i1_closures.contains(&func_id)
-                        && !ctx.typed_string_closures.contains(&func_id)
-                    {
-                        let target = crate::codegen::signature_entry::closure_call_target(
-                            ctx,
-                            func_id,
-                            &closure_fn,
-                            lowered_args.len(),
-                        );
-                        crate::codegen::closed_targets::note_closed_call(ctx.func, &target, 1);
-                    }
-                    let after_fast = ctx.block().label.clone();
-                    if !ctx.block().is_terminated() {
-                        ctx.block().br(&merge_label);
-                    }
-
-                    ctx.current_block = fallback_idx;
-                    crate::expr::emit_typed_feedback_record_call(
-                        ctx.block(),
-                        "js_typed_feedback_record_fallback_call",
-                        &[(I64, &site_id)],
-                    );
-                    // Guard failed: some OTHER closure, a plain call.
-                    let fallback_value =
-                        super::emit_closure_handle_call(ctx, &closure_handle, &lowered_args);
-                    let after_fallback = ctx.block().label.clone();
-                    if !ctx.block().is_terminated() {
-                        ctx.block().br(&merge_label);
-                    }
-
-                    ctx.current_block = merge_idx;
-                    let merged = ctx.block().phi(
-                        DOUBLE,
-                        &[
-                            (fast_value.as_str(), after_fast.as_str()),
-                            (fallback_value.as_str(), after_fallback.as_str()),
-                        ],
-                    );
-                    // Below both arms' calls, in the merge that post-dominates
-                    // them — which is why this group is `open_rooted_group`.
-                    callee_group.release(ctx);
-                    return Ok(Some(merged));
+                    crate::codegen::closed_targets::note_closed_call(ctx.func, &target, 1);
                 }
+                let after_fast = ctx.block().label.clone();
+                if !ctx.block().is_terminated() {
+                    ctx.block().br(&merge_label);
+                }
+
+                ctx.current_block = fallback_idx;
+                crate::expr::emit_typed_feedback_record_call(
+                    ctx.block(),
+                    "js_typed_feedback_record_fallback_call",
+                    &[(I64, &site_id)],
+                );
+                // Guard failed: some OTHER closure, a plain call.
+                let fallback_value =
+                    super::emit_closure_handle_call(ctx, &closure_handle, &lowered_args);
+                let after_fallback = ctx.block().label.clone();
+                if !ctx.block().is_terminated() {
+                    ctx.block().br(&merge_label);
+                }
+
+                ctx.current_block = merge_idx;
+                let merged = ctx.block().phi(
+                    DOUBLE,
+                    &[
+                        (fast_value.as_str(), after_fast.as_str()),
+                        (fallback_value.as_str(), after_fallback.as_str()),
+                    ],
+                );
+                // Below both arms' calls, in the merge that post-dominates
+                // them — which is why this group is `open_rooted_group`.
+                callee_group.release(ctx);
+                return Ok(Some(merged));
             }
             // Generic js_closure_callN dispatch (unknown func id, rest
             // params, or arity mismatch): a plain call, the body receives

@@ -359,19 +359,21 @@ fn default_cpu_for_triple(triple: &str) -> &'static str {
     }
 }
 
-/// Interpret the plan argv. Unknown dash-flags are an error on purpose:
-/// silently ignoring a flag clang would have honored is how the two
-/// backends drift apart without anyone noticing.
-fn interpret_plan_args(
-    clang_style_args: &[String],
-) -> Result<(
+/// Optimization level, native CPU, explicit CPU, `-mllvm` arguments, assembly
+/// output and sanitizer.
+type PlanArgs = (
     char,
     bool,
     Option<String>,
     Vec<String>,
     bool,
     Option<crate::native_mode::Sanitizer>,
-)> {
+);
+
+/// Interpret the plan argv. Unknown dash-flags are an error on purpose:
+/// silently ignoring a flag clang would have honored is how the two
+/// backends drift apart without anyone noticing.
+fn interpret_plan_args(clang_style_args: &[String]) -> Result<PlanArgs> {
     let mut opt = '0';
     // `-fsanitize=`: the passes of that sanitizer run after the optimizer.
     let mut sanitizer = None;
