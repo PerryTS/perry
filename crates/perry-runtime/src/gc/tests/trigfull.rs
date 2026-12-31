@@ -12,9 +12,9 @@ mod refill;
 const NUMBER: u64 = 0x4045_0000_0000_0000; // 42.0
 /// Old objects between the rooted head and the parent the fixture cuts, so the
 /// sliced mark reaches that parent long after the head.
-const CHAIN: usize = 2000;
+pub(super) const CHAIN: usize = 2000;
 
-fn is_marked(user: usize) -> bool {
+pub(super) fn is_marked(user: usize) -> bool {
     unsafe { crate::gc::mark_state::is_marked(header_from_user_ptr(user as *const u8)) }
 }
 
@@ -24,14 +24,14 @@ fn budgeted_phase() -> u32 {
     out.phase
 }
 
-fn budgeted_step() {
+pub(super) fn budgeted_step() {
     let mut out = JsGcStepResult::default();
     js_gc_step_work_units(1, &mut out);
 }
 
 /// Open the pacer's budgeted full the way a park does (its opening minor
 /// included), then slice it until the snapshot is taken.
-fn open_budgeted_full_past_snapshot() {
+pub(super) fn open_budgeted_full_past_snapshot() {
     assert!(!gc_budgeted_cycle_active());
     policy::GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
     assert_eq!(policy::gc_park_try_start_old_reclaim(), Some("pending"));
@@ -425,7 +425,7 @@ fn sabotaged_clean_end_leaves_a_stale_bit_and_the_next_full_frees_the_child() {
 // budgeted full instead of finishing it.
 // ---------------------------------------------------------------------------
 
-fn minors_in_cycle() -> u64 {
+pub(super) fn minors_in_cycle() -> u64 {
     super::super::minor_in_cycle::MINORS_IN_CYCLE.with(std::cell::Cell::get)
 }
 

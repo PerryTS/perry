@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use perry_x509::kdf_limits::{check_iterations, check_kdf};
 use pkcs5::der::{Decode, Encode, Reader, SliceReader, asn1::OctetStringRef};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use rustls::sign::CertifiedKey;
@@ -67,8 +68,15 @@ impl Identity {
     fn add_pfx(&mut self, der: &[u8], passphrase: &str) -> Result<(), OptionError> {
         let plain = |text: &str| ("", text.to_owned());
         let pfx = p12::PFX::parse(der).map_err(|_| plain("not enough data"))?;
-        let pfx = readable(pfx, passphrase);
         let refused = || plain("mac verify failure");
+        let p12::ContentInfo::Data(contents) = &pfx.auth_safe else {
+            return Err(plain("content type not data"));
+        };
+        let contents = decrypted_contents(contents, passphrase).ok_or_else(refused)?;
+        let pfx = p12::PFX {
+            auth_safe: p12::ContentInfo::Data(contents),
+            ..pfx
+        };
         let mut certificates = pfx.cert_x509_bags(passphrase).map_err(|_| refused())?;
         let keys = pfx_private_keys(&pfx, passphrase).ok_or_else(refused)?;
         let Some(key) = keys.into_iter().next() else {
@@ -145,6 +153,9 @@ fn decrypted(key: Vec<u8>, passphrase: &[u8]) -> Result<Vec<u8>, OptionError> {
         })
     });
     let (scheme, data) = parsed.map_err(|_| unsupported())?;
+    if let Some(pbes2) = scheme.pbes2() {
+        check_kdf(&pbes2.kdf).map_err(|(message, code)| (code, message.to_owned()))?;
+    }
     match scheme.decrypt(passphrase, data) {
         Ok(der) => Ok(pem(PRIVATE_KEY, &der)),
         Err(pkcs5::Error::DecryptFailed) => Err((
@@ -155,63 +166,59 @@ fn decrypted(key: Vec<u8>, passphrase: &[u8]) -> Result<Vec<u8>, OptionError> {
     }
 }
 
-/// What PBES2 encrypts, `None` for a wrong passphrase. Other algorithms are
-/// left to `p12`.
-fn pbes2(algorithm: &p12::AlgorithmIdentifier, data: &[u8], passphrase: &str) -> Option<Vec<u8>> {
-    let p12::AlgorithmIdentifier::OtherAlg(algorithm) = algorithm else {
-        return None;
-    };
-    if algorithm.algorithm_type.to_string() != "1.2.840.113549.1.5.13" {
-        return None;
+/// What `algorithm` encrypts in a PKCS#12 file. `None` for a wrong passphrase, a
+/// derivation out of OpenSSL's limits, and an algorithm that is not known.
+fn decrypted_part(
+    algorithm: &p12::AlgorithmIdentifier,
+    data: &[u8],
+    passphrase: &str,
+) -> Option<Vec<u8>> {
+    use p12::AlgorithmIdentifier::*;
+    match algorithm {
+        PbeWithSHAAnd3KeyTripleDESCBC(it) | PbewithSHAAnd40BitRC2CBC(it) => {
+            check_iterations(it.iterations).ok()?;
+            let units = passphrase.encode_utf16().chain([0]);
+            let password: Vec<u8> = units.flat_map(u16::to_be_bytes).collect();
+            algorithm.decrypt_pbe(data, &password)
+        }
+        OtherAlg(it) if it.algorithm_type.to_string() == "1.2.840.113549.1.5.13" => {
+            let parameters = pkcs5::pbes2::Parameters::from_der(it.params.as_deref()?).ok()?;
+            check_kdf(&parameters.kdf).ok()?;
+            parameters.decrypt(passphrase.as_bytes(), data).ok()
+        }
+        _ => None,
     }
-    let parameters = pkcs5::pbes2::Parameters::from_der(algorithm.params.as_deref()?).ok()?;
-    parameters.decrypt(passphrase.as_bytes(), data).ok()
 }
 
-/// `pfx` with the plain form of what PBES2 encrypts, which `p12` cannot read.
-fn readable(mut pfx: p12::PFX, passphrase: &str) -> p12::PFX {
+/// The parts of a PKCS#12 file with each encrypted one in its plain form, so
+/// that `p12`, which reads them next, derives no key.
+fn decrypted_contents(contents: &[u8], passphrase: &str) -> Option<Vec<u8>> {
     use p12::ContentInfo;
-    let ContentInfo::Data(data) = &pfx.auth_safe else {
-        return pfx;
-    };
-    let plain = Vec::<pkcs5::der::Any>::from_der(data).and_then(|contents| {
-        let mut plain = Vec::new();
-        for content in contents {
-            let der = content.to_der()?;
-            let decrypted = match ContentInfo::from_der(&der) {
-                Ok(ContentInfo::EncryptedData(it)) => {
-                    let info = it.encrypted_content_info;
-                    let algorithm = &info.content_encryption_algorithm;
-                    pbes2(algorithm, &info.encrypted_content, passphrase)
-                }
-                _ => None,
-            };
-            plain.push(match decrypted {
-                Some(it) => pkcs5::der::Any::from_der(&ContentInfo::Data(it).to_der())?,
-                None => content,
-            });
-        }
-        plain.to_der()
-    });
-    if let Ok(plain) = plain {
-        pfx.auth_safe = ContentInfo::Data(plain);
+    let mut plain = Vec::new();
+    for content in Vec::<pkcs5::der::Any>::from_der(contents).ok()? {
+        plain.push(match ContentInfo::from_der(&content.to_der().ok()?).ok()? {
+            ContentInfo::EncryptedData(it) => {
+                let info = it.encrypted_content_info;
+                let algorithm = &info.content_encryption_algorithm;
+                let data = decrypted_part(algorithm, &info.encrypted_content, passphrase)?;
+                pkcs5::der::Any::from_der(&ContentInfo::Data(data).to_der()).ok()?
+            }
+            _ => content,
+        });
     }
-    pfx
+    plain.to_der().ok()
 }
 
-/// `None` for a wrong passphrase.
+/// `None` for a wrong passphrase, and for a key out of the limits.
 fn pfx_private_keys(pfx: &p12::PFX, passphrase: &str) -> Option<Vec<Vec<u8>>> {
-    let mut keys = pfx.key_bags(passphrase).ok()?;
-    if !keys.is_empty() {
-        return Some(keys);
-    }
-    for safe_bag in pfx.bags(passphrase).ok()? {
-        if let p12::SafeBagKind::Pkcs8ShroudedKeyBag(it) = safe_bag.bag {
-            let key = pbes2(&it.encryption_algorithm, &it.encrypted_data, passphrase);
-            keys.push(key?);
-        }
-    }
-    Some(keys)
+    let bags = pfx.bags(passphrase).ok()?;
+    bags.iter()
+        .filter_map(|bag| match &bag.bag {
+            p12::SafeBagKind::Pkcs8ShroudedKeyBag(it) => Some(it),
+            _ => None,
+        })
+        .map(|it| decrypted_part(&it.encryption_algorithm, &it.encrypted_data, passphrase))
+        .collect()
 }
 
 /// As OpenSSL keeps them: a certificate of each type, and the keys that fit.
@@ -341,6 +348,65 @@ mod tests {
         }
         let refused = Identity::default().add_pfx(b"text", "").unwrap_err();
         assert_eq!(refused.1, "not enough data");
+    }
+
+    /// An encrypted key with this derivation, whose content is no key.
+    fn with_kdf(kdf: pkcs5::pbes2::Kdf) -> Vec<u8> {
+        let mut parameters = pkcs5::pbes2::Parameters::generate_scrypt_aes256cbc(
+            pkcs5::scrypt::Params::new(1, 1, 1).unwrap(),
+            &[1; 8],
+            [2; 16],
+        )
+        .unwrap();
+        parameters.kdf = kdf;
+        let mut content = pkcs5::EncryptionScheme::from(parameters).to_der().unwrap();
+        content.extend(OctetStringRef::new(&[0; 16]).unwrap().to_der().unwrap());
+        let der = [&[0x30, content.len() as u8], &content[..]].concat();
+        assert!(content.len() < 128);
+        pem("ENCRYPTED PRIVATE KEY", &der)
+    }
+
+    #[test]
+    fn an_encrypted_key_has_openssls_limits() {
+        use pkcs5::pbes2::{Kdf, Pbkdf2Params, ScryptParams};
+        let scrypt = |n, r, p| {
+            let numbers = pkcs5::scrypt::Params::new(1, 1, 1).unwrap();
+            let mut it = ScryptParams::from_params_and_salt(numbers, &[1; 8]).unwrap();
+            (it.cost_parameter, it.block_size, it.parallelization) = (n, r, p);
+            Kdf::Scrypt(it)
+        };
+        let pbkdf2 = |count| {
+            let mut it = Pbkdf2Params::hmac_sha256(1, &[1; 8]).unwrap();
+            it.iteration_count = count;
+            Kdf::Pbkdf2(it)
+        };
+        for (kdf, expected) in [
+            (scrypt(0, 8, 1), "ERR_OSSL_EVP_ILLEGAL_SCRYPT_PARAMETERS"),
+            (scrypt(3, 8, 1), "ERR_OSSL_EVP_ILLEGAL_SCRYPT_PARAMETERS"),
+            (scrypt(1 << 20, 8, 1), "ERR_OSSL_EVP_MEMORY_LIMIT_EXCEEDED"),
+            (scrypt(1 << 40, 8, 1), "ERR_OSSL_EVP_MEMORY_LIMIT_EXCEEDED"),
+            (scrypt(2, 8, 1), "ERR_OSSL_BAD_DECRYPT"),
+            (pbkdf2(0), "ERR_OSSL_INVALID_ITERATION_COUNT"),
+            (pbkdf2(1), "ERR_OSSL_BAD_DECRYPT"),
+        ] {
+            assert_eq!(decrypted(with_kdf(kdf), b"s").unwrap_err().0, expected);
+        }
+    }
+
+    #[test]
+    fn a_pfx_has_openssls_limits() {
+        let pfx = p12::PFX::new(b"cert", b"key", None, "s", "name").unwrap();
+        let contents = pfx.auth_safe.data(b"").unwrap();
+        assert!(decrypted_contents(&contents, "s").is_some());
+        assert_eq!(pfx_private_keys(&pfx, "s").unwrap(), [b"key"]);
+        for iterations in [0, 1 << 31, u64::MAX] {
+            let algorithm =
+                p12::AlgorithmIdentifier::PbeWithSHAAnd3KeyTripleDESCBC(p12::Pkcs12PbeParams {
+                    salt: vec![1; 8],
+                    iterations,
+                });
+            assert!(decrypted_part(&algorithm, &[0; 16], "s").is_none());
+        }
     }
 
     #[test]

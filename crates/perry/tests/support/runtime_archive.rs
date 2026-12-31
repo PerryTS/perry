@@ -1,10 +1,6 @@
 //! The runtime archives of the default cargo profile, built if missing, with their
 //! GC effects sidecar, for suites that link against them.
 //!
-//! Not `--profile dev`: at opt-level 0 nothing removes the diagnostics-channel
-//! arm from the console functions that never publish, so the effects check of
-//! `sidecars.sh` refuses the archive.
-//!
 //! `panic = "abort"` runs every test in a process of its own, so a `Once` does
 //! not keep two tests from writing one sidecar. A file lock does.
 

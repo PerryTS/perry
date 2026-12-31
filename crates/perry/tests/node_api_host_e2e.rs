@@ -63,6 +63,17 @@ const ADDON_NULLS_MAIN: &str = include_str!("fixtures/node_api_host/addon_nulls_
 #[cfg(unix)]
 const ADDON_NULLS_EXPECTED: &str = include_str!("fixtures/node_api_host/addon_nulls_expected.txt");
 #[cfg(unix)]
+const ADDON_WORKER_WORK_C: &str = include_str!("fixtures/node_api_host/addon_worker_work.c");
+#[cfg(unix)]
+const ADDON_WORKER_WORK_MAIN: &str =
+    include_str!("fixtures/node_api_host/addon_worker_work_main.mjs");
+#[cfg(unix)]
+const ADDON_WORKER_WORK_WORKER: &str =
+    include_str!("fixtures/node_api_host/addon_worker_work_worker.mjs");
+#[cfg(unix)]
+const ADDON_WORKER_WORK_EXPECTED: &str =
+    include_str!("fixtures/node_api_host/addon_worker_work_expected.txt");
+#[cfg(unix)]
 const ADDON_SELF_REGISTERED_C: &str =
     include_str!("fixtures/node_api_host/addon_self_registered.c");
 #[cfg(unix)]
@@ -1223,6 +1234,79 @@ fn an_addon_that_registers_itself_loads_in_every_thread() {
         assert_eq!(
             String::from_utf8_lossy(&node.stdout),
             ADDON_SELF_REGISTERED_EXPECTED,
+            "the checked-in transcript must still be Node's"
+        );
+    } else {
+        eprintln!("SKIP: node is unavailable for the differential");
+    }
+}
+
+/// A terminated worker waits for the async work of its addon, as in Node.
+#[cfg(unix)]
+#[test]
+fn a_worker_ends_after_the_async_work_of_its_addon() {
+    if !require_tool("clang") {
+        return;
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    let package = root.join("node_modules/fixture-worker-work");
+    std::fs::create_dir_all(&package).expect("create fixture package");
+    std::fs::write(
+        root.join("package.json"),
+        r#"{
+  "name": "perry-node-api-worker-work-e2e",
+  "private": true,
+  "perry": { "nativeAddons": ["fixture-worker-work"] }
+}"#,
+    )
+    .expect("write project manifest");
+    std::fs::write(
+        package.join("package.json"),
+        r#"{"name":"fixture-worker-work","version":"1.2.3","main":"addon.node"}"#,
+    )
+    .expect("write addon manifest");
+    let source = root.join("addon_worker_work.c");
+    std::fs::write(&source, ADDON_WORKER_WORK_C).expect("write worker-work fixture");
+    let mut clang = Command::new("clang");
+    clang.current_dir(root).arg("-shared");
+    #[cfg(not(target_os = "macos"))]
+    clang.arg("-fPIC");
+    #[cfg(target_os = "macos")]
+    clang.args(["-undefined", "dynamic_lookup"]);
+    clang.arg("-o").arg(package.join("addon.node")).arg(&source);
+    run(clang, "worker-work fixture build");
+    let entry = root.join("main.mjs");
+    std::fs::write(&entry, ADDON_WORKER_WORK_MAIN).expect("write worker-work entry");
+    std::fs::write(root.join("worker.mjs"), ADDON_WORKER_WORK_WORKER).expect("write worker");
+
+    let executable = root.join("app");
+    let compile = compile_app(root, &entry, &executable);
+    assert!(
+        compile.status.success(),
+        "worker-work compile failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&compile.stdout),
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    let perry = Command::new(&executable)
+        .current_dir(root)
+        .output()
+        .expect("run worker-work executable");
+    assert_eq!(
+        String::from_utf8_lossy(&perry.stdout),
+        ADDON_WORKER_WORK_EXPECTED,
+        "Perry must print Node's transcript\nstderr:\n{}",
+        String::from_utf8_lossy(&perry.stderr)
+    );
+    assert!(perry.status.success(), "status: {:?}", perry.status);
+    if command_available("node") {
+        let mut command = Command::new("node");
+        command.current_dir(root).arg(&entry);
+        let node = run(command, "worker-work Node differential");
+        assert_eq!(
+            String::from_utf8_lossy(&node.stdout),
+            ADDON_WORKER_WORK_EXPECTED,
             "the checked-in transcript must still be Node's"
         );
     } else {

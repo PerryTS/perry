@@ -1,0 +1,1 @@
+`JSON.parse` and the cache of object layouts keep property names of up to 1 KB for later use. A longer name belongs only to the objects that have it, and the names in a large parsed array use ordinary memory.

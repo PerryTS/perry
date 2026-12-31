@@ -1165,6 +1165,9 @@ fn webassembly_constructor_proto(ctor: *mut crate::closure::ClosureHeader) -> *m
 /// (exports of an instance, `WebAssembly.instantiate` results). `undefined`
 /// when the namespace or constructor is gone.
 pub(crate) fn wrapper_prototype(ctor_name: &[u8]) -> f64 {
+    // A program can reach a wrapper before any read of a global has built the
+    // realm: compiled `WebAssembly.instantiate(...)` calls the engine directly.
+    crate::object::js_get_global_this();
     let scope = crate::gc::RuntimeHandleScope::new();
     let read = |holder: &crate::gc::RuntimeHandle<'_>, key: &[u8]| -> f64 {
         let key = scope.root_string_ptr(named_key(key));

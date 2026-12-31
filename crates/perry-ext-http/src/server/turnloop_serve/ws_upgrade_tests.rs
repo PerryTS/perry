@@ -100,9 +100,9 @@ fn run(valid: bool) {
         let wss = perry_ext_ws::js_ws_server_new(boxed(opts.get()));
         let cb = scope.root_addr(closure(perry_ffi::js_function_info!(upgrade, 3; with_flags(perry_ffi::FN_BUILTIN)), boxed(holder.get())));
         let mut server = crate::server::http_server::HttpServer::with_handler(0);
-        server.listeners.insert("upgrade".into(), vec![cb.get()]);
+        server.add_listener("upgrade", cb.get(), false, false);
         let connected = scope.root_addr(closure(perry_ffi::js_function_info!(connection, 1; with_flags(perry_ffi::FN_BUILTIN)), boxed(holder.get())));
-        server.listeners.insert("connection".into(), vec![connected.get()]);
+        server.add_listener("connection", connected.get(), false, false);
         let server = perry_ffi::register_handle(server);
         let (listener, port, _) = super::super::listen(server, "127.0.0.1", 0, super::super::ListenOptions { backlog: 128, tls: None, bind: false.into(), no_delay: true, idle_close_ms: 6000 }).unwrap();
         let listener = scope.root_nanbox(listener);

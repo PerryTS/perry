@@ -411,6 +411,15 @@ pub(crate) fn parse_root_restore(len: usize) {
     PARSE_ROOTS.with(|r| r.borrow_mut().truncate(len));
 }
 
+/// Whether a name is too long for the parse caches.
+#[inline(always)]
+pub(crate) fn parse_key_is_uncached(len: usize) -> bool {
+    len > crate::object::CACHED_KEY_MAX_BYTES as usize
+}
+
+/// The string for a property name. The cache owns a short one, so equal names
+/// have one address. A long one is new at each call and nothing roots it: the
+/// caller holds it under GC suppression or roots it, and compares its bytes.
 #[inline]
 pub(crate) fn cached_parse_key_ptr(key_bytes: &[u8]) -> *const StringHeader {
     let slot = parse_key_slot(key_bytes);
@@ -423,6 +432,9 @@ pub(crate) fn cached_parse_key_ptr(key_bytes: &[u8]) -> *const StringHeader {
     }
     if parse_key_matches(way1, key_bytes) {
         return way1;
+    }
+    if parse_key_is_uncached(key_bytes.len()) {
+        return allocate_parse_key(key_bytes);
     }
 
     let cached = PARSE_KEY_CACHE.with(|c| c.borrow().get(key_bytes).copied());
@@ -560,6 +572,9 @@ pub(crate) unsafe fn parse_shape_keys_array_with_id(
         let shape_id = crate::object::shapes::layout_for_keys_ensure(list, keys.len() as u32);
         let mut cache = cache.borrow_mut();
         if cache.len() < PARSE_SHAPE_CACHE_CAP
+            && !keys
+                .iter()
+                .any(|&key| parse_key_is_uncached((*key).byte_len as usize))
             && cache.iter().map(|entry| entry.keys.len()).sum::<usize>() + keys.len()
                 <= PARSE_SHAPE_CACHE_KEY_BUDGET
         {

@@ -53,7 +53,8 @@ describe("fetch", () => {
 });
 
 describe("loading the module", () => {
-    const dir = compile(workspace(), program("page-load.ts"));
+    // Constant output links no runtime and gets tiny-host.js, which streams nothing.
+    const dir = compile(workspace(), program("page-load.ts"), { args: ["--no-cache", "--no-auto-optimize"] });
     const countStreaming = () => {
         const compileStreaming = WebAssembly.compileStreaming;
         globalThis.streamed = 0;

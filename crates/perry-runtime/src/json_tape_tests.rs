@@ -965,3 +965,24 @@ fn lazy_array_carries_no_raw_f64_bits_and_the_leaf_array_notes_never_materialize
         assert_eq!(unsafe { js_array_live_head(arr as i64) }, arr as i64);
     }
 }
+
+/// The names of a document that is read element by element are ordinary strings.
+#[test]
+fn lazy_element_keys_do_not_enter_permanent_storage() {
+    let long = "n".repeat(crate::object::CACHED_KEY_MAX_BYTES as usize + 1);
+    let input = format!(r#"[{{"{long}":1,"tape_\u0061":2,"tape_b":3}},4,5,6]"#);
+    let text = crate::string::js_string_from_bytes(input.as_ptr(), input.len() as u32);
+    let lazy = with_built_tape(input.as_bytes(), |tape| unsafe {
+        alloc_lazy_array(tape, 0, count_array_length(tape, 0), text)
+    })
+    .expect("valid JSON should build a tape");
+    let permanent = crate::arena::longlived_in_use_bytes();
+    let value = unsafe { lazy_get_rooted_impl(lazy, 0) };
+    assert!(crate::arena::longlived_in_use_bytes() < permanent + long.len());
+    let object = value.as_pointer::<crate::ObjectHeader>();
+    for (name, expected) in [(long.as_str(), 1.0), ("tape_a", 2.0), ("tape_b", 3.0)] {
+        let key = crate::string::js_string_from_str(name);
+        let field = crate::object::js_object_get_field_by_name(object, key);
+        assert_eq!(f64::from_bits(field.bits()), expected);
+    }
+}

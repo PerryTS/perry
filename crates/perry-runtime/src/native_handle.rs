@@ -345,11 +345,32 @@ mod known_handles {
         (cell >> 4) % SLOTS
     }
 
+    /// In an entry: this thread is the creator the cell asks for. A cell is
+    /// aligned, so its address has the bit free; who created it never changes.
+    const CREATED_HERE: usize = 1;
+
     #[inline]
     pub(super) fn holds(cell: usize) -> bool {
         KNOWN
-            .try_with(|known| known[slot(cell)].get() == cell)
+            .try_with(|known| known[slot(cell)].get() & !CREATED_HERE == cell)
             .unwrap_or(false)
+    }
+
+    #[inline]
+    pub(super) fn holds_created_here(cell: usize) -> bool {
+        KNOWN
+            .try_with(|known| known[slot(cell)].get() == cell | CREATED_HERE)
+            .unwrap_or(false)
+    }
+
+    /// Only for a cell that `holds` knows.
+    pub(super) fn mark_created_here(cell: usize) {
+        let _ = KNOWN.try_with(|known| {
+            let known = &known[slot(cell)];
+            if known.get() == cell {
+                known.set(cell | CREATED_HERE);
+            }
+        });
     }
 
     pub(super) fn add(cell: usize) {
@@ -364,7 +385,7 @@ mod known_handles {
     pub(super) fn forget(cell: usize) {
         let _ = KNOWN.try_with(|known| {
             let known = &known[slot(cell)];
-            if known.get() == cell {
+            if known.get() & !CREATED_HERE == cell {
                 known.set(0);
             }
         });
@@ -828,6 +849,45 @@ pub extern "C" fn js_native_handle_new_borrowed(
     }
 }
 
+/// `js_native_handle_unwrap` for a borrowed handle that only its creator's
+/// thread may use, which is every native object. A program passes the same
+/// few objects with every call: after the first one only what can change
+/// since, or differs between two uses, is looked at.
+#[inline]
+pub(crate) fn unwrap_created_here(value: f64, expected_type_id: i64) -> i64 {
+    let js_value = crate::value::JSValue::from_bits(value.to_bits());
+    if js_value.is_pointer() {
+        let handle = js_value.as_pointer::<NativeHandleHeader>();
+        if known_handles::holds_created_here(handle as usize) {
+            // SAFETY: an entry leaves before its cell is freed.
+            unsafe {
+                if (*handle).type_id == expected_type_id as u64
+                    && (*handle).finalized == 0
+                    && (*handle).ownership != OWNERSHIP_NULL
+                {
+                    return (*handle).resource_ptr as i64;
+                }
+            }
+        }
+    }
+    unwrap_created_here_slow(value, expected_type_id)
+}
+
+#[inline(never)]
+fn unwrap_created_here_slow(value: f64, expected_type_id: i64) -> i64 {
+    let address = js_native_handle_unwrap(
+        value,
+        expected_type_id,
+        0,
+        OWNERSHIP_BORROWED.into(),
+        THREAD_CREATOR.into(),
+    );
+    // It is a handle, and this is its creator's thread, or that had thrown.
+    let handle = crate::value::JSValue::from_bits(value.to_bits()).as_pointer::<u8>();
+    known_handles::mark_created_here(handle as usize);
+    address
+}
+
 /// Validate and unwrap a native handle argument to its raw resource pointer.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_native_handle_unwrap(
@@ -1052,6 +1112,96 @@ mod tests {
 
     /// Unwrapping remembers the cell; freeing it makes the next proof search
     /// again, so a new tenant of the address is never taken for the old one.
+    fn created_here(ptr: i64, name: &str) -> f64 {
+        js_native_handle_new_borrowed(
+            ptr,
+            type_id(name),
+            0,
+            THREAD_CREATOR as i32,
+            name.as_ptr(),
+            name.len() as i64,
+        )
+    }
+
+    /// What the short way for a handle seen before still has to refuse.
+    #[test]
+    fn a_handle_known_to_be_created_here_is_still_checked() {
+        let value = created_here(0x1234, "A");
+        let cell = crate::value::JSValue::from_bits(value.to_bits()).as_pointer::<u8>() as usize;
+        assert!(!known_handles::holds_created_here(cell));
+        for _ in 0..2 {
+            assert_eq!(unwrap_created_here(value, type_id("A")), 0x1234);
+            assert!(known_handles::holds_created_here(cell));
+            assert!(known_handles::holds(cell));
+        }
+        assert!(catch_runtime_throw(|| {
+            unwrap_created_here(value, type_id("B"));
+        }));
+        // Another thread knows nothing of it.
+        let (bits, expected) = (value.to_bits(), type_id("A"));
+        let refused = std::thread::spawn(move || {
+            catch_runtime_throw(|| {
+                unwrap_created_here(f64::from_bits(bits), expected);
+            })
+        });
+        assert!(refused.join().expect("thread join"));
+        js_native_handle_dispose(value);
+        assert!(catch_runtime_throw(|| {
+            unwrap_created_here(value, type_id("A"));
+        }));
+        unsafe { finalize_native_handle_for_gc(cell as *mut NativeHandleHeader) };
+        assert!(!known_handles::holds_created_here(cell));
+        assert!(!known_handles::holds(cell));
+    }
+
+    thread_local! {
+        /// The handle a finalizer uses, and whether that was refused.
+        static IN_FINALIZER: std::cell::Cell<(f64, bool)> = const { std::cell::Cell::new((0.0, false)) };
+    }
+
+    unsafe extern "C" fn use_the_handle_again(_resource: *mut c_void, _hint: *mut c_void) {
+        let (value, _) = IN_FINALIZER.get();
+        let refused = catch_runtime_throw(|| {
+            unwrap_created_here(value, type_id("A"));
+        });
+        IN_FINALIZER.set((value, refused));
+    }
+
+    /// While its finalizer runs, a handle still has its resource and owner,
+    /// but it is disposed already: the short way must refuse it too.
+    #[test]
+    fn a_handle_known_to_be_created_here_is_refused_in_its_own_finalizer() {
+        let value = js_native_handle_new_owned(
+            0x1234,
+            type_id("A"),
+            0,
+            THREAD_CREATOR as i32,
+            use_the_handle_again as *mut c_void,
+            "A".as_ptr(),
+            1,
+        );
+        IN_FINALIZER.set((value, false));
+        assert_eq!(unwrap_created_here(value, type_id("A")), 0x1234);
+        assert_eq!(js_native_handle_dispose(value), 1);
+        assert!(IN_FINALIZER.get().1);
+    }
+
+    /// Only a handle that asks for its creator's thread takes the short way.
+    #[test]
+    fn a_handle_for_any_thread_is_never_known_as_created_here() {
+        let value = borrowed(0x1234, "A");
+        let cell = crate::value::JSValue::from_bits(value.to_bits()).as_pointer::<u8>() as usize;
+        assert!(catch_runtime_throw(|| {
+            unwrap_created_here(value, type_id("A"));
+        }));
+        assert!(!known_handles::holds_created_here(cell));
+        for value in [0.0, 7.5, f64::from_bits(crate::value::TAG_NULL)] {
+            assert!(catch_runtime_throw(|| {
+                unwrap_created_here(value, type_id("A"));
+            }));
+        }
+    }
+
     #[test]
     fn a_freed_handle_is_no_longer_known() {
         let value = borrowed(0x1234, "A");

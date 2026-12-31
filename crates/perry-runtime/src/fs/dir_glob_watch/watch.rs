@@ -307,7 +307,7 @@ fn remove_abort_listener(signal: f64, listener: f64) {
 }
 
 fn stat_snapshot(path: &str) -> Option<StatSnapshot> {
-    let meta = fs::metadata(path).ok()?;
+    let (meta, nlink) = metadata_and_nlink(path, true).ok()?;
     let ft = meta.file_type();
     #[cfg(unix)]
     let mode = meta.permissions().mode();
@@ -318,7 +318,6 @@ fn stat_snapshot(path: &str) -> Option<StatSnapshot> {
         0o666
     };
     let (uid, gid) = metadata_owner_ids(&meta);
-    let nlink = metadata_nlink(&meta);
     let (atime_ms, mtime_ms, ctime_ms, birthtime_ms) = metadata_times_ms(&meta);
     Some(StatSnapshot {
         is_file: ft.is_file(),

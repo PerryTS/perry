@@ -44,10 +44,7 @@ pub(crate) fn queue_deferred_listening_emit(s: &mut HttpServer) {
 pub(crate) fn register_listen_callback(s: &mut HttpServer, callback: i64) {
     let was_active = server_is_active(s);
     if callback != 0 {
-        s.listeners
-            .entry("listening".to_string())
-            .or_default()
-            .push(callback);
+        s.add_listener("listening", callback, false, false);
         s.deferred_listen_cbs.push(callback);
         s.listen_failed = false;
     }
@@ -69,7 +66,7 @@ pub(crate) fn withdraw_listen_callbacks(s: &mut HttpServer) {
     let once = std::mem::take(&mut s.deferred_listen_cbs);
     if let Some(ls) = s.listeners.get_mut("listening") {
         for cb in &once {
-            if let Some(pos) = ls.iter().position(|x| x == cb) {
+            if let Some(pos) = ls.iter().position(|it| it.callback == *cb) {
                 ls.remove(pos);
             }
         }
@@ -81,17 +78,15 @@ pub(crate) fn withdraw_listen_callbacks(s: &mut HttpServer) {
 /// keep the loop alive: the transport the emit waits for does.
 pub(crate) fn register_close_callback(s: &mut HttpServer, callback: i64) {
     if callback != 0 {
-        s.listeners
-            .entry("close".to_string())
-            .or_default()
-            .push(callback);
+        s.add_listener("close", callback, false, false);
         s.deferred_close_cbs.push(callback);
     }
 }
 
+/// However many `close()` calls waited for the listener, it closes once.
 pub(crate) fn queue_deferred_close_emit(s: &mut HttpServer) {
     let was_active = server_is_active(s);
-    s.pending_close_emit = true;
+    s.pending_close_emit = s.pending_close_emit.max(1);
     s.finish_activity_change(was_active);
 }
 
@@ -115,7 +110,11 @@ pub(crate) fn close_server(server_handle: i64, callback: i64) {
             crate::server::turnloop_serve::close_listener(listener, server_handle);
         }
         None => {
-            let _ = super::with_base_server_mut(server_handle, queue_deferred_close_emit);
+            let _ = super::with_base_server_mut(server_handle, |s| {
+                let was_active = server_is_active(s);
+                s.pending_close_emit += 1;
+                s.finish_activity_change(was_active);
+            });
         }
     }
 }
@@ -159,7 +158,7 @@ where
             let once: Vec<i64> = std::mem::take(&mut s.deferred_listen_cbs);
             if let Some(ls) = s.listeners.get_mut("listening") {
                 for cb in &once {
-                    if let Some(pos) = ls.iter().position(|x| x == cb) {
+                    if let Some(pos) = ls.iter().position(|it| it.callback == *cb) {
                         ls.remove(pos);
                     }
                 }
@@ -204,14 +203,15 @@ where
             // its unanswered requests are what `'close'` waits for.
             let unanswered = !(base.pending.is_empty() && base.in_flight.is_empty())
                 && perry_ext_net::native_transport::server_link(base.transport_listener).is_err();
-            if unanswered || !std::mem::take(&mut base.pending_close_emit) {
+            if unanswered || base.pending_close_emit == 0 {
                 return 0;
             }
+            base.pending_close_emit -= 1;
             let callbacks = take_server_event_listeners(base, "close");
             let once = std::mem::take(&mut base.deferred_close_cbs);
             if let Some(listeners) = base.listeners.get_mut("close") {
                 for callback in once {
-                    if let Some(index) = listeners.iter().position(|entry| *entry == callback) {
+                    if let Some(index) = listeners.iter().position(|it| it.callback == callback) {
                         listeners.remove(index);
                     }
                 }
@@ -254,7 +254,7 @@ pub(super) fn server_is_active(s: &HttpServer) -> bool {
     // loop alive until the pump fires it, even if `close()` already ran.
     if s.pending_listening_emit
         || (!s.deferred_listen_cbs.is_empty() && !s.listen_failed)
-        || s.pending_close_emit
+        || s.pending_close_emit > 0
         || s.pending_error_emit.is_some()
         || !s.pending_client_errors.is_empty()
     {
@@ -435,17 +435,17 @@ mod listen_error_tests {
     #[test]
     fn a_withdrawn_listen_callback_leaves_nothing_behind() {
         let mut server = HttpServer::with_handler(0);
-        server.listeners.insert("listening".to_string(), vec![11]);
+        server.add_listener("listening", 11, false, false);
         register_listen_callback(&mut server, 22);
         assert!(
             !server.pending_listening_emit,
             "registering must not arm the emit; only a successful bind does"
         );
-        assert_eq!(server.listeners["listening"], vec![11, 22]);
+        assert_eq!(server.callbacks("listening"), vec![11, 22]);
         assert!(server_is_active(&server));
 
         keep_listen_callbacks(&mut server);
-        assert_eq!(server.listeners["listening"], vec![11, 22]);
+        assert_eq!(server.callbacks("listening"), vec![11, 22]);
         assert!(
             !server_is_active(&server),
             "nothing is owed until a listen()"
@@ -454,7 +454,7 @@ mod listen_error_tests {
         withdraw_listen_callbacks(&mut server);
         assert!(server.deferred_listen_cbs.is_empty());
         assert_eq!(
-            server.listeners["listening"],
+            server.callbacks("listening"),
             vec![11],
             "a listener the program added itself must survive"
         );

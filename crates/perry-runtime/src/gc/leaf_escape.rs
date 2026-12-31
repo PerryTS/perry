@@ -97,12 +97,11 @@ fn set_escape(child_addr: usize) {
     if SKIP_ESCAPE_BIT.with(|s| s.get()) {
         return;
     }
+    // The page table answers "young", never `GC_FLAG_TENURED`: a key that an
+    // old key list receives carries that flag while it is still young
+    // (`canonical_keys::prepare_old_parent_key`).
     if let Some(header) = crate::arena::exact_young_leaf_header(child_addr) {
-        unsafe {
-            if (*header).gc_flags & GC_FLAG_TENURED == 0 {
-                (*header).gc_flags |= GC_FLAG_HAS_SURVIVED;
-            }
-        }
+        unsafe { (*header).gc_flags |= GC_FLAG_HAS_SURVIVED };
     }
 }
 

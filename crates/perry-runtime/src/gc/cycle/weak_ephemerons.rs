@@ -2,6 +2,30 @@
 use super::*;
 
 impl GcCycleState {
+    /// A minor is about to run inside this full: its young weak tables. The
+    /// minor moves or frees them, so the owner entries this full noted for them,
+    /// and would replay after its sweep, go too. The minor remembers a table it
+    /// promotes, and this full notes again each table that comes back.
+    pub(in crate::gc) fn take_young_weak_tables(
+        &mut self,
+    ) -> Vec<*mut crate::weakref::storage::WeakStorage> {
+        if let Some(sticky) = self.live_old_to_young_sticky.as_mut() {
+            sticky.drop_young_owners();
+        }
+        unsafe { self.ephemerons.take_young() }
+    }
+
+    /// A minor inside this full moved or freed (`None`) weak holders.
+    pub(in crate::gc) fn weak_holders_moved(&mut self, moved: &[(usize, Option<usize>)]) {
+        if let Some(weak) = self
+            .atomic_finalize
+            .as_mut()
+            .and_then(|state| state.weak_processing.as_mut())
+        {
+            weak.holders_moved(moved);
+        }
+    }
+
     pub(super) fn step_weak_ephemerons<const DIAGNOSTICS: bool>(
         &mut self,
         budget: usize,

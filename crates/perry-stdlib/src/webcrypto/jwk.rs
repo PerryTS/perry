@@ -828,7 +828,7 @@ fn jwk_import_key_bytes(jwk: &Limits, key_algo: KeyAlgo, kind: KeyKind) -> Optio
     }
 }
 
-fn b64u(bytes: &[u8]) -> String {
+pub(super) fn b64u(bytes: &[u8]) -> String {
     perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 

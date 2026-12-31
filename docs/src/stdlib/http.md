@@ -98,6 +98,8 @@ Fastify:
   itself, also after `unshift()` put its first bytes back. A TLS socket, another `Duplex` and a server
   of `createSecureServer` are not served: the call returns `false` when no listener of the program
   heard it, where Node.js returns `true`.
+- The headers of an `http2` server and client have no `http2.sensitiveHeaders`, and those that a program
+  marks with it are sent as ordinary ones.
 - An `http2` server also takes its address from `listen({ port, hostname })`, where Node.js listens
   on every address.
 

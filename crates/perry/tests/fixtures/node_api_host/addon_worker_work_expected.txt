@@ -1,0 +1,3 @@
+alone 1
+main function
+shared 1

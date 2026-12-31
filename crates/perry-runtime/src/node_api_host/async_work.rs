@@ -2,7 +2,8 @@ use super::*;
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Condvar, LazyLock, Mutex};
+use std::time::Duration;
 
 pub type NapiAsyncExecuteCallback = Option<unsafe extern "C" fn(NapiEnv, *mut c_void)>;
 pub type NapiAsyncCompleteCallback = Option<unsafe extern "C" fn(NapiEnv, NapiStatus, *mut c_void)>;
@@ -24,6 +25,9 @@ pub(crate) struct AsyncWorkInner {
     module: Option<u32>,
     state: AtomicU8,
     deleted: AtomicBool,
+    /// In the completion queue already. The pool hands a finished work item to
+    /// its thread, and [`settle_env_async_work`] may have taken it before that.
+    handed_over: AtomicBool,
 }
 
 pub(crate) struct AsyncWorkRecord {
@@ -43,6 +47,11 @@ pub(super) fn install_completion_queue() {
 
 static ACTIVE_WORK: AtomicUsize = AtomicUsize::new(0);
 
+/// Signalled each time an addon's `execute` has returned, for a thread that
+/// waits in [`settle_env_async_work`].
+static EXECUTE_RETURNED: Condvar = Condvar::new();
+static EXECUTE_RETURNED_LOCK: Mutex<()> = Mutex::new(());
+
 fn work(env: NapiEnv, handle: NapiAsyncWork) -> Option<Arc<AsyncWorkInner>> {
     if handle.is_null() {
         return None;
@@ -58,6 +67,9 @@ fn work(env: NapiEnv, handle: NapiAsyncWork) -> Option<Arc<AsyncWorkInner>> {
 }
 
 fn enqueue_completion(work: Arc<AsyncWorkInner>) {
+    if work.handed_over.swap(true, Ordering::AcqRel) {
+        return;
+    }
     if let Ok(mut queue) = COMPLETIONS.lock() {
         queue.push_back(work);
     }
@@ -104,6 +116,7 @@ pub(crate) unsafe extern "C" fn napi_create_async_work(
         module: active_module(env),
         state: AtomicU8::new(WORK_CREATED),
         deleted: AtomicBool::new(false),
+        handed_over: AtomicBool::new(false),
     });
     let handle = with_env_mut(env, |env| {
         let mut record = Box::new(AsyncWorkRecord {
@@ -213,7 +226,15 @@ fn run_async_work(work: Arc<AsyncWorkInner>) -> Option<Arc<AsyncWorkInner>> {
     unsafe {
         execute(work.env_address as NapiEnv, work.data as *mut c_void);
     }
-    work.state.store(WORK_COMPLETING, Ordering::Release);
+    {
+        // Under the lock, so that a waiter cannot miss it between its look at
+        // the state and its wait.
+        let _guard = EXECUTE_RETURNED_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        work.state.store(WORK_COMPLETING, Ordering::Release);
+    }
+    EXECUTE_RETURNED.notify_all();
     Some(work)
 }
 
@@ -266,6 +287,15 @@ pub(crate) unsafe extern "C" fn napi_delete_async_work(
     ok(env)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn env_is_ending() -> bool {
+    NODE_API_ENV.with(|cell| {
+        cell.borrow()
+            .as_deref()
+            .is_some_and(|env| env.shutting_down)
+    })
+}
+
 pub(crate) fn drain_async_completions() -> i32 {
     // turnloop P4, and the rule P2 established: a pump has to turn the loop
     // before it drains its queue. A thread-backed work item had already pushed
@@ -276,8 +306,11 @@ pub(crate) fn drain_async_completions() -> i32 {
     //
     // Costs a thread-local read and no syscall when this process has queued no
     // pool job.
+    //
+    // A thread that ends takes its finished work by itself
+    // ([`settle_env_async_work`]): a turn would also run the program's listeners.
     #[cfg(not(target_arch = "wasm32"))]
-    if crate::turnloop_pool::has_pending_jobs() {
+    if crate::turnloop_pool::has_pending_jobs() && !env_is_ending() {
         crate::event_pump::js_loop_turn_bounded(0);
     }
     let current = std::thread::current().id();
@@ -355,6 +388,51 @@ pub(crate) fn cancel_env_async_work(env: NapiEnv) {
             .is_ok()
         {
             enqueue_completion(work);
+        }
+    }
+}
+
+/// Wait until no async work of `env` is open: the end of its thread.
+///
+/// The thread drains its completions here for the last time and then closes the
+/// libraries of its addons, so every `execute` has returned by then, as when
+/// Node frees an environment. Work that has not started is cancelled. The callbacks that run here can queue
+/// more, and an `execute` can wait for this thread to serve a thread-safe
+/// function, so each round also drains what is pending.
+pub(crate) fn settle_env_async_work(env: NapiEnv) {
+    loop {
+        cancel_env_async_work(env);
+        let open = with_env(env, |env| {
+            env.async_works
+                .iter()
+                .filter(|record| {
+                    !matches!(
+                        record.inner.state.load(Ordering::Acquire),
+                        WORK_CREATED | WORK_COMPLETE
+                    )
+                })
+                .map(|record| Arc::clone(&record.inner))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+        if open.is_empty() {
+            return;
+        }
+        let running = |work: &Arc<AsyncWorkInner>| {
+            matches!(
+                work.state.load(Ordering::Acquire),
+                WORK_QUEUED | WORK_RUNNING
+            )
+        };
+        for work in open.iter().filter(|work| !running(work)) {
+            enqueue_completion(Arc::clone(work));
+        }
+        super::process_pending();
+        let guard = EXECUTE_RETURNED_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if open.iter().all(running) {
+            drop(EXECUTE_RETURNED.wait_timeout(guard, Duration::from_millis(5)));
         }
     }
 }

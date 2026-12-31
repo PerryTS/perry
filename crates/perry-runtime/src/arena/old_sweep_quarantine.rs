@@ -57,24 +57,24 @@ pub(crate) fn old_sweep_protection_mode() -> FromSpaceProtection {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, perry_gc_instruments))]
 thread_local! {
     static MODE_OVERRIDE: std::cell::Cell<Option<FromSpaceProtection>> =
         const { std::cell::Cell::new(None) };
 }
 
 /// RAII test override for the mode, thread-local like the from-space one.
-#[cfg(test)]
+#[cfg(all(test, perry_gc_instruments))]
 pub(crate) struct OldSweepProtectionGuard(Option<FromSpaceProtection>);
 
-#[cfg(test)]
+#[cfg(all(test, perry_gc_instruments))]
 impl OldSweepProtectionGuard {
     pub(crate) fn set(mode: FromSpaceProtection) -> Self {
         Self(MODE_OVERRIDE.with(|cell| cell.replace(Some(mode))))
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, perry_gc_instruments))]
 impl Drop for OldSweepProtectionGuard {
     fn drop(&mut self) {
         MODE_OVERRIDE.with(|cell| cell.set(self.0));
@@ -325,7 +325,7 @@ fn registers(_ctx: *mut libc::c_void) -> Vec<(&'static str, usize)> {
 }
 
 /// `(objects retired, bytes protected)` since process start.
-#[cfg(test)]
+#[cfg(all(test, perry_gc_instruments))]
 pub(crate) fn old_sweep_quarantine_stats() -> (u64, u64) {
     (
         SPANS_RETIRED.load(Ordering::Relaxed),

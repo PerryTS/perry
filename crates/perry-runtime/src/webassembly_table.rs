@@ -28,8 +28,22 @@ fn table_state(table: f64, index: u32) -> f64 {
     crate::array::js_array_get_f64(state.as_pointer::<crate::array::ArrayHeader>(), index)
 }
 
+/// Whether the table holds `externref`s. wasm code can replace those too, so
+/// JS reads each from the host and keeps none in `STATE_VALUES`.
+fn holds_externrefs(external: *mut c_void) -> bool {
+    unsafe { perry_wasm_host_table_is_externref(external) != 0 }
+}
+
+/// The payload and null flag the host stores for `value`.
+fn externref_element(value: f64) -> (u64, i32) {
+    let payload = stored_externref(value);
+    (payload, (payload == crate::value::TAG_NULL) as i32)
+}
+
 /// The host state of the table `this` names: `None` when `this` is not a
 /// table wrapper this runtime produced (its record holds no table handle).
+/// An `externref` table names no instance: it is always reached through its
+/// own handle, also while its instance runs.
 fn table_context<'scope>(
     scope: &'scope crate::gc::RuntimeHandleScope,
     this: f64,
@@ -47,7 +61,11 @@ fn table_context<'scope>(
         receiver.as_pointer::<crate::object::ObjectHeader>() as usize,
         b"table",
     )? as *mut c_void;
-    let inst = table_state(this, STATE_INST) as usize as *mut c_void;
+    let inst = if holds_externrefs(external) {
+        std::ptr::null_mut()
+    } else {
+        table_state(this, STATE_INST) as usize as *mut c_void
+    };
     let name = scope.root_nanbox_f64(table_state(this, STATE_NAME));
     let table = scope.root_nanbox_f64(this);
     Some((external, inst, name, table))
@@ -136,12 +154,15 @@ pub(super) extern "C" fn js_webassembly_table_get(this: f64, index: f64) -> f64 
         return nanbox_undefined();
     }
     let index = index as usize;
-    let cached = crate::array::js_array_get_f64(
-        values_value.as_pointer::<crate::array::ArrayHeader>(),
-        index as u32,
-    );
-    if cached.to_bits() != crate::value::TAG_NULL {
-        return cached;
+    let externrefs = holds_externrefs(external);
+    if !externrefs {
+        let cached = crate::array::js_array_get_f64(
+            values_value.as_pointer::<crate::array::ArrayHeader>(),
+            index as u32,
+        );
+        if cached.to_bits() != crate::value::TAG_NULL {
+            return cached;
+        }
     }
     let mut bits = 0u64;
     let mut is_null = 0i32;
@@ -176,13 +197,15 @@ pub(super) extern "C" fn js_webassembly_table_get(this: f64, index: f64) -> f64 
     }
     let value = if is_null != 0 {
         f64::from_bits(crate::value::TAG_NULL)
+    } else if externrefs {
+        return from_externref(bits);
     } else if !function_external.is_null() {
         make_table_function(
             function_external,
             crate::wasm_instance_state::from_owner(table.get_nanbox_f64()),
         )
     } else {
-        f64::from_bits(bits)
+        nanbox_undefined()
     };
     let values_ptr = JSValue::from_bits(values.get_nanbox_f64().to_bits())
         .as_pointer::<crate::array::ArrayHeader>()
@@ -198,8 +221,19 @@ pub(super) extern "C" fn js_webassembly_table_set(this: f64, index: f64, value: 
         table_receiver_error("set")
     };
     let value = scope.root_nanbox_f64(value);
-    let is_null = (value.get_nanbox_f64().to_bits() == crate::value::TAG_NULL) as i32;
     let index = index.max(0.0) as usize;
+    if holds_externrefs(external) {
+        let (payload, is_null) = externref_element(value.get_nanbox_f64());
+        let function = std::ptr::null_mut();
+        if unsafe { perry_wasm_host_table_set(external, index, payload, is_null, function) } == 0 {
+            let len = unsafe { perry_wasm_host_table_len(external) };
+            crate::iterator_helpers::range_error(&format!(
+                "WebAssembly.Table.set(): invalid address {index} in externref table of size {len}"
+            ));
+        }
+        return nanbox_undefined();
+    }
+    let is_null = (value.get_nanbox_f64().to_bits() == crate::value::TAG_NULL) as i32;
     let function = wasm_function_external(value.get_nanbox_f64());
     let ok = if inst.is_null() {
         unsafe {
@@ -250,6 +284,19 @@ pub(super) extern "C" fn js_webassembly_table_grow(this: f64, delta: f64, value:
         table_receiver_error("grow")
     };
     let value = scope.root_nanbox_f64(value);
+    if holds_externrefs(external) {
+        let (payload, is_null) = externref_element(value.get_nanbox_f64());
+        let function = std::ptr::null_mut();
+        let (delta, mut old_len) = (delta.max(0.0) as usize, 0);
+        let grown = unsafe {
+            perry_wasm_host_table_grow(external, delta, payload, is_null, function, &mut old_len)
+        };
+        return if grown == 0 {
+            nanbox_undefined()
+        } else {
+            old_len as f64
+        };
+    }
     let value_bits = value.get_nanbox_f64().to_bits();
     let is_null = matches!(
         value_bits,
@@ -345,6 +392,10 @@ pub(super) fn make_table_function(external: *mut c_void, context: f64) -> f64 {
     }
     closure.with_mut_ptr(|closure: *mut crate::closure::ClosureHeader| {
         crate::closure::js_closure_set_capture_f64(closure, 0, 0.0)
+    });
+    let externref_params = unsafe { perry_wasm_host_func_externref_params(external) };
+    closure.with_mut_ptr(|closure: *mut crate::closure::ClosureHeader| {
+        crate::closure::js_closure_set_capture_f64(closure, 2, externref_params as f64)
     });
     closure.with_mut_ptr(|closure: *mut crate::closure::ClosureHeader| {
         crate::closure::js_closure_set_capture_f64(closure, 4, context.get_nanbox_f64())

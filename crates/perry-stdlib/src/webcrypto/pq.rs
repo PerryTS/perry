@@ -324,6 +324,33 @@ impl PqAlgorithm {
         }
     }
 
+    /// The JWK `alg`: `"ML-KEM-768"`, `"ML-DSA-65"`, …
+    pub(crate) fn from_jwk_name(name: &str) -> Option<Self> {
+        akp_key_algo_from_name(name).map(Self)
+    }
+
+    /// The public key and, with a `seed`, the private key of a JWK's raw
+    /// members, as PEM. `None` when they are no key or not of the same key.
+    pub(crate) fn pem_of_raw(
+        self,
+        public: &[u8],
+        seed: Option<&[u8]>,
+    ) -> Option<(String, Option<Zeroizing<String>>)> {
+        let public_der = akp_public_der_from_bytes(self.0, public)?;
+        let private = match seed {
+            None => None,
+            Some(seed) => {
+                let (private_der, derived) = akp_der_pair_from_seed(self.0, seed)?;
+                let private_der = Zeroizing::new(private_der);
+                if derived != public_der {
+                    return None;
+                }
+                Some(Zeroizing::new(pem_encode("PRIVATE KEY", &private_der)))
+            }
+        };
+        Some((pq_public_pem(&public_der), private))
+    }
+
     pub(crate) fn is_signature(self) -> bool {
         is_ml_dsa_key_algo(self.0)
     }
@@ -397,6 +424,25 @@ pub(crate) fn pq_public_key_from_pem(pem: &str) -> Option<(PqAlgorithm, Vec<u8>)
         .into_iter()
         .find(|algo| akp_public_bytes_from_der(*algo, &der).is_some())
         .map(|algo| (PqAlgorithm(algo), der))
+}
+
+/// The JWK `alg`, the raw public key and, of a private key, the seed of the
+/// ML-KEM / ML-DSA key in `pem`.
+#[expect(clippy::type_complexity)]
+pub(super) fn pq_raw_from_pem(
+    pem: &str,
+) -> Option<(&'static str, Vec<u8>, Option<Zeroizing<Vec<u8>>>)> {
+    if let Some((PqAlgorithm(algo), der)) = pq_private_key_from_pem(pem) {
+        let (seed, public) = akp_private_seed_and_public_from_der(algo, &der)?;
+        return Some((
+            akp_algorithm_name(algo)?,
+            public,
+            Some(Zeroizing::new(seed)),
+        ));
+    }
+    let (PqAlgorithm(algo), der) = pq_public_key_from_pem(pem)?;
+    let public = akp_public_bytes_from_der(algo, &der)?;
+    Some((akp_algorithm_name(algo)?, public, None))
 }
 
 pub(crate) fn pq_public_pem(public_der: &[u8]) -> String {
@@ -575,5 +621,32 @@ mod tests {
             }
         }
         assert!(PqAlgorithm::from_node_name("ml-dsa-99").is_none());
+    }
+
+    #[test]
+    fn jwk_members_make_the_key_they_come_from() {
+        for algo in PQ_ALGORITHMS {
+            let algorithm = PqAlgorithm(algo);
+            let (private_pem, public_pem) = algorithm.generate_pem_pair().unwrap();
+            let (name, public, seed) = pq_raw_from_pem(&private_pem).unwrap();
+            assert_eq!(PqAlgorithm::from_jwk_name(name), Some(algorithm));
+            let seed = seed.unwrap();
+            assert_eq!(seed.len(), akp_seed_len(algo));
+            assert_eq!(
+                pq_raw_from_pem(&public_pem).unwrap(),
+                (name, public.clone(), None)
+            );
+            let (made_public, made_private) = algorithm.pem_of_raw(&public, Some(&seed)).unwrap();
+            assert_eq!(
+                (made_public, &*made_private.unwrap()),
+                (public_pem, &private_pem)
+            );
+            assert!(algorithm.pem_of_raw(&public, None).unwrap().1.is_none());
+            let mut other = seed.to_vec();
+            other[0] ^= 1;
+            assert!(algorithm.pem_of_raw(&public, Some(&other)).is_none());
+            assert!(algorithm.pem_of_raw(&public, Some(&seed[1..])).is_none());
+            assert!(algorithm.pem_of_raw(&public[1..], None).is_none());
+        }
     }
 }

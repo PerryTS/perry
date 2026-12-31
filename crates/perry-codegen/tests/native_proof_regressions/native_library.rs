@@ -296,6 +296,50 @@ fn native_library_manifest_native_async_promise_artifact_records_metadata() {
     );
 }
 
+/// A whole number written into the call is checked by the compiler. One that
+/// the parameter cannot take still reaches the runtime, which throws.
+#[test]
+fn whole_literals_for_32_bit_params_need_no_runtime_check() {
+    let ir_of = |params: Vec<&'static str>, args: Vec<f64>| {
+        let opts = native_library_opts(vec![("native_whole_args", params, "void")]);
+        let call = extern_call(
+            "native_whole_args",
+            args.into_iter().map(Expr::Number).collect(),
+            Type::Void,
+        );
+        let module = module(
+            "native_whole_args.ts",
+            vec![Stmt::Expr(call), Stmt::Return(Some(int(0)), 0)],
+        );
+        String::from_utf8(compile_module(&module, opts).unwrap()).unwrap()
+    };
+    let ir = ir_of(
+        vec!["i32", "i32", "i32", "u32", "u32", "u32"],
+        vec![-2147483648.0, 2147483647.0, -0.0, 0.0, 3.0, 4294967295.0],
+    );
+    assert!(
+        ir.contains(
+            "call void @native_whole_args(i32 -2147483648, i32 2147483647, i32 0, i32 0, i32 3, i32 -1)"
+        ) && !ir.contains("call i32 @js_native_abi_check"),
+        "{ir}"
+    );
+    for (param, value) in [
+        ("i32", 2147483648.0),
+        ("i32", -2147483649.0),
+        ("i32", 0.5),
+        ("i32", f64::NAN),
+        ("i32", f64::INFINITY),
+        ("u32", -1.0),
+        ("u32", 4294967296.0),
+    ] {
+        let check = format!("call i32 @js_native_abi_check_{param}(");
+        assert!(
+            ir_of(vec![param], vec![value]).contains(&check),
+            "{param} {value}"
+        );
+    }
+}
+
 #[test]
 fn native_library_manifest_lowercase_abi_params_emit_c_abi_signature() {
     let opts = native_library_opts(vec![(
@@ -328,9 +372,10 @@ fn native_library_manifest_lowercase_abi_params_emit_c_abi_signature() {
                     Expr::Number(1.0),
                     Expr::Number(2.0),
                     Expr::Number(3.0),
-                    Expr::Number(4.0),
+                    // Not whole, so the checks for `i32` and `u32` stay.
+                    Expr::Number(4.5),
                     Expr::Number(5.0),
-                    Expr::Number(6.0),
+                    Expr::Number(6.5),
                     Expr::Number(7.0),
                     Expr::Number(8.0),
                     Expr::Number(9.0),

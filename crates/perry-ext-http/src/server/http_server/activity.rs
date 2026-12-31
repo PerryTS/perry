@@ -202,7 +202,7 @@ mod tests {
             assert_eq!(drain_deferred_close_for::<HttpServer, _>(handle, |s| s), 0);
             let server = perry_ffi::get_handle_mut::<HttpServer>(handle).unwrap();
             assert_eq!(server.deferred_close_cbs, [8]);
-            assert_eq!(server.listeners["close"], [8]);
+            assert_eq!(server.callbacks("close"), [8]);
             queue_deferred_close_emit(server);
             assert_eq!(count.load(Ordering::Relaxed), 1);
             assert!(perry_ffi::drop_handle(handle));

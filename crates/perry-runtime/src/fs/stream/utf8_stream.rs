@@ -367,7 +367,7 @@ fn utf8_native_async_open_path_result(
     } else {
         options.write(true).create(true).truncate(true);
     }
-    match options.open(crate::agent_state::os_path_str(file)) {
+    match crate::agent_state::fs::open_with(&mut options, file) {
         Ok(file_handle) => Ok(utf8_register_native_fd(file_handle, file, append)),
         Err(err) => Err(unsafe { fs_error(&err, "open", file) }),
     }

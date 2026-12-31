@@ -693,3 +693,29 @@ fn indexed_string_candidates_survive_a_proven_copying_collection() {
     assert_eq!(js_map_get(ptr_from_slot(0), heap_key("target-value")), 99.0);
     assert_eq!(js_map_size(ptr_from_slot(0)), 20);
 }
+
+/// A Map store has a rewrite hook, so the barrier records the store and a minor
+/// reads its entries up to `used`. A bit for one entry would outlive `used`.
+#[test]
+fn a_map_store_is_recorded_as_a_whole() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _scan = ConservativeScanDisabledGuard::new();
+    js_shadow_slot_set(0, ptr_bits(js_map_alloc(64) as usize));
+    for _ in 0..8 {
+        let _ = gc_collect_minor();
+    }
+    let map: *mut MapHeader = ptr_from_slot(0);
+    assert!(
+        !crate::arena::pointer_in_nursery(unsafe { test_map_store_word(map) }),
+        "the store must be old"
+    );
+    for i in 0..24 {
+        js_map_set(map, i as f64, f64::from_bits(string_bits(young_leaf())));
+    }
+    let (entries, _) = test_map_side_allocation(map as usize).unwrap();
+    assert!((0..48).all(|i| !crate::arena::remembered_slot_is_set(entries + i * 8)));
+    js_map_clear(map);
+    let _ = gc_collect_minor();
+    assert_eq!(unsafe { (*ptr_from_slot(0)).size }, 0);
+}
