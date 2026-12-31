@@ -168,6 +168,35 @@ const changing = {
 };
 const once = await subtle.importKey("jwk", changing, "AES-GCM", true, ["encrypt"]);
 console.log("k of a getter", reads, Buffer.from(await subtle.exportKey("raw", once)).toString("hex"));
+// The members are read by name, and before the other arguments: what a getter
+// changes later does not lift a limit that has been read.
+const order: string[] = [];
+const watched = new Proxy({ ...text }, {
+  get: (target: any, key) => (order.push(String(key)), target[key]),
+});
+await subtle.importKey("jwk", watched, hmac, true, ["sign"]);
+console.log(order.join(" "));
+const closed = { ...text, k: "AAAAAAAAAAAAAAAAAAAAAA", ext: false };
+await show("key_ops that opens ext", () => {
+  const jwk = {
+    ...closed,
+    get key_ops() {
+      this.ext = true;
+      return ["encrypt"];
+    },
+  };
+  return subtle.importKey("jwk", jwk, "AES-GCM", true, ["encrypt"]);
+});
+await show("an algorithm that opens ext", () => {
+  const jwk = { ...closed };
+  const algorithm = {
+    get name() {
+      jwk.ext = true;
+      return "AES-GCM";
+    },
+  };
+  return subtle.importKey("jwk", jwk, algorithm, true, ["encrypt"]);
+});
 for (const [name, member, usages] of [
   ["Ed25519", "d", ["sign", "verify"]],
   ["ECDSA", "d", ["sign", "verify"]],

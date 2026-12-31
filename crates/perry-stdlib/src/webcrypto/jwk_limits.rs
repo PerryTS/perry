@@ -18,8 +18,8 @@ pub(super) struct Limits {
     alg: Option<String>,
     ext: Option<bool>,
     crv: Option<String>,
-    /// The members of the key itself that an import needs.
-    material: Vec<Member>,
+    /// The members of the key itself.
+    material: Vec<(&'static str, Zeroizing<String>)>,
 }
 
 /// What `importKey` or `unwrapKey` is asked for.
@@ -130,29 +130,15 @@ unsafe fn member_text(
     Ok(Some(super::public_key::js_string(value.bits())))
 }
 
-/// The rejection of `importKey` for a throw or a TypeError of its JWK.
-fn read_or_reject<T>(
-    read: Result<Result<T, (String, &'static str)>, f64>,
-) -> Result<T, *mut Promise> {
-    match read {
-        Ok(Ok(value)) => Ok(value),
-        Ok(Err((message, code))) => {
-            let message = format!("Failed to execute 'importKey' on 'SubtleCrypto': {message}");
-            Err(unsafe { super::encapsulation::reject_type_error_with_code(&message, code) })
-        }
-        Err(error) => Err(perry_runtime::js_promise_rejected(error)),
-    }
-}
-
 impl Limits {
-    /// Reads the members of an object, each once and without the one that
-    /// [`private_member`] has read. A getter or a conversion can
-    /// throw, which runs no destructor on its way, so nothing is owned here.
-    /// `what` names the JWK in the message of a TypeError, and `ops` its `key_ops`.
+    /// Reads the members of an object as WebIDL does, all of them, once and by
+    /// name: a getter can change the members after it and none before. A getter
+    /// or a conversion can throw, which runs no destructor on its way, so nothing
+    /// is owned here. `what` names the JWK in the message of a TypeError, and
+    /// `ops` its `key_ops`.
     pub(super) unsafe fn read(
         &mut self,
         jwk: &perry_runtime::gc::RuntimeHandle<'_>,
-        request: Request,
         what: &str,
         ops: &str,
     ) -> Result<(), (String, &'static str)> {
@@ -160,23 +146,35 @@ impl Limits {
             let value = object_field_value(jwk.get_nanbox_u64(), name.as_bytes());
             (!value.is_undefined()).then_some(value.bits())
         };
-        let text = |name: &str| member_text(jwk, name, what);
-        self.kty = text("kty")?;
-        self.usage = text("use")?;
-        if let Some(bits) = member("key_ops") {
-            let read = self.key_ops.insert(Vec::new());
-            super::public_key::string_sequence(bits, ops, |_, op| {
-                read.push(op);
-                Ok(())
-            })?;
-        }
-        self.alg = text("alg")?;
-        self.ext =
-            member("ext").map(|bits| perry_runtime::value::js_is_truthy(f64::from_bits(bits)) != 0);
-        self.crv = text("crv")?;
-        for &name in required(request.algo, request.kind) {
-            if let Some(value) = text(name)? {
-                self.material.push((name, Zeroizing::new(value)));
+        for name in [
+            "alg", "crv", "d", "dp", "dq", "e", "ext", "k", "key_ops", "kty", "n", "oth", "p",
+            "priv", "pub", "q", "qi", "use", "x", "y",
+        ] {
+            match name {
+                "alg" => self.alg = member_text(jwk, name, what)?,
+                "crv" => self.crv = member_text(jwk, name, what)?,
+                "kty" => self.kty = member_text(jwk, name, what)?,
+                "use" => self.usage = member_text(jwk, name, what)?,
+                "ext" => {
+                    self.ext = member(name)
+                        .map(|bits| perry_runtime::value::js_is_truthy(f64::from_bits(bits)) != 0);
+                }
+                "key_ops" => {
+                    if let Some(bits) = member(name) {
+                        let read = self.key_ops.insert(Vec::new());
+                        super::public_key::string_sequence(bits, ops, |_, op| {
+                            read.push(op);
+                            Ok(())
+                        })?;
+                    }
+                }
+                // No import uses it.
+                "oth" => _ = member(name),
+                _ => {
+                    if let Some(value) = member_text(jwk, name, what)? {
+                        self.material.push((name, Zeroizing::new(value)));
+                    }
+                }
             }
         }
         Ok(())
@@ -323,44 +321,24 @@ impl Limits {
     }
 }
 
-/// The JWK of `importKey`, in the message of a TypeError.
-const IMPORTED: &str = "2nd argument";
-
-/// A member of the key itself that has been read, with its name.
-pub(super) type Member = (&'static str, Zeroizing<String>);
-
-/// The member `name`, `d` or `priv`, which tells a private JWK from a public
-/// one; an error is the rejection. It is read once, here.
-pub(super) unsafe fn private_member(
+/// Reads the JWK given to `importKey`; an error is the rejection.
+pub(super) unsafe fn read_import(
     jwk: &perry_runtime::gc::RuntimeHandle<'_>,
-    name: &'static str,
-) -> Result<Option<Member>, *mut Promise> {
-    let text = read_or_reject(perry_runtime::exception::catch_js_throw(|| {
-        member_text(jwk, name, IMPORTED)
-    }))?;
-    Ok(text.map(|text| (name, Zeroizing::new(text))))
-}
-
-/// Reads and checks the JWK given to `importKey`, whose `private` member has
-/// been read; an error is the rejection.
-pub(super) unsafe fn check_import(
-    jwk: &perry_runtime::gc::RuntimeHandle<'_>,
-    request: Request,
-    private: Option<Member>,
 ) -> Result<Limits, *mut Promise> {
-    let ops = "key_ops in 2nd argument";
-    let mut limits = Limits {
-        material: private.into_iter().collect(),
-        ..Limits::default()
-    };
+    let mut limits = Limits::default();
     // A throw ends here, above what it would skip.
-    read_or_reject(perry_runtime::exception::catch_js_throw(|| {
-        limits.read(jwk, request, IMPORTED, ops)
-    }))?;
-    match limits.check(request) {
-        Ok(()) => Ok(limits),
-        Err(message) => Err(reject_with_dom_exception("DataError", message)),
-    }
+    let read = perry_runtime::exception::catch_js_throw(|| {
+        limits.read(jwk, "2nd argument", "key_ops in 2nd argument")
+    });
+    let (message, code) = match read {
+        Ok(Ok(())) => return Ok(limits),
+        Ok(Err(refused)) => refused,
+        Err(error) => return Err(perry_runtime::js_promise_rejected(error)),
+    };
+    let message = format!("Failed to execute 'importKey' on 'SubtleCrypto': {message}");
+    Err(super::encapsulation::reject_type_error_with_code(
+        &message, code,
+    ))
 }
 
 /// The JWK in the JSON that `unwrapKey` recovered.

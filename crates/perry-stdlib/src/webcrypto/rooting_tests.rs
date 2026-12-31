@@ -430,15 +430,8 @@ fn a_usages_array_survives_the_getters_of_its_elements() {
         assert_eq!(read, ["sign"; 3]);
 
         let jwk = object(&scope, &[("key_ops", usages)]);
-        let request = jwk_limits::Request {
-            algo: KeyAlgo::MlDsa44,
-            hash: HashAlgo::Sha256,
-            kind: KeyKind::Private,
-            extractable: true,
-            usages: USAGE_SIGN,
-        };
         let mut limits = jwk_limits::Limits::default();
-        let read = armed(|| unsafe { limits.read(&jwk, request, "jwk", "key_ops") });
+        let read = armed(|| unsafe { limits.read(&jwk, "jwk", "key_ops") });
         assert_eq!(read, Ok(()));
         assert_eq!(limits.key_ops, Some(vec!["sign".to_string(); 3]));
     });

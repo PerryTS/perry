@@ -65,6 +65,15 @@ unsafe fn import_key(
     {
         return reject_with_dom_exception("NotSupportedError", "Unsupported key format");
     }
+    // Before the other arguments, whose getters could change it.
+    let limits = if format_lower == "jwk" {
+        match super::jwk_limits::read_import(&key_bits) {
+            Ok(limits) => Some(limits),
+            Err(rejection) => return rejection,
+        }
+    } else {
+        None
+    };
     let usages = match key_usages_argument(&usages_bits, "importKey", "5th") {
         Ok(usages) => usages,
         Err(rejection) => return rejection,
@@ -91,21 +100,16 @@ unsafe fn import_key(
         "raw" | "raw-public" | "spki" | "pkcs8" | "jwk"
     );
     // The member that makes a JWK a private one.
-    let private_member = match algo_upper.as_str() {
-        _ if format_lower != "jwk" => None,
-        "ECDSA" | "ECDH" | "ED25519" | "ED448" | "X25519" | "X448" | "RSA-OAEP"
-        | "RSASSA-PKCS1-V1_5" | "RSA-PSS" => Some("d"),
-        _ => akp_key_algo_from_name(&algo_upper).map(|_| "priv"),
+    let private_member = if akp_key_algo_from_name(&algo_upper).is_some() {
+        "priv"
+    } else {
+        "d"
     };
-    let private_member = match private_member {
-        Some(name) => match super::jwk_limits::private_member(&key_bits, name) {
-            Ok(member) => member,
-            Err(rejection) => return rejection,
-        },
-        None => None,
-    };
+    let is_private_jwk = limits
+        .as_ref()
+        .is_some_and(|jwk| jwk.text(private_member).is_some());
     let bare_material_kind = || {
-        if format_lower == "pkcs8" || private_member.is_some() {
+        if format_lower == "pkcs8" || is_private_jwk {
             KeyKind::Private
         } else {
             KeyKind::Public
@@ -284,7 +288,7 @@ unsafe fn import_key(
         Ok(u) => u,
         Err((name, message)) => return reject_with_dom_exception(name, message),
     };
-    let limits = if format_lower == "jwk" {
+    if let Some(limits) = &limits {
         let request = super::jwk_limits::Request {
             algo: key_algo,
             hash,
@@ -292,13 +296,10 @@ unsafe fn import_key(
             extractable,
             usages,
         };
-        match super::jwk_limits::check_import(&key_bits, request, private_member) {
-            Ok(limits) => Some(limits),
-            Err(rejection) => return rejection,
+        if let Err(message) = limits.check(request) {
+            return reject_with_dom_exception("DataError", message);
         }
-    } else {
-        None
-    };
+    }
 
     if format_lower != "jwk" && !is_buffer_source(key_bits.get_nanbox_f64()) {
         let value = JSValue::from_bits(key_bits.get_nanbox_u64());
