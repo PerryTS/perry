@@ -1337,13 +1337,12 @@ pub unsafe extern "C" fn js_node_http_server_remove_listener(
     callback: i64,
 ) -> f64 {
     let event = read_string_header(event_name_ptr as *mut _).unwrap_or_default();
-    if let Some(s) = get_handle_mut::<HttpServer>(handle) {
-        if s.remove_listener(&event, callback).is_none()
-            && event == "request"
-            && s.handler == callback
-        {
-            s.handler = 0;
-        }
+    if let Some(s) = get_handle_mut::<HttpServer>(handle)
+        && s.remove_listener(&event, callback).is_none()
+        && event == "request"
+        && s.handler == callback
+    {
+        s.handler = 0;
     }
     handle_to_pointer_f64(handle)
 }
