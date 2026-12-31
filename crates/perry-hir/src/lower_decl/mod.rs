@@ -24,6 +24,7 @@ mod interface_decl;
 mod lexical_block;
 pub(crate) mod outer_private_names;
 mod private_members;
+mod repeated_member_keys;
 mod static_init;
 pub(crate) mod super_arrow_this;
 mod switch_stmt;
