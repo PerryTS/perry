@@ -1409,13 +1409,11 @@ pub(super) fn birth_family(
             name,
             closure_ptr.cast(),
         );
-        if let Some(serial) = declaration.prototype_serial {
+        // The thread realm only: a vm realm can be born before the thread's
+        // Function, and every function of the program would link to it.
+        if let Some(serial) = declaration.prototype_serial.filter(|_| thread_realm) {
             // SAFETY: `proto_obj` is the live, just-populated prototype.
             unsafe {
-                crate::object::proto_validity::assign_intrinsic_prototype_serial(
-                    proto_obj as usize,
-                    serial,
-                );
                 name_first_realm_prototype(proto_obj, serial);
             }
         }

@@ -480,14 +480,7 @@ fn n8_a_route_store_keeps_the_same_multishot_read() {
     ));
     let scope = RuntimeHandleScope::new();
     let server = scope.root_nanbox_f64(fresh());
-    let link = np::owner_link(server.get_nanbox_f64(), &FAMILY).unwrap();
-    let addr = unsafe {
-        let c = core(server.get_nanbox_f64());
-        let addr = transport::tcp_listen(c, link, "127.0.0.1:0".parse().unwrap(), 16, false, true)
-            .unwrap();
-        transport::accept_start(c, link).unwrap();
-        addr
-    };
+    let (link, addr) = listener(server.get_nanbox_f64());
     INSTALL_ACCEPTED.with(|flag| flag.set(true));
     let mut peer = std::net::TcpStream::connect(addr).unwrap();
     assert!(pump_until(|| CHILD.with(Cell::get) != 0));

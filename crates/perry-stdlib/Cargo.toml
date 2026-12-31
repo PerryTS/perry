@@ -299,9 +299,10 @@ p256 = { version = "0.14", optional = true, default-features = false, features =
 p384 = { version = "0.14", optional = true, default-features = false, features = ["pkcs8", "pem", "ecdsa", "ecdh"] }
 p521 = { version = "0.14", optional = true, default-features = false, features = ["pkcs8", "pem", "ecdsa", "ecdh"] }
 k256 = { version = "0.14", optional = true, default-features = false, features = ["pkcs8", "pem", "ecdsa", "ecdh"] }
-# Named only to switch on `getrandom`, which `rsa`'s re-export of `pkcs8` leaves off and
-# `to_pkcs8_encrypted_pem` needs.
-pkcs8 = { version = "0.11", optional = true, default-features = false, features = ["getrandom", "pem"] }
+# Named to switch on what `rsa`'s re-export of `pkcs8` leaves off: `getrandom` for the
+# salt of an encrypted key, `3des`, and `sha1-insecure`, which only reads a key whose
+# PBKDF2 has HMAC-SHA1, the default of PKCS#5.
+pkcs8 = { version = "0.11", optional = true, default-features = false, features = ["3des", "getrandom", "pem", "sha1-insecure"] }
 # Declared for its `pem` feature: rsa 0.10 has none, and PEM key I/O goes through pkcs1/pkcs8.
 pkcs1 = { version = "0.8", optional = true, default-features = false, features = ["pem"] }
 # JWK, DH and prime-search arithmetic; the `rsa` crate carries its own fixed-width integers.

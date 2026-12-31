@@ -1033,7 +1033,10 @@ fn attach_crypto_key_object_shape(closure_addr: usize, constructor_value: f64) {
     }
     // Raw locals stay stable across the allocating installs below.
     let _no_move = crate::gc::GcSuppressScope::new();
-    let from_value = bound_native_callable_export_value("crypto.KeyObject", "from");
+    // Its own body: a program that names only `KeyObject` installs no crypto
+    // dispatch bucket for a generic one to call.
+    let from_value =
+        super::static_exports::js_native_export_63727970746f2e4b65794f626a656374_66726f6d(0);
     crate::closure::closure_set_dynamic_prop(closure_addr, "from", from_value);
     super::set_builtin_property_attrs(
         closure_addr,

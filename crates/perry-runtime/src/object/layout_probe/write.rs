@@ -359,10 +359,24 @@ unsafe fn hop_admits_add(
     if (*rn).kind_is(super::super::ShapeObjectKind::NativeHost) {
         return Err(false);
     }
+    // The overflow, when there is one, holds the current attributes of every
+    // own key; the layout keeps those from before it.
+    if w & crate::object::overflow::SHADOW_BIT != 0 {
+        // A1_UNPROVEN: record-first: probe receiver before its record (kind-A/B question for S0f).
+        let meta = crate::meta_read!(crate::meta_obj_runtime_born!(next as *mut _));
+        if !meta.is_null() && (*meta).overflow != 0 {
+            let t = (*meta).overflow as usize as *const crate::object::overflow::Table;
+            if let Some(i) = crate::object::overflow::find_hashed(t, key_bits, hash) {
+                return Err(crate::object::key_attrs::entry_is_plain_writable_data(
+                    *crate::object::overflow::attrs_at(t, i) as u8,
+                ));
+            }
+        }
+    }
     // A layout that holds no accessor, no non-writable and no private
     // key cannot intercept the add whatever it holds (a plain writable
     // data property of the name is shadowed by it): its key list is not
-    // asked. Its overflow, below, still is.
+    // asked.
     let blocks = (*rn).summary()
         & (crate::object::key_attrs::SUMMARY_BLOCKS_STORE
             | crate::object::key_attrs::SUMMARY_PRIVATE)
@@ -384,18 +398,6 @@ unsafe fn hop_admits_add(
         }
         Err(false) => return Err(false),
         Err(true) => {}
-    }
-    if w & crate::object::overflow::SHADOW_BIT != 0 {
-        // A1_UNPROVEN: record-first: probe receiver before its record (kind-A/B question for S0f).
-        let meta = crate::meta_read!(crate::meta_obj_runtime_born!(next as *mut _));
-        if !meta.is_null() && (*meta).overflow != 0 {
-            let t = (*meta).overflow as usize as *const crate::object::overflow::Table;
-            if let Some(i) = crate::object::overflow::find_hashed(t, key_bits, hash) {
-                return Err(crate::object::key_attrs::entry_is_plain_writable_data(
-                    *crate::object::overflow::attrs_at(t, i) as u8,
-                ));
-            }
-        }
     }
     Ok(rn)
 }
@@ -611,7 +613,7 @@ unsafe fn link_admits_add(dir: *const u8, link: u64, key_bits: u64, hash: u64) -
     }
 }
 
-/// May `[[Set]]` add the interned key `key` to a function whose
+/// May `[[Set]]` add the interned key `key` to a function or Buffer whose
 /// [[Prototype]] is `link` and which has no own key of that name
 /// ([`link_admits_add`])? GC leaf.
 ///

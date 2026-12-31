@@ -1,0 +1,1 @@
+fix(runtime): memories, globals and tables that a WebAssembly instance exports have their methods, and are instances of their constructors, also when the program did not read a `WebAssembly` constructor before

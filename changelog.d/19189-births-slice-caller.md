@@ -1,0 +1,1 @@
+- The CI check for byte-cell births lists `byte_cell_slice` as a read caller of the Buffer dispatcher.

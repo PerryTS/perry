@@ -5,7 +5,7 @@ use crate::crypto::util::{
     KeyKind as KeyObjectKind, KeyObject, Zeroizing, ed25519_private_surrogate,
     ed25519_public_surrogate, key_object, new_key_object, parse_ed25519_private_surrogate,
     parse_ed25519_public_surrogate, parse_rsa_private_key_pem, parse_rsa_public_key_pem,
-    parse_x25519_private_surrogate, parse_x25519_public_surrogate, with_key,
+    parse_x25519_private_surrogate, parse_x25519_public_surrogate, throw_key_refusal, with_key,
     x25519_private_surrogate, x25519_public_surrogate,
 };
 
@@ -67,6 +67,11 @@ pub(crate) unsafe fn key_object_jwk(text: &str, kind: KeyObjectKind, asym_type: 
             let secret = parse_x25519_private_surrogate(text);
             okp_jwk_object("X25519", &public, secret.as_ref())
         }),
+        // The text of a public key can hold a private one too: its seed stays out.
+        (7..=12, _) => pq_raw_from_pem(text).and_then(|(alg, public, seed)| {
+            let seed = seed.filter(|_| matches!(kind, KeyObjectKind::Private));
+            akp_jwk_object(alg, &public, seed.as_ref())
+        }),
         _ => throw_type_error(
             "KeyObject.export({ format: \"jwk\" }) is not supported for this key type",
         ),
@@ -91,6 +96,22 @@ unsafe fn okp_jwk_object(
     let mut fields: Vec<(&[u8], &str)> = vec![(b"kty", "OKP"), (b"crv", crv), (b"x", &x)];
     if let Some(d) = &d {
         fields.push((b"d", d));
+    }
+    string_fields_object(&fields)
+}
+
+/// node's AKP JWK member order: `kty`, `alg`, `pub`, then `priv` for a private
+/// key.
+unsafe fn akp_jwk_object(
+    alg: &str,
+    public: &[u8],
+    seed: Option<&Zeroizing<Vec<u8>>>,
+) -> Option<*mut perry_runtime::ObjectHeader> {
+    let public = b64u(public);
+    let seed = seed.map(|seed| Zeroizing::new(b64u(seed)));
+    let mut fields: Vec<(&[u8], &str)> = vec![(b"kty", "AKP"), (b"alg", alg), (b"pub", &public)];
+    if let Some(seed) = &seed {
+        fields.push((b"priv", seed));
     }
     string_fields_object(&fields)
 }
@@ -131,6 +152,7 @@ pub(super) unsafe fn js_webcrypto_key_object_export_pem(key: f64, options: f64) 
     with_key((text, encoding), |(text, encoding)| {
         encoding.encode(text, kind, asym_type)
     })
+    .unwrap_or_else(|refusal| throw_key_refusal(refusal))
 }
 
 /// Re-encode an asymmetric CryptoKey's WebCrypto key material (SPKI/PKCS#8 DER

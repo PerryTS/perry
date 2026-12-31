@@ -105,7 +105,7 @@ pub use derive::native_calls::{
 };
 pub use derive::{
     Access, ClassTarget, DispatchObligation, ElementFacts, ElementKey, ElementOp, FieldFacts,
-    KindFact, ReceiverValue, SiteFacts, TemplateFacts, Verdict,
+    KindFact, KnownRead, ReceiverValue, SiteFacts, TemplateFacts, Verdict, known_reads_of,
 };
 pub use family_reach::{FamilyReach, FamilyVerdict, NativeDispatch};
 pub use field_read_calls::{FieldReadCall, FieldReadDefault};

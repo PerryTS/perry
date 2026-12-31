@@ -39,6 +39,7 @@ pub(crate) mod header;
 mod header_brand_tests;
 mod iter;
 mod mutate;
+pub(crate) mod named_key;
 mod numeric;
 mod numeric_direct;
 mod numeric_offset;
