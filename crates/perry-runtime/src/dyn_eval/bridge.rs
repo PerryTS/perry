@@ -2,7 +2,7 @@
 //!
 //! Everything the interpreter does to real values routes through the SAME
 //! generic helpers compiled code uses for dynamic (unknown-shape) receivers:
-//! `js_get_property` / `js_dyn_index_get/set` for member access,
+//! `js_dyn_index_get/set` for member access,
 //! `js_native_call_method` for `obj.m(...)` (builtin prototypes, host
 //! closures stored as fields — with `this` bound to the receiver — plus
 //! `call`/`apply`/`bind`), `js_native_call_value` for plain calls, and
@@ -17,10 +17,8 @@ use std::collections::HashMap;
 use super::{root_get, root_push, roots_truncate};
 
 thread_local! {
-    /// Property name → its canonical INTERNED `StringHeader`. The interpreter's
-    /// member read (`get_member`) went through `js_get_property`, which
-    /// allocates a fresh, NON-interned key every call — and a non-interned key
-    /// makes the object getter's inline-cache fast lane bail to the full slow
+    /// Property name → its canonical INTERNED `StringHeader`. A key that is
+    /// not interned makes the object getter's inline-cache fast lane bail to the full slow
     /// scan (the lane gates on `GC_FLAG_INTERNED`). For property-heavy codegen
     /// (TypeBox's `value.providers` / `value.name` / … millions of reads) that
     /// is the dominant `get_field_by_name` cost (#6693). Interning each name
@@ -57,13 +55,10 @@ pub(super) fn scan_member_key_cache_mut(visitor: &mut crate::gc::RuntimeRootVisi
 
 /// #6693 fast member read (gated by `PERRY_DYN_FAST_SCOPE`): for a plain heap
 /// object receiver, read the field with a cached INTERNED key so the object
-/// getter's inline-cache fast lane engages, skipping the generic
-/// `js_dynamic_object_get_property` receiver-dispatch cascade + per-call key
-/// allocation. Returns `None` (→ generic path) for any receiver that isn't a
+/// getter's inline-cache fast lane engages, skipping the dispatch on the
+/// receiver. Returns `None` (→ generic path) for any receiver that isn't a
 /// plain arena `GC_TYPE_OBJECT` — the generic read is authoritative for
-/// strings / arrays / handles / proxies / closures / errors. For a plain
-/// object the generic path ends in the very same `js_object_get_field_by_name_f64`,
-/// so results are identical.
+/// strings / arrays / handles / proxies / closures / errors.
 fn fast_object_get(base: f64, name: &str) -> Option<f64> {
     let jv = crate::value::JSValue::from_bits(base.to_bits());
     if !jv.is_pointer() {
@@ -206,13 +201,11 @@ pub(crate) fn get_member(base: f64, name: &str) -> f64 {
             }
         ));
     }
-    // `.length` mirrors codegen's dynamic-receiver lowering: the dedicated
-    // helper handles EVERY receiver flavor — heap arrays (incl. forwarded /
-    // lazy), the STATIC arrays compiled inline literals become (no GC
-    // header, so the generic property path misses them — ajv's
-    // `data3.length` on a schema-provided array), strings/SSO, buffers,
-    // typed arrays, closures, and plain objects carrying an own `length`.
-    if name == "length" {
+    // The two receivers whose length a loop reads again and again.
+    if name == "length"
+        && (crate::value::JSValue::from_bits(base.to_bits()).is_any_string()
+            || is_array_value(base))
+    {
         return crate::value::js_value_length_f64(base);
     }
     // A function's default `prototype` is born on first read, as codegen's `F.prototype`.
@@ -227,7 +220,12 @@ pub(crate) fn get_member(base: f64, name: &str) -> f64 {
     {
         return v;
     }
-    unsafe { crate::value::js_get_property(base, name.as_ptr() as i64, name.len() as i64) }
+    // `base["name"]`: one read for every receiver, primitives included.
+    let base_idx = root_push(base);
+    let key = crate::value::js_nanbox_string(interned_member_key(name) as i64);
+    let value = crate::value::js_dyn_index_get(root_get(base_idx), key);
+    roots_truncate(base_idx);
+    value
 }
 
 /// `base[key]` — generic computed read (arrays, strings, objects, maps…).

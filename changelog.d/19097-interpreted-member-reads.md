@@ -1,0 +1,1 @@
+In code that is evaluated at run time (`new Function`, `eval`, `node:vm`), `v.name` reads the same as `v["name"]` for every value. `error.toString`, `error.constructor`, `promise.constructor` and the methods of numbers, strings, booleans, bigints, `ArrayBuffer` and `DataView` read as `undefined`, and `length` of a value without one was 0.
