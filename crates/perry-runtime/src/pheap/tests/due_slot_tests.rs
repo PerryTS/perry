@@ -81,3 +81,49 @@ fn a_run_is_the_smallest_that_holds_its_cell() {
         assert_eq!(Some(large::pages_for(total)), n, "{total}");
     }
 }
+
+/// The due slots of any stretch of a page, ascending, by the definition: those `holds`
+/// names. Without bits every slot of the span is due, also past the end of a page.
+#[test]
+fn the_due_slots_of_a_stretch_are_those_the_bits_name() {
+    let run = 7 * PAGE;
+    let mut seed = 1u64;
+    let mut next = move || {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        seed ^ seed >> 29
+    };
+    for dense in [false, true] {
+        let mut bits = [0u64; large::SLOT_WORDS];
+        bits.iter_mut().for_each(|w| {
+            *w = if dense {
+                !(next() & next())
+            } else {
+                next() & next()
+            }
+        });
+        let some = DueSlots::of_page_in_tests(run, bits);
+        for (from, count) in [
+            (0, 512),
+            (0, 0),
+            (5, 0),
+            (63, 1),
+            (64, 64),
+            (3, 200),
+            (511, 1),
+            (130, 382),
+        ] {
+            let first = run + from * 8;
+            let mut seen = Vec::new();
+            some.for_each_in(first, count, |i| seen.push(i));
+            let due: Vec<usize> = (0..count).filter(|i| some.holds(first + i * 8)).collect();
+            assert_eq!(seen, due, "from {from}, {count} slots");
+        }
+    }
+    for count in [0, 1, 63, 64, 65, 1300] {
+        let mut seen = Vec::new();
+        DueSlots::ALL.for_each_in(run + 24, count, |i| seen.push(i));
+        assert!(seen.iter().copied().eq(0..count), "{count} slots, no bits");
+    }
+}
