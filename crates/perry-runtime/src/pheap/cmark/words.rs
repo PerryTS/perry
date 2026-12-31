@@ -128,7 +128,9 @@ pub const S2_JOBSILENT: u16 = 128;
 /// The marker takes an array it meets for one without references, whatever its layout
 /// says (R-LEAF).
 pub const S2_LEAFARRAYS: u16 = 256;
-pub const WORDS2: [(&str, u16); 9] = [
+/// The plain word loop does not follow the row an object-meta cell names.
+pub const S2_METAROWS: u16 = 512;
+pub const WORDS2: [(&str, u16); 10] = [
     ("runslices", S2_RUNSLICES),
     ("hookslast", S2_HOOKSLAST),
     ("bandofall", S2_BANDOFALL),
@@ -138,4 +140,5 @@ pub const WORDS2: [(&str, u16); 9] = [
     ("pairgives", S2_PAIRGIVES),
     ("jobsilent", S2_JOBSILENT),
     ("leafarrays", S2_LEAFARRAYS),
+    ("metarows", S2_METAROWS),
 ];

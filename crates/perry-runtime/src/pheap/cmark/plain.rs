@@ -143,6 +143,7 @@ pub(super) fn step_plain(cm: &mut Cm, mut budget: usize) -> bool {
     let malloc = (low, high.saturating_sub(low));
     let rows_given = cm.sab2 & S2_PLAINROWS != 0;
     let (mut cur, mut end) = (cm.cur, cm.cur_end);
+    let meta_rows_dropped = cm.sab2 & S2_METAROWS != 0;
     let all_arrays = cm.sab2 & S2_LEAFARRAYS != 0;
     let mut sums = Sums {
         live: 0,
@@ -169,14 +170,19 @@ pub(super) fn step_plain(cm: &mut Cm, mut budget: usize) -> bool {
                 let cell = &*(header as *const GcHeader);
                 (cell.obj_type, cell.gc_flags)
             };
-            let object =
-                crate::gc_type_is_object!(ty) && flags & GC_FLAG_FORWARDED == 0 && words != 0;
+            let object_type = crate::gc_type_is_object!(ty);
+            let object = object_type && flags & GC_FLAG_FORWARDED == 0 && words != 0;
             // R-ROW-ONCE, asked in line: the row most objects name was given to the marker
-            // and has its notes.
-            if !object
-                || !(rows_given
-                    || unsafe { crate::object::shapes::cmark_row_given(header + HEADER) })
-            {
+            // and has its notes. Only an object and an object-meta cell name a row (the first
+            // test of `follow_row`): a string, an array or a closure asks for nothing.
+            let row_due = if object_type {
+                !object
+                    || !(rows_given
+                        || unsafe { crate::object::shapes::cmark_row_given(header + HEADER) })
+            } else {
+                ty == crate::gc::GC_TYPE_OBJECT_META && !meta_rows_dropped
+            };
+            if row_due {
                 unsafe { follow_row(cm, header) };
             }
             if unsafe { crate::weakref::is_weak_holder_header(header as *mut _) } {
