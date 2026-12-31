@@ -1,3 +1,4 @@
+use super::key_der::{from_der, has_bare_material, to_der};
 use super::*;
 
 use crate::crypto::util::{set_object_string_field, set_object_value_field};
@@ -84,6 +85,20 @@ unsafe fn import_key(
         };
         return reject_with_dom_exception("NotSupportedError", message);
     }
+    let bare_material_format = matches!(
+        format_lower.as_str(),
+        "raw" | "raw-public" | "spki" | "pkcs8" | "jwk"
+    );
+    let bare_material_kind = || {
+        let private = format_lower == "pkcs8"
+            || format_lower == "jwk"
+                && object_field_string(key_bits.get_nanbox_u64(), b"d").is_some();
+        if private {
+            KeyKind::Private
+        } else {
+            KeyKind::Public
+        }
+    };
     let (key_algo, hash, kind) =
         if algo_upper == "HMAC" && (format_lower == "raw" || format_lower == "jwk") {
             let hash = match extract_hmac_hash(algo_bits.get_nanbox_u64()) {
@@ -140,62 +155,34 @@ unsafe fn import_key(
             );
         } else if algo_upper == "AES-OCB" && format_lower == "jwk" {
             (KeyAlgo::AesOcb, HashAlgo::Sha256, KeyKind::Secret)
-        } else if algo_upper == "ECDSA" && (format_lower == "raw" || format_lower == "jwk") {
+        } else if algo_upper == "ECDSA" && bare_material_format {
             let curve = match object_field_string(algo_bits.get_nanbox_u64(), b"namedCurve")
                 .and_then(|c| parse_ec_named_curve(&c))
             {
                 Some(curve) => curve,
                 None => return reject_with_dom_exception("OperationError", "The operation failed"),
             };
-            let kind = if format_lower == "jwk"
-                && object_field_string(key_bits.get_nanbox_u64(), b"d").is_some()
-            {
-                KeyKind::Private
-            } else {
-                KeyKind::Public
-            };
+            let kind = bare_material_kind();
             (ecdsa_key_algo_for_curve(curve), ec_curve_hash(curve), kind)
-        } else if algo_upper == "ECDH" && (format_lower == "raw" || format_lower == "jwk") {
+        } else if algo_upper == "ECDH" && bare_material_format {
             let curve = match object_field_string(algo_bits.get_nanbox_u64(), b"namedCurve")
                 .and_then(|c| parse_ec_named_curve(&c))
             {
                 Some(curve) => curve,
                 None => return reject_with_dom_exception("OperationError", "The operation failed"),
             };
-            let kind = if format_lower == "jwk"
-                && object_field_string(key_bits.get_nanbox_u64(), b"d").is_some()
-            {
-                KeyKind::Private
-            } else {
-                KeyKind::Public
-            };
+            let kind = bare_material_kind();
             (ecdh_key_algo_for_curve(curve), HashAlgo::Sha256, kind)
-        } else if (algo_upper == "ED25519" || algo_upper == "ED448")
-            && (format_lower == "raw" || format_lower == "jwk")
-        {
-            let kind = if format_lower == "jwk"
-                && object_field_string(key_bits.get_nanbox_u64(), b"d").is_some()
-            {
-                KeyKind::Private
-            } else {
-                KeyKind::Public
-            };
+        } else if (algo_upper == "ED25519" || algo_upper == "ED448") && bare_material_format {
+            let kind = bare_material_kind();
             let key_algo = if algo_upper == "ED448" {
                 KeyAlgo::Ed448
             } else {
                 KeyAlgo::Ed25519
             };
             (key_algo, HashAlgo::Sha256, kind)
-        } else if (algo_upper == "X25519" || algo_upper == "X448")
-            && (format_lower == "raw" || format_lower == "jwk")
-        {
-            let kind = if format_lower == "jwk"
-                && object_field_string(key_bits.get_nanbox_u64(), b"d").is_some()
-            {
-                KeyKind::Private
-            } else {
-                KeyKind::Public
-            };
+        } else if (algo_upper == "X25519" || algo_upper == "X448") && bare_material_format {
+            let kind = bare_material_kind();
             let key_algo = if algo_upper == "X448" {
                 KeyAlgo::X448
             } else {
@@ -252,7 +239,8 @@ unsafe fn import_key(
             );
         };
 
-    let empty_allowed = kind == KeyKind::Public;
+    // Of these private keys, the key data is checked before empty usages.
+    let empty_allowed = kind == KeyKind::Public || has_bare_material(key_algo);
     let empty_message = if kind == KeyKind::Secret {
         "Usages cannot be empty when importing a secret key."
     } else {
@@ -271,6 +259,16 @@ unsafe fn import_key(
         KeyAlgo::MlDsa44 => "Unsupported key usage for ML-DSA-44 key",
         KeyAlgo::MlDsa65 => "Unsupported key usage for ML-DSA-65 key",
         KeyAlgo::MlDsa87 => "Unsupported key usage for ML-DSA-87 key",
+        KeyAlgo::EcdsaP256 | KeyAlgo::EcdsaP384 | KeyAlgo::EcdsaP521 => {
+            "Unsupported key usage for ECDSA key"
+        }
+        KeyAlgo::EcdhP256 | KeyAlgo::EcdhP384 | KeyAlgo::EcdhP521 => {
+            "Unsupported key usage for ECDH key"
+        }
+        KeyAlgo::Ed25519 => "Unsupported key usage for Ed25519 key",
+        KeyAlgo::Ed448 => "Unsupported key usage for Ed448 key",
+        KeyAlgo::X25519 => "Unsupported key usage for X25519 key",
+        KeyAlgo::X448 => "Unsupported key usage for X448 key",
         _ => "Unsupported key usage for the requested algorithm",
     };
     let usages = match validate_key_usages(
@@ -327,6 +325,12 @@ unsafe fn import_key(
         akp_der_pair_from_seed(key_algo, &bytes_from_jsvalue(key_bits.get_nanbox_u64()))
             .map(|(private_der, _)| private_der)
             .unwrap_or_default()
+    } else if has_bare_material(key_algo) && matches!(format_lower.as_str(), "spki" | "pkcs8") {
+        let der = zeroize::Zeroizing::new(bytes_from_jsvalue(key_bits.get_nanbox_u64()));
+        match from_der(key_algo, kind, &der) {
+            Ok(mut material) => std::mem::take(&mut *material),
+            Err(message) => return reject_with_dom_exception("DataError", message),
+        }
     } else {
         bytes_from_jsvalue(key_bits.get_nanbox_u64())
     };
@@ -340,6 +344,7 @@ unsafe fn import_key(
         return reject_with_dom_exception("NotSupportedError", "Invalid key length");
     }
     if key_bytes.is_empty()
+        && !has_bare_material(key_algo)
         && !matches!(
             key_algo,
             KeyAlgo::Hkdf
@@ -373,7 +378,7 @@ unsafe fn import_key(
             _ => false,
         };
         if !ok {
-            return reject_with_dom_exception("OperationError", "The operation failed");
+            return reject_with_dom_exception("DataError", "Invalid keyData");
         }
     }
     if matches!(
@@ -386,12 +391,7 @@ unsafe fn import_key(
             _ => 32,
         };
         if key_bytes.len() != expected_len {
-            let name = if key_algo == KeyAlgo::X448 || key_algo == KeyAlgo::Ed448 {
-                "DataError"
-            } else {
-                "OperationError"
-            };
-            return reject_with_dom_exception(name, "The operation failed");
+            return reject_with_dom_exception("DataError", "Invalid keyData");
         }
         if key_algo == KeyAlgo::Ed25519 {
             let ok = if kind == KeyKind::Private {
@@ -406,7 +406,7 @@ unsafe fn import_key(
                     .is_some()
             };
             if !ok {
-                return reject_with_dom_exception("OperationError", "The operation failed");
+                return reject_with_dom_exception("DataError", "Invalid keyData");
             }
         } else if key_algo == KeyAlgo::Ed448 {
             let ok = if kind == KeyKind::Private {
@@ -418,7 +418,7 @@ unsafe fn import_key(
                     .is_some()
             };
             if !ok {
-                return reject_with_dom_exception("OperationError", "The operation failed");
+                return reject_with_dom_exception("DataError", "Invalid keyData");
             }
         }
     }
@@ -455,6 +455,10 @@ unsafe fn import_key(
             return reject_with_dom_exception("DataError", message);
         }
     }
+    if kind == KeyKind::Private && usages == 0 && has_bare_material(key_algo) {
+        zeroize::Zeroize::zeroize(&mut key_bytes);
+        return reject_with_dom_exception("SyntaxError", empty_message);
+    }
     let key = make_crypto_key(
         key_bytes,
         CryptoKeyMaterial::new(key_algo, hash, kind, extractable, usages),
@@ -464,9 +468,8 @@ unsafe fn import_key(
 
 /// `crypto.subtle.exportKey("raw" | "spki" | "pkcs8", key)` → Promise<Uint8Array>.
 ///
-/// The exported representation is the key byte buffer Perry uses
-/// internally: raw secret bytes / SEC1 public points, SPKI public DER,
-/// or PKCS#8 private DER.
+/// An RSA, ML-KEM or ML-DSA key is stored as the SPKI or PKCS#8 it exports; an
+/// EC, Ed25519, Ed448, X25519 or X448 key is encoded here.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn js_webcrypto_export_key(
     format_bits: f64,
@@ -570,6 +573,26 @@ unsafe fn export_key(format_bits: f64, key_bits: f64) -> *mut Promise {
             Some(bytes) => resolve_with_bytes(&bytes),
             None => reject_with_dom_exception("OperationError", "The operation failed"),
         };
+    }
+    if has_bare_material(mat.algo) {
+        let needs = match format_lower.as_str() {
+            "raw" | "raw-public" | "spki" => Some((KeyKind::Public, "Key must be a public key")),
+            "pkcs8" => Some((KeyKind::Private, "Key must be a private key")),
+            _ => None,
+        };
+        if let Some((kind, message)) = needs {
+            if mat.kind != kind {
+                return reject_with_dom_exception("InvalidAccessError", message);
+            }
+            let material = crypto_key_bytes(key_bits.to_bits());
+            if format_lower.starts_with("raw") {
+                return resolve_with_bytes(&material);
+            }
+            return match to_der(mat.algo, kind, &material) {
+                Some(der) => resolve_with_bytes(&der),
+                None => reject_with_dom_exception("OperationError", "The operation failed"),
+            };
+        }
     }
     if format_lower == "raw" && mat.kind == KeyKind::Private {
         return reject_with_dom_exception("OperationError", "The operation failed");
