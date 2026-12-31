@@ -51,6 +51,14 @@ pub(crate) fn apply(module: &Module<'_>, effective_target: &str) -> usize {
     if !effective_target.starts_with("x86_64") {
         return 0;
     }
+    #[cfg(not(windows))]
+    if std::env::var_os("PERRY_OWNER_CHECK").is_some() {
+        unsafe extern "C" {
+            fn perry_llvm_owner_check_operands(values: *const u64, count: usize);
+        }
+        // SAFETY: `TABLE` is a constant; every call passes the same one.
+        unsafe { perry_llvm_owner_check_operands(TABLE.as_ptr(), TABLE.len()) };
+    }
     // SAFETY: plain LLVM C API walks and edits of a module this thread owns;
     // every handle comes from the module and is used while it is alive.
     unsafe { rewrite_module(module.as_mut_ptr()) }
