@@ -476,9 +476,11 @@ module.exports = addon
         host_bytes.len(),
         control_bytes.len()
     );
+    // 596184 bytes on macOS arm64 and 686592 on Windows x64, plus about 8 %.
+    let budget = if cfg!(target_os = "macos") { 640 } else { 720 } * 1024;
     assert!(
-        host_delta <= 720 * 1024,
-        "Node-API host executable delta is {host_delta} bytes; budget is 737280 bytes"
+        host_delta <= budget,
+        "Node-API host executable delta is {host_delta} bytes; budget is {budget} bytes"
     );
 
     let sidecar = executable.with_file_name(format!(
