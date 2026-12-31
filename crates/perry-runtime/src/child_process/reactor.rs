@@ -1028,6 +1028,25 @@ pub(crate) fn cp_ipc_listener_reply(
         })
 }
 
+/// Send `header` and a reference to `socket` that only this child can open.
+#[cfg(windows)]
+pub(crate) fn cp_ipc_send_socket(
+    handle: u64,
+    header: &[u8],
+    socket: Option<std::os::windows::io::RawSocket>,
+) -> bool {
+    let mut guard = cp_live_lock();
+    let Some(child) = guard.as_mut().and_then(|map| map.get_mut(&handle)) else {
+        return false;
+    };
+    let pid = child.pid as u32;
+    let frame = crate::cluster_sched::indexed::windows::socket_frame(header, socket, pid);
+    match (frame, child.ipc_send.as_mut()) {
+        (Ok(frame), Some(channel)) => channel.write_all(&frame).is_ok(),
+        _ => false,
+    }
+}
+
 /// Pass a connection fd to a child over its IPC socketpair via `SCM_RIGHTS`
 /// (#4962 SCHED_RR). Holds the live-child lock so the framed send is atomic
 /// against `cp_ipc_send`. Returns false (caller closes the fd) when the child

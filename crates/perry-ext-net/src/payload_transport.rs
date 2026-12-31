@@ -206,7 +206,7 @@ pub(crate) struct TlsWrite {
 
 #[derive(Default)]
 pub(crate) struct ServerFields {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub cluster: Option<perry_ffi::turnloop_net::ClusterRegistration>,
     pub local: Option<SocketAddr>,
     pub path: Option<String>,
@@ -302,7 +302,7 @@ pub(crate) unsafe fn account_server(link: OwnerLink) {
             return;
         };
         let fields = (*payload).ext.path.as_ref().map_or(0, String::capacity);
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         let fields = fields
             + (*payload)
                 .ext

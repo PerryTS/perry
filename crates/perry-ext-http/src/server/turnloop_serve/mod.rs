@@ -229,8 +229,8 @@ fn post_with<J>(
 /// peer of a worker that stopped accepting sees.
 ///
 /// Unix-only because its one caller is: cluster descriptor passing
-/// (`cluster_bind::recv_fd`, SCM_RIGHTS) does not exist on Windows, where
-/// Node's default scheduling policy is SCHED_NONE.
+/// (`cluster_bind::recv_fd`, SCM_RIGHTS) does not exist on Windows, where the
+/// worker's listener joins the primary's (`perry-ext-net`'s `listen_tcp`).
 #[cfg(unix)]
 pub(crate) fn adopt_connection(server_handle: i64, socket: tl::AdoptedSocket) {
     let _posted = post_to_owner(Box::new(move || {

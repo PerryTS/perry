@@ -554,8 +554,9 @@ pub unsafe fn tcp_listen(
 }
 
 /// Attach this worker's descriptor and arm acceptance before publishing the
-/// handle. RR receives connected sockets on the listener's private channel.
-#[cfg(unix)]
+/// handle. RR receives connected sockets on the listener's private channel, and
+/// on Windows through [`cluster_connection`].
+#[cfg(any(unix, windows))]
 pub(crate) unsafe fn cluster_listen(
     core: *mut TransportCore,
     link: OwnerLink,
@@ -563,6 +564,7 @@ pub(crate) unsafe fn cluster_listen(
     explicit_host: bool,
     backlog: u32,
     ipv6_only: bool,
+    nodelay: bool,
 ) -> NetResult<crate::cluster_sched::indexed::Registration> {
     let (c, name) = bind(core, link, "listen")?;
     idle_or(c, "listen")?;
@@ -570,7 +572,22 @@ pub(crate) unsafe fn cluster_listen(
     let (registration, descriptor, local) =
         crate::cluster_sched::indexed::Registration::open(addr, explicit_host, backlog, ipv6_only)
             .map_err(|e| errors::from_os(e.raw_os_error().unwrap_or(libc::EIO), "listen"))?;
+    #[cfg(unix)]
+    let _ = nodelay;
+    #[cfg(windows)]
+    let mut registration = registration;
     let result = with_driver(|driver| {
+        #[cfg(windows)]
+        let (detached, target) = {
+            let (socket, target) = match descriptor {
+                ListenerDescriptor::ListeningSocket(socket) => (socket, None),
+                ListenerDescriptor::AcceptedSocketChannel(socket, target) => (socket, Some(target)),
+            };
+            // An accepted socket inherits it, whichever process accepts.
+            let _ = socket2::SockRef::from(&socket).set_tcp_nodelay(nodelay);
+            (turnloop::Detached::from_socket(socket), target)
+        };
+        #[cfg(unix)]
         let (detached, rr) = match descriptor {
             ListenerDescriptor::ListeningSocket(fd) => {
                 (turnloop::Detached::from_listener_fd(fd), false)
@@ -583,10 +600,20 @@ pub(crate) unsafe fn cluster_listen(
         let handle = driver
             .attach(detached, name.token(OP_ACCEPT))
             .map_err(|e| map_error(e, "listen"))?;
+        #[cfg(unix)]
         let accept = if rr {
-            driver.recv_handle(handle, name.token(OP_ACCEPT))
+            driver.recv_handle(handle, name.token(OP_ACCEPT)).map(Some)
         } else {
-            driver.accept_start(handle, name.token(OP_ACCEPT))
+            driver.accept_start(handle, name.token(OP_ACCEPT)).map(Some)
+        };
+        #[cfg(windows)]
+        let rr = target.is_some();
+        #[cfg(windows)]
+        let accept = if let Some(target) = target {
+            registration.receive_for(target, link, handle);
+            Ok(None)
+        } else {
+            driver.accept_start(handle, name.token(OP_ACCEPT)).map(Some)
         };
         let op = match accept {
             Ok(op) => op,
@@ -597,9 +624,11 @@ pub(crate) unsafe fn cluster_listen(
         };
         let mut entry = Entry::new(handle, c.route, true);
         entry.local = Some(local);
-        entry.accept_op = Some(op);
+        entry.accept_op = op;
         entry.channel = rr;
-        census::note_submit(OP_ACCEPT);
+        if op.is_some() {
+            census::note_submit(OP_ACCEPT);
+        }
         install(driver, c, link, entry);
         Ok(())
     })
@@ -610,6 +639,24 @@ pub(crate) unsafe fn cluster_listen(
             registration.release();
             Err(error)
         }
+    }
+}
+
+/// The primary accepted `socket` for `listener`, the current handle of `link`.
+/// A connection for a listener that closed is closed.
+///
+/// # Safety
+/// `link`'s cell is alive.
+#[cfg(windows)]
+pub(crate) unsafe fn cluster_connection(link: OwnerLink, listener: Handle, socket: AdoptedSocket) {
+    let peer = socket2::SockRef::from(&socket).peer_addr();
+    let peer = peer.ok().and_then(|peer| peer.as_socket());
+    let conn = with_driver(|driver| {
+        let detached = turnloop::Detached::from_socket(socket).ok()?;
+        driver.attach(detached, LINK_NULL).ok()
+    });
+    if let Some(conn) = conn.flatten() {
+        accepted(link, Some(listener), conn, peer);
     }
 }
 
@@ -657,7 +704,7 @@ pub unsafe fn accept_start(core: *mut TransportCore, link: OwnerLink) -> NetResu
             .as_mut()
             .filter(|e| e.listener && !e.closing)
             .ok_or_else(|| not_found("accept"))?;
-        if entry.accept_op.is_some() {
+        if entry.accept_op.is_some() || cfg!(windows) && entry.channel {
             return Ok(());
         }
         #[cfg(unix)]

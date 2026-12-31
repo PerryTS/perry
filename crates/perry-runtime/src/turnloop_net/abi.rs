@@ -806,7 +806,7 @@ pub unsafe extern "C" fn js_perry_net_link_tcp_listen(
 }
 
 /// Join a primary-managed listen on this link.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn js_perry_net_link_cluster_listen(
     core: *mut c_void,
@@ -816,6 +816,7 @@ pub(crate) unsafe extern "C" fn js_perry_net_link_cluster_listen(
     port: u16,
     backlog: u32,
     options: i32,
+    nodelay: i32,
     token: *mut *mut c_void,
     bytes: *mut usize,
     err: *mut PerryNetError,
@@ -832,6 +833,7 @@ pub(crate) unsafe extern "C" fn js_perry_net_link_cluster_listen(
                 !host.is_empty(),
                 backlog,
                 bind_options(options).ipv6_only,
+                nodelay != 0,
             )
         },
         Err(()) => Err(super::errors::invalid_input("listen")),
@@ -850,7 +852,7 @@ pub(crate) unsafe extern "C" fn js_perry_net_link_cluster_listen(
 }
 
 /// Explicit listener close on the owning JS agent.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn js_perry_net_cluster_listener_release(token: *mut c_void) {
     // SAFETY: explicit close consumes the unique registration box.
@@ -861,11 +863,13 @@ pub(crate) unsafe extern "C" fn js_perry_net_cluster_listener_release(token: *mu
 
 /// Memory-only worker teardown. Child exit removes primary membership and
 /// the module heap is retired wholesale. No driver, IPC or GC operation.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn js_perry_net_cluster_listener_drop(token: *mut c_void) {
     // SAFETY: the payload still owns this box when its worker is torn down.
-    drop(unsafe { Box::from_raw(token.cast::<crate::cluster_sched::indexed::Registration>()) });
+    let registration =
+        unsafe { Box::from_raw(token.cast::<crate::cluster_sched::indexed::Registration>()) };
+    registration.forget();
 }
 
 /// Link form of [`js_perry_net_pipe_listen`].
