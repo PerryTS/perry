@@ -85,7 +85,7 @@ pub(super) fn apply(module: &Module<'_>) -> usize {
     changed
 }
 
-unsafe fn blocks_of(function: LLVMValueRef) -> Vec<LLVMBasicBlockRef> {
+pub(super) unsafe fn blocks_of(function: LLVMValueRef) -> Vec<LLVMBasicBlockRef> {
     let mut all = Vec::new();
     unsafe {
         let mut block = LLVMGetFirstBasicBlock(function);
@@ -97,7 +97,7 @@ unsafe fn blocks_of(function: LLVMValueRef) -> Vec<LLVMBasicBlockRef> {
     all
 }
 
-unsafe fn insts_of(block: LLVMBasicBlockRef) -> Vec<LLVMValueRef> {
+pub(super) unsafe fn insts_of(block: LLVMBasicBlockRef) -> Vec<LLVMValueRef> {
     let mut all = Vec::new();
     unsafe {
         let mut inst = LLVMGetFirstInstruction(block);
@@ -109,7 +109,7 @@ unsafe fn insts_of(block: LLVMBasicBlockRef) -> Vec<LLVMValueRef> {
     all
 }
 
-unsafe fn name_of(function: LLVMValueRef) -> String {
+pub(super) unsafe fn name_of(function: LLVMValueRef) -> String {
     unsafe {
         let mut len = 0;
         let name = LLVMGetValueName2(function, &mut len);
@@ -127,7 +127,7 @@ unsafe fn callee_name(call: LLVMValueRef) -> Option<String> {
 }
 
 /// Whether the collector may run before `inst` is done.
-unsafe fn may_collect(inst: LLVMValueRef) -> bool {
+pub(super) unsafe fn may_collect(inst: LLVMValueRef) -> bool {
     unsafe {
         if !matches!(
             LLVMGetInstructionOpcode(inst),
@@ -184,7 +184,7 @@ unsafe fn holds_a_word(ty: LLVMTypeRef) -> bool {
 
 /// How an instruction's result comes to name an object.
 #[derive(PartialEq)]
-enum Origin {
+pub(super) enum Origin {
     /// It cannot: a number, a stack address.
     Never,
     /// If an operand does.
@@ -222,7 +222,7 @@ const NUMERIC: [&str; 22] = [
 /// No heap address is below this, so a value that is needs no store.
 const LOWEST_ADDRESS: u64 = 1 << 16;
 
-unsafe fn constant(value: LLVMValueRef) -> Option<u64> {
+pub(super) unsafe fn constant(value: LLVMValueRef) -> Option<u64> {
     unsafe {
         let value = LLVMIsAConstantInt(value);
         (!value.is_null() && LLVMGetIntTypeWidth(LLVMTypeOf(value)) <= 64)
@@ -230,7 +230,7 @@ unsafe fn constant(value: LLVMValueRef) -> Option<u64> {
     }
 }
 
-unsafe fn origin(inst: LLVMValueRef) -> Origin {
+pub(super) unsafe fn origin(inst: LLVMValueRef) -> Origin {
     use LLVMOpcode::*;
     unsafe {
         match LLVMGetInstructionOpcode(inst) {

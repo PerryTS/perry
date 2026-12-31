@@ -33,6 +33,7 @@ mod loop_speed;
 mod nanbox_operands;
 mod never_runs;
 mod optimize_emit;
+mod owner_words;
 #[cfg(test)]
 mod parse_ir_text_tests;
 pub(crate) mod stack_checks;

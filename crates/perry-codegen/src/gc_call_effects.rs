@@ -736,10 +736,9 @@ pub(crate) fn transitive_leaf_functions(
     functions: &[&LlFunction],
 ) -> HashSet<String> {
     let mut leaves = leaf_closure(gc, functions, None);
-    // Where an allocation does not collect, `inprocess::stack_stores` reads the
-    // mark at every call, the calls of the runtime included.
-    if crate::codegen::helpers::scan_roots() && !crate::codegen::helpers::any_allocation_collects()
-    {
+    // `inprocess::owner_words` and `inprocess::stack_stores` read the mark at
+    // every call, the calls of the runtime included.
+    if crate::codegen::helpers::scan_roots() {
         leaves.extend(gc.leaf_symbols().map(str::to_owned));
     }
     leaves

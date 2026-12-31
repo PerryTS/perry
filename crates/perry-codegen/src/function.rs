@@ -1535,10 +1535,8 @@ impl LlFunction {
     pub(crate) fn text_finish(&self, gc_leaf_callees: &HashSet<String>) -> TextFinish {
         TextFinish {
             precise_roots: self.has_homes.then_some(self.home_count),
-            // `stack_stores` reads the mark in every function, homes or not.
-            annotate_leaf_calls: (self.has_homes
-                || !crate::codegen::helpers::any_allocation_collects())
-                && !gc_leaf_callees.is_empty(),
+            // `owner_words` and `stack_stores` read the mark in every function.
+            annotate_leaf_calls: !gc_leaf_callees.is_empty(),
             rewrite_eh_phis: self.personality.is_some(),
         }
     }
