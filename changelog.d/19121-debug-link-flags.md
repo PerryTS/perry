@@ -1,0 +1,1 @@
+Debug builds of native glibc Linux executables that link with lld pass `-O0` and `--build-id=none` and leave the symbol table out in the link instead of running `strip` afterwards. Debug executables grow by about 2%; default builds are unchanged.
