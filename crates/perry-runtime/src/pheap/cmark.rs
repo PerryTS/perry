@@ -1156,6 +1156,11 @@ fn cycle_room(old: usize, band: usize) -> usize {
     old.min(band / 3).max(1)
 }
 
+/// The room of a cycle that starts at the end of the window that is open.
+pub(super) fn next_room(h: &Heap) -> usize {
+    cycle_room(h.old_bytes, crate::gc::cmark_band())
+}
+
 /// What the reading grows by until a cycle started now is marked. Since the
 /// baseline `grown` bytes entered it by births (old cells, external bytes), while
 /// `out` bytes were handed out, so it is `room * grown / out`. Promoted bytes are
@@ -1163,7 +1168,7 @@ fn cycle_room(old: usize, band: usize) -> usize {
 /// cycle has just emptied the window.
 fn meanwhile(h: &Heap, grown: usize) -> usize {
     let out = handed_out(h).saturating_sub(h.cm.out_base).max(1);
-    (cycle_room(h.old_bytes, crate::gc::cmark_band()) as u128 * grown as u128 / out as u128)
+    (next_room(h) as u128 * grown as u128 / out as u128)
         as usize
 }
 

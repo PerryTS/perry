@@ -89,7 +89,7 @@ pub(super) fn young_scavenge_cap_probe() -> YoungScavengeCapProbe {
             (!inline.data.is_null()).then_some(inline.offset)
         }
     };
-    let cap = scavenge_nursery_cap_dueness_bytes();
+    let cap = dueness_limit(from_space_in_use);
     YoungScavengeCapProbe {
         due: from_space_in_use >= cap,
         reading: Some(super::trigger_watermark::YoungArmReading {
@@ -111,6 +111,25 @@ pub(super) fn young_scavenge_cap_probe() -> YoungScavengeCapProbe {
 pub(crate) fn young_generation_holds_a_nursery() -> bool {
     nursery_cap_active()
         && crate::arena::copying_from_space_in_use_bytes() >= gc_scavenge_nursery_cap_bytes()
+}
+
+/// R-WINDOW-FLOOR: a limit `in_use` can be compared with in place of the cap. No window
+/// of the page heap's rule is below its floor, so below the floor nothing is due whatever
+/// the window is, and the window is not worked out: a program of large and external
+/// births asks at each of them. The watermark gets the floor then, and the first
+/// question past it reads the window.
+fn dueness_limit(in_use: usize) -> usize {
+    #[cfg(test)]
+    if let Some(bytes) = GC_NURSERY_CAP_TEST_DUE_BYTES.with(TriggerInput::get) {
+        return bytes;
+    }
+    if crate::pheap::ALL_CELLS_PAGED
+        && let Some(floor) = crate::pheap::young_window_floor()
+        && in_use < floor
+    {
+        return floor;
+    }
+    scavenge_nursery_cap_dueness_bytes()
 }
 
 /// The cap value [`young_scavenge_cap_due`] compares against.

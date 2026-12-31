@@ -102,7 +102,12 @@ pub fn slots_started(run: usize) -> *mut u8 {
 pub fn alloc_large(total: usize, old: bool, finalize: bool) -> *mut u8 {
     let h = heap();
     let n = pages_for(total);
-    if h.sweeping() && h.mode == super::Mode::Idle && h.cm.sab & super::cmark::SAB_NOBIRTHSWEEP == 0
+    // Without the marker no page is unswept, no cycle is open or ends.
+    let marker = h.cm.on;
+    if marker
+        && h.sweeping()
+        && h.mode == super::Mode::Idle
+        && h.cm.sab & super::cmark::SAB_NOBIRTHSWEEP == 0
     {
         super::sweep::on_birth(h, n);
         super::sweep::owe(h, n * PAGE);
@@ -117,8 +122,9 @@ pub fn alloc_large(total: usize, old: bool, finalize: bool) -> *mut u8 {
     }
     if finalize {
         s |= L_FINALIZE;
-        // The row the sweep asks which pages owe a hook (`sweep::next`).
-        if n < PAGES {
+        // The row the sweep asks which pages owe a hook (`sweep::next`). A run born
+        // before the marker was on is not in it, and enters it when the sweep meets it.
+        if marker && n < PAGES {
             Region::of(run).set(FINALIZE, Region::page_index(run));
         }
     }
@@ -146,11 +152,11 @@ pub fn alloc_large(total: usize, old: bool, finalize: bool) -> *mut u8 {
         // A finalize cell without a header yet reads as not allocated.
         *((run + LARGE_HDR) as *mut u64) = 0;
     }
-    if old {
+    if marker && old {
         super::cmark::born_large(h, run);
     }
     // Old or young: a birth pays for the marker (R-PACE-ROOM).
-    if h.cm.phase == super::cmark::Phase::Marking && h.mode == super::Mode::Idle {
+    if marker && h.cm.phase == super::cmark::Phase::Marking && h.mode == super::Mode::Idle {
         super::cmark::slice(h, n * PAGE);
     }
     (run + LARGE_HDR) as *mut u8

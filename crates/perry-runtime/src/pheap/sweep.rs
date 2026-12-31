@@ -102,6 +102,7 @@ fn small(h: &mut Heap, r: Region, p: usize, hook: Option<Hook<'_>>) {
 }
 
 /// A large run: false when it is dead and owes a hook that cannot run here.
+#[inline(always)]
 fn large(h: &mut Heap, run: usize, hook: Option<Hook<'_>>) -> bool {
     let sp = run_state(run);
     let s = unsafe { *sp };
@@ -125,29 +126,6 @@ fn large(h: &mut Heap, run: usize, hook: Option<Hook<'_>>) -> bool {
     h.sweep_given += run_pages(run) * PAGE;
     h.free_run(run, run_pages(run));
     true
-}
-
-/// The next unswept page of `base`, from row word `from` on, this caller may sweep
-/// (`hooks`: one that owes hooks, else any other). None: there is no such page left.
-#[inline(always)]
-fn next(base: usize, from: usize, hooks: bool) -> Option<usize> {
-    let r = Region(base);
-    for w in from..PAGES / 64 {
-        let owed = unsafe { *r.word(FINALIZE, w) };
-        let row = r.word(UNSWEPT, w);
-        loop {
-            let left = unsafe { *row } & if hooks { owed } else { !owed };
-            if left == 0 {
-                break;
-            }
-            let p = w * 64 + left.trailing_zeros() as usize;
-            if p != 0 && matches!(r.kind(p), K_SMALL | K_LHEAD) {
-                return Some(p);
-            }
-            r.clear(UNSWEPT, p);
-        }
-    }
-    None
 }
 
 /// THE NAME TABLE IS JUDGED BEFORE THE FIRST PAGE IS SWEPT. The atom table
@@ -201,56 +179,65 @@ fn pages(h: &mut Heap, mut n: usize, until: usize, mut hook: Option<Hook<'_>>) {
     if n == 0 || !names(h, n) {
         return;
     }
-    // The region of the last step, known to be mapped, and the row word its page was in:
-    // the pages below it are done.
-    let (mut known, mut word) = (0, 0);
-    while n != 0 && h.sweep_given < until {
+    'regions: while n != 0 && h.sweep_given < until {
         let list = if hooks {
-            &mut h.sweep_hooks
+            &h.sweep_hooks
         } else {
-            &mut h.sweep_plain
+            &h.sweep_plain
         };
         let Some(&base) = list.last() else { return };
-        n -= 1;
         // The region can have gone with its last cell (a mapping of its own).
-        if known != base {
-            word = 0;
-        }
-        let mapped = known == base || h.regions.binary_search_by_key(&base, |s| s.base).is_ok();
-        let page = if mapped {
-            next(base, word, hooks)
-        } else {
-            None
-        };
-        known = 0;
-        let Some(p) = page else {
-            if hooks {
-                h.sweep_hooks.pop();
-                if mapped {
-                    h.release_region(base);
-                }
-            } else {
-                h.sweep_plain.pop();
-                if mapped {
-                    h.sweep_hooks.push(base);
-                }
-            }
-            continue;
-        };
+        let mapped = h.regions.binary_search_by_key(&base, |s| s.base).is_ok();
         let r = Region(base);
-        word = p / 64;
-        let hook = hook.as_mut().map(|f| &mut **f as Hook<'_>);
-        if r.kind(p) == K_SMALL {
-            small(h, r, p, hook);
-            known = base;
-        } else {
-            // A run of a whole region or more is a mapping of its own.
-            let shared = run_pages(r.page_addr(p)) < PAGES;
-            if !large(h, r.page_addr(p), hook) {
-                r.set(FINALIZE, p);
+        for w in 0..if mapped { PAGES / 64 } else { 0 } {
+            let row = r.word(UNSWEPT, w);
+            loop {
+                // Read again for each page: the sweep of one clears its bits.
+                let owed = unsafe { *r.word(FINALIZE, w) };
+                let left = unsafe { *row } & if hooks { owed } else { !owed };
+                if left == 0 {
+                    break;
+                }
+                let p = w * 64 + left.trailing_zeros() as usize;
+                let kind = r.kind(p);
+                if p == 0 || !matches!(kind, K_SMALL | K_LHEAD) {
+                    r.clear(UNSWEPT, p);
+                    continue;
+                }
+                if n == 0 || h.sweep_given >= until {
+                    return;
+                }
+                n -= 1;
+                let hook = hook.as_mut().map(|f| &mut **f as Hook<'_>);
+                if kind == K_SMALL {
+                    small(h, r, p, hook);
+                    continue;
+                }
+                let run = r.page_addr(p);
+                // A run of a whole region or more is a mapping of its own.
+                let shared = run_pages(run) < PAGES;
+                if !large(h, run, hook) {
+                    r.set(FINALIZE, p);
+                }
+                if !shared {
+                    continue 'regions;
+                }
             }
-            if shared {
-                known = base;
+        }
+        // No page of the region is left for this list.
+        if n == 0 || h.sweep_given >= until {
+            return;
+        }
+        n -= 1;
+        if hooks {
+            h.sweep_hooks.pop();
+            if mapped {
+                h.release_region(base);
+            }
+        } else {
+            h.sweep_plain.pop();
+            if mapped {
+                h.sweep_hooks.push(base);
             }
         }
     }
@@ -320,6 +307,12 @@ pub fn pay(hook: Hook<'_>) {
     h.sweep_owed = 0;
 }
 
+/// Do the births since the last step owe as much as a step is worth ([`pay`])?
+#[inline(always)]
+pub fn owes_step() -> bool {
+    heap().sweep_owed >= ROW
+}
+
 /// The bytes of the pages one word of a region's page rows stands for.
 const ROW: usize = 64 * PAGE;
 
@@ -337,6 +330,7 @@ pub fn finish(hook: Hook<'_>) {
     pages(h, usize::MAX, usize::MAX, None);
     pages(h, usize::MAX, usize::MAX, Some(hook));
 }
+#[inline]
 pub fn pending() -> bool {
     heap().sweeping()
 }

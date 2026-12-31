@@ -155,6 +155,9 @@ pub struct EdgeFacts {
     pub cm_young: bool,
     /// cmark: this collection ends a marking cycle ([`Page::reached`]).
     pub judge: bool,
+    /// Any of the four above. False: the edge step without the marker's tests
+    /// (`gc::mark::edge_step::<false>`) is the whole edge step.
+    pub marker: bool,
 }
 
 impl EdgeFacts {
@@ -169,16 +172,19 @@ impl EdgeFacts {
     }
     #[inline(always)]
     pub fn read() -> Self {
+        let h = heap();
+        let (cm_start, judge) = (h.cm.starting, h.judge);
+        let cm_check = super::cmark::wants_parent(h);
+        let cm_young = super::cmark::BUILT && h.cm.live && (h.mode == Mode::Young || judge);
         Self {
             probe: crate::arena::PagedProbe::read(),
-            heap: heap(),
+            heap: h,
             collection_off: super::collection_off(),
-            cm_start: heap().cm.starting,
-            judge: heap().judge,
-            cm_check: super::cmark::wants_parent(heap()),
-            cm_young: super::cmark::BUILT
-                && heap().cm.live
-                && (heap().mode == Mode::Young || heap().judge),
+            cm_start,
+            cm_check,
+            cm_young,
+            judge,
+            marker: cm_start || cm_check || cm_young || judge,
         }
     }
 
@@ -274,9 +280,9 @@ impl Start {
     }
 
     /// [`set_mark`] of the cell whose header is `header` (`mark_small`'s body
-    /// on the bits the lookup read).
+    /// on the bits the lookup read). `MARKER`: see [`EdgeFacts::marker`].
     #[inline(always)]
-    pub fn mark_in(self, facts: &EdgeFacts, header: *mut u8) -> Marked {
+    pub fn mark_in<const MARKER: bool>(self, facts: &EdgeFacts, header: *mut u8) -> Marked {
         match self {
             Start::Small {
                 pg,
@@ -293,21 +299,21 @@ impl Start {
                                 aged,
                             };
                         }
-                        *pg.reached(slot >> 6, facts.judge) |= 1u64 << (slot & 63);
-                        if facts.judge {
+                        *pg.reached(slot >> 6, MARKER && facts.judge) |= 1u64 << (slot & 63);
+                        if MARKER && facts.judge {
                             (*h).cm.live_bytes += pg.cell_words() * 8;
                             (*h).cm.end_cells += 1;
                         }
                         if aged || (*h).mode == Mode::Full {
                             *flags_of(header) |= GC_FLAG_TENURED;
-                            if (*h).cm.checking {
+                            if MARKER && (*h).cm.checking {
                                 super::cmark::reached(&mut *h, header as usize);
                             }
                         }
                         if aged && (*h).mode == Mode::Young {
                             (*h).old_bytes += pg.cell_words() * 8;
                             (*h).outcome.promoted_cells += 1;
-                            if !(*h).cm.keeps {
+                            if MARKER && !(*h).cm.keeps {
                                 super::cmark::born_small(&mut *h, pg, slot);
                             }
                         }
@@ -352,12 +358,13 @@ fn large_place(run: usize, header: usize) -> Place {
 /// the place stays in registers from the lookup to the mark.
 #[inline(always)]
 pub fn place_of(header: usize) -> Place {
-    place_of_in(&EdgeFacts::read(), header)
+    place_of_in::<true>(&EdgeFacts::read(), header)
 }
 
-/// [`place_of`] with the per-step facts already read.
+/// [`place_of`] with the per-step facts already read. `MARKER`: see
+/// [`EdgeFacts::marker`].
 #[inline(always)]
-pub fn place_of_in(facts: &EdgeFacts, header: usize) -> Place {
+pub fn place_of_in<const MARKER: bool>(facts: &EdgeFacts, header: usize) -> Place {
     let Some(base) = facts.probe.paged_base(header) else {
         return Place::Outside;
     };
@@ -385,9 +392,10 @@ pub fn place_of_in(facts: &EdgeFacts, header: usize) -> Place {
                 let row = (pg.0 + 8 + 8 * w) as *const u64;
                 (*row, *row.add(bw), *row.add(2 * bw))
             };
-            let reached = if facts.judge { pg.live_at_end(w) } else { mark };
+            let judge = MARKER && facts.judge;
+            let reached = if judge { pg.live_at_end(w) } else { mark };
             // At the end of a cycle a survivor stays the survivor it is.
-            let age_now = if facts.judge { mark & age } else { age };
+            let age_now = if judge { mark & age } else { age };
             if (mark | age | born) & b == 0 {
                 // Without a bit only a cell of the open run is allocated.
                 let st = state(pg.state_id());

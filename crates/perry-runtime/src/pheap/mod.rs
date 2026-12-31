@@ -217,6 +217,7 @@ struct Heap {
     window_at_full: usize,
     /// Bytes of the resident free pages when the open window began ([`due_window_bound`]).
     free_at_window: usize,
+    x: u8,
     /// `PHEAP_SABOTAGE` words of R-ONE-TRACE: `stay` (every young byte is expected to stay),
     /// `fullread` (a full collection records no reading), `heldbound` (the young window is not
     /// bounded by the data held), `committed` (the committed-bytes trigger stays on).
@@ -397,6 +398,22 @@ pub fn trace3_window_bytes(reads: [usize; 2], held_bytes: usize) -> usize {
     pages.saturating_mul(PAGE).max(region::REGION)
 }
 
+/// What [`young_window_bytes`] is at least, where that is known without working it out:
+/// under the default rule, outside the stress modes that shorten its windows.
+#[inline]
+pub fn young_window_floor() -> Option<usize> {
+    let h = heap();
+    #[cfg(feature = "pheap-audit")]
+    if audit::every_alloc() {
+        return None;
+    }
+    (h.env_read
+        && h.young_rule == YoungRule::Trace3
+        && !h.stress_every_alloc
+        && !h.stress_every_slow)
+        .then_some(region::REGION)
+}
+
 /// The young window in bytes handed out (`Heap::young_bytes`), by the rule in force.
 /// `None`: main's ladder decides (`PHEAP_YOUNG=inherited`).
 pub fn young_window_bytes() -> Option<usize> {
@@ -426,9 +443,11 @@ pub fn young_window_bytes() -> Option<usize> {
                 return Some(window);
             }
             let ceiling = crate::gc::gc_trigger_absolute_ceiling_bytes();
-            let bound = held_bound_bytes(held, ceiling);
-            let bound = due_window_bound(h).map_or(bound, |free| free.min(bound));
-            Some(window.min(bound).max(region::REGION))
+            let mut window = window.min(held_bound_bytes(held, ceiling));
+            if h.cm.on {
+                window = due_window(h, window);
+            }
+            Some(window.max(region::REGION))
         }
         YoungRule::Inherited => None,
         YoungRule::Regions(n) => Some(n * region::REGION),
@@ -443,24 +462,28 @@ pub fn held_bound_bytes(held: usize, ceiling: usize) -> usize {
     held.max(ceiling.saturating_sub(held))
 }
 
-/// R-DUE-WINDOW: the free memory the heap held when this window began, where the survivors
-/// of the last collection alone make the next one a full. A window is sized by the young
-/// collection at its end; that full comes whatever the window holds, and until it runs
-/// what died old is held beside it. So such a window takes no new memory.
-/// With the marker only: without it the rule was measured to save no memory in any
-/// program, and the server paid 0.6 % for it.
-fn due_window_bound(h: &Heap) -> Option<usize> {
+/// R-DUE-WINDOW: `window`, where the survivors of the last collection alone make the next one
+/// a full. Without the marker that full frees what died old at the end of the window. With it
+/// a cycle starts there, and the dead are held until it ends: for as many births more as the
+/// cycle has room for. So the window ends that much earlier, and the dead come back after the
+/// same births.
+fn due_window(h: &Heap, window: usize) -> usize {
     let survivors = h.outcome.new_live_bytes;
     // In an open cycle the full is under way, and ends by its own pace.
-    if !h.cm.on
-        || survivors == 0
+    if survivors == 0
         || h.cm.phase != cmark::Phase::Idle
         || cmark::sabotaged2(cmark::S2_DUEHELD)
     {
-        return None;
+        return window;
     }
     let again = survivors as f64 * smaller_reading(h.stay_again).unwrap_or(1.0);
-    crate::gc::survivors_alone_make_full_due(again as usize).then_some(h.free_at_window)
+    if !crate::gc::survivors_alone_make_full_due(again as usize) {
+        return window;
+    }
+    if h.x == 1 {
+        return window.min(h.free_at_window);
+    }
+    window.saturating_sub(cmark::next_room(h))
 }
 
 /// Does this heap's own rule size the young window and leave no part to the
@@ -636,6 +659,7 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     stay_again: [None; 2],
     window_at_full: 0,
     free_at_window: 0,
+    x: 0,
     sabotage_stay: false,
     sabotage_fullread: false,
     sabotage_heldbound: false,
@@ -721,6 +745,7 @@ impl Heap {
         if !self.env_read {
             self.env_read = true;
             self.cm.read_env();
+            self.x = std::env::var("PHEAP_X").map_or(0, |v| v.parse().unwrap_or(0));
             self.verify |= crate::gc::env_flag_enabled("PHEAP_VERIFY");
             let sabotage = scan::sabotage_words();
             self.sabotage_births |= sabotage.contains(&"births");

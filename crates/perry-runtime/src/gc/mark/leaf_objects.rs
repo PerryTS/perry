@@ -34,12 +34,12 @@ use crate::object::shapes;
 /// * the note of an old carrier: made here when the cell is old after this
 ///   collection. It also keeps the keys array for later young collections.
 #[inline(always)]
-pub(super) unsafe fn owes_no_scan(
+pub(super) unsafe fn owes_no_scan<const MARKER: bool>(
     facts: &crate::pheap::EdgeFacts,
     header: *mut GcHeader,
     stays_young: bool,
 ) -> bool {
-    if facts.judge
+    if MARKER && facts.judge
         || !crate::gc_type_is_object!((*header).obj_type)
         || (*header)._reserved & OBJ_FLAG_ARGUMENTS != 0
     {
@@ -68,7 +68,7 @@ pub(super) unsafe fn owes_no_scan(
         }
         lanes &= lanes - 1;
     }
-    if facts.marker_open() && !record.carried_in_full_trace() {
+    if MARKER && facts.marker_open() && !record.carried_in_full_trace() {
         facts.give_row(header as usize);
     }
     shape_discharged(facts, record, stays_young)

@@ -3,6 +3,7 @@
 //! thread-locals its fast path reads.
 
 use super::*;
+use crate::pheap::cmark::Phase;
 
 pub(in crate::gc) fn gc_old_reclaim_debt_bytes(old_in_use: usize, baseline: usize) -> u64 {
     // #10928: one trigger, shared with `old_reclaim_pressure_due`: a debt computed
@@ -150,11 +151,12 @@ pub(super) fn gc_budgeted_due_trigger_probe() -> (Option<BudgetedGcTrigger>, boo
     let old_reclaimable = old_gen_reclaimable_pressure_bytes();
     let old_in_use = old_reclaimable.saturating_add(external_side_old_reclaim_pressure_bytes());
     let old_baseline = GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.get());
-    let old_reclaim_why = if crate::pheap::cmark::is_the_old_reclaim() {
+    let cycle = crate::pheap::cmark::phase();
+    let old_reclaim_why = if cycle != Phase::Idle && cycle != Phase::Done {
         // The open marking cycle is the old reclaim (R-PACE-OLD for the full
         // marker): the young rungs are the whole ladder.
         None
-    } else if crate::pheap::cmark::phase() == crate::pheap::cmark::Phase::Done {
+    } else if cycle == Phase::Done {
         // Its marking has terminated: the end is due, beside the young request.
         Some("cycle_end")
     } else if old_pending {
@@ -163,7 +165,8 @@ pub(super) fn gc_budgeted_due_trigger_probe() -> (Option<BudgetedGcTrigger>, boo
         Some("pacing")
     } else if old_reclaim_pressure_due(old_in_use, old_baseline) {
         Some("growth_band")
-    } else if !crate::pheap::sweep::pending()
+    } else if crate::pheap::cmark::on()
+        && !crate::pheap::sweep::pending()
         && super::old_reclaim::cycle_start_due(old_in_use, old_baseline)
     {
         Some("cycle_start")
