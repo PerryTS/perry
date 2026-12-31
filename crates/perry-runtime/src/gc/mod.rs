@@ -1390,10 +1390,7 @@ pub unsafe extern "C" fn js_gc_init_with_layouts(
     // SetConsoleMode is ignored — this never fails startup. Idempotent, so
     // a second js_gc_init on another thread is harmless.
     #[cfg(windows)]
-    {
-        crate::win_console::enable_vt_output();
-        crate::eh::refuse_closed_descriptors();
-    }
+    crate::win_console::enable_vt_output();
     // #6882/#7450: macOS decodes mimalloc's default VM tag (100) as
     // `IOAccelerator`, so the whole JS heap renders as GPU-driver memory in
     // vmmap/Instruments/`footprint`. The retag to tag 240 that fixes this
