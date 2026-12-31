@@ -490,6 +490,14 @@
       "reason": "The declaration only orders the tiers: it tries the indexed region before the packed-Array tiers. It licenses no load; the region's admission guards test the live receiver's header (owner or fixed-length view of the kind over a plain owner) and every miss runs the original loop."
     },
     {
+      "path": "crates/perry-codegen/src/stmt/int_lane_loop.rs",
+      "function": "match_loop",
+      "access": "local_type_hint",
+      "count": 1,
+      "classification": "runtime-validated",
+      "reason": "The declaration only decides whether a loop that reads nothing but a receiver's length gets a second copy. It licenses no load: the entry test in front of the copy checks that the live value is a heap string with a validated payload, and a miss runs the ordinary loop."
+    },
+    {
       "path": "crates/perry-codegen/src/stmt/loops/packed_numeric/bindings.rs",
       "function": "local_array_binding_element_type_is_erased",
       "access": "local_type_hint",
