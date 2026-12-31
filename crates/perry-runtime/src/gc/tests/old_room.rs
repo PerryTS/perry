@@ -123,12 +123,17 @@ fn an_external_release_moves_nothing() {
     assert_eq!(trigger_watermark_fast_path_hits(), hits + 1);
 }
 
-/// A cycle that ended over `BYTES` of garbage: its sweep is pending.
-fn unswept() {
+const CELLS: u32 = 64;
+/// A cycle that ended: its sweep is pending. Its `CELLS` large cells are garbage, or, if
+/// `held`, named by the slots of the open shadow frame.
+fn unswept(held: bool) {
     cmark::configure(true, 0, 0);
     cmark::end_by_row_in_tests();
-    for _ in 0..64 {
-        large_old();
+    for slot in 0..CELLS {
+        let cell = unsafe { alloc_old_test_object(1 << 13).0 };
+        if held {
+            js_shadow_slot_set(slot, ptr_bits(cell as usize));
+        }
     }
     let reclaim = || {
         drop(gc_collect_old_reclaim(GcTriggerSnapshot::capture(
@@ -143,13 +148,17 @@ fn unswept() {
 
 /// While the last cycle is unswept no cycle may start, and the published answer says so.
 /// At the end of the sweep the question is open again.
+///
+/// The cells are held: a sweep that empties a region gives it back, and that retires the
+/// whole answer by itself (`pheap::region::unmap`), whatever the end of the sweep does.
 #[test]
 fn the_end_of_the_sweep_opens_the_question_of_a_start() {
     let asks = |silent: u8| {
         let _fixture = fixture();
         test_rule_on();
         gc_note_external_side_alloc(64 << 20);
-        unswept();
+        let frame = js_shadow_frame_push(CELLS);
+        unswept(true);
         let _silence = Silence::of(silent);
         // All but a little of the band is used, and by births: a cycle is due.
         let old = policy::cmark_old_bytes();
@@ -158,7 +167,13 @@ fn the_end_of_the_sweep_opens_the_question_of_a_start() {
         set_baseline(old + (1 << 20) - band);
         gc_check_trigger();
         assert!(nothing_due(), "fixture: published while unswept");
+        let mapped = crate::pheap::committed_bytes();
         super::super::pheap_cycle::finish_pending_sweep();
+        assert_eq!(
+            crate::pheap::committed_bytes(),
+            mapped,
+            "fixture: a region went, which asks by itself"
+        );
         gc_note_external_side_alloc(8);
         let quiet = nothing_due();
         assert_eq!(
@@ -166,6 +181,7 @@ fn the_end_of_the_sweep_opens_the_question_of_a_start() {
             Some(BudgetedGcTrigger::OldReclaim),
             "fixture: a cycle is due"
         );
+        js_shadow_frame_pop(frame);
         !quiet
     };
     assert!(
@@ -184,7 +200,7 @@ fn a_sweep_debt_worth_a_step_is_paid_by_the_birth_that_owes_it() {
     let asks = |silent: u8| {
         let _fixture = fixture();
         test_rule_on();
-        unswept();
+        unswept(false);
         let _silence = Silence::of(silent);
         set_baseline(policy::cmark_old_bytes());
         gc_check_trigger();
@@ -211,9 +227,13 @@ fn the_malloc_bound_moves_with_its_threshold() {
     let right = |silent: u8| {
         let _fixture = fixture();
         test_rule_on();
+        // A thread without a malloc object has the count 0, and a threshold of 0 is the
+        // retired answer itself: it would ask without the event.
+        let _ = gc_malloc(32, GC_TYPE_STRING);
         let _silence = Silence::of(silent);
         gc_check_trigger();
         assert!(nothing_due(), "fixture: published");
+        assert_ne!(malloc_object_count(), 0, "fixture");
         let hits = trigger_watermark_fast_path_hits();
         gc_bump_malloc_trigger_with_snapshot(malloc_object_count(), 0);
         gc_check_trigger();
