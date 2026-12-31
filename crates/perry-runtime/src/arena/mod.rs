@@ -60,7 +60,7 @@ mod promote;
 /// #7154 tooling: from-space quarantine + poison + `mprotect` so a stale
 /// pointer faults at the instruction that used it. Default-off.
 mod quarantine;
-#[cfg(test)]
+#[cfg(all(test, perry_gc_instruments))]
 pub(crate) use old_sweep_quarantine::{OldSweepProtectionGuard, old_sweep_quarantine_stats};
 pub(crate) use old_sweep_quarantine::{
     RetiredKind, note_sweep_started, old_sweep_quarantine_enabled, retire_swept_object,
