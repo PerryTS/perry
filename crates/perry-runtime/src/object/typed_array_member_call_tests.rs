@@ -11,10 +11,14 @@ fn boxed<T>(ptr: *mut T) -> f64 {
     f64::from_bits(JSValue::pointer(ptr as *mut u8).bits())
 }
 
+unsafe fn receiver(recv: f64) -> Option<*mut crate::typedarray::TypedArrayHeader> {
+    declared_method_receiver(recv, &subarray_method()).map(|cell| cell.ptr())
+}
+
 #[test]
 fn a_plain_typed_array_reads_the_builtin_from_structure() {
     let ta = js_typed_array_new(KIND_INT16 as i32, 4.0);
-    let got = unsafe { declared_method_receiver(boxed(ta), &subarray_method()) };
+    let got = unsafe { receiver(boxed(ta)) };
     assert_eq!(got, Some(ta));
 }
 
@@ -32,7 +36,7 @@ fn internal_bag_keys_keep_the_structural_answer() {
         )
     };
     assert!(!unsafe { crate::buffer::store::bag(ta as usize) }.is_null());
-    let got = unsafe { declared_method_receiver(boxed(ta), &subarray_method()) };
+    let got = unsafe { receiver(boxed(ta)) };
     assert_eq!(got, Some(ta));
 }
 
@@ -40,10 +44,7 @@ fn internal_bag_keys_keep_the_structural_answer() {
 fn an_own_key_or_a_recorded_prototype_is_no_structural_answer() {
     let own = js_typed_array_new(KIND_INT16 as i32, 4.0);
     unsafe { crate::buffer::store::bag_set(own as usize, "subarray", 1.0, false) };
-    assert_eq!(
-        unsafe { declared_method_receiver(boxed(own), &subarray_method()) },
-        None
-    );
+    assert_eq!(unsafe { receiver(boxed(own)) }, None);
 
     let relinked = js_typed_array_new(KIND_INT32 as i32, 4.0);
     let proto = boxed(crate::object::js_object_alloc(0, 0));
@@ -55,10 +56,14 @@ fn an_own_key_or_a_recorded_prototype_is_no_structural_answer() {
             true,
         )
     };
-    assert_eq!(
-        unsafe { declared_method_receiver(boxed(relinked), &subarray_method()) },
-        None
-    );
+    assert_eq!(unsafe { receiver(boxed(relinked)) }, None);
+}
+
+/// A Node `Buffer` inherits a `subarray` of its own.
+#[test]
+fn a_node_buffer_is_no_structural_answer() {
+    let buffer = crate::buffer::js_buffer_alloc(8, 0);
+    assert_eq!(unsafe { receiver(boxed(buffer)) }, None);
 }
 
 #[test]
@@ -71,10 +76,7 @@ fn other_receivers_are_no_structural_answer() {
         3.0,
         f64::from_bits(crate::value::TAG_UNDEFINED),
     ] {
-        assert_eq!(
-            unsafe { declared_method_receiver(recv, &subarray_method()) },
-            None
-        );
+        assert_eq!(unsafe { receiver(recv) }, None);
     }
 }
 
@@ -135,7 +137,7 @@ fn born_prototypes_are_read_at_their_declared_positions() {
                 scope.root_nanbox_f64(crate::object::js_object_get_prototype_of(int32_proto));
             assert_ne!(super::kind_prototype(KIND_INT16), None, "born");
             assert_ne!(super::typed_array_prototype(), None, "born");
-            let got = |recv: f64| declared_method_receiver(recv, &subarray_method()).is_some();
+            let got = |recv: f64| receiver(recv).is_some();
             assert!(
                 got(a.get_nanbox_f64()) && got(b.get_nanbox_f64()),
                 "untouched born chain"

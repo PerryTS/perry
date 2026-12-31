@@ -348,8 +348,16 @@ pub extern "C" fn js_typed_array_subarray(
     end: f64,
 ) -> *mut TypedArrayHeader {
     let ta = clean_ta_ptr(ta);
-    if ta.is_null() || lookup_typed_array_kind(ta as usize).is_none() {
+    let Some(cell) = TypedArrayCell::admit(ta as usize) else {
         return typed_array_alloc(KIND_FLOAT64, 0);
+    };
+    let given = |has: i32, value: f64| (has != 0).then_some(value);
+    if let Some(view) = crate::typedarray_view::default_subarray(
+        &cell,
+        given(has_begin, begin),
+        given(has_end, end),
+    ) {
+        return view;
     }
     // `begin`'s conversion can collect: `end` is read from its root, and the
     // receiver (which does not move) stays alive.

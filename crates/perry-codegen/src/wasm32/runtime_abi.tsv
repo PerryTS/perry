@@ -4296,6 +4296,7 @@ js_template_string_coerce	ptr	f64
 js_template_string_coerce_box	f64	f64
 js_text_decoder_decode	i64	i64
 js_text_decoder_decode_llvm	i64	f64,f64
+js_text_decoder_decode_subarray	i64	f64,f64,f64,f64,i32s
 js_text_decoder_encoding	ptr	f64
 js_text_decoder_fatal	f64	f64
 js_text_decoder_ignore_bom	f64	f64
