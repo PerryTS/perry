@@ -67,6 +67,13 @@ impl StickyRememberedSet {
         }
     }
 
+    /// Forget the owners that are young now.
+    pub(super) fn drop_young_owners(&mut self) {
+        self.external_pages.retain(|&(header, _)| {
+            !crate::arena::pointer_in_nursery(header + super::GC_HEADER_SIZE)
+        });
+    }
+
     /// [`Self::restore`], reporting how many entries were NOT already in the
     /// remembered set — the owner entries this restore genuinely added (#9754).
     pub(super) fn restore_counted(&self) -> usize {

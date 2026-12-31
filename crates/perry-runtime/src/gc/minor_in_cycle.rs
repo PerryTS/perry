@@ -9,6 +9,10 @@
 //! * (b) the SATB log is drained first: no logged young word outlives the copy;
 //! * the full's gray seeds (`MARK_SEEDS`, pushed by the SATB drain and the
 //!   barrier between steps) are held across the minor and handed back;
+//! * the full's weak tables (its queue, and the young ones it already took)
+//!   are held across the minor too: the old ones come back, and each table the
+//!   minor judged comes back at its new address in place of the young ones. The
+//!   full's list of weak holders follows the holders the minor moved;
 //! * the young space is lifted for the minor (TAMS and bits dropped) so the
 //!   minor judges young objects by its own marks, and put back out of the full
 //!   when it ends;
@@ -30,6 +34,47 @@ thread_local! {
     static OPEN_FULL_MINOR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+crate::perry_thread_local! {
+    static JUDGED: std::cell::RefCell<Judged> = const { std::cell::RefCell::new(Judged::NONE) };
+}
+
+type WeakTable = *mut crate::weakref::storage::WeakStorage;
+
+/// What the minor inside the open full did to its weak lists.
+struct Judged {
+    /// Every table the minor judged, where it is now. `None`: it declined and
+    /// moved nothing. A minor that promotes untraced judges none, and never
+    /// runs while the full takes tables (the instrument veto of a marking
+    /// thread).
+    tables: Option<Vec<WeakTable>>,
+    /// Weak holders that moved, or died (`None`).
+    holders: Vec<(usize, Option<usize>)>,
+}
+
+impl Judged {
+    const NONE: Self = Self {
+        tables: None,
+        holders: Vec::new(),
+    };
+}
+
+pub(super) fn note_judged_tables(tables: &[WeakTable]) {
+    if active() {
+        JUDGED.with(|j| j.borrow_mut().tables = Some(tables.to_vec()));
+    }
+}
+
+pub(crate) fn note_weak_holder_moved(from: usize, to: Option<usize>) {
+    if active() {
+        JUDGED.with(|j| j.borrow_mut().holders.push((from, to)));
+    }
+}
+
+/// The open full still marks or judges weak tables.
+fn full_takes_weak_tables() -> bool {
+    !hot_incremental_mark_valid_ptrs().get().is_null()
+}
+
 #[cfg(test)]
 thread_local! {
     /// Sabotage: a block that turned old in the minor gets no TAMS.
@@ -40,6 +85,9 @@ thread_local! {
         const { std::cell::Cell::new(false) };
     /// Sabotage: the minor drops the full's gray seeds.
     pub(in crate::gc) static SEEDS_HOLD_SABOTAGED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+    /// Sabotage: the minor takes the full's weak tables and holders.
+    pub(in crate::gc) static WEAK_HOLD_SABOTAGED: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
     /// Sabotage: promoted copies lose their birth colour at `clear_marks`.
     pub(in crate::gc) static RECOLOUR_SABOTAGED: std::cell::Cell<bool> =
@@ -59,6 +107,55 @@ pub(super) fn active() -> bool {
 pub(super) struct OpenFullMinor {
     young_bases: Vec<usize>,
     held_seeds: Vec<*mut GcHeader>,
+    held_tables: HeldTables,
+}
+
+/// The weak tables of the open full, by where they were when the minor began.
+#[derive(Default)]
+struct HeldTables {
+    young: Vec<WeakTable>,
+    old: Vec<WeakTable>,
+}
+
+impl HeldTables {
+    fn take() -> Self {
+        #[cfg(test)]
+        if WEAK_HOLD_SABOTAGED.with(std::cell::Cell::get) {
+            return Self::default();
+        }
+        let (mut young, old): (Vec<_>, Vec<_>) = ephemeron::take_seeds()
+            .into_iter()
+            .partition(|&table| crate::arena::pointer_in_nursery(table as usize));
+        young.extend(
+            policy::with_open_full(GcCycleState::take_young_weak_tables).unwrap_or_default(),
+        );
+        Self { young, old }
+    }
+
+    /// Hand the tables back. A minor that committed judged every young table
+    /// that lives; the full finds an old one without a mark by itself.
+    fn return_held_tables(&mut self) {
+        let judged = JUDGED.with(|j| std::mem::replace(&mut *j.borrow_mut(), Judged::NONE));
+        #[cfg(test)]
+        if WEAK_HOLD_SABOTAGED.with(std::cell::Cell::get) {
+            return;
+        }
+        ephemeron::clear_seeds();
+        if !judged.holders.is_empty() {
+            policy::with_open_full(|full| full.weak_holders_moved(&judged.holders));
+        }
+        if !full_takes_weak_tables() {
+            return;
+        }
+        ephemeron::queue_seeds(self.old.drain(..));
+        match judged.tables {
+            Some(tables) => ephemeron::queue_seeds(tables.into_iter().filter(|&table| {
+                // SAFETY: the minor judged this table, so it lives at this address.
+                unsafe { crate::gc::mark_state::is_marked(header_from_user_ptr(table.cast())) }
+            })),
+            None => ephemeron::queue_seeds(self.young.drain(..)),
+        }
+    }
 }
 
 /// Enter a minor inside the open budgeted full, or `None` when there is none
@@ -104,6 +201,7 @@ fn enter_open_full() -> OpenFullMinor {
     // (young reads live to the full) before any young object moves.
     barrier::satb::satb_drain();
     let held_seeds = take_mark_seeds();
+    let held_tables = HeldTables::take();
     #[cfg(test)]
     let young_bases = if YOUNG_LIFT_SABOTAGED.with(std::cell::Cell::get) {
         Vec::new()
@@ -118,6 +216,7 @@ fn enter_open_full() -> OpenFullMinor {
     OpenFullMinor {
         young_bases,
         held_seeds,
+        held_tables,
     }
 }
 
@@ -134,6 +233,7 @@ impl Drop for OpenFullMinor {
         if !sabotaged {
             crate::arena::young_turned_old_live(&self.young_bases);
         }
+        self.held_tables.return_held_tables();
         // Words logged while the minor ran (weak tombstones of young targets)
         // name young objects: drained now, while young reads live.
         barrier::satb::satb_drain();

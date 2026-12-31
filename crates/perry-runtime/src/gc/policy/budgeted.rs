@@ -287,6 +287,17 @@ pub(in crate::gc) fn gc_budgeted_full_holds_young_out() -> bool {
         })
 }
 
+/// The state of the open budgeted full, between two of its steps.
+pub(in crate::gc) fn with_open_full<R>(f: impl FnOnce(&mut GcCycleState) -> R) -> Option<R> {
+    GC_BUDGETED_CYCLE.with(|slot| {
+        let slot = slot.try_borrow_mut();
+        debug_assert!(slot.is_ok(), "a step of the full is running");
+        let mut slot = slot.ok()?;
+        let cycle = slot.as_mut()?;
+        matches!(cycle.collection_kind, GcCollectionKind::Full).then(|| f(&mut cycle.state))
+    })
+}
+
 /// R-ASSIST-QUANTUM (TRIGFULL1 assist step): while an old full with a pacer is
 /// open, the inline bump limit is also capped at `offset + q`, so allocation
 /// trips one assist slice every `q` bytes. `q` is the growth of `R*` whose
