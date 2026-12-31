@@ -142,6 +142,19 @@ const narrow = () => {
 };
 console.log(attempt(() => second.subarray(narrow(), 5)), attempt(() => second.subarray(1, 5)));
 
+// Many strings and views: a collection runs between them. Before
+// the writes to Buffer.prototype, which end the direct calls.
+let total = 0;
+const kept: any[] = [];
+const wide = Buffer.from("0123456789é中文 abcdefghij".repeat(40));
+for (let i = 0; i < 60000; i++) {
+  const at = i % 900;
+  total += wide.toString("utf8", at, at + 1 + (i % 40)).length + wide.subarray(at, at + 9).length;
+  total += Buffer.from("temporary " + i).toString("latin1", 3, 14).length;
+  if (i % 3000 === 0) kept.push(wide.slice(at, at + 5), wide.toString("ascii", at, at + 6), wide.readBigInt64LE(at));
+}
+console.log(total, kept.map(String).join());
+
 const P: any = Buffer.prototype;
 const saved = { toString: P.toString, slice: P.slice, subarray: P.subarray, utf8Slice: P.utf8Slice };
 reader.buffer = Buffer.from("a replaced prototype member");
@@ -156,15 +169,3 @@ P.subarray = (...a: any[]) => "patched subarray " + a.join();
 console.log(reader.text(3), reader.view(3));
 P.subarray = saved.subarray;
 console.log(reader.text(3), reader.bytes(3), reader.view(3));
-
-// Many strings and views: a collection runs between them.
-let total = 0;
-const kept: any[] = [];
-const wide = Buffer.from("0123456789é中文 abcdefghij".repeat(40));
-for (let i = 0; i < 60000; i++) {
-  const at = i % 900;
-  total += wide.toString("utf8", at, at + 1 + (i % 40)).length + wide.subarray(at, at + 9).length;
-  total += Buffer.from("temporary " + i).toString("latin1", 3, 14).length;
-  if (i % 3000 === 0) kept.push(wide.slice(at, at + 5), wide.toString("ascii", at, at + 6), wide.readBigInt64LE(at));
-}
-console.log(total, kept.map(String).join());
