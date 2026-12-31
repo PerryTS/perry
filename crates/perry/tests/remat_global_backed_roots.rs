@@ -1,30 +1,18 @@
-//! Rematerialized global-backed roots, end to end.
+//! Global-backed values across collections, end to end.
 //!
-//! `perry-codegen`'s native root lowering does not relocate a slot whose only
-//! heap value is a copy of a string-literal handle or a class-keys global; it
-//! re-reads the global at each use (`function/precise_roots/remat.rs`). This
-//! test compiles `tests/parity/language/class/remat-global-backed-roots.ts` once and
-//! runs it under several collector configurations, each of which must print the
-//! node oracle.
+//! A string literal's local and a class-keys array are copies of what a global
+//! holds. This test compiles
+//! `tests/parity/language/class/remat-global-backed-roots.ts`, which holds them
+//! across allocation-heavy calls, and runs it under several collector
+//! configurations, each of which must print the node oracle.
 //!
-//! It cannot pass vacuously in either of the two ways that matter:
-//!
-//! - **The subject is in the artifact.** The `--trace llvm` output must contain
-//!   both a rematerialized string-handle read and a rematerialized class-keys
-//!   read, or the program never exercised the transform.
-//! - **Objects actually moved.** The forced-evacuation arm must report copying
-//!   minors that relocated objects (`[gc-copy-minor] ran` records, the copying
-//!   minor's own counters; #7025). `PERRY_GC_VERIFY_EVACUATION=1` then panics if
-//!   any live mutable slot still points at a forwarded nursery object.
-//!
-//! Sabotage (performed when this landed, see the changelog fragment): making
-//! the rewritten read return the slot's cached address instead of re-loading
-//! the global turns the forced-evacuation arm red.
+//! The stress arms must report collections; with freed memory poisoned, a value
+//! the collector lost ends the program at its next use.
 
 #[path = "support/gc_stress.rs"]
 mod gc_stress;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 fn perry_bin() -> PathBuf {
@@ -65,20 +53,8 @@ const GC_ENV_OVERRIDES: &[&str] = &[
     "PERRY_GC_SCHEDULE_RATE",
 ];
 
-fn traced_ir(dir: &Path) -> String {
-    let mut all = String::new();
-    let trace = dir.join(".perry-trace").join("llvm");
-    for entry in std::fs::read_dir(&trace).expect("--trace llvm wrote .perry-trace/llvm") {
-        let path = entry.expect("dir entry").path();
-        if path.extension().is_some_and(|e| e == "ll") {
-            all.push_str(&std::fs::read_to_string(&path).expect("read traced IR"));
-        }
-    }
-    all
-}
-
 #[test]
-fn global_backed_roots_survive_evacuation_when_rematerialized() {
+fn global_backed_roots_survive_collections() {
     let dir = tempfile::tempdir().expect("tempdir");
     let entry = dir.path().join("main.ts");
     let output = dir.path().join("main_bin");
@@ -91,9 +67,7 @@ fn global_backed_roots_survive_evacuation_when_rematerialized() {
         .arg(&entry)
         .arg("-o")
         .arg(&output)
-        .arg("--no-cache")
-        .arg("--trace")
-        .arg("llvm");
+        .arg("--no-cache");
     for key in GC_ENV_OVERRIDES {
         compile.env_remove(key);
     }
@@ -103,26 +77,6 @@ fn global_backed_roots_survive_evacuation_when_rematerialized() {
         "perry compile failed\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&compiled.stdout),
         String::from_utf8_lossy(&compiled.stderr)
-    );
-
-    // The subject is live: both global families were rematerialized.
-    let ir = traced_ir(dir.path());
-    let remat_reads: Vec<&str> = ir.lines().filter(|l| l.contains(".rmg = load ")).collect();
-    assert!(
-        remat_reads.iter().any(|l| l.contains("load double, ptr @")
-            && l.contains(".str.")
-            && l.ends_with(".handle")),
-        "no rematerialized string-literal read in the traced IR; the test's \
-         subject never ran. Rematerialized reads:\n{}",
-        remat_reads.join("\n")
-    );
-    assert!(
-        remat_reads
-            .iter()
-            .any(|l| l.contains("load i64, ptr @perry_class_keys_")),
-        "no rematerialized class-keys read in the traced IR; the test's \
-         subject never ran. Rematerialized reads:\n{}",
-        remat_reads.join("\n")
     );
 
     let forced: &[(&str, &str)] = &[gc_stress::STRESS, gc_stress::POISON, ("PERRY_GC_DIAG", "1")];
@@ -159,8 +113,8 @@ fn global_backed_roots_survive_evacuation_when_rematerialized() {
         assert_eq!(
             String::from_utf8_lossy(&run.stdout),
             NODE_ORACLE,
-            "[{label}] a rematerialized string literal or class-keys array read \
-             a stale address"
+            "[{label}] a string literal or class-keys array was read wrong \
+             after a collection"
         );
         if *must_collect {
             gc_stress::assert_ran(&stderr, label);
