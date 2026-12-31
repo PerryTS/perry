@@ -1288,18 +1288,32 @@ pub(super) fn collect_library_candidates_from(
     exe: Option<&Path>,
     home: Option<&Path>,
 ) -> Vec<PathBuf> {
-    let mut candidates = Vec::new();
+    collect_library_candidates_with(name, target, exe, home, &override_dirs())
+}
 
-    // Env-var overrides: users can point at an out-of-tree build dir (e.g. when
-    // the perry binary is copied to /usr/local/bin but the source tree lives
-    // elsewhere). Checked first so an explicit override always wins.
-    for env_var in ["PERRY_RUNTIME_DIR", "PERRY_LIB_DIR"] {
-        if let Ok(dir) = std::env::var(env_var)
-            && !dir.is_empty()
-        {
-            candidates.push(PathBuf::from(&dir).join(name));
-        }
-    }
+/// The directories the environment names. Users can point at an out-of-tree
+/// build dir (e.g. when the perry binary is copied to /usr/local/bin but the
+/// source tree lives elsewhere).
+fn override_dirs() -> Vec<PathBuf> {
+    ["PERRY_RUNTIME_DIR", "PERRY_LIB_DIR"]
+        .into_iter()
+        .filter_map(|env_var| std::env::var(env_var).ok())
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .collect()
+}
+
+/// [`collect_library_candidates_from`] with the override directories injected.
+/// They are checked first so an explicit override always wins, and the
+/// directory of the running perry comes next.
+fn collect_library_candidates_with(
+    name: &str,
+    target: Option<&str>,
+    exe: Option<&Path>,
+    home: Option<&Path>,
+    overrides: &[PathBuf],
+) -> Vec<PathBuf> {
+    let mut candidates: Vec<PathBuf> = overrides.iter().map(|dir| dir.join(name)).collect();
 
     // For cross-compilation targets, ONLY search target-specific directories
     // to avoid linking host-platform libraries into the wrong target
@@ -1445,6 +1459,22 @@ pub(super) fn collect_library_candidates_from(
         );
     }
 
+    // A `target/release` under the cwd may be another build's, so the archive
+    // beside the running perry goes before it. That one is built for the
+    // host: a cross target keeps its order.
+    let host = rust_target_triple(target)
+        .is_none_or(|triple| triple == super::target_packages::HOST_TRIPLE);
+    let own = executable_paths(exe)
+        .first()
+        .filter(|_| host)
+        .map(|exe| exe.with_file_name(name));
+    let searched = &mut candidates[overrides.len()..];
+    if let Some(at) = searched
+        .iter()
+        .position(|candidate| Some(candidate) == own.as_ref())
+    {
+        searched[..=at].rotate_right(1);
+    }
     candidates
 }
 
@@ -1532,16 +1562,50 @@ pub(super) fn locate_runtime_library(target: Option<&str>) -> Result<LocatedLibr
     })
 }
 
+/// The stdlib of the build that made the archive at `runtime`: beside it, in
+/// the same variant (`_instr`, `_ios_sim`, ...).
+fn stdlib_beside(runtime: &Path) -> PathBuf {
+    let name = runtime
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    runtime.with_file_name(name.replace("perry_runtime", "perry_stdlib"))
+}
+
+/// Where the stdlib for the runtime at `runtime` may be: beside it only. The
+/// stdlib holds its own copy of the runtime, so one from another directory
+/// would mix two builds. A runtime from an override directory may take it
+/// from the other one: the environment then names both places.
+fn stdlib_candidates(runtime: &Path, overrides: &[PathBuf]) -> Vec<PathBuf> {
+    let beside = stdlib_beside(runtime);
+    let mut candidates = vec![beside.clone()];
+    if let Some(name) = beside.file_name()
+        && overrides
+            .iter()
+            .any(|dir| Some(dir.as_path()) == runtime.parent())
+    {
+        candidates.extend(
+            overrides
+                .iter()
+                .map(|dir| dir.join(name))
+                .filter(|other| *other != beside),
+        );
+    }
+    candidates
+}
+
 /// Find the stdlib library for linking (optional - only needed for native modules)
 pub(super) fn find_stdlib_library(target: Option<&str>) -> Option<PathBuf> {
     locate_stdlib_library(target).map(|l| l.link)
 }
 
 /// [`find_stdlib_library`], keeping the candidate path (sidecar lookup).
+/// Follows the runtime ([`stdlib_candidates`]), whose lookup also fetches the
+/// package that holds both and reports a refused fetch.
 pub(super) fn locate_stdlib_library(target: Option<&str>) -> Option<LocatedLibrary> {
-    // A refused fetch is the runtime lookup's to report: every cross link
-    // needs the runtime from the same package, and a stdlib is optional.
-    locate_or_fetch(&stdlib_archive_name(target), target).ok()
+    let runtime = locate_runtime_library(target).ok()?;
+    let candidates = stdlib_candidates(&runtime.candidate, &override_dirs());
+    locate_among(candidates, &stdlib_archive_name(target), target).ok()
 }
 
 fn stdlib_archive_name(target: Option<&str>) -> String {
@@ -1556,26 +1620,8 @@ fn default_stdlib_name(target: Option<&str>) -> &'static str {
     }
 }
 
-/// The error for a program that needs the stdlib when a cross link found no
-/// archive for its target. The Android and HarmonyOS linkers only warn about
-/// the symbols it would define, so the link must not run without it.
-pub(super) fn check_missing_stdlib(target: Option<&str>) -> Result<()> {
-    let Some(triple) =
-        rust_target_triple(target).filter(|t| *t != super::target_packages::HOST_TRIPLE)
-    else {
-        return Ok(());
-    };
-    let name = stdlib_archive_name(target);
-    Err(anyhow!(
-        "this program links `{name}`, which was not found for target `{}` ({triple}).\n\
-         Searched:\n{}\n\
-         Build it:\n  {}{}",
-        target.unwrap_or_default(),
-        searched_report(&collect_library_candidates(&name, target)),
-        super::target_packages::source_build_commands(default_stdlib_name(target), Some(triple)),
-        instrumented_hint(),
-    ))
-}
+mod missing_stdlib;
+pub(super) use missing_stdlib::report_missing_stdlib;
 
 /// An archive only some programs link (`program` says which: a perry/ui or
 /// a WebAssembly program), fetching the package that carries it on a miss
@@ -1904,6 +1950,9 @@ mod linux_host_candidate_tests;
 
 #[cfg(all(test, unix))]
 mod symlinked_exe_candidate_tests;
+
+#[cfg(test)]
+mod own_build_tests;
 
 #[cfg(all(test, target_os = "windows"))]
 mod windows_toolchain_tests;

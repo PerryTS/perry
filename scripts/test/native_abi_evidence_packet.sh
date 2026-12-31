@@ -276,6 +276,13 @@ resolve_runtime_archive() {
   printf '%s\n' "$dir/libperry_runtime.a"
 }
 
+# perry links the stdlib of the runtime's build only: the one beside it.
+stdlib_archive_beside() {
+  local runtime_name
+  runtime_name="$(basename "$1")"
+  printf '%s\n' "$(dirname "$1")/${runtime_name/perry_runtime/perry_stdlib}"
+}
+
 snapshot_tool_artifacts() {
   local perry_bin="$1"
   local runtime_archive="$2"
@@ -297,6 +304,11 @@ snapshot_tool_artifacts() {
     if [[ -f "$runtime_archive.gc-effects" ]]; then
       cp "$runtime_archive.gc-effects" "$tools_dir/$runtime_name.gc-effects"
     fi
+    local stdlib_archive
+    stdlib_archive="$(stdlib_archive_beside "$runtime_archive")"
+    if [[ -f "$stdlib_archive" ]]; then
+      cp "$stdlib_archive" "$tools_dir/$(basename "$stdlib_archive")"
+    fi
     RUNTIME_ARCHIVE_RESOLVED="$tools_dir/$runtime_name"
   fi
 }
@@ -315,9 +327,10 @@ if [[ -z "$PERRY_ARG" ]]; then
   # audits comes from the `perry-runtime-static` wrapper crate. Building the
   # bare crate produced no archive, so check_runtime_symbols failed on every
   # run this script ever had (it was continue-on-error + tag-gated).
-  packet_build=(cargo build --profile dev -p perry -p perry-runtime-static)
+  # The native library programs link the stdlib too.
+  packet_build=(cargo build --profile dev -p perry -p perry-runtime-static -p perry-stdlib-static)
   case "$PERRY_BIN_RESOLVED" in
-    "$ROOT/target/release/"*) packet_build=(cargo build --release -p perry -p perry-runtime-static) ;;
+    "$ROOT/target/release/"*) packet_build=(cargo build --release -p perry -p perry-runtime-static -p perry-stdlib-static) ;;
   esac
   run_logged "packet" "build" "$OUT_ABS/logs/build.log" "${packet_build[@]}"
   PERRY_BIN_RESOLVED="$(resolve_perry)"
@@ -334,21 +347,25 @@ else
 fi
 
 RUNTIME_ARCHIVE_RESOLVED="$(resolve_runtime_archive "$PERRY_BIN_RESOLVED")"
+archives_built=""
 if [[ -z "$PERRY_ARG" && -f "$RUNTIME_ARCHIVE_RESOLVED" ]]; then
+  archives_built=1
   record_command "packet" "build_runtime_archive" "skipped" 0 "" "built by packet build"
-elif [[ ! -f "$RUNTIME_ARCHIVE_RESOLVED" ]]; then
+elif [[ ! -f "$RUNTIME_ARCHIVE_RESOLVED" || ! -f "$(stdlib_archive_beside "$RUNTIME_ARCHIVE_RESOLVED")" ]]; then
   # #8225: the wrapper crate, not the rlib-only perry-runtime (see above).
-  runtime_build=(cargo build --profile dev -p perry-runtime-static)
+  runtime_build=(cargo build --profile dev -p perry-runtime-static -p perry-stdlib-static)
   case "$PERRY_BIN_RESOLVED" in
-    "$ROOT/target/release/"*) runtime_build=(cargo build --release -p perry-runtime-static) ;;
+    "$ROOT/target/release/"*) runtime_build=(cargo build --release -p perry-runtime-static -p perry-stdlib-static) ;;
   esac
   run_logged "packet" "build_runtime_archive" "$OUT_ABS/logs/build-runtime-archive.log" \
     "${runtime_build[@]}"
   RUNTIME_ARCHIVE_RESOLVED="$(resolve_runtime_archive "$PERRY_BIN_RESOLVED")"
+  archives_built=1
 else
-  record_command "packet" "build_runtime_archive" "skipped" 0 "" "using existing runtime archive"
+  record_command "packet" "build_runtime_archive" "skipped" 0 "" "using existing runtime archives"
 fi
-if [[ -z "$PERRY_ARG" && -f "$RUNTIME_ARCHIVE_RESOLVED" ]]; then
+# The sidecar describes the archives beside it, so it is made after both.
+if [[ -n "$archives_built" && -f "$(stdlib_archive_beside "$RUNTIME_ARCHIVE_RESOLVED")" ]]; then
   run_logged "packet" "gc_effects_sidecars" "$OUT_ABS/logs/sidecars.log" \
     "$ROOT/scripts/gc_call_effects/sidecars.sh" "$(dirname "$RUNTIME_ARCHIVE_RESOLVED")"
 fi
