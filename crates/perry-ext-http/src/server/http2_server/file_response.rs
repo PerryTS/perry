@@ -23,18 +23,37 @@ unsafe extern "C" {
 }
 
 /// What the answer needs once the file is open: the captures of the callbacks.
-type Answer = [TransientRootedNanbox; 9];
+struct Answer {
+    stream: TransientRootedNanbox,
+    headers: TransientRootedNanbox,
+    offset: TransientRootedNanbox,
+    length: TransientRootedNanbox,
+    stat_check: TransientRootedNanbox,
+    on_error: TransientRootedNanbox,
+    trailers: TransientRootedNanbox,
+    fd: TransientRootedNanbox,
+    /// The descriptor was opened here.
+    owns: TransientRootedNanbox,
+}
 
-const STREAM: usize = 0;
-const HEADERS: usize = 1;
-const OFFSET: usize = 2;
-const LENGTH: usize = 3;
-const STAT_CHECK: usize = 4;
-const ON_ERROR: usize = 5;
-const TRAILERS: usize = 6;
-const FD: usize = 7;
-/// The descriptor was opened here.
-const OWNS: usize = 8;
+const CAPTURES: usize = 9;
+
+impl Answer {
+    /// The captures of a callback; [`captured`] reads them in the same order.
+    fn values(&self) -> [&TransientRootedNanbox; CAPTURES] {
+        [
+            &self.stream,
+            &self.headers,
+            &self.offset,
+            &self.length,
+            &self.stat_check,
+            &self.on_error,
+            &self.trailers,
+            &self.fd,
+            &self.owns,
+        ]
+    }
+}
 
 const UNDEFINED: f64 = f64::from_bits(TAG_UNDEFINED);
 
@@ -98,21 +117,21 @@ pub(super) fn respond(handle: i64, response: i64, from_path: bool, args: &[f64])
         let range = Range::new(offset.get(), length.get());
         return send(handle, response, head, truthy(trailers.get()), fd, range);
     }
-    let answer: Answer = [
-        scope.root_nanbox(handle_to_pointer_f64(handle)),
-        scope.root_nanbox(head.sent.into_object()),
+    let answer = Answer {
+        stream: scope.root_nanbox(handle_to_pointer_f64(handle)),
+        headers: scope.root_nanbox(head.sent.into_object()),
         offset,
         length,
-        check,
+        stat_check: check,
         on_error,
         trailers,
-        scope.root_nanbox(fd),
-        scope.root_nanbox(bool_value(from_path)),
-    ];
+        fd: scope.root_nanbox(fd),
+        owns: scope.root_nanbox(bool_value(from_path)),
+    };
     if from_path {
         let turn = perry_ffi::alloc_closure(
             perry_ffi::js_function_info!(opened, 2; with_flags(perry_ffi::FN_BUILTIN)),
-            answer.len() as u32,
+            CAPTURES as u32,
         );
         let turn = scope.root_nanbox(capture(turn, &answer));
         unsafe { js_fs_open_on_pool(source.get(), turn.get()) };
@@ -133,30 +152,51 @@ fn throw_invalid_option(name: &str, value: f64) -> ! {
 
 /// `closure` with the values of `answer`. Nothing collects in here.
 fn capture(closure: *mut RawClosureHeader, answer: &Answer) -> f64 {
-    for (index, value) in answer.iter().enumerate() {
+    for (index, value) in answer.values().into_iter().enumerate() {
         unsafe { set_closure_capture_f64(closure, index as u32, value.get()) };
     }
     f64::from_bits(JsValue::from_object_ptr(closure as *mut u8).bits())
 }
 
 fn captured(scope: &TransientRootScope, closure: *const RawClosureHeader) -> Answer {
-    std::array::from_fn(|index| {
+    let [
+        stream,
+        headers,
+        offset,
+        length,
+        stat_check,
+        on_error,
+        trailers,
+        fd,
+        owns,
+    ]: [_; CAPTURES] = std::array::from_fn(|index| {
         scope.root_nanbox(unsafe { closure_capture_f64(closure, index as u32) })
-    })
+    });
+    Answer {
+        stream,
+        headers,
+        offset,
+        length,
+        stat_check,
+        on_error,
+        trailers,
+        fd,
+        owns,
+    }
 }
 
 fn stream_of(answer: &Answer) -> i64 {
-    (answer[STREAM].get().to_bits() & PTR_MASK) as i64
+    (answer.stream.get().to_bits() & PTR_MASK) as i64
 }
 
 fn stat(answer: &Answer) {
     let turn = perry_ffi::alloc_closure(
         perry_ffi::js_function_info!(statted, 2; with_flags(perry_ffi::FN_BUILTIN)),
-        answer.len() as u32,
+        CAPTURES as u32,
     );
     let scope = TransientRootScope::enter();
     let turn = scope.root_nanbox(capture(turn, answer));
-    unsafe { js_fs_fstat_callback(answer[FD].get(), turn.get(), UNDEFINED) };
+    unsafe { js_fs_fstat_callback(answer.fd.get(), turn.get(), UNDEFINED) };
 }
 
 unsafe extern "C" fn opened(
@@ -173,7 +213,7 @@ unsafe extern "C" fn opened(
     } else if server_stream::is_closed(stream_of(&answer)) {
         close(fd);
     } else {
-        answer[FD] = scope.root_nanbox(fd);
+        answer.fd = scope.root_nanbox(fd);
         stat(&answer);
     }
     UNDEFINED
@@ -195,8 +235,8 @@ unsafe extern "C" fn statted(
         refuse(&answer, error.get());
     }
     // The transport reads a duplicate.
-    if truthy(answer[OWNS].get()) {
-        close(answer[FD].get());
+    if truthy(answer.owns.get()) {
+        close(answer.fd.get());
     }
     UNDEFINED
 }
@@ -208,8 +248,8 @@ fn close(fd: f64) {
 
 /// The file cannot be sent: the program's `onError` answers, or nothing does.
 fn refuse(answer: &Answer, error: f64) {
-    let on_error = answer[ON_ERROR].get();
-    if !truthy(on_error) || !truthy(answer[OWNS].get()) {
+    let on_error = answer.on_error.get();
+    if !truthy(on_error) || !truthy(answer.owns.get()) {
         return server_stream::destroy(stream_of(answer), Some(error), None);
     }
     let told = catch_throw(|| unsafe { call_value(on_error, JsThis::UNDEFINED, &[error]) });
@@ -237,13 +277,13 @@ impl Range {
 fn check_and_send(scope: &TransientRootScope, answer: &Answer, stat: f64) {
     let handle = stream_of(answer);
     let stat = scope.root_nanbox(stat);
-    let owns = truthy(answer[OWNS].get());
+    let owns = truthy(answer.owns.get());
     let is = |method: &'static [u8]| truthy(unsafe { runtime_call(stat.get(), method, &[]) });
     let is_file = is(b"isFile");
-    let mut range = Range::new(answer[OFFSET].get(), answer[LENGTH].get());
+    let mut range = Range::new(answer.offset.get(), answer.length.get());
     if owns && !is_file {
         let is_directory = is(b"isDirectory");
-        let is_part = [OFFSET, LENGTH].map(|index| answer[index].get().to_bits());
+        let is_part = [&answer.offset, &answer.length].map(|value| value.get().to_bits());
         if is_directory || is_part != [TAG_UNDEFINED; 2] {
             let (message, code) = match is_directory {
                 true => ("Directories cannot be sent", "ERR_HTTP2_SEND_FILE"),
@@ -260,16 +300,16 @@ fn check_and_send(scope: &TransientRootScope, answer: &Answer, stat: f64) {
         let error = stream_error("The stream has been destroyed", "ERR_HTTP2_INVALID_STREAM");
         return server_stream::destroy(handle, Some(error), None);
     }
-    if answer[STAT_CHECK].get().to_bits() != TAG_UNDEFINED {
+    if answer.stat_check.get().to_bits() != TAG_UNDEFINED {
         let part = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
         unsafe {
             runtime_set(part.get(), b"offset", range.offset);
             runtime_set(part.get(), b"length", range.length);
         }
-        let args = [stat.get(), answer[HEADERS].get(), part.get()];
+        let args = [stat.get(), answer.headers.get(), part.get()];
         let args = &args[..if owns { 2 } else { 3 }];
-        let this = JsThis::from_f64(answer[STREAM].get());
-        let goes = catch_throw(|| unsafe { call_value(answer[STAT_CHECK].get(), this, args) });
+        let this = JsThis::from_f64(answer.stream.get());
+        let goes = catch_throw(|| unsafe { call_value(answer.stat_check.get(), this, args) });
         match goes {
             Err(error) => return perry_ext_net::native_transport::uncaught(error),
             Ok(goes) if goes.to_bits() == JsValue::FALSE.bits() => return,
@@ -292,12 +332,12 @@ fn check_and_send(scope: &TransientRootScope, answer: &Answer, stat: f64) {
             true => rest,
             false => rest.min(range.length),
         };
-        unsafe { runtime_set(answer[HEADERS].get(), b"content-length", range.length) };
+        unsafe { runtime_set(answer.headers.get(), b"content-length", range.length) };
     }
-    let head = catch_throw(|| headers::prepare_head(scope, answer[HEADERS].get()).validated());
-    let trailers = truthy(answer[TRAILERS].get());
+    let head = catch_throw(|| headers::prepare_head(scope, answer.headers.get()).validated());
+    let trailers = truthy(answer.trailers.get());
     let response = server_stream::writer(handle);
-    send(handle, response, head, trailers, answer[FD].get(), range);
+    send(handle, response, head, trailers, answer.fd.get(), range);
 }
 
 /// The head goes out, and the writable side ends as if there were no body.

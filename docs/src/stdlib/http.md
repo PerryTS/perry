@@ -25,6 +25,9 @@ piece by piece, use `http.request`.
 {{#include ../../examples/stdlib/http/snippets.ts:node-http2-server}}
 ```
 
+A stream of a `node:http2` server sends a file with `stream.respondWithFile(path, headers, options)`, or
+with `respondWithFD()` for one that is open. It reads the file as fast as the client takes it.
+
 Own authorities, client certificates and algorithms are in [TLS and certificates](tls.md).
 
 ## WebSocket
