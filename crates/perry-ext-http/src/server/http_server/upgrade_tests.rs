@@ -100,7 +100,9 @@ fn delivery(https: bool) {
         );
     }
     assert!(perry_ffi::get_handle::<String>(request).is_some());
-    assert!(with_base_server(server(), |base| base.listeners["upgrade"].is_empty()).unwrap());
+    assert!(
+        !with_base_server(server(), |base| server_has_event_listener(base, "upgrade")).unwrap()
+    );
     // A later upgrade has no remaining once listener and must be disposed.
     queue(server(), request, socket);
     assert_eq!(drain_upgrades(server()), 1);
