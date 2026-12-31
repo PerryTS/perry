@@ -67,7 +67,8 @@ unsafe fn bind<'a>(
     link: OwnerLink,
     syscall: &'static str,
 ) -> NetResult<&'a mut TransportCore> {
-    if core.is_null() || link.0 == 0 || np::link_open_payload(link) != core.cast::<c_void>() {
+    if core.is_null() || link.as_raw() == 0 || np::link_open_payload(link) != core.cast::<c_void>()
+    {
         return Err(bad(syscall));
     }
     let core = &mut *core;
@@ -345,9 +346,9 @@ pub unsafe fn dispatch_plaintext(
     let route = bind(core, link, "plaintext")?.route;
     let pin = Pin::new(link);
     let mut event = if eof {
-        NetCompletion::eof(link.0 as i64)
+        NetCompletion::eof(link.as_raw() as i64)
     } else {
-        NetCompletion::data(link.0 as i64, bytes)
+        NetCompletion::data(link.as_raw() as i64, bytes)
     }
     .linked();
     event.flags |= sink::NET_FLAG_PLAINTEXT;

@@ -10,7 +10,7 @@ pub mod test_census;
 /// # Safety
 /// Call on the creator thread with a live cell, once per outstanding item.
 pub unsafe fn link_ref(link: OwnerLink) {
-    let cell = link.0 as *mut NativeHandleHeader;
+    let cell = link.cell();
     assert_eq!(
         (*cell).creator_thread_id,
         crate::native_handle::current_thread_id()
@@ -34,7 +34,7 @@ pub unsafe fn link_ref(link: OwnerLink) {
 /// # Safety
 /// Match a link_ref on the creator thread, even when explicitly closed.
 pub unsafe fn link_unref(link: OwnerLink) {
-    let cell = link.0 as *mut NativeHandleHeader;
+    let cell = link.cell();
     assert_eq!(
         (*cell).creator_thread_id,
         crate::native_handle::current_thread_id()

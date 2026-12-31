@@ -1210,9 +1210,29 @@ pub fn close(value: f64, family: &NativePayloadFamily) -> CloseOutcome {
 /// cell alive. Explicit close does not revoke outstanding refs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(transparent)]
-pub struct OwnerLink(pub(crate) usize);
+pub struct OwnerLink(usize);
 
 impl OwnerLink {
+    /// A link back from a token of the runtime's own queues. Inert until [`Self::cell`].
+    #[inline]
+    pub(crate) fn of_token(raw: usize) -> Self {
+        Self(raw)
+    }
+
+    /// The cell the link names: THE ONE WAY from a link to it (R-LINK-READ).
+    ///
+    /// A link is an address no collection sees. While a cycle marks, the cell may have been
+    /// dead when it started: nothing but native code named it, and it is freed at the end
+    /// only. Whoever follows the link holds it again and may store its owner anywhere, so
+    /// the marker gets the cell, as the value of any weak place that is read.
+    #[inline(always)]
+    pub(crate) fn cell(self) -> *mut NativeHandleHeader {
+        if crate::gc::satb_marking() {
+            link_followed(self.0);
+        }
+        self.0 as *mut NativeHandleHeader
+    }
+
     /// The link as a transport word (a native producer's sink context).
     #[inline]
     pub fn as_raw(self) -> usize {
@@ -1229,6 +1249,15 @@ impl OwnerLink {
     }
 }
 
+/// `noweakread` silences this one too.
+#[cold]
+#[inline(never)]
+fn link_followed(cell: usize) {
+    if cell != 0 {
+        crate::gc::gc_weak_read_shade(crate::JSValue::pointer(cell as *const u8).bits());
+    }
+}
+
 /// Cell addresses carried in transport tokens must fit below 2^56.
 pub(crate) const LINK_ADDRESS_LIMIT: u64 = 1 << 56;
 
@@ -1236,7 +1265,7 @@ pub(crate) const LINK_ADDRESS_LIMIT: u64 = 1 << 56;
 /// # Safety
 /// The cell is kept alive by an outstanding resource or link_ref.
 pub(crate) unsafe fn link_open_payload(link: OwnerLink) -> *mut c_void {
-    crate::native_handle::rust_payload_ptr_on_owner_thread(link.0 as *mut NativeHandleHeader)
+    crate::native_handle::rust_payload_ptr_on_owner_thread(link.cell())
 }
 
 /// Obtain a link in any non-finalized state with the traced owner edge enabled.
@@ -1287,7 +1316,7 @@ pub fn owner_link_attached(
 /// `link` must name a live cell, owned by its C resource or kept alive by link_ref.
 #[inline]
 pub unsafe fn link_owner(link: OwnerLink) -> Option<f64> {
-    let cell = link.0 as *mut NativeHandleHeader;
+    let cell = link.cell();
     #[cfg(test)]
     if callback_sabotage("finalized_check") {
         return Some(f64::from_bits((*cell).owner));
@@ -1311,7 +1340,7 @@ pub unsafe fn link_owner(link: OwnerLink) -> Option<f64> {
 /// thread.
 #[inline]
 pub unsafe fn borrowed_link_owner(link: OwnerLink) -> f64 {
-    f64::from_bits((*(link.0 as *mut NativeHandleHeader)).owner)
+    f64::from_bits((*(link.cell())).owner)
 }
 
 /// Owner lookup for pump events, including terminal events after release.
@@ -1321,7 +1350,7 @@ pub unsafe fn borrowed_link_owner(link: OwnerLink) -> f64 {
 /// The cell must be alive on its creator thread, kept by one ref per queued
 /// item. Drop items before worker heap teardown; never dispatch after teardown.
 pub unsafe fn link_event_owner(link: OwnerLink) -> Option<f64> {
-    let cell = link.0 as *mut NativeHandleHeader;
+    let cell = link.cell();
     if (*cell).magic != crate::native_handle::NATIVE_HANDLE_MAGIC
         || (*cell).finalized != 0
         || (*cell).creator_thread_id != crate::native_handle::current_thread_id()
@@ -1377,7 +1406,7 @@ pub fn enter(value: f64, family: &NativePayloadFamily) -> Result<NativeCallGuard
 #[inline]
 pub unsafe fn enter_link(link: OwnerLink) -> Result<NativeCallGuard, PayloadMiss> {
     {
-        let cell = link.0 as *mut NativeHandleHeader;
+        let cell = link.cell();
         if crate::native_handle::rust_payload_ptr_on_owner_thread(cell).is_null() {
             return Err(PayloadMiss::Closed);
         }
@@ -1433,7 +1462,7 @@ impl NativeCallGuard {
     /// deferred close at zero. Return the exception to throw outside C frames.
     pub fn finish(self) -> Result<(), CallEnd> {
         unsafe {
-            let cell = self.link.0 as *mut NativeHandleHeader;
+            let cell = self.link.cell();
             assert_ne!((*cell).busy, 0, "unbalanced native call");
             (*cell).busy -= 1;
             let closing = (*cell).flags & CLOSING != 0;
@@ -1761,7 +1790,7 @@ pub unsafe fn call_from_link(
     callee: f64,
     args: &[f64],
 ) -> Result<f64, CallRefused> {
-    let cell = link.0 as *mut NativeHandleHeader;
+    let cell = link.cell();
     if !cell_open(cell) || ((*cell).flags & PENDING != 0 && !pending_sabotage()) {
         return Err(CallRefused);
     }
@@ -1781,7 +1810,7 @@ unsafe fn first_call_from_link(
     callee: f64,
     args: &[f64],
 ) -> Result<f64, CallRefused> {
-    let cell = link.0 as *mut NativeHandleHeader;
+    let cell = link.cell();
     let scope = crate::gc::RuntimeHandleScope::new();
     let callee_root = scope.root_nanbox_f64(callee);
     let roots: crate::gc::RootedSlice<'_> =

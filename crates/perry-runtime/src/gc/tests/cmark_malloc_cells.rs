@@ -270,3 +270,46 @@ fn an_old_growing_string_in_a_cycle() {
     end();
     assert!(generation().is_some(), "a live growing string was freed");
 }
+
+/// At the cycle's start nothing names a large closure over an old object; when it ends a
+/// register does, as a stack word left over from an earlier call would. Is the object there
+/// after the cycle, and how many cells did the check miss? `row`: the end by the marker's
+/// row, which has no check; else the exact end under the check.
+fn named_by_the_end_only(row: bool, word: u32) -> (bool, u64) {
+    let _fixture = fixture();
+    let child = old_bits();
+    let closure = closure_over(child);
+    store(KEEP, closure);
+    parents_leave_the_list();
+    store(KEEP, UNDEFINED);
+    cmark::configure(true, if row { 0 } else { 2 }, 0);
+    cmark::sabotage2_in_tests(word);
+    if row {
+        cmark::end_by_row_in_tests();
+    }
+    assert!(cmark::request_start());
+    let _ = gc_collect_minor();
+    cmark::run_to_end(0);
+    assert!(cmark::phase() == cmark::Phase::Done && cmark::ends_by_row() == row);
+    let before = cmark::checked_in_tests().0;
+    crate::pheap::scan::test_with_registers(&[address(closure) as u64], || {
+        let _ = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot {
+            kind: GcTriggerKind::Direct,
+            steps_before: Some(GcStepSnapshot::current()),
+        });
+    });
+    let missed = cmark::checked_in_tests().0 - before;
+    pheap_cycle::finish_pending_sweep();
+    cmark::configure(false, 0, 0);
+    assert!(tracked(closure), "the end names the closure");
+    (page_cell(child), missed)
+}
+
+/// The end by the row reads a malloc cell its own scan finds; the check has to know that.
+#[test]
+fn a_malloc_cell_only_the_end_names() {
+    assert_eq!(named_by_the_end_only(true, 0), (true, 0));
+    assert_eq!(named_by_the_end_only(false, 0), (true, 0));
+    let (alive, missed) = named_by_the_end_only(false, cmark::S2_CLOSESTACKONLY);
+    assert!(alive && missed != 0, "closestackonly");
+}

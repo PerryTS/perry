@@ -758,7 +758,7 @@ pub unsafe extern "C" fn js_perry_net_core_drop(core: *mut c_void) {
 }
 
 fn link_arg(link: usize) -> OwnerLink {
-    OwnerLink(link)
+    OwnerLink::of_token(link)
 }
 
 /// Link form of [`js_perry_net_tcp_listen`].
