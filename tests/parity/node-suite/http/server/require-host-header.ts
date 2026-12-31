@@ -54,3 +54,10 @@ server.requireHostHeader = true;
 console.log("assigned true");
 await send(server, without);
 server.close();
+// The blanks of an empty `Host` do not count as its size: 5 bytes here.
+for (const maxHeaderSize of [5, 6]) {
+  const small = await listen({ maxHeaderSize });
+  small.on("clientError", (error: any, socket) => { console.log("  refused", error.code); socket.destroy(); });
+  for (const host of ["Host:", "Host: ", "Host: \t "]) await send(small, `GET / HTTP/1.1\r\n${host}\r\n\r\n`);
+  small.close();
+}

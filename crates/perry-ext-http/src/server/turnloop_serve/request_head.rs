@@ -85,7 +85,9 @@ pub(super) fn fill_host(error: &turnloop_http::Error, input: &mut Vec<u8>) -> Op
             if host.is_some() || !line[5..].iter().all(u8::is_ascii_whitespace) {
                 return None;
             }
-            host = Some(at + 5);
+            // Behind the blanks: those behind a value count.
+            let blanks = line[5..].iter().take_while(|b| matches!(b, b' ' | b'\t'));
+            host = Some(at + 5 + blanks.count());
         }
         at += line.len();
     }
