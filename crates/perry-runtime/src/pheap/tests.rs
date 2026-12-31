@@ -1882,6 +1882,33 @@ fn a_run_search_goes_on_where_the_last_one_ended() {
     thread_exit();
 }
 
+/// A region whose pages are on their way to the system is passed over by both kinds of
+/// births, and is the next one asked when they are there.
+#[test]
+fn a_region_passed_over_while_its_pages_leave_is_used_next() {
+    let h = heap();
+    let region = |a: usize| Region::of(a).0;
+    let low = Region::of(old_run(2));
+    // Once with no other region that has room, once with one.
+    for (cell, len) in [(64, 3), (128, 4)] {
+        low.test_leaving(true);
+        assert_ne!(region(old_run(len)), low.0);
+        verify(When::Mutator, None);
+        assert_ne!(region(young(cell, false)), low.0);
+        verify(When::Mutator, None);
+        low.test_leaving(false);
+        assert_eq!(region(old_run(len)), low.0, "a run of {len}");
+        low.test_leaving(true);
+        assert_ne!(region(young(cell + 256, false)), low.0);
+        verify(When::Mutator, None);
+        low.test_leaving(false);
+        assert_eq!(region(young(cell + 512, false)), low.0, "a page");
+        verify(When::Mutator, None);
+    }
+    assert_eq!(committed_bytes(), 2 * REGION);
+    thread_exit();
+}
+
 /// A search that does not go back to freed pages is an error of the verifier.
 #[test]
 #[should_panic(expected = "lie below a search start")]
