@@ -176,7 +176,10 @@ pub(super) fn js_webassembly_table_set(this: f64, index: f64, value: Option<f64>
         "Argument 1 is invalid for table",
     );
     let stored = unsafe { perry_wasm_host_table_set(external, index, bits, is_null, function) };
-    if let Some(value) = value.filter(|_| stored != 0) {
+    if stored == 0 {
+        throw_type_error("set", "Argument 1 is invalid for table");
+    }
+    if let Some(value) = value {
         link_table_function(table.get_nanbox_f64(), value.get_nanbox_f64());
     }
     nanbox_undefined()

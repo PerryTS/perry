@@ -959,8 +959,8 @@ pub(super) fn create_webassembly_namespace() -> f64 {
     install_webassembly_proto_fn(
         table_ctor,
         "set",
-        crate::fn_info!(#[realm(WebAssembly.Table.prototype.set)] export crate::object::global_this::global_this_webassembly::webassembly_table_set_thunk, 2; with_rest(1), with_declared(2), with_flags(crate::closure::FN_BUILTIN)),
-        2,
+        crate::fn_info!(#[realm(WebAssembly.Table.prototype.set)] export crate::object::global_this::global_this_webassembly::webassembly_table_set_thunk, 2; with_rest(1), with_declared(1), with_flags(crate::closure::FN_BUILTIN)),
+        1,
     );
 
     let global_ctor = install_webassembly_constructor(

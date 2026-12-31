@@ -164,19 +164,27 @@ pub(crate) fn reachable(contexts: Vec<f64>) -> Vec<f64> {
     found
 }
 /// The function object of the wasm function `id`, when `context` or one it
-/// links to has made it.
+/// links to has made it. `context` keeps what a linked one had, so that only
+/// the first read of a function walks the links.
 pub(crate) fn function(context: f64, id: u64) -> Option<f64> {
     let _no_move = crate::gc::GcSuppressScope::new();
-    reachable(vec![context]).into_iter().find_map(|context| {
-        let functions = JSValue::from_bits(load(context, FUNCTIONS).to_bits());
-        if !functions.is_pointer() {
-            return None;
-        }
-        let function = crate::map::js_map_get(functions.as_pointer(), id as f64);
-        JSValue::from_bits(function.to_bits())
-            .is_pointer()
-            .then_some(function)
+    own_function(context, id).or_else(|| {
+        let function = reachable(vec![context])
+            .into_iter()
+            .find_map(|linked| own_function(linked, id))?;
+        set_function(context, id, function);
+        Some(function)
     })
+}
+fn own_function(context: f64, id: u64) -> Option<f64> {
+    let functions = JSValue::from_bits(load(context, FUNCTIONS).to_bits());
+    if !functions.is_pointer() {
+        return None;
+    }
+    let function = crate::map::js_map_get(functions.as_pointer(), id as f64);
+    JSValue::from_bits(function.to_bits())
+        .is_pointer()
+        .then_some(function)
 }
 /// Record the function object of the wasm function `id`.
 pub(crate) fn set_function(context: f64, id: u64, function: f64) {

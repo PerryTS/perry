@@ -86,3 +86,6 @@ for (const value of all) {
 const result: any = await WebAssembly.instantiate(bytes);
 console.log(String(result.module), String(result.instance), result.instance instanceof WebAssembly.Instance);
 console.log(Object.getOwnPropertyDescriptor(WebAssembly.Table.prototype, Symbol.toStringTag));
+
+const methods: any = WebAssembly.Table.prototype;
+console.log(methods.get.length, methods.set.length, methods.grow.length);
