@@ -698,7 +698,8 @@ pub fn inactivity_used() -> bool {
 
 /// `setTimeout` of a socket whose timer another protocol runs. That timer may
 /// already be set for something sooner, which this must not postpone: it wakes
-/// soon, and the protocol then takes the first of the two.
+/// soon, also when the program sets the timeout again and again, and the
+/// protocol then takes the first of the two.
 pub(crate) fn note_inactivity_timeout(payload: &mut p::SocketPayload, link: OwnerLink) {
     let ms = payload.ext.timeout_ms;
     payload.ext.timeout_set = true;
@@ -709,8 +710,13 @@ pub(crate) fn note_inactivity_timeout(payload: &mut p::SocketPayload, link: Owne
     }
     payload.ext.active_at = Some(std::time::Instant::now());
     payload.ext.stuck_bytes = 0;
-    payload.ext.timer_at = None;
-    let _ = tl::link_deadline_arm(&mut payload.core, link, ms.min(1_000));
+    let ms = ms.min(1_000);
+    let at = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+    if payload.ext.timer_at.is_some_and(|set| set <= at) {
+        return;
+    }
+    let armed = tl::link_deadline_arm(&mut payload.core, link, ms).is_ok();
+    payload.ext.timer_at = armed.then_some(at);
 }
 
 /// `socket.setTimeout(ms)` without its checks.

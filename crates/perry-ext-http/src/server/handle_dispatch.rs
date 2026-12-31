@@ -241,7 +241,7 @@ fn server_listeners(handle: i64, is_h2: bool, event: &str, take_once: bool) -> V
         if take_once {
             crate::server::http_server::take_server_event_listeners(server, event)
         } else {
-            server.listeners.get(event).cloned().unwrap_or_default()
+            server.callbacks(event)
         }
     })
     .unwrap_or_default();
@@ -472,6 +472,8 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                 }
                 self_ref
             }
+            // By name, where Node lists them by registration: the record does not
+            // keep that order.
             "eventNames" => {
                 let mut names = crate::server::http_server::with_base_server(handle, |server| {
                     let live = server.listeners.iter().filter(|(_, list)| !list.is_empty());
@@ -554,13 +556,11 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                     if let Some(server) = get_handle_mut::<Http2SecureServer>(handle) {
                         if event_ptr.is_null() {
                             server.base.listeners.clear();
-                            server.base.once_listeners.clear();
                             server.handler = 0;
                         } else if let Some(event) =
                             read_string_header(event_ptr as *mut StringHeader)
                         {
                             server.base.listeners.remove(&event);
-                            server.base.once_listeners.remove(&event);
                             if event == "request" {
                                 server.handler = 0;
                             }

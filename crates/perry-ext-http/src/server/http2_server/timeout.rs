@@ -44,8 +44,11 @@ pub(crate) fn ended(handle: i64) {
         let listeners = with_base_server_mut(server, take).unwrap_or_default();
         if listeners.is_empty() {
             session::destroy(handle, None, 0, 0);
-        } else {
-            emit(handle_to_pointer_f64(server), &listeners, || [this]);
+        } else if let Some(error) =
+            emit_catching(handle_to_pointer_f64(server), &listeners, || [this])
+        {
+            // The rest of the emit goes with the listener that threw.
+            return perry_ext_net::native_transport::uncaught(error);
         }
     }
     emit(this, &emitter::take(handle, "timeout"), || []);

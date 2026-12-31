@@ -167,7 +167,7 @@ fn n8_http_upgrade_preserves_socket_cell_read_and_binary_head_and_tail() {
         ] {
             let callback = scope.root_addr(perry_ffi::alloc_closure(callback, 1) as i64);
             unsafe { perry_ffi::set_closure_capture_f64(callback.get() as *mut RawClosureHeader, 0, boxed(holder.get())); }
-            server.listeners.insert(event.into(), vec![callback.get()]);
+            server.add_listener(event, callback.get(), false, false);
         }
         let server = perry_ffi::register_handle(server);
         let (listener, port, _) = super::super::listen(server, "127.0.0.1", 0, super::super::ListenOptions { backlog: 128, tls: None, bind: false.into(), no_delay: true, idle_close_ms: 6000 }).unwrap();
@@ -487,8 +487,14 @@ fn a_request_does_not_move_the_timer_of_its_connection() {
             assert!(known_by(first), "a request moved the timer, or stopped it");
         }
         let far = Instant::now() + Duration::from_secs(3_600);
-        let others: [fn(f64); 4] = [
-            |socket| net::set_timeout(socket, 60_000),
+        // `setTimeout` wakes the server soon, and each more of them no later.
+        net::set_timeout(socket(), 60_000);
+        let soon = Instant::now() + Duration::from_secs(1);
+        assert!(known_by(soon));
+        std::thread::sleep(Duration::from_millis(40));
+        net::set_timeout(socket(), 60_000);
+        assert!(known_by(soon), "a second `setTimeout` put off the timer");
+        let others: [fn(f64); 3] = [
             |socket| net::deadline_arm(socket, 60_000),
             net::deadline_park,
             net::deadline_cancel,
