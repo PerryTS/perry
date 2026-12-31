@@ -152,6 +152,16 @@ extern "C" fn ns_destroy_option_done(
     f64::from_bits(TAG_UNDEFINED)
 }
 
+/// What the callback of a `_destroy` after 'end' does that it calls at once
+/// without an error.
+pub(super) fn destroyed_without_error(stream: f64) {
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    super::state_record::note_destroy_done(stream.get_nanbox_f64(), undefined);
+    queue_destroy_events(stream.get_nanbox_f64(), undefined, true);
+}
+
 fn queue_destroy_events(stream: f64, err: f64, after_end: bool) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
@@ -351,6 +361,13 @@ fn run_destroy(stream: f64, err: f64, after_end: bool, callback: f64) {
         queue_destroy_events(stream.get_nanbox_f64(), err.get_nanbox_f64(), after_end);
         return;
     };
+    if after_end
+        && err.get_nanbox_u64() == TAG_UNDEFINED
+        && callback.get_nanbox_u64() == TAG_UNDEFINED
+        && super::http_incoming::destroy_if_finished(stream.get_nanbox_f64(), destroy)
+    {
+        return;
+    }
     let destroy = scope.root_nanbox_f64(destroy);
     let cb = js_closure_alloc(
         crate::fn_info!(ns_destroy_option_done, 1; with_declared(1)),
