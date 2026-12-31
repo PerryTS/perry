@@ -1033,6 +1033,18 @@ mod tests {
         assert_eq!(trap(|| 8), Some(8));
     }
 
+    /// `with_flag_set`: the flag has its former value after a return and
+    /// after a throw, and the throw goes on.
+    #[test]
+    fn a_flag_is_reset_when_the_body_throws() {
+        let flag = std::cell::Cell::new(false);
+        assert!(with_flag_set(&flag, || flag.get()));
+        assert!(!flag.get());
+        let thrown: Result<(), f64> = catch_js_throw(|| with_flag_set(&flag, || test_throw(7.5)));
+        assert_eq!(thrown, Err(7.5));
+        assert!(!flag.get());
+    }
+
     /// `catch_js_throw`: Err with the TLS exception cleared.
     #[test]
     fn catch_js_throw_err_clears_exception() {

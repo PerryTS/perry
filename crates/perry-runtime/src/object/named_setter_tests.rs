@@ -136,51 +136,132 @@ fn a_string_wrapper_has_no_host_setter() {
     assert!(!unsafe { object_takes_store(object) });
 }
 
-/// A write of the mirror that throws (a frozen object) leaves no flag set: the
-/// next store still reaches its host. A throw runs no Rust drop.
+/// Run `test` on a thread of its own, which has its own host objects.
+fn apart(test: fn()) {
+    std::thread::spawn(test).join().unwrap();
+}
+
+/// The host takes the store when its mirror is frozen (node refuses the
+/// freeze), and the next ones, of the other area too.
 #[test]
-fn a_mirror_write_that_throws_ends_the_mirror_write() {
-    // On a thread of its own: its frozen objects are of this test only.
-    std::thread::spawn(store_after_a_mirror_write_that_throws)
-        .join()
-        .unwrap();
+fn a_frozen_mirror_stops_no_store() {
+    apart(|| {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let put = |target: f64, name: &str, value: &str| {
+            let key = scope.root_nanbox_f64(atom(name).0);
+            let value = text(value);
+            let target = scope.root_nanbox_f64(target);
+            crate::exception::catch_js_throw(|| {
+                crate::proxy::js_put_value_set(
+                    target.get_nanbox_f64(),
+                    key.get_nanbox_f64(),
+                    value,
+                    target.get_nanbox_f64(),
+                    1,
+                )
+            })
+        };
+        let local = scope.root_nanbox_f64(crate::web_storage::local_storage_global_value());
+        let session = scope.root_nanbox_f64(crate::web_storage::session_storage_global_value());
+        crate::object::js_object_freeze(local.get_nanbox_f64());
+        for value in ["a", "b"] {
+            assert!(put(local.get_nanbox_f64(), "frozenArea", value).is_ok());
+            let item = crate::web_storage::test_local_item("frozenArea");
+            assert_eq!(item.as_deref(), Some(value));
+        }
+        for area in [&local, &session] {
+            let object = area.get_nanbox_u64() & crate::value::POINTER_MASK;
+            assert!(unsafe { object_takes_store(object as *const ObjectHeader) });
+        }
+
+        let env = scope.root_nanbox_f64(crate::process::js_process_env());
+        crate::object::js_object_freeze(env.get_nanbox_f64());
+        let name = "PERRY_NAMED_SETTER_FROZEN";
+        for value in ["a", "b"] {
+            assert!(put(env.get_nanbox_f64(), name, value).is_ok());
+            assert_eq!(std::env::var(name).as_deref(), Ok(value));
+        }
+        unsafe { std::env::remove_var(name) };
+    });
 }
 
-fn store_after_a_mirror_write_that_throws() {
+thread_local! {
+    static SETTER_CALLS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+extern "C" fn counting_setter(
+    _: *const crate::closure::ClosureHeader,
+    _: crate::closure::JsThis,
+    _: f64,
+) -> f64 {
+    SETTER_CALLS.with(|calls| calls.set(calls.get() + 1));
+    f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
+/// `target` inherits a setter for `name`: every store and a definition reach
+/// the host, and none of them runs it.
+fn no_inherited_setter_runs(target: f64, name: &str, read: impl Fn() -> Option<String>) {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let put = |target: f64, name: &str, value: &str| {
-        let key = scope.root_nanbox_f64(atom(name).0);
-        let value = text(value);
-        crate::exception::catch_js_throw(|| {
-            crate::proxy::js_put_value_set(target, key.get_nanbox_f64(), value, target, 1)
-        })
+    let target = scope.root_nanbox_f64(target);
+    let (key, hash) = atom(name);
+    let key = scope.root_nanbox_f64(key);
+    let proto = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+        crate::object::js_object_alloc(0, 4) as i64,
+    ));
+    let setter = crate::closure::js_closure_alloc(crate::fn_info!(counting_setter, 1), 0);
+    crate::object::js_object_define_accessor(
+        proto.get_nanbox_f64(),
+        key.get_nanbox_f64(),
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+        crate::value::js_nanbox_pointer(setter as i64),
+    );
+    crate::object::js_object_set_prototype_of(target.get_nanbox_f64(), proto.get_nanbox_f64());
+    // The setter is one that an ordinary heir would run.
+    let heir = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+        crate::object::js_object_alloc(0, 4) as i64,
+    ));
+    crate::object::js_object_set_prototype_of(heir.get_nanbox_f64(), proto.get_nanbox_f64());
+    let (to, name_value) = (heir.get_nanbox_f64(), key.get_nanbox_f64());
+    crate::proxy::js_put_value_set(to, name_value, 1.0, to, 1);
+    assert_eq!(SETTER_CALLS.with(|calls| calls.replace(0)), 1);
+
+    let check = |path: &str, want: &str| {
+        assert_eq!(read().as_deref(), Some(want), "{path}");
+        assert_eq!(SETTER_CALLS.with(|calls| calls.get()), 0, "{path}");
+        let object = (target.get_nanbox_u64() & crate::value::POINTER_MASK) as *mut ObjectHeader;
+        let name = (key.get_nanbox_u64() & crate::value::POINTER_MASK) as *const _;
+        // The next store meets a name that the mirror does not hold.
+        assert_ne!(crate::object::js_object_delete_field(object, name), 0);
     };
-    let frozen = |target: f64| crate::object::js_object_freeze(target);
-
-    let local = scope.root_nanbox_f64(crate::web_storage::local_storage_global_value());
-    let session = scope.root_nanbox_f64(crate::web_storage::session_storage_global_value());
-    frozen(local.get_nanbox_f64());
-    // The area itself takes the item, and is not left borrowed.
-    for value in ["a", "b"] {
-        assert!(put(local.get_nanbox_f64(), "frozenArea", value).is_err());
-        let item = crate::web_storage::test_local_item("frozenArea");
-        assert_eq!(item.as_deref(), Some(value));
+    for (path, store) in STORES {
+        let value = text(path);
+        unsafe { store(target.get_nanbox_f64(), key.get_nanbox_f64(), hash, value) };
+        check(path, path);
     }
-    assert!(object_takes_store_value(session.get_nanbox_f64()));
-    assert!(object_takes_store_value(local.get_nanbox_f64()));
-
-    let env = scope.root_nanbox_f64(crate::process::js_process_env());
-    frozen(env.get_nanbox_f64());
-    let name = "PERRY_NAMED_SETTER_FROZEN";
-    for value in ["a", "b"] {
-        assert!(put(env.get_nanbox_f64(), name, value).is_err());
-        assert_eq!(std::env::var(name).as_deref(), Ok(value));
-    }
-    unsafe { std::env::remove_var(name) };
+    let value = text("defined");
+    let (to, name_value) = (target.get_nanbox_f64(), key.get_nanbox_f64());
+    assert!(crate::object::property_ops::create_data_property(
+        to, name_value, value
+    ));
+    check("define", "defined");
 }
 
-fn object_takes_store_value(value: f64) -> bool {
-    unsafe {
-        object_takes_store((value.to_bits() & crate::value::POINTER_MASK) as *const ObjectHeader)
-    }
+#[test]
+fn a_store_on_process_env_runs_no_inherited_setter() {
+    apart(|| {
+        let name = "PERRY_NAMED_SETTER_INHERITED";
+        no_inherited_setter_runs(crate::process::js_process_env(), name, || {
+            std::env::var(name).ok()
+        });
+    });
+}
+
+#[test]
+fn a_store_on_local_storage_runs_no_inherited_setter() {
+    apart(|| {
+        let area = crate::web_storage::local_storage_global_value();
+        no_inherited_setter_runs(area, "inheritedSetter", || {
+            crate::web_storage::test_local_item("inheritedSetter")
+        });
+    });
 }

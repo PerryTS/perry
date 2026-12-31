@@ -608,23 +608,29 @@ fn storage_size(store: &BTreeMap<String, String>) -> usize {
     store.iter().map(|(k, v)| k.len() + v.len()).sum()
 }
 
+/// Write the mirror of `key`: a definition of its own property, so that no
+/// inherited setter runs (as in node, where a store on an area runs none).
 fn sync_named_property(kind: StorageKind, key: &str, value: Option<&str>) {
-    if reserved_storage_name(key) {
+    if reserved_storage_name(key) || storage_object(kind).is_null() {
         return;
     }
-    let obj = storage_object(kind);
-    if obj.is_null() {
-        return;
-    }
-    let key_hdr = string(key);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = value.map(|value| scope.root_nanbox_f64(boxed_str(value)));
+    let key = scope.root_string_ptr(string(key));
     MIRROR_WRITE.with(|writing| {
-        crate::exception::with_flag_set(writing, || match value {
-            Some(value) => {
-                crate::object::js_object_set_field_by_name(obj, key_hdr, boxed_str(value));
-            }
-            None => {
-                crate::object::js_object_delete_field(obj, key_hdr);
-            }
+        crate::exception::with_flag_set(writing, || {
+            key.with_const_ptr::<crate::StringHeader, _>(|key| match &value {
+                Some(value) => unsafe {
+                    crate::object::object_ops::define_property_force_store_value(
+                        storage_object(kind),
+                        key,
+                        value.get_nanbox_f64(),
+                    );
+                },
+                None => {
+                    crate::object::js_object_delete_field(storage_object(kind), key);
+                }
+            })
         })
     });
 }

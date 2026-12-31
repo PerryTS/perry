@@ -1202,8 +1202,9 @@ pub extern "C" fn js_setenv(name_ptr: *const StringHeader, value: f64) {
             ));
             with_env_cache_mutation(|| {
                 key.with_const_ptr(|key| {
+                    // A definition: no inherited setter runs, as in node.
                     rooted_value.with_const_ptr::<StringHeader, _>(|value| {
-                        crate::object::js_object_set_field_by_name(
+                        crate::object::object_ops::define_property_force_store_value(
                             crate::value::js_nanbox_get_pointer(object.get_nanbox_f64())
                                 as *mut crate::ObjectHeader,
                             key,
@@ -1712,16 +1713,14 @@ fn refresh_process_env_object(value: f64) -> f64 {
                     as *mut crate::ObjectHeader;
                 if reorder {
                     crate::object::js_object_delete_field(obj, key);
-                    // The mirror owns native data fields. Re-appending one
-                    // must not invoke an inherited JavaScript setter.
-                    crate::object::object_ops::define_property_force_store_value(
-                        obj,
-                        key,
-                        val.get_nanbox_f64(),
-                    );
-                } else {
-                    crate::object::js_object_set_field_by_name(obj, key, val.get_nanbox_f64());
                 }
+                // The mirror owns native data fields. Writing one must not
+                // invoke an inherited JavaScript setter.
+                crate::object::object_ops::define_property_force_store_value(
+                    obj,
+                    key,
+                    val.get_nanbox_f64(),
+                );
             });
         }
     });
