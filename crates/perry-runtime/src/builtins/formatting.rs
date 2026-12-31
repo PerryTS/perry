@@ -1484,7 +1484,7 @@ unsafe fn format_object_as_json(
             Some(name) => Some(name.to_string()),
             None if boxed_base.is_none() && is_null_proto => {
                 let object = crate::value::js_nanbox_pointer(obj_ptr as i64);
-                let kind = if is_module_namespace(object) {
+                let kind = if crate::object::is_es_module_namespace(object) {
                     "Module"
                 } else {
                     "Object"
@@ -1931,24 +1931,13 @@ unsafe fn array_extra_names(arr: *const crate::array::ArrayHeader) -> Vec<(Strin
     named
 }
 
-/// Not the namespace of a builtin module, whose class is another one.
-fn is_module_namespace(value: f64) -> bool {
-    let value = crate::JSValue::from_bits(value.to_bits());
-    let object = value.as_pointer::<crate::object::ObjectHeader>();
-    value.is_pointer()
-        && crate::object::is_valid_obj_ptr(object.cast())
-        // SAFETY: a live object cell.
-        && unsafe { crate::object::member_class_id((*object).class_id) }
-            == crate::object::MODULE_NAMESPACE_CLASS_ID
-}
-
 /// `receiver` is the inspected object, the getter's `this` under `getters`.
 fn format_accessor_property(
     acc: crate::object::AccessorDescriptor,
     receiver: f64,
     depth: usize,
 ) -> String {
-    if is_module_namespace(receiver) {
+    if crate::object::is_es_module_namespace(receiver) {
         // The accessor of an export is internal: the program sees a value.
         let value = crate::exception::catch_js_throw(|| {
             let _own_settings = InspectSettingsGuard::for_program_code();
