@@ -86,44 +86,47 @@ pub(crate) fn scan(visitor: &mut GcRootVisitor<'_>) {
         }
     }
     let agent = perry_ffi::agent_post::current_agent();
-    let full_mark = visitor.is_full_mark();
-    // A full mark reaches a parked record only through a word naming it.
-    let skips = |id| full_mark && !perry_ffi::handle_lifecycle::payload_edges_are_rooted(id);
+    // Only these two kinds of scan ask for the ids a record names.
+    let names_ids = visitor.is_full_mark() || visitor.is_cycle_start();
     perry_ffi::iter_handle_entries_of_mut::<Http2SessionHandle, _>(|id, session| {
-        if session.owner_agent != agent || skips(id) {
+        if session.owner_agent != agent {
             return;
         }
-        visitor.visit_nanbox_f64_slot(&mut session.socket_value);
-        visitor.visit_nanbox_f64_slot(&mut session.destroy_error);
-        listeners(&mut session.listeners, visitor);
-        for callback in session.close_callbacks.iter_mut() {
-            visitor.visit_i64_slot(callback);
-        }
-        for (_, callback) in session.ping_sent.iter_mut() {
-            visitor.visit_i64_slot(callback);
-        }
-        for (_, _, callback) in session.settings_sent.iter_mut() {
-            visitor.visit_i64_slot(callback);
-        }
-        visitor.visit_i64_slot(&mut session.timeout_callback);
-        visitor.visit_i64_slot(&mut session.identity_callback);
+        visitor.payload(id, |visitor| {
+            visitor.visit_nanbox_f64_slot(&mut session.socket_value);
+            visitor.visit_nanbox_f64_slot(&mut session.destroy_error);
+            listeners(&mut session.listeners, visitor);
+            for callback in session.close_callbacks.iter_mut() {
+                visitor.visit_i64_slot(callback);
+            }
+            for (_, callback) in session.ping_sent.iter_mut() {
+                visitor.visit_i64_slot(callback);
+            }
+            for (_, _, callback) in session.settings_sent.iter_mut() {
+                visitor.visit_i64_slot(callback);
+            }
+            visitor.visit_i64_slot(&mut session.timeout_callback);
+            visitor.visit_i64_slot(&mut session.identity_callback);
+        });
     });
     perry_ffi::iter_handle_entries_of_mut::<Http2StreamHandle, _>(|id, stream| {
-        if stream.owner_agent != agent || skips(id) {
+        if stream.owner_agent != agent {
             return;
         }
-        listeners(&mut stream.listeners, visitor);
-        visitor.visit_nanbox_f64_slot(&mut stream.sent_headers);
-        visitor.visit_nanbox_f64_slot(&mut stream.sent_trailers);
-        visitor.visit_nanbox_f64_slot(&mut stream.sent_info_headers);
-        if let Some(exchange) = stream.exchange.as_mut() {
-            visitor.visit_nanbox_f64_slot(&mut exchange.error);
-        }
-        // The id is not reissued while the stream has it, which only a full
-        // mark decides.
-        if full_mark {
-            visitor.visit_nanbox_f64_slot(&mut handle_to_pointer_f64(stream.session_handle));
-        }
+        visitor.payload(id, |visitor| {
+            listeners(&mut stream.listeners, visitor);
+            visitor.visit_nanbox_f64_slot(&mut stream.sent_headers);
+            visitor.visit_nanbox_f64_slot(&mut stream.sent_trailers);
+            visitor.visit_nanbox_f64_slot(&mut stream.sent_info_headers);
+            if let Some(exchange) = stream.exchange.as_mut() {
+                visitor.visit_nanbox_f64_slot(&mut exchange.error);
+            }
+            // The id is not reissued while the stream has it, which only a full
+            // mark decides.
+            if names_ids {
+                visitor.visit_nanbox_f64_slot(&mut handle_to_pointer_f64(stream.session_handle));
+            }
+        });
     });
 }
 

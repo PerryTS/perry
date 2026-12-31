@@ -33,7 +33,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 type Mark = extern "C" fn(u64, *mut c_void);
 unsafe extern "C" {
-    fn perry_ffi_gc_request_handle_collection();
+    fn perry_ffi_gc_request_handle_collection(grown: usize, left: usize);
     fn perry_ffi_gc_register_fetch_trace(
         phase: extern "C" fn(u32),
         observe: extern "C" fn(u64, Mark, *mut c_void) -> bool,
@@ -138,6 +138,11 @@ impl<T> Kept<T> {
         &mut self.data
     }
 
+    /// Does the next full trace release this record of ours if no word names it?
+    pub(super) fn next_trace_judges(&self) -> bool {
+        self.accessed < EPOCH.with(Cell::get).young_since
+    }
+
     /// Is the record of this thread, whose heap its values are in?
     pub(super) fn is_ours(&self) -> bool {
         self.thread == EPOCH.with(Cell::get).thread
@@ -168,6 +173,22 @@ pub(crate) fn register_handle_trace() {
     unsafe { perry_ffi_gc_register_fetch_trace(phase, observe, is_live) };
 }
 
+fn ids_left() -> usize {
+    let ids = IDALLOC.lock().unwrap();
+    STREAM_ALLOC_END - ids.next + ids.free.len()
+}
+
+/// Before the ids of a stream or a writer are taken, with no table lock held: an owed
+/// trace runs here. With too few ids left, those nothing names are freed first. A
+/// transform takes one more id after its writable side's.
+pub(super) fn birth_point() {
+    perry_runtime::gc::handle_birth_point();
+    let mut round = 0;
+    while ids_left() < 2 && perry_runtime::gc::perry_ffi_gc_free_handle_ids(round) {
+        round += 1;
+    }
+}
+
 /// Allocate an id. May be called with table locks held.
 pub(super) fn next_stream_id() -> usize {
     let request = with_epoch(|epoch| {
@@ -177,11 +198,12 @@ pub(super) fn next_stream_id() -> usize {
             register_handle_trace();
         }
         epoch.births += 1;
-        epoch.births % epoch.trigger_at == 0
+        (epoch.births % epoch.trigger_at == 0).then_some(epoch.births)
     });
     ensure_gc_registered();
-    if request {
-        unsafe { perry_ffi_gc_request_handle_collection() };
+    perry_runtime::gc::perry_ffi_gc_handle_born();
+    if let Some(births) = request {
+        unsafe { perry_ffi_gc_request_handle_collection(births, ids_left()) };
     }
     let mut ids = IDALLOC.lock().unwrap();
     if let Some(id) = ids.free.pop_front() {
@@ -247,7 +269,8 @@ fn finish_full_trace() {
     let kept = Cell::new(0);
     let dead = state::ids_where(|record| {
         let dead = record.is_dead(&epoch);
-        kept.set(kept.get() + usize::from(!dead));
+        // A record that is only young was not judged: it is no growth of what lives.
+        kept.set(kept.get() + usize::from(!dead && !record.is_root(&epoch)));
         dead
     });
     state::evict(&dead);

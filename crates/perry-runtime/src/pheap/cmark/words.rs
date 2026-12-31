@@ -107,22 +107,52 @@ pub const WORDS: [(&str, u32); 33] = [
     ("leadall", SAB_LEADALL),
 ];
 
-/// More words, in a byte of their own (`Cm::sab2`). None of them turns the plain word loop off.
+/// More words, in a word of their own (`Cm::sab2`). None of them turns the plain word loop off.
 ///
 /// `runslices`: a slice at every run (R-SLICE-PAGE taken away).
-pub const S2_RUNSLICES: u8 = 1;
+pub const S2_RUNSLICES: u16 = 1;
 /// `hookslast`: a region's pages with hooks are swept after its others (R-HOOKS-FIRST).
-pub const S2_HOOKSLAST: u8 = 2;
+pub const S2_HOOKSLAST: u16 = 2;
 /// `bandofall`: the room is measured in the band of all bytes held (R-ROOM-BAND).
-pub const S2_BANDOFALL: u8 = 4;
+pub const S2_BANDOFALL: u16 = 4;
 /// `dueheld`: a window before a full that is due already may double the heap (R-DUE-WINDOW).
-pub const S2_DUEHELD: u8 = 8;
+pub const S2_DUEHELD: u16 = 8;
 /// `plainrows`: the plain word loop takes every shape row for given.
-pub const S2_PLAINROWS: u8 = 16;
-pub const WORDS2: [(&str, u8); 5] = [
+pub const S2_PLAINROWS: u16 = 16;
+/// To ask for a cell's mark gives an old cell to the starting marker (R-ASK; unit tests only).
+pub const S2_ASKGIVES: u16 = 32;
+/// The start gives the marker a weak pair's old value whatever it knows of the key (R-PAIR).
+pub const S2_PAIRGIVES: u16 = 64;
+/// A registry whose cleanup job is recorded is not given to the marker (R-JOB).
+pub const S2_JOBSILENT: u16 = 128;
+/// `recordgives`: the start gives the marker the edges of every handle record (R-RECORD-EDGES).
+pub const S2_RECORDGIVES: u16 = 256;
+/// `noidedges`: an id the marker meets brings no edges.
+pub const S2_NOIDEDGES: u16 = 512;
+/// `idsfree`: the birth of a handle id pays for no marking (R-ID-ROOM).
+pub const S2_IDSFREE: u16 = 1024;
+/// `idsfinal`: a registry without a free id does not collect first.
+pub const S2_IDSFINAL: u16 = 2048;
+/// `endunasked`: the check compares before the pairs of weak maps are judged.
+pub const S2_ENDUNASKED: u16 = 4096;
+/// `outsidewords`: the marker reads the words of every cell and nothing else (R-WORDS).
+pub const S2_OUTSIDEWORDS: u16 = 8192;
+/// `forgetsilent`: the state of an async resource drops its references without a log entry.
+pub const S2_FORGETSILENT: u16 = 16384;
+pub const WORDS2: [(&str, u16); 15] = [
     ("runslices", S2_RUNSLICES),
     ("hookslast", S2_HOOKSLAST),
     ("bandofall", S2_BANDOFALL),
     ("dueheld", S2_DUEHELD),
     ("plainrows", S2_PLAINROWS),
+    ("askgives", S2_ASKGIVES),
+    ("pairgives", S2_PAIRGIVES),
+    ("jobsilent", S2_JOBSILENT),
+    ("recordgives", S2_RECORDGIVES),
+    ("noidedges", S2_NOIDEDGES),
+    ("idsfree", S2_IDSFREE),
+    ("idsfinal", S2_IDSFINAL),
+    ("endunasked", S2_ENDUNASKED),
+    ("outsidewords", S2_OUTSIDEWORDS),
+    ("forgetsilent", S2_FORGETSILENT),
 ];

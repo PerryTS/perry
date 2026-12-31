@@ -770,6 +770,7 @@ unsafe fn compact_set_elements(set: *mut SetHeader) {
         out += 1;
     }
     debug_assert_eq!(out as u32, (*set).size);
+    crate::gc::clear_vacated_slots(elements.add(out) as *mut u64, used - out);
     (*set).used = out as u32;
     (*set).first_live = 0;
     if !(*set).store.is_null() {
@@ -1565,6 +1566,7 @@ pub extern "C" fn js_set_clear(set: *mut SetHeader) {
             // record it as a squeeze of the whole extent.
             // GCCONC slice 3 (SATB): the whole extent leaves the set.
             crate::gc::satb_log_range(elements_ptr_mut(set) as *const u64, extent as usize);
+            crate::gc::clear_vacated_slots(elements_ptr_mut(set) as *mut u64, extent as usize);
             (*set).used = 0;
             (*set).first_live = 0;
             if !(*set).store.is_null() {

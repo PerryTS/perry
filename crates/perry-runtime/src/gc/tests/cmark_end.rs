@@ -67,8 +67,7 @@ fn bites(word: &str, sab: u32, right: fn(u32) -> bool) {
 /// A WeakMap grows in the cycle: its new table is young and has the old one's keys,
 /// one of them an old object that is dead at t0. The sweep frees that key before the
 /// table's own collection, so the end drops the entry. (A key that is set in the
-/// cycle is a strong argument of the call and lives. A WeakRef proves nothing here:
-/// its registry names it to every collection.)
+/// cycle is a strong argument of the call and lives.)
 #[test]
 fn noyoungholders_leaves_a_weak_word_onto_a_swept_cell() {
     bites("noyoungholders", cmark::SAB_NOYOUNGHOLDERS, |sab| {

@@ -120,8 +120,11 @@ mod runtime_root_table;
 pub use roots::*;
 use runtime_root_table::install_runtime_root_scanners_through;
 mod full_trace;
-pub use full_trace::handle_birth_point;
 pub(crate) use full_trace::*;
+pub use full_trace::{
+    HandleRecordEdges, handle_birth_point, perry_ffi_gc_cycle_starts, perry_ffi_gc_free_handle_ids,
+    perry_ffi_gc_handle_born,
+};
 /// #7148: the census of conservative-scan fallbacks and the precise-safepoint
 /// drains that replace them. Declared next to `roots` because
 /// `ManualGcScanGuard` is what records into it.
@@ -1686,6 +1689,7 @@ pub(crate) fn life_collect_full() {
 
 #[cfg(feature = "pheap-audit")]
 pub(crate) use layout_slot_visit::audit_visit_cell_slots;
+pub(crate) use layout_slot_visit::cmark_slot_words;
 #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) use layout_slot_visit::visit_traced_slots;
 

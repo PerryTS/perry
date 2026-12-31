@@ -346,7 +346,7 @@ fn observe_handle_root(bits: u64, valid_ptrs: &ValidPointerSet) {
 /// Shade an admitted header. A root write never re-shades a forwarding alias.
 #[inline]
 pub(super) unsafe fn mark_admitted_root_header(header: *mut GcHeader, root_write: bool) -> bool {
-    let flags = crate::gc::mark_state::flags(header);
+    let flags = crate::gc::mark_state::meet(header);
     if root_write && flags & GC_FLAG_FORWARDED != 0 {
         return false;
     }

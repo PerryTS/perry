@@ -38,6 +38,7 @@ pub(crate) fn begin_full_trace() {
         assert!(!active.replace(true), "full trace already active");
     });
     HANDLE_TRACE_OWED.with(|owed| owed.set(false));
+    crate::pheap::cmark::ids_answered();
     // The prototype identity words emit their carrier edge once per trace.
     crate::object::shapes::note_full_trace_begin();
     if let Some(hook) = FETCH_TRACE.with(Cell::get) {
@@ -352,10 +353,90 @@ pub unsafe extern "C" fn perry_ffi_gc_root_visitor_is_full_mark(ctx: *mut c_void
 
 /// Native registry pressure requests a full trace at the next safe poll;
 /// allocating a numeric handle itself must never collect under table locks.
+/// `grown`: ids born since the registry's last trace; `left`: ids it can still
+/// give out. An open marking cycle ends before too many more are born
+/// (`pheap::cmark::id_room`).
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ffi_gc_request_handle_collection() {
+pub extern "C" fn perry_ffi_gc_request_handle_collection(grown: usize, left: usize) {
     HANDLE_TRACE_OWED.with(|owed| owed.set(true));
+    crate::pheap::cmark::ids_asked(crate::pheap::cmark::id_room(grown, left));
     arm_handle_collection();
+}
+
+/// A registry gives out an id. While it waits for a trace the birth pays for the
+/// marking of the cycle that is to end in it. Nothing collects here, so a caller
+/// may hold its registry's lock.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ffi_gc_handle_born() {
+    if HANDLE_TRACE_OWED.with(Cell::get) {
+        crate::pheap::cmark::id_born();
+    }
+}
+
+/// A registry has no id left: run a full trace here, under the terms of
+/// [`handle_birth_point`], and let it try again. `round` counts the calls for one
+/// id. An id nothing names is free after the second at the latest: one that was
+/// young in the first is judged by the next. False: no more trace helps, or none
+/// may run here.
+#[cold]
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ffi_gc_free_handle_ids(round: u32) -> bool {
+    use crate::pheap::cmark;
+    if round > 1
+        || cmark::sabotaged2(cmark::S2_IDSFINAL)
+        || !crate::pheap::scan::any_point()
+        || !super::thread_gc_initialized()
+    {
+        return false;
+    }
+    crate::pheap::scan::from_entry(super::policy::collect_for_handle_ids)
+}
+
+/// A root scanner reports the edges of the handle record `id` from here on (0: of
+/// no record, or of one native code owns), where `id` belongs to a record that only
+/// JS values own: the next full trace releases it if no word names it
+/// (`pheap::cmark::judged_edges_of`).
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ffi_gc_judged_edges_of(id: u64) {
+    crate::pheap::cmark::judged_edges_of(id);
+}
+/// This young collection starts a marking cycle: root scanners say whose edges
+/// they report ([`perry_ffi_gc_judged_edges_of`]).
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ffi_gc_cycle_starts() -> bool {
+    NOTE_IDS.with(Cell::get)
+}
+
+/// The slots a root scanner visits while it lives are the edges of one handle record.
+/// The young collection that starts a marking cycle asks whose they are if the full
+/// trace to come keeps the record only for a word that names its id.
+pub struct HandleRecordEdges(bool);
+impl HandleRecordEdges {
+    pub fn of(id: usize, next_trace_judges: impl FnOnce() -> bool) -> Self {
+        let judged = perry_ffi_gc_cycle_starts() && next_trace_judges();
+        if judged {
+            perry_ffi_gc_judged_edges_of(id as u64);
+        }
+        Self(judged)
+    }
+}
+impl Drop for HandleRecordEdges {
+    fn drop(&mut self) {
+        if self.0 {
+            perry_ffi_gc_judged_edges_of(0);
+        }
+    }
+}
+
+/// The id of the record a handle id names: a stream's controller and its BYOB
+/// request are the stream's id with a bit of the band's upper three quarters.
+pub(crate) fn handle_record_id(id: u64) -> u64 {
+    use crate::value::addr_class::{STREAM_ID_BAND_END, STREAM_ID_BAND_START, is_stream_id_band};
+    if !is_stream_id_band(id as usize) {
+        return id;
+    }
+    let (start, end) = (STREAM_ID_BAND_START as u64, STREAM_ID_BAND_END as u64);
+    start + (id - start) % ((end - start) / 4)
 }
 
 /// Scan targets: runs a handle trace the registries owe
@@ -380,10 +461,21 @@ pub fn handle_birth_point() {
 #[cold]
 #[inline(never)]
 fn handle_birth_slow() {
+    use crate::pheap::cmark::{Phase, phase};
     // The schedule is process-wide; a thread without a collector has no heap.
-    if crate::pheap::scan::any_point() && super::thread_gc_initialized() {
-        super::evaluate_at_external_birth();
+    if !crate::pheap::scan::any_point() || !super::thread_gc_initialized() {
+        return;
     }
+    if HANDLE_TRACE_OWED.with(Cell::get) && !super::schedule::gc_schedule_enabled() {
+        match phase() {
+            // The open cycle answers; the births pay for its marking.
+            Phase::Marking => return,
+            // None is open, whatever became of the one that was asked for.
+            Phase::Idle => arm_handle_collection(),
+            _ => {}
+        }
+    }
+    super::evaluate_at_external_birth();
 }
 
 /// [`handle_birth_point`] for `perry_ffi`, whose registry holds the handles of

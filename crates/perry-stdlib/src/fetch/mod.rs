@@ -256,23 +256,36 @@ fn forbidden_header_failure(
     })
 }
 
+/// A recycled id or the next fresh one; none when the band is used up.
+fn take_fetch_handle_id() -> Option<usize> {
+    let recycled = FREE_FETCH_HANDLE_IDS.lock().unwrap().pop();
+    recycled.or_else(|| {
+        let mut id_guard = NEXT_FETCH_HANDLE_ID.lock().unwrap();
+        let id = *id_guard;
+        if id >= FETCH_HANDLE_ID_END {
+            return None;
+        }
+        *id_guard += 1;
+        drop(id_guard);
+        lifecycle::note_fresh_band_id(id);
+        Some(id)
+    })
+}
+
 fn alloc_fetch_handle_id() -> usize {
     // An owed handle trace runs here: no registry guard may be held.
     perry_runtime::gc::handle_birth_point();
-    let recycled = FREE_FETCH_HANDLE_IDS.lock().unwrap().pop();
-    let id = match recycled {
-        Some(id) => id,
-        None => {
-            let mut id_guard = NEXT_FETCH_HANDLE_ID.lock().unwrap();
-            let id = *id_guard;
-            if id >= FETCH_HANDLE_ID_END {
-                panic!("Web Fetch handle id range exhausted");
-            }
-            *id_guard += 1;
-            drop(id_guard);
-            lifecycle::note_fresh_band_id(id);
-            id
+    perry_runtime::gc::perry_ffi_gc_handle_born();
+    let mut round = 0;
+    let id = loop {
+        if let Some(id) = take_fetch_handle_id() {
+            break id;
         }
+        // Ids nothing names are free after a full trace, or the second.
+        if !perry_runtime::gc::perry_ffi_gc_free_handle_ids(round) {
+            panic!("Web Fetch handle id range exhausted");
+        }
+        round += 1;
     };
     lifecycle::register(id);
     if perry_runtime::hot_diag::receiver_repr_on() {

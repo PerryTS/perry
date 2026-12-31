@@ -492,6 +492,11 @@ impl GcMutableSlot {
         }
     }
 
+    /// Is the slot a word of a shape row, not of the cell or of what it owns?
+    pub(in crate::gc) fn is_runtime_root(&self) -> bool {
+        matches!(self.owner, GcSlotOwner::RuntimeRoot)
+    }
+
     /// RuntimeRoot slots are the shape's keys array, prototype identity or
     /// evaluation holder. Only the keys array is an untagged word; the two
     /// identities are NaN-boxed. Thus this exact descriptor proves that a
@@ -506,8 +511,7 @@ impl GcMutableSlot {
         }
         let header = header_from_user_ptr(bits as usize as *const u8);
         debug_assert!(crate::gc_type_is_array!((*header).obj_type));
-        crate::gc::mark_state::flags(header) & (GC_FLAG_MARKED | GC_FLAG_FORWARDED)
-            == GC_FLAG_MARKED
+        crate::gc::mark_state::meet(header) & (GC_FLAG_MARKED | GC_FLAG_FORWARDED) == GC_FLAG_MARKED
     }
 
     #[inline(always)]

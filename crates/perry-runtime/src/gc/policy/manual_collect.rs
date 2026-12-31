@@ -178,11 +178,25 @@ pub(super) fn manual_gc_collect_now() {
     // escalation here costs nothing it was protecting.
     //
     // Default-off knob, so nothing about an ordinary `gc()` changes.
-    // The entry of a manual `gc()`.
-    crate::pheap::scan::from_entry(|| {
+    // The entry of a manual `gc()`, taken before the frame that holds the outcome.
+    crate::pheap::scan::from_entry(manual_gc_collect_from_entry);
+}
+
+/// The collection of [`manual_gc_collect_now`], its frame below the scan origin. The outcome
+/// is several hundred words, most of them written only when the call returns: in a scanned
+/// frame the collection read what the call before had left there, and `gc()` after `gc()`
+/// kept the same dead cell, with everything it named.
+#[inline(never)]
+fn manual_gc_collect_from_entry() {
+    let collect = || {
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Manual))
-    })
-    .emit_after_current();
+    };
+    let outcome = if crate::pheap::scan::sabotage() & crate::pheap::scan::OWNFRAMES != 0 {
+        crate::pheap::scan::from_entry(collect)
+    } else {
+        collect()
+    };
+    outcome.emit_after_current();
 }
 
 /// `perry/gc` `collect()` — explicit full collection, same semantics as the

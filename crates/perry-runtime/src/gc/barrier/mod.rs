@@ -583,7 +583,7 @@ fn incremental_mark_barrier_value_with_valid_ptrs(
         return false;
     }
     unsafe {
-        let flags = crate::gc::mark_state::flags(header);
+        let flags = crate::gc::mark_state::meet(header);
         if flags & (GC_FLAG_MARKED | GC_FLAG_FORWARDED) != 0
             || crate::gc::pin::pinned_counts_as_marked(flags)
         {
@@ -640,6 +640,14 @@ pub(crate) fn gc_weak_read_shade(value_bits: u64) -> bool {
         satb::satb_log_value(value_bits);
     }
     incremental_mark_barrier_value(value_bits)
+}
+
+/// The running collection's weak pass puts `value_bits` into a root table
+/// (`pheap::cmark::made_root`).
+pub(crate) fn gc_weak_made_root(value_bits: u64) {
+    if !crate::pheap::cmark::made_root(value_bits) {
+        satb::satb_log_value(value_bits);
+    }
 }
 
 #[cfg(test)]
@@ -1828,7 +1836,9 @@ pub(crate) use runtime_stores::*;
 
 // GCCONC slice 3: the SATB log (flag, per-thread chunk, drain).
 pub(crate) mod satb;
-pub(crate) use satb::{satb_log_range, satb_marking, satb_pre_store, satb_pre_store_ptr};
+pub(crate) use satb::{
+    clear_vacated_slots, satb_log_range, satb_marking, satb_pre_store, satb_pre_store_ptr,
+};
 /// Gen-GC Phase C: read the current remembered set size — used
 /// by tests and `PERRY_GC_DIAG=1` output to confirm barrier
 /// activity. Returns 0 in Phase C1 since no codegen-emitted

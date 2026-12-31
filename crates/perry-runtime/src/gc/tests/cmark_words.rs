@@ -73,7 +73,8 @@ fn bites(word: &str, sab: u32, kept: fn(u32) -> bool) {
 
 #[test]
 fn every_marker_word_is_a_known_word() {
-    for (word, _) in cmark::WORDS {
+    let second = cmark::WORDS2.map(|(word, _)| word);
+    for word in cmark::WORDS.map(|(word, _)| word).into_iter().chain(second) {
         assert!(
             crate::pheap::scan::SABOTAGE_WORDS.contains(&word),
             "PHEAP_SABOTAGE={word} would end the process"

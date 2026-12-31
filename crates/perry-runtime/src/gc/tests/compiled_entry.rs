@@ -103,3 +103,37 @@ fn a_birth_of_compiled_code_scans_none_of_its_own_frames() {
         "the sabotage word reads the frames of the birth"
     );
 }
+
+/// The words one `gc()` reads from the stack.
+fn words_of_a_manual_collection(sabotage: u16) -> u64 {
+    let run = move || {
+        gc_init();
+        scan::test_force_scan();
+        scan::set_sabotage(scan::sabotage() | sabotage);
+        let before = (scan::stats().collections, scan::stats().words_sum);
+        js_gc_collect();
+        let stats = scan::stats();
+        let ran = stats.collections - before.0;
+        assert!(ran > 0, "premise: gc() scans the stack");
+        (stats.words_sum - before.1) / ran
+    };
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(run)
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+/// The frame that receives the outcome of a `gc()` lies below its scan origin: its words are
+/// what an earlier `gc()` left there.
+#[test]
+fn a_manual_collection_does_not_scan_the_home_of_its_outcome() {
+    let home = (size_of::<GcCollectOutcome>() / size_of::<usize>()) as u64;
+    let own = words_of_a_manual_collection(0);
+    let with_home = words_of_a_manual_collection(OWNFRAMES);
+    assert!(
+        own + home <= with_home,
+        "{own} words read, {with_home} with the home of {home} words"
+    );
+}

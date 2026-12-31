@@ -88,7 +88,7 @@ pub(crate) fn register_with_identity<T: 'static + Send + Sync>(
 ) -> Handle {
     // An owed handle trace runs here: no lock a root scanner takes may be held.
     perry_runtime::gc::handle_birth_point();
-    let identity = match begin_common_registration() {
+    let identity = match begin_at_birth_point() {
         Ok(identity) => identity,
         Err(error) => {
             drop(make);
@@ -160,7 +160,7 @@ pub(crate) fn drop_handles_where<T: 'static + Send + Sync>(select: impl Fn(&T) -
 pub fn register_reclaimable_handle<T: 'static + Send + Sync>(value: T) -> Handle {
     // As in `register_with_identity`.
     perry_runtime::gc::handle_birth_point();
-    let identity = match begin_common_registration() {
+    let identity = match begin_at_birth_point() {
         Ok(identity) => identity,
         Err(error) => {
             drop(value);
@@ -199,6 +199,14 @@ pub use perry_ffi::handle_lifecycle::{parked_handle_count, retain_strongly};
 fn begin_common_registration() -> Result<NativeRegistrationIdentity, NativeRegistrationError> {
     perry_ffi::handle_lifecycle::note_registration();
     REGISTRATIONS.begin_registration_in_domain(*COMMON_DOMAIN, NativeRegistrationKind::Payload)
+}
+
+/// [`begin_common_registration`] where a collection may run: with no id left, the ids
+/// nothing names are freed first.
+fn begin_at_birth_point() -> Result<NativeRegistrationIdentity, NativeRegistrationError> {
+    begin_common_registration().or_else(|error| {
+        perry_ffi::handle_lifecycle::retry_with_freed_ids(error, begin_common_registration)
+    })
 }
 
 /// True exhaustion — every id in the shared band is live or still named by a
@@ -554,18 +562,14 @@ fn scan_native_payload_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     // Minors and relocation scans rewrite every bag owned by this mutator.
     // The bags have their own lock and the visitor runs no registry code.
     for entry in HANDLES.iter() {
-        if visitor.is_full_mark()
-            && !perry_ffi::handle_lifecycle::payload_edges_are_rooted(*entry.key())
-        {
-            continue;
-        }
-        entry.with_props_slot(|slot| visitor.visit_nanbox_u64_slot(slot));
+        visitor.payload(*entry.key(), |visitor| {
+            entry.with_props_slot(|slot| visitor.visit_nanbox_u64_slot(slot));
+        });
     }
     for (id, cell) in DEFERRED.snapshot() {
-        if visitor.is_full_mark() && !perry_ffi::handle_lifecycle::payload_edges_are_rooted(id) {
-            continue;
-        }
-        cell.with_props_slot(|slot| visitor.visit_nanbox_u64_slot(slot));
+        visitor.payload(id, |visitor| {
+            cell.with_props_slot(|slot| visitor.visit_nanbox_u64_slot(slot));
+        });
     }
 }
 pub(crate) fn clear_native_payload_bags_in_freed_ranges(

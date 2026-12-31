@@ -81,14 +81,15 @@ unsafe fn arena_bits(header: *const GcHeader) -> Option<crate::arena::MarkBits> 
 /// Every `GC_FLAG_ARENA` cell is a page-heap cell, whose mark is
 /// a bit of its page (`pheap::test_mark`). Between collections that bit is set
 /// exactly on old cells.
+///
+/// A question, and nothing else (R-ASK): weak tables ask it about cells nothing
+/// names. A trace or a root scan that follows a reference asks [`meet`].
 #[inline(always)]
 pub(crate) unsafe fn is_marked(header: *const GcHeader) -> bool {
     if (*header).gc_flags & GC_FLAG_ARENA != 0 {
         let marked = crate::pheap::test_mark(header as *mut u8);
-        // cmark, the start rule: a root scan of the starting young collection met an old cell.
-        if marked && crate::pheap::cmark::starting_anywhere() {
-            crate::pheap::cmark::start_edge(header as usize, true);
-        }
+        #[cfg(test)]
+        ask_gives(marked, header);
         return marked;
     }
     let flags = (*header).gc_flags;
@@ -107,13 +108,38 @@ pub(crate) unsafe fn flags(header: *const GcHeader) -> u8 {
         };
     }
     if crate::pheap::test_mark(header as *mut u8) {
-        if crate::pheap::cmark::starting_anywhere() {
-            crate::pheap::cmark::start_edge(header as usize, true);
-        }
+        #[cfg(test)]
+        ask_gives(true, header);
         flags | GC_FLAG_MARKED
     } else {
         flags & !GC_FLAG_MARKED
     }
+}
+
+/// The sabotage word `askgives`: R-ASK does not hold.
+#[cfg(test)]
+unsafe fn ask_gives(marked: bool, header: *const GcHeader) {
+    use crate::pheap::cmark;
+    if marked && cmark::starting_anywhere() && cmark::sabotaged2(cmark::S2_ASKGIVES) {
+        cmark::start_edge(header as usize, true);
+    }
+}
+
+/// [`flags`] for a trace or a root scan that followed a reference to `header` and
+/// marks it if it has no mark. In the young collection that starts a marking cycle
+/// an old cell met so is given to the marker (the start rule, `cmark::start_edge`).
+///
+/// # Safety
+/// As for [`is_marked`].
+#[inline(always)]
+pub(crate) unsafe fn meet(header: *const GcHeader) -> u8 {
+    let flags = flags(header);
+    if flags & (GC_FLAG_ARENA | GC_FLAG_MARKED) == GC_FLAG_ARENA | GC_FLAG_MARKED
+        && crate::pheap::cmark::starting_anywhere()
+    {
+        crate::pheap::cmark::start_edge(header as usize, true);
+    }
+    flags
 }
 
 #[inline(always)]
@@ -134,6 +160,11 @@ pub(crate) unsafe fn set_marked(header: *mut GcHeader) -> bool {
             crate::pheap::cmark::start_edge(header as usize, true);
         }
         return !was_set;
+    }
+    if crate::pheap::cmark::starting_anywhere()
+        && crate::pheap::cmark::keeps_malloc_edge(header as usize)
+    {
+        return false;
     }
     let flags = flag_byte(header).fetch_or(GC_FLAG_MARKED, Relaxed);
     if flags & GC_FLAG_MARKED != 0 || row_marks(flags) {
@@ -159,6 +190,16 @@ pub(crate) unsafe fn clear_marked(header: *mut GcHeader) {
 #[inline(always)]
 pub(crate) unsafe fn bits_of(header: *const GcHeader) -> Option<crate::arena::MarkBits> {
     arena_bits(header)
+}
+
+/// [`meet`] with the mark bits of `header`'s block already resolved.
+///
+/// # Safety
+/// As for [`flags_in`].
+#[inline(always)]
+pub(crate) unsafe fn meet_in(bits: Option<crate::arena::MarkBits>, header: *const GcHeader) -> u8 {
+    let _ = bits;
+    meet(header)
 }
 
 /// [`flags`] with the mark bits of `header`'s block already resolved.

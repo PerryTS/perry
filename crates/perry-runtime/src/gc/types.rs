@@ -499,6 +499,83 @@ pub(crate) enum GcRewriteDescriptorKind {
     GrowingString,
 }
 
+/// Where the reference slots of a cell lie (R-WORDS).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum GcSlotPlace {
+    /// In the words of the cell: whoever reads them all has every reference.
+    Cell,
+    /// There, and in the shape row the cell names (`cmark::follow_row`).
+    CellAndRow,
+    /// Some lie in memory the cell owns outside the heap. Only the descriptor walk
+    /// (`gc/layout_slot_visit.rs`) finds them.
+    Outside,
+}
+
+impl GcRewriteDescriptorKind {
+    /// R-WORDS: the marker of a cycle reads a cell by its words, so a kind with a slot
+    /// anywhere else has to say so. No wildcard: a new kind does not compile until it is
+    /// answered. `PHEAP_VERIFY` holds the answer against every slot the walk enumerates
+    /// (`gc/verify.rs`).
+    pub(crate) const fn slot_place(self) -> GcSlotPlace {
+        match self {
+            // A Rust vector of stores per AsyncLocalStorage (`async_context.rs`).
+            Self::AsyncSnapshot | Self::AsyncResourceState => GcSlotPlace::Outside,
+            Self::Object | Self::ObjectMeta => GcSlotPlace::CellAndRow,
+            // The entries follow the head; the marker leaves them to the end (weak).
+            Self::WeakStorage => GcSlotPlace::Cell,
+            // The payload behind the handle is foreign memory no collection reads: its
+            // owner and its callbacks are words of the cell.
+            Self::NativeHandle => GcSlotPlace::Cell,
+            // The tape and an automaton are numbers.
+            Self::LazyArray | Self::RegexProgram => GcSlotPlace::Cell,
+            // The entries follow the head of the store; its index holds positions.
+            Self::MapStore | Self::SetStore => GcSlotPlace::Cell,
+            Self::Overflow
+            | Self::Box
+            | Self::Scope
+            | Self::Leaf
+            | Self::Array
+            | Self::RegExp
+            | Self::Closure
+            | Self::Promise
+            | Self::Symbol
+            | Self::Error
+            | Self::Map
+            | Self::Set
+            | Self::Proxy
+            | Self::Buffer
+            | Self::MetaOnly
+            | Self::NativePodView
+            | Self::RecordArray
+            | Self::GrowingString => GcSlotPlace::Cell,
+        }
+    }
+}
+
+/// The types with [`GcSlotPlace::Outside`], one bit each, from the descriptor table.
+const TYPES_WITH_OUTSIDE_SLOTS: [u64; 2] = {
+    let rows = byte_type_infos();
+    let mut bits = [0u64; 2];
+    let mut ty = 0;
+    while ty < rows.len() {
+        if matches!(
+            rows[ty].rewrite_descriptor_kind.slot_place(),
+            GcSlotPlace::Outside
+        ) {
+            bits[ty >> 6] |= 1 << (ty & 63);
+        }
+        ty += 1;
+    }
+    bits
+};
+
+/// Do some reference slots of this type lie outside the cell?
+#[inline(always)]
+pub(crate) const fn gc_type_has_outside_slots(obj_type: u8) -> bool {
+    obj_type <= GC_TYPE_MAX
+        && TYPES_WITH_OUTSIDE_SLOTS[(obj_type >> 6) as usize] >> (obj_type & 63) & 1 != 0
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GcLayoutSlotKind {
     None,

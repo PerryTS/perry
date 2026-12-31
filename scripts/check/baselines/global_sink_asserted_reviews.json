@@ -369,7 +369,7 @@
   "crates/perry-runtime/src/gc/tests/scan_service.rs::DROPS": {
     "claim": "Each test that uses DROPS declares its own fn-local static, so no other test can write the counter it asserts on. The hits in other files read their own statics of that name. Re-audited for the page heap: tests added; each declares its own fn-local DROPS and passes it to its release helper.",
     "source_sha256": {
-      "crates/perry-runtime/src/gc/tests/scan_service.rs": "84b50944c0aa2ed2f4f43f6f91bbc22f53e27c543c15828a0dfb0410fe7b76cd"
+      "crates/perry-runtime/src/gc/tests/scan_service.rs": "ee0f01aef5240271d4218823228ab197a7fc4ad4b53bbbe3184c415b5cdfcd4c"
     }
   },
   "crates/perry-runtime/src/pheap/audit.rs::FIRST": {

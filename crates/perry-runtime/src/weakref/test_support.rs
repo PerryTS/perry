@@ -347,3 +347,10 @@ pub(crate) fn raw_entry_value(obj: *const crate::ObjectHeader, key: u64) -> Opti
             .map(|entry| entry.value)
     }
 }
+
+/// Take the oldest recorded cleanup job off the list, as its delivery does.
+pub(crate) fn take_recorded_registry() -> Option<u64> {
+    super::PENDING_FINALIZATION_JOBS
+        .with(|jobs| jobs.borrow_mut().pop_front())
+        .map(|job| job.registry.to_bits())
+}

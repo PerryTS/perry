@@ -16,10 +16,12 @@
 //!
 //! **Pacing.** Handle ids carry no GC payload, so registry growth alone never
 //! reaches the heap's own triggers. A full trace is requested when this
-//! mutator's owned-id count reaches `trigger_at`, reset after every trace to
-//! twice the survivors (never below [`MIN_TRIGGER`]), so reclamation work is
-//! amortised against growth rather than paid every N allocations regardless of
-//! heap size. `alloc_fetch_handle_id` additionally asks for traces while the
+//! mutator's owned-id count reaches `trigger_at`: what every trace left, and as
+//! many again as it proved reachable (never below [`MIN_TRIGGER`]), so reclamation
+//! work is amortised against growth rather than paid every N allocations regardless
+//! of heap size. An id the trace only kept because it is young pays for none: were it
+//! counted, the ids born inside each marking cycle would move the next trigger up
+//! by their number, without end. `alloc_fetch_handle_id` additionally asks for traces while the
 //! process-wide band is nearly exhausted.
 //!
 //! **Locking.** A collection runs on the allocating thread and, through this
@@ -36,7 +38,7 @@ use std::ffi::c_void;
 
 type Mark = extern "C" fn(u64, *mut c_void);
 unsafe extern "C" {
-    fn perry_ffi_gc_request_handle_collection();
+    fn perry_ffi_gc_request_handle_collection(grown: usize, left: usize);
 }
 
 /// Owned-id count below which registry growth never requests a full trace.
@@ -109,7 +111,16 @@ pub(super) fn register(id: usize) {
 /// callers may hold registry locks. The next id allocation serves it
 /// (`gc::handle_birth_point`), or any cell allocation.
 pub(super) fn request_full_trace() {
-    unsafe { perry_ffi_gc_request_handle_collection() };
+    let grown = EPOCH.with(|epoch| epoch.borrow().born.len());
+    let fresh = FETCH_HANDLE_ID_END - *NEXT_FETCH_HANDLE_ID.lock().unwrap();
+    let left = fresh + FREE_FETCH_HANDLE_IDS.lock().unwrap().len();
+    unsafe { perry_ffi_gc_request_handle_collection(grown, left) };
+}
+
+/// Does the next full trace release `id` if it meets no word that names it? An id
+/// born since the last one is young there.
+pub(super) fn next_trace_judges(id: usize) -> bool {
+    EPOCH.with(|epoch| !epoch.borrow().born.contains(&id))
 }
 
 /// Called for every id taken fresh from the band (not from the free list).
@@ -176,7 +187,7 @@ fn finish_full_trace() {
     // Object URLs are strong roots until revoked. Blobs have no edges, so
     // excluding them here is equivalent to marking them.
     let object_urls = crate::fetch_blob::object_url_blob_ids();
-    let (dead, survivors) = OWNED.with(|owned| {
+    let (dead, survivors, proven) = OWNED.with(|owned| {
         let mut owned = owned.borrow_mut();
         debug_assert!(
             young
@@ -189,10 +200,14 @@ fn finish_full_trace() {
         };
         let dead: Vec<_> = owned.iter().copied().filter(|id| !keep(id)).collect();
         owned.retain(|id| keep(id));
-        (dead, owned.len())
+        let proven = owned
+            .iter()
+            .filter(|id| !young.contains(id) && !born.contains(id))
+            .count();
+        (dead, owned.len(), proven)
     });
     EPOCH.with(|epoch| {
-        epoch.borrow_mut().trigger_at = MIN_TRIGGER.max(survivors.saturating_mul(2));
+        epoch.borrow_mut().trigger_at = survivors.saturating_add(MIN_TRIGGER.max(proven));
     });
     release(&dead);
 }
