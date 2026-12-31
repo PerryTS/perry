@@ -1,0 +1,1 @@
+`WebAssembly.Table.prototype.get` returns the exported function object itself, and `get`, `set` and `grow` throw Node's `RangeError` or `TypeError` where they gave `undefined`. `String(memory)` is `[object WebAssembly.Memory]`, and the other `WebAssembly` objects have their `Symbol.toStringTag` too.
