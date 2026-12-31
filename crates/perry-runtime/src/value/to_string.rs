@@ -154,6 +154,20 @@ pub(crate) fn reference_to_string(
         }
         return crate::string::js_string_from_bytes(b"[object Object]".as_ptr(), 15);
     }
+    // ToPrimitive(value, string) of a native handle, by property reads alone:
+    // its payload is an id, so none of the header probes below apply.
+    if jsval.is_handle() && !skip_to_primitive {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let handle = scope.root_nanbox_f64(value);
+        // SAFETY: both accept any value and read a handle through its dispatchers.
+        let primitive = unsafe { crate::symbol::js_to_primitive(value, 2) };
+        if primitive.to_bits() != value.to_bits() {
+            return js_jsvalue_to_string_impl(primitive, reject_result);
+        }
+        if let Some(primitive) = unsafe { ordinary_to_primitive_string(handle.get_nanbox_f64()) } {
+            return js_jsvalue_to_string_impl(primitive, reject_result);
+        }
+    }
     // Only a *real heap pointer* (above the whole synthetic handle band)
     // may enter the object-deref block below. The prior `>= 0x10000` floor
     // let fetch/Blob/socket/stream handle ids (0x40000+) through, so
