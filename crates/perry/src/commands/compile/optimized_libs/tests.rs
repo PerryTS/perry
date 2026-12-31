@@ -162,6 +162,10 @@ fn node_test_usage_enables_mod_node_test_cross_feature() {
         cross_on.iter().any(|f| f == "perry-runtime/mod-node-test"),
         "node:test usage should enable mod-node-test, got {cross_on:?}"
     );
+    assert!(
+        cross_on.iter().any(|f| f == "perry-runtime/proxy"),
+        "mock.property returns a Proxy, got {cross_on:?}"
+    );
 
     let without = CompilationContext::new(dir.path().to_path_buf());
     let cross_off = auto_optimized_cross_features(&without, &empty_features, &[]);

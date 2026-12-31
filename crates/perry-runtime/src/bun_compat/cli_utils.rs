@@ -600,7 +600,12 @@ extern "C" fn xxhash64_closure(
     crate::value::js_nanbox_bigint(bigint as i64)
 }
 
+/// Every read of the export comes here, so a member it has stays as it is.
 pub(crate) fn decorate_bun_hash_impl(value: f64) -> f64 {
+    let raw = JSValue::from_bits(value.to_bits()).as_pointer::<u8>() as usize;
+    if crate::closure::closure_get_own_dynamic_prop(raw, "xxHash64").is_some() {
+        return value;
+    }
     let scope = RuntimeHandleScope::new();
     let hash = scope.root_nanbox_f64(value);
     let xxhash = scope.root_nanbox_f64(closure2(
