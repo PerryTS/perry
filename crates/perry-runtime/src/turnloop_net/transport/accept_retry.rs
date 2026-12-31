@@ -205,9 +205,7 @@ pub(in crate::turnloop_net) fn accept_failed_id(
     };
     match after_failure(handle, false, error.code) {
         Next::Now => resume_id(id, subsystem),
-        Next::Later => wait_id(id, subsystem, error),
-        #[cfg(unix)]
-        Next::Never => wait_id(id, subsystem, error),
+        _ => wait_id(id, subsystem, error),
     }
 }
 

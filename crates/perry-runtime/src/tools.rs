@@ -275,11 +275,17 @@ pub unsafe extern "C" fn perry_intent_free(json: *mut c_char) {
 #[path = "tools_mcp.rs"]
 pub mod mcp;
 
-/// The feature install of a program with `@tool` methods, without the server.
-#[cfg(not(unix))]
+/// The feature install of a program with `@tool` methods: runs at the end of
+/// `js_gc_init`, before any module initializes.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_mcp_server() {
-    if std::env::args_os().skip(1).any(|arg| arg == "--mcp-server") {
+    if !std::env::args_os().skip(1).any(|arg| arg == "--mcp-server") {
+        return;
+    }
+    #[cfg(unix)]
+    mcp::install();
+    #[cfg(not(unix))]
+    {
         eprintln!("--mcp-server is supported only on macOS and Linux");
         std::process::exit(2);
     }

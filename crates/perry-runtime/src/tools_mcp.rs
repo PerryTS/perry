@@ -20,13 +20,8 @@ static PROTOCOL_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32:
 /// Lines the stdin reader thread hands to the main thread; `None` is EOF.
 static INBOX: Mutex<VecDeque<Option<String>>> = Mutex::new(VecDeque::new());
 
-/// The feature install of a program with `@tool` methods: runs at the end of
-/// `js_gc_init`, before any module initializes.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_runtime_install_mcp_server() {
-    if !std::env::args_os().skip(1).any(|arg| arg == "--mcp-server") {
-        return;
-    }
+/// Takes stdout for the protocol and serves when the event loop drains.
+pub(super) fn install() {
     unsafe {
         let fd = libc::fcntl(libc::STDOUT_FILENO, libc::F_DUPFD_CLOEXEC, 0);
         if fd >= 0 && libc::dup2(libc::STDERR_FILENO, libc::STDOUT_FILENO) >= 0 {
