@@ -564,6 +564,34 @@ pub fn eof(owner: f64) {
 pub fn flow(owner: f64) {
     socket::flow(owner);
 }
+/// A protocol takes a socket the program had until now: what it read and
+/// nobody consumed, and whether the peer ended after that. The transport reads
+/// from here on, also when the program had paused it. `None` for a value that
+/// is no open plaintext `net.Socket`, and for one a protocol has already.
+pub fn take_over(owner: f64) -> Option<(Vec<u8>, bool)> {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let link = socket_link(owner.get()).ok()?;
+    // SAFETY: The projection proves this payload live, and the borrow ends
+    // before the read starts, which can run JS.
+    let (bytes, ended, start) = unsafe {
+        let fields = &mut (*p::socket_ptr(link).ok()?).ext;
+        let encrypted = fields.tls_parent || fields.tls.is_some() || fields.direct_tls.is_some();
+        if !fields.opened || encrypted || fields.close_codec.is_some() {
+            return None;
+        }
+        let start = !fields.read_ended && (!fields.read_started || fields.read_stopped);
+        fields.paused = false;
+        fields.read_stopped = false;
+        fields.read_started = true;
+        let bytes = Vec::from(std::mem::take(&mut fields.read_buffer));
+        (bytes, fields.read_ended, start)
+    };
+    if start && !socket::start_read(owner.get(), link) {
+        return None;
+    }
+    Some((bytes, ended))
+}
 pub fn adopted(owner: f64) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);

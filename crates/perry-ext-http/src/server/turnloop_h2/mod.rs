@@ -26,7 +26,7 @@ pub(crate) mod target;
 mod tests;
 
 pub(crate) use conn::{ClientTls, connect_client};
-pub(crate) use native_server::listen;
+pub(crate) use native_server::{hand_over, listen};
 pub(crate) use stream::{
     destroy_stream, forget_request, h2_begin_stream, h2_finish_body, h2_hold_body, h2_send_body,
     h2_send_response, has_stream,
