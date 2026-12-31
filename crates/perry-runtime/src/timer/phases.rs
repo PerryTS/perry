@@ -221,6 +221,7 @@ fn resolve_promise_entry(entry: Entry) {
 /// `nextTick` + microtask checkpoint before the next entry is even popped
 /// (#3870).
 fn run_callback_entry(entry: Entry) {
+    let kept = entry.is_one_shot_of_program();
     let Entry {
         id,
         class,
@@ -259,17 +260,20 @@ fn run_callback_entry(entry: Entry) {
 
     enter_timer_callback_dispatch();
     call_timer_callback_entry(&scope, id, &callback, &args, &js_handle, job_receiver);
-    store::with_current(|timers| timers.end_firing_interval());
+    let kept_over = store::with_current(|timers| timers.end_callback(id, kept));
     // Node runs a microtask checkpoint after EACH macrotask callback, so a
     // `queueMicrotask`/`Promise.then` queued inside this callback runs before
     // the next timer fires.
     crate::promise::microtasks::js_promise_run_microtasks_checkpoint();
+    if kept {
+        drop(store::with_current(|timers| timers.forget_fired(id)));
+    }
     leave_timer_callback_dispatch();
 
     crate::async_hook_slots::after(async_id);
     // An interval keeps its resource alive across ticks; a one-shot timer's is
-    // destroyed once it has run.
-    if class != Class::Interval {
+    // destroyed once it has run, unless its callback refreshed it.
+    if kept_over || (!kept && class != Class::Interval) {
         crate::async_hook_slots::destroy_scheduled(async_id);
     }
     crate::async_context::refresh_snapshot_from_roots(&mut previous, &previous_roots);

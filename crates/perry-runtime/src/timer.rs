@@ -681,8 +681,21 @@ pub extern "C" fn js_timer_unref(timer_id: i64) {
 /// `Timeout.refresh()` semantics. For intervals, resets the next-deadline
 /// cursor to one full interval from now. The handle's ref state is left alone —
 /// Node's `refresh()` re-inserts the timer and never re-refs it.
+///
+/// A one-shot can be refreshed in its own callback and in the microtasks of it.
+/// Later it is out of the store and `refresh()` does nothing, unlike in Node.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_timer_refresh(timer_id: i64) {
+    if let Some(js_handle) = store::with_current(|timers| timers.take_over(timer_id)) {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let ids = crate::async_hook_slots::init_scheduled_resource("Timeout", js_handle, None);
+        // Nothing but this scope holds the new state until `renew`.
+        if let Some(state) = crate::async_hook_slots::resource_state::get(ids.async_id) {
+            scope.root_raw_mut_ptr(state);
+        }
+        let context = crate::async_context::capture_context();
+        store::with_current(|timers| timers.renew(timer_id, context, ids));
+    }
     let now = loop_now(ensure_initialized());
     if store::with_current(|timers| timers.refresh(timer_id, now)) {
         sync_loop_timer();

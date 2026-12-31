@@ -192,7 +192,7 @@ extern "C" fn timer_proto_refresh_thunk(
 /// `t._idleStart`: in Node an own field that `insert` writes. Next.js reads it
 /// after `setTimeout` and gives a group of timers one start, so that nothing
 /// runs between them; without a number there it warns and leaves them apart.
-/// A timer that fired or was cleared has none here.
+/// A timer that was cleared, or whose callback is over, has none here.
 /// An earlier start also runs the timer earlier; Node looks at it only when the
 /// first timer of the same delay is due.
 extern "C" fn timer_proto_idle_start_getter_thunk(
