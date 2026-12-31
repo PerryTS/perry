@@ -508,7 +508,20 @@ pub extern "C" fn js_fs_statfs_callback(path_value: f64, arg1: f64, arg2: f64) -
             return f64::from_bits(TAG_UNDEFINED);
         }
     }
-    let stats = js_fs_statfs_sync_options(path_value, options);
+    // Argument errors throw synchronously, as in Node. The probe above can pass
+    // where the volume cannot be asked: on Windows `metadata` falls back to the
+    // directory entry of a path that does not open.
+    crate::fs::validate::validate_path("path", path_value);
+    let bigint = unsafe { options_bool_field(options, b"bigint") };
+    let stats =
+        match crate::exception::catch_js_throw(|| super::fd_ops::statfs_record(path_value, bigint))
+        {
+            Ok(stats) => stats,
+            Err(err_val) => {
+                unsafe { call_cb_err2(cb, err_val) };
+                return f64::from_bits(TAG_UNDEFINED);
+            }
+        };
     if !cb.is_null() {
         defer_fs_callback(cb, &[f64::from_bits(TAG_NULL), stats]);
     }
