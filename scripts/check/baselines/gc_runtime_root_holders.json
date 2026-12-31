@@ -36,6 +36,12 @@
   ],
   "holders": [
     {
+      "file": "crates/perry-runtime/src/promise/host_rejections.rs",
+      "name": "HOST",
+      "verdict": "not_a_gc_pointer",
+      "why": "The promise tracker an embedder installs, copied by perry_install_promise_tracker_v1: a version, a size, an opaque address of the embedder and two of its code addresses. The promises given to the callbacks are arguments and are rooted there."
+    },
+    {
       "file": "crates/perry-runtime/src/intl/icu_dtf/kept.rs",
       "name": "GENERATORS",
       "verdict": "not_a_gc_pointer",

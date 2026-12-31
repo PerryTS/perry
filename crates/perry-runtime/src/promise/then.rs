@@ -1213,13 +1213,9 @@ fn call_receiver_then(receiver: f64, args: &[f64]) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
     let arguments: Vec<_> = args.iter().map(|&arg| scope.root_nanbox_f64(arg)).collect();
-    let then_fn = scope.root_nanbox_f64(unsafe {
-        crate::value::js_dynamic_object_get_property(
-            receiver.get_nanbox_f64(),
-            b"then".as_ptr() as *const i8,
-            4,
-        )
-    });
+    let then_fn = scope.root_nanbox_f64(super::assimilate::get_then_collecting(
+        receiver.get_nanbox_f64(),
+    ));
     if !super::spec_combinators::is_callable_value(then_fn.get_nanbox_f64()) {
         let msg = b"receiver.then is not a function";
         let msg_str = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
@@ -1646,8 +1642,7 @@ extern "C" fn spec_then_finally_fn(
             c.get_nanbox_f64(),
             result.get_nanbox_f64(),
         ));
-    let args = [value_thunk.get_nanbox_f64(), undef];
-    call_receiver_then(c_resolved.get_nanbox_f64(), &args)
+    call_receiver_then(c_resolved.get_nanbox_f64(), &[value_thunk.get_nanbox_f64()])
 }
 
 // catchFinally: captures [C_f64, on_finally_f64], called with rejection reason.
@@ -1696,8 +1691,7 @@ extern "C" fn spec_catch_finally_fn(
             c.get_nanbox_f64(),
             result.get_nanbox_f64(),
         ));
-    let args = [thrower.get_nanbox_f64(), undef];
-    call_receiver_then(c_resolved.get_nanbox_f64(), &args)
+    call_receiver_then(c_resolved.get_nanbox_f64(), &[thrower.get_nanbox_f64()])
 }
 
 // ---------------------------------------------------------------------------

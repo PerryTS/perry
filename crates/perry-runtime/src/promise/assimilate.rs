@@ -17,7 +17,7 @@ use crate::object::field_get_set::runtime_read_site::object_receiver;
 /// `Get(value, "then")` (27.2.1.3.2 step 8): the runtime read for an ordinary
 /// object, the generic dynamic getter for every other value. Can run a
 /// getter and throw; callers catch.
-fn get_then_collecting(value: f64) -> f64 {
+pub(super) fn get_then_collecting(value: f64) -> f64 {
     match object_receiver(value) {
         Some(obj) => unsafe { then_key().read_object(obj) },
         None => unsafe {
@@ -106,16 +106,21 @@ enum OwnThen {
     Callable(f64),
 }
 
-/// Classify a native Promise resolution's own `then` (see [`OwnThen`]).
-fn promise_own_then(value: f64) -> OwnThen {
+/// Classify a native Promise resolution's own `then` (see [`OwnThen`]). `Err`
+/// is what a getter threw: the resolve function rejects with it.
+fn promise_own_then(value: f64) -> Result<OwnThen, f64> {
     let bits = value.to_bits();
     if (bits & crate::value::TAG_MASK) != crate::value::POINTER_TAG {
-        return OwnThen::None;
+        return Ok(OwnThen::None);
     }
     let addr = (bits & crate::value::POINTER_MASK) as usize;
     if super::then::promise_has_intrinsic_layout(addr) {
-        return OwnThen::None;
+        return Ok(OwnThen::None);
     }
+    crate::exception::catch_js_throw(|| read_promise_then(value, addr))
+}
+
+fn read_promise_then(value: f64, addr: usize) -> OwnThen {
     let then = unsafe {
         crate::object::exotic_expando::exotic_get_own_property(
             addr,
@@ -216,6 +221,18 @@ pub(crate) fn promise_resolve_assimilating(promise: *mut Promise, value: f64) {
     super::api_hooks::RESOLVE_ASSIMILATING.installed()(promise, value)
 }
 
+/// 27.2.1.3.2 step 7: a promise resolved with itself is rejected with a
+/// TypeError.
+#[cold]
+pub(super) fn reject_self_resolution(promise: *mut Promise, class_name: &str) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let promise = scope.root_raw_mut_ptr(promise);
+    let msg = format!("Chaining cycle detected for promise #<{class_name}>");
+    let msg = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
+    let error = crate::value::js_nanbox_pointer(crate::error::js_typeerror_new(msg) as i64);
+    promise.with_mut_ptr(|p: *mut Promise| js_promise_reject(p, error));
+}
+
 pub(super) fn promise_resolve_installed(promise: *mut Promise, value: f64) {
     if promise.is_null() {
         return;
@@ -233,25 +250,29 @@ pub(super) fn promise_resolve_installed(promise: *mut Promise, value: f64) {
     let p = || crate::value::js_nanbox_get_pointer(promise.get_nanbox_f64()) as *mut Promise;
     let value = scope.root_nanbox_f64(adapt_foreign_promise_value(value));
     if js_value_is_promise(value.get_nanbox_f64()) != 0 {
+        if value.get_nanbox_u64() == promise.get_nanbox_u64() {
+            reject_self_resolution(p(), "Promise");
+            return;
+        }
         // #5590: branch on a user-installed own `then` before the native
         // promise→promise fast-path (spec reads `Get(resolution, "then")` and
         // switches on `IsCallable(then)`).
         match promise_own_then(value.get_nanbox_f64()) {
             // Callable override: assimilate via PromiseResolveThenableJob.
-            OwnThen::Callable(then_action) => {
+            Ok(OwnThen::Callable(then_action)) => {
                 enqueue_thenable_job(p(), value.get_nanbox_f64(), then_action);
                 return;
             }
             // Present but non-callable: `IsCallable(then)` is false → fulfill
             // with the resolution VALUE directly, do NOT adopt the inner promise.
-            OwnThen::NonCallable => {
+            Ok(OwnThen::NonCallable) => {
                 js_promise_resolve(p(), value.get_nanbox_f64());
                 return;
             }
             // No own `then` → intrinsic `then`. Adopt via the native job so
             // the outer settles exactly two ticks later (V8 hop parity; see
             // `enqueue_native_adoption_job`).
-            OwnThen::None
+            Ok(OwnThen::None)
                 if {
                     let addr =
                         (value.get_nanbox_f64().to_bits() & crate::value::POINTER_MASK) as usize;
@@ -266,11 +287,20 @@ pub(super) fn promise_resolve_installed(promise: *mut Promise, value: f64) {
             }
             // An own constructor is read by the intrinsic then (its
             // SpeciesConstructor step), so the job calls it as a thenable.
-            OwnThen::None => {}
+            Ok(OwnThen::None) => {}
+            Err(reason) => {
+                js_promise_reject(p(), reason);
+                return;
+            }
         }
     }
 
-    match get_then_action(value.get_nanbox_f64()) {
+    let resolution = value.get_nanbox_f64();
+    if super::subclass::is_instance_over(resolution, p()) {
+        reject_self_resolution(p(), &super::subclass::instance_class_name(resolution));
+        return;
+    }
+    match get_then_action(resolution) {
         Ok(Some(then_action)) => enqueue_thenable_job(p(), value.get_nanbox_f64(), then_action),
         Ok(None) => js_promise_resolve(p(), value.get_nanbox_f64()),
         Err(reason) => js_promise_reject(p(), reason),
@@ -695,7 +725,7 @@ mod tests {
             let inner_addr = (inner_val.to_bits() & crate::value::POINTER_MASK) as usize;
 
             // No own `then` yet -> intrinsic, native wiring.
-            assert!(matches!(promise_own_then(inner_val), OwnThen::None));
+            assert!(matches!(promise_own_then(inner_val), Ok(OwnThen::None)));
 
             // Install an own, NON-callable `then` (a plain number).
             assert!(exotic_set_property(
@@ -705,7 +735,10 @@ mod tests {
                 123.0,
                 inner_val,
             ));
-            assert!(matches!(promise_own_then(inner_val), OwnThen::NonCallable));
+            assert!(matches!(
+                promise_own_then(inner_val),
+                Ok(OwnThen::NonCallable)
+            ));
 
             let outer = js_promise_new();
             promise_resolve_assimilating(outer, inner_val);

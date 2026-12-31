@@ -198,7 +198,7 @@ pub(super) fn installed_promise_capability(c: f64) -> Capability {
     // directly (the generic construct path does not model `new Promise`).
     if use_standalone_default_fast_path(ctor_h.get_nanbox_f64()) {
         let promise_h = scope.root_nanbox_f64(boxed_ptr(js_promise_new()));
-        // `make_resolving_functions` allocates a guard array and two closures,
+        // `make_resolving_functions` allocates two closures,
         // and their `length` 1 comes with the function kind (#10521).
         let (resolve, reject) =
             super::combinators::make_resolving_functions(unboxed_ptr(promise_h.get_nanbox_f64()));
@@ -1215,7 +1215,10 @@ pub extern "C" fn js_promise_resolve_spec(this_ctor: f64, value: f64) -> f64 {
         let p = crate::promise::js_promise_resolved(value_h.get_nanbox_f64());
         return js_nanbox_pointer(p as i64);
     }
-    if crate::promise::js_value_is_promise(value_h.get_nanbox_f64()) != 0 {
+    // IsPromise: an instance of a class that extends Promise is one too.
+    if crate::promise::js_value_is_promise(value_h.get_nanbox_f64()) != 0
+        || super::subclass::own_backing_promise(value_h.get_nanbox_f64()).is_some()
+    {
         let xctor = unsafe {
             crate::value::js_dynamic_object_get_property(
                 value_h.get_nanbox_f64(),
