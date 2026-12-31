@@ -664,7 +664,7 @@ const [b, c, d, e] = [new Int8Array(1), new Int16Array(1), new Uint16Array(1), n
 console.log(small(b, c, d, e), b[0], c[0], d[0], e[0])
 const f = new BigUint64Array([0n, 2n ** 63n + 5n]), g = new BigInt64Array([-(2n ** 63n)])
 console.log(wide(f, g), f[0], g[0])
-console.log(maybe(null), maybe(a), maybe(new Uint8Array(0)))
+console.log(maybe(null), maybe(a), maybe(new Uint8Array(0)), maybe(Buffer.from("abc")), maybe(Buffer.from("abcde").subarray(1, 3)))
 class Mine extends Uint8Array {}
 console.log(bytes(new Mine([7, 8])), bytes(new Uint8Array(new SharedArrayBuffer(2))))
 const gone = new Uint8Array([1, 2]); gone.buffer.transfer()
@@ -681,7 +681,7 @@ for (const wrong of [new Uint32Array(1), new Uint8ClampedArray(1), new DataView(
     ]);
     let expected = "256 5 0 294\n0,4294967295,4294967295,4294967295,0,0\n33\n21\n\
         3 0.5,0.25,1.5\n-1294927353 -56 -25536 65535 -1294967296\n\
-        9223372036854775823n 9223372036854775823n 9223372036854775807n\n99 4 0\n\
+        9223372036854775823n 9223372036854775823n 9223372036854775807n\n99 4 0 3 2\n\
         15 0\n0 0\n12 4\n4 0\n";
     assert_eq!(output, format!("{expected}{}", "TypeError\n".repeat(9)));
 }

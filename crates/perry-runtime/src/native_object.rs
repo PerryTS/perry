@@ -106,7 +106,7 @@ pub extern "C" fn js_native_object_address(value: f64, type_id: i64, nullable: i
 }
 
 /// The array itself: every value a program made with a typed array's
-/// constructor, and every `Buffer`. Its class and bytes take this one test.
+/// constructor. Its class and bytes take this one test. A `Buffer` is none.
 #[inline]
 fn typed_array_cell(value: f64) -> Option<TypedArrayCell> {
     let value = crate::value::JSValue::from_bits(value.to_bits());
@@ -146,8 +146,8 @@ pub unsafe extern "C" fn js_native_number_array(
     first
 }
 
-/// An array that is no cell of its own class, by its brand; `None` when it is
-/// detached.
+/// An array that is no typed array cell, by its brand: a `Buffer`. `None` when
+/// it is detached.
 #[cold]
 #[inline(never)]
 fn array_of_other_origin(value: f64, kind: i32) -> Option<(i64, u32)> {
