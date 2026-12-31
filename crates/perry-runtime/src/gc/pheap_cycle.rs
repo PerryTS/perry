@@ -28,6 +28,7 @@
 //! owned memory, 2 removes the tape from its registry (the hook then finds
 //! none), 4 runs once per cell because the header word is zero afterwards.
 
+use super::trace_list::TraceList;
 use super::{GC_HEADER_SIZE, GcHeader};
 
 /// What the page pass did, in the sweep's units.
