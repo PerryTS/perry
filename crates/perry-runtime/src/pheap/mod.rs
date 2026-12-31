@@ -703,7 +703,10 @@ fn state(id: usize) -> *mut ClassState {
 
 /// The bump state generated code uses for `class`, for tests that place births
 /// the way it does.
-#[cfg(all(test, perry_gc_instruments))]
+#[cfg(all(
+    test,
+    any(perry_gc_instruments, all(target_arch = "x86_64", target_os = "linux"))
+))]
 pub(crate) fn class_state(class: u8) -> *mut ClassState {
     state(class as usize)
 }
