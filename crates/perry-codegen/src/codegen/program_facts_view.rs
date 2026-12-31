@@ -671,6 +671,12 @@ pub struct ElisionFacts {
     /// Class fields (class id, key) every store puts only `true`, `false`,
     /// `undefined` or `null` into (wpfacts `FieldFacts::nullish_booleans`).
     pub nullish_boolean_fields: KeySet<(u32, String)>,
+    /// (class id, storage key) of a private instance field every instance of
+    /// the class gets at one slot. The program's public keys are strings, so
+    /// a row of `classes` would also answer for a public key spelled like the
+    /// storage key; these rows answer for a private access alone
+    /// (`expr::private_facts`).
+    pub private_fields: Table<(u32, String), FactsField>,
     /// Class ids of the literal-shape classes whose template the facts admit
     /// as a value record (VR-2, `PERRY_FACTS_VALUE_RECORDS=1`):
     /// check mode claims their instances at birth and witnesses every

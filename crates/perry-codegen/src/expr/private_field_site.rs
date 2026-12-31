@@ -28,6 +28,9 @@
 //! publishes the word) and then the ordinary by-name access of the field's
 //! storage key, which also resolves a fresh evaluation's storage.
 //!
+//! A receiver the facts prove to have the field needs none of this
+//! (`expr::private_facts`): the access is the slot.
+//!
 //! Only `this` and plain local receivers take this path: the receiver is
 //! evaluated once, before a write's right-hand side, and the brand check runs
 //! after it, as `PrivateSet` does.
@@ -36,6 +39,7 @@
 //! the constructor identity must be checked on every access, and its private
 //! slot may live in a function's own-property bag.
 
+use super::wpfacts_access::K_NUM;
 use crate::expr::write_barrier::TestedSlot;
 use anyhow::Result;
 use perry_hir::Expr;
@@ -448,9 +452,12 @@ fn lower_get_operands(
 pub(crate) fn lower_set(
     ctx: &mut FnCtx<'_>,
     site: PrivateFieldSite<'_>,
+    guard: &Expr,
     property: &str,
     value: &Expr,
 ) -> Result<String> {
+    let proof =
+        super::private_facts::prove(ctx, guard, property, super::wpfacts_access::Access::Set);
     // The receiver is live across the value's lowering, which is arbitrary
     // user code: root both, as the class-field store does for these
     // receivers (`with_class_store_operands`).
@@ -458,9 +465,90 @@ pub(crate) fn lower_set(
     let (vals, group) = crate::lower_call::lower_operand_list_rooted(ctx, &operands)?;
     let obj = vals[0].clone();
     let val = vals[1].clone();
-    let result = lower_set_operands(ctx, &site, property, value, &obj, &val);
+    let result = match proof {
+        Some(p) if p.kind_mask == K_NUM || p.kind_mask & K_NUM == 0 => {
+            lower_proven_set(ctx, &site, property, value, &obj, &val, &p)
+        }
+        // The lane of a field that holds Numbers and other values is the
+        // object's own: the site asks its shape.
+        _ => lower_set_operands(ctx, &site, property, value, &obj, &val),
+    };
     group.release(ctx);
     result
+}
+
+/// `obj.#x = val` where every receiver has the field at one slot. A slot that
+/// only ever holds Numbers may be an `F64` lane, which takes a finite double;
+/// one that never holds a Number is an `Any` lane.
+fn lower_proven_set(
+    ctx: &mut FnCtx<'_>,
+    site: &PrivateFieldSite<'_>,
+    property: &str,
+    value: &Expr,
+    obj: &str,
+    val: &str,
+    proof: &super::wpfacts_access::FieldProof,
+) -> Result<String> {
+    let slot_ptr = super::wpfacts_access::emit_proof_slot_ptr(ctx, obj, proof);
+    let join_idx = ctx.new_block("pfield.join");
+    let join_l = ctx.block_label(join_idx);
+    if proof.kind_mask != K_NUM {
+        if proof.slot_pointer_free() {
+            // GC_STORE_AUDIT(POINTER_FREE): the facts know every value the
+            // program stores into the slot, and none is a heap pointer.
+            ctx.block().store(DOUBLE, val, &slot_ptr);
+            ctx.block().br(&join_l);
+        } else {
+            let stored = if super::expr_produces_non_pointer_bits_by_construction(ctx, value) {
+                super::StoredValue::NonPointer
+            } else {
+                proof.stored_value()
+            };
+            emit_boxed_store(ctx, obj, val, &slot_ptr, stored, &join_l);
+        }
+        ctx.current_block = join_idx;
+        return Ok(val.to_string());
+    }
+    let miss_idx = ctx.new_cold_block("pfield.miss");
+    let miss_l = ctx.block_label(miss_idx);
+    let stored = emit_raw_store(ctx, val, &slot_ptr, &miss_l, &join_l);
+    ctx.current_block = miss_idx;
+    let cache = emit_private_site_cache(ctx, 1);
+    let miss_val = emit_set_miss(ctx, site, property, obj, val, &cache)?;
+    let miss_end = ctx.block_label(ctx.current_block);
+    ctx.block().br(&join_l);
+    ctx.current_block = join_idx;
+    Ok(ctx
+        .block()
+        .phi(DOUBLE, &[(val, &stored), (&miss_val, &miss_end)]))
+}
+
+/// The runtime's complete store: the brand check, then the field.
+fn emit_set_miss(
+    ctx: &mut FnCtx<'_>,
+    site: &PrivateFieldSite<'_>,
+    property: &str,
+    obj: &str,
+    val: &str,
+    cache: &str,
+) -> Result<String> {
+    let name_label = emit_string_literal_global(ctx, site.field_name);
+    let brand_owner = lower_brand_owner(ctx, site, obj)?;
+    let key = storage_key_box(ctx, property);
+    Ok(ctx.block().call(
+        DOUBLE,
+        "js_private_field_site_set",
+        &[
+            (DOUBLE, obj),
+            (DOUBLE, &brand_owner),
+            (I32, &site.class_id.to_string()),
+            (PTR, &name_label),
+            (I32, &site.field_name.len().to_string()),
+            (PTR, cache),
+            (DOUBLE, &key),
+            (DOUBLE, val),
+        ],
+    ))
 }
 
 /// Store into an `F64` lane: a plain finite double only; anything else is the
@@ -534,8 +622,8 @@ pub(super) fn lower_set_operands(
     obj: &str,
     val: &str,
 ) -> Result<String> {
-    let name_label = emit_string_literal_global(ctx, site.field_name);
     if site.is_static {
+        let name_label = emit_string_literal_global(ctx, site.field_name);
         let brand_owner = lower_brand_owner(ctx, site, obj)?;
         return Ok(ctx.block().call(
             DOUBLE,
@@ -598,22 +686,7 @@ pub(super) fn lower_set_operands(
     }
 
     ctx.current_block = probe.miss_idx;
-    let brand_owner = lower_brand_owner(ctx, site, obj)?;
-    let key = storage_key_box(ctx, property);
-    let miss_val = ctx.block().call(
-        DOUBLE,
-        "js_private_field_site_set",
-        &[
-            (DOUBLE, obj),
-            (DOUBLE, &brand_owner),
-            (I32, &site.class_id.to_string()),
-            (PTR, &name_label),
-            (I32, &site.field_name.len().to_string()),
-            (PTR, &cache),
-            (DOUBLE, &key),
-            (DOUBLE, val),
-        ],
-    );
+    let miss_val = emit_set_miss(ctx, site, property, obj, val, &cache)?;
     let miss_end = ctx.block_label(ctx.current_block);
     ctx.block().br(&join_l);
 

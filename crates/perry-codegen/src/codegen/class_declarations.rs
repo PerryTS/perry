@@ -349,7 +349,12 @@ pub(super) fn class_declaration_globals(
                 2
             } else {
                 0
-            };
+            }
+            | crate::lower_call::new_alloc::unlisted_inline_width_in(class, &|name| {
+                hir_module.classes.iter().find(|c| c.name == name)
+            })
+            .min(perry_abi::layouts::CLASS_DECL_INLINE_WIDTH_MAX)
+                << perry_abi::layouts::CLASS_DECL_INLINE_WIDTH_SHIFT;
         // R-CLASS-PROTO-IMAGE: the prototype's key records and their image
         // list cell, when this module emitted them for its static content
         // (`layout_desc::emit_prototype_key_lists`).

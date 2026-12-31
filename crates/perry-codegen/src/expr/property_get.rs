@@ -109,6 +109,21 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     {
         return Ok(v);
     }
+    // A private field every receiver has: the slot load alone.
+    if let Expr::PropertyGet {
+        object,
+        property,
+        byte_offset,
+        ..
+    } = expr
+        && matches!(object.as_ref(), Expr::PrivateGuard { kind: 0, .. })
+        && let Some(v) = crate::try_lower!(
+            ctx,
+            super::wpfacts_access::try_lower_get(ctx, object, property, *byte_offset)
+        )?
+    {
+        return Ok(v);
+    }
     // #11791: an instance private field read is a shape compare and a slot load.
     if let Expr::PropertyGet {
         object, property, ..

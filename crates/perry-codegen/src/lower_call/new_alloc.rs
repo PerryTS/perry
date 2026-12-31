@@ -242,6 +242,28 @@ pub(crate) fn unlisted_field_slot_count_in<'c>(
     count.min(64)
 }
 
+/// The slots of every field construction defines on an instance of `class`,
+/// when some of them are missing from its birth keys
+/// ([`unlisted_field_slot_count_in`]), else 0. A birth that does not come from
+/// a compiled `new` (`Reflect.construct`) learns the width from the class's
+/// declaration.
+pub(crate) fn unlisted_inline_width_in<'c>(
+    class: &'c perry_hir::Class,
+    lookup: &dyn Fn(&str) -> Option<&'c perry_hir::Class>,
+) -> u32 {
+    if unlisted_field_slot_count_in(class, lookup) == 0 {
+        return 0;
+    }
+    let mut count = 0;
+    let mut current = Some(class);
+    for _ in 0..=32 {
+        let Some(c) = current else { break };
+        count += c.fields.len() as u32;
+        current = c.extends_name.as_deref().and_then(lookup);
+    }
+    count
+}
+
 /// [`constructor_added_key_count`] over any class table: module init
 /// (`codegen/mod.rs`) derives the same count from its own table to mint the
 /// wide birth shape the inline allocator stamps. One derivation with the

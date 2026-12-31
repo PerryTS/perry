@@ -638,6 +638,15 @@ pub(crate) fn class_declaration(class_id: u32) -> Option<&'static ClassDeclarati
     CLASS_DECLARATIONS.read().ok()?.get(class_id)
 }
 
+/// See `perry_abi::layouts::CLASS_DECL_INLINE_WIDTH_SHIFT`. `None` before the
+/// class is declared.
+pub(crate) fn declared_inline_width(class_id: u32) -> Option<u32> {
+    class_declaration(class_id).map(|decl| {
+        decl.flags >> perry_abi::layouts::CLASS_DECL_INLINE_WIDTH_SHIFT
+            & perry_abi::layouts::CLASS_DECL_INLINE_WIDTH_MAX
+    })
+}
+
 crate::cteval!(static);
 /// Register class `class_id`'s declaration: module init calls this once per
 /// class declaration with the address of the class's image constant (a
