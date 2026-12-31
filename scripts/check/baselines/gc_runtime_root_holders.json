@@ -198,6 +198,12 @@
       "why": "cfg(test) thread-local Cell<usize> that counts how often the test describer was asked. It stores neither a heap pointer nor a NaN-boxed value and is absent from release builds."
     },
     {
+      "file": "crates/perry-runtime/src/object/keys_lookup.rs",
+      "name": "WIDE_LIST_WALKS",
+      "verdict": "test_only",
+      "why": "cfg(test) thread-local Cell<u32> count of key-by-key walks over wide key lists. It is only incremented, reset to 0 and compared with an integer. It stores neither a heap pointer nor a NaN-boxed value and is absent from release builds."
+    },
+    {
       "file": "crates/perry-runtime/src/object/shapes_birth_width.rs",
       "name": "COMPLETE_BIRTH_PROOFS",
       "verdict": "test_only",
