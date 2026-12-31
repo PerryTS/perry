@@ -999,12 +999,7 @@ pub(crate) unsafe fn bytes_from_header<'a>(ptr: *const StringHeader) -> Option<&
 
 #[inline]
 pub(crate) unsafe fn str_from_header<'a>(ptr: *const StringHeader) -> Option<&'a str> {
-    let bytes = bytes_from_header(ptr)?;
-    if crate::string::header_proves_utf8(ptr) {
-        Some(std::str::from_utf8_unchecked(bytes))
-    } else {
-        std::str::from_utf8(bytes).ok()
-    }
+    crate::string::utf8_payload(ptr, bytes_from_header(ptr)?)
 }
 
 #[inline]
