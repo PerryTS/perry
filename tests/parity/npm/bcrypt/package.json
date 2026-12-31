@@ -1,0 +1,18 @@
+{
+  "private": true,
+  "perry": {
+    "nativeAddons": [
+      "bcrypt"
+    ],
+    "compilePackages": [
+      "bcrypt",
+      "node-gyp-build"
+    ],
+    "allow": {
+      "compilePackages": [
+        "bcrypt",
+        "node-gyp-build"
+      ]
+    }
+  }
+}

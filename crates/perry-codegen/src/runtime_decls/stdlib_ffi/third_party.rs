@@ -1,5 +1,5 @@
 //! Third-party package stdlib FFI declarations (extracted from stdlib_ffi.rs):
-//! bcrypt/argon2, perry/thread, jsonwebtoken, sharp, cron,
+//! perry/thread, cron,
 //! async_hooks/AsyncLocalStorage, DisposableStack, zlib, Buffer and
 //! child_process.
 
@@ -7,17 +7,6 @@ use crate::module::LlModule;
 use crate::types::{DOUBLE, I32, I64, PTR, VOID};
 
 pub(crate) fn declare_third_party(module: &mut LlModule) {
-    // ========== bcrypt / argon2 ==========
-    module.declare_function("js_argon2_hash", I64, &[I64, I64]);
-    module.declare_function("js_argon2_needs_rehash", DOUBLE, &[I64, I64]);
-    module.declare_function("js_argon2_verify", I64, &[I64, I64, I64]);
-    module.declare_function("js_bcrypt_compare", I64, &[I64, I64]);
-    module.declare_function("js_bcrypt_compare_sync", DOUBLE, &[I64, I64]);
-    module.declare_function("js_bcrypt_gen_salt", I64, &[DOUBLE]);
-    module.declare_function("js_bcrypt_gen_salt_sync", I64, &[DOUBLE]);
-    module.declare_function("js_bcrypt_hash", I64, &[I64, I64]);
-    module.declare_function("js_bcrypt_hash_sync", I64, &[I64, I64]);
-
     // `@perryts/google-auth` is no longer declared centrally — the
     // signatures come from the installed npm package's
     // `perry.nativeLibrary.functions` block (see
@@ -68,30 +57,6 @@ pub(crate) fn declare_third_party(module: &mut LlModule) {
     module.declare_function("js_perry_native_isize", DOUBLE, &[DOUBLE]);
     module.declare_function("js_perry_native_f32", DOUBLE, &[DOUBLE]);
     module.declare_function("js_perry_native_f64", DOUBLE, &[DOUBLE]);
-
-    // ========== sharp / image ==========
-    module.declare_function("js_sharp_auto_orient", I64, &[I64]);
-    module.declare_function("js_sharp_avif", I64, &[I64, DOUBLE]);
-    module.declare_function("js_sharp_blur", I64, &[I64, DOUBLE]);
-    module.declare_function("js_sharp_composite", I64, &[I64, DOUBLE]);
-    module.declare_function("js_sharp_extend", I64, &[I64, DOUBLE]);
-    module.declare_function("js_sharp_extract", I64, &[I64, DOUBLE]);
-    module.declare_function("js_sharp_flip", I64, &[I64]);
-    module.declare_function("js_sharp_flop", I64, &[I64]);
-    module.declare_function("js_sharp_from_buffer", I64, &[I64]);
-    module.declare_function("js_sharp_from_file", I64, &[I64]);
-    module.declare_function("js_sharp_from_input", I64, &[I64]);
-    module.declare_function("js_sharp_grayscale", I64, &[I64]);
-    module.declare_function("js_sharp_metadata", I64, &[I64]);
-    module.declare_function("js_sharp_sharpen", I64, &[I64]);
-    module.declare_function("js_sharp_trim", I64, &[I64]);
-    module.declare_function("js_sharp_negate", I64, &[I64]);
-    module.declare_function("js_sharp_quality", I64, &[I64, DOUBLE]);
-    module.declare_function("js_sharp_resize", I64, &[I64, DOUBLE, DOUBLE]);
-    module.declare_function("js_sharp_rotate", I64, &[I64, DOUBLE]);
-    module.declare_function("js_sharp_to_buffer", I64, &[I64]);
-    module.declare_function("js_sharp_to_file", I64, &[I64, I64]);
-    module.declare_function("js_sharp_to_format", I64, &[I64, I64]);
 
     // ========== cron / scheduler ==========
     // Real npm `cron` source compiles via `perry.compilePackages`; only the two unconditional

@@ -79,7 +79,9 @@ mod preamble_canary_tests;
 #[cfg(test)]
 mod static_edge_tests;
 
+pub(super) use wrap::target_node_platform_and_arch;
 // Cross-sibling helpers — siblings reach for these via `use super::*;`.
+pub(super) use deferred_requires::deferred_require_specs;
 use deferred_requires::deferred_require_specs_for_path;
 use detect::is_js_reserved_word;
 pub(super) use extract_exports::module_exports_is_opaque;

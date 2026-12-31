@@ -248,29 +248,12 @@ fn a_member_written_on_a_platform_objects_chain_is_read() {
 fn a_native_constructor_the_realm_does_not_describe_makes_a_value() {
     for (import, birth) in [
         (
-            "import Database from \"better-sqlite3\";",
-            "new Database(\":memory:\")",
-        ),
-        (
-            "import { Database } from \"better-sqlite3\";",
-            "new Database(\":memory:\")",
-        ),
-        (
-            "import * as B from \"better-sqlite3\";",
-            "new (B as any).default(\":memory:\")",
-        ),
-        (
             "import { WebSocketServer } from \"ws\";",
             "new WebSocketServer({ noServer: true })",
         ),
         (
             "import { DatabaseSync } from \"node:sqlite\";",
             "new DatabaseSync(\":memory:\")",
-        ),
-        ("import sharp from \"sharp\";", "(sharp as any)(\"a.png\")"),
-        (
-            "import * as S from \"sharp\";",
-            "(S as any)[process.argv[2]](\"a.png\")",
         ),
     ] {
         let l = site(

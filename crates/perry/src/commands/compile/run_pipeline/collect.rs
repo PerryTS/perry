@@ -135,27 +135,6 @@ pub(super) fn run(
         "an open Node-API addon was admitted after the program's dynamic-code census"
     );
 
-    // "Just works" transparency (#466 follow-up): when perry auto-preferred a
-    // bundled PARTIAL well-known binding over a `node_modules/<pkg>` copy the
-    // user actually installed, say so once per package. The build still
-    // succeeds (this is the zero-config path); the note points at the escape
-    // hatch for anyone who needs the full npm surface.
-    if matches!(format, OutputFormat::Text) && !ctx.partial_binding_autoprefers.is_empty() {
-        for pkg in &ctx.partial_binding_autoprefers {
-            let krate = if perry_hir::is_bs3_owner(pkg) {
-                "perry-stdlib".to_owned()
-            } else {
-                self::well_known::lookup_well_known(pkg)
-                    .map(|b| b.krate.clone())
-                    .unwrap_or_else(|| format!("perry-ext-{pkg}"))
-            };
-            eprintln!(
-                "  note: serving `{pkg}` from the bundled native binding `{krate}` \
-                 (a partial drop-in), ignoring your installed `node_modules/{pkg}`. \
-                 Add `{pkg}` to `perry.compilePackages` to AOT-compile the real JS instead."
-            );
-        }
-    }
     // A `perry.nativeAddons` grant for a package Perry implements natively has
     // nothing to grant: every loader of that specifier gets the native module,
     // so the package's own files and its Node-API addon are never reached.

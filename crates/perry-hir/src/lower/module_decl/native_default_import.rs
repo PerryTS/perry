@@ -2,12 +2,10 @@
 //! `lower/module_decl.rs` (pure mechanical split, no logic changes).
 
 pub(crate) fn canonicalize_native_import_source(raw_source: &str) -> String {
-    let source = raw_source.strip_prefix("node:").unwrap_or(raw_source);
-    if source.starts_with("@parcel/watcher-") {
-        "@parcel/watcher".to_string()
-    } else {
-        source.to_string()
-    }
+    raw_source
+        .strip_prefix("node:")
+        .unwrap_or(raw_source)
+        .to_string()
 }
 
 /// Whether a native module's default import binds its CommonJS

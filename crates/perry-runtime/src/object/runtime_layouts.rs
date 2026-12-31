@@ -70,7 +70,7 @@ macro_rules! runtime_atom {
 
 // The function family records' info keys (`length`, `name`).
 runtime_atom!(reuse FAMILY_ATOM_LENGTH, "length", "6c656e677468");
-runtime_atom!(reuse FAMILY_ATOM_NAME, "name", "6e616d65");
+runtime_atom!(FAMILY_ATOM_NAME, "name", "6e616d65");
 
 const fn image_bytes<const N: usize>(bytes: &[u8]) -> ImageString<N> {
     assert!(bytes.len() == N);
@@ -752,7 +752,7 @@ mod parse_args_result {
         "allowNegative",
         "616c6c6f774e65676174697665"
     );
-    runtime_atom!(reuse PARSE_ARGS_ATOM_TYPE, "type", "74797065");
+    runtime_atom!(PARSE_ARGS_ATOM_TYPE, "type", "74797065");
     runtime_atom!(PARSE_ARGS_ATOM_SHORT, "short", "73686f7274");
     runtime_atom!(PARSE_ARGS_ATOM_MULTIPLE, "multiple", "6d756c7469706c65");
     runtime_atom!(PARSE_ARGS_ATOM_DEFAULT, "default", "64656661756c74");
@@ -1137,7 +1137,6 @@ runtime_layout!(
         "fetch",
         "node:sqlite",
         "node:sqlite.default",
-        "node:better-sqlite3",
         "URLSearchParams"
     ]
 );
@@ -1264,158 +1263,6 @@ runtime_layout!(
     crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
     [ARGS_ATOM_LENGTH => 2, ARGS_ATOM_CALLEE => 63, ATOM_SYMBOL_ITERATOR => 2],
     realm = ["%ArgumentsBirth%"]
-);
-
-// Fixed legacy SQLite column metadata; the five data properties are all present.
-#[cfg_attr(not(target_family = "wasm"), used(linker))]
-#[unsafe(export_name = "perry_image_literal_0_636f6c756d6e")]
-#[cfg_attr(
-    target_vendor = "apple",
-    unsafe(link_section = "__TEXT,__perry_strings")
-)]
-#[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
-#[cfg_attr(
-    not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
-    unsafe(link_section = "perry_strings")
-)]
-static SQLITE_IMAGE_0: ImageString<7> = image(*b"column\0");
-#[cfg_attr(not(target_family = "wasm"), used(linker))]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
-#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
-#[cfg_attr(
-    not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
-    unsafe(link_section = "perry_atoms")
-)]
-#[unsafe(export_name = "perry_atom_636f6c756d6e")]
-static SQLITE_ATOM_0: StaticAtom = StaticAtom {
-    hash: atom_hash(b"column"),
-    string: std::ptr::addr_of!(SQLITE_IMAGE_0.string),
-    kind: crate::codegen_abi::ATOM_KIND_STRING,
-    _pad: [0; 3],
-    index: 0,
-};
-#[cfg_attr(not(target_family = "wasm"), used(linker))]
-#[unsafe(export_name = "perry_image_literal_0_6461746162617365")]
-#[cfg_attr(
-    target_vendor = "apple",
-    unsafe(link_section = "__TEXT,__perry_strings")
-)]
-#[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
-#[cfg_attr(
-    not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
-    unsafe(link_section = "perry_strings")
-)]
-static SQLITE_IMAGE_1: ImageString<9> = image(*b"database\0");
-#[cfg_attr(not(target_family = "wasm"), used(linker))]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
-#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
-#[cfg_attr(
-    not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
-    unsafe(link_section = "perry_atoms")
-)]
-#[unsafe(export_name = "perry_atom_6461746162617365")]
-static SQLITE_ATOM_1: StaticAtom = StaticAtom {
-    hash: atom_hash(b"database"),
-    string: std::ptr::addr_of!(SQLITE_IMAGE_1.string),
-    kind: crate::codegen_abi::ATOM_KIND_STRING,
-    _pad: [0; 3],
-    index: 0,
-};
-#[cfg_attr(not(target_family = "wasm"), used(linker))]
-#[unsafe(export_name = "perry_image_literal_0_6e616d65")]
-#[cfg_attr(
-    target_vendor = "apple",
-    unsafe(link_section = "__TEXT,__perry_strings")
-)]
-#[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
-#[cfg_attr(
-    not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
-    unsafe(link_section = "perry_strings")
-)]
-static SQLITE_IMAGE_2: ImageString<5> = image(*b"name\0");
-#[cfg_attr(not(target_family = "wasm"), used(linker))]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
-#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
-#[cfg_attr(
-    not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
-    unsafe(link_section = "perry_atoms")
-)]
-#[unsafe(export_name = "perry_atom_6e616d65")]
-static SQLITE_ATOM_2: StaticAtom = StaticAtom {
-    hash: atom_hash(b"name"),
-    string: std::ptr::addr_of!(SQLITE_IMAGE_2.string),
-    kind: crate::codegen_abi::ATOM_KIND_STRING,
-    _pad: [0; 3],
-    index: 0,
-};
-#[cfg_attr(not(target_family = "wasm"), used(linker))]
-#[unsafe(export_name = "perry_image_literal_0_7461626c65")]
-#[cfg_attr(
-    target_vendor = "apple",
-    unsafe(link_section = "__TEXT,__perry_strings")
-)]
-#[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
-#[cfg_attr(
-    not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
-    unsafe(link_section = "perry_strings")
-)]
-static SQLITE_IMAGE_3: ImageString<6> = image(*b"table\0");
-#[cfg_attr(not(target_family = "wasm"), used(linker))]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
-#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
-#[cfg_attr(
-    not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
-    unsafe(link_section = "perry_atoms")
-)]
-#[unsafe(export_name = "perry_atom_7461626c65")]
-static SQLITE_ATOM_3: StaticAtom = StaticAtom {
-    hash: atom_hash(b"table"),
-    string: std::ptr::addr_of!(SQLITE_IMAGE_3.string),
-    kind: crate::codegen_abi::ATOM_KIND_STRING,
-    _pad: [0; 3],
-    index: 0,
-};
-#[cfg_attr(not(target_family = "wasm"), used(linker))]
-#[unsafe(export_name = "perry_image_literal_0_74797065")]
-#[cfg_attr(
-    target_vendor = "apple",
-    unsafe(link_section = "__TEXT,__perry_strings")
-)]
-#[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
-#[cfg_attr(
-    not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
-    unsafe(link_section = "perry_strings")
-)]
-static SQLITE_IMAGE_4: ImageString<5> = image(*b"type\0");
-#[cfg_attr(not(target_family = "wasm"), used(linker))]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
-#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
-#[cfg_attr(
-    not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
-    unsafe(link_section = "perry_atoms")
-)]
-#[unsafe(export_name = "perry_atom_74797065")]
-static SQLITE_ATOM_4: StaticAtom = StaticAtom {
-    hash: atom_hash(b"type"),
-    string: std::ptr::addr_of!(SQLITE_IMAGE_4.string),
-    kind: crate::codegen_abi::ATOM_KIND_STRING,
-    _pad: [0; 3],
-    index: 0,
-};
-runtime_layout!(
-    SQLITE_COLUMN_METADATA,
-    untyped,
-    0x53514c01,
-    0,
-    crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
-    [
-        SQLITE_ATOM_0,
-        SQLITE_ATOM_1,
-        SQLITE_ATOM_2,
-        SQLITE_ATOM_3,
-        SQLITE_ATOM_4
-    ],
-    realm = ["node:better-sqlite3"]
 );
 
 #[cfg(test)]
@@ -1615,9 +1462,6 @@ const fn runtime_layout_word(name: &str) -> u32 {
     if same(name, "READABLE_STATE_PROTO") {
         return crate::codegen_abi::native_layout_word("READABLE_STATE_PROTO", 0);
     }
-    if same(name, "RECORD_F0_0") {
-        return crate::codegen_abi::native_layout_word("RECORD_F0_0", 0);
-    }
     if same(name, "RECORD_F13_0") {
         return crate::codegen_abi::native_layout_word("RECORD_F13_0", 0);
     }
@@ -1626,15 +1470,6 @@ const fn runtime_layout_word(name: &str) -> u32 {
     }
     if same(name, "RECORD_F20_0") {
         return crate::codegen_abi::native_layout_word("RECORD_F20_0", 0);
-    }
-    if same(name, "RECORD_F29_0") {
-        return crate::codegen_abi::native_layout_word("RECORD_F29_0", 0);
-    }
-    if same(name, "RECORD_F30_0") {
-        return crate::codegen_abi::native_layout_word("RECORD_F30_0", 0);
-    }
-    if same(name, "RECORD_F31_0") {
-        return crate::codegen_abi::native_layout_word("RECORD_F31_0", 0);
     }
     if same(name, "RECORD_F327_0") {
         return crate::codegen_abi::native_layout_word("RECORD_F327_0", 0);
@@ -1818,9 +1653,6 @@ const fn runtime_layout_word(name: &str) -> u32 {
     }
     if same(name, "SPAWN_SYNC_RESULT") {
         return crate::codegen_abi::native_layout_word("SPAWN_SYNC_RESULT", 0);
-    }
-    if same(name, "SQLITE_COLUMN_METADATA") {
-        return crate::codegen_abi::native_layout_word("SQLITE_COLUMN_METADATA", 0);
     }
     if same(name, "STREAM_EVENTS_DUPLEX") {
         return crate::codegen_abi::native_layout_word("STREAM_EVENTS_DUPLEX", 0);

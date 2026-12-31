@@ -1172,7 +1172,7 @@ fn a_native_class_name_from_another_package_is_not_native() {
             .map(|method| dump.contains("NativeMethodCall") && dump.contains(method))
     };
     assert_eq!(
-        native_calls(r#"import Database from "better-sqlite3"; import { Transpiler } from "bun";"#),
+        native_calls(r#"import { Database } from "bun:sqlite"; import { Transpiler } from "bun";"#),
         [true, true]
     );
     assert_eq!(

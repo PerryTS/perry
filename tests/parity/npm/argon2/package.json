@@ -1,0 +1,20 @@
+{
+  "private": true,
+  "perry": {
+    "nativeAddons": [
+      "argon2"
+    ],
+    "compilePackages": [
+      "argon2",
+      "@phc/format",
+      "node-gyp-build"
+    ],
+    "allow": {
+      "compilePackages": [
+        "argon2",
+        "@phc/format",
+        "node-gyp-build"
+      ]
+    }
+  }
+}

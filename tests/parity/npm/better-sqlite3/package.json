@@ -1,0 +1,16 @@
+{
+  "private": true,
+  "perry": {
+    "nativeAddons": [
+      "better-sqlite3"
+    ],
+    "compilePackages": [
+      "better-sqlite3"
+    ],
+    "allow": {
+      "compilePackages": [
+        "better-sqlite3"
+      ]
+    }
+  }
+}

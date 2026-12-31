@@ -5,12 +5,6 @@ mod record_atoms {
         use super::*;
         runtime_atom!(RECORD_ATOM_0, "sharedKey", "7368617265644b6579");
         runtime_atom!(RECORD_ATOM_1, "ciphertext", "63697068657274657874");
-        runtime_atom!(RECORD_ATOM_2, "changes", "6368616e676573");
-        runtime_atom!(
-            RECORD_ATOM_3,
-            "lastInsertRowid",
-            "6c617374496e73657274526f776964"
-        );
         runtime_atom!(RECORD_ATOM_4, "address", "61646472657373");
         runtime_atom!(RECORD_ATOM_6, "map", "6d6170");
         runtime_atom!(RECORD_ATOM_7, "host", "686f7374");
@@ -29,14 +23,10 @@ mod record_atoms {
         runtime_atom!(RECORD_ATOM_16, "syscall", "73797363616c6c");
         runtime_atom!(RECORD_ATOM_17, "family", "66616d696c79");
         runtime_atom!(RECORD_ATOM_18, "flowlabel", "666c6f776c6162656c");
-        runtime_atom!(reuse RECORD_ATOM_21, "type", "74797065");
         runtime_atom!(RECORD_ATOM_22, "format", "666f726d6174");
         runtime_atom!(RECORD_ATOM_23, "width", "7769647468");
         runtime_atom!(RECORD_ATOM_24, "height", "686569676874");
-        runtime_atom!(RECORD_ATOM_25, "channels", "6368616e6e656c73");
         runtime_atom!(RECORD_ATOM_26, "size", "73697a65");
-        runtime_atom!(RECORD_ATOM_27, "space", "7370616365");
-        runtime_atom!(RECORD_ATOM_28, "hasAlpha", "686173416c706861");
         runtime_atom!(reuse RECORD_ATOM_30, "writable", "7772697461626c65");
         runtime_atom!(RECORD_ATOM_31, "enumerable", "656e756d657261626c65");
         runtime_atom!(RECORD_ATOM_32, "configurable", "636f6e666967757261626c65");
@@ -550,15 +540,6 @@ mod records_0 {
         realm = ["SubtleCrypto"]
     );
     runtime_layout!(
-        RECORD_F0_0,
-        untyped,
-        1884088260,
-        0,
-        crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
-        [RECORD_ATOM_2, RECORD_ATOM_3],
-        realm = ["node:better-sqlite3"]
-    );
-    runtime_layout!(
         RECORD_F6_0,
         untyped,
         996254904,
@@ -617,61 +598,11 @@ mod records_0 {
         [RECORD_ATOM_4, RECORD_ATOM_8, RECORD_ATOM_17, RECORD_ATOM_18],
         realm = ["node:net"]
     );
-    runtime_layout!(
-        RECORD_F29_0,
-        untyped,
-        1341208471,
-        0,
-        crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
-        [RECORD_ATOM_9, RECORD_ATOM_21],
-        realm = [
-            "node:@parcel/watcher",
-            "node:@parcel/watcher-darwin-arm64",
-            "node:@parcel/watcher-darwin-x64",
-            "node:@parcel/watcher-linux-arm64-glibc",
-            "node:@parcel/watcher-linux-arm64-musl",
-            "node:@parcel/watcher-linux-x64-glibc",
-            "node:@parcel/watcher-linux-x64-musl",
-            "node:@parcel/watcher-win32-arm64",
-            "node:@parcel/watcher-win32-x64"
-        ]
-    );
-    runtime_layout!(
-        RECORD_F30_0,
-        untyped,
-        4175759692,
-        0,
-        crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
-        [
-            RECORD_ATOM_22,
-            RECORD_ATOM_23,
-            RECORD_ATOM_24,
-            RECORD_ATOM_25,
-            RECORD_ATOM_26
-        ],
-        realm = ["node:sharp"]
-    );
 }
 pub use records_0::*;
 mod records_1 {
     use super::record_atoms::*;
     use super::*;
-    runtime_layout!(
-        RECORD_F31_0,
-        untyped,
-        1686908884,
-        0,
-        crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
-        [
-            RECORD_ATOM_22,
-            RECORD_ATOM_23,
-            RECORD_ATOM_24,
-            RECORD_ATOM_25,
-            RECORD_ATOM_27,
-            RECORD_ATOM_28
-        ],
-        realm = ["node:sharp"]
-    );
     runtime_layout!(
         RECORD_F37_0,
         untyped,

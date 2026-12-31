@@ -315,8 +315,8 @@ mod tests {
         assert!(!flip_off().unprovided("fs"));
         // Bundled, and the registry names no symbol only the wrapper defines:
         // the stdlib's own implementation serves it.
-        let bundled_bcrypt = NativeRouting::new([("bcrypt".into(), bundled("perry_ext_bcrypt"))]);
-        assert!(!bundled_bcrypt.unprovided("bcrypt"));
+        let symbolless = NativeRouting::new([("example".into(), bundled("perry_ext_example"))]);
+        assert!(!symbolless.unprovided("example"));
         // Prefix-registry owners count too.
         let bundled_bun =
             NativeRouting::new([("perry/bun-transpiler".into(), bundled("perry_ext_bun"))]);

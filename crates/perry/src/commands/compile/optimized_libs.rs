@@ -20,7 +20,6 @@ pub(crate) use features::{
     gc_instruments_requested, gc_trace_requested, hot_diag_requested,
     instrumented_variant_requested, links_perf_hooks, links_process_stdio, variant_archive_name,
 };
-pub(crate) use wrapper_libs::links_better_sqlite3;
 
 pub(crate) use paths::android_global_dynamic_tls_rustflag;
 
@@ -401,18 +400,14 @@ pub(crate) fn wrapper_is_sole_provider(module: &str) -> bool {
 /// and wrapper archives it links.
 pub(crate) fn native_routing() -> perry_codegen::NativeRouting {
     let flip = well_known_flip_enabled();
-    perry_codegen::NativeRouting::new(
-        super::well_known::iter_well_known()
-            .filter(|binding| !perry_hir::is_bs3_owner(&binding.package))
-            .map(|binding| {
-                let provider = if flip || wrapper_is_sole_provider(&binding.package) {
-                    perry_codegen::NativeProvider::Wrapper(binding.lib.clone())
-                } else {
-                    perry_codegen::NativeProvider::Bundled(binding.lib.clone())
-                };
-                (binding.package.clone(), provider)
-            }),
-    )
+    perry_codegen::NativeRouting::new(super::well_known::iter_well_known().map(|binding| {
+        let provider = if flip || wrapper_is_sole_provider(&binding.package) {
+            perry_codegen::NativeProvider::Wrapper(binding.lib.clone())
+        } else {
+            perry_codegen::NativeProvider::Bundled(binding.lib.clone())
+        };
+        (binding.package.clone(), provider)
+    }))
 }
 
 /// The program's native modules ([`well_known_iteration_set`]) that the
