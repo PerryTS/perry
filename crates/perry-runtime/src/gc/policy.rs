@@ -13,6 +13,7 @@ pub(in crate::gc) use budgeted::{
     BudgetedGcTrigger, LimitAsk, ask_open_full_limit, gc_budgeted_full_cycle_active,
     gc_budgeted_full_holds_young_out, gc_drain_active_budgeted_cycle, gc_idle_reclaim_step,
     gc_idle_reclaim_try_start, gc_park_try_start_old_reclaim, pace_open_full_after_minor,
+    with_open_full,
 };
 use budgeted::{
     GC_BUDGETED_STEP_ACTIVE, defer_nursery_cap_to_precise_safepoint,

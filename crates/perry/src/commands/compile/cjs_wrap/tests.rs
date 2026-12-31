@@ -949,7 +949,7 @@ fn wrap_falls_back_to_req_n_when_alias_unsafe() {
     // and `_req_<N>` aliases must not become import locals — fall back
     // to the auto-generated `_req_N` instead.
     let src = "var _cjs = require('./a'); module.exports = 1;";
-    let wrapped = wrap_commonjs(src, &PathBuf::from("/tmp/test.js"));
+    let wrapped = wrap_with_targets(src, "/tmp/test.js", &[]);
     assert!(
         wrapped.contains("import _req_0 from './a';"),
         "expected _req_0 fallback when alias collides with wrap internals, got:\n{}",

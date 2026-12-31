@@ -255,3 +255,30 @@ fn meta_home_delete_by_bytes_creates_no_table_and_refuses_non_configurable() {
         assert_eq!(live_keys(o), vec![b, a]);
     });
 }
+
+/// The words past `length` can still have remembered-slot bits, so the
+/// compaction must leave no heap reference in them.
+#[test]
+fn compaction_leaves_no_heap_word_past_the_length() {
+    run(|| unsafe {
+        crate::gc::initialize_runtime_fixture();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let o = meta_home_new() as usize;
+        let keys = names("mh_vacate_", 30);
+        let value = atom("mh_vacate_value");
+        for &k in &keys {
+            insert_key_bits_in::<true>(o, k, value, 0);
+        }
+        for &k in &keys[..12] {
+            assert!(delete_key_bits_in::<true>(o, k));
+        }
+        let before = (*MetaHome::table(o)).length;
+        let t = reserve_in::<true>(o);
+        assert_eq!((*t).deleted, 0, "the reserve must compact");
+        assert_eq!((*t).length, before - 12);
+        for i in (*t).length..before {
+            assert_eq!(*key_at(t, i), TAG_HOLE);
+            assert_eq!(*value_at(t, i), crate::value::TAG_UNDEFINED);
+        }
+    });
+}

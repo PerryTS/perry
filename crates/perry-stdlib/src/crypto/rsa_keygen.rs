@@ -40,6 +40,13 @@ const JOB_FAILED: RsaKeygenError = RsaKeygenError {
 };
 
 impl RsaKeygenError {
+    pub(super) fn refused((message, code): super::util::KeyRefusal) -> Self {
+        Self {
+            message,
+            code: Some(code),
+        }
+    }
+
     pub(super) fn into_error(self) -> perry_runtime::error::CoreError {
         let message = js_string_from_bytes(self.message.as_ptr(), self.message.len() as u32);
         if let Some(code) = self.code {

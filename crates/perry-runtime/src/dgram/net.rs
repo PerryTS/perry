@@ -335,24 +335,52 @@ pub(crate) fn socket_core_error(
     crate::error::CoreError::error(msg)
 }
 
+/// A failure that is known by its name alone.
+fn named_error(code: &'static str, syscall: &'static str) -> NodeError {
+    use crate::turnloop_net::errors::{libuv_errno, os_code_for_name};
+    let errno = libuv_errno(code, os_code_for_name(code));
+    NodeError {
+        code,
+        errno,
+        syscall,
+    }
+}
+
+fn os_error(err: &std::io::Error, syscall: &'static str) -> NodeError {
+    named_error(io_error_code(err), syscall)
+}
+
 pub(crate) fn dns_not_found_value(host: &str) -> f64 {
-    socket_error_value(
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let error = scope.root_nanbox_f64(errno_error_value(
         &format!("getaddrinfo ENOTFOUND {host}"),
-        "ENOTFOUND",
-        "getaddrinfo",
-    )
+        &NodeError {
+            code: "ENOTFOUND",
+            errno: -3008,
+            syscall: "getaddrinfo",
+        },
+    ));
+    let host = scope.root_nanbox_f64(str_value(host));
+    set_own(error.get_nanbox_f64(), "hostname", host.get_nanbox_f64());
+    error.get_nanbox_f64()
 }
 
 /// Resolve a `send()` destination to a concrete `SocketAddr`. IP literals are
-/// used verbatim; hostnames go through `getaddrinfo`.
-pub(crate) fn resolve_send_addr(address: &str, port: u16) -> Result<SocketAddr, f64> {
+/// used verbatim; hostnames go through `getaddrinfo`, for the family of the socket.
+pub(crate) fn resolve_send_addr(address: &str, port: u16, ipv6: bool) -> Result<SocketAddr, f64> {
     if let Ok(ip) = address.parse::<IpAddr>() {
         return Ok(SocketAddr::new(ip, port));
     }
     match (address, port).to_socket_addrs() {
-        Ok(mut iter) => iter.next().ok_or_else(|| dns_not_found_value(address)),
+        Ok(mut found) => found
+            .find(|candidate| candidate.is_ipv6() == ipv6)
+            .ok_or_else(|| dns_not_found_value(address)),
         Err(_) => Err(dns_not_found_value(address)),
     }
+}
+
+fn is_udp6(socket: f64) -> bool {
+    get_hidden_value(socket, KEY_TYPE).is_some_and(|kind| string_eq(kind, b"udp6"))
 }
 
 /// Real bind: open + bind an OS `UdpSocket`, register it with the reactor (which
@@ -360,10 +388,7 @@ pub(crate) fn resolve_send_addr(address: &str, port: u16) -> Result<SocketAddr, 
 /// returns the error value for the caller to emit as `'error'`.
 pub(crate) fn real_bind(socket: f64, port: u16, address: &str) -> Result<(), f64> {
     let address = normalize_address(address, socket);
-    let is_v6 = string_eq(
-        get_hidden_value(socket, KEY_TYPE).unwrap_or_else(|| str_value("udp4")),
-        b"udp6",
-    );
+    let is_v6 = is_udp6(socket);
     let socket_addr = match (address.as_str(), port)
         .to_socket_addrs()
         .ok()
@@ -371,10 +396,9 @@ pub(crate) fn real_bind(socket: f64, port: u16, address: &str) -> Result<(), f64
     {
         Some(address) => address,
         None => {
-            return Err(bind_error_value(
-                &format!("bind EADDRNOTAVAIL {address}:{port}"),
-                "EADDRNOTAVAIL",
-                &address,
+            return Err(host_port_error(
+                named_error("EADDRNOTAVAIL", "bind"),
+                Some(&address),
                 port,
             ));
         }
@@ -386,10 +410,9 @@ pub(crate) fn real_bind(socket: f64, port: u16, address: &str) -> Result<(), f64
     ) {
         Ok(udp) => udp,
         Err(err) => {
-            return Err(bind_error_value(
-                &format!("bind {} {address}:{port}", bind_error_code(&err)),
-                bind_error_code(&err),
-                &address,
+            return Err(host_port_error(
+                named_error(bind_error_code(&err), "bind"),
+                Some(&address),
                 port,
             ));
         }
@@ -423,21 +446,43 @@ fn bind_error_code(err: &std::io::Error) -> &'static str {
     io_error_code(err)
 }
 
-fn bind_error_value(message: &str, code: &'static str, address: &str, port: u16) -> f64 {
+/// Node's `ExceptionWithHostPort`: the address, `None` on a connected socket,
+/// and the port unless it is 0.
+fn host_port_error(error: NodeError, address: Option<&str>, port: u16) -> f64 {
+    let mut message = error.message();
+    if let Some(address) = address {
+        message.push(' ');
+        message.push_str(address);
+        if port != 0 {
+            message.push_str(&format!(":{port}"));
+        }
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
-    let error = scope.root_nanbox_f64(socket_error_value(message, code, "bind"));
-    let address = scope.root_nanbox_f64(str_value(address));
-    crate::node_submodules::set_error_user_prop(
-        crate::value::js_nanbox_get_pointer(error.get_nanbox_f64()) as usize,
-        "address",
-        address.get_nanbox_f64(),
-    );
-    crate::node_submodules::set_error_user_prop(
-        crate::value::js_nanbox_get_pointer(error.get_nanbox_f64()) as usize,
-        "port",
-        port as f64,
-    );
-    error.get_nanbox_f64()
+    let value = scope.root_nanbox_f64(errno_error_value(&message, &error));
+    let address = scope.root_nanbox_f64(address.map_or_else(undefined_value, str_value));
+    set_own(value.get_nanbox_f64(), "address", address.get_nanbox_f64());
+    if port != 0 {
+        set_own(value.get_nanbox_f64(), "port", f64::from(port));
+    }
+    value.get_nanbox_f64()
+}
+
+/// An error with the own properties `errno`, `code` and `syscall`, in Node's order.
+fn errno_error_value(message: &str, error: &NodeError) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let text = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
+    let value = scope.root_nanbox_f64(crate::error::CoreError::error(text).value());
+    set_own(value.get_nanbox_f64(), "errno", f64::from(error.errno));
+    for (key, text) in [("code", error.code), ("syscall", error.syscall)] {
+        let text = scope.root_nanbox_f64(str_value(text));
+        set_own(value.get_nanbox_f64(), key, text.get_nanbox_f64());
+    }
+    value.get_nanbox_f64()
+}
+
+fn set_own(error: f64, key: &str, value: f64) {
+    let error = crate::value::js_nanbox_get_pointer(error) as usize;
+    crate::node_submodules::set_error_user_prop(error, key, value);
 }
 
 #[cfg(not(target_os = "wasi"))]
@@ -519,6 +564,24 @@ fn configure_reuse_addr(socket: &Socket) -> std::io::Result<()> {
     }
 }
 
+/// The destination that the error of a failed send names.
+pub(crate) struct SendTarget {
+    /// `None` on a connected socket.
+    pub(crate) address: Option<String>,
+    pub(crate) port: u16,
+}
+
+impl SendTarget {
+    fn error(&self, error: NodeError) -> f64 {
+        let port = self.address.as_ref().map_or(0, |_| self.port);
+        let error = NodeError {
+            syscall: "send",
+            ..error
+        };
+        host_port_error(error, self.address.as_deref(), port)
+    }
+}
+
 /// Real `send()`: transmit over the OS socket. A send failure goes to the
 /// callback when one is supplied and is dropped otherwise (Node semantics).
 pub(crate) fn real_send_bytes(
@@ -540,7 +603,7 @@ pub(crate) fn real_send_bytes(
     if let Some(err) = ensure_bound_real(socket) {
         return early(err, true);
     }
-    let dest = match resolve_send_addr(&address, port) {
+    let dest = match resolve_send_addr(&address, port, is_udp6(socket)) {
         Ok(dest) => dest,
         Err(err) => return early(err, false),
     };
@@ -551,20 +614,26 @@ pub(crate) fn real_send_bytes(
     // fail with `EWOULDBLOCK` the moment the socket buffer filled (`dgram_reactor`'s module
     // note).
     let mut bytes = bytes;
+    let mut target = SendTarget {
+        address: (!is_truthy_hidden(socket, KEY_CONNECTED)).then_some(address),
+        port,
+    };
     if let Some(id) = reactor_id(socket) {
         let callback_bits = callback_from_args(args).map(f64::to_bits).unwrap_or(0);
-        match crate::dgram_reactor::send_on_loop(id, bytes, dest, callback_bits) {
+        match crate::dgram_reactor::send_on_loop(id, bytes, dest, target, callback_bits) {
             Ok(()) => return undefined_value(),
             // Not on the loop (a `worker_threads` agent before P3/P4, or a
             // host where loop creation failed): fall through to the
             // synchronous send with the bytes handed back.
-            Err(crate::dgram_reactor::SendRefusal::NotOnLoop(returned)) => bytes = returned,
+            Err(crate::dgram_reactor::SendRefusal::NotOnLoop(returned, named)) => {
+                (bytes, target) = (returned, named);
+            }
             // The driver refused the submission and the bytes went with it.
-            Err(crate::dgram_reactor::SendRefusal::Refused) => {
+            Err(crate::dgram_reactor::SendRefusal::Refused(target)) => {
                 return finish_send(
                     socket,
                     args,
-                    Err(socket_error_value("send EBADF", "EBADF", "send")),
+                    Err(target.error(named_error("EBADF", "send"))),
                 );
             }
         }
@@ -572,13 +641,9 @@ pub(crate) fn real_send_bytes(
     let outcome = match live_udp(socket) {
         Some(udp) => match udp.send_to(&bytes, dest) {
             Ok(_) => Ok(bytes.len()),
-            Err(err) => Err(socket_error_value(
-                &format!("send {}", io_error_code(&err)),
-                io_error_code(&err),
-                "send",
-            )),
+            Err(err) => Err(target.error(os_error(&err, "send"))),
         },
-        None => Err(socket_error_value("send EBADF", "EBADF", "send")),
+        None => Err(target.error(named_error("EBADF", "send"))),
     };
     finish_send(socket, args, outcome)
 }
@@ -591,7 +656,7 @@ pub(crate) fn real_send_bytes(
 pub(crate) fn complete_send(
     socket: f64,
     callback_bits: u64,
-    outcome: Result<usize, NodeError>,
+    outcome: Result<usize, (NodeError, SendTarget)>,
     mut context: Option<crate::async_context::AsyncContextSnapshot>,
 ) {
     let result = try_complete_send(socket, callback_bits, outcome, &mut context);
@@ -605,7 +670,7 @@ pub(crate) fn complete_send(
 fn try_complete_send(
     socket: f64,
     callback_bits: u64,
-    outcome: Result<usize, NodeError>,
+    outcome: Result<usize, (NodeError, SendTarget)>,
     context: &mut Option<crate::async_context::AsyncContextSnapshot>,
 ) -> Result<(), crate::exception::Caught> {
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -617,8 +682,8 @@ fn try_complete_send(
         .map(|snapshot| crate::async_context::root_snapshot(&scope, snapshot));
     let (error, bytes) = match outcome {
         Ok(size) => (null_value(), size as f64),
-        Err(error) => (
-            crate::exception::catch_thrown(|| node_error_value(error))?,
+        Err((error, target)) => (
+            crate::exception::catch_thrown(|| target.error(error))?,
             undefined_value(),
         ),
     };
@@ -660,12 +725,11 @@ pub(crate) fn emit_socket_error(socket: f64, error: NodeError) {
 }
 
 fn node_error_value(error: NodeError) -> f64 {
-    let syscall = if error.syscall.is_empty() {
-        "send"
-    } else {
-        error.syscall
+    let error = NodeError {
+        syscall: "recvmsg",
+        ..error
     };
-    socket_error_value(&format!("{syscall} {}", error.code), error.code, syscall)
+    errno_error_value(&error.message(), &error)
 }
 
 pub(crate) fn finish_send(socket: f64, args: &[f64], outcome: Result<usize, f64>) -> f64 {

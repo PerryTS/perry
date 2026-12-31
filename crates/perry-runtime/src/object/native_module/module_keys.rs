@@ -1812,7 +1812,13 @@ mod tests {
             fs.contains(&&b"O_SYMLINK"[..]),
             cfg!(any(target_os = "macos", target_os = "ios"))
         );
-        assert_eq!(fs.contains(&&b"O_DIRECT"[..]), cfg!(target_os = "linux"));
+        assert_eq!(
+            fs.contains(&&b"O_DIRECT"[..]),
+            cfg!(any(target_os = "linux", windows))
+        );
+        for unix_only in [&b"O_NOFOLLOW"[..], b"S_IFSOCK", b"S_IRWXU", b"S_IXUSR"] {
+            assert_eq!(fs.contains(&unix_only), !cfg!(windows));
+        }
         let signals = node_constants_table_keys("os.constants.signals").unwrap();
         assert_eq!(
             signals.contains(&&b"SIGINFO"[..]),

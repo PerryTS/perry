@@ -24,6 +24,7 @@ pub(crate) fn io_error_code(err: &std::io::Error) -> &'static str {
         ErrorKind::NotFound => "ENOENT",
         ErrorKind::PermissionDenied => "EACCES",
         ErrorKind::AlreadyExists => "EEXIST",
+        ErrorKind::NotADirectory => "ENOTDIR",
         ErrorKind::InvalidInput => "EINVAL",
         ErrorKind::InvalidData => "EINVAL",
         ErrorKind::Interrupted => "EINTR",

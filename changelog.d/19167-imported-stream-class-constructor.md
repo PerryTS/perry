@@ -1,0 +1,1 @@
+An imported class that extends a `node:stream` `Readable`, `Duplex`, `Transform` or `PassThrough` and has its own constructor runs that constructor and its field initializers for `new`. Before, the object was a bare stream without the fields.

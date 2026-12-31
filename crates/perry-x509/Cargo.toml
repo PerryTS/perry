@@ -3,7 +3,7 @@ name = "perry-x509"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "OpenSSL's rules on which certificate issued which, for the TLS verifier and for the certificate object"
+description = "OpenSSL's rules on which certificate issued which, for the TLS verifier and for the certificate object, and its limits on the key derivation of an encrypted key"
 
 [lints]
 workspace = true
@@ -15,3 +15,4 @@ crate-type = ["rlib"]
 # `hazmat` only adds the `Raw` profile, which reads what RFC 5280 forbids but
 # servers present.
 x509-cert = { version = "0.3", default-features = false, features = ["hazmat"] }
+pkcs5 = { version = "0.8", default-features = false }

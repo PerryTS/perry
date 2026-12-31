@@ -20,12 +20,21 @@ pub(crate) mod layout;
 use crate::object::ObjectHeader;
 use crate::value::JSValue;
 
-pub(crate) const ARRAY_BUFFER_KEY: &str = "#<perry:array-buffer>";
-pub(crate) const VIEW_OWNER_KEY: &str = "#<perry:view-owner>";
-pub(crate) const PIN_OVERFLOW_KEY: &str = "#<perry:pin-overflow>";
-pub(crate) const PROTOTYPE_KEY: &str = "#<perry:prototype>";
-/// What each of the keys above starts with.
-const ENGINE_KEY_PREFIX: &[u8] = b"#<perry:";
+/// The first byte of an engine-owned bag key, which is no UTF-8. A property
+/// name reaches a bag as `&str`, never as raw bytes, so the two sets of keys
+/// have no key in common. `get_property_attrs_bytes`, which takes bytes,
+/// answers `None` for this byte on a byte cell.
+pub(crate) const ENGINE_KEY_LEAD: u8 = 0xff;
+pub(crate) const ARRAY_BUFFER_KEY: &[u8] = b"\xffarray-buffer";
+pub(crate) const VIEW_OWNER_KEY: &[u8] = b"\xffview-owner";
+pub(crate) const PIN_OVERFLOW_KEY: &[u8] = b"\xffpin-overflow";
+pub(crate) const PROTOTYPE_KEY: &[u8] = b"\xffprototype";
+const _: () = assert!(
+    ARRAY_BUFFER_KEY[0] == ENGINE_KEY_LEAD
+        && VIEW_OWNER_KEY[0] == ENGINE_KEY_LEAD
+        && PIN_OVERFLOW_KEY[0] == ENGINE_KEY_LEAD
+        && PROTOTYPE_KEY[0] == ENGINE_KEY_LEAD
+);
 
 const _: () = assert!(std::mem::size_of::<BufferHeader>() == crate::codegen_abi::BYTES_STORE);
 const _: () = assert!(std::mem::offset_of!(BufferHeader, link) == crate::codegen_abi::BYTES_LINK);
@@ -156,14 +165,14 @@ unsafe fn bag_is_engine_only(bag: *const ObjectHeader) -> bool {
     (0..d.logical_key_count as usize).all(|i| {
         let key = JSValue::from_bits((*slots.add(i)).to_bits());
         crate::string::js_string_key_bytes(key, &mut sso).is_none_or(|stored| {
-            stored.starts_with(ENGINE_KEY_PREFIX) && stored != PROTOTYPE_KEY.as_bytes()
+            stored.first() == Some(&ENGINE_KEY_LEAD) && stored != PROTOTYPE_KEY
         })
     })
 }
 
-pub(crate) unsafe fn bag_get(addr: usize, key: &str) -> Option<f64> {
+pub(crate) unsafe fn bag_get(addr: usize, key: &[u8]) -> Option<f64> {
     let obj = bag(addr);
-    let slot = own_slot(obj, key.as_bytes())?;
+    let slot = own_slot(obj, key)?;
     let value = crate::object::field_get_set::js_object_get_key_field(obj, slot);
     (value.bits() != crate::value::TAG_HOLE).then(|| f64::from_bits(value.bits()))
 }
@@ -189,7 +198,7 @@ pub(crate) unsafe fn bag_ensure(addr: usize) -> *mut ObjectHeader {
             // Planted fault: another key is born first, so the owner is not
             // at `BYTES_VIEW_BAG_OWNER`.
             let obj = crate::object::js_object_alloc_null_proto(0, 0);
-            object_define(obj, "sabotage", 0.0, false);
+            object_define(obj, b"sabotage", 0.0, false);
             object_define(
                 obj,
                 VIEW_OWNER_KEY,
@@ -234,25 +243,23 @@ fn hidden_attrs() -> u8 {
     crate::object::PropertyAttrs::new(writable, false, writable).bits
 }
 
-pub(crate) unsafe fn object_define(obj: *mut ObjectHeader, key: &str, value: f64, hidden: bool) {
+pub(crate) unsafe fn object_define(obj: *mut ObjectHeader, key: &[u8], value: f64, hidden: bool) {
     let name = crate::string::js_string_from_bytes(key.as_ptr(), key.len() as u32);
     crate::object::object_ops::define_property_force_store_value(obj, name, value);
     if hidden {
         crate::object::descriptor_state::note_descriptor_target_edits(
             obj as usize,
             &[crate::object::key_attrs::AttrsEdit::Data(
-                key.as_bytes(),
-                // Engine-owned keys remain ordinary shaped properties, but
-                // public assignment/redefinition cannot replace an owner
-                // edge or pin count. Trusted updates use the force-store
-                // funnel above, including after freeze/preventExtensions.
+                key,
+                // Updates of an engine-owned key use the force-store funnel
+                // above, including after freeze/preventExtensions.
                 hidden_attrs(),
             )],
         );
     }
 }
 
-pub(crate) unsafe fn bag_set(addr: usize, key: &str, value: f64, hidden: bool) {
+pub(crate) unsafe fn bag_set(addr: usize, key: &[u8], value: f64, hidden: bool) {
     let _suppress = crate::gc::GcSuppressScope::new();
     let obj = bag_ensure(addr);
     object_define(obj, key, value, hidden);

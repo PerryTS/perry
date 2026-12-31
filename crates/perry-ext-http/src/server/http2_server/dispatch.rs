@@ -3,7 +3,7 @@
 
 use super::*;
 
-use perry_ffi::{StringHeader, alloc_string, get_handle, get_handle_mut};
+use perry_ffi::{JsThis, StringHeader, alloc_string, get_handle, get_handle_mut};
 
 use crate::server::request::handle_to_pointer_f64;
 use crate::server::types::{TAG_UNDEFINED, read_string_header};
@@ -95,14 +95,7 @@ pub unsafe extern "C" fn js_ext_http2_session_dispatch_method(
                 undef
             }
             "setTimeout" => {
-                let callback = args
-                    .get(1)
-                    .copied()
-                    .map(|v| closure_arg(Some(v)))
-                    .unwrap_or(0);
-                if let Some(session) = get_handle_mut::<Http2SessionHandle>(handle) {
-                    session.timeout_callback = callback;
-                }
+                super::timeout::set(handle, args);
                 self_ref
             }
             "ping" => queue_session_ping(handle, args),
@@ -292,9 +285,38 @@ pub extern "C" fn js_node_http2_server_address_json(handle: i64) -> *mut StringH
     alloc_string(&s).as_raw()
 }
 
+/// The `'close'` listener that `close(callback)` of a server that does not
+/// listen leaves.
+unsafe extern "C" fn refuse_close(closure: *const RawClosureHeader, _: JsThis) -> f64 {
+    let scope = perry_ffi::TransientRootScope::enter();
+    // SAFETY: the one capture is the program's callback.
+    let callback = scope.root_nanbox(unsafe { perry_ffi::closure_capture_f64(closure, 0) });
+    let error =
+        super::server_stream::stream_error("Server is not running.", "ERR_SERVER_NOT_RUNNING");
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    // SAFETY: both values were read from live roots with no collection since.
+    unsafe { perry_ffi::call_value(callback.get(), JsThis::from_f64(undefined), &[error]) }
+}
+
 /// `http2SecureServer.close(cb?)`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http2_server_close(handle: i64, callback: i64) {
+    let listens = get_handle::<Http2SecureServer>(handle).is_some_and(|it| it.base.listening);
+    let scope = perry_ffi::TransientRootScope::enter();
+    let callback = scope.root_addr(callback);
+    let callback = if callback.get() == 0 || listens {
+        callback.get()
+    } else {
+        let refusal = perry_ffi::alloc_closure(
+            perry_ffi::js_function_info!(refuse_close, 0; with_flags(perry_ffi::FN_BUILTIN)),
+            1,
+        );
+        // SAFETY: the closure was made just now with room for one capture.
+        unsafe {
+            perry_ffi::set_closure_capture_f64(refusal, 0, handle_to_pointer_f64(callback.get()));
+        }
+        refusal as i64
+    };
     // Stop accepting first: `'close'` follows the last session's close.
     crate::server::http_server::close_server(handle, callback);
     mark_server_sessions_closed(handle);
@@ -311,7 +333,7 @@ pub unsafe extern "C" fn js_node_http2_server_on(
 ) -> f64 {
     let event = read_string_header(event_name_ptr as *mut _).unwrap_or_default();
     if let Some(s) = get_handle_mut::<Http2SecureServer>(handle) {
-        s.base.listeners.entry(event).or_default().push(callback);
+        s.base.add_listener(&event, callback, false, false);
     }
     f64::from_bits(perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits())
 }

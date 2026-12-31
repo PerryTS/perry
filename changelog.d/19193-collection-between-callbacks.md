@@ -1,0 +1,1 @@
+A garbage collection that an `async_hooks` or `v8.promiseHooks` function asks for also runs between two promise jobs or two `process.nextTick` callbacks, so memory stays level in a long chain of them.

@@ -1031,18 +1031,7 @@ pub(crate) unsafe fn build_shape_hint(
     // to treat them as identical during slow-path field sets.
     let mut expected_keys: Vec<*const StringHeader> = Vec::with_capacity(keys.len());
     for key_bytes in &keys {
-        let cached = PARSE_KEY_CACHE.with(|c| c.borrow().get(*key_bytes).copied());
-        let ptr = if let Some(p) = cached {
-            p
-        } else {
-            let p = crate::string::js_string_from_bytes_longlived(
-                key_bytes.as_ptr(),
-                key_bytes.len() as u32,
-            );
-            cache_parse_key(key_bytes.to_vec(), p);
-            p
-        };
-        expected_keys.push(ptr);
+        expected_keys.push(cached_parse_key_ptr(key_bytes));
     }
 
     // Build the keys_array via the existing class-shape path. We

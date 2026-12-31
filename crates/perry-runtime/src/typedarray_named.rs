@@ -84,7 +84,7 @@ pub(crate) unsafe fn try_get(receiver: JSValue, name: &[u8]) -> Option<f64> {
     let bag = crate::buffer::store::bag(addr);
     if !bag.is_null()
         && (crate::buffer::store::bag_holds(bag, name)
-            || crate::buffer::store::bag_holds(bag, crate::buffer::store::PROTOTYPE_KEY.as_bytes()))
+            || crate::buffer::store::bag_holds(bag, crate::buffer::store::PROTOTYPE_KEY))
     {
         return None;
     }
@@ -155,7 +155,7 @@ pub(crate) unsafe fn try_get_named(receiver: JSValue, name: &[u8]) -> Option<f64
     let bag = crate::buffer::store::bag(addr);
     if !bag.is_null()
         && (crate::buffer::store::bag_holds(bag, name)
-            || crate::buffer::store::bag_holds(bag, crate::buffer::store::PROTOTYPE_KEY.as_bytes()))
+            || crate::buffer::store::bag_holds(bag, crate::buffer::store::PROTOTYPE_KEY))
     {
         return None;
     }

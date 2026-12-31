@@ -671,6 +671,8 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 360
     continue-on-error: true
+    env:
+      PERRY_BUILD_COMMIT: ${{ github.sha }}
     steps:
       - name: Checkout repository (inline git)
         shell: bash
@@ -832,6 +834,9 @@ jobs:
       # exact commit (a nightly and a stable build can share a version), and
       # `perry target add` downloads from this release (nightly tags differ).
       PERRY_SOURCE_REVISION: ${{ needs.preflight.outputs.checkout-sha }}
+      # The identity of the runtime in every archive, and perry's own commit
+      # where git does not work (the glibc container has none).
+      PERRY_BUILD_COMMIT: ${{ needs.preflight.outputs.checkout-sha }}
       PERRY_RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
       PERRY_RELEASE_WASI: ${{ needs.build-wasi.outputs.enabled == 'true' && '1' || '0' }}
       PERRY_RELEASE_WASIP1: ${{ needs.build-wasi.outputs.wasip1 == 'true' && '1' || '0' }}
@@ -1202,6 +1207,7 @@ jobs:
             --env GITHUB_TOKEN \
             --env PERRY_RELEASE_WASI \
             --env PERRY_CLI_UPDATE_PUBLIC_KEYS \
+            --env PERRY_BUILD_COMMIT \
             --env PERRY_SOURCE_REVISION \
             --env PERRY_RELEASE_TAG \
             --volume "$HOME/.cargo:/tmp/cargo-home" \
@@ -1290,6 +1296,7 @@ jobs:
             --env CARGO_TARGET_DIR=/work/target-musl \
             --env PERRY_RELEASE_WASI \
             --env PERRY_CLI_UPDATE_PUBLIC_KEYS \
+            --env PERRY_BUILD_COMMIT \
             --env PERRY_SOURCE_REVISION \
             --env PERRY_RELEASE_TAG \
             --volume "$HOME/.cargo:/tmp/cargo-home" \
@@ -2091,6 +2098,7 @@ jobs:
 
     runs-on: ${{ matrix.os }}
     env:
+      PERRY_BUILD_COMMIT: ${{ needs.preflight.outputs.checkout-sha }}
       # Match `build:` for macOS object-file version tags so bottle-linked
       # .a's don't emit "built for newer 'macOS' version" warnings against
       # users on macOS 13.

@@ -39,12 +39,14 @@ pub(super) fn peek_session<R>(session: i64, f: impl FnOnce(&H2Conn) -> R) -> Opt
 
 pub(super) fn with_session<R>(session: i64, f: impl FnOnce(&mut H2Conn) -> R) -> Option<R> {
     let socket = Target::Session(session).socket()?;
-    let (result, wire, deadline) = with_codec(&socket, |codec| {
+    let idles = net::inactivity_used();
+    let (result, wire, deadline, settings) = with_codec(&socket, |codec| {
         let result = f(codec);
         (
             result,
             std::mem::take(&mut codec.wire),
             codec.deadline.take(),
+            idles.then(|| conn::settings_due(codec)).flatten(),
         )
     })?;
     // The borrow ends before writes, TLS processing, GC or event callbacks.
@@ -61,8 +63,52 @@ pub(super) fn with_session<R>(session: i64, f: impl FnOnce(&mut H2Conn) -> R) ->
             Some(None) => net::deadline_cancel(socket.value()),
             None => (),
         }
+        // The timer also has to go off for the idle timeout. One that goes off
+        // sooner stays, and asks again then.
+        if let Some(at) = net::inactivity_due(socket.value()) {
+            let at = settings.map_or(at, |settings| settings.min(at));
+            if !net::deadline_known_by(socket.value(), at) {
+                let left = at.saturating_duration_since(std::time::Instant::now());
+                net::deadline_arm_at(socket.value(), at, left.as_millis() as u64 + 1);
+            }
+        }
     }
     Some(result)
+}
+
+/// The timeout of a session is the one of its socket.
+pub(crate) fn set_idle_timeout(session: i64, ms: u64) {
+    if let Some(socket) = Target::Session(session).socket() {
+        net::set_timeout(socket.value(), ms);
+    }
+}
+
+/// A session starts: its codec has the socket's timer, and it has the timeout
+/// of its server.
+fn start_idle_timeout(server: i64, session: i64, socket: &RootedSocket) {
+    net::share_deadline(socket.value(), true);
+    let ms = crate::server::http_server::with_base_server(server, |server| server.idle_timeout);
+    let ms = ms.filter(|ms| *ms >= 1.0).unwrap_or(0.0) as u64;
+    if ms == 0 {
+        return;
+    }
+    use crate::server::http2_server::Http2SessionHandle;
+    if let Some(session) = perry_ffi::get_handle_mut::<Http2SessionHandle>(session) {
+        session.server_timeout = true;
+    }
+    net::set_timeout(socket.value(), ms);
+}
+
+/// The timer went off, and not for the SETTINGS of the peer.
+pub(super) fn idle(session: i64) {
+    let Some(socket) = Target::Session(session).socket() else {
+        return;
+    };
+    if net::take_inactivity(socket.value()) {
+        crate::server::http2_server::timeout::ended(session);
+    }
+    // For the time that is left.
+    with_session(session, |_| ());
 }
 
 unsafe fn release(owner: f64) {
@@ -317,6 +363,7 @@ unsafe fn open_session(server_handle: i64, socket: &RootedSocket) -> Option<(i64
             with_session(session, |codec| {
                 conn::start_core(codec);
             });
+            start_idle_timeout(server_handle, session, socket);
         }
         let on_close = scope.root_addr(perry_ffi::alloc_closure(
             perry_ffi::js_function_info!(socket_closed, 0; with_flags(perry_ffi::FN_BUILTIN)),
@@ -432,6 +479,7 @@ unsafe extern "C" fn secure_ready(closure: *const RawClosureHeader, _: JsThis) -
             net::destroy(socket.value());
         } else {
             if let Some(server) = with_codec(&socket, |codec| codec.server_handle) {
+                start_idle_timeout(server, session, &socket);
                 crate::server::http2_server::announce_session(server, session);
             }
             conn::flush_id(Target::Session(session));
@@ -471,6 +519,7 @@ extern "C" fn sink(event: *const tl::NetCompletion) {
         }
         tl::NET_TIMER => {
             if let Some(session) = session {
+                net::deadline_expired(socket.value());
                 conn::on_timer(Target::Session(session));
             }
         }
@@ -491,8 +540,10 @@ extern "C" fn sink(event: *const tl::NetCompletion) {
             unsafe {
                 net::dispatch_common(event);
             }
-            if socket.is_current() {
-                net::destroy(socket.value());
+            match session.map(Target::Session) {
+                Some(target) if socket.is_current() => target.fail(),
+                None if socket.is_current() => net::destroy(socket.value()),
+                _ => {}
             }
         }
         _ => unsafe {

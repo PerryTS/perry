@@ -23,18 +23,18 @@ pub extern "C" fn perry_wasm_host_instance_export_extern(
         .unwrap_or(std::ptr::null_mut())
 }
 
-/// Construct a standalone mutable/immutable numeric WebAssembly.Global in
+/// Construct a standalone mutable/immutable WebAssembly.Global in
 /// this worker's shared store.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_global_new(kind: u8, mutable: i32, bits: u64) -> *mut c_void {
-    let value = match kind {
-        WASM_VAL_KIND_I32 => Val::I32(bits as u32 as i32),
-        WASM_VAL_KIND_I64 => Val::I64(bits as i64),
-        WASM_VAL_KIND_F32 => Val::F32(f32::from_bits(bits as u32).into()),
-        WASM_VAL_KIND_F64 => Val::F64(f64::from_bits(bits).into()),
-        _ => return std::ptr::null_mut(),
-    };
+    if kind > WASM_VAL_KIND_EXTERNREF {
+        return std::ptr::null_mut();
+    }
     with_host_runtime(|runtime| {
+        let value = match kind {
+            WASM_VAL_KIND_EXTERNREF => externref_val(&mut runtime.store, bits),
+            kind => val_from_kind_bits(kind, bits),
+        };
         let global = Global::new(
             &mut runtime.store,
             value,
@@ -44,6 +44,9 @@ pub extern "C" fn perry_wasm_host_global_new(kind: u8, mutable: i32, bits: u64) 
                 Mutability::Const
             },
         );
+        if kind == WASM_VAL_KIND_EXTERNREF {
+            add_place(global.into());
+        }
         extern_handle(global.into())
     })
     .unwrap_or(std::ptr::null_mut())
@@ -62,7 +65,7 @@ pub extern "C" fn perry_wasm_host_global_get(
         return 0;
     };
     with_host_runtime(|runtime| {
-        let Some((kind, bits)) = val_kind_bits(&global.get(&runtime.store)) else {
+        let Some((kind, bits)) = val_to_wire(&runtime.store, &global.get(&runtime.store)) else {
             return 0;
         };
         unsafe {
@@ -79,8 +82,14 @@ pub extern "C" fn perry_wasm_host_global_set(handle: *mut c_void, kind: u8, bits
     let Some(Extern::Global(global)) = extern_from_handle(handle) else {
         return 0;
     };
-    let value = val_from_kind_bits(kind, bits);
-    with_host_runtime(|runtime| global.set(&mut runtime.store, value).is_ok() as i32).unwrap_or(0)
+    with_host_runtime(|runtime| {
+        let value = match kind {
+            WASM_VAL_KIND_EXTERNREF => externref_val(&mut runtime.store, bits),
+            kind => val_from_kind_bits(kind, bits),
+        };
+        global.set(&mut runtime.store, value).is_ok() as i32
+    })
+    .unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
@@ -148,7 +157,12 @@ pub extern "C" fn perry_wasm_host_table_new(
     let ty = TableType::new(element, initial, maximum);
     with_host_runtime(|runtime| {
         Table::new(&mut runtime.store, ty, Val::default(element))
-            .map(|table| extern_handle(table.into()))
+            .map(|table| {
+                if element == ValType::ExternRef {
+                    add_place(table.into());
+                }
+                extern_handle(table.into())
+            })
             .unwrap_or_default()
     })
     .unwrap_or(std::ptr::null_mut())
@@ -173,7 +187,7 @@ pub(crate) fn table_value_for_store(
         return Some(Val::default(element));
     }
     match element {
-        ValType::ExternRef => Some(Val::from(ExternRef::new(&mut store, bits))),
+        ValType::ExternRef => Some(externref_val(&mut store, bits)),
         ValType::FuncRef => match extern_from_handle(external) {
             Some(Extern::Func(function)) => Some(Val::FuncRef(Ref::Val(function))),
             _ => None,
@@ -343,13 +357,14 @@ pub extern "C" fn perry_wasm_host_func_call(
                 WASM_VAL_KIND_I64 => WasmVal::I64(bits as i64),
                 WASM_VAL_KIND_F32 => WasmVal::F32(f32::from_bits(bits as u32)),
                 WASM_VAL_KIND_F64 => WasmVal::F64(f64::from_bits(bits)),
+                WASM_VAL_KIND_EXTERNREF => WasmVal::ExternRef(bits),
                 other => {
                     return Err(WasmHostError::UnsupportedSignature(format!(
                         "arg kind {other}"
                     )));
                 }
             };
-            let Some(value) = coerce_numeric_value(value, expected) else {
+            let Some(value) = param_val(&mut runtime.store, value, expected) else {
                 return Err(WasmHostError::UnsupportedSignature(format!(
                     "table function: unsupported parameter type {expected:?}"
                 )));
@@ -369,7 +384,7 @@ pub extern "C" fn perry_wasm_host_func_call(
         results
             .iter()
             .map(|value| {
-                val_kind_bits(value).ok_or_else(|| {
+                val_to_wire(&runtime.store, value).ok_or_else(|| {
                     WasmHostError::UnsupportedSignature(format!(
                         "table function: unsupported result type {:?}",
                         value.ty()

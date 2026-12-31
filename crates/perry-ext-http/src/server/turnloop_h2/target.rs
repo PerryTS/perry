@@ -80,11 +80,37 @@ impl Target {
             }
         }
     }
+    /// Destroy the socket with the error of its session, which a program that
+    /// does not listen for it hears from the session alone.
+    pub(super) fn fail(self) {
+        let Some(socket) = self.socket() else {
+            return self.destroy();
+        };
+        let Self::Session(session) = self else { return };
+        if crate::server::http2_server::error_of_session(session).is_none() {
+            return net::destroy(socket.value());
+        }
+        let quiet = perry_ffi::alloc_closure(
+            perry_ffi::js_function_info!(heard, 0; with_flags(perry_ffi::FN_BUILTIN)),
+            0,
+        );
+        let quiet = f64::from_bits(perry_ffi::JsValue::from_object_ptr(quiet as *mut u8).bits());
+        net::once(socket.value(), "error", quiet);
+        // Read again: `once` can collect.
+        match crate::server::http2_server::error_of_session(session) {
+            Some(error) => net::destroy_with(socket.value(), error),
+            None => net::destroy(socket.value()),
+        }
+    }
     pub(super) fn shutdown(self) {
         if let Some(socket) = self.socket()
             && net::shutdown(socket.value(), 0).is_err()
         {
-            net::destroy(socket.value());
+            self.fail();
         }
     }
+}
+
+unsafe extern "C" fn heard(_: *const perry_ffi::RawClosureHeader, _: perry_ffi::JsThis) -> f64 {
+    f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits())
 }

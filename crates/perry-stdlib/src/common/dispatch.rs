@@ -33,7 +33,6 @@ pub(crate) use method_dispatch::js_handle_method_dispatch;
 pub use method_dispatch::js_handle_method_missing;
 pub(crate) use property_dispatch::js_handle_property_dispatch;
 
-#[cfg(feature = "database-sqlite")]
 #[cfg(all(
     feature = "external-net-pump",
     not(target_os = "ios"),

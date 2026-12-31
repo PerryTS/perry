@@ -387,16 +387,72 @@ pub(crate) fn metadata_owner_ids(meta: &fs::Metadata) -> (f64, f64) {
     }
 }
 
-pub(crate) fn metadata_nlink(meta: &fs::Metadata) -> f64 {
+/// The link count of an open file; `meta` is its metadata.
+pub(crate) fn file_nlink(file: &fs::File, meta: &fs::Metadata) -> f64 {
     #[cfg(unix)]
     {
+        let _ = file;
         meta.nlink() as f64
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        };
         let _ = meta;
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: the handle is open for the whole call and `info` is writable.
+        match unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } {
+            0 => 1.0,
+            _ => f64::from(info.nNumberOfLinks),
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (file, meta);
         1.0
     }
+}
+
+/// The metadata of `path` and its link count. `follow` is `stat`, not `lstat`.
+pub(crate) fn metadata_and_nlink(path: &str, follow: bool) -> std::io::Result<(fs::Metadata, f64)> {
+    // The metadata of Windows has no link count, so one handle answers both.
+    // A file that does not open, being locked, still has metadata.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        };
+        let link = if follow {
+            0
+        } else {
+            FILE_FLAG_OPEN_REPARSE_POINT
+        };
+        let opened = fs::OpenOptions::new()
+            .access_mode(0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | link)
+            .open(crate::agent_state::os_path_str(path));
+        match opened {
+            Ok(file) => {
+                let meta = file.metadata()?;
+                let nlink = file_nlink(&file, &meta);
+                return Ok((meta, nlink));
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Err(err),
+            Err(_) => {}
+        }
+    }
+    let meta = match follow {
+        true => fs::metadata(path)?,
+        false => fs::symlink_metadata(path)?,
+    };
+    #[cfg(unix)]
+    let nlink = meta.nlink() as f64;
+    #[cfg(not(unix))]
+    let nlink = 1.0;
+    Ok((meta, nlink))
 }
 
 pub(crate) fn metadata_node_extra_fields(meta: Option<&fs::Metadata>) -> (u64, u64, u64, u64, u64) {
@@ -535,8 +591,8 @@ pub extern "C" fn js_fs_stat_sync_options(path_value: f64, options_value: f64) -
         if let Some(stats) = embedded_stats(&path_str, bigint) {
             return stats;
         }
-        match fs::metadata(&path_str) {
-            Ok(meta) => {
+        match metadata_and_nlink(&path_str, true) {
+            Ok((meta, nlink)) => {
                 let is_file = meta.is_file();
                 let is_dir = meta.is_dir();
                 let is_symlink = meta.file_type().is_symlink();
@@ -550,7 +606,6 @@ pub extern "C" fn js_fs_stat_sync_options(path_value: f64, options_value: f64) -
                     0o666
                 };
                 let (uid, gid) = metadata_owner_ids(&meta);
-                let nlink = metadata_nlink(&meta);
                 let (atime, mtime, ctime, birth) = metadata_times_ms(&meta);
                 build_stats_object(
                     StatFields {
@@ -618,8 +673,8 @@ pub extern "C" fn js_fs_lstat_sync_options(path_value: f64, options_value: f64) 
         if let Some(stats) = embedded_stats(&path_str, bigint) {
             return stats;
         }
-        match fs::symlink_metadata(&path_str) {
-            Ok(meta) => {
+        match metadata_and_nlink(&path_str, false) {
+            Ok((meta, nlink)) => {
                 let ft = meta.file_type();
                 let size = meta.len();
                 #[cfg(unix)]
@@ -631,7 +686,6 @@ pub extern "C" fn js_fs_lstat_sync_options(path_value: f64, options_value: f64) 
                     0o666
                 };
                 let (uid, gid) = metadata_owner_ids(&meta);
-                let nlink = metadata_nlink(&meta);
                 let (atime, mtime, ctime, birth) = metadata_times_ms(&meta);
                 build_stats_object(
                     StatFields {
