@@ -2486,6 +2486,9 @@ mod windows_atom_bounds_tests {
     }
 }
 
+#[cfg(any(test, all(feature = "wasm-image-selftest", target_family = "wasm")))]
+#[path = "layout_desc/atom_record_rule.rs"]
+mod atom_record_rule;
 #[cfg(test)]
 #[path = "layout_section_tests.rs"]
 mod layout_section_tests;

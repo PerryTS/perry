@@ -196,6 +196,50 @@ fn handles_and_remembered_stores() {
     });
 }
 
+/// Every kind of handle keeps its cell through a full, also after its stack grew, and
+/// a scope that ends gives its cells up. (The handle
+/// stack exists only here: on other targets the stack scan finds these words.)
+fn handles_live_as_long_as_their_scope() {
+    use crate::gc::RuntimeHandleScope as Scope;
+    use crate::value::STRING_TAG;
+    let gone = without_stack(|| {
+        let outer = Scope::new();
+        let cells: Vec<usize> = (10..15).map(string).collect();
+        let word = |i: usize| STRING_TAG | cells[i] as u64;
+        let float = outer.root_nanbox_f64(f64::from_bits(word(0)));
+        let bits = outer.root_nanbox_u64(word(1));
+        let raw = outer.root_raw_mut_ptr(cells[2] as *mut u8);
+        let text = outer.root_string_ptr(cells[3] as *const crate::StringHeader);
+        let slice = outer.root_nanbox_u64_slice_iter(&[word(4)]);
+        let dropped = string(15);
+        {
+            let inner = Scope::new();
+            inner.root_nanbox_u64(STRING_TAG | dropped as u64);
+            // Past the stack's first allocation.
+            for i in 0..100_000 {
+                inner.root_nanbox_f64(i as f64);
+            }
+            full();
+            assert!(allocated(dropped), "a handle of the inner scope");
+            assert!(cells.iter().all(|&cell| allocated(cell)), "outer handles");
+        }
+        full();
+        assert!(cells.iter().all(|&cell| allocated(cell)), "outer handles");
+        assert_eq!(float.get_nanbox_f64().to_bits(), word(0));
+        assert_eq!(bits.get_nanbox_u64(), word(1));
+        raw.with_mut_ptr(|p: *mut u8| assert_eq!(p as usize, cells[2]));
+        text.with_const_ptr(|p: *const crate::StringHeader| assert_eq!(p as usize, cells[3]));
+        assert_eq!(slice.collect::<Vec<_>>(), [word(4)]);
+        assert!(!allocated(dropped), "the scope was dropped");
+        cells
+    });
+    without_stack(full);
+    assert!(
+        gone.iter().all(|&cell| !allocated(cell)),
+        "no scope is left"
+    );
+}
+
 /// The memory stops growing when the live set does.
 /// Under `PHEAP_POISON` too, once the quarantine is full.
 fn garbage_is_reused() {
@@ -229,8 +273,12 @@ extern "C" fn both_live(
 /// has no poll of its own, and a runtime loop over it no other point. The
 /// callee and the operands live in wasm locals of the dispatcher, which keeps
 /// them in handles meanwhile (red under `PHEAP_SABOTAGE=nohandles`). Needs the
-/// object part of the runtime, so it runs after the program's installers.
+/// object part of the runtime, so it runs after the program's installers, and not
+/// in a program that links no objects.
 pub fn a_native_callee_is_called_after_what_is_owed() {
+    if crate::object_value_doors::IS_CALLABLE.get().is_none() {
+        return;
+    }
     without_stack(|| {
         let callee = crate::closure::js_closure_alloc(crate::fn_info!(both_live, 1), 0);
         let dead = string(5);
@@ -247,7 +295,7 @@ pub fn a_native_callee_is_called_after_what_is_owed() {
 /// Run every check on this thread; a failed assertion aborts the program.
 pub fn run_all() {
     crate::gc::ensure_gc_initialized();
-    let checks: [(&str, fn()); 6] = [
+    let checks: [(&str, fn()); 7] = [
         ("regions_beside_another_user", regions_beside_another_user),
         ("words_of_the_linear_stack", words_of_the_linear_stack),
         (
@@ -261,6 +309,10 @@ pub fn run_all() {
         (
             "handles_and_remembered_stores",
             handles_and_remembered_stores,
+        ),
+        (
+            "handles_live_as_long_as_their_scope",
+            handles_live_as_long_as_their_scope,
         ),
         ("garbage_is_reused", garbage_is_reused),
     ];
