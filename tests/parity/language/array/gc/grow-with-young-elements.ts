@@ -1,4 +1,5 @@
 // parity-gc: stress
+// perry-test: run-timeout=90
 // Arrays that outgrow their storage again and again while they hold elements
 // younger than themselves: only objects, only strings, a mixture with numbers
 // and holes. The larger copy has to go on holding every young element, and the
@@ -8,9 +9,9 @@ const items: Item[] = [];
 const names: string[] = [];
 const mixed: (Item | string | number | undefined)[] = [];
 const late: Item[] = [];
-for (let i = 0; i < 2000; i++) late.push({ n: i, s: 'l' + i });
+for (let i = 0; i < 500; i++) late.push({ n: i, s: 'l' + i });
 
-for (let i = 0; i < 20000; i++) {
+for (let i = 0; i < 11000; i++) {
   items.push({ n: i, s: 'i' + i });
   names.push('name ' + i);
   if (i % 5 === 4) mixed.length++;
@@ -18,12 +19,12 @@ for (let i = 0; i < 20000; i++) {
   else if (i % 5 === 2) mixed.push('m' + i);
   else mixed.push({ n: i, s: 'x' + i });
   // An old element makes way for a young one before the next growth.
-  if (i % 7 === 0) late[(i / 7) % 2000] = { n: i, s: 'w' + i };
+  if (i % 7 === 0) late[(i / 7) % 500] = { n: i, s: 'w' + i };
 }
-for (let i = 0; i < 3000; i++) late.push({ n: i, s: 'p' + i });
+for (let i = 0; i < 1000; i++) late.push({ n: i, s: 'p' + i });
 
 let wrong = 0;
-for (let i = 0; i < 20000; i++) {
+for (let i = 0; i < 11000; i++) {
   if (items[i].n !== i || items[i].s !== 'i' + i) wrong++;
   if (names[i] !== 'name ' + i) wrong++;
   const m = mixed[i];

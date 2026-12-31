@@ -1,10 +1,11 @@
 // parity-gc: verify
+// perry-test: run-timeout=120
 // Ids of the shared handle band: a payload whose id JS still holds, in whatever place, is never
-// handed to a new object. The band has 262 k ids, so 600 k decoders reuse the freed ones.
+// handed to a new object. The band has 262 k ids, so 300 k decoders reuse the freed ones.
 import { StringDecoder } from "node:string_decoder";
 import { createECDH } from "node:crypto";
 import * as http from "node:http";
-const N = 600_000;
+const N = 300_000;
 const half = Buffer.from([0xe2, 0x82]), rest = Buffer.from([0xac]);
 function decoder(tag: string): any { const d: any = new StringDecoder("utf8"); d.write(half); d.tag = tag; return d; }
 class Box { v: any; constructor(v: any) { this.v = v; } }

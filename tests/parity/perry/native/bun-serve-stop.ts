@@ -27,7 +27,12 @@ async function run(name: string, body: () => any, connection: string, force: boo
   const client = net.connect(server.port, "127.0.0.1");
   const idle = net.connect(server.port, "127.0.0.1");
   idle.on("error", () => {});
-  idle.on("close", () => events.push("idle closed"));
+  const idleClosed = new Promise<void>((resolve) =>
+    idle.on("close", () => {
+      events.push("idle closed");
+      resolve();
+    }),
+  );
   client.on("error", () => {});
   client.on("data", (data) => {
     size += data.length;
@@ -41,6 +46,8 @@ async function run(name: string, body: () => any, connection: string, force: boo
   await sleep(50);
   const stopped = server.stop(force).then(() => events.push("stopped"));
   const again = server.stop();
+  // The turn that closes the idle connection can take longer than any fixed sleep.
+  await Promise.race([idleClosed, sleep(5000)]);
   await sleep(50);
   console.log(name, connection, force ? "cut" : "finish", events.join() || "-");
   client.resume();

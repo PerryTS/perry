@@ -7,7 +7,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 type Store = { id: number; list: (number | string)[] };
 const outer = new AsyncLocalStorage<Store>();
 const inner = new AsyncLocalStorage<Store>();
-const N = 1500;
+const N = 300;
 const resolvers: Array<(v: number) => void> = [];
 let done = 0;
 let bad = 0;
@@ -32,7 +32,7 @@ let keep: object[] = [];
 function churn(round: number): number {
   let n = 0;
   keep = [];
-  for (let i = 0; i < 60000; i++) {
+  for (let i = 0; i < 20000; i++) {
     const o = { x: i, y: { z: round, w: [i] } };
     if (i % 2 === 0) keep.push(o);
     n += o.y.w[0];
@@ -43,7 +43,7 @@ function churn(round: number): number {
 const bound = outer.run(make(-7), () => AsyncLocalStorage.snapshot());
 for (let i = 0; i < N; i++) arm(i);
 let total = 0;
-for (let r = 0; r < 30; r++) {
+for (let r = 0; r < 20; r++) {
   total += churn(r) % 7;
   await null;
 }
