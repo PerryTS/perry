@@ -399,12 +399,14 @@ pub fn finish_end() {
     for q in h.queues.iter_mut() {
         q.clear();
     }
+    let all = h.cm.sab2 & super::cmark::S2_UNSWEPTALL != 0;
     for i in 0..h.regions.len() {
         let base = h.regions[i].base;
         let mut hooks = 0;
         for w in 0..PAGES / 64 {
             unsafe {
-                *Region(base).word(UNSWEPT, w) = !0;
+                // R-UNSWEPT-HEADS: the sweep would visit any other page to clear its bit.
+                *Region(base).word(UNSWEPT, w) = if all { !0 } else { Region(base).heads(w) };
                 hooks |= *Region(base).word(FINALIZE, w);
             }
         }

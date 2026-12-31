@@ -41,7 +41,7 @@ const OFF_COUNTS: usize = 1800;
 /// Pages that carry a pin note (`page::F_PINNED`, `large::L_PINNED` on a
 /// run's first page): the row `pass::for_each_pinned_candidate` reads.
 pub const PINNED: usize = 1816;
-/// The page (a run: its first page) was in use when a marking cycle ended and
+/// Set for pages that head something only. The page (a run: its first page) was in use when a marking cycle ended and
 /// was not swept since: its `mark` row still holds the old cells that died,
 /// `fmark` holds the live ones (`sweep.rs`).
 pub const UNSWEPT: usize = PINNED + PAGES / 8;
@@ -104,6 +104,26 @@ impl Region {
     #[inline]
     pub fn kind_ptr(self, p: usize) -> *mut u8 {
         (self.0 + OFF_KIND + p) as *mut u8
+    }
+    /// The pages `64 * w ..` that head something, a small page or the first page of a large
+    /// run, as a word of a page bitmap.
+    #[inline]
+    pub fn heads(self, w: usize) -> u64 {
+        // Of the kinds 0..=5 only 1 and 2 have, plus one, bit 1 set and bit 2 clear.
+        const _: () = assert!(K_SMALL == 1 && K_LHEAD == 2 && K_FREE == 0 && K_QUAR == 5);
+        const ONES: u64 = 0x0101_0101_0101_0101;
+        if unsafe { *self.word(FREE, w) } == !0 {
+            return 0;
+        }
+        let mut row = 0;
+        for i in 0..8 {
+            let kinds = self.0 + OFF_KIND + 64 * w + 8 * i;
+            let next = unsafe { *(kinds as *const u64) } + ONES;
+            let heads = next >> 1 & !(next >> 2) & ONES;
+            // Bit 8k of `heads` to bit 56 + k.
+            row |= heads.wrapping_mul(0x0102_0408_1020_4080) >> 56 << (8 * i);
+        }
+        row
     }
     #[inline]
     pub fn set_kind(self, p: usize, k: u8) {

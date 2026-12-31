@@ -17,6 +17,9 @@
 //! callee-saved register, which is either still in the register at the
 //! origin or was pushed by a frame above `origin.rsp`.
 //!
+//! R-SCAN-ENTRY. On the process's own stack the range ends where the process was entered
+//! ([`read_end`]): above lie the arguments and the environment, which no frame owns.
+//!
 //! RULE NP-3 (decoding a word). A POINTER/STRING/BIGINT boxed word names the
 //! cell whose start (header + 8) is its payload. A raw word `w` in
 //! `[0x1000, 2^48)` is a candidate address twice: `w`, and `w` plus the
@@ -286,13 +289,21 @@ pub const NOSHADOW: u16 = 2048;
 /// A collection asked for by an allocation entry of compiled code reads the entry's own
 /// frames too ([`from_compiled`]).
 pub const OWNFRAMES: u16 = 128;
+/// The scan reads the arguments and the environment of the process too ([`read_end`]).
+pub const ENVWORDS: u16 = 8192;
+/// The scan looks up words that can name nothing too ([`may_name`]).
+pub const ALLWORDS: u16 = 16384;
 /// Not a fault: `gc::testing::rooted_only` leaves the stack out and names the
 /// live handles instead (`test_visits_handles`).
 #[cfg(any(test, feature = "gc-test-hooks"))]
 pub const LIVE_HANDLES: u16 = 4096;
 
 /// Every `PHEAP_SABOTAGE` word. The scan, the cycle and the heap each decode their own words from it.
-pub const SABOTAGE_WORDS: [&str; 81] = [
+pub const SABOTAGE_WORDS: [&str; 85] = [
+    "allwords",
+    "unsweptall",
+    "emptywalk",
+    "envwords",
     "askgives",
     "pairgives",
     "jobsilent",
@@ -424,7 +435,7 @@ pub fn half_mark() -> usize {
         return 0;
     }
     let rsp = unsafe { (*origin).rsp };
-    rsp + ((stack_top().saturating_sub(rsp) / 2) & !7)
+    rsp + ((read_end(rsp, stack_top()).saturating_sub(rsp) / 2) & !7)
 }
 
 // 0 = the environment has not been read on this thread.
@@ -473,6 +484,8 @@ fn read_env() -> u8 {
             "nobias" => NOBIAS,
             "noend" => NOEND,
             "ownframes" => OWNFRAMES,
+            "envwords" => ENVWORDS,
+            "allwords" => ALLWORDS,
             "nostack" => NOSTACK,
             "lowhalf" => LOWHALF,
             "nofpreg" => NOFPREG,
@@ -619,7 +632,7 @@ pub fn test_blind_scan() {
 /// The words of this thread's stack from `sp` on.
 #[cfg(test)]
 pub(crate) fn test_words_from(sp: usize) -> u64 {
-    ((stack_top() - sp) / 8) as u64
+    ((read_end(sp, stack_top()) - sp) / 8) as u64
 }
 
 #[inline]
@@ -679,6 +692,25 @@ fn stack_top() -> usize {
     super::os::stack_bounds().1
 }
 
+/// Where the scan from `rsp` in a stack that ends at `top` ends (R-SCAN-ENTRY).
+///
+/// The address the process was entered at lies in one stack only, the one the kernel made. A
+/// scan that starts below it in that stack ends there. Every other stack is read to its top: a
+/// worker's, a foreign thread's, and any stack of a system without a certain entry
+/// (`native_stack::process_entry`). macOS puts the start code's frame and the strings into one
+/// mapping without a name for the border; on Windows the arguments are not on the stack.
+fn read_end(rsp: usize, top: usize) -> usize {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    let entry = crate::native_stack::process_entry();
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    let entry = 0;
+    if rsp < entry && entry < top && entry & 7 == 0 && sabotage() & ENVWORDS == 0 {
+        entry
+    } else {
+        top
+    }
+}
+
 /// Whether `address` lies in the part of this thread's stack that a collection
 /// from here reads: between this frame and the stack's upper bound. False
 /// when the bound is unknown.
@@ -720,7 +752,7 @@ pub fn origin_rsp() -> usize {
 }
 
 /// Call `f(word, where)` for the captured registers (`where` = 0..REGS) and
-/// for every word of `[origin.rsp, stack top)` (`where` = its address).
+/// for every word of `[origin.rsp, `[`read_end`]`)` (`where` = its address).
 /// Returns that range. No origin or no stack bound is fatal: a scan that
 /// silently reads less is a collector that frees live cells.
 pub fn for_each_word(f: &mut dyn FnMut(u64, usize)) -> (usize, usize) {
@@ -749,6 +781,7 @@ pub fn for_each_word(f: &mut dyn FnMut(u64, usize)) -> (usize, usize) {
             origin.rsp
         ));
     }
+    let top = read_end(origin.rsp, top);
     let sabotage = sabotage();
     let mid = origin.rsp + (((top - origin.rsp) / 2) & !7);
     let end = if sabotage & NOSTACK != 0 {
@@ -865,6 +898,13 @@ pub(crate) fn raw_addresses(word: u64) -> impl Iterator<Item = usize> {
     raw_candidates(word, TAGGED_POINTERS)
         .into_iter()
         .filter(|&a| a != 0)
+}
+
+/// Can `word` name anything? No for a word without a heap tag that is no address either (zero,
+/// a small or a large number): [`named`] and `noroots::malloc_named` find nothing for it.
+#[inline]
+pub(crate) fn may_name(word: u64) -> bool {
+    crate::value::is_heap_ref_bits(word) || raw_addresses(word).next().is_some()
 }
 
 /// Rules NP-3 and NP-4: call `f` for every cell of this thread's page heap

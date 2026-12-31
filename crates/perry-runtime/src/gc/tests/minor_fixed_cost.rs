@@ -119,6 +119,26 @@ fn array_tail_tables_are_skipped_only_while_unarmed() {
     crate::object::array_tail_transition::test_clear();
 }
 
+/// R-NOTE-GATE: the carrier notes of a full trace read no table without an entry.
+#[test]
+fn carrier_notes_walk_no_empty_table() {
+    use crate::object::array_tail_transition as tail;
+    use crate::pheap::cmark;
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _clear = ClearTablesOnDrop;
+    tail::test_clear();
+    let walks = || {
+        let before = tail::NOTE_WALKS.get();
+        tail::recompute_cache_carriers_after_full_trace();
+        tail::NOTE_WALKS.get() - before
+    };
+    cmark::sabotage2_in_tests(0);
+    assert_eq!(walks(), 0);
+    cmark::sabotage2_in_tests(cmark::S2_EMPTYWALK);
+    assert_eq!(walks(), 2, "the sabotage word");
+    cmark::sabotage2_in_tests(0);
+}
+
 /// The small-int cache is skipped by a minor outright. Its
 /// real entries (longlived, pinned) satisfy the skip's precondition.
 #[test]

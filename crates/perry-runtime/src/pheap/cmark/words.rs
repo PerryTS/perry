@@ -144,7 +144,13 @@ pub const S2_FORGETSILENT: u32 = 16384;
 pub const S2_LEAFARRAYS: u32 = 1 << 15;
 /// The plain word loop does not follow the row an object-meta cell names.
 pub const S2_METAROWS: u32 = 1 << 16;
-pub const WORDS2: [(&str, u32); 17] = [
+/// `emptywalk`: the carrier notes are taken from tables without an entry too (R-NOTE-GATE).
+pub const S2_EMPTYWALK: u32 = 1 << 17;
+/// `unsweptall`: every page of a region is unswept at the end, free ones too (R-UNSWEPT-HEADS).
+pub const S2_UNSWEPTALL: u32 = 1 << 18;
+pub const WORDS2: [(&str, u32); 19] = [
+    ("unsweptall", S2_UNSWEPTALL),
+    ("emptywalk", S2_EMPTYWALK),
     ("runslices", S2_RUNSLICES),
     ("hookslast", S2_HOOKSLAST),
     ("bandofall", S2_BANDOFALL),

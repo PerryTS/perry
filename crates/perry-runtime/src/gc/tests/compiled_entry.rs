@@ -104,6 +104,47 @@ fn a_birth_of_compiled_code_scans_none_of_its_own_frames() {
     );
 }
 
+/// Of the words one `gc()` reads below a block of `N` numbers: how many it reads and how many
+/// it looks up.
+fn looked_up_below_numbers(sabotage: u16) -> (u64, u64) {
+    let run = move || {
+        gc_init();
+        scan::test_force_scan();
+        scan::set_sabotage(scan::sabotage() | sabotage);
+        // No address and no tagged value: zero, a small number, a double, a negative number.
+        let numbers = [0u64, 7, 0x3FF0_0000_0000_0000, -5i64 as u64];
+        let block: [u64; N] = std::array::from_fn(|i| numbers[i % 4]);
+        std::hint::black_box(&block);
+        let looked_up = super::super::noroots::LOOKED_UP.get();
+        let words = scan::stats().words_sum;
+        js_gc_collect();
+        std::hint::black_box(&block);
+        (
+            scan::stats().words_sum - words,
+            super::super::noroots::LOOKED_UP.get() - looked_up,
+        )
+    };
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(run)
+        .unwrap()
+        .join()
+        .unwrap()
+}
+const N: usize = 4096;
+
+#[test]
+fn the_scan_looks_up_no_word_that_can_name_nothing() {
+    let (words, looked_up) = looked_up_below_numbers(0);
+    assert!(words >= N as u64, "premise: the block is read");
+    assert!(
+        looked_up + N as u64 <= words,
+        "{looked_up} of {words} words looked up"
+    );
+    let (words, looked_up) = looked_up_below_numbers(scan::ALLWORDS);
+    assert!(looked_up + N as u64 > words, "the sabotage word");
+}
+
 /// The words one `gc()` reads from the stack.
 fn words_of_a_manual_collection(sabotage: u16) -> u64 {
     let run = move || {

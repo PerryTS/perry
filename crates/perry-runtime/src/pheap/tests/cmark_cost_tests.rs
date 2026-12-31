@@ -1,7 +1,9 @@
 //! What a marking cycle may cost: when a slice runs, what the sweep gives back first, and
 //! what the window before a full may hold.
-use super::super::cmark::{self, Phase, S2_DUEHELD, S2_HOOKSLAST, S2_RUNSLICES, sabotaged2};
-use super::super::region::UNSWEPT;
+use super::super::cmark::{
+    self, Phase, S2_DUEHELD, S2_HOOKSLAST, S2_RUNSLICES, S2_UNSWEPTALL, sabotaged2,
+};
+use super::super::region::{K_FREE, K_LHEAD, K_LTAIL, K_SMALL, UNSWEPT};
 use super::*;
 
 const CELL: usize = 64;
@@ -265,4 +267,43 @@ fn a_swept_run_leaves_no_page_of_its_own_unswept() {
         "{seen:?}"
     );
     thread_exit();
+}
+
+/// After the end of a cycle over small pages, large runs and free pages: the kinds of the
+/// pages, each with "is it unswept".
+fn unswept_after_the_end(sab2: u32) -> Vec<(u8, bool)> {
+    marker(sab2);
+    let mut cells: Vec<usize> = (0..20 * PAGE / CELL)
+        .map(|_| born_old(CELL, false))
+        .collect();
+    cells.extend((1..9).map(|n| born_old(n * 3 * PAGE - 16, n % 2 == 0)));
+    let mut h = Roots(cells);
+    assert!(cmark::request_start());
+    collect_young(&mut h);
+    cmark::run_to_end(0);
+    collect_end(&mut h);
+    assert!(sweep::pending());
+    let mut pages = Vec::new();
+    for s in heap().regions.iter().filter(|s| s.n == 1) {
+        let r = Region(s.base);
+        pages.extend((0..super::super::region::PAGES).map(|p| (r.kind(p), r.test(UNSWEPT, p))));
+    }
+    sweep::finish(&mut |_| {});
+    thread_exit();
+    pages
+}
+
+/// R-UNSWEPT-HEADS.
+#[test]
+fn only_pages_that_head_something_are_unswept_at_the_end() {
+    let pages = unswept_after_the_end(0);
+    for kind in [K_FREE, K_SMALL, K_LHEAD, K_LTAIL] {
+        assert!(pages.iter().any(|p| p.0 == kind), "premise: kind {kind}");
+    }
+    for (p, &(kind, unswept)) in pages.iter().enumerate() {
+        let head = matches!(kind, K_SMALL | K_LHEAD);
+        assert_eq!(unswept, head, "page {p} of kind {kind}");
+    }
+    let pages = unswept_after_the_end(S2_UNSWEPTALL);
+    assert!(pages.iter().all(|p| p.1), "the sabotage word: every page");
 }
