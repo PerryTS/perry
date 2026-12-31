@@ -1236,7 +1236,7 @@ pub unsafe extern "C" fn js_gc_init_with_layouts(
     // A stress run (`wasi_run.py --suite gc-stress`) is of the program alone: a check that
     // fails under a sabotage word would stand for the program.
     #[cfg(all(feature = "wasm-image-selftest", target_family = "wasm"))]
-    let checks = std::env::var_os("PHEAP_STRESS").is_none();
+    let checks = !crate::pheap::stress_named();
     #[cfg(all(feature = "wasm-image-selftest", target_family = "wasm"))]
     if checks {
         crate::value::addr_class::wasm_image_selftest();

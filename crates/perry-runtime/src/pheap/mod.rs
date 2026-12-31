@@ -855,6 +855,12 @@ fn stress_words() -> Vec<&'static str> {
     scan::known_words("PHEAP_STRESS", &named, &STRESS_WORDS)
 }
 
+/// Does this run name a stress schedule?
+#[cfg(all(feature = "wasm-image-selftest", target_family = "wasm"))]
+pub(crate) fn stress_named() -> bool {
+    !stress_words().is_empty()
+}
+
 /// `PHEAP_STRESS=everyalloc` collects at every birth of a small cell for this many collections,
 /// then at every second one for as many, then at every fourth: a long program ends too.
 const STRESS_STEP: u64 = 10_000;
