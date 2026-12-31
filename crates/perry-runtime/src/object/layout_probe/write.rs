@@ -12,6 +12,36 @@ pub(super) const ADD_INTERCEPTED: i32 = 2;
 /// from everything else reads it as a decline.
 pub(super) const ADD_GROW: i32 = 3;
 
+/// Do the flags of `obj` and the attributes of its record `r` let a store fill
+/// a hole in place? Both fills ask it: [`hole_fill_verdict`] and
+/// [`perry_hole_fill_admits`]. GC leaf.
+#[inline(always)]
+unsafe fn takes_plain_fills(obj: *const ObjectHeader, r: *const ShapeRecord) -> bool {
+    // `[[Set]]` adds a plain data property. A layout whose shape summary
+    // names any attributed key leaves the add to `[[Set]]`
+    // (`layout_desc::family_add`, which fills only a plain key in place):
+    // an attributed key's slot is filled by its definition.
+    use crate::object::key_attrs::{
+        SUMMARY_ACCESSOR, SUMMARY_NON_CONFIGURABLE, SUMMARY_NON_ENUMERABLE, SUMMARY_NON_WRITABLE,
+    };
+    let gc = crate::gc::header_from_trusted_user_ptr(obj as *const u8);
+    (*gc)._reserved
+        & (crate::gc::OBJ_FLAG_SEALED
+            | crate::gc::OBJ_FLAG_NO_EXTEND
+            | crate::gc::OBJ_FLAG_STABLE_TOMBSTONES
+            // An arguments object's named capacity is not its allocation's:
+            // refused here, so the order test reads the physical one.
+            | crate::gc::OBJ_FLAG_ARGUMENTS)
+        == 0
+        && (*obj).parent_class_id & crate::object::overflow::SHADOW_BIT == 0
+        && (*r).summary()
+            & (SUMMARY_ACCESSOR
+                | SUMMARY_NON_WRITABLE
+                | SUMMARY_NON_ENUMERABLE
+                | SUMMARY_NON_CONFIGURABLE)
+            == 0
+}
+
 /// May the store probe fill hole slot `pos` (an absent key, the key view) of
 /// `obj` (record `r`, key list `keys`) in place? That fill is the key's add
 /// (`layout_desc::family_add`'s in-order case): the object takes new keys
@@ -32,17 +62,7 @@ pub(super) unsafe fn hole_fill_verdict(
     key_bits: u64,
     hash: u64,
 ) -> i32 {
-    let gc = crate::gc::header_from_trusted_user_ptr(obj as *const u8);
-    if (*gc)._reserved
-        & (crate::gc::OBJ_FLAG_SEALED
-            | crate::gc::OBJ_FLAG_NO_EXTEND
-            | crate::gc::OBJ_FLAG_STABLE_TOMBSTONES
-            // An arguments object's named capacity is not its allocation's:
-            // refused here, so the hole test below reads the physical one.
-            | crate::gc::OBJ_FLAG_ARGUMENTS)
-        != 0
-        || (*obj).parent_class_id & crate::object::overflow::SHADOW_BIT != 0
-    {
+    if !takes_plain_fills(obj, r) {
         return ADD_DECLINED;
     }
     // A1_UNPROVEN: record-first: probe receiver before its record (kind-A/B question for S0f).
@@ -50,28 +70,14 @@ pub(super) unsafe fn hole_fill_verdict(
     if !meta.is_null() && (*meta).flags & crate::object::OBJECT_META_FLAG_IS_PROTOTYPE != 0 {
         return ADD_DECLINED;
     }
-    // `[[Set]]` adds a plain data property. A layout whose shape summary
-    // names any attributed key leaves the add to `[[Set]]`
-    // (`layout_desc::family_add`, which fills only a plain key in place):
-    // an attributed key's slot is filled by its definition.
-    use crate::object::key_attrs::{
-        SUMMARY_ACCESSOR, SUMMARY_NON_CONFIGURABLE, SUMMARY_NON_ENUMERABLE, SUMMARY_NON_WRITABLE,
-    };
-    if (*r).summary()
-        & (SUMMARY_ACCESSOR
-            | SUMMARY_NON_WRITABLE
-            | SUMMARY_NON_ENUMERABLE
-            | SUMMARY_NON_CONFIGURABLE)
-        != 0
-        || crate::object::layout_desc::fill_out_of_order(
-            obj,
-            (*r).enum_facts(),
-            keys,
-            (*r).logical_key_count,
-            pos,
-            crate::object::object_physical_capacity(obj),
-        )
-    {
+    if crate::object::layout_desc::fill_out_of_order(
+        obj,
+        (*r).enum_facts(),
+        keys,
+        (*r).logical_key_count,
+        pos,
+        crate::object::object_physical_capacity(obj),
+    ) {
         return ADD_DECLINED;
     }
     chain_add_verdict(dir, obj, r, key_bits, hash)
@@ -97,26 +103,11 @@ pub unsafe extern "C" fn perry_hole_fill_admits(
     r: *const ShapeRecord,
     slot: u32,
 ) -> i32 {
-    use crate::object::key_attrs::{
-        SUMMARY_ACCESSOR, SUMMARY_NON_CONFIGURABLE, SUMMARY_NON_ENUMERABLE, SUMMARY_NON_WRITABLE,
-    };
     let gc = crate::gc::header_from_trusted_user_ptr(obj as *const u8);
-    if (*gc)._reserved
-        & (crate::gc::OBJ_FLAG_FROZEN
-            | crate::gc::OBJ_FLAG_SEALED
-            | crate::gc::OBJ_FLAG_NO_EXTEND
-            | crate::gc::OBJ_FLAG_STABLE_TOMBSTONES
-            | crate::gc::OBJ_FLAG_ARGUMENTS
-            | crate::gc::OBJ_FLAG_TYPED_ARRAY_PROTO)
-        != 0
-        || (*obj).parent_class_id & crate::object::overflow::SHADOW_BIT != 0
-        || !(*r).kind_is(super::super::ShapeObjectKind::Ordinary)
-        || (*r).summary()
-            & (SUMMARY_ACCESSOR
-                | SUMMARY_NON_WRITABLE
-                | SUMMARY_NON_ENUMERABLE
-                | SUMMARY_NON_CONFIGURABLE)
+    if !takes_plain_fills(obj, r)
+        || (*gc)._reserved & (crate::gc::OBJ_FLAG_FROZEN | crate::gc::OBJ_FLAG_TYPED_ARRAY_PROTO)
             != 0
+        || !(*r).kind_is(super::super::ShapeObjectKind::Ordinary)
     {
         return 0;
     }
