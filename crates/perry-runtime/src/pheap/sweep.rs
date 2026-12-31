@@ -101,6 +101,15 @@ fn small(h: &mut Heap, r: Region, p: usize, hook: Option<Hook<'_>>) {
     super::pass::keep_page_from(h, pg, occupied, from);
 }
 
+/// The bits of a run that was swept, the pages after its first one included: they have
+/// nothing of their own to sweep. Those past the first page's row word are met one by one.
+#[inline(always)]
+fn run_swept(run: usize) {
+    let (p, n) = (Region::page_index(run), run_pages(run));
+    let bits = if n < 64 { (1u64 << n) - 1 } else { !0 };
+    unsafe { *Region::of(run).word(UNSWEPT, p >> 6) &= !(bits << (p & 63)) };
+}
+
 /// A large run: false when it is dead and owes a hook that cannot run here.
 #[inline(always)]
 fn large(h: &mut Heap, run: usize, hook: Option<Hook<'_>>) -> bool {
@@ -111,7 +120,7 @@ fn large(h: &mut Heap, run: usize, hook: Option<Hook<'_>>) -> bool {
         if s & L_MARK != 0 {
             unsafe { *sp = (s & (L_FINALIZE | L_PINNED)) | L_MARK | L_AGE };
         }
-        Region::of(run).clear(UNSWEPT, Region::page_index(run));
+        run_swept(run);
         return true;
     }
     let c = (run + LARGE_HDR) as *mut u64;
@@ -122,7 +131,7 @@ fn large(h: &mut Heap, run: usize, hook: Option<Hook<'_>>) -> bool {
     }
     let (r, p) = (Region::of(run), Region::page_index(run));
     r.clear(FINALIZE, p);
-    r.clear(UNSWEPT, p);
+    run_swept(run);
     h.sweep_given += run_pages(run) * PAGE;
     h.free_run(run, run_pages(run));
     true

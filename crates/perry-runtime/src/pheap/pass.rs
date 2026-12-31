@@ -155,9 +155,14 @@ pub struct EdgeFacts {
     pub cm_young: bool,
     /// cmark: this collection ends a marking cycle ([`Page::reached`]).
     pub judge: bool,
-    /// Any of the four above. False: the edge step without the marker's tests
-    /// (`gc::mark::edge_step::<false>`) is the whole edge step.
+    /// The marker counts or notes the cells this collection marks. False: the edge step
+    /// without those tests (`gc::mark::edge_step::<false>`) is the whole edge step.
+    /// R-START-PLAIN: so it is in a collection that starts a cycle and keeps what it
+    /// reaches: its young cells were born marked for the marker by the word
+    /// (`age_window`), and the old ones it meets are a test of their own (`cm_start`).
     pub marker: bool,
+    /// [`EdgeFacts::cm_parent`] has something to do for a scanned cell.
+    pub parents: bool,
 }
 
 impl EdgeFacts {
@@ -167,7 +172,7 @@ impl EdgeFacts {
             super::cmark::ctx_parent(self.heap, header);
         }
         if self.cm_young && header != 0 {
-            super::cmark::young_scanned(self.heap, header);
+            unsafe { super::cmark::young_scanned(self.heap, header) };
         }
     }
     #[inline(always)]
@@ -184,7 +189,8 @@ impl EdgeFacts {
             cm_check,
             cm_young,
             judge,
-            marker: cm_start || cm_check || cm_young || judge,
+            marker: judge || cm_check || h.cm.checking || ((cm_start || cm_young) && !h.cm.keeps),
+            parents: cm_check || cm_young,
         }
     }
 
@@ -757,7 +763,6 @@ pub fn finish_young() {
     crate::gc::trigger_watermark::retire_trigger_watermark(); // old bytes moved (promotions)
     h.youngs += 1;
     h.young_bytes = 0;
-    h.free_at_window = h.resident_free() * PAGE;
     h.mode = Mode::Idle;
     if h.poison {
         super::poison::release_oldest();

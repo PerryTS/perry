@@ -143,3 +143,29 @@ fn a_cycle_is_measured_in_the_band_it_was_started_by() {
     );
     test_set_bytes(0, 0);
 }
+
+/// R-WINDOW-FLOOR: below one region the limit is the floor of the window, which is not
+/// worked out; the answer to "is a young collection due" is that of the window itself.
+#[test]
+fn below_the_floor_the_window_is_not_worked_out() {
+    use super::super::policy::{dueness_limit, scavenge_nursery_cap_dueness_bytes};
+    use crate::pheap::{test_set_reads, young_window_floor};
+    let _isolation = GcTestIsolationGuard::new();
+    let _pacing = force_moving_gc_pacing();
+    test_rule_on();
+    let _ = young_window_bytes();
+    let floor = young_window_floor().expect("the default rule has a floor");
+    for (cells, held) in [(0, 0), (1 << 20, 256 << 20), (7, 1 << 30)] {
+        test_set_reads(cells);
+        test_set_bytes(held, 0);
+        let window = scavenge_nursery_cap_dueness_bytes();
+        assert!(window >= floor, "{window} below the floor");
+        for in_use in [0, floor - 1, floor, window - 1, window, 2 * window] {
+            let limit = dueness_limit(in_use);
+            assert_eq!(limit, if in_use < floor { floor } else { window });
+            assert_eq!(in_use >= limit, in_use >= window, "{in_use} of {window}");
+        }
+    }
+    test_set_reads(0);
+    test_set_bytes(0, 0);
+}

@@ -118,7 +118,7 @@ pub(crate) fn young_generation_holds_a_nursery() -> bool {
 /// the window is, and the window is not worked out: a program of large and external
 /// births asks at each of them. The watermark gets the floor then, and the first
 /// question past it reads the window.
-fn dueness_limit(in_use: usize) -> usize {
+pub(in crate::gc) fn dueness_limit(in_use: usize) -> usize {
     #[cfg(test)]
     if let Some(bytes) = GC_NURSERY_CAP_TEST_DUE_BYTES.with(TriggerInput::get) {
         return bytes;
@@ -140,7 +140,7 @@ fn dueness_limit(in_use: usize) -> usize {
 /// which is shared by every libtest thread; see #7946). It deliberately does
 /// NOT feed `effective_next_arena_trigger`: this is about *dueness*, and a test
 /// that also moved the trigger clamp would be changing two things at once.
-pub(super) fn scavenge_nursery_cap_dueness_bytes() -> usize {
+pub(in crate::gc) fn scavenge_nursery_cap_dueness_bytes() -> usize {
     #[cfg(test)]
     if let Some(bytes) = GC_NURSERY_CAP_TEST_DUE_BYTES.with(TriggerInput::get) {
         return bytes;

@@ -68,7 +68,7 @@ pub(super) unsafe fn owes_no_scan<const MARKER: bool>(
         }
         lanes &= lanes - 1;
     }
-    if MARKER && facts.marker_open() && !record.carried_in_full_trace() {
+    if facts.marker_open() && !record.carried_in_full_trace() {
         facts.give_row(header as usize);
     }
     shape_discharged(facts, record, stays_young)

@@ -1,6 +1,7 @@
 //! What a marking cycle may cost: when a slice runs, what the sweep gives back first, and
 //! what the window before a full may hold.
 use super::super::cmark::{self, Phase, S2_DUEHELD, S2_HOOKSLAST, S2_RUNSLICES, sabotaged2};
+use super::super::region::UNSWEPT;
 use super::*;
 
 const CELL: usize = 64;
@@ -89,28 +90,114 @@ fn dead_owners_of_external_bytes_are_swept_first() {
 
 /// R-DUE-WINDOW.
 #[test]
-fn a_window_before_a_full_that_is_due_takes_no_new_memory() {
+fn a_window_before_a_full_that_is_due_ends_a_cycles_room_earlier() {
     const HELD: usize = 64 << 20;
     test_rule_on();
     marker(0);
     test_set_reads(usize::MAX >> 20);
-    heap().free_at_window = 3 * REGION;
     test_set_bytes(HELD, PAGE);
     assert!(crate::gc::survivors_alone_make_full_due(PAGE), "fixture");
-    assert_eq!(young_window_bytes(), Some(3 * REGION));
+    let room = cmark::next_room(heap());
+    assert!(room > PAGE, "fixture: a cycle needs {room}");
+    let window = || young_window_bytes().unwrap();
+    let due = window();
     heap().cm.sab2 |= S2_DUEHELD;
     assert!(sabotaged2(S2_DUEHELD));
-    let held = young_window_bytes().unwrap();
-    assert!(held >= HELD, "the sabotage word: the heap doubles, {held}");
+    let whole = window();
+    assert_eq!(due, whole - room, "the sabotage word: the whole window");
     heap().cm.sab2 = 0;
     heap().cm.on = false;
-    assert!(young_window_bytes().unwrap() >= HELD, "the marker is off");
+    assert_eq!(window(), whole, "the marker is off");
     heap().cm.on = true;
-    // No survivors, or not due: the rule as it was.
+    heap().cm.phase = Phase::Marking;
+    assert_eq!(window(), whole, "the full is under way");
+    heap().cm.phase = Phase::Idle;
+    // No survivors: the next collection is no full by them.
     test_set_bytes(HELD, 0);
-    assert!(young_window_bytes().unwrap() >= HELD);
-    test_set_bytes(PAGE, PAGE);
-    assert!(young_window_bytes().unwrap() > 3 * REGION);
+    let none = window();
+    heap().cm.on = false;
+    assert_eq!(none, window());
     test_set_bytes(0, 0);
+    thread_exit();
+}
+
+/// The questions about cells that stay young, asked while a collection marks.
+struct Asks {
+    before: Option<bool>,
+    after: Option<bool>,
+    born: usize,
+}
+impl Host for Asks {
+    fn roots(&mut self, _: Kind, visit: &mut dyn FnMut(usize)) {
+        if self.before.is_none() {
+            self.before = Some(cmark::some_stay_young());
+            self.born = young(CELL, false);
+            self.after = Some(cmark::some_stay_young());
+        }
+        visit(self.born);
+    }
+    fn trace(&mut self, _: *mut u8, _: usize, _: usize, _: &mut dyn FnMut(usize, usize)) {}
+    fn finalize(&mut self, _: *mut u8) {}
+}
+fn asked(start: bool, sab: u32) -> (bool, bool) {
+    set_verify(false);
+    cmark::configure(true, 0, sab);
+    cmark::end_by_row_in_tests();
+    let _window = young(CELL, false);
+    if start {
+        assert!(cmark::request_start());
+    }
+    let mut h = Asks {
+        before: None,
+        after: None,
+        born: 0,
+    };
+    collect_young(&mut h);
+    assert!(
+        !is_old(h.born as *mut u8),
+        "a birth of the collection stays young"
+    );
+    thread_exit();
+    (h.before.unwrap(), h.after.unwrap())
+}
+
+/// R-START-NO-REPAIR.
+#[test]
+fn nothing_stays_young_after_a_start_but_what_is_born_in_it() {
+    assert_eq!(asked(true, 0), (false, true));
+    assert_eq!(
+        asked(true, cmark::SAB_STARTAGES),
+        (true, true),
+        "the sabotage word"
+    );
+    assert_eq!(asked(false, 0), (true, true), "no start");
+}
+
+/// The sweep of a run answers for all its pages, and for no page beside it.
+#[test]
+fn a_swept_run_leaves_no_page_of_its_own_unswept() {
+    marker(0);
+    let runs: Vec<usize> = (0..3).map(|_| born_old(2 * PAGE + CELL, false)).collect();
+    let page = |c: usize| Region::page_index(c);
+    let r = Region::of(runs[0]);
+    assert_eq!(page(runs[1]), page(runs[0]) + 3, "fixture: neighbours");
+    // The middle one is dead.
+    let mut h = Roots(vec![runs[0], runs[2]]);
+    assert!(cmark::request_start());
+    collect_young(&mut h);
+    cmark::run_to_end(0);
+    collect_end(&mut h);
+    let left = |c: usize| (0..3).filter(|q| r.test(UNSWEPT, page(c) + q)).count();
+    assert_eq!(runs.iter().map(|&c| left(c)).sum::<usize>(), 9);
+    let mut seen = Vec::new();
+    while sweep::pending() {
+        sweep::park_page(&mut |_| {});
+        seen.push(runs.iter().map(|&c| left(c)).collect::<Vec<_>>());
+    }
+    assert!(seen.iter().flatten().all(|&n| n == 0 || n == 3), "{seen:?}");
+    assert!(
+        seen.contains(&vec![0, 3, 3]) && seen.contains(&vec![0, 0, 3]),
+        "{seen:?}"
+    );
     thread_exit();
 }

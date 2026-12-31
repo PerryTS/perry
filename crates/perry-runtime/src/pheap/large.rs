@@ -122,7 +122,7 @@ pub fn alloc_large(total: usize, old: bool, finalize: bool) -> *mut u8 {
     }
     if finalize {
         s |= L_FINALIZE;
-        // The row the sweep asks which pages owe a hook (`sweep::next`). A run born
+        // The row the sweep asks which pages owe a hook (`sweep::pages`). A run born
         // before the marker was on is not in it, and enters it when the sweep meets it.
         if marker && n < PAGES {
             Region::of(run).set(FINALIZE, Region::page_index(run));

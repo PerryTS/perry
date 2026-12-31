@@ -308,6 +308,8 @@ pub(super) struct Cm {
     /// R-START-KEEPS: that collection makes every cell it reaches old
     /// (`pass::age_window`).
     pub keeps: bool,
+    /// `Heap::births_in_gc` when that collection began.
+    births_before: u64,
     /// Bytes promoted by young collections since the growth past the baseline
     /// began (`out_base`).
     pub promoted: usize,
@@ -441,6 +443,7 @@ impl Cm {
         phase: Phase::Idle,
         starting: false,
         keeps: false,
+        births_before: 0,
         promoted: 0,
         closing: false,
         closing_pushed: 0,
@@ -1168,8 +1171,7 @@ pub(super) fn next_room(h: &Heap) -> usize {
 /// cycle has just emptied the window.
 fn meanwhile(h: &Heap, grown: usize) -> usize {
     let out = handed_out(h).saturating_sub(h.cm.out_base).max(1);
-    (next_room(h) as u128 * grown as u128 / out as u128)
-        as usize
+    (next_room(h) as u128 * grown as u128 / out as u128) as usize
 }
 
 /// R-CYCLE-BAND: one band from the baseline to the END of a cycle. Start when
@@ -1279,9 +1281,21 @@ pub(super) fn at_begin_young(h: &mut Heap) {
     // Counted for this collection: what it does not mark by the word.
     h.cm.old_born = 0;
     h.cm.keeps = h.cm.sab & SAB_STARTAGES == 0;
+    h.cm.births_before = h.births_in_gc;
     if h.cm.keeps {
         super::pass::age_window(h);
     }
+}
+
+/// R-START-NO-REPAIR: can a cell stay young after the young collection that is running?
+/// Not after one that keeps what it reaches: every cell born before it has the age of a
+/// survivor (`pass::age_window`). Only one born while it runs stays young. So until there
+/// is one, no cell it makes old is owed a place on the remembered list, and no slot has
+/// to be asked for it.
+#[inline(always)]
+pub fn some_stay_young() -> bool {
+    let h = heap();
+    !h.cm.keeps || h.births_in_gc != h.cm.births_before
 }
 
 /// `finish_young`: t0. The program resumes with the log open.
@@ -1384,8 +1398,27 @@ pub(super) unsafe fn follow_row(cm: &mut Cm, header: usize) {
 /// need nothing: each was reachable at t0, or logged when it was read from a
 /// weak place, or names a cell born since. Two things are not words: the
 /// shape row it names, and, for a weak holder, the slots only the end judges.
+///
+/// R-ROW-ONCE, asked in line as the marker's own loop asks it (`plain`): most objects
+/// name a row that has been given and has its notes, and are no weak holder.
+///
+/// # Safety
+/// `header` is an allocated cell this collection has reached.
+#[inline(always)]
+pub(super) unsafe fn young_scanned(h: *mut Heap, header: usize) {
+    let cell = &*(header as *const crate::gc::GcHeader);
+    if !(*h).judge
+        && crate::gc_type_is_object!(cell.obj_type)
+        && cell.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
+        && crate::object::shapes::cmark_row_given(header + HEADER)
+        && !crate::weakref::is_weak_holder_header(header as *mut _)
+    {
+        return;
+    }
+    young_scanned_first(h, header);
+}
 #[inline(never)]
-pub(super) fn young_scanned(h: *mut Heap, header: usize) {
+fn young_scanned_first(h: *mut Heap, header: usize) {
     let h = unsafe { &mut *h };
     if h.judge {
         let holder = unsafe { crate::weakref::is_weak_holder_header(header as *mut _) };

@@ -215,9 +215,6 @@ struct Heap {
     stay_new: [Option<f64>; 2],
     stay_again: [Option<f64>; 2],
     window_at_full: usize,
-    /// Bytes of the resident free pages when the open window began ([`due_window_bound`]).
-    free_at_window: usize,
-    x: u8,
     /// `PHEAP_SABOTAGE` words of R-ONE-TRACE: `stay` (every young byte is expected to stay),
     /// `fullread` (a full collection records no reading), `heldbound` (the young window is not
     /// bounded by the data held), `committed` (the committed-bytes trigger stays on).
@@ -470,18 +467,12 @@ pub fn held_bound_bytes(held: usize, ceiling: usize) -> usize {
 fn due_window(h: &Heap, window: usize) -> usize {
     let survivors = h.outcome.new_live_bytes;
     // In an open cycle the full is under way, and ends by its own pace.
-    if survivors == 0
-        || h.cm.phase != cmark::Phase::Idle
-        || cmark::sabotaged2(cmark::S2_DUEHELD)
-    {
+    if survivors == 0 || h.cm.phase != cmark::Phase::Idle || cmark::sabotaged2(cmark::S2_DUEHELD) {
         return window;
     }
     let again = survivors as f64 * smaller_reading(h.stay_again).unwrap_or(1.0);
     if !crate::gc::survivors_alone_make_full_due(again as usize) {
         return window;
-    }
-    if h.x == 1 {
-        return window.min(h.free_at_window);
     }
     window.saturating_sub(cmark::next_room(h))
 }
@@ -658,8 +649,6 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     stay_new: [None; 2],
     stay_again: [None; 2],
     window_at_full: 0,
-    free_at_window: 0,
-    x: 0,
     sabotage_stay: false,
     sabotage_fullread: false,
     sabotage_heldbound: false,
@@ -745,7 +734,6 @@ impl Heap {
         if !self.env_read {
             self.env_read = true;
             self.cm.read_env();
-            self.x = std::env::var("PHEAP_X").map_or(0, |v| v.parse().unwrap_or(0));
             self.verify |= crate::gc::env_flag_enabled("PHEAP_VERIFY");
             let sabotage = scan::sabotage_words();
             self.sabotage_births |= sabotage.contains(&"births");

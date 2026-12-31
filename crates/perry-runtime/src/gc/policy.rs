@@ -120,6 +120,8 @@ mod nursery_cap;
 use nursery_cap::GC_NURSERY_CAP_TEST_SUPPRESSED;
 #[cfg(test)]
 pub(in crate::gc) use nursery_cap::ScavengeNurseryCapTestGuard;
+#[cfg(test)]
+pub(in crate::gc) use nursery_cap::dueness_limit;
 pub(crate) use nursery_cap::young_generation_holds_a_nursery;
 pub(in crate::gc) use nursery_cap::{
     committed_trigger_base, effective_next_arena_trigger, gc_scavenge_nursery_cap_bytes,

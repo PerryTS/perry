@@ -211,7 +211,10 @@ pub(super) unsafe fn repair_after_scan(header: *mut GcHeader) {
 /// when the cell was reached, before it was queued.
 #[inline]
 pub(super) unsafe fn owes_repair(header: *mut GcHeader) -> bool {
-    if !crate::pheap::young_collecting() || sabotage(SABOTAGE_REPAIR) {
+    if !crate::pheap::young_collecting()
+        || !crate::pheap::cmark::some_stay_young()
+        || sabotage(SABOTAGE_REPAIR)
+    {
         return false;
     }
     let flags = (*header).gc_flags;

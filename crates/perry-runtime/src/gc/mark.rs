@@ -585,9 +585,9 @@ pub(super) unsafe fn mark_decoded_field_edge(
 /// membership recovery each time another edge names it; the edge that marked
 /// it was.
 ///
-/// The full marker (`pheap::cmark`) asks something of this step only in a
-/// collection that starts its cycle, runs inside it, ends it or checks it. One
-/// test here tells those collections from the others, whose step has none of it.
+/// The full marker (`pheap::cmark`) counts and notes what this step marks in a
+/// collection that runs inside its cycle, ends it or checks it. One test here
+/// tells those collections from the others, whose step has none of it.
 #[inline(always)]
 pub(super) unsafe fn mark_decoded_field_edge_in(
     facts: &crate::pheap::EdgeFacts,
@@ -602,7 +602,7 @@ pub(super) unsafe fn mark_decoded_field_edge_in(
     edge_step::<false>(facts, ptr_val, valid_ptrs, worklist, proxy_trace_active)
 }
 
-/// [`edge_step`] of a collection that belongs to a marking cycle: one copy, out of line.
+/// [`edge_step`] of a collection the marker counts in: one copy, out of line.
 #[inline(never)]
 unsafe fn marker_edge_step(
     facts: &crate::pheap::EdgeFacts,
@@ -635,58 +635,59 @@ unsafe fn edge_step<const MARKER: bool>(
         return NO_EDGE;
     }
     let header = header_from_user_ptr(ptr_val as *const u8);
-    let (flags, stays_young, paged) = match crate::pheap::place_of_in::<MARKER>(facts, header as usize) {
-        crate::pheap::Place::NoCell => return NO_EDGE,
-        crate::pheap::Place::Cell(start) => {
-            let stays_young = !start.aged();
-            if start.marked() {
-                // cmark, the start rule: the starting young collection met an old cell.
-                if MARKER && facts.cm_start && !stays_young {
-                    facts.start_old(start, header as usize);
+    let (flags, stays_young, paged) =
+        match crate::pheap::place_of_in::<MARKER>(facts, header as usize) {
+            crate::pheap::Place::NoCell => return NO_EDGE,
+            crate::pheap::Place::Cell(start) => {
+                let stays_young = !start.aged();
+                if start.marked() {
+                    // cmark, the start rule: the starting young collection met an old cell.
+                    if facts.cm_start && !stays_young {
+                        facts.start_old(start, header as usize);
+                    }
+                    return EdgeMark {
+                        newly_marked: false,
+                        stays_young,
+                    };
                 }
-                return EdgeMark {
-                    newly_marked: false,
-                    stays_young,
-                };
+                if !paged_cell_header_is_object(header) {
+                    return EdgeMark {
+                        newly_marked: false,
+                        stays_young,
+                    };
+                }
+                let flags = (*header).gc_flags;
+                if super::pin::pinned_counts_as_marked(flags) {
+                    return EdgeMark {
+                        newly_marked: false,
+                        stays_young,
+                    };
+                }
+                if facts.collection_off {
+                    crate::pheap::collector_only("mark_state::set_marked");
+                }
+                if start.mark_in::<MARKER>(facts, header as *mut u8).was_set {
+                    return EdgeMark {
+                        newly_marked: false,
+                        stays_young,
+                    };
+                }
+                (flags, stays_young, true)
             }
-            if !paged_cell_header_is_object(header) {
-                return EdgeMark {
-                    newly_marked: false,
-                    stays_young,
-                };
+            crate::pheap::Place::Outside => {
+                let _ = valid_ptrs;
+                if !classifier_outside_page_heap(ptr_val, header) {
+                    return NO_EDGE;
+                }
+                let bits = crate::gc::mark_state::bits_of(header);
+                let flags = crate::gc::mark_state::meet_in(bits, header);
+                if flags & GC_FLAG_MARKED != 0 || super::pin::pinned_counts_as_marked(flags) {
+                    return NO_EDGE;
+                }
+                crate::gc::mark_state::set_marked_in(bits, header);
+                (flags, false, false)
             }
-            let flags = (*header).gc_flags;
-            if super::pin::pinned_counts_as_marked(flags) {
-                return EdgeMark {
-                    newly_marked: false,
-                    stays_young,
-                };
-            }
-            if facts.collection_off {
-                crate::pheap::collector_only("mark_state::set_marked");
-            }
-            if start.mark_in::<MARKER>(facts, header as *mut u8).was_set {
-                return EdgeMark {
-                    newly_marked: false,
-                    stays_young,
-                };
-            }
-            (flags, stays_young, true)
-        }
-        crate::pheap::Place::Outside => {
-            let _ = valid_ptrs;
-            if !classifier_outside_page_heap(ptr_val, header) {
-                return NO_EDGE;
-            }
-            let bits = crate::gc::mark_state::bits_of(header);
-            let flags = crate::gc::mark_state::meet_in(bits, header);
-            if flags & GC_FLAG_MARKED != 0 || super::pin::pinned_counts_as_marked(flags) {
-                return NO_EDGE;
-            }
-            crate::gc::mark_state::set_marked_in(bits, header);
-            (flags, false, false)
-        }
-    };
+        };
     #[cfg(perry_gc_instruments)]
     super::life_why::marked(header as usize);
     // #10182: tracing a pointer-free object that is not a forwarding stub does
@@ -713,7 +714,9 @@ unsafe fn edge_step<const MARKER: bool>(
         && (gc_type_rewrite_descriptor_kind((*header).obj_type) == GcRewriteDescriptorKind::Leaf
             || ((!proxy_gate || !super::full_trace::object_words_may_name_handles(header))
                 && gc_object_yields_no_child_slots(header))
-            || (paged && !proxy_gate && leaf_objects::owes_no_scan::<MARKER>(facts, header, stays_young)))
+            || (paged
+                && !proxy_gate
+                && leaf_objects::owes_no_scan::<MARKER>(facts, header, stays_young)))
     {
         return EdgeMark {
             newly_marked: true,
@@ -935,7 +938,7 @@ fn drain_trace_worklist_step_impl<const DIAGNOSTICS: bool, const REMEMBER: bool>
         *cursor += 1;
         #[cfg(perry_gc_instruments)]
         super::life_why::parent(header as usize);
-        if facts.edge.marker {
+        if facts.edge.parents {
             facts.edge.cm_parent(header as usize);
         }
         trace_one_worklist_header::<DIAGNOSTICS, REMEMBER>(
@@ -948,7 +951,7 @@ fn drain_trace_worklist_step_impl<const DIAGNOSTICS: bool, const REMEMBER: bool>
         );
         #[cfg(perry_gc_instruments)]
         super::life_why::parent(0);
-        if facts.edge.marker {
+        if facts.edge.parents {
             facts.edge.cm_parent(0);
         }
         remaining -= 1;
@@ -958,6 +961,8 @@ fn drain_trace_worklist_step_impl<const DIAGNOSTICS: bool, const REMEMBER: bool>
     *cursor >= worklist.len()
 }
 
+/// In line: it is the body of the drain, once per cell.
+#[inline(always)]
 fn trace_one_worklist_header<const DIAGNOSTICS: bool, const REMEMBER: bool>(
     facts: &TraceFacts,
     header: *mut GcHeader,
