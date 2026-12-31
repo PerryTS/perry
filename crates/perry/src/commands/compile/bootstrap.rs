@@ -234,6 +234,9 @@ pub(super) fn rerun_collect_with_class_field_types(
     {
         ctx.patched_builtins_grew_after_lower = true;
     }
+    if super::import_meta_bun_names::settle(ctx) {
+        ctx.patched_builtins_grew_after_lower = true;
+    }
     // Backstop for the pre-lowering scan: a source site that lowering left to
     // the interpreter but the scan did not record has the same reach.
     for site in perry_hir::interpreted_source_sites() {

@@ -684,6 +684,12 @@ pub struct CompilationContext {
     /// Whether this build exposes Perry's Bun compatibility namespace as the
     /// real `Bun` / `globalThis.Bun` global. Off by default.
     pub bun_platform: bool,
+    /// Whether `import.meta` has Bun's `dir`, `file` and `path`.
+    /// Starts in `run_pipeline::context` and is settled by
+    /// `import_meta_bun_names::settle` once every module is known.
+    pub import_meta_bun_names: bool,
+    /// A module was lowered without those names and may have read one.
+    pub import_meta_bun_names_missed: bool,
     pub native_browser_code_type: Option<perry_hir::BrowserCodeType>,
     /// Whether perry/ui module is imported (needs UI library linking).
     /// On the harmonyos target this is forced back to false after the
@@ -1584,6 +1590,8 @@ impl CompilationContext {
             declaration_sidecars: BTreeMap::new(),
             needs_wasm_runtime: false,
             bun_platform: false,
+            import_meta_bun_names: false,
+            import_meta_bun_names_missed: false,
             native_browser_code_type: None,
             needs_ui: false,
             web_dom_is_closed: false,

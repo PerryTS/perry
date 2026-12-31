@@ -414,8 +414,8 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
     // for the user. Folding here sidesteps it entirely.
     //
     // Surface aligned with Node 20+ spec (`url` / `dirname` / `filename`
-    // / `main`). Bun-only aliases (`dir` / `path` / `file`) intentionally
-    // omitted — adding them would silently break code moving Perry → Node.
+    // / `main`). Bun's `dir` / `path` / `file` exist only in a program that
+    // imports from Bun (`import_meta_bun_names`).
     if let ast::Expr::MetaProp(mp) = member.obj.as_ref()
         && matches!(mp.kind, ast::MetaPropKind::ImportMeta)
     {
@@ -458,6 +458,12 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                     ctx,
                     crate::lower::member_token(member),
                 ),
+                "dir" | "file" | "path" => {
+                    super::import_meta_bun_names::entries(&dirname, &filename)
+                        .into_iter()
+                        .find(|(name, _)| *name == property)
+                        .map_or(Expr::Undefined, |(_, value)| Expr::String(value))
+                }
                 // Unknown property — undefined matches the spec'd
                 // "missing property on a frozen object" behavior of
                 // import.meta in Node / Bun.

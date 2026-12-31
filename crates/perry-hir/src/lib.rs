@@ -149,6 +149,7 @@ pub use perry_runtime_manifest::realm as realm_manifest;
 /// Browser compilation reads realm globals through the native host.
 pub const NATIVE_FRONTEND_HOST: bool = cfg!(feature = "native-frontend-host");
 pub use lower::native_frontend_host_constructor_name;
+pub use lower::{set_import_meta_bun_names, take_import_meta_bun_names_missed};
 
 /// A compiler process lowers modules on multiple threads. Freeze the provider
 /// before routing so every consumer, including cache keys, sees one decision.

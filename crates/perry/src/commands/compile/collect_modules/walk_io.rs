@@ -449,6 +449,9 @@ pub(crate) struct Contribution {
     pub(crate) patched_builtins: Option<Arc<PatchedBuiltins>>,
     pub(crate) patched_builtins_lowered_modules: usize,
     pub(crate) patched_builtins_grew_after_lower: bool,
+    /// The module was lowered without Bun's names on `import.meta` and may
+    /// have read one.
+    pub(crate) import_meta_bun_names_missed: bool,
 
     /// What lowering and the transforms noted in `perry_hir`.
     lowering_notes: LoweringNotes,
@@ -532,6 +535,7 @@ impl Contribution {
             patched_builtins,
             patched_builtins_lowered_modules,
             patched_builtins_grew_after_lower,
+            import_meta_bun_names_missed,
             unresolved_imports,
             partial_binding_autoprefers,
             deferred_refusals,
@@ -602,6 +606,7 @@ impl Contribution {
         }
         ctx.patched_builtins_lowered_modules += patched_builtins_lowered_modules;
         ctx.patched_builtins_grew_after_lower |= patched_builtins_grew_after_lower;
+        ctx.import_meta_bun_names_missed |= import_meta_bun_names_missed;
         ctx.unresolved_imports.extend(unresolved_imports);
         ctx.partial_binding_autoprefers
             .extend(partial_binding_autoprefers);

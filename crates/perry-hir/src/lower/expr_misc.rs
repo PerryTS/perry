@@ -553,7 +553,8 @@ pub(crate) fn import_meta_object_value(ctx: &mut LoweringContext, byte_offset: u
 /// that order (`Object.keys(import.meta)` on Node 24+). Perry's Bun-style
 /// `require` loader (`import.meta.require`, `const { require } =
 /// import.meta`) stays an own property but is not enumerable, so the keys a
-/// program enumerates are Node's.
+/// program enumerates are Node's. Bun's `dir`, `file` and `path` are the same,
+/// where the program has them (Bun keeps them on the prototype).
 pub(crate) fn import_meta_object_init(
     ctx: &LoweringContext,
     require_local: crate::types::LocalId,
@@ -568,7 +569,8 @@ pub(crate) fn import_meta_object_init(
             ("configurable".to_string(), Expr::Bool(true)),
         ])
     };
-    let properties = vec![
+    let bun_names = super::import_meta_bun_names::entries(&dirname, &filename);
+    let mut properties = vec![
         ("dirname".to_string(), data(Expr::String(dirname), true)),
         ("filename".to_string(), data(Expr::String(filename), true)),
         (
@@ -585,6 +587,11 @@ pub(crate) fn import_meta_object_init(
             data(Expr::LocalGet(require_local), false),
         ),
     ];
+    properties.extend(
+        bun_names
+            .into_iter()
+            .map(|(name, value)| (name.to_string(), data(Expr::String(value), false))),
+    );
     Expr::ObjectCreate(
         Box::new(Expr::Null),
         Some(Box::new(Expr::Object(properties))),

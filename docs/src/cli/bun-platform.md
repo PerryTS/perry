@@ -15,6 +15,10 @@ What to know:
 - `Bun.version` is Perry's version, and `Bun.isStandaloneExecutable` is `true`.
 - An API that Perry does not have is missing from `Bun`; calling it throws an error.
 - `Bun.Terminal` works on macOS and Linux, not on Windows.
+- `import.meta.dir`, `import.meta.file` and `import.meta.path` are the folder, the
+  file name and the full path of the module. They also exist without the flag, in
+  every module of a program that imports or re-exports a value from `"bun"` or `"bun:*"`. In any
+  other program, also one that only names `Bun`, they are `undefined`, as in Node.
 - A `Response` may have a body with status 204, 205 or 304, as in Bun. Node throws an
   error.
 - Packages that have a separate `bun` entry in `exports` use it.

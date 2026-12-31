@@ -968,6 +968,7 @@ fn collect_module_one(
     patched_builtins.namespace_pairs = super::program_facts::namespace_pairs_on();
     let patched_builtins = std::sync::Arc::new(patched_builtins);
     perry_hir::set_patched_builtins(std::sync::Arc::clone(&patched_builtins));
+    perry_hir::set_import_meta_bun_names(ctx.config.import_meta_bun_names);
     // Pass cross-module class field types so type inference can resolve
     // `someLocal.field` where the local's declared type is a class defined
     // in another module (and that module was already lowered earlier in
@@ -1019,6 +1020,7 @@ fn collect_module_one(
         collected: Some(ctx.view.collected()),
         ..Default::default()
     });
+    ctx.out.import_meta_bun_names_missed |= perry_hir::take_import_meta_bun_names_missed();
     ctx.out.patched_builtins_lowered_modules += 1;
     perry_hir::clear_patched_builtins();
     ctx.out.patched_builtins = Some(patched_builtins);
