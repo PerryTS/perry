@@ -112,6 +112,30 @@ pub(crate) fn lower_switch(
         ctx.initialized_lets.flags.insert(*id, flag);
     }
 
+    // A case test that is not a literal can collect, and the discriminant is
+    // compared after it: it is held in a root and read again for every test.
+    let tests_collect = tree_plan.is_none()
+        && crate::rooting::any_operand_may_collect(
+            ctx,
+            cases.iter().filter_map(|case| case.test.as_ref()),
+        );
+    let mut held = crate::rooting::open_rooted_group(1);
+    let held_dv = held.adopt(ctx, discriminant, &dv, tests_collect);
+    // The root ends in one block that every outcome of the tests passes, so
+    // each outcome branches to a block of its own that names it there.
+    let rooted = held.is_rooted();
+    let outcome_blocks: Vec<usize> = if rooted {
+        (0..=cases.len())
+            .map(|i| ctx.new_block(&format!("switch.outcome{i}")))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let test_no_match_label = match outcome_blocks.last() {
+        Some(&block) => ctx.block_label(block),
+        None => no_match_target_label.clone(),
+    };
+
     if let Some(plan) = &integer_plan {
         let arms = plan
             .iter()
@@ -209,18 +233,23 @@ pub(crate) fn lower_switch(
     if tree_plan.is_none() {
         for (i, case) in cases.iter().enumerate() {
             ctx.current_block = test_blocks[i];
-            let body_label = ctx.block_label(body_blocks[i]);
+            let body_label = ctx.block_label(match outcome_blocks.get(i) {
+                Some(&block) => block,
+                None => body_blocks[i],
+            });
             let next_case_test = ((i + 1)..cases.len()).find(|&j| cases[j].test.is_some());
             let next_label = match next_case_test {
                 Some(j) => ctx.block_label(test_blocks[j]),
-                None => no_match_target_label.clone(),
+                None => test_no_match_label.clone(),
             };
 
             if let Some(test_expr) = case.test.as_ref() {
+                let dv = held.reread(ctx, held_dv)?;
                 if emit_literal_case_test(ctx, &dv, test_expr, &body_label, &next_label)? {
                     continue;
                 }
                 let cv = lower_expr(ctx, test_expr)?;
+                let dv = held.reread(ctx, held_dv)?;
                 // Value records' check mode (L4): a case test is
                 // an identity comparison.
                 if integer_plan.is_none() {
@@ -249,6 +278,36 @@ pub(crate) fn lower_switch(
                 ctx.block().br(&body_label);
             }
         }
+    }
+
+    if rooted {
+        let chosen_idx = ctx.new_block("switch.chosen");
+        let chosen_label = ctx.block_label(chosen_idx);
+        let mut outcomes = Vec::with_capacity(outcome_blocks.len());
+        for (i, &block) in outcome_blocks.iter().enumerate() {
+            ctx.current_block = block;
+            ctx.block().br(&chosen_label);
+            outcomes.push((i.to_string(), ctx.block_label(block)));
+        }
+        ctx.current_block = chosen_idx;
+        let incoming: Vec<(&str, &str)> = outcomes
+            .iter()
+            .map(|(value, label)| (value.as_str(), label.as_str()))
+            .collect();
+        let chosen = ctx.block().phi(crate::types::I32, &incoming);
+        held.release(ctx);
+        let arms = body_blocks
+            .iter()
+            .enumerate()
+            .map(|(i, &block)| format!("i32 {i}, label %{}", ctx.block_label(block)))
+            .collect::<Vec<_>>()
+            .join(" ");
+        ctx.block().emit_raw(format!(
+            "switch i32 {chosen}, label %{no_match_target_label} [ {arms} ]"
+        ));
+        ctx.block().mark_terminated();
+    } else {
+        held.release(ctx);
     }
 
     // Compile each body block. Bodies fall through to the next body
