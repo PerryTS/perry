@@ -473,11 +473,7 @@ pub extern "C" fn js_vm_module_link(module_value: f64, linker: f64) -> f64 {
         linked.set_raw_mut_ptr(grown);
     }
     with_hmut(&module, |module| {
-        set_field(
-            module,
-            FIELD_LINKED_MODULES,
-            array_value(linked.get_raw_mut_ptr()),
-        )
+        linked.with_mut_ptr(|array| set_field(module, FIELD_LINKED_MODULES, array_value(array)))
     });
     with_hmut(&module, |module| set_status(module, STATUS_LINKED));
     undefined_value()
