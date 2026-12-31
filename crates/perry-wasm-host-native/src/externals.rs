@@ -436,3 +436,32 @@ pub extern "C" fn perry_wasm_host_func_call(
     unsafe { *out_count = values.len() };
     1
 }
+
+/// Whether a table's elements are `externref`s.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_wasm_host_table_is_externref(handle: *mut c_void) -> i32 {
+    let Some(table) = table_from_handle(handle) else {
+        return 0;
+    };
+    host_runtime::with_generation(extern_generation(handle), |runtime| {
+        i32::from(table.ty(&runtime.store).element() == ValType::ExternRef)
+    })
+    .unwrap_or(0)
+}
+
+/// This host's untyped calls take numbers only (`native_v2` has the typed
+/// ones), so it names no `externref` parameter.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_wasm_host_func_externref_params(_handle: *mut c_void) -> u32 {
+    0
+}
+
+/// This host reports references through its typed snapshots, not here:
+/// `usize::MAX` tells the embedder to release nothing.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_wasm_host_visit_externrefs(
+    _visit: unsafe extern "C" fn(*mut c_void, u64),
+    _context: *mut c_void,
+) -> usize {
+    usize::MAX
+}

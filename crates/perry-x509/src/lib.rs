@@ -2,6 +2,8 @@
 //! chain by them and `getPeerCertificate(true)` shows one, so both must reach
 //! the same issuer.
 
+pub mod kdf_limits;
+
 use std::cmp::Ordering;
 use x509_cert::Version;
 use x509_cert::attr::AttributeTypeAndValue;

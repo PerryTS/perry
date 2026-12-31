@@ -608,7 +608,7 @@ unsafe fn declared_method_receiver(recv: f64, method: &DeclaredMethod) -> Option
     if !bag.is_null()
         && !crate::buffer::store::bag_lacks_each(
             bag,
-            [method.key, crate::buffer::store::PROTOTYPE_KEY.as_bytes()],
+            [method.key, crate::buffer::store::PROTOTYPE_KEY],
         )
     {
         return None;

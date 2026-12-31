@@ -31,8 +31,8 @@ pub extern "C" fn perry_wasm_host_instance_table_len(
         .unwrap_or(usize::MAX)
 }
 
-/// Read an `externref` table entry. Perry stores the nan-boxed JavaScript
-/// value bits inside wasmi's opaque `ExternRef`; null remains a real null ref.
+/// Read a table entry. An `externref` carries the embedder's payload inside
+/// wasmi's opaque `ExternRef`; null remains a real null ref.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_instance_table_get(
     inst: *mut WasmInstanceHandle,

@@ -161,8 +161,8 @@ sort these as English, although `resolvedOptions().locale` names the language.
 
 A program whose source names `WebAssembly` uses an interpreter for it, from a library that Perry
 downloads once (`perry target add --wasm-host`). It runs modules whose functions take and return
-numbers. Imported tables, memories and globals, most reference types, and
-`compileStreaming` and `instantiateStreaming` do not work.
+numbers and `externref` values. Imported tables, memories and globals, `funcref` parameters and
+results, and `compileStreaming` and `instantiateStreaming` do not work.
 
 If the program reaches `WebAssembly` only through a variable, as minified code does, there is no
 interpreter: `compile` and `instantiate` fail with a `CompileError` and `validate` returns
