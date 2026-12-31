@@ -1005,7 +1005,7 @@ mod tests {
             "first recorder wins; later calls are no-ops"
         );
     }
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
     static FINALIZER_CALLS: AtomicUsize = AtomicUsize::new(0);
     static NULL_FINALIZER_CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -1152,6 +1152,37 @@ mod tests {
         unsafe { finalize_native_handle_for_gc(cell as *mut NativeHandleHeader) };
         assert!(!known_handles::holds_created_here(cell));
         assert!(!known_handles::holds(cell));
+    }
+
+    static HANDLE_IN_FINALIZER: AtomicU64 = AtomicU64::new(0);
+    static REFUSED_IN_FINALIZER: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "C" fn use_the_handle_again(_resource: *mut c_void, _hint: *mut c_void) {
+        let value = f64::from_bits(HANDLE_IN_FINALIZER.load(Ordering::SeqCst));
+        if catch_runtime_throw(|| {
+            unwrap_created_here(value, type_id("A"));
+        }) {
+            REFUSED_IN_FINALIZER.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// While its finalizer runs, a handle still has its resource and owner,
+    /// but it is disposed already: the short way must refuse it too.
+    #[test]
+    fn a_handle_known_to_be_created_here_is_refused_in_its_own_finalizer() {
+        let value = js_native_handle_new_owned(
+            0x1234,
+            type_id("A"),
+            0,
+            THREAD_CREATOR as i32,
+            use_the_handle_again as *mut c_void,
+            "A".as_ptr(),
+            1,
+        );
+        HANDLE_IN_FINALIZER.store(value.to_bits(), Ordering::SeqCst);
+        assert_eq!(unwrap_created_here(value, type_id("A")), 0x1234);
+        assert_eq!(js_native_handle_dispose(value), 1);
+        assert_eq!(REFUSED_IN_FINALIZER.load(Ordering::SeqCst), 1);
     }
 
     /// Only a handle that asks for its creator's thread takes the short way.
