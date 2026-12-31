@@ -402,11 +402,7 @@ fn carried(young_source: bool, sabotaged: u16) -> (bool, Vec<usize>) {
             alloc_old_test_array(SLOTS as u32)
         };
         for index in [3usize, 5, 700, 69_000] {
-            store(
-                source as usize,
-                from.add(index),
-                string_bits(young_text()),
-            );
+            store(source as usize, from.add(index), string_bits(young_text()));
         }
         *from.add(5) = 0;
         let (copy, to) = alloc_old_test_array(2 * SLOTS as u32);
@@ -484,7 +480,8 @@ fn pushed(sabotaged: u16) -> (Vec<bool>, Vec<usize>, Vec<bool>) {
         let old = crate::arena::arena_alloc_gc_old_born_tenured(24, 8, GC_TYPE_STRING) as usize;
         let push = |index: usize, text: usize| {
             let slot = elements.add(index);
-            let settled = crate::gc::barrier::paged_store_settled(parent as usize, slot as usize, text);
+            let settled =
+                crate::gc::barrier::paged_store_settled(parent as usize, slot as usize, text);
             js_write_barrier_slot_array_element(parent as u64, slot as u64, string_bits(text));
             *slot = string_bits(text);
             settled.expect("a page-heap parent")
