@@ -248,33 +248,56 @@ fn nothing_stays_young_after_a_start_but_what_is_born_in_it() {
     assert_eq!(asked(false, 0), (true, true), "no start");
 }
 
-/// The sweep of a run answers for all its pages, and for no page beside it.
-#[test]
-fn a_swept_run_leaves_no_page_of_its_own_unswept() {
-    marker(0);
+/// Three runs of three pages side by side, the middle one dead: which pages of each run
+/// are unswept after the end of a cycle, and after every step of the sweep.
+fn unswept_of_three_runs(sab2: u32) -> Vec<Vec<[bool; 3]>> {
+    marker(sab2);
     let runs: Vec<usize> = (0..3).map(|_| born_old(2 * PAGE + CELL, false)).collect();
     let page = |c: usize| Region::page_index(c);
     let r = Region::of(runs[0]);
-    assert_eq!(page(runs[1]), page(runs[0]) + 3, "fixture: neighbours");
-    // The middle one is dead.
+    for (n, &run) in runs.iter().enumerate() {
+        assert_eq!(page(run), page(runs[0]) + 3 * n, "fixture: neighbours");
+    }
     let mut h = Roots(vec![runs[0], runs[2]]);
     assert!(cmark::request_start());
     collect_young(&mut h);
     cmark::run_to_end(0);
     collect_end(&mut h);
-    let left = |c: usize| (0..3).filter(|q| r.test(UNSWEPT, page(c) + q)).count();
-    assert_eq!(runs.iter().map(|&c| left(c)).sum::<usize>(), 9);
-    let mut seen = Vec::new();
+    let now = || -> Vec<[bool; 3]> {
+        runs.iter()
+            .map(|&c| [0, 1, 2].map(|q| r.test(UNSWEPT, page(c) + q)))
+            .collect()
+    };
+    let mut seen = vec![now()];
     while sweep::pending() {
         sweep::park_page(&mut |_| {});
-        seen.push(runs.iter().map(|&c| left(c)).collect::<Vec<_>>());
+        seen.push(now());
     }
-    assert!(seen.iter().flatten().all(|&n| n == 0 || n == 3), "{seen:?}");
-    assert!(
-        seen.contains(&vec![0, 3, 3]) && seen.contains(&vec![0, 0, 3]),
-        "{seen:?}"
-    );
     thread_exit();
+    seen
+}
+
+/// The sweep of a run answers for all its pages, and for no page beside it. After a cycle
+/// a run has one unswept page, its head (R-UNSWEPT-HEADS); under the sabotage word it has
+/// three, and the sweep of the run still answers for each of them.
+#[test]
+fn a_swept_run_leaves_no_page_of_its_own_unswept() {
+    for (sab2, due) in [(0, [true, false, false]), (S2_UNSWEPTALL, [true; 3])] {
+        let seen = unswept_of_three_runs(sab2);
+        let swept = [false; 3];
+        assert_eq!(seen[0], [due; 3], "at the end of the cycle");
+        assert!(
+            seen.iter()
+                .flatten()
+                .all(|run| *run == swept || *run == due),
+            "{seen:?}"
+        );
+        assert!(
+            seen.contains(&vec![swept, due, due]) && seen.contains(&vec![swept, swept, due]),
+            "{seen:?}"
+        );
+        assert_eq!(seen[seen.len() - 1], [swept; 3], "all is swept");
+    }
 }
 
 /// After the end of a cycle over small pages, large runs and free pages: the kinds of the
