@@ -358,7 +358,9 @@ pub(super) fn optimize_and_emit(
     // Behind the optimizer, before the last check of the module.
     if scan_roots && crate::codegen::helpers::linear_memory_stack(effective_target) {
         super::stack_stores::poll_at_entries(module);
+        super::owner_words::apply(module);
         super::stack_stores::apply(module);
+        super::owner_words::drop_marks(module);
     }
     if scan_roots {
         // The one check of a debug build (`verify_once`), and the last of
@@ -384,6 +386,10 @@ pub(super) fn optimize_and_emit(
     // Where LLVM runs its own: on the final loops, last before selection.
     if scan_roots && !fast_compile && !crate::linker::keeps_base_rewrites(effective_target) {
         super::loop_reduce::apply(module, &tm);
+    }
+    // Behind the last pass that computes an address.
+    if scan_roots && !crate::codegen::helpers::linear_memory_stack(effective_target) {
+        super::owner_words::apply(module);
     }
     // Include small units as well as budget offenders, so before/after size
     // audits do not lose their subject when a fix brings it below the cap.

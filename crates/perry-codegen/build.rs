@@ -8,6 +8,8 @@ fn main() {
     println!("cargo:rerun-if-changed=src/inprocess/cpu_features.cpp");
     println!("cargo:rerun-if-changed=src/inprocess/loop_reduce.cpp");
     println!("cargo:rerun-if-changed=src/inprocess/dead_words.cpp");
+    println!("cargo:rerun-if-changed=src/inprocess/owner_check.cpp");
+    println!("cargo:rerun-if-changed=src/inprocess/owner_marks.cpp");
     println!("cargo:rerun-if-changed=src/inprocess/dead_words.h");
     let llvm_config = linked_llvm();
     let prefix_var = "LLVM_SYS_231_PREFIX";
@@ -52,6 +54,8 @@ fn main() {
                 build.file("src/inprocess/cpu_features.cpp");
                 build.file("src/inprocess/loop_reduce.cpp");
                 build.file("src/inprocess/dead_words.cpp");
+                build.file("src/inprocess/owner_check.cpp");
+                build.file("src/inprocess/owner_marks.cpp");
             }
         }
         build.compile("perry_llvm_target_options");

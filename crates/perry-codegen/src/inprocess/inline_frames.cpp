@@ -257,6 +257,11 @@ public:
       Found = static_cast<AsmPrinter *>(P);
       ++Count;
     }
+    if (P->getPassID() == &ProcessImplicitDefsID) {
+      add(perryOwnerMarks());
+      if (std::getenv("PERRY_OWNER_CHECK"))
+        add(perryOwnerCheck());
+    }
     // Behind the register allocator, while spill slots are frame indices.
     if (!Ahead && (P->getPassID() == &ShrinkWrapID || P->getPassID() == &PrologEpilogCodeInserterID)) {
       Ahead = true;
