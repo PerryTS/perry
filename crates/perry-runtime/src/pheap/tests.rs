@@ -1638,6 +1638,8 @@ mod one_trace_tests;
 
 /// R-SLOT-EXACT: the slot bits of a large run.
 mod due_slot_tests;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod entry_tests;
 
 /// R-GAPS-NEED: which pages a window takes first.
 mod page_order_tests;

@@ -104,7 +104,8 @@ collection, when it is old.
 On arm64 and x86-64 Apple platforms, Linux, Android, OpenHarmony and Windows,
 the collector reads the thread's stack and callee-saved registers
 (`crates/perry-runtime/src/pheap/scan.rs`). Compiled code keeps no record of its
-live values.
+live values. On Linux with glibc the scan of the process's own stack ends where the kernel
+entered the process: the arguments and the environment above that address are not read.
 <!-- gc-symbol: for_each_word in crates/perry-runtime/src/pheap/scan.rs -->
 
 A word keeps a cell alive when it is:

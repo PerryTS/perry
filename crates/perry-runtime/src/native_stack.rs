@@ -78,6 +78,24 @@ pub(crate) fn stack_top() -> usize {
     }
 }
 
+/// The stack pointer the kernel handed to this process, or 0 where it is not certain. Every
+/// frame of the process's own stack lies below it, whoever called the runtime: the program's
+/// `main`, or a host that loaded it as a plugin. At and above it lie `argc`, `argv`, `envp`,
+/// the auxiliary vector and their strings.
+///
+/// glibc's loader records it before any code of the program runs. Not certain without a loader
+/// (`AT_BASE` is 0): a static program records it after its start code moved the stack pointer,
+/// and a loader started as a command of its own (`ld.so ./program`, glibc before 2.36) moves
+/// the pointer UP over the arguments it consumed, so frames lie above what it recorded.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub(crate) fn process_entry() -> usize {
+    // SAFETY: a plain query about the calling process.
+    if unsafe { libc::getauxval(libc::AT_BASE) } == 0 {
+        return 0;
+    }
+    live_stack_address()
+}
+
 /// The process main thread's bounds from `AT_EXECFN` and the stack rlimit;
 /// `None` on any other thread or when the derived mapping end fails its
 /// consistency check.
