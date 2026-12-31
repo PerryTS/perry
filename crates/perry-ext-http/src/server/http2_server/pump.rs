@@ -434,6 +434,7 @@ pub(super) fn event_handles(event: &Http2PendingEvent) -> (Option<i64>, Option<i
         | Http2PendingEvent::ClientError { session_handle, .. }
         | Http2PendingEvent::ClientIdentity { session_handle, .. }
         | Http2PendingEvent::ClientRefused { session_handle, .. }
+        | Http2PendingEvent::SessionFailed { session_handle }
         | Http2PendingEvent::SessionSocketError { session_handle, .. } => {
             (Some(*session_handle), None)
         }
@@ -451,16 +452,12 @@ pub(super) fn event_handles(event: &Http2PendingEvent) -> (Option<i64>, Option<i
     }
 }
 
-/// A session that failed: its streams end with the error first.
+/// A client session that failed: its streams end with the error first.
 fn fail_session(session_handle: i64, error: impl FnOnce() -> f64) {
     let scope = perry_ffi::TransientRootScope::enter();
     let error = scope.root_nanbox(error());
     super::session::destroy_streams(session_handle, Some(error.get()), None, true);
     unsafe { js_promise_run_microtasks_await_loop() };
-    if get_handle::<Http2SessionHandle>(session_handle).is_some_and(|it| it.session_type == 0) {
-        emit_destroy_error(session_handle, error.get());
-        return;
-    }
     let listeners = get_handle::<Http2SessionHandle>(session_handle)
         .and_then(|session| session.listeners.get("error").cloned())
         .unwrap_or_default();
@@ -697,6 +694,13 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
             session_handle,
             reason,
         } => fail_session(session_handle, || reason),
+        // The error itself follows with the socket's `'close'`.
+        Http2PendingEvent::SessionFailed { session_handle } => {
+            let error = get_handle::<Http2SessionHandle>(session_handle)
+                .map(|session| session.destroy_error)
+                .filter(|error| error.to_bits() != TAG_UNDEFINED);
+            super::session::destroy_streams(session_handle, error, None, true);
+        }
         Http2PendingEvent::SessionSocketError {
             session_handle,
             syscall,
@@ -763,7 +767,7 @@ mod tests {
             close_emitted: false,
             ping_sent: Default::default(),
             settings_sent: Default::default(),
-            timeout_callback: 0,
+            server_timeout: false,
             identity_callback: 0,
             turnloop_conn: 0,
             destroy_error: f64::from_bits(TAG_UNDEFINED),

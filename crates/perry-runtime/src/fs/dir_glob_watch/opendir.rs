@@ -41,6 +41,7 @@ fn js_fs_opendir_value_inner(
     validate::validate_path("path", path_value);
     let options_value = validate::validate_string_or_object_options("options", options_value);
     let encoding_buffer = readdir_encoding_buffer(options_value);
+    let recursive = unsafe { options_bool_field(options_value, b"recursive") };
     unsafe {
         let path = match decode_path_value(path_value) {
             Some(path) => path,
@@ -56,23 +57,29 @@ fn js_fs_opendir_value_inner(
                 });
             }
         };
+        let mut items = Vec::new();
+        if recursive {
+            collect_readdir_recursive_dirents(path.as_path(), false, &mut items);
+        } else {
+            for entry in read_dir.flatten() {
+                if let Ok(ft) = entry.file_type() {
+                    let name = entry.file_name().as_encoded_bytes().to_vec();
+                    let kind = DirentKind::from_file_type(&ft);
+                    items.push((name, path.as_bytes().to_vec(), false, kind));
+                }
+            }
+            crate::cold_sort::sort_by(&mut items, |a, b| a.0.cmp(&b.0));
+        }
         // The building of the next entry can collect: the list roots the finished ones.
         let scope = crate::gc::RuntimeHandleScope::new();
         let mut entries = crate::gc::RootedValues::new(&scope);
-        let mut items: Vec<(Vec<u8>, std::fs::FileType)> = Vec::new();
-        for entry in read_dir.flatten() {
-            if let Ok(ft) = entry.file_type() {
-                items.push((entry.file_name().as_encoded_bytes().to_vec(), ft));
-            }
-        }
-        crate::cold_sort::sort_by(&mut items, |a, b| a.0.cmp(&b.0));
-        for (name, ft) in items {
+        for (name, parent, nested, kind) in &items {
             entries.push(build_dirent_object(
-                &name,
+                name,
                 encoding_buffer,
-                path.as_bytes(),
-                false,
-                DirentKind::from_file_type(&ft),
+                parent,
+                encoding_buffer && *nested,
+                *kind,
             ));
         }
         Ok(build_dir_object(

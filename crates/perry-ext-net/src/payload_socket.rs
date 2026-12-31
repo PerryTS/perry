@@ -511,7 +511,7 @@ pub(crate) fn connect(owner: f64, arg1: f64, arg2: f64, arg3: f64) -> f64 {
             &mut (*p::socket_ptr(socket).unwrap_or_else(super::payload_prototype::throw_miss)).ext;
         fields.connecting = true;
         fields.pipe = path.is_some();
-        fields.host = host.clone();
+        fields.host = path.clone().unwrap_or_else(|| host.clone());
         fields.port = port as u16;
         fields.wanted = wanted;
     }
@@ -580,8 +580,18 @@ pub(crate) fn connect(owner: f64, arg1: f64, arg2: f64, arg3: f64) -> f64 {
         },
     };
     if let Err(failure) = result {
-        let error = error(&failure.code, &failure.message());
-        destroy(owner.get(), error);
+        let target = super::payload_io::pipe_target(socket);
+        let error = scope.root_nanbox(super::payload_io::socket_error_value(
+            &failure.syscall,
+            &failure.code,
+            target.as_ref(),
+        ));
+        if let Some(target) = target {
+            let path = events::string(&target.address);
+            let failed = [path, p::undefined(), p::undefined(), error.get()];
+            events::queue_emit(owner.get(), "connectionAttemptFailed", &failed);
+        }
+        destroy(owner.get(), error.get());
         if needs_tcp {
             provider::notify(tcp.get());
         }

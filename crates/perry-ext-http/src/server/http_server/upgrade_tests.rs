@@ -72,8 +72,7 @@ fn delivery(https: bool) {
         }
     } else {
         with_base_server_mut(server(), |base| {
-            base.once_listeners
-                .insert("upgrade".into(), vec![callback.get()]);
+            base.add_listener("upgrade", callback.get(), true, false);
         })
         .unwrap();
     }
@@ -102,10 +101,7 @@ fn delivery(https: bool) {
     }
     assert!(perry_ffi::get_handle::<String>(request).is_some());
     assert!(
-        with_base_server(server(), |base| !base
-            .once_listeners
-            .contains_key("upgrade"))
-        .unwrap()
+        !with_base_server(server(), |base| server_has_event_listener(base, "upgrade")).unwrap()
     );
     // A later upgrade has no remaining once listener and must be disposed.
     queue(server(), request, socket);

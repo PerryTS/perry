@@ -53,7 +53,7 @@ describe("fetch", () => {
 });
 
 describe("loading the module", () => {
-    // --no-auto-optimize: a program of constant text gets a small host of its own otherwise.
+    // Constant output links no runtime and gets tiny-host.js, which streams nothing.
     const dir = compile(workspace(), program("page-load.ts"), { args: ["--no-cache", "--no-auto-optimize"] });
     const countStreaming = () => {
         const compileStreaming = WebAssembly.compileStreaming;

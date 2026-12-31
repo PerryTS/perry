@@ -770,15 +770,14 @@ pub(crate) fn connect_error(owner: f64, error: f64, target: Option<&tl::Endpoint
         let token = scope.root_nanbox(connection(owner.get()));
         if let Some(target) = target {
             let address = scope.root_nanbox(events::string(&target.address));
+            let (port, family) = match target.family {
+                0 => (undefined(), undefined()),
+                family => (f64::from(target.port), f64::from(family)),
+            };
             events::emit(
                 owner.get(),
                 "connectionAttemptFailed",
-                &[
-                    address.get(),
-                    f64::from(target.port),
-                    f64::from(target.family),
-                    error.get(),
-                ],
+                &[address.get(), port, family, error.get()],
             );
         }
         return is_current(owner.get(), token.get()).then(|| error.get());

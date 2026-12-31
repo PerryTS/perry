@@ -199,8 +199,9 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
         }
         visitor.visit_i64_slot(&mut server.handler);
         visitor.visit_i64_slot(&mut server.bun_error_handler);
-        scan_listener_roots(&mut server.listeners, visitor);
-        scan_listener_roots(&mut server.once_listeners, visitor);
+        for listener in server.listeners.values_mut().flatten() {
+            visitor.visit_i64_slot(&mut listener.callback);
+        }
         // #4903 — listen callbacks queued for the deferred `'listening'`
         // emit; a GC between `listen()` and the pump tick must not sweep
         // them.
@@ -401,9 +402,9 @@ mod tests {
         HashMap::from([(event.to_string(), vec![cb])])
     }
 
-    fn http_server(handler: i64, listeners: HashMap<String, Vec<i64>>) -> HttpServer {
+    fn http_server(handler: i64, event: &str, listener: i64) -> HttpServer {
         let mut s = HttpServer::with_handler(handler);
-        s.listeners = listeners;
+        s.add_listener(event, listener, false, false);
         s
     }
 
@@ -510,16 +511,33 @@ mod tests {
     #[test]
     fn server_once_listeners_are_drained_after_one_emit() {
         let mut server = HttpServer::with_handler(0);
-        server.listeners.insert("request".into(), vec![11]);
-        server.once_listeners.insert("request".into(), vec![22]);
+        server.add_listener("request", 11, false, false);
+        server.add_listener("request", 22, true, true);
         assert_eq!(
             crate::server::http_server::take_server_event_listeners(&mut server, "request"),
-            vec![11, 22]
+            vec![22, 11]
         );
         assert_eq!(
             crate::server::http_server::take_server_event_listeners(&mut server, "request"),
             vec![11]
         );
+    }
+
+    #[test]
+    fn each_registration_of_a_callback_knows_whether_it_is_one_shot() {
+        let mut server = HttpServer::with_handler(0);
+        let take = |server: &mut HttpServer| {
+            crate::server::http_server::take_server_event_listeners(server, "x")
+        };
+        server.add_listener("x", 1, true, false);
+        server.add_listener("x", 2, false, false);
+        server.add_listener("x", 1, false, false);
+        assert_eq!(take(&mut server), [1, 2, 1]);
+        assert_eq!(take(&mut server), [2, 1]);
+        server.add_listener("x", 1, true, false);
+        assert!(server.remove_listener("x", 1));
+        take(&mut server);
+        assert_eq!(server.callbacks("x"), [2, 1], "`off` left the one-shot one");
     }
 
     #[test]
@@ -631,8 +649,8 @@ mod tests {
         let http_once_listener = young_gc_root();
         let http_listen_callback = young_gc_root();
         let http_close_callback = young_gc_root();
-        let mut http = http_server(http_handler, listener_map("request", http_listener));
-        http.once_listeners = listener_map("connection", http_once_listener);
+        let mut http = http_server(http_handler, "request", http_listener);
+        http.add_listener("connection", http_once_listener, true, false);
         http_server::register_listen_callback(&mut http, http_listen_callback);
         http_server::deferred_events::register_close_callback(&mut http, http_close_callback);
         let http_handle = register_handle(http);
@@ -646,7 +664,7 @@ mod tests {
             tls_config: None,
             tls_callbacks: h2_tls_callbacks,
             plaintext: false,
-            base: http_server(h2_base_handler, listener_map("close", h2_listener)),
+            base: http_server(h2_base_handler, "close", h2_listener),
             settings: crate::server::http2_session_settings::Http2SettingsState::default(),
             allow_http1: false,
             budget: Default::default(),
@@ -697,15 +715,15 @@ mod tests {
 
             let http = get_handle::<HttpServer>(http_handle).expect("http server");
             assert_kept(http_handler, http.handler);
-            assert_kept(http_listener, http.listeners["request"][0]);
-            assert_kept(http_once_listener, http.once_listeners["connection"][0]);
+            assert_kept(http_listener, http.callbacks("request")[0]);
+            assert_kept(http_once_listener, http.callbacks("connection")[0]);
             assert_kept(http_listen_callback, http.deferred_listen_cbs[0]);
             assert_kept(http_close_callback, http.deferred_close_cbs[0]);
 
             let h2 = get_handle::<Http2SecureServer>(h2_handle).expect("http2 server");
             assert_kept(h2_handler, h2.handler);
             assert_kept(h2_base_handler, h2.base.handler);
-            assert_kept(h2_listener, h2.base.listeners["close"][0]);
+            assert_kept(h2_listener, h2.base.callbacks("close")[0]);
             for (before, after) in h2_tls_callbacks.into_iter().zip(h2.tls_callbacks) {
                 assert_nanbox_kept(before, after);
             }
@@ -867,9 +885,9 @@ mod tests {
         let here = perry_ffi::agent_post::current_agent();
         let records = [here, here + 1_000_000].map(|owner| {
             let root = young_gc_root();
-            let mut http = http_server(root, HashMap::new());
+            let mut http = HttpServer::with_handler(root);
             http.owner_agent = owner;
-            let mut base = http_server(root, HashMap::new());
+            let mut base = HttpServer::with_handler(root);
             base.owner_agent = owner;
             let http2 = Http2SecureServer {
                 handler: root,

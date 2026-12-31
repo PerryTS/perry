@@ -147,9 +147,28 @@ fn apply_numeric_open_flags(opts: &mut fs::OpenOptions, flags: i32) -> bool {
     append_mode
 }
 
+/// The bits of `fs.constants` that `OpenOptions` models.
+#[cfg(not(unix))]
+pub(crate) mod open_bits {
+    pub(crate) const O_APPEND: i32 = 0x8;
+    #[cfg(windows)]
+    pub(crate) const O_CREAT: i32 = 0x100;
+    #[cfg(windows)]
+    pub(crate) const O_TRUNC: i32 = 0x200;
+    #[cfg(windows)]
+    pub(crate) const O_EXCL: i32 = 0x400;
+    #[cfg(not(windows))]
+    pub(crate) const O_CREAT: i32 = 0x200;
+    #[cfg(not(windows))]
+    pub(crate) const O_TRUNC: i32 = 0x400;
+    #[cfg(not(windows))]
+    pub(crate) const O_EXCL: i32 = 0x800;
+}
+
 #[cfg(not(unix))]
 fn apply_numeric_open_flags(opts: &mut fs::OpenOptions, flags: i32) -> bool {
-    let append_mode = flags & 0x8 != 0;
+    use open_bits::*;
+    let append_mode = flags & O_APPEND != 0;
     let access = flags & 0x3;
     match access {
         1 => {
@@ -162,12 +181,12 @@ fn apply_numeric_open_flags(opts: &mut fs::OpenOptions, flags: i32) -> bool {
             opts.read(true);
         }
     }
-    if flags & 0x200 != 0 && flags & 0x800 != 0 {
+    if flags & O_CREAT != 0 && flags & O_EXCL != 0 {
         opts.create_new(true);
-    } else if flags & 0x200 != 0 {
+    } else if flags & O_CREAT != 0 {
         opts.create(true);
     }
-    if flags & 0x400 != 0 {
+    if flags & O_TRUNC != 0 {
         opts.truncate(true);
     }
     if append_mode {
@@ -228,7 +247,7 @@ pub(crate) unsafe fn fs_open_sync_mode_result(
     }
     let (mut opts, append_mode) = open_options_from_flags(flags_value);
     apply_open_mode(&mut opts, mode);
-    match opts.open(crate::agent_state::os_path(path_str.as_path())) {
+    match fs::open_with(&mut opts, path_str.as_path()) {
         Ok(file) => Ok(register_opened_file(file, &path_str, append_mode)),
         Err(err) => Err((err, path_str.into_text())),
     }
@@ -240,7 +259,8 @@ pub(crate) unsafe fn fs_open_sync_mode_result(
 const WRITE_INTENT_FLAGS: i32 =
     libc::O_ACCMODE | libc::O_CREAT | libc::O_EXCL | libc::O_TRUNC | libc::O_APPEND;
 #[cfg(not(unix))]
-const WRITE_INTENT_FLAGS: i32 = 0x3 | 0x8 | 0x200 | 0x400 | 0x800;
+const WRITE_INTENT_FLAGS: i32 =
+    0x3 | open_bits::O_APPEND | open_bits::O_CREAT | open_bits::O_TRUNC | open_bits::O_EXCL;
 
 /// Whether an open with these flags can be served by the embedded registry.
 fn opens_read_only(flags_value: f64) -> bool {
@@ -283,7 +303,7 @@ pub(crate) fn fs_open_path_str_mode_result(
 ) -> Result<i32, std::io::Error> {
     let (mut opts, append_mode) = open_options_from_flag_str(flags);
     apply_open_mode(&mut opts, mode);
-    let file = opts.open(crate::agent_state::os_path_str(path_str))?;
+    let file = fs::open_with(&mut opts, path_str)?;
     Ok(register_opened_file(file, path_str, append_mode))
 }
 

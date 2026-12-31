@@ -248,8 +248,12 @@ strip = false
 opt-level = 0
 panic = "abort"
 
+# Not 0: a native export body inlines the dispatch of its whole module with the
+# method name constant, and only an optimized build drops the arms of the other
+# methods. `perry-gc-effects held` (scripts/gc_call_effects/sidecars.sh) reads
+# those bodies and refuses an archive in which `console.table` can publish.
 [profile.dev.package.perry-runtime]
-opt-level = 0
+opt-level = 1
 codegen-units = 256
 
 [profile.dev.package.perry-stdlib]

@@ -50,6 +50,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::agent::{AgentId, PRIMARY_AGENT, current_agent};
+use crate::dgram::SendTarget;
 use crate::turnloop_proc::{Owner, StreamEvent};
 
 /// Poll cadence for the fallback recv loop. Only the thread path uses it.
@@ -63,6 +64,7 @@ struct PendingSend {
     callback_bits: u64,
     context: Option<crate::async_context::AsyncContextSnapshot>,
     len: usize,
+    target: SendTarget,
 }
 
 struct LiveSocket {
@@ -331,7 +333,7 @@ pub(crate) fn on_completion(id: u64, event: StreamEvent) {
                 Some(pending) => crate::dgram::complete_send(
                     socket,
                     pending.callback_bits,
-                    Err(error),
+                    Err((error, pending.target)),
                     pending.context,
                 ),
                 // A receive-side failure. Node surfaces these on the socket.
@@ -376,15 +378,16 @@ pub(crate) fn send_on_loop(
     id: u64,
     bytes: Vec<u8>,
     dest: SocketAddr,
+    target: SendTarget,
     callback_bits: u64,
 ) -> Result<(), SendRefusal> {
     let (proc_id, user) = {
         let mut guard = live_lock();
         let Some(ls) = guard.as_mut().and_then(|map| map.get_mut(&id)) else {
-            return Err(SendRefusal::NotOnLoop(bytes));
+            return Err(SendRefusal::NotOnLoop(bytes, target));
         };
         let Some(proc_id) = ls.proc_id else {
-            return Err(SendRefusal::NotOnLoop(bytes));
+            return Err(SendRefusal::NotOnLoop(bytes, target));
         };
         ls.next_send += 1;
         let user = ls.next_send;
@@ -394,6 +397,7 @@ pub(crate) fn send_on_loop(
                 callback_bits,
                 context: (callback_bits != 0).then(crate::async_context::capture_context),
                 len: bytes.len(),
+                target,
             },
         );
         (proc_id, user)
@@ -409,8 +413,8 @@ pub(crate) fn send_on_loop(
             // name this token; release the rooted callback here rather than
             // leaking it. The bytes are gone with the refused submission, so
             // the caller is told the send failed, not asked to retry.
-            let _ = take_send(id, user);
-            Err(SendRefusal::Refused)
+            let pending = take_send(id, user).expect("the send was inserted above");
+            Err(SendRefusal::Refused(pending.target))
         }
     }
 }
@@ -418,9 +422,9 @@ pub(crate) fn send_on_loop(
 /// Why [`send_on_loop`] did not take a datagram.
 pub(crate) enum SendRefusal {
     /// This socket is thread-backed; send synchronously with these bytes.
-    NotOnLoop(Vec<u8>),
+    NotOnLoop(Vec<u8>, SendTarget),
     /// The driver refused the submission and the datagram went with it.
-    Refused,
+    Refused(SendTarget),
 }
 
 /// Recover the live `UdpSocket` for `id` (set/used by `dgram.rs` methods).

@@ -51,7 +51,7 @@ impl perry_ffi::handle_lifecycle::ParkedPayloadOwner for H2Payloads {
                     .chain(&session.close_callbacks)
                     .chain(pings)
                     .chain(settings)
-                    .chain([&session.timeout_callback, &session.identity_callback]),
+                    .chain([&session.identity_callback]),
                 out,
             );
             out.extend([session.socket_value, session.destroy_error].map(f64::to_bits));
@@ -103,7 +103,6 @@ pub(crate) fn scan(visitor: &mut GcRootVisitor<'_>) {
             for (_, _, callback) in session.settings_sent.iter_mut() {
                 visitor.visit_i64_slot(callback);
             }
-            visitor.visit_i64_slot(&mut session.timeout_callback);
             visitor.visit_i64_slot(&mut session.identity_callback);
         });
     });
@@ -148,7 +147,7 @@ mod tests {
         record
             .ping_sent
             .push_back((std::time::Instant::now(), 0x2000));
-        record.timeout_callback = 0x3000;
+        record.identity_callback = 0x3000;
         let mut edges = Vec::new();
         H2_PAYLOADS.edges(session, &mut edges);
         for callback in [0x1000, 0x2000, 0x3000] {
@@ -161,7 +160,7 @@ mod tests {
         // An empty property bag is the word zero.
         edges.retain(|word| *word != 0);
         assert!(edges.is_empty(), "{edges:x?}");
-        record.timeout_callback = 0;
+        record.identity_callback = 0;
         perry_ffi::drop_handle(session);
     }
 }
