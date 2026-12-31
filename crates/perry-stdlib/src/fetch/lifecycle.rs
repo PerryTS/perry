@@ -533,6 +533,48 @@ mod ownership_tests {
     use super::*;
 
     #[test]
+    fn the_start_of_a_marking_cycle_names_the_files_of_a_form() {
+        struct Words(Vec<u64>);
+        impl gc::FetchRootVisitor for Words {
+            fn visit_nanbox_f64_slot(&mut self, slot: &mut f64) {
+                self.0.push(slot.to_bits());
+            }
+            fn visit_nanbox_u64_slot(&mut self, slot: &mut u64) {
+                self.0.push(*slot);
+            }
+        }
+        let _band = crate::fetch::handle_band_test_lock();
+        std::thread::spawn(|| unsafe {
+            perry_runtime::gc::gc_init();
+            let scope = perry_runtime::gc::RuntimeHandleScope::new();
+            let form = scope.root_nanbox_f64(js_form_data_new());
+            let file = scope.root_nanbox_f64(handle_to_f64(alloc_blob(BlobData {
+                props: 0,
+                body: vec![1, 2, 3],
+                content_type: "text/plain".into(),
+                file_name: Some("part.txt".into()),
+                last_modified_ms: Some(0.0),
+            })));
+            let name = js_string_from_bytes(b"part".as_ptr(), 4);
+            js_form_data_append(
+                form.get_nanbox_f64(),
+                f64::from_bits(JSValue::string_ptr(name).bits()),
+                file.get_nanbox_f64(),
+                f64::from_bits(TAG_UNDEFINED),
+            );
+            // Everything the end of the trace learns from the form, the start names.
+            let mut edges = Vec::new();
+            body_metadata::form_data_edges(handle_id(form.get_nanbox_f64()), &mut edges);
+            assert!(edges.contains(&file.get_nanbox_f64().to_bits()));
+            let mut start = Words(Vec::new());
+            gc::scan_fetch_roots_with(&mut start, true);
+            assert!(edges.iter().all(|edge| start.0.contains(edge)));
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
     fn request_signal_and_form_data_files_follow_their_owners() {
         let _band = crate::fetch::handle_band_test_lock();
         std::thread::spawn(|| unsafe {

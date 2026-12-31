@@ -20,7 +20,7 @@ pub(super) struct FormDataStore {
 
 impl FormDataStore {
     /// The files the form names, as JS values.
-    fn file_handles(&self) -> Vec<f64> {
+    pub(super) fn file_handles(&self) -> Vec<f64> {
         let file = |entry: &(String, FormDataValue)| match entry.1 {
             FormDataValue::File(id) => Some(handle_to_f64(id)),
             FormDataValue::Text(_) => None,
@@ -824,11 +824,7 @@ pub fn form_data_contains_handle(handle: usize) -> bool {
 /// its File handles and its cached bound-method closures.
 pub(super) fn form_data_edges(id: usize, edges: &mut Vec<u64>) {
     if let Some(form) = FORM_DATA_REGISTRY.lock().unwrap().get(&id) {
-        for (_, value) in &form.entries {
-            if let FormDataValue::File(id) = value {
-                edges.push(handle_to_f64(*id).to_bits());
-            }
-        }
+        edges.extend(form.file_handles().into_iter().map(f64::to_bits));
         edges.extend(form.method_values.values().copied());
     }
 }
