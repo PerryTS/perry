@@ -13,6 +13,7 @@
 
 use perry_ffi::turnloop_net as tl;
 
+pub(crate) mod budget;
 pub(crate) mod conn;
 pub(crate) mod control;
 pub(crate) mod file_body;

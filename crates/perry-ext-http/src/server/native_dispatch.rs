@@ -28,6 +28,7 @@ type HttpDispatchFn =
 unsafe extern "C" {
     fn js_set_native_http_dispatch(f: HttpDispatchFn);
     fn js_nm_install_http();
+    fn js_json_parse(text: *const perry_ffi::StringHeader) -> u64;
 }
 
 /// Install the runtime's http dispatch bucket together with this crate's
@@ -233,6 +234,27 @@ pub unsafe extern "C" fn js_ext_http_native_dispatch(
             ("https", "Agent") => crate::js_https_agent_new(arg(0)),
             ("http" | "https", "#Agent.new") => {
                 crate::agent::js_agent_new_for_instance(arg(0), module == "https")
+            }
+            ("http2", "connect") => {
+                // The listener may take the place of the options.
+                let listener = match js_value_is_closure(arg(2).to_bits() as i64) {
+                    0 => 0,
+                    _ => (arg(2).to_bits() & POINTER_MASK) as i64,
+                };
+                super::http2_server::js_node_http2_connect(arg(0), arg(1), listener)
+            }
+            ("http2", "getDefaultSettings") => {
+                let text = super::http2_settings::js_node_http2_get_default_settings();
+                return f64::from_bits(js_json_parse(text));
+            }
+            ("http2", "getPackedSettings") => {
+                let bits = arg(0).to_bits() as i64;
+                super::http2_settings::js_node_http2_get_packed_settings(bits) as i64
+            }
+            ("http2", "getUnpackedSettings") => {
+                let bits = arg(0).to_bits() as i64;
+                let text = super::http2_settings::js_node_http2_get_unpacked_settings(bits);
+                return f64::from_bits(js_json_parse(text));
             }
             ("http2", _) => create_server(module, method, args),
             _ => 0,

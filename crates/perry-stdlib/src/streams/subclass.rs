@@ -489,7 +489,8 @@ pub(crate) unsafe fn body_chunk_bytes(chunk_bits: u64) -> Option<Vec<u8>> {
         return Some(if ptr.is_null() {
             Vec::new()
         } else {
-            std::slice::from_raw_parts(ptr, len as usize).to_vec()
+            perry_runtime::codegen_abi::wtf8::to_utf8(std::slice::from_raw_parts(ptr, len as usize))
+                .into_owned()
         });
     }
     read_bytes_from_chunk(chunk_bits)

@@ -84,7 +84,8 @@ pub(crate) unsafe fn read_input_from_bits(bits: i64) -> Option<Vec<u8>> {
         if ptr.is_null() {
             None
         } else {
-            perry_ffi::read_bytes(perry_ffi::JsString::from_raw(ptr as *mut _)).map(|s| s.to_vec())
+            perry_ffi::read_utf8(perry_ffi::JsString::from_raw(ptr as *mut _))
+                .map(|s| s.into_owned())
         }
     }
 }

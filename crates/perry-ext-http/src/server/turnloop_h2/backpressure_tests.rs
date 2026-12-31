@@ -42,7 +42,7 @@ fn connection(id: i64) -> H2Conn {
         goaway_opaque: Vec::new(),
         peer_settings: None,
         pending_controls: Vec::new(),
-        resets: Default::default(),
+        budget: Default::default(),
         broken: None,
         file_reads: Default::default(),
     }
@@ -475,6 +475,32 @@ fn a_body_nobody_reads_is_bounded_by_its_window() {
     assert_eq!(broken, Some((3, "FLOW_CONTROL_ERROR")));
     assert_eq!(held(request), window);
     perry_ffi::drop_handle(request);
+}
+
+/// A connection full of unread bodies keeps its own window too, until one is
+/// read or its stream ends.
+#[test]
+fn unread_bodies_keep_the_window_of_the_connection() {
+    use super::super::budget::SessionMemory;
+    use super::super::stream::{grant_stream, on_data, on_reset};
+    let f = Fixture::new();
+    with_owned(f.conn, |c| {
+        c.streams.push(H2Stream::new(3));
+        c.settings.initial_window_size = 10;
+        c.budget.memory = SessionMemory::new(0.0, 0);
+        on_data(c, 1, vec![1; 1000], false);
+        on_data(c, 3, vec![1; 7], false);
+    });
+    let kept = || peek(f.conn, |c| c.streams.iter().map(|s| s.kept).collect::<Vec<_>>());
+    assert_eq!(kept(), Some(vec![0, 7]));
+    grant_stream(Target::Client(f.conn), 1);
+    assert_eq!(kept(), Some(vec![0, 0]));
+    with_owned(f.conn, |c| {
+        on_data(c, 1, vec![1; 1000], false);
+        on_data(c, 3, vec![1; 7], false);
+        on_reset(c, 1, 8);
+    });
+    assert_eq!(kept(), Some(vec![0]));
 }
 
 /// Once the program has the request, its data, its end and a reset are events

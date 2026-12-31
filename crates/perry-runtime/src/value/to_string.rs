@@ -57,7 +57,9 @@ unsafe fn object_field_to_owned_string(
     }
     let len = (*s_ptr).byte_len as usize;
     let data = (s_ptr as *const u8).add(std::mem::size_of::<crate::string::StringHeader>());
-    Some(String::from_utf8_lossy(std::slice::from_raw_parts(data, len)).into_owned())
+    Some(crate::string::to_owned_utf8(std::slice::from_raw_parts(
+        data, len,
+    )))
 }
 
 /// Convert a NaN-boxed f64 value to a string pointer.

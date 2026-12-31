@@ -22,7 +22,7 @@
 //! |---|---|
 //! | HEADER_TABLE_SIZE | the decoder admits the peer's table-size updates up to the advertised value, so any value is honoured |
 //! | INITIAL_WINDOW_SIZE | the core adjusts every stream's receive window when the setting is sent, so any value in range is honoured |
-//! | MAX_CONCURRENT_STREAMS | `Limits::streams` is both the advertisement and the size of the stream table; advertising more produces `REFUSED_STREAM` from inside `receive`, which is a connection error |
+//! | MAX_CONCURRENT_STREAMS | `Limits::streams` is the size of the stream table (`conn::MOST_STREAMS` unless the program named a limit); a stream above it is refused |
 //! | MAX_FRAME_SIZE | `decode_frame(input, limits.frame_size)` rejects anything larger as FRAME_SIZE_ERROR |
 //! | MAX_HEADER_LIST_SIZE | the decoder's own limit, fixed at construction |
 //!
@@ -64,6 +64,9 @@ pub(crate) fn clamp_to_core(
     out.max_concurrent_streams = requested
         .max_concurrent_streams
         .min(advertised.max_concurrent_streams);
+    if out.names(3) {
+        out.max_concurrent_streams = out.max_concurrent_streams.min(conn::MOST_STREAMS);
+    }
     out.max_frame_size = requested
         .max_frame_size
         .clamp(16_384, advertised.max_frame_size);

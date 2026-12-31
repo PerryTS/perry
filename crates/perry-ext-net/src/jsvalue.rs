@@ -94,22 +94,14 @@ pub(crate) unsafe fn jsvalue_to_socket_bytes(value: f64) -> Option<Vec<u8>> {
         if v.is_undefined() || v.is_null() {
             return None;
         }
-        // Inline strings already contain their wire bytes. Copy them directly
-        // instead of materializing a transient GC StringHeader on every write.
-        // Heap strings retain their existing header-backed read below.
+        // An inline string needs no transient GC StringHeader.
         if v.is_short_string() {
-            let mut buffer = [0; perry_ffi::SHORT_STRING_MAX_LEN];
-            let len = v.short_string_to_buf(&mut buffer)?;
-            return Some(buffer[..len].to_vec());
+            return v.short_string_utf8();
         }
         if v.is_any_string() {
-            let ptr = js_get_string_pointer_unified(value) as *const StringHeader;
-            if ptr.is_null() {
-                return None;
-            }
-            let len = (*ptr).byte_len as usize;
-            let data = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
-            return Some(std::slice::from_raw_parts(data, len).to_vec());
+            let text =
+                JsString::from_raw(js_get_string_pointer_unified(value) as *mut StringHeader);
+            return perry_ffi::read_utf8(text).map(std::borrow::Cow::into_owned);
         }
         // Heap pointer — could be a Buffer / Uint8Array (BufferHeader
         // layout) or some other object. Only the buffer registry can positively

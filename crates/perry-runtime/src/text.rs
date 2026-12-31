@@ -445,17 +445,15 @@ pub extern "C" fn js_text_encoder_encode_llvm(value: f64) -> i64 {
     // allocation relocates the string and the copy reads retired from-space —
     // the same stale-`memmove` fault as `js_buffer_from_string`.
     let _no_move = crate::gc::GcSuppressScope::new();
-    let (data_ptr, len) = unsafe {
+    let bytes = unsafe {
         let l = (*str_ptr).byte_len as usize;
         let d = (str_ptr as *const u8).add(std::mem::size_of::<StringHeader>());
-        (d, l)
+        crate::string::wire_payload(str_ptr, std::slice::from_raw_parts(d, l))
     };
 
     crate::value::JSValue::from_bits(
-        crate::buffer::bytes::from_slice(crate::buffer::bytes::Brand::Uint8Array, unsafe {
-            std::slice::from_raw_parts(data_ptr, len)
-        })
-        .to_bits(),
+        crate::buffer::bytes::from_slice(crate::buffer::bytes::Brand::Uint8Array, &bytes)
+            .to_bits(),
     )
     .as_pointer::<BufferHeader>() as i64
 }
@@ -616,10 +614,11 @@ pub extern "C" fn js_text_encoder_encode_into_llvm(source: f64, dest: f64) -> i6
         let src_len = (*str_ptr).byte_len as usize;
         let src_data = (str_ptr as *const u8).add(std::mem::size_of::<StringHeader>());
         let src = std::slice::from_raw_parts(src_data, src_len);
+        let src = crate::string::wire_payload(str_ptr, src);
         let Ok(bytes) = crate::buffer::bytes::bytes_mut(dest, scope) else {
             return (0, 0);
         };
-        let (read, written) = text_encoder_prefix_len(src, bytes.len());
+        let (read, written) = text_encoder_prefix_len(&src, bytes.len());
         bytes[..written].copy_from_slice(&src[..written]);
         (read, written)
     });

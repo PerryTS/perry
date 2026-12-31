@@ -1,0 +1,170 @@
+//! What one peer may make a server connection do and hold.
+
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PeerBudget {
+    pub(crate) resets: ResetBudget,
+    pub(crate) memory: SessionMemory,
+}
+
+/// Node's `maxSessionMemory` and `maxSessionRejectedStreams`: a connection over
+/// the first takes no new stream, and is lost once it refused more than the
+/// second in a row. What is open already may exceed it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SessionMemory {
+    limit: usize,
+    most_refusals: u32,
+    refusals: u32,
+    /// What the open streams and their heads cost.
+    heads: usize,
+    /// Response bytes that wait for the peer, counted once for each read.
+    pub(crate) queued: usize,
+    /// Request bytes that no reader has taken.
+    unread: usize,
+}
+
+/// What a stream costs besides its head.
+const STREAM_COST: usize = 1000;
+
+/// Whether a connection takes a new stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Admission {
+    Taken,
+    Refused,
+    /// Refused, and one time too many.
+    Lost,
+}
+
+impl SessionMemory {
+    pub(crate) fn new(megabytes: f64, most_refusals: u32) -> Self {
+        Self {
+            limit: (megabytes * 1e6) as usize,
+            most_refusals,
+            refusals: 0,
+            heads: 0,
+            queued: 0,
+            unread: 0,
+        }
+    }
+
+    /// Ask for a stream with a head of `head` bytes; [`SessionMemory::close`]
+    /// gives back what it takes.
+    pub(crate) fn open(&mut self, head: usize) -> Admission {
+        if self.heads + self.queued + STREAM_COST + head <= self.limit {
+            self.heads += STREAM_COST + head;
+            self.refusals = 0;
+            return Admission::Taken;
+        }
+        if self.refusals > self.most_refusals {
+            return Admission::Lost;
+        }
+        self.refusals += 1;
+        Admission::Refused
+    }
+
+    pub(crate) fn close(&mut self, head: usize) {
+        self.heads = self.heads.saturating_sub(STREAM_COST + head);
+    }
+
+    pub(crate) fn hold(&mut self, unread: u32) {
+        self.unread += unread as usize;
+    }
+
+    pub(crate) fn read(&mut self, bytes: u32) {
+        self.unread = self.unread.saturating_sub(bytes as usize);
+    }
+
+    /// Whether the peer may send more to the connection, whose streams have
+    /// windows of `window` bytes. A hundred full ones never stop it.
+    pub(crate) fn takes_data(&self, window: usize) -> bool {
+        self.unread <= self.limit.max(window.saturating_mul(100))
+    }
+}
+
+impl Default for SessionMemory {
+    fn default() -> Self {
+        Self::new(10.0, 100)
+    }
+}
+
+/// nghttp2's `stream_reset_rate_limit`: a peer opens and resets streams at
+/// almost no cost, and each one is a request to the program.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ResetBudget {
+    burst: u64,
+    /// Given back each second.
+    rate: u64,
+    left: u64,
+    since: Option<Instant>,
+}
+
+impl ResetBudget {
+    pub(crate) fn new(burst: u64, rate: u64) -> Self {
+        Self {
+            burst,
+            rate,
+            left: burst,
+            since: None,
+        }
+    }
+
+    /// Take one reset; whether there was one.
+    pub(crate) fn take(&mut self, now: Instant) -> bool {
+        let since = *self.since.get_or_insert(now);
+        let seconds = now.saturating_duration_since(since).as_secs();
+        if seconds > 0 {
+            let back = self.rate.saturating_mul(seconds);
+            self.left = self.left.saturating_add(back).min(self.burst);
+            self.since = Some(since + Duration::from_secs(seconds));
+        }
+        let had = self.left > 0;
+        self.left = self.left.saturating_sub(1);
+        had
+    }
+}
+
+impl Default for ResetBudget {
+    /// Node's defaults of `streamResetBurst` and `streamResetRate`.
+    fn default() -> Self {
+        Self::new(1000, 33)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_connection_refuses_streams_and_is_lost_after_the_last_refusal() {
+        let mut memory = SessionMemory::new(0.01, 1);
+        for _ in 0..5 {
+            assert_eq!(memory.open(1000), Admission::Taken);
+        }
+        assert_eq!(memory.open(0), Admission::Refused);
+        memory.close(1000);
+        assert_eq!(memory.open(1000), Admission::Taken, "room again");
+        assert_eq!(memory.open(0), Admission::Refused);
+        assert_eq!(memory.open(0), Admission::Refused);
+        assert_eq!(memory.open(0), Admission::Lost);
+    }
+
+    #[test]
+    fn responses_that_wait_count_as_memory() {
+        let mut memory = SessionMemory::new(0.01, 2);
+        memory.queued = 9_500;
+        assert_eq!(memory.open(0), Admission::Refused);
+    }
+
+    #[test]
+    fn unread_bodies_stop_the_peer_until_they_are_read() {
+        let mut memory = SessionMemory::new(1.0, 2);
+        memory.hold(1_000_000);
+        assert!(memory.takes_data(100));
+        memory.hold(1);
+        assert!(!memory.takes_data(100));
+        assert!(memory.takes_data(65_535), "a hundred full windows");
+        memory.read(1);
+        assert!(memory.takes_data(100));
+    }
+}

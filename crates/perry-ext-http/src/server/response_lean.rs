@@ -8,6 +8,7 @@ use super::turnloop_serve;
 use super::types::{PTR_MASK, TAG_UNDEFINED};
 use perry_ext_net::native_transport::{self, RootedSocket};
 use perry_ffi::{JsValue, TransientRootScope};
+use std::borrow::Cow;
 
 unsafe extern "C" {
     fn js_node_http_response_lean_state(response: f64) -> f64;
@@ -98,17 +99,22 @@ fn is_true(v: JsValue) -> bool {
 }
 
 /// The text of a string value, with `short` as the storage of an inline one.
+/// `None` for one that the wire takes in other bytes: half a surrogate pair.
 /// Nothing may allocate while it is borrowed.
 fn text(v: JsValue, short: &mut [u8; perry_ffi::SHORT_STRING_MAX_LEN]) -> Option<&[u8]> {
     if v.is_short_string() {
         let len = v.short_string_to_buf(short)?;
-        return Some(&short[..len]);
+        return matches!(perry_ffi::to_utf8(&short[..len]), Cow::Borrowed(_))
+            .then(|| &short[..len]);
     }
     if !v.is_string() {
         return None;
     }
     let raw = unsafe { perry_ffi::JsString::from_raw(v.as_string_ptr()) };
-    perry_ffi::read_bytes(raw)
+    match perry_ffi::read_utf8(raw)? {
+        Cow::Borrowed(text) => Some(text),
+        Cow::Owned(_) => None,
+    }
 }
 
 /// `writeHead(status, headers)` of a head whose length the program declares,

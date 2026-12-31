@@ -164,6 +164,9 @@ pub struct ResponseState {
     /// post-`writeHead` `setHeaders()` still throws `ERR_HTTP_HEADERS_SENT`
     /// like Node (#4965).
     pub header_committed: bool,
+    /// The length of the whole body, when `end()` had it before the program's
+    /// own `writeHead` ran: node's `_contentLength`.
+    pub(crate) known_length: Option<u64>,
     pub writable_ended: bool,
     pub writable_finished: bool,
     pub send_date: bool,
@@ -370,6 +373,7 @@ impl ResponseState {
             raw_header_names: HashMap::new(),
             header_order: Vec::new(),
             header_committed: false,
+            known_length: None,
             headers_sent: false,
             writable_ended: false,
             writable_finished: false,
@@ -448,6 +452,30 @@ impl ResponseState {
         self.trailers.clone()
     }
 
+    /// HTTP/2 frames the body, and Node says no length there.
+    fn h1_route(&self) -> bool {
+        !matches!(
+            self.turnloop,
+            Some((
+                crate::server::turnloop_route::ResponseConnection::H2Session(_),
+                _
+            ))
+        )
+    }
+
+    /// The length that a head gets which the program's own `writeHead`
+    /// committed inside `end()`.
+    pub(crate) fn late_length(&self) -> Option<u64> {
+        let length = self.known_length.filter(|_| self.header_committed)?;
+        let framing = ["content-length", "transfer-encoding", "trailer"];
+        let framed = self
+            .committed_headers
+            .iter()
+            .flatten()
+            .any(|(name, _)| framing.iter().any(|field| name.eq_ignore_ascii_case(field)));
+        (!framed && !self.removed.content_length && self.trailers.is_empty()).then_some(length)
+    }
+
     /// Auto-fill `Content-Length` only while the header block is still open.
     /// Return whether this call synthesized the header.
     pub(crate) fn ensure_content_length(&mut self) -> bool {
@@ -455,17 +483,13 @@ impl ResponseState {
         // the body length alone doesn't bound the response (trailing headers
         // still follow), and some clients/proxies treat a present
         // Content-Length as "body complete, no trailers expected".
-        if self.header_committed || !self.trailers.is_empty() {
+        if self.header_committed {
+            return self.late_length().is_some();
+        }
+        if !self.trailers.is_empty() {
             return false;
         }
-        // HTTP/2 frames the body, and Node says no length there.
-        if matches!(
-            self.turnloop,
-            Some((
-                crate::server::turnloop_route::ResponseConnection::H2Session(_),
-                _
-            ))
-        ) {
+        if !self.h1_route() {
             return false;
         }
         if !self.removed.content_length
@@ -969,10 +993,10 @@ pub unsafe extern "C" fn js_node_http_res_write_head(
 /// the head itself (`_header`) is stored where its bytes are encoded
 /// ([`store_encoded_head`]), once the body framing is known: `end()` without
 /// a head still picks `Content-Length` (node sets `_contentLength` first).
-pub(crate) fn heap_implicit_head(handle: i64) {
+pub(crate) fn heap_implicit_head(handle: i64, last: Option<f64>) {
     let scope = perry_ffi::TransientRootScope::enter();
     let owner = scope.root_addr(handle);
-    implicit_header(owner.get());
+    implicit_header(owner.get(), last);
     if !heap::is_response(owner.get())
         || response_state(owner.get()).is_none_or(|sr| sr.header_committed || sr.writable_ended)
     {
@@ -1017,8 +1041,9 @@ unsafe extern "C" {
 /// replacement normally ends in the intrinsic, which commits the head. While
 /// `writeHead` is the intrinsic, only its message rule runs here
 /// (`statusMessage ||= STATUS_CODES[statusCode]`): the caller's native commit
-/// is that call.
-fn implicit_header(handle: i64) {
+/// is that call. `last` is the chunk of an `end()`, which makes the length of
+/// the body known to the head.
+fn implicit_header(handle: i64, last: Option<f64>) {
     let scope = perry_ffi::TransientRootScope::enter();
     let owner = scope.root_addr(handle);
     let headless =
@@ -1026,6 +1051,7 @@ fn implicit_header(handle: i64) {
     if response_state(owner.get()).filter(headless).is_none() {
         return;
     }
+    let last = last.map(|chunk| scope.root_nanbox(chunk));
     let read = |name: &'static [u8]| {
         // SAFETY: a property read on the live response value; `owner` keeps the
         // response current across any collection the read runs.
@@ -1051,6 +1077,13 @@ fn implicit_header(handle: i64) {
             sr.commit_status_message(None);
         }
         return;
+    }
+    if let Some(chunk) = &last {
+        let length = jsvalue_to_body_bytes(chunk.get()).map_or(0, |bytes| bytes.len() as u64);
+        if let Some(sr) = response_state_mut(owner.get()).filter(|sr| sr.h1_route()) {
+            sr.known_length = Some(length);
+            heap::set_content_length(owner.get(), length as f64);
+        }
     }
     // The replacement gets the program's value as it is, and may mend it.
     let status = if heap::is_response(owner.get()) {
@@ -1200,7 +1233,7 @@ pub extern "C" fn js_node_http_res_write(handle: i64, chunk: f64) -> i32 {
     if let Some(below_hwm) = stream_write(response_root.get(), &bytes) {
         return below_hwm as i32;
     }
-    heap_implicit_head(response_root.get());
+    heap_implicit_head(response_root.get(), None);
     if let Some(sr) = response_state_mut(response_root.get())
         && !sr.writable_ended
     {
@@ -1376,7 +1409,7 @@ pub extern "C" fn js_node_http_res_write_full(
     }
     let mut below_hwm = true;
     let mut accepted = false;
-    heap_implicit_head(response_root.get());
+    heap_implicit_head(response_root.get(), None);
     if let Some(sr) = response_state_mut(response_root.get())
         && !sr.writable_ended
     {
@@ -1455,7 +1488,7 @@ pub(crate) fn finalize_buffered_end(
     let chunk_root = response_scope.root_nanbox(chunk);
     // A heap response commits its head on the object (node's `_implicitHeader`
     // writes `statusCode`, `statusMessage`, `_header`) before the wire reads it.
-    heap_implicit_head(response_root.get());
+    heap_implicit_head(response_root.get(), Some(chunk_root.get()));
     let chunk = chunk_root.get();
     let v = JsValue::from_bits(chunk.to_bits());
     let final_chunk = if v.is_undefined() || v.is_null() {
@@ -1670,7 +1703,7 @@ pub(crate) fn begin_streaming_head(handle: i64, defer_head: bool) -> bool {
         });
     if heap_head {
         // The streamed head is the object's committed head, as in `end`.
-        heap_implicit_head(response_root.get());
+        heap_implicit_head(response_root.get(), None);
     }
     let mut fields = header_values::dated_snapshot(response_root.get());
     let Some(sr) = response_state_mut(response_root.get()) else {
@@ -1784,7 +1817,7 @@ pub(crate) fn drain_ready(handle: i64) -> bool {
 pub extern "C" fn js_node_http_res_flush_headers(handle: i64) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
-    heap_implicit_head(response_root.get());
+    heap_implicit_head(response_root.get(), None);
     if !begin_streaming(response_root.get()) {
         if let Some(sr) = response_state_mut(response_root.get()) {
             sr.headers_sent = true;
@@ -2179,7 +2212,7 @@ pub extern "C" fn js_node_http_res_write_with_cb(handle: i64, chunk: f64, callba
     if refuse_ended_write(response_root.get(), callback_root.get()) {
         return 0;
     }
-    implicit_header(response_root.get());
+    implicit_header(response_root.get(), None);
     let bytes = jsvalue_to_body_bytes(chunk_root.get());
     // Honor streaming mode (after `res.flushHeaders()` / a prior streamed
     // `res.write`) exactly like `js_node_http_res_write`: the chunk must go down

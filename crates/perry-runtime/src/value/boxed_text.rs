@@ -30,7 +30,7 @@ pub(crate) fn get_string_content(ptr_f64: f64) -> String {
         unsafe {
             let len = (*ptr).byte_len as usize;
             let slice = std::slice::from_raw_parts(crate::string::string_data(ptr), len);
-            return String::from_utf8_lossy(slice).into_owned();
+            return crate::string::to_owned_utf8(slice);
         }
     }
     if jsval.is_short_string() {
@@ -48,7 +48,7 @@ pub(crate) fn get_string_content(ptr_f64: f64) -> String {
 pub(crate) fn short_string_content(jsval: crate::value::JSValue) -> String {
     let mut buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     let n = jsval.short_string_to_buf(&mut buf);
-    String::from_utf8_lossy(&buf[..n]).into_owned()
+    crate::string::to_owned_utf8(&buf[..n])
 }
 
 pub(crate) fn string_from_header(ptr: *mut crate::StringHeader) -> String {
@@ -59,7 +59,7 @@ pub(crate) fn string_from_header(ptr: *mut crate::StringHeader) -> String {
         let len = (*ptr).byte_len as usize;
         let data_ptr = (ptr as *const u8).add(std::mem::size_of::<crate::StringHeader>());
         let slice = std::slice::from_raw_parts(data_ptr, len);
-        String::from_utf8_lossy(slice).into_owned()
+        crate::string::to_owned_utf8(slice)
     }
 }
 

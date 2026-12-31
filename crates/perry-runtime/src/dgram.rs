@@ -434,7 +434,9 @@ pub(crate) fn string_to_rust(value: f64) -> Option<String> {
     unsafe {
         let len = (*ptr).byte_len as usize;
         let data = (ptr as *const u8).add(std::mem::size_of::<crate::StringHeader>());
-        Some(String::from_utf8_lossy(std::slice::from_raw_parts(data, len)).to_string())
+        Some(crate::string::to_owned_utf8(std::slice::from_raw_parts(
+            data, len,
+        )))
     }
 }
 
