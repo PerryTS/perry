@@ -1331,9 +1331,13 @@ pub(crate) fn graceful_close(id: impl Into<Target>) {
     finish_and_close(id);
 }
 
-/// `session.destroy()` / a transport error: no GOAWAY, no drain.
+/// `session.destroy()`: no GOAWAY, no drain.
 pub(crate) fn destroy_connection(id: impl Into<Target>) {
-    let id = id.into();
+    end_connection(id.into(), false);
+}
+
+/// `broken` for an error of the transport.
+fn end_connection(id: Target, broken: bool) {
     let existed = with_owned(id, |conn| {
         conn.closing = true;
         conn.destroyed = true;
@@ -1350,7 +1354,7 @@ pub(crate) fn destroy_connection(id: impl Into<Target>) {
         crate::server::http2_server::mark_turnloop_session_closed(session);
     }
     id.cancel_timer();
-    id.fail();
+    id.fail(broken);
 }
 
 /// End the write side and close once it has drained. turnloop orders a
@@ -1578,7 +1582,7 @@ pub(super) fn on_error(id: impl Into<Target>, code: Option<&str>, syscall: Optio
             crate::server::http2_server::fail_server_session(session, || {
                 perry_ext_net::socket_error_value(syscall, code, None)
             });
-            return destroy_connection(id);
+            return end_connection(id, true);
         }
         let target = match id {
             Target::Client(client) if syscall == "connect" => connect_target(client),

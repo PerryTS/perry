@@ -215,6 +215,8 @@ pub struct Http2SessionHandle {
     pub settings_sent: std::collections::VecDeque<(std::time::Instant, Http2SettingsState, i64)>,
     /// The timeout is the one of the server, whose listeners decide then.
     pub(crate) server_timeout: bool,
+    /// The `'close'` of the session waits for all listeners of its socket's.
+    pub(crate) closes_last: bool,
     /// `options.checkServerIdentity`, until the handshake asked it.
     pub identity_callback: i64,
     /// The turnloop connection carrying this session, or zero when the
@@ -497,8 +499,8 @@ pub(crate) fn raw_event_name(value: f64) -> Option<String> {
     jsvalue_to_owned_string(value)
 }
 
-/// Assign one of the limits an `allowHTTP1` server puts on its HTTP/1
-/// connections. False for another object, another name or no number.
+/// Assign `timeout`, or one of the limits an `allowHTTP1` server puts on its
+/// HTTP/1 connections. False for another object, another name or no number.
 pub(crate) fn set_http1_limit(server: i64, name: &str, value: f64) -> bool {
     use crate::server::http_server as setters;
     let field: fn(&mut HttpServer) -> &mut f64 = match name {
@@ -507,6 +509,7 @@ pub(crate) fn set_http1_limit(server: i64, name: &str, value: f64) -> bool {
         "keepAliveTimeoutBuffer" => |s| &mut s.keep_alive_timeout_buffer,
         "headersTimeout" => |s| &mut s.headers_timeout,
         "requestTimeout" => |s| &mut s.request_timeout,
+        "timeout" => |s| &mut s.idle_timeout,
         _ => return false,
     };
     let Some(number) = numeric_value(value) else {

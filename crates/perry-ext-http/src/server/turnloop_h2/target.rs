@@ -81,12 +81,17 @@ impl Target {
         }
     }
     /// Destroy the socket with the error of its session, which a program that
-    /// does not listen for it hears from the session alone.
-    pub(super) fn fail(self) {
+    /// does not listen for it hears from the session alone. A session that ends
+    /// its socket closes after it, and one whose socket failed (`broken`)
+    /// before it.
+    pub(super) fn fail(self, broken: bool) {
         let Some(socket) = self.socket() else {
             return self.destroy();
         };
         let Self::Session(session) = self else { return };
+        if !broken {
+            super::native_server::close_after_socket(session, &socket);
+        }
         if crate::server::http2_server::error_of_session(session).is_none() {
             return net::destroy(socket.value());
         }
@@ -106,7 +111,7 @@ impl Target {
         if let Some(socket) = self.socket()
             && net::shutdown(socket.value(), 0).is_err()
         {
-            self.fail();
+            self.fail(false);
         }
     }
 }
