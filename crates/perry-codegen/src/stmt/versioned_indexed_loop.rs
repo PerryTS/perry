@@ -468,8 +468,7 @@ pub(super) fn lower(
 
     // The fast copies count in an int32 slot. It is set before the first
     // branch to the slow preheader, which takes the counter from it.
-    let narrowed = crate::expr::int64_local::narrow(ctx, candidate.counter_id)
-        .map(|wide| (wide, ctx.i32_counter_slots[&candidate.counter_id].clone()));
+    let narrowed = crate::expr::int64_local::narrow(ctx, candidate.counter_id);
 
     // A cold callback arm may collect and then throw. Keep the specialized
     // call out of an active EH scope: a local catch/finally could otherwise
@@ -745,18 +744,14 @@ pub(super) fn lower(
     if !ctx.block().is_terminated() {
         ctx.block().br(&done_label);
     }
-    // `widen` can end in a block of its own (a check build), so what follows it
-    // stays in the current block.
-    if let Some((wide, slot)) = &narrowed {
+    if narrowed.is_some() {
         ctx.current_block = done_idx;
-        crate::expr::int64_local::widen(ctx, candidate.counter_id, wide, slot);
+        crate::expr::int64_local::widen(ctx, candidate.counter_id, narrowed.as_ref());
         ctx.block().br(&merge_label);
     }
 
     ctx.current_block = slow_pre_idx;
-    if let Some((wide, slot)) = &narrowed {
-        crate::expr::int64_local::widen(ctx, candidate.counter_id, wide, slot);
-    }
+    crate::expr::int64_local::widen(ctx, candidate.counter_id, narrowed.as_ref());
     super::loops::lower_for_after_init(
         ctx,
         init,
