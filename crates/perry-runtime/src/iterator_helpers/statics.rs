@@ -7,8 +7,8 @@
 //! through its `return`.
 
 use super::{
-    F_ITERATED, F_NEXT, F_OP, OP_CONCAT, OP_WRAP, alloc_helper, call, field, get,
-    is_iterator_helper_addr, is_nullish, is_object, new_helper, type_error, undefined,
+    F_ITERATED, F_NEXT, F_OP, OP_CONCAT, OP_WRAP, alloc_helper, call, field, get, holds_record,
+    is_iterator_helper_addr, is_nullish, new_helper, type_error, undefined,
 };
 use crate::closure::{ClosureHeader, JsThis};
 use crate::gc::RuntimeHandleScope;
@@ -102,7 +102,7 @@ static KEEP_ITERATOR_FROM: extern "C" fn(f64) -> f64 = js_iterator_from;
 /// Is `value` an `Iterator.from` wrapper (has `[[Iterated]]`)?
 pub(super) unsafe fn is_wrapper(value: f64) -> bool {
     let p = js_nanbox_get_pointer(value) as usize;
-    is_object(value) && is_iterator_helper_addr(p) && field(value, F_OP) as i32 == OP_WRAP
+    holds_record(value) && is_iterator_helper_addr(p) && field(value, F_OP) as i32 == OP_WRAP
 }
 
 unsafe fn wrapper_receiver(this: JsThis, method: &str) -> f64 {

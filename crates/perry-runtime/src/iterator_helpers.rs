@@ -114,8 +114,9 @@ fn undefined() -> f64 {
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// ECMAScript "is an Object" (functions included).
-pub(crate) fn is_object(value: f64) -> bool {
+/// Is a slot of a helper set to a record or helper of this module? The test of
+/// ECMAScript for an Object is [`statics::is_js_object`].
+fn holds_record(value: f64) -> bool {
     JSValue::from_bits(value.to_bits()).is_pointer()
 }
 
@@ -413,7 +414,7 @@ unsafe fn run_op(
         }
         OP_FLATMAP => loop {
             let inner = field(h(), F_STATE);
-            if is_object(inner) {
+            if holds_record(inner) {
                 close.set(true);
                 if let Some(value) = helper_step(inner) {
                     return Some(value);
@@ -431,7 +432,7 @@ unsafe fn run_op(
         // A step error is not closed: only the active inner iterator is open.
         OP_CONCAT => loop {
             let inner = field(h(), F_STATE);
-            if is_object(inner) {
+            if holds_record(inner) {
                 if let Some(value) = helper_step(inner) {
                     return Some(value);
                 }
@@ -516,13 +517,13 @@ pub(crate) unsafe fn helper_return(obj: *mut ObjectHeader) -> f64 {
         }
         let inner = field(h(), F_STATE);
         if op == OP_CONCAT {
-            if is_object(inner) {
+            if holds_record(inner) {
                 close_normal(inner);
             }
             return;
         }
         if op == OP_FLATMAP
-            && is_object(inner)
+            && holds_record(inner)
             && let Err(error) = crate::exception::catch_thrown(|| close_normal(inner))
         {
             let scope = crate::gc::RuntimeHandleScope::new();
