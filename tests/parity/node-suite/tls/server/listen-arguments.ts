@@ -9,7 +9,9 @@ const fixtures = join(import.meta.dirname, "../fixtures");
 const cert = fs.readFileSync(join(fixtures, "localhost-cert.pem"));
 const key = fs.readFileSync(join(fixtures, "localhost-key.pem"));
 const make = (): any => tls.createServer({ cert, key });
-const socketPath = join(tmpdir(), `tls-listen-${process.pid}.sock`);
+const socketPath = process.platform === "win32"
+  ? `\\\\.\\pipe\\tls-listen-${process.pid}`
+  : join(tmpdir(), `tls-listen-${process.pid}.sock`);
 const missing = join(tmpdir(), "no-such-directory", "s.sock");
 
 const probe = net.createServer();

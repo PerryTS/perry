@@ -119,7 +119,7 @@ struct StatSnapshot {
     mode: u32,
     uid: f64,
     gid: f64,
-    nlink: f64,
+    links: FileLinks,
     atime_ms: f64,
     mtime_ms: f64,
     ctime_ms: f64,
@@ -307,7 +307,7 @@ fn remove_abort_listener(signal: f64, listener: f64) {
 }
 
 fn stat_snapshot(path: &str) -> Option<StatSnapshot> {
-    let (meta, nlink) = metadata_and_nlink(path, true).ok()?;
+    let (meta, links) = metadata_and_links(path, true).ok()?;
     let ft = meta.file_type();
     #[cfg(unix)]
     let mode = meta.permissions().mode();
@@ -327,7 +327,7 @@ fn stat_snapshot(path: &str) -> Option<StatSnapshot> {
         mode,
         uid,
         gid,
-        nlink,
+        links,
         atime_ms,
         mtime_ms,
         ctime_ms,
@@ -344,7 +344,7 @@ fn zero_stat_snapshot() -> StatSnapshot {
         mode: 0,
         uid: 0.0,
         gid: 0.0,
-        nlink: 0.0,
+        links: FileLinks::default(),
         atime_ms: 0.0,
         mtime_ms: 0.0,
         ctime_ms: 0.0,
@@ -363,7 +363,7 @@ fn build_stat_value(snapshot: &StatSnapshot, bigint: bool) -> f64 {
                 mode: snapshot.mode,
                 uid: snapshot.uid,
                 gid: snapshot.gid,
-                nlink: snapshot.nlink,
+                links: snapshot.links,
                 atime_ms: snapshot.atime_ms,
                 mtime_ms: snapshot.mtime_ms,
                 ctime_ms: snapshot.ctime_ms,

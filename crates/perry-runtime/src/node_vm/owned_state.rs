@@ -3,12 +3,12 @@
 use super::*;
 const SOURCE: u32 = 2;
 
-unsafe fn state_bag(owner: usize, create: bool) -> *mut ArrayHeader {
-    crate::object::owned_state_bag::bag(owner, create, SOURCE)
+unsafe fn state_bag(owner: usize) -> *mut ArrayHeader {
+    crate::object::owned_state_bag::bag(owner, false, SOURCE)
 }
 fn load(owner: usize, slot: u32) -> f64 {
     unsafe {
-        let bag = state_bag(owner, false);
+        let bag = state_bag(owner);
         if bag.is_null() {
             undefined_value()
         } else {
@@ -18,7 +18,7 @@ fn load(owner: usize, slot: u32) -> f64 {
 }
 fn store(owner: usize, slot: u32, value: f64) {
     unsafe {
-        let bag = state_bag(owner, true);
+        let bag = crate::object::owned_state_bag::bag(owner, true, slot.max(SOURCE));
         assert!(
             !bag.is_null(),
             "VM state requires an owning property holder"
@@ -80,6 +80,15 @@ pub(crate) fn seed_script_for_test(owner: usize) {
             column_offset: 3,
         },
     );
+}
+const MODULE: u32 = 3;
+/// The state of the `vm.Module` `owner`: an array of `modules::slots`.
+pub(super) fn module(owner: usize) -> *mut ArrayHeader {
+    unsafe { record(owner, MODULE) as *mut ArrayHeader }
+}
+pub(super) fn set_module(owner: usize, record: f64) {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    store(owner, MODULE, record);
 }
 const CONTEXT: u32 = 0;
 pub(super) fn context_state(owner: usize) -> Option<ContextState> {

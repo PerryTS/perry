@@ -174,6 +174,15 @@ fn kind_code(kind: ErrorKind) -> &'static str {
     }
 }
 
+/// Winsock ends a read with `WSAECONNABORTED` when a send met the reset first;
+/// libuv names it as the other systems do.
+fn as_libuv_names(code: &'static str, syscall: &str) -> &'static str {
+    if cfg!(windows) && code == "ECONNABORTED" && syscall == "read" {
+        return "ECONNRESET";
+    }
+    code
+}
+
 /// Map one turnloop error onto Node's `code`/`errno`/`syscall` triple.
 ///
 /// `syscall` is the operation that failed; it is never inferred, because the
@@ -189,6 +198,7 @@ pub fn map_error(err: Error, syscall: &'static str) -> NodeError {
                 .find_map(|(value, name)| (*value == os).then_some(*name))
         })
         .unwrap_or_else(|| kind_code(err.kind));
+    let code = as_libuv_names(code, syscall);
     NodeError {
         code,
         errno: libuv_errno(code, err.os),
@@ -220,6 +230,7 @@ pub fn from_os(os: i32, syscall: &'static str) -> NodeError {
         .iter()
         .find_map(|(value, name)| (*value == os).then_some(*name))
         .unwrap_or("UNKNOWN");
+    let code = as_libuv_names(code, syscall);
     NodeError {
         code,
         errno: libuv_errno(code, (os != 0).then_some(os)),
@@ -423,6 +434,14 @@ mod tests {
             );
         }
         assert_eq!(os_code_for_name("NOT_A_CODE"), None);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn an_aborted_read_is_a_reset_as_in_libuv() {
+        let read = from_os(10053, "read");
+        assert_eq!((read.code, read.errno), ("ECONNRESET", -4077));
+        assert_eq!(from_os(10053, "write").code, "ECONNABORTED");
     }
 
     /// #10385: `err.errno` must be libuv's number, not the negated OS one.

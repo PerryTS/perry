@@ -1,0 +1,1 @@
+The listener methods of an http2 server work as in Node: `rawListeners()` gives the wrapper of a `once` listener, `newListener` and `removeListener` are emitted, `getMaxListeners()`/`setMaxListeners()` exist, a listener that is not a function throws, and `server.timeout` can be assigned. A session whose socket ends now emits `close` after the socket does.

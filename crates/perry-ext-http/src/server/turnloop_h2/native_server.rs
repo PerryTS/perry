@@ -365,21 +365,34 @@ unsafe fn open_session(server_handle: i64, socket: &RootedSocket) -> Option<(i64
             });
             start_idle_timeout(server_handle, session, socket);
         }
-        let on_close = scope.root_addr(perry_ffi::alloc_closure(
-            perry_ffi::js_function_info!(socket_closed, 0; with_flags(perry_ffi::FN_BUILTIN)),
-            1,
-        ) as i64);
-        perry_ffi::set_closure_capture_f64(
-            on_close.get() as *mut RawClosureHeader,
-            0,
-            session as f64,
-        );
-        net::once(
-            socket.value(),
-            "close",
-            f64::from_bits(JsValue::from_object_ptr(on_close.get() as *mut u8).bits()),
-        );
+        listen_for_close(session, socket, false);
         Some((session, secure))
+    }
+}
+
+/// `last` is for the listener that comes after those of the program.
+fn listen_for_close(session: i64, socket: &RootedSocket, last: bool) {
+    let on_close = perry_ffi::alloc_closure(
+        perry_ffi::js_function_info!(socket_closed, 0; with_flags(perry_ffi::FN_BUILTIN)),
+        2,
+    );
+    // SAFETY: the closure was made just now with room for two captures.
+    unsafe {
+        perry_ffi::set_closure_capture_f64(on_close, 0, session as f64);
+        perry_ffi::set_closure_capture_f64(on_close, 1, f64::from(u8::from(last)));
+    }
+    let on_close = f64::from_bits(JsValue::from_object_ptr(on_close as *mut u8).bits());
+    net::once(socket.value(), "close", on_close);
+}
+
+/// The session ends its socket, so the listeners that the program has for the
+/// `'close'` of the socket run before the session closes.
+pub(super) fn close_after_socket(session: i64, socket: &RootedSocket) {
+    use crate::server::http2_server::Http2SessionHandle;
+    let is_first = perry_ffi::get_handle_mut::<Http2SessionHandle>(session)
+        .is_some_and(|session| !std::mem::replace(&mut session.closes_last, true));
+    if is_first {
+        listen_for_close(session, socket, true);
     }
 }
 
@@ -388,6 +401,13 @@ unsafe extern "C" fn socket_closed(closure: *const RawClosureHeader, this: JsThi
     use crate::server::http2_server::{Http2SessionHandle, emit_session_close};
     unsafe {
         let session = perry_ffi::closure_capture_f64(closure, 0) as i64;
+        let is_last = perry_ffi::closure_capture_f64(closure, 1) != 0.0;
+        if !is_last
+            && perry_ffi::get_handle::<Http2SessionHandle>(session)
+                .is_some_and(|session| session.closes_last)
+        {
+            return undefined();
+        }
         let refused = perry_ffi::get_handle::<Http2SessionHandle>(session)
             .is_some_and(|session| session.encrypted)
             && net::handshake_failed(net::state(this.as_f64()));
@@ -541,7 +561,7 @@ extern "C" fn sink(event: *const tl::NetCompletion) {
                 net::dispatch_common(event);
             }
             match session.map(Target::Session) {
-                Some(target) if socket.is_current() => target.fail(),
+                Some(target) if socket.is_current() => target.fail(false),
                 None if socket.is_current() => net::destroy(socket.value()),
                 _ => {}
             }
@@ -645,11 +665,12 @@ mod tests {
             );
             let on_close = scope.root_addr(perry_ffi::alloc_closure(
                 perry_ffi::js_function_info!(socket_closed, 0; with_flags(perry_ffi::FN_BUILTIN)),
-                1,
+                2,
             ) as i64);
             let on_close = on_close.get() as *mut RawClosureHeader;
             unsafe {
                 perry_ffi::set_closure_capture_f64(on_close, 0, session as f64);
+                perry_ffi::set_closure_capture_f64(on_close, 1, 0.0);
                 socket_closed(on_close, JsThis::from_f64(socket.get()));
             }
             assert_eq!(perry_ffi::handle_exists(session), kept);
