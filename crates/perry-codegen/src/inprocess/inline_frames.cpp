@@ -22,9 +22,16 @@
 //   input sections in the order of the sections they name, and a function's
 //   records ascend, so the output section is sorted by return address:
 //   a binary search between `__start_perry_inl` and `__stop_perry_inl`.
+//   The function's section names its records too (a relocation that writes
+//   nothing). GNU ld visits link-ordered sections in one pass after it has
+//   marked what the roots reach: a function only the records name would
+//   become live in that pass, behind its own function record
+//   (`fn_record.rs`), which was dropped, and the frame had no name.
 // - Mach-O: `__TEXT,__perry_inl`, live-support, one linker-private atom per
 //   function. No order is promised: a linear scan between
-//   `section$start$__TEXT$__perry_inl` and `section$end$...`.
+//   `section$start$__TEXT$__perry_inl` and `section$end$...`. The word
+//   behind the function that names its atom is there for the same reason as
+//   the relocation on ELF: Apple's ld visits live-support atoms in one pass.
 // - COFF: `.pinl$m`, associated with the function's COMDAT if it has one. No
 //   order is promised: a linear scan between the runtime's `.pinl$a` and
 //   `.pinl$z`. On Win64 the printer may put a one-byte `nop` behind a call,
@@ -172,6 +179,13 @@ public:
                                         SectionKind::getReadOnly());
       // The function's records are one atom: dead with the function.
       Atom = Context.createLinkerPrivateSymbol("perry_inl$" + MF->getName());
+      Out.switchSection(MF->getSection());
+      Out.emitValueToAlignment(Align(4));
+      MCSymbol *Here = Context.createTempSymbol("perry_inl_of");
+      Out.emitLabel(Here);
+      Out.emitValue(MCBinaryExpr::createSub(MCSymbolRefExpr::create(Atom, Context),
+                                            MCSymbolRefExpr::create(Here, Context), Context),
+                    4);
     } else {
       MCSectionCOFF *Records = Context.getCOFFSection(
           ".pinl$m", COFF::IMAGE_SCN_CNT_INITIALIZED_DATA | COFF::IMAGE_SCN_MEM_READ);
@@ -180,9 +194,17 @@ public:
                                                   MF->getFunctionNumber());
     }
     const Module *M = MF->getFunction().getParent();
+    MCSymbol *Named = nullptr;
+    if (TT.isOSBinFormatELF()) {
+      Named = Context.createTempSymbol("perry_inl_of");
+      Out.emitRelocDirective(*MCSymbolRefExpr::create(Printer.CurrentFnSym, Context),
+                             "BFD_RELOC_NONE", MCSymbolRefExpr::create(Named, Context));
+    }
     Out.pushSection();
     Out.switchSection(Section);
     Out.emitValueToAlignment(Align(4));
+    if (Named)
+      Out.emitLabel(Named);
     if (Atom)
       Out.emitLabel(Atom);
     auto word = [&](const MCSymbol *To) {
