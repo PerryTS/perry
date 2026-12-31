@@ -1825,10 +1825,14 @@ impl perry_ffi::handle_lifecycle::ParkedPayloadOwner for ServerRequestPayloads {
     fn edges(&self, id: perry_ffi::Handle, out: &mut Vec<u64>) {
         out.extend(perry_ffi::native_handle_props(id));
         let _ = perry_ffi::with_handle::<IncomingMessage, _, _>(id, |im| {
-            out.extend([im.signal_controller, im.signal, im.error].map(f64::to_bits));
-            if im.owner_agent == perry_ffi::agent_post::current_agent() {
-                out.push(im.socket_value.to_bits());
+            // The record of a thread that ended is another thread's to decide, and its cells
+            // went with their heap.
+            if im.owner_agent != perry_ffi::agent_post::current_agent() {
+                return;
             }
+            out.extend(
+                [im.signal_controller, im.signal, im.error, im.socket_value].map(f64::to_bits),
+            );
             for &cb in im.listeners.values().flatten() {
                 if cb > 0 {
                     out.push(JsValue::from_object_ptr(cb as usize as *mut u8).bits());
