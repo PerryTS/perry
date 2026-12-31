@@ -74,15 +74,7 @@ fn open_to_read(file: &std::path::Path, may_wait: bool) -> std::io::Result<fs::F
     #[cfg(not(unix))]
     let _ = may_wait;
     let mut options = fs::OpenOptions::new();
-    options.read(true);
-    // A directory opens too, as in Node.
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-        options.custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
-    }
-    options.open(file)
+    fs::open_with(options.read(true), file)
 }
 
 /// The descriptor of a `FileHandle`, or NaN for another value.
