@@ -2038,6 +2038,8 @@ mod addon_handed_values;
 
 #[path = "fixtures/node_api_host/computed_require.rs"]
 mod computed_require;
+#[path = "fixtures/node_api_host/exported_loader.rs"]
+mod exported_loader;
 
 #[path = "fixtures/node_api_host/payload.rs"]
 mod payload;

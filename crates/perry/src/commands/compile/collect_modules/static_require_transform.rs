@@ -368,6 +368,37 @@ pub(in crate::commands::compile) fn resolve_static_require(
     None
 }
 
+/// Each request that the `exports` map of the package at `package_dir` names in
+/// full, and the file a `require` of it loads. A pattern (`./*`) names none.
+pub(in crate::commands::compile) fn exported_requests(
+    package_dir: &Path,
+) -> Vec<(String, std::path::PathBuf)> {
+    let Some(PackageManifest {
+        name: Some(name),
+        exports: Some(exports),
+        ..
+    }) = reads::read_to_string(package_dir.join("package.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+    else {
+        return Vec::new();
+    };
+    let keys: Vec<&str> = match &exports {
+        OrderedJson::Object(map) if map.iter().any(|(key, _)| key.starts_with('.')) => {
+            map.iter().map(|(key, _)| key.as_str()).collect()
+        }
+        _ => vec!["."],
+    };
+    keys.into_iter()
+        .filter(|key| key.starts_with('.') && !key.contains('*'))
+        .filter_map(|key| {
+            let target = resolve_require_exports(&exports, key)?;
+            let file = require_file(&package_dir.join(target))?;
+            Some((format!("{name}{}", &key[1..]), file))
+        })
+        .collect()
+}
+
 fn package_subpath_is_blocked(module_dir: &Path, specifier: &str) -> bool {
     if is_relative_or_absolute_specifier(specifier) {
         return false;
@@ -445,6 +476,7 @@ fn require_index(dir: &Path) -> Option<std::path::PathBuf> {
 
 #[derive(Deserialize)]
 struct PackageManifest {
+    name: Option<String>,
     main: Option<serde_json::Value>,
     exports: Option<OrderedJson>,
 }

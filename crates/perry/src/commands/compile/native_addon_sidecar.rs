@@ -1,11 +1,12 @@
 use anyhow::{Context, Result, anyhow};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use super::collect_modules::exported_requests;
 use super::{CompilationContext, NativeAddonModule, host_target_triple, rust_target_triple};
 
 pub(super) const NODE_API_POLICY_VERSION: u32 = 1;
@@ -28,6 +29,7 @@ struct SidecarManifest {
 struct ManifestAddon {
     logical_id: String,
     require_aliases: Vec<String>,
+    module_requests: BTreeMap<String, String>,
     package: String,
     version: String,
     entry: String,
@@ -41,9 +43,9 @@ struct ManifestFile {
     size: u64,
 }
 
-// Platform packages commonly expose their .node binary as package.json main.
-// Record that exact entry at compile time; never consult build-machine package
-// metadata at runtime. Packages with exports keep their exports policy.
+// Platform packages commonly expose their .node binary as package.json main or
+// through exports. Record that exact entry at compile time; never consult
+// build-machine package metadata at runtime.
 fn package_entry_aliases(addon: &NativeAddonModule) -> Vec<String> {
     if !addon.ship_package_payload {
         return Vec::new();
@@ -55,7 +57,11 @@ fn package_entry_aliases(addon: &NativeAddonModule) -> Vec<String> {
         return Vec::new();
     };
     if manifest.get("exports").is_some() {
-        return Vec::new();
+        return exported_requests(&addon.package_dir)
+            .into_iter()
+            .filter(|(_, file)| *file == addon.source_path)
+            .map(|(request, _)| request)
+            .collect();
     }
     let Some(name) = manifest.get("name").and_then(|v| v.as_str()) else {
         return Vec::new();
@@ -71,6 +77,30 @@ fn package_entry_aliases(addon: &NativeAddonModule) -> Vec<String> {
     } else {
         Vec::new()
     }
+}
+
+/// The requests that the addon's package answers with a compiled module, and
+/// that module's path from `node_modules` on. The program knows its modules by
+/// their build paths; what a request names is in the package's `exports` only.
+fn package_module_requests(
+    ctx: &CompilationContext,
+    addon: &NativeAddonModule,
+) -> BTreeMap<String, String> {
+    if !addon.ship_package_payload {
+        return BTreeMap::new();
+    }
+    exported_requests(&addon.package_dir)
+        .into_iter()
+        .filter(|(_, file)| ctx.native_modules.contains_key(file))
+        .filter_map(|(request, file)| {
+            let name = file.ancestors().find_map(|dir| {
+                (dir.file_name()? == "node_modules")
+                    .then(|| file.strip_prefix(dir).ok().map(portable_path))
+                    .flatten()
+            })?;
+            Some((request, name))
+        })
+        .collect()
 }
 
 fn resolve_main_file(path: &Path) -> Option<PathBuf> {
@@ -455,6 +485,7 @@ pub(super) fn stage_native_addon_sidecar(
         manifest_addons.push(ManifestAddon {
             logical_id: addon.logical_id.clone(),
             require_aliases: package_entry_aliases(addon),
+            module_requests: package_module_requests(ctx, addon),
             package: addon.package.clone(),
             version: addon.version.clone(),
             entry: portable_path(&entry),

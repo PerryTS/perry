@@ -78,10 +78,12 @@ use import_helpers::{
 use import_meta_require::rewrite_import_meta_require_addons;
 pub(super) use native_addon::{collect_declared_addons, package_has_unsupported_node_addon};
 use native_addon::{
-    collect_or_refuse_node_addon, note_native_addon_wrapper, refuse_compile_package_native_addon,
+    collect_or_refuse_node_addon, exported_addon_loaders, note_native_addon_wrapper,
+    refuse_compile_package_native_addon,
 };
 use parse_error::annotate_parse_error;
 pub(super) use source_prep::{PreparedSources, WalkSources};
+pub(super) use static_require_transform::exported_requests;
 pub(crate) use walk::WalkMode;
 #[cfg(test)]
 pub(super) use walk::collect_modules;
@@ -240,6 +242,13 @@ fn collect_module_one(
             finish: None,
             children: pending,
         });
+    }
+
+    for loader in exported_addon_loaders(ctx, &canonical) {
+        if aot_promotion_is_authorized(&loader, ctx) {
+            ctx.out.aot_discovered_modules.insert(loader.clone());
+            pending.push(loader);
+        }
     }
 
     // Check if this file should be handled by JS runtime instead of native compilation

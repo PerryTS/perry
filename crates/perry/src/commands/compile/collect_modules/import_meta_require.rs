@@ -427,6 +427,14 @@ pub(super) fn name_created_requires(
         let (Some(specifier), Some((start, end))) = (call.specifier, call.argument) else {
             continue;
         };
+        // Only a literal has no evaluation to keep: a `const` read too early
+        // throws.
+        if !source
+            .get(start..end)
+            .is_some_and(|argument| argument.starts_with(['"', '\'']))
+        {
+            continue;
+        }
         // A builtin wins over an installed package of its name (`events`); the
         // package is `events/`.
         if is_relative_or_absolute_specifier(&specifier)

@@ -56,6 +56,10 @@ struct ManifestAddon {
     logical_id: String,
     #[serde(default)]
     require_aliases: Vec<String>,
+    /// Requests that the package answers with a compiled module, and the
+    /// module's path from `node_modules` on.
+    #[serde(default)]
+    module_requests: std::collections::BTreeMap<String, String>,
     package: String,
     version: String,
     entry: String,
@@ -320,6 +324,16 @@ pub fn resolve_addon_request(request: &str) -> Result<PathBuf, String> {
     let manifest = program_manifest()?;
     let addon = manifest_entry_for(&manifest.data, request)?;
     payload_path(&manifest, addon)
+}
+
+/// The compiled module that stands for `request` in an addon's package.
+pub fn module_of_request(request: &str) -> Option<String> {
+    let manifest = program_manifest().ok()?;
+    manifest
+        .data
+        .addons
+        .iter()
+        .find_map(|addon| addon.module_requests.get(request).cloned())
 }
 
 /// The module filename of an addon: its verified sidecar file, or (linked
@@ -926,6 +940,7 @@ mod request_tests {
                 .map(|(i, id)| ManifestAddon {
                     logical_id: (*id).into(),
                     require_aliases: vec![],
+                    module_requests: Default::default(),
                     package: String::new(),
                     version: String::new(),
                     entry: format!("{i}/addon.node"),
@@ -991,6 +1006,7 @@ mod request_tests {
         let mut addon = ManifestAddon {
             logical_id: "demo/addon.node".into(),
             require_aliases: vec![],
+            module_requests: Default::default(),
             package: "demo".into(),
             version: "1".into(),
             entry: "addon.node".into(),

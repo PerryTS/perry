@@ -10,6 +10,7 @@ use std::path::PathBuf;
 // Parent (`collect_modules`) private imports are visible to this child module.
 use super::ModuleWalk;
 use super::has_perry_native_library;
+use super::static_require_transform::exported_requests;
 use crate::commands::compile::NativeAddonModule;
 
 fn nearest_package_root(path: &std::path::Path) -> Option<PathBuf> {
@@ -137,6 +138,38 @@ pub(super) fn note_native_addon_wrapper(ctx: &mut ModuleWalk<'_>, module: &std::
     {
         ctx.out.native_addon_wrapper_roots.insert(root);
     }
+}
+
+/// The JavaScript files that stand for an addon (`"./addon.node": "./index.cjs"`
+/// in `exports`) in an approved package or in one that it depends on. `module`,
+/// a file of the approved package, may compute such a request for its platform,
+/// so no import edge leads to them.
+pub(super) fn exported_addon_loaders(
+    ctx: &ModuleWalk<'_>,
+    module: &std::path::Path,
+) -> Vec<PathBuf> {
+    if ctx.config.native_addon_packages.is_empty() {
+        return Vec::new();
+    }
+    let Some(root) = nearest_package_root(module).filter(|root| {
+        package_name_from_package_json(root)
+            .is_some_and(|name| ctx.config.native_addon_packages.contains(&name))
+    }) else {
+        return Vec::new();
+    };
+    declared_dependencies(&root)
+        .iter()
+        .filter_map(|name| resolve_package_from(&root, name))
+        .chain([root.clone()])
+        .flat_map(|package| exported_requests(&package))
+        .filter(|(request, file)| {
+            request.ends_with(".node")
+                && file
+                    .extension()
+                    .is_some_and(|extension| extension != "node")
+        })
+        .map(|(_, file)| file)
+        .collect()
 }
 
 /// The canonical root of package `name` as Node resolves it from package
