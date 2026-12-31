@@ -20,6 +20,10 @@ impl Visit for SuperProperties {
         self.found |= self.counts;
         prop.visit_children_with(self);
     }
+    fn visit_call_expr(&mut self, call: &ast::CallExpr) {
+        self.found |= crate::eval_classifier::is_eval_of_super(call);
+        call.visit_children_with(self);
+    }
     fn visit_arrow_expr(&mut self, arrow: &ast::ArrowExpr) {
         self.inside(|v| arrow.visit_children_with(v));
     }

@@ -1,26 +1,17 @@
 //! Expression evaluator for #6559.
 //!
-//! Supported expression subset: identifiers (scope chain → real globals),
-//! `this`, literals (string/number/bool/null/regex), template literals,
-//! array/object literals (incl. spread), function/arrow expressions
-//! (closures over interpreter scopes), unary/update/binary/logical/ternary/
-//! sequence operators, `typeof`/`instanceof`/`in`/`delete`, assignments
-//! (plain, compound, logical, destructuring), member + computed access,
-//! optional chaining, calls (host functions, host methods, interpreted
-//! closures — with `this` bound like the runtime binds it), `new` on
-//! host constructors / builtin error types / RegExp, and #10661 class
-//! expressions restricted to: a constructor plus regular (non-getter/setter,
-//! non-generator/async) instance/static methods with identifier, string, or
-//! numeric keys — see `interp::eval_class_expr` for exactly what is and
-//! isn't covered.
-//!
-//! Everything else throws the #6559 diagnostic naming the construct.
+//! Classes and `super` are in `class`, assignment targets in `target`,
+//! iterables in `iterate`. What none of them runs throws the #6559 diagnostic
+//! naming the construct.
 
-use perry_parser::swc_ecma_ast as ast;
+use perry_parser::{Spanned, swc_ecma_ast as ast};
 
 use super::bridge::{self, throw_unsupported};
-use super::interp::{Ctx, bind_pattern, make_function_value};
-use super::{InterpBody, env, root_get, root_push, roots_truncate};
+use super::interp::{
+    Ctx, arrow_expr, bind_array, bind_object, function_expr, method_closure, text_range,
+};
+use super::target::{self, Target};
+use super::{class, env, iterate, root_get, root_push, roots_len, roots_truncate};
 
 pub(crate) fn eval_expr(ctx: &Ctx, expr: &ast::Expr, env_idx: usize) -> f64 {
     // #7803: the interpreter's cooperative GC safepoint. Inert unless
@@ -30,51 +21,13 @@ pub(crate) fn eval_expr(ctx: &Ctx, expr: &ast::Expr, env_idx: usize) -> f64 {
     match expr {
         Paren(p) => eval_expr(ctx, &p.expr, env_idx),
         Ident(i) => eval_ident(ctx, &i.sym, env_idx),
-        This(_) => root_get(ctx.this_idx),
+        This(_) => class::this_value(ctx, env_idx),
         Lit(l) => eval_lit(l),
         Tpl(t) => eval_template(ctx, t, env_idx),
         Array(a) => eval_array_lit(ctx, a, env_idx),
         Object(o) => eval_object_lit(ctx, o, env_idx),
-        Fn(f) => {
-            if f.function.is_generator || f.function.is_async {
-                throw_unsupported("generator/async function expression");
-            }
-            make_function_value(
-                ctx,
-                perry_parser::function_parameter_patterns(&f.function)
-                    .map(std::borrow::Cow::into_owned)
-                    .collect(),
-                InterpBody::Block(
-                    f.function
-                        .body
-                        .as_ref()
-                        .map(|b| b.stmts.clone())
-                        .unwrap_or_default(),
-                ),
-                false,
-                f.ident.as_ref().map(|i| i.sym.to_string()),
-                f.function.as_ref() as *const ast::Function as usize,
-                env_idx,
-            )
-        }
-        Arrow(a) => {
-            if a.is_generator || a.is_async {
-                throw_unsupported("generator/async arrow function");
-            }
-            let body = match a.body.as_ref() {
-                ast::ArrowFunctionBody::FunctionBody(b) => InterpBody::Block(b.stmts.clone()),
-                ast::ArrowFunctionBody::Expr(e) => InterpBody::Expr(e.clone()),
-            };
-            make_function_value(
-                ctx,
-                a.params.clone(),
-                body,
-                true,
-                None,
-                a as *const ast::ArrowExpr as usize,
-                env_idx,
-            )
-        }
+        Fn(f) => function_expr(ctx, f, env_idx),
+        Arrow(a) => arrow_expr(ctx, a, env_idx),
         Unary(u) => eval_unary(ctx, u, env_idx),
         Update(u) => eval_update(ctx, u, env_idx),
         Bin(b) => eval_binary(ctx, b, env_idx),
@@ -97,22 +50,46 @@ pub(crate) fn eval_expr(ctx: &Ctx, expr: &ast::Expr, env_idx: usize) -> f64 {
             }
             last
         }
-        OptChain(o) => eval_opt_chain(ctx, o, env_idx),
+        OptChain(o) => {
+            eval_chain(ctx, o, env_idx).map_or_else(bridge::undefined, |(value, _)| value)
+        }
         Await(_) => throw_unsupported("await (async interpreted code)"),
         Yield(_) => throw_unsupported("yield (generator interpreted code)"),
-        Class(c) => super::interp::eval_class_expr(ctx, c, env_idx),
+        Class(c) => {
+            let name = c.ident.as_ref().map(|name| &*name.sym);
+            class::eval_class(ctx, &c.class, name, name.unwrap_or_default(), env_idx)
+        }
         TaggedTpl(_) => throw_unsupported("tagged template literal"),
-        SuperProp(_) => throw_unsupported("super property access"),
-        MetaProp(_) => throw_unsupported("new.target / import.meta"),
-        PrivateName(_) => throw_unsupported("private name (#field)"),
+        SuperProp(p) => {
+            let key = class::super_key(ctx, p, env_idx);
+            class::super_get(ctx, key, env_idx)
+        }
+        // Only the text of an `eval` in compiled code finds none.
+        MetaProp(_) => env::hidden(root_get(env_idx), env::NEW_TARGET)
+            .unwrap_or_else(|| throw_unsupported("new.target of a compiled function")),
         Invalid(_) => throw_unsupported("invalid expression"),
         _ => throw_unsupported("expression form outside the interpreter subset"),
     }
 }
 
+/// [`eval_expr`] of a value that takes the name of what it is assigned to.
+pub(super) fn eval_named(ctx: &Ctx, expr: &ast::Expr, name: &str, env_idx: usize) -> f64 {
+    match expr {
+        ast::Expr::Class(c) if c.ident.is_none() => {
+            class::eval_class(ctx, &c.class, None, name, env_idx)
+        }
+        _ => eval_expr(ctx, expr, env_idx),
+    }
+}
+
+/// Assign to an identifier.
+pub(super) fn assign_name(ctx: &Ctx, name: &str, value: f64, env_idx: usize) {
+    env::assign(root_get(env_idx), name, value, ctx.strict, ctx.global_idx);
+}
+
 // ── identifiers ────────────────────────────────────────────────────────────
 
-fn eval_ident(ctx: &Ctx, name: &str, env_idx: usize) -> f64 {
+pub(super) fn eval_ident(ctx: &Ctx, name: &str, env_idx: usize) -> f64 {
     let _ = ctx;
     if let Some(v) = env::lookup(root_get(env_idx), name) {
         return v;
@@ -194,10 +171,7 @@ fn eval_array_lit(ctx: &Ctx, a: &ast::ArrayLit, env_idx: usize) -> f64 {
             None => bridge::array_push_rooted(arr_idx, f64::from_bits(crate::value::TAG_HOLE)),
             Some(e) if e.spread.is_some() => {
                 let src = eval_expr(ctx, &e.expr, env_idx);
-                let src_idx = root_push(src);
-                if !bridge::is_array_value(root_get(src_idx)) {
-                    throw_unsupported("array spread of a non-array iterable");
-                }
+                let src_idx = root_push(iterate::values(src));
                 let len = bridge::array_length(root_get(src_idx));
                 for i in 0..len {
                     let v = bridge::array_get(root_get(src_idx), i);
@@ -227,7 +201,10 @@ fn eval_object_lit(ctx: &Ctx, o: &ast::ObjectLit, env_idx: usize) -> f64 {
         "Object",
     );
     let obj_idx = root_push(object);
+    // Until the literal has an accessor, assigning a property is defining it.
+    let mut has_accessor = false;
     for prop in &o.props {
+        let base = roots_len();
         match prop {
             ast::PropOrSpread::Spread(s) => {
                 // `{ ...src }` — copy own enumerable props (zod's issue-path
@@ -244,92 +221,123 @@ fn eval_object_lit(ctx: &Ctx, o: &ast::ObjectLit, env_idx: usize) -> f64 {
                     let key = bridge::array_get(root_get(keys_idx), i);
                     let key_idx = root_push(key);
                     let value = bridge::get_index(root_get(src_idx), root_get(key_idx));
-                    let value_idx = root_push(value);
-                    bridge::set_index(
-                        root_get(obj_idx),
-                        root_get(key_idx),
-                        root_get(value_idx),
-                        false,
-                    );
+                    put_own(obj_idx, key_idx, value, has_accessor);
                     roots_truncate(key_idx);
                 }
-                roots_truncate(src_idx);
             }
             ast::PropOrSpread::Prop(p) => match p.as_ref() {
                 ast::Prop::Shorthand(ident) => {
                     let value = eval_ident(ctx, &ident.sym, env_idx);
-                    let value_idx = root_push(value);
-                    bridge::set_member(root_get(obj_idx), &ident.sym, root_get(value_idx));
-                    roots_truncate(value_idx);
+                    let define = has_accessor || ident.sym == "__proto__";
+                    put_named(obj_idx, &ident.sym, value, define);
                 }
-                ast::Prop::KeyValue(kv) => {
-                    let value = eval_expr(ctx, &kv.value, env_idx);
-                    set_prop_by_name(ctx, obj_idx, &kv.key, value, env_idx);
-                }
-                ast::Prop::Method(m) => {
-                    if m.function.is_generator || m.function.is_async {
-                        throw_unsupported("generator/async object method");
+                ast::Prop::KeyValue(kv) => match &kv.key {
+                    ast::PropName::Ident(name) if name.sym == "__proto__" => {
+                        let value = eval_expr(ctx, &kv.value, env_idx);
+                        put_named(obj_idx, "__proto__", value, false);
                     }
-                    let value = make_function_value(
-                        ctx,
-                        perry_parser::function_parameter_patterns(&m.function)
-                            .map(std::borrow::Cow::into_owned)
-                            .collect(),
-                        InterpBody::Block(
-                            m.function
-                                .body
-                                .as_ref()
-                                .map(|b| b.stmts.clone())
-                                .unwrap_or_default(),
-                        ),
-                        false,
-                        None,
-                        m.function.as_ref() as *const ast::Function as usize,
-                        env_idx,
-                    );
-                    set_prop_by_name(ctx, obj_idx, &m.key, value, env_idx);
+                    ast::PropName::Str(name) if name.value == *"__proto__" => {
+                        let value = eval_expr(ctx, &kv.value, env_idx);
+                        put_named(obj_idx, "__proto__", value, false);
+                    }
+                    ast::PropName::Ident(name) => {
+                        let value = eval_named(ctx, &kv.value, &name.sym, env_idx);
+                        put_named(obj_idx, &name.sym, value, has_accessor);
+                    }
+                    key => {
+                        let key_idx = root_push(property_key(ctx, key, env_idx));
+                        let value = eval_expr(ctx, &kv.value, env_idx);
+                        put_own(obj_idx, key_idx, value, has_accessor);
+                    }
+                },
+                ast::Prop::Method(m) => {
+                    let range = text_range(&m.key, &m.function.span());
+                    let kind = ast::MethodKind::Method;
+                    define_literal_method(ctx, obj_idx, &m.key, &m.function, range, kind, env_idx);
                 }
-                ast::Prop::Getter(_) | ast::Prop::Setter(_) => {
-                    throw_unsupported("getter/setter in object literal")
+                ast::Prop::Getter(g) => {
+                    has_accessor = true;
+                    let range = text_range(g, g);
+                    let kind = ast::MethodKind::Getter;
+                    define_literal_method(ctx, obj_idx, &g.key, &g.function, range, kind, env_idx);
+                }
+                ast::Prop::Setter(s) => {
+                    has_accessor = true;
+                    let range = text_range(s, s);
+                    let kind = ast::MethodKind::Setter;
+                    define_literal_method(ctx, obj_idx, &s.key, &s.function, range, kind, env_idx);
                 }
                 ast::Prop::Assign(_) => throw_unsupported("invalid object literal property"),
             },
         }
+        roots_truncate(base);
     }
     let obj = root_get(obj_idx);
     roots_truncate(obj_idx);
     obj
 }
 
-fn set_prop_by_name(ctx: &Ctx, obj_idx: usize, key: &ast::PropName, value: f64, env_idx: usize) {
+fn define_literal_method(
+    ctx: &Ctx,
+    obj_idx: usize,
+    key: &ast::PropName,
+    function: &ast::Function,
+    range: std::ops::Range<usize>,
+    kind: ast::MethodKind,
+    env_idx: usize,
+) {
+    let key_idx = root_push(property_key(ctx, key, env_idx));
+    let value = method_closure(ctx, function, range, env_idx, obj_idx);
     let value_idx = root_push(value);
-    match key {
-        ast::PropName::Ident(i) => {
-            bridge::set_member(root_get(obj_idx), &i.sym, root_get(value_idx))
-        }
-        ast::PropName::Str(s) => bridge::set_member(
-            root_get(obj_idx),
-            &String::from_utf8_lossy(s.value.as_bytes()),
-            root_get(value_idx),
-        ),
-        ast::PropName::Num(n) => {
-            let k = bridge::make_number(n.value);
-            bridge::set_index(root_get(obj_idx), k, root_get(value_idx), false);
-        }
-        ast::PropName::Computed(c) => {
-            let k = eval_expr(ctx, &c.expr, env_idx);
-            let k_idx = root_push(k);
-            bridge::set_index(
-                root_get(obj_idx),
-                root_get(k_idx),
-                root_get(value_idx),
-                false,
-            );
-            roots_truncate(k_idx);
-        }
-        ast::PropName::BigInt(_) => throw_unsupported("bigint property key"),
+    class::define_method(obj_idx, key_idx, value_idx, kind, true);
+}
+
+fn put_named(obj_idx: usize, name: &str, value: f64, define: bool) {
+    let value_idx = root_push(value);
+    let key = bridge::make_string(name);
+    let (object, value) = (root_get(obj_idx), root_get(value_idx));
+    if define {
+        bridge::define_data(object, key, value);
+    } else {
+        bridge::set_index(object, key, value, false);
     }
-    roots_truncate(value_idx);
+}
+
+fn put_own(obj_idx: usize, key_idx: usize, value: f64, define: bool) {
+    let (object, key) = (root_get(obj_idx), root_get(key_idx));
+    if define || crate::proto_key_guard::key_is_proto(key) {
+        bridge::define_data(object, key, value);
+    } else {
+        bridge::set_index(object, key, value, false);
+    }
+}
+
+/// The property key a `PropName` spells: a string or a symbol.
+pub(super) fn property_key(ctx: &Ctx, key: &ast::PropName, env_idx: usize) -> f64 {
+    match key {
+        ast::PropName::Ident(name) => bridge::make_string(&name.sym),
+        ast::PropName::Str(text) => {
+            bridge::make_string(&String::from_utf8_lossy(text.value.as_bytes()))
+        }
+        ast::PropName::Num(number) => bridge::to_string_value(bridge::make_number(number.value)),
+        ast::PropName::Computed(computed) => {
+            let key = eval_expr(ctx, &computed.expr, env_idx);
+            // SAFETY: a live value.
+            unsafe { crate::object::js_to_property_key(key) }
+        }
+        ast::PropName::BigInt(number) => bridge::make_string(&number.value.to_string()),
+    }
+}
+
+/// The name a function gets from its property key.
+pub(super) fn key_name(key: f64) -> String {
+    if let Some(text) = bridge::read_string(key) {
+        return text;
+    }
+    // SAFETY: a property key that is no string is a symbol.
+    unsafe {
+        crate::symbol::symbol_function_name(crate::value::js_nanbox_get_pointer(key) as usize)
+    }
 }
 
 // ── unary / update ─────────────────────────────────────────────────────────
@@ -374,10 +382,16 @@ fn eval_unary(ctx: &Ctx, u: &ast::UnaryExpr, env_idx: usize) -> f64 {
         }
         Delete => match u.arg.as_ref() {
             ast::Expr::Member(m) => {
-                let (obj_idx, key_idx) = eval_member_parts(ctx, m, env_idx);
+                let base = roots_len();
+                let Target::Member(obj_idx, key_idx) = target::of_member(ctx, m, env_idx) else {
+                    unreachable!("deleting a private member is a SyntaxError");
+                };
                 let deleted = bridge::delete_index(root_get(obj_idx), root_get(key_idx));
-                roots_truncate(obj_idx);
+                roots_truncate(base);
                 bridge::boolean(deleted)
+            }
+            ast::Expr::SuperProp(_) => {
+                bridge::throw_reference_error("Unsupported reference to 'super'")
             }
             _ => {
                 let _ = eval_expr(ctx, &u.arg, env_idx);
@@ -388,17 +402,21 @@ fn eval_unary(ctx: &Ctx, u: &ast::UnaryExpr, env_idx: usize) -> f64 {
 }
 
 fn eval_update(ctx: &Ctx, u: &ast::UpdateExpr, env_idx: usize) -> f64 {
-    let old = eval_expr(ctx, &u.arg, env_idx);
-    let old_num = bridge::to_number(old);
+    let base = roots_len();
+    let target = target::of_expr(ctx, &u.arg, env_idx);
+    let old_num = bridge::to_number(target.read(ctx, env_idx));
     let delta = if u.op == ast::UpdateOp::PlusPlus {
         1.0
     } else {
         -1.0
     };
     let new_value = bridge::make_number(old_num + delta);
-    assign_to_target_expr(ctx, &u.arg, new_value, env_idx);
+    target.write(ctx, new_value, env_idx);
+    if !matches!(target, Target::Name(_)) {
+        roots_truncate(base);
+    }
     if u.prefix {
-        bridge::make_number(old_num + delta)
+        new_value
     } else {
         bridge::make_number(old_num)
     }
@@ -433,13 +451,23 @@ fn eval_binary(ctx: &Ctx, b: &ast::BinExpr, env_idx: usize) -> f64 {
         }
         _ => {}
     }
+    if let (In, ast::Expr::PrivateName(name)) = (b.op, b.left.as_ref()) {
+        let object = eval_expr(ctx, &b.right, env_idx);
+        return bridge::boolean(class::private_in(&name.name, object, env_idx));
+    }
     let l = eval_expr(ctx, &b.left, env_idx);
     let l_idx = root_push(l);
     let r = eval_expr(ctx, &b.right, env_idx);
     let r_idx = root_push(r);
-    let l = root_get(l_idx);
-    let r = root_get(r_idx);
-    let result = match b.op {
+    let result = binary(b.op, root_get(l_idx), root_get(r_idx));
+    roots_truncate(l_idx);
+    result
+}
+
+/// A binary operator that evaluates both operands.
+fn binary(op: ast::BinaryOp, l: f64, r: f64) -> f64 {
+    use ast::BinaryOp::*;
+    match op {
         Add => unsafe { crate::value::js_dynamic_string_or_number_add(l, r) },
         Sub => unsafe { crate::value::js_dynamic_sub(l, r) },
         Mul => unsafe { crate::value::js_dynamic_mul(l, r) },
@@ -462,221 +490,134 @@ fn eval_binary(ctx: &Ctx, b: &ast::BinExpr, env_idx: usize) -> f64 {
         GtEq => bridge::boolean(matches!(bridge::compare(l, r), 0 | 1)),
         In => bridge::boolean(bridge::in_operator(l, r)),
         InstanceOf => bridge::boolean(bridge::instanceof(l, r)),
-        LogicalAnd | LogicalOr | NullishCoalescing => unreachable!(),
-    };
-    roots_truncate(l_idx);
-    result
+        LogicalAnd | LogicalOr | NullishCoalescing => unreachable!("evaluated by the caller"),
+    }
 }
 
 // ── member access ──────────────────────────────────────────────────────────
 
-/// Evaluate a member expression's object + key; returns rooted indices
-/// (object, key). Caller truncates from the object index.
-fn eval_member_parts(ctx: &Ctx, m: &ast::MemberExpr, env_idx: usize) -> (usize, usize) {
-    let obj = eval_expr(ctx, &m.obj, env_idx);
-    let obj_idx = root_push(obj);
-    let key = match &m.prop {
-        ast::MemberProp::Ident(i) => bridge::make_string(&i.sym),
-        ast::MemberProp::Computed(c) => eval_expr(ctx, &c.expr, env_idx),
-        ast::MemberProp::PrivateName(_) => throw_unsupported("private member access"),
-    };
-    let key_idx = root_push(key);
-    (obj_idx, key_idx)
-}
-
 fn eval_member(ctx: &Ctx, m: &ast::MemberExpr, env_idx: usize) -> f64 {
     let obj = eval_expr(ctx, &m.obj, env_idx);
-    match &m.prop {
+    member_of(ctx, obj, &m.prop, env_idx)
+}
+
+/// `obj.prop`, `obj[prop]` or `obj.#prop`.
+fn member_of(ctx: &Ctx, obj: f64, prop: &ast::MemberProp, env_idx: usize) -> f64 {
+    match prop {
         ast::MemberProp::Ident(i) => bridge::get_member(obj, &i.sym),
         ast::MemberProp::Computed(c) => {
             let obj_idx = root_push(obj);
             let key = eval_expr(ctx, &c.expr, env_idx);
-            let key_idx = root_push(key);
-            let value = bridge::get_index(root_get(obj_idx), root_get(key_idx));
+            let value = bridge::get_index(root_get(obj_idx), key);
             roots_truncate(obj_idx);
-            let _ = key_idx;
             value
         }
-        ast::MemberProp::PrivateName(_) => throw_unsupported("private member access"),
+        ast::MemberProp::PrivateName(name) => class::private_get(obj, &name.name, env_idx),
     }
 }
 
-fn eval_opt_chain(ctx: &Ctx, o: &ast::OptChainExpr, env_idx: usize) -> f64 {
-    match o.base.as_ref() {
+/// One link of an optional chain: its value and the `this` a call of it gets.
+/// `None` once a `?.` of the chain met a nullish value.
+fn eval_chain(ctx: &Ctx, link: &ast::OptChainExpr, env_idx: usize) -> Option<(f64, f64)> {
+    let base = roots_len();
+    let result = match link.base.as_ref() {
         ast::OptChainBase::Member(m) => {
-            let obj = eval_expr(ctx, &m.obj, env_idx);
-            if bridge::is_nullish(obj) {
-                return bridge::undefined();
+            let obj = match m.obj.as_ref() {
+                ast::Expr::OptChain(inner) => eval_chain(ctx, inner, env_idx)?.0,
+                obj => eval_expr(ctx, obj, env_idx),
+            };
+            if link.optional && bridge::is_nullish(obj) {
+                return None;
             }
-            match &m.prop {
-                ast::MemberProp::Ident(i) => bridge::get_member(obj, &i.sym),
-                ast::MemberProp::Computed(c) => {
-                    let obj_idx = root_push(obj);
-                    let key = eval_expr(ctx, &c.expr, env_idx);
-                    let value = bridge::get_index(root_get(obj_idx), key);
-                    roots_truncate(obj_idx);
-                    value
-                }
-                ast::MemberProp::PrivateName(_) => throw_unsupported("private member access"),
-            }
+            let obj_idx = root_push(obj);
+            let value = member_of(ctx, obj, &m.prop, env_idx);
+            (value, root_get(obj_idx))
         }
         ast::OptChainBase::Call(call) => {
-            let (callee, this) = eval_call_callee(ctx, &call.callee, env_idx);
-            if bridge::is_nullish(callee) {
-                return bridge::undefined();
+            let (callee, this) = match call.callee.as_ref() {
+                ast::Expr::OptChain(inner) => eval_chain(ctx, inner, env_idx)?,
+                callee => eval_call_callee(ctx, callee, env_idx),
+            };
+            if link.optional && bridge::is_nullish(callee) {
+                return None;
             }
-            let callee_idx = root_push(callee);
-            let this_idx = root_push(this);
-            let by_name = calls_by_name(ctx, &call.callee, env_idx);
-            let args = eval_args(ctx, &call.args, env_idx);
-            mark_by_name(by_name, root_get(callee_idx), &args);
-            let result = call_with_args(root_get(callee_idx), root_get(this_idx), &args);
-            roots_truncate(callee_idx);
-            result
+            let value = call_value(ctx, &call.callee, callee, this, &call.args, env_idx);
+            (value, bridge::undefined())
         }
-    }
+    };
+    roots_truncate(base);
+    Some(result)
 }
 
 // ── assignment ─────────────────────────────────────────────────────────────
 
 fn eval_assign(ctx: &Ctx, a: &ast::AssignExpr, env_idx: usize) -> f64 {
-    use ast::AssignOp;
-    // Logical assignment short-circuits before evaluating the RHS.
-    if matches!(
-        a.op,
-        AssignOp::AndAssign | AssignOp::OrAssign | AssignOp::NullishAssign
-    ) {
-        let current = eval_assign_target_read(ctx, &a.left, env_idx);
-        let should_assign = match a.op {
-            AssignOp::AndAssign => bridge::truthy(current),
-            AssignOp::OrAssign => !bridge::truthy(current),
-            AssignOp::NullishAssign => bridge::is_nullish(current),
-            _ => unreachable!(),
-        };
-        if !should_assign {
-            return current;
+    let base = roots_len();
+    let simple = match &a.left {
+        ast::AssignTarget::Simple(simple) => simple,
+        ast::AssignTarget::Pat(pat) => {
+            let rhs_idx = root_push(eval_expr(ctx, &a.right, env_idx));
+            match pat {
+                ast::AssignTargetPat::Array(array) => {
+                    bind_array(ctx, array, root_get(rhs_idx), env_idx, false);
+                }
+                ast::AssignTargetPat::Object(object) => {
+                    bind_object(ctx, object, root_get(rhs_idx), env_idx, false);
+                }
+                ast::AssignTargetPat::Invalid(_) => throw_unsupported("invalid assignment pattern"),
+            }
+            let rhs = root_get(rhs_idx);
+            roots_truncate(base);
+            return rhs;
         }
-        let rhs = eval_expr(ctx, &a.right, env_idx);
-        let rhs_idx = root_push(rhs);
-        assign_to_assign_target(ctx, &a.left, root_get(rhs_idx), env_idx);
-        let rhs = root_get(rhs_idx);
-        roots_truncate(rhs_idx);
-        return rhs;
-    }
-    if a.op == AssignOp::Assign {
-        let rhs = eval_expr(ctx, &a.right, env_idx);
-        let rhs_idx = root_push(rhs);
-        assign_to_assign_target(ctx, &a.left, root_get(rhs_idx), env_idx);
-        let rhs = root_get(rhs_idx);
-        roots_truncate(rhs_idx);
-        return rhs;
-    }
-    // Compound: read-modify-write.
-    let current = eval_assign_target_read(ctx, &a.left, env_idx);
-    let cur_idx = root_push(current);
-    let rhs = eval_expr(ctx, &a.right, env_idx);
-    let rhs_idx = root_push(rhs);
-    let l = root_get(cur_idx);
-    let r = root_get(rhs_idx);
-    let combined = match a.op {
-        AssignOp::AddAssign => unsafe { crate::value::js_dynamic_string_or_number_add(l, r) },
-        AssignOp::SubAssign => unsafe { crate::value::js_dynamic_sub(l, r) },
-        AssignOp::MulAssign => unsafe { crate::value::js_dynamic_mul(l, r) },
-        AssignOp::DivAssign => unsafe { crate::value::js_dynamic_div(l, r) },
-        AssignOp::ModAssign => unsafe { crate::value::js_dynamic_mod(l, r) },
-        AssignOp::ExpAssign => unsafe { crate::value::js_dynamic_pow(l, r) },
-        AssignOp::BitAndAssign => unsafe { crate::value::js_dynamic_bitand(l, r) },
-        AssignOp::BitOrAssign => unsafe { crate::value::js_dynamic_bitor(l, r) },
-        AssignOp::BitXorAssign => unsafe { crate::value::js_dynamic_bitxor(l, r) },
-        AssignOp::LShiftAssign => unsafe { crate::value::js_dynamic_shl(l, r) },
-        AssignOp::RShiftAssign => unsafe { crate::value::js_dynamic_shr(l, r) },
-        AssignOp::ZeroFillRShiftAssign => unsafe { crate::value::js_dynamic_ushr(l, r) },
-        _ => unreachable!(),
     };
-    let combined_idx = root_push(combined);
-    assign_to_assign_target(ctx, &a.left, root_get(combined_idx), env_idx);
-    let combined = root_get(combined_idx);
-    roots_truncate(cur_idx);
-    combined
-}
-
-fn eval_assign_target_read(ctx: &Ctx, target: &ast::AssignTarget, env_idx: usize) -> f64 {
-    match target {
-        ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(b)) => {
-            eval_ident(ctx, &b.id.sym, env_idx)
+    let target = target::of_simple(ctx, simple, env_idx);
+    let name = match target {
+        Target::Name(name) => name,
+        _ => "",
+    };
+    let value = match a.op.to_update() {
+        None => eval_named(ctx, &a.right, name, env_idx),
+        Some(op) => {
+            let current = target.read(ctx, env_idx);
+            // A logical assignment evaluates its right side only to write it.
+            let keeps = match op {
+                ast::BinaryOp::LogicalAnd => Some(!bridge::truthy(current)),
+                ast::BinaryOp::LogicalOr => Some(bridge::truthy(current)),
+                ast::BinaryOp::NullishCoalescing => Some(!bridge::is_nullish(current)),
+                _ => None,
+            };
+            match keeps {
+                Some(true) => {
+                    roots_truncate(base);
+                    return current;
+                }
+                Some(false) => eval_named(ctx, &a.right, name, env_idx),
+                None => {
+                    let current_idx = root_push(current);
+                    let rhs = eval_expr(ctx, &a.right, env_idx);
+                    binary(op, root_get(current_idx), rhs)
+                }
+            }
         }
-        ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(m)) => {
-            eval_member(ctx, m, env_idx)
-        }
-        ast::AssignTarget::Simple(ast::SimpleAssignTarget::Paren(p)) => {
-            eval_expr(ctx, &p.expr, env_idx)
-        }
-        _ => throw_unsupported("compound assignment to this target"),
-    }
-}
-
-fn assign_to_assign_target(ctx: &Ctx, target: &ast::AssignTarget, value: f64, env_idx: usize) {
-    match target {
-        ast::AssignTarget::Simple(simple) => match simple {
-            ast::SimpleAssignTarget::Ident(b) => {
-                env::assign(root_get(env_idx), &b.id.sym, value, ctx.strict);
-            }
-            ast::SimpleAssignTarget::Member(m) => assign_to_member(ctx, m, value, env_idx),
-            ast::SimpleAssignTarget::Paren(p) => {
-                assign_to_target_expr(ctx, &p.expr, value, env_idx)
-            }
-            _ => throw_unsupported("assignment to this target form"),
-        },
-        ast::AssignTarget::Pat(pat) => match pat {
-            ast::AssignTargetPat::Array(a) => {
-                bind_pattern(ctx, &ast::Pat::Array(a.clone()), value, env_idx, false)
-            }
-            ast::AssignTargetPat::Object(o) => {
-                bind_pattern(ctx, &ast::Pat::Object(o.clone()), value, env_idx, false)
-            }
-            ast::AssignTargetPat::Invalid(_) => throw_unsupported("invalid assignment pattern"),
-        },
-    }
-}
-
-fn assign_to_member(ctx: &Ctx, m: &ast::MemberExpr, value: f64, env_idx: usize) {
+    };
     let value_idx = root_push(value);
-    let (obj_idx, key_idx) = eval_member_parts(ctx, m, env_idx);
-    bridge::set_index(
-        root_get(obj_idx),
-        root_get(key_idx),
-        root_get(value_idx),
-        ctx.strict,
-    );
-    roots_truncate(value_idx);
-}
-
-/// Assignment to an expression target (update expressions, `Pat::Expr`
-/// destructuring targets, parenthesized targets).
-pub(crate) fn assign_to_target_expr(ctx: &Ctx, e: &ast::Expr, value: f64, env_idx: usize) {
-    match e {
-        ast::Expr::Ident(i) => env::assign(root_get(env_idx), &i.sym, value, ctx.strict),
-        ast::Expr::Member(m) => assign_to_member(ctx, m, value, env_idx),
-        ast::Expr::Paren(p) => assign_to_target_expr(ctx, &p.expr, value, env_idx),
-        _ => throw_unsupported("assignment to this expression form"),
-    }
+    target.write(ctx, value, env_idx);
+    let value = root_get(value_idx);
+    roots_truncate(base);
+    value
 }
 
 // ── calls ──────────────────────────────────────────────────────────────────
 
-fn eval_args(ctx: &Ctx, args: &[ast::ExprOrSpread], env_idx: usize) -> Vec<f64> {
+pub(super) fn eval_args(ctx: &Ctx, args: &[ast::ExprOrSpread], env_idx: usize) -> Vec<f64> {
     // Evaluate every argument into rooted slots, then snapshot right before
     // the call (no allocation between the snapshot reads and the dispatch).
-    let base = super::roots_len();
     let mut idxs = Vec::with_capacity(args.len());
     for a in args {
         if a.spread.is_some() {
-            // Spread-call: flatten array spreads inline.
             let src = eval_expr(ctx, &a.expr, env_idx);
-            let src_idx = root_push(src);
-            if !bridge::is_array_value(root_get(src_idx)) {
-                throw_unsupported("spread call argument that is not an array");
-            }
+            let src_idx = root_push(iterate::values(src));
             let len = bridge::array_length(root_get(src_idx));
             for i in 0..len {
                 let v = bridge::array_get(root_get(src_idx), i);
@@ -687,13 +628,48 @@ fn eval_args(ctx: &Ctx, args: &[ast::ExprOrSpread], env_idx: usize) -> Vec<f64> 
             idxs.push(root_push(v));
         }
     }
-    let snapshot: Vec<f64> = idxs.iter().map(|&i| root_get(i)).collect();
-    let _ = base;
-    snapshot
+    idxs.iter().map(|&i| root_get(i)).collect()
 }
 
-fn call_with_args(callee: f64, this: f64, args: &[f64]) -> f64 {
+/// Call the value that `expr` gave.
+fn call_with_args(expr: &ast::Expr, callee: f64, this: f64, args: &[f64]) -> f64 {
+    if !crate::object::value_is_callable(callee) && !crate::collection_iter::is_entry_object(callee)
+    {
+        bridge::throw_type_error(&format!("{} is not a function", callee_text(expr)));
+    }
     bridge::call_function(callee, this, args)
+}
+
+/// How an error message spells a callee.
+fn callee_text(expr: &ast::Expr) -> String {
+    let member = |object: &ast::Expr, prop: &ast::MemberProp| {
+        let object = callee_text(object);
+        match prop {
+            ast::MemberProp::Ident(name) => format!("{object}.{}", name.sym),
+            ast::MemberProp::PrivateName(name) => format!("{object}.#{}", name.name),
+            ast::MemberProp::Computed(key) => match key.expr.as_ref() {
+                ast::Expr::Lit(ast::Lit::Str(text)) => {
+                    format!(
+                        "{object}.{}",
+                        String::from_utf8_lossy(text.value.as_bytes())
+                    )
+                }
+                ast::Expr::Lit(ast::Lit::Num(number)) => format!("{object}[{}]", number.value),
+                key => format!("{object}[{}]", callee_text(key)),
+            },
+        }
+    };
+    match expr {
+        ast::Expr::Ident(name) => name.sym.to_string(),
+        ast::Expr::This(_) => "this".to_string(),
+        ast::Expr::Paren(paren) => callee_text(&paren.expr),
+        ast::Expr::Member(m) => member(&m.obj, &m.prop),
+        ast::Expr::SuperProp(prop) => match &prop.prop {
+            ast::SuperProp::Ident(name) => format!("(intermediate value).{}", name.sym),
+            ast::SuperProp::Computed(_) => "(intermediate value)[...]".to_string(),
+        },
+        _ => "(intermediate value)".to_string(),
+    }
 }
 
 /// R-INTERP-NS: a method call on a function or a protected holder
@@ -780,7 +756,7 @@ fn attach_realm_static_result(ctx: &Ctx, receiver: f64, method: &str, result: f6
 fn eval_call(ctx: &Ctx, c: &ast::CallExpr, env_idx: usize) -> f64 {
     let callee = match &c.callee {
         ast::Callee::Expr(e) => e,
-        ast::Callee::Super(_) => throw_unsupported("super(…) call"),
+        ast::Callee::Super(_) => return class::super_call(ctx, &c.args, env_idx),
         ast::Callee::Import(_) => throw_unsupported("dynamic import in interpreted code"),
     };
     if let ast::Expr::Ident(ident) = callee.as_ref()
@@ -808,15 +784,7 @@ fn eval_call(ctx: &Ctx, c: &ast::CallExpr, env_idx: usize) -> f64 {
             {
                 crate::text_rule::enter().check_eval(&source);
             }
-            let result = super::eval_direct_in(
-                &source,
-                root_get(ctx.global_idx),
-                root_get(ctx.intrinsics_idx),
-                root_get(env_idx),
-                root_get(ctx.variable_env_idx),
-                ctx.strings_allowed,
-                ctx.wasm_allowed,
-            );
+            let result = super::eval_direct_in(ctx, &source, env_idx);
             roots_truncate(resolved_idx);
             return result;
         }
@@ -879,7 +847,7 @@ fn eval_call(ctx: &Ctx, c: &ast::CallExpr, env_idx: usize) -> f64 {
                     let receiver = root_get(obj_idx);
                     let result = callee_idx.map_or_else(
                         || bridge::call_method(receiver, &name, &args),
-                        |idx| call_with_args(root_get(idx), receiver, &args),
+                        |idx| call_with_args(callee, root_get(idx), receiver, &args),
                     );
                     let result = attach_realm_static_result(ctx, receiver, &name, result);
                     roots_truncate(obj_idx);
@@ -926,39 +894,55 @@ fn eval_call(ctx: &Ctx, c: &ast::CallExpr, env_idx: usize) -> f64 {
                     let receiver = root_get(obj_idx);
                     let result = callee_idx.map_or_else(
                         || bridge::call_method_value(receiver, root_get(key_idx), &args),
-                        |idx| call_with_args(root_get(idx), receiver, &args),
+                        |idx| call_with_args(callee, root_get(idx), receiver, &args),
                     );
                     let result = attach_realm_static_result(ctx, receiver, &method, result);
                     roots_truncate(obj_idx);
                     result
                 }
-                ast::MemberProp::PrivateName(_) => throw_unsupported("private method call"),
+                ast::MemberProp::PrivateName(name) => {
+                    let method = class::private_get(root_get(obj_idx), &name.name, env_idx);
+                    let this = root_get(obj_idx);
+                    let result = call_value(ctx, callee, method, this, &c.args, env_idx);
+                    roots_truncate(obj_idx);
+                    result
+                }
             }
         }
         // Plain call: resolve the callee value, dispatch with this=undefined,
         // or the binding object when a `with` environment resolved it.
         other => {
             let (callee_value, this) = eval_call_callee(ctx, other, env_idx);
-            let callee_idx = root_push(callee_value);
-            let this_idx = root_push(this);
-            let codegen_blocked =
-                !ctx.strings_allowed && is_string_codegen_callee(ctx, root_get(callee_idx));
-            let by_name = calls_by_name(ctx, other, env_idx);
-            let args = eval_args(ctx, &c.args, env_idx);
-            if codegen_blocked {
-                bridge::throw_eval_error(
-                    "Code generation from strings disallowed for this context",
-                );
-            }
-            mark_by_name(by_name, root_get(callee_idx), &args);
-            let result = call_with_args(root_get(callee_idx), root_get(this_idx), &args);
-            roots_truncate(callee_idx);
-            result
+            call_value(ctx, other, callee_value, this, &c.args, env_idx)
         }
     }
 }
 
-/// Resolve a non-member callee. Identifier callees get targeted fallbacks for
+/// Evaluate `args` and call the value `callee` that `expr` gave.
+fn call_value(
+    ctx: &Ctx,
+    expr: &ast::Expr,
+    callee: f64,
+    this: f64,
+    args: &[ast::ExprOrSpread],
+    env_idx: usize,
+) -> f64 {
+    let callee_idx = root_push(callee);
+    let this_idx = root_push(this);
+    let codegen_blocked =
+        !ctx.strings_allowed && is_string_codegen_callee(ctx, root_get(callee_idx));
+    let by_name = calls_by_name(ctx, expr, env_idx);
+    let args = eval_args(ctx, args, env_idx);
+    if codegen_blocked {
+        bridge::throw_eval_error("Code generation from strings disallowed for this context");
+    }
+    mark_by_name(by_name, root_get(callee_idx), &args);
+    let result = call_with_args(expr, root_get(callee_idx), root_get(this_idx), &args);
+    roots_truncate(callee_idx);
+    result
+}
+
+/// The callee of a call and its `this`. Identifier callees get targeted fallbacks for
 /// a few universal globals in case the compiled binary's `globalThis` bag
 /// doesn't carry them as callable values.
 fn eval_call_callee(ctx: &Ctx, e: &ast::Expr, env_idx: usize) -> (f64, f64) {
@@ -987,6 +971,18 @@ fn eval_call_callee(ctx: &Ctx, e: &ast::Expr, env_idx: usize) -> (f64, f64) {
     } else if let ast::Expr::Paren(p) = e {
         // `(f)()` keeps the reference, so a `with` binding stays the receiver.
         eval_call_callee(ctx, &p.expr, env_idx)
+    } else if let ast::Expr::Member(m) = e {
+        let obj_idx = root_push(eval_expr(ctx, &m.obj, env_idx));
+        let value = member_of(ctx, root_get(obj_idx), &m.prop, env_idx);
+        let this = root_get(obj_idx);
+        roots_truncate(obj_idx);
+        (value, this)
+    } else if let ast::Expr::OptChain(chain) = e {
+        let nothing = || (bridge::undefined(), bridge::undefined());
+        eval_chain(ctx, chain, env_idx).unwrap_or_else(nothing)
+    } else if matches!(e, ast::Expr::SuperProp(_)) {
+        let value = eval_expr(ctx, e, env_idx);
+        (value, class::this_value(ctx, env_idx))
     } else {
         (eval_expr(ctx, e, env_idx), bridge::undefined())
     }

@@ -68,6 +68,10 @@ such a text could use. [`dynamicCode`](../cli/package-json.md#dynamiccode) leave
 Many libraries can write their code before you compile instead, see
 [`codegen`](../cli/package-json.md#codegen).
 
+The interpreter does not run `async` functions, generators, tagged templates and `BigInt`
+literals: it throws a `TypeError` that names what it found. An assignment to a `const`
+changes its value instead of throwing.
+
 ### Refusing code run from text {#refusing-eval}
 
 `"perry": { "eval": "error" }` in `package.json`, or `eval = "error"` under `[perry]` in `perry.toml`, makes the build fail when a check finds that the program or one of its packages hands `eval`, `Function()` or `new Function()` a text that is known only at run time. `strict = true` does the same, and also turns on `--strict-dynamic-import` and `--strict-unimplemented`. The build prints one line per place, with file and line. `eval = "defer"` is the default, and `PERRY_ALLOW_EVAL=1` turns the refusal off for one build. A constant text that Perry compiles is not refused; one that it would have to leave to the interpreter is.
