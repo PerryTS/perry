@@ -485,9 +485,12 @@ fn emit_layout_key_list_in(
     if keys.is_empty() {
         return "null".into();
     }
+    let symbol = |atom: &str| {
+        atom.starts_with("perry_atom_sym_") || atom.starts_with("perry_runtime_symbol_atom_")
+    };
     let mut slots = Vec::new();
     for (atom, _, _, _) in keys {
-        if atom.starts_with("perry_atom_sym_") {
+        if symbol(atom) {
             slots.push(Slot::Bits(crate::nanbox::TAG_UNDEFINED));
             continue;
         }
@@ -512,7 +515,7 @@ fn emit_layout_key_list_in(
         .zip(slots)
         .map(|((atom, hash, attrs, slot), value)| ImageKeySlot {
             value,
-            string_hash: (!atom.starts_with("perry_atom_sym_")).then_some(*hash),
+            string_hash: (!symbol(atom)).then_some(*hash),
             attrs: *attrs,
             slot: *slot,
         })

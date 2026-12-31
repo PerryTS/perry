@@ -406,3 +406,181 @@ fn an_end_with_nothing_to_send_finishes_after_the_handler() {
     .join()
     .unwrap();
 }
+
+/// Answers at once and keeps the connection's socket for the test.
+unsafe extern "C" fn answer_and_show(
+    closure: *const RawClosureHeader,
+    _: JsThis,
+    _request: f64,
+    response: f64,
+) -> f64 {
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let holder = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        let response = scope.root_nanbox(response);
+        let socket = scope.root_nanbox(perry_ffi::runtime_get(response.get(), b"socket"));
+        net::own_set(holder.get(), "socket", socket.get());
+        let handle = (response.get().to_bits() & crate::server::types::PTR_MASK) as i64;
+        crate::server::response_methods::end(handle, &[undefined()]);
+        undefined()
+    }
+}
+
+/// A request leaves the timer where the first answer set it, and every other
+/// move of the timer makes the next request set it again.
+#[test]
+fn a_request_does_not_move_the_timer_of_its_connection() {
+    std::thread::spawn(|| {
+        crate::test_runtime::install();
+        let agent = perry_runtime::agent::enter_worker_agent();
+        crate::server::ensure_gc_scanner_registered();
+        let scope = TransientRootScope::enter();
+        let holder = scope.root_addr(perry_runtime::object::js_object_alloc(0, 0) as i64);
+        let info =
+            perry_ffi::js_function_info!(answer_and_show, 2; with_flags(perry_ffi::FN_BUILTIN));
+        let callback = scope.root_addr(perry_ffi::alloc_closure(info, 1) as i64);
+        unsafe {
+            let closure = callback.get() as *mut RawClosureHeader;
+            perry_ffi::set_closure_capture_f64(closure, 0, boxed(holder.get()));
+        }
+        let server = scope.root_addr(crate::server::http_server::js_node_http_create_server(
+            callback.get(),
+        ));
+        let call = |name: &'static [u8], args: &[f64]| unsafe {
+            perry_ffi::runtime_call(boxed(server.get()), name, args)
+        };
+        let host = perry_ffi::alloc_string("127.0.0.1").as_raw();
+        call(
+            b"listen",
+            &[0.0, f64::from_bits(JsValue::from_string_ptr(host).bits())],
+        );
+        turn_until(|| net::server_link(boxed(server.get())).is_ok_and(net::is_listening));
+        let port = net::own_get(call(b"address", &[]), "port");
+        let port = JsValue::from_bits(port.to_bits()).to_number() as u16;
+        let mut peer = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let mut ask = || {
+            peer.set_nonblocking(false).unwrap();
+            peer.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .unwrap();
+            peer.set_nonblocking(true).unwrap();
+            let mut got = Vec::new();
+            turn_until(|| {
+                let mut part = [0; 4096];
+                if let Ok(read) = peer.read(&mut part) {
+                    assert_ne!(read, 0, "the server closed the connection");
+                    got.extend_from_slice(&part[..read]);
+                }
+                got.ends_with(b"\r\n\r\n")
+            });
+        };
+        let socket = || net::own_get(boxed(holder.get()), "socket");
+        let known_by = |at| net::deadline_known_by(socket(), at);
+
+        ask();
+        // The keep-alive limit of the first answer: five seconds and one more.
+        let first = Instant::now() + Duration::from_millis(6_010);
+        assert!(known_by(first));
+        assert!(!known_by(Instant::now() + Duration::from_secs(4)));
+        for _ in 0..3 {
+            std::thread::sleep(Duration::from_millis(40));
+            ask();
+            assert!(known_by(first), "a request moved the timer, or stopped it");
+        }
+        let far = Instant::now() + Duration::from_secs(3_600);
+        let others: [fn(f64); 4] = [
+            |socket| net::set_timeout(socket, 60_000),
+            |socket| net::deadline_arm(socket, 60_000),
+            net::deadline_park,
+            net::deadline_cancel,
+        ];
+        for (at, other) in others.iter().enumerate() {
+            other(socket());
+            assert!(!known_by(far), "move {at} is not noted");
+            ask();
+            assert!(known_by(far), "nothing sets the timer after move {at}");
+        }
+        // The parts of one request share a limit: the first sets the timer.
+        let limit = Instant::now() + Duration::from_micros(700_300);
+        net::deadline_arm_at(socket(), limit, 701);
+        assert!(known_by(limit), "the same limit would set the timer again");
+        assert!(!known_by(limit - Duration::from_micros(1)));
+        drop(peer);
+        call(b"close", &[]);
+        perry_runtime::agent::retire_agent(agent);
+    })
+    .join()
+    .unwrap();
+}
+
+/// Leaves a held chunk behind with the cork count at zero, then ends with another.
+unsafe extern "C" fn answer_uncorked(
+    _: *const RawClosureHeader,
+    _: JsThis,
+    _request: f64,
+    response: f64,
+) -> f64 {
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let response = scope.root_nanbox(response);
+        let text = |text: &str| {
+            f64::from_bits(JsValue::from_string_ptr(perry_ffi::alloc_string(text).as_raw()).bits())
+        };
+        let call =
+            |name: &'static [u8], args: &[f64]| perry_ffi::runtime_call(response.get(), name, args);
+        call(b"uncork", &[]);
+        call(b"uncork", &[]);
+        call(b"write", &[text("a")]);
+        call(b"cork", &[]);
+        call(b"end", &[text("b")]);
+        undefined()
+    }
+}
+
+#[test]
+fn a_surplus_uncork_loses_no_chunk() {
+    std::thread::spawn(|| {
+        crate::test_runtime::install();
+        let agent = perry_runtime::agent::enter_worker_agent();
+        crate::server::ensure_gc_scanner_registered();
+        let scope = TransientRootScope::enter();
+        let info =
+            perry_ffi::js_function_info!(answer_uncorked, 2; with_flags(perry_ffi::FN_BUILTIN));
+        let callback = scope.root_addr(perry_ffi::alloc_closure(info, 0) as i64);
+        let server = scope.root_addr(crate::server::http_server::js_node_http_create_server(
+            callback.get(),
+        ));
+        let call = |name: &'static [u8], args: &[f64]| unsafe {
+            perry_ffi::runtime_call(boxed(server.get()), name, args)
+        };
+        let host = perry_ffi::alloc_string("127.0.0.1").as_raw();
+        call(
+            b"listen",
+            &[0.0, f64::from_bits(JsValue::from_string_ptr(host).bits())],
+        );
+        turn_until(|| net::server_link(boxed(server.get())).is_ok_and(net::is_listening));
+        let port = net::own_get(call(b"address", &[]), "port");
+        let port = JsValue::from_bits(port.to_bits()).to_number() as u16;
+        let peer = std::thread::spawn(move || {
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            stream
+                .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).unwrap();
+            answer
+        });
+        turn_until(|| peer.is_finished());
+        let answer = peer.join().unwrap();
+        assert!(
+            answer.ends_with("\r\n\r\n1\r\na\r\n1\r\nb\r\n0\r\n\r\n"),
+            "{answer}"
+        );
+        call(b"close", &[]);
+        perry_runtime::agent::retire_agent(agent);
+    })
+    .join()
+    .unwrap();
+}

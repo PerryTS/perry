@@ -1,6 +1,5 @@
 use super::*;
 use crate::intl::date_collator::icu::CivilTime;
-use crate::intl::date_collator::icu::DateOptions;
 use crate::intl::date_collator::icu::StyleOptions;
 
 use crate::array::{js_array_alloc, js_array_push_f64};
@@ -18,18 +17,19 @@ pub(crate) use compare::{CollatorCompareOptions, collate};
 mod ascii_order;
 pub(crate) mod config;
 mod icu;
-use icu::{
-    dtf_locale, icu_component_parts, icu_components, icu_numeric_time_parts,
-    icu_range_endpoint_parts, icu_style, icu_style_parts,
-};
+use icu::{dtf_locale, icu_component_parts, icu_numeric_time_parts, icu_style_parts};
 #[cfg(all(test, feature = "intl-datetime"))]
 mod calendar_option_tests;
 #[cfg(all(test, feature = "intl-datetime"))]
 mod combined_date_time_tests;
 mod day_period;
+#[cfg(feature = "intl-datetime")]
+pub(crate) use day_period::name as day_period_name;
 mod icu_full;
 #[cfg(all(test, feature = "intl-datetime"))]
 mod locale_time_tests;
+#[cfg(feature = "intl-datetime")]
+mod plan;
 #[cfg(all(test, feature = "intl-datetime"))]
 mod two_digit_date_tests;
 #[cfg(all(test, feature = "intl-full-data"))]
@@ -139,7 +139,7 @@ fn dtf_zone_local_secs(
     secs: i64,
     temporal_kind: Option<crate::temporal::TemporalKind>,
 ) -> i64 {
-    if temporal_kind.is_some() {
+    if temporal_kind.is_some_and(|kind| kind != crate::temporal::TemporalKind::Instant) {
         return secs;
     }
     let tz = obj
@@ -178,6 +178,10 @@ fn format_parts_with_dtf_obj(
     ms: f64,
     temporal_kind: Option<crate::temporal::TemporalKind>,
 ) -> Vec<(&'static str, String)> {
+    #[cfg(feature = "intl-datetime")]
+    if let Some(parts) = plan::parts(obj, ms, temporal_kind) {
+        return parts;
+    }
     #[cfg(feature = "intl-full-data")]
     if let Some(parts) = icu_full::dtf_icu_parts(obj, ms, temporal_kind) {
         return parts;
@@ -794,11 +798,22 @@ fn time_zone_name_suffix(
     let mask = dtf_primary_mask(obj);
     let has_time = mask & 0x08 != 0 || (mask == 0 && temporal_kind == Some(Instant));
     let literal = if has_time { " " } else { ", " };
-    if matches!(style, "shortOffset" | "longOffset") {
-        let offset = crate::date::zone_offset_seconds(tz, (ms as i64).div_euclid(1000));
-        return Some((literal, gmt_offset_name(offset, style == "longOffset")));
+    let secs = (ms as i64).div_euclid(1000);
+    Some((literal, zone_label(&obj.format_locale, tz, secs, style)))
+}
+
+/// The name of the zone `id` at `utc_secs` in the width `style`.
+fn zone_label(locale: &str, id: &str, utc_secs: i64, style: &str) -> String {
+    #[cfg(feature = "intl-full-data")]
+    if let Some(name) = super::icu_dtf::zone_name(locale, id, utc_secs, style) {
+        return name;
     }
-    Some((literal, time_zone_name_display(tz, style)))
+    let _ = locale;
+    if id == "UTC" && !matches!(style, "shortOffset" | "longOffset") {
+        return time_zone_name_display(style);
+    }
+    let offset = crate::date::zone_offset_seconds(id, utc_secs);
+    gmt_offset_name(offset, style.starts_with("long"))
 }
 
 /// The English localized GMT format of a zone offset: `GMT-5`, `GMT+5:30`,
@@ -822,20 +837,14 @@ fn gmt_offset_name(offset_secs: i64, long: bool) -> String {
     }
 }
 
-/// Best-effort display label for a non-offset `timeZoneName` part. Perry has
-/// no CLDR zone-name database, so this covers the UTC default and an offset
-/// zone with a plausible `GMT` string; named IANA zones fall back to `GMT`.
-fn time_zone_name_display(time_zone: &str, style: &str) -> String {
-    if time_zone == "UTC" {
-        return match style {
-            "long" | "longGeneric" | "shortGeneric" => "Coordinated Universal Time".to_string(),
-            _ => "UTC".to_string(),
-        };
+/// The English name of UTC. A named zone has only its offset: Perry has no
+/// zone names without `intl-full-data`.
+fn time_zone_name_display(style: &str) -> String {
+    match style {
+        "long" | "longGeneric" | "shortGeneric" => "Coordinated Universal Time",
+        _ => "UTC",
     }
-    if matches!(time_zone.as_bytes().first(), Some(b'+') | Some(b'-')) {
-        return format!("GMT{time_zone}");
-    }
-    "GMT".to_string()
+    .to_string()
 }
 
 pub(crate) fn date_range_parts_from_ms(ms: f64) -> Vec<(&'static str, String)> {
@@ -850,6 +859,12 @@ pub(crate) fn date_range_parts_from_ms(ms: f64) -> Vec<(&'static str, String)> {
     ]
 }
 
+const BIT_YEAR: u8 = 0x01;
+const BIT_MONTH: u8 = 0x02;
+const BIT_DAY: u8 = 0x04;
+const BIT_TIME: u8 = 0x08;
+const BIT_WEEKDAY: u8 = 0x10;
+
 /// ECMA-402 §11.1.3: field-presence bitmask for the DTF object's *primary*
 /// date/time components. Only fields that directly indicate a date or time
 /// dimension contribute; supplementary fields (`era`, `timeZoneName`) do not
@@ -857,13 +872,10 @@ pub(crate) fn date_range_parts_from_ms(ms: f64) -> Vec<(&'static str, String)> {
 ///
 ///   bit 0 (0x01) — year dimension  (year, dateStyle)
 ///   bit 1 (0x02) — month dimension (month, dateStyle)
-///   bit 2 (0x04) — day dimension   (day, weekday, dateStyle)
+///   bit 2 (0x04) — day dimension   (day, dateStyle)
 ///   bit 3 (0x08) — time dimension  (hour, minute, second, fractional, timeStyle)
+///   bit 4 (0x10) — weekday, which a month and day without a year has not
 fn dtf_primary_mask(obj: &DtfSlots) -> u8 {
-    const BIT_YEAR: u8 = 0x01;
-    const BIT_MONTH: u8 = 0x02;
-    const BIT_DAY: u8 = 0x04;
-    const BIT_TIME: u8 = 0x08;
     let mut mask = 0u8;
     if obj.text(KEY_DATE_STYLE).is_some() {
         mask |= BIT_YEAR | BIT_MONTH | BIT_DAY;
@@ -881,7 +893,7 @@ fn dtf_primary_mask(obj: &DtfSlots) -> u8 {
         mask |= BIT_DAY;
     }
     if obj.text(KEY_WEEKDAY).is_some() {
-        mask |= BIT_DAY;
+        mask |= BIT_WEEKDAY;
     }
     if obj.text(KEY_HOUR).is_some()
         || obj.text(KEY_MINUTE).is_some()
@@ -899,17 +911,14 @@ fn dtf_primary_mask(obj: &DtfSlots) -> u8 {
 /// with the fields the Temporal value actually carries.
 fn temporal_primary_mask(kind: crate::temporal::TemporalKind) -> u8 {
     use crate::temporal::TemporalKind::*;
-    const BIT_YEAR: u8 = 0x01;
-    const BIT_MONTH: u8 = 0x02;
-    const BIT_DAY: u8 = 0x04;
-    const BIT_TIME: u8 = 0x08;
     match kind {
-        PlainDate => BIT_YEAR | BIT_MONTH | BIT_DAY,
+        PlainDate => BIT_YEAR | BIT_MONTH | BIT_DAY | BIT_WEEKDAY,
         PlainTime => BIT_TIME,
-        PlainDateTime => BIT_YEAR | BIT_MONTH | BIT_DAY | BIT_TIME,
         PlainYearMonth => BIT_YEAR | BIT_MONTH,
         PlainMonthDay => BIT_MONTH | BIT_DAY,
-        Instant | ZonedDateTime => BIT_YEAR | BIT_MONTH | BIT_DAY | BIT_TIME,
+        PlainDateTime | Instant | ZonedDateTime => {
+            BIT_YEAR | BIT_MONTH | BIT_DAY | BIT_TIME | BIT_WEEKDAY
+        }
         Duration => 0,
     }
 }
@@ -919,15 +928,15 @@ fn temporal_primary_mask(kind: crate::temporal::TemporalKind) -> u8 {
 /// DTFs created with *no* options (defaults applied) skip the check — the spec
 /// only applies to explicitly-constructed option sets.
 fn validate_temporal_dtf_overlap(kind: crate::temporal::TemporalKind, obj: &DtfSlots) {
-    let is_default = obj.is_default;
-    if is_default {
+    let type_mask = temporal_primary_mask(kind);
+    // An era is a field of every value with a year.
+    if obj.is_default || (type_mask & BIT_YEAR != 0 && obj.text(KEY_ERA).is_some()) {
         return;
     }
     let dtf_mask = dtf_primary_mask(obj);
     if dtf_mask == 0 {
         return;
     }
-    let type_mask = temporal_primary_mask(kind);
     if dtf_mask & type_mask == 0 {
         throw_type_error(
             "Intl.DateTimeFormat: the requested options have no overlap \
@@ -1004,104 +1013,32 @@ fn era_string(year: i32, style: &str) -> &'static str {
     }
 }
 
-fn format_date_style(year: i32, month: u32, day: u32, secs: i64, style: &str) -> String {
-    let mi = month.saturating_sub(1).min(11) as usize;
-    match style {
-        "short" => format!("{}/{}/{}", month, day, year),
-        "medium" => format!("{} {}, {}", MONTH_ABBR[mi], day, year),
-        "long" => format!("{} {}, {}", MONTH_FULL[mi], day, year),
-        "full" => format!(
-            "{}, {} {}, {}",
-            WEEKDAY_FULL[weekday_index(secs)],
-            MONTH_FULL[mi],
-            day,
-            year
-        ),
-        _ => format!("{}/{}/{}", month, day, year),
-    }
-}
-
-/// Like `format_date_style` but for PlainYearMonth: omits the day field.
-fn format_year_month_style(year: i32, month: u32, style: &str) -> String {
-    let mi = month.saturating_sub(1).min(11) as usize;
-    match style {
-        "short" => format!("{}/{:02}", month, year.rem_euclid(100)),
-        "medium" => format!("{} {}", MONTH_ABBR[mi], year),
-        "long" | "full" => format!("{} {}", MONTH_FULL[mi], year),
-        _ => format!("{}/{}", month, year),
-    }
-}
-
-/// Like `format_date_style` but for PlainMonthDay: omits the year field.
-fn format_month_day_style(month: u32, day: u32, style: &str) -> String {
-    let mi = month.saturating_sub(1).min(11) as usize;
-    match style {
-        "short" => format!("{}/{}", month, day),
-        "medium" => format!("{} {}", MONTH_ABBR[mi], day),
-        "long" | "full" => format!("{} {}", MONTH_FULL[mi], day),
-        _ => format!("{}/{}", month, day),
-    }
-}
-
-fn format_time_12h(hour: u32, minute: u32, second: u32, inc_secs: bool) -> String {
-    let (h, ampm) = if hour == 0 {
-        (12u32, "AM")
-    } else if hour < 12 {
-        (hour, "AM")
-    } else if hour == 12 {
-        (12, "PM")
-    } else {
-        (hour - 12, "PM")
-    };
-    if inc_secs {
-        format!("{}:{:02}:{:02} {}", h, minute, second, ampm)
-    } else {
-        format!("{}:{:02} {}", h, minute, ampm)
-    }
-}
-
-fn format_time_24h(hour: u32, minute: u32, second: u32, inc_secs: bool) -> String {
-    if inc_secs {
-        format!("{:02}:{:02}:{:02}", hour, minute, second)
-    } else {
-        format!("{:02}:{:02}", hour, minute)
-    }
-}
-
-fn format_time_style(hour: u32, minute: u32, second: u32, style: &str, use_24h: bool) -> String {
-    let inc_secs = style != "short";
-    if use_24h {
-        format_time_24h(hour, minute, second, inc_secs)
-    } else {
-        format_time_12h(hour, minute, second, inc_secs)
-    }
-}
-
-/// The `hour12` / `hourCycle` a Temporal value is formatted with. Node reads
-/// an `hourCycle` option there only as a 12- or 24-hour clock and takes the
-/// locale's own cycle of that kind (`h11` writes `12:30 AM` in `en-US`,
-/// `午前0:30` in `ja`); a `-u-hc` keyword in the locale keeps its exact cycle,
-/// and a `Date` keeps both.
+/// The `hour12` / `hourCycle` a value is formatted with. Node reads the options
+/// of a Temporal value only as a 12- or 24-hour clock: the cycle is the one of
+/// that kind in a `-u-hc` keyword, or else the one of the language. A `Date`
+/// keeps both options.
 fn temporal_hour_options<'a>(
     locale: &str,
     hour12: Option<bool>,
     hour_cycle: Option<&'a str>,
     temporal: bool,
 ) -> (Option<bool>, Option<&'a str>) {
-    match hour_cycle {
-        Some(hc)
-            if temporal
-                && hour12.is_none()
-                && unicode_extension_keyword(locale, "hc").is_none() =>
-        {
-            let twelve = matches!(hc, "h11" | "h12");
-            match icu_full::resolved_hour_cycle(locale, Some(twelve), None) {
-                Some(cycle) => (None, Some(cycle)),
-                None => (Some(twelve), None),
-            }
-        }
-        hc => (hour12, hc),
+    if !temporal {
+        return (hour12, hour_cycle);
     }
+    let Some(twelve) = hour12.or(hour_cycle.map(|cycle| matches!(cycle, "h11" | "h12"))) else {
+        return (None, None);
+    };
+    let keyword = unicode_extension_keyword(locale, "hc");
+    let cycle = match (twelve, keyword.as_deref()) {
+        (true, Some("h11")) => "h11",
+        (true, Some("h12")) => "h12",
+        (true, _) if locale.split('-').next() == Some("ja") => "h11",
+        (true, _) => "h12",
+        (false, Some("h24")) => "h24",
+        (false, _) => "h23",
+    };
+    (None, Some(cycle))
 }
 
 /// The hour cycle the DateTimeFormat hand formatter draws: for a `Date`, the
@@ -1142,15 +1079,6 @@ fn cycle_hour(hour: u32, hour_cycle: &str) -> u32 {
     }
 }
 
-/// Resolve 24-hour-clock mode from hour12/hourCycle options.
-fn resolve_24h(hour12: Option<bool>, hour_cycle: Option<&str>) -> bool {
-    if let Some(h12) = hour12 {
-        return !h12;
-    }
-    matches!(hour_cycle, Some("h23") | Some("h24"))
-}
-
-/// Format date+time components from the individual component options (no style).
 /// Render the first `digits` (1..=3) of the sub-second millisecond fraction of
 /// `ms`, zero-padded and truncated (round-down), for `fractionalSecondDigits`.
 /// e.g. ms whose millisecond component is 234 → `"2"` / `"23"` / `"234"`.
@@ -1163,458 +1091,14 @@ fn fractional_seconds_str(ms: f64, digits: u8) -> String {
     three[..n].to_string()
 }
 
-#[allow(clippy::too_many_arguments)]
-fn format_components(
-    locale: &str,
-    year: i32,
-    month: u32,
-    day: u32,
-    hour: u32,
-    minute: u32,
-    second: u32,
-    secs: i64,
-    ms: f64,
-    year_opt: Option<&str>,
-    month_opt: Option<&str>,
-    day_opt: Option<&str>,
-    hour_opt: Option<&str>,
-    minute_opt: Option<&str>,
-    second_opt: Option<&str>,
-    weekday_opt: Option<&str>,
-    era_opt: Option<&str>,
-    day_period_opt: Option<&str>,
-    fractional_digits: Option<u8>,
-    hour_cycle: &str,
-) -> String {
-    let use_24h = matches!(hour_cycle, "h23" | "h24");
-    let has_date = year_opt.is_some() || month_opt.is_some() || day_opt.is_some();
-    let has_weekday = weekday_opt.is_some();
-    let has_time = hour_opt.is_some()
-        || minute_opt.is_some()
-        || second_opt.is_some()
-        || day_period_opt.is_some();
-
-    // A date-only, name-bearing component set (a spelled month or a weekday)
-    // localizes cleanly through icu4x — correct month/weekday names AND the
-    // locale's field order (`5. Januar 2026`, `2026年1月5日`), which the numeric
-    // hand assembly below can't do. icu returns None for numeric-only / narrow
-    // combos, and we skip it when era/fractional-second options are in play
-    // (unmodeled) or a time part is present (hour-cycle handling stays on the
-    // fallback) — so those fall through unchanged.
-    if (has_date || has_weekday)
-        && !has_time
-        && era_opt.is_none()
-        && fractional_digits.is_none()
-        && let Some(s) = icu_components(
-            locale,
-            year,
-            month,
-            day,
-            DateOptions {
-                year_opt,
-                month_opt,
-                day_opt,
-                weekday_opt,
-            },
-        )
-    {
-        return s;
-    }
-
-    let date_part = if has_date {
-        let has_m = month_opt.is_some();
-        let has_d = day_opt.is_some();
-        let has_y = year_opt.is_some();
-        let fmt_month = match month_opt {
-            Some("long") => MONTH_FULL[month.saturating_sub(1).min(11) as usize].to_string(),
-            Some("short") | Some("narrow") => {
-                MONTH_ABBR[month.saturating_sub(1).min(11) as usize].to_string()
-            }
-            Some("2-digit") => format!("{:02}", month),
-            Some(_) => month.to_string(), // "numeric" or unrecognised
-            None => String::new(),        // absent — do NOT leak the raw month
-        };
-        let fmt_day = match day_opt {
-            Some("2-digit") => format!("{:02}", day),
-            Some(_) => day.to_string(),
-            None => String::new(),
-        };
-        let fmt_year = match year_opt {
-            Some("2-digit") => format!("{:02}", year.rem_euclid(100)),
-            Some(_) => year.to_string(),
-            None => String::new(),
-        };
-        // Named-month styles (long/short/narrow) use word-first layout.
-        // Numeric styles assemble the present fields with "/" separators —
-        // only fields whose option is Some appear in the output.
-        match month_opt {
-            Some("long") | Some("short") | Some("narrow") => Some(match (has_d, has_y) {
-                (true, true) => format!("{} {}, {}", fmt_month, fmt_day, fmt_year),
-                (true, false) => format!("{} {}", fmt_month, fmt_day),
-                (false, true) => format!("{} {}", fmt_month, fmt_year),
-                (false, false) => fmt_month,
-            }),
-            _ => {
-                // Build "M/D/YYYY" using only the fields that are present.
-                let parts: Vec<&str> = [
-                    if has_m { fmt_month.as_str() } else { "" },
-                    if has_d { fmt_day.as_str() } else { "" },
-                    if has_y { fmt_year.as_str() } else { "" },
-                ]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect();
-                Some(parts.join("/"))
-            }
-        }
-    } else {
-        None
-    };
-
-    // The era belongs to the date (`1/1/1970 AD, 12:00 AM`), not after the time.
-    let date_part = match (date_part, era_opt) {
-        (Some(d), Some(era_s)) => Some(format!("{} {}", d, era_string(year, era_s))),
-        (d, _) => d,
-    };
-
-    let time_part = if has_time {
-        // Compose only the requested components, colon-joined. The hour appears
-        // *only* when `hour` was requested — a `{minute, second}`-only DTF must
-        // render `mm:ss`, never inject an hour or an AM/PM. `fractionalSecondDigits`
-        // appends `.<n digits>` after the seconds (round-down / truncate).
-        let inc_hour = hour_opt.is_some();
-        let inc_secs = second_opt.is_some();
-        let inc_mins = minute_opt.is_some() || inc_secs;
-        // 12-hour clock only shows AM/PM alongside an hour; an explicit
-        // `dayPeriod` option surfaces it independently.
-        let ampm = if hour < 12 { "AM" } else { "PM" };
-        let mut segs: Vec<String> = Vec::new();
-        if inc_hour {
-            let shown = cycle_hour(hour, hour_cycle);
-            if use_24h || hour_opt == Some("2-digit") {
-                segs.push(format!("{shown:02}"));
-            } else {
-                segs.push(shown.to_string());
-            }
-        }
-        if inc_mins {
-            segs.push(format!("{:02}", minute));
-        }
-        if inc_secs {
-            let mut s = format!("{:02}", second);
-            if let Some(digits) = fractional_digits {
-                s.push('.');
-                s.push_str(&fractional_seconds_str(ms, digits));
-            }
-            segs.push(s);
-        }
-        let base = segs.join(":");
-        // Determine the trailing day-period label, if any.
-        let suffix = if let Some(dp_s) = day_period_opt {
-            Some(day_period_string(hour, dp_s).to_string())
-        } else if inc_hour && !use_24h {
-            Some(ampm.to_string())
-        } else {
-            None
-        };
-        Some(match (base.is_empty(), suffix) {
-            (false, Some(sfx)) => format!("{} {}", base, sfx),
-            (false, None) => base,
-            (true, Some(sfx)) => sfx,
-            // No component and no dayPeriod: fall back to a bare dayPeriod label.
-            (true, None) => day_period_string(hour, "long").to_string(),
-        })
-    } else {
-        None
-    };
-
-    // Weekday-only (no year/month/day/time fields): suppress the M/D/YYYY
-    // fallback so the caller only sees the weekday name. For era-only or any
-    // other no-field combination, keep the fallback so there's date context.
-    let core = match (date_part, time_part) {
-        (Some(d), Some(t)) => format!("{}, {}", d, t),
-        (Some(d), None) => d,
-        (None, Some(t)) => t,
-        (None, None) => {
-            if weekday_opt.is_some() {
-                String::new()
-            } else {
-                format!("{}/{}/{}", month, day, year)
-            }
-        }
-    };
-    // Prepend weekday; if core is empty the weekday stands alone.
-    let with_weekday = if let Some(wk_s) = weekday_opt {
-        let wk = weekday_name(secs, wk_s);
-        if core.is_empty() {
-            wk
-        } else {
-            format!("{}, {}", wk, core)
-        }
-    } else {
-        core
-    };
-    // Without a date field the era trails: after a weekday, or after the
-    // fallback date string of an era-only DTF.
-    if let Some(era_s) = era_opt {
-        if !has_date && (weekday_opt.is_some() || !has_time) {
-            format!("{} {}", with_weekday, era_string(year, era_s))
-        } else {
-            with_weekday
-        }
-    } else {
-        with_weekday
-    }
-}
-
-/// Format a millisecond timestamp using the options stored on a DTF instance.
+/// The text of a value: its typed parts, one after the other.
 fn format_ms_with_dtf_obj(
     obj: &DtfSlots,
     ms: f64,
     temporal_kind: Option<crate::temporal::TemporalKind>,
 ) -> String {
-    #[cfg(feature = "intl-full-data")]
-    if let Some(parts) = icu_full::dtf_icu_parts(obj, ms, temporal_kind) {
-        return icu_full::join_parts(parts);
-    }
-    let mut out = fallback_format_with_dtf_obj(obj, ms, temporal_kind);
-    if let Some((literal, name)) = time_zone_name_suffix(obj, ms, temporal_kind) {
-        out.push_str(literal);
-        out.push_str(&name);
-    }
-    out
-}
-
-fn fallback_format_with_dtf_obj(
-    obj: &DtfSlots,
-    ms: f64,
-    temporal_kind: Option<crate::temporal::TemporalKind>,
-) -> String {
-    use crate::temporal::TemporalKind::*;
-    if let Some(parts) = icu_numeric_time_parts(obj, ms, temporal_kind) {
-        return parts.into_iter().map(|(_, value)| value).collect();
-    }
-    let secs = dtf_zone_local_secs(obj, (ms as i64).div_euclid(1000), temporal_kind);
-    let (year, month, day, hour, minute, second) = crate::date::timestamp_to_components(secs);
-
-    let date_style = obj.text(KEY_DATE_STYLE);
-    let time_style = obj.text(KEY_TIME_STYLE);
-    let hour12_v = obj.hour12;
-    let hour_cycle = obj.text(KEY_HOUR_CYCLE);
-    let locale = obj.format_locale.as_str();
-    let (hour12_v, hour_cycle) =
-        temporal_hour_options(locale, hour12_v, hour_cycle, temporal_kind.is_some());
-    let hour_cycle_eff = dtf_hour_cycle(locale, hour12_v, hour_cycle, temporal_kind.is_some());
-    let use_24h = matches!(hour_cycle_eff, "h23" | "h24");
-    // The icu path receives the caller's explicit `hourCycle` / `hour12` verbatim
-    // (both absent → icu applies its own CLDR locale default, matching Node);
-    // it maps an explicit hourCycle to the exact clock family rather than
-    // collapsing it through `use_24h`.
-    // Route ordinary `Date`/`DateTime` styling through icu4x (byte-parity CLDR
-    // patterns + locale-correct date⇄time separators). Temporal partials
-    // (PlainYearMonth/MonthDay/Time) keep the bespoke formatters below.
-    let use_icu = matches!(temporal_kind, None | Some(PlainDate) | Some(PlainDateTime));
-
-    // When both dateStyle and timeStyle are set for a date-only or time-only
-    // Temporal value, the spec says the inapplicable style is silently ignored.
-    let (eff_date_style, eff_time_style) = match temporal_kind {
-        Some(PlainDate | PlainYearMonth | PlainMonthDay) => {
-            // Date-only: ignore timeStyle when dateStyle also set.
-            if date_style.is_some() {
-                (date_style, None)
-            } else {
-                (date_style, time_style)
-            }
-        }
-        Some(PlainTime) => {
-            // Time-only: ignore dateStyle when timeStyle also set.
-            if time_style.is_some() {
-                (None, time_style)
-            } else {
-                (date_style, time_style)
-            }
-        }
-        _ => (date_style, time_style),
-    };
-
-    match (eff_date_style, eff_time_style) {
-        (Some(ds), Some(ts)) => icu_style(
-            use_icu,
-            locale,
-            CivilTime {
-                year,
-                month,
-                day,
-                hour,
-                minute,
-                second,
-            },
-            StyleOptions {
-                date_style: Some(ds),
-                time_style: Some(ts),
-                hour_cycle,
-                hour12: hour12_v,
-            },
-        )
-        .unwrap_or_else(|| {
-            format!(
-                "{}, {}",
-                format_date_style(year, month, day, secs, ds),
-                format_time_style(hour, minute, second, ts, use_24h),
-            )
-        }),
-        (Some(ds), None) => match temporal_kind {
-            Some(PlainYearMonth) => format_year_month_style(year, month, ds),
-            Some(PlainMonthDay) => format_month_day_style(month, day, ds),
-            _ => icu_style(
-                use_icu,
-                locale,
-                CivilTime {
-                    year,
-                    month,
-                    day,
-                    hour,
-                    minute,
-                    second,
-                },
-                StyleOptions {
-                    date_style: Some(ds),
-                    time_style: None,
-                    hour_cycle,
-                    hour12: hour12_v,
-                },
-            )
-            .unwrap_or_else(|| format_date_style(year, month, day, secs, ds)),
-        },
-        (None, Some(ts)) => icu_style(
-            use_icu,
-            locale,
-            CivilTime {
-                year,
-                month,
-                day,
-                hour,
-                minute,
-                second,
-            },
-            StyleOptions {
-                date_style: None,
-                time_style: Some(ts),
-                hour_cycle,
-                hour12: hour12_v,
-            },
-        )
-        .unwrap_or_else(|| format_time_style(hour, minute, second, ts, use_24h)),
-        (None, None) => {
-            let is_default = obj.is_default;
-            // Also treat DTFs that only have supplementary options (era, timeZoneName)
-            // — no primary date/time fields — as needing Temporal-type-driven defaults.
-            let no_primary = dtf_primary_mask(obj) == 0;
-            // An Instant takes a Date's `any`/`all` defaults, date and time:
-            // the same parts `formatToParts` builds, era included.
-            if (is_default || no_primary) && temporal_kind == Some(Instant) {
-                return fallback_parts_with_dtf_obj(obj, ms, temporal_kind)
-                    .into_iter()
-                    .map(|(_, value)| value)
-                    .collect();
-            }
-            let (year_opt, month_opt, day_opt, hour_opt, minute_opt, second_opt) =
-                if is_default || no_primary {
-                    match temporal_kind {
-                        Some(PlainDateTime) => (
-                            Some("numeric"),
-                            Some("numeric"),
-                            Some("numeric"),
-                            Some("numeric"),
-                            Some("numeric"),
-                            Some("numeric"),
-                        ),
-                        Some(PlainTime) => (
-                            None,
-                            None,
-                            None,
-                            Some("numeric"),
-                            Some("numeric"),
-                            Some("numeric"),
-                        ),
-                        Some(PlainMonthDay) => {
-                            (None, Some("numeric"), Some("numeric"), None, None, None)
-                        }
-                        Some(PlainYearMonth) => {
-                            (Some("numeric"), Some("numeric"), None, None, None, None)
-                        }
-                        _ => (
-                            obj.text(KEY_YEAR),
-                            obj.text(KEY_MONTH),
-                            obj.text(KEY_DAY),
-                            obj.text(KEY_HOUR),
-                            obj.text(KEY_MINUTE),
-                            obj.text(KEY_SECOND),
-                        ),
-                    }
-                } else {
-                    (
-                        obj.text(KEY_YEAR),
-                        obj.text(KEY_MONTH),
-                        obj.text(KEY_DAY),
-                        obj.text(KEY_HOUR),
-                        obj.text(KEY_MINUTE),
-                        obj.text(KEY_SECOND),
-                    )
-                };
-            let weekday_opt = obj.text(KEY_WEEKDAY);
-            let era_opt = obj.text(KEY_ERA);
-            let day_period_opt =
-                day_period::effective(obj.text(KEY_DAY_PERIOD), hour_opt.is_some(), hour_cycle_eff);
-            let fractional_digits = obj.fractional.map(|n| (n as u8).clamp(1, 3));
-            let has_date = [&year_opt, &month_opt, &day_opt, &weekday_opt, &era_opt]
-                .iter()
-                .any(|o| o.is_some());
-            if let Some(parts) = day_period::flexible_parts(
-                locale,
-                (hour, minute, second),
-                [hour_opt, minute_opt, second_opt],
-                day_period_opt,
-                hour_cycle_eff,
-                has_date || fractional_digits.is_some(),
-            ) {
-                return parts.into_iter().map(|(_, value)| value).collect();
-            }
-            if let Some(parts) = dtf_icu_component_parts(
-                locale,
-                (year, month, day),
-                (hour, minute, second),
-                [year_opt, month_opt, day_opt, weekday_opt],
-                [hour_opt, minute_opt, second_opt],
-                era_opt.is_some() || day_period_opt.is_some() || fractional_digits.is_some(),
-                (hour_cycle, hour12_v),
-            ) {
-                return parts.into_iter().map(|(_, value)| value).collect();
-            }
-            format_components(
-                locale,
-                year,
-                month,
-                day,
-                hour,
-                minute,
-                second,
-                secs,
-                ms,
-                year_opt,
-                month_opt,
-                day_opt,
-                hour_opt,
-                minute_opt,
-                second_opt,
-                weekday_opt,
-                era_opt,
-                day_period_opt,
-                fractional_digits,
-                hour_cycle_eff,
-            )
-        }
-    }
+    let parts = format_parts_with_dtf_obj(obj, ms, temporal_kind);
+    parts.into_iter().map(|(_, value)| value).collect()
 }
 
 /// The component options `format` and `formatToParts` both send to icu4x:

@@ -17,6 +17,7 @@ mod process_ipc;
 mod regex_members;
 mod regex_unicode;
 mod run_time_loads;
+pub(crate) use run_time_loads::has_loader;
 mod text_gates;
 mod usage;
 
@@ -50,6 +51,23 @@ use text_gates::{
 #[path = "feature_detect/computed_members.rs"]
 mod computed_members;
 
+/// Does this module import a value from `"bun"` or a `"bun:*"` module, or
+/// export one from there (`export * as ns from "bun"` has no import)? The
+/// `Bun` global does not count: a module that also runs on Node names it
+/// behind a `typeof Bun` test, which is false without `--platform bun`.
+pub(crate) fn module_uses_bun(module: &perry_hir::Module) -> bool {
+    let is_bun = |source: &str| source == "bun" || source.starts_with("bun:");
+    module
+        .imports
+        .iter()
+        .any(|import| !import.type_only && !import.runtime_erased && is_bun(&import.source))
+        || module
+            .exports
+            .iter()
+            .filter_map(crate::commands::compile::import_cycles::export_source)
+            .any(is_bun)
+}
+
 /// Select features after CJS open arms have been resolved, retaining the full
 /// graph for the detector's imported-enum and other producer facts.
 ///
@@ -68,7 +86,7 @@ pub(crate) fn detect_program_optional_feature_usage(ctx: &mut CompilationContext
     for (path, module) in &modules {
         // A native-browser program links no perry-stdlib.
         if ctx.native_browser_code_type.is_none()
-            && ((ctx.possible_events_loads.contains(path) && run_time_loads::has_loader(module))
+            && ((ctx.possible_events_loads.contains(path) && has_loader(module))
                 || module_reads_process_by_key(module))
         {
             ctx.needs_stdlib = true;

@@ -375,6 +375,13 @@ impl Model {
                 }
             }
             Cons::AccessorKeyed { holder, f, setter } => {
+                // Rule R-DEFKEY-REALM, ECMA-262 B.2.2.2 / B.2.2.3 step 3: a
+                // built-in receiver defines under ToPropertyKey(P) (7.1.19)
+                // as any other does. `PERRY_FACTS_SABOTAGE=defkey-realm`: off.
+                let n = match self.define_key_sabotage {
+                    8 => n,
+                    _ => self.converted_define_key(n, c).unwrap_or(n),
+                };
                 for k in self.keyed_names(n, KeyedRule::Accessor { holder, f, setter }) {
                     let key = k.unwrap_or_else(|| self.atom(crate::STAR_KEY));
                     self.cons(

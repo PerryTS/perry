@@ -11,6 +11,7 @@
 
 use std::cell::RefCell;
 
+use crate::byte_cell_support::TypedArrayCell;
 use crate::fast_hash::FastKeyHashMap;
 use crate::native_handle::NativeHandleHeader;
 
@@ -110,12 +111,32 @@ pub extern "C" fn js_native_object_address(value: f64, type_id: i64, nullable: i
     )
 }
 
+/// The array itself: every value a program made with a typed array's
+/// constructor, and every `Buffer`. Its class and bytes take this one test.
+#[inline]
+fn typed_array_cell(value: f64) -> Option<TypedArrayCell> {
+    let value = crate::value::JSValue::from_bits(value.to_bits());
+    TypedArrayCell::admit(
+        value
+            .is_pointer()
+            .then(|| value.as_pointer::<u8>() as usize)?,
+    )
+}
+
 /// The first element of a typed array that a native function works on until it
 /// returns. `kind` is the class it takes; `null` gives 0 where it may.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_native_number_array_data(value: f64, kind: i32, nullable: i32) -> i64 {
     if nullable != 0 && value.to_bits() == crate::value::TAG_NULL {
         return 0;
+    }
+    // A detached array has no memory, but it is not `null` either.
+    const NO_ELEMENTS: i64 = 16;
+    if let Some(cell) = typed_array_cell(value)
+        && i32::from(cell.kind()) == kind
+    {
+        return crate::buffer::bytes::span_of_cell(&cell)
+            .map_or(NO_ELEMENTS, |span| span.ptr as i64);
     }
     let brand = crate::object::view_brand::view_brand(value).filter(|brand| brand.has_storage());
     if brand
@@ -127,8 +148,6 @@ pub extern "C" fn js_native_number_array_data(value: f64, kind: i32, nullable: i
             "Expected a typed array of the class the native function declares",
         );
     }
-    // A detached array has no memory, but it is not `null` either.
-    const NO_ELEMENTS: i64 = 16;
     crate::buffer::bytes::no_gc(|_| {
         crate::buffer::bytes::span(value, false).map_or(NO_ELEMENTS, |span| span.ptr as i64)
     })
@@ -137,6 +156,9 @@ pub extern "C" fn js_native_number_array_data(value: f64, kind: i32, nullable: i
 /// How many elements that array has.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_native_number_array_length(value: f64) -> u32 {
+    if let Some(cell) = typed_array_cell(value) {
+        return crate::buffer::bytes::span_of_cell(&cell).map_or(0, |_| cell.length());
+    }
     let kind = crate::object::view_brand::view_brand(value).and_then(|b| b.typed_array_kind());
     let Some(kind) = kind else {
         return 0;

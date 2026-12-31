@@ -1001,6 +1001,7 @@ impl<'a> Gen<'a> {
             *subject = source;
             return Some(SameKey {
                 path_gate: Some(gate),
+                part: None,
                 shape: self.key_shape(fx.module, index),
                 enumerable: true,
             });
@@ -1025,6 +1026,7 @@ impl<'a> Gen<'a> {
         }) || self.enum_read(fx.module, object, index);
         Some(SameKey {
             path_gate: None,
+            part: None,
             shape: self.key_shape(fx.module, index),
             enumerable,
         })

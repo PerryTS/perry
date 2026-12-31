@@ -1,0 +1,1 @@
+The runtime's hot-text order list is recorded again. Function names had changed in the property lookup and Intl code, and 2.31% of the listed functions no longer existed, which turned the `gc-call-effects-linux` check red.

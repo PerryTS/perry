@@ -1,0 +1,1 @@
+- Checked mode (`PERRY_VERIFY_FACTS=1`) no longer stops correct programs at a direct call of a built-in such as `JSON.parse(..)`: the value of the call path that did not run was taken for the value of the call.

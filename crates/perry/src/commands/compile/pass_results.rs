@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::Result;
 
+use super::bootstrap::KeptLinks;
 use super::collect_modules::feature_detect::FeaturePass;
 use super::dev_session::verify_requested;
 use super::kept_build::KeptBuild;
@@ -37,6 +38,7 @@ pub(crate) struct KeptPasses {
     pub(super) dynamic_imports: KeptDynamicImports,
     pub(super) census: KeptCensus,
     pub(super) cache_entries: KeptEntries,
+    pub(super) links: KeptLinks,
 }
 
 /// What the passes that only read the modules find in each. They are given

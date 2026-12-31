@@ -29,9 +29,7 @@ mod sqlite;
 // re-exports keep `crate::common::dispatch::<name>` resolving for in-crate
 // callers and keep the sub-module dispatchers visible to each other.
 
-pub use init::{
-    js_handle_own_property_names_dispatch, js_handle_prototype_dispatch, js_stdlib_init_dispatch,
-};
+pub use init::{js_handle_prototype_dispatch, js_stdlib_init_dispatch};
 pub(crate) use method_dispatch::js_handle_method_dispatch;
 pub use method_dispatch::js_handle_method_missing;
 pub(crate) use property_dispatch::js_handle_property_dispatch;

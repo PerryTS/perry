@@ -432,6 +432,9 @@ impl Model {
         if self.stopped() {
             return;
         }
+        if t == TOP {
+            self.top_sites.insert(site);
+        }
         if self.is_native_value(t) {
             let region = self.store_region.unwrap_or(self.thrown);
             return self.native_value_set(t, key, src, region);

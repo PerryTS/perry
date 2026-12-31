@@ -414,6 +414,29 @@ fn implied_w<'p>(
                 out.push(Implied::Present(id, presence));
             }
         }
+        // Rule R-LIT-EQ: `local === s` true (`!==` false), `s` a String
+        // literal: the local holds the String `s` (7.2.14 IsStrictlyEqual:
+        // values of two types are never equal, Strings are equal only with
+        // the same code units). The other outcome says nothing here. No
+        // program code runs in the compare, and the local's binding is the
+        // narrowing's, as for rule T6.
+        Expr::Compare {
+            op: op @ (CompareOp::Eq | CompareOp::Ne),
+            left,
+            right,
+            ..
+        } if ctl.lit_eq
+            && (matches!(op, CompareOp::Eq) == positive || ctl.lit_eq_sabotage)
+            && lit_eq_test(left, right).is_some() =>
+        {
+            let Some((x, s)) = lit_eq_test(left, right) else {
+                return;
+            };
+            if let Some(Bound::Local(id)) = bound_of(x, subst) {
+                let one = std::rc::Rc::new(vec![s.clone()]);
+                out.push(Implied::Present(id, Presence::StrIn(one)));
+            }
+        }
         // Rule T2: `host.key !== null` true (`=== null` false), `!==
         // undefined`, `!= null` (`undefined`) true (`==` false): the host
         // holds only the values whose read of `key` may yield a value the
@@ -860,6 +883,10 @@ impl<'a> Gen<'a> {
         // Rule R-ELEM-GUARD: the test with its guarded element reads named
         // as locals.
         let named = self.elem_named(fx.module, cond);
+        // Rule R-LIT-EQ: a constant binding read as the literal it holds.
+        let named = self
+            .lit_named(fx.module, named.as_ref().unwrap_or(cond))
+            .or(named);
         match self.typeof_spelled(fx.module, cond, named.as_ref().unwrap_or(cond)) {
             Some((e, webs)) => self.narrow_spelled(fx, cond, &e, positive, skip, webs),
             None => {
@@ -867,6 +894,66 @@ impl<'a> Gen<'a> {
                 self.narrow_spelled(fx, cond, e, positive, skip, Vec::new())
             }
         }
+    }
+
+    /// `cond` with each `local === C` / `!== C` (either order), `C` an
+    /// immutable binding that holds one constant String (`const_key`; a
+    /// read before its initialization throws, 9.1.1.1.6), written with that
+    /// String. `None`: `cond` has no such compare.
+    fn lit_named(&mut self, mi: u32, cond: &Expr) -> Option<Expr> {
+        if !lit_eq_on() {
+            return None;
+        }
+        let mut consts: Vec<(Expr, String)> = Vec::new();
+        let _ = expr_has(cond, &mut |e| {
+            if let Expr::Compare {
+                op: CompareOp::Eq | CompareOp::Ne,
+                left,
+                right,
+                ..
+            } = e
+                && matches!(left.as_ref(), Expr::LocalGet(_))
+                && matches!(right.as_ref(), Expr::LocalGet(_))
+            {
+                for c in [left, right] {
+                    if let Some(s) = self.const_key(mi, c) {
+                        consts.push((c.as_ref().clone(), s));
+                    }
+                }
+            }
+            false
+        });
+        if consts.is_empty() {
+            return None;
+        }
+        fn name(e: &mut Expr, of: &dyn Fn(&Expr) -> Option<String>) {
+            if let Expr::Compare {
+                op: CompareOp::Eq | CompareOp::Ne,
+                left,
+                right,
+                ..
+            } = e
+                && matches!(left.as_ref(), Expr::LocalGet(_))
+                && matches!(right.as_ref(), Expr::LocalGet(_))
+            {
+                if let Some(s) = of(right) {
+                    **right = Expr::String(s);
+                } else if let Some(s) = of(left) {
+                    **left = Expr::String(s);
+                }
+                return;
+            }
+            perry_hir::walker::walk_expr_children_mut(e, &mut |c| name(c, of));
+        }
+        let mut named = cond.clone();
+        name(&mut named, &|e| {
+            let Expr::LocalGet(id) = e else { return None };
+            consts
+                .iter()
+                .find(|(c, _)| matches!(c, Expr::LocalGet(x) if x == id))
+                .map(|(_, s)| s.clone())
+        });
+        Some(named)
     }
 
     /// `narrow_guard_skip` of `cond`, read as `spelled`; `spelled_webs`: the
@@ -893,6 +980,8 @@ impl<'a> Gen<'a> {
             arg_writes: !self.arg_write_sabotage,
             join_sabotage: self.and_join_sabotage,
             g1_falsy: self.g1_sabotage,
+            lit_eq: lit_eq_on(),
+            lit_eq_sabotage: self.lit_eq_sabotage,
         };
         implied_w(
             spelled,
@@ -1225,6 +1314,27 @@ impl<'a> Gen<'a> {
                     dst,
                 },
             ),
+            // Rule R-LIT-EQ. A literal the solver has no constant for (a
+            // lone surrogate): any String.
+            Presence::StrIn(lits) => {
+                let atoms: Option<Vec<_>> = lits.iter().map(|s| self.m.str_const_atom(s)).collect();
+                match atoms {
+                    Some(mut atoms) => {
+                        atoms.sort_unstable();
+                        atoms.dedup();
+                        let strs = self.m.str_set(&atoms);
+                        self.m.cons(src, Cons::StrEqual { strs, dst });
+                    }
+                    None => self.m.cons(
+                        src,
+                        Cons::TypeIs {
+                            mask: prim::STR,
+                            unknown: true,
+                            dst,
+                        },
+                    ),
+                }
+            }
             // Rule TYPEOF-OBJECT: the objects, and the primitives of
             // the mask (`null` under "object").
             // Rule TYPEOF-CALL: of the objects, those without [[Call]]
@@ -1442,6 +1552,8 @@ impl<'a> Gen<'a> {
     /// then test one same String, "string", "number", "boolean" or
     /// "undefined", and narrow as rule T6 (`typeof local === s` true), or
     /// "object" or "function" (rule TYPEOF-OBJECT).
+    /// Rule R-LIT-EQ: `disc` may be a local; the clauses `j..=i` then test
+    /// String literals, and the local holds one of them.
     pub(crate) fn case_narrow(
         &mut self,
         fx: &Fx,
@@ -1458,7 +1570,14 @@ impl<'a> Gen<'a> {
         // Rule CASE-TYPEOF: `switch (typeof local)` (`case_typeof_on`).
         let by_typeof = case_typeof_on()
             && matches!(disc, Expr::TypeOf(o) if matches!(o.as_ref(), Expr::LocalGet(_)));
-        if !matches!(disc, Expr::PropertyGet { .. }) && !by_typeof {
+        // Rule R-LIT-EQ: `switch (local)`. The switch compares the value it
+        // read first (14.12.4 step 2), so no test up to this clause may
+        // write the local.
+        let by_value = lit_eq_on()
+            && matches!(disc, Expr::LocalGet(id) if !cases[..=i].iter().any(|c| {
+                c.test.as_ref().is_some_and(|t| expr_has(t, &mut |e| writes(e, *id)))
+            }));
+        if !matches!(disc, Expr::PropertyGet { .. }) && !by_typeof && !by_value {
             return 0;
         }
         let mut j = i;
@@ -1497,12 +1616,31 @@ impl<'a> Gen<'a> {
         let Some(lit) = cases[i].test.as_ref() else {
             return 0;
         };
-        let cond = Expr::Compare {
+        let equal = |lit: &Expr| Expr::Compare {
             byte_offset,
             op: CompareOp::Eq,
             left: Box::new(disc.clone()),
             right: Box::new(lit.clone()),
         };
+        // Any of the run's tests may have selected the clause. (Another
+        // type's literals tell nothing of a local here.)
+        if by_value {
+            if test != Some(crate::model::guard::IS_STR) {
+                return 0;
+            }
+            let any =
+                cases[j..i]
+                    .iter()
+                    .filter_map(|c| c.test.as_ref())
+                    .fold(equal(lit), |right, t| Expr::Logical {
+                        byte_offset,
+                        op: perry_hir::LogicalOp::Or,
+                        left: Box::new(equal(t)),
+                        right: Box::new(right),
+                    });
+            return self.narrow_guard(fx, &any, true);
+        }
+        let cond = equal(lit);
         if spelled.is_some() {
             return self.narrow_spelled(fx, &cond, &cond, true, None, webs);
         }

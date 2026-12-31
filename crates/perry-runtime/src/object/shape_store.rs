@@ -486,6 +486,61 @@ pub(crate) unsafe fn try_dynamic_store(
     Some(value.get_nanbox_f64())
 }
 
+/// The add of the string `key` that a null-prototype object lacks: one append
+/// to its overflow, which an object without one gets here. `false`, having
+/// changed nothing, for an object whose layout names keys, and for a key that
+/// is no plain name.
+///
+/// # Safety
+/// `obj` is a live, extensible, class-less ordinary object without descriptors,
+/// with a null prototype and without an own `key`.
+pub(crate) unsafe fn append_absent_key(obj: *mut ObjectHeader, key: f64, value: f64) -> bool {
+    let plain_name = crate::string::with_string_bytes(key, |bytes| {
+        bytes != b"__proto__"
+            && !bytes
+                .first()
+                .is_some_and(|b| *b == b'#' || b.is_ascii_digit())
+    });
+    if plain_name != Some(true) {
+        return false;
+    }
+    // A key of the layout, though deleted, comes back to its fixed slot.
+    let live = match dynamic_store_receiver(obj) {
+        Some(record) if record.logical_key_count() == 0 => record.live_inline_slot_count(),
+        _ => return false,
+    };
+    let fresh = super::overflow::table(obj).is_null();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let owner = scope.root_raw_mut_ptr(obj);
+    let value = scope.root_nanbox_f64(value);
+    let atom = scope.root_nanbox_u64(crate::string::property_atom_from_value(key.to_bits()));
+    let hash = super::overflow::key_hash(atom.get_nanbox_u64());
+    if fresh {
+        let table =
+            owner.with_mut_ptr::<ObjectHeader, _>(|obj| super::overflow::start_empty(obj, live));
+        owner.with_mut_ptr::<ObjectHeader, _>(|obj| super::overflow::install(obj, table));
+    }
+    owner.with_mut_ptr::<ObjectHeader, _>(|obj| {
+        let table = super::overflow::table(obj);
+        if (*table).length < (*table).capacity {
+            super::overflow::append_plain(
+                table,
+                atom.get_nanbox_u64(),
+                hash,
+                value.get_nanbox_u64(),
+            );
+        } else {
+            super::overflow::grow_append_plain(
+                obj,
+                atom.get_nanbox_u64(),
+                hash,
+                value.get_nanbox_f64(),
+            );
+        }
+    });
+    true
+}
+
 /// The receiver a dynamic-key write may extend through its overflow: an
 /// ordinary, extensible object with no own descriptors and no exotic surface.
 unsafe fn dynamic_store_receiver(obj: *mut ObjectHeader) -> Option<shapes::ShapeRecordRef> {

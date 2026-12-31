@@ -143,6 +143,21 @@ fn a_direct_call_whose_callee_returns_a_number_is_a_number_call() {
     assert!(!number_call_at(src, "f(i, 1)"));
 }
 
+/// The result of a call includes the argument its callee hands back (rule
+/// R-RET-OWN): where the call is returned, and where it is stored back in
+/// a for-in (rule R-FORIN-SELF).
+#[test]
+fn a_call_that_hands_its_argument_back_is_no_number_call() {
+    let src = "const pick = (n: any, v: any): any => n ? v : n;\n\
+               const one = (): any => 1;\n\
+               function tail(v: any): any { const n = one(); return pick(n, v); }\n\
+               function all(o: any): any { const n = one(); for (const k in o) o[k] = pick(n, o[k]); return o; }\n\
+               console.log(tail({ a: 1 }), all({ a: 's', b: { q: 1 } }));";
+    assert!(number_call_at(src, "one()"));
+    assert!(!number_call_at(src, "pick(n, v)"));
+    assert!(!number_call_at(src, "pick(n, o[k])"));
+}
+
 #[test]
 fn a_body_that_may_complete_returns_undefined() {
     // `probe` returns `this.#p` or, when the read throws, completes after

@@ -2185,6 +2185,15 @@ pub(crate) unsafe fn nm_attach_events(name: &str, value: f64, _addr: usize) -> f
     }
 }
 
+/// The function properties of `bun.hash` and `bun.plugin`.
+pub(crate) unsafe fn nm_attach_bun(property_name: &str, value: f64, _closure_addr: usize) -> f64 {
+    if property_name == "hash" {
+        crate::bun_compat::decorate_bun_hash(value)
+    } else {
+        crate::bun_hook_slots::decorate_bun_plugin(value)
+    }
+}
+
 #[allow(unused_mut)]
 #[inline(always)]
 pub(crate) unsafe fn nm_attach_util(

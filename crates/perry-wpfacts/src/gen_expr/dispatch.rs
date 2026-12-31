@@ -87,6 +87,10 @@ impl<'a> Gen<'a> {
         if term {
             self.tail_term(own_at, n);
         }
+        // Rule R-FORIN-SELF: an argument `X[k]`.
+        if self.forin_self.is_some() {
+            self.forin_self_arg(e, n);
+        }
         // Rule R-CELL-GUARD (`gen/narrow.rs`): an interleaving point ends
         // the live cell narrowings.
         self.cell_step(e);

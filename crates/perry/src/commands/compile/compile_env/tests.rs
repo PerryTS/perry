@@ -430,6 +430,7 @@ fn optimization_switches_are_cache_inputs() {
         "PERRY_FACTS_LEAVING_WRITES",
         "PERRY_FACTS_LITERAL_STRINGS",
         "PERRY_FACTS_LOCAL_RANGES",
+        "PERRY_FACTS_MAP_OBJECT_KEYS",
         "PERRY_FACTS_MAP_VALUES",
         "PERRY_FACTS_NAMED_LENGTHS",
         "PERRY_FACTS_NUMBER_BIRTHS",

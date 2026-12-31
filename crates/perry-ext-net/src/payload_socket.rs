@@ -7,6 +7,7 @@ pub(crate) use super::payload_callbacks::{
 };
 use super::payload_delivery::chunk_value;
 pub(crate) use super::payload_delivery::data;
+use super::payload_socket_state::{open_new_state, open_state};
 pub(crate) use super::payload_timeout::{
     arm_deadline, refresh_timeout, refresh_timeout_proven, set_timeout,
 };
@@ -141,8 +142,7 @@ pub(crate) fn new_tls_wrapper(parent: f64) -> f64 {
             ..Default::default()
         },
     ));
-    let state = scope.root_nanbox(state(owner.get()));
-    initialize_open_state(owner.get(), state.get());
+    let state = scope.root_nanbox(open_new_state(owner.get()));
     p::own_set(owner.get(), "allowHalfOpen", allow_half_open.get());
     p::own_set(owner.get(), "_parent", parent.get());
     let parent_state = scope.root_nanbox(self::state(transport_owner.get()));
@@ -224,13 +224,12 @@ pub(crate) fn initialize_socket(
         }
         None => p::alloc_socket(route, fields),
     });
-    let state = scope.root_nanbox(state(owner.get()));
+    open_new_state(owner.get());
     p::own_set(
         owner.get(),
         "allowHalfOpen",
         f64::from_bits(JsValue::from_bool(allow_half_open).bits()),
     );
-    initialize_open_state(owner.get(), state.get());
     let resource = scope.root_nanbox(prepare_tcp(owner.get(), trigger));
     provider::notify(resource.get());
     apply_duplex_options(owner.get(), options.get());
@@ -387,56 +386,6 @@ fn prepare_tcp(owner: f64, trigger: u64) -> f64 {
     resource.get()
 }
 
-fn initialize_open_state(owner: f64, state: f64) {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(owner);
-    let state = scope.root_nanbox(state);
-    for key in ["destroyed", "hadError", "unconnectedWriteFailed"] {
-        p::record_set(state.get(), key, f64::from_bits(JsValue::FALSE.bits()));
-    }
-    for key in ["bytesRead", "bytesWritten", LastFlow::KEY] {
-        p::record_set(state.get(), key, 0.0);
-    }
-    for key in [
-        "closeError",
-        provider::WRITE,
-        "server",
-        "serverGroup",
-        "parser",
-        "encrypted",
-        "authorized",
-        "servername",
-        "alpnProtocol",
-        "authorizationError",
-        "protocol",
-        "peerCertificateDer",
-        "sentIssuersDer",
-        "trustedIssuersDer",
-        "trustsDefaultRoots",
-        "chainAuthorized",
-        "ownCertificateDer",
-        "checkServerIdentity",
-        "identityHost",
-        "identityAccepted",
-        "identityRefused",
-        "sessionReused",
-        "tlsConnected",
-        "cipher",
-        "tlsWrapper",
-        "tlsParent",
-        super::payload_lookup::CONNECTION,
-        super::payload_lookup::ERRORS,
-    ] {
-        p::record_set(state.get(), key, p::undefined());
-    }
-    p::record_set(state.get(), "refed", f64::from_bits(JsValue::TRUE.bits()));
-    // SAFETY: This allocation runs on the owning agent; its array result is rooted or installed
-    // into a rooted record before further allocation.
-    let callbacks = unsafe { perry_ffi::js_array_alloc(0) };
-    p::record_set(state.get(), "callbacks", p::boxed_addr(callbacks as i64));
-    let _ = owner;
-}
-
 pub(crate) fn once(owner: f64, event: &str, callback: f64) {
     if !is_callback(callback) {
         return;
@@ -533,7 +482,7 @@ pub(crate) fn connect(owner: f64, arg1: f64, arg2: f64, arg3: f64) -> f64 {
             });
             // The ordinary public data property belongs to the logical
             // Socket, not this transport incarnation. Reopen preserves it.
-            initialize_open_state(owner.get(), state.get());
+            open_state(state.get(), false);
         }
     }
     if JsValue::from_bits(p::record_get(state.get(), "unconnectedWriteFailed").to_bits()).to_bool()
@@ -689,10 +638,10 @@ pub(crate) fn update_addresses(socket: OwnerLink) {
 /// The stream fields of a socket whose native memory is gone, in one number of
 /// its state record: a field each would cost every connection its writes.
 #[derive(Clone, Copy)]
-struct LastFlow(u32);
+pub(crate) struct LastFlow(u32);
 
 impl LastFlow {
-    const KEY: &str = "lastFlow";
+    pub(crate) const KEY: &str = "lastFlow";
     const READ_ENDED: u32 = 1;
     const WRITE_ENDED: u32 = 1 << 1;
     const FINISHED: u32 = 1 << 2;
@@ -941,14 +890,14 @@ pub(crate) fn destroy(owner: f64, error_value: f64) -> f64 {
     };
     let sent = pending && super::payload_tls::all_sent(socket);
     let had_handle = own != socket || parts.is_some() || connecting;
-    p::own_set(
+    p::record_set(
         close_record.get(),
         "hadHandle",
         f64::from_bits(JsValue::from_bool(had_handle).bits()),
     );
     let had_error = !JsValue::from_bits(error_value.get().to_bits()).is_undefined()
         && !JsValue::from_bits(error_value.get().to_bits()).is_null();
-    p::own_set(
+    p::record_set(
         close_record.get(),
         "error",
         if had_error {

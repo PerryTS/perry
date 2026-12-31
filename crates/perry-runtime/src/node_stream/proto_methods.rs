@@ -988,44 +988,49 @@ impl Prop {
         let slot = |slot: Slot| read_slot(stream, slot).unwrap_or(undefined);
         let data = |data: StateData| read_state_data(stream, data).unwrap_or(undefined);
         let flag = |b: bool| f64::from_bits(if b { TAG_TRUE } else { TAG_FALSE });
+        // Node answers for a receiver without a stream state too, and the
+        // process's output streams have none.
+        let state = |slot: Slot| read_slot(stream, slot).unwrap_or(flag(false));
         match self {
             // node's Duplex: both sides are.
             Prop::Destroyed if readable_side_renewed(stream) => flag(false),
-            Prop::Destroyed => slot(Slot::Destroyed),
+            Prop::Destroyed => state(Slot::Destroyed),
             Prop::Closed if read_slot(stream, Slot::ReadableSideFlags).is_some() => {
                 flag(readable_side_flag(stream, Slot::Closed))
             }
-            Prop::Closed => slot(Slot::Closed),
+            Prop::Closed => state(Slot::Closed),
             Prop::Errored => errored_value(stream).unwrap_or(f64::from_bits(TAG_NULL)),
             Prop::ReadableAborted => slot(Slot::ReadableAborted),
             Prop::ReadableLength => data(StateData::ReadableBuffered),
             Prop::ReadableHwm => data(StateData::ReadableHwm),
-            Prop::ReadableObjectMode => slot(Slot::ReadableObjectMode),
+            Prop::ReadableObjectMode => state(Slot::ReadableObjectMode),
             Prop::ReadableFlowing => readable_from_iterator::reported_flowing(stream),
-            Prop::Readable => match slot(Slot::Readable) {
+            Prop::Readable => match state(Slot::Readable) {
                 on if on.to_bits() == TAG_TRUE => flag(!stream_destroyed(stream)),
                 other => other,
             },
-            Prop::ReadableEnded => slot(Slot::EndEmitted),
+            Prop::ReadableEnded => state(Slot::EndEmitted),
             Prop::ReadableDidRead => slot(Slot::Disturbed),
             Prop::ReadableEncoding => slot(Slot::ReadableEncoding),
             Prop::ReadableBuffer => match get_hidden_value(stream, hidden_chunks_key()) {
                 Some(value) if is_array_like_value(value) => value,
                 _ => box_pointer(crate::array::js_array_alloc(0) as *const u8),
             },
-            Prop::WritableObjectMode => slot(Slot::WritableObjectMode),
+            Prop::WritableObjectMode => state(Slot::WritableObjectMode),
             Prop::WritableHwm => data(StateData::WritableHwm),
             Prop::WritableLength => data(StateData::WritableLength),
-            Prop::WritableNeedDrain => slot(Slot::WritableNeedDrain),
-            Prop::WritableCorked => data(StateData::WritableCorked),
-            Prop::Writable => match slot(Slot::Writable) {
+            Prop::WritableNeedDrain => state(Slot::WritableNeedDrain),
+            Prop::WritableCorked => {
+                read_state_data(stream, StateData::WritableCorked).unwrap_or(0.0)
+            }
+            Prop::Writable => match state(Slot::Writable) {
                 on if on.to_bits() == TAG_TRUE => {
                     flag(!writable_destroyed(stream) && !stream_errored(stream))
                 }
                 other => other,
             },
-            Prop::WritableEnded => slot(Slot::WritableEnded),
-            Prop::WritableFinished => slot(Slot::WritableFinished),
+            Prop::WritableEnded => state(Slot::WritableEnded),
+            Prop::WritableFinished => state(Slot::WritableFinished),
             Prop::WritableBuffer => match buffered_writable_writes(stream) {
                 Some(value) if is_array_like_value(value) => {
                     let arr = raw_ptr_from_value(value) as *const crate::array::ArrayHeader;

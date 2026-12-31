@@ -6,8 +6,7 @@
 
 use super::*;
 use crate::intl::cldr::{self, INTERVALS};
-use crate::intl::date_collator::icu::CivilTime;
-use crate::intl::date_collator::icu::StyleOptions;
+use crate::intl::date_collator::icu::{CivilTime, StyleOptions, icu_range_endpoint_parts};
 
 const RS: char = '\u{1e}';
 const US: char = '\u{1f}';
@@ -139,14 +138,39 @@ pub(super) fn range_parts(
         .map_or(1, |(_, w)| *w);
     let has = |letters: &str| skeleton.iter().any(|(c, _)| letters.contains(*c));
     let (has_date, has_time) = (has("GyMdE"), has("aBhHms"));
-    if px == py && (has_time || !date_differs) {
+    if px == py && !date_differs {
         return single();
     }
     // Without an interval pattern the time takes the pattern of a range.
     let ranged = |px: &[Part], py: &[Part], one_day: bool| {
         let both = has_time.then(|| Some((endpoint(x, px, one_day)?, endpoint(y, py, one_day)?)));
-        both.flatten().unwrap_or_else(|| (px.to_vec(), py.to_vec()))
+        both.flatten().unwrap_or_else(|| {
+            let again =
+                |ms| plan::parts_with(obj, ms, temporal_kind, "").filter(|_| has_date && !one_day);
+            again(x)
+                .zip(again(y))
+                .unwrap_or_else(|| (px.to_vec(), py.to_vec()))
+        })
     };
+    if has_time && date_differs {
+        // ICU writes the largest field that differs, down to the day, when the
+        // format has no such field.
+        let (largest, added) = if lx.0 != ly.0 {
+            ('y', "yMd")
+        } else if lx.1 != ly.1 {
+            ('M', "Md")
+        } else {
+            ('d', "d")
+        };
+        let added = if has_date { added } else { "yMd" };
+        // ICU does not take a month that stands alone for one.
+        let month_alone = plan::of(obj, temporal_kind).is_some_and(|plan| plan.month_alone);
+        let lacks = !has(&largest.to_string()) || (largest == 'M' && month_alone);
+        let whole = |ms| plan::parts_with(obj, ms, temporal_kind, added);
+        if lacks && let (Some(a), Some(b)) = (whole(x), whole(y)) {
+            return fallback(&a, &b);
+        }
+    }
     if has_date && has_time {
         if date_differs {
             let (px, py) = ranged(px, py, false);
@@ -228,7 +252,10 @@ pub(super) fn range_parts(
             local: ly,
         },
     );
-    match interval(&ctx, &skeleton, &core.0, &core.1) {
+    // CLDR has no interval pattern for the names that stand alone.
+    let alone = plan::of(obj, temporal_kind).is_some_and(|plan| plan.alone);
+    let found = (!alone).then(|| interval(&ctx, &skeleton, &core.0, &core.1));
+    match found.flatten() {
         Some(mut out) => {
             append_tagged(&mut out, zone, "shared");
             merge_literals(out)
@@ -458,7 +485,8 @@ fn split_date_time(px: &[Part], py: &[Part], glues: [&str; 2]) -> Option<(Vec<Pa
     }
     let own = middles
         .iter()
-        .find_map(|middle| joiner.strip_suffix(middle));
+        .filter_map(|middle| joiner.strip_suffix(middle))
+        .min_by_key(|own| own.len());
     let mut date = px[..=last_date].to_vec();
     if let Some(own) = own.filter(|own| !own.is_empty()) {
         date.push(("literal", own.to_string()));
@@ -842,7 +870,13 @@ fn render_field(ctx: &Ctx, letter: char, count: usize, end: &Endpoint) -> Option
             .value("month")
             .filter(|v| digit_values(v).is_none())
             .map(|v| ("month", v.to_string())),
-        'M' | 'L' => numeric("month", None, Some(month)),
+        'M' | 'L' => match end.value("month") {
+            // The single format wrote its name (cs `17. května`, `17.–19. 5.`).
+            Some(shown) if digit_values(shown).is_none() => {
+                Some(("month", pad(month, count, zero()?)))
+            }
+            _ => numeric("month", None, Some(month)),
+        },
         'd' => numeric("day", None, Some(day)),
         'E' | 'c' => text("weekday"),
         // The single format of a component time writes `a` (zh-TW `上午`);

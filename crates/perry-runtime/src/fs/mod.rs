@@ -36,6 +36,7 @@ pub use dir_glob_watch::*;
 mod fd_entry;
 use fd_entry::FdEntry;
 mod fd_ops;
+mod fd_source;
 pub(crate) mod io_args;
 pub use fd_ops::*;
 pub(crate) use io_args::*;
@@ -774,11 +775,10 @@ pub extern "C" fn js_fs_exists_sync(path_value: f64) -> i32 {
             return 0;
         }
 
-        if crate::agent_state::fs::path_exists(&path_str) {
-            1
-        } else {
-            0
-        }
+        i32::from(
+            crate::agent_state::fs::path_exists(&path_str)
+                || crate::node_api_host::hooks::ships_absent_path(&path_str),
+        )
     }
 }
 

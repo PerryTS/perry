@@ -18,15 +18,14 @@
 //! `pub use class_registry::*` glob in `object/mod.rs`). Pure relocation.
 
 pub use super::class_handles::{
-    FetchHandleKindProbeFn, HandleMethodDispatchFn, HandleOwnPropertyNamesDispatchFn,
-    HandlePropertyDispatchFn, HandlePropertySetDispatchFn, HandlePrototypeDispatchFn,
-    HttpClientHandleKindProbeFn, HttpServerHandleKind, HttpServerHandleKindProbeFn,
-    NetSocketHandleProbeFn, StreamHandleKindProbeFn, StreamHandleProbeFn, TlsHandleKindProbeFn,
-    fetch_handle_kind_probe, handle_method_dispatch, handle_own_property_names_dispatch,
-    handle_property_dispatch, handle_property_set_dispatch, handle_prototype_dispatch,
-    handle_receiver_value, http_client_handle_kind_probe, http_server_handle_kind_probe,
-    js_register_fetch_handle_kind_probe, js_register_handle_method_dispatch,
-    js_register_handle_own_property_names_dispatch, js_register_handle_property_dispatch,
+    FetchHandleKindProbeFn, HandleMethodDispatchFn, HandlePropertyDispatchFn,
+    HandlePropertySetDispatchFn, HandlePrototypeDispatchFn, HttpClientHandleKindProbeFn,
+    HttpServerHandleKind, HttpServerHandleKindProbeFn, NetSocketHandleProbeFn,
+    StreamHandleKindProbeFn, StreamHandleProbeFn, TlsHandleKindProbeFn, fetch_handle_kind_probe,
+    handle_method_dispatch, handle_property_dispatch, handle_property_set_dispatch,
+    handle_prototype_dispatch, handle_receiver_value, http_client_handle_kind_probe,
+    http_server_handle_kind_probe, js_register_fetch_handle_kind_probe,
+    js_register_handle_method_dispatch, js_register_handle_property_dispatch,
     js_register_handle_property_set_dispatch, js_register_handle_prototype_dispatch,
     js_register_http_server_handle_kind_probe, js_register_net_socket_handle_probe,
     js_register_stream_handle_kind_probe, js_register_stream_handle_probe,

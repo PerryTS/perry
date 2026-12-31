@@ -398,6 +398,40 @@ fn a_symbol_keyed_field_follows_the_string_keys() {
     assert!(keys("Text").is_err() && keys("Own").is_err());
 }
 
+/// `EventEmitter.init` runs in `super()`: a subclass at any depth lists the
+/// keys it creates, the two symbols included, before the class's own. A key it
+/// did not list would send every instance to an overflow.
+#[cfg(not(feature = "native-frontend-host"))]
+#[test]
+fn an_event_emitter_subclass_lists_the_initializers_symbols() {
+    let hir = lower(
+        "import { EventEmitter } from \"node:events\";\n\
+         class One extends EventEmitter { n = 0; }\n\
+         class Two extends One { m = 0; }\n",
+    );
+    let layouts = compute([("/m", &hir)], true, &BTreeMap::new());
+    let keys = |class: &str| -> Vec<String> {
+        let id = hir.classes.iter().find(|c| c.name == class).unwrap().id;
+        let family = layouts.families.get(&id).expect("a family");
+        family
+            .keys
+            .iter()
+            .map(|(k, _)| k.spelling().to_string())
+            .collect()
+    };
+    let shape_mode = format!("@@rt:{}", perry_abi::RUNTIME_SYMBOL_SHAPE_MODE);
+    let capture = format!("@@rt:{}", perry_abi::RUNTIME_SYMBOL_K_CAPTURE);
+    let init = [
+        "_events",
+        "_eventsCount",
+        &shape_mode,
+        "_maxListeners",
+        &capture,
+    ];
+    assert_eq!(keys("One"), [&init[..], &["n"]].concat());
+    assert_eq!(keys("Two"), [&init[..], &["n", "m"]].concat());
+}
+
 /// THR3: a constructor's literal data definition is a family key with
 /// the definition's attributes, at its statement position; an all-default
 /// one, an accessor, a computed key, a key also stored by `[[Set]]` and a
@@ -551,4 +585,30 @@ fn a_parameter_as_new_target_refuses_the_value_classes() {
          console.log(v);",
     );
     assert!(refused.contains("P"), "{refused:?}");
+}
+
+#[test]
+fn a_constructor_function_votes_its_keys_in_the_order_it_adds_them() {
+    // `this.a = this.b = v` evaluates the store of `b` first, and a minified
+    // constructor is one comma expression, or has its stores behind `&&`: each
+    // lists the keys an instance gets, so each read takes the slot it has.
+    for body in [
+        "this.tag = t; this.sibling = this.child = this.up = null; this.lanes = 0;",
+        "this.tag = t, this.sibling = this.child = this.up = null, this.lanes = 0;",
+        "this.tag = t; t && (this.sibling = this.child = this.up = null); this.lanes = 0;",
+    ] {
+        let hir = lower(&format!(
+            "function Node(t) {{ {body} }}
+             function sum(n) {{ return n.tag + n.up + n.child + n.sibling + n.lanes; }}
+             sum(new Node(1));"
+        ));
+        let colours = colouring(&[("test", &hir)], &FromHir);
+        for (slot, key) in ["tag", "up", "child", "sibling", "lanes"]
+            .iter()
+            .enumerate()
+        {
+            let found = colours.colored(key).map(|(_, slot)| slot);
+            assert_eq!(found, Some(slot as u32), "{key} in {body}");
+        }
+    }
 }

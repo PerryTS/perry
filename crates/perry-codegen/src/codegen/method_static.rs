@@ -681,6 +681,7 @@ pub(in crate::codegen) fn compile_static_method(
         &f.params,
         Some(&f.body),
         crate::codegen::arguments::ArgumentsCallee::Undefined,
+        None,
     );
     // #10812: throw a catchable RangeError before the native stack runs out.
     crate::expr::numeric_order::parameters_ready(&mut ctx, &f.params);

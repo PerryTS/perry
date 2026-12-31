@@ -39,6 +39,8 @@ mod slice_ops;
 #[cfg(test)]
 mod species_tests;
 #[cfg(test)]
+mod subarray_tests;
+#[cfg(test)]
 mod this_arg_tests;
 #[cfg(test)]
 mod thread_exit_tests;

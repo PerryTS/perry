@@ -49,6 +49,7 @@ pub(crate) mod compat_response;
 mod controls;
 pub(crate) mod dispatch;
 pub(crate) mod emitter;
+mod file_response;
 pub(crate) mod headers;
 pub(crate) mod parked;
 mod pump;

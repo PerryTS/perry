@@ -41,7 +41,7 @@ fn result_dst(m: &Model, c: &Cons) -> Option<NodeId> {
         Cons::Call { call }
         | Cons::CallThis { call, .. }
         | Cons::New { call }
-        | Cons::NewProgram { call }
+        | Cons::NewProgram { call, .. }
         | Cons::NewNamed { call, .. }
         | Cons::MCall { call, .. } => m.calls[call as usize].ret,
         _ => return None,

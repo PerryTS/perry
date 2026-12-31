@@ -62,6 +62,7 @@ pub(crate) mod http2_server;
 mod http2_session_settings;
 pub(crate) mod http2_settings;
 mod http2_stream_props;
+mod http_date;
 mod https_server;
 // #10428: runtime callback for http/https/http2 exports used as values.
 mod http_server;
@@ -859,6 +860,7 @@ mod tests {
             route: None,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
+            hostless: false,
             expect: crate::server::http_server::Expect::Nothing,
         });
         let _ = perry_runtime::gc::gc_collect_minor();
@@ -996,6 +998,7 @@ mod tests {
             route: None,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
+            hostless: false,
             expect: crate::server::http_server::Expect::Nothing,
         });
         http.in_flight

@@ -230,7 +230,7 @@ pub unsafe extern "C" fn js_json_stringify(value: f64, type_hint: u32) -> *mut S
     // top-level call can have left one (#5909).
     super::reset_to_json_key();
     stringify_value(value, type_hint, &mut buf);
-    let ptr = json_string_from_native_output_bytes(buf.as_bytes());
+    let ptr = json_string_from_native_output(&buf);
     restore_stringify_buf(buf);
     stringify_exit();
     ptr

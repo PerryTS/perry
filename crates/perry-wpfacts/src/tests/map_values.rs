@@ -190,7 +190,7 @@ fn iteration_of_an_escaped_map_reads_unknown_values() {
 // A Map's values apart from its keys (`solve/map_vals.rs`): `get` of a
 // closed Map returns what `set` stored as a value, never a key.
 
-fn dump_with(src: &str, cfg: &crate::FactsConfig) -> String {
+pub(super) fn dump_with(src: &str, cfg: &crate::FactsConfig) -> String {
     let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
     let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
     crate::compute(&[("t.ts".to_string(), &hir)], cfg).dump_text()
@@ -225,7 +225,7 @@ fn program(extra: &str) -> String {
     )
 }
 
-fn sink_is_int(d: &str) -> bool {
+pub(super) fn sink_is_int(d: &str) -> bool {
     d.lines()
         .any(|l| l.starts_with("# signature module=0 func=0 params=(i32"))
 }

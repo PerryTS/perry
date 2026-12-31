@@ -74,6 +74,7 @@ fn promise_capability_this(
     rejected: NodeId,
 ) -> Option<NodeId> {
     let this = combinator_this(m, call)?;
+    let this = m.own_operand(this);
     let c = m.calls[call as usize].clone();
     let executor = collections::capability_executor(m, call, settled, rejected);
     let ex = m.node_l("promise-cap-executor");
@@ -99,7 +100,13 @@ fn promise_capability_this(
         },
     ) {
         m.promise_cap_calls.insert(mc);
-        m.cons(this, Cons::NewProgram { call: mc });
+        m.cons(
+            this,
+            Cons::NewProgram {
+                call: mc,
+                own: None,
+            },
+        );
     }
     Some(made)
 }

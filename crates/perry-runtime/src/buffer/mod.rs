@@ -96,7 +96,9 @@ pub(crate) use header::{
 // crate-internal; only the side-effect-free `is_detached_buffer` probe is
 // part of the public surface.
 pub use detach::is_detached_buffer;
-pub(crate) use detach::{array_buffer_transfer, detach_array_buffer, is_untransferable_buffer};
+pub(crate) use detach::{
+    DETACHED, array_buffer_transfer, detach_array_buffer, is_untransferable_buffer,
+};
 pub use own_props::{
     buffer_define_own_data_prop, buffer_delete_own_prop, buffer_get_own_prop, buffer_has_own_prop,
     buffer_inherited_get, buffer_inherited_has, buffer_own_prop_names, buffer_read_own_prop,
@@ -210,7 +212,7 @@ pub use numeric::{
     js_buffer_write_uint16_le,
 };
 pub(crate) use numeric_read::dispatch_numeric_read;
-pub(crate) use numeric_write::dispatch_numeric_write;
+pub(crate) use numeric_write::{dispatch_numeric_write, to_primitive_number};
 
 // ---- Re-exports: hex / base64 codec helpers ----
 pub use coding::{

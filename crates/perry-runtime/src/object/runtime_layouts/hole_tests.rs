@@ -936,7 +936,7 @@ mod first_birth {
         not(any(target_vendor = "apple", target_os = "windows")),
         unsafe(link_section = "perry_literal_layouts")
     )]
-    static mut LITERAL: PerryLayoutDesc = PerryLayoutDesc {
+    static mut UNUSED_LITERAL: PerryLayoutDesc = PerryLayoutDesc {
         image_keys: std::ptr::null_mut(),
         shape_id: std::sync::atomic::AtomicU32::new(0),
         gc_plan: 0,
@@ -963,7 +963,7 @@ mod first_birth {
     #[test]
     fn unused_literal_stays_static_and_first_birth_installs_each_agents_record() {
         crate::gc::initialize_runtime_fixture();
-        let desc = std::ptr::addr_of!(LITERAL);
+        let desc = std::ptr::addr_of!(UNUSED_LITERAL);
         unsafe {
             assert_eq!(
                 (*desc).shape_id.load(std::sync::atomic::Ordering::Acquire),
@@ -994,7 +994,7 @@ mod first_birth {
             });
             std::thread::spawn(move || {
                 crate::gc::initialize_runtime_fixture();
-                let desc = std::ptr::addr_of!(LITERAL);
+                let desc = std::ptr::addr_of!(UNUSED_LITERAL);
                 assert_eq!(crate::object::layout_desc::load_layout_id(desc), id);
                 assert!(
                     crate::object::shapes::shape_descriptor_for_word(perry_abi::LayoutWord(id))

@@ -771,7 +771,7 @@ fn partition(obj: *const ObjectHeader, vals: &[f64]) -> Vec<DfPart> {
                 r.use_grouping = "false".to_string();
             }
 
-            let nf_parts = super::number_parts_from_resolved(&r, value);
+            let nf_parts = super::number_parts_from_resolved(&r, &value.into());
 
             let separator = time_separator(&locale, &numbering);
             match result.last_mut().filter(|_| need_separator) {

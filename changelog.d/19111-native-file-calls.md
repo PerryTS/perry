@@ -1,0 +1,1 @@
+A call from regular code to an exported function of a `"use native"` file converts its arguments at the call instead of going through a second function. `BigInt(x)` as an `i64` or `u64` argument hands over its bits without making a BigInt, a typed array is proved once per call, and native objects passed again need no search. Values, errors and their order stay the same.

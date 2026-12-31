@@ -56,7 +56,7 @@ macro_rules! method {
 }
 method!(set_header_body, set_header, 1, false);
 #[rustfmt::skip] perry_ffi::realm_decl! { info perry_ffi::fn_info!(export static SET_HEADER = crate::server::response_methods::set_header_body, 3; with_declared(3)); realm { "node:http.OutgoingMessage.prototype.setHeader", capture = property_key, constructible = true, spec = {length = 2}, emit = metadata(realm_http_set_header_public); } }
-method!(write_head_body, write_head, 1, true);
+method!(write_head_body, write_head, 0, true);
 #[rustfmt::skip] perry_ffi::realm_decl! { info perry_ffi::fn_info!(export static WRITE_HEAD = crate::server::response_methods::write_head_body, 3; with_declared(3)); realm { "node:http.ServerResponse.prototype.writeHead", capture = property_key, constructible = true; } }
 method!(write_body, write, 1, false);
 #[rustfmt::skip] perry_ffi::realm_decl! { info perry_ffi::fn_info!(export static WRITE = crate::server::response_methods::write_body, 3; with_declared(3)); realm { "node:http.OutgoingMessage.prototype.write", capture = property_key, constructible = true; } }
@@ -236,7 +236,9 @@ pub(crate) unsafe fn write_head(handle: i64, args: &[f64]) -> f64 {
         // Both paths return the live receiver after any allocating header work.
         let response = super::response::js_node_http_res_write_head(
             handle,
-            number_arg(Some(args[0]), 200.0),
+            args.first()
+                .copied()
+                .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
             raw_arg(args.get(1).copied()),
             raw_arg(args.get(2).copied()),
         );

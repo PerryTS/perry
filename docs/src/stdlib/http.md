@@ -25,6 +25,9 @@ piece by piece, use `http.request`.
 {{#include ../../examples/stdlib/http/snippets.ts:node-http2-server}}
 ```
 
+A stream of a `node:http2` server sends a file with `stream.respondWithFile(path, headers, options)`, or
+with `respondWithFD()` for one that is open. It reads the file as fast as the client takes it.
+
 Own authorities, client certificates and algorithms are in [TLS and certificates](tls.md).
 
 ## WebSocket
@@ -76,6 +79,8 @@ Fastify:
 **Servers**
 
 - `createServer` takes the option `ServerResponse`, but not `IncomingMessage`.
+- A server refuses an HTTP/1.1 request with two `Host` fields with status 400, also with
+  `requireHostHeader: false`. Node.js takes the first one.
 - `maxHeaderSize` counts the same bytes as in Node.js: the request target and the names and values of
   the fields, 16 KiB by default, as the server has it when a connection starts. A server also refuses
   a request with more than 128 fields, with more than 16 KiB of bytes that do not count, such as the

@@ -280,6 +280,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         // Presence: no protocol, no identity.
         Cons::Falsy { .. }
         | Cons::Objects { .. }
+        | Cons::KeySplit { .. }
         | Cons::TypeofObject { .. }
         | Cons::Brand { .. }
         | Cons::NotNullish { .. }
@@ -299,6 +300,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
  | Cons::EventsPart { .. }
  | Cons::SpreadForeign { .. }
         | Cons::TypeIs { .. }
+        | Cons::StrEqual { .. }
         | Cons::NotUndefined { .. }
         | Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::PrimEqual { .. } | Cons::PrimNoneOf { .. } | Cons::TypeofValue { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. }
         | Cons::DeclaredArm { .. }
@@ -418,6 +420,7 @@ fn array_use(c: &Cons, m: &Model) -> Use {
     match c {
         Cons::Falsy { .. }
         | Cons::Objects { .. }
+        | Cons::KeySplit { .. }
         | Cons::TypeofObject { .. }
         | Cons::Brand { .. }
         | Cons::NotNullish { .. }
@@ -437,6 +440,7 @@ fn array_use(c: &Cons, m: &Model) -> Use {
         | Cons::EventsPart { .. }
         | Cons::SpreadForeign { .. }
         | Cons::TypeIs { .. }
+        | Cons::StrEqual { .. }
         | Cons::NotUndefined { .. }
         | Cons::Guard { .. }
         | Cons::Range { .. }
@@ -803,6 +807,20 @@ impl<'a, 'g> Scan<'a, 'g> {
                 arg_of.entry(a).or_default().push((c as CallId, u32::MAX));
             }
             ret_of.entry(cs.ret).or_default().push(c as CallId);
+            // R-FORIN-SELF: the call's whole result is its result too.
+            for &(_, live, _) in cs.own_to.iter().flatten() {
+                for k in m.nodes[live as usize].cons.iter() {
+                    if let Cons::Guard { dst, .. } = k
+                        && m.forin_self_full
+                            .contains(&g.copies.orig(*dst).unwrap_or(*dst))
+                    {
+                        let of = ret_of.entry(*dst).or_default();
+                        if !of.contains(&(c as CallId)) {
+                            of.push(c as CallId);
+                        }
+                    }
+                }
+            }
             regions.insert(cs.region);
         }
         for (n, node) in m.nodes.iter().enumerate() {
@@ -953,7 +971,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                     Cons::New { call }
                     | Cons::NewViewSpecies { call, .. }
                     | Cons::NewNamed { call, .. }
-                    | Cons::NewProgram { call }
+                    | Cons::NewProgram { call, .. }
                     | Cons::ReflectNew { call, .. } => {
                         new_calls.insert(*call);
                         let shapes = !node.pts.is_empty()
@@ -1349,6 +1367,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                                 k,
                                 Cons::Falsy { .. }
                                     | Cons::Objects { .. }
+                                    | Cons::KeySplit { .. }
                                     | Cons::TypeofObject { .. }
                                     | Cons::Brand { .. }
                                     | Cons::NotNullish { .. }
@@ -1368,6 +1387,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                                     | Cons::EventsPart { .. }
                                     | Cons::SpreadForeign { .. }
                                     | Cons::TypeIs { .. }
+                                    | Cons::StrEqual { .. }
                                     | Cons::NotUndefined { .. }
                                     | Cons::Guard { .. }
                                     | Cons::Defined { .. }
@@ -1907,6 +1927,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                 | Cons::IterSelf { .. }
                 | Cons::Falsy { .. }
                 | Cons::Objects { .. }
+                | Cons::KeySplit { .. }
                 | Cons::TypeofObject { .. }
                 | Cons::Brand { .. }
                 | Cons::NotNullish { .. }
@@ -1926,6 +1947,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                 | Cons::EventsPart { .. }
                 | Cons::SpreadForeign { .. }
                 | Cons::TypeIs { .. }
+                | Cons::StrEqual { .. }
                 | Cons::NotUndefined { .. }
                 | Cons::Guard { .. }
                 | Cons::Range { .. }

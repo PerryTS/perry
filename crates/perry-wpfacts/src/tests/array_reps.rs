@@ -283,6 +283,13 @@ fn a_slice_with_another_species_or_receiver_is_not_plain() {
     let src = "const L: any = [3, 1, 2];\nL.constructor = { [Symbol.species]: Object };\n\
                const K = L.slice();\nconsole.log(K[0]);";
     assert_eq!(rep(src, "K"), Rep::Boxed);
+    // The switch's control: a species that is no constructor (10.4.2.3 step
+    // 7: a TypeError) gives no other value, so only the species test keeps
+    // the copy Boxed. (With `Object` the wrapper it makes is a second value
+    // of `K`: rule R-SPECIES-REALM.)
+    let src = "const L: any = [3, 1, 2];\nL.constructor = { [Symbol.species]: Math };\n\
+               const K = L.slice();\nconsole.log(K[0]);";
+    assert_eq!(rep(src, "K"), Rep::Boxed);
     let cfg = FactsConfig {
         sabotage: Some("slicebirth".to_string()),
         ..Default::default()
