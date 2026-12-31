@@ -861,7 +861,9 @@ const STRESS_STEP: u64 = 10_000;
 
 /// Is a collection due by the `everyalloc` schedule?
 fn stress_due(h: &Heap) -> bool {
-    SWITCHES && h.stress_every_alloc && h.stress_runs >= 1 << ((h.youngs + h.fulls) / STRESS_STEP).min(40)
+    SWITCHES
+        && h.stress_every_alloc
+        && h.stress_runs >= 1 << ((h.youngs + h.fulls) / STRESS_STEP).min(40)
 }
 
 /// The `everyalloc` schedule: a run of one cell was opened.
@@ -1084,7 +1086,10 @@ pub fn slot_at(base: usize, addr: usize) -> Option<(bool, bool)> {
 /// `slot_at(base, addr).is_some()` without the cell's
 /// bits: is `addr` inside a cell slot of the mapping whose first region is
 /// `base`? Heap memory only, as `slot_at`.
-#[inline]
+// The archive of web programs is built for size, where `inline` alone does not hold: this is
+// the test of every word that may be a tracked header.
+#[cfg_attr(target_arch = "wasm32", inline(always))]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
 pub fn is_cell_slot(base: usize, addr: usize) -> bool {
     if addr - base >= region::REGION {
         return addr >= base + PAGE + LARGE_HDR;
