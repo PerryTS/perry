@@ -768,6 +768,18 @@ pub(crate) fn set_compaction_epoch(set: *const SetHeader) -> u32 {
     unsafe { (*set).compaction_epoch }
 }
 
+/// Overwrite the slots `[from, to)` that are about to leave the extent.
+///
+/// A store records an old-to-young slot by its own address, and a minor
+/// collection reads every recorded slot whatever `used` says, so a slot past
+/// `used` holds no reference.
+unsafe fn vacate_set_slots(elements: *mut f64, from: usize, to: usize) {
+    for i in from..to {
+        // GC_STORE_AUDIT(POINTER_FREE): the hole marker is no pointer.
+        ptr::write(elements.add(i), f64::from_bits(SET_HOLE_VALUE_BITS));
+    }
+}
+
 unsafe fn compact_set_elements(set: *mut SetHeader) {
     let used = (*set).used as usize;
     let elements = elements_ptr_mut(set);
@@ -792,6 +804,7 @@ unsafe fn compact_set_elements(set: *mut SetHeader) {
         out += 1;
     }
     debug_assert_eq!(out as u32, (*set).size);
+    vacate_set_slots(elements, out, used);
     (*set).used = out as u32;
     (*set).first_live = 0;
     if !(*set).store.is_null() {
@@ -928,6 +941,7 @@ unsafe fn ensure_capacity(set: *mut SetHeader) -> bool {
         (*next).elements as *mut u64,
         (*next).used,
     );
+    vacate_set_slots((*previous).elements, 0, (*previous).used);
     // GC_STORE_AUDIT(POINTER_FREE): Retired previous Set header elements alias cleared to null; no new edge.
     (*previous).elements = ptr::null_mut();
     (*previous).capacity = 0;
@@ -1587,6 +1601,7 @@ pub extern "C" fn js_set_clear(set: *mut SetHeader) {
             // record it as a squeeze of the whole extent.
             // GCCONC slice 3 (SATB): the whole extent leaves the set.
             crate::gc::satb_log_range(elements_ptr_mut(set) as *const u64, extent as usize);
+            vacate_set_slots(elements_ptr_mut(set), 0, extent as usize);
             (*set).used = 0;
             (*set).first_live = 0;
             if !(*set).store.is_null() {
