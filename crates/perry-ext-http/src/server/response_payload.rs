@@ -485,28 +485,28 @@ pub(crate) fn emit(handle: i64, event: &str) {
 }
 /// The fields a program may have written, read into the native state before
 /// the head is rendered (node reads them in `_implicitHeader` and
-/// `_storeHeader`).
-pub(crate) fn sync_head_fields(handle: i64) {
+/// `_storeHeader`). Returns a `statusCode` that `writeHead` refuses.
+pub(crate) fn sync_head_fields(handle: i64) -> Option<f64> {
     if !is_response(handle) {
-        return;
+        return None;
     }
     let roots = TransientRootScope::enter();
     let owner = roots.root_nanbox(value(handle));
     let get = |name: &'static [u8]| unsafe { perry_ffi::runtime_get(owner.get(), name) };
-    let code = JsValue::from_bits(get(b"statusCode").to_bits()).to_number();
+    let status = roots.root_nanbox(get(b"statusCode"));
+    let code = super::response::status_code(status.get());
     let message = JsValue::from_bits(get(b"statusMessage").to_bits()).to_owned_string();
     let send_date = truthy(get(b"sendDate"));
     let strict = truthy(get(b"strictContentLength"));
     if let Some(s) = unsafe { state((owner.get().to_bits() & PTR_MASK) as i64) } {
-        if code.is_finite() && code > 0.0 && !s.header_committed {
-            s.status_code = code as u16;
-        }
         if !s.header_committed {
+            s.status_code = code.unwrap_or(s.status_code);
             s.status_message = message;
         }
         s.send_date = send_date;
         s.strict_content_length = strict;
     }
+    code.is_none().then(|| status.get())
 }
 /// Explicit writeHead supplies the status and reads its current message in
 /// write_head_fields. Only the rendering options need synchronizing here.

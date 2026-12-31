@@ -296,6 +296,41 @@ impl ServerResponse {
         self
     }
 }
+/// The code `writeHead(status)` sends: node's `status |= 0`, from 100 to 999.
+pub(crate) fn status_code(status: f64) -> Option<u16> {
+    unsafe extern "C" {
+        fn js_dynamic_bitor(a: f64, b: f64) -> f64;
+    }
+    // Throws for a BigInt or a symbol, as the operator does.
+    let code = unsafe { js_dynamic_bitor(status, 0.0) };
+    (100.0..=999.0).contains(&code).then_some(code as u16)
+}
+
+#[cold]
+pub(crate) fn throw_invalid_status(status: f64) -> ! {
+    unsafe extern "C" {
+        fn js_util_format(args: *const perry_ffi::ArrayHeader) -> f64;
+    }
+    let scope = perry_ffi::TransientRootScope::enter();
+    let status = scope.root_nanbox(status);
+    let format = scope.root_nanbox(f64::from_bits(
+        JsValue::from_string_ptr(alloc_string("Invalid status code: %s").as_raw()).bits(),
+    ));
+    // SAFETY: both values are read from their roots after each allocation.
+    let message = unsafe {
+        let args = perry_ffi::js_array_alloc(2);
+        let args = perry_ffi::js_array_push(args, JsValue::from_bits(format.get().to_bits()));
+        let args = perry_ffi::js_array_push(args, JsValue::from_bits(status.get().to_bits()));
+        js_util_format(args)
+    };
+    let message = JsValue::from_bits(message.to_bits()).to_owned_string();
+    perry_ffi::throw_with_code(
+        &message.unwrap_or_default(),
+        "ERR_HTTP_INVALID_STATUS_CODE",
+        perry_ffi::ErrorKind::RangeError,
+    )
+}
+
 /// node's `STATUS_CODES[statusCode] || 'unknown'`.
 pub(crate) fn status_text(code: u16) -> &'static str {
     http::StatusCode::from_u16(code)
@@ -852,9 +887,20 @@ pub unsafe extern "C" fn js_node_http_res_write_head(
     let response_root = response_scope.root_addr(handle);
     let arg2 = response_scope.root_nanbox(f64::from_bits(arg2 as u64));
     let arg3 = response_scope.root_nanbox(f64::from_bits(arg3 as u64));
+    let status = response_scope.root_nanbox(status);
     if response_headers_sent(response_root.get()) {
         throw_headers_sent(response_root.get(), "write");
     }
+    let code = if response_state(response_root.get()).is_some_and(|sr| sr.http2_compat) {
+        let code = JsValue::from_bits(status.get().to_bits()).to_number();
+        (code.is_finite() && code > 0.0).then_some(code as u16)
+    } else {
+        let code = status_code(status.get());
+        if code.is_none() {
+            throw_invalid_status(status.get());
+        }
+        code
+    };
     heap::sync_head_options(response_root.get());
     let arg2 = arg2.get().to_bits() as i64;
     let arg3 = arg3.get().to_bits() as i64;
@@ -886,9 +932,7 @@ pub unsafe extern "C" fn js_node_http_res_write_head(
         if sr.headers_sent {
             return response_root.get();
         }
-        if status.is_finite() && status > 0.0 {
-            sr.status_code = status as u16;
-        }
+        sr.status_code = code.unwrap_or(sr.status_code);
         sr.commit_status_message(status_message);
         if let Some(headers) = direct_headers {
             sr.committed_headers = Some(headers);
@@ -901,7 +945,7 @@ pub unsafe extern "C" fn js_node_http_res_write_head(
     }
     if heap::is_response(response_root.get()) {
         // The public writeHead already read the program's head fields above.
-        finish_heap_head(response_root.get(), status, status_message_arg);
+        finish_heap_head(response_root.get(), status_message_arg);
     } else if response_state(response_root.get()).is_some_and(|s| s.committed_headers.is_none()) {
         let headers = header_values::snapshot(response_root.get());
         if let Some(sr) = response_state_mut(response_root.get()) {
@@ -969,16 +1013,17 @@ pub(crate) fn implicit_header(handle: i64) {
     let scope = perry_ffi::TransientRootScope::enter();
     let owner = scope.root_addr(handle);
     // The status of record is the response's own `statusCode` field.
-    if response_state(owner.get())
-        .is_some_and(|sr| !(sr.headers_sent || sr.header_committed || sr.writable_ended))
-    {
-        heap::sync_head_fields(owner.get());
+    let headless =
+        |sr: &&ResponseState| !(sr.headers_sent || sr.header_committed || sr.writable_ended);
+    let mut refused = None;
+    if response_state(owner.get()).is_some_and(|sr| headless(&sr)) {
+        refused = heap::sync_head_fields(owner.get()).map(|status| scope.root_nanbox(status));
     }
-    let status = match response_state(owner.get()) {
-        Some(sr) if !(sr.headers_sent || sr.header_committed || sr.writable_ended) => {
-            f64::from(sr.status_code)
-        }
-        _ => return,
+    let Some(code) = response_state(owner.get())
+        .filter(headless)
+        .map(|sr| f64::from(sr.status_code))
+    else {
+        return;
     };
     let name = b"writeHead";
     // SAFETY: a property read on the live response value; `owner` keeps the
@@ -994,6 +1039,9 @@ pub(crate) fn implicit_header(handle: i64) {
     if unsafe { js_value_is_closure(method.to_bits() as i64) } == 0
         || unsafe { super::response_methods::is_intrinsic_write_head(method) }
     {
+        if let Some(status) = refused {
+            throw_invalid_status(status.get());
+        }
         // The intrinsic `writeHead(this.statusCode)` the caller commits
         // natively: it carries no reason.
         if let Some(sr) = response_state_mut(owner.get()) {
@@ -1002,6 +1050,7 @@ pub(crate) fn implicit_header(handle: i64) {
         return;
     }
     let this = perry_ffi::JsThis::from_f64(handle_to_pointer_f64(owner.get()));
+    let status = refused.map_or(code, |status| status.get());
     // SAFETY: `method` is a live closure read above with no allocation since.
     unsafe { perry_ffi::call_value(method, this, &[status]) };
 }
@@ -1032,14 +1081,10 @@ pub(super) fn call_write_head(handle: i64) -> f64 {
 
 /// node's `writeHead` on a heap response: `statusMessage`, `statusCode`, then
 /// `_header` (`_storeHeader`).
-fn finish_heap_head(handle: i64, status: f64, reason: Option<String>) {
+fn finish_heap_head(handle: i64, reason: Option<String>) {
     let scope = perry_ffi::TransientRootScope::enter();
     let owner = scope.root_addr(handle);
-    let code = if status.is_finite() && status > 0.0 {
-        status as u16
-    } else {
-        response_state(owner.get()).map_or(200, |sr| sr.status_code)
-    };
+    let code = response_state(owner.get()).map_or(200, |sr| sr.status_code);
     heap::write_head_fields(owner.get(), code, reason);
     if response_state(owner.get()).is_some_and(|s| s.committed_headers.is_none()) {
         let headers = header_values::snapshot(owner.get());

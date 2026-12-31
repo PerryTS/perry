@@ -482,10 +482,11 @@ pub unsafe extern "C" fn js_node_http_response_head_fields(response: f64, out: *
         } else {
             crate::object::js_object_record_get_by_bytes(obj, name.as_ptr(), name.len()).bits()
         };
-        *out.add(i) = if bits == crate::value::TAG_HOLE {
-            crate::value::TAG_UNDEFINED
-        } else {
-            bits
+        *out.add(i) = match bits {
+            // The prototype's, unlike a `statusCode` set to `undefined`.
+            crate::value::TAG_HOLE if slot == s::STATUS_CODE => 200f64.to_bits(),
+            crate::value::TAG_HOLE => crate::value::TAG_UNDEFINED,
+            bits => bits,
         };
     }
     on_layout
