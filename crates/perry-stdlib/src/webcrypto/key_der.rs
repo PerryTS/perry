@@ -138,7 +138,7 @@ fn bits(content: &[u8]) -> Option<Vec<u8>> {
 
 /// The uncompressed form of `point`, when it is on `curve`. OpenSSL has the
 /// hybrid form (6 or 7, by the parity of y) and not the compact one (5).
-fn uncompressed(curve: EcNamedCurve, point: &[u8]) -> Option<Vec<u8>> {
+pub(super) fn uncompressed(curve: EcNamedCurve, point: &[u8]) -> Option<Vec<u8>> {
     let mut point = point.to_vec();
     match point[..] {
         [2..=4, ..] => {}

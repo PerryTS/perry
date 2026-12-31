@@ -1,4 +1,4 @@
-use super::key_der::{from_der, has_bare_material, to_der};
+use super::key_der::{from_der, has_bare_material, to_der, uncompressed};
 use super::*;
 
 use crate::crypto::util::{set_object_string_field, set_object_value_field};
@@ -363,17 +363,12 @@ unsafe fn import_key(
     }
     if is_ec_key_algo(key_algo) {
         let ok = match (ec_curve_for_key_algo(key_algo), kind) {
-            (Some(EcNamedCurve::P256), KeyKind::Public) => {
-                P256PublicKey::from_sec1_bytes(&key_bytes).is_ok()
-            }
+            // A compressed or hybrid point is stored, and exported, uncompressed.
+            (Some(curve), KeyKind::Public) => uncompressed(curve, &key_bytes)
+                .map(|point| key_bytes = point)
+                .is_some(),
             (Some(EcNamedCurve::P256), _) => P256SecretKey::from_slice(&key_bytes).is_ok(),
-            (Some(EcNamedCurve::P384), KeyKind::Public) => {
-                P384PublicKey::from_sec1_bytes(&key_bytes).is_ok()
-            }
             (Some(EcNamedCurve::P384), _) => P384SecretKey::from_slice(&key_bytes).is_ok(),
-            (Some(EcNamedCurve::P521), KeyKind::Public) => {
-                P521PublicKey::from_sec1_bytes(&key_bytes).is_ok()
-            }
             (Some(EcNamedCurve::P521), _) => P521SecretKey::from_slice(&key_bytes).is_ok(),
             _ => false,
         };

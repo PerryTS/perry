@@ -95,7 +95,8 @@ pub(crate) fn pkcs8(oid: &[u8], params: &[u8], key: &[u8]) -> Zeroizing<Vec<u8>>
 }
 
 /// `ECPrivateKey ::= SEQUENCE { 1, privateKey, [0] parameters, [1] publicKey }`.
-/// The version can be any number, as in OpenSSL.
+/// The version can be any number of up to four bytes without padding, as in
+/// OpenSSL.
 pub(crate) struct EcKey<'a> {
     version: &'a [u8],
     pub(crate) secret: &'a [u8],
@@ -104,7 +105,11 @@ pub(crate) struct EcKey<'a> {
 }
 
 pub(crate) fn ec_key(mut fields: &[u8]) -> Option<EcKey<'_>> {
-    let version = next(&mut fields).filter(|value| value.tag == INTEGER)?;
+    let is_version = |value: &Value| {
+        let padded = matches!(value.content, [0, 0..=0x7f, ..] | [0xff, 0x80..=0xff, ..]);
+        value.tag == INTEGER && value.content.len() <= 4 && !padded
+    };
+    let version = next(&mut fields).filter(is_version)?;
     let secret = next(&mut fields).filter(|value| value.tag == OCTET_STRING)?;
     let mut key = EcKey {
         version: version.encoded,
