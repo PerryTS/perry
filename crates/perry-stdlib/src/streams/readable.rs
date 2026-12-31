@@ -3,9 +3,9 @@
 use super::{
     AcquireError, JSValue, Promise, ReadableState, RsRef, TAG_FALSE, TAG_TRUE, TAG_UNDEFINED,
     acquire_reader, alloc_readable, alloc_readable_with_strategy, alloc_readable_with_type,
-    alloc_uint8array_from_bytes, byob, close_pending, closure_from_bits, ensure_gc_registered,
-    invoke_start, js_promise_new, js_promise_reject, js_promise_rejected, js_promise_resolve,
-    js_stream_unwrap_handle, native, objects, pull::settle_read_requests,
+    alloc_uint8array_from_bytes, byob, callback_closure, callback_closures, close_pending,
+    ensure_gc_registered, invoke_start, js_promise_new, js_promise_reject, js_promise_rejected,
+    js_promise_resolve, js_stream_unwrap_handle, native, objects, pull::settle_read_requests,
     rejected_type_error_with_code, rs_rec, settle_stream_action_promise,
     strategy::size_then_high_water_mark, stream_action_promise, stream_id, stream_object_field,
     stream_value, tee, throw_type_error, throw_type_error_with_code, transform,
@@ -43,9 +43,9 @@ pub(crate) unsafe extern "C" fn js_readable_stream_new_with_source_type(
 ) -> f64 {
     ensure_gc_registered();
     let id = alloc_readable_with_type(
-        closure_from_bits(start_bits.to_bits()),
-        closure_from_bits(pull_bits.to_bits()),
-        closure_from_bits(cancel_bits.to_bits()),
+        callback_closure(start_bits, "source.start"),
+        callback_closure(pull_bits, "source.pull"),
+        callback_closure(cancel_bits, "source.cancel"),
         hwm,
         value_string_equals(source_type, b"bytes"),
     );
@@ -66,8 +66,8 @@ pub(crate) unsafe extern "C" fn js_readable_stream_deferred_byte_source(
     ensure_gc_registered();
     let id = alloc_readable_with_type(
         0,
-        closure_from_bits(pull_bits.to_bits()),
-        closure_from_bits(cancel_bits.to_bits()),
+        callback_closure(pull_bits, "source.pull"),
+        callback_closure(cancel_bits, "source.cancel"),
         1.0,
         true,
     );
@@ -99,7 +99,7 @@ pub(crate) unsafe extern "C" fn js_readable_stream_new_with_strategy_and_source_
         size.get_raw_mut_ptr::<ClosureHeader>() as i64
     };
     let [start_cb, pull_cb, cancel_cb] =
-        callbacks.map(|bits| closure_from_bits(bits.get_nanbox_f64().to_bits()));
+        callback_closures(callbacks, ["source.start", "source.pull", "source.cancel"]);
     let id = alloc_readable_with_strategy(
         start_cb,
         pull_cb,
@@ -141,9 +141,10 @@ pub(super) unsafe fn from_source_object(
     } else {
         0.0
     };
-    let closure = |value: &perry_runtime::gc::RuntimeHandle<'_>| {
-        closure_from_bits(value.get_nanbox_f64().to_bits())
-    };
+    let [start, pull, cancel] = callback_closures(
+        [start, pull, cancel],
+        ["source.start", "source.pull", "source.cancel"],
+    );
     let mut data = super::ReadableStreamData::new(
         super::readable_high_water_mark(high_water_mark, is_byte_stream),
         is_byte_stream,
@@ -152,9 +153,9 @@ pub(super) unsafe fn from_source_object(
     let stream = create(
         data,
         [
-            closure(&start),
-            closure(&pull),
-            closure(&cancel),
+            start,
+            pull,
+            cancel,
             if is_byte_stream {
                 0
             } else {

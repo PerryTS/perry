@@ -79,7 +79,7 @@ the first time a program needs it, checks its signature and keeps it in `~/.perr
 |---|---|---|
 | `perry/ui` | `perry target add --ui` | `@perryts/perry-ui-<triple>` |
 | `WebAssembly` | `perry target add --wasm-host` | `@perryts/perry-wasm-host-<triple>` |
-| native modules such as `node:http`, `zlib` or `bcrypt` | `perry target add --ext` | `@perryts/perry-ext-<triple>` |
+| native modules such as `node:http` or `zlib` | `perry target add --ext` | `@perryts/perry-ext-<triple>` |
 | `--target android`, `ios`, `wasi` and so on | `perry target add <target>` | `@perryts/perry-target-<triple>` |
 
 Install an npm package in exactly the version of Perry. With `PERRY_NO_AUTO_FETCH=1` Perry

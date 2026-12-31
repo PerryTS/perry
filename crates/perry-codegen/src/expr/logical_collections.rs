@@ -54,7 +54,7 @@ use super::{
     FnCtx, emit_string_literal_global, lower_expr, lower_js_args_array, nanbox_pointer_inline,
     nanbox_string_result, record_collection_number_key_fallback,
     record_collection_number_key_selected, record_collection_string_key_fallback,
-    record_collection_string_key_selected, unbox_str_handle, unbox_to_i64,
+    record_collection_string_key_selected, unbox_cell_or_zero, unbox_str_handle,
 };
 
 /// Emit one immortal identity slot for a regex optimization site.
@@ -324,7 +324,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
             // closed in the four `find*` arms.
             rooting::with_operands_rooted(ctx, &[array, callback], |ctx, vals| {
                 let blk = ctx.block();
-                let arr_handle = unbox_to_i64(blk, &vals[0]);
+                let arr_handle = unbox_cell_or_zero(blk, &vals[0]);
                 // #4091: throw TypeError for a non-callable callback before iterating.
                 let cb_handle = blk.call(I64, "js_validate_array_callback", &[(DOUBLE, &vals[1])]);
                 let result = blk.call(
@@ -347,7 +347,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
             // #7615 slice 2: same callback window as `ArrayFilter` above.
             rooting::with_operands_rooted(ctx, &[array, callback], |ctx, vals| {
                 let blk = ctx.block();
-                let arr_handle = unbox_to_i64(blk, &vals[0]);
+                let arr_handle = unbox_cell_or_zero(blk, &vals[0]);
                 // #4091: throw TypeError for a non-callable callback before iterating.
                 let cb_handle = blk.call(I64, "js_validate_array_callback", &[(DOUBLE, &vals[1])]);
                 Ok(blk.call(
@@ -367,7 +367,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
             // #7615 slice 2: same callback window as `ArrayFilter` above.
             rooting::with_operands_rooted(ctx, &[array, callback], |ctx, vals| {
                 let blk = ctx.block();
-                let arr_handle = unbox_to_i64(blk, &vals[0]);
+                let arr_handle = unbox_cell_or_zero(blk, &vals[0]);
                 // #4091: throw TypeError for a non-callable callback before iterating.
                 let cb_handle = blk.call(I64, "js_validate_array_callback", &[(DOUBLE, &vals[1])]);
                 Ok(blk.call(
@@ -392,7 +392,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                     .cloned()
                     .unwrap_or_else(|| double_literal(f64::from_bits(TAG_UNDEFINED)));
                 let blk = ctx.block();
-                let arr_handle = unbox_to_i64(blk, &vals[0]);
+                let arr_handle = unbox_cell_or_zero(blk, &vals[0]);
                 let result = blk.call(
                     I64,
                     "js_array_join_value",
@@ -921,7 +921,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                     double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
                 });
                 let blk = ctx.block();
-                let arr_handle = unbox_to_i64(blk, &vals[0]);
+                let arr_handle = unbox_cell_or_zero(blk, &vals[0]);
                 let result = blk.call(
                     I64,
                     "js_array_slice_values",

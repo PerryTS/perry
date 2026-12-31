@@ -1383,7 +1383,7 @@ fn lower_module(
         // `lower_builtin_new` consults this to gate ambiguously-named
         // built-in arms (Client / Pool / Database /
         // Decimal) on the import source — `import Client from
-        // "better-sqlite3"` should not dispatch through pg's Client arm.
+        // "bun:sqlite"` should not dispatch through pg's Client arm.
         // See issue #602.
         imported_class_sources: {
             let mut map: std::collections::HashMap<String, String> =
@@ -1401,8 +1401,7 @@ fn lower_module(
             }
             map
         },
-        // Preserve the export identity of aliased constructors. The default
-        // SQLite constructor has no named export to recover from its local name.
+        // Preserve the export identity of aliased constructors.
         imported_class_original_names: {
             let mut map = HashMap::new();
             for import in &hir.imports {
@@ -1412,12 +1411,6 @@ fn lower_module(
                             if local != imported =>
                         {
                             map.insert(local.clone(), imported.clone());
-                        }
-                        perry_hir::ImportSpecifier::Default { local }
-                            if import.has_native_value_bindings()
-                                && import.source == "better-sqlite3" =>
-                        {
-                            map.insert(local.clone(), "default".to_string());
                         }
                         _ => {}
                     }

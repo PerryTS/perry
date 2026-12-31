@@ -423,7 +423,8 @@ unsafe extern "C" {
     fn js_ffi_arg_ptr(value: f64) -> i64;
 }
 
-/// Unbox `value` to the `*const StringHeader` a native entry expects (#11519).
+/// Unbox `value` to the `*const StringHeader` a native entry expects (#11519);
+/// null when it is no string.
 ///
 /// An inline SSO string has no header behind its bits, so it is copied into a
 /// per-thread scratch header; a heap string unboxes exactly as
@@ -433,6 +434,9 @@ unsafe extern "C" {
 /// `*const StringHeader` native already has for a GC-movable heap string.
 #[inline]
 pub fn string_arg_ptr(value: f64) -> *const StringHeader {
+    if !JsValue::from_bits(value.to_bits()).is_any_string() {
+        return std::ptr::null();
+    }
     // SAFETY: `js_ffi_arg_ptr` is a pure runtime entry that accepts any value.
     unsafe { js_ffi_arg_ptr(value) as *const StringHeader }
 }
@@ -648,17 +652,10 @@ pub fn object_field_by_name(value: JsValue, key: &str) -> JsValue {
     let key = alloc_string(key);
     // Re-read AFTER the allocation: this is the post-collection value.
     let value = JsValue::from_bits(rooted.get().to_bits());
-    let bits = value.bits();
-    let obj = if value.is_pointer() {
-        value.as_pointer::<ObjectHeader>()
-    } else if bits >> 48 == 0 && bits >= 0x10000 {
-        bits as *mut ObjectHeader
-    } else {
-        std::ptr::null_mut()
-    };
-    if obj.is_null() {
+    if !value.is_pointer() {
         return JsValue::UNDEFINED;
     }
+    let obj = value.as_pointer::<ObjectHeader>();
     unsafe { js_object_get_field_by_name(obj, key.as_raw()) }
 }
 

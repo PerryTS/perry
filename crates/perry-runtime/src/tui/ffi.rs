@@ -672,7 +672,7 @@ fn read_string_2d_array(rows_ptr: i64) -> Vec<Vec<String>> {
             let bits = v.to_bits();
             let pointer_tag = bits >> 48;
             let inner_ptr = (bits & 0x0000_FFFF_FFFF_FFFF) as i64;
-            if pointer_tag >= 0x7FFD && inner_ptr != 0 {
+            if pointer_tag == crate::value::POINTER_TAG >> 48 && inner_ptr != 0 {
                 // Probably an Array — try via js_array_length first (it
                 // returns 0 for non-arrays so a real empty row reads
                 // safely as zero cells, matching the spec).

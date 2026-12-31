@@ -69,8 +69,7 @@ fn typed_error_to_string_uses_subclass_name() {
 
 #[test]
 fn get_errors_on_regular_object_reads_real_property_not_fixed_slot() {
-    // Codegen lowers EVERY `obj.errors` read to `js_error_get_errors` and
-    // then OR-s POINTER_TAG onto the result. For a *regular* object (not a
+    // A caller OR-s POINTER_TAG onto the result. For a *regular* object (not a
     // native error), the `ErrorHeader.errors` byte offset (+48) is an
     // unrelated slot, so the `errors` property is resolved generically for non-errors;
     // otherwise the caller's re-tag turns NaN-boxed garbage into a handle-band id (e.g.
@@ -85,8 +84,7 @@ fn get_errors_on_regular_object_reads_real_property_not_fixed_slot() {
     let key = s(b"errors");
     crate::object::js_object_set_field_by_name(obj, key, arr_boxed);
 
-    // The accessor receives the *cleaned* (untagged) pointer, as codegen
-    // strips the tag before the call.
+    // The accessor receives the *cleaned* (untagged) pointer.
     let got = js_error_get_errors(obj as *mut ErrorHeader);
     assert_eq!(
         got as usize, arr as usize,

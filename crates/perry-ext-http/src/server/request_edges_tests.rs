@@ -17,8 +17,17 @@ fn a_parked_request_names_every_slot_the_scanner_visits() {
     let id = alloc_incoming_message(message);
     let mut edges = Vec::new();
     SERVER_REQUEST_PAYLOADS.edges(id, &mut edges);
+    // Adopted from a thread that ended: its cells are gone.
+    perry_ffi::with_handle_mut::<IncomingMessage, _, _>(id, |message| {
+        message.owner_agent = u64::MAX;
+    });
+    let mut adopted = Vec::new();
+    SERVER_REQUEST_PAYLOADS.edges(id, &mut adopted);
     perry_ffi::drop_handle(id);
     for address in [0x1000, 0x2000, 0x3000, 0x4000, 0x5000] {
         assert!(edges.contains(&word(address)), "no edge to {address:#x}");
     }
+    // An empty property bag is the word zero.
+    adopted.retain(|word| *word != 0);
+    assert!(adopted.is_empty(), "{adopted:x?}");
 }

@@ -458,7 +458,6 @@ pub(crate) struct Contribution {
 
     // Diagnostics settled after the walk.
     pub(crate) unresolved_imports: BTreeSet<(String, PathBuf)>,
-    pub(crate) partial_binding_autoprefers: BTreeSet<String>,
     pub(crate) deferred_refusals: Vec<perry_hir::DeferredRefusal>,
 }
 
@@ -537,7 +536,6 @@ impl Contribution {
             patched_builtins_grew_after_lower,
             import_meta_bun_names_missed,
             unresolved_imports,
-            partial_binding_autoprefers,
             deferred_refusals,
         } = self;
         ctx.needs_ui |= needs_ui;
@@ -608,8 +606,6 @@ impl Contribution {
         ctx.patched_builtins_grew_after_lower |= patched_builtins_grew_after_lower;
         ctx.import_meta_bun_names_missed |= import_meta_bun_names_missed;
         ctx.unresolved_imports.extend(unresolved_imports);
-        ctx.partial_binding_autoprefers
-            .extend(partial_binding_autoprefers);
         ctx.deferred_refusals.extend(deferred_refusals);
     }
 }

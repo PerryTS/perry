@@ -107,19 +107,8 @@ fn named_key(bytes: &[u8]) -> *mut crate::string::StringHeader {
     crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32)
 }
 
-/// Accept both the NaN-boxed pointer encoding (top16 == 0x7FFD) and the
-/// raw-i64 heap-pointer form module-level object variables are stored as
-/// (mirrors the Temporal-subclass handling in `instanceof.rs`).
 fn value_heap_ptr(value: f64) -> Option<*mut u8> {
-    let bits = value.to_bits();
-    let top16 = bits >> 48;
-    let raw = if top16 == 0x7FFD {
-        (bits & crate::value::POINTER_MASK) as usize
-    } else if top16 == 0 && crate::value::addr_class::is_above_handle_band(bits as usize) {
-        bits as usize
-    } else {
-        0
-    };
+    let raw = crate::value::addr_class::object_ref_addr(value);
     if raw == 0 {
         return None;
     }

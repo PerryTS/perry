@@ -233,7 +233,6 @@ pub(crate) fn register_native_from_new_and_calls(
                 // Determine if the method returns a handle (another native instance)
                 let returns_handle = match (module_name.as_str(), method_name) {
                     ("mysql2" | "mysql2/promise", "getConnection") => Some("PoolConnection"),
-                    ("better-sqlite3", "prepare") if !crate::bs3_owner() => Some("Statement"),
                     _ => None,
                 };
                 if let Some(class_name) = returns_handle {

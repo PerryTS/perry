@@ -401,12 +401,27 @@ pub(crate) fn number_receiver_for_dispatch(value: f64) -> f64 {
 /// can still be a handle-band id — so pair it with a registry lookup or
 /// [`try_read_gc_header`] before touching memory.
 #[inline(always)]
-pub(crate) fn object_ref_addr(value: f64) -> usize {
+pub fn object_ref_addr(value: f64) -> usize {
     let bits = value.to_bits();
     if (bits & crate::value::TAG_MASK) == crate::value::POINTER_TAG {
         (bits & crate::value::POINTER_MASK) as usize
     } else {
         0
+    }
+}
+
+/// The address or id an ABI word holds, which is either a raw pointer or a
+/// boxed value. 0 for a Number and for an inline string, which name no cell. For
+/// an argument that is a JS value and never a raw pointer, use
+/// [`object_ref_addr`].
+#[inline(always)]
+pub(crate) const fn word_payload_addr(bits: u64) -> usize {
+    const FIRST: u64 = crate::value::BIGINT_TAG >> 48;
+    const LAST: u64 = crate::value::STRING_TAG >> 48;
+    const HANDLE: u64 = crate::value::HANDLE_TAG >> 48;
+    match bits >> 48 {
+        0 | FIRST..=LAST | HANDLE => (bits & crate::value::POINTER_MASK) as usize,
+        _ => 0,
     }
 }
 
@@ -733,6 +748,27 @@ unsafe fn tracked_gc_header_admitting(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_or_inline_string_is_no_address() {
+        let object = crate::object::js_object_alloc(0, 0) as usize;
+        let boxed = crate::value::js_nanbox_pointer(object as i64);
+        assert_eq!(object_ref_addr(boxed), object);
+        assert_eq!(word_payload_addr(boxed.to_bits()), object);
+        assert_eq!(word_payload_addr(object as u64), object);
+        assert_eq!(word_payload_addr(crate::value::HANDLE_TAG | 7), 7);
+        // The low 48 bits of each word below equal the object's address, and
+        // the first is a positive denormal Number.
+        assert_eq!(object_ref_addr(f64::from_bits(object as u64)), 0);
+        let inline_string = crate::value::SHORT_STRING_TAG | object as u64;
+        let number = 1.0f64.to_bits() | object as u64;
+        let negative = (-1.0f64).to_bits() | object as u64;
+        let tiny = 0x8000_0000_0000_0000 | object as u64;
+        for word in [inline_string, number, negative, tiny] {
+            assert_eq!(word_payload_addr(word), 0, "{word:#x}");
+            assert_eq!(object_ref_addr(f64::from_bits(word)), 0, "{word:#x}");
+        }
+    }
 
     #[test]
     fn band_layout_is_contiguous_and_contained() {

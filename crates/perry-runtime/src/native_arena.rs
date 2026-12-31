@@ -17,11 +17,7 @@ pub struct NativePodViewHeader {
 }
 
 fn strip_nanbox(raw: u64) -> usize {
-    if raw >> 48 >= 0x7ff8 {
-        (raw & crate::value::POINTER_MASK) as usize
-    } else {
-        raw as usize
-    }
+    crate::value::addr_class::word_payload_addr(raw)
 }
 
 #[cold]
@@ -213,14 +209,7 @@ pub extern "C" fn js_native_pod_view(
 }
 
 fn strict_pod_view_from_value(value: f64, expected_layout_id: u64) -> *const NativePodViewHeader {
-    let bits = value.to_bits();
-    let raw_ptr = if crate::value::JSValue::from_bits(bits).is_pointer() {
-        (bits & crate::value::POINTER_MASK) as usize
-    } else if !value.is_nan() && (0x1000..0x0001_0000_0000_0000).contains(&bits) {
-        bits as usize
-    } else {
-        0
-    };
+    let raw_ptr = crate::value::addr_class::object_ref_addr(value);
     if raw_ptr == 0 {
         throw_type_error(b"Expected NativePodView");
     }

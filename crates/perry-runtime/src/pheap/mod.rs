@@ -789,6 +789,9 @@ fn flags_of(header: *mut u8) -> *mut u8 {
 
 impl Heap {
     fn read_env(&mut self) {
+        if !crate::pheap::SWITCHES {
+            return;
+        }
         if !self.env_read {
             self.env_read = true;
             self.cm.read_env();
@@ -832,6 +835,17 @@ impl Heap {
     }
 }
 
+/// Does this build read the collector's debugging switches (`PHEAP_*`) and carry what they
+/// start: the verifiers, the poison, the stress schedule, the sabotage words, the comparison
+/// with root records, the reports? A wasm module is downloaded and has none of them, unless its
+/// archive is built to test the collector (`gc-instruments`, `wasm-image-selftest`).
+pub const SWITCHES: bool = cfg!(any(
+    not(target_arch = "wasm32"),
+    perry_gc_instruments,
+    feature = "wasm-image-selftest",
+    feature = "pheap-audit"
+));
+
 /// Every `PHEAP_STRESS` word.
 const STRESS_WORDS: [&str; 2] = ["everyslow", "everyalloc"];
 
@@ -847,7 +861,9 @@ const STRESS_STEP: u64 = 10_000;
 
 /// Is a collection due by the `everyalloc` schedule?
 fn stress_due(h: &Heap) -> bool {
-    h.stress_every_alloc && h.stress_runs >= 1 << ((h.youngs + h.fulls) / STRESS_STEP).min(40)
+    SWITCHES
+        && h.stress_every_alloc
+        && h.stress_runs >= 1 << ((h.youngs + h.fulls) / STRESS_STEP).min(40)
 }
 
 /// The `everyalloc` schedule: a run of one cell was opened.
@@ -865,6 +881,9 @@ const STRESS_FULL_EVERY: u64 = 16;
 
 /// Does the stress schedule want the collection that is asked for to be a full?
 pub(crate) fn stress_full_due() -> bool {
+    if !crate::pheap::SWITCHES {
+        return false;
+    }
     let h = heap();
     h.stress_every_alloc && (h.youngs + h.fulls) % STRESS_FULL_EVERY == STRESS_FULL_EVERY - 1
 }
@@ -1067,7 +1086,10 @@ pub fn slot_at(base: usize, addr: usize) -> Option<(bool, bool)> {
 /// `slot_at(base, addr).is_some()` without the cell's
 /// bits: is `addr` inside a cell slot of the mapping whose first region is
 /// `base`? Heap memory only, as `slot_at`.
-#[inline]
+// The archive of web programs is built for size, where `inline` alone does not hold: this is
+// the test of every word that may be a tracked header.
+#[cfg_attr(target_arch = "wasm32", inline(always))]
+#[cfg_attr(not(target_arch = "wasm32"), inline)]
 pub fn is_cell_slot(base: usize, addr: usize) -> bool {
     if addr - base >= region::REGION {
         return addr >= base + PAGE + LARGE_HDR;
@@ -1322,6 +1344,9 @@ pub(crate) fn sabotage_unsampled() -> bool {
 /// `PHEAP_VERIFY` is on for this thread.
 #[inline]
 pub(crate) fn verifying() -> bool {
+    if !crate::pheap::SWITCHES {
+        return false;
+    }
     heap().verify
 }
 
@@ -1432,6 +1457,9 @@ pub fn trigger_asked() {
 
 /// Run the structural checks after a collection when the verifier is on.
 pub fn verify_after_collection() {
+    if !crate::pheap::SWITCHES {
+        return;
+    }
     heap().read_env();
     if heap().verify {
         verify(When::AfterCollection, None);
@@ -1440,6 +1468,9 @@ pub fn verify_after_collection() {
 
 /// Is the verifier on (`PHEAP_VERIFY`)?
 pub fn verify_enabled() -> bool {
+    if !crate::pheap::SWITCHES {
+        return false;
+    }
     heap().read_env();
     heap().verify
 }
@@ -1549,6 +1580,9 @@ pub fn mapped_ranges() -> Vec<(usize, usize)> {
 /// contract of every cell (`ARENA` on every cell, `TENURED` exactly
 /// on old cells, the object no larger than its cell), and print one line.
 pub fn report_at_exit() {
+    if !crate::pheap::SWITCHES {
+        return;
+    }
     #[cfg(feature = "pheap-audit")]
     audit::end();
     let h = heap();

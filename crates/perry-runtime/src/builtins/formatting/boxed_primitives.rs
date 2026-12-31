@@ -359,25 +359,7 @@ pub(crate) fn boxed_primitive_json_value(value: f64) -> Option<f64> {
 
 #[inline]
 pub(crate) fn boxed_primitive_payload(value: f64) -> Option<(u32, f64)> {
-    let jv = crate::value::JSValue::from_bits(value.to_bits());
-    let bits = value.to_bits();
-    let ptr = if jv.is_pointer() {
-        jv.as_pointer::<crate::object::ObjectHeader>() as *mut crate::object::ObjectHeader
-    } else if (bits >> 48) == 0
-        // A bare word is a wrapper only when the allocator owns it (#9675):
-        // a positive subnormal number spells an address-shaped word
-        // (`1e-310` is `0x1268_8b70_e62b`), and magnitude cannot tell the
-        // two apart. `Number.prototype.toString` reaches here with exactly
-        // that receiver once the dispatch tower has classified it a number.
-        && unsafe {
-            crate::value::addr_class::try_read_tracked_gc_header_of_type(bits as usize, crate::gc_object_type_pat!())
-        }
-        .is_some()
-    {
-        bits as *mut crate::object::ObjectHeader
-    } else {
-        return None;
-    };
+    let ptr = crate::value::addr_class::object_ref_addr(value) as *mut crate::object::ObjectHeader;
     // This is a defensive type-probe over arbitrary `f64` bits, so a candidate
     // that isn't a real heap object must be rejected *before* the `class_id`
     // read — otherwise a small subnormal double (e.g. raw bits `0x2800000207`)
@@ -594,12 +576,10 @@ mod tests {
 
     /// #9713: a positive subnormal number is a bare word that spells an
     /// address (`1e-310` is `0x1268_8b70_e62b`). `Number.prototype.toString`
-    /// asks this probe whether its receiver is a wrapper, so the probe must
-    /// decide by allocator ownership, never by magnitude, or it reads a header
-    /// out of unmapped memory. A wrapper handed over as a bare word is still
-    /// recognised.
+    /// asks this probe whether its receiver is a wrapper, so the probe decides
+    /// by the tag alone.
     #[test]
-    fn boxed_primitive_probe_reads_a_bare_word_only_when_the_allocator_owns_it() {
+    fn boxed_primitive_probe_reads_no_bare_word() {
         let subnormal = 1e-310f64;
         assert_eq!(subnormal.to_bits() >> 48, 0, "premise: a bare word");
         assert!(
@@ -615,10 +595,11 @@ mod tests {
             0,
             "premise: the wrapper as a bare word"
         );
-        let (class_id, payload) =
-            boxed_primitive_payload(bare).expect("an owned bare wrapper is still a wrapper");
-        assert_eq!(class_id, CLASS_ID_BOXED_NUMBER);
-        assert_eq!(payload, 42.0);
+        assert!(boxed_primitive_payload(bare).is_none());
+        assert_eq!(
+            boxed_primitive_payload(wrapper),
+            Some((CLASS_ID_BOXED_NUMBER, 42.0))
+        );
     }
 
     /// A `String` wrapper's character indices are own keys its shape does not

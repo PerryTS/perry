@@ -195,12 +195,8 @@ pub extern "C" fn js_reflect_define_property(obj: f64, key: f64, bag: f64) -> f6
             return reflect_non_object_typeerror("defineProperty");
         }
         let scope = crate::gc::RuntimeHandleScope::new();
-        // Public operands can use the admitted legacy raw object ABI. Convert
-        // them allocation-free before the collecting ToPropertyKey call.
-        let receiver =
-            scope.root_nanbox_f64(crate::object::object_ops::normalize_descriptor_operand(obj));
-        let bag =
-            scope.root_nanbox_f64(crate::object::object_ops::normalize_descriptor_operand(bag));
+        let receiver = scope.root_nanbox_f64(obj);
+        let bag = scope.root_nanbox_f64(bag);
         let key = scope.root_nanbox_f64(crate::object::js_to_property_key(key));
         let descriptor = crate::object::object_ops::decode_property_descriptor(&scope, &bag);
         // DEC 250: a definition the lock refuses is a failed

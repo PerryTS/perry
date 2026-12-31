@@ -3,17 +3,10 @@ use super::*;
 fn array_buffer_receiver_addr(this: crate::closure::JsThis) -> Option<usize> {
     let this_bits = this.bits();
     let this_jsv = JSValue::from_bits(this_bits);
-    let raw = if this_jsv.is_pointer() {
-        (this_bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else if this_bits >> 48 == 0
-        && this_bits > 0x10000
-        && crate::buffer::header_is_owned(this_bits as usize)
-    {
-        // #10694: a raw word must be allocator-owned before the brand read.
-        this_bits as usize
-    } else {
+    if !this_jsv.is_pointer() {
         return None;
-    };
+    }
+    let raw = (this_bits & 0x0000_FFFF_FFFF_FFFF) as usize;
     if crate::buffer::is_registered_buffer(raw) && crate::buffer::is_array_buffer(raw) {
         Some(raw)
     } else {
@@ -49,17 +42,10 @@ pub(crate) extern "C" fn array_buffer_byte_length_getter_thunk(
 fn shared_array_buffer_receiver_addr(this: crate::closure::JsThis) -> Option<usize> {
     let this_bits = this.bits();
     let this_jsv = JSValue::from_bits(this_bits);
-    let raw = if this_jsv.is_pointer() {
-        (this_bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else if this_bits >> 48 == 0
-        && this_bits > 0x10000
-        && crate::buffer::header_is_owned(this_bits as usize)
-    {
-        // #10694: a raw word must be allocator-owned before the brand read.
-        this_bits as usize
-    } else {
+    if !this_jsv.is_pointer() {
         return None;
-    };
+    }
+    let raw = (this_bits & 0x0000_FFFF_FFFF_FFFF) as usize;
     if crate::buffer::is_registered_buffer(raw) && crate::buffer::is_shared_array_buffer(raw) {
         Some(raw)
     } else {
@@ -448,17 +434,10 @@ fn typed_array_receiver(this: crate::closure::JsThis) -> Option<TypedArrayAccess
     use crate::value::JSValue;
     let this_bits = this.bits();
     let this_jsv = JSValue::from_bits(this_bits);
-    let raw = if this_jsv.is_pointer() {
-        (this_bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else if this_bits >> 48 == 0
-        && this_bits > 0x10000
-        && crate::buffer::header_is_owned(this_bits as usize)
-    {
-        // #10694: a raw word must be allocator-owned before the brand read.
-        this_bits as usize
-    } else {
+    if !this_jsv.is_pointer() {
         return None;
-    };
+    }
+    let raw = (this_bits & 0x0000_FFFF_FFFF_FFFF) as usize;
     if let Some(kind) = crate::typedarray_hook_slots::lookup_typed_array_kind(raw) {
         return Some(TypedArrayAccessorReceiver::Registered(
             raw as *const _,

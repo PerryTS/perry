@@ -28,6 +28,9 @@ fn finished_dirents_outlive_the_births_of_the_later_ones() {
             let path = boxed(&path);
             let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
             // Of the collections of this schedule one in 16 is a full.
+            test_every_birth_collects(true);
+            // Closes the runs of cells that were open before, and the trigger's bound with them.
+            crate::gc::js_gc_collect();
             let before = test_every_birth_collects(true);
             let opened = js_fs_opendir_value_with_path(path, undefined);
             let after = test_every_birth_collects(false);

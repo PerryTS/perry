@@ -126,7 +126,10 @@ fn global_has_own(ctx: &Ctx, name: &str) -> bool {
 
 fn eval_lit(lit: &ast::Lit) -> f64 {
     match lit {
-        ast::Lit::Str(s) => bridge::make_string(&String::from_utf8_lossy(s.value.as_bytes())),
+        ast::Lit::Str(s) => match s.value.as_str() {
+            Some(text) => bridge::make_string(text),
+            None => bridge::make_string(&String::from_utf8_lossy(s.value.as_bytes())),
+        },
         ast::Lit::Num(n) => bridge::make_number(n.value),
         ast::Lit::Bool(b) => bridge::boolean(b.value),
         ast::Lit::Null(_) => bridge::null(),
@@ -194,7 +197,68 @@ fn eval_array_lit(ctx: &Ctx, a: &ast::ArrayLit, env_idx: usize) -> f64 {
     arr
 }
 
+/// The literals [`born_literal`] takes: more names are rare, and each is
+/// compared with every other.
+const BORN_NAMES: usize = 16;
+
+/// The name and the value of a property that a literal can be born with.
+fn born_property(prop: &ast::PropOrSpread) -> Option<(&str, Option<&ast::Expr>)> {
+    let ast::PropOrSpread::Prop(prop) = prop else {
+        return None;
+    };
+    let (name, value) = match prop.as_ref() {
+        ast::Prop::Shorthand(name) => (&*name.sym, None),
+        ast::Prop::KeyValue(kv) => match &kv.key {
+            ast::PropName::Ident(name) => (&*name.sym, Some(&*kv.value)),
+            ast::PropName::Str(name) => (name.value.as_str()?, Some(&*kv.value)),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let index = name.as_bytes().first().is_none_or(u8::is_ascii_digit);
+    (!index && name != "__proto__").then_some((name, value))
+}
+
+/// A literal whose properties are all plain and have distinct names gets them
+/// in one step, after their values.
+fn born_literal(ctx: &Ctx, o: &ast::ObjectLit, env_idx: usize) -> Option<f64> {
+    if o.props.is_empty() || o.props.len() > BORN_NAMES {
+        return None;
+    }
+    let mut entries: Vec<(&str, f64)> = Vec::with_capacity(o.props.len());
+    let mut values = [None; BORN_NAMES];
+    for (prop, slot) in o.props.iter().zip(&mut values) {
+        let (name, value) = born_property(prop)?;
+        *slot = value;
+        if entries.iter().any(|(other, _)| *other == name) {
+            return None;
+        }
+        entries.push((name, bridge::undefined()));
+    }
+    let base = roots_len();
+    for (index, ((name, _), value)) in entries.iter().zip(values).enumerate() {
+        let value = match value {
+            Some(value) => eval_named(ctx, value, name, env_idx),
+            None => eval_ident(ctx, name, env_idx),
+        };
+        roots_truncate(base + index);
+        root_push(value);
+    }
+    for (index, entry) in entries.iter_mut().enumerate() {
+        entry.1 = root_get(base + index);
+    }
+    let object = bridge::object_born(&entries);
+    roots_truncate(base);
+    let intrinsics = root_get(ctx.intrinsics_idx);
+    Some(bridge::attach_intrinsic_prototype(
+        object, intrinsics, "Object",
+    ))
+}
+
 fn eval_object_lit(ctx: &Ctx, o: &ast::ObjectLit, env_idx: usize) -> f64 {
+    if let Some(object) = born_literal(ctx, o, env_idx) {
+        return object;
+    }
     let object = bridge::attach_intrinsic_prototype(
         bridge::object_new(),
         root_get(ctx.intrinsics_idx),
@@ -729,6 +793,9 @@ fn is_wasm_module_constructor(ctx: &Ctx, callee: f64) -> bool {
 }
 
 fn attach_realm_static_result(ctx: &Ctx, receiver: f64, method: &str, result: f64) -> f64 {
+    if bridge::is_base_realm(root_get(ctx.intrinsics_idx)) {
+        return result;
+    }
     // The realm's constructors are read by name only for a result they can own.
     let is_promise = crate::promise::js_value_is_promise(result) != 0;
     let is_descriptor = method == "getOwnPropertyDescriptor" && !bridge::is_undefined(result);
@@ -802,7 +869,7 @@ fn eval_call(ctx: &Ctx, c: &ast::CallExpr, env_idx: usize) -> f64 {
             let obj_idx = root_push(obj);
             match &m.prop {
                 ast::MemberProp::Ident(i) => {
-                    let name = i.sym.to_string();
+                    let name: &str = &i.sym;
                     if bridge::is_nullish(root_get(obj_idx)) {
                         bridge::throw_type_error(&format!(
                             "Cannot read properties of {} (reading '{name}')",
@@ -820,7 +887,7 @@ fn eval_call(ctx: &Ctx, c: &ast::CallExpr, env_idx: usize) -> f64 {
                             )
                             .is_some()))
                         || resolves_callee_first(root_get(obj_idx)))
-                    .then(|| root_push(bridge::get_member(root_get(obj_idx), &name)));
+                    .then(|| root_push(bridge::get_member(root_get(obj_idx), name)));
                     let codegen_blocked = !ctx.strings_allowed
                         && ((name == "constructor"
                             && crate::object::value_is_callable(root_get(obj_idx)))
@@ -828,7 +895,7 @@ fn eval_call(ctx: &Ctx, c: &ast::CallExpr, env_idx: usize) -> f64 {
                                 .is_some_and(|idx| is_string_codegen_callee(ctx, root_get(idx))));
                     let wasm_codegen_blocked = !ctx.wasm_allowed
                         && matches!(
-                            name.as_str(),
+                            name,
                             "compile" | "compileStreaming" | "instantiate" | "instantiateStreaming"
                         )
                         && is_wasm_namespace(ctx, root_get(obj_idx));
@@ -850,10 +917,10 @@ fn eval_call(ctx: &Ctx, c: &ast::CallExpr, env_idx: usize) -> f64 {
                     }
                     let receiver = root_get(obj_idx);
                     let result = callee_idx.map_or_else(
-                        || bridge::call_method(receiver, &name, &args),
+                        || bridge::call_method(receiver, name, &args),
                         |idx| call_with_args(callee, root_get(idx), receiver, &args),
                     );
-                    let result = attach_realm_static_result(ctx, receiver, &name, result);
+                    let result = attach_realm_static_result(ctx, receiver, name, result);
                     roots_truncate(obj_idx);
                     result
                 }
@@ -1004,7 +1071,12 @@ fn eval_new(ctx: &Ctx, n: &ast::NewExpr, env_idx: usize) -> f64 {
     if let ast::Expr::Ident(i) = n.callee.as_ref() {
         let name: &str = &i.sym;
         if !env::is_bound(root_get(env_idx), name) {
+            let builtin = matches!(
+                name,
+                "Error" | "TypeError" | "RangeError" | "SyntaxError" | "ReferenceError" | "RegExp"
+            ) && bridge::names_builtin(root_get(ctx.intrinsics_idx), name);
             let kind = match name {
+                _ if !builtin => None,
                 "Error" => Some(crate::error::ERROR_KIND_ERROR),
                 "TypeError" => Some(crate::error::ERROR_KIND_TYPE_ERROR),
                 "RangeError" => Some(crate::error::ERROR_KIND_RANGE_ERROR),
@@ -1033,7 +1105,7 @@ fn eval_new(ctx: &Ctx, n: &ast::NewExpr, env_idx: usize) -> f64 {
                     name,
                 );
             }
-            if name == "RegExp" {
+            if builtin && name == "RegExp" {
                 let args = eval_args(ctx, args_ast, env_idx);
                 let pattern = args
                     .first()
@@ -1068,6 +1140,10 @@ fn eval_new(ctx: &Ctx, n: &ast::NewExpr, env_idx: usize) -> f64 {
     }
     mark_by_name(by_name, root_get(callee_idx), &args);
     let result = bridge::construct(root_get(callee_idx), &args);
+    if bridge::is_base_realm(root_get(ctx.intrinsics_idx)) {
+        roots_truncate(callee_idx);
+        return result;
+    }
     let result_idx = root_push(result);
     let result = [
         "Object",

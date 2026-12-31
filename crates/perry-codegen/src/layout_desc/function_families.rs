@@ -460,54 +460,28 @@ fn current_plan<T>(ctx: &crate::expr::FnCtx<'_>, f: impl Fn(&Plan) -> Option<T>)
     })
 }
 
-/// Does evaluating `value`, a store's right-hand side in a constructor whose
-/// layout names `keys`, run no user code once a run's check holds? A value
-/// [`run_value`](crate::expr::layout_read::run_value) calls free, or a
-/// chained `this.k = <such a value>` of a named key `k`, whose store is
-/// itself a member of the run.
-fn run_value_free(value: &Expr, keys: &[&str]) -> bool {
-    use crate::expr::layout_read::{RunValue, run_value};
-    match value {
-        Expr::PropertySet {
-            object,
-            property,
-            value,
-            ..
-        } if matches!(object.as_ref(), Expr::This) => {
-            keys.contains(&property.as_str()) && run_value_free(value, keys)
-        }
-        Expr::PutValueSet {
-            target,
-            receiver,
-            key,
-            value,
-            ..
-        } if matches!(target.as_ref(), Expr::This) && matches!(receiver.as_ref(), Expr::This) => {
-            matches!(key.as_ref(), Expr::String(k) if keys.contains(&k.as_str()))
-                && run_value_free(value, keys)
-        }
-        _ => run_value(value, keys) == RunValue::Free,
-    }
-}
-
 /// The run arm of `this.<property> = value` in an ordinary function
 /// constructor's body, lowered after its value (object model step 2c, as a
 /// class constructor's `layout_read::family_run_arm`): the store fills the
 /// key's slot of the constructor's birth layout in place while the run's one
 /// check (`perry_function_run_admits`) holds. A store whose value runs no
-/// user code continues the run in flight; any other asks anew. A store of a
-/// key the layout does not name, or whose site is the generic one, ends the
-/// run: its add could move the receiver off the layout.
+/// user code continues the run of the store it directly follows (`turn`);
+/// any other asks anew. Answers the arm and the run after the store: none
+/// after a store of a key the layout does not name, whose add could move the
+/// receiver off the layout.
 pub(crate) fn run_arm(
     ctx: &mut crate::expr::FnCtx<'_>,
     this_bits: &str,
     property: &str,
     value: &Expr,
-) -> Option<crate::expr::layout_read::RunArm> {
-    use crate::expr::layout_read::{FamilyRun, RunArm};
+    turn: &crate::expr::layout_read::this_run::Turn,
+) -> (
+    Option<crate::expr::layout_read::RunArm>,
+    Option<crate::expr::layout_read::FamilyRun>,
+) {
+    use crate::expr::layout_read::{FamilyRun, RunArm, RunValue, run_value};
     use crate::types::{I32, I64, PTR};
-    let run_in = ctx.fn_ctor_run.take();
-    let (desc, pos, free) = current_plan(ctx, |plan| {
+    let target = current_plan(ctx, |plan| {
         let Plan { body, keys, .. } = plan;
         if !plan.constructed {
             return None;
@@ -525,15 +499,21 @@ pub(crate) fn run_arm(
         Some((
             format!("{body}$ctor_layout"),
             pos as u32,
-            run_value_free(value, &names),
+            run_value(value, &names) == RunValue::Free,
         ))
-    })?;
-    let carried = run_in.filter(|r| free && ctx.proof_dominates_here(&r.ok));
+    });
+    let Some((desc, pos, free)) = target else {
+        return (None, None);
+    };
+    let carried = turn
+        .run()
+        .filter(|r| r.class_id == 0 && (free || turn.follows_its_value()))
+        .filter(|r| ctx.proof_dominates_here(&r.ok))
+        .cloned();
     if let Some(r) = &carried {
         // A key the run already stored: the site overwrites its data.
         if pos <= r.last_pos {
-            ctx.fn_ctor_run = carried;
-            return None;
+            return (None, carried);
         }
     }
     // R-HOLES-TRAIL: a run continues only to the next key position; a store
@@ -555,14 +535,14 @@ pub(crate) fn run_arm(
             ctx.block().icmp_ne(I32, &c, "0")
         }
     };
-    ctx.fn_ctor_run = Some(FamilyRun {
+    let run = FamilyRun {
         ok: ok.clone(),
         // A function constructor has no class: its check is of its own layout.
         class_id: 0,
         last_pos: pos,
         from_birth: false,
-    });
-    Some(RunArm {
+    };
+    let arm = RunArm {
         ok,
         slot: pos,
         key: property.to_owned(),
@@ -572,7 +552,8 @@ pub(crate) fn run_arm(
             pos,
         )),
         from_birth: false,
-    })
+    };
+    (Some(arm), Some(run))
 }
 
 /// A store in the ordinary body is used by construction and borrowed calls.

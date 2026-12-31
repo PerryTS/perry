@@ -96,6 +96,9 @@ pub(crate) fn finish_swept_young_large(
     snapshots: &[ArenaBlockSnapshot],
     live: &[bool],
 ) -> ArenaResetStats {
+    if !crate::arena::BLOCKS {
+        return Default::default();
+    }
     // No young large block storage is published any more (`allocate` has no
     // caller), so no container reaches this visit.
     finish(Some(snapshots), Some(live), |_header| {})

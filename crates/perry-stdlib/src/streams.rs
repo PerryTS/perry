@@ -652,16 +652,34 @@ pub(crate) use self::idalloc::register_handle_trace;
 // Helpers
 // ─────────────────────────────────────────────────────────────────────
 
-unsafe fn closure_from_bits(bits: u64) -> i64 {
-    if bits == TAG_UNDEFINED || bits == TAG_NULL || bits == 0 {
+/// The closure of the callback member `name` of an underlying source, sink or
+/// transformer; 0 when it is absent. As in node every falsy value is absent and
+/// any other value is a TypeError; `start` is bound, so its error is `bind`'s.
+unsafe fn callback_closure(value: f64, name: &str) -> i64 {
+    if perry_runtime::value::js_is_truthy(value) == 0 {
         return 0;
     }
-    let top = bits >> 48;
-    if top >= 0x7FF8 {
-        (bits & POINTER_MASK) as i64
-    } else {
-        0
+    if name.ends_with(".start") && perry_runtime::closure::extract_closure_ptr(value).is_null() {
+        throw_type_error("Bind must be called on a function");
     }
+    present_callback_closure(value, name)
+}
+
+/// [`callback_closure`] of a member that only `undefined` leaves out.
+unsafe fn present_callback_closure(value: f64, name: &str) -> i64 {
+    if value.to_bits() == TAG_UNDEFINED {
+        return 0;
+    }
+    perry_runtime::validators::validate_function(value, name);
+    (value.to_bits() & POINTER_MASK) as i64
+}
+
+/// [`callback_closure`] of several rooted members.
+unsafe fn callback_closures<const N: usize>(
+    values: [perry_runtime::gc::RuntimeHandle<'_>; N],
+    names: [&str; N],
+) -> [i64; N] {
+    std::array::from_fn(|i| callback_closure(values[i].get_nanbox_f64(), names[i]))
 }
 
 /// Keep stream-family ref `id` in capture `index` of `closure` as its traced
@@ -717,15 +735,10 @@ pub(crate) unsafe fn alloc_uint8array_from_bytes(bytes: &[u8]) -> u64 {
 unsafe fn read_bytes_from_chunk(chunk_bits: u64) -> Option<Vec<u8>> {
     let chunk_bits = perry_runtime::value::flat_string_bits(chunk_bits);
     let top = chunk_bits >> 48;
-    let addr = if top == 0x7FFD || perry_runtime::value::is_heap_string_bits(chunk_bits) {
-        (chunk_bits & POINTER_MASK) as usize
-    } else if top == 0
-        && perry_runtime::value::addr_class::is_above_handle_band(chunk_bits as usize)
-    {
-        chunk_bits as usize
-    } else {
+    if top != 0x7FFD && !perry_runtime::value::is_heap_string_bits(chunk_bits) {
         return None;
-    };
+    }
+    let addr = (chunk_bits & POINTER_MASK) as usize;
     if !perry_runtime::value::addr_class::is_above_handle_band(addr) {
         return None;
     }
@@ -737,13 +750,11 @@ unsafe fn read_bytes_from_chunk(chunk_bits: u64) -> Option<Vec<u8>> {
     })
 }
 
-unsafe fn raw_pointer_addr(bits: u64) -> Option<usize> {
+unsafe fn pointer_addr(bits: u64) -> Option<usize> {
     let bits = perry_runtime::value::flat_string_bits(bits);
     let top = bits >> 48;
     if top == 0x7FFD || perry_runtime::value::is_heap_string_bits(bits) {
         Some((bits & POINTER_MASK) as usize)
-    } else if top == 0 && perry_runtime::value::addr_class::is_above_handle_band(bits as usize) {
-        Some(bits as usize)
     } else {
         None
     }

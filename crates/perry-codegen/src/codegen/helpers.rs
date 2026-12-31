@@ -1828,7 +1828,7 @@ pub(super) fn emit_callee_binding_resolutions(
         } else {
             continue;
         };
-        let handle = crate::expr::unbox_to_i64(ctx.block(), &value_box);
+        let handle = crate::expr::unbox_pointer_or_null(ctx.block(), &value_box);
         let fn_ptr = ctx.block().call(
             PTR,
             "js_closure_resolve_plain_direct_call",

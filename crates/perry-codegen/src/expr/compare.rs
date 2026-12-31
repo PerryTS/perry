@@ -43,7 +43,7 @@ use crate::type_analysis::{
 };
 use crate::types::{DOUBLE, I1, I8, I32, I64};
 
-use super::{FnCtx, lend_str_handle, lower_expr, lower_expr_value, unbox_to_i64};
+use super::{FnCtx, lend_str_handle, lower_expr, lower_expr_value};
 use crate::native_value::{LoweredValue, MaterializationReason, NativeRep, materialize_js_value};
 
 /// Runtime ABI values returned by `js_value_typeof_tag`. The classifier owns
@@ -790,6 +790,79 @@ fn emit_strict_eq_needs_helper(ctx: &mut FnCtx<'_>, l_tag: &str, r_tag: &str) ->
     let heap_sso = blk.and(I1, &l_string, &r_sso);
     let mixed_strings = blk.or(I1, &sso_heap, &heap_sso);
     blk.or(I1, &same_heap, &mixed_strings)
+}
+
+/// `l op r` of two operands the program calls BigInts. `js_bigint_cmp` reads
+/// both payloads as cells, so it runs only where both tags say BigInt; any
+/// other value takes the general comparison of `op`.
+fn lower_declared_bigint_compare(ctx: &mut FnCtx<'_>, op: CompareOp, l: &str, r: &str) -> String {
+    let (cmp_pred, general, negate) = match op {
+        CompareOp::Lt => ("slt", "js_rel_lt", false),
+        CompareOp::Le => ("sle", "js_rel_le", false),
+        CompareOp::Gt => ("sgt", "js_rel_gt", false),
+        CompareOp::Ge => ("sge", "js_rel_ge", false),
+        CompareOp::Eq => ("eq", "js_eq", false),
+        CompareOp::Ne => ("ne", "js_eq", true),
+        CompareOp::LooseEq => ("eq", "js_loose_eq", false),
+        CompareOp::LooseNe => ("ne", "js_loose_eq", true),
+    };
+    let big_idx = ctx.new_block("bigcmp.cells");
+    let general_idx = ctx.new_cold_block("bigcmp.general");
+    let merge_idx = ctx.new_block("bigcmp.merge");
+    let big_l = ctx.block_label(big_idx);
+    let general_l = ctx.block_label(general_idx);
+    let merge_l = ctx.block_label(merge_idx);
+    let blk = ctx.block();
+    let l_bits = blk.bitcast_double_to_i64(l);
+    let r_bits = blk.bitcast_double_to_i64(r);
+    let l_top = blk.lshr(I64, &l_bits, "48");
+    let r_top = blk.lshr(I64, &r_bits, "48");
+    let l_big = blk.icmp_eq(I64, &l_top, crate::nanbox::BIGINT_TAG_TOP16_I64);
+    let r_big = blk.icmp_eq(I64, &r_top, crate::nanbox::BIGINT_TAG_TOP16_I64);
+    let both = blk.and(I1, &l_big, &r_big);
+    blk.cond_br(&both, &big_l, &general_l);
+
+    ctx.current_block = big_idx;
+    let blk = ctx.block();
+    let l_cell = blk.and(I64, &l_bits, POINTER_MASK_I64);
+    let r_cell = blk.and(I64, &r_bits, POINTER_MASK_I64);
+    let order = blk.call(I32, "js_bigint_cmp", &[(I64, &l_cell), (I64, &r_cell)]);
+    let big_bit = match cmp_pred {
+        "slt" => blk.icmp_slt(I32, &order, "0"),
+        "sle" => blk.icmp_sle(I32, &order, "0"),
+        "sgt" => blk.icmp_sgt(I32, &order, "0"),
+        "sge" => blk.icmp_sge(I32, &order, "0"),
+        "eq" => blk.icmp_eq(I32, &order, "0"),
+        _ => blk.icmp_ne(I32, &order, "0"),
+    };
+    blk.br(&merge_l);
+
+    ctx.current_block = general_idx;
+    let blk = ctx.block();
+    let answer = if general.starts_with("js_rel_") {
+        let answer = blk.call(DOUBLE, general, &[(DOUBLE, l), (DOUBLE, r)]);
+        blk.bitcast_double_to_i64(&answer)
+    } else {
+        blk.call(I64, general, &[(I64, &l_bits), (I64, &r_bits)])
+    };
+    let general_bit = if negate {
+        blk.icmp_ne(I64, &answer, crate::nanbox::TAG_TRUE_I64)
+    } else {
+        blk.icmp_eq(I64, &answer, crate::nanbox::TAG_TRUE_I64)
+    };
+    blk.br(&merge_l);
+
+    ctx.current_block = merge_idx;
+    let blk = ctx.block();
+    let bit = blk.phi(I1, &[(&big_bit, &big_l), (&general_bit, &general_l)]);
+    let tagged = blk.select(
+        I1,
+        &bit,
+        I64,
+        crate::nanbox::TAG_TRUE_I64,
+        crate::nanbox::TAG_FALSE_I64,
+    );
+    blk.bitcast_i64_to_double(&tagged)
 }
 
 /// Inline loose equality (`==`/`!=`) prefix for operands whose kinds are not
@@ -1751,28 +1824,10 @@ pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> 
                 // falls through to `js_loose_eq` (loose, with full BigInt coercion) /
                 // `fcmp` (strict, where a type mismatch is correctly never-equal).
                 // Relational mixed-type already fell through to `js_rel_*`.
+                // A declared type is no proof, so both tags are tested.
                 let bigint_fast_path = is_bigint_expr(ctx, left) && is_bigint_expr(ctx, right);
                 if bigint_fast_path {
-                    let blk = ctx.block();
-                    let l_handle = unbox_to_i64(blk, &l);
-                    let r_handle = unbox_to_i64(blk, &r);
-                    let cmp = blk.call(I32, "js_bigint_cmp", &[(I64, &l_handle), (I64, &r_handle)]);
-                    let bit = match op {
-                        CompareOp::Lt => blk.icmp_slt(I32, &cmp, "0"),
-                        CompareOp::Le => blk.icmp_sle(I32, &cmp, "0"),
-                        CompareOp::Gt => blk.icmp_sgt(I32, &cmp, "0"),
-                        CompareOp::Ge => blk.icmp_sge(I32, &cmp, "0"),
-                        CompareOp::Eq | CompareOp::LooseEq => blk.icmp_eq(I32, &cmp, "0"),
-                        CompareOp::Ne | CompareOp::LooseNe => blk.icmp_ne(I32, &cmp, "0"),
-                    };
-                    let tagged = blk.select(
-                        crate::types::I1,
-                        &bit,
-                        I64,
-                        crate::nanbox::TAG_TRUE_I64,
-                        crate::nanbox::TAG_FALSE_I64,
-                    );
-                    return Ok(blk.bitcast_i64_to_double(&tagged));
+                    return Ok(lower_declared_bigint_compare(ctx, *op, &l, &r));
                 }
                 // Symbol identity is raw pointer identity when at least one
                 // operand is proven from a Symbol constructor. Unlike arrays,
@@ -2235,7 +2290,11 @@ pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> 
                     );
                     return Ok(blk.bitcast_i64_to_double(&tagged_i64));
                 }
+                // Two operands of which one is a string only by its declared
+                // type compare by `js_rel_*` below.
                 if both_strings
+                    && crate::type_analysis::string_value_is_runtime_guaranteed(ctx, left)
+                    && crate::type_analysis::string_value_is_runtime_guaranteed(ctx, right)
                     && matches!(
                         op,
                         CompareOp::Lt | CompareOp::Le | CompareOp::Gt | CompareOp::Ge

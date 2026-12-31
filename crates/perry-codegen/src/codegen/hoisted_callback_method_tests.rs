@@ -157,8 +157,8 @@ fn immutable_alias_resolves_once_without_an_identity_guard_and_keeps_the_fallbac
     assert!(body.contains("icmp ne ptr"));
     assert_eq!(
         body.matches("icmp eq i64").count(),
-        1,
-        "only the fallback asks whether the value is an object:\n{body}"
+        2,
+        "only the resolution and the fallback ask whether the value is an object:\n{body}"
     );
     assert!(
         body.lines()
@@ -187,8 +187,8 @@ fn direct_parameter_call_needs_no_alias_identity_guard() {
     assert!(body.contains("icmp ne ptr"));
     assert_eq!(
         body.matches("icmp eq i64").count(),
-        1,
-        "only the fallback asks whether the value is an object:\n{body}"
+        2,
+        "only the resolution and the fallback ask whether the value is an object:\n{body}"
     );
     assert!(
         body.lines()

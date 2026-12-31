@@ -16,7 +16,6 @@ pub(crate) fn install_readline(arm: MethodArm) {
     ARM_READLINE.set(arm);
 }
 static ARM_TLS: Hook<MethodArm> = Hook::empty();
-static ARM_SQLITE: Hook<MethodArm> = Hook::empty();
 static ARM_HTTP_CLIENT: Hook<MethodArm> = Hook::empty();
 static ARM_HTTP_SERVER: Hook<MethodArm> = Hook::empty();
 static ARM_HTTP_CLIENT_PAUSE_RESUME: Hook<MethodArm> = Hook::empty();
@@ -335,8 +334,6 @@ pub(crate) unsafe extern "C" fn js_handle_method_dispatch(
 
     try_arm!(ARM_TLS, handle, method_name, &args);
 
-    try_arm!(ARM_SQLITE, handle, method_name, &args);
-
     try_arm!(ARM_HTTP_CLIENT, handle, method_name, &args);
 
     try_arm!(ARM_HTTP_SERVER, handle, method_name, &args);
@@ -399,7 +396,7 @@ unsafe fn arm_streams(handle: i64, method_name: &str, args: &[f64]) -> Option<f6
 #[cfg(feature = "database-sqlite")]
 unsafe fn arm_node_sqlite(handle: i64, method_name: &str, args: &[f64]) -> Option<f64> {
     // bun:sqlite `Database` / `Statement` registry handles (also Bun.SQL's
-    // SQLite adapter). Keep these before the better-sqlite3 fallbacks:
+    // SQLite adapter):
     // prepare/exec/close/run/get/all overlap with different semantics.
     // node:sqlite objects never reach this tower: they are ordinary objects
     // whose methods resolve from their prototypes.
@@ -487,62 +484,6 @@ unsafe fn arm_crypto(handle: i64, method_name: &str, args: &[f64]) -> Option<f64
 unsafe fn arm_tls(handle: i64, method_name: &str, args: &[f64]) -> Option<f64> {
     if crate::tls::should_dispatch_tls_handle(handle, method_name) {
         return Some(crate::tls::dispatch_tls_handle(handle, method_name, args));
-    }
-    None
-}
-
-#[cfg(feature = "database-sqlite")]
-unsafe fn arm_sqlite(handle: i64, method_name: &str, args: &[f64]) -> Option<f64> {
-    // SQLite Statement handle: stmt.raw() / .all() / .get() / .run() —
-    // routes the dynamic-receiver path used by drizzle's
-    // `this.stmt.raw().all(...params)` chain (where `this.stmt` is
-    // any-typed because drizzle's PreparedQuery is a JS file with no
-    // type annotations). Without this, the call falls through to the
-    // generic dispatcher which doesn't know about sqlite stmts and
-    // returns null/undefined sentinels — `(number).all is not a
-    // function` then surfaces deeper down. Refs #643.
-    //
-    // Gated on `database-sqlite` so the dispatch fn (and its extern
-    // refs to `js_sqlite_stmt_*`) are only emitted when sqlite is in
-    // the build; `optimized_libs.rs` keeps the feature even when
-    // `better-sqlite3` routes to perry-ext-better-sqlite3 (the duplicate
-    // `js_sqlite_*` symbols are resolved by the linker to a single impl).
-    // Handle id spaces are not unified, so a `get` on any other handle (a
-    // fetch Response's `headers`, …) reaches this arm too. Claim only handles
-    // the sqlite registry owns: the sqlite entry points throw
-    // "The database connection is not open" for a handle they do not know.
-    unsafe extern "C" {
-        fn js_sqlite_is_stmt_handle(handle: i64) -> i32;
-        fn js_sqlite_is_db_handle(handle: i64) -> i32;
-    }
-    if matches!(method_name, "raw" | "all" | "get" | "run") && js_sqlite_is_stmt_handle(handle) != 0
-    {
-        let result = dispatch_sqlite_stmt(handle, method_name, args);
-        if result.to_bits() != perry_runtime::JSValue::undefined().bits() {
-            return Some(result);
-        }
-    }
-
-    // SQLite Database handle: db.prepare(sql) / .exec(sql) / .close() —
-    // routes the dynamic-receiver path used by drizzle's
-    // `BetterSQLiteSession.prepareQuery` body, where
-    // `const stmt = this.client.prepare(query.sql)` reads `this.client`
-    // off a class instance field whose declared type is `any`. Pre-fix
-    // the call fell through every dispatcher (the existing sqlite arm
-    // only handles Statement methods, not Database methods) and the
-    // catch-all returned NULL_OBJECT_BYTES — chained `stmt.run(...)` /
-    // `stmt.raw().all(...)` then collapsed to a number receiver and
-    // crashed with `(number).<method> is not a function` (the surface
-    // symptom of #645). The static dispatch-table path (#465) covers
-    // typed receivers; this arm is the runtime fallback for Any-typed
-    // class fields the codegen can't statically resolve. Refs #645 /
-    // #488 / #643. Method-gated to avoid claiming small handles owned
-    // by other registries (SignHandle, FastifyApp, etc.).
-    if matches!(method_name, "prepare" | "exec" | "close") && js_sqlite_is_db_handle(handle) != 0 {
-        let result = dispatch_sqlite_db(handle, method_name, args);
-        if result.to_bits() != perry_runtime::JSValue::undefined().bits() {
-            return Some(result);
-        }
     }
     None
 }
@@ -905,7 +846,6 @@ pub(super) fn install_streams() {
 #[cfg(feature = "database-sqlite")]
 pub(super) fn install_sqlite() {
     ARM_NODE_SQLITE.set(arm_node_sqlite);
-    ARM_SQLITE.set(arm_sqlite);
 }
 #[cfg(feature = "crypto")]
 unsafe fn is_crypto_kind(handle: i64, name: &str) -> bool {

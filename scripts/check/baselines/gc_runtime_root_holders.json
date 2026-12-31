@@ -276,12 +276,6 @@
       "why": "turnloop P5. `HttpPendingUpgrade` carries only handle ids (i64) and an owned `Vec<u8>` of the bytes that followed the request head — no NaN-boxed value and no heap pointer. Carrying ids rather than closure addresses is deliberate: #8082 showed that a snapshot parked in a queue goes stale across a moving collection, so the dispatcher re-reads the listeners from the server handle, whose side tables scan_http_server_roots does rewrite."
     },
     {
-      "file": "crates/perry-ext-parcel-watcher/src/lib.rs",
-      "name": "PENDING",
-      "verdict": "not_a_gc_pointer",
-      "why": "Pending watcher events carry only a subscription u64 id plus Rust-owned PathBuf/String payloads and enum tags. Callback closures live in perry-ffi CallbackRoot handles, which scan_subscription_roots visits and rewrites."
-    },
-    {
       "file": "crates/perry-runtime/src/arena/alloc_sample.rs",
       "name": "UNTIL",
       "verdict": "not_a_gc_pointer",
@@ -3181,24 +3175,6 @@
       "name": "SEEN_THIS",
       "verdict": "test_only",
       "why": "Test fixture for client_dispatch_ext.rs recording seen this. No production storage."
-    },
-    {
-      "file": "crates/perry-ext-parcel-watcher/src/lib.rs",
-      "name": "SUBSCRIPTIONS",
-      "verdict": "not_a_gc_pointer",
-      "why": "The subscription owns a numeric CallbackRoot handle. scan_subscription_roots visits the actual callback in the handle registry."
-    },
-    {
-      "file": "crates/perry-ext-parcel-watcher/src/lib.rs",
-      "name": "NEXT_ID",
-      "verdict": "not_a_gc_pointer",
-      "why": "Monotonically issued numeric registry identifiers."
-    },
-    {
-      "file": "crates/perry-ext-parcel-watcher/src/lib.rs",
-      "name": "NATIVE_EVENT_COUNT",
-      "verdict": "not_a_gc_pointer",
-      "why": "Monotone count of filesystem notifications."
     },
     {
       "file": "crates/perry-runtime/src/event_pump.rs",

@@ -2,28 +2,16 @@
 
 This page is auto-generated from Perry's compile-time API manifest (`perry-api-manifest::API_MANIFEST`). It is the source of truth for what `perry compile` accepts; references to symbols not listed here produce `R005 UnimplementedApi` (issue #463). Stubs (#464) are flagged ⚠ — they link cleanly but no-op at runtime on the chosen target.
 
-Total: 2965 entries across 105 modules.
+Total: 2895 entries across 92 modules.
 
 ## Modules
 
 - [`@lydell/node-pty`](#lydellnode-pty)
-- [`@parcel/watcher`](#parcelwatcher)
-- [`@parcel/watcher-darwin-arm64`](#parcelwatcher-darwin-arm64)
-- [`@parcel/watcher-darwin-x64`](#parcelwatcher-darwin-x64)
-- [`@parcel/watcher-linux-arm64-glibc`](#parcelwatcher-linux-arm64-glibc)
-- [`@parcel/watcher-linux-arm64-musl`](#parcelwatcher-linux-arm64-musl)
-- [`@parcel/watcher-linux-x64-glibc`](#parcelwatcher-linux-x64-glibc)
-- [`@parcel/watcher-linux-x64-musl`](#parcelwatcher-linux-x64-musl)
-- [`@parcel/watcher-win32-arm64`](#parcelwatcher-win32-arm64)
-- [`@parcel/watcher-win32-x64`](#parcelwatcher-win32-x64)
 - [`__disposable__`](#__disposable__)
 - [`__websocket__`](#__websocket__)
-- [`argon2`](#argon2)
 - [`assert`](#assert)
 - [`assert/strict`](#assertstrict)
 - [`async_hooks`](#async_hooks)
-- [`bcrypt`](#bcrypt)
-- [`better-sqlite3`](#better-sqlite3)
 - [`buffer`](#buffer)
 - [`bun`](#bun)
 - [`bun-pty`](#bun-pty)
@@ -87,7 +75,6 @@ Total: 2965 entries across 105 modules.
 - [`readline/promises`](#readlinepromises)
 - [`repl`](#repl)
 - [`sea`](#sea)
-- [`sharp`](#sharp)
 - [`sqlite`](#sqlite)
 - [`stream`](#stream)
 - [`stream/consumers`](#streamconsumers)
@@ -124,64 +111,6 @@ Total: 2965 entries across 105 modules.
 
 - `default`
 
-## `@parcel/watcher`
-
-### Methods
-
-- `__nativeEventCount` — module
-- `getEventsSince` — module
-- `subscribe` — module
-- `unsubscribe` — module
-- `writeSnapshot` — module
-
-## `@parcel/watcher-darwin-arm64`
-
-### Methods
-
-- `subscribe` — module
-
-## `@parcel/watcher-darwin-x64`
-
-### Methods
-
-- `subscribe` — module
-
-## `@parcel/watcher-linux-arm64-glibc`
-
-### Methods
-
-- `subscribe` — module
-
-## `@parcel/watcher-linux-arm64-musl`
-
-### Methods
-
-- `subscribe` — module
-
-## `@parcel/watcher-linux-x64-glibc`
-
-### Methods
-
-- `subscribe` — module
-
-## `@parcel/watcher-linux-x64-musl`
-
-### Methods
-
-- `subscribe` — module
-
-## `@parcel/watcher-win32-arm64`
-
-### Methods
-
-- `subscribe` — module
-
-## `@parcel/watcher-win32-x64`
-
-### Methods
-
-- `subscribe` — module
-
 ## `__disposable__`
 
 ### Methods
@@ -205,20 +134,6 @@ Total: 2965 entries across 105 modules.
 - `pong` — instance *(class: `Client`)*
 - `send` — instance *(class: `Client`)*
 - `terminate` — instance *(class: `Client`)*
-
-## `argon2`
-
-### Methods
-
-- `hash` — module
-- `needsRehash` — module
-- `verify` — module
-
-### Properties
-
-- `argon2d`
-- `argon2i`
-- `argon2id`
 
 ## `assert`
 
@@ -320,44 +235,6 @@ Total: 2965 entries across 105 modules.
 
 - `asyncWrapProviders`
 - `default`
-
-## `bcrypt`
-
-### Methods
-
-- `compare` — module
-- `compareSync` — module
-- `genSalt` — module
-- `genSaltSync` — module
-- `hash` — module
-- `hashSync` — module
-
-## `better-sqlite3`
-
-### Methods
-
-- `aggregate` — instance
-- `all` — instance
-- `bind` — instance
-- `close` — instance
-- `columns` — instance
-- `default` — module
-- `defaultSafeIntegers` — instance
-- `exec` — instance
-- `expand` — instance
-- `function` — instance
-- `get` — instance
-- `iterate` — instance
-- `loadExtension` — instance
-- `pluck` — instance
-- `pragma` — instance
-- `prepare` — instance
-- `raw` — instance
-- `run` — instance
-- `safeIntegers` — instance
-- `serialize` — instance
-- `transaction` — instance
-- `unsafeMode` — instance
 
 ## `buffer`
 
@@ -3092,34 +2969,6 @@ Total: 2965 entries across 105 modules.
 ### Properties
 
 - `default`
-
-## `sharp`
-
-### Methods
-
-- `autoOrient` — instance
-- `avif` — instance
-- `blur` — instance
-- `composite` — instance
-- `default` — module
-- `extend` — instance
-- `extract` — instance
-- `flip` — instance
-- `flop` — instance
-- `grayscale` — instance
-- `height` — instance
-- `jpeg` — instance
-- `metadata` — instance
-- `png` — instance
-- `resize` — instance
-- `rotate` — instance
-- `sharp` — module
-- `sharpen` — instance
-- `toBuffer` — instance
-- `toFile` — instance
-- `trim` — instance
-- `webp` — instance
-- `width` — instance
 
 ## `sqlite`
 

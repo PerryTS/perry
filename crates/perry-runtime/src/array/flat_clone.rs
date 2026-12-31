@@ -409,12 +409,7 @@ pub extern "C" fn js_array_clone(src: *const ArrayHeader) -> *mut ArrayHeader {
     // raw_addr path is reused for typed-array / Buffer / string
     // detection. Plain-pointer call sites already pass a clean ptr.
     let raw_addr = if !src.is_null() {
-        let bits = src as u64;
-        if (bits >> 48) >= 0x7FF8 {
-            (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-        } else {
-            bits as usize
-        }
+        crate::value::addr_class::word_payload_addr(src as u64)
     } else {
         0
     };
@@ -575,8 +570,8 @@ pub extern "C" fn js_array_clone(src: *const ArrayHeader) -> *mut ArrayHeader {
     // Strip NaN-box first so the registry lookup sees the real address.
     if !src.is_null() {
         let bits = src as u64;
-        let raw_addr = if (bits >> 48) >= 0x7FF8 {
-            (bits & 0x0000_FFFF_FFFF_FFFF) as usize
+        let raw_addr = if (bits >> 48) != 0 {
+            crate::value::addr_class::word_payload_addr(bits)
         } else if crate::buffer::header_is_owned(bits as usize) {
             // #10694: a raw word must be allocator-owned before the typed-array
             // probe reads its header.

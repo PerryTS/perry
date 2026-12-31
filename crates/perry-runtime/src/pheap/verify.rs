@@ -52,6 +52,9 @@ macro_rules! check {
 /// Run the checks that apply at `when`; with a host, also the checks that
 /// follow references. Not for use while a host callback is running.
 pub fn verify(when: When, host: Option<&mut dyn Host>) {
+    if !crate::pheap::SWITCHES {
+        return;
+    }
     structural(when);
     if let Some(host) = host {
         edges(when, host);
@@ -218,6 +221,9 @@ fn states_and_lists(h: &Heap) {
 
 /// Checks (b) and (e), and (c) after a collection.
 pub(super) fn structural(when: When) {
+    if !crate::pheap::SWITCHES {
+        return;
+    }
     let h = heap();
     let idle = h.mode == Mode::Idle;
     let (mut prev_end, mut committed) = (0, 0);

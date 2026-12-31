@@ -66,7 +66,8 @@ use crate::types::{DOUBLE, I32, I64, PTR};
 use super::{
     BufferAccessSpec, FnCtx, buffer_access_materialization_reason, can_lower_expr_as_i32,
     i32_bool_to_nanbox, lower_buffer_load, lower_buffer_store, lower_expr, lower_expr_as_i32,
-    materialize_js_value, nanbox_pointer_inline, nanbox_string_inline, unbox_to_i64,
+    materialize_js_value, nanbox_pointer_inline, nanbox_string_inline, unbox_cell_or_zero,
+    unbox_to_i64,
 };
 
 // #6996: ONE integer-array-index proof, shared with `expr::index_get`. This
@@ -323,7 +324,7 @@ pub(crate) fn lower_buffer_index_get_i32(
 /// and the consuming call, exactly where it was.
 fn unbox_array_and_callback(ctx: &mut FnCtx<'_>, vals: &[String]) -> (String, String) {
     let blk = ctx.block();
-    let arr_handle = unbox_to_i64(blk, &vals[0]);
+    let arr_handle = unbox_cell_or_zero(blk, &vals[0]);
     let cb_handle = blk.call(I64, "js_validate_array_callback", &[(DOUBLE, &vals[1])]);
     (arr_handle, cb_handle)
 }
@@ -488,7 +489,7 @@ pub(crate) fn lower(
         Expr::MapEntries(map) | Expr::MapKeys(map) | Expr::MapValues(map) => {
             let m_box = lower_expr(ctx, map)?;
             let blk = ctx.block();
-            let m_handle = unbox_to_i64(blk, &m_box);
+            let m_handle = unbox_cell_or_zero(blk, &m_box);
             let func_name = match expr {
                 Expr::MapEntries(_) => "js_map_entries",
                 Expr::MapKeys(_) => "js_map_keys",
@@ -503,7 +504,7 @@ pub(crate) fn lower(
         Expr::SetValues(set) => {
             let s_box = lower_expr(ctx, set)?;
             let blk = ctx.block();
-            let s_handle = unbox_to_i64(blk, &s_box);
+            let s_handle = unbox_cell_or_zero(blk, &s_box);
             let result = blk.call(I64, "js_set_to_array", &[(I64, &s_handle)]);
             Ok(nanbox_pointer_inline(blk, &result))
         }
@@ -749,7 +750,7 @@ pub(crate) fn lower(
         Expr::Uint8ArrayLength(arr) => {
             let v = lower_expr(ctx, arr)?;
             let blk = ctx.block();
-            let handle = unbox_to_i64(blk, &v);
+            let handle = unbox_cell_or_zero(blk, &v);
             let len_i32 = blk.call(I32, "js_buffer_length", &[(I64, &handle)]);
             let lowered = LoweredValue::buffer_len(len_i32);
             ctx.record_lowered_value(
@@ -1446,7 +1447,7 @@ pub(crate) fn lower(
                 let byte_offset = vals[1].clone();
                 let length = vals[2].clone();
                 let blk = ctx.block();
-                let owner_handle = unbox_to_i64(blk, &owner_value);
+                let owner_handle = unbox_cell_or_zero(blk, &owner_value);
                 let kind_i32 = (kind as i32).to_string();
                 let byte_offset_i64 = blk.fptosi(DOUBLE, &byte_offset, I64);
                 let length_i64 = blk.fptosi(DOUBLE, &length, I64);
@@ -1474,7 +1475,7 @@ pub(crate) fn lower(
         Expr::NativeArenaDispose(owner) => {
             let owner_value = lower_expr(ctx, owner)?;
             let blk = ctx.block();
-            let owner_handle = unbox_to_i64(blk, &owner_value);
+            let owner_handle = unbox_cell_or_zero(blk, &owner_value);
             blk.call_void("js_native_arena_dispose", &[(I64, &owner_handle)]);
             super::invalidate_native_owned_views_for_dispose(ctx, owner);
             Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)))

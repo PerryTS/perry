@@ -23,7 +23,7 @@ use perry_hir::types::Type as HirType;
 
 use crate::expr::{
     FnCtx, emit_root_nanbox_store_on_block, lower_expr, lower_expr_as_i32, nanbox_pointer_inline,
-    unbox_to_i64,
+    unbox_pointer_or_null, unbox_to_i64,
 };
 use crate::nanbox::{POINTER_MASK_I64, double_literal};
 use crate::types::{DOUBLE, I32, I64, PTR};
@@ -287,10 +287,7 @@ pub(crate) fn lower_native_method_call(
         return Ok(result);
     }
 
-    // Generic native module dispatch (receiver-less): fastify, mysql2,
-    // ws, pg, mongodb, better-sqlite3, etc. These were in the
-    // old Cranelift codegen's dispatch table but lost in the v0.5.0
-    // LLVM cutover.
+    // Generic native module dispatch (receiver-less).
     if object.is_none()
         && let Some(sig) = native_module_lookup(module, false, method, class_name)
     {

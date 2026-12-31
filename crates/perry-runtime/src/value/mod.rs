@@ -118,12 +118,12 @@ pub use handle::{
 };
 
 // ----- Basic NaN-box pack / unpack FFI -----
-pub(crate) use nanbox::{bool_value, nanbox_string_key, value_addr};
+pub(crate) use nanbox::{bool_value, nanbox_string_key};
 pub use nanbox::{
     js_checkpoint, js_debug_val, js_ffi_arg_ptr, js_get_string_pointer_unified, js_nanbox_bigint,
     js_nanbox_get_bigint, js_nanbox_get_handle, js_nanbox_get_pointer,
     js_nanbox_get_string_pointer, js_nanbox_handle, js_nanbox_is_bigint, js_nanbox_is_pointer,
-    js_nanbox_pointer, js_nanbox_string,
+    js_nanbox_pointer, js_nanbox_string, string_arg_ptr,
 };
 
 // ----- Dynamic arithmetic dispatch (BigInt vs float) -----

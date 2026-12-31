@@ -5,30 +5,24 @@
 
 // Each ANCHOR block below is the exact code that the crypto docs page renders
 // inline (via {{#include ... :NAME}}). The whole file is compiled and linked
-// by the doc-tests harness — `run: false` because bcrypt(cost=10) and argon2
-// at default-tunings together push past the harness's 10 s soft timeout in
-// CI. Compile + link is the contract here: it catches the API-shape drift
+// by the doc-tests harness with `run: false`. Compile + link is the contract here: it catches the API-shape drift
 // these tests guard against (e.g. a `jwt.sign` overload changing).
 
-// ANCHOR: bcrypt
-import bcrypt from "bcrypt"
+// ANCHOR: passwords
+import { argon2Sync, randomBytes, timingSafeEqual } from "node:crypto"
 
-async function bcryptExample(): Promise<void> {
-    const hash = await bcrypt.hash("mypassword", 10)
-    const match = await bcrypt.compare("mypassword", hash)
-    console.log(match) // true
+function hashPassword(password: string, nonce: Buffer): Buffer {
+    return argon2Sync("argon2id", {
+        message: password, nonce, parallelism: 1, tagLength: 32, memory: 19456, passes: 2,
+    })
 }
-// ANCHOR_END: bcrypt
 
-// ANCHOR: argon2
-import argon2 from "argon2"
-
-async function argon2Example(): Promise<void> {
-    const hash = await argon2.hash("mypassword")
-    const valid = await argon2.verify(hash, "mypassword")
-    console.log(valid) // true
+function passwordExample(): void {
+    const nonce = randomBytes(16) // store it with the hash
+    const hash = hashPassword("mypassword", nonce)
+    console.log(timingSafeEqual(hash, hashPassword("mypassword", nonce))) // true
 }
-// ANCHOR_END: argon2
+// ANCHOR_END: passwords
 
 // ANCHOR: jwt
 import jwt from "jsonwebtoken"
@@ -83,5 +77,5 @@ function ethersExample(): void {
 // ANCHOR_END: ethers
 
 // Reference everything so unused-import elimination doesn't strip the imports.
-const _keep = [bcryptExample, argon2Example, jwtExample, cryptoExample, ethersExample]
+const _keep = [passwordExample, jwtExample, cryptoExample, ethersExample]
 console.log(`crypto-snippets: ${_keep.length}`)

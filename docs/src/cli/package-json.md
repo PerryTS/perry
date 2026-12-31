@@ -25,7 +25,7 @@ files have a setting, `perry.toml` wins.
 |---|---|---|
 | `compilePackages` | names, `"auto"` or `false` | npm packages to compile. Without the key: all that the program imports. See [npm packages](../packages/porting.md). |
 | `allow` | `{ "compilePackages": [], "nativeLibrary": [] }` | Packages that may be compiled, and that may link native code. See [Security](security.md#packages). |
-| `nativeAddons` | names | Packages whose Node-API addons (`.node` files) may run. See [Native addons](../packages/porting.md#native-addons). |
+| `nativeAddons` | names | Packages whose Node-API addons (`.node` files) may run. See [Native addons](../packages/native-addons.md). |
 | `nativeAddonPaths` | paths | Single `.node` files of the project that may run. |
 | `nativeAddonFiles` | `{ "package": ["path"] }` | More files or folders of an addon package to ship with it. Perry leaves out what looks like source, documentation or a build script. |
 | `packageAliases` | `{ "from": "to" }` | Imports `to` wherever the source says `from`. |

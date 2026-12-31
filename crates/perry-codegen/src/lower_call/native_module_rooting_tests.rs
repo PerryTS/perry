@@ -108,7 +108,6 @@ fn a_zero_argument_call_of_a_member_never_read_here_invokes_it() {
         ("buffer", Some("Blob"), "arrayBuffer"),
         ("buffer", Some("File"), "text"),
         ("buffer", None, "text"),
-        ("better-sqlite3", Some("Statement"), "pluck"),
         ("crypto", Some("X509Certificate"), "toLegacyObject"),
         ("http", Some("Agent"), "getName"),
         ("tls", Some("Server"), "_getServerData"),

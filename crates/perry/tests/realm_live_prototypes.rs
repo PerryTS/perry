@@ -123,10 +123,9 @@ fn born(realm: &BTreeMap<&'static str, &'static RealmEntry>) -> BTreeSet<&'stati
 #[test]
 fn every_live_prototype_key_has_a_declaration() {
     let realm = realm();
-    // better-sqlite3 is a package: its objects need it installed.
     let named: Vec<_> = realm
         .values()
-        .filter(|e| e.kind == RealmKind::Prototype && !e.name.starts_with("node:better-sqlite3."))
+        .filter(|e| e.kind == RealmKind::Prototype)
         .filter_map(|e| path(e.name).map(|p| (e.name, p)))
         .collect();
     let mut modules: BTreeSet<&str> = MODULES.iter().copied().collect();
@@ -202,7 +201,7 @@ fn every_live_prototype_key_has_a_declaration() {
     );
     let missing: Vec<_> = born(&realm)
         .into_iter()
-        .filter(|name| path(name).is_some() && !name.starts_with("node:better-sqlite3."))
+        .filter(|name| path(name).is_some())
         .filter(|name| !read.contains(name))
         .collect();
     assert!(

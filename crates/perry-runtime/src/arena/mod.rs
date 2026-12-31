@@ -41,6 +41,12 @@ pub(crate) use page_meta::GENERATION_PAGE_SIZE;
 mod pinned;
 pub(crate) use pinned::{collect_pinned_arena_headers, note_pinned_arena_header};
 /// #11842: record, poison and protect what the non-moving sweeps free.
+/// Does a cell live in an arena block? No: every cell is the page heap's
+/// (`pheap::ALL_CELLS_PAGED`), and no block is ever made. What walks, sweeps,
+/// classifies and recycles blocks asks this first, so a program carries none
+/// of it; the unit tests of the block heap still run it.
+pub(crate) const BLOCKS: bool = !crate::pheap::ALL_CELLS_PAGED || cfg!(test);
+
 mod old_sweep_quarantine;
 mod owned_stores;
 #[cfg(all(test, perry_gc_instruments))]

@@ -403,13 +403,13 @@ fn a_slot_that_leaves_its_cell_while_marking_keeps_its_value() {
 fn without_the_log_the_values_are_lost() {
     for leave in LEAVE {
         // The store an array had is read as well: see the next test.
-        let sab2 = match leave {
-            Leave::Grow => cmark::S2_GROWNWORDS,
-            _ => 0,
+        let sab = match leave {
+            Leave::Grow => cmark::SAB_NOLOG | cmark::SAB_GROWNWORDS,
+            _ => cmark::SAB_NOLOG,
         };
         for &emptied in leave.emptied() {
             assert_eq!(
-                left(leave, emptied, 0, cmark::SAB_NOLOG, sab2),
+                left(leave, emptied, 0, sab, 0),
                 0,
                 "{leave:?}, emptied {emptied}"
             );
@@ -420,11 +420,11 @@ fn without_the_log_the_values_are_lost() {
 /// reads the store they were in. Either is enough; without both they are lost (above).
 #[test]
 fn an_array_that_grows_keeps_its_elements_by_the_log_or_by_its_old_store() {
-    for (sab, sab2) in [(cmark::SAB_NOLOG, 0), (0, cmark::S2_GROWNWORDS)] {
+    for sab in [cmark::SAB_NOLOG, cmark::SAB_GROWNWORDS] {
         assert_eq!(
-            left(Leave::Grow, false, 0, sab, sab2),
+            left(Leave::Grow, false, 0, sab, 0),
             VALUES,
-            "sabotage words {sab}, {sab2}"
+            "sabotage word {sab}"
         );
     }
 }

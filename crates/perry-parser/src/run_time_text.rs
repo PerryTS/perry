@@ -113,9 +113,9 @@ pub fn has_use_strict(stmts: &[ast::Stmt]) -> bool {
 }
 
 /// The names a binding pattern declares, in source order.
-pub fn pattern_names(pat: &ast::Pat, out: &mut Vec<String>) {
+pub fn pattern_names<'a, Name: From<&'a str>>(pat: &'a ast::Pat, out: &mut Vec<Name>) {
     match pat {
-        ast::Pat::Ident(name) => out.push(name.id.sym.to_string()),
+        ast::Pat::Ident(name) => out.push(Name::from(&name.id.sym)),
         ast::Pat::Assign(assign) => pattern_names(&assign.left, out),
         ast::Pat::Rest(rest) => pattern_names(&rest.arg, out),
         ast::Pat::Array(array) => {
@@ -127,7 +127,7 @@ pub fn pattern_names(pat: &ast::Pat, out: &mut Vec<String>) {
             for prop in &object.props {
                 match prop {
                     ast::ObjectPatProp::KeyValue(kv) => pattern_names(&kv.value, out),
-                    ast::ObjectPatProp::Assign(a) => out.push(a.key.id.sym.to_string()),
+                    ast::ObjectPatProp::Assign(a) => out.push(Name::from(&a.key.id.sym)),
                     ast::ObjectPatProp::Rest(rest) => pattern_names(&rest.arg, out),
                 }
             }
@@ -136,21 +136,49 @@ pub fn pattern_names(pat: &ast::Pat, out: &mut Vec<String>) {
     }
 }
 
-fn declaration_names(decl: &ast::VarDecl, out: &mut Vec<String>) {
+fn declaration_names<'a, Name: From<&'a str>>(decl: &'a ast::VarDecl, out: &mut Vec<Name>) {
     for declarator in &decl.decls {
         pattern_names(&declarator.name, out);
     }
 }
 
-/// The names a statement list declares with `let`, `const` and `class`: they are
-/// in its scope from the start, uninitialized.
-pub fn lexical_names(stmts: &[ast::Stmt], out: &mut Vec<String>) {
+/// A name that is in its scope from the start, uninitialized.
+#[derive(Clone, Copy)]
+pub struct LexicalName<'a> {
+    pub name: &'a str,
+    /// Declared with `const`: an assignment throws.
+    pub constant: bool,
+}
+
+impl<'a> From<&'a str> for LexicalName<'a> {
+    fn from(name: &'a str) -> Self {
+        LexicalName {
+            name,
+            constant: false,
+        }
+    }
+}
+
+/// The names of a `let` or `const` declaration, none of a `var`.
+pub fn let_names<'a>(decl: &'a ast::VarDecl, out: &mut Vec<LexicalName<'a>>) {
+    if decl.kind == ast::VarDeclKind::Var {
+        return;
+    }
+    let first = out.len();
+    declaration_names(decl, out);
+    for name in &mut out[first..] {
+        name.constant = decl.kind == ast::VarDeclKind::Const;
+    }
+}
+
+/// The names a statement list declares with `let`, `const` and `class`.
+pub fn lexical_names<'a>(stmts: &'a [ast::Stmt], out: &mut Vec<LexicalName<'a>>) {
     for stmt in stmts {
         match stmt {
-            ast::Stmt::Decl(ast::Decl::Var(decl)) if decl.kind != ast::VarDeclKind::Var => {
-                declaration_names(decl, out);
+            ast::Stmt::Decl(ast::Decl::Var(decl)) => let_names(decl, out),
+            ast::Stmt::Decl(ast::Decl::Class(class)) => {
+                out.push(LexicalName::from(&*class.ident.sym));
             }
-            ast::Stmt::Decl(ast::Decl::Class(class)) => out.push(class.ident.sym.to_string()),
             _ => {}
         }
     }
@@ -314,7 +342,7 @@ impl EarlyErrors {
         if decl.kind == ast::VarDeclKind::Var {
             return;
         }
-        let mut names = Vec::new();
+        let mut names: Vec<String> = Vec::new();
         declaration_names(decl, &mut names);
         let mut seen = HashSet::new();
         for name in &names {
@@ -429,7 +457,7 @@ impl Visit for EarlyErrors {
     }
 
     fn visit_assign_target_pat(&mut self, target: &ast::AssignTargetPat) {
-        let mut names = Vec::new();
+        let mut names: Vec<String> = Vec::new();
         match target {
             ast::AssignTargetPat::Array(array) => {
                 pattern_names(&ast::Pat::Array(array.clone()), &mut names);

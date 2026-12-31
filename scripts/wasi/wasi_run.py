@@ -38,6 +38,8 @@ STRESS = [
     "language/scope/closures", "language/string/string-methods", "language/map/map-set-extended",
     "language/error/error-extensions",
 ]
+# The archive that `wasi_image_selftest.py` builds reads them, the shipped one does not:
+# name its directory in PERRY_RUNTIME_DIR.
 STRESS_KNOBS = {"PHEAP_STRESS": "everyalloc", "PHEAP_POISON": "1"}
 # Without the stack scan, and without the handles of runtime frames, a value in
 # use is freed: at least one program of the suite must then fail.

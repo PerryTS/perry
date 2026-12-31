@@ -12,7 +12,9 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use perry_parser::run_time_text::{has_use_strict, lexical_names, pattern_names, var_names};
+use perry_parser::run_time_text::{
+    LexicalName, has_use_strict, let_names, lexical_names, pattern_names, var_names,
+};
 use perry_parser::{Spanned, swc_ecma_ast as ast};
 use swc_ecma_visit::{Visit, VisitWith};
 
@@ -239,13 +241,18 @@ fn prepare_prologue(
             pattern_names(param, &mut by_pattern);
         }
     }
-    let mut lexical = Vec::new();
+    let mut lexical: Vec<LexicalName<'_>> = Vec::new();
     if let InterpBody::Block(stmts) = body {
         lexical_names(stmts, &mut lexical);
     }
+    // So does a lexical name of the body, unless the parameters run code.
+    hidden |= names.is_some() && lexical.iter().any(|name| name.name == "arguments");
     Prologue {
         pattern_names: by_pattern,
-        lexical,
+        lexical: lexical
+            .iter()
+            .map(|name| (name.name.to_string(), name.constant))
+            .collect(),
         reads_arguments: !hidden && (mentions.arguments || mentions.eval),
         mentions,
         names,
@@ -521,16 +528,14 @@ pub(super) fn invoke(closure: f64, this: f64, constructed: Option<f64>, args: &[
     let call_env = match &fun.prologue.names {
         Some(names) => env::env_new_call(
             root_get(def_env_idx),
-            names
-                .iter()
-                .map(|(name, from)| {
-                    let value = from.and_then(|index| arg_idxs.get(index));
-                    let value = value.map_or_else(bridge::undefined, |&idx| root_get(idx));
-                    (name.as_str(), value)
-                })
-                .chain(env::uninitialized(&fun.prologue.lexical)),
+            names.iter().map(|(name, from)| {
+                let value = from.and_then(|index| arg_idxs.get(index));
+                let value = value.map_or_else(bridge::undefined, |&idx| root_get(idx));
+                (name.as_str(), value)
+            }),
+            fun.prologue.lexical_names(),
         ),
-        None => env::env_new_block(root_get(def_env_idx), &fun.prologue.pattern_names),
+        None => env::env_new_parameters(root_get(def_env_idx), &fun.prologue.pattern_names),
     };
     let env_idx = root_push(call_env);
 
@@ -603,10 +608,16 @@ pub(super) fn invoke(closure: f64, this: f64, constructed: Option<f64>, args: &[
         for name in &fun.hoisted_vars {
             env::ensure_var_binding(root_get(env_idx), name);
         }
-        for name in &fun.prologue.lexical {
-            env::define_uninitialized(root_get(env_idx), name);
-        }
     }
+    // The code of the parameters does not see the lexical names of the body.
+    let names: Vec<_> = by_pattern
+        .then(|| fun.prologue.lexical_names().collect())
+        .unwrap_or_default();
+    let body_env_idx = if names.is_empty() {
+        env_idx
+    } else {
+        root_push(env::env_new_block(root_get(env_idx), &names))
+    };
 
     match &fun.body {
         InterpBody::Expr(e) => {
@@ -614,8 +625,8 @@ pub(super) fn invoke(closure: f64, this: f64, constructed: Option<f64>, args: &[
             root_set(ret_idx, v);
         }
         InterpBody::Block(stmts) => {
-            hoist_declarations(&ctx, stmts, env_idx, true);
-            let _ = exec_stmts(&ctx, stmts, env_idx);
+            hoist_declarations(&ctx, stmts, body_env_idx, true);
+            let _ = exec_stmts(&ctx, stmts, body_env_idx);
         }
     }
 
@@ -628,14 +639,14 @@ pub(super) fn invoke(closure: f64, this: f64, constructed: Option<f64>, args: &[
     result
 }
 
-/// Run a static block: a body of its own with no parameters.
+/// Run a static block: a body of its own with no parameters, whose lexical
+/// names are in its scope.
 pub(super) fn exec_body(ctx: &Ctx, stmts: &[ast::Stmt], env_idx: usize) {
     let mut vars = Vec::new();
     var_names(stmts, &mut vars);
     for name in &vars {
         env::ensure_var_binding(root_get(env_idx), name);
     }
-    declare_lexical(stmts, env_idx);
     hoist_declarations(ctx, stmts, env_idx, true);
     let _ = exec_stmts(ctx, stmts, env_idx);
 }
@@ -733,16 +744,6 @@ pub(super) fn method_closure(
     alloc_interp_closure(fn_id, env, None, ctx)
 }
 
-/// Declare the `let`, `const` and `class` names of a statement list in a scope
-/// that was not born with them.
-fn declare_lexical(stmts: &[ast::Stmt], env_idx: usize) {
-    let mut names = Vec::new();
-    lexical_names(stmts, &mut names);
-    for name in &names {
-        env::define_uninitialized(root_get(env_idx), name);
-    }
-}
-
 /// Bring the declarations of a statement list into the current scope before any
 /// statement runs: a function with its value (ajv's serializers call
 /// later-declared helpers). `declare` is false for the functions of a script,
@@ -795,7 +796,9 @@ pub(crate) fn exec_script_stmts(ctx: &Ctx, stmts: &[ast::Stmt], env_idx: usize) 
             assign_name(ctx, &name, bridge::undefined(), env_idx);
         }
     }
-    declare_lexical(stmts, env_idx);
+    let mut names = Vec::new();
+    lexical_names(stmts, &mut names);
+    env::declare_uninitialized(env_idx, &names);
     hoist_declarations(ctx, stmts, env_idx, false);
     for stmt in stmts {
         let flow = if let ast::Stmt::Expr(expr) = stmt {
@@ -812,6 +815,8 @@ pub(crate) fn exec_script_stmts(ctx: &Ctx, stmts: &[ast::Stmt], env_idx: usize) 
     Flow::Normal
 }
 
+/// Run the text of a direct eval, whose lexical names are in the scope at
+/// `lexical_env_idx`.
 pub(crate) fn exec_direct_eval_stmts(
     ctx: &Ctx,
     stmts: &[ast::Stmt],
@@ -831,7 +836,6 @@ pub(crate) fn exec_direct_eval_stmts(
     for name in vars {
         env::ensure_var_binding(root_get(variable_env_idx), &name);
     }
-    declare_lexical(stmts, lexical_env_idx);
     hoist_declarations(ctx, stmts, lexical_env_idx, ctx.strict);
     for stmt in stmts {
         let flow = if let ast::Stmt::Expr(expr) = stmt {
@@ -1195,12 +1199,8 @@ fn exec_do_while(ctx: &Ctx, w: &ast::DoWhileStmt, env_idx: usize, label: Option<
 fn exec_for(ctx: &Ctx, f: &ast::ForStmt, env_idx: usize, label: Option<&str>) -> Flow {
     let mut names = Vec::new();
     let mut copies = false;
-    if let Some(ast::VarDeclOrExpr::VarDecl(v)) = &f.init
-        && v.kind != ast::VarDeclKind::Var
-    {
-        for d in &v.decls {
-            pattern_names(&d.name, &mut names);
-        }
+    if let Some(ast::VarDeclOrExpr::VarDecl(v)) = &f.init {
+        let_names(v, &mut names);
         // Each iteration has its own `let` bindings. One scope for all is the
         // same to a loop that makes nothing that could keep them.
         copies = v.kind == ast::VarDeclKind::Let && ctx.makes_closures && {
@@ -1259,23 +1259,19 @@ fn bind_for_head(ctx: &Ctx, head: &ast::ForHead, value: f64, env_idx: usize) {
 }
 
 /// The names a loop head declares with `let` or `const`.
-fn head_names(head: &ast::ForHead) -> Vec<String> {
+fn head_names(head: &ast::ForHead) -> Vec<LexicalName<'_>> {
     let mut names = Vec::new();
-    if let ast::ForHead::VarDecl(v) = head
-        && v.kind != ast::VarDeclKind::Var
-    {
-        for d in &v.decls {
-            pattern_names(&d.name, &mut names);
-        }
+    if let ast::ForHead::VarDecl(v) = head {
+        let_names(v, &mut names);
     }
     names
 }
 
 /// What a loop walks. The names of its head are already declared there, and
 /// uninitialized.
-fn eval_for_right(ctx: &Ctx, right: &ast::Expr, names: &[String], env_idx: usize) -> f64 {
+fn eval_for_right(ctx: &Ctx, right: &ast::Expr, names: &[LexicalName<'_>], env_idx: usize) -> f64 {
     let sees_no_name =
-        matches!(right, ast::Expr::Ident(ident) if names.iter().all(|name| ident.sym != **name));
+        matches!(right, ast::Expr::Ident(ident) if names.iter().all(|name| ident.sym != name.name));
     if names.is_empty() || sees_no_name {
         return eval_expr(ctx, right, env_idx);
     }
@@ -1474,9 +1470,7 @@ fn exec_try_catch(ctx: &Ctx, t: &ast::TryStmt, env_idx: usize) -> Flow {
     if let Some(param) = &handler.param {
         bind_pattern(ctx, param, root_get(exc_idx), catch_env_idx, true);
     }
-    declare_lexical(&handler.body.stmts, catch_env_idx);
-    hoist_declarations(ctx, &handler.body.stmts, catch_env_idx, true);
-    let flow = exec_stmts(ctx, &handler.body.stmts, catch_env_idx);
+    let flow = exec_block_scope(ctx, &handler.body, catch_env_idx);
     roots_truncate(exc_idx);
     flow
 }

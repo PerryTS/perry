@@ -112,7 +112,7 @@ unsafe fn unpin_promise_after_native_resolution(promise_ptr: usize) {
 /// settle it later. perry-ffi's `JsPromise::resolve_with` / `reject_with` and
 /// the legacy `resolve_*` shims do not go through the token API — they queue
 /// straight into the stdlib pump and settle the promise here — so nothing ever
-/// removed the token. Every native call (each mysql2 query, every bcrypt hash,
+/// removed the token. Every native call (each mysql2 query, every zlib job,
 /// …) leaked one registry entry: the settled promise stayed rooted and was
 /// rewritten on every minor collection, and `js_native_async_has_active`
 /// reported work forever. Dropping the token here mirrors the cleanup
@@ -141,15 +141,14 @@ pub unsafe fn js_promise_new_for_native_resolution() -> *mut perry_runtime::Prom
 }
 
 /// Count of in-flight `perry_ffi_spawn_blocking` tasks
-/// dispatched by external native bindings (perry-ext-argon2 /
-/// -bcrypt / etc. via perry-ffi). Each spawn `fetch_add(1)`s before
+/// dispatched by external native bindings via perry-ffi. Each spawn `fetch_add(1)`s before
 /// the closure runs; the closure-trampoline `fetch_sub(1)`s after it
 /// returns. `js_stdlib_has_active_handles` returns 1 while this
 /// counter is nonzero so the runtime's event loop keeps draining
 /// PENDING_RESOLUTIONS / PENDING_DEFERRED until the closure has
 /// queued its result.
 ///
-/// Issue #591: without this counter, `await argon2.hash(pw)` returns
+/// Issue #591: without this counter, an awaited call returns
 /// a Promise whose resolution is queued from a worker thread AFTER
 /// `main()` returns. The runtime saw zero active handles (no WS,
 /// net, readline) and exited before the resolution drained, so the
@@ -389,7 +388,7 @@ pub(crate) fn queue_promise_resolution_with_abort(
     // instant we enqueue, instead of waiting up to ~10 ms for the next
     // poll. Drop the queue lock first so the consumer doesn't briefly
     // block re-acquiring it. Covers all queue_promise_resolution callers
-    // — fetch, ioredis, bcrypt, zlib, spawn_for_promise, etc.
+    // — fetch, ioredis, zlib, spawn_for_promise, etc.
     perry_runtime::event_pump::js_notify_main_thread();
 }
 
@@ -649,7 +648,7 @@ pub extern "C" fn js_stdlib_has_active_handles() -> i32 {
     if crate::turnloop_client::web::has_pending() {
         return 1;
     }
-    // External wrapper crates (perry-ext-argon2, -bcrypt, …) dispatch
+    // External wrapper crates dispatch
     // their CPU-bound work through `perry_ffi_spawn_blocking`. Until
     // the closure has run + queued its result, the awaiter's Promise
     // is pending but invisible to the rest of the gate (no entry in
