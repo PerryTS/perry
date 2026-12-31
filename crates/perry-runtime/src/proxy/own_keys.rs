@@ -136,7 +136,7 @@ pub extern "C" fn js_proxy_own_keys(proxy_boxed: f64) -> f64 {
             false,
         ));
     if revoked {
-        return revoked_return();
+        return revoked_return("ownKeys");
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let target_h = scope.root_nanbox_f64(target);

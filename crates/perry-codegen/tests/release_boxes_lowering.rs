@@ -277,17 +277,16 @@ fn release_boxes_lowers_through_closure_captures() {
         "release must lower inside the step closure:\n{ir}"
     );
     assert!(
-        !ir.contains("call void @js_closure_set_box_capture_ptr("),
-        "the compiler-private step closure is covered by the activation refcount, \
-         so its complete frame must not become escaped GC-closure edges:\n{ir}"
+        ir.contains("call i64 @js_closure_alloc_small(")
+            && !ir.contains("call i64 @js_closure_alloc_with_captures_singleton("),
+        "the step closure takes its cells at birth and no cache keeps it:\n{ir}"
     );
 }
 
-/// #8213 still requires exact lifetime tracking for a user closure created by
-/// the generated step. Only the nested user closure should declare an edge;
-/// the step closure's own complete-frame captures are activation-owned.
+/// The step closure and a user closure that it creates each take their cells at
+/// birth.
 #[test]
-fn escaped_user_closure_inside_step_keeps_its_box_capture_edge() {
+fn step_closure_and_its_nested_user_closure_are_born_with_their_cells() {
     let mut body = activation_frame();
     body.push(Stmt::Expr(Expr::Closure {
         type_params: Vec::new(),
@@ -331,17 +330,14 @@ fn escaped_user_closure_inside_step_keeps_its_box_capture_edge() {
     body.push(Stmt::Return(Some(Expr::Undefined), 0));
 
     let ir = ir_for_fn_body("release_nested_user_capture", body);
-    let tracked_edges = ir
+    let births = ir
         .lines()
         .filter(|line| line.contains("call i64 @js_closure_alloc_small("))
         .count();
-    assert_eq!(
-        tracked_edges, 1,
-        "only the nested user closure should retain the released box cell:\n{ir}"
-    );
+    assert_eq!(births, 2, "the step and the nested closure:\n{ir}");
     assert!(
         !ir.contains("call void @js_closure_set_box_capture_ptr("),
-        "the nested user capture is installed at birth:\n{ir}"
+        "every capture is installed at birth:\n{ir}"
     );
 }
 

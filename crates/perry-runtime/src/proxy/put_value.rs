@@ -52,7 +52,7 @@ pub(crate) fn proxy_set_with_receiver(
             false,
         ));
     if revoked {
-        return revoked_return();
+        return revoked_return("set");
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let target_h = scope.root_nanbox_f64(target);

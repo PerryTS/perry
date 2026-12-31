@@ -30,7 +30,7 @@ mod tsfn;
 mod values;
 
 use std::cell::RefCell;
-use std::ffi::{CString, c_char, c_void};
+use std::ffi::{CStr, c_char, c_void};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub use async_work::*;
@@ -92,6 +92,39 @@ pub enum NapiStatus {
     WouldDeadlock = 21,
     NoExternalBuffersAllowed = 22,
     CannotRunJs = 23,
+}
+
+impl NapiStatus {
+    /// Node's text for the status (`error_messages` in `js_native_api_v8.cc`).
+    /// node-addon-api throws it as the message of an `Error`.
+    const fn text(self) -> Option<&'static CStr> {
+        Some(match self {
+            Self::Ok => return None,
+            Self::InvalidArg => c"Invalid argument",
+            Self::ObjectExpected => c"An object was expected",
+            Self::StringExpected => c"A string was expected",
+            Self::NameExpected => c"A string or symbol was expected",
+            Self::FunctionExpected => c"A function was expected",
+            Self::NumberExpected => c"A number was expected",
+            Self::BooleanExpected => c"A boolean was expected",
+            Self::ArrayExpected => c"An array was expected",
+            Self::GenericFailure => c"Unknown failure",
+            Self::PendingException => c"An exception is pending",
+            Self::Cancelled => c"The async work item was cancelled",
+            Self::EscapeCalledTwice => c"napi_escape_handle already called on scope",
+            Self::HandleScopeMismatch => c"Invalid handle scope usage",
+            Self::CallbackScopeMismatch => c"Invalid callback scope usage",
+            Self::QueueFull => c"Thread-safe function queue is full",
+            Self::Closing => c"Thread-safe function handle is closing",
+            Self::BigintExpected => c"A bigint was expected",
+            Self::DateExpected => c"A date was expected",
+            Self::ArraybufferExpected => c"An arraybuffer was expected",
+            Self::DetachableArraybufferExpected => c"A detachable arraybuffer was expected",
+            Self::WouldDeadlock => c"Main thread would deadlock",
+            Self::NoExternalBuffersAllowed => c"External buffers are not allowed",
+            Self::CannotRunJs => c"Cannot run JavaScript",
+        })
+    }
 }
 
 #[repr(C)]
@@ -167,6 +200,10 @@ pub(crate) struct NativeCallbackRecord {
     pub data: usize,
     /// The addon that created the function; see [`modules::ModuleRecord`].
     pub module: Option<u32>,
+    /// The class of a constructor or of a prototype method: the index of the
+    /// constructor's own record. V8 binds such a method to its class with a
+    /// signature; accessors and static methods have none.
+    pub class: Option<usize>,
 }
 
 pub(crate) struct CallbackInfoRecord {
@@ -231,20 +268,14 @@ pub(crate) struct Env {
     cleanup_order: u64,
     external_memory: i64,
     pending_exception_bits: Option<u64>,
-    /// The last call's status and message: two stores per call. The
-    /// NUL-terminated copy `napi_get_last_error_info` hands out is made there,
-    /// its only reader, and only when the message changed.
+    /// The last call's status, published by `napi_get_last_error_info`.
     last_status: NapiStatus,
-    last_message: &'static str,
-    /// The message `last_error_message` holds a copy of.
-    copied_message: &'static str,
-    last_error_message: CString,
     error_info: NapiExtendedErrorInfo,
 }
 
 impl Env {
     fn new(serial: u64) -> Self {
-        let mut env = Self {
+        Self {
             serial,
             slots: Vec::new(),
             handle_top: 0,
@@ -277,38 +308,29 @@ impl Env {
             external_memory: 0,
             pending_exception_bits: None,
             last_status: NapiStatus::Ok,
-            last_message: "napi_ok",
-            copied_message: "napi_ok",
-            last_error_message: CString::new("napi_ok").unwrap(),
             error_info: NapiExtendedErrorInfo {
                 error_message: std::ptr::null(),
                 engine_reserved: std::ptr::null_mut(),
                 engine_error_code: 0,
                 error_code: NapiStatus::Ok,
             },
-        };
-        env.refresh_error_info();
-        env
+        }
     }
 
-    /// Publish the last status as `napi_extended_error_info`. A message is
-    /// named by its address: the copy is redone only when the call recorded a
-    /// different message (an equal text at another address copies once more,
-    /// which is still correct).
+    /// Publish the last status as `napi_extended_error_info`.
     fn refresh_error_info(&mut self) {
-        if !std::ptr::eq(self.copied_message, self.last_message) {
-            self.copied_message = self.last_message;
-            self.last_error_message =
-                CString::new(self.last_message).expect("static N-API error has no NUL");
-        }
-        self.error_info.error_message = self.last_error_message.as_ptr();
+        self.error_info.error_message = self
+            .last_status
+            .text()
+            .map_or(std::ptr::null(), CStr::as_ptr);
         self.error_info.error_code = self.last_status;
     }
 
+    /// `_reason` tells the reader of the call what failed. The addon gets the
+    /// text of the status, as in Node.
     #[inline]
-    fn set_status(&mut self, status: NapiStatus, message: &'static str) -> NapiStatus {
+    fn set_status(&mut self, status: NapiStatus, _reason: &'static str) -> NapiStatus {
         self.last_status = status;
-        self.last_message = message;
         status
     }
 

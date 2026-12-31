@@ -1,7 +1,5 @@
-// Issue #1029: state-machined async fns / closures returned undefined
-// on the second and subsequent calls because js_closure_alloc_with_captures_singleton
-// keyed on capture-value bits and the state-machine internals weren't
-// boxed — so call 2 reused call 1's terminal-state closure.
+// Each call of an async function starts from its first state: a later call must
+// not see the finished state of the one before.
 
 async function f(): Promise<string> {
   await Promise.resolve();

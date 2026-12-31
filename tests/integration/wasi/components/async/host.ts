@@ -68,9 +68,10 @@ async function main(): Promise<void> {
     const component = instance();
     const before = calls;
     const pending = component.exports.run(7n, component.item());
-    // Let the native invocation enter its suspended JS import before disposal. A turn of the event loop
-    // polls the component after its timers and before its immediates, also when the timer is already due.
-    await new Promise<void>(resolve => setTimeout(() => setImmediate(resolve), 1));
+    // Let the native invocation enter its suspended JS import before disposal.
+    for (let turn = 0; turn < 1000 && calls === before; turn++) {
+      await new Promise<void>(resolve => setTimeout(resolve, 1));
+    }
     check(calls === before + 1, "native import actually suspended");
     if (action === "cancel") component.dispose();
     gc();
@@ -90,4 +91,5 @@ async function main(): Promise<void> {
   check(dropped === 5, "guest-held payloads retire exactly once");
   console.log("PASS component async: suspension, reuse, rejection identity, cancellation, context, GC");
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+// An undisposed component with a suspended task would keep the process alive.
+main().catch(error => { console.error(error); process.exit(1); });

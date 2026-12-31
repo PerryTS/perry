@@ -35,6 +35,9 @@ fn moving_gc() -> MovingGc {
     };
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     crate::gc::gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
+    // The queues of jobs and ticks: a collection can run before a drain ends.
+    crate::gc::gc_register_mutable_root_scanner(crate::promise::scan_promise_roots_mut);
+    crate::gc::gc_register_mutable_root_scanner(crate::builtins::scan_queued_microtask_roots_mut);
 
     WRITES.with(|count| count.set(0));
     ENDS.with(|count| count.set(0));

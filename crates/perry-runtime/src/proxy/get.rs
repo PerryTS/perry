@@ -63,7 +63,7 @@ fn proxy_get_with_receiver_impl(
             false,
         ));
     if revoked {
-        return revoked_return();
+        return revoked_return("get");
     }
     // Looking up handler.get can itself run a getter and move the heap.
     let target_h = scope.root_nanbox_f64(target);

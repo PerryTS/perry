@@ -129,7 +129,7 @@ pub extern "C" fn js_proxy_apply(proxy_boxed: f64, this_arg: f64, args_array: f6
             false,
         ));
     if revoked {
-        return revoked_return();
+        return revoked_return("apply");
     }
     let target = scope.root_nanbox_f64(target);
     let handler = scope.root_nanbox_f64(handler);
@@ -242,7 +242,7 @@ pub extern "C" fn js_proxy_construct(proxy_boxed: f64, args_array: f64, new_targ
         return throw_type_error("target is not a constructor");
     }
     if revoked {
-        return revoked_return();
+        return revoked_return("construct");
     }
     // Default newTarget to the proxy itself (spec: `new P(...)` passes the
     // constructor being invoked, which is the proxy).

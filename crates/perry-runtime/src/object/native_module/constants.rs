@@ -408,8 +408,8 @@ pub(crate) unsafe fn selected_normalized_constant(
         // (see `nm_const_*` below): this hub is live in every binary, so a
         // direct arm here would link that module's surface into programs
         // that never import it.
-        "process" | "inspector" | "inspector/promises" | "tls" | "zlib" | "zlib.constants"
-        | "http" | "https" | "cluster" => {
+        "process" | "console" | "inspector" | "inspector/promises" | "tls" | "zlib"
+        | "zlib.constants" | "http" | "https" | "cluster" => {
             let f = super::super::native_module_registry::nm_const_lookup(module_name)?;
             f(module_name, property, namespace_obj, is_cjs_default_object)
         }
@@ -1214,6 +1214,21 @@ pub(crate) unsafe fn nm_const_process(
     _is_cjs_default_object: bool,
 ) -> Option<f64> {
     crate::process::process_metadata_property(property)
+}
+
+/// `console._stdout` / `console._stderr`, registered by `js_nm_install_console()`.
+/// Undefined in a program that can hold no stdio stream.
+pub(crate) unsafe fn nm_const_console(
+    _module_name: &str,
+    property: &str,
+    _namespace_obj: f64,
+    _is_cjs_default_object: bool,
+) -> Option<f64> {
+    match property {
+        "_stdout" => crate::os_hook_slots::js_process_stdout_if_linked(),
+        "_stderr" => crate::os_hook_slots::js_process_stderr_if_linked(),
+        _ => None,
+    }
 }
 
 /// `node:inspector` constants/value exports — registered by `js_nm_install_inspector()` and

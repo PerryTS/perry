@@ -81,6 +81,9 @@ fn register_scanners() {
         crate::object::scan_native_callable_export_roots_mut,
         crate::timer::scan_timer_roots_mut,
         crate::fs::scan_fs_stream_roots_mut,
+        // The queues of jobs and ticks: a collection can run before a drain ends.
+        crate::promise::scan_promise_roots_mut,
+        crate::builtins::scan_queued_microtask_roots_mut,
     ] {
         crate::gc::gc_register_mutable_root_scanner(scanner);
     }
