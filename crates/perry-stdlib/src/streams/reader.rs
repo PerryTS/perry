@@ -317,7 +317,7 @@ pub(super) unsafe fn build_readable_stream_iterator(
     set_method(
         0,
         capturing_reader(
-            perry_runtime::fn_info!(#[realm(realm_decl! { "%ReadableStreamIteratorNext%", provider = closure, effects = { returns(promise(fresh(Object.prototype, fields = {value: islot(islot(islot(callee, self), stream), queue) | prim(undefined), done: prim(bool)}), reject = islot(islot(islot(callee, self), stream), storedError) | fresh(TypeError.prototype))) } })] export crate::streams::reader::readable_stream_iterator_next, 0; with_name("next"), with_declared(0)),
+            perry_runtime::fn_info!(#[realm(realm_decl! { "%ReadableStreamIteratorNext%", provider = closure, births = [Uint8Array], effects = { returns(promise(fresh(Object.prototype, fields = {value: islot(islot(islot(callee, self), stream), queue) | prim(undefined), done: prim(bool)}), reject = islot(islot(islot(callee, self), stream), storedError) | fresh(TypeError.prototype))) } })] export crate::streams::reader::readable_stream_iterator_next, 0; with_name("next"), with_declared(0)),
         ),
     );
     set_method(
@@ -325,7 +325,7 @@ pub(super) unsafe fn build_readable_stream_iterator(
         capturing_reader(if prevent_cancel {
             perry_runtime::fn_info!(readable_stream_iterator_release, 1; with_declared(0))
         } else {
-            perry_runtime::fn_info!(#[realm(realm_decl! { "%ReadableStreamIteratorReturn%", provider = closure, effects = { stores(arg(0) -> islot(islot(islot(callee, self), stream), cancelReason)); returns(promise(fresh(Object.prototype, fields = {value: arg(0) | prim(undefined), done: prim(bool)}), reject = islot(islot(islot(callee, self), stream), storedError) | islot(islot(islot(callee, self), stream), cancelError) | fresh(TypeError.prototype))) } })] export crate::streams::reader::readable_stream_iterator_return, 1; with_name("return"), with_declared(1))
+            perry_runtime::fn_info!(#[realm(realm_decl! { "%ReadableStreamIteratorReturn%", provider = closure, births = [Uint8Array], effects = { stores(arg(0) -> islot(islot(islot(callee, self), stream), cancelReason)); returns(promise(fresh(Object.prototype, fields = {value: arg(0) | prim(undefined), done: prim(bool)}), reject = islot(islot(islot(callee, self), stream), storedError) | islot(islot(islot(callee, self), stream), cancelError) | fresh(TypeError.prototype))) } })] export crate::streams::reader::readable_stream_iterator_return, 1; with_name("return"), with_declared(1))
         }),
     );
     js_object_set_keys(
