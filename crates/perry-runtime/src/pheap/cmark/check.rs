@@ -837,6 +837,9 @@ unsafe fn key_has_mark(cm: &Cm, key: u64) -> bool {
 /// missed = old when marking ended, without `fmark`, reached by the exact
 /// trace: FATAL. floating = `fmark` and not reached: counted.
 pub fn check_after_trace() {
+    if !BUILT {
+        return;
+    }
     let h = heap();
     if !std::mem::replace(&mut h.cm.checking, false) {
         return;
