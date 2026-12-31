@@ -109,6 +109,10 @@ const cases: [string, any, "pkcs8" | "spki", string][] = [
   ["version 1, attributes", DH, "pkcs8", pkcs8v1(ec, key, attribute, "81020007")],
   ["inner version 0", E256, "pkcs8", pkcs8(ec, sequence("020100", octets(d), own(point)))],
   ["inner version 2", E256, "pkcs8", pkcs8(ec, sequence("020102", octets(d), own(point)))],
+  ["inner version 256", E256, "pkcs8", pkcs8(ec, sequence("02020100", octets(d), own(point)))],
+  ["padded inner version", E256, "pkcs8", pkcs8(ec, sequence("02020001", octets(d), own(point)))],
+  ["inner version -1, padded", E256, "pkcs8", pkcs8(ec, sequence("0202ffff", octets(d), own(point)))],
+  ["long inner version", E256, "pkcs8", pkcs8(ec, sequence("02057fffffffff", octets(d), own(point)))],
   ["after the inner key", E256, "pkcs8", pkcs8(ec, key + "00")],
   ["zero before the scalar", E256, "pkcs8", pkcs8(ec, ecKey("0000" + d, own(point)))],
   ["short scalar", E256, "pkcs8", pkcs8(ec, ecKey(small, own(smallPoint)))],
@@ -145,6 +149,50 @@ for (const [label, algorithm, format, text] of cases) {
   } catch (error: any) {
     console.log(name, error.name, error.message);
   }
+}
+
+// The forms of a raw point: what comes back, and the use of the key.
+const message = Buffer.from("message");
+const signer = await subtle.importKey("pkcs8", Buffer.from(pkcs8(ec, key), "hex"), E256, true, ["sign"]);
+const signature = await subtle.sign({ name: "ECDSA", hash: "SHA-256" }, signer, message);
+const smallKey = Buffer.from(pkcs8(ec, ecKey(small)), "hex");
+const agreeing = await subtle.importKey("pkcs8", smallKey, DH, true, ["deriveBits"]);
+for (const format of ["raw", "raw-public"] as any[]) {
+  for (const [label, text] of [
+    ["uncompressed", point],
+    ["compressed", "02" + x],
+    ["compressed, other y", "03" + x],
+    ["hybrid", "06" + point.slice(2)],
+    ["hybrid, other y", "07" + point.slice(2)],
+    ["form 5", "05" + x],
+    ["infinity", "00"],
+  ]) {
+    try {
+      const data = Buffer.from(text, "hex");
+      const known = await subtle.importKey(format, data, E256, true, ["verify"]);
+      const peer = await subtle.importKey(format, data, DH, true, []);
+      console.log(
+        format,
+        label,
+        Buffer.from(await subtle.exportKey(format, known)).toString("hex"),
+        Buffer.from(await subtle.exportKey(format, peer)).toString("hex") === point,
+        ((await subtle.exportKey("jwk", known)) as any).y,
+        await subtle.verify({ name: "ECDSA", hash: "SHA-256" }, known, signature, message),
+        Buffer.from(await subtle.deriveBits({ name: "ECDH", public: peer }, agreeing, 256)).toString("hex"),
+      );
+    } catch (error: any) {
+      console.log(format, label, error.name, error.message);
+    }
+  }
+}
+for (const namedCurve of ["P-384", "P-521"]) {
+  const algorithm = { name: "ECDSA", namedCurve };
+  const pair = (await subtle.generateKey(algorithm, true, ["sign", "verify"])) as CryptoKeyPair;
+  const raw = Buffer.from(await subtle.exportKey("raw", pair.publicKey));
+  const short = Buffer.from(raw.subarray(0, (raw.length + 1) / 2));
+  short[0] = 2 + (raw[raw.length - 1] & 1);
+  const known = await subtle.importKey("raw", short, algorithm, true, ["verify"]);
+  console.log(namedCurve, Buffer.from(await subtle.exportKey("raw", known)).equals(raw));
 }
 
 // Of a private key, the usages are looked at before the data, but no usages after it.
