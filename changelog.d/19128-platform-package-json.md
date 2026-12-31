@@ -1,0 +1,1 @@
+- `sharp.versions` lists all libraries, and `sharp.format.heif` the AVIF aliases, also on Windows without `node_modules`. The program now holds the JSON files that a platform package in `perry.nativeAddons`, such as `@img/sharp-win32-x64`, exports itself.
