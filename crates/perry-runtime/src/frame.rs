@@ -323,6 +323,7 @@ mod tests {
     fn check_dead_closures_forgotten(collect: fn()) {
         let _guard = TEST_LOCK.lock().unwrap();
         let _lock = crate::gc::global_side_table_test_lock();
+        crate::gc::initialize_runtime_fixture();
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
         clear_state();
         let scope = crate::gc::RuntimeHandleScope::new();
