@@ -39,6 +39,32 @@ fn a_freed_cell_on_a_kept_page_holds_the_pattern_and_is_not_handed_out_again() {
     thread_exit();
 }
 
+/// The same for an old cell, which a full collection frees.
+#[test]
+fn a_freed_old_cell_holds_the_pattern_and_no_old_birth_takes_it() {
+    set_poison(true);
+    let (a, dead, b) = (young(40, false), young(40, false), young(40, false));
+    let mut h = host(&[a, dead, b]);
+    collect_young(&mut h);
+    collect_young(&mut h);
+    assert_eq!(generation_of(dead), Some(Gen::Old));
+    h.roots = vec![a, b];
+    collect_full(&mut h);
+    assert_eq!(generation_of(dead), None);
+    assert_eq!(
+        (word(dead), word(dead + 8), word(dead + 32)),
+        (HEADER, WORD, WORD)
+    );
+    for _ in 0..300 {
+        let n = born_old(40, false);
+        assert_ne!(n, dead, "a freed cell was handed out again");
+        h.roots.push(n);
+    }
+    collect_full(&mut h);
+    assert_eq!((word(dead), word(dead + 8)), (HEADER, WORD));
+    thread_exit();
+}
+
 #[test]
 fn a_page_or_run_without_a_reached_cell_is_quarantined() {
     set_poison(true);

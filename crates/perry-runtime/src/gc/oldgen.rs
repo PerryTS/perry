@@ -332,14 +332,6 @@ pub(super) fn clear_dead_old_bits(dead: &[(usize, usize)]) {
     crate::arena::remembered_runs_clear(dead);
 }
 
-#[cfg(all(test, perry_gc_instruments))]
-pub(super) fn sweep_with_age_bump_and_old_reclaim(
-    do_age_bump: bool,
-    reclaim_dead_old_blocks: bool,
-) -> SweepTraceStats {
-    sweep_with_age_bump_and_old_reclaim_targets(do_age_bump, reclaim_dead_old_blocks, None, true)
-}
-
 #[cfg(test)]
 fn sweep_with_age_bump_and_old_reclaim_targets(
     do_age_bump: bool,
