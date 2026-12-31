@@ -251,6 +251,13 @@ impl DueSlots {
         Self { lo, hi, bits: None }
     }
 
+    /// Unit tests: the slots `bits` names in the page at `lo`.
+    #[cfg(test)]
+    pub fn of_page_in_tests(lo: usize, bits: [u64; SLOT_WORDS]) -> Self {
+        let (hi, bits) = (lo + PAGE, Some(bits));
+        Self { lo, hi, bits }
+    }
+
     /// Is the slot at `at` one of them?
     #[inline]
     pub fn holds(&self, at: usize) -> bool {
@@ -261,15 +268,17 @@ impl DueSlots {
     /// Call `f(i)`, ascending, for each of the `count` slots `first + i * 8`
     /// that is due. All of them lie in `[lo, hi)`. The work is the due slots
     /// and the slot words they lie in.
+    ///
+    /// `f` is called at one place, so that the mark loop's visit is expanded in the loop,
+    /// as in the loop over a whole array, and is no call per slot.
     #[inline(always)]
     pub fn for_each_in(&self, first: usize, count: usize, mut f: impl FnMut(usize)) {
-        let Some(bits) = &self.bits else {
-            return (0..count).for_each(f);
-        };
-        let from = first % PAGE / 8;
+        // Every slot is due: as if each of its words had every bit.
+        let bits = self.bits.as_ref();
+        let from = if bits.is_some() { first % PAGE / 8 } else { 0 };
         let end = from + count;
         for w in from / 64..end.div_ceil(64) {
-            let mut word = bits[w];
+            let mut word = bits.map_or(!0, |bits| bits[w]);
             if w == from / 64 {
                 word &= !0 << (from % 64);
             }

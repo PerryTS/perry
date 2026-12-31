@@ -40,7 +40,7 @@ fn fixture() -> impl Sized {
     js_shadow_slot_set(KEEP, object(1));
     (scan, triggers, guard)
 }
-fn start(word: u16) {
+fn start(word: u32) {
     cmark::configure(true, 0, 0);
     cmark::sabotage2_in_tests(word);
     cmark::end_by_row_in_tests();
@@ -55,7 +55,7 @@ fn end() {
     pheap_cycle::finish_pending_sweep();
     cmark::configure(false, 0, 0);
 }
-fn bites(name: &str, word: u16, right: fn(u16) -> bool) {
+fn bites(name: &str, word: u32, right: fn(u32) -> bool) {
     assert!(right(0), "{name}: wrong without the word");
     assert!(!right(word), "{name}: the fixture does not depend on it");
 }
@@ -80,7 +80,7 @@ fn a_dead_old_weak_ref_dies_in_the_next_cycle() {
 
 /// A remembered WeakMap in the starting collection. The value of a dead old key names
 /// the key, as an entry that describes its key often does.
-fn pair_dies(word: u16) -> bool {
+fn pair_dies(word: u32) -> bool {
     let _fixture = fixture();
     js_shadow_slot_set(A, ptr_bits(crate::weakref::js_weakmap_new() as usize));
     let key = object(1);
@@ -135,7 +135,7 @@ fn a_remembered_weak_map_keeps_the_pairs_of_live_keys() {
 /// A dead old registry's young target dies: the weak pass records a cleanup job, a
 /// root the snapshot does not have. The program takes the registry from there and
 /// stores it into an old object the marker is done with.
-fn job_keeps_registry(word: u16, in_cycle: bool) -> bool {
+fn job_keeps_registry(word: u32, in_cycle: bool) -> bool {
     extern "C" fn cleanup(
         _: *const crate::closure::ClosureHeader,
         _this: crate::closure::JsThis,

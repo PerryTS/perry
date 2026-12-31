@@ -366,3 +366,31 @@ fn deadnames_hands_out_a_name_the_sweep_frees() {
         alive(again) && atom(name) == again
     });
 }
+
+/// Only an object and an object-meta cell name a shape row, and the plain word loop asks
+/// for the row of no other cell. Here the row is named by the birth record of an old
+/// object's meta cell alone, and its prototype by the row alone.
+#[test]
+fn metarows_loses_the_prototype_of_a_birth_record() {
+    let kept = |word: u32| {
+        let _fixture = fixture();
+        let prototype = object_of_an_unnamed_prototype();
+        // SAFETY: live objects of this heap.
+        unsafe {
+            let shape = crate::object::shapes::object_shape_stamp(object(A));
+            let meta = crate::object::object_meta_ensure(
+                crate::meta_obj_runtime_born!(object(KEEP)),
+                crate::object::MetaReason::BecomesPrototype,
+            );
+            (*meta).instance_birth = u64::from(shape.0) << 32;
+        }
+        js_shadow_slot_set(A, UNDEFINED);
+        grow_old();
+        start(0, 0);
+        cmark::sabotage2_in_tests(word);
+        end();
+        alive(prototype)
+    };
+    assert!(kept(0), "lost without the word");
+    assert!(!kept(cmark::S2_METAROWS), "the sabotage word");
+}

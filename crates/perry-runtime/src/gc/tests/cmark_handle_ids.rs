@@ -56,7 +56,7 @@ fn store(slot: u32, word: u64) {
 fn seen(sab: u32, before: &dyn Fn(), open: &dyn Fn(), drained: &dyn Fn()) -> bool {
     seen_with(sab, 0, before, open, drained)
 }
-fn seen_with(sab: u32, word: u16, before: &dyn Fn(), open: &dyn Fn(), drained: &dyn Fn()) -> bool {
+fn seen_with(sab: u32, word: u32, before: &dyn Fn(), open: &dyn Fn(), drained: &dyn Fn()) -> bool {
     let _guard = CopyingNurseryTestGuard::new(2);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _scan = ConservativeScanDisabledGuard::new();

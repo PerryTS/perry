@@ -86,7 +86,7 @@ fn fixture(kind: Kind) -> (impl Sized, u64, Stores) {
 }
 
 /// A cycle has started; the marker has read nothing yet.
-fn start(check: u8, sab: u32, sab2: u16) {
+fn start(check: u8, sab: u32, sab2: u32) {
     cmark::configure(true, check, sab);
     cmark::sabotage2_in_tests(sab2);
     cmark::end_by_row_in_tests();
@@ -107,7 +107,7 @@ fn end() {
 }
 
 /// Nothing happens but the cycle.
-fn held(kind: Kind, check: u8, sab2: u16) -> usize {
+fn held(kind: Kind, check: u8, sab2: u32) -> usize {
     let (_fixture, _, stores) = fixture(kind);
     start(check, 0, sab2);
     end();
@@ -117,7 +117,7 @@ fn held(kind: Kind, check: u8, sab2: u16) -> usize {
 /// After `cut` words of marking the program moves the stores to an object born old in the
 /// cycle, which the marker never reads, and the cell gives them up: the state forgets its
 /// vector, the snapshot loses the slot that names it.
-fn moved(kind: Kind, cut: usize, sab: u32, sab2: u16) -> usize {
+fn moved(kind: Kind, cut: usize, sab: u32, sab2: u32) -> usize {
     let (_fixture, cell, stores) = fixture(kind);
     start(0, sab, sab2);
     cmark::step_words(cut);

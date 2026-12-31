@@ -389,6 +389,22 @@ pub(super) fn push_mark_seed(header: *mut GcHeader) {
     });
 }
 
+/// Push `headers`, in their order: the list is handed over where no seed waits.
+pub(super) fn push_mark_seeds(mut headers: Vec<*mut GcHeader>) {
+    #[cfg(perry_gc_instruments)]
+    for &header in &headers {
+        super::life_why::marked(header as usize);
+    }
+    MARK_SEEDS.with(|cell| unsafe {
+        let seeds = &mut *cell.get();
+        if seeds.is_empty() {
+            *seeds = headers;
+        } else {
+            seeds.append(&mut headers);
+        }
+    });
+}
+
 #[inline]
 pub(super) fn take_mark_seeds() -> Vec<*mut GcHeader> {
     MARK_SEEDS.with(|cell| unsafe { std::mem::take(&mut *cell.get()) })

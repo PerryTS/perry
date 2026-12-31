@@ -27,6 +27,7 @@ mod cjs_main_module;
 mod classifier_membership;
 mod cmark_end;
 mod cmark_handle_ids;
+mod cmark_leaves;
 mod cmark_malloc_cells;
 mod cmark_outside;
 mod cmark_requests;
