@@ -2,7 +2,7 @@
 //! and `doSendFileFD`: open and stat the file, ask the program's `statCheck`,
 //! then send the head and leave the body to the transport.
 
-use perry_ffi::file::{FileReader, handle_fd};
+use perry_ffi::file::{FileReader, handle_fd, open_on_pool};
 use perry_ffi::{
     ErrorKind, JsThis, JsValue, RawClosureHeader, TransientRootScope, TransientRootedNanbox,
 };
@@ -16,7 +16,6 @@ use super::*;
 use crate::server::types::PTR_MASK;
 
 unsafe extern "C" {
-    fn js_fs_open_on_pool(path: f64, callback: f64) -> f64;
     fn js_fs_fstat_callback(fd: f64, callback: f64, unused: f64) -> f64;
     fn js_fs_close_sync(fd: f64) -> i32;
     fn js_util_inspect(value: f64, options: f64) -> f64;
@@ -134,7 +133,7 @@ pub(super) fn respond(handle: i64, response: i64, from_path: bool, args: &[f64])
             CAPTURES as u32,
         );
         let turn = scope.root_nanbox(capture(turn, &answer));
-        unsafe { js_fs_open_on_pool(source.get(), turn.get()) };
+        open_on_pool(source.get(), turn.get());
     } else {
         stat(&answer);
     }
@@ -229,14 +228,18 @@ unsafe extern "C" fn statted(
     let error = scope.root_nanbox(error);
     let stat = scope.root_nanbox(stat);
     let answer = captured(&scope, closure);
-    if is_nullish(error.get()) {
-        check_and_send(&scope, &answer, stat.get());
-    } else {
-        refuse(&answer, error.get());
-    }
+    // Code of the program runs here, also behind the names of `Stats`.
+    let told = catch_throw(|| match is_nullish(error.get()) {
+        true => check_and_send(&scope, &answer, stat.get()),
+        false => refuse(&answer, error.get()),
+    });
+    let thrown = told.err().map(|error| scope.root_nanbox(error));
     // The transport reads a duplicate.
     if truthy(answer.owns.get()) {
         close(answer.fd.get());
+    }
+    if let Some(error) = thrown {
+        perry_ext_net::native_transport::uncaught(error.get());
     }
     UNDEFINED
 }

@@ -153,8 +153,15 @@ fn read_piece(target: Target, piece: Piece) {
         amount,
     } = piece;
     let reader = source.clone();
+    let owner = std::thread::current().id();
     pool::submit_or_run_inline(
-        move || reader.read(position, amount),
+        move || {
+            // A job that the pool refused must not wait on the program's thread.
+            if std::thread::current().id() == owner && reader.may_wait() {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            reader.read(position, amount)
+        },
         move |outcome| {
             let piece = match outcome {
                 pool::Outcome::Done(piece) => piece,

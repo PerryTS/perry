@@ -15,8 +15,15 @@ struct RawSource {
 }
 
 unsafe extern "C" {
+    fn js_fs_open_on_pool(path: f64, callback: f64) -> f64;
     fn js_fs_filehandle_fd(value: f64) -> f64;
     fn js_fs_fd_source(fd: f64, out: *mut RawSource) -> i32;
+}
+
+/// `fs.open(path, "r", callback)` with the wait for a pipe's writer away from
+/// the program's thread. Throws for a `path` that is none.
+pub fn open_on_pool(path: f64, callback: f64) {
+    unsafe { js_fs_open_on_pool(path, callback) };
 }
 
 /// The descriptor of a `FileHandle`, or `None` for another value.
@@ -71,6 +78,14 @@ impl FileReader {
         let mut cursor = Cursor::new(bytes);
         cursor.set_position(position);
         Self(Source::Bytes(Mutex::new(cursor)))
+    }
+
+    /// Whether a read can wait for somebody who writes, as that of a pipe does.
+    pub fn may_wait(&self) -> bool {
+        match &self.0 {
+            Source::File(file) => !file.metadata().is_ok_and(|it| it.is_file()),
+            Source::Bytes(_) => false,
+        }
     }
 
     /// At most `amount` bytes at `position`, or where the file stands without

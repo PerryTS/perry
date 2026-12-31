@@ -28,20 +28,10 @@ pub extern "C" fn js_fs_open_on_pool(path: f64, callback: f64) -> f64 {
     let callback = scope.root_nanbox_f64(callback);
     let snapshot = crate::async_hook_slots::async_local_storage_static_snapshot_value();
     let file = crate::agent_state::os_path(name.as_path()).into_owned();
+    let owner = std::thread::current().id();
     crate::turnloop_pool::submit_or_run_inline_rooted(
         vec![callback.get_nanbox_f64().to_bits(), snapshot.to_bits()],
-        move || {
-            let mut options = fs::OpenOptions::new();
-            options.read(true);
-            // A directory opens too, as in Node.
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::OpenOptionsExt;
-                const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-                options.custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
-            }
-            options.open(file)
-        },
+        move || open_to_read(&file, std::thread::current().id() != owner),
         move |delivery, roots| {
             let result = match delivery {
                 Delivery::Done(result) => result,
@@ -70,6 +60,30 @@ pub extern "C" fn js_fs_open_on_pool(path: f64, callback: f64) -> f64 {
     undefined
 }
 
+/// `may_wait` is false on the thread of the program, where a job runs that the
+/// pool refused: the writer of a pipe may be this very program.
+fn open_to_read(file: &std::path::Path, may_wait: bool) -> std::io::Result<fs::File> {
+    #[cfg(unix)]
+    if !may_wait {
+        use std::os::unix::fs::FileTypeExt;
+        if fs::metadata(file).is_ok_and(|it| it.file_type().is_fifo()) {
+            return Err(std::io::Error::from_raw_os_error(libc::EAGAIN));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = may_wait;
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    // A directory opens too, as in Node.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        options.custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+    }
+    options.open(file)
+}
+
 /// One kind of source; the other fields stay as they were.
 #[repr(C)]
 pub struct FileSource {
@@ -86,15 +100,20 @@ pub extern "C" fn js_fs_filehandle_fd(value: f64) -> f64 {
 }
 
 /// Fill `out` with a duplicate of `fd` that the caller closes (1), or with the
-/// bytes of an embedded asset and where `fd` stands in them (2). 0 when `fd` is not open.
+/// bytes of an embedded asset and where `fd` stands in them (2). 0 when `fd` is
+/// not the number of an open descriptor.
 ///
 /// # Safety
 /// `out` is writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_fs_fd_source(fd: f64, out: *mut FileSource) -> i32 {
+    let number = fd as i32;
+    if f64::from(number) != fd {
+        return 0;
+    }
     FD_REGISTRY.with(|registry| {
         let registry = registry.borrow();
-        let Some(entry) = registry.get(&(fd as i32)) else {
+        let Some(entry) = registry.get(&number) else {
             return 0;
         };
         if let FdEntry::Embedded(asset) = entry {
@@ -134,6 +153,9 @@ mod tests {
             len: 0,
             position: 0,
         };
+        for other in [fd as f64 + 0.5, fd as f64 + 4_294_967_296.0, f64::NAN] {
+            assert_eq!(unsafe { js_fs_fd_source(other, &mut out) }, 0);
+        }
         assert_eq!(unsafe { js_fs_fd_source(fd as f64, &mut out) }, 1);
         js_fs_close_sync(fd as f64);
         #[cfg(unix)]
@@ -142,7 +164,28 @@ mod tests {
             let file = unsafe { fs::File::from_raw_fd(out.handle as i32) };
             assert_eq!(std::io::read_to_string(file).unwrap(), "text");
         }
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::{FromRawHandle, RawHandle};
+            let file = unsafe { fs::File::from_raw_handle(out.handle as RawHandle) };
+            assert_eq!(std::io::read_to_string(file).unwrap(), "text");
+        }
         assert_eq!(unsafe { js_fs_fd_source(fd as f64, &mut out) }, 0);
+        fs::remove_file(path).unwrap();
+    }
+
+    /// Without the refusal this test never ends.
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_without_a_writer_is_not_opened_on_the_thread_of_the_program() {
+        let path = std::env::temp_dir().join(format!("perry-fd-pipe-{}", std::process::id()));
+        let name = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let error = open_to_read(&path, false).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::EAGAIN));
+        fs::remove_file(&path).unwrap();
+        fs::write(&path, "text").unwrap();
+        assert!(open_to_read(&path, false).is_ok());
         fs::remove_file(path).unwrap();
     }
 

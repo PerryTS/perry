@@ -50,10 +50,10 @@ for (const secure of [false, true]) {
   // The windows of the streams and of the connection are open wide.
   socket.write(frame(4, 0, 0, Buffer.from([0, 4, 0x7f, 0xff, 0xff, 0xff])));
   socket.write(frame(8, 0, 0, Buffer.from([0x7f, 0, 0, 0])));
+  const before = process.memoryUsage().rss;
   let id = 1;
   for (let i = 0; i < FILES; i++, id += 2) socket.write(request(id, "/big"));
   await new Promise((resolve) => setTimeout(resolve, 200));
-  const before = process.memoryUsage().rss;
   for (let sent = 0; sent < SMALL; sent += 20) {
     for (let i = 0; i < 20; i++, id += 2) socket.write(request(id, "/s"));
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -61,21 +61,35 @@ for (const secure of [false, true]) {
   await new Promise((resolve) => setTimeout(resolve, 300));
   const grown = process.memoryUsage().rss - before;
   console.log(secure ? "tls" : "tcp", "memory stays", grown < 64_000_000);
-  let got = 0;
+  // Every stream ends, with exactly its own bytes.
+  const lengths = new Map<number, number>();
+  const ended = new Set<number>();
+  let rest = Buffer.alloc(0);
+  let resets = 0;
   const all = await new Promise<boolean>((resolve) => {
     const limit = setTimeout(() => resolve(false), 60_000);
-    socket.on("data", (data: Uint8Array) => {
-      got += data.length;
-      if (got >= FILES * SIZE) {
+    socket.on("data", (data: Buffer) => {
+      rest = rest.length ? Buffer.concat([rest, data]) : data;
+      while (rest.length >= 9 && rest.length >= 9 + rest.readUIntBE(0, 3)) {
+        const length = rest.readUIntBE(0, 3);
+        const stream = rest.readUInt32BE(5);
+        if (rest[3] === 0) lengths.set(stream, (lengths.get(stream) ?? 0) + length);
+        if (rest[3] === 3) resets++;
+        if (rest[3] < 2 && rest[4] & 1) ended.add(stream);
+        rest = rest.subarray(9 + length);
+      }
+      if (ended.size === FILES + SMALL) {
         clearTimeout(limit);
         resolve(true);
       }
     });
     socket.resume();
   });
-  console.log("all files arrive", all);
-  // The last small files end, too.
-  await new Promise((resolve) => setTimeout(resolve, 500));
+  let whole = 0;
+  for (const [stream, length] of lengths) {
+    if (length === (stream < FILES * 2 ? SIZE : 10)) whole++;
+  }
+  console.log("all files arrive", all, whole === FILES + SMALL, resets);
   const closed = new Promise((resolve) => server.close(resolve));
   socket.end();
   await closed;
