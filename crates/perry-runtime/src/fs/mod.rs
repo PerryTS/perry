@@ -774,11 +774,10 @@ pub extern "C" fn js_fs_exists_sync(path_value: f64) -> i32 {
             return 0;
         }
 
-        if crate::agent_state::fs::path_exists(&path_str) {
-            1
-        } else {
-            0
-        }
+        i32::from(
+            crate::agent_state::fs::path_exists(&path_str)
+                || crate::node_api_host::hooks::ships_absent_file(&path_str),
+        )
     }
 }
 

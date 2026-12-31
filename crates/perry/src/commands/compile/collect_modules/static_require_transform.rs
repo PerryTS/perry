@@ -564,6 +564,23 @@ impl<'de> Deserialize<'de> for OrderedJson {
     }
 }
 
+/// The target of the pattern key (`./sub/*`) that names `key` most closely, and
+/// what the star stands for.
+fn pattern_target<'a, 'k>(
+    entries: &'a [(String, OrderedJson)],
+    key: &'k str,
+) -> Option<(&'a OrderedJson, &'k str)> {
+    entries
+        .iter()
+        .filter_map(|(name, target)| {
+            let (prefix, suffix) = name.split_once('*')?;
+            let matched = key.strip_prefix(prefix)?.strip_suffix(suffix)?;
+            (!matched.is_empty()).then_some((prefix.len(), name.len(), target, matched))
+        })
+        .max_by_key(|(prefix, name, ..)| (*prefix, *name))
+        .map(|(_, _, target, matched)| (target, matched))
+}
+
 fn resolve_require_exports(exports: &OrderedJson, key: &str) -> Option<String> {
     match exports {
         OrderedJson::String(target) => Some(target.clone()),
@@ -573,6 +590,10 @@ fn resolve_require_exports(exports: &OrderedJson, key: &str) -> Option<String> {
         OrderedJson::Object(map) => {
             if let Some((_, target)) = map.iter().find(|(name, _)| name == key) {
                 return resolve_require_exports(target, key);
+            }
+            if let Some((target, matched)) = pattern_target(map, key) {
+                return resolve_require_exports(target, key)
+                    .map(|target| target.replace('*', matched));
             }
             for (condition, target) in map {
                 if matches!(condition.as_str(), "node" | "require" | "default")
@@ -935,6 +956,24 @@ fn is_identifier(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_closest_exports_pattern_names_a_subpath() {
+        let exports: OrderedJson = serde_json::from_str(
+            r#"{"./*": "./lib/*.js", "./sub/*": {"import": "./esm/*.js", "require": "./cjs/*.cjs"},
+            "./sub/private/*": null, "./sub/exact": "./exact.js"}"#,
+        )
+        .unwrap();
+        for (key, target) in [
+            ("./a", Some("./lib/a.js")),
+            ("./sub/b/c", Some("./cjs/b/c.cjs")),
+            ("./sub/exact", Some("./exact.js")),
+            ("./sub/private/x", None),
+            (".", None),
+        ] {
+            assert_eq!(resolve_require_exports(&exports, key).as_deref(), target);
+        }
+    }
 
     /// Both resolvers follow "main" as node does: what it names is a file or a
     /// directory's index, never a second `package.json`.
