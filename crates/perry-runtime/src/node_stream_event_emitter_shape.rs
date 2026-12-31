@@ -153,6 +153,12 @@ pub(super) fn own_get(target: f64, key_bits: u64, bytes: &[u8]) -> Option<f64> {
     }
 }
 
+/// `target[key]` when the shape of `target` answers it as an own data
+/// property ([`own_get`]). Allocates nothing and runs no code.
+pub(crate) fn own_plain_value(target: f64, key: f64) -> Option<f64> {
+    with_string_bytes(key, |bytes| own_get(target, key.to_bits(), bytes))?
+}
+
 /// The storage position of the state key `name` on `target`, from the
 /// shape's own key list. `None` when `target`'s shape does not hold the key
 /// as own plain data.

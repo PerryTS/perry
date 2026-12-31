@@ -305,3 +305,92 @@ fn no_map_uses_existing_src_index_convention() {
     let convention = write_source(&package_dir, "src/index.ts");
     assert_eq!(resolved_source(&package_dir), Some(convention));
 }
+
+/// `@ai-sdk/provider-utils/experimental-decision`: the entry only renames an
+/// export, so the map of its bundled declaration lists just the module behind
+/// it. The JavaScript map shows a bundle; the entry's own source is the mirror,
+/// and without one the package's JavaScript is used (#15179).
+#[test]
+fn a_bundle_is_not_replaced_by_the_one_source_of_its_declaration_map() {
+    for has_mirror in [false, true] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let package_dir = write_dist_package(dir.path());
+        write_source(&package_dir, "src/model.ts");
+        write_source(&package_dir, "src/util.ts");
+        for (file, sources) in [
+            ("index.d.ts", serde_json::json!(["../src/model.ts"])),
+            (
+                "index.js",
+                serde_json::json!(["../src/util.ts", "../src/model.ts"]),
+            ),
+        ] {
+            fs::write(
+                package_dir.join(format!("dist/{file}.map")),
+                serde_json::json!({
+                    "version": 3, "file": file, "sources": sources, "names": [], "mappings": ""
+                })
+                .to_string(),
+            )
+            .expect("write map");
+        }
+        let mirror = has_mirror.then(|| {
+            let entry = write_source(&package_dir, "src/index.ts");
+            fs::write(&entry, "export { Codex as Renamed } from './model';\n").expect("entry");
+            entry
+        });
+        assert_eq!(resolved_source(&package_dir), mirror);
+    }
+}
+
+/// A subpath that runs its bundle takes the package with it: `.` on its source
+/// would load the modules both share a second time (#15179).
+#[test]
+fn a_subpath_without_a_source_of_its_own_keeps_the_package_on_its_javascript() {
+    for bundled in [false, true] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let package_dir = write_dist_package(dir.path());
+        let root = write_source(&package_dir, "internal/root.ts");
+        write_source(&package_dir, "internal/shared.ts");
+        fs::write(package_dir.join("dist/b.js"), "export class B {}\n").expect("b js");
+        fs::write(
+            package_dir.join("dist/b.d.ts"),
+            "export declare class B {}\n",
+        )
+        .expect("b dts");
+        fs::write(
+            package_dir.join("package.json"),
+            serde_json::json!({
+                "name": "typed-dist",
+                "type": "module",
+                "exports": { ".": "./dist/index.js", "./b": "./dist/b.js" }
+            })
+            .to_string(),
+        )
+        .expect("package.json");
+        let shared = serde_json::json!(["../internal/shared.ts"]);
+        let b_js = if bundled {
+            serde_json::json!(["../internal/b.ts", "../internal/shared.ts"])
+        } else {
+            shared.clone()
+        };
+        for (file, sources) in [
+            ("index.js", serde_json::json!(["../internal/root.ts"])),
+            ("b.d.ts", shared),
+            ("b.js", b_js),
+        ] {
+            fs::write(
+                package_dir.join(format!("dist/{file}.map")),
+                serde_json::json!({
+                    "version": 3, "file": file, "sources": sources, "names": [], "mappings": ""
+                })
+                .to_string(),
+            )
+            .expect("write map");
+        }
+        assert_eq!(resolved_source(&package_dir), (!bundled).then_some(root));
+        assert_eq!(
+            resolve_package_source_entry(&package_dir, Some("b")).is_some(),
+            !bundled
+        );
+    }
+}

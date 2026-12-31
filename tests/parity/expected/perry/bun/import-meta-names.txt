@@ -1,0 +1,13 @@
+types: string string string
+dir: true
+path: true
+file: import-meta-names.ts import-meta-names.ts import-meta-names.ts
+destructured: true import-meta-names.ts true
+renamed: true object
+object: true true import-meta-names.ts true
+in: true true true
+not in: false
+enumerated: 0
+imported: import-meta-owner.ts true fixtures
+imported object: true import-meta-owner.ts true
+bun: 2

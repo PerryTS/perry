@@ -568,9 +568,12 @@ fn holds_intrinsic(class_id: u32, key: &str) -> bool {
 /// own-property object with every other own data property — so `C.name` and
 /// `x.constructor.name` are one lookup in that object's shape. A static
 /// method or accessor of the same name is the class's own property instead,
-/// and a static field or `defineProperty` of that name replaces it.
+/// at the place of the intrinsic one, and a static field or `defineProperty`
+/// of that name replaces it.
 fn install_intrinsic_own_data(class_id: u32, key: &str) {
     if static_member_owns(class_id, key) {
+        install_declared_static_accessor_bytes(class_id, key.as_bytes());
+        install_declared_static_method_bytes(class_id, key.as_bytes());
         return;
     }
     let Some(value) = intrinsic_own_data_value(class_id, key) else {

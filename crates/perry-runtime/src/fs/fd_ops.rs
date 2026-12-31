@@ -251,7 +251,11 @@ fn opens_read_only(flags_value: f64) -> bool {
 }
 
 /// Register an opened file under a fresh synthetic fd.
-fn register_opened_file(file: impl Into<FdEntry>, path_str: &str, append_mode: bool) -> i32 {
+pub(super) fn register_opened_file(
+    file: impl Into<FdEntry>,
+    path_str: &str,
+    append_mode: bool,
+) -> i32 {
     crate::fs_hook_slots::install_fd();
     let fd = allocate_synthetic_fd();
     FD_REGISTRY.with(|r| {

@@ -1,12 +1,12 @@
-//! The readable side's underlying-source driver: `start()`, the pull microtask and its settlement, and draining the read requests a close or error leaves pending.
+//! The readable side's underlying-source driver: `start()`, the call of `pull()` and its settlement, and draining the read requests a close or error leaves pending.
 
 use super::{
     ClosureHeader, JsFunctionInfo, JsThis, Promise, ReadableState, RsRef, TAG_UNDEFINED, TsRef,
     box_promise, build_iter_result, byob, controller_value, error_readable_stream,
-    js_closure_alloc, js_closure_call0, js_closure_call1, js_promise_resolve, js_promise_then,
-    js_readable_stream_controller_close, js_readable_stream_controller_enqueue,
-    js_readable_stream_controller_error, js_value_is_promise, native, readable_clear_algorithms,
-    tee, tee_source_of, transform,
+    js_closure_alloc, js_closure_call0, js_closure_call1, js_promise_new, js_promise_reject,
+    js_promise_resolve, js_promise_then, js_readable_stream_controller_close,
+    js_readable_stream_controller_enqueue, js_readable_stream_controller_error,
+    js_value_is_promise, native, readable_clear_algorithms, tee, tee_source_of, transform,
 };
 use super::{capture_stream, captured_stream, controller::error_if_open, objects, state, with_rs};
 use perry_runtime::promise::async_step::js_async_fn_result;
@@ -93,11 +93,13 @@ extern "C" fn readable_start_rejected(
     }
 }
 
-extern "C" fn readable_pull_microtask(
+/// `pull()` returned no promise: it settles in a microtask, as a resolved
+/// promise would.
+extern "C" fn readable_pull_returned(
     closure: *const ClosureHeader,
     _this: perry_runtime::closure::JsThis,
 ) -> f64 {
-    unsafe { run_pull(captured_stream(closure, 0)) };
+    unsafe { pull_settled(captured_stream(closure, 0)) };
     f64::from_bits(TAG_UNDEFINED)
 }
 
@@ -116,14 +118,10 @@ unsafe fn run_pull(stream_id: usize) {
     let Some((cb, source, pull_returns_byte_chunk)) = source.flatten() else {
         return;
     };
-    // A Web Streams `pull()` that throws must ERROR the stream (its
-    // pending reads reject with the exception) — it must NOT `longjmp`
-    // past this Rust microtask frame. Without the local trap the throw
-    // unwinds to the microtask loop, skipping the `pulling = false`
-    // reset (and any live frames), leaving the stream wedged and, under
-    // concurrency, crashing the process. Catch it here and route to the
-    // spec error path so `reader.read()` rejects and the consumer's own
-    // handler surfaces the error, exactly as Node does.
+    // A `pull()` that throws must ERROR the stream (its pending reads reject
+    // with the exception); it must not unwind past this frame into the
+    // `read()` or `enqueue()` that called it. It counts as a rejected promise,
+    // so the stream errors in a microtask.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let held = state::Held::new(&scope, stream_id);
     let pull_outcome = perry_runtime::exception::js_call_catching(|| {
@@ -146,10 +144,23 @@ unsafe fn run_pull(stream_id: usize) {
             perry_runtime::fn_info!(readable_pull_fulfilled, 1; with_declared(1)),
             perry_runtime::fn_info!(readable_pull_rejected, 1; with_declared(1)),
         ),
-        Ok(_) => pull_settled(held.id()),
+        Ok(_) => {
+            let settled = stream_closure(
+                perry_runtime::fn_info!(readable_pull_returned, 0; with_declared(0)),
+                &held,
+            );
+            perry_runtime::builtins::js_queue_microtask(settled as i64);
+        }
         Err(exc) => {
-            with_rs(RsRef(held.id()), |s| s.pulling = false);
-            error_if_open(held.id(), exc);
+            let exc = scope.root_nanbox_f64(exc);
+            let promise = scope.root_raw_mut_ptr(js_promise_new());
+            js_promise_reject(promise.get_raw_mut_ptr(), exc.get_nanbox_f64());
+            react(
+                box_promise(promise.get_raw_mut_ptr()),
+                &held,
+                perry_runtime::fn_info!(readable_pull_fulfilled, 1; with_declared(1)),
+                perry_runtime::fn_info!(readable_pull_rejected, 1; with_declared(1)),
+            );
         }
     }
 }
@@ -196,11 +207,11 @@ extern "C" fn readable_pull_rejected(
 }
 
 /// ReadableStreamDefaultControllerCallPullIfNeeded and its byte twin: runs
-/// after a read, an enqueue and a settled `pull()`.
+/// after a read, an enqueue and a settled `pull()`. The source's `pull()` runs
+/// before this returns, so the caller roots what it still needs.
 pub(crate) unsafe fn maybe_pull(stream_id: usize) {
     // A tee branch has no `pull()` of its own: a read on it pulls its SOURCE,
-    // whose chunks reach both branches. That pull travels TWO microtask cycles,
-    // Node's sourceReader.read() resolution and its reaction.
+    // whose chunks reach both branches.
     if let Some(source) = tee_source_of(stream_id) {
         tee::tee_schedule_pull_demand(source);
         return;
@@ -215,13 +226,7 @@ pub(crate) unsafe fn maybe_pull(stream_id: usize) {
         transform::source_pull(TsRef(owner));
         return;
     }
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let held = state::Held::new(&scope, stream_id);
-    let pull = stream_closure(
-        perry_runtime::fn_info!(readable_pull_microtask, 0; with_declared(0)),
-        &held,
-    );
-    perry_runtime::builtins::js_queue_microtask(pull as i64);
+    run_pull(stream_id);
 }
 
 /// The tee of the stream had a chunk on its way when the stream failed: it
@@ -276,8 +281,7 @@ pub(super) fn should_call_pull(stream_id: usize) -> bool {
         .unwrap_or_else(|| read_waits(stream_id))
 }
 
-/// True marks the stream as pulling: the caller runs the pull, now or in a
-/// microtask, and the decision is not taken again there. A request made while
+/// True marks the stream as pulling: the caller runs the pull. A request made while
 /// a pull runs is remembered for [`pull_settled`].
 fn begin_pull(stream_id: usize) -> bool {
     let need = should_call_pull(stream_id);

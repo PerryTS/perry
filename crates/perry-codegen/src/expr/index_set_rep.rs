@@ -171,6 +171,18 @@ fn diag(ctx: &FnCtx<'_>, read: RepRead, tested: bool) {
     }
 }
 
+/// The store of a plain double (`plain_value`) under `read` needs no test, so
+/// it has no cold arm: `emit` writes the address and the raw store.
+pub(super) fn is_test_free(read: RepRead, plain_value: bool) -> bool {
+    let r = read.rep;
+    r.elem != FactsElemRep::Boxed
+        && r.unmoved()
+        && read.in_floor
+        && r.floor > 0
+        && r.dense
+        && plain_value
+}
+
 /// Store `val_double` at `arr_box[idx_i32]` under `read` (module docs).
 /// `fallback` emits the site's exact store into the miss block.
 pub(super) fn emit(
@@ -216,7 +228,7 @@ pub(super) fn emit(
     // no element is ever a pointer (R-NOPTR-ELEM).
     let boxed = r.elem == FactsElemRep::Boxed;
     let old_tested = boxed && !r.noptr;
-    if !boxed && r.unmoved() && floor_key && r.dense && plain_value {
+    if is_test_free(read, plain_value) {
         // No test is left: the store is the address and the raw store.
         super::store_census::bump(ctx, super::store_census::ELEM_STORE_INBOUNDS);
         let blk = ctx.block();

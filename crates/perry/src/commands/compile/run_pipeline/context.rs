@@ -32,6 +32,8 @@ pub(super) fn create(
     let mut ctx = CompilationContext::new(project_root.clone());
     ctx.macro_import_stack = args.macro_import_stack.clone();
     ctx.bun_platform = args.platform == JavaScriptPlatform::Bun;
+    // `true` here would give every program the names.
+    ctx.import_meta_bun_names = ctx.bun_platform;
     ctx.native_browser_code_type = args
         .native_host
         .native_browser_code_type

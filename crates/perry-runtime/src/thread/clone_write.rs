@@ -361,6 +361,15 @@ impl Writer<'_> {
         SerializedValue::Unsupported(name)
     }
 
+    /// A clone names a promise as V8 names an object; a thread transfer names
+    /// its kind.
+    fn promise(&mut self) -> SerializedValue {
+        self.unsupported(match self.mode {
+            CloneMode::Thread => unsupported_transfer_type_name(gc::GC_TYPE_PROMISE),
+            CloneMode::Message => "#<Promise>",
+        })
+    }
+
     /// Give the next object its index, or return a `Ref` when `key` was
     /// written before. Must be called once for every value of a kind the
     /// reader remembers (see `clone_read::remembers`), before its children.
@@ -628,6 +637,7 @@ impl Writer<'_> {
             gc::GC_TYPE_MAP if crate::map::is_registered_map(addr) => self.map(addr),
             gc::GC_TYPE_SET if crate::set::is_registered_set(addr) => self.set(addr),
             gc::GC_TYPE_ERROR => self.error(bits, addr),
+            gc::GC_TYPE_PROMISE => self.promise(),
             other => self.unsupported(unsupported_transfer_type_name(other)),
         }
     }
@@ -869,6 +879,11 @@ impl Writer<'_> {
                 Ok(()) => SerializedValue::Key(key),
                 Err(seen) => seen,
             };
+        }
+        // The hidden field holding its promise can be out of the copy's sight
+        // (a frozen instance), so the class decides.
+        if crate::promise::own_backing_promise(value).is_some() {
+            return self.promise();
         }
         // #340/#341: native-backed builtins (TextEncoder, Timeout, the
         // `perry/tui` handles, …) are ordinary objects whose state lives

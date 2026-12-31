@@ -37,6 +37,15 @@ impl Target {
             Self::Session(_) => self.socket().is_some(),
         }
     }
+    /// What the socket has not taken yet.
+    pub(super) fn queued_bytes(self) -> usize {
+        match self {
+            Self::Client(id) => tl::queued_bytes(id),
+            Self::Session(_) => self
+                .socket()
+                .map_or(0, |socket| net::queued_bytes(socket.value())),
+        }
+    }
     pub(super) fn cancel_timer(self) {
         match self {
             Self::Client(id) => {

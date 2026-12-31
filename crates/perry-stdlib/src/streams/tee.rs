@@ -250,37 +250,30 @@ pub(super) unsafe fn tee_schedule_pull(source: usize) {
     perry_runtime::builtins::js_queue_microtask(job as i64);
 }
 
-/// Demand-initiated pull entry — a branch read parked against an empty branch
-/// queue (`maybe_pull` routing). On a COLD, UNBUFFERED pipeline Node pays TWO
-/// microtask hops before that read resolves: the `sourceReader.read()` promise
-/// resolution plus the `.then(fanout)` reaction (streamsuite first-delivery
-/// cadence: node's first chunk lands after t2, Perry's landed after t1 — the
-/// one-hop-short residual behind the Next.js RSC Flight row-reorder). Once
-/// the pipeline has delivered, Node's stages overlap and a mid-stream re-park
-/// resolves on the one-hop cadence — so only the cold-start entry pays the
-/// extra hop. CHAINED cycles and producer-side arrivals keep their existing
-/// calibrated cadence throughout.
+/// A branch read found its branch empty: the tee reads the source, as Node's
+/// branches do in their `pull()`. An empty source is pulled at once, and the
+/// chunk it enqueues schedules the delivery ([`tee_source_enqueue`]). A chunk
+/// that is there, or a close, needs the delivery job only. Before the first
+/// delivery the branches' start reaction goes ahead of it all.
 pub(super) unsafe fn tee_schedule_pull_demand(source: usize) {
-    if with_rs(RsRef(source), |s| s.tee_started).unwrap_or(false) {
-        tee_schedule_pull(source);
-        return;
+    let (started, has_chunk) =
+        with_rs(RsRef(source), |s| (s.tee_started, !s.chunks_empty())).unwrap_or((true, false));
+    if started || has_chunk {
+        tee_read_source(source);
+    } else {
+        tee_start_pull(source);
     }
-    // A source that was already buffered before `tee()` is not a cold pull
-    // pipeline: `sourceReader.read()` can consume its first chunk immediately,
-    // so Node pays only the queued fanout/reaction cycle. Sending that case
-    // through `tee_demand_hop` added a third observable promise generation
-    // (node-suite/stream/stream-tee-tick-parity: first delivery after t2 instead of
-    // Node's t1). Keep the extra cold-start hop only for an empty source whose
-    // producer still has to run; that is the Flight cadence #6657 calibrated.
-    let has_buffered_chunk = rs_rec(RsRef(source))
-        .as_deref()
-        .map(|s| !s.chunks_empty())
-        .unwrap_or(false);
-    if has_buffered_chunk {
+}
+
+unsafe fn tee_read_source(source: usize) {
+    let waits = with_rs(RsRef(source), |s| {
+        s.state == ReadableState::Readable && s.chunks_empty() && !s.tee_pulling
+    });
+    if waits == Some(true) {
+        super::maybe_pull(source);
+    } else {
         tee_schedule_pull(source);
-        return;
     }
-    tee_start_pull(source);
 }
 
 fn tee_start_pull(source: usize) {
@@ -297,10 +290,9 @@ fn tee_start_pull(source: usize) {
     perry_runtime::builtins::js_queue_microtask(job as i64);
 }
 
-/// The extra demand-entry hop: hand off to the real pull job one microtask
-/// later. `tee_pulling` stays set across the hop (single-threaded microtask
-/// dispatch — the remove+insert below has no interleaving window), so
-/// coalescing against enqueue/close reroutes keeps working.
+/// The branches' start reaction: the first read of the source, one microtask
+/// after the demand. `tee_pulling` stays set across the hop, so an enqueue or a
+/// close in between does not schedule a second cycle.
 extern "C" fn tee_demand_hop(
     closure: *const ClosureHeader,
     _this: perry_runtime::closure::JsThis,
@@ -308,7 +300,7 @@ extern "C" fn tee_demand_hop(
     unsafe {
         let source = super::captured_stream(closure, 0);
         with_rs(RsRef(source), |s| s.tee_pulling = false);
-        tee_schedule_pull(source);
+        tee_read_source(source);
     }
     f64::from_bits(0x7FFC_0000_0000_0001) // TAG_UNDEFINED
 }

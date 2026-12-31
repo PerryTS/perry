@@ -1512,6 +1512,12 @@ pub(crate) fn ordinary_set_with_receiver(target: f64, key: f64, value: f64, rece
         }
     }
 
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target_h = scope.root_nanbox_f64(target);
+    let key_h = scope.root_nanbox_f64(key);
+    let value_h = scope.root_nanbox_f64(value);
+    let receiver_h = scope.root_nanbox_f64(receiver);
+
     // CommonJS native-module namespaces are MUTABLE in Node — monkey-patching
     // like Next.js's `require('node:timers').setImmediate = patched` must
     // store the override (read back through the namespace vtable's
@@ -1532,9 +1538,15 @@ pub(crate) fn ordinary_set_with_receiver(target: f64, key: f64, value: f64, rece
                 if let (false, Some(prop)) =
                     (module_name.is_empty(), property_key_to_rust_string(key))
                     && prop != "__module__"
+                    // The key's conversion can collect: read the target again.
+                    && let obj = extract_pointer(target_h.get_nanbox_u64())
+                        as *const crate::object::ObjectHeader
+                    && !unsafe {
+                        crate::object::nm_namespace_hooks::nm_defined_unassignable(obj, &prop)
+                    }
                 {
                     if module_name == "buffer.Buffer" && prop == "poolSize" {
-                        crate::object::set_buffer_pool_size(value);
+                        crate::object::set_buffer_pool_size(value_h.get_nanbox_f64());
                     } else {
                         crate::object::nm_namespace_hooks::interp_refuse_nm_member(
                             obj as usize,
@@ -1545,8 +1557,16 @@ pub(crate) fn ordinary_set_with_receiver(target: f64, key: f64, value: f64, rece
                         crate::object::native_namespace_prop_override_store(
                             &module_name,
                             &prop,
-                            value,
+                            value_h.get_nanbox_f64(),
                         );
+                        unsafe {
+                            crate::object::nm_namespace_hooks::nm_store_defined_slot(
+                                extract_pointer(target_h.get_nanbox_u64())
+                                    as *mut crate::object::ObjectHeader,
+                                &prop,
+                                value_h.get_nanbox_f64(),
+                            )
+                        };
                     }
                     return true;
                 }
@@ -1554,11 +1574,13 @@ pub(crate) fn ordinary_set_with_receiver(target: f64, key: f64, value: f64, rece
         }
     }
 
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let key_h = scope.root_nanbox_f64(key);
-    let value_h = scope.root_nanbox_f64(value);
-    let receiver_h = scope.root_nanbox_f64(receiver);
-    set_interceptor(target, key, value, receiver).unwrap_or_else(|| {
+    set_interceptor(
+        target_h.get_nanbox_f64(),
+        key_h.get_nanbox_f64(),
+        value_h.get_nanbox_f64(),
+        receiver_h.get_nanbox_f64(),
+    )
+    .unwrap_or_else(|| {
         create_or_update_receiver_property(
             receiver_h.get_nanbox_f64(),
             key_h.get_nanbox_f64(),

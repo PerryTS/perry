@@ -1031,16 +1031,21 @@ fn member_is_named(class_id: u32, member: &ClassMemberDecl, name: &[u8]) -> bool
     }
 }
 
+/// Where the method `name` of class `class_id` is declared, when its last
+/// definition is one, and how many members there are. A private accessor and
+/// a public method spelled `#x` are two members.
 pub(crate) fn class_method_decl_index_bytes(class_id: u32, name: &[u8]) -> Option<(usize, usize)> {
     let decl = class_declaration(class_id)?;
+    let is_private = name.starts_with(b"#");
     let members = decl.members();
     members
         .iter()
-        .rposition(|m| m.is_method() && member_is_named(class_id, m, name))
+        .rposition(|m| (m.is_method() || !is_private) && member_is_named(class_id, m, name))
+        .filter(|&index| members[index].is_method())
         .map(|index| (index, members.len()))
 }
 
-/// The method `name` of class `class_id` as last declared.
+/// The method `name` of class `class_id`, when its last definition is one.
 #[cfg(test)]
 pub(crate) fn class_method_decl(class_id: u32, name: &str) -> Option<&'static ClassMemberDecl> {
     class_method_decl_bytes(class_id, name.as_bytes())
@@ -1050,15 +1055,13 @@ pub(crate) fn class_method_decl_bytes(
     class_id: u32,
     name: &[u8],
 ) -> Option<&'static ClassMemberDecl> {
-    let decl = class_declaration(class_id)?;
-    decl.members()
-        .iter()
-        .rev()
-        .find(|m| m.is_method() && member_is_named(class_id, m, name))
+    let (index, _) = class_method_decl_index_bytes(class_id, name)?;
+    class_method_decl_at(class_id, index as u32)
 }
 
 /// The accessor `name` of class `class_id` as declared: each half from the
-/// last member declaring it, and the setter's spec `.length`.
+/// last member declaring it, and the setter's spec `.length`. A method of the
+/// same name replaces the halves declared before it.
 pub(crate) fn class_accessor_decl(class_id: u32, name: &str) -> Option<AccessorDecl> {
     class_accessor_decl_bytes(class_id, name.as_bytes())
 }
@@ -1071,10 +1074,14 @@ pub(crate) fn class_accessor_decl_bytes(class_id: u32, name: &[u8]) -> Option<Ac
     let mut out = AccessorDecl::default();
     let mut any = false;
     for member in decl.members() {
-        if !member.is_accessor()
-            || member.code.is_null()
-            || !member_is_named(class_id, member, name)
-        {
+        if member.code.is_null() || !member_is_named(class_id, member, name) {
+            continue;
+        }
+        if !member.is_accessor() {
+            if !name.starts_with(b"#") {
+                out = AccessorDecl::default();
+                any = false;
+            }
             continue;
         }
         any = true;
@@ -1120,6 +1127,29 @@ impl DeclAt {
         get: NO_MEMBER,
         set: NO_MEMBER,
     };
+
+    /// Where a name declared as `method` and as the accessor `halves` sits:
+    /// the halves after the method are the accessor that replaced it, else
+    /// the method replaced them all.
+    pub(super) fn last_of(method: DeclAt, halves: DeclAt) -> DeclAt {
+        let after = |index: u32| {
+            if index != NO_MEMBER && index > method.method {
+                index
+            } else {
+                NO_MEMBER
+            }
+        };
+        let accessor = DeclAt {
+            method: NO_MEMBER,
+            get: after(halves.get),
+            set: after(halves.set),
+        };
+        if accessor.get == NO_MEMBER && accessor.set == NO_MEMBER {
+            method
+        } else {
+            accessor
+        }
+    }
 
     /// The method member's index, if this is a method.
     #[inline]
@@ -1463,13 +1493,17 @@ fn name_computed_member_by_key(class_id: u32, definition_order: u32, value: f64)
         if !members.contains(&name) || installed.contains(&name) {
             continue;
         }
-        let accessor = member.is_accessor();
+        let accessor = class_method_decl_index_bytes(class_id, &name).is_none();
         proto_h.with_mut_ptr(|proto: *mut ObjectHeader| {
             if accessor {
                 super::decl_accessors::install_decl_prototype_accessor_bytes(
                     proto, class_id, &name,
                 );
             } else {
+                crate::object::descriptor_state::clear_accessor_descriptor_bytes(
+                    proto as usize,
+                    &name,
+                );
                 super::state::install_class_decl_prototype_method_field(proto, class_id, &name);
             }
         });

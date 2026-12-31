@@ -286,6 +286,7 @@ pub(crate) struct H2Conn {
     /// The peer broke a limit that the core does not enforce: the pump stops
     /// here, and the connection ends with this error.
     pub(crate) broken: Option<Broken>,
+    pub(super) file_reads: super::file_body::FileReads,
 }
 
 /// nghttp2's `stream_reset_rate_limit`: a peer opens and resets streams at
@@ -681,6 +682,7 @@ pub(crate) fn connect_client(
         pending_controls: Vec::new(),
         resets: ResetBudget::default(),
         broken: None,
+        file_reads: Default::default(),
     });
     // Node sets TCP_NODELAY on an HTTP/2 client socket.
     if tl::tcp_connect(id, super::SUBSYSTEM, host, port, true).is_err() {
@@ -1650,6 +1652,7 @@ mod prescan_tests {
             pending_controls: Vec::new(),
             resets: ResetBudget::default(),
             broken: None,
+            file_reads: Default::default(),
         }
     }
 

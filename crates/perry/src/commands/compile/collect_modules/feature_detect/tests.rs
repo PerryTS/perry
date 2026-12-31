@@ -1259,6 +1259,7 @@ fn mathc4_pair_features_equal_the_final_hir() {
                 "uses_web_compression_stream",
                 ctx.uses_web_compression_stream,
             ),
+            ("names_serve_member", ctx.names_serve_member),
             ("uses_regex", ctx.uses_regex),
             ("uses_temporal", ctx.uses_temporal),
             ("uses_event_emitter", ctx.uses_event_emitter),
@@ -1404,4 +1405,25 @@ fn mathc4_pair_features_equal_the_final_hir() {
         }
     }
     perry_hir::set_patched_builtins(std::sync::Arc::new(perry_hir::PatchedBuiltins::default()));
+}
+
+#[test]
+fn a_value_exported_from_bun_uses_bun() {
+    for (source, uses) in [
+        ("export * as runtime from \"bun\";", true),
+        ("export * as sqlite from \"bun:sqlite\";", true),
+        ("export * from \"bun\";", true),
+        ("export { stringWidth } from \"bun\";", true),
+        ("import * as bun from \"bun\"; export { bun };", true),
+        ("export type * as runtime from \"bun\";", false),
+        ("export type * from \"bun\";", false),
+        ("export type { BunFile } from \"bun\";", false),
+        ("export { type BunFile } from \"bun\";", false),
+        ("export * as path from \"node:path\";", false),
+        ("export const name = \"bun\";", false),
+    ] {
+        let ast = perry_parser::parse_typescript(source, "entry.ts").expect("parse");
+        let module = perry_hir::lower_module(&ast, "entry", "/tmp/entry.ts").expect("lower");
+        assert_eq!(super::module_uses_bun(&module), uses, "{source}");
+    }
 }

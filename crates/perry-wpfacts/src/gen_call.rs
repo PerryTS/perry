@@ -861,7 +861,7 @@ impl<'a> Gen<'a> {
         let ret = cfx.ret;
         // A sloppy function expression's body reads its `this` through the
         // view (`sloppy_this`); an arrow's `this` is its creator's.
-        let sloppy = !*is_strict && !*is_arrow && crate::ctor_phase::body_mentions_this(body);
+        let sloppy = !*is_strict && !*is_arrow && crate::ctor_phase::code_reads_this(params, body);
         let mut sfx;
         let cfx = if sloppy {
             sfx = cfx.clone();
@@ -1748,7 +1748,7 @@ pub(crate) fn stmt_reads_this(stmt: &Stmt) -> bool {
     perry_hir::walker::stmt_any_expr(stmt, &mut expr_reads_this)
 }
 
-fn expr_reads_this(e: &Expr) -> bool {
+pub(crate) fn expr_reads_this(e: &Expr) -> bool {
     match e {
         Expr::This
         | Expr::SuperCall(_, _)

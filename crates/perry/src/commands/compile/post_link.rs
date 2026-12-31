@@ -12,19 +12,35 @@ use std::path::{Path, PathBuf};
 
 use super::{CompilationContext, LinkPlatform, ObjectCache};
 
+/// What a finished executable keeps of its symbol table. The strip after the
+/// link, the linker's flags and the link and build caches all go by it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum KeptSymbolTable {
+    Whole,
+    /// `strip -x`.
+    Exports,
+    Nothing,
+}
+
+impl KeptSymbolTable {
+    /// Is the output meant to hold debug data of the runtime archives? Not one
+    /// that [`strip_final_binary`] is to strip; a named target is not looked
+    /// into. The link cache asks before the link, so a `strip` that is missing
+    /// or fails does not count: that output can keep the archives' earlier line
+    /// tables, never their earlier code.
+    pub(super) fn keeps_debug_data(self, target: Option<&str>) -> bool {
+        target.is_some() || self == Self::Whole
+    }
+}
+
 /// Strip debug symbols from the final binary (reduces size
-/// significantly). Skipped for: dylib output, every cross-
-/// compilation target whose host `strip` can't parse foreign object
-/// formats (iOS/visionOS/tvOS/watchOS/HarmonyOS/Android), and when
-/// `--debug-symbols` is given, so crash backtraces stay symbolicated.
-///
-/// Plugin hosts, macOS Node-API hosts and macOS programs with `@tool` methods
-/// use `strip -x` to retain the symbols they export from the executable.
+/// significantly), unless the link has left them out (`stripped`,
+/// `link::elf_linker`).
 pub(super) fn strip_final_binary(
-    ctx: &CompilationContext,
     exe_path: &Path,
     target: Option<&str>,
-    is_dylib: bool,
+    kept: KeptSymbolTable,
+    stripped: bool,
 ) -> anyhow::Result<()> {
     super::fallback_diag::emit(exe_path)?;
     if perry_codegen::verify_facts::enabled() {
@@ -37,34 +53,34 @@ pub(super) fn strip_final_binary(
         std::fs::write(path, text)?;
     }
     emit_macos_dsym(exe_path, target);
-    if keeps_symbols(ctx, target, is_dylib) {
-        return Ok(());
+    match kept {
+        KeptSymbolTable::Whole => {}
+        _ if stripped => {}
+        kept => strip_with("strip".as_ref(), exe_path, kept == KeptSymbolTable::Exports),
     }
-    // Apple strip removes executable exports unless asked to preserve them.
-    // ELF strip already retains dynamic exports; keeping all ELF globals
-    // would add an unrelated static symbol table to the host-size budget.
-    let keep_exports = ctx.needs_plugins
-        || (cfg!(target_os = "macos") && (!ctx.native_addons.is_empty() || ctx.declares_tools));
-    strip_with("strip".as_ref(), exe_path, keep_exports);
     Ok(())
 }
 
-/// Is the output meant to hold debug data of the runtime archives? Not one that
-/// [`strip_final_binary`] is to strip; a named target is not looked into. The
-/// link cache asks before the link, so a `strip` that is missing or fails does
-/// not count: that output can keep the archives' earlier line tables, never
-/// their earlier code.
-pub(super) fn keeps_debug_data(
+/// Whether something here reads the symbols of the linked executable before
+/// they are stripped.
+pub(super) fn symbols_are_read() -> bool {
+    perry_codegen::fallback_diag::enabled() || perry_codegen::verify_facts::enabled()
+}
+
+/// The whole table stays in: dylib output, every cross-
+/// compilation target whose host `strip` can't parse foreign object
+/// formats (iOS/visionOS/tvOS/watchOS/HarmonyOS/Android), and when
+/// `--debug-symbols` is given, so crash backtraces stay symbolicated.
+///
+/// Plugin hosts, macOS Node-API hosts and macOS programs with `@tool` methods
+/// use `strip -x` to retain the symbols they export from the executable.
+pub(super) fn kept_symbol_table(
     ctx: &CompilationContext,
     target: Option<&str>,
     is_dylib: bool,
-) -> bool {
-    target.is_some() || keeps_symbols(ctx, target, is_dylib)
-}
-
-fn keeps_symbols(ctx: &CompilationContext, target: Option<&str>, is_dylib: bool) -> bool {
+) -> KeptSymbolTable {
     let platform = LinkPlatform::of(target);
-    is_dylib
+    if is_dylib
         || platform.is_ios
         || platform.is_visionos
         || platform.is_tvos
@@ -88,6 +104,18 @@ fn keeps_symbols(ctx: &CompilationContext, target: Option<&str>, is_dylib: bool)
         || std::env::var("PERRY_KEEP_SYMBOLS").is_ok()
         // A sanitizer names the functions of its report by their symbols.
         || super::native_files::sanitizer(ctx).is_some()
+    {
+        return KeptSymbolTable::Whole;
+    }
+    // Apple strip removes executable exports unless asked to preserve them.
+    // ELF strip already retains dynamic exports; keeping all ELF globals
+    // would add an unrelated static symbol table to the host-size budget.
+    let keep_exports = ctx.needs_plugins
+        || (cfg!(target_os = "macos") && (!ctx.native_addons.is_empty() || ctx.declares_tools));
+    match keep_exports {
+        true => KeptSymbolTable::Exports,
+        false => KeptSymbolTable::Nothing,
+    }
 }
 
 /// Replaces `exe` with its stripped copy once `tool` has written all of it: a

@@ -65,11 +65,11 @@ pub(super) fn try_module_static_methods(
     if let ast::Expr::Member(member) = expr {
         // #6560: `Bun.<method>(...)` — the Bun global shim pack, member
         // position only (mirrors the `WebAssembly` receiver pattern below:
-        // an unshadowed bare `Bun` ident). Bare `Bun` / `typeof Bun` stay
-        // untouched so node-targeting bundles that feature-detect Bun via
+        // an unshadowed bare `Bun` ident). `typeof Bun` stays untouched so
+        // node-targeting bundles that feature-detect Bun via
         // `typeof Bun !== "undefined"` keep taking their node paths. Only
-        // the implemented surface lowers natively; unknown members fall
-        // through to the ordinary (undefined-global) lowering.
+        // the implemented surface lowers natively; unknown members read the
+        // module object (`helpers::bun_value_expr`).
         if !has_spread
             && let (ast::Expr::Ident(obj_ident), ast::MemberProp::Ident(method_ident)) =
                 (member.obj.as_ref(), &member.prop)

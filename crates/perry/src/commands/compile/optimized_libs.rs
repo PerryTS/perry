@@ -314,10 +314,10 @@ pub(crate) fn installs_dyn_eval(ctx: &CompilationContext) -> bool {
 }
 
 /// Whether the program can name a builtin module by a run-time string: a
-/// `process.getBuiltinModule` call the feature scan saw, or interpreted source
-/// it cannot see.
+/// `process.getBuiltinModule` call the feature scan saw, a loader of
+/// `node:module` used as a value, or interpreted source it cannot see.
 pub(crate) fn resolves_builtins_at_run_time(ctx: &CompilationContext) -> bool {
-    ctx.uses_get_builtin_module || installs_dyn_eval(ctx)
+    ctx.uses_get_builtin_module || ctx.loads_builtins_by_value || installs_dyn_eval(ctx)
 }
 
 /// The modules whose wrapper install hooks the entry prologue calls: the
@@ -458,13 +458,13 @@ pub(crate) fn check_native_providers(ctx: &CompilationContext) -> anyhow::Result
 /// diagnostic. Return one deterministic message per missing archive.
 pub(crate) fn missing_ext_archive_diagnostics(
     emitted_undefined: &BTreeSet<String>,
-    linked_definitions: &HashSet<String>,
+    linked_definitions: &HashSet<&str>,
     resolved_ext_libs: &[PathBuf],
     target: Option<&str>,
 ) -> Vec<String> {
     let mut missing: BTreeMap<String, (&str, &str)> = BTreeMap::new();
     for symbol in emitted_undefined {
-        if linked_definitions.contains(symbol) {
+        if linked_definitions.contains(symbol.as_str()) {
             continue;
         }
         let Some(owner) = perry_codegen::ext_registry::well_known_owner_for_symbol(symbol) else {

@@ -314,6 +314,12 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
         // 0.0 (perry-codegen/src/expr.rs Expr::GlobalGet arm).
         let known_global = is_known_global_identifier_name(&name);
         if !known_global {
+            if name == "Bun"
+                && !ctx.platform_globals.contains(&name)
+                && !ctx.shadows_unqualified_global(&name)
+            {
+                return Ok(super::helpers::bun_value_expr(ident.span.lo.0));
+            }
             // A global created at RUNTIME (sloppy `this.y = 2` with
             // `this` = globalThis inside a dynamic function) is
             // invisible to compile-time resolution — look it up on

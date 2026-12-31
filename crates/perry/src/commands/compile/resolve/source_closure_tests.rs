@@ -188,3 +188,55 @@ fn import_meta_env_in_a_comment_or_string_keeps_the_sources() {
     .unwrap();
     assert_eq!(resolve_package_source_entry(&dir, None), Some(source));
 }
+
+/// `@better-auth/core` ships no maps, and its `src/index.ts` does not reach the
+/// sources that read `import.meta.env`: those that its subpaths (`./context`,
+/// `./env`) mirror count too (#15179).
+#[test]
+fn a_bundler_define_behind_a_mirrored_subpath_keeps_the_package_on_its_javascript() {
+    for (name, text, kept) in [
+        ("env-subpath", "import.meta.env.PACKAGE_VERSION", false),
+        ("plain-subpath", "'1.2.3'", true),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let (dir, _) = package(root.path(), name, "export const x = 1;\n");
+        fs::remove_file(dir.join("dist/index.js.map")).unwrap();
+        fs::create_dir_all(dir.join("dist/context")).unwrap();
+        fs::create_dir_all(dir.join("src/context")).unwrap();
+        fs::write(
+            dir.join("dist/context/index.mjs"),
+            "export const version = '1.2.3';\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("src/context/index.ts"),
+            "export { version } from './global';\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("src/context/global.ts"),
+            format!("export const version = {text};\n"),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("package.json"),
+            serde_json::json!({
+                "name": name,
+                "type": "module",
+                "exports": {
+                    ".": "./dist/index.js",
+                    "./context": { "default": "./dist/context/index.mjs" }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        for subpath in [None, Some("context")] {
+            assert_eq!(
+                resolve_package_source_entry(&dir, subpath).is_some(),
+                kept,
+                "{name} {subpath:?}"
+            );
+        }
+    }
+}

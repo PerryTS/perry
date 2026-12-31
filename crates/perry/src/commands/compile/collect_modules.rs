@@ -60,7 +60,7 @@ pub(crate) mod record;
 mod walk;
 mod walk_config;
 mod walk_io;
-mod walk_view;
+pub(super) mod walk_view;
 mod wasm_asset;
 mod worker;
 pub(crate) mod worker_url;
@@ -892,11 +892,13 @@ fn collect_module_one(
         ctx.out.free_texts.extend(scanned.free_texts);
     }
     let reach = perry_hir::realm_reach::scan(dynamic_ast, perry_codegen::realm_manifest::REALM);
-    if reach.names.contains("node:events")
-        || reach
-            .top
-            .contains(&perry_hir::realm_reach::RealmTop::DynamicModule)
-    {
+    let computed_load = reach
+        .top
+        .contains(&perry_hir::realm_reach::RealmTop::DynamicModule);
+    if computed_load {
+        ctx.out.computed_loads.insert(canonical.clone());
+    }
+    if computed_load || reach.names.contains("node:events") {
         ctx.out.possible_events_loads.insert(canonical.clone());
     }
     for module in &reach.loaded {
@@ -966,6 +968,7 @@ fn collect_module_one(
     patched_builtins.namespace_pairs = super::program_facts::namespace_pairs_on();
     let patched_builtins = std::sync::Arc::new(patched_builtins);
     perry_hir::set_patched_builtins(std::sync::Arc::clone(&patched_builtins));
+    perry_hir::set_import_meta_bun_names(ctx.config.import_meta_bun_names);
     // Pass cross-module class field types so type inference can resolve
     // `someLocal.field` where the local's declared type is a class defined
     // in another module (and that module was already lowered earlier in
@@ -1017,6 +1020,7 @@ fn collect_module_one(
         collected: Some(ctx.view.collected()),
         ..Default::default()
     });
+    ctx.out.import_meta_bun_names_missed |= perry_hir::take_import_meta_bun_names_missed();
     ctx.out.patched_builtins_lowered_modules += 1;
     perry_hir::clear_patched_builtins();
     ctx.out.patched_builtins = Some(patched_builtins);

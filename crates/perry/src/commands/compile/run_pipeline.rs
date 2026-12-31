@@ -76,7 +76,7 @@ use explicit_target::{
     WEAROS_TILE_TARGET_NAMES, WEB_LEGACY_TARGET_NAMES, validate_explicit_target,
 };
 pub(crate) use export_tables::KeptTables;
-pub(crate) use link_stage::AtomCensuses;
+pub(crate) use link_stage::{AtomCensuses, KeptSymbols};
 pub(crate) use program_layouts::KeptCensus;
 pub(crate) use static_shapes::BirthsPass;
 
@@ -1061,8 +1061,13 @@ fn compile_target(
     if web_runtime && ctx.needs_ui && ctx.native_modules.contains_key(&entry_path) {
         ctx.web_dom_is_closed = optimized_libs::web_dom_is_closed(&ctx);
     }
-    #[cfg(feature = "target-wasi")]
     let mut prepared_options = prepared_options;
+    let direct_calls = super::native_files::direct_calls(&ctx);
+    if !direct_calls.is_empty() {
+        for options in prepared_options.iter_mut().flatten() {
+            (options.import_function_ffi_aliases).extend(direct_calls.iter().cloned());
+        }
+    }
     #[cfg(feature = "target-wasi")]
     if web_runtime {
         ctx.web_ffi =

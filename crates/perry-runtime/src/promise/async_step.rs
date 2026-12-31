@@ -841,22 +841,34 @@ pub extern "C" fn js_async_step_chain(value: f64, step_closure: ClosurePtr) -> *
 pub extern "C" fn js_async_fn_result(value: f64) -> *mut Promise {
     let value = adapt_foreign_promise_value(value);
     if js_value_is_promise(value) != 0 {
-        let inner = crate::value::js_nanbox_get_pointer(value) as *mut Promise;
-        if !inner.is_null() {
-            let scope = crate::gc::RuntimeHandleScope::new();
-            let inner = scope.root_raw_mut_ptr(inner);
-            let fresh = scope.root_raw_mut_ptr(js_promise_new());
-            let (_, adopted) = fresh.across_mut(|| {
-                fresh.with_mut_ptr(|outer| {
-                    inner.with_mut_ptr(|inner| {
-                        super::assimilate::enqueue_native_adoption_job(outer, inner)
-                    })
-                });
-            });
-            return adopted;
-        }
+        return fresh_promise_resolved_with(value);
     }
     js_promise_resolved(value)
+}
+
+/// A new promise resolved with the native promise `value`: what an async
+/// function returns for it.
+fn fresh_promise_resolved_with(value: f64) -> *mut Promise {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let fresh = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(js_promise_new() as i64));
+    let value = value.get_nanbox_f64();
+    if has_program_layout(value) {
+        super::assimilate::promise_resolve_assimilating(unboxed_promise(&fresh), value);
+    } else {
+        let inner = crate::value::js_nanbox_get_pointer(value) as *mut Promise;
+        super::assimilate::enqueue_native_adoption_job(unboxed_promise(&fresh), inner);
+    }
+    unboxed_promise(&fresh)
+}
+
+/// Is `value` a native promise that the program gave properties or another
+/// prototype? Its `then` may not be the intrinsic one, so it has to be read.
+fn has_program_layout(value: f64) -> bool {
+    js_value_is_promise(value) != 0
+        && !super::then::promise_has_intrinsic_layout(
+            crate::value::js_nanbox_get_pointer(value) as usize
+        )
 }
 
 #[unsafe(no_mangle)]
@@ -915,22 +927,7 @@ pub extern "C" fn js_async_step_done(value: f64, step_closure: ClosurePtr) -> *m
         // the inner promise via the two-tick job (V8 hop parity; hops.js
         // `asyncfn-return-resolved-promise` = t0 t1 t2 X in Node).
         if js_value_is_promise(value) != 0 {
-            let inner = crate::value::js_nanbox_get_pointer(value) as *mut Promise;
-            if !inner.is_null() {
-                // #7497: `js_promise_new` allocates and `inner` is its adoption
-                // source, so root `inner` across it and re-read; likewise the
-                // fresh promise across `enqueue_native_adoption_job`.
-                let scope = crate::gc::RuntimeHandleScope::new();
-                let inner_h = scope.root_nanbox_f64(value);
-                let fresh_h =
-                    scope.root_nanbox_f64(crate::value::js_nanbox_pointer(js_promise_new() as i64));
-                super::assimilate::enqueue_native_adoption_job(
-                    crate::value::js_nanbox_get_pointer(fresh_h.get_nanbox_f64()) as *mut Promise,
-                    crate::value::js_nanbox_get_pointer(inner_h.get_nanbox_f64()) as *mut Promise,
-                );
-                return crate::value::js_nanbox_get_pointer(fresh_h.get_nanbox_f64())
-                    as *mut Promise;
-            }
+            return fresh_promise_resolved_with(value);
         }
         js_promise_resolved(value)
     }
@@ -949,37 +946,27 @@ fn resolve_trap_next_with_adoption(target: *mut Promise, value: f64) {
         js_promise_resolve(target, value);
         return;
     }
+    if has_program_layout(value) {
+        super::assimilate::promise_resolve_assimilating(target, value);
+        return;
+    }
     // Native Promise: adopt via the native job — `return <promise>` from an
     // async fn is observable two ticks later in V8 (hop parity; see
     // `enqueue_native_adoption_job`).
     if js_value_is_promise(value) != 0 {
         let inner = crate::value::js_nanbox_get_pointer(value) as *mut Promise;
-        if !inner.is_null() && inner != target {
+        if inner == target {
+            super::assimilate::reject_self_resolution(target, "Promise");
+            return;
+        }
+        if !inner.is_null() {
             super::assimilate::enqueue_native_adoption_job(target, inner);
             return;
         }
     }
-    // User thenable (e.g. Drizzle QueryPromise, #586): assimilate, then
-    // chain the wrapper promise into `target`.
-    //
-    // #7497: `js_assimilate_thenable` runs the user `then` getter and allocates,
-    // and `target` is the RECEIVER of both settlements below. Root it (and the
-    // value) across the call and re-read.
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let target_h = scope.root_nanbox_f64(boxed_promise_or_undef(target));
-    let value_h = scope.root_nanbox_f64(value);
-    let assim = js_assimilate_thenable(value_h.get_nanbox_f64());
-    let target = unboxed_promise(&target_h);
-    let value = value_h.get_nanbox_f64();
-    if assim.to_bits() != value.to_bits() && js_value_is_promise(assim) != 0 {
-        let inner = crate::value::js_nanbox_get_pointer(assim) as *mut Promise;
-        if !inner.is_null() && inner != target {
-            super::assimilate::enqueue_native_adoption_job(target, inner);
-            return;
-        }
-    }
-    // Plain object / non-thenable value: store as-is.
-    js_promise_resolve(target, value);
+    // Any other object: its `then` runs from a job, which settles `target`
+    // itself. A wrapper promise in between would be seen one tick later.
+    super::assimilate::promise_resolve_assimilating(target, value);
 }
 
 /// #691 Phase 2 helper. Returns the currently-dispatching step

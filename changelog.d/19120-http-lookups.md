@@ -1,0 +1,1 @@
+A `node:http` server answers 5 to 9 % more requests per second on an Apple M1. The internal state of a socket, request or response is looked for first where it was found last, and the keep-alive settings of a server and the default of `captureRejections` are read directly while they are ordinary own values.

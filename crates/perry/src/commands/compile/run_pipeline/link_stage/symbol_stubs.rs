@@ -2,9 +2,16 @@
 
 use super::super::super::archive_answers;
 use super::super::super::link::lazy_imports;
+use super::super::super::pass_results::{PassResult, PassResults};
 use super::super::*;
 use super::{LinkObjects, OptionalLibs, TailContext};
 use object::{Object, ObjectSymbol};
+use std::sync::Arc;
+
+/// What the scan read in each object of the program, kept by a `perry dev`
+/// session under the object's fingerprint. Which functions the host's libraries
+/// define is the same as long as the process lives.
+pub(crate) type KeptSymbols = PassResults<ObjectScan, (), Arc<InputSymbols>>;
 
 pub(super) fn generate(
     cx: &TailContext<'_>,
@@ -132,59 +139,54 @@ pub(super) fn generate(
         };
         let (objects, archives) = all_scan_paths.split_at(obj_paths.len());
         let read_all = || -> Result<Found> {
-            let mut undefined_syms: HashSet<String> = HashSet::new();
-            let mut defined_syms = provided.clone();
-            let mut emitted_ext_syms: BTreeSet<String> = BTreeSet::new();
-            let mut lazy_strong: BTreeSet<String> = BTreeSet::new();
-            let mut lazy_excluded: HashSet<String> = HashSet::new();
-            let object_symbols: Vec<(Vec<String>, Vec<String>, LazyRefs)> = objects
+            let fingerprint = |index: usize| obj_fingerprints.get(index)?.as_deref();
+            let session = ctx.pass_results.as_deref().map(|kept| &kept.symbols);
+            let object_symbols: Vec<Arc<InputSymbols>> = objects
                 .par_iter()
-                .map(|path| {
-                    let (mut undefined, mut defined) = (Vec::new(), Vec::new());
-                    let mut lazy = LazyRefs::default();
-                    scan.file(
-                        path,
-                        &mut |name, is_defined| {
-                            if is_defined {
-                                defined.push(name.to_string());
-                            } else {
-                                undefined.push(name.to_string());
-                            }
-                        },
-                        &mut lazy,
-                    );
-                    (undefined, defined, lazy)
-                })
-                .collect();
-            for (undefined, defined, lazy) in object_symbols {
-                lazy_strong.extend(lazy.strong);
-                lazy_excluded.extend(lazy.excluded);
-                for name in undefined {
-                    if perry_codegen::ext_registry::well_known_owner_for_symbol(&name).is_some() {
+                .enumerate()
+                .map(|(index, path)| scan.kept_object(path, session.zip(fingerprint(index))))
+                .collect::<Result<_>>()?;
+            if let Some(session) = session {
+                let used: HashSet<&Path> = (0..objects.len())
+                    .filter_map(|index| fingerprint(index).map(Path::new))
+                    .collect();
+                session.finish("symbols of the objects", |object| used.contains(object));
+            }
+            let mut undefined_syms: HashSet<&str> = HashSet::new();
+            let mut defined_syms: HashSet<&str> = provided.iter().map(String::as_str).collect();
+            let mut emitted_ext_syms: BTreeSet<String> = BTreeSet::new();
+            let mut lazy_strong: BTreeSet<&str> = BTreeSet::new();
+            let mut lazy_excluded: HashSet<&str> = HashSet::new();
+            for found in &object_symbols {
+                lazy_strong.extend(found.lazy.strong.iter().map(String::as_str));
+                lazy_excluded.extend(found.lazy.excluded.iter().map(String::as_str));
+                for name in &found.undefined {
+                    if perry_codegen::ext_registry::well_known_owner_for_symbol(name).is_some() {
                         emitted_ext_syms.insert(name.clone());
                     }
-                    if stubbed(&name) {
+                    if stubbed(name) {
                         undefined_syms.insert(name);
                     }
                 }
-                defined_syms.extend(defined);
+                defined_syms.extend(found.defined.iter().map(String::as_str));
             }
             // The archives define about 100,000 symbols and only a name something
             // references can matter, so the rest are never stored.
-            let archive_symbols: Vec<ArchiveSymbols> = archives
+            let archive_symbols: Vec<InputSymbols> = archives
                 .par_iter()
                 .map(|path| scan.kept_archive(path))
                 .collect();
-            for (index, found) in archive_symbols.into_iter().enumerate() {
+            for (index, found) in archive_symbols.iter().enumerate() {
                 // Wrapper-private references do not need the app's generated
                 // missing-symbol stubs.
                 if !(ext_scan_start..ext_scan_end).contains(&(index + objects.len())) {
-                    undefined_syms.extend(found.undefined.into_iter().filter(|name| stubbed(name)));
+                    let undefined = found.undefined.iter().map(String::as_str);
+                    undefined_syms.extend(undefined.filter(|name| stubbed(name)));
                 }
-                let matters = |name: &String| stubbed(name) || emitted_ext_syms.contains(name);
-                defined_syms.extend(found.defined.into_iter().filter(matters));
-                lazy_strong.extend(found.lazy.strong);
-                lazy_excluded.extend(found.lazy.excluded);
+                let matters = |name: &&str| stubbed(name) || emitted_ext_syms.contains(*name);
+                defined_syms.extend(found.defined.iter().map(String::as_str).filter(matters));
+                lazy_strong.extend(found.lazy.strong.iter().map(String::as_str));
+                lazy_excluded.extend(found.lazy.excluded.iter().map(String::as_str));
             }
             let missing_ext = optimized_libs::missing_ext_archive_diagnostics(
                 &emitted_ext_syms,
@@ -197,8 +199,11 @@ pub(super) fn generate(
             }
             lazy_strong.retain(|name| !lazy_excluded.contains(name));
             Ok(Found {
-                missing: undefined_syms.difference(&defined_syms).cloned().collect(),
-                lazy: lazy_strong,
+                missing: undefined_syms
+                    .difference(&defined_syms)
+                    .map(ToString::to_string)
+                    .collect(),
+                lazy: lazy_strong.into_iter().map(str::to_string).collect(),
             })
         };
         let bytes = link_plan.product(
@@ -292,15 +297,24 @@ fn is_stubbed(name: &str, will_link_stdlib: bool, is_windows: bool) -> bool {
                 || name.starts_with("perry_get_")))
 }
 
-/// Raised when [`ArchiveSymbols`] or what [`Scan::archive`] takes changes.
+/// Raised when [`InputSymbols`] or what [`Scan::archive`] takes changes.
 const ARCHIVE_SYMBOLS_VERSION: u32 = 1;
 
-/// The symbols of an archive that can matter to a program, whichever it is.
+/// The symbols of an object, or those of an archive that can matter to a
+/// program, whichever it is.
 #[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-struct ArchiveSymbols {
+pub(crate) struct InputSymbols {
     undefined: Vec<String>,
     defined: Vec<String>,
     lazy: LazyRefs,
+}
+
+/// All of a [`Scan`] that decides what it notes of an object. What `nm` finds
+/// is not kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ObjectScan {
+    is_macho: bool,
+    lazy: bool,
 }
 
 /// How the link's inputs spell their symbols, and what is looked for.
@@ -336,9 +350,65 @@ impl Scan<'_> {
         })
     }
 
-    fn archive(&self, path: &Path) -> (ArchiveSymbols, bool) {
-        let mut found = ArchiveSymbols::default();
-        let ArchiveSymbols {
+    fn object(&self, path: &Path) -> (InputSymbols, bool) {
+        let mut found = InputSymbols::default();
+        let InputSymbols {
+            undefined,
+            defined,
+            lazy,
+        } = &mut found;
+        let whole = self.file(
+            path,
+            &mut |name, is_defined| {
+                let names = if is_defined {
+                    &mut *defined
+                } else {
+                    &mut *undefined
+                };
+                names.push(name.to_string());
+            },
+            lazy,
+        );
+        (found, whole)
+    }
+
+    /// [`Self::object`], or what an earlier build of the session read in the
+    /// object of the same fingerprint.
+    fn kept_object(
+        &self,
+        path: &Path,
+        kept: Option<(&KeptSymbols, &str)>,
+    ) -> Result<Arc<InputSymbols>> {
+        let Some((kept, fingerprint)) = kept else {
+            return Ok(Arc::new(self.object(path).0));
+        };
+        let question = ObjectScan {
+            is_macho: self.is_macho,
+            lazy: self.lazy,
+        };
+        let mut not_kept = None;
+        let found = kept.result(
+            Path::new(fingerprint),
+            question,
+            |()| true,
+            || {
+                let (symbols, whole) = self.object(path);
+                if !whole {
+                    not_kept = Some(symbols);
+                    anyhow::bail!("not read here");
+                }
+                Ok(PassResult {
+                    questions: (),
+                    result: Arc::new(symbols),
+                })
+            },
+        );
+        not_kept.map_or(found, |symbols| Ok(Arc::new(symbols)))
+    }
+
+    fn archive(&self, path: &Path) -> (InputSymbols, bool) {
+        let mut found = InputSymbols::default();
+        let InputSymbols {
             undefined,
             defined,
             lazy,
@@ -364,7 +434,7 @@ impl Scan<'_> {
     }
 
     /// [`Self::archive`], or what it found in the same archive in an earlier run.
-    fn kept_archive(&self, path: &Path) -> ArchiveSymbols {
+    fn kept_archive(&self, path: &Path) -> InputSymbols {
         let host = self.lazy.then(lazy_imports::host_functions_digest);
         let question = archive_answers::Question {
             name: "symbols",
@@ -557,6 +627,55 @@ mod tests {
         fs::write(path("lto.o"), b"BC\xC0\xDE\x35\x14\x00\x00").unwrap();
         assert!(!scan.archive(&path("lto.o")).1);
         assert!(!scan.archive(&path("gone.o")).1);
+    }
+
+    /// A session reads an object again when its fingerprint or what is asked
+    /// of it is another, and keeps nothing it could not read.
+    #[test]
+    fn the_symbols_of_an_object_are_kept_by_its_fingerprint() {
+        let dir = tempfile::tempdir().unwrap();
+        let object = |name: &str, symbol: &str| {
+            let bytes = perry_codegen::linker::compile_ll_to_object(
+                &format!(
+                    "@{symbol} = global i32 0\n@__export_x = external global i32\n@used = global ptr @__export_x\n"
+                ),
+                Some("x86_64-unknown-linux-gnu"),
+            );
+            let path = dir.path().join(name);
+            fs::write(&path, bytes.unwrap()).unwrap();
+            path
+        };
+        let (a, b, gone) = (
+            object("a.o", "_one"),
+            object("b.o", "_two"),
+            dir.path().join("gone.o"),
+        );
+        let kept = KeptSymbols::default();
+        let elf = Scan {
+            nm: "nm",
+            is_macho: false,
+            is_windows: false,
+            lazy: false,
+        };
+        let read = |scan: &Scan<'_>, path: &Path, fingerprint: &str| {
+            let found = scan.kept_object(path, Some((&kept, fingerprint))).unwrap();
+            assert!(
+                found.undefined.is_empty() || found.undefined[0].trim_matches('_') == "export_x"
+            );
+            found.defined.clone()
+        };
+        assert_eq!(read(&elf, &a, "1"), ["_one", "used"]);
+        assert_eq!(read(&elf, &b, "1"), ["_one", "used"], "the same object");
+        assert_eq!(read(&elf, &b, "2"), ["_two", "used"]);
+        let macho = Scan {
+            is_macho: true,
+            ..elf
+        };
+        assert_eq!(read(&macho, &b, "2"), ["two", "used"]);
+        assert!(read(&macho, &gone, "3").is_empty());
+        assert!(!kept.keeps(Path::new("3")));
+        kept.finish("symbols", |object| object == Path::new("2"));
+        assert!(kept.keeps(Path::new("2")) && !kept.keeps(Path::new("1")));
     }
 
     #[test]

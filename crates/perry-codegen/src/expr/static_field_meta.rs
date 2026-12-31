@@ -1390,9 +1390,10 @@ pub(crate) fn lower_class_evaluation_object(ctx: &mut FnCtx<'_>, expr: &Expr) ->
                             "js_object_get_own_field_or_undef",
                             &[(DOUBLE, &obj_box), (PTR, &key_bytes), (I64, &key_len)],
                         );
+                        // DefineField: an inherited setter does not run.
                         ctx.block().call(
                             DOUBLE,
-                            "js_object_set_property_key",
+                            "js_class_field_add",
                             &[
                                 (DOUBLE, &obj_box),
                                 (DOUBLE, &resolved_key),
