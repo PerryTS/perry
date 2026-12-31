@@ -32,7 +32,8 @@ const request = (id: number, name: string) => {
   return frame(1, 5, id, Buffer.from(head));
 };
 for (const secure of [false, true]) {
-  const server: any = secure ? http2.createSecureServer({ key, cert }) : http2.createServer();
+  const settings = { maxConcurrentStreams: FILES + SMALL };
+  const server: any = secure ? http2.createSecureServer({ key, cert, settings }) : http2.createServer({ settings });
   server.on("sessionError", () => {});
   server.on("stream", (stream: any, headers: any) => {
     stream.on("error", () => {});
