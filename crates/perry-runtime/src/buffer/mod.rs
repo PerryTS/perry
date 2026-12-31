@@ -210,7 +210,7 @@ pub use numeric::{
     js_buffer_write_uint16_le,
 };
 pub(crate) use numeric_read::dispatch_numeric_read;
-pub(crate) use numeric_write::dispatch_numeric_write;
+pub(crate) use numeric_write::{dispatch_numeric_write, to_primitive_number};
 
 // ---- Re-exports: hex / base64 codec helpers ----
 pub use coding::{

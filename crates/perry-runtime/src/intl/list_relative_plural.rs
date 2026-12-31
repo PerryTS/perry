@@ -487,7 +487,7 @@ pub(crate) fn rtf_parts(
     if language == "pl" {
         resolved.use_grouping = "min2".to_string();
     }
-    let number_parts = number_parts_from_resolved(&resolved, abs);
+    let number_parts = number_parts_from_resolved(&resolved, &abs.into());
     // The unit form follows the plural category of the number as rendered
     // (CLDR rules on the formatted operands, as ICU's relative-time formatter
     // selects it), not of the raw value.
