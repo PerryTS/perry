@@ -13,6 +13,7 @@ const spellings: Record<string, (text: string) => string> = {
   "zeros in front": (text) => Buffer.concat([Buffer.alloc(3), bytes(text)]).toString("base64url"),
   "white space": (text) => ` ${text.slice(0, 2)}\n${text.slice(2)}\t`,
   "other characters": (text) => `${text.slice(0, 2)}*${text.slice(2)}!`,
+  "a lone surrogate": (text) => `${text.slice(0, 2)}\ud800${text.slice(2)}`,
 };
 for (const [name, spell] of Object.entries(spellings)) {
   const key = { ...jwk };
