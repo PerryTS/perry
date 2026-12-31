@@ -1,0 +1,1 @@
+- An `async` function that was suspended before and returns a thenable that is not a native promise settles one microtask earlier, as in Node, and the thenable's `then` runs from a job instead of inside the `return`. An array that is resolved or returned keeps its own `then`, also one that is not a function, although `Array.prototype` has another.

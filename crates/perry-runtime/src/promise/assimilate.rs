@@ -45,48 +45,6 @@ fn then_is_callable(then: f64) -> bool {
             && crate::proxy_hooks::proxy_wraps_callable(then))
 }
 
-fn is_native_array_value(value: f64) -> bool {
-    let bits = value.to_bits();
-    if (bits & crate::value::TAG_MASK) != crate::value::POINTER_TAG {
-        return false;
-    }
-    let ptr = crate::value::js_nanbox_get_pointer(value) as usize;
-    if crate::value::addr_class::is_handle_band(ptr) {
-        return false;
-    }
-    // Off-GC-heap header-less typed arrays / buffers are not Arrays and must
-    // not be header-probed (#5226).
-    if crate::typedarray_hook_slots::is_offheap_sidetable_alloc(ptr) {
-        return false;
-    }
-    unsafe {
-        let header = (ptr - crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-        matches!(
-            (*header).obj_type,
-            crate::gc_array_type_pat!() | crate::gc::GC_TYPE_LAZY_ARRAY
-        )
-    }
-}
-
-pub(super) fn get_array_prototype_then_action() -> Result<Option<f64>, f64> {
-    // What an array inherits from: %Array.prototype%, not the writable
-    // `globalThis.Array` binding's `prototype`.
-    // The shape answers: neither %Array.prototype% nor %Object.prototype% has
-    // been written since the realm sealed them (their shadow bits), and the
-    // sealed intrinsics declare no `then`.
-    if crate::object::builtin_proto::pristine(crate::object::builtin_proto::BuiltinProto::Array) {
-        return Ok(None);
-    }
-    let array_proto = crate::object::builtin_prototype_value("Array");
-    if is_definitely_primitive(array_proto) {
-        return Ok(None);
-    }
-    let then = combinator_catch_js(|| unsafe {
-        crate::value::js_dynamic_object_get_property(array_proto, b"then".as_ptr() as *const i8, 4)
-    })?;
-    Ok(then_is_callable(then).then_some(then))
-}
-
 /// #5590: classification of a native Promise resolution's *own* `then` property
 /// (`thenable.then = …` or `Object.defineProperty(p, "then", …)`). Per ECMA-262
 /// 27.2.1.3.2 the resolve function reads `then = Get(resolution, "then")` and
@@ -150,8 +108,6 @@ pub(super) fn get_then_action(value: f64) -> Result<Option<f64>, f64> {
     // answer `undefined`. `definitely_no_then` proves that answer from the
     // object's own header and keys array plus a signature-guarded verdict on
     // `Object.prototype`, and declines (false) for anything it cannot prove.
-    // A plain object is never a native Array, so the array-prototype arm below
-    // is unreachable under this gate.
     if super::then_probe::definitely_no_then(value) {
         return Ok(None);
     }
@@ -165,17 +121,8 @@ fn get_then_action_read(value: f64) -> Result<Option<f64>, f64> {
     if let Some(then) = then_site_leaf(value) {
         return Ok(then_is_callable(then).then_some(then));
     }
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let rooted = scope.root_nanbox_f64(value);
     let then = combinator_catch_js(|| get_then_collecting(value))?;
-    let value = rooted.get_nanbox_f64();
-    if then_is_callable(then) {
-        return Ok(Some(then));
-    }
-    if is_native_array_value(value) {
-        return get_array_prototype_then_action();
-    }
-    Ok(None)
+    Ok(then_is_callable(then).then_some(then))
 }
 
 pub(super) fn enqueue_thenable_job(promise: *mut Promise, thenable: f64, then_action: f64) {
