@@ -1,0 +1,1 @@
+A run of `this.k = v` stores in a constructor function goes on only into a store that directly follows a store of the run. Code between two stores of one statement (`this.a = f(), g(this), this.b = 1`) can redefine, freeze or delete a key, and the next store now sees it.

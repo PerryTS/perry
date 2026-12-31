@@ -1143,12 +1143,14 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> R
                 )
                 .is_some()
                 {
+                    let owned = Box::new(value.as_ref().clone());
+                    super::layout_read::this_run::copied(ctx, &value, &owned);
                     return super::property_set::lower(
                         ctx,
                         &Expr::PropertySet {
                             object: target.clone(),
                             property,
-                            value: Box::new(value.into_owned()),
+                            value: owned,
                             byte_offset: 0,
                             byte_end: 0,
                         },
