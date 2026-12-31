@@ -194,14 +194,9 @@ impl HostDescriptor for WasiFilesystemCtxView<'_> {
         #[cfg(windows)]
         let entries = entries.filter(|entry| {
             use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
-            if let Err(ReaddirError::Io(err)) = entry {
+            !matches!(entry, Err(ReaddirError::Io(err))
                 if err.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32)
-                    || err.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32)
-                {
-                    return false;
-                }
-            }
-            true
+                    || err.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32))
         });
         let entries = entries.map(|r| match r {
             Ok(r) => Ok(r),
