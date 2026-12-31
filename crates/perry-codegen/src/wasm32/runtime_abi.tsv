@@ -5276,6 +5276,7 @@ perry_ffi_gc_cycle_starts	bool
 perry_ffi_gc_free_handle_ids	bool	i32u
 perry_ffi_gc_handle_birth_point	void	
 perry_ffi_gc_handle_born	void	
+perry_ffi_gc_handle_handed_out	void	i64
 perry_ffi_gc_judged_edges_of	void	i64
 perry_ffi_gc_register_fetch_trace	void	ptr,ptr,ptr
 perry_ffi_gc_register_mutable_root_scanner	void	ptr

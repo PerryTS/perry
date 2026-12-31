@@ -407,6 +407,20 @@ pub extern "C" fn perry_ffi_gc_cycle_starts() -> bool {
     NOTE_IDS.with(Cell::get)
 }
 
+/// R-HANDED-ID. An id in native memory is a number: a table, a field or a counter may hold it
+/// and no scanner reports it. The program may put it into a cell the marker is done with, and
+/// the trace that ends the cycle reads neither that cell nor the native place, so it would
+/// release the record. So boxing an id is a weak read: while a cycle marks, the marker
+/// notes the id and gets what its record named at t0. Every box goes through the two
+/// constructors ([`crate::JSValue::handle`], `perry_ffi::JsValue::from_handle`), which ask the
+/// marking byte first; compiled code calls the runtime's.
+#[cold]
+#[inline(never)]
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ffi_gc_handle_handed_out(bits: u64) {
+    super::satb_log_id(bits);
+}
+
 /// The slots a root scanner visits while it lives are the edges of one handle record.
 /// The young collection that starts a marking cycle asks whose they are if the full
 /// trace to come keeps the record only for a word that names its id.
