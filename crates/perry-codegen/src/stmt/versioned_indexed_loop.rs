@@ -745,15 +745,18 @@ pub(super) fn lower(
     if !ctx.block().is_terminated() {
         ctx.block().br(&done_label);
     }
+    // `widen` can end in a block of its own (a check build), so what follows it
+    // stays in the current block.
     if let Some((wide, slot)) = &narrowed {
         ctx.current_block = done_idx;
         crate::expr::int64_local::widen(ctx, candidate.counter_id, wide, slot);
         ctx.block().br(&merge_label);
-        ctx.current_block = slow_pre_idx;
-        crate::expr::int64_local::widen(ctx, candidate.counter_id, wide, slot);
     }
 
     ctx.current_block = slow_pre_idx;
+    if let Some((wide, slot)) = &narrowed {
+        crate::expr::int64_local::widen(ctx, candidate.counter_id, wide, slot);
+    }
     super::loops::lower_for_after_init(
         ctx,
         init,
