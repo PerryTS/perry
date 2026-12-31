@@ -713,6 +713,8 @@ pub(crate) fn drain_queued_microtasks_count() -> i32 {
                     }
                 });
                 ran += 1;
+                drop(scope);
+                crate::gc::HookWindow::between_callbacks();
             }
             None => break,
         }
