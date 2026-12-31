@@ -23,6 +23,19 @@ pub(in crate::gc) fn next_arena_trigger_base() -> usize {
     }
 }
 
+/// Set and arm the arena-bytes trigger. Where the page heap's window rules
+/// ([`committed_trigger_base`]) the ladder does not read it, and an answer it
+/// gave stands: each `JSON.parse` sets it.
+pub(in crate::gc) fn set_arena_trigger(bytes: usize) {
+    if committed_trigger_base().is_none() {
+        GC_NEXT_TRIGGER_BYTES.with(|c| c.set_unread(bytes));
+        GC_TRIGGER_ARMED.with(|a| a.set_unread(true));
+    } else {
+        GC_NEXT_TRIGGER_BYTES.with(|c| c.set(bytes));
+        GC_TRIGGER_ARMED.with(|a| a.set(true));
+    }
+}
+
 /// [`next_arena_trigger_base`] where committed bytes ask for a young
 /// collection, `None` where the page heap's young window alone does.
 ///
@@ -55,6 +68,10 @@ pub(in crate::gc) fn committed_trigger_base() -> Option<usize> {
 /// (near-zero infant mortality), a saturated survivor space, and 1427
 /// collections for a run that allocates ~1.4 GB.
 pub(in crate::gc) fn young_scavenge_cap_due() -> bool {
+    // The published answer covers this rung too.
+    if super::trigger_watermark::nothing_due() {
+        return false;
+    }
     young_scavenge_cap_probe().due
 }
 

@@ -210,12 +210,9 @@ fn gc_collect_pending_suppressed_parse_slow() {
     diag_tiny_parse_forced_collection("parse_boundary", in_use);
 
     let total = crate::arena::arena_total_bytes();
-    GC_NEXT_TRIGGER_BYTES.with(|trigger| {
-        if trigger.get() > total {
-            trigger.set(total);
-            GC_TRIGGER_ARMED.with(|a| a.set(true));
-        }
-    });
+    if GC_NEXT_TRIGGER_BYTES.with(TriggerInput::get) > total {
+        set_arena_trigger(total);
+    }
     gc_check_trigger();
 }
 

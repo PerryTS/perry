@@ -97,7 +97,7 @@ fn a_window_before_a_full_that_is_due_ends_a_cycles_room_earlier() {
     test_set_reads(usize::MAX >> 20);
     test_set_bytes(HELD, PAGE);
     assert!(crate::gc::survivors_alone_make_full_due(PAGE), "fixture");
-    let room = cmark::next_room(heap());
+    let room = cmark::next_room(heap(), 0);
     assert!(room > PAGE, "fixture: a cycle needs {room}");
     let window = || young_window_bytes().unwrap();
     let due = window();
@@ -118,6 +118,71 @@ fn a_window_before_a_full_that_is_due_ends_a_cycles_room_earlier() {
     heap().cm.on = false;
     assert_eq!(none, window());
     test_set_bytes(0, 0);
+    thread_exit();
+}
+
+/// R-OLD-ROOM, both halves, over the states the rule reads: while the reading rises by
+/// less than the room no cycle is due, and the young limit is not above the window.
+#[test]
+fn the_room_and_the_limit_hold_for_every_rise_below_the_room() {
+    test_rule_on();
+    marker(0);
+    let band = crate::gc::cmark_band();
+    let (mut asked, mut fell, mut late) = (0, 0, 0);
+    for old in [0, REGION, band / 5, band / 2, band - 5 * PAGE] {
+        for promoted in [0, old / 2, old] {
+            for out in [1, 1 << 16, band / 4, 2 * band] {
+                test_set_bytes(old, 0);
+                heap().cm.promoted = promoted;
+                cmark::handed_out_in_tests(out);
+                if cmark::start_due(old, 0, band) {
+                    continue;
+                }
+                let room = cmark::start_room(old, band);
+                assert!(room < band - old, "{old} {promoted} {out}: {room}");
+                for rise in [0, room / 3, room / 2, room.saturating_sub(1)] {
+                    test_set_bytes(old + rise, 0);
+                    assert!(
+                        rise >= room.max(1) || !cmark::start_due(old + rise, 0, band),
+                        "{old} {promoted} {out}: due at {rise} of {room}"
+                    );
+                    asked += 1;
+                }
+                test_set_bytes(band - 1, 0);
+                late += cmark::start_due(band - 1, 0, band) as u32;
+            }
+        }
+    }
+    assert!(asked > 100 && late > 10, "fixture: {asked} {late}");
+    heap().cm.promoted = 0;
+    for cells in [500, 20_000, usize::MAX >> 20] {
+        for old in [0, band / 3, band - 4 * REGION] {
+            for survivors in [0, PAGE, 3 * REGION] {
+                test_set_reads(cells);
+                test_set_bytes(old, survivors);
+                let window = young_window_bytes().unwrap();
+                for young in [0, REGION, window / 2, window - PAGE, window - 1] {
+                    let asked_of = if young < REGION { REGION } else { window };
+                    let (limit, room) = young_limit_over(young, asked_of, band - old);
+                    assert!(young < limit && limit <= window, "{young} {limit} {window}");
+                    for rise in [0, room / 2, room.saturating_sub(1)] {
+                        test_set_bytes(old + rise, survivors);
+                        let now = young_window_bytes().unwrap();
+                        assert!(
+                            limit <= now,
+                            "{cells} {old} {survivors}: limit {limit}, window {now} after {rise} of {room}"
+                        );
+                        fell += (now < window) as u32;
+                    }
+                    test_set_bytes(old, survivors);
+                }
+            }
+        }
+    }
+    assert!(fell > 10, "fixture: the window never fell");
+    test_set_reads(0);
+    test_set_bytes(0, 0);
+    heap().cm.on = false;
     thread_exit();
 }
 

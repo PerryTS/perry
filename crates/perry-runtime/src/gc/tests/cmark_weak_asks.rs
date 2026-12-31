@@ -166,7 +166,12 @@ fn job_keeps_registry(word: u8, in_cycle: bool) -> bool {
     } else {
         start(word);
     }
-    assert!(cmark::step_words(usize::MAX));
+    // The births of the fixture may have paid for the whole marking already.
+    let drained = match cmark::phase() {
+        cmark::Phase::Marking => cmark::step_words(usize::MAX),
+        phase => phase == cmark::Phase::Done,
+    };
+    assert!(drained, "SUBJECT: the marker is done with the old object");
     let taken = crate::weakref::test_support::take_recorded_registry();
     assert_eq!(taken, Some(registry), "SUBJECT: the job was recorded");
     set_field(js_shadow_slot_get(KEEP), registry);

@@ -137,8 +137,10 @@ pub fn alloc_large(total: usize, old: bool, finalize: bool) -> *mut u8 {
         h.young_large.push(run);
         h.young_bytes += n * PAGE;
     }
-    if old || !super::young_enabled() {
-        crate::gc::trigger_watermark::retire_trigger_watermark(); // a trigger input moved (old bytes; young bytes are read live)
+    if old {
+        super::old_born(n * PAGE);
+    } else if !super::young_enabled() {
+        crate::gc::trigger_watermark::retire_trigger_watermark(); // young bytes are read live
     }
     unsafe {
         *(run as *mut u64) = 0;

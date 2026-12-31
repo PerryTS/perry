@@ -179,7 +179,7 @@ pub(super) fn gc_budgeted_due_trigger_probe() -> (Option<BudgetedGcTrigger>, boo
         }
         return (Some(BudgetedGcTrigger::OldReclaim), true, RETIRED);
     }
-    gc_budgeted_young_due_probe()
+    young_due_probe_with(|| super::old_reclaim::old_room(old_in_use, old_baseline))
 }
 
 /// The young rungs of [`gc_budgeted_due_trigger_probe`]: nursery and malloc
@@ -189,6 +189,13 @@ pub(super) fn gc_budgeted_due_trigger_probe() -> (Option<BudgetedGcTrigger>, boo
 /// the open full IS the old reclaim, and the minor these rungs ask for runs
 /// beside it (`minor_in_cycle`).
 pub(super) fn gc_budgeted_young_due_probe() -> (Option<BudgetedGcTrigger>, bool, TriggerWatermark) {
+    young_due_probe_with(|| 0)
+}
+
+/// `old_room`: how far the old reading may rise before a rung above these is due.
+fn young_due_probe_with(
+    old_room: impl FnOnce() -> usize,
+) -> (Option<BudgetedGcTrigger>, bool, TriggerWatermark) {
     const RETIRED: TriggerWatermark = TriggerWatermark::RETIRED;
     // Two separately-scoped arena arms (see `young_scavenge_cap_due` for why
     // they must not share a basis): the adaptive base trigger against the
@@ -210,7 +217,7 @@ pub(super) fn gc_budgeted_young_due_probe() -> (Option<BudgetedGcTrigger>, bool,
         // re-fires once per block.
         rebaseline_arena_trigger_above_total();
     }
-    let young = young_scavenge_cap_probe();
+    let mut young = young_scavenge_cap_probe();
     if young.due {
         return (Some(BudgetedGcTrigger::YoungScavengeCap), true, RETIRED);
     }
@@ -221,10 +228,15 @@ pub(super) fn gc_budgeted_young_due_probe() -> (Option<BudgetedGcTrigger>, bool,
         return (Some(BudgetedGcTrigger::MallocCount), true, RETIRED);
     }
 
+    let mut old_room = old_room();
+    if let Some(reading) = &mut young.reading {
+        (reading.limit, old_room) =
+            crate::pheap::young_limit_over(reading.from_space_in_use, reading.limit, old_room);
+    }
     (
         None,
         true,
-        TriggerWatermark::after_nothing_due(next_malloc_trigger, young.reading),
+        TriggerWatermark::after_nothing_due(next_malloc_trigger, young.reading, old_room),
     )
 }
 

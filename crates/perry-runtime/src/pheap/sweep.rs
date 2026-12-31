@@ -180,10 +180,21 @@ pub fn dead_in_unswept(header: usize) -> bool {
     pg.live_at_end(i >> 6) & (1u64 << (i & 63)) == 0
 }
 
+/// [`pages_of`]. The end of the sweep is an event of the trigger: from here on a cycle
+/// may start, and an answer "nothing is due" was given without that question.
+fn pages(h: &mut Heap, n: usize, until: usize, hook: Option<Hook<'_>>) {
+    let before = h.sweeping();
+    pages_of(h, n, until, hook);
+    if before && !h.sweeping() {
+        crate::gc::trigger_watermark::old_room_spent(crate::gc::trigger_watermark::EV_SWEPT);
+    }
+}
+
 /// Sweep up to `n` pages or runs, and no more once [`Heap::sweep_given`] is
 /// `until`; a region that is done is released if it is empty, at most one per page
 /// swept. `hook`: finalize hooks may run here.
-fn pages(h: &mut Heap, mut n: usize, until: usize, mut hook: Option<Hook<'_>>) {
+#[inline(always)]
+fn pages_of(h: &mut Heap, mut n: usize, until: usize, mut hook: Option<Hook<'_>>) {
     let hooks = hook.is_some();
     if n == 0 || !names(h, n) {
         return;
@@ -279,9 +290,13 @@ pub fn after_young(hook: Hook<'_>) {
 /// External bytes or a large cell were born over an unswept heap: their bytes are
 /// owed to the sweep.
 /// Not swept here: a birth runs inside the code that fills the new cell, and a
-/// hook must not.
+/// hook must not. A debt worth a step is an event of the trigger: the evaluation pays it
+/// (`gc_check_trigger_evaluate`), and is not to be skipped.
 pub(super) fn owe(h: &mut Heap, bytes: usize) {
     h.sweep_owed += bytes;
+    if h.sweep_owed >= ROW {
+        crate::gc::trigger_watermark::old_room_spent(crate::gc::trigger_watermark::EV_DEBT);
+    }
 }
 
 /// The hook of a dead cell released `bytes` external bytes.

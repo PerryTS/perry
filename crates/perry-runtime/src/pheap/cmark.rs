@@ -1076,6 +1076,7 @@ pub fn run_to_end(why: u32) {
         // The young collection that was to start the cycle did not run.
         Phase::Starting => {
             h.cm.phase = Phase::Idle;
+            crate::gc::trigger_watermark::retire_trigger_watermark();
         }
         _ => {}
     }
@@ -1159,9 +1160,10 @@ fn cycle_room(old: usize, band: usize) -> usize {
     old.min(band / 3).max(1)
 }
 
-/// The room of a cycle that starts at the end of the window that is open.
-pub(super) fn next_room(h: &Heap) -> usize {
-    cycle_room(h.old_bytes, crate::gc::cmark_band())
+/// The room of a cycle that starts at the end of the window that is open, `rise` more old
+/// bytes until then.
+pub(super) fn next_room(h: &Heap, rise: usize) -> usize {
+    cycle_room(h.old_bytes.saturating_add(rise), crate::gc::cmark_band())
 }
 
 /// What the reading grows by until a cycle started now is marked. Since the
@@ -1171,7 +1173,7 @@ pub(super) fn next_room(h: &Heap) -> usize {
 /// cycle has just emptied the window.
 fn meanwhile(h: &Heap, grown: usize) -> usize {
     let out = handed_out(h).saturating_sub(h.cm.out_base).max(1);
-    (next_room(h) as u128 * grown as u128 / out as u128) as usize
+    (next_room(h, 0) as u128 * grown as u128 / out as u128) as usize
 }
 
 /// R-CYCLE-BAND: one band from the baseline to the END of a cycle. Start when
@@ -1195,6 +1197,27 @@ pub fn start_due(grown: usize, expected: usize, band: usize) -> bool {
     };
     let births = grown.saturating_sub(promoted);
     h.cm.phase == Phase::Idle && grown.saturating_add(meanwhile(h, births)) >= band
+}
+
+/// R-OLD-ROOM: `start_due(grown, 0, band)` has just said no. How many bytes may be born into
+/// the reading before it can say yes?
+///
+/// By `x` such bytes `grown` rises by `x`, and [`meanwhile`] by at most `x * (births + R) / out`:
+/// the room, never above R = band / 3, rises by at most `x`; `out` only rises. So the sum
+/// rises by at most `x * (out + births + R) / out`, and one for the division. The answer is a
+/// constant part of what is left, so the questions grow few: each one leaves less, down to a
+/// birth.
+pub fn start_room(grown: usize, band: usize) -> usize {
+    let h = heap();
+    let births = if h.cm.sab & SAB_LEADALL != 0 {
+        grown
+    } else {
+        grown.saturating_sub(h.cm.promoted)
+    };
+    let ahead = grown.saturating_add(meanwhile(h, births));
+    let left = band.saturating_sub(ahead).saturating_sub(1);
+    let out = handed_out(h).saturating_sub(h.cm.out_base).max(1) as u128;
+    (left as u128 * out / (out + births as u128 + (band / 3) as u128)) as usize
 }
 
 /// A cycle is open and owes the reclaim of the old bytes, however far they grow:
@@ -1980,6 +2003,14 @@ pub fn configure(on: bool, check: u8, sab: u32) {
     h.cm.read_env();
     (h.cm.on, h.cm.check, h.cm.sab) = (on, check, h.cm.sab | sab);
     h.cm.end_in_tests = false;
+    crate::gc::trigger_watermark::retire_trigger_watermark();
+}
+/// Unit tests: `out` bytes were handed out since the growth began.
+#[cfg(test)]
+pub fn handed_out_in_tests(out: usize) {
+    let h = heap();
+    h.cm.ext_born = 1 << 40;
+    h.cm.out_base = handed_out(h) - out;
 }
 /// Unit tests: these words of [`WORDS2`], set directly.
 #[cfg(test)]
