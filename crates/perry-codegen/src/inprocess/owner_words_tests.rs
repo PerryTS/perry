@@ -45,7 +45,7 @@ fn loop_with(offset: &str, call: &str) -> String {
 #[test]
 fn the_owner_of_an_address_outside_its_cell_is_read_behind_the_call() {
     let ir = marked(&loop_with(OUTSIDE, "@collects"));
-    assert_eq!(marks(&ir), ["double %o"], "{ir}");
+    assert_eq!(marks(&ir), ["i64 %bits"], "{ir}");
     let mark = ir.find("perry.owner").unwrap();
     assert!(ir.find("call void @collects").unwrap() < mark, "{ir}");
     // Control: no call that can collect.
@@ -59,7 +59,7 @@ fn a_word_that_names_its_cell_needs_no_mark() {
         %v = load i64, ptr %p\n  ret i64 %v\n}";
     assert!(marks(&marked(&inside.replace("OFFSET", INSIDE))).is_empty());
     let ir = marked(&inside.replace("OFFSET", OUTSIDE));
-    assert_eq!(marks(&ir), ["double %o"], "{ir}");
+    assert_eq!(marks(&ir), ["i64 %bits"], "{ir}");
 }
 
 /// Two owners meet: neither reaches the use by itself.
@@ -84,7 +84,7 @@ join:\n  %at = phi i64 [ %xa, %a ], [ %ya, %b ]\n  call void @collects()\n\
 fn a_call_behind_the_use_in_a_loop_counts() {
     let ir = loop_with(OUTSIDE, "@leaf")
         .replace("  %next = add", "  call void @collects()\n  %next = add");
-    assert_eq!(marks(&marked(&ir)), ["double %o"], "{ir}");
+    assert_eq!(marks(&marked(&ir)), ["i64 %bits"], "{ir}");
 }
 
 /// The call lies ahead of the phi: only the phi of the owners reads them.
@@ -98,7 +98,29 @@ b:\n  %y = call double @make()\n  %yb = bitcast double %y to i64\n  %ya = add i6
 join:\n  %at = phi i64 [ %xa, %a ], [ %ya, %b ]\n\
   %p = inttoptr i64 %at to ptr\n  %v = load i64, ptr %p\n  ret i64 %v\n}}"
     ));
-    assert_eq!(marks(&ir), ["double %x"], "{ir}");
+    assert_eq!(marks(&ir), ["i64 %xb"], "{ir}");
+}
+
+/// An address that goes on by a step from memory: the object stays its owner
+/// however often the loop runs.
+#[test]
+fn a_step_from_memory_does_not_push_the_owner_out() {
+    let ir = marked(&format!(
+        "define i64 @f(ptr %steps) {{\nentry:\n  %o = call double @make()\n  %b = bitcast double %o to i64\n\
+  %from = add i64 %b, {OUTSIDE}\n  br label %loop\n\
+loop:\n  %at = phi i64 [ %from, %entry ], [ %next, %loop ]\n  call void @collects()\n\
+  %p = inttoptr i64 %at to ptr\n  %v = load i64, ptr %p\n  %step = load i64, ptr %steps\n\
+  %next = add i64 %at, %step\n  %more = icmp ne i64 %v, 0\n  br i1 %more, label %loop, label %exit\n\
+exit:\n  ret i64 %v\n}}"
+    ));
+    let kept = ["%b", "%o"].iter().any(|o| {
+        ir.lines().any(|l| {
+            l.trim().starts_with("%owner")
+                && l.contains(&format!("[ {o}, %entry ]"))
+                && l.contains("[ %owner")
+        })
+    });
+    assert!(kept, "{ir}");
 }
 
 /// The address of a cell outside itself goes into a call that may unwind. The
@@ -110,7 +132,7 @@ fn an_argument_keeps_its_owner_until_the_call_returns() {
   %at = add i64 %b, {OUTSIDE}\n  call void @takes(i64 %at)\n  ret void\n}}"
     );
     let ir = marked(&call);
-    assert_eq!(marks(&ir), ["double %o"], "{ir}");
+    assert_eq!(marks(&ir), ["i64 %b"], "{ir}");
     assert!(ir.find("call void @takes").unwrap() < ir.find("perry.owner").unwrap());
     let invoke = format!(
         "define void @f(i1 %c) personality ptr @__gxx_personality_v0 {{\nentry:\n  br i1 %c, label %go, label %out\n\
@@ -119,9 +141,9 @@ go:\n  %o = call double @make()\n  %b = bitcast double %o to i64\n  %at = add i6
 out:\n  ret void\npad:\n  %l = landingpad {{ ptr, i32 }} cleanup\n  resume {{ ptr, i32 }} %l\n}}"
     );
     let ir = marked(&invoke);
-    assert!(ir.contains("phi double [ %o, %go ]"), "{ir}");
-    assert_eq!(marks(&ir), ["double %owner"], "{ir}");
-    // Two such calls with one way out, which reads an owner itself.
+    assert!(ir.contains("phi i64 [ %b, %go ]"), "{ir}");
+    assert_eq!(marks(&ir), ["i64 %owner"], "{ir}");
+    // Two such calls with one way out, which has a mark itself.
     let ir = marked(&format!(
         "define void @f(i1 %c) personality ptr @__gxx_personality_v0 {{\nentry:\n  %o = call double @make()\n\
   %b = bitcast double %o to i64\n  %at = add i64 %b, {OUTSIDE}\n  br i1 %c, label %one, label %two\n\
@@ -130,7 +152,7 @@ two:\n  invoke void @takes(i64 %at) to label %out unwind label %pad\n\
 out:\n  call void @takes(i64 %at)\n  ret void\n\
 pad:\n  %l = landingpad {{ ptr, i32 }} cleanup\n  resume {{ ptr, i32 }} %l\n}}"
     ));
-    assert_eq!(marks(&ir).len(), 3, "{ir}");
+    assert_eq!(marks(&ir), ["i64 %b"], "{ir}");
 }
 
 /// Numbers are no owners: a counter and a product cost nothing.
