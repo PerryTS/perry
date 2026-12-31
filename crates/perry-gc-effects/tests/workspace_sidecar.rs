@@ -153,6 +153,8 @@ const PINNED_LEAF: &[&str] = &[
     // A family run's admission walk reads prototypes and atoms only; each
     // realm slot it touches resolves through its own storage.
     "perry_family_run_admits",
+    // A store site's hole fill: the same reads for one key.
+    "perry_hole_fill_admits",
 ];
 
 /// The store barriers and notes codegen emits beside every pointer store and
