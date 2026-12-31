@@ -3487,10 +3487,6 @@
     },
     {
       "file": "crates/perry-runtime/src/fs/dir_glob_watch/watch.rs",
-      "name": "GLOB_ITERATORS"
-    },
-    {
-      "file": "crates/perry-runtime/src/fs/dir_glob_watch/watch.rs",
       "name": "NEXT_GLOB_ITERATOR_ID"
     },
     {
