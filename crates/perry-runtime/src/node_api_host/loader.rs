@@ -328,11 +328,17 @@ pub fn resolve_addon_request(request: &str) -> Result<PathBuf, String> {
 
 /// The compiled module that stands for `request` in an addon's package.
 pub fn module_of_request(request: &str) -> Option<String> {
-    program_manifest()
-        .ok()?
-        .data
-        .module_requests
-        .remove(request)
+    // Loaders probe for packages that are not there, one request after another.
+    static REQUESTS: std::sync::OnceLock<std::collections::BTreeMap<String, String>> =
+        std::sync::OnceLock::new();
+    REQUESTS
+        .get_or_init(|| {
+            program_manifest()
+                .map(|manifest| manifest.data.module_requests)
+                .unwrap_or_default()
+        })
+        .get(request)
+        .cloned()
 }
 
 /// The module filename of an addon: its verified sidecar file, or (linked

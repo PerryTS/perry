@@ -15,7 +15,7 @@
 
 use anyhow::{Result, anyhow};
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use swc_common::{GLOBALS, Globals, Mark, Spanned, SyntaxContext};
 use swc_ecma_ast as ast;
 use swc_ecma_ast::Pass;
@@ -403,13 +403,14 @@ fn require_calls(source: &str, module_path: &Path) -> Result<Vec<RequireCall>> {
 /// program registers the module, so the run-time lookup needs no file.
 ///
 /// `source` comes from the static-require pass. That pass imports the module of
-/// each request that stays a run-time call; a request without that import is
-/// left alone. It scans the text of a literal and knows no escapes, so a path
-/// must not be there before it.
+/// each request that stays a run-time call, and `required` names those modules;
+/// a request for any other is left alone. It scans the text of a literal and
+/// knows no escapes, so a path must not be there before it.
 pub(super) fn name_created_requires(
     source: String,
     module_path: &Path,
     bunfs_root: Option<&Path>,
+    required: &HashSet<PathBuf>,
 ) -> String {
     if !source.contains("import.meta") || !source.contains("createRequire") {
         return source;
@@ -451,7 +452,7 @@ pub(super) fn name_created_requires(
         if target
             .extension()
             .is_some_and(|extension| extension == "node")
-            || !source.contains(&format!(" from {:?};", target.to_string_lossy()))
+            || !required.contains(&target)
         {
             continue;
         }
@@ -573,7 +574,6 @@ mod tests {
             super::rewrite_import_meta_require_addons(source, module_path, walk, compile_target)
         })
     }
-    use std::path::PathBuf;
 
     fn fixture() -> (tempfile::TempDir, PathBuf, CompilationContext) {
         let dir = tempfile::tempdir().unwrap();

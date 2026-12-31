@@ -419,8 +419,8 @@ pub(super) fn prepare_from_raw(
     // delta to the prefix so the wrapped-line → original-line subtraction is
     // computed against the FINAL parsed source.
     let lines_before_transform = source.bytes().filter(|&b| b == b'\n').count();
-    let source = if perry_hir::NATIVE_FRONTEND_HOST {
-        source
+    let (source, required) = if perry_hir::NATIVE_FRONTEND_HOST {
+        (source, HashSet::new())
     } else {
         transform_static_literal_requires_with_bunfs(
             &source,
@@ -431,10 +431,10 @@ pub(super) fn prepare_from_raw(
             !was_cjs_wrapped,
         )
     };
-    let source = if was_cjs_wrapped || perry_hir::NATIVE_FRONTEND_HOST {
+    let source = if was_cjs_wrapped || required.is_empty() {
         source
     } else {
-        name_created_requires(source, canonical, inputs.bunfs_root)
+        name_created_requires(source, canonical, inputs.bunfs_root, &required)
     };
     // #8547: a builtin reached through `require("http")` never appears in the
     // ESM import walk, so `needs_stdlib` stayed false, the link came out
