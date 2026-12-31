@@ -34,12 +34,17 @@ fn as_number(v: JSValue) -> Option<f64> {
     v.is_number().then(|| v.as_number())
 }
 
-/// `util.inspect(value)`: a string is quoted.
+/// `util.inspect(value)`: a string is quoted. `inspect.defaultOptions` and
+/// `inspect.styles` are objects: to read them would link the object support.
 fn inspected(value: f64) -> String {
-    match super::jsvalue_string_wtf8(value) {
-        Some(text) => super::array_layout::inspect_text(&text),
-        None => text(value),
-    }
+    use super::array_layout::{
+        BREAK_LENGTH, STRING_PIECE_SEPARATOR, inspect_wtf8_pieces, shown_text,
+    };
+    let Some(bytes) = super::jsvalue_string_wtf8(value) else {
+        return text(value);
+    };
+    let (shown, more) = shown_text(&bytes);
+    inspect_wtf8_pieces(&shown, 0, BREAK_LENGTH).join(STRING_PIECE_SEPARATOR) + &more
 }
 
 /// `util.format(...args)`.
@@ -140,6 +145,8 @@ mod tests {
             string("0x1f"),
             string("it's \"é\"\n%s"),
             string("a longer text with 100%"),
+            string(&"a line that inspect breaks\n".repeat(12)),
+            string(&"é".repeat(10_050)),
         ];
         for first in values {
             assert_eq!(format(&[first]), full(&[first]));

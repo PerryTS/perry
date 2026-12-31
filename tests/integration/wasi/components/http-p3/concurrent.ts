@@ -51,4 +51,5 @@ async function main(): Promise<void> {
   gc();
   console.log("PASS concurrent P3 HTTP: independent task exit, native bodies, per-request ALS and GC");
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+// An undisposed component with a suspended task would keep the process alive.
+main().catch(error => { console.error(error); process.exit(1); });

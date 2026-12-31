@@ -400,7 +400,7 @@ pub(super) fn inspect_string_pieces(s: &str, depth: usize, break_length: f64) ->
     inspect_wtf8_pieces(s.as_bytes(), depth, break_length)
 }
 
-fn inspect_wtf8_pieces(bytes: &[u8], depth: usize, break_length: f64) -> Vec<String> {
+pub(super) fn inspect_wtf8_pieces(bytes: &[u8], depth: usize, break_length: f64) -> Vec<String> {
     // A lone surrogate is one UTF-16 unit, as the U+FFFD in its place is.
     let len = utf16_len(&crate::util_usv::printable_text(bytes));
     let indentation = indentation_for_depth(depth);

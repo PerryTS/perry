@@ -175,4 +175,5 @@ async function main(): Promise<void> {
   await resourceStreamGc();
   console.log("PASS component producers: factories, ownership, partial writes, cancellation, GC");
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+// An undisposed component with a suspended task would keep the process alive.
+main().catch(error => { console.error(error); process.exit(1); });
