@@ -236,18 +236,17 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
     });
     // A full mark reaches a retired request's edges only through a word
     // naming it (`request::ServerRequestPayloads::edges`).
-    let full_mark = visitor.is_full_mark();
     perry_ffi::iter_handle_entries_of_mut::<IncomingMessage, _>(|id, im| {
-        if im.owner_agent != agent
-            || full_mark && !perry_ffi::handle_lifecycle::payload_edges_are_rooted(id)
-        {
+        if im.owner_agent != agent {
             return;
         }
-        scan_listener_roots(&mut im.listeners, visitor);
-        visitor.visit_nanbox_f64_slot(&mut im.signal_controller);
-        visitor.visit_nanbox_f64_slot(&mut im.signal);
-        visitor.visit_nanbox_f64_slot(&mut im.error);
-        visitor.visit_nanbox_f64_slot(&mut im.socket_value);
+        visitor.payload(id, |visitor| {
+            scan_listener_roots(&mut im.listeners, visitor);
+            visitor.visit_nanbox_f64_slot(&mut im.signal_controller);
+            visitor.visit_nanbox_f64_slot(&mut im.signal);
+            visitor.visit_nanbox_f64_slot(&mut im.error);
+            visitor.visit_nanbox_f64_slot(&mut im.socket_value);
+        });
     });
     // Transport and OutgoingMessage handles only. Standalone ServerResponse
     // objects are never registered here; GC traces their object-owned JS state.

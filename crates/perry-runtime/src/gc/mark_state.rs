@@ -161,6 +161,11 @@ pub(crate) unsafe fn set_marked(header: *mut GcHeader) -> bool {
         }
         return !was_set;
     }
+    if crate::pheap::cmark::starting_anywhere()
+        && crate::pheap::cmark::keeps_malloc_edge(header as usize)
+    {
+        return false;
+    }
     let flags = flag_byte(header).fetch_or(GC_FLAG_MARKED, Relaxed);
     if flags & GC_FLAG_MARKED != 0 || row_marks(flags) {
         return false;

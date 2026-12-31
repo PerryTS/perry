@@ -149,7 +149,7 @@ pub(crate) unsafe extern "C" fn js_writable_stream_get_writer(stream_handle: f64
 /// (getWriter() and pipeTo share it).
 pub(super) fn acquire_writer(w: WsRef) -> Result<WriterRef, AcquireError> {
     // An owed handle trace runs here: the id is minted under the table's lock.
-    perry_runtime::gc::handle_birth_point();
+    idalloc::birth_point();
     let writer = with_ws(w, |s| {
         if s.writer_handle.is_some() {
             return Err(AcquireError::Locked);

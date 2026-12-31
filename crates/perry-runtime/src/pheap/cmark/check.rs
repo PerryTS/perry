@@ -646,6 +646,65 @@ fn classify(h: &mut Heap, missed: &[usize], unmarked: &[usize]) {
     h.cm.scanned_cells = scanned;
 }
 
+/// R-PAIR leaves the values of old keys to the end, whose own trace judges the pairs of
+/// every weak map the marker or a young collection met ([`begin_end`]). The exact trace
+/// reaches these values too, so the marker's row is asked after the same judgement: the
+/// value of a pair whose key has the marker's mark, to the fixpoint. A young key lives
+/// here, and an id is taken for live: more values are marked than needed, none less.
+#[inline(never)]
+pub(super) fn judge_pairs(h: &mut Heap) {
+    let mut tables = h.cm.weak.clone();
+    tables.sort_unstable();
+    tables.dedup();
+    tables.retain(|&c| {
+        super::super::is_cell_start(c)
+            && type_of(c) == crate::gc::GC_TYPE_WEAK_STORAGE
+            && (in_row(c) || !super::super::pass::is_old(c as *mut u8))
+    });
+    loop {
+        let before = (h.cm.live_bytes, h.cm.malloc_cells);
+        for &c in &tables {
+            unsafe {
+                let table = (c + HEADER) as *mut crate::weakref::storage::WeakStorage;
+                for i in 0..(*table).len as usize {
+                    let entry = *(*table).entries().add(i);
+                    if entry.key != crate::value::TAG_UNDEFINED && key_has_mark(&h.cm, entry.key) {
+                        visit_word(&mut h.cm, entry.value);
+                    }
+                }
+            }
+        }
+        while !step(&mut h.cm, usize::MAX) {}
+        if before == (h.cm.live_bytes, h.cm.malloc_cells) {
+            return;
+        }
+    }
+}
+/// Has the marker the cell `key` names, an array that grew where it is now?
+unsafe fn key_has_mark(cm: &Cm, key: u64) -> bool {
+    let mut header = word_addr(key).wrapping_sub(HEADER);
+    loop {
+        if !super::super::is_cell_start(header) {
+            // A malloc cell of t0, or no cell at all (an id, a class, an immortal cell).
+            return cm.malloc.binary_search(&header).is_err()
+                || crate::gc::mark_state::in_malloc_row(header as *const _);
+        }
+        if !super::super::pass::is_old(header as *mut u8) || in_row(header) {
+            return true;
+        }
+        let cell = &*(header as *const crate::gc::GcHeader);
+        let next = if cell.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0 {
+            crate::gc::forwarding_address(header as *mut _) as usize
+        } else {
+            0
+        };
+        if next < PAGE || next - HEADER == header {
+            return false;
+        }
+        header = next - HEADER;
+    }
+}
+
 /// THE EQUALITY CHECK. Called after the exact stop-the-world trace of the
 /// full collection that ends a complete cycle, before anything is freed.
 /// missed = old when marking ended, without `fmark`, reached by the exact

@@ -821,6 +821,24 @@ fn gc_check_trigger_evaluate() -> bool {
     true
 }
 
+/// One full trace for a handle registry that has no id left
+/// (`full_trace::perry_ffi_gc_free_handle_ids`). The end of a cycle that is open
+/// already is no answer: its snapshot is older than the question.
+pub(super) fn collect_for_handle_ids() -> bool {
+    if !allocation_point_may_collect() || GC_OLD_RECLAIM_IN_PROGRESS.with(Cell::get) {
+        return false;
+    }
+    let _reentry = OldReclaimReentryGuard::enter();
+    let older = crate::pheap::cmark::marking();
+    for _ in 0..1 + older as usize {
+        super::gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
+            GcTriggerKind::Emergency,
+        ))
+        .emit_after_current();
+    }
+    true
+}
+
 /// R-COMPILED-POINT: where the scan cannot read a runtime function's locals
 /// (wasm), no collection starts inside an allocation, whatever is due: a
 /// helper may hold the only reference to a cell there. What is due is owed to

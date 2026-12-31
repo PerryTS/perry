@@ -199,9 +199,11 @@ impl Ephemerons {
                     // A newly enabled conditional edge requires another bounded
                     // round, even when its value is already marked.
                     self.ready_changed |= self.enabled.insert(entry as usize);
-                    let follows = !minor
-                        || crate::weakref::weak_target_header((*entry).key, valid)
-                            .is_none_or(|key| crate::pheap::cmark::pair_follows(key));
+                    let follows = !minor || {
+                        let key = (*entry).key;
+                        let header = crate::weakref::weak_target_header(key, valid);
+                        crate::pheap::cmark::pair_follows(key, header)
+                    };
                     // Not given to the marker, the value is still an edge of an old
                     // table onto a young cell. (No young collection frees a malloc
                     // cell, and one with a young child is on the remembered list.)

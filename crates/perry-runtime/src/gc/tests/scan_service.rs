@@ -486,7 +486,7 @@ fn owed_release_stays_owed_inside_a_no_collect_region_on_scan_targets() {
 fn owed_handle_trace_runs_at_an_external_birth_on_scan_targets() {
     let _guard = GcTestIsolationGuard::new();
     crate::pheap::scan::test_force_scan();
-    full_trace::perry_ffi_gc_request_handle_collection();
+    full_trace::perry_ffi_gc_request_handle_collection(1, 2);
     assert!(test_safepoint_owed());
     let before = progress::gc_total_collection_count();
     // Control: with the service removed the birth point does nothing.
@@ -521,7 +521,7 @@ fn owed_handle_trace_runs_at_a_handle_registration_on_scan_targets() {
     arm_precise_safepoint();
     handle_birth_point();
     assert_eq!(progress::gc_total_collection_count(), before);
-    full_trace::perry_ffi_gc_request_handle_collection();
+    full_trace::perry_ffi_gc_request_handle_collection(1, 2);
     test_sabotage_scan_service(true);
     handle_birth_point();
     assert_eq!(progress::gc_total_collection_count(), before);

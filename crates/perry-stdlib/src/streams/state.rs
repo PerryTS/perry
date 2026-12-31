@@ -1578,11 +1578,20 @@ pub(super) fn transform_of_readable(r: RsRef) -> Option<TsRef> {
 /// Visit the JS-valued fields of every record this thread made (the
 /// `stdlib:streams` root scanner outside a full mark).
 pub(super) fn trace_all<V: StreamRootVisitor>(visitor: &mut V) {
+    let names_ids = perry_runtime::gc::perry_ffi_gc_cycle_starts();
     macro_rules! trace {
         ($table:ident) => {
             if let Ok(mut table) = $table.lock() {
-                for record in table.values_mut().filter(|record| record.is_ours()) {
+                for (&id, record) in table.iter_mut().filter(|(_, record)| record.is_ours()) {
+                    let judged = record.next_trace_judges();
+                    let _edges = perry_runtime::gc::HandleRecordEdges::of(id, || judged);
                     record.data.trace(visitor);
+                    // The start of a marking cycle asks for the ids too.
+                    if names_ids {
+                        for link in record.data.links().into_iter().flatten() {
+                            visitor.visit_nanbox_u64_slot(&mut stream_value(link).to_bits());
+                        }
+                    }
                 }
             }
         };

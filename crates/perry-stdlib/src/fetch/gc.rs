@@ -150,6 +150,11 @@ pub(super) fn scan_fetch_roots(mark: &mut dyn FnMut(f64)) {
     scan_fetch_roots_with(&mut visitor);
 }
 
+/// The slots visited while it lives are the edges of record `id`.
+fn record_edges(id: usize) -> perry_runtime::gc::HandleRecordEdges {
+    perry_runtime::gc::HandleRecordEdges::of(id, || lifecycle::next_trace_judges(id))
+}
+
 /// Visit every heap-value slot the Fetch registries own.
 pub(super) fn scan_fetch_roots_with<V: FetchRootVisitor>(visitor: &mut V) {
     // Each mutator visits only the records it owns (`lifecycle::owns`).
@@ -158,6 +163,7 @@ pub(super) fn scan_fetch_roots_with<V: FetchRootVisitor>(visitor: &mut V) {
             if !lifecycle::owns(*id) {
                 continue;
             }
+            let _owner = record_edges(*id);
             if record.props != 0 {
                 visitor.visit_nanbox_u64_slot(&mut record.props);
             }
@@ -176,12 +182,14 @@ pub(super) fn scan_fetch_roots_with<V: FetchRootVisitor>(visitor: &mut V) {
     if let Ok(mut blobs) = BLOB_REGISTRY.lock() {
         for (id, record) in blobs.iter_mut() {
             if lifecycle::owns(*id) && record.props != 0 {
+                let _owner = record_edges(*id);
                 visitor.visit_nanbox_u64_slot(&mut record.props);
             }
         }
     }
     if let Ok(mut forms) = body_metadata::FORM_DATA_REGISTRY.lock() {
-        for (_, record) in forms.iter_mut().filter(|(id, _)| lifecycle::owns(**id)) {
+        for (id, record) in forms.iter_mut().filter(|(id, _)| lifecycle::owns(**id)) {
+            let _owner = record_edges(*id);
             if record.props != 0 {
                 visitor.visit_nanbox_u64_slot(&mut record.props);
             }
@@ -191,7 +199,8 @@ pub(super) fn scan_fetch_roots_with<V: FetchRootVisitor>(visitor: &mut V) {
         }
     }
     if let Ok(mut requests) = REQUEST_REGISTRY.lock() {
-        for (_, request) in requests.iter_mut().filter(|(id, _)| lifecycle::owns(**id)) {
+        for (id, request) in requests.iter_mut().filter(|(id, _)| lifecycle::owns(**id)) {
+            let _owner = record_edges(*id);
             if request.props != 0 {
                 visitor.visit_nanbox_u64_slot(&mut request.props);
             }

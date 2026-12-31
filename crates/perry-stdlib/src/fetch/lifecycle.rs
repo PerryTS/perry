@@ -36,7 +36,7 @@ use std::ffi::c_void;
 
 type Mark = extern "C" fn(u64, *mut c_void);
 unsafe extern "C" {
-    fn perry_ffi_gc_request_handle_collection();
+    fn perry_ffi_gc_request_handle_collection(grown: usize, left: usize);
 }
 
 /// Owned-id count below which registry growth never requests a full trace.
@@ -109,7 +109,16 @@ pub(super) fn register(id: usize) {
 /// callers may hold registry locks. The next id allocation serves it
 /// (`gc::handle_birth_point`), or any cell allocation.
 pub(super) fn request_full_trace() {
-    unsafe { perry_ffi_gc_request_handle_collection() };
+    let grown = EPOCH.with(|epoch| epoch.borrow().born.len());
+    let fresh = FETCH_HANDLE_ID_END - *NEXT_FETCH_HANDLE_ID.lock().unwrap();
+    let left = fresh + FREE_FETCH_HANDLE_IDS.lock().unwrap().len();
+    unsafe { perry_ffi_gc_request_handle_collection(grown, left) };
+}
+
+/// Does the next full trace release `id` if it meets no word that names it? An id
+/// born since the last one is young there.
+pub(super) fn next_trace_judges(id: usize) -> bool {
+    EPOCH.with(|epoch| !epoch.borrow().born.contains(&id))
 }
 
 /// Called for every id taken fresh from the band (not from the free list).

@@ -85,11 +85,19 @@ pub enum Phase {
 }
 
 mod check;
+mod ids;
 mod lap;
 mod plain;
 mod words;
 pub use check::check_after_trace;
-use check::{closing_holders_report, closing_stack_report, t0_cell, t0_check, t0_copy};
+use check::{
+    closing_holders_report, closing_stack_report, judge_pairs, t0_cell, t0_check, t0_copy,
+};
+use ids::push_id;
+pub use ids::{
+    IdPace, id_born, id_room, ids_answered, ids_asked, judged_edges_of, keeps_malloc_edge, note_id,
+    take_ids,
+};
 pub use lap::lap;
 pub use words::*;
 
@@ -270,7 +278,7 @@ pub(super) struct Cm {
     pub young_log: bool,
     pub sab: u32,
     /// The words of [`WORDS2`].
-    pub sab2: u8,
+    pub sab2: u16,
     /// Slices run in this cycle.
     pub slices: u64,
     /// `PHEAP_CMARK_OWED` and the root phase the collection is in (an `OW_*` bit).
@@ -348,6 +356,14 @@ pub(super) struct Cm {
     ids: Vec<u64>,
     /// A provider was registered at t0.
     ids_on: bool,
+    /// R-RECORD-EDGES: `(id, word)`, what the records only a JS value owns named
+    /// at t0, by id once the start is over; the record whose edges a root scanner
+    /// reports now (0: none).
+    id_edges: Vec<(u64, u64)>,
+    id_edges_open: bool,
+    edge_owner: u64,
+    /// R-ID-ROOM: a handle registry waits for the end of this cycle.
+    id_pace: Option<IdPace>,
     /// Bytes of old cells scanned and bytes handed out since t0, and the bytes
     /// that may be handed out until everything is scanned ([`slice`]).
     pub scanned: usize,
@@ -458,6 +474,10 @@ impl Cm {
         malloc_cells: 0,
         ids: Vec::new(),
         ids_on: false,
+        id_edges: Vec::new(),
+        id_edges_open: false,
+        edge_owner: 0,
+        id_pace: None,
         scanned: 0,
         handed: 0,
         room: 1,
@@ -717,35 +737,6 @@ fn visit_word_in(cm: &mut Cm, word: u64) {
     } else if header >= cm.malloc_range.0 && header <= cm.malloc_range.1 {
         visit_malloc(cm, header);
     }
-}
-
-/// Note a handle id. When the list is full its repeats go first, so it stays
-/// within twice the number of ids that exist.
-fn push_id(cm: &mut Cm, word: u64) {
-    if cm.ids.len() == cm.ids.capacity() {
-        cm.ids.sort_unstable();
-        cm.ids.dedup();
-    }
-    cm.ids.push(word & ADDRESS_BITS);
-}
-/// The starting collection met the handle word `bits`.
-pub fn note_id(bits: u64) {
-    let cm = &mut heap().cm;
-    if cm.ids_on {
-        push_id(cm, bits);
-    }
-}
-/// The ids of the cycle that is ending.
-pub fn take_ids() -> Vec<u64> {
-    let mut ids = std::mem::take(&mut heap().cm.ids);
-    ids.sort_unstable();
-    ids.dedup();
-    ids
-}
-fn note_ids(cm: &mut Cm) {
-    cm.ids = Vec::new();
-    cm.ids_on = cm.sab & SAB_NOIDS == 0 && crate::gc::has_handle_provider();
-    crate::gc::note_handle_ids(cm.ids_on);
 }
 
 /// An address between the lowest and the highest malloc cell of t0: if it is
@@ -1111,7 +1102,7 @@ pub fn sabotaged(sab: u32) -> bool {
 }
 
 /// [`sabotaged`] for the words of [`WORDS2`].
-pub fn sabotaged2(bit: u8) -> bool {
+pub fn sabotaged2(bit: u16) -> bool {
     heap().cm.sab2 & bit != 0
 }
 
@@ -1243,7 +1234,7 @@ pub(super) fn at_begin_young(h: &mut Heap) {
     }
     h.cm.probe = crate::arena::PagedProbe::read();
     copy_malloc_registry(&mut h.cm);
-    note_ids(&mut h.cm);
+    ids::at_start(&mut h.cm);
     h.cm.malloc_cells = 0;
     h.cm.stack.clear();
     h.cm.scanned_cells.clear();
@@ -1290,6 +1281,7 @@ pub(super) fn at_finish_young(h: &mut Heap) {
         return;
     }
     crate::gc::note_handle_ids(false);
+    ids::open_edges(&mut h.cm);
     h.cm.pushed_at_start = h.cm.stack.len() as u64;
     h.cm.late_left = h.cm.late;
     h.cm.phase = Phase::Marking;
@@ -1320,6 +1312,10 @@ pub(super) fn at_finish_young(h: &mut Heap) {
 #[inline(never)]
 pub fn start_edge(header: usize, root: bool) {
     let h = heap();
+    if h.cm.edge_owner != 0 {
+        ids::keep_edge(&mut h.cm, (header + HEADER) as u64);
+        return;
+    }
     if h.cm.starting
         && let Some(t) = target(&h.cm, header, true)
     {
@@ -1405,16 +1401,19 @@ pub fn weak_holder_born(user: usize) {
     }
 }
 /// R-PAIR: may the collection that is running give the marker the value of a weak
-/// pair with the live key `header`? A value follows its key, and an old key is only
-/// taken for live by a young collection. So a starting one gives the value of a key the
+/// pair with the live key `key`, the cell `header`? A value follows its key, and an old
+/// key, like a handle id, is only taken for live by a young collection. So a starting one gives the value of a key the
 /// marker has: one it was given, or one this collection reached and made old. The
 /// table is a weak holder, and the end judges its other pairs. A pair given at every
 /// start would never die if its value names its key.
-pub fn pair_follows(header: *const crate::gc::GcHeader) -> bool {
+pub fn pair_follows(key: u64, header: Option<*mut crate::gc::GcHeader>) -> bool {
     let h = heap();
     if !BUILT || !h.cm.starting || h.cm.sab2 & S2_PAIRGIVES != 0 {
         return true;
     }
+    let Some(header) = header else {
+        return !(h.cm.ids_on && crate::gc::is_provider_word(key));
+    };
     if super::contains(header as usize) {
         in_row(header as usize)
     } else {
@@ -1720,7 +1719,10 @@ pub(super) fn close(h: &mut Heap) {
         STARTING.fetch_sub(1, Relaxed);
         crate::gc::note_handle_ids(false);
     }
-    h.cm.ids = Vec::new();
+    if h.cm.check != 0 && h.cm.phase == Phase::Done && h.cm.sab2 & S2_ENDUNASKED == 0 {
+        judge_pairs(h);
+    }
+    ids::forget(&mut h.cm);
     if matches!(h.cm.phase, Phase::Marking | Phase::Done) {
         crate::gc::cmark_log_open(false);
     }
@@ -1907,6 +1909,7 @@ pub(super) fn ended(h: &mut Heap) {
     h.cm.growth = Some((h.cm.old_born, external));
     let malloc_rows = h.cm.malloc.len();
     forget_malloc(&mut h.cm);
+    ids::forget(&mut h.cm);
     h.cm.cycles += 1;
     if h.cm.log {
         eprintln!(
@@ -1945,7 +1948,7 @@ pub fn configure(on: bool, check: u8, sab: u32) {
 }
 /// Unit tests: these words of [`WORDS2`], set directly.
 #[cfg(test)]
-pub fn sabotage2_in_tests(bits: u8) {
+pub fn sabotage2_in_tests(bits: u16) {
     heap().cm.sab2 = bits;
 }
 /// Unit tests: the young cells the last end scanned, weak holders aside.

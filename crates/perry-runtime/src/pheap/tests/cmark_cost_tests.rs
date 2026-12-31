@@ -15,7 +15,7 @@ impl Host for Roots {
     fn finalize(&mut self, _: *mut u8) {}
 }
 
-fn marker(sab2: u8) {
+fn marker(sab2: u16) {
     set_verify(false);
     cmark::configure(true, 0, 0);
     cmark::end_by_row_in_tests();
@@ -24,7 +24,7 @@ fn marker(sab2: u8) {
 
 /// The slices of `runs` births of one cell each, and whether the marker kept its pace
 /// after each of them but for the last page.
-fn slices(sab2: u8, runs: usize) -> (u64, bool) {
+fn slices(sab2: u16, runs: usize) -> (u64, bool) {
     marker(sab2);
     let mut h = Roots((0..4000).map(|_| born_old(CELL, false)).collect());
     assert!(cmark::request_start());
@@ -57,7 +57,7 @@ fn a_slice_runs_once_per_page_handed_out() {
 
 /// Dead cells with a hook that ran after a few pages of the sweep, on a region with many
 /// pages of cells without one.
-fn hooks_run_early(sab2: u8) -> usize {
+fn hooks_run_early(sab2: u16) -> usize {
     marker(sab2);
     let plain: Vec<usize> = (0..40 * PAGE / CELL)
         .map(|_| born_old(CELL, false))
