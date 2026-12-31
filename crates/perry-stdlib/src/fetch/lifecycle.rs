@@ -16,10 +16,12 @@
 //!
 //! **Pacing.** Handle ids carry no GC payload, so registry growth alone never
 //! reaches the heap's own triggers. A full trace is requested when this
-//! mutator's owned-id count reaches `trigger_at`, reset after every trace to
-//! twice the survivors (never below [`MIN_TRIGGER`]), so reclamation work is
-//! amortised against growth rather than paid every N allocations regardless of
-//! heap size. `alloc_fetch_handle_id` additionally asks for traces while the
+//! mutator's owned-id count reaches `trigger_at`: what every trace left, and as
+//! many again as it proved reachable (never below [`MIN_TRIGGER`]), so reclamation
+//! work is amortised against growth rather than paid every N allocations regardless
+//! of heap size. An id the trace only kept because it is young pays for none: were it
+//! counted, the ids born inside each marking cycle would move the next trigger up
+//! by their number, without end. `alloc_fetch_handle_id` additionally asks for traces while the
 //! process-wide band is nearly exhausted.
 //!
 //! **Locking.** A collection runs on the allocating thread and, through this
@@ -185,7 +187,7 @@ fn finish_full_trace() {
     // Object URLs are strong roots until revoked. Blobs have no edges, so
     // excluding them here is equivalent to marking them.
     let object_urls = crate::fetch_blob::object_url_blob_ids();
-    let (dead, survivors) = OWNED.with(|owned| {
+    let (dead, survivors, proven) = OWNED.with(|owned| {
         let mut owned = owned.borrow_mut();
         debug_assert!(
             young
@@ -198,10 +200,14 @@ fn finish_full_trace() {
         };
         let dead: Vec<_> = owned.iter().copied().filter(|id| !keep(id)).collect();
         owned.retain(|id| keep(id));
-        (dead, owned.len())
+        let proven = owned
+            .iter()
+            .filter(|id| !young.contains(id) && !born.contains(id))
+            .count();
+        (dead, owned.len(), proven)
     });
     EPOCH.with(|epoch| {
-        epoch.borrow_mut().trigger_at = MIN_TRIGGER.max(survivors.saturating_mul(2));
+        epoch.borrow_mut().trigger_at = survivors.saturating_add(MIN_TRIGGER.max(proven));
     });
     release(&dead);
 }

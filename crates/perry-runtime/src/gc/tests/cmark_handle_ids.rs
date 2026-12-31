@@ -38,6 +38,11 @@ extern "C" fn observe(bits: u64, mark: extern "C" fn(u64, *mut c_void), ctx: *mu
     true
 }
 
+/// The verdict on a weak key: did a word of this trace name the id?
+extern "C" fn is_live(bits: u64) -> bool {
+    SEEN.with(|seen| seen.borrow().contains(&(bits & POINTER_MASK)))
+}
+
 fn old_bits() -> u64 {
     ptr_bits(unsafe { alloc_old_test_object(1).0 } as usize)
 }
@@ -56,6 +61,7 @@ fn seen_with(sab: u32, word: u16, before: &dyn Fn(), open: &dyn Fn(), drained: &
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _scan = ConservativeScanDisabledGuard::new();
     perry_ffi_gc_register_pool_handle_trace(phase, observe);
+    super::super::full_trace::perry_ffi_gc_register_pool_handle_liveness(is_live);
     ARMED.with(|armed| armed.set(true));
     js_shadow_slot_set(KEEP, old_bits());
     before();

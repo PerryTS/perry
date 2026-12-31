@@ -347,6 +347,30 @@ fn full_trace_requests_scale_with_the_surviving_handle_count() {
     .unwrap();
 }
 
+/// An id that a trace kept only because it is young is not counted as reachable: the
+/// ids born inside each marking cycle would raise the trigger by their number every time.
+#[test]
+fn ids_a_trace_only_kept_do_not_raise_the_trigger() {
+    let _band = crate::fetch::handle_band_test_lock();
+    std::thread::spawn(|| {
+        perry_runtime::gc::gc_init();
+        for _ in 0..MIN_TRIGGER - 1 {
+            alloc_blob(BlobData::blob(Vec::new(), String::new()));
+        }
+        EPOCH.with(|epoch| epoch.borrow_mut().trigger_at = usize::MAX);
+        for _ in 0..MIN_TRIGGER {
+            alloc_blob(BlobData::blob(Vec::new(), String::new()));
+        }
+        perry_runtime::gc::testing::collect_rooted_only(1);
+        let owned = OWNED.with(|owned| owned.borrow().len());
+        assert_eq!(owned, 2 * MIN_TRIGGER - 1, "premise: all are young");
+        let trigger = EPOCH.with(|epoch| epoch.borrow().trigger_at);
+        assert_eq!(trigger, owned + MIN_TRIGGER);
+    })
+    .join()
+    .unwrap();
+}
+
 /// Every registry the collector locks, and the allocating calls that may run a
 /// collection. A guard on one of these tables held across one of those calls
 /// can self-deadlock (see the `lifecycle` module doc).

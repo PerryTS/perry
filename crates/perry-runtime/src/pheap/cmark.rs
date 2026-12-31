@@ -1402,8 +1402,8 @@ pub fn weak_holder_born(user: usize) {
 }
 /// R-PAIR: may the collection that is running give the marker the value of a weak
 /// pair with the live key `key`, the cell `header`? A value follows its key, and an old
-/// key, like a handle id, is only taken for live by a young collection. So a starting one gives the value of a key the
-/// marker has: one it was given, or one this collection reached and made old. The
+/// key, like a handle id, is only taken for live by a young collection. So a starting
+/// one gives the value of a key the marker has: one it was given, or made old. The
 /// table is a weak holder, and the end judges its other pairs. A pair given at every
 /// start would never die if its value names its key.
 pub fn pair_follows(key: u64, header: Option<*mut crate::gc::GcHeader>) -> bool {

@@ -269,7 +269,8 @@ fn finish_full_trace() {
     let kept = Cell::new(0);
     let dead = state::ids_where(|record| {
         let dead = record.is_dead(&epoch);
-        kept.set(kept.get() + usize::from(!dead));
+        // A record that is only young was not judged: it is no growth of what lives.
+        kept.set(kept.get() + usize::from(!dead && !record.is_root(&epoch)));
         dead
     });
     state::evict(&dead);
