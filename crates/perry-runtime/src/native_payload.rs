@@ -2023,6 +2023,21 @@ pub(crate) fn js_state_object(value: f64, create: bool) -> f64 {
     }
 }
 
+/// `state` becomes the JS state of `owner`, which must have none.
+pub(crate) fn born_js_state(owner: f64, state: f64) -> bool {
+    // SAFETY: a live object with a payload; its state slot is a data slot.
+    unsafe {
+        let Some(obj) = any_object(owner).filter(|obj| raw_js_state(*obj).is_none()) else {
+            return false;
+        };
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let obj = scope.root_raw_mut_ptr(obj);
+        let state = scope.root_nanbox_f64(state);
+        set_state_field(&scope, &obj, JS_STATE_KEY, state.get_nanbox_f64());
+    }
+    true
+}
+
 pub(crate) fn js_state_for_class(value: f64, class_id: u32, create: bool) -> f64 {
     let undefined = undefined();
     let Some(obj) = instance_of(value, class_id) else {

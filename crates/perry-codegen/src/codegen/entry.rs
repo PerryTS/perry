@@ -956,7 +956,13 @@ pub(super) fn compile_module_entry(
             // `collect_entry_env_literals`. The "NODE_ENV"/"production" string
             // handles are interned here and populated by the strings-init call
             // above (the entry body also references them, so they share slots).
-            for (name, value) in collect_entry_env_literals(hir) {
+            // Without a dependency only the entry could see it, too early.
+            let early = if non_entry_module_prefixes.is_empty() {
+                Vec::new()
+            } else {
+                collect_entry_env_literals(hir)
+            };
+            for (name, value) in early {
                 let name_idx = strings.intern(&name);
                 let value_idx = strings.intern(&value);
                 let name_global = format!("@{}", strings.entry(name_idx).handle_global);

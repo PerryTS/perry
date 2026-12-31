@@ -1,0 +1,1 @@
+`setTimeout` and `setInterval` handles have `_idleStart`, the millisecond of the event loop clock from which the delay counts; writing it moves the deadline. Next.js writes it to run the timers of one render without an immediate between them, and warned that Cache Components "cannot be guaranteed" when it was absent.

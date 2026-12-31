@@ -148,8 +148,3 @@ pub(super) fn dtf_icu_parts(
         ms,
     )
 }
-
-#[cfg(feature = "intl-full-data")]
-pub(super) fn join_parts(parts: Vec<(&'static str, String)>) -> String {
-    parts.into_iter().map(|(_, value)| value).collect()
-}

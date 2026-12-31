@@ -96,7 +96,7 @@ impl ShadowEntry {
 /// The offsets are published as [`SHADOW_STATE_PTR_OFFSET`],
 /// [`SHADOW_STATE_LEN_OFFSET`] and [`SHADOW_STATE_FRAME_TOP_OFFSET`], asserted
 /// against `offset_of!` below, and asserted equal to codegen's copy by
-/// `perry`'s `shadow_layout_contract` test.
+/// `perry-runtime-contract-tests`' `shadow_layout_contract` test.
 #[repr(C)]
 pub struct ShadowStackState {
     /// Base of the entry buffer. Null until the first push grows it.

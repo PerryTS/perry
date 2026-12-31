@@ -498,6 +498,9 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     );
     // The store probe (`expr/put_value_store_ic.rs`): 1 when it stored.
     module.declare_function("perry_probe_set", I32, &[PTR, I64, I64, I64, DOUBLE]);
+    // A colour-slot store on a hole (`expr/layout_read.rs`): may the site
+    // fill it (object, record, slot)? A GC leaf.
+    module.declare_function("perry_hole_fill_admits", I32, &[I64, PTR, I32]);
     // The static-key store site (`expr/put_value_store_ic.rs`): the store
     // probe, else the complete `[[Set]]`; returns the assignment's value.
     module.declare_function(

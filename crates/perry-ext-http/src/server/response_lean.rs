@@ -21,6 +21,8 @@ unsafe extern "C" {
 }
 
 const MAX_FIELDS: usize = 32;
+/// The most headers `setHeader` keeps on a response without a native state.
+const MAX_HEADERS: u32 = 16;
 
 /// `js_node_http_response_head_fields`' words.
 #[repr(usize)]
@@ -116,6 +118,10 @@ pub(crate) fn write_head(handle: i64, status: f64, arg2: i64, arg3: i64) -> Opti
     let (fields, true) = fields(handle) else {
         return None;
     };
+    // The two sets of headers are merged by the general path.
+    if !state_slot(state, Key::HeaderNames).is_undefined() {
+        return None;
+    }
     let (headers, extra) = (
         JsValue::from_bits(arg2 as u64),
         JsValue::from_bits(arg3 as u64),
@@ -259,9 +265,174 @@ fn store_head(owner: &perry_ffi::TransientRootedAddr, code: u16, message: &str, 
     }
 }
 
-/// The head of `end(body)` without `writeHead`, on a response that has no
-/// header of its own (one would have given it the native state): the status,
-/// node's `Date`, `Connection` and `Keep-Alive`, and the length of the body.
+/// The array a state slot names, and its length.
+fn array(v: JsValue) -> Option<(*mut perry_ffi::ArrayHeader, u32)> {
+    let array = v
+        .is_pointer()
+        .then(|| v.as_pointer::<perry_ffi::ArrayHeader>())?;
+    Some((array, unsafe { perry_ffi::js_array_length(array) }))
+}
+
+fn state_array(state: f64) -> *mut perry_ffi::ArrayHeader {
+    (state.to_bits() & PTR_MASK) as *mut perry_ffi::ArrayHeader
+}
+
+/// The headers `setHeader` left on the object: the name as last written, and
+/// the value. The names are in [`Key::HeaderNames`], and the values where the
+/// general path keeps them too, behind the fixed slots.
+fn own_headers(state: f64) -> impl Iterator<Item = (JsValue, JsValue)> {
+    let (names, count) =
+        array(state_slot(state, Key::HeaderNames)).unwrap_or((std::ptr::null_mut(), 0));
+    (0..count).map(move |i| unsafe {
+        (
+            perry_ffi::js_array_get(names, i),
+            perry_ffi::js_array_get(state_array(state), heap::HEADER_VALUES_START + i),
+        )
+    })
+}
+
+/// The place of the header `name`, in any case, among the response's own.
+fn own_position(state: f64, name: &[u8]) -> Option<u32> {
+    let mut short = [0; perry_ffi::SHORT_STRING_MAX_LEN];
+    own_headers(state)
+        .position(|(own, _)| {
+            text(own, &mut short).is_some_and(|own| own.eq_ignore_ascii_case(name))
+        })
+        .map(|i| i as u32)
+}
+
+/// `setHeader(name, value)` with a number or a text of ASCII, before the
+/// head: kept on the object as they are. False, having changed nothing, for
+/// any other call, and for each that throws.
+pub(crate) fn set_header(handle: i64, name: JsValue, new: f64) -> bool {
+    let Some(state) = state(handle) else {
+        return false;
+    };
+    let (fields, true) = fields(handle) else {
+        return false;
+    };
+    let new = JsValue::from_bits(new.to_bits());
+    let mut short = [0; perry_ffi::SHORT_STRING_MAX_LEN];
+    if !fields[Field::Header as usize].is_null()
+        || !(new.is_number() || text(new, &mut short).is_some_and(is_plain))
+    {
+        return false;
+    }
+    let Some(name_text) = text(name, &mut short) else {
+        return false;
+    };
+    if name_text.is_empty() || !name_text.iter().all(|b| is_token(*b)) {
+        return false;
+    }
+    let names = array(state_slot(state, Key::HeaderNames));
+    if let Some(i) = own_position(state, name_text) {
+        // Node keeps the last spelling of the name, in the first one's place.
+        if let Some((names, _)) = names {
+            unsafe {
+                perry_ffi::js_array_set(names, i, name);
+                perry_ffi::js_array_set(state_array(state), heap::HEADER_VALUES_START + i, new);
+            }
+        }
+        return true;
+    }
+    if names.is_some_and(|(_, count)| count >= MAX_HEADERS) {
+        return false;
+    }
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_addr(handle);
+    let name = scope.root_nanbox(f64::from_bits(name.bits()));
+    let new = scope.root_nanbox(f64::from_bits(new.bits()));
+    let names = match names {
+        Some((names, _)) => names,
+        None => unsafe { perry_ffi::js_array_alloc(8) },
+    };
+    unsafe {
+        let names = perry_ffi::js_array_push(names, JsValue::from_bits(name.get().to_bits()));
+        let state = heap::existing_state(owner.get());
+        perry_ffi::js_array_set(
+            state_array(state),
+            Key::HeaderNames as u32,
+            JsValue::from_object_ptr(names),
+        );
+        let grown =
+            perry_ffi::js_array_push(state_array(state), JsValue::from_bits(new.get().to_bits()));
+        heap::store_state(
+            owner.get(),
+            f64::from_bits(JsValue::from_object_ptr(grown).bits()),
+        );
+    }
+    true
+}
+
+/// The value `setHeader` left for `name`, `undefined` for none; `None` when
+/// the response has a native state.
+pub(crate) fn header(handle: i64, name: &str) -> Option<JsValue> {
+    let state = state(handle)?;
+    Some(match own_position(state, name.as_bytes()) {
+        Some(i) => unsafe {
+            perry_ffi::js_array_get(state_array(state), heap::HEADER_VALUES_START + i)
+        },
+        None => JsValue::UNDEFINED,
+    })
+}
+
+/// Printable ASCII and tabs: the same bytes in every encoding of a head.
+fn is_plain(text: &[u8]) -> bool {
+    text.iter().all(|b| (b' '..0x7f).contains(b) || *b == b'\t')
+}
+
+/// The lines of the response's own headers behind `head`, for a body of `len`
+/// bytes: whether they have a date and the length. `None` for a header that
+/// has a say in the framing or the connection.
+fn push_own_headers(head: &mut Vec<u8>, state: f64, len: u64) -> Option<(bool, bool)> {
+    let (mut date, mut length) = (false, false);
+    for (name, value) in own_headers(state) {
+        let (mut k, mut v) = (
+            [0; perry_ffi::SHORT_STRING_MAX_LEN],
+            [0; perry_ffi::SHORT_STRING_MAX_LEN],
+        );
+        let name = text(name, &mut k)?;
+        head.extend_from_slice(name);
+        head.extend_from_slice(b": ");
+        let start = head.len();
+        if value.is_number() {
+            let n = value.to_number();
+            if !(0.0..=9_007_199_254_740_991.0).contains(&n) || n.fract() != 0.0 {
+                return None;
+            }
+            push_number(head, n as u64);
+        } else {
+            head.extend_from_slice(text(value, &mut v)?);
+        }
+        if name.eq_ignore_ascii_case(b"content-length") {
+            let mut same = Vec::with_capacity(20);
+            push_number(&mut same, len);
+            if head[start..] != same {
+                return None;
+            }
+            length = true;
+        } else if name.eq_ignore_ascii_case(b"date") {
+            date = true;
+        } else if [
+            &b"connection"[..],
+            b"keep-alive",
+            b"transfer-encoding",
+            b"trailer",
+            b"upgrade",
+        ]
+        .iter()
+        .any(|n| name.eq_ignore_ascii_case(n))
+        {
+            return None;
+        }
+        head.extend_from_slice(b"\r\n");
+    }
+    Some((date, length))
+}
+
+/// The head of `end(body)` without `writeHead`: the status, the headers of
+/// [`set_header`], node's `Date`, `Connection` and `Keep-Alive`, and the
+/// length of the body.
 /// Node calls `this.writeHead(this.statusCode)` here, so this is only for a
 /// response whose `writeHead` is the runtime's. `None`, having changed
 /// nothing, when the general path has to answer.
@@ -299,18 +470,24 @@ fn implicit_head(
     }
     let code = status as u16;
     let message = super::response::status_text(code);
-    let (socket, timeout) = turnloop_serve::commit_sized_head(socket, seq, len)?;
-    let mut head = Vec::with_capacity(192);
+    let mut head = Vec::with_capacity(320);
     head.extend_from_slice(b"HTTP/1.1 ");
     push_number(&mut head, u64::from(code));
     head.push(b' ');
     head.extend_from_slice(message.as_bytes());
     head.extend_from_slice(b"\r\n");
-    push_date(&mut head);
+    let (date, length) = push_own_headers(&mut head, state(owner.get())?, len)?;
+    let (socket, timeout) = turnloop_serve::commit_sized_head(socket, seq, len)?;
+    if !date {
+        push_date(&mut head);
+    }
     push_connection(&mut head, timeout);
-    head.extend_from_slice(b"Content-Length: ");
-    push_number(&mut head, len);
-    head.extend_from_slice(b"\r\n\r\n");
+    if !length {
+        head.extend_from_slice(b"Content-Length: ");
+        push_number(&mut head, len);
+        head.extend_from_slice(b"\r\n");
+    }
+    head.extend_from_slice(b"\r\n");
     store_head(owner, code, message, &head);
     unsafe { js_node_http_response_set_content_length(value(owner.get()), len as f64) };
     Some(socket)
@@ -342,8 +519,8 @@ enum Body {
 }
 
 /// `end(body, encoding, callback)` of a response whose head [`write_head`]
-/// committed and whose body has the declared length, or that has no head and
-/// no headers yet ([`implicit_head`]). False, having changed
+/// committed and whose body has the declared length, or that has no head yet
+/// ([`implicit_head`]). False, having changed
 /// nothing, otherwise. It comes before the general path's checks of the
 /// chunk, which work on the native state: it takes only what passes them.
 pub(crate) fn end(handle: i64, chunk: f64, encoding: f64, callback: i64) -> bool {
@@ -500,6 +677,20 @@ pub(crate) fn materialize(handle: i64) {
     native.headers_sent = ended;
     native.writable_ended = ended;
     native.writable_finished = ended;
+    if let Some((_, count @ 1..)) = array(state_slot(state, Key::HeaderNames)) {
+        let mut names = Vec::with_capacity(count as usize);
+        names
+            .extend(own_headers(state).map(|(name, _)| name.to_owned_string().unwrap_or_default()));
+        native.header_fields = Some(super::response::header_values::HeaderFields::of(names));
+        // The values stay where they are; the names have moved.
+        unsafe {
+            perry_ffi::js_array_set(
+                state_array(state),
+                Key::HeaderNames as u32,
+                JsValue::UNDEFINED,
+            );
+        }
+    }
     super::request_payload::holding_collection(|| {
         heap::attach_state(handle, native);
     });

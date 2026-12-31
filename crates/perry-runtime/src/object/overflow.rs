@@ -238,7 +238,7 @@ const SMALLEST_INDEX: u32 = 16;
 
 /// A key atom is canonicalized before entry lookup, including long keys.
 #[inline]
-unsafe fn key_hash(key: u64) -> u64 {
+pub(crate) unsafe fn key_hash(key: u64) -> u64 {
     if crate::symbol::js_is_symbol(f64::from_bits(key)) != 0 {
         return (*((key & crate::value::POINTER_MASK) as *const crate::symbol::SymbolHeader)).id;
     }
@@ -866,6 +866,23 @@ pub(crate) unsafe fn find_key(t: *const Table, key_bits: u64, bytes: &[u8]) -> O
 pub(crate) unsafe fn own_has_bytes(obj: *const ObjectHeader, name: &[u8]) -> Option<bool> {
     let t = table(obj);
     (!t.is_null()).then(|| find_bytes(t, name).is_some())
+}
+
+/// [`find_bytes`] for the string `value` of text `bytes`, which compares a few
+/// entries instead of asking for the atom.
+pub(crate) unsafe fn find_text(t: *const Table, value: u64, bytes: &[u8]) -> Option<u32> {
+    if (*t).length >= 8 {
+        return find_bytes(t, bytes);
+    }
+    (0..(*t).length).rev().find(|&i| {
+        let mut short = [0; crate::value::SHORT_STRING_MAX_LEN];
+        let key = *key_at(t, i);
+        (key == value
+            || key != TAG_HOLE
+                && crate::string::js_string_key_bytes(crate::JSValue::from_bits(key), &mut short)
+                    .is_some_and(|key| crate::string::key_bytes_equal(key, bytes)))
+            && !super::key_attrs::entry_is_private(*attrs_at(t, i) as u8)
+    })
 }
 
 pub(crate) unsafe fn find_bytes(t: *const Table, bytes: &[u8]) -> Option<u32> {

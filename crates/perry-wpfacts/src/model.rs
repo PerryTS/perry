@@ -1127,6 +1127,7 @@ mod cons;
 mod filed;
 mod id_set;
 mod labels;
+mod makes_text;
 mod node_constraints;
 mod node_vec;
 pub mod once;
@@ -1159,6 +1160,9 @@ pub type ChainCallKey = (
     bool,
     NodeId,
 );
+
+/// Key of [`Model::forin_copy_done`].
+pub type ForinCopyDone = (Tok, Tok, NodeId, SiteId, Option<NodeId>, Option<Atom>);
 
 #[derive(Default)]
 pub struct Model {
@@ -1840,6 +1844,11 @@ pub struct Model {
     /// of a String is any one-unit String, a `replace` is exact for one
     /// constant per operand only (rule R-STR-FINITE off).
     pub str_finite_sabotage: bool,
+    /// Negative controls (`PERRY_FACTS_SABOTAGE`): `replrecv` reads the
+    /// `this` node of a converted receiver in `replace` (REPLACE-RECV),
+    /// `replentry` overlooks a match that touches the unknown text of an
+    /// entry (REPLACE-ENTRY).
+    pub(crate) replace_sabotage: Option<&'static str>,
     /// Negative control (`PERRY_FACTS_SABOTAGE=splitconst`): rule
     /// R-SPLIT-CONST leaves out the last piece.
     pub(crate) split_const_sabotage: bool,
@@ -1852,6 +1861,8 @@ pub struct Model {
     /// `htmltag` gives `sub` the tag of `sup`, `htmlrun` wraps constants the
     /// solver made too, `textthis` reads the `this` node of a converted
     /// receiver, `normkeep` keeps the whole known prefix in `normalize`.
+    /// Of rule R-KEY-PROGTEXT: `keyprogtext` opens a run for a made text
+    /// too, `keyprogleaf` also for a body that makes a text but holds no call.
     pub(crate) text_sabotage: Option<&'static str>,
     /// Negative control (`PERRY_FACTS_SABOTAGE=borniter`): an iterator a
     /// realm declaration makes is an opaque object of its prototype (rule
@@ -2247,6 +2258,13 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=forinownget`): the copy of a
     /// subject's own for-in key reads through the whole chain again.
     pub forin_own_get_sabotage: bool,
+    /// Rule R-FORIN-SELF: the whole results of the calls whose own `ret`
+    /// lacks what the callee hands back (`gen/forin_self.rs`).
+    pub forin_self_full: crate::pts::FxHashSet<NodeId>,
+    /// Negative controls of rule R-FORIN-SELF (`PERRY_FACTS_SABOTAGE`):
+    /// 1 `forinself` (the copy reads the subject's next key), 2
+    /// `forinself-drop` (no copy store: a wrong fact).
+    pub forin_self_sabotage: u8,
     /// Negative control (`PERRY_FACTS_SABOTAGE=assignindex`): a copy stores
     /// the elements of an Array source under any key of the target.
     pub assign_index_sabotage: bool,
@@ -2549,6 +2567,12 @@ pub struct Model {
     /// The negative control `absentkey`: a key only stores after birth add
     /// is claimed absent (`FieldFacts::absent`).
     pub absent_key_sabotage: bool,
+    /// Negative control (`escrows`): an escaped layout lists every key that
+    /// has a field, one only a read made included.
+    pub escrows_sabotage: bool,
+    /// Negative control (`escrowtop`): it lists a key stored through a set
+    /// that holds ⊤ when the store met the object itself.
+    pub escrow_top_sabotage: bool,
     /// Negative control (`FactsConfig::sabotage` = `typeofstr`): rule
     /// R-TYPEOF-STR never gives "function" (`typeof_value`).
     pub typeof_str_sabotage: bool,
@@ -2804,7 +2828,13 @@ pub struct Model {
     /// FORIN-SAMEKEY: (origin, link, `o`, site) done; (subject, key) ->
     /// its [[Get]] node; (subject, link, key node) -> the read `S[k]` of
     /// that link alone.
-    pub forin_copy_done: crate::pts::FxHashSet<(Tok, Tok, NodeId, SiteId)>,
+    pub forin_copy_done: crate::pts::FxHashSet<ForinCopyDone>,
+    /// R-FORIN-SELF: the values of the first node that are in the second,
+    /// the narrowed values a callee hands back.
+    pub forin_self_met: crate::pts::FxHashMap<(NodeId, NodeId), NodeId>,
+    /// R-FORIN-SELF: key -> the key node that holds it alone, for the runs
+    /// over a list of keys.
+    pub forin_self_keys: crate::pts::FxHashMap<Atom, NodeId>,
     pub forin_copy_get: FxHashMap<(Tok, Atom), NodeId>,
     /// R-FORIN-OWN-GET: (subject, own enumerable key) -> the enumerable
     /// read of that key on the subject (`Model::forin_copy_named`).
@@ -2842,7 +2872,7 @@ pub struct Model {
     /// ENUM2: a chain link token -> what it holds under its enumerable
     /// String keys (`Model::enum_key_fields`), for an enumerable-key read.
     pub enum_key_fields: FxHashMap<Tok, NodeId>,
-    pub spread_done: crate::pts::ProbeSet<(Tok, Tok)>,
+    pub spread_done: crate::pts::ProbeSet<(Tok, Tok, SiteId)>,
     /// Object literals with spreads (`{ a, ...s }`): which keys they surely
     /// hold (`LitSpread`), by template, and their spread sites.
     pub lit_spread: FxHashMap<TmplId, LitSpread>,
@@ -4225,6 +4255,8 @@ pub struct Model {
     /// The keys stored into ⊤ (this unit's stores and the replayed ones);
     /// `None`: under a computed key.
     pub top_stored: crate::pts::FxHashSet<Option<Atom>>,
+    /// The store sites with ⊤ among their receivers.
+    pub top_sites: crate::pts::FxHashSet<SiteId>,
     /// `PERRY_WPF_FILTER_CHECK=1` (diagnostic only, off by default): per
     /// output of a `Cons::FieldTruthy`, its hosts; a token reaching the
     /// output that no host holds at that moment is printed

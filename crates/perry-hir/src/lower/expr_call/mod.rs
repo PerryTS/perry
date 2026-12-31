@@ -76,6 +76,8 @@ mod imported_array_methods;
 mod inline_array_methods;
 pub(crate) mod intrinsics;
 mod local_array_methods;
+#[cfg(test)]
+mod missing_argument_tests;
 mod module_class_static;
 #[cfg(test)]
 mod module_class_static_tests;

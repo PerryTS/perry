@@ -91,7 +91,8 @@ class Discovery(unittest.TestCase):
     """Case ids are snapshot keys: they stay the ids the replaced shell runner reported."""
 
     def legacy_ids(self, suite):
-        # The replaced runner's discovery and id derivation, verbatim.
+        # The replaced runner's discovery and id derivation, without the cache
+        # files that a run generates under node_modules/.cache.
         script = r'''
         cd "$1"
         if [ "$2" = all ]; then

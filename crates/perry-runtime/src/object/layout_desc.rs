@@ -2396,6 +2396,7 @@ pub(crate) use store::family_store_chain_clear;
 pub(crate) use store::family_store_str;
 pub(crate) use store::family_store_value;
 pub(crate) use store::fill_out_of_order;
+pub(crate) use store::slot_fill_out_of_order;
 
 /// `[[DefineOwnProperty]]` of `key` (a property key) on `receiver`, before the
 /// definition runs: when the key is a layout's optional key whose slot holds

@@ -1930,7 +1930,7 @@
   {
    "file": "crates/perry-runtime/src/bun_ffi/callback.rs",
    "names": [
-    "CALLBACKS"
+    "CALLBACK_RECORDS"
    ],
    "verdict": "per_thread",
    "why": "Fixed pool of bun:ffi JSCallback records with callback_bits (JS closure) tagged by owner std::thread::ThreadId; only the owner thread scans (callback.rs:692-698) or invokes it (:602, drain :646-656); ThreadIds are never reused, so an exited owner's record is never dereferenced."
@@ -4054,9 +4054,9 @@
   {
    "file": "crates/perry-runtime/src/builtin_write_guard.rs",
    "names": [
-    "MEMBERS",
+    "PROGRAM_MEMBERS",
     "MEMBERS_LEN",
-    "NAMES",
+    "MEMBER_NAMES",
     "SHORT_NAMES"
    ],
    "verdict": "no_heap_address",

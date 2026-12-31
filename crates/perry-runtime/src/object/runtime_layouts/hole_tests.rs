@@ -195,6 +195,19 @@ pub(crate) unsafe fn class_family_object() -> (*mut ObjectHeader, [*const crate:
     (object, [H_A.string, H_B.string])
 }
 
+/// Three layouts of the keys a, b, c, d: optional and required keys in
+/// position order, the same with permuted slots, and optional keys alone.
+pub(crate) fn hole_layouts() -> ([*const PerryLayoutDesc; 3], [*const crate::StringHeader; 4]) {
+    (
+        [
+            HOLEY::desc(),
+            HOLEY_PERMUTED::desc(),
+            LITERAL_OPTIONAL::desc(),
+        ],
+        [H_A.string, H_B.string, H_C.string, H_D.string],
+    )
+}
+
 /// An object whose keys a, b, c, d live in slots 3, 2, 0, 1, holding the
 /// positions set in `present`.
 pub(crate) unsafe fn permuted_object(present: u32) -> *mut ObjectHeader {
@@ -924,7 +937,7 @@ mod first_birth {
         not(any(target_vendor = "apple", target_os = "windows")),
         unsafe(link_section = "perry_literal_layouts")
     )]
-    static mut LITERAL: PerryLayoutDesc = PerryLayoutDesc {
+    static mut UNUSED_LITERAL: PerryLayoutDesc = PerryLayoutDesc {
         image_keys: std::ptr::null_mut(),
         shape_id: std::sync::atomic::AtomicU32::new(0),
         gc_plan: 0,
@@ -951,7 +964,7 @@ mod first_birth {
     #[test]
     fn unused_literal_stays_static_and_first_birth_installs_each_agents_record() {
         crate::gc::initialize_runtime_fixture();
-        let desc = std::ptr::addr_of!(LITERAL);
+        let desc = std::ptr::addr_of!(UNUSED_LITERAL);
         unsafe {
             assert_eq!(
                 (*desc).shape_id.load(std::sync::atomic::Ordering::Acquire),
@@ -982,7 +995,7 @@ mod first_birth {
             });
             std::thread::spawn(move || {
                 crate::gc::initialize_runtime_fixture();
-                let desc = std::ptr::addr_of!(LITERAL);
+                let desc = std::ptr::addr_of!(UNUSED_LITERAL);
                 assert_eq!(crate::object::layout_desc::load_layout_id(desc), id);
                 assert!(
                     crate::object::shapes::shape_descriptor_for_word(perry_abi::LayoutWord(id))

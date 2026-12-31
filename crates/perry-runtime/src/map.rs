@@ -80,8 +80,10 @@ pub(crate) fn map_foreach_depth() -> usize {
 /// which raw indices below the cursor disappeared, so it can move down by
 /// exactly that many.
 enum RemovedSlots {
-    /// `clear()` discarded the whole extent `0..n`.
-    Prefix(u32),
+    /// `clear()` discarded the whole extent. It carries no length: the log
+    /// drops every earlier record, so a cursor can come from a longer extent
+    /// than the one this `clear()` found.
+    All,
     /// Compaction squeezed out these tombstoned raw indices (ascending).
     Indices(Vec<u32>),
 }
@@ -89,7 +91,7 @@ enum RemovedSlots {
 impl RemovedSlots {
     fn count_below(&self, cursor: u32) -> u32 {
         match self {
-            RemovedSlots::Prefix(n) => cursor.min(*n),
+            RemovedSlots::All => cursor,
             RemovedSlots::Indices(v) => v.partition_point(|&i| i < cursor) as u32,
         }
     }
@@ -126,7 +128,7 @@ impl RemovedSlots {
     /// Budget cost of this record.
     fn retained_len(&self) -> usize {
         match self {
-            RemovedSlots::Prefix(_) => 1,
+            RemovedSlots::All => 1,
             RemovedSlots::Indices(v) => v.len(),
         }
     }
@@ -146,7 +148,7 @@ unsafe fn note_map_compaction(map: *mut MapHeader, removed: RemovedSlots) {
                 retained: 0,
             })
         });
-        if matches!(removed, RemovedSlots::Prefix(_)) {
+        if matches!(removed, RemovedSlots::All) {
             // The extent was discarded: every cursor rebases to 0 through
             // this record whatever came before, so older history is dead.
             entry.records.clear();
@@ -2606,7 +2608,7 @@ pub extern "C" fn js_map_clear(map: *mut MapHeader) {
                 (*map).used = 0;
                 (*map).first_live = 0;
                 (*(*map).store).used = (*map).used as usize;
-                note_map_compaction(map, RemovedSlots::Prefix(used));
+                note_map_compaction(map, RemovedSlots::All);
             }
         }
         return;
@@ -2643,7 +2645,7 @@ pub extern "C" fn js_map_clear(map: *mut MapHeader) {
             (*map).used = 0;
             (*map).first_live = 0;
             (*(*map).store).used = (*map).used as usize;
-            note_map_compaction(map, RemovedSlots::Prefix(used));
+            note_map_compaction(map, RemovedSlots::All);
         }
     }
     unsafe {

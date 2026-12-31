@@ -72,7 +72,8 @@ pub enum FamilyKey {
     /// ([`FamilyKey::plain`]).
     Defined(String, u8),
     /// A field keyed by a symbol every module names the same way, by the
-    /// spelling of its atom ([`symbol_atom_spelling`]). No property name
+    /// spelling of its atom ([`symbol_atom_spelling`], or `@@rt:<number>` for
+    /// a symbol of node's library the runtime owns). No property name
     /// equals it, and only its definition fills its hole
     /// (`js_class_field_add`).
     Symbol(String),
@@ -1644,12 +1645,9 @@ fn families_of_program(
         // the constructor bodies from the root. The initialization is open
         // while nothing that may run code has been evaluated since the birth.
         let mut owns = Vec::with_capacity(chain.len() + 1);
-        if let Some((_, native_keys)) = native {
+        if let Some((_, native_keys)) = &native {
             owns.push(OwnKeys {
-                keys: native_keys
-                    .iter()
-                    .map(|k| (FamilyKey::Name(k.to_string()), false))
-                    .collect(),
+                keys: native_keys.iter().map(|k| (k.clone(), false)).collect(),
                 super_inert: false,
                 leaks: false,
             });

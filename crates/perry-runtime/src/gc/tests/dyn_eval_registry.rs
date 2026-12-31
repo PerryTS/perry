@@ -13,6 +13,7 @@ fn function_owner(old: bool) -> (usize, f64) {
         hoisted_vars: Vec::new(),
         strict: false,
         node_functions: Default::default(),
+        prologue: Default::default(),
     });
     let size = std::mem::size_of::<crate::closure::ClosureHeader>() + 8;
     let owner = if old {

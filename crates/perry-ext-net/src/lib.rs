@@ -44,6 +44,7 @@ mod payload_regression_tests;
 mod payload_reset;
 mod payload_server;
 mod payload_socket;
+mod payload_socket_state;
 #[cfg(test)]
 mod payload_tests;
 mod payload_timeout;

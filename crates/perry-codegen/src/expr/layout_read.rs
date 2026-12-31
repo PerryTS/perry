@@ -1075,9 +1075,10 @@ pub(crate) struct LayoutStore {
 /// holds `property` at its colour slot as a plain writable `Any`-lane data
 /// property of a store-admitted layout (the record's store mask), the object
 /// carries no metadata record (no prototype role, no exotic receiver) or one
-/// that only holds an overflow table of plain writable data entries, and
-/// the slot is present; then the assignment is one store plus the write
-/// barrier's bookkeeping. On `Some`, the caller lowers its ordinary store
+/// that only holds an overflow table of plain writable data entries; then the
+/// assignment is one store plus the write barrier's bookkeeping. A slot that
+/// holds the hole is an absent key: the store adds it at the site when
+/// `perry_hole_fill_admits` answers yes, else it takes the miss path. On `Some`, the caller lowers its ordinary store
 /// site in the current block (the miss path) and passes its value to
 /// [`finish_store`]. A store of `receiver`'s run in flight ([`RecvRun`]) is
 /// the run's follower: its bit (and lane), the metadata word once per run,
@@ -1298,7 +1299,27 @@ pub(crate) fn begin_store(
     );
     let current = blk.load(I64, &slot_ptr);
     let hole = blk.icmp_eq(I64, &current, TAG_HOLE_I64);
-    blk.cond_br(&hole, &miss_label, &hit_label);
+    // The hole is an absent key: the store adds it. In a run of adds
+    // (`o.a = 1; o.b = 2`) every store does, so the arm asks the leaf and
+    // stores here; the leaf reads only, so the run's record stays proved.
+    // It answers for every key but `__proto__`.
+    if property == "__proto__" {
+        blk.cond_br(&hole, &miss_label, &hit_label);
+    } else {
+        let fill_idx = ctx.new_block("l2s.fill");
+        let fill_label = ctx.block_label(fill_idx);
+        ctx.block().cond_br(&hole, &fill_label, &hit_label);
+        ctx.current_block = fill_idx;
+        let handle = crate::expr::receiver_range::emit_handle(ctx.block(), &biased);
+        let blk = ctx.block();
+        let admits = blk.call(
+            I32,
+            "perry_hole_fill_admits",
+            &[(I64, &handle), (PTR, &rec), (I32, &slot.to_string())],
+        );
+        let admitted = blk.icmp_ne(I32, &admits, "0");
+        blk.cond_br(&admitted, &hit_label, &miss_label);
+    }
 
     ctx.current_block = hit_idx;
     let handle = crate::expr::receiver_range::emit_handle(ctx.block(), &biased);

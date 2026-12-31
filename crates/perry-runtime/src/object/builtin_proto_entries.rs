@@ -29,6 +29,7 @@
 
 use super::builtin_proto::{BuiltinProto, pristine, redirect_or_refresh};
 use crate::object_value_doors::object_door;
+use crate::string::growing::read as growing;
 use crate::string::{STRING_FLAG_WTF8_VALIDATED, StringHeader};
 use crate::value::{JSValue, POINTER_MASK, POINTER_TAG, SHORT_STRING_MAX_LEN, TAG_UNDEFINED};
 use std::mem::MaybeUninit;
@@ -99,16 +100,27 @@ unsafe fn fast_recv(recv: f64) -> Option<*const StringHeader> {
     None
 }
 
-/// [`fast_recv`] for a body that only reads the receiver: a growing string
-/// lends its header and keeps growing (`string::growing::lend`).
+/// The receiver of a body that only reads it.
+enum Read {
+    Flat(*const StringHeader),
+    /// Read where it is (`string::growing::read`), and it keeps growing.
+    Growing,
+}
+
+/// [`fast_recv`] for a body that only reads the receiver.
 #[inline(always)]
-unsafe fn read_recv(recv: f64) -> Option<*const StringHeader> {
+unsafe fn read_recv(recv: f64) -> Option<Read> {
     let bits = recv.to_bits();
     if crate::value::is_heap_string_bits(bits) {
-        return Some((bits & POINTER_MASK) as *const StringHeader);
+        return Some(Read::Flat((bits & POINTER_MASK) as *const StringHeader));
+    }
+    if crate::value::is_growing_string_bits(bits) {
+        return Some(Read::Growing);
     }
     if crate::value::is_string_bits(bits) {
-        return Some(crate::string::growing::js_string_lend_pointer(recv) as *const StringHeader);
+        return Some(Read::Flat(
+            js_get_string_pointer_unified(recv) as *const StringHeader
+        ));
     }
     None
 }
@@ -159,7 +171,7 @@ unsafe fn read_pair(
     recv: f64,
     other: f64,
     room: &mut MaybeUninit<ShortOperand>,
-) -> Option<(*const StringHeader, *const StringHeader)> {
+) -> Option<(Read, *const StringHeader)> {
     if let Some(other) = heap_string(other).or_else(|| ShortOperand::fill(room, other)) {
         return Some((read_recv(recv)?, other));
     }
@@ -456,13 +468,16 @@ unsafe fn slice_fast(
     end: Option<f64>,
     substring: bool,
 ) -> Option<f64> {
-    let h = read_recv(recv)?;
-    let len = *(h as *const i32);
+    let recv_form = read_recv(recv)?;
+    // Every end past the last unit is the end of the string.
     let end_index = match end {
-        Some(e) if e.to_bits() == TAG_UNDEFINED => Some(len),
-        other => opt_index(other, len),
+        Some(e) if e.to_bits() == TAG_UNDEFINED => Some(i32::MAX),
+        other => opt_index(other, i32::MAX),
     }?;
     let start_index = opt_index(start, 0)?;
+    let Read::Flat(h) = recv_form else {
+        return Some(growing::slice(recv, start_index, end_index, substring));
+    };
     Some(if substring {
         js_string_substring_value(h, start_index, end_index)
     } else {
@@ -474,9 +489,10 @@ unsafe fn slice_fast(
 unsafe fn index_of_fast(recv: f64, needle: f64, from: Option<f64>) -> Option<f64> {
     let mut room = ShortOperand::room();
     let (h, n) = read_pair(recv, needle, &mut room)?;
-    Some(f64::from(match from {
-        None => js_string_index_of(h, n),
-        Some(f) => js_string_index_of_from(h, n, number_index(f)?),
+    Some(f64::from(match (h, from) {
+        (Read::Flat(h), None) => js_string_index_of(h, n),
+        (Read::Flat(h), Some(f)) => js_string_index_of_from(h, n, number_index(f)?),
+        (Read::Growing, from) => growing::index_of(recv, n, opt_index(from, 0)?),
     }))
 }
 
@@ -484,9 +500,11 @@ unsafe fn index_of_fast(recv: f64, needle: f64, from: Option<f64>) -> Option<f64
 unsafe fn last_index_of_fast(recv: f64, needle: f64, pos: Option<f64>) -> Option<f64> {
     let mut room = ShortOperand::room();
     let (h, n) = read_pair(recv, needle, &mut room)?;
-    Some(f64::from(match pos {
-        None => js_string_last_index_of(h, n),
-        Some(p) => js_string_last_index_of_from(h, n, number_value(p)?, 1),
+    Some(f64::from(match (h, pos) {
+        (Read::Flat(h), None) => js_string_last_index_of(h, n),
+        (Read::Flat(h), Some(p)) => js_string_last_index_of_from(h, n, number_value(p)?, 1),
+        (Read::Growing, None) => growing::last_index_of(recv, n, f64::NAN),
+        (Read::Growing, Some(p)) => growing::last_index_of(recv, n, number_value(p)?),
     }))
 }
 
@@ -501,7 +519,12 @@ unsafe fn includes_fast(recv: f64, needle: f64, pos: Option<f64>) -> Option<f64>
             js_string_position_to_index(p)
         }
     };
-    Some(boolean(js_string_index_of_from(h, n, from) != -1))
+    Some(boolean(
+        match h {
+            Read::Flat(h) => js_string_index_of_from(h, n, from),
+            Read::Growing => growing::index_of(recv, n, from),
+        } != -1,
+    ))
 }
 
 #[inline(always)]
@@ -510,6 +533,14 @@ unsafe fn starts_ends_fast(recv: f64, other: f64, pos: Option<f64>, ends: bool) 
     let (h, o) = read_pair(recv, other, &mut room)?;
     // An undefined end position is the end of the string.
     let pos = pos.filter(|p| !(ends && p.to_bits() == TAG_UNDEFINED));
+    let Read::Flat(h) = h else {
+        let r = if ends {
+            growing::ends_with(recv, o, opt_index(pos, i32::MAX)?)
+        } else {
+            growing::starts_with(recv, o, opt_index(pos, 0)?)
+        };
+        return Some(boolean(r != 0));
+    };
     let r = match (pos, ends) {
         (Some(p), false) => js_string_starts_with_at(h, o, number_index(p)?),
         (Some(p), true) => js_string_ends_with_at(h, o, number_index(p)?),
@@ -532,6 +563,20 @@ enum CharOp {
 unsafe fn char_fast(recv: f64, idx: Option<f64>, op: CharOp) -> Option<f64> {
     let h = read_recv(recv)?;
     let i = opt_index(idx, 0)?;
+    let Read::Flat(h) = h else {
+        if let Some(byte) = growing::ascii_unit(recv, i as u32) {
+            return Some(match op {
+                CharOp::CharAt | CharOp::At => growing::ascii_char(byte),
+                CharOp::CharCodeAt | CharOp::CodePointAt => f64::from(byte),
+            });
+        }
+        return Some(match op {
+            CharOp::CharAt => growing::read_unit(recv, i, |h, i| boxed(js_string_char_at(h, i))),
+            CharOp::CharCodeAt => growing::read_unit(recv, i, js_string_char_code_at),
+            CharOp::CodePointAt => growing::read_unit(recv, i, js_string_code_point_at),
+            CharOp::At => growing::at(recv, i),
+        });
+    };
     Some(match op {
         CharOp::CharAt => boxed(js_string_char_at(h, i)),
         CharOp::CharCodeAt => js_string_char_code_at(h, i),
@@ -555,6 +600,28 @@ unsafe fn pad_fast(recv: f64, len: f64, fill: Option<f64>, end: bool) -> Option<
     } else {
         js_string_pad_start(h, len, fill)
     }))
+}
+
+#[inline(always)]
+unsafe fn substr_fast(recv: f64, start: f64, length: f64) -> Option<f64> {
+    numbers_or_undefined(&[start, length])?;
+    Some(match read_recv(recv)? {
+        Read::Flat(h) => js_string_substr_value(h, start, length),
+        Read::Growing => growing::substr(recv, start, length),
+    })
+}
+
+#[inline(always)]
+unsafe fn trim_fast(
+    recv: f64,
+    op: unsafe extern "C" fn(*const StringHeader) -> *mut StringHeader,
+    start: bool,
+    end: bool,
+) -> Option<f64> {
+    Some(match read_recv(recv)? {
+        Read::Flat(h) => boxed(op(h)),
+        Read::Growing => growing::trim(recv, start, end),
+    })
 }
 
 /// `substr` and `repeat` coerce their number operands themselves.
@@ -584,12 +651,8 @@ string_entries! {
     js_string_m_substring0 / js_string_b_substring0 = b"substring", own, recv() => slice_fast(recv, None, None, true);
     js_string_m_substring1 / js_string_b_substring1 = b"substring", own, recv(a) => slice_fast(recv, Some(a), None, true);
     js_string_m_substring2 / js_string_b_substring2 = b"substring", own, recv(a, b) => slice_fast(recv, Some(a), Some(b), true);
-    js_string_m_substr1 / js_string_b_substr1 = b"substr", own, recv(a) => {
-        numbers_or_undefined(&[a]).and_then(|()| Some(js_string_substr_value(read_recv(recv)?, a, UNDEFINED)))
-    };
-    js_string_m_substr2 / js_string_b_substr2 = b"substr", own, recv(a, b) => {
-        numbers_or_undefined(&[a, b]).and_then(|()| Some(js_string_substr_value(read_recv(recv)?, a, b)))
-    };
+    js_string_m_substr1 / js_string_b_substr1 = b"substr", own, recv(a) => substr_fast(recv, a, UNDEFINED);
+    js_string_m_substr2 / js_string_b_substr2 = b"substr", own, recv(a, b) => substr_fast(recv, a, b);
     js_string_m_indexOf0 / js_string_b_indexOf0 = b"indexOf", own, recv() => None;
     js_string_m_indexOf1 / js_string_b_indexOf1 = b"indexOf", own, recv(a) => index_of_fast(recv, a, None);
     js_string_m_indexOf2 / js_string_b_indexOf2 = b"indexOf", own, recv(a, b) => index_of_fast(recv, a, Some(b));
@@ -630,9 +693,9 @@ string_entries! {
     js_string_m_search1 / js_string_b_search1 = b"search", any, recv(a) => js_string_search_js(recv, a);
     js_string_m_toLowerCase0 / js_string_b_toLowerCase0 = b"toLowerCase", own, recv() => unary_fast(recv, js_string_to_lower_case);
     js_string_m_toUpperCase0 / js_string_b_toUpperCase0 = b"toUpperCase", own, recv() => unary_fast(recv, js_string_to_upper_case);
-    js_string_m_trim0 / js_string_b_trim0 = b"trim", own, recv() => unary_fast(recv, js_string_trim);
-    js_string_m_trimStart0 / js_string_b_trimStart0 = b"trimStart", own, recv() => unary_fast(recv, js_string_trim_start);
-    js_string_m_trimEnd0 / js_string_b_trimEnd0 = b"trimEnd", own, recv() => unary_fast(recv, js_string_trim_end);
+    js_string_m_trim0 / js_string_b_trim0 = b"trim", own, recv() => trim_fast(recv, js_string_trim, true, true);
+    js_string_m_trimStart0 / js_string_b_trimStart0 = b"trimStart", own, recv() => trim_fast(recv, js_string_trim_start, true, false);
+    js_string_m_trimEnd0 / js_string_b_trimEnd0 = b"trimEnd", own, recv() => trim_fast(recv, js_string_trim_end, false, true);
     js_string_m_padStart1 / js_string_b_padStart1 = b"padStart", own, recv(a) => pad_fast(recv, a, None, false);
     js_string_m_padStart2 / js_string_b_padStart2 = b"padStart", own, recv(a, b) => pad_fast(recv, a, Some(b), false);
     js_string_m_padEnd1 / js_string_b_padEnd1 = b"padEnd", own, recv(a) => pad_fast(recv, a, None, true);
@@ -642,7 +705,10 @@ string_entries! {
     };
     js_string_m_localeCompare0 / js_string_b_localeCompare0 = b"localeCompare", own, recv() => None;
     js_string_m_localeCompare1 / js_string_b_localeCompare1 = b"localeCompare", own, recv(a) => {
-        read_pair(recv, a, &mut ShortOperand::room()).map(|(h, a)| js_string_locale_compare(h, a))
+        read_pair(recv, a, &mut ShortOperand::room()).map(|(h, a)| match h {
+            Read::Flat(h) => js_string_locale_compare(h, a),
+            Read::Growing => js_string_locale_compare(crate::string::growing::lend(recv.to_bits()), a),
+        })
     };
     js_string_m_normalize0 / js_string_b_normalize0 = b"normalize", own, recv() => {
         Some(boxed(js_string_normalize(fast_recv(recv)?, UNDEFINED)))

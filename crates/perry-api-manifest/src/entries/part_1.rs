@@ -710,7 +710,12 @@ pub(crate) const API_MANIFEST_PART_1: &[ApiEntry] = &[
         "SecureContext",
         false,
         None,
-        &[p_any("options")],
+        &[
+            p_any("secureProtocol"),
+            p_any("secureOptions"),
+            p_any("minVersion"),
+            p_any("maxVersion"),
+        ],
         TypeSpec::Any,
     ),
     property("tls", "DEFAULT_ECDH_CURVE"),

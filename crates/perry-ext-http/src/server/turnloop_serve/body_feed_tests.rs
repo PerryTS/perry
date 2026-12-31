@@ -365,3 +365,23 @@ fn small_pipelined_requests_are_decoded_in_order_from_a_full_input() {
     }
     assert!(matches!(step, Step::Idle) && c.input.is_empty() && !c.input_full());
 }
+
+/// The peer gets the end of a body with its last chunk, in one write.
+#[test]
+fn the_last_chunk_and_the_end_marker_are_one_buffer() {
+    let mut c = conn();
+    dispatched(receive(&mut c, b"GET / HTTP/1.1\r\nHost: x\r\n\r\n"));
+    let mut end = |framing, last: &[u8], trailers: &[(String, String)]| {
+        let active = c.active.as_mut().unwrap();
+        active.encoder = wire::encode_head(200, None, &[], framing).unwrap().encoder;
+        active.pending_head = b"HEAD".to_vec();
+        end_of_body(active, last, trailers)
+    };
+    let trailer = [("X-T".to_string(), "1".to_string())];
+    assert_eq!(
+        end(Framing::Chunked, b"last", &trailer),
+        b"HEAD4\r\nlast\r\n0\r\nX-T: 1\r\n\r\n"
+    );
+    assert_eq!(end(Framing::Chunked, b"", &[]), b"HEAD0\r\n\r\n");
+    assert_eq!(end(Framing::NoBody, b"", &[]), b"HEAD");
+}

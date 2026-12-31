@@ -1,0 +1,1 @@
+`replace` keeps the known start and end of a partly known string when no match can touch the unknown text between them (`n + "mat4"` with `"mat"` replaced ends in `"vec4"`); before, the result was any string.

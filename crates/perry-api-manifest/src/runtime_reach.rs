@@ -208,6 +208,7 @@ pub const RUNTIME_ENTRIES: &[(&str, RuntimeReach)] = &[
     ("js_perry_payload_has_attached", Program),
     ("js_perry_payload_js_state", Program),
     ("js_perry_payload_lifecycle", Program),
+    ("js_perry_payload_link_born_state", Program),
     ("js_perry_payload_link_close", Program),
     ("js_perry_payload_link_event_owner", Program),
     ("js_perry_payload_link_external_bytes", Program),

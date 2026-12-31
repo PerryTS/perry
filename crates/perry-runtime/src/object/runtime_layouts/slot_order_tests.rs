@@ -354,7 +354,7 @@ fn static_layout_slot_order_rejects_slots_that_are_not_a_permutation() {
     use crate::object::layout_desc::{PerryLayoutDesc, PerryLayoutKey};
     crate::gc::initialize_runtime_fixture();
     // A hole at slot 1 would leave the next position's slot taken.
-    static mut KEYS: [PerryLayoutKey; 3] = [
+    static mut HOLED_KEYS: [PerryLayoutKey; 3] = [
         PerryLayoutKey {
             atom: std::ptr::addr_of!(FIRST_KEY),
             slot: 2,
@@ -401,7 +401,7 @@ fn static_layout_slot_order_rejects_slots_that_are_not_a_permutation() {
         _tail_pad: [0; crate::object::layout_desc::LAYOUT_DESC_TAIL_PAD],
     };
     unsafe {
-        desc.keys = std::ptr::addr_of!(KEYS).cast();
+        desc.keys = std::ptr::addr_of!(HOLED_KEYS).cast();
         assert_eq!(
             crate::object::layout_desc::register_one(std::ptr::addr_of!(desc), 1),
             0

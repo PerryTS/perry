@@ -65,6 +65,7 @@ pub(super) fn try_global_builtins(
             | "isNaN" | "isFinite" | "atob" | "btoa" | "encodeURI" | "decodeURI"
             | "encodeURIComponent" | "decodeURIComponent" | "structuredClone"
                 if has_spread => {}
+            "atob" | "btoa" | "structuredClone" if args.is_empty() => {}
             // A program that may rebind one of these calls the binding
             // (`globalThis.btoa = f`; see `patched_builtins::GLOBAL_FUNCTIONS`).
             "atob" | "btoa" | "structuredClone"
@@ -196,11 +197,9 @@ pub(super) fn try_global_builtins(
             // perry refuse to compile legal JS. Lower the omitted argument to
             // `Expr::Undefined` and let the existing intrinsic produce Node's answer.
             //
-            // NOT extended to `atob`/`btoa`/`structuredClone`: those are WebIDL
-            // required-argument throws where `f()` and `f(undefined)` genuinely
-            // DIFFER (`atob()` → TypeError but `atob(undefined)` → InvalidCharacterError;
-            // `btoa()` → TypeError but `btoa(undefined)` → "dW5kZWZpbmVk"), so they
-            // cannot be modelled by padding and need real arity plumbing. See #6366.
+            // NOT extended to `atob`/`btoa`/`structuredClone`: `f()` throws
+            // ERR_MISSING_ARGS and `f(undefined)` does not, so a call without
+            // arguments declines above and reaches the function, which counts them.
             "isNaN" => {
                 let arg = arg_or_undefined(&mut args);
                 return Ok(Ok(Expr::IsNaN(Box::new(arg))));
@@ -210,18 +209,10 @@ pub(super) fn try_global_builtins(
                 return Ok(Ok(Expr::IsFinite(Box::new(arg))));
             }
             "atob" => {
-                if !args.is_empty() {
-                    return Ok(Ok(Expr::Atob(Box::new(args.remove(0)))));
-                } else {
-                    return Err(anyhow!("atob requires one argument"));
-                }
+                return Ok(Ok(Expr::Atob(Box::new(args.remove(0)))));
             }
             "btoa" => {
-                if !args.is_empty() {
-                    return Ok(Ok(Expr::Btoa(Box::new(args.remove(0)))));
-                } else {
-                    return Err(anyhow!("btoa requires one argument"));
-                }
+                return Ok(Ok(Expr::Btoa(Box::new(args.remove(0)))));
             }
             "encodeURI" => {
                 let arg = arg_or_undefined(&mut args);
@@ -240,20 +231,12 @@ pub(super) fn try_global_builtins(
                 return Ok(Ok(Expr::DecodeURIComponent(Box::new(arg))));
             }
             "structuredClone" => {
-                if !args.is_empty() {
-                    let value = args.remove(0);
-                    let options = if !args.is_empty() {
-                        args.remove(0)
-                    } else {
-                        Expr::Undefined
-                    };
-                    return Ok(Ok(Expr::StructuredClone {
-                        value: Box::new(value),
-                        options: Box::new(options),
-                    }));
-                } else {
-                    return Err(anyhow!("structuredClone requires one argument"));
-                }
+                let value = args.remove(0);
+                let options = arg_or_undefined(&mut args);
+                return Ok(Ok(Expr::StructuredClone {
+                    value: Box::new(value),
+                    options: Box::new(options),
+                }));
             }
             "queueMicrotask" => {
                 // #6718: a spread call `queueMicrotask(...[fn])` collapses the

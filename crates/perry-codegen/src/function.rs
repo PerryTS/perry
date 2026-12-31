@@ -358,7 +358,7 @@ fn shadow_frame_push_line(state_reg: &str, slot_count: u32) -> String {
 /// stores, then recover the frame handle from `ShadowStackState::frame_top`.
 ///
 /// Offsets mirror `perry_runtime::gc::roots::SHADOW_STATE_FRAME_TOP_OFFSET`
-/// and `SHADOW_STACK_HEADER_SLOTS`; `perry`'s `shadow_layout_contract` test
+/// and `SHADOW_STACK_HEADER_SLOTS`; `perry-runtime-contract-tests`' `shadow_layout_contract` test
 /// pins them to the runtime's.
 fn shadow_frame_handle_lines(
     state_reg: &str,

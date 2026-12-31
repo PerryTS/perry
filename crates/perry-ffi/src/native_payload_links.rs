@@ -181,6 +181,11 @@ unsafe extern "C" {
         family: *const PayloadFamily,
         create: i32,
     ) -> f64;
+    fn js_perry_payload_link_born_state(
+        link: usize,
+        family: *const PayloadFamily,
+        state: f64,
+    ) -> i32;
     fn js_perry_payload_link_external_bytes(
         link: usize,
         family: *const PayloadFamily,
@@ -392,6 +397,14 @@ pub unsafe fn attach_to_object<T>(
 /// As [`link_payload_ptr`].
 pub unsafe fn link_js_state(link: OwnerLink, family: &'static PayloadFamily, create: bool) -> f64 {
     unsafe { js_perry_payload_link_js_state(link.0, family, create as i32) }
+}
+
+/// Give an owner without JS state the finished object `state`, which no
+/// program can reach. `false` when it has one already.
+/// # Safety
+/// As [`link_payload_ptr`].
+pub unsafe fn link_born_state(link: OwnerLink, family: &'static PayloadFamily, state: f64) -> bool {
+    unsafe { js_perry_payload_link_born_state(link.0, family, state) != 0 }
 }
 
 /// Restate the native bytes the payload behind a link retains.

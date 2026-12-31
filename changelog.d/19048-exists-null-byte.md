@@ -1,0 +1,1 @@
+**Fixed:** `fs.existsSync` and `fs.exists` answer `false` for a path with a null byte or an invalid `file:` URL, as in Node, instead of throwing. A Next.js server answered `/a%00.svg` with 500 instead of 404.

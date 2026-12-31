@@ -10,9 +10,8 @@ fn async_work_without_a_complete_callback_ends() {
     unsafe extern "C" fn execute(_env: NapiEnv, data: *mut c_void) {
         unsafe { &*data.cast::<AtomicUsize>() }.fetch_add(1, Ordering::SeqCst);
     }
-    // Leaked: a work that never ends must not outlive its counter.
-    let executed: &AtomicUsize = Box::leak(Box::new(AtomicUsize::new(0)));
-    let counter = std::ptr::from_ref(executed).cast_mut().cast::<c_void>();
+    let executed: &'static AtomicUsize = Box::leak(Box::default());
+    let data = std::ptr::from_ref(executed).cast_mut().cast();
     let env = test_env();
     let null = std::ptr::null_mut();
     let mut name = null;
@@ -27,7 +26,7 @@ fn async_work_without_a_complete_callback_ends() {
             NapiStatus::InvalidArg
         );
         assert_eq!(
-            napi_create_async_work(env, null, name, Some(execute), None, counter, &mut work),
+            napi_create_async_work(env, null, name, Some(execute), None, data, &mut work),
             NapiStatus::Ok
         );
         assert_eq!(napi_queue_async_work(env, work), NapiStatus::Ok);

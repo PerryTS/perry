@@ -216,6 +216,7 @@ pub extern "C" fn js_timer_tick_if_refed() -> i32 {
 /// One turn of a nested loop (`await` or the UI host). The enclosing callback
 /// yields here. Its timer has already left the heap or been rearmed, so the
 /// nested phases can run while ordinary drains inside callbacks stay guarded.
+/// The enclosing timers phase, if there is one, goes on afterwards.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_await_loop_tick_timers() -> i32 {
     let saved = TIMER_CALLBACK_DISPATCH_DEPTH.with(|depth| {
@@ -223,8 +224,12 @@ pub extern "C" fn js_await_loop_tick_timers() -> i32 {
         depth.set(0);
         v
     });
+    let outer = (saved > 0).then(|| store::with_current(|timers| timers.phase_state()));
     let fired =
         phases::run_timers_phase() + phases::run_poll_callbacks() + phases::run_check_phase();
+    if let Some(outer) = outer {
+        store::with_current(|timers| timers.restore_phase(outer));
+    }
     TIMER_CALLBACK_DISPATCH_DEPTH.with(|depth| {
         depth.set(depth.get().saturating_add(saved));
     });

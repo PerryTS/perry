@@ -28,6 +28,9 @@ pub(crate) use compose::{FullReq, format_parts, zone_name};
 use default_numeric_patterns::YMD_PATTERNS;
 mod two_digit_numeric_patterns;
 use two_digit_numeric_patterns::YMMDD_PATTERNS;
+mod component;
+pub(crate) use component::{Fields, Moment, Plan, plan};
+mod generator;
 mod kept;
 mod numeric_date;
 pub(crate) use numeric_date::{format_numeric_date_parts, format_ranged_date_parts};
@@ -83,6 +86,14 @@ pub(crate) struct Req<'a> {
 /// day-period markers (AM/PM); Node's current ICU (78 / CLDR 48) reverted to a
 /// plain ASCII space and never emits U+202F or U+00A0 anywhere in date-time
 /// output. Map both back so Perry byte-matches Node.
+fn normalize_owned(s: String) -> String {
+    if s.contains(['\u{202f}', '\u{00a0}']) {
+        normalize(&s)
+    } else {
+        s
+    }
+}
+
 fn normalize(s: &str) -> String {
     if s.contains('\u{202f}') || s.contains('\u{00a0}') {
         s.replace(['\u{202f}', '\u{00a0}'], " ")
@@ -150,8 +161,11 @@ fn find_hour_cycle(locale: &str) -> Option<&'static str> {
     None
 }
 
-fn language_of(locale: &str) -> &str {
-    locale.split(['-', '_']).next().unwrap_or(locale)
+/// The region that a tag names itself (none in `ja`).
+fn region_of(locale: &str) -> Option<&str> {
+    let subtags = locale.split(['-', '_']).skip(1);
+    let mut subtags = subtags.take_while(|subtag| subtag.len() > 1);
+    subtags.find(|subtag| subtag.len() == 2)
 }
 
 /// ECMA-402 / V8 hour-cycle resolution for a format with an hour field.
@@ -166,7 +180,7 @@ pub(crate) fn resolve_hour_cycle(
     match hour12 {
         Some(true) => match default {
             "h11" | "h12" => default,
-            _ if language_of(locale) == "ja" => "h11",
+            _ if region_of(locale) == Some("JP") => "h11",
             _ => "h12",
         },
         Some(false) => match default {

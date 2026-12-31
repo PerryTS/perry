@@ -98,6 +98,8 @@ pub(super) struct Entry {
     pub(super) seq: u64,
     /// The delay `Timeout.refresh()` re-applies, and an interval's period.
     pub(super) delay_ms: u64,
+    /// The `_idleStart` the program wrote since the timer was last started.
+    pub(super) written_start: Option<f64>,
     pub(super) refed: bool,
     /// `Class::Promise` only.
     pub(super) promise: *mut Promise,
@@ -169,6 +171,7 @@ impl Entry {
             deadline,
             seq: 0,
             delay_ms,
+            written_start: None,
             refed: true,
             promise: std::ptr::null_mut(),
             value: 0.0,
@@ -202,6 +205,7 @@ impl Entry {
             deadline: self.deadline,
             seq: 0,
             delay_ms: self.delay_ms,
+            written_start: None,
             refed: self.refed,
             promise: self.promise,
             value: self.value,
@@ -231,6 +235,7 @@ impl Entry {
             deadline,
             seq: 0,
             delay_ms: 0,
+            written_start: None,
             refed,
             promise,
             value,
@@ -254,6 +259,9 @@ impl Entry {
         }
     }
 }
+
+/// `AgentTimers::phase` and `AgentTimers::firing_interval`.
+pub(super) type PhaseState = (Option<(Instant, u64)>, i64);
 
 /// One agent's timers. Everything here belongs to one JS heap.
 #[derive(Default)]
@@ -284,6 +292,11 @@ pub(super) struct AgentTimers {
     poll_staged: VecDeque<(usize, u64)>,
     by_id: BTreeMap<i64, usize>,
     next_seq: u64,
+    /// The clock read and the `seq_horizon` of the latest timers phase.
+    /// Still set when the phase is over: an old one bounds nothing.
+    phase: Option<(Instant, u64)>,
+    /// The interval whose callback the timers phase runs, or 0.
+    firing_interval: i64,
 }
 
 impl AgentTimers {
@@ -504,9 +517,9 @@ impl AgentTimers {
     ///
     /// `horizon` is the phase's snapshot boundary: an entry created during the
     /// phase has `seq >= horizon` and waits for the next iteration, as in Node.
-    /// A newly created entry's deadline is never earlier than the phase clock
-    /// read, so it can only ever be the *last* of the due entries — stopping at
-    /// it therefore skips nothing that was already due.
+    /// The deadline of such an entry is always after the phase's clock read: a
+    /// delay is at least 1 ms, and `set_idle_start` sees to it too. Stopping at
+    /// one therefore skips nothing that was already due.
     /// Ref state does not gate *firing*: an unref'd timer whose deadline has
     /// passed runs like any other, and only fails to run when nothing keeps the
     /// loop alive to reach this phase at all — which is exactly Node's rule
@@ -629,6 +642,45 @@ impl AgentTimers {
         self.next_seq
     }
 
+    /// Start a timers phase at `now` and return its horizon.
+    pub(super) fn begin_phase(&mut self, now: Instant) -> u64 {
+        self.phase = Some((now, self.next_seq));
+        self.firing_interval = 0;
+        self.next_seq
+    }
+
+    /// The phase a nested loop interrupts, for `restore_phase`.
+    pub(super) fn phase_state(&self) -> PhaseState {
+        (self.phase, self.firing_interval)
+    }
+
+    pub(super) fn restore_phase(&mut self, (phase, firing_interval): PhaseState) {
+        self.phase = phase;
+        self.firing_interval = firing_interval;
+    }
+
+    /// The interval's callback returned. Its microtasks run next, and Node has
+    /// started the interval anew by then: `set_idle_start` reaches it again.
+    pub(super) fn end_firing_interval(&mut self) {
+        self.firing_interval = 0;
+    }
+
+    /// The next entry of the phase that `begin_phase` started. An interval is
+    /// armed again before its callback runs, as libuv does (`uv_timer_again`,
+    /// then `timer_cb`), so that the callback's own `clearInterval` cancels it.
+    /// Arming it afterwards would revive an interval the callback had cleared.
+    pub(super) fn next_of_phase(&mut self, now: Instant, horizon: u64) -> Option<Entry> {
+        self.firing_interval = 0;
+        let mut entry = self.pop_due(now, horizon)?;
+        if entry.class == Class::Interval {
+            self.firing_interval = entry.id;
+            // The #10447 pin moves into the armed copy, which is the live timer
+            // from here on.
+            self.rearm_interval(entry.duplicate_for_rearm(), now);
+        }
+        Some(entry)
+    }
+
     /// Remove the entry with `id`, if its class is admitted by `accept`.
     pub(super) fn remove_by_id(
         &mut self,
@@ -733,9 +785,56 @@ impl AgentTimers {
         {
             let entry = self.slab[index].as_mut().expect("live entry");
             entry.deadline = now + delay;
+            entry.written_start = None;
             entry.seq = self.next_seq;
         }
         self.next_seq += 1;
+        self.heap_push(index);
+        true
+    }
+
+    /// `Timeout._idleStart` of a queued timer: the loop clock, in milliseconds
+    /// since `origin`, from which its delay counts.
+    pub(super) fn idle_start(&self, id: i64, origin: Instant) -> Option<f64> {
+        let entry = self.slab.get(*self.by_id.get(&id)?)?.as_ref()?;
+        if !entry.class.is_timer() {
+            return None;
+        }
+        if entry.written_start.is_some() {
+            return entry.written_start;
+        }
+        let due = entry.deadline.saturating_duration_since(origin).as_millis() as f64;
+        Some(due - entry.delay_ms as f64)
+    }
+
+    /// Writing `Timeout._idleStart` moves the deadline. The timer keeps its
+    /// place among those of the same deadline, as in Node's lists. Node starts
+    /// an interval anew after its callback, so a write in there has no effect.
+    pub(super) fn set_idle_start(&mut self, id: i64, origin: Instant, start: f64) -> bool {
+        let Some(&index) = self.by_id.get(&id) else {
+            return false;
+        };
+        let Some(entry) = self.slab.get(index).and_then(|e| e.as_ref()) else {
+            return false;
+        };
+        if !entry.class.is_timer() || id == self.firing_interval {
+            return false;
+        }
+        // A negative sum is long due; the cast saturates. A start beyond this
+        // century waits like any other, and stays inside the clock's range.
+        const FAR_MS: f64 = 4e12;
+        let due = (start + entry.delay_ms as f64).ceil().min(FAR_MS) as u64;
+        let mut deadline = origin + std::time::Duration::from_millis(due);
+        // Armed since the phase began: not for this phase, so not due in it.
+        if let Some((now, horizon)) = self.phase
+            && entry.seq >= horizon
+        {
+            deadline = deadline.max(now + std::time::Duration::from_millis(1));
+        }
+        self.heap_detach(index);
+        let entry = self.slab[index].as_mut().expect("live entry");
+        entry.deadline = deadline;
+        entry.written_start = Some(start);
         self.heap_push(index);
         true
     }

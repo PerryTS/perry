@@ -41,9 +41,20 @@ impl Table {
         &'a self,
         locale: &'a str,
     ) -> impl Iterator<Item = (&'static str, &'static str)> + 'a {
-        let start = self
-            .0
-            .lower_bound(|line| line.split('\t').next().unwrap() < locale);
+        self.entries_after(locale, "")
+    }
+
+    /// The `(key, value)` rows of exactly `locale` from `key` on, in key order.
+    #[cfg(feature = "intl-datetime")]
+    pub(crate) fn entries_after<'a>(
+        &'a self,
+        locale: &'a str,
+        key: &str,
+    ) -> impl Iterator<Item = (&'static str, &'static str)> + use<'a> {
+        let start = self.0.lower_bound(|line| {
+            let mut fields = line.splitn(3, '\t');
+            (fields.next().unwrap(), fields.next().unwrap()) < (locale, key)
+        });
         (start..self.0.len()).map_while(move |row| {
             let (loc, rest) = self.0.get(row)?.split_once('\t')?;
             if loc != locale {

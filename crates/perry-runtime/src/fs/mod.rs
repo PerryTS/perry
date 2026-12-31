@@ -758,9 +758,10 @@ crate::realm_decl! { "node:fs.existsSync", effects = { path(arg(0)); stores(fres
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_exists_sync(path_value: f64) -> i32 {
     unsafe {
-        let path_str = match decode_path_value(path_value) {
-            Some(s) => s,
-            None => return 0,
+        // A null byte or a file URL that names no path throws in every other call.
+        let decoded = crate::exception::catch_js_throw(|| decode_path_value(path_value));
+        let Ok(Some(path_str)) = decoded else {
+            return 0;
         };
 
         // #5731/#9941 — a registered embedded file or inferred directory

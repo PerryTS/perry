@@ -110,12 +110,16 @@ pub(in crate::derive) fn builtin_protos_unwritten_for(
 }
 
 /// No store of the program names key `a` on instances of `tf`: its row
-/// is one only a read made, or there is none.
+/// is one only a read made, or there is none. Never true of an escaped
+/// layout: unknown code may store any key, and it does not list every key
+/// the program may store through ⊤.
 pub(in crate::derive) fn key_unwritten(m: &Model, tf: &TemplateFacts, key: &str, a: Atom) -> bool {
-    tf.fields
-        .iter()
-        .find(|f| f.is(key, m.is_private_atom(a)))
-        .is_none_or(|f| f.writers_ctor + f.writers_post == 0 && !tf.birth_keys.contains(&f.key))
+    tf.escape.is_none()
+        && tf
+            .fields
+            .iter()
+            .find(|f| f.is(key, m.is_private_atom(a)))
+            .is_none_or(|f| f.writers_ctor + f.writers_post == 0 && !tf.birth_keys.contains(&f.key))
 }
 
 /// Key `a` is absent on class instance `t` (template `tf`) and its whole

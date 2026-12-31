@@ -1,0 +1,16 @@
+[package]
+name = "perry-runtime-contract-tests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Tests that compare the compiler's copies of runtime facts with perry-runtime"
+
+[lints]
+workspace = true
+
+# Both sides are dev-dependencies: only the test binary needs them. In perry's
+# own dev-dependencies, perry-runtime made every `cargo test -p perry` compile it.
+[dev-dependencies]
+perry-codegen.workspace = true
+perry-runtime.workspace = true

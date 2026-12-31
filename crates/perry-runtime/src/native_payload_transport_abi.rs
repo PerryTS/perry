@@ -325,6 +325,9 @@ mod keepalive {
     static LINK_JS_STATE: unsafe extern "C" fn(usize, *const PerryPayloadFamily, i32) -> f64 =
         js_perry_payload_link_js_state;
     #[used(compiler)]
+    static LINK_BORN_STATE: unsafe extern "C" fn(usize, *const PerryPayloadFamily, f64) -> i32 =
+        js_perry_payload_link_born_state;
+    #[used(compiler)]
     static LINK_BYTES: unsafe extern "C" fn(usize, *const PerryPayloadFamily, usize) =
         js_perry_payload_link_external_bytes;
     #[used(compiler)]
@@ -493,6 +496,24 @@ pub unsafe extern "C" fn js_perry_payload_link_js_state(
         Some(owner) => js_perry_payload_js_state(owner, family, create),
         None => bytes_undefined(),
     }
+}
+
+/// Give the owner of a payload that has no JS state yet the finished `state`,
+/// an ordinary object no program can reach. `0`, having changed nothing, for
+/// an owner that has one.
+/// # Safety
+/// As js_perry_payload_link_ptr; `state` is a live object.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_perry_payload_link_born_state(
+    link: usize,
+    family: *const PerryPayloadFamily,
+    state: f64,
+) -> i32 {
+    if link_family_cell(link, family).is_err() {
+        return 0;
+    }
+    np::link_event_owner(np::OwnerLink(link))
+        .map_or(0, |owner| np::born_js_state(owner, state) as i32)
 }
 
 /// Restate the native bytes the payload behind a link retains.

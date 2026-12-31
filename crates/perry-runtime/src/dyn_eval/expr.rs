@@ -749,13 +749,17 @@ fn is_wasm_module_constructor(ctx: &Ctx, callee: f64) -> bool {
 }
 
 fn attach_realm_static_result(ctx: &Ctx, receiver: f64, method: &str, result: f64) -> f64 {
+    // The realm's constructors are read by name only for a result they can own.
+    let is_promise = crate::promise::js_value_is_promise(result) != 0;
+    let is_descriptor = method == "getOwnPropertyDescriptor" && !bridge::is_undefined(result);
+    if !is_promise && !is_descriptor {
+        return result;
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
     let result = scope.root_nanbox_f64(result);
     let promise_ctor = bridge::get_member(root_get(ctx.intrinsics_idx), "Promise");
-    if receiver.get_nanbox_f64().to_bits() == promise_ctor.to_bits()
-        && crate::promise::js_value_is_promise(result.get_nanbox_f64()) != 0
-    {
+    if receiver.get_nanbox_f64().to_bits() == promise_ctor.to_bits() && is_promise {
         return bridge::attach_intrinsic_prototype(
             result.get_nanbox_f64(),
             root_get(ctx.intrinsics_idx),
@@ -763,10 +767,7 @@ fn attach_realm_static_result(ctx: &Ctx, receiver: f64, method: &str, result: f6
         );
     }
     let object_ctor = bridge::get_member(root_get(ctx.intrinsics_idx), "Object");
-    if receiver.get_nanbox_f64().to_bits() == object_ctor.to_bits()
-        && method == "getOwnPropertyDescriptor"
-        && !bridge::is_undefined(result.get_nanbox_f64())
-    {
+    if receiver.get_nanbox_f64().to_bits() == object_ctor.to_bits() && is_descriptor {
         return bridge::attach_intrinsic_prototype(
             result.get_nanbox_f64(),
             root_get(ctx.intrinsics_idx),

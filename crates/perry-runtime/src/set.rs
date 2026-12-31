@@ -607,8 +607,10 @@ pub(crate) unsafe fn set_value_raw(set: *const SetHeader, idx: u32) -> f64 {
 /// (the Map twin is `map::RemovedSlots`): which raw indices below the cursor
 /// disappeared, so it can move down by exactly that many.
 enum SetRemovedSlots {
-    /// `clear()` discarded the whole extent `0..n`.
-    Prefix(u32),
+    /// `clear()` discarded the whole extent. It carries no length: the log
+    /// drops every earlier record, so a cursor can come from a longer extent
+    /// than the one this `clear()` found.
+    All,
     /// Compaction squeezed out these tombstoned raw indices (ascending).
     Indices(Vec<u32>),
 }
@@ -616,7 +618,7 @@ enum SetRemovedSlots {
 impl SetRemovedSlots {
     fn count_below(&self, cursor: u32) -> u32 {
         match self {
-            SetRemovedSlots::Prefix(n) => cursor.min(*n),
+            SetRemovedSlots::All => cursor,
             SetRemovedSlots::Indices(v) => v.partition_point(|&i| i < cursor) as u32,
         }
     }
@@ -653,7 +655,7 @@ impl SetRemovedSlots {
     /// Budget cost of this record.
     fn retained_len(&self) -> usize {
         match self {
-            SetRemovedSlots::Prefix(_) => 1,
+            SetRemovedSlots::All => 1,
             SetRemovedSlots::Indices(v) => v.len(),
         }
     }
@@ -680,7 +682,7 @@ unsafe fn note_set_compaction(set: *mut SetHeader, removed: SetRemovedSlots) {
         }));
     }
     let entry = (*(*set).store).compaction.as_mut().unwrap();
-    if matches!(removed, SetRemovedSlots::Prefix(_)) {
+    if matches!(removed, SetRemovedSlots::All) {
         // The extent was discarded: every cursor rebases to 0 through
         // this record whatever came before, so older history is dead.
         entry.records.clear();
@@ -1535,7 +1537,7 @@ pub extern "C" fn js_set_clear(set: *mut SetHeader) {
                 if !(*set).store.is_null() {
                     (*(*set).store).used = (*set).used as usize;
                 }
-                note_set_compaction(set, SetRemovedSlots::Prefix(extent));
+                note_set_compaction(set, SetRemovedSlots::All);
             }
             return;
         }
@@ -1568,7 +1570,7 @@ pub extern "C" fn js_set_clear(set: *mut SetHeader) {
             if !(*set).store.is_null() {
                 (*(*set).store).used = (*set).used as usize;
             }
-            note_set_compaction(set, SetRemovedSlots::Prefix(extent));
+            note_set_compaction(set, SetRemovedSlots::All);
         }
     }
     unsafe {

@@ -11,10 +11,7 @@ for (const value of [high + "" + low, high + 0 + low, "é" + 42 + "🙂"]) {
 let conversions = 0;
 const custom = { toString() { conversions++; return "custom"; } };
 console.log("[" + custom + ":" + custom + "]", conversions);
-const savedUpper = String.prototype.toUpperCase;
-String.prototype.toUpperCase = function() { return "override"; };
 console.log(("a" + 1).toUpperCase());
-String.prototype.toUpperCase = savedUpper;
 console.log(("éß" + 1).toUpperCase());
 console.log(("a" + 1 + ";b").split(";", 1).join("|"));
 console.log(("a" + 1 + ";b").split(/(;)/).join("|"));

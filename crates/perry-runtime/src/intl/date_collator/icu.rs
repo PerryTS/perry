@@ -123,83 +123,6 @@ pub(super) fn icu_component_parts(
     None
 }
 
-/// `icu_style_parts` joined into the formatted string.
-pub(super) fn icu_style(
-    enabled: bool,
-    locale: &str,
-    CivilTime {
-        year,
-        month,
-        day,
-        hour,
-        minute,
-        second,
-    }: CivilTime,
-    StyleOptions {
-        date_style,
-        time_style,
-        hour_cycle,
-        hour12,
-    }: StyleOptions<'_>,
-) -> Option<String> {
-    icu_style_parts(
-        enabled,
-        locale,
-        CivilTime {
-            year,
-            month,
-            day,
-            hour,
-            minute,
-            second,
-        },
-        StyleOptions {
-            date_style,
-            time_style,
-            hour_cycle,
-            hour12,
-        },
-    )
-    .map(join)
-}
-
-/// The date components a formatter asks for.
-pub(super) struct DateOptions<'a> {
-    pub(super) year_opt: Option<&'a str>,
-    pub(super) month_opt: Option<&'a str>,
-    pub(super) day_opt: Option<&'a str>,
-    pub(super) weekday_opt: Option<&'a str>,
-}
-
-/// A date-only `icu_component_parts`, joined into the formatted string.
-pub(super) fn icu_components(
-    locale: &str,
-    year: i32,
-    month: u32,
-    day: u32,
-    DateOptions {
-        year_opt,
-        month_opt,
-        day_opt,
-        weekday_opt,
-    }: DateOptions<'_>,
-) -> Option<String> {
-    icu_component_parts(
-        locale,
-        (year, month, day),
-        (0, 0, 0),
-        [year_opt, month_opt, day_opt, weekday_opt],
-        [None; 3],
-        None,
-        None,
-    )
-    .map(join)
-}
-
-fn join(parts: Vec<(&'static str, String)>) -> String {
-    parts.into_iter().map(|(_, value)| value).collect()
-}
-
 /// Typed parts for a `Date` value whose component format has an hour field,
 /// or a numeric Y/M/D date with an era, on the locale's CLDR data
 /// (`icu_dtf::format_numeric_time_parts`). `None` keeps the hand-assembled
@@ -230,16 +153,6 @@ pub(super) fn icu_range_endpoint_parts(
         RangeUse::Endpoint
     };
     time_parts_for(obj, ms, temporal_kind, Some(range))
-}
-
-#[cfg(not(feature = "intl-datetime"))]
-pub(super) fn icu_range_endpoint_parts(
-    _obj: &super::DtfSlots,
-    _ms: f64,
-    _temporal_kind: Option<crate::temporal::TemporalKind>,
-    _one_day: bool,
-) -> Option<Vec<(&'static str, String)>> {
-    None
 }
 
 #[cfg(feature = "intl-datetime")]
