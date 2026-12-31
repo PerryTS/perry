@@ -307,7 +307,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn node_vec_growth_keeps_the_footprint() {
-        const CHILD: &str = "PERRY_TEST_NODE_VEC_FOOTPRINT";
+        const CHILD: &str = "NODE_VEC_FOOTPRINT_CHILD";
         if std::env::var_os(CHILD).is_none() {
             let name = "model::node_vec::tests::node_vec_growth_keeps_the_footprint";
             let run = std::process::Command::new(std::env::current_exe().unwrap())
