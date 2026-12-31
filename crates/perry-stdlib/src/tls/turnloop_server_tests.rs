@@ -341,7 +341,10 @@ fn an_unread_socket_leaves_the_rest_to_the_kernel() {
     let id = seen.iter().find_map(|event| event.strip_prefix("secure:"));
     let id: i64 = id.expect("no connection").parse().unwrap();
     let held = flow::property(id, "readableLength").unwrap() as usize;
-    assert!((64 * 1024..1024 * 1024).contains(&held), "held {held}");
+    assert!(
+        (perry_ffi::STREAM_HIGH_WATER_MARK..1024 * 1024).contains(&held),
+        "held {held}"
+    );
     assert!(!sent.load(std::sync::atomic::Ordering::Acquire));
     let received = |seen: &[String]| -> usize {
         let data = seen.iter().filter_map(|event| event.strip_prefix("data:"));

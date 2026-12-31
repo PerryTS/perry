@@ -141,7 +141,13 @@ pub(crate) struct TlsLayer {
     /// clock: neither a received byte nor `socket.setTimeout` moves it.
     pub handshake_deadline: Option<std::time::Instant>,
     /// Holds what the client sends until the server's callbacks answered.
-    pub asking: Option<Box<crate::Asking>>,
+    pub asking: Option<SocketAsking>,
+}
+pub(crate) struct SocketAsking {
+    pub state: Box<crate::Asking>,
+    /// Takes the received bytes. Like `TlsLayer::drive`, set by the install
+    /// function: only a TLS server links the reader of its callbacks' contexts.
+    pub receive: fn(f64, OwnerLink, &[u8], bool),
 }
 /// The session operations the socket's TLS layer drives. Only the TLS install
 /// functions create a session, so a program without TLS reaches none of them.
@@ -243,7 +249,10 @@ impl SocketFields {
                     + tls.session.retained_bytes()
                     + tls.servername.capacity()
                     + tls.config.retained_bytes()
-                    + tls.asking.as_ref().map_or(0, |it| it.retained_bytes())
+                    + tls
+                        .asking
+                        .as_ref()
+                        .map_or(0, |it| it.state.retained_bytes())
                     + tls.pending.capacity() * size_of::<TlsWrite>()
             })
     }

@@ -105,8 +105,10 @@ fn a_jwk_is_read_through_getters_that_collect() {
 
         let key = crate::crypto::rsa_keygen::generate_rsa_key(1024, 65537).unwrap();
         let parts = rsa_private_jwk_parts(&key).unwrap();
-        let uint = [rsa_n(&key), rsa_e(&key), parts.d, parts.p, parts.q];
-        let [n, e, d, p, q] = uint.each_ref().map(b64u_uint);
+        let public = [rsa_n(&key), rsa_e(&key)];
+        let [n, e] = public.each_ref().map(b64u_uint);
+        let secret = [parts.d, parts.p, parts.q, parts.dp, parts.dq, parts.qi];
+        let [d, p, q, dp, dq, qi] = secret.each_ref().map(b64u_uint);
         let members = [
             ("kty", "RSA"),
             ("n", &n),
@@ -114,6 +116,9 @@ fn a_jwk_is_read_through_getters_that_collect() {
             ("d", &d),
             ("p", &p),
             ("q", &q),
+            ("dp", &dp),
+            ("dq", &dq),
+            ("qi", &qi),
         ];
         let pem = crypto_key_input_to_private_pem(jwk_input(&members), KeyArg::PRIVATE);
         assert_eq!(

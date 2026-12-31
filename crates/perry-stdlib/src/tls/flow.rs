@@ -18,7 +18,7 @@ use perry_runtime::promise::microtasks::run_poll_callback_checkpoint;
 use std::collections::VecDeque;
 
 /// Node's `highWaterMark` of a socket, for each direction.
-const HIGH_WATER_MARK: usize = 64 * 1024;
+const HIGH_WATER_MARK: usize = perry_ffi::STREAM_HIGH_WATER_MARK;
 /// The largest size `read()` takes, 1 GiB.
 const MAX_READ: f64 = 1_073_741_824.0;
 /// The callback of `end()`, which follows every write.

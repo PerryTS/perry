@@ -70,10 +70,12 @@ impl PreparedExport {
 /// the runtime body dispatches through a pointer only that provider's hook
 /// registers. Bun's `listen`/`connect` live in perry-ext-net
 /// (`js_bun_tcp_nm_install` registers them; calling it also links that
-/// provider). Every other callable export's body is the runtime's own.
+/// provider). An export with no static callable needs its module's bucket.
+/// Every other callable export's body is the runtime's own.
 fn provider_install(module: &str, export: &str) -> Option<&'static str> {
     match (module, export) {
         ("bun", "listen" | "connect") => Some("js_bun_tcp_nm_install"),
+        ("fs", "lchmod" | "lchmodSync") => Some("js_nm_install_fs"),
         _ => None,
     }
 }
@@ -142,7 +144,7 @@ pub(crate) fn prepare(
         return Some(PreparedExport::Callable {
             symbol: perry_dispatch::native_callable_exports::constant_value_symbol(source, export),
             observe: if observe_writes { "1" } else { "0" },
-            install: None,
+            install: provider_install(callable_source, export),
         });
     }
     let key = submodule?;
@@ -211,4 +213,24 @@ pub(crate) fn call(
     let result = crate::lower_call::emit_closure_handle_call(ctx, &handle, &args);
     group.release(ctx);
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_platform_gated_fs_export_installs_its_bucket() {
+        for (export, wanted) in [
+            ("lchmod", Some("js_nm_install_fs")),
+            ("lchmodSync", Some("js_nm_install_fs")),
+            ("lchownSync", None),
+        ] {
+            let prepared = prepare(&mut StringPool::new(), "fs", export, false);
+            let Some(PreparedExport::Callable { install, .. }) = prepared else {
+                panic!("fs.{export} is a callable export");
+            };
+            assert_eq!(install, wanted, "fs.{export}");
+        }
+    }
 }

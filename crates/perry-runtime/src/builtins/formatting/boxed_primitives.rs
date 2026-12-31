@@ -90,7 +90,8 @@ unsafe fn boxed_primitive_text(obj_ptr: *const crate::object::ObjectHeader) -> O
     match class_id {
         CLASS_ID_BOXED_STRING => {
             let s = super::jsvalue_string_wtf8(payload).unwrap_or_default();
-            Some(super::array_layout::quote_inspect_wtf8(&s))
+            let (shown, more) = super::array_layout::shown_text(&s);
+            Some(super::array_layout::quote_inspect_wtf8(&shown) + &more)
         }
         CLASS_ID_BOXED_NUMBER => Some(format_util_number(payload)),
         CLASS_ID_BOXED_BOOLEAN => {

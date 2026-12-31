@@ -180,8 +180,12 @@ pub(crate) fn ebadf_error(syscall: &'static str) -> crate::error::CoreError {
     crate::node_submodules::register_error_syscall(msg, syscall);
     #[cfg(unix)]
     crate::node_submodules::register_error_errno(msg, -libc::EBADF);
+    #[cfg(windows)]
+    let errno = crate::util_syserr::uv_windows_errno("EBADF").unwrap_or(-9);
+    #[cfg(not(any(unix, windows)))]
+    let errno = -9;
     #[cfg(not(unix))]
-    crate::node_submodules::register_error_errno(msg, -9);
+    crate::node_submodules::register_error_errno(msg, errno);
     crate::error::CoreError::error(msg)
 }
 

@@ -753,7 +753,7 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     ),
     (
         "PERRY_BUILD_GIT_SHA",
-        "Baked into diagnostic rodata by build.rs; verification bypasses caches, and OFF does not read it.",
+        "Baked into perry by its build.rs for the reports of checked builds; verification bypasses caches, and OFF does not read it.",
     ),
     (
         "PERRY_TEST_DEBUG_SOURCE_CHILD",

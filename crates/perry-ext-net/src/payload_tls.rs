@@ -1,6 +1,6 @@
 //! Sans-I/O TLS in SocketFields. Its promise and metadata are ordinary JS edges.
 
-use super::payload_transport::{self as p, TlsLayer, TlsWrite};
+use super::payload_transport::{self as p, SocketAsking, TlsLayer, TlsWrite};
 use super::{payload_events as events, payload_io as io, payload_socket as socket};
 use crate::{Asked, Question};
 use perry_ffi::native_payload::OwnerLink;
@@ -307,6 +307,10 @@ pub(crate) fn install_server(
         return Err("socket is already TLS".into());
     }
     let session = crate::turnloop_tls::TlsSession::server(tls)?;
+    let asking = crate::Asking::of(tls).map(|state| SocketAsking {
+        state,
+        receive: receive_asking,
+    });
     unsafe {
         let payload = p::socket_ptr(link).map_err(|_| "socket is closed")?;
         (*payload).ext.tls = Some(Box::new(TlsLayer {
@@ -328,7 +332,7 @@ pub(crate) fn install_server(
             handshake_deadline: tls
                 .handshake_timeout()
                 .map(|timeout| std::time::Instant::now() + timeout),
-            asking: crate::Asking::of(tls),
+            asking,
         }));
         let idle = Some((*payload).ext.timeout_ms).filter(|ms| *ms != 0);
         socket::arm_deadline(&mut *payload, link, idle);
@@ -521,7 +525,7 @@ pub(crate) fn shutdown(owner: f64, user: u64) -> Result<(), tl::NetError> {
         let fields = &mut (*p::socket_ptr(link).map_err(|_| bad_fd("shutdown"))?).ext;
         if let Some(layer) = fields.tls.as_mut() {
             // Ended before `SNICallback` answered: that refuses the client.
-            if layer.asking.as_ref().is_some_and(|it| it.owes_name()) {
+            if layer.asking.as_ref().is_some_and(|it| it.state.owes_name()) {
                 hang_up(owner.get());
                 return Ok(());
             }
@@ -636,24 +640,38 @@ pub(crate) fn receive(owner: f64, bytes: &[u8], callback: bool) {
     let owner = scope.root_nanbox(owner);
     let link = socket::link(owner.get());
     let _account = p::AccountSocket(link);
-    let asked = unsafe {
+    let next = unsafe {
         let Some(layer) = p::socket_ptr(link)
             .ok()
             .and_then(|payload| (*payload).ext.tls.as_mut())
         else {
             return;
         };
-        match layer.asking.as_mut() {
+        match &layer.asking {
             None => {
                 layer.session.receive(bytes);
                 Err(layer.drive)
             }
-            Some(asking) => Ok(asking.receive(bytes)),
+            Some(asking) => Ok(asking.receive),
         }
     };
-    match asked {
-        Ok(asked) => follow(owner.get(), link, asked, callback),
+    match next {
+        Ok(receive) => receive(owner.get(), link, bytes, callback),
         Err(drive) => drive(owner.get(), callback),
+    }
+}
+
+/// `SocketAsking::receive` of a server with callbacks. `owner` is rooted by the caller.
+fn receive_asking(owner: f64, link: OwnerLink, bytes: &[u8], callback: bool) {
+    // SAFETY: a callback-free use of a projected payload.
+    let asked = unsafe {
+        p::socket_ptr(link)
+            .ok()
+            .and_then(|payload| (*payload).ext.tls.as_mut()?.asking.as_mut())
+            .map(|asking| asking.state.receive(bytes))
+    };
+    if let Some(asked) = asked {
+        follow(owner, link, asked, callback);
     }
 }
 
@@ -727,7 +745,7 @@ fn note_hello(link: OwnerLink, name: Option<&str>) {
     // SAFETY: a callback-free read of a projected payload.
     let layer = unsafe { p::socket_ptr(link).ok().map(|it| &(*it).ext.tls) };
     if let Some(asking) = layer.and_then(|it| it.as_ref()?.asking.as_ref()) {
-        with_accepted(link, |accepted| accepted.asked(name, asking));
+        with_accepted(link, |accepted| accepted.asked(name, &asking.state));
     }
 }
 
@@ -735,7 +753,7 @@ fn note_hello(link: OwnerLink, name: Option<&str>) {
 fn next_question(link: OwnerLink) -> Option<Asked> {
     // SAFETY: a callback-free use of a projected payload.
     let layer = unsafe { (*p::socket_ptr(link).ok()?).ext.tls.as_mut() }?;
-    Some(layer.asking.as_mut()?.next())
+    Some(layer.asking.as_mut()?.state.next())
 }
 
 /// The callback in `field`, rooted by the caller; and the name the client sent
@@ -770,7 +788,7 @@ fn ask_protocol(owner: f64, link: OwnerLink, name: Option<&str>, offered: &[Vec<
         // SAFETY: a callback-free use of a projected payload.
         let layer = unsafe { p::socket_ptr(link).ok().map(|it| &mut (*it).ext.tls) };
         if let Some(asking) = layer.and_then(|it| it.as_mut()?.asking.as_mut()) {
-            asking.refused();
+            asking.state.refused();
         }
     }
     with_accepted(link, |accepted| accepted.answer_protocol(chosen)).is_some()
@@ -866,7 +884,7 @@ fn waits(link: OwnerLink) -> bool {
     // SAFETY: a callback-free read of a projected payload.
     unsafe { p::socket_ptr(link) }.is_ok_and(|payload| {
         let layer = unsafe { (*payload).ext.tls.as_ref() };
-        layer.is_some_and(|layer| layer.asking.as_ref().is_some_and(|it| it.owes_name()))
+        layer.is_some_and(|layer| layer.asking.as_ref().is_some_and(|it| it.state.owes_name()))
     })
 }
 

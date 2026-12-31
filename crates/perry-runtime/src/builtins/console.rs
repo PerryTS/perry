@@ -1778,6 +1778,7 @@ pub unsafe extern "C" fn js_console_dir_with_options(value: f64, options_value: 
     let default = InspectSettings::DEFAULT;
     let settings = InspectSettings {
         max_array_length: super::formatting::max_array_length_option(options_value),
+        max_string_length: super::formatting::max_string_length_option(options_value),
         break_length: super::formatting::break_length_option(options_value),
         depth: max_depth,
         colors,

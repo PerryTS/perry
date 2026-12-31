@@ -307,6 +307,9 @@ enum Node<'a> {
     Nested(i64),
     /// An invariant local.
     Local(u32),
+    /// `x & m` or `m & x` with an invariant local `m`: in `0..=m` where `m`
+    /// is no negative int32.
+    Masked(u32),
     /// `left + right`, or `left - right` when `minus`.
     Sum {
         left: &'a Expr,
@@ -343,6 +346,15 @@ impl Plan {
                 minus: matches!(op, BinaryOp::Sub),
             }),
             Expr::Binary {
+                op: BinaryOp::BitAnd,
+                left,
+                right,
+                ..
+            } => [right, left].into_iter().find_map(|m| match m.as_ref() {
+                Expr::LocalGet(id) if self.invariant(m) => Some(Node::Masked(*id)),
+                _ => None,
+            }),
+            Expr::Binary {
                 op: BinaryOp::Mul, ..
             }
             | Expr::MathMin(_)
@@ -358,7 +370,7 @@ impl Plan {
         let bits = match self.node(e)? {
             Node::Static(lo, hi) => bits_of(lo).max(bits_of(hi)),
             Node::Scaled(x, c) => self.window(x)? + bits_of(c),
-            Node::Counter | Node::Nested(_) | Node::Local(_) | Node::Opaque => 32,
+            Node::Counter | Node::Nested(_) | Node::Local(_) | Node::Masked(_) | Node::Opaque => 32,
             Node::Sum { left, right, .. } => self.window(left)?.max(self.window(right)?) + 1,
         };
         (bits <= MAX_BITS).then_some(bits)
@@ -398,27 +410,14 @@ impl Windows<'_> {
             Node::Counter => self.counter.clone(),
             Node::Nested(n) => ("0".into(), n.saturating_sub(1).to_string()),
             Node::Local(id) => {
-                if let Some(v) = self.leaves.get(&id) {
-                    return (v.clone(), v.clone());
-                }
-                // R-REGION-INT-REP: a leaf held as an integer is an int32 by
-                // its range, or its i64 is compared with its own low word.
-                let v = if let Some((min, max)) = self.values[&id].integer_range() {
-                    let wide = self.values[&id].wide(ctx);
-                    if min < f64::from(i32::MIN) || max > f64::from(i32::MAX) {
-                        let low = ctx.block().trunc(I64, &wide, I32);
-                        let back = ctx.block().sext(I32, &low, I64);
-                        let exact = ctx.block().icmp_eq(I64, &wide, &back);
-                        branch_guard(ctx, &exact, self.slow);
-                    }
-                    wide
-                } else {
-                    let n = self.values[&id].f64(ctx);
-                    let v = exact_i32(ctx, &n, self.slow);
-                    ctx.block().sext(I32, &v, I64)
-                };
-                self.leaves.insert(id, v.clone());
+                let v = self.leaf(ctx, id);
                 (v.clone(), v)
+            }
+            Node::Masked(id) => {
+                let mask = self.leaf(ctx, id);
+                let ok = ctx.block().icmp_sge(I64, &mask, "0");
+                branch_guard(ctx, &ok, self.slow);
+                ("0".into(), mask)
             }
             Node::Sum { left, right, minus } => {
                 let (ll, lh) = self.interval(ctx, p, left);
@@ -442,6 +441,31 @@ impl Windows<'_> {
                 (v.clone(), v)
             }
         }
+    }
+
+    /// The invariant local `id` as i64, tested once to be an int32.
+    fn leaf(&mut self, ctx: &mut FnCtx<'_>, id: u32) -> String {
+        if let Some(v) = self.leaves.get(&id) {
+            return v.clone();
+        }
+        // R-REGION-INT-REP: a leaf held as an integer is an int32 by
+        // its range, or its i64 is compared with its own low word.
+        let v = if let Some((min, max)) = self.values[&id].integer_range() {
+            let wide = self.values[&id].wide(ctx);
+            if min < f64::from(i32::MIN) || max > f64::from(i32::MAX) {
+                let low = ctx.block().trunc(I64, &wide, I32);
+                let back = ctx.block().sext(I32, &low, I64);
+                let exact = ctx.block().icmp_eq(I64, &wide, &back);
+                branch_guard(ctx, &exact, self.slow);
+            }
+            wide
+        } else {
+            let n = self.values[&id].f64(ctx);
+            let v = exact_i32(ctx, &n, self.slow);
+            ctx.block().sext(I32, &v, I64)
+        };
+        self.leaves.insert(id, v.clone());
+        v
     }
 
     /// Every value of `index`, and the `reach` elements past it, address an

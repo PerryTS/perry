@@ -1307,16 +1307,15 @@ unsafe fn weak_receiver_inherited_get(
     prototype_get(recv, key)
 }
 
-/// The generic field get answers a Promise and a native handle (a `Response`, a
-/// `FormData`) with their family's own members only: what
-/// `%Object.prototype%` gives them (`toLocaleString`, `hasOwnProperty`) reads
+/// The generic field get answers a native handle (a `Response`, a `FormData`)
+/// with its family's own members only: what
+/// `%Object.prototype%` gives it (`toLocaleString`, `hasOwnProperty`) reads
 /// as absent. `None` for any other receiver.
 unsafe fn native_receiver_inherited_get(
     recv: f64,
     key: *const crate::string::StringHeader,
 ) -> Option<f64> {
-    let value = crate::value::JSValue::from_bits(recv.to_bits());
-    if !value.is_handle() && crate::promise::js_value_is_promise(recv) == 0 {
+    if !crate::value::JSValue::from_bits(recv.to_bits()).is_handle() {
         return None;
     }
     prototype_get(recv, key)

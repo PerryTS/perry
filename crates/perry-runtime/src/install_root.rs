@@ -22,6 +22,7 @@
 //! [`resolve`]. A program compiled without `@entry` carries no mark, so for it
 //! [`resolve`] returns its input.
 
+use perry_abi::source_path::{file_url, is_windows_path, without_verbatim_prefix};
 use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -52,18 +53,73 @@ pub fn install_root(program_addr: *const u8) -> &'static str {
     })
 }
 
-/// `dir` as baked paths spell it, without a slash at the end.
+/// `dir` as Node spells it, without a separator at the end.
 fn root_text(dir: &str) -> String {
-    let text = perry_abi::source_path::plain_path(dir);
-    text.trim_end_matches('/').to_string()
+    let text = without_verbatim_prefix(dir);
+    let separators: &[char] = if is_windows_path(&text) {
+        &['/', '\\']
+    } else {
+        &['/']
+    };
+    text.trim_end_matches(separators).to_string()
 }
 
 /// `text` with `file://` + mark replaced by the URL of `root`, and every other
-/// mark by `root`.
+/// mark by `root`. Baked paths have `/` below the mark; a Windows path gets the
+/// separator that Node shows there.
 fn replace_marks(text: &str, root: &str) -> String {
-    let url = perry_abi::source_path::file_url(root);
-    text.replace(&format!("file://{INSTALL_ROOT_MARK}"), &url)
-        .replace(INSTALL_ROOT_MARK, root)
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some((before, path)) = rest.split_once(INSTALL_ROOT_MARK) {
+        rest = path;
+        if let Some(before) = before.strip_suffix("file://") {
+            out.push_str(before);
+            out.push_str(&file_url(root));
+            continue;
+        }
+        out.push_str(before);
+        out.push_str(root);
+        // The root of a drive, or of the file system, keeps its separator.
+        let alone = !path.starts_with('/');
+        if is_windows_path(root) {
+            let (path, after) = path.split_at(path_end(&out[..out.len() - root.len()], path));
+            out.push_str(if alone && root.ends_with(':') {
+                r"\"
+            } else {
+                ""
+            });
+            out.push_str(&path.replace('/', r"\"));
+            rest = after;
+        } else if alone && root.is_empty() {
+            out.push('/');
+        }
+    }
+    out + rest
+}
+
+/// Where the path that starts `text` ends. A baked value is a path as a whole;
+/// a frame label or a message has it in parentheses, and a message can go on
+/// with text that has a `/` of its own.
+fn path_end(before: &str, text: &str) -> usize {
+    if before.is_empty() {
+        return text.len();
+    }
+    if !before.ends_with('(') {
+        return 0;
+    }
+    let end = text.find("). ").or_else(|| text.rfind(')'));
+    end.unwrap_or(text.len())
+}
+
+/// `path` below the install root `root` as the compiler bakes it: under the
+/// mark, with `/` between components. `None` for a path elsewhere.
+pub(crate) fn marked(path: &str, root: &str) -> Option<String> {
+    let rest = path.strip_prefix(root)?;
+    Some(if is_windows_path(root) {
+        format!("{INSTALL_ROOT_MARK}{}", rest.replace('\\', "/"))
+    } else {
+        format!("{INSTALL_ROOT_MARK}{rest}")
+    })
 }
 
 /// `text` with every install-root mark replaced by the install root of the
@@ -74,27 +130,6 @@ pub fn resolve(text: &str, program_addr: *const u8) -> Cow<'_, str> {
     } else {
         Cow::Borrowed(text)
     }
-}
-
-/// A stack frame label: a `file://` URL label gets the root in URL form
-/// (percent-encoded the way the compiler encodes the rest of the path), any
-/// other label the root as is.
-pub fn resolve_frame_label(label: &str, program_addr: *const u8) -> Cow<'_, str> {
-    if !label.contains(INSTALL_ROOT_MARK) {
-        return Cow::Borrowed(label);
-    }
-    if !label.starts_with("file://") {
-        return resolve(label, program_addr);
-    }
-    let mut root = String::new();
-    for byte in install_root(program_addr).bytes() {
-        if byte <= b' ' || byte >= 0x7f || b"\"#%<>?`{}".contains(&byte) {
-            root.push_str(&format!("%{byte:02X}"));
-        } else {
-            root.push(char::from(byte));
-        }
-    }
-    Cow::Owned(replace_marks(label, &root))
 }
 
 /// [`resolve`] for a codegen byte constant.
@@ -206,28 +241,76 @@ mod tests {
 
     #[test]
     fn a_root_and_its_url_read_as_node_spells_them() {
-        let baked = format!("file://{INSTALL_ROOT_MARK}/a.mjs {INSTALL_ROOT_MARK}/a.mjs");
-        for (dir, expected) in [
-            ("/srv/app/", "file:///srv/app/a.mjs /srv/app/a.mjs"),
-            (r"\\?\C:\app", "file:///C:/app/a.mjs C:/app/a.mjs"),
+        for (dir, url, path) in [
+            ("/srv/app/", "file:///srv/app/a.mjs", "/srv/app/a.mjs"),
+            (r"\\?\C:\app", "file:///C:/app/a.mjs", r"C:\app\a.mjs"),
             (
                 r"\\?\UNC\host\share",
-                "file://host/share/a.mjs //host/share/a.mjs",
+                "file://host/share/a.mjs",
+                r"\\host\share\a.mjs",
             ),
         ] {
-            assert_eq!(replace_marks(&baked, &root_text(dir)), expected);
+            let root = root_text(dir);
+            let baked = format!("{INSTALL_ROOT_MARK}/a.mjs");
+            assert_eq!(replace_marks(&baked, &root), path);
+            assert_eq!(replace_marks(&format!("file://{baked}"), &root), url);
         }
     }
 
     #[test]
-    fn a_frame_url_gets_the_root_in_url_form() {
-        let here = a_frame_url_gets_the_root_in_url_form as *const u8;
-        let root = install_root(here).replace(' ', "%20");
-        let label = format!("file://{INSTALL_ROOT_MARK}/lib/a%20b.mjs");
-        assert_eq!(
-            resolve_frame_label(&label, here),
-            replace_marks(&format!("file://{INSTALL_ROOT_MARK}/lib/a%20b.mjs"), &root)
-        );
-        assert_eq!(resolve_frame_label("main", here), "main");
+    fn a_run_time_path_is_marked_as_it_was_baked() {
+        for (root, path) in [
+            ("/srv/app", "/srv/app/lib/m.js"),
+            (r"C:\new place", r"C:\new place\lib\m.js"),
+            (r"C:\new place", r"C:\new place/lib/m.js"),
+        ] {
+            let baked = format!("{INSTALL_ROOT_MARK}/lib/m.js");
+            assert_eq!(marked(path, root).as_deref(), Some(baked.as_str()));
+        }
+        assert_eq!(marked(r"D:\lib\m.js", r"C:\new place"), None);
+    }
+
+    #[test]
+    fn a_url_encodes_the_root_and_a_message_keeps_its_text() {
+        let url = format!("file://{INSTALL_ROOT_MARK}/lib/a%20b.mjs");
+        let frame = format!("Object.<anonymous> ({INSTALL_ROOT_MARK}/a (1).cjs)");
+        let message = format!("x ({INSTALL_ROOT_MARK}/a.js:3). Use mysql2/promise (a/b)");
+        for (root, texts) in [
+            (
+                "/new #1/é",
+                [
+                    "file:///new%20%231/%C3%A9/lib/a%20b.mjs",
+                    "Object.<anonymous> (/new #1/é/a (1).cjs)",
+                    "x (/new #1/é/a.js:3). Use mysql2/promise (a/b)",
+                ],
+            ),
+            (
+                r"C:\new place",
+                [
+                    "file:///C:/new%20place/lib/a%20b.mjs",
+                    r"Object.<anonymous> (C:\new place\a (1).cjs)",
+                    r"x (C:\new place\a.js:3). Use mysql2/promise (a/b)",
+                ],
+            ),
+        ] {
+            let resolved = [&url, &frame, &message].map(|text| replace_marks(text, root));
+            assert_eq!(resolved, texts);
+        }
+    }
+
+    #[test]
+    fn a_program_in_a_root_directory_keeps_its_separator() {
+        for (dir, folder, file) in [
+            (r"\\?\C:\", r"C:\", r"C:\a.mjs"),
+            ("/", "/", "/a.mjs"),
+            ("/:x", "/:x", "/:x/a.mjs"),
+        ] {
+            let root = root_text(dir);
+            assert_eq!(replace_marks(INSTALL_ROOT_MARK, &root), folder);
+            assert_eq!(
+                replace_marks(&format!("{INSTALL_ROOT_MARK}/a.mjs"), &root),
+                file
+            );
+        }
     }
 }

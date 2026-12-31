@@ -170,18 +170,10 @@ pub(crate) fn try_strict_eval_arguments_assignment(
     // the calling context for direct eval, or introduced by a directive in
     // the eval source itself), binding, assigning, or naming a function
     // `eval` / `arguments` is a SyntaxError thrown by the eval call.
-    // Parse the source and scan; fall back to the older substring heuristic
-    // when the source doesn't parse here.
-    let parses = perry_parser::parse_typescript(source, "<eval body>.cjs");
-    let violation = match &parses {
-        Ok(module) => eval_module_has_strict_eval_arguments_violation(module, outer_strict),
-        // SWC enforces some strict early errors at parse time (e.g.
-        // `eval = 42` inside a 'use strict' function body). A source that
-        // fails to parse while strict-mode is in play is a SyntaxError at
-        // the eval call. Keep sloppy parse failures on the existing path —
-        // SWC's TS grammar rejects some legal sloppy JS (legacy octal etc.).
-        Err(_) => outer_strict || source.contains("use strict"),
-    };
+    // A source that does not parse here is judged by the constant fold, whose
+    // parser also knows `super.x`.
+    let violation = perry_parser::parse_typescript(source, "<eval body>.cjs")
+        .is_ok_and(|module| eval_module_has_strict_eval_arguments_violation(&module, outer_strict));
     if !violation {
         return None;
     }

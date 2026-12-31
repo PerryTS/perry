@@ -1,7 +1,7 @@
 //! `--output-type cstaticlib`: the C library of native files as an archive.
 //! A C program links it, with its header, and needs nothing of Perry to run.
 
-// `--output-type cstaticlib` is refused on Windows.
+// `native_library_windows.rs` has the tests of Windows.
 #![cfg(not(windows))]
 
 use object::read::archive::{ArchiveFile, ArchiveKind};
@@ -294,6 +294,7 @@ fn the_archive_is_made_for_another_system_too() {
         ("linux-x86_64", ArchiveKind::Gnu, object::BinaryFormat::Elf),
         ("linux-aarch64", ArchiveKind::Gnu, object::BinaryFormat::Elf),
         ("macos", ArchiveKind::Bsd, object::BinaryFormat::MachO),
+        ("windows", ArchiveKind::Gnu, object::BinaryFormat::Coff),
     ] {
         let dir = tempfile::tempdir().expect("a directory");
         std::fs::create_dir(dir.path().join("out")).expect("a directory");
@@ -306,7 +307,12 @@ fn the_archive_is_made_for_another_system_too() {
         assert_eq!(found, kind, "{target}");
         let file = object::File::parse(object).expect("an object");
         assert_eq!(file.format(), format, "{target}");
-        assert_eq!(defined(object), EXPORTS, "{target}");
+        let mut names = defined(object);
+        if format == object::BinaryFormat::Coff {
+            // Constants such as `__real@3ff0000000000000`, which the linker merges.
+            names.retain(|name| !name.contains('@'));
+        }
+        assert_eq!(names, EXPORTS, "{target}");
         let prefix = if format == object::BinaryFormat::MachO {
             "_"
         } else {
@@ -654,11 +660,6 @@ fn what_a_shared_library_refuses_an_archive_refuses() {
         String::from_utf8_lossy(&compiled.stderr).into_owned()
     };
     let one = "\"use native\"\nexport function one(): number { return 1 }\n";
-    let message = refusal(&[("calc.ts", one)], &["--target", "windows"]);
-    assert!(
-        message.contains("--output-type cstaticlib is not available for Windows yet"),
-        "{message}"
-    );
     let message = refusal(&[("calc.ts", one)], &["--target", "web"]);
     assert!(
         message.contains("--output-type cstaticlib needs native mode"),

@@ -466,6 +466,7 @@ pub(crate) unsafe fn write_file_path_or_fd(
     let mut write = |bytes: &[u8]| match (&mut file, fd) {
         (Some((file, path)), _) => file
             .write_all(bytes)
+            .map_err(crate::fs::fd_entry::wrong_direction)
             .map_err(|err| build_fs_error_value(&err, "write", path)),
         (None, fd) => write_fd_chunk_result(fd.unwrap_or(-1), bytes).map_err(|error| error.value()),
     };

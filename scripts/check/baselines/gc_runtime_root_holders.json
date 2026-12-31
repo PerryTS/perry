@@ -3472,14 +3472,6 @@
       "name": "CLUSTER_GC_REGISTERED"
     },
     {
-      "file": "crates/perry-runtime/src/dyn_eval/interp.rs",
-      "name": "REGISTERED"
-    },
-    {
-      "file": "crates/perry-runtime/src/dyn_eval/mod.rs",
-      "name": "CALL_DEPTH"
-    },
-    {
       "file": "crates/perry-runtime/src/dyn_eval/mod.rs",
       "name": "SOURCE_FN_CACHE"
     },

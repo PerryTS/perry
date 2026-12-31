@@ -101,6 +101,46 @@ pub(crate) fn install() {
     STRING_TO_BIGINT.set(crate::bigint::string_to_bigint);
 }
 
+/// The sign, digits and radix of ECMAScript StringToBigInt, without the arithmetic
+/// that only a program with a BigInt links.
+pub(crate) fn bigint_syntax(raw: &str) -> Option<(bool, &str, u32)> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return Some((false, "0", 10));
+    }
+    let (negative, digits, radix) =
+        if let Some(rest) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+            (false, rest, 16)
+        } else if let Some(rest) = s.strip_prefix("0o").or_else(|| s.strip_prefix("0O")) {
+            (false, rest, 8)
+        } else if let Some(rest) = s.strip_prefix("0b").or_else(|| s.strip_prefix("0B")) {
+            (false, rest, 2)
+        } else if let Some(rest) = s.strip_prefix('-') {
+            (true, rest, 10)
+        } else {
+            (false, s.strip_prefix('+').unwrap_or(s), 10)
+        };
+    if digits.is_empty() || !digits.chars().all(|c| c.is_digit(radix)) {
+        return None;
+    }
+    Some((negative, digits, radix))
+}
+
+/// StringToBigInt, held at the ends of `i128`: exact for every value that a
+/// 64-bit bound is compared with, and in reach of a program without a BigInt.
+pub(crate) fn string_to_bigint_saturating(raw: &str) -> Option<i128> {
+    let (negative, digits, radix) = bigint_syntax(raw)?;
+    let value = digits
+        .chars()
+        .filter_map(|digit| digit.to_digit(radix))
+        .fold(0i128, |value, digit| {
+            value
+                .saturating_mul(i128::from(radix))
+                .saturating_add(i128::from(digit))
+        });
+    Some(if negative { -value } else { value })
+}
+
 #[inline]
 pub(crate) fn bigint_alloc_with_limbs(limbs: impl AsRef<[u64]>) -> *mut BigIntHeader {
     BIGINT_ALLOC_WITH_LIMBS

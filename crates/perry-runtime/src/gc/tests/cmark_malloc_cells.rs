@@ -72,16 +72,8 @@ fn large_string() -> u64 {
 }
 #[cfg(feature = "dyn-eval")]
 fn interpreter_function() -> u64 {
-    use crate::dyn_eval::{InterpBody, InterpFn, register_fn};
-    register_fn(InterpFn {
-        params: Vec::new(),
-        body: InterpBody::Block(Vec::new()),
-        hoisted_vars: Vec::new(),
-        strict: false,
-        node_functions: Default::default(),
-        prologue: Default::default(),
-    })
-    .to_bits()
+    use crate::dyn_eval::{InterpFn, register_fn};
+    register_fn(InterpFn::default()).to_bits()
 }
 
 /// A cycle has started; the marker has scanned nothing yet.

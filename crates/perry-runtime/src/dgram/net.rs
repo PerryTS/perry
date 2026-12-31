@@ -310,6 +310,11 @@ fn message_bytes_inner(value: f64, allow_list: bool) -> Option<Vec<u8>> {
 /// The Node error code of a socket syscall failure: libuv's name for the OS
 /// errno (the one table `util.getSystemErrorMap()` serves).
 pub(crate) fn io_error_code(err: &std::io::Error) -> &'static str {
+    // The table of `io_error` has no Winsock codes.
+    #[cfg(windows)]
+    if let Some(os) = err.raw_os_error() {
+        return crate::event_pump::service_errors::from_os(os, "").code;
+    }
     crate::io_error::io_error_code(err)
 }
 
@@ -770,6 +775,18 @@ pub(crate) fn ref_impl(socket: f64, refed: bool) -> f64 {
         crate::dgram_reactor::set_refed(id, refed);
     }
     socket
+}
+
+#[cfg(all(test, windows))]
+mod errno_code_tests {
+    use super::io_error_code;
+
+    #[test]
+    fn winsock_errors_have_their_libuv_name() {
+        for (os, name) in [(10048, "EADDRINUSE"), (10040, "EMSGSIZE")] {
+            assert_eq!(io_error_code(&std::io::Error::from_raw_os_error(os)), name);
+        }
+    }
 }
 
 #[cfg(all(test, unix))]

@@ -304,20 +304,12 @@ pub(crate) fn collect_readdir_recursive_strings(
         .collect();
     crate::cold_sort::sort_by(&mut items, |a, b| a.0.cmp(&b.0));
     for (path, _) in &items {
-        #[cfg_attr(not(windows), allow(unused_mut))]
-        let mut rel = path
+        let rel = path
             .strip_prefix(root)
             .unwrap_or(path)
             .as_os_str()
             .as_encoded_bytes()
             .to_vec();
-        // Off Windows a backslash is an ordinary byte of the name.
-        #[cfg(windows)]
-        for byte in &mut rel {
-            if *byte == b'\\' {
-                *byte = b'/';
-            }
-        }
         out.push(rel);
     }
     for (path, is_dir) in items {
@@ -360,6 +352,9 @@ pub(crate) fn collect_readdir_recursive_dirents(
         }
     }
     for path in dirs {
+        // Node joins a nested directory, which writes its separators anew.
+        #[cfg(windows)]
+        let path: std::path::PathBuf = path.components().collect();
         collect_readdir_recursive_dirents(&path, true, out);
     }
 }

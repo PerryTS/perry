@@ -11,6 +11,9 @@ mod array_type;
 mod async_module;
 pub use async_module::*;
 pub mod function_metadata;
+
+/// Node's default `highWaterMark` of a byte stream (`getDefaultHighWaterMark()`).
+pub const STREAM_HIGH_WATER_MARK: usize = if cfg!(windows) { 16 * 1024 } else { 64 * 1024 };
 mod function_source;
 pub use function_source::function_source;
 mod object_type;

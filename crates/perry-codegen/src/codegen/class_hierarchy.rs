@@ -13,6 +13,7 @@
 //! callers keep their own deterministic orderings over it.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Mutex;
 
 #[derive(Default)]
 pub(crate) struct ClassHierarchy {
@@ -20,6 +21,9 @@ pub(crate) struct ClassHierarchy {
     children: HashMap<String, Vec<String>>,
     /// Method name → every class name the method table registers it under.
     definers: HashMap<String, Vec<String>>,
+    /// Class name → whether its constructor chain adds undeclared keys. Every
+    /// field read asks, and the answer walks whole constructor bodies.
+    adds_keys: Mutex<HashMap<String, bool>>,
 }
 
 impl ClassHierarchy {
@@ -43,7 +47,24 @@ impl ClassHierarchy {
                 .or_default()
                 .push(class.clone());
         }
-        Self { children, definers }
+        Self {
+            children,
+            definers,
+            adds_keys: Mutex::default(),
+        }
+    }
+
+    /// The answer of `walk` for `class`, walked once per module.
+    pub(crate) fn constructor_adds_keys(&self, class: &str, walk: impl FnOnce() -> bool) -> bool {
+        if let Some(known) = self.adds_keys.lock().unwrap().get(class) {
+            return *known;
+        }
+        let adds = walk();
+        self.adds_keys
+            .lock()
+            .unwrap()
+            .insert(class.to_owned(), adds);
+        adds
     }
 
     /// Every class name whose `extends` chain reaches `ancestor` within
@@ -178,6 +199,15 @@ pub(super) mod tests {
                 assert_eq!(got, want, "ancestor {ancestor}, max_depth {max_depth:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_constructor_is_walked_once_per_class() {
+        let hierarchy = ClassHierarchy::default();
+        assert!(hierarchy.constructor_adds_keys("A", || true));
+        assert!(!hierarchy.constructor_adds_keys("B", || false));
+        assert!(hierarchy.constructor_adds_keys("A", || unreachable!()));
+        assert!(!hierarchy.constructor_adds_keys("B", || unreachable!()));
     }
 
     #[test]

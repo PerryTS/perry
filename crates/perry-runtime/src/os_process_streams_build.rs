@@ -156,7 +156,11 @@ pub(super) fn build_stream_object_with_write(
     js_object_set_field(obj, 5 - o, JSValue::from_bits(writable.to_bits()));
     if !is_stdin {
         js_object_set_field(obj, field_count - 3, JSValue::number(0.0));
-        js_object_set_field(obj, field_count - 2, JSValue::number(65536.0));
+        js_object_set_field(
+            obj,
+            field_count - 2,
+            JSValue::number(perry_abi::STREAM_HIGH_WATER_MARK as f64),
+        );
         js_object_set_field(
             obj,
             field_count - 1,

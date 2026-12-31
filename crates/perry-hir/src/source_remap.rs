@@ -145,6 +145,16 @@ pub fn baked_child(dir: &str, name: &str) -> String {
     format!("{dir}{separator}{name}")
 }
 
+/// The file URL of the module at `baked` ([`baked_path`]). The runtime puts the
+/// URL form of the install root in for the mark, which stays as it is.
+pub fn baked_url(baked: &str) -> String {
+    use perry_abi::source_path::{file_url, url_path};
+    match baked.strip_prefix(INSTALL_ROOT_MARK) {
+        Some(rest) => format!("file://{INSTALL_ROOT_MARK}{}", url_path(rest)),
+        None => file_url(baked),
+    }
+}
+
 /// The path to bake into the program for the module at `real`.
 pub fn baked_path(real: &str) -> Cow<'_, str> {
     match rebased(Path::new(real)) {

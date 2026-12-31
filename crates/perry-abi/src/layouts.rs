@@ -2115,6 +2115,13 @@ pub const CLASS_DECL_INSTANCE_CAPTURES: u32 = 128;
 /// no instance element (field, private method or accessor, captured variable),
 /// so constructing it runs only its superclass.
 pub const CLASS_DECL_ONLY_SUPER: u32 = 256;
+/// `ClassDeclaration.flags`, bits 16 to 23: the inline slots an instance of a
+/// class with private or computed-key fields needs, whoever allocates it.
+/// Compiled code reads such a field at its slot in the object. 0: no such
+/// field in the class or its ancestors.
+pub const CLASS_DECL_INLINE_WIDTH_SHIFT: u32 = 16;
+/// The largest width those bits hold.
+pub const CLASS_DECL_INLINE_WIDTH_MAX: u32 = 0xFF;
 
 /// Explicit dynamic mints: all returns and finalizer carriers are LayoutWords.
 pub mod dynamic_layout_ffi {

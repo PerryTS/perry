@@ -195,13 +195,15 @@ fn compare_with_bound(primitive: f64, bound: f64) -> Option<std::cmp::Ordering> 
         jv.as_bigint_ptr()
     } else if jv.is_any_string() {
         let text = crate::validators::received::read_js_string_pub(primitive);
-        crate::bigint::string_to_bigint(&text)? as *const _
+        // `bound` is an integer of at most 65 bits.
+        return crate::bigint_hooks::string_to_bigint_saturating(&text)
+            .map(|value| value.cmp(&(bound as i128)));
     } else if unsafe { crate::symbol::js_is_symbol(primitive) } != 0 {
         crate::byte_cell_support::throw_type_error(b"Cannot convert a Symbol value to a number")
     } else {
         return crate::builtins::js_number_coerce(primitive).partial_cmp(&bound);
     };
-    Some(crate::bigint::bigint_cmp_f64(bigint, bound).cmp(&0))
+    Some(crate::bigint_hooks::bigint_cmp_f64(bigint, bound).cmp(&0))
 }
 
 /// `checkInt` against the 64-bit BigInt bounds: `value > max`, then
@@ -237,8 +239,8 @@ fn received_value(value: f64) -> String {
     if jv.is_bigint() {
         // Compared before `bigint_decimal` allocates and can move the BigInt.
         let ptr = jv.as_bigint_ptr();
-        let large = crate::bigint::bigint_cmp_f64(ptr, -4_294_967_296.0) < 0
-            || crate::bigint::bigint_cmp_f64(ptr, 4_294_967_296.0) > 0;
+        let large = crate::bigint_hooks::bigint_cmp_f64(ptr, -4_294_967_296.0) < 0
+            || crate::bigint_hooks::bigint_cmp_f64(ptr, 4_294_967_296.0) > 0;
         let digits = bigint_decimal(value);
         let digits = if large {
             add_numerical_separator(&digits)

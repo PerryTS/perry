@@ -76,7 +76,7 @@ fn site(
         "death": {"at": death, "body": ctx.func.name},
         "fate": b.fate, "proof": b.proof,
         "copy": {"body": ctx.func.name, "site": null, "emission": ordinal},
-        "compile_sha": option_env!("PERRY_BUILD_GIT_SHA").unwrap_or("unknown"),
+        "compile_sha": super::compile_sha(),
     });
     super::covered(
         Fact::Lifetime,

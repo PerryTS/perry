@@ -1843,6 +1843,16 @@ fn get_field_by_name_past_data_probe(
                         ) {
                             return JSValue::from_bits(v.to_bits());
                         }
+                        // The recorded prototype of a promise made for another
+                        // `new.target` answers before the realm's.
+                        if let Some(proto) =
+                            crate::object::prototype_chain::object_static_prototype(raw)
+                        {
+                            return crate::object::prototype_chain::resolve_inherited_field_from_prototype(
+                                raw, proto, key,
+                            )
+                            .unwrap_or_else(JSValue::undefined);
+                        }
                         if matches!(name_bytes, b"then" | b"catch" | b"finally")
                             && let Some(v) = crate::promise::js_promise_bound_method(
                                 raw as *mut crate::promise::Promise,
@@ -1864,14 +1874,10 @@ fn get_field_by_name_past_data_probe(
                             let v = crate::object::builtin_constructor_value("Promise");
                             return JSValue::from_bits(v.to_bits());
                         }
-                        // Any other name is a member of `Promise.prototype`; a
-                        // recorded prototype was walked before this arm. A Promise
+                        // Any other name is a member of `Promise.prototype`. A Promise
                         // is a `GC_TYPE_PROMISE` cell, not an `ObjectHeader`;
                         // never fall through to the field/vtable path below (it
                         // would reinterpret the promise's bytes).
-                        if crate::object::prototype_chain::object_static_prototype(raw).is_some() {
-                            return JSValue::undefined();
-                        }
                         let proto = crate::object::builtin_prototype_value("Promise");
                         let value = crate::proxy::js_reflect_get(
                             proto,

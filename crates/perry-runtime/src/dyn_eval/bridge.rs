@@ -254,31 +254,67 @@ pub(crate) fn delete_index(base: f64, key: f64) -> bool {
     })
 }
 
-/// DefinePropertyOrThrow of a non-enumerable own data property, which never
-/// consults the prototype chain: a method or `constructor` is writable and
-/// configurable, a class's `prototype` is neither.
-pub(crate) fn define_own_data(target: f64, key: f64, value: f64, writable_configurable: bool) {
+/// `super.x = value`: the setter or attributes come from `base`, the write goes
+/// to `receiver`, which decides for R-INTERP-NS.
+pub(crate) fn set_super(base: f64, key: f64, value: f64, receiver: f64) {
+    // SAFETY: a live operand.
+    let holder = unsafe { crate::object::builtin_proto::interp_protected_holder(receiver) };
+    crate::dyn_eval_hooks::interp_write_scope(holder, || {
+        crate::proxy::js_put_value_set(base, key, value, receiver, 1)
+    });
+}
+
+/// DefinePropertyOrThrow, which never consults the prototype chain.
+/// `descriptor` holds the fields the property gets; an accessor keeps the half
+/// it does not name.
+pub(crate) fn define_own(target: f64, key: f64, descriptor: &[(&str, f64)]) {
     let target_idx = root_push(target);
     let key_idx = root_push(key);
-    let value_idx = root_push(value);
+    let value_idxs: Vec<usize> = descriptor
+        .iter()
+        .map(|(_, value)| root_push(*value))
+        .collect();
     let desc_idx = root_push(object_new());
-    set_member(root_get(desc_idx), "value", root_get(value_idx));
-    set_member(
-        root_get(desc_idx),
-        "writable",
-        boolean(writable_configurable),
-    );
-    set_member(
-        root_get(desc_idx),
-        "configurable",
-        boolean(writable_configurable),
-    );
-    crate::object::js_object_define_property(
-        root_get(target_idx),
-        root_get(key_idx),
-        root_get(desc_idx),
-    );
+    for ((name, _), value_idx) in descriptor.iter().zip(value_idxs) {
+        set_member(root_get(desc_idx), name, root_get(value_idx));
+    }
+    // SAFETY: a live operand.
+    let holder =
+        unsafe { crate::object::builtin_proto::interp_protected_holder(root_get(target_idx)) };
+    crate::dyn_eval_hooks::interp_write_scope(holder, || {
+        crate::object::js_object_define_property(
+            root_get(target_idx),
+            root_get(key_idx),
+            root_get(desc_idx),
+        )
+    });
     roots_truncate(target_idx);
+}
+
+/// A non-enumerable own data property: a method or `constructor` is writable
+/// and configurable, a class's `prototype` is neither.
+pub(crate) fn define_hidden(target: f64, key: f64, value: f64, writable_configurable: bool) {
+    let open = boolean(writable_configurable);
+    define_own(
+        target,
+        key,
+        &[("value", value), ("writable", open), ("configurable", open)],
+    );
+}
+
+/// CreateDataPropertyOrThrow.
+pub(crate) fn define_data(target: f64, key: f64, value: f64) {
+    let yes = boolean(true);
+    define_own(
+        target,
+        key,
+        &[
+            ("value", value),
+            ("writable", yes),
+            ("enumerable", yes),
+            ("configurable", yes),
+        ],
+    );
 }
 
 pub(crate) fn set_member(base: f64, name: &str, value: f64) {
@@ -390,6 +426,18 @@ pub(crate) fn call_method_value(base: f64, key: f64, args: &[f64]) -> f64 {
 /// where `NullObject` arrives as a Function-constructor parameter).
 pub(crate) fn construct(callee: f64, args: &[f64]) -> f64 {
     unsafe { crate::object::js_new_function_construct(callee, args.as_ptr(), args.len()) }
+}
+
+/// `super(args…)`: construct `parent` for `new_target`.
+pub(crate) fn construct_for(parent: f64, args: &[f64], new_target: f64) -> f64 {
+    unsafe {
+        crate::object::js_new_function_construct_with_new_target(
+            parent,
+            args.as_ptr(),
+            args.len(),
+            new_target,
+        )
+    }
 }
 
 // ── globals ────────────────────────────────────────────────────────────────

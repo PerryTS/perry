@@ -90,9 +90,106 @@ unsafe fn release(owner: f64) {
 }
 
 unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner: f64) -> f64 {
-    unsafe {
-        let socket = RootedSocket::new(owner);
+    let socket = RootedSocket::new(owner);
+    // SAFETY: the closure captures the server; the listener's socket is live.
+    let opened = unsafe {
         let server_handle = perry_ffi::closure_capture_f64(closure, 0) as i64;
+        open_session(server_handle, &socket).map(|opened| (server_handle, opened))
+    };
+    let Some((server_handle, (session, secure))) = opened else {
+        return undefined();
+    };
+    crate::server::http_server::emit_to_listeners(server_handle, "connection", &[socket.value()]);
+    if !secure {
+        send_preface(session);
+    }
+    undefined()
+}
+
+/// Node sends the session's first SETTINGS from a scheduled write, after
+/// every 'connection' listener has run: a listener that destroys the
+/// socket leaves nothing on the wire. A socket write goes to the kernel
+/// at once, so the preface waits for the listeners here.
+fn send_preface(session: i64) {
+    with_session(session, |codec| {
+        if !codec.destroyed {
+            conn::flush(codec);
+        }
+    });
+}
+
+/// A socket that `server.emit('connection', socket)` handed over. The
+/// program's listeners run before [`Handed::serve`].
+pub(crate) struct Handed {
+    socket: RootedSocket,
+    session: i64,
+    /// What the program read and put back (`unshift`), and whether the peer
+    /// ended after it.
+    bytes: Vec<u8>,
+    ended: bool,
+}
+
+/// Whether [`hand_over`] serves this kind of socket on this server, open or
+/// not: a `net.Socket` without TLS, on a server without TLS.
+pub(crate) fn serves(server_handle: i64, socket: f64) -> bool {
+    let plaintext =
+        perry_ffi::get_handle::<crate::server::http2_server::Http2SecureServer>(server_handle)
+            .is_some_and(|server| server.plaintext);
+    plaintext
+        && match net::socket_link(socket) {
+            Ok(_) => !net::tls_installed(socket),
+            Err(miss) => miss == np::PayloadMiss::Closed,
+        }
+}
+
+/// Give a socket that the program accepted or opened itself to a server, as
+/// Node's own `'connection'` listener does. Only an open one that the
+/// server [`serves`]. Throws for one that has a session.
+pub(crate) fn hand_over(server_handle: i64, socket: f64) -> Option<Handed> {
+    if !serves(server_handle, socket) || net::socket_link(socket).is_err() || !super::enabled() {
+        return None;
+    }
+    let socket = RootedSocket::new(socket);
+    if with_codec(&socket, |_| ()).is_some() {
+        drop(socket);
+        perry_ffi::throw_with_code(
+            "The socket is already bound to an Http2Session",
+            "ERR_HTTP2_SOCKET_BOUND",
+            perry_ffi::ErrorKind::Error,
+        );
+    }
+    let (bytes, ended) = net::take_over(socket.value())?;
+    register();
+    // SAFETY: the socket is rooted and was open just now.
+    let (session, _) = unsafe { open_session(server_handle, &socket) }?;
+    Some(Handed {
+        socket,
+        session,
+        bytes,
+        ended,
+    })
+}
+
+impl Handed {
+    pub(crate) fn serve(&self) {
+        // A listener can have destroyed it.
+        if with_codec(&self.socket, |_| ()).is_none() {
+            return;
+        }
+        send_preface(self.session);
+        if !self.bytes.is_empty() {
+            conn::feed(Target::Session(self.session), &self.bytes);
+        }
+        if self.ended {
+            conn::on_eof(Target::Session(self.session));
+        }
+    }
+}
+
+/// Make `socket` a connection of the server: its session, and whether it is
+/// encrypted. The `'connection'` listeners have not run.
+unsafe fn open_session(server_handle: i64, socket: &RootedSocket) -> Option<(i64, bool)> {
+    unsafe {
         let Some((settings, allow_http1, budget, secure, tls_callbacks)) =
             perry_ffi::get_handle::<crate::server::http2_server::Http2SecureServer>(server_handle)
                 .map(|server| {
@@ -106,7 +203,7 @@ unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner
                 })
         else {
             net::destroy(socket.value());
-            return undefined();
+            return None;
         };
         let asks = secure && tls_callbacks.map(f64::to_bits) != [undefined().to_bits(); 2];
         if asks {
@@ -173,7 +270,7 @@ unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner
         net::set_codec(socket.value(), "h2", codec.get(), release);
         if net::set_route(socket.value(), LINK_SUBSYSTEM).is_err() {
             net::destroy(socket.value());
-            return undefined();
+            return None;
         }
         if secure {
             let callback = scope.root_addr(perry_ffi::alloc_closure(
@@ -240,23 +337,7 @@ unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner
             "close",
             f64::from_bits(JsValue::from_object_ptr(on_close.get() as *mut u8).bits()),
         );
-        crate::server::http_server::emit_to_listeners(
-            server_handle,
-            "connection",
-            &[socket.value()],
-        );
-        if !secure {
-            // Node sends the session's first SETTINGS from a scheduled write, after
-            // every 'connection' listener has run: a listener that destroys the
-            // socket leaves nothing on the wire. A socket write goes to the kernel
-            // at once, so the preface waits for the listeners here.
-            with_session(session, |codec| {
-                if !codec.destroyed {
-                    conn::flush(codec);
-                }
-            });
-        }
-        undefined()
+        Some((session, secure))
     }
 }
 
@@ -429,6 +510,11 @@ fn undefined() -> f64 {
     f64::from_bits(JsValue::UNDEFINED.bits())
 }
 
+fn register() {
+    static REGISTERED: std::sync::Once = std::sync::Once::new();
+    REGISTERED.call_once(|| assert!(tl::register_link_sink(LINK_SUBSYSTEM, sink)));
+}
+
 /// `options` are the bind flags of `target`, with what the cluster adds.
 pub(crate) fn listen(
     server_handle: i64,
@@ -437,8 +523,7 @@ pub(crate) fn listen(
     tls: Option<std::sync::Arc<perry_ext_net::ServerTls>>,
     no_delay: bool,
 ) -> Result<(u16, String), tl::NetError> {
-    static REGISTERED: std::sync::Once = std::sync::Once::new();
-    REGISTERED.call_once(|| assert!(tl::register_link_sink(LINK_SUBSYSTEM, sink)));
+    register();
     let scope = TransientRootScope::enter();
     let existing = crate::server::http_server::with_base_server(server_handle, |server| {
         server.transport_listener

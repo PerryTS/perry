@@ -436,7 +436,7 @@ pub(super) unsafe fn construct_function_impl(
         );
     }
     #[cfg(feature = "dyn-eval")]
-    if let Some(value) = crate::dyn_eval_hooks::construct_derived_default(
+    if let Some(value) = crate::dyn_eval_hooks::construct_derived(
         func_value,
         raw_args(args_ptr, args_len),
         func_value,
@@ -1106,11 +1106,9 @@ unsafe fn new_function_construct_with_new_target_impl(
         return value;
     }
     #[cfg(feature = "dyn-eval")]
-    if let Some(value) = crate::dyn_eval_hooks::construct_derived_default(
-        func_value,
-        raw_args(args_ptr, args_len),
-        nt,
-    ) {
+    if let Some(value) =
+        crate::dyn_eval_hooks::construct_derived(func_value, raw_args(args_ptr, args_len), nt)
+    {
         return value;
     }
     if nt.to_bits() == func_value.to_bits() {

@@ -41,8 +41,7 @@ pub(in crate::stmt::loops) fn lower_packed_f64_versioned_for_with_protocol(
 
     // Before the guard: a copy that gives up in the middle of the loop, and a
     // refused guard, both reach the slow preheader, which reads this slot.
-    let narrowed = crate::expr::int64_local::narrow(ctx, matched.counter_id)
-        .map(|wide| (wide, ctx.i32_counter_slots[&matched.counter_id].clone()));
+    let narrowed = crate::expr::int64_local::narrow(ctx, matched.counter_id);
 
     let arr_expr = perry_hir::Expr::LocalGet(matched.array_id);
     let arr_box = lower_expr(ctx, &arr_expr)?;
@@ -268,9 +267,7 @@ pub(in crate::stmt::loops) fn lower_packed_f64_versioned_for_with_protocol(
     ctx.receiver_descriptors
         .dematerialize_scope(packed_scope_id);
     acc_scope.finish(ctx);
-    if let Some((wide, slot)) = &narrowed {
-        crate::expr::int64_local::widen(ctx, matched.counter_id, wide, slot);
-    }
+    crate::expr::int64_local::widen(ctx, matched.counter_id, narrowed.as_ref());
     if !ctx.block().is_terminated() {
         ctx.block().br(&merge_label);
     }
@@ -280,9 +277,7 @@ pub(in crate::stmt::loops) fn lower_packed_f64_versioned_for_with_protocol(
         ctx.i32_counter_slots.remove(&matched.counter_id);
     }
     ctx.current_block = slow_pre_idx;
-    if let Some((wide, slot)) = &narrowed {
-        crate::expr::int64_local::widen(ctx, matched.counter_id, wide, slot);
-    }
+    crate::expr::int64_local::widen(ctx, matched.counter_id, narrowed.as_ref());
     let slow_condition = protocol.map_or(condition, |(_, condition, _, _)| Some(condition));
     let slow_body = protocol.map_or(body, |(_, _, _, body)| body);
     lower_for_after_init(

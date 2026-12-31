@@ -579,7 +579,7 @@ fn suite_passes(flags: &[&str]) {
     );
 }
 
-// `thread` of native files is refused on Windows.
+// It calls `pread`, `fsync` and others that the C library of Windows lacks.
 #[cfg(not(windows))]
 #[test]
 fn the_suite_of_the_memory_package_passes() {
@@ -1058,13 +1058,10 @@ export function f(a: Int32Array, n: u32, i: number): number {
 /// calls them.
 const THREADS: &str = include_str!("fixtures/native_threads/threads.ts");
 const THREADS_MAIN: &str = include_str!("fixtures/native_threads/main.ts");
-#[cfg(not(windows))]
 /// What Node prints for `main.ts`, where the threads run one after another:
 /// node --conditions=perry main.ts
 const THREADS_EXPECTED: &str = include_str!("fixtures/native_threads/expected.txt");
 
-// `thread` of native files is refused on Windows.
-#[cfg(not(windows))]
 #[test]
 fn threads_give_what_node_gives() {
     let files = [("threads.ts", THREADS), ("main.ts", THREADS_MAIN)];
@@ -1423,23 +1420,14 @@ fn a_native_file_compiles_for_another_system() {
 }
 
 #[test]
-fn threads_compile_for_another_system_but_not_for_windows() {
+fn threads_compile_for_another_system() {
     let dir = tempfile::tempdir().expect("a directory");
     let files = [("threads.ts", THREADS), ("main.ts", THREADS_MAIN)];
-    let compiled = compile_with(
-        dir.path(),
-        &files,
-        &["--target", "linux-aarch64", "--no-link"],
-    );
-    let output = String::from_utf8_lossy(&compiled.stderr);
-    assert!(compiled.status.success(), "{output}");
-    let compiled = compile_with(dir.path(), &files, &["--target", "windows", "--no-link"]);
-    let output = String::from_utf8_lossy(&compiled.stderr);
-    assert!(!compiled.status.success(), "{output}");
-    assert!(
-        output.contains("`thread` and `join` of native files are not available for Windows yet"),
-        "{output}"
-    );
+    for target in ["linux-aarch64", "windows-x86_64", "windows-aarch64"] {
+        let compiled = compile_with(dir.path(), &files, &["--target", target, "--no-link"]);
+        let output = String::from_utf8_lossy(&compiled.stderr);
+        assert!(compiled.status.success(), "{target}: {output}");
+    }
 }
 
 /// LLVM makes a call of `strlen` or `wcslen` out of a loop that looks for the

@@ -544,7 +544,9 @@ fn note_learned_inline_fields(obj_ptr: usize, class_id: u32, needed_fields: u32)
     unsafe {
         let e = &mut (*t.get())[slot];
         if e.0 != class_id {
-            *e = (class_id, needed_fields);
+            let declared =
+                super::class_registry::declarations::declared_inline_width(class_id).unwrap_or(0);
+            *e = (class_id, needed_fields.max(declared));
         } else if e.1 < needed_fields {
             e.1 = needed_fields;
         }
@@ -552,8 +554,8 @@ fn note_learned_inline_fields(obj_ptr: usize, class_id: u32, needed_fields: u32)
 }
 
 /// Inline field count to pre-size a dynamic construct of `class_id` with —
-/// the learned high-water mark, or 0 when nothing was learned (caller keeps
-/// its default).
+/// the learned high-water mark, never below the width the class declares for
+/// its private fields; 0 when there is neither (caller keeps its default).
 #[inline]
 pub(crate) fn learned_inline_field_count(class_id: u32) -> u32 {
     if class_id == 0 {
@@ -563,7 +565,26 @@ pub(crate) fn learned_inline_field_count(class_id: u32) -> u32 {
     let t = hot_learned_inline_fields();
     // SAFETY: as in `note_learned_inline_fields` above.
     let e = unsafe { (*t.get())[slot] };
-    if e.0 == class_id { e.1 } else { 0 }
+    if e.0 == class_id {
+        return e.1;
+    }
+    declared_inline_field_count(class_id, slot)
+}
+
+/// The first question about `class_id`: its declaration's width, kept in the
+/// table unless that would cost another class what it learned.
+#[cold]
+fn declared_inline_field_count(class_id: u32, slot: usize) -> u32 {
+    let Some(declared) = super::class_registry::declarations::declared_inline_width(class_id)
+    else {
+        return 0;
+    };
+    // SAFETY: as in `note_learned_inline_fields` above.
+    let e = unsafe { &mut (*hot_learned_inline_fields().get())[slot] };
+    if e.0 == 0 || declared != 0 {
+        *e = (class_id, declared);
+    }
+    declared
 }
 
 /// Store into the owner's traced spill array. Exotic expandos use their
@@ -671,6 +692,27 @@ mod tests {
         // An overwrite is not a new position and teaches nothing new.
         spill_set(obj as usize, 3, 3.0f64.to_bits());
         assert_eq!(learned_inline_field_count(CID), 5);
+    }
+
+    /// Compiled code reads a private field at its slot in the object, so the
+    /// first instance of the class, allocated by no `new`, has room for it.
+    #[test]
+    fn a_declared_width_holds_before_anything_is_learned() {
+        use crate::object::class_registry::declarations::{
+            ClassDeclaration, js_register_class_declaration,
+        };
+        let _lock = crate::gc::global_side_table_test_lock();
+        const CID: u32 = 0x6B45_5A21;
+        static DECL: ClassDeclaration = ClassDeclaration {
+            flags: ClassDeclaration::native(&[]).flags
+                | 6 << perry_abi::layouts::CLASS_DECL_INLINE_WIDTH_SHIFT,
+            ..ClassDeclaration::native(&[])
+        };
+        unsafe { js_register_class_declaration(CID, &DECL) };
+        assert_eq!(learned_inline_field_count(CID), 6);
+        let obj = js_object_alloc(CID, 0);
+        spill_set(obj as usize, 8, crate::value::TAG_UNDEFINED);
+        assert_eq!(learned_inline_field_count(CID), 9);
     }
 
     /// The overwrite itself must execute before checking the layout counter.

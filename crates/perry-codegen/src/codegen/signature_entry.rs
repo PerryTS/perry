@@ -1079,12 +1079,24 @@ pub(crate) fn try_lower_typed_method_call(
     else {
         return Ok(None);
     };
-    if !matches!(
-        crate::expr::wpfacts_access::proven_receiver_classes(ctx, object),
-        Some((_, false))
-    ) {
-        return Ok(None);
-    }
+    // `recv.#m(..)`: with the brand proven, the call's object is `recv`.
+    let object = match object.as_ref() {
+        Expr::PrivateGuard {
+            kind: 1,
+            op: 0,
+            class_id,
+            object: receiver,
+            ..
+        } if crate::expr::private_facts::brand_holds(ctx, receiver, *class_id) => receiver,
+        _ if matches!(
+            crate::expr::wpfacts_access::proven_receiver_classes(ctx, object),
+            Some((_, false))
+        ) =>
+        {
+            object
+        }
+        _ => return Ok(None),
+    };
     let sig = tm.plan.signature.clone().expect("a typed plan");
     let defaults = tm.plan.sig_defaults.clone();
     crate::verify_facts::consumed(Fact::Signature, || serde_json::json!({ "call": offset }));
@@ -1144,6 +1156,11 @@ pub(crate) fn try_lower_typed_method_call(
     let value = ctx
         .block()
         .call(sig_llvm_ty(sig.ret), &sig_name, &call_args);
+    if sig.ret != FactsRep::I32 {
+        crate::lower_call::method_override::publish_constructive_method_truthy(
+            ctx, &public, &value,
+        );
+    }
     roots.release(ctx);
     Ok(Some(if sig.ret == FactsRep::I32 {
         ctx.block().sitofp(I32, &value, DOUBLE)

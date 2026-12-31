@@ -218,7 +218,7 @@ impl Default for ContextOptions {
 }
 
 pub(crate) fn compiled_function_source_for_closure(closure: usize) -> Option<String> {
-    owned_state::function_source(closure)
+    owned_state::function_source(closure).or_else(|| crate::dyn_eval_hooks::function_text(closure))
 }
 
 pub(crate) fn function_source_for_closure(closure: usize) -> String {

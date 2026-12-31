@@ -1,0 +1,63 @@
+// `new Function` and `eval` with a constant text, which the compiler reads.
+const show = (text: string, run: () => unknown) => {
+  let result = "ok";
+  try {
+    run();
+  } catch (error: any) {
+    result = error.name;
+  }
+  console.log(text, result);
+};
+show("\"a\", \"a\", \"'use strict'; return a\"", () => new Function("a", "a", "'use strict'; return a"));
+show("\"a=1\", \"a\", \"\"", () => new Function("a=1", "a", ""));
+show("\"'use strict'; [eval] = [1]\"", () => new Function("'use strict'; [eval] = [1]"));
+show("\"arguments = 1\"", () => new Function("arguments = 1"));
+show("\"'use strict'; (function arguments() {})\"", () => new Function("'use strict'; (function arguments() {})"));
+show("\"function arguments() { 'use strict' }\"", () => new Function("function arguments() { 'use strict' }"));
+show("\"a\", \"{ let a }\"", () => new Function("a", "{ let a }"));
+show("\"a = 1\", \"let a\"", () => new Function("a = 1", "let a"));
+show("\"let a; var a\"", () => new Function("let a; var a"));
+show("\"{ function a() {} function a() {} }\"", () => new Function("{ function a() {} function a() {} }"));
+show("\"switch (1) { case 1: let a; case 2: let a }\"", () => new Function("switch (1) { case 1: let a; case 2: let a }"));
+show("\"try {} catch (e) { let e }\"", () => new Function("try {} catch (e) { let e }"));
+show("\"const a\"", () => new Function("const a"));
+show("\"(a, a) => 1\"", () => new Function("(a, a) => 1"));
+show("\"function f([a], a) { }\"", () => new Function("function f([a], a) { }"));
+show("\"this.#x\"", () => new Function("this.#x"));
+show("\"class A { get #x() {} set #x(v) {} }\"", () => new Function("class A { get #x() {} set #x(v) {} }"));
+show("\"class A { #constructor }\"", () => new Function("class A { #constructor }"));
+show("\"super()\"", () => new Function("super()"));
+show("\"class A extends Object { m() { super() } }\"", () => new Function("class A extends Object { m() { super() } }"));
+show("\"class A { static prototype() {} }\"", () => new Function("class A { static prototype() {} }"));
+show("\"class A { x = arguments }\"", () => new Function("class A { x = arguments }"));
+show("\"class A { static { return } }\"", () => new Function("class A { static { return } }"));
+show("\"({ f() { super() } })\"", () => new Function("({ f() { super() } })"));
+show("\"new.target = 1\"", () => new Function("new.target = 1"));
+show("\"'use strict'; '\\\\01'\"", () => new Function("'use strict'; '\\01'"));
+show("\"'use strict'; implements = 1\"", () => new Function("'use strict'; implements = 1"));
+show("\"break a\"", () => new Function("break a"));
+show("\"a = 1\", \"'use strict'; return a\"", () => new Function("a = 1", "'use strict'; return a"));
+show("\"1 = 2\"", () => new Function("1 = 2"));
+show("\"if (1) function f() {}\"", () => new Function("if (1) function f() {}"));
+show("\"while (1) function f() {}\"", () => new Function("while (1) function f() {}"));
+show("\"({ __proto__: 1, __proto__: 2 })\"", () => new Function("({ __proto__: 1, __proto__: 2 })"));
+show("\"-1 ** 2\"", () => new Function("-1 ** 2"));
+show("\"import.meta\"", () => new Function("import.meta"));
+show("\"<a/>\"", () => new Function("<a/>"));
+show("\"enum A {}\"", () => new Function("enum A {}"));
+show("eval 'use strict'; arguments = 1", () => eval("'use strict'; arguments = 1"));
+show("indirect eval 'use strict'; arguments = 1", () => (0, eval)("'use strict'; arguments = 1"));
+show("eval let a; let a", () => eval("let a; let a"));
+show("indirect eval let a; let a", () => (0, eval)("let a; let a"));
+show("eval return 1", () => eval("return 1"));
+show("indirect eval return 1", () => (0, eval)("return 1"));
+show("eval break", () => eval("break"));
+show("indirect eval break", () => (0, eval)("break"));
+show("eval this.#x", () => eval("this.#x"));
+show("indirect eval this.#x", () => (0, eval)("this.#x"));
+show("eval super.x", () => eval("super.x"));
+show("indirect eval super.x", () => (0, eval)("super.x"));
+show("eval super()", () => eval("super()"));
+show("indirect eval super()", () => (0, eval)("super()"));
+show("eval class A { #x; #x }", () => eval("class A { #x; #x }"));
+show("indirect eval class A { #x; #x }", () => (0, eval)("class A { #x; #x }"));

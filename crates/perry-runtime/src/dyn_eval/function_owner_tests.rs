@@ -17,14 +17,7 @@ fn call0(function: f64) -> f64 {
     }
 }
 fn empty() -> InterpFn {
-    InterpFn {
-        params: Vec::new(),
-        body: InterpBody::Block(Vec::new()),
-        hoisted_vars: Vec::new(),
-        strict: false,
-        prologue: Default::default(),
-        node_functions: Default::default(),
-    }
+    InterpFn::default()
 }
 #[test]
 fn node_memos_are_owned_by_their_parent_ast() {

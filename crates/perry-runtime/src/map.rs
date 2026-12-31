@@ -787,7 +787,7 @@ impl Hash for MapPtrKey {
         if !big.is_null() {
             // Distinct domain tag so bigint content hashes never collide
             // with raw pointer-bit patterns of other key kinds.
-            state.write_u64(0xB16_1247 ^ unsafe { crate::bigint::BigIntHeader::value_hash(big) });
+            state.write_u64(0xB16_1247 ^ unsafe { crate::fast_hash::bigint_hash(big) });
             return;
         }
         bits.hash(state);

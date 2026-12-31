@@ -17,7 +17,7 @@ use perry_ffi::native_payload::{self as np, OwnerLink, PayloadMiss};
 use perry_ffi::turnloop_net as tl;
 use perry_ffi::{JsThis, JsValue, RawClosureHeader, TransientRootScope};
 
-pub(crate) const HIGH_WATER_MARK: usize = 64 * 1024;
+pub(crate) const HIGH_WATER_MARK: usize = perry_ffi::STREAM_HIGH_WATER_MARK;
 
 unsafe extern "C" {
     fn js_value_is_closure(bits: i64) -> i32;
@@ -2267,7 +2267,7 @@ pub(crate) fn schedule_readable(owner: f64) {
 }
 
 /// Returns false when the failure destroyed the socket.
-fn start_read(owner: f64, socket: OwnerLink) -> bool {
+pub(crate) fn start_read(owner: f64, socket: OwnerLink) -> bool {
     // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle,
     // and field/core access ends before allocation or JS.
     let result = unsafe {

@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 use std::io::Write as _;
 
 /// Node's default `highWaterMark`: `write()` answers `false` from here on.
-pub(crate) const HIGH_WATER_MARK: usize = 64 * 1024;
+pub(crate) const HIGH_WATER_MARK: usize = perry_ffi::STREAM_HIGH_WATER_MARK;
 
 unsafe extern "C" {
     fn js_queue_next_tick(callback: i64);

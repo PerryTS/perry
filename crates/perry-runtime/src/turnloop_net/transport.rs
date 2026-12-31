@@ -868,7 +868,7 @@ pub unsafe fn pipe_connect(
     with_driver(|driver| {
         let handle = driver
             .pipe_connect(&PipeName(path.to_path_buf()), name.token(OP_CONNECT))
-            .map_err(|e| map_error(e, "connect"))?;
+            .map_err(|e| pipe_connect_error(e, path))?;
         let mut entry = Entry::new(handle, c.route, false);
         entry.path = Some(path.into());
         entry.connecting = true;

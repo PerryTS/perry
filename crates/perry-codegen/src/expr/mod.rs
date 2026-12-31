@@ -8,8 +8,7 @@
 //! error so a user running `--backend llvm` on richer TypeScript gets a
 //! one-line explanation instead of a silent broken binary.
 
-use crate::expr::record_value::AccessRecord;
-use crate::expr::record_value::ValueRecord;
+use crate::expr::record_value::{AccessRecord, ValueRecord};
 use anyhow::Result;
 use perry_hir::types::Type as HirType;
 use perry_hir::{BinaryOp, CompareOp, Expr, UnaryOp};
@@ -173,6 +172,7 @@ mod object_literal;
 mod object_spread;
 mod pod_layout_constants;
 mod pod_record;
+pub(crate) mod private_facts;
 mod property_get_names;
 mod proven_view_access;
 mod proven_view_guarded;
@@ -3741,7 +3741,7 @@ pub(crate) mod element_shape_reads;
 mod generator_control_slots;
 pub(crate) mod ic_fast_split;
 mod js_runtime;
-mod literals_vars;
+pub(crate) mod literals_vars;
 pub(crate) mod private_resume_frame;
 pub(crate) mod resume_locals;
 pub(crate) use literals_vars::{

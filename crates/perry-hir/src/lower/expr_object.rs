@@ -801,8 +801,8 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
     }
 
     /// Conservative: any `super.x` / `super[x]` / `super(...)` anywhere in the
-    /// body — nested functions and classes included — keeps the method on the
-    /// home-object-carrying route.
+    /// body — nested functions, classes and constant `eval` texts included —
+    /// keeps the method on the home-object-carrying route.
     fn function_body_uses_super(function: &ast::Function) -> bool {
         use swc_ecma_visit::{Visit, VisitWith};
         struct Finder(bool);
@@ -815,6 +815,10 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                     self.0 = true;
                 }
                 callee.visit_children_with(self);
+            }
+            fn visit_call_expr(&mut self, call: &ast::CallExpr) {
+                self.0 |= crate::eval_classifier::is_eval_of_super(call);
+                call.visit_children_with(self);
             }
         }
         let mut finder = Finder(false);

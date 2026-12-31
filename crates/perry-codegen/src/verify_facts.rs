@@ -20,6 +20,22 @@ pub(crate) use coverage::{Fact, consumed};
 #[cfg(feature = "llvm-inprocess")]
 pub(crate) use coverage::{emitted, optimized};
 
+static COMPILE_SHA: OnceLock<&'static str> = OnceLock::new();
+
+/// Names the commit the compiler was built from, for the `compile_sha` field of
+/// the reports. The perry binary holds the value and says it once, when it
+/// starts: were it built into this crate, every commit would recompile it.
+pub fn set_compile_sha(sha: &'static str) {
+    COMPILE_SHA
+        .set(sha)
+        .expect("the compiler's commit is named once");
+}
+
+/// The commit perry named; only this crate's own tests run without one.
+fn compile_sha() -> &'static str {
+    COMPILE_SHA.get().copied().unwrap_or("unknown")
+}
+
 /// A solver site identity, without a second derivation or display-string parsing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SiteClaim {
@@ -638,7 +654,7 @@ fn raw_site_inner(
         "key": key, "verdict": verdict,
         "proven_receivers": receivers,
         "copy": {"body": ctx.func.name, "site":COPY_SITE.with(|s| s.get()), "emission": ordinal},
-        "compile_sha": option_env!("PERRY_BUILD_GIT_SHA").unwrap_or("unknown"),
+        "compile_sha": compile_sha(),
         "expectation": expectation,
     });
     if let Some(predicate) = predicate {
@@ -666,7 +682,7 @@ pub(crate) fn raw_entry_site(prefix: &str, copy: &str, fact: Fact, what: &str) -
         "marker": "PERRY_FALSE_PROOF", "module": name, "byte_offset": null,
         "key": what, "verdict": fact.name(), "proven_receivers": [],
         "copy": {"body": copy, "site": null, "emission": ordinal},
-        "compile_sha": option_env!("PERRY_BUILD_GIT_SHA").unwrap_or("unknown"),
+        "compile_sha": compile_sha(),
         "expectation": what, "predicate": fact.name(),
     });
     let mut bytes = serde_json::to_vec(&metadata).expect("static verification metadata");
@@ -901,7 +917,7 @@ pub(crate) fn raw_body_entry(lf: &mut crate::function::LlFunction, id: u32) {
     });
     let meta = serde_json::json!({"marker":"PERRY_FALSE_PROOF", "module":module,
         "byte_offset":null, "key":"<entry>", "verdict":"Activation", "proven_receivers":[],
-        "copy":{"body":lf.name,"emission":ordinal}, "compile_sha":option_env!("PERRY_BUILD_GIT_SHA").unwrap_or("unknown")});
+        "copy":{"body":lf.name,"emission":ordinal}, "compile_sha":compile_sha()});
     let mut bytes = serde_json::to_vec(&meta).unwrap();
     bytes.pop();
     let (ptr, len) = raw_bytes("__perry_body", &bytes);

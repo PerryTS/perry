@@ -7896,9 +7896,9 @@ dependencies = [
 
 [[package]]
 name = "turnloop"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "49e2f1ca53e1247f717acf892f0f36d25b962f865e4e9d6b3c579ddc93d1b40f"
+checksum = "f1b1e56f7275ba4a786f0c1ce1d4b5d06de377e91821ef7353dff1df1fdccfe5"
 dependencies = [
  "futures-io",
  "js-sys",
@@ -7912,9 +7912,9 @@ dependencies = [
 
 [[package]]
 name = "turnloop-http"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a57a11136eddf56f1d52ce07af559dfe1717497199abdce67364db4e69675da2"
+checksum = "65eca48daaade563db98f10f4cf34e64f7833400d8dd3c6be14344dba31dc156"
 dependencies = [
  "base64 0.22.1",
  "brotli-decompressor",
@@ -7931,9 +7931,9 @@ dependencies = [
 
 [[package]]
 name = "turnloop-io"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb6044aef41d0fc2af39648c9d7ea3ab1abe57994c09f701804759f1654f3770"
+checksum = "4ccd47d9cd7979e3110ed5131e72dfab4ae5f51c86e95a2370a863f5e0b93185"
 dependencies = [
  "futures-io",
  "turnloop",
@@ -7942,9 +7942,9 @@ dependencies = [
 
 [[package]]
 name = "turnloop-tls"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c6308700a76da125d8b53576026c370ebe7a671dedbbfd946b8a8e45e517d5a"
+checksum = "ff173355407ea955cea90d93828a2aa9e5c0dd0b9f7ce1254ba7007cb3c067d7"
 dependencies = [
  "ring",
  "rustls",
@@ -7955,9 +7955,9 @@ dependencies = [
 
 [[package]]
 name = "turnloop-wasi-random"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d3e6fa029884eef57a4e24faa1ae21e5657c77d020dcfdde7f4f6e68d3d71dd"
+checksum = "f7947b148106ca73f47f65fae8fee0f6b6135d5e030189c41d94f9b704748749"
 dependencies = [
  "getrandom 0.3.4",
  "getrandom 0.4.4",
@@ -7965,9 +7965,9 @@ dependencies = [
 
 [[package]]
 name = "turnloop-websocket"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1f630fae8dd2c1660982661d39521c498a02ea5ffd1f3352984e7bf13dea7fe"
+checksum = "e0eb5fba81bae87e6987f205e9d1431813d2355185cd9ab8d58596941b997cf6"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -7980,9 +7980,9 @@ dependencies = [
 
 [[package]]
 name = "turnloop-zstd-decoder"
-version = "0.1.0-beta.2"
+version = "0.1.0-beta.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f57a70f62c361a4fc8bf539a90b0ab6dd7a2e9420411cf2c3f09af30d5ffdb19"
+checksum = "007b44562f37f5e6be6d30fd66b9bbb1c68216b48e7188fcac91590a8ad8b95e"
 dependencies = [
  "twox-hash",
 ]

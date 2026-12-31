@@ -332,6 +332,8 @@ opt-level = 3
 # runtime archives included. Set PERRY_RUNTIME_DIR to the directory of the
 # archives you mean: started in a checkout that has a target/release, perry
 # links those archives before the ones beside itself.
+# With RUSTC_WRAPPER="$PWD/scripts/build/rustc_cutoff.py" a crate whose inputs
+# all have the content of its last build is not compiled again.
 [profile.lane]
 inherits = "release"
 lto = false
@@ -519,20 +521,19 @@ memchr = "2"
 # 0.1.18 walks one-pass captures off the lazy automaton in fewer instructions.
 # It retains format 16, complete captures and exact work charging.
 perex = { version = "0.1.22", features = ["selectable-unicode"] }
-# The per-agent event-loop driver. beta.2 carries every provider API Perry uses
-# (owned TCP connect, live socket controls, cancellation-safe shutdown, the h2
+# The per-agent event-loop driver, with every provider API Perry uses (owned TCP
+# connect, live socket controls, cancellation-safe shutdown, the h2
 # unsolicited-PING-ack switch, strict RFC 7932 Brotli, no epoll_pwait2 probe on
-# Android, whose seccomp filter kills it) in the published crates.
-# Release source: turnloop main 0df1277 (turnloop PR #137). Resolved once on
-# 2026-11-08 with CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow before this
-# release clears the 7-day publish-age window (bounded exception for exactly the
-# turnloop, turnloop-io, turnloop-http, turnloop-tls, turnloop-websocket,
-# turnloop-wasi-random and turnloop-zstd-decoder 0.1.0-beta.2 artifacts, first-party
-# turnloop release, owner-approved 2026-11-08; published 2026-11-08T20:22Z, expires
-# 2026-11-15T20:22Z). The global window is unchanged. Cargo.lock pins the published
-# artifacts; turnloop SHA256:
-# 49e2f1ca53e1247f717acf892f0f36d25b962f865e4e9d6b3c579ddc93d1b40f
-turnloop = "=0.1.0-beta.2"
+# Android, whose seccomp filter kills it) in the published crates. beta.3 asks the
+# kernel for fewer socket events per small request.
+# Release source: turnloop main bcaca052 (turnloop PR #140). Cargo.lock pins the
+# published first-party artifacts of turnloop, turnloop-io, turnloop-http,
+# turnloop-tls, turnloop-websocket, turnloop-wasi-random and
+# turnloop-zstd-decoder 0.1.0-beta.3 (published 2026-12-31T10:12Z, inside the
+# 7-day publish-age window until 2027-01-07; the global window is unchanged).
+# turnloop SHA256:
+# f1b1e56f7275ba4a786f0c1ce1d4b5d06de377e91821ef7353dff1df1fdccfe5
+turnloop = "=0.1.0-beta.3"
 
 # The component provider uses its own LocalExecutor on the I/O owner thread.
 
@@ -561,8 +562,8 @@ turnloop = "=0.1.0-beta.2"
 # rustls process-default provider, failing at RUNTIME ("no rustls crypto
 # provider") rather than at compile time. So this line restores exactly what
 # alpha.6 gave Perry; it does not opt into anything new.
-turnloop-http = { version = "=0.1.0-beta.2", default-features = false }
-turnloop-tls = { version = "=0.1.0-beta.2", default-features = false, features = [
+turnloop-http = { version = "=0.1.0-beta.3", default-features = false }
+turnloop-tls = { version = "=0.1.0-beta.3", default-features = false, features = [
     "ring",
 ] }
 # turnloop WS lane: the sans-I/O WebSocket protocol + HTTP-upgrade helpers that
@@ -570,7 +571,7 @@ turnloop-tls = { version = "=0.1.0-beta.2", default-features = false, features =
 # the `turnloop` feature pulls turnloop-io's LocalExecutor, which Perry cannot
 # adopt for the same reason P5 recorded (it builds its own Driver and drops
 # every completion it did not issue).
-turnloop-websocket = { version = "=0.1.0-beta.2", default-features = false }
+turnloop-websocket = { version = "=0.1.0-beta.3", default-features = false }
 # turnloop P7: the sans-I/O database protocol
 # cores that replace sqlx on the
 # paths Perry's bindings own. Default features only, for the same reason as the

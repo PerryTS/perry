@@ -45,7 +45,8 @@ pub(crate) fn is_typed_array_expr(ctx: &FnCtx<'_>, object: &Expr) -> bool {
 /// annotation: a literal, a binding whose stable initializer proof is a
 /// String, an Array or a numeric typed array, or one the whole-program facts
 /// prove holds only strings and ordinary Arrays
-/// (`ElisionFacts::length_number_inputs`). A declared `string[]` element or
+/// (`ElisionFacts::length_number_inputs`), or a field they prove holds only
+/// program Arrays. A declared `string[]` element or
 /// an `any` cast can hold a Number, whose `length` is `undefined`.
 pub(crate) fn expression_has_numeric_length(ctx: &FnCtx<'_>, object: &Expr) -> bool {
     match object {
@@ -70,6 +71,9 @@ pub(crate) fn expression_has_numeric_length(ctx: &FnCtx<'_>, object: &Expr) -> b
             proven
                 || crate::codegen::arguments::local_length_is_argument_count(ctx, *id)
                 || (!ctx.wpfacts_off && ctx.wpfacts.length_number_inputs.contains(id))
+        }
+        Expr::PropertyGet { .. } => {
+            crate::expr::index_get::proven_array::receiver_is_proven_array(ctx, object)
         }
         _ => false,
     }
