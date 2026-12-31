@@ -117,8 +117,6 @@ pub(super) struct Entry {
     pub(super) context: crate::async_context::AsyncContextSnapshot,
     pub(super) async_id: u64,
     pub(super) trigger_async_id: u64,
-    /// A fired one-shot whose callback returned: its async resource ended too.
-    over: bool,
     /// Position in the heap that currently holds this entry, or [`NO_POS`].
     heap_pos: usize,
 }
@@ -184,7 +182,6 @@ impl Entry {
             context,
             async_id,
             trigger_async_id,
-            over: false,
             heap_pos: NO_POS,
         }
     }
@@ -192,6 +189,15 @@ impl Entry {
     /// Whether the program holds a `Timeout` that can start this one-shot again.
     pub(super) fn is_one_shot_of_program(&self) -> bool {
         self.class == Class::Timeout && self.js_handle.to_bits() != crate::value::TAG_UNDEFINED
+    }
+
+    /// `Timeout._idleStart`: the loop clock, in milliseconds since `origin`, from
+    /// which the delay counts.
+    pub(super) fn idle_start(&self, origin: Instant) -> f64 {
+        self.written_start.unwrap_or_else(|| {
+            let due = self.deadline.saturating_duration_since(origin).as_millis() as f64;
+            due - self.delay_ms as f64
+        })
     }
 
     /// A copy of a fired entry for the store while the popped one is dispatched. libuv re-arms a repeating timer before calling its
@@ -223,7 +229,6 @@ impl Entry {
             context: self.context.clone(),
             async_id: self.async_id,
             trigger_async_id: self.trigger_async_id,
-            over: false,
             heap_pos: NO_POS,
         }
     }
@@ -263,7 +268,6 @@ impl Entry {
             },
             async_id: 0,
             trigger_async_id: 0,
-            over: false,
             heap_pos: NO_POS,
         }
     }
@@ -677,64 +681,44 @@ impl AgentTimers {
         self.firing_interval = firing_interval;
     }
 
-    /// The callback of a timer returned and its microtasks run next. Node has
-    /// started an interval anew by then: `set_idle_start` reaches it again.
+    /// The callback of a timer returned or threw, and its microtasks run next.
+    /// Node has started an interval anew by then: `set_idle_start` reaches it
+    /// again.
     ///
-    /// Returns whether the async resource of a `kept` one-shot
-    /// ([`Entry::is_one_shot_of_program`]) ended: not when the callback armed it
-    /// again, and a clear has queued the `destroy` itself.
-    pub(super) fn end_callback(&mut self, id: i64, kept: bool) -> bool {
+    /// Returns a `kept` one-shot ([`Entry::is_one_shot_of_program`]) that is over:
+    /// the callback did not arm it again, and a clear took it out itself. The
+    /// caller drops the entry after it released the store.
+    pub(super) fn end_callback(&mut self, id: i64, kept: bool) -> Option<Entry> {
         self.firing_interval = 0;
         if !kept {
-            return false;
+            return None;
         }
-        let Some(entry) = self.fired_entry(id) else {
-            return false;
-        };
-        entry.over = true;
-        entry.async_id = 0;
-        true
+        let index = *self.by_id.get(&id)?;
+        let entry = self.slab.get(index)?.as_ref()?;
+        if entry.heap_pos != NO_POS {
+            return None;
+        }
+        self.take(index)
     }
 
-    /// The one-shot `id` that fired and is not armed again.
-    fn fired_entry(&mut self, id: i64) -> Option<&mut Entry> {
-        let entry = self.slab.get_mut(*self.by_id.get(&id)?)?.as_mut()?;
-        (entry.class.is_timer() && entry.heap_pos == NO_POS).then_some(entry)
-    }
-
-    /// `refresh()` of a one-shot after its callback returned: the handle, for
-    /// the new async resource that Node gives it. `None` for any other timer.
-    pub(super) fn take_over(&mut self, id: i64) -> Option<f64> {
-        let entry = self.fired_entry(id)?;
-        std::mem::take(&mut entry.over).then_some(entry.js_handle)
-    }
-
-    /// Bring back a one-shot that was dropped after its callback, as it was
-    /// then: in no heap, and over.
-    pub(super) fn restore_fired(&mut self, mut entry: Entry) {
-        entry.over = true;
-        self.alloc(entry);
-    }
-
-    /// The new async resource of the timer that `take_over` named.
-    pub(super) fn renew(
+    /// The async resource of a timer that `kept_start::refresh` started. False
+    /// when an `init` hook has cleared the timer.
+    pub(super) fn set_resource(
         &mut self,
         id: i64,
         context: crate::async_context::AsyncContextSnapshot,
         ids: AsyncResourceIds,
-    ) {
-        if let Some(entry) = self.fired_entry(id) {
-            entry.context = context;
-            entry.async_id = ids.async_id;
-            entry.trigger_async_id = ids.trigger_async_id;
-        }
-    }
-
-    /// The microtasks of a one-shot's callback ran: drop it unless it is armed.
-    /// The caller drops the entry after it released the store.
-    pub(super) fn forget_fired(&mut self, id: i64) -> Option<Entry> {
-        self.fired_entry(id)?;
-        self.remove_by_id(id, |class| class == Class::Timeout)
+    ) -> bool {
+        let Some(&index) = self.by_id.get(&id) else {
+            return false;
+        };
+        let Some(entry) = self.slab_entry_mut(index) else {
+            return false;
+        };
+        entry.context = context;
+        entry.async_id = ids.async_id;
+        entry.trigger_async_id = ids.trigger_async_id;
+        true
     }
 
     /// The next entry of the phase that `begin_phase` started. An interval is
@@ -867,18 +851,10 @@ impl AgentTimers {
         true
     }
 
-    /// `Timeout._idleStart` of a queued timer: the loop clock, in milliseconds
-    /// since `origin`, from which its delay counts.
+    /// [`Entry::idle_start`] of a timer in the store.
     pub(super) fn idle_start(&self, id: i64, origin: Instant) -> Option<f64> {
         let entry = self.slab.get(*self.by_id.get(&id)?)?.as_ref()?;
-        if !entry.class.is_timer() {
-            return None;
-        }
-        if entry.written_start.is_some() {
-            return entry.written_start;
-        }
-        let due = entry.deadline.saturating_duration_since(origin).as_millis() as f64;
-        Some(due - entry.delay_ms as f64)
+        entry.class.is_timer().then(|| entry.idle_start(origin))
     }
 
     /// Writing `Timeout._idleStart` moves the deadline. The timer keeps its
