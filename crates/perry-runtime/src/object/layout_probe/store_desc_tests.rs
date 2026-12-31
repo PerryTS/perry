@@ -415,3 +415,70 @@ fn inline_and_spilled_pair_locations() {
         assert!(inline > 0 && inline < names.len());
     });
 }
+
+/// The values that `p` holds past its inline slots, `names[i]` = `i + 0.5` at
+/// position `first + i`: the desc's entry names each slot, and an inherited
+/// read by `o` gives the value there, also after a store.
+unsafe fn assert_spilled_reads(p: *mut ObjectHeader, o: usize, first: usize, names: &[&str]) {
+    let dir = super::super::test_dir();
+    let hash = |key: u64| crate::string::property_atom_hash((key & POINTER_MASK) as *const _);
+    let read = |name: &str| {
+        let biased = o.wrapping_sub(perry_abi::RECEIVER_HANDLE_FLOOR) as i64;
+        perry_probe_get(dir, biased, atom(name), hash(atom(name))).to_bits()
+    };
+    let inline = (*record_of(dir, LayoutWord((*p).parent_class_id))).live_inline_slot_count;
+    for (i, name) in names.iter().enumerate() {
+        let slot = (first + i) as u32;
+        assert_eq!(read(name), (i as f64 + 0.5).to_bits(), "{name}");
+        let Found::Hit(e) = ChainDesc::lookup(desc_of(p), atom(name), hash(atom(name))) else {
+            panic!("{name} absent")
+        };
+        let expected = if slot < inline {
+            slot
+        } else {
+            SPILL_LOAD | slot
+        };
+        assert_eq!((*e).load, expected, "{name}");
+    }
+    assert!((first + names.len()) as u32 > inline + 1, "two are spilled");
+    let last = names[names.len() - 1];
+    set(p as usize, last, 7.5);
+    assert_eq!(read(last), 7.5f64.to_bits());
+}
+
+#[test]
+fn spilled_data_is_read_from_its_slot() {
+    on_a_fresh_thread(|| unsafe {
+        let _ = crate::object::js_get_global_this();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let p = crate::object::js_object_alloc(0, 2);
+        let names = ["late_a", "late_b", "late_c", "late_d", "late_e", "late_f"];
+        for (i, name) in names.iter().enumerate() {
+            set(p as usize, name, i as f64 + 0.5);
+        }
+        let o = create(p as usize);
+        assert_spilled_reads(p, o, 0, &names);
+    });
+}
+
+/// A list too short for an index names no spill slot itself, the desc's entry
+/// does. A builtin prototype keeps such a list when it gets a few more keys.
+#[test]
+fn spilled_data_of_a_short_list_has_its_slot() {
+    on_a_fresh_thread(|| unsafe {
+        let _ = crate::object::js_get_global_this();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let view = crate::typedarray::js_typed_array_new(crate::typedarray::KIND_INT16 as i32, 4.0);
+        let proto = crate::object::js_object_get_prototype_of(boxed(view as usize));
+        let p = (proto.to_bits() & POINTER_MASK) as *mut ObjectHeader;
+        let r = || record_of(super::super::test_dir(), LayoutWord((*p).parent_class_id));
+        let born = (*r()).logical_key_count as usize;
+        let names = ["late_a", "late_b", "late_c"];
+        for (i, name) in names.iter().enumerate() {
+            set(p as usize, name, i as f64 + 0.5);
+        }
+        let o = create(p as usize);
+        assert_eq!(probe_word(r()) & !PROBE_FLAGS, 0, "the list has no index");
+        assert_spilled_reads(p, o, born, &names);
+    });
+}
