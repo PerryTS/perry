@@ -25,7 +25,7 @@ pub(crate) mod inactivity;
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::receive_timeout::Clock;
 
@@ -433,7 +433,6 @@ pub(crate) extern "C" fn sink(completion: *const tl::NetCompletion) {
                 owner,
                 event.flags & tl::NET_FLAG_PLAINTEXT != 0,
                 bytes.len(),
-                true,
                 |_, state| {
                     let parser = net::record_get(state, "parser");
                     np::payload_mut::<Conn>(parser, &PARSER)
@@ -467,7 +466,10 @@ pub(crate) extern "C" fn sink(completion: *const tl::NetCompletion) {
                 net::dispatch_common(event);
             }
         }
-        tl::NET_TIMER => on_timer(&socket),
+        tl::NET_TIMER => {
+            net::deadline_expired(socket.value());
+            on_timer(&socket);
+        }
         tl::NET_ERROR => on_error(
             &socket,
             unsafe { event.code() },
@@ -685,8 +687,7 @@ enum Step {
 /// the borrow that decoded: nothing between the two can change it.
 struct Turn {
     step: Step,
-    clock: Clock,
-    remaining: Option<Duration>,
+    wake: Wake,
     gone: bool,
     server: ServerOwner,
     /// The request being answered, 0 for none.
@@ -699,11 +700,9 @@ struct Turn {
 }
 
 fn turn_of(c: &Conn, step: Step) -> Turn {
-    let (clock, remaining) = next_wake(c);
     Turn {
         step,
-        clock,
-        remaining,
+        wake: next_wake(c),
         gone: c.closing || c.destroyed,
         server: c.server,
         seq: c.active.as_ref().map_or(0, |a| a.seq),
@@ -998,7 +997,7 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
         let Some(turn) = initial.take().or_else(|| with_conn(id, decode_turn)) else {
             return;
         };
-        let fired = apply_deadline(id, turn.clock, turn.remaining);
+        let fired = apply_deadline(id, turn.wake);
         if turn.gone || fired && with_conn(id, |c| c.closing || c.destroyed).unwrap_or(true) {
             return;
         }
@@ -1009,11 +1008,8 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
                 return;
             }
             Step::Again => continue,
-            Step::BodyEnded => {
-                // Parked, as between requests: `end_feed` re-arms it.
-                park_deadline(id);
-                continue;
-            }
+            // `end_feed` arms the timer for what comes next.
+            Step::BodyEnded => continue,
             Step::Continue => {
                 write_raw(id, b"HTTP/1.1 100 Continue\r\n\r\n");
                 continue;
@@ -1021,9 +1017,6 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
             Step::Dispatch(mut request, message, send_continue) => {
                 // A streamed request's deadline keeps running for its body.
                 let streamed = message.body_open;
-                if !streamed {
-                    park_deadline(id);
-                }
                 // The messages are born outside the connection borrow: a
                 // birth allocates. Nothing allocates between the last one
                 // and the queue, where the server's scanner reaches them.
@@ -2187,19 +2180,23 @@ fn on_closed(id: &RootedSocket) {
 }
 
 fn on_timer(id: &RootedSocket) {
-    if inactivity::left(id).is_some() && net::take_inactivity(id.value()) {
+    if inactivity::due(id).is_some() && net::take_inactivity(id.value()) {
         inactivity::ended(id);
         return;
     }
-    // The program may have changed the limits since this deadline was armed.
+    // The program may have changed the limits since this deadline was armed. A
+    // check may also be what woke a request that has arrived meanwhile: left
+    // due, it would wake every later one.
     if let Some(Some(server)) = with_conn(id, |c| {
-        matches!(conn_deadline(c).0, Clock::Receiving(_)).then(|| c.server.address())
+        (matches!(conn_deadline(c).0, Clock::Receiving(_)) || c.next_check <= Instant::now())
+            .then(|| c.server.address())
     }) {
         let interval = limits::refresh_receipt_limits(server);
         with_conn(id, |c| c.next_check = Instant::now() + interval);
     }
+    let now = Instant::now();
     match with_conn(id, |c| conn_deadline(c)) {
-        Some((Clock::Receiving(_), Some(left))) if left.is_zero() => {
+        Some((Clock::Receiving(_), Some(due))) if due <= now => {
             with_conn(id, |c| {
                 c.paused = true;
                 c.clock = Clock::Off;
@@ -2213,7 +2210,7 @@ fn on_timer(id: &RootedSocket) {
                 false,
             );
         }
-        Some((Clock::KeepAlive(_), Some(left))) if left.is_zero() => {
+        Some((Clock::KeepAlive(_), Some(due))) if due <= now => {
             if !inactivity::waits_for_finish(id) {
                 inactivity::idle_ended(id);
             }
@@ -2263,7 +2260,7 @@ unsafe extern "C" fn secure_ready(
     f64::from_bits(JsValue::UNDEFINED.bits())
 }
 
-fn conn_deadline(c: &Conn) -> (Clock, Option<Duration>) {
+fn conn_deadline(c: &Conn) -> (Clock, Option<Instant>) {
     if c.handshaking || c.closing || c.websocket {
         return (Clock::Off, None);
     }
@@ -2277,13 +2274,13 @@ fn conn_deadline(c: &Conn) -> (Clock, Option<Duration>) {
         return own;
     };
     match (idle.1, receipt.1) {
-        (Some(idle), Some(left)) if left <= idle => receipt,
+        (Some(idle), Some(due)) if due <= idle => receipt,
         (Some(_), _) => idle,
         (None, _) => receipt,
     }
 }
 
-fn clock_deadline(c: &Conn, clock: Clock) -> (Clock, Option<Duration>) {
+fn clock_deadline(c: &Conn, clock: Clock) -> (Clock, Option<Instant>) {
     if matches!(clock, Clock::Off) {
         return (Clock::Off, None);
     }
@@ -2298,62 +2295,62 @@ fn clock_deadline(c: &Conn, clock: Clock) -> (Clock, Option<Duration>) {
         .unwrap_or((300_000.0, 60_000.0)),
         _ => (0.0, 0.0),
     };
-    let remaining = clock.remaining(
+    let due = clock.due(
         c.building.is_some() || c.feed.is_some() || c.callback_threw.is_some(),
         request,
         headers,
         c.idle_close_ms,
-        Instant::now(),
     );
-    (clock, remaining)
+    (clock, due)
 }
 
-/// [`conn_deadline`], or the next check of the receipt limits if it comes
-/// first. A check that is due is never zero, which means expired.
-fn next_wake(c: &Conn) -> (Clock, Option<Duration>) {
-    let (clock, remaining) = conn_deadline(c);
-    if !matches!(clock, Clock::Receiving(_)) {
-        return (clock, remaining);
+/// When a limit of the connection ends, and when its receipt limits are read
+/// again, which never ends it.
+#[derive(Clone, Copy)]
+struct Wake {
+    due: Option<Instant>,
+    check: Option<Instant>,
+}
+
+fn next_wake(c: &Conn) -> Wake {
+    let (clock, due) = conn_deadline(c);
+    Wake {
+        due,
+        check: matches!(clock, Clock::Receiving(_)).then_some(c.next_check),
     }
-    let check = c
-        .next_check
-        .saturating_duration_since(Instant::now())
-        .max(Duration::from_millis(1));
-    (clock, Some(remaining.map_or(check, |left| left.min(check))))
 }
 
 fn refresh_deadline(id: &RootedSocket) {
-    if let Some((clock, remaining)) = with_conn(id, |c| next_wake(c)) {
-        apply_deadline(id, clock, remaining);
+    if let Some(wake) = with_conn(id, |c| next_wake(c)) {
+        apply_deadline(id, wake);
     }
 }
 
-/// Arm, park or run the deadline; whether it ran, and may have closed `id`.
-fn apply_deadline(id: &RootedSocket, clock: Clock, remaining: Option<Duration>) -> bool {
-    match remaining.into_iter().chain(inactivity::left(id)).min() {
-        Some(left) if left.is_zero() => {
-            on_timer(id);
-            return true;
-        }
-        Some(left) => {
-            let ms = u64::try_from(left.as_millis())
-                .unwrap_or(u64::MAX)
-                .saturating_add(u64::from(left.subsec_nanos() % 1_000_000 != 0));
-            net::deadline_arm(id.value(), ms.max(1));
-        }
-        // Parked, not closed: the next request re-arms the same handle.
-        None if !matches!(clock, Clock::Off) => net::deadline_park(id.value()),
-        None => {}
+/// Run a limit that ended, or see that the timer goes off by the next one;
+/// whether one ran, and may have closed `id`.
+///
+/// The timer only ever moves to go off sooner: with each request the limits
+/// move on, and [`on_timer`] sets one that went off too early again. So nothing
+/// else may stop it without [`net::deadline_known_by`] hearing of that.
+fn apply_deadline(id: &RootedSocket, wake: Wake) -> bool {
+    let due = wake.due.into_iter().chain(inactivity::due(id)).min();
+    let Some(at) = due.into_iter().chain(wake.check).min() else {
+        return false;
+    };
+    if net::deadline_known_by(id.value(), at) {
+        return false;
     }
+    let now = Instant::now();
+    if due.is_some_and(|due| due <= now) {
+        on_timer(id);
+        return true;
+    }
+    let left = at.saturating_duration_since(now);
+    let ms = u64::try_from(left.as_millis())
+        .unwrap_or(u64::MAX)
+        .saturating_add(u64::from(left.subsec_nanos() % 1_000_000 != 0));
+    net::deadline_arm_at(id.value(), at, ms.max(1));
     false
-}
-
-/// Nothing of HTTP limits the connection now; the socket's own timeout may.
-fn park_deadline(id: &RootedSocket) {
-    net::deadline_park(id.value());
-    if net::inactivity_used() {
-        apply_deadline(id, Clock::Off, None);
-    }
 }
 
 fn cancel_deadline(id: &RootedSocket) {

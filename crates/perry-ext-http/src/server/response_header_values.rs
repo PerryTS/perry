@@ -576,7 +576,7 @@ fn plain_snapshot(handle: i64) -> Option<Snapshot> {
     }
     let dated = state.send_date && fields.position("date").is_none();
     if dated {
-        let now = httpdate::fmt_http_date(std::time::SystemTime::now());
+        let now = crate::server::http_date::with_now(str::to_string);
         result.push(("Date".to_string(), now));
     }
     Some(Snapshot {

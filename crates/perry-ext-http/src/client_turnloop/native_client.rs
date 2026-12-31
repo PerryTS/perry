@@ -863,7 +863,6 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
                 owner,
                 event.flags & tl::NET_FLAG_PLAINTEXT != 0,
                 bytes.len(),
-                false,
                 |_, state| {
                     let parser = net::record_get(state, PARSER_EDGE);
                     np::payload_mut::<Conn>(parser, &PARSER)

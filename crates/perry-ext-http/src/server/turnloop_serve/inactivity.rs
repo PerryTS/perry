@@ -115,9 +115,9 @@ pub(super) fn renew_idle_close(id: &RootedSocket) {
     }
 }
 
-/// The time left, when the timeout is what limits the connection: between two
+/// When the timeout ends, if it is what limits the connection: between two
 /// requests the keep-alive limit takes its place, unless it was set after that.
-pub(super) fn left(id: &RootedSocket) -> Option<Duration> {
+pub(super) fn due(id: &RootedSocket) -> Option<Instant> {
     if !net::inactivity_used() {
         return None;
     }
@@ -132,7 +132,7 @@ pub(super) fn left(id: &RootedSocket) -> Option<Duration> {
                 && !replaced)
     })
     .filter(|own| *own)?;
-    net::inactivity_left(id.value())
+    net::inactivity_due(id.value())
 }
 
 /// A request arrived: the timeout is the server's again if a keep-alive limit
