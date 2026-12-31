@@ -1431,7 +1431,7 @@ fn lower_module(
         lazy_path_init_modules: opts.lazy_path_init_modules.clone(),
         deferred_module_prefixes: opts.deferred_module_prefixes.clone(),
         module_init_deps: opts.module_init_deps.clone(),
-        module_deferred_init_deps: opts.module_deferred_init_deps.clone(),
+        module_requests: opts.module_requests.clone(),
         module_deferred_readiness: opts.module_deferred_readiness.clone(),
         program_has_tla: opts.program_has_tla,
         program_may_register_loader_hooks: opts.program_may_register_loader_hooks,

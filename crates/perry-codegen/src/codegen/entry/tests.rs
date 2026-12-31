@@ -68,7 +68,7 @@ fn entry_opts(output_type: &str) -> CompileOptions {
         dynamic_import_path_to_prefix: std::collections::HashMap::new(),
         deferred_module_prefixes: Default::default(),
         module_init_deps: Vec::new(),
-        module_deferred_init_deps: Vec::new(),
+        module_requests: Vec::new(),
         module_deferred_readiness: Vec::new(),
         program_has_tla: false,
         program_may_register_loader_hooks: false,
@@ -1178,7 +1178,7 @@ fn tla_program_emits_record_owned_dependency_visitor_in_source_order() {
     let mut opts = entry_opts("executable");
     opts.program_has_tla = true;
     opts.module_init_deps = vec!["second".into()];
-    opts.module_deferred_init_deps = vec![("first".into(), true), ("second".into(), false)];
+    opts.module_requests = vec![("first".into(), true), ("second".into(), false)];
     let ir = String::from_utf8(compile_module(&empty_module(), opts).unwrap()).unwrap();
     let start = ir
         .find("__async_dependencies(i64 %module, i64 %requests)")

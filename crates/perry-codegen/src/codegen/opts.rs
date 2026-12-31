@@ -609,7 +609,7 @@ pub struct CompileOptions {
     /// The module's [[RequestedModules]] in source order, in a program with
     /// top-level await; empty in any other. `true` marks an `import defer`,
     /// which evaluates only the asynchronous dependencies of its target.
-    pub module_deferred_init_deps: Vec<(String, bool)>,
+    pub module_requests: Vec<(String, bool)>,
     pub module_deferred_readiness: Vec<String>,
     /// Selects async module evaluation only for a program containing TLA.
     pub program_has_tla: bool,
@@ -1678,8 +1678,8 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// fires before the body — transitively pulls in any Deferred dep
     /// chain reached only through this module's re-exports.
     pub module_init_deps: Vec<String>,
-    /// See [`CompileOptions::module_deferred_init_deps`].
-    pub module_deferred_init_deps: Vec<(String, bool)>,
+    /// See [`CompileOptions::module_requests`].
+    pub module_requests: Vec<(String, bool)>,
     pub module_deferred_readiness: Vec<String>,
     /// Selects async module evaluation only for a program containing TLA.
     pub program_has_tla: bool,

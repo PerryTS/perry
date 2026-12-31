@@ -12,7 +12,7 @@ pub(super) struct InitInputs {
     pub(super) program_has_tla: bool,
     pub(super) module_graph_has_tla: bool,
     pub(super) module_init_deps: Vec<String>,
-    pub(super) module_deferred_init_deps: Vec<(String, bool)>,
+    pub(super) module_requests: Vec<(String, bool)>,
 }
 
 pub(super) fn collect(
@@ -149,7 +149,7 @@ pub(super) fn collect(
     // check (one load + cmp + cond_br each).
     let program_has_tla = !modules_reaching_tla.is_empty();
     let module_graph_has_tla = modules_reaching_tla.contains(path);
-    let mut module_deferred_init_deps = Vec::new();
+    let mut module_requests = Vec::new();
     let module_init_deps: Vec<String> = if is_entry && !program_has_worker && !program_has_tla {
         Vec::new()
     } else {
@@ -265,13 +265,13 @@ pub(super) fn collect(
                 ordered.retain(|(p, _)| p != support);
                 ordered.insert(0, (support.clone(), false));
             }
-            module_deferred_init_deps = ordered
+            module_requests = ordered
                 .iter()
                 .filter_map(|(p, deferred)| Some((ctx.native_modules.get(p)?, *deferred)))
                 .map(|(m, deferred)| (sanitize_name(&m.name), deferred))
                 .collect();
             // A `defer` request is not an evaluation dependency.
-            deps = module_deferred_init_deps
+            deps = module_requests
                 .iter()
                 .filter(|(_, deferred)| !deferred)
                 .map(|(prefix, _)| prefix.clone())
@@ -287,6 +287,6 @@ pub(super) fn collect(
         program_has_tla,
         module_graph_has_tla,
         module_init_deps,
-        module_deferred_init_deps,
+        module_requests,
     }
 }

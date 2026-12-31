@@ -718,7 +718,7 @@ pub fn compute_object_cache_key(
     }
     h.field("init_deps", &opts.module_init_deps.join("|"));
     let requests: Vec<_> = opts
-        .module_deferred_init_deps
+        .module_requests
         .iter()
         .map(|(prefix, deferred)| format!("{prefix}:{}", u8::from(*deferred)))
         .collect();

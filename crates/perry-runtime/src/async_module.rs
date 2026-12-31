@@ -209,9 +209,7 @@ unsafe fn gather_async_dependencies(
     // A module that an evaluation has reached counts as an ordinary import:
     // the importer waits for its cycle and takes its error.
     if own_await || (*m).status != NEW {
-        if !found.contains(&m) {
-            found.push(m);
-        }
+        found.push(m);
         return;
     }
     for request in requested_modules(m) {
@@ -223,12 +221,16 @@ unsafe fn gather_async_dependencies(
 /// member runs, so the states it reads are those at the start.
 unsafe fn evaluation_list(m: *mut AsyncModule) -> Vec<*mut AsyncModule> {
     let mut list = Vec::new();
+    let mut listed = Seen::default();
+    let mut seen = Seen::default();
     for request in requested_modules(m) {
+        let mut found = Vec::new();
         if request.deferred {
-            gather_async_dependencies(request.module, &mut Seen::default(), &mut list);
-        } else if !list.contains(&request.module) {
-            list.push(request.module);
+            gather_async_dependencies(request.module, &mut seen, &mut found);
+        } else {
+            found.push(request.module);
         }
+        list.extend(found.into_iter().filter(|&d| listed.insert(d as usize)));
     }
     list
 }

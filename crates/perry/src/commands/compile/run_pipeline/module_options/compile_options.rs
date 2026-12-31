@@ -50,7 +50,7 @@ pub(super) fn build(
         program_has_tla,
         module_graph_has_tla,
         module_init_deps,
-        module_deferred_init_deps,
+        module_requests,
     } = init;
     let ImportRoutes {
         import_function_prefixes,
@@ -221,7 +221,7 @@ pub(super) fn build(
         lazy_path_init_modules,
         deferred_module_prefixes,
         module_init_deps,
-        module_deferred_init_deps,
+        module_requests,
         module_deferred_readiness: deferred_readiness.get(path).cloned().unwrap_or_default(),
         program_has_tla,
         program_may_register_loader_hooks,
