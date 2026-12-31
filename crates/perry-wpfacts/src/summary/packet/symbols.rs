@@ -631,7 +631,10 @@ impl Model {
                 recv,
                 search,
                 repl,
-            } => format!("StrReplace dst={dst:?} recv={recv:?} search={search:?} repl={repl:?}"),
+                direct,
+            } => format!(
+                "StrReplace dst={dst:?} recv={recv:?} search={search:?} repl={repl:?} direct={direct}"
+            ),
             Cons::StrSplit { dst, recv, sep } => {
                 format!("StrSplit dst={dst:?} recv={recv:?} sep={sep:?}")
             }

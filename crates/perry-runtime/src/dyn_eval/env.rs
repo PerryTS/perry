@@ -1,12 +1,14 @@
 //! Interpreter environments (#6559).
 //!
-//! A scope is an ordinary runtime object (null prototype, class_id 0):
-//! variable name → value as properties, parent scope under a key that can
-//! never collide with a JS identifier. Environments therefore live in the
-//! normal GC object graph — an interpreted closure keeps its whole defining
-//! chain alive through one traced capture slot, and moving collections
-//! relocate scopes like any other object (no Rust-side pointer can go stale
-//! because every held value routes through the rooted stack in `mod.rs`).
+//! A scope is a runtime object (null prototype, class_id 0). Its first two
+//! fields are the parent scope and the object-environment bindings
+//! (`undefined` when it has none), under keys that can never collide with a JS
+//! identifier; every further field is a variable. Environments therefore live
+//! in the normal GC object graph — an interpreted closure keeps its whole
+//! defining chain alive through one traced capture slot, and moving
+//! collections relocate scopes like any other object (no Rust-side pointer can
+//! go stale because every held value routes through the rooted stack in
+//! `mod.rs`).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -17,9 +19,16 @@ use super::{root_get, root_push, root_set, roots_truncate};
 /// shadow or collide with it (interpreted code only reaches environments via
 /// identifier resolution, never via computed access).
 const PARENT_KEY: &str = "perry dyn parent";
+/// The field of [`PARENT_KEY`]: every scope is born with it first.
+const PARENT_FIELD: u32 = 0;
 /// Optional ObjectEnvironmentRecord bindings for this scope. The space keeps
 /// the slot unreachable through interpreted identifiers, like `PARENT_KEY`.
 const OBJECT_BINDINGS_KEY: &str = "perry dyn object bindings";
+/// The field of [`OBJECT_BINDINGS_KEY`]: every scope is born with it second.
+const OBJECT_BINDINGS_FIELD: u32 = 1;
+/// Inline fields a scope is born with beyond its first names, for the names
+/// its statements declare later.
+const LATER_NAMES: u32 = 4;
 /// Present on the object environment of a `with` statement: its bindings
 /// honor `Symbol.unscopables`, a call they resolve gets the binding object as
 /// `this`, and it is never a variable environment.
@@ -77,28 +86,54 @@ fn env_object_ptr(env: f64) -> *mut crate::object::ObjectHeader {
     crate::value::js_nanbox_get_pointer(env) as *mut crate::object::ObjectHeader
 }
 
+/// Allocate a scope that already holds the names of `entries`, whose first two
+/// are the parent and the object bindings; no name occurs twice. The key list
+/// is published once, not one key-add per name.
+fn env_born(entries: &[(&str, f64)]) -> f64 {
+    debug_assert!(entries[PARENT_FIELD as usize].0 == PARENT_KEY);
+    debug_assert!(entries[OBJECT_BINDINGS_FIELD as usize].0 == OBJECT_BINDINGS_KEY);
+    let birth = crate::gc::GcSuppressScope::new();
+    // SAFETY: collection is suppressed, so the values stay valid until they
+    // are stored, and the names are distinct.
+    let obj = unsafe {
+        crate::object::alloc::object_alloc_null_proto_with_key_attrs_room::<LATER_NAMES>(
+            entries,
+            &[],
+        )
+    };
+    let env_idx = root_push(crate::value::js_nanbox_pointer(obj as i64));
+    // Runs a collection the allocations above owed.
+    drop(birth);
+    let env = root_get(env_idx);
+    roots_truncate(env_idx);
+    env
+}
+
 /// Allocate a fresh scope with no parent (a Function instance's root scope —
 /// also the target of sloppy assignments to undeclared names).
 pub(crate) fn env_new_root() -> f64 {
-    let obj = crate::object::js_object_alloc_null_proto(0, 0);
-    crate::value::js_nanbox_pointer(obj as i64)
+    env_new(super::bridge::undefined())
 }
 
-/// Allocate a fresh scope chained to `parent` (rooted by the caller).
+/// Allocate a fresh scope chained to `parent`.
 pub(crate) fn env_new(parent: f64) -> f64 {
-    let parent_idx = root_push(parent);
-    let obj = crate::object::js_object_alloc_null_proto(0, 0);
-    let env = crate::value::js_nanbox_pointer(obj as i64);
-    let env_idx = root_push(env);
-    let key = key_string(PARENT_KEY);
-    crate::object::js_object_set_field_by_name(
-        env_object_ptr(root_get(env_idx)),
-        key,
-        root_get(parent_idx),
-    );
-    let env = root_get(env_idx);
-    roots_truncate(parent_idx);
-    env
+    env_born(&[
+        (PARENT_KEY, parent),
+        (OBJECT_BINDINGS_KEY, super::bridge::undefined()),
+    ])
+}
+
+/// Allocate the scope of a call: chained to `parent`, with the names every
+/// call of the function binds before its first statement runs.
+pub(crate) fn env_new_call<'a>(
+    parent: f64,
+    names: impl ExactSizeIterator<Item = (&'a str, f64)>,
+) -> f64 {
+    let mut entries = Vec::with_capacity(2 + names.len());
+    entries.push((PARENT_KEY, parent));
+    entries.push((OBJECT_BINDINGS_KEY, super::bridge::undefined()));
+    entries.extend(names);
+    env_born(&entries)
 }
 
 /// Allocate an object-environment scope. Identifier reads and writes delegate
@@ -107,21 +142,10 @@ pub(crate) fn env_new(parent: f64) -> f64 {
 /// extensions; the bindings object remains live and is never copied/mutated
 /// with interpreter bookkeeping.
 pub(crate) fn env_new_object(parent: Option<f64>, bindings: f64) -> f64 {
-    let bindings_idx = root_push(bindings);
-    let env = match parent {
-        Some(parent) => env_new(parent),
-        None => env_new_root(),
-    };
-    let env_idx = root_push(env);
-    let key = key_string(OBJECT_BINDINGS_KEY);
-    crate::object::js_object_set_field_by_name(
-        env_object_ptr(root_get(env_idx)),
-        key,
-        root_get(bindings_idx),
-    );
-    let env = root_get(env_idx);
-    roots_truncate(bindings_idx);
-    env
+    env_born(&[
+        (PARENT_KEY, parent.unwrap_or_else(super::bridge::undefined)),
+        (OBJECT_BINDINGS_KEY, bindings),
+    ])
 }
 
 /// Allocate the object environment of `with (object)`; `object` has already
@@ -139,7 +163,7 @@ pub(crate) fn env_new_with(parent: f64, object: f64) -> f64 {
 }
 
 fn is_with_env(env: f64) -> bool {
-    own_slot(env, WITH_MARKER_KEY).is_some()
+    env_has_own(env, WITH_MARKER_KEY)
 }
 
 /// HasBinding of the object environment `env` whose binding object is
@@ -153,8 +177,7 @@ fn object_env_has_binding(env: f64, bindings: f64, name: &str) -> bool {
 }
 
 fn env_object_bindings(env: f64) -> Option<f64> {
-    let value = env_read(env, OBJECT_BINDINGS_KEY);
-    (!crate::value::JSValue::from_bits(value.to_bits()).is_undefined()).then_some(value)
+    Scope::of(env).object_bindings()
 }
 
 fn object_has_binding(bindings: f64, name: &str) -> bool {
@@ -172,30 +195,76 @@ fn object_write_binding(bindings: f64, name: &str, value: f64, strict: bool) {
     crate::proxy::js_put_value_set(bindings, key, value, bindings, strict as i32);
 }
 
+/// One scope as its shape record describes it: names, parent and object
+/// bindings read from one record. Nothing may allocate while it is held.
+///
 /// Scope objects are private null-prototype data objects. Their immutable
 /// key list resolves a name to a slot, including overflow slots; no generic
 /// property machinery, getters, or Function.prototype checks are needed.
-fn own_slot(env: f64, name: &str) -> Option<u32> {
-    let obj = env_object_ptr(env);
-    unsafe {
-        let keys = crate::object::object_keys(obj);
-        crate::object::keys_find_slot_by_bytes(keys, keys.count(), name.as_bytes())
-            .map(|position| keys.storage_slot(position))
+struct Scope {
+    obj: *mut crate::object::ObjectHeader,
+    keys: crate::object::ObjectKeys,
+    live: u32,
+}
+
+impl Scope {
+    fn of(env: f64) -> Self {
+        let obj = env_object_ptr(env);
+        // SAFETY: `env` is a live scope object.
+        let (keys, live) = unsafe { crate::object::object_keys_and_live_slot_count(obj) };
+        Scope { obj, keys, live }
+    }
+
+    fn slot(&self, name: &str) -> Option<u32> {
+        // SAFETY: the key list was read from the live shape record in `of`,
+        // and nothing allocated since.
+        unsafe {
+            crate::object::keys_find_slot_by_bytes_resolved(
+                self.keys,
+                self.keys.count(),
+                name.as_bytes(),
+            )
+            .map(|position| self.keys.storage_slot(position))
+        }
+    }
+
+    fn read(&self, slot: u32) -> f64 {
+        // SAFETY: a live object and the inline bound of its record.
+        let value = unsafe {
+            crate::object::field_get_set::object_field_at_with_live(self.obj, slot, self.live)
+        };
+        f64::from_bits(value.bits())
+    }
+
+    fn defined(&self, slot: u32) -> Option<f64> {
+        let value = self.read(slot);
+        (!super::bridge::is_undefined(value)).then_some(value)
+    }
+
+    fn parent(&self) -> Option<f64> {
+        self.defined(PARENT_FIELD)
+    }
+
+    fn object_bindings(&self) -> Option<f64> {
+        self.defined(OBJECT_BINDINGS_FIELD)
+    }
+
+    fn write(&self, slot: u32, value: f64) {
+        let value = crate::value::JSValue::from_bits(value.to_bits());
+        if slot < self.live {
+            crate::object::js_object_set_field(self.obj, slot, value);
+        } else {
+            crate::object::overflow_set(self.obj as usize, slot as usize, value.bits());
+        }
     }
 }
 
-fn own_value(env: f64, name: &str) -> Option<f64> {
-    own_slot(env, name).map(|slot| {
-        f64::from_bits(crate::object::js_object_get_field(env_object_ptr(env), slot).bits())
-    })
-}
-
 pub(crate) fn env_parent(env: f64) -> Option<f64> {
-    own_value(env, PARENT_KEY)
+    Scope::of(env).parent()
 }
 
 fn env_has_own(env: f64, name: &str) -> bool {
-    own_slot(env, name).is_some()
+    Scope::of(env).slot(name).is_some()
 }
 
 pub(crate) fn variable_environment(env: f64) -> f64 {
@@ -234,24 +303,14 @@ pub(crate) fn ensure_var_binding(env: f64, name: &str) {
     roots_truncate(env_idx);
 }
 
-fn env_read(env: f64, name: &str) -> f64 {
-    own_value(env, name).unwrap_or_else(super::bridge::undefined)
-}
-
 fn env_write(env: f64, name: &str, value: f64) {
-    let env_idx = root_push(env);
-    let value_idx = root_push(value);
-    if let Some(slot) = own_slot(root_get(env_idx), name) {
-        let obj = env_object_ptr(root_get(env_idx));
-        let value = crate::value::JSValue::from_bits(root_get(value_idx).to_bits());
-        if slot < unsafe { crate::object::object_live_slot_count(obj) } {
-            crate::object::js_object_set_field(obj, slot, value);
-        } else {
-            crate::object::overflow_set(obj as usize, slot as usize, value.bits());
-        }
-        roots_truncate(env_idx);
+    let scope = Scope::of(env);
+    if let Some(slot) = scope.slot(name) {
+        scope.write(slot, value);
         return;
     }
+    let env_idx = root_push(env);
+    let value_idx = root_push(value);
     let key = key_string(name);
     crate::object::js_object_set_field_by_name(
         env_object_ptr(root_get(env_idx)),
@@ -286,8 +345,8 @@ fn throw_if_uninitialized(value: f64, name: &str) {
 /// Read `name`, walking the scope chain. `None` when no scope binds it (the
 /// caller then falls back to the real `globalThis`).
 ///
-/// Keep the cursor rooted while object-environment hooks can run user code.
-/// Private lexical scopes resolve reads and writes directly through slots.
+/// A private scope is read in place: nothing allocates between its levels.
+/// The cursor is rooted only while an object environment runs user code.
 pub(crate) fn lookup(env: f64, name: &str) -> Option<f64> {
     lookup_with_this(env, name).map(|(value, _)| value)
 }
@@ -296,32 +355,31 @@ pub(crate) fn lookup(env: f64, name: &str) -> Option<f64> {
 /// object when a `with` environment resolved `name` (WithBaseObject),
 /// otherwise undefined.
 pub(crate) fn lookup_with_this(env: f64, name: &str) -> Option<(f64, f64)> {
-    let cur_idx = root_push(env);
+    let mut cur = env;
     loop {
-        if let Some(value) = own_value(root_get(cur_idx), name) {
-            roots_truncate(cur_idx);
+        let scope = Scope::of(cur);
+        if let Some(slot) = scope.slot(name) {
+            let value = scope.read(slot);
             throw_if_uninitialized(value, name);
             return Some((value, super::bridge::undefined()));
         }
-        let has_object_binding = env_object_bindings(root_get(cur_idx))
-            .is_some_and(|bindings| object_env_has_binding(root_get(cur_idx), bindings, name));
-        if has_object_binding {
-            let value = object_read_binding(env_object_bindings(root_get(cur_idx)).unwrap(), name);
-            let this = if is_with_env(root_get(cur_idx)) {
-                env_object_bindings(root_get(cur_idx)).unwrap()
-            } else {
-                super::bridge::undefined()
-            };
-            roots_truncate(cur_idx);
-            return Some((value, this));
-        }
-        match env_parent(root_get(cur_idx)) {
-            Some(p) => root_set(cur_idx, p),
-            None => {
+        if let Some(bindings) = scope.object_bindings() {
+            let cur_idx = root_push(cur);
+            if object_env_has_binding(cur, bindings, name) {
+                let value =
+                    object_read_binding(env_object_bindings(root_get(cur_idx)).unwrap(), name);
+                let this = if is_with_env(root_get(cur_idx)) {
+                    env_object_bindings(root_get(cur_idx)).unwrap()
+                } else {
+                    super::bridge::undefined()
+                };
                 roots_truncate(cur_idx);
-                return None;
+                return Some((value, this));
             }
+            cur = root_get(cur_idx);
+            roots_truncate(cur_idx);
         }
+        cur = env_parent(cur)?;
     }
 }
 
@@ -382,43 +440,44 @@ pub(crate) fn is_global(env: f64, name: &str, global: f64) -> bool {
 /// `value` never declared) — creates the binding on the chain's ROOT scope
 /// (the Function instance's private "global").
 pub(crate) fn assign(env: f64, name: &str, value: f64, strict: bool) {
-    let value_idx = root_push(value);
-    let cur_idx = root_push(env);
+    let mut cur = env;
+    let mut value = value;
     loop {
-        if let Some(current) = own_value(root_get(cur_idx), name) {
-            throw_if_uninitialized(current, name);
-            env_write(root_get(cur_idx), name, root_get(value_idx));
-            roots_truncate(value_idx);
+        let scope = Scope::of(cur);
+        if let Some(slot) = scope.slot(name) {
+            throw_if_uninitialized(scope.read(slot), name);
+            scope.write(slot, value);
             return;
         }
-        let has_object_binding = env_object_bindings(root_get(cur_idx))
-            .is_some_and(|bindings| object_env_has_binding(root_get(cur_idx), bindings, name));
-        if has_object_binding {
-            object_write_binding(
-                env_object_bindings(root_get(cur_idx)).unwrap(),
-                name,
-                root_get(value_idx),
-                strict,
-            );
-            roots_truncate(value_idx);
-            return;
-        }
-        match env_parent(root_get(cur_idx)) {
-            Some(p) => root_set(cur_idx, p),
-            None => {
-                if strict {
-                    roots_truncate(value_idx);
-                    super::bridge::throw_reference_error(&format!("{name} is not defined"));
-                }
-                if let Some(bindings) = env_object_bindings(root_get(cur_idx)) {
-                    object_write_binding(bindings, name, root_get(value_idx), strict);
-                } else {
-                    env_write(root_get(cur_idx), name, root_get(value_idx));
-                }
+        if let Some(bindings) = scope.object_bindings() {
+            let value_idx = root_push(value);
+            let cur_idx = root_push(cur);
+            if object_env_has_binding(cur, bindings, name) {
+                object_write_binding(
+                    env_object_bindings(root_get(cur_idx)).unwrap(),
+                    name,
+                    root_get(value_idx),
+                    strict,
+                );
                 roots_truncate(value_idx);
                 return;
             }
+            cur = root_get(cur_idx);
+            value = root_get(value_idx);
+            roots_truncate(value_idx);
         }
+        let Some(parent) = env_parent(cur) else {
+            if strict {
+                super::bridge::throw_reference_error(&format!("{name} is not defined"));
+            }
+            if let Some(bindings) = env_object_bindings(cur) {
+                object_write_binding(bindings, name, value, strict);
+            } else {
+                env_write(cur, name, value);
+            }
+            return;
+        };
+        cur = parent;
     }
 }
 

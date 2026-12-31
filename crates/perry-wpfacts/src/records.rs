@@ -803,6 +803,20 @@ impl<'a, 'g> Scan<'a, 'g> {
                 arg_of.entry(a).or_default().push((c as CallId, u32::MAX));
             }
             ret_of.entry(cs.ret).or_default().push(c as CallId);
+            // R-FORIN-SELF: the call's whole result is its result too.
+            for &(_, live, _) in cs.own_to.iter().flatten() {
+                for k in m.nodes[live as usize].cons.iter() {
+                    if let Cons::Guard { dst, .. } = k
+                        && m.forin_self_full
+                            .contains(&g.copies.orig(*dst).unwrap_or(*dst))
+                    {
+                        let of = ret_of.entry(*dst).or_default();
+                        if !of.contains(&(c as CallId)) {
+                            of.push(c as CallId);
+                        }
+                    }
+                }
+            }
             regions.insert(cs.region);
         }
         for (n, node) in m.nodes.iter().enumerate() {

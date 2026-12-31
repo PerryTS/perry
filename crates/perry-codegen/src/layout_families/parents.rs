@@ -196,7 +196,7 @@ impl<'a> Parents<'a> {
         self.class(module, name)
     }
 
-    pub fn native(&self, c: &Class) -> Option<(u32, &'static [&'static str])> {
+    pub fn native(&self, c: &Class) -> Option<(u32, [FamilyKey; 5])> {
         let module = *self.owners.get(&c.id)?;
         let n = c.extends_name.as_deref()?;
         if !node_event_emitter_heritage(c)
@@ -206,7 +206,7 @@ impl<'a> Parents<'a> {
         }
         Some((
             crate::expr::builtin_parent_reserved_class_id(n)?,
-            &crate::expr::EVENT_EMITTER_INIT_KEYS[..],
+            event_emitter_init_keys(),
         ))
     }
 
@@ -523,6 +523,24 @@ fn wrapper_exports(
         }
     }
     Some(out)
+}
+
+/// The own keys node's `EventEmitter.init` adds to a fresh `this`, in order
+/// (`perry-runtime` `js_event_emitter_subclass_init`; `_maxListeners` only
+/// when the prototype's is falsy), its two symbols included. A subclass's
+/// family layout leads with them; a birth that adds anything else gets the
+/// object's overflow, so this list decides speed only.
+fn event_emitter_init_keys() -> [FamilyKey; perry_abi::emitter_init::KEYS] {
+    use perry_abi::emitter_init as order;
+    let symbol = |number: u32| FamilyKey::Symbol(format!("@@rt:{number}"));
+    std::array::from_fn(|at| match at {
+        order::EVENTS => "_events".into(),
+        order::EVENTS_COUNT => "_eventsCount".into(),
+        order::SHAPE_MODE => symbol(perry_abi::RUNTIME_SYMBOL_SHAPE_MODE),
+        order::MAX_LISTENERS => "_maxListeners".into(),
+        order::CAPTURE => symbol(perry_abi::RUNTIME_SYMBOL_K_CAPTURE),
+        _ => unreachable!("a key of EventEmitter.init without a name"),
+    })
 }
 
 #[cfg(test)]

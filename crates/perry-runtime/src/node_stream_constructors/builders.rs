@@ -208,8 +208,14 @@ pub(crate) extern "C" fn event_emitter_init(this: f64, options: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(this);
     let options = scope.root_nanbox_f64(options);
-    init_event_emitter_state(this.get_nanbox_f64());
-    init_event_emitter_capture(this.get_nanbox_f64(), options.get_nanbox_f64());
+    let no_options = matches!(
+        options.get_nanbox_u64(),
+        crate::value::TAG_UNDEFINED | crate::value::TAG_NULL
+    );
+    if !(no_options && crate::node_stream::init_fresh_emitter(this.get_nanbox_f64())) {
+        init_event_emitter_state(this.get_nanbox_f64());
+        init_event_emitter_capture(this.get_nanbox_f64(), options.get_nanbox_f64());
+    }
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 

@@ -75,6 +75,7 @@ impl<'a> Gen<'a> {
             } => {
                 let site = Some((*byte_offset, *byte_end));
                 let result = self.call_expr(fx, callee, args, &[], site);
+                let result = self.forin_self_value(e, result);
                 self.call_kinds_at
                     .push((fx.module, *byte_offset, *byte_end, result));
                 result

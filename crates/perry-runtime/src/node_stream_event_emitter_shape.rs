@@ -167,6 +167,15 @@ pub(super) fn state_slot(
 
 /// `state_slot` on an object that `ordinary_object` already validated.
 fn state_slot_in(obj: *mut crate::object::ObjectHeader, flags: u16, name: &[u8]) -> Option<u32> {
+    // A subclass's instance on its family layout: the layout names the slot.
+    // SAFETY: callers pass the current object and flags together, and the
+    // slot is inline and live.
+    if flags & crate::gc::OBJ_FLAG_HAS_DESCRIPTORS == 0
+        && let Some(slot) = unsafe { crate::object::layout_desc::family_overwrite_slot(obj, name) }
+        && unsafe { slot_bits(obj, slot) } != crate::value::TAG_HOLE
+    {
+        return Some(slot);
+    }
     let slot = {
         // SAFETY: callers pass the current object and flags together.
         let (slot, live) = unsafe { own_data_slot(obj, flags, name) }??;

@@ -922,8 +922,8 @@ pub(crate) fn accepted(owner: f64, completion: *const tl::NetCompletion) {
         "allowHalfOpen",
         f64::from_bits(JsValue::from_bool(allow_half_open).bits()),
     );
-    p::own_set(child_state.get(), "server", owner.get());
-    p::own_set(child_state.get(), "serverGroup", group.get());
+    p::record_set(child_state.get(), "server", owner.get());
+    p::record_set(child_state.get(), "serverGroup", group.get());
     let children = scope.root_nanbox(p::record_get(group.get(), "children"));
     // SAFETY: The binding-created arrays and each element are rooted; push reloads their addresses
     // and its result is rooted before another allocation.

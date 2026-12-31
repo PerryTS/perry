@@ -12,8 +12,8 @@ use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::value::{POINTER_MASK, SHORT_STRING_MAX_LEN};
 
 const PATTERNS: usize = 8;
-const MOST_FIELDS: u32 = 32;
-const MOST_BYTES: usize = 1024;
+const MOST_FIELDS: u32 = 64;
+const MOST_BYTES: usize = 2048;
 
 struct Pattern {
     /// The names as they were sent, each behind its length in two bytes.

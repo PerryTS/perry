@@ -35,6 +35,30 @@ pub(crate) unsafe fn fill_out_of_order(
     later_late_key_present(obj, keys, count, pos, cap)
 }
 
+/// [`fill_out_of_order`] for the key stored at slot `slot` of the first
+/// `count` keys of `keys`, whose position the caller does not know. `true`
+/// when no key is stored there.
+///
+/// # Safety
+/// As [`fill_out_of_order`].
+pub(crate) unsafe fn slot_fill_out_of_order(
+    obj: *const ObjectHeader,
+    keys: *const crate::array::ArrayHeader,
+    count: u32,
+    slot: u32,
+    cap: u32,
+) -> bool {
+    let (words, len) = super::super::key_attrs::storage_slot_words(keys);
+    let pos = (0..count).find(|&p| {
+        slot == if (p as usize) < len {
+            super::super::key_attrs::slot_of_word(*words.add(p as usize), p)
+        } else {
+            p
+        }
+    });
+    pos.is_none_or(|pos| later_late_key_present(obj, keys, count, pos, cap))
+}
+
 /// Is a key after position `pos` of `obj`'s list present (its slot
 /// written) that a fill of `pos` in place would put out of order?
 /// OrdinaryOwnPropertyKeys (10.1.11.1) orders each category on its own:
@@ -81,22 +105,9 @@ unsafe fn later_late_key_present(
         return false;
     }
     let (words, len) = super::super::key_attrs::storage_slot_words(keys);
-    let (names, named) = super::super::keys_lookup::keys_array_dense_slots(keys);
-    let category = |p: u32| {
-        if p as usize >= named {
-            return KeyCategory::Unknown;
-        }
-        key_category((*names.add(p as usize)).to_bits())
-    };
-    let filled = category(pos);
+    // A run of adds asks this at each key, and its later keys are absent: the
+    // slot word goes first, a present key's entry and category after it.
     (first..count).any(|p| {
-        if super::super::key_attrs::entry_is_private(super::super::key_attrs::keys_entry(keys, p)) {
-            return false;
-        }
-        let later = category(p);
-        if filled != KeyCategory::Unknown && later != KeyCategory::Unknown && later != filled {
-            return false;
-        }
         let slot = if (p as usize) < len {
             super::super::key_attrs::slot_of_word(*words.add(p as usize), p)
         } else {
@@ -108,6 +119,10 @@ unsafe fn later_late_key_present(
             super::super::spill::spill_get_present(obj as usize, slot as usize).unwrap_or(0)
         };
         word != crate::value::TAG_HOLE
+            && !super::super::key_attrs::entry_is_private(super::super::key_attrs::keys_entry(
+                keys, p,
+            ))
+            && orders_with(keys, pos, p)
     })
 }
 
@@ -460,12 +475,14 @@ pub(super) const SHORT_FAMILY_KEYS: usize = 8;
 /// a first guess for [`family_own_key`], which compares the key there.
 #[inline(always)]
 pub(super) fn leading_position(bytes: &[u8]) -> Option<u32> {
-    match bytes {
-        b"_events" => Some(0),
-        b"_eventsCount" => Some(1),
-        b"_maxListeners" => Some(2),
-        _ => None,
-    }
+    use perry_abi::emitter_init as order;
+    let position = match bytes {
+        b"_events" => order::EVENTS,
+        b"_eventsCount" => order::EVENTS_COUNT,
+        b"_maxListeners" => order::MAX_LISTENERS,
+        _ => return None,
+    };
+    Some(position as u32)
 }
 
 /// A store of a present key of family object `obj`: a plain writable data

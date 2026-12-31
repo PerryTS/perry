@@ -197,21 +197,21 @@ fn window_function_specs() -> [Spec; 4] {
         (
             "structuredClone",
             unsafe {
-                &*crate::fn_info!(global_this_structured_clone_thunk, 2; with_declared(2), with_flags(METHOD))
+                &*crate::fn_info!(native_args global_this_structured_clone_thunk, 2; with_declared(2), with_flags(METHOD))
             },
             1,
         ),
         (
             "atob",
             unsafe {
-                &*crate::fn_info!(global_this_atob_thunk, 1; with_declared(1), with_flags(METHOD))
+                &*crate::fn_info!(native_args global_this_atob_thunk, 1; with_declared(1), with_flags(METHOD))
             },
             1,
         ),
         (
             "btoa",
             unsafe {
-                &*crate::fn_info!(global_this_btoa_thunk, 1; with_declared(1), with_flags(METHOD))
+                &*crate::fn_info!(native_args global_this_btoa_thunk, 1; with_declared(1), with_flags(METHOD))
             },
             1,
         ),

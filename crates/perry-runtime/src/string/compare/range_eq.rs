@@ -16,6 +16,10 @@ const UNDECIDED: i32 = -1;
 /// The bytes of an ASCII string value: byte `i` is UTF-16 unit `i`.
 #[inline(always)]
 unsafe fn ascii_bytes(value: JSValue, scratch: &mut [u8; SHORT_STRING_MAX_LEN]) -> Option<&[u8]> {
+    if crate::value::is_growing_string_bits(value.bits()) {
+        let (data, len, ascii) = crate::string::growing::view(value.bits())?;
+        return ascii.then(|| std::slice::from_raw_parts(data, len as usize));
+    }
     if value.is_string() {
         let s: *const StringHeader = value.as_string_ptr();
         if !is_valid_string_ptr(s)

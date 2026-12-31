@@ -11,7 +11,7 @@ pub extern "C" fn js_string_slice(
     start: i32,
     end: i32,
 ) -> *mut StringHeader {
-    match slice_bounds(s, start, end) {
+    match header_len(s).and_then(|len| slice_bounds(len, start, end)) {
         Some((a, b)) => super::slice_range::copy_utf16_range(s, a, b),
         None => js_string_from_bytes(ptr::null(), 0),
     }
@@ -21,7 +21,7 @@ pub extern "C" fn js_string_slice(
 /// `SHORT_STRING_MAX_LEN` ASCII bytes is the inline short-string value, as
 /// `charAt` returns; anything else is the heap string `js_string_slice` returns.
 pub fn js_string_slice_value(s: *const StringHeader, start: i32, end: i32) -> f64 {
-    match slice_bounds(s, start, end) {
+    match header_len(s).and_then(|len| slice_bounds(len, start, end)) {
         Some((a, b)) => super::slice_range::copy_utf16_range_value(s, a, b),
         None => boxed_heap(js_string_from_bytes(ptr::null(), 0)),
     }
@@ -32,15 +32,15 @@ fn boxed_heap(p: *mut StringHeader) -> f64 {
     f64::from_bits(crate::value::JSValue::string_ptr(p).bits())
 }
 
-/// Normalised nonempty UTF-16 range of `slice`, or `None` for the empty string.
 #[inline(always)]
-fn slice_bounds(s: *const StringHeader, start: i32, end: i32) -> Option<(u32, u32)> {
-    if !is_valid_string_ptr(s) {
-        return None;
-    }
+fn header_len(s: *const StringHeader) -> Option<i32> {
+    is_valid_string_ptr(s).then(|| unsafe { (*s).utf16_len } as i32)
+}
 
-    let len = unsafe { (*s).utf16_len } as i32;
-
+/// Normalised nonempty UTF-16 range of `slice` on `len` units, or `None` for
+/// the empty string.
+#[inline(always)]
+pub(super) fn slice_bounds(len: i32, start: i32, end: i32) -> Option<(u32, u32)> {
     // Handle negative indices (from end)
     let start = if start < 0 {
         (len + start).max(0)
@@ -69,7 +69,7 @@ pub extern "C" fn js_string_substring(
     start: i32,
     end: i32,
 ) -> *mut StringHeader {
-    match substring_bounds(s, start, end) {
+    match header_len(s).and_then(|len| substring_bounds(len, start, end)) {
         Some((a, b)) => super::slice_range::copy_utf16_range(s, a, b),
         None => js_string_from_bytes(ptr::null(), 0),
     }
@@ -77,20 +77,14 @@ pub extern "C" fn js_string_substring(
 
 /// `substring` for the boxed (`f64`) builtin entries; see `js_string_slice_value`.
 pub fn js_string_substring_value(s: *const StringHeader, start: i32, end: i32) -> f64 {
-    match substring_bounds(s, start, end) {
+    match header_len(s).and_then(|len| substring_bounds(len, start, end)) {
         Some((a, b)) => super::slice_range::copy_utf16_range_value(s, a, b),
         None => boxed_heap(js_string_from_bytes(ptr::null(), 0)),
     }
 }
 
 #[inline(always)]
-fn substring_bounds(s: *const StringHeader, start: i32, end: i32) -> Option<(u32, u32)> {
-    if !is_valid_string_ptr(s) {
-        return None;
-    }
-
-    let len = unsafe { (*s).utf16_len } as i32;
-
+pub(super) fn substring_bounds(len: i32, start: i32, end: i32) -> Option<(u32, u32)> {
     // Treat negative indices as 0
     let mut start = start.max(0).min(len);
     let mut end = end.max(0).min(len);
@@ -164,7 +158,7 @@ fn substr_with<R>(
         return empty();
     }
 
-    let size = unsafe { (*s).utf16_len } as i64;
+    let size = unsafe { (*s).utf16_len };
     let scope = crate::gc::RuntimeHandleScope::new();
     let s_handle = scope.root_string_ptr(s);
     // `length` is still a raw NaN-boxed value while `start` coerces: root it too.
@@ -172,35 +166,39 @@ fn substr_with<R>(
 
     // Step 4: ToIntegerOrInfinity(start), observed FIRST. ±Infinity clamps to
     // the i32 bounds; widen to i64 so `size + i32::MIN` can't overflow below.
-    let int_start = crate::string::js_string_index_to_i32(start_val) as i64;
-    // Steps 5-7: -Infinity / large-negative → max(size + start, 0); else clamp
-    // into [0, size]. (`size + i32::MIN` for -Infinity yields ≤ 0 → 0.)
-    let start = if int_start < 0 {
-        (size + int_start).max(0)
-    } else {
-        int_start.min(size)
-    };
+    let int_start = crate::string::js_string_index_to_i32(start_val);
 
     // Step 8: an `undefined` length means the rest of the string (`size`);
     // otherwise ToIntegerOrInfinity(length), observed AFTER start.
     let length_val = length_handle.get_nanbox_f64();
     let int_length = if crate::value::JSValue::from_bits(length_val.to_bits()).is_undefined() {
-        size
+        i32::MAX
     } else {
-        crate::string::js_string_index_to_i32(length_val) as i64
+        crate::string::js_string_index_to_i32(length_val)
     };
-    // Step 9: clamp the length into [0, size]. Step 10: end = min(start+len, size).
-    let length = int_length.clamp(0, size);
-    let end = (start + length).min(size);
-
-    if start >= end {
+    let Some((start, end)) = substr_bounds(size, int_start, int_length) else {
         return empty();
-    }
-    let start = start as i32;
-    let end = end as i32;
+    };
 
     let s = s_handle.with_const_ptr::<StringHeader, _>(|s_handle_ptr| s_handle_ptr);
-    copy(s, start as u32, end as u32)
+    copy(s, start, end)
+}
+
+/// Steps 5 to 10 of `substr` on `size` units: the nonempty UTF-16 range, or
+/// `None` for the empty string.
+#[inline(always)]
+pub(super) fn substr_bounds(size: u32, start: i32, length: i32) -> Option<(u32, u32)> {
+    // Wide enough that `size + i32::MIN`, which `-Infinity` gives, is exact.
+    let size = i64::from(size);
+    // Steps 5-7: a negative start counts from the end.
+    let start = if start < 0 {
+        (size + i64::from(start)).max(0)
+    } else {
+        i64::from(start).min(size)
+    };
+    // Steps 9 and 10.
+    let end = (start + i64::from(length).clamp(0, size)).min(size);
+    (start < end).then_some((start as u32, end as u32))
 }
 
 // `#[used]` keepalive: `js_string_substr` is reached only from generated `.o`,
@@ -374,11 +372,19 @@ fn trim_impl(s: *const StringHeader, trim_start: bool, trim_end: bool) -> *mut S
     // proof, and any lone surrogate in the source survives into the result.
     let flags =
         unsafe { (*s).flags } & (STRING_FLAG_WTF8_VALIDATED | STRING_FLAG_HAS_LONE_SURROGATES);
+    // A step of a program that takes a text apart from the front.
+    let rests = if end == bytes.len() && end - start >= super::growing::MIN_REST_BYTES as usize {
+        super::growing::next_rest(unsafe { (*s).flags })
+    } else {
+        0
+    };
     let scope = crate::gc::RuntimeHandleScope::new();
     let source = scope.root_string_ptr(s);
     // string_copy_range re-reads its rooted source AFTER allocating. Never
     // hand the allocator a borrowed pointer into the moving source payload.
     let result = string_copy_range(s, start, (end - start) as u32, utf16_len, flags);
+    // A new header takes only proofs about the text.
+    unsafe { (*result).flags |= rests };
     source.with_const_ptr(|source_now: *const StringHeader| {
         trim_cache::remember(source_now, result, mode)
     });

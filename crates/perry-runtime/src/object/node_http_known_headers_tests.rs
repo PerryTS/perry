@@ -78,6 +78,21 @@ fn names_that_come_a_third_time_are_copied_with_the_values_of_the_request() {
     assert_eq!(show(next), expected("5"));
 }
 
+/// Node's default limit is far higher; a browser sends around twenty lines.
+#[test]
+fn a_request_of_forty_names_is_known_and_one_of_a_hundred_is_not() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    for (count, known) in [(42, true), (100, false)] {
+        let line: Vec<f64> = (0..count)
+            .flat_map(|at| [text(&format!("X-Of-{count}-{at}")), text(&format!("v{at}"))])
+            .collect();
+        let all = [0; 3].map(|_| headers(&line));
+        assert_eq!(all.map(|(_, copy)| copy), [false, false, known]);
+        assert_eq!(show(all[2].0), show(all[0].0));
+    }
+}
+
 #[test]
 fn lines_that_differ_in_more_than_text_values_are_no_copy() {
     let _lock = crate::gc::global_side_table_test_lock();

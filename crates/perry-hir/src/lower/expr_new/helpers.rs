@@ -4,7 +4,7 @@
 
 use crate::lower::expr_new_builtins::is_reified_global_builtin_constructor;
 use crate::types::Type;
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use swc_ecma_ast as ast;
 
 use crate::ir::Expr;
@@ -234,7 +234,9 @@ pub(crate) fn lower_url_encoding_constructor(
         "URL" | "URLPattern" | "TextDecoder" => 2,
         _ => usize::MAX,
     };
-    if args.is_some_and(|args| args.len() > held) {
+    // `new URL()` throws where the constructor runs, which counts its arguments.
+    let missing = class_name == "URL" && args.is_none_or(|args| args.is_empty());
+    if missing || args.is_some_and(|args| args.len() > held) {
         let args = lower_optional_args(ctx, args)?;
         return Ok(Some(global_property_new_dynamic(class_name, args, 0)));
     }
@@ -242,9 +244,7 @@ pub(crate) fn lower_url_encoding_constructor(
         "URL" => {
             let args = lower_optional_args(ctx, args)?;
             let mut args_iter = args.into_iter();
-            let url_arg = args_iter
-                .next()
-                .ok_or_else(|| anyhow!("URL constructor requires at least 1 argument"))?;
+            let url_arg = args_iter.next().unwrap_or(Expr::Undefined);
             let base_arg = args_iter.next();
             Ok(Some(Expr::UrlNew {
                 url: Box::new(url_arg),

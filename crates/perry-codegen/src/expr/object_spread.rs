@@ -335,25 +335,9 @@ fn emit_copy(
         packed.push_str(key);
         packed.push('\0');
     }
-    let names = if packed.is_empty() {
-        "null".to_string()
-    } else {
-        let index = ctx.strings.intern(&packed);
-        format!("@{}", ctx.strings.entry(index).bytes_global)
-    };
-    let counts = around.room.min(usize::from(u16::MAX)) as u64
-        | (around.before.len() as u64) << 16
-        | (around.after.len() as u64) << 24
-        | (packed.len() as u64) << 32
-        | (packed
-            .bytes()
-            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-                (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
-            })
-            >> 48)
-            << 48;
+    let own = [around.room, around.before.len(), around.after.len()];
+    let (literal, counts) = names_global(ctx, &packed, own);
     let literal_row = spread_table::literal_row(counts).to_string();
-    let literal = literal_global(ctx, &names, counts);
     let values = if before.is_empty() {
         "null".to_string()
     } else {
@@ -600,6 +584,50 @@ fn emit_known(
     ctx.block().br(ready);
     ctx.current_block = other;
     (handle, after, end)
+}
+
+/// The constant with the keys that `{ a, b, ...rest }` leaves out of `rest`, for
+/// `js_object_rest_keys`. `None` for keys a constant does not take: those go to
+/// the runtime as an array.
+pub(super) fn rest_names(ctx: &mut FnCtx<'_>, keys: &[String]) -> Option<String> {
+    let mut packed = String::new();
+    for key in keys {
+        packed.push_str(key);
+        packed.push('\0');
+    }
+    if max_name_bytes(ctx) == 0
+        || keys.len() > usize::from(u8::MAX)
+        || packed.len() > MAX_NAME_BYTES
+        || keys.iter().any(|key| key.contains('\0'))
+    {
+        return None;
+    }
+    Some(names_global(ctx, &packed, [0, 0, keys.len()]).0)
+}
+
+/// The constant of the names in `packed`, each ended by a zero byte, and its
+/// counts: `own` has how many keys come later, stand before the spread and
+/// after it.
+fn names_global(ctx: &mut FnCtx<'_>, packed: &str, own: [usize; 3]) -> (String, u64) {
+    let [room, before, after] = own;
+    let names = if packed.is_empty() {
+        "null".to_string()
+    } else {
+        let index = ctx.strings.intern(packed);
+        format!("@{}", ctx.strings.entry(index).bytes_global)
+    };
+    let counts = room.min(usize::from(u16::MAX)) as u64
+        | (before as u64) << 16
+        | (after as u64) << 24
+        | (packed.len() as u64) << 32
+        | (packed
+            .bytes()
+            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+            })
+            >> 48)
+            << 48;
+    (literal_global(ctx, &names, counts), counts)
 }
 
 /// The constant that names one spread (`SpreadNames`).

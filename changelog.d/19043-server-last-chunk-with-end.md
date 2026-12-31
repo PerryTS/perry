@@ -1,0 +1,1 @@
+- `res.end()` of a chunked HTTP/1 answer sends the last chunk and the end marker in one write, as Node does.

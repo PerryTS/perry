@@ -703,6 +703,39 @@ mod tests {
     }
 
     #[test]
+    fn bun_path_to_file_url_reaches_the_url_layout() {
+        let has_url = |source: &str| {
+            let reach = reach(source);
+            assert!(!reach.is_full(), "{source}");
+            RealmPlan::from_reach(&reach)
+                .unwrap()
+                .runtime_layouts
+                .contains_key("%Layout:URL_COMPONENTS%")
+        };
+        for source in [
+            "import * as bun from 'bun'; bun.pathToFileURL('/tmp/x');",
+            "import bun from 'bun'; bun.pathToFileURL('/tmp/x');",
+            "import { pathToFileURL } from 'bun'; pathToFileURL('/tmp/x');",
+            "import { pathToFileURL as url } from 'bun'; url('/tmp/x');",
+            "export { pathToFileURL } from 'bun';",
+            "export * from 'bun';",
+            "Bun.pathToFileURL('/tmp/x');",
+            "Bun['pathToFileURL']('/tmp/x');",
+            "const { pathToFileURL } = Bun; pathToFileURL('/tmp/x');",
+            "(await import('bun')).pathToFileURL('/tmp/x');",
+        ] {
+            assert!(has_url(source), "{source}");
+        }
+        for source in [
+            "Bun.fileURLToPath('file:///tmp/x');",
+            "import { fileURLToPath } from 'bun'; fileURLToPath('file:///tmp/x');",
+            "import type { pathToFileURL } from 'bun';",
+        ] {
+            assert!(!has_url(source), "{source}");
+        }
+    }
+
+    #[test]
     fn bun_serve_reaches_the_http_constructors_its_server_mints() {
         // #16579: `Bun.serve` binds a net.Server (an EventEmitter) and births
         // each request and response from node:http's constructors. No import

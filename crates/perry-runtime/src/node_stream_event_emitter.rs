@@ -2310,6 +2310,10 @@ pub(super) fn emit_stream_event_from_array(
     emit_stream_event(stream, event, &args[..len as usize])
 }
 
+#[path = "node_stream_event_emitter/fresh_init.rs"]
+mod fresh_init;
+pub(crate) use fresh_init::init_fresh_emitter;
+
 #[path = "node_stream_event_emitter/listener_array.rs"]
 mod listener_array;
 

@@ -1,5 +1,5 @@
 //! Writes of a connection: what cannot be written ends it.
-use super::{RootedSocket, destroy_connection, net};
+use super::{Active, RootedSocket, destroy_connection, http1, latin1, net};
 
 pub(super) fn write_raw(conn_id: &RootedSocket, bytes: &[u8]) {
     if bytes.is_empty() {
@@ -61,4 +61,30 @@ pub(super) fn call_on_next_tick(callback: f64) {
     }
     // SAFETY: the caller's closure, stored before anything can allocate.
     unsafe { js_queue_next_tick((callback.to_bits() & crate::server::types::PTR_MASK) as i64) };
+}
+
+/// What ends a streamed body: an unsent head, the last chunk, and the end
+/// marker with the trailers.
+pub(super) fn end_of_body(
+    active: &mut Active,
+    last: &[u8],
+    trailers: &[(String, String)],
+) -> Vec<u8> {
+    let mut out = std::mem::take(&mut active.pending_head);
+    let Some(encoder) = active.encoder.as_mut() else {
+        return out;
+    };
+    if !last.is_empty() {
+        out.reserve(last.len() + 32);
+        let _ = encoder.body(last, &mut out);
+    }
+    let headers: Vec<http1::Header> = trailers
+        .iter()
+        .map(|(name, value)| http1::Header {
+            name: name.clone(),
+            value: latin1::encode_field(value),
+        })
+        .collect();
+    let _ = encoder.finish(&headers, &mut out);
+    out
 }

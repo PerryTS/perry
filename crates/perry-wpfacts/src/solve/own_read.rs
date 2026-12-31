@@ -126,7 +126,7 @@ impl Model {
             };
             if self.enum_kept(t) {
                 self.enum_file(t, e);
-                return self.enum_read_tok(idx, t, dst, shape);
+                return self.enum_read_tok(origin, idx, t, dst, shape);
             }
             // E7DEL2: `o[k]` of the walk on an object a delete may have
             // taken keys from: OrdinaryGet under the keys of the walk.
@@ -135,7 +135,7 @@ impl Model {
                     return self.load_from(origin, t, Key::Named(a), dst);
                 }
                 self.enum_lost_read(t, e);
-                return self.enum_read_tok(idx, t, dst, shape);
+                return self.enum_read_tok(origin, idx, t, dst, shape);
             }
         }
         // A for-in run's key (FVA 4.3b): `o[k]` reads that one key. The key
@@ -229,13 +229,21 @@ impl Model {
     /// (`Cons::EnumChain`, up to the first prototype with enumerable
     /// built-in members), while no delete may have taken a key of `t`
     /// (`enum_kept`). No built-in
-    /// member of a link the rule covers, no generic member.
-    pub(super) fn enum_read_tok(&mut self, idx: NodeId, t: Tok, dst: NodeId, shape: KeyShapeId) {
+    /// member of a link the rule covers, no generic member. The getters it
+    /// runs have `this` = `origin` (ECMA-262 10.1.8.1 OrdinaryGet step 7).
+    pub(super) fn enum_read_tok(
+        &mut self,
+        origin: Tok,
+        idx: NodeId,
+        t: Tok,
+        dst: NodeId,
+        shape: KeyShapeId,
+    ) {
         let key = match self.key_nodes.get(&idx) {
             Some(&a) => Key::Named(a),
             None => Key::Any(shape),
         };
-        self.enum_read_key_kept(idx, t, key, dst);
+        self.enum_read_key_kept(origin, idx, t, key, dst);
     }
 
     /// F-A on a primitive subject: `s[k]` inside `for (k in s)` reads an
@@ -280,7 +288,7 @@ impl Model {
             return self.load_from(t, t, key, dst);
         }
         self.enum_file(t, EnumFiled::Key { key, dst });
-        self.enum_read_key_kept(idx, t, key, dst)
+        self.enum_read_key_kept(t, idx, t, key, dst)
     }
 
     /// B-del: does every object `t` denotes keep the own keys it had when a
@@ -565,22 +573,22 @@ impl Model {
     }
 
     /// `enum_read_key` once `enum_kept(t)` holds; `idx` keys its one-time
-    /// chain walk.
-    fn enum_read_key_kept(&mut self, idx: NodeId, t: Tok, key: Key, dst: NodeId) {
+    /// chain walk (a `dst` belongs to one receiver `origin`).
+    fn enum_read_key_kept(&mut self, origin: Tok, idx: NodeId, t: Tok, key: Key, dst: NodeId) {
         self.add_prim(dst, prim::UNDEF);
-        self.enum_fields(t, t, key, dst);
+        self.enum_fields(origin, t, key, dst);
         if self
             .idx_done
             .insert((idx, t, dst, crate::model::IDX_ENUM_READ))
         {
-            self.accessor_walk(t, t, key, ChainAct::Load(dst, self.read_region()));
+            self.accessor_walk(origin, t, key, ChainAct::Load(dst, self.read_region()));
             let pn = self.proto_node(t);
             self.cons(
                 pn,
                 Cons::EnumChain {
                     key,
                     dst,
-                    of: t,
+                    of: origin,
                     from: t,
                 },
             );
@@ -647,15 +655,7 @@ impl Model {
     ) {
         let p = prim & !(prim::NULL | prim::UNDEF);
         if p != 0 {
-            let pn = match self.enum_pair_prim {
-                Some(n) => n,
-                None => {
-                    let n = self.node_l("enum-pair-prim");
-                    self.enum_pair_prim = Some(n);
-                    n
-                }
-            };
-            self.add_prim(pn, p);
+            let pn = self.enum_pair_prims(p);
             self.enum_key_any(pn, src, site);
         }
         for &t in toks {
@@ -673,6 +673,21 @@ impl Model {
             let ot = self.enum_pair_recv(t);
             self.enum_key_store_tok(ot, src, site, None, t);
         }
+    }
+
+    /// The node of the primitive subjects of paired for-in stores
+    /// (`enum_pair_store`), which holds `p` too.
+    pub(crate) fn enum_pair_prims(&mut self, p: u16) -> NodeId {
+        let pn = match self.enum_pair_prim {
+            Some(n) => n,
+            None => {
+                let n = self.node_l("enum-pair-prim");
+                self.enum_pair_prim = Some(n);
+                n
+            }
+        };
+        self.add_prim(pn, p);
+        pn
     }
 
     /// The node that holds subject token `t` of a paired for-in store

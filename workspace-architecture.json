@@ -315,6 +315,11 @@
       "decision": "keep",
       "what": "Values, objects, the heap and the GC."
     },
+    "perry-runtime-contract-tests": {
+      "category": "test-support",
+      "decision": "keep",
+      "what": "Tests that compare the compiler's copies of runtime facts with the runtime. Separate so that perry's tests build without the runtime."
+    },
     "perry-runtime-manifest": {
       "category": "compiler-core",
       "decision": "keep",

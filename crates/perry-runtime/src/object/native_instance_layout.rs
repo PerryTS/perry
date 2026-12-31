@@ -133,6 +133,18 @@ unsafe fn sealed_prototype_chain(proto: f64, mut serial: u64) -> bool {
     }
 }
 
+/// Is `proto` the realm's sealed `EventEmitter.prototype`, with it and its own
+/// prototypes unwritten?
+///
+/// # Safety
+/// `proto` is a live value.
+pub(crate) unsafe fn emitter_prototype_is_sealed(proto: f64) -> bool {
+    sealed_prototype_chain(
+        proto,
+        crate::closure::shape::INTRINSIC_SERIAL_EVENT_EMITTER_PROTOTYPE,
+    )
+}
+
 /// The instance layout node's constructor of the sealed prototype of
 /// intrinsic `serial` gives its instances. A program that reaches the
 /// prototype reaches this layout too (`new (proto.constructor)()` and a

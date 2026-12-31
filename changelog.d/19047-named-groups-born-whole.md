@@ -1,0 +1,1 @@
+- A RegExp match with named groups is faster: the `groups` object is created with all its names at once.

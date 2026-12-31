@@ -741,21 +741,43 @@ impl Model {
     /// string (StringIndexOf from 0) replaced by GetSubstitution
     /// (22.1.3.19.1 with no captures and namedCaptures undefined: `$$`,
     /// `$&`, `` $` ``, `$'` substitute; every other `$` is itself); no
-    /// occurrence gives the receiver. Exact when each operand holds one
-    /// ASCII constant (code units are bytes); else any string. `None` while
-    /// an operand holds no value yet (its arrival runs the rule again).
+    /// occurrence gives the receiver. Exact when search and replacement
+    /// hold ASCII constants only (code units are bytes) and the receiver
+    /// such constants or entries `replace_entry` keeps; else any string.
+    /// `None` while an operand holds no value yet (its arrival runs the
+    /// rule again).
+    ///
+    /// Rule REPLACE-RECV, 13.3.6.1 and 7.3.2 GetV: `t.replace(..)` calls
+    /// what the lookup of `replace` on this value of `t` finds. The call is
+    /// made per receiver (`Cons::MCall`), and a `direct` one is that of the
+    /// Strings: another value beside them finds no `replace`, a method of
+    /// its own, or the built-in, whose call is a converted one with its own
+    /// constraint. So a direct call reads the String entries of `recv` and
+    /// nothing else, and has no result before the first one; a converted
+    /// call reads the node only while it holds Strings alone.
     pub(crate) fn replace_strs(
         &mut self,
         recv: NodeId,
         search: NodeId,
         repl: NodeId,
+        direct: bool,
     ) -> Option<StrSet> {
-        if [recv, search, repl].iter().any(|&n| {
+        let empty = |n: NodeId| {
             let x = &self.nodes[n as usize];
             x.prim == 0 && x.pts.is_empty()
-        }) {
+        };
+        if [recv, search, repl].into_iter().any(empty) {
             return None;
         }
+        // Step 1 RequireObjectCoercible: an undefined or null receiver
+        // throws, it gives no result.
+        let rx = &self.nodes[recv as usize];
+        if direct && rx.prim & prim::STR == 0 {
+            return None;
+        }
+        let only_strs = rx.pts.is_empty() && rx.prim & !(prim::UNDEF | prim::NULL) == prim::STR;
+        let known = (direct || only_strs) && rx.strs >= STRS_SET0;
+        let entries = known.then_some(rx.strs);
         // Step 2: a search value of RegExp objects only is their
         // @@replace's call (rule M9, `sym_call`), not this rule's.
         let sx = &self.nodes[search as usize];
@@ -768,38 +790,30 @@ impl Model {
         {
             return None;
         }
-        // Step 1 RequireObjectCoercible: an undefined or null receiver
-        // throws, it gives no result.
-        // Rule R-STR-FINITE (ii): each operand as its finite set of ASCII
-        // constants; the result is the replacement of every member triple
+        // Rule R-STR-FINITE (ii): each operand as its finite set; the
+        // result is the replacement of every member triple
         // (22.1.3.19 runs on one receiver, one search string and one
         // replacement at a time), while the product stays within the
         // per-step limit `PLUS_PREFIXES_K`. Negative control `strfinite`:
         // one constant per operand only.
-        let set = |m: &Self, n: NodeId, but: u16| match m.str_finite_sabotage {
-            false => m.ascii_consts_but(n, but).flatten(),
-            true => m
-                .one_str_const_but(n, but)
-                .map(|a| m.atoms[a as usize].clone())
-                .filter(|s| s.is_ascii())
-                .map(|s| vec![s]),
-        };
-        let nullish = prim::UNDEF | prim::NULL;
-        let (Some(ss), Some(qs), Some(rs)) = (
-            set(self, recv, nullish),
-            set(self, search, 0),
-            set(self, repl, 0),
+        let (Some(set), Some(qs), Some(rs)) = (
+            entries,
+            self.ascii_consts_but(search, 0).flatten(),
+            self.ascii_consts_but(repl, 0).flatten(),
         ) else {
             return Some(STRS_TOP);
         };
-        if ss.len().saturating_mul(qs.len()).saturating_mul(rs.len()) > PLUS_PREFIXES_K {
+        let ss = self.flat_atoms(set);
+        let n = ss.len().saturating_mul(qs.len()).saturating_mul(rs.len());
+        let one = n == 1 && !self.atom_is_mark(ss[0]);
+        if n > PLUS_PREFIXES_K || self.str_finite_sabotage && !one {
             return Some(STRS_TOP);
         }
         let mut atoms: Vec<Atom> = Vec::new();
-        for s in &ss {
+        for &s in &ss {
             for q in &qs {
                 for r in &rs {
-                    match self.str_const_atom(&replace_first(s, q, r)) {
+                    match self.replace_entry(s, q, r) {
                         Some(a) if !atoms.contains(&a) => atoms.push(a),
                         Some(_) => {}
                         None => return Some(STRS_TOP),
@@ -808,6 +822,54 @@ impl Model {
             }
         }
         Some(self.str_set(&atoms))
+    }
+
+    /// 22.1.3.19 steps 9-14 on one entry of the receiver (`None`: any
+    /// string).
+    ///
+    /// Rule REPLACE-ENTRY: an entry `p X s`, X free of `e` and maybe empty,
+    /// keeps its form when the first occurrence of `q` (step 9,
+    /// StringIndexOf from 0) lies in `p` or in `s` for every X, or there is
+    /// none. In `p` it is the first one: any that reaches past `p` starts
+    /// later. Else an occurrence that touches X or lies across `p` and `s`
+    /// is a split `q = a b c`: `a` ends `p`, `b` is a part of X, `c` starts
+    /// `s`, `a` and `b` not both empty. A `$` in `r` may name the text
+    /// around the match, which is not known.
+    pub(super) fn replace_entry(&mut self, a: Atom, q: &str, r: &str) -> Option<Atom> {
+        if !self.atom_is_mark(a) {
+            let t = &self.atoms[a as usize];
+            let t = t.is_ascii().then(|| replace_first(t, q, r))?;
+            return self.str_const_atom(&t);
+        }
+        let (p, e, s) = match self.atom_pfx_excl(a) {
+            Some(x) => x,
+            None => self.atom_excl(a).map(|(e, s)| ("", e, s))?,
+        };
+        if r.contains('$') || !p.is_ascii() || !s.is_ascii() {
+            return None;
+        }
+        let (mut p, mut s) = (p.to_string(), s.to_string());
+        if p.contains(q) {
+            p = replace_first(&p, q, r);
+        } else {
+            let touches = |i: usize, k: usize| {
+                p.ends_with(&q[..i])
+                    && crate::solve::strs::ascii_mask(&q[i..k]) & e == 0
+                    && s.starts_with(&q[k..])
+            };
+            let n = q.len();
+            if self.replace_sabotage != Some("replentry")
+                && (1..=n).any(|k| (0..=k).any(|i| touches(i, k)))
+            {
+                return None;
+            }
+            s = replace_first(&s, q, r);
+        }
+        if p.is_empty() {
+            self.excl_atom(e, &s)
+        } else {
+            Some(self.pfx_excl_atom(&p, e, &s))
+        }
     }
 
     /// Rule R-SPLIT-CONST, ECMA-262 22.1.3.23 `String.prototype.split(

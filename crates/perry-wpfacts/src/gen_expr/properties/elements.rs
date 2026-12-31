@@ -194,7 +194,19 @@ impl<'a> Gen<'a> {
                 let i = self.index_key_node(fx, index);
                 self.m.nodes[i as usize].set_int_use(true);
                 self.convert_to_property_key(i);
+                // R-FNPROTO-NOENUM (b): `X[k] = v` in `for (k in X)`, `X`
+                // the never-written local the loop enumerates and `k` its
+                // key as yielded (ENUM1): the receiver is the enumerated
+                // object itself.
+                let paired = self.enum_delete_subject(fx.module, object, index);
+                // Rule R-FORIN-SELF: `X[k] = f(.., X[k], ..)`.
+                let form = match paired {
+                    true => self.forin_self_form(fx, object, index, value),
+                    false => None,
+                };
+                let outer = std::mem::replace(&mut self.forin_self, form);
                 let v = self.expr_zs(fx, value);
+                let form = std::mem::replace(&mut self.forin_self, outer);
                 if let Some(kp) = self.for_in_key_of(fx.module, index) {
                     // A for-in run's key decides the stored key (FVA 4.3b);
                     // rooted as any element store (DECISIONS 149b).
@@ -217,24 +229,20 @@ impl<'a> Gen<'a> {
                     }
                     let mut subj = self.enum_key_subject(fx, index);
                     let copy = self.same_key_copy(fx, index, value, named, &mut subj);
-                    // R-FNPROTO-NOENUM (b): `X[k] = v` in `for (k in X)`,
-                    // `X` the never-written local the loop enumerates and
-                    // `k` its key as yielded (ENUM1): the receiver is the
-                    // enumerated object itself.
-                    if copy.is_none() && self.enum_delete_subject(fx.module, object, index) {
+                    if copy.is_none() && paired {
                         self.m.enum_self_sites.insert(site);
                     }
-                    self.m.cons(
-                        kp,
-                        Cons::StoreKeyed {
-                            o,
-                            src: v,
-                            site,
-                            subj,
-                            region: self.region(),
-                            copy: copy.into(),
-                        },
-                    );
+                    let store = Cons::StoreKeyed {
+                        o,
+                        src: v,
+                        site,
+                        subj,
+                        region: self.region(),
+                        copy: copy.into(),
+                    };
+                    if !self.forin_self_store(kp, &form, store) {
+                        self.m.cons(kp, store);
+                    }
                 } else if let Some(ks) = self.const_key_set(fx.module, index) {
                     // One of a few constant keys: a named store under each.
                     for s in ks {

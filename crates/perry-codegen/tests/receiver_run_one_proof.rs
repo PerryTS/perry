@@ -119,6 +119,24 @@ fn a_run_of_stores_proves_the_record_once() {
     assert_eq!(labels(set, "l2s.follow"), 2, "two followers:\n{set}");
 }
 
+/// A store that meets a hole asks the leaf and stores at the site, so the
+/// run's record stays proved: the complete store is on the miss arm alone.
+#[test]
+fn a_store_on_a_hole_is_made_at_the_site() {
+    let ir = ir_of(SRC);
+    let set = body(&ir, "E__set");
+    assert_eq!(labels(set, "l2s.fill"), 3, "one question a store:\n{set}");
+    assert_eq!(set.matches("call i32 @perry_hole_fill_admits(").count(), 3);
+    for arm in set.split("\nl2s.fill.").skip(1) {
+        let end = arm.find("\n\n").unwrap_or(arm.len());
+        let br = arm[..end].lines().last().unwrap();
+        assert!(
+            br.contains("label %l2s.hit.") && br.contains("label %l2s.miss."),
+            "the answer picks the site's store or its call: {br}"
+        );
+    }
+}
+
 #[test]
 fn a_run_of_reads_proves_the_record_once() {
     let ir = ir_of(SRC);
