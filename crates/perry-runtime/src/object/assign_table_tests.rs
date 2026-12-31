@@ -238,8 +238,8 @@ fn a_long_copy_into_a_table_keeps_each_key_once() {
                 .map(|at| all[at].as_str()),
         );
         assert_eq!(names(target), expected);
-        for at in 0..1500 {
-            let value = get(target, &all[at]);
+        for (at, name) in all.iter().enumerate() {
+            let value = get(target, name);
             if at < 1000 {
                 assert_eq!(value, at as f64);
             } else if at % 3 == 0 {

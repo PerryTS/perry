@@ -16,6 +16,7 @@ struct Tool {
     params: Vec<String>,
     is_static: bool,
     /// The `tools/list` entry, absent when MCP cannot name the tool.
+    #[cfg(unix)]
     mcp: Option<serde_json::Value>,
 }
 
@@ -68,6 +69,8 @@ pub extern "C" fn js_perry_tool_register(
     REGISTER.call_once(|| {
         crate::arena::thread_exit::register_thread_exit_range_hook(release_tools_in_freed_ranges);
     });
+    #[cfg(not(unix))]
+    let _ = mcp;
     let params = text(params);
     let tool = Tool {
         id: text(id),
@@ -79,6 +82,7 @@ pub extern "C" fn js_perry_tool_register(
             .map(String::from)
             .collect(),
         is_static: is_static.to_bits() == TAG_TRUE,
+        #[cfg(unix)]
         mcp: serde_json::from_str(&text(mcp)).ok(),
     };
     let mut tools = crate::gc::lock_gc_root_registry(&TOOLS);
@@ -223,11 +227,13 @@ fn dispatch_json(id: &str, args: &str) -> String {
     }
 }
 
+#[cfg(unix)]
 fn mcp_entries() -> Vec<serde_json::Value> {
     let tools = crate::gc::lock_gc_root_registry(&TOOLS);
     tools.iter().filter_map(|t| t.mcp.clone()).collect()
 }
 
+#[cfg(unix)]
 fn id_for_mcp_name(name: &str) -> Option<String> {
     let tools = crate::gc::lock_gc_root_registry(&TOOLS);
     tools
@@ -265,8 +271,19 @@ pub unsafe extern "C" fn perry_intent_free(json: *mut c_char) {
     }
 }
 
+#[cfg(unix)]
 #[path = "tools_mcp.rs"]
 pub mod mcp;
+
+/// The feature install of a program with `@tool` methods, without the server.
+#[cfg(not(unix))]
+#[unsafe(no_mangle)]
+pub extern "C" fn js_runtime_install_mcp_server() {
+    if std::env::args_os().skip(1).any(|arg| arg == "--mcp-server") {
+        eprintln!("--mcp-server is supported only on macOS and Linux");
+        std::process::exit(2);
+    }
+}
 
 #[cfg(test)]
 #[path = "tools_tests.rs"]

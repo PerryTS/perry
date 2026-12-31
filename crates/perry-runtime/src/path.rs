@@ -200,7 +200,7 @@ pub(crate) fn posix_cwd() -> String {
     #[cfg(windows)]
     {
         let cwd = cwd.replace('\\', "/");
-        return cwd[cwd.find('/').unwrap_or(cwd.len())..].to_string();
+        cwd[cwd.find('/').unwrap_or(cwd.len())..].to_string()
     }
     #[cfg(not(windows))]
     cwd

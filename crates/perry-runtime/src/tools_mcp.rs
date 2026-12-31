@@ -15,7 +15,6 @@ use serde_json::{Value, json};
 const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 static SERVING: AtomicBool = AtomicBool::new(false);
-#[cfg(unix)]
 static PROTOCOL_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 
 /// Lines the stdin reader thread hands to the main thread; `None` is EOF.
@@ -28,32 +27,21 @@ pub extern "C" fn js_runtime_install_mcp_server() {
     if !std::env::args_os().skip(1).any(|arg| arg == "--mcp-server") {
         return;
     }
-    #[cfg(not(unix))]
-    {
-        eprintln!("--mcp-server is supported only on macOS and Linux");
-        std::process::exit(2);
-    }
-    #[cfg(unix)]
-    {
-        unsafe {
-            let fd = libc::fcntl(libc::STDOUT_FILENO, libc::F_DUPFD_CLOEXEC, 0);
-            if fd >= 0 && libc::dup2(libc::STDERR_FILENO, libc::STDOUT_FILENO) >= 0 {
-                PROTOCOL_FD.store(fd, Ordering::Relaxed);
-            }
+    unsafe {
+        let fd = libc::fcntl(libc::STDOUT_FILENO, libc::F_DUPFD_CLOEXEC, 0);
+        if fd >= 0 && libc::dup2(libc::STDERR_FILENO, libc::STDOUT_FILENO) >= 0 {
+            PROTOCOL_FD.store(fd, Ordering::Relaxed);
         }
-        crate::os_hook_slots::install_loop_drained(serve);
     }
+    crate::os_hook_slots::install_loop_drained(serve);
 }
 
 fn protocol_out() -> Box<dyn Write> {
-    #[cfg(unix)]
-    {
-        use std::os::fd::FromRawFd;
-        let fd = PROTOCOL_FD.load(Ordering::Relaxed);
-        if fd >= 0 {
-            // `serve` runs once, so this is the fd's only owner.
-            return Box::new(unsafe { std::fs::File::from_raw_fd(fd) });
-        }
+    use std::os::fd::FromRawFd;
+    let fd = PROTOCOL_FD.load(Ordering::Relaxed);
+    if fd >= 0 {
+        // `serve` runs once, so this is the fd's only owner.
+        return Box::new(unsafe { std::fs::File::from_raw_fd(fd) });
     }
     Box::new(std::io::stdout())
 }

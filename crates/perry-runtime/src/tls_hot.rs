@@ -1079,7 +1079,9 @@ impl<T: 'static, const GUARD: usize> HotCell<T, GUARD> {
 pub struct LazySlot<T>(UnsafeCell<Option<T>>);
 
 impl<T> LazySlot<T> {
-    pub const EMPTY: Self = Self(UnsafeCell::new(None));
+    pub const fn empty() -> Self {
+        Self(UnsafeCell::new(None))
+    }
 }
 
 impl<T: 'static, const GUARD: usize> HotCell<LazySlot<T>, GUARD> {
@@ -1576,7 +1578,7 @@ macro_rules! __perry_threaded_resolver {
         >;
         #[cfg(not(target_os = "android"))]
         ::std::thread_local! {
-            static STORAGE: Storage = const { <Storage>::new($crate::tls_hot::LazySlot::EMPTY) };
+            static STORAGE: Storage = const { <Storage>::new($crate::tls_hot::LazySlot::empty()) };
         }
         #[cfg(not(target_os = "android"))]
         impl $crate::tls_hot::HotResolve for $name {

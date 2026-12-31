@@ -45,7 +45,7 @@ pub(crate) fn io_error_errno(err: &std::io::Error) -> i32 {
     #[cfg(windows)]
     {
         const UV_WINDOWS_EIO: i32 = -4070;
-        return crate::util_syserr::uv_windows_errno(io_error_code(err)).unwrap_or(UV_WINDOWS_EIO);
+        crate::util_syserr::uv_windows_errno(io_error_code(err)).unwrap_or(UV_WINDOWS_EIO)
     }
     // No OS errno: the number libuv gives the code the kind was named with.
     #[cfg(unix)]

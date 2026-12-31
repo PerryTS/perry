@@ -514,7 +514,7 @@ mod buffer_ic_miss_tests {
 #[cfg(any(test, feature = "regex-engine"))]
 pub(crate) mod runtime_store_site;
 
-#[cfg(any(test, target_os = "wasi"))]
+#[cfg(any(target_os = "wasi", all(test, not(windows))))]
 pub(crate) use ic_miss::{
     private_lexical_brand_restore_depth, private_member_access_hints_restore_depth,
 };

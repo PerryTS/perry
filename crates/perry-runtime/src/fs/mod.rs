@@ -929,7 +929,11 @@ pub(crate) unsafe fn js_fs_mkdir_result(
         None => validate::throw_invalid_path_arg("path", path_value),
     };
     let recursive = options_bool_field(options_value, b"recursive");
+    #[cfg(unix)]
     let mode = mkdir_mode_from_options(options_value, mode_field_name);
+    // Without a mode to give, the option is still validated.
+    #[cfg(not(unix))]
+    mkdir_mode_from_options(options_value, mode_field_name);
     let first = if recursive {
         mkdirp_first_created(path_str.as_path())
     } else {

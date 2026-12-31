@@ -327,30 +327,7 @@ pub extern "C" fn js_os_totalmem() -> f64 {
     }
     #[cfg(target_os = "windows")]
     {
-        #[repr(C)]
-        struct MEMORYSTATUSEX {
-            dw_length: u32,
-            dw_memory_load: u32,
-            ull_total_phys: u64,
-            ull_avail_phys: u64,
-            ull_total_page_file: u64,
-            ull_avail_page_file: u64,
-            ull_total_virtual: u64,
-            ull_avail_virtual: u64,
-            ull_avail_extended_virtual: u64,
-        }
-        unsafe extern "system" {
-            fn GlobalMemoryStatusEx(lpBuffer: *mut MEMORYSTATUSEX) -> i32;
-        }
-        unsafe {
-            let mut statex: MEMORYSTATUSEX = std::mem::zeroed();
-            statex.dw_length = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
-            if GlobalMemoryStatusEx(&mut statex) != 0 {
-                statex.ull_total_phys as f64
-            } else {
-                0.0
-            }
-        }
+        windows_memory().map_or(0.0, |memory| memory.ullTotalPhys as f64)
     }
     #[cfg(not(any(
         target_os = "macos",
@@ -361,6 +338,16 @@ pub extern "C" fn js_os_totalmem() -> f64 {
     {
         0.0
     }
+}
+
+#[cfg(windows)]
+fn windows_memory() -> Option<windows_sys::Win32::System::SystemInformation::MEMORYSTATUSEX> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut status = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    (unsafe { GlobalMemoryStatusEx(&mut status) } != 0).then_some(status)
 }
 
 /// Get the amount of free system memory in bytes
@@ -400,30 +387,7 @@ pub extern "C" fn js_os_freemem() -> f64 {
     }
     #[cfg(target_os = "windows")]
     {
-        #[repr(C)]
-        struct MEMORYSTATUSEX {
-            dw_length: u32,
-            dw_memory_load: u32,
-            ull_total_phys: u64,
-            ull_avail_phys: u64,
-            ull_total_page_file: u64,
-            ull_avail_page_file: u64,
-            ull_total_virtual: u64,
-            ull_avail_virtual: u64,
-            ull_avail_extended_virtual: u64,
-        }
-        unsafe extern "system" {
-            fn GlobalMemoryStatusEx(lpBuffer: *mut MEMORYSTATUSEX) -> i32;
-        }
-        unsafe {
-            let mut statex: MEMORYSTATUSEX = std::mem::zeroed();
-            statex.dw_length = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
-            if GlobalMemoryStatusEx(&mut statex) != 0 {
-                statex.ull_avail_phys as f64
-            } else {
-                0.0
-            }
-        }
+        windows_memory().map_or(0.0, |memory| memory.ullAvailPhys as f64)
     }
     #[cfg(not(any(
         target_os = "macos",

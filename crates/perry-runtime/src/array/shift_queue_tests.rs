@@ -118,7 +118,7 @@ fn a_queue_that_never_empties_keeps_its_array() {
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     assert_eq!(walk_queue(js_array_queue_push), 1);
     // The control: the same walk with an ordinary push leaves stubs behind.
-    assert!(walk_queue(|arr, value| js_array_push_f64(arr, value)) > 100);
+    assert!(walk_queue(js_array_push_f64) > 100);
 }
 
 #[test]

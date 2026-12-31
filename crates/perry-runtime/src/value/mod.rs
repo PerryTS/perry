@@ -150,7 +150,7 @@ pub use to_string::{
 pub(crate) use to_string_array::{
     array_prototype_to_string, call_array_prototype_to_string_method,
 };
-#[cfg(any(test, target_os = "wasi"))]
+#[cfg(any(target_os = "wasi", all(test, not(windows))))]
 pub(crate) use to_string_primitive::to_primitive_levels_restore_depth;
 pub(crate) use to_string_primitive::{
     OrdinaryToPrimitiveOutcome, exotic_instance_to_primitive, function_to_primitive_for_add,

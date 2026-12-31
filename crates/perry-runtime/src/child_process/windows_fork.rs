@@ -657,31 +657,6 @@ fn resolve_application(command: &Command) -> io::Result<std::path::PathBuf> {
     Err(io::Error::from_raw_os_error(2))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn custom_argv0_does_not_replace_executable_or_arguments() {
-        let mut command = Command::new("node");
-        command.args(["-e", "process.stdout.write(process.argv0)"]);
-        let line = command_line_with_argv0(&command, Some("custom name €")).unwrap();
-        assert_eq!(
-            String::from_utf16(&line[..line.len() - 1]).unwrap(),
-            "\"custom name €\" -e process.stdout.write(process.argv0)"
-        );
-        assert_eq!(command.get_program(), "node");
-        assert!(command_line_with_argv0(&command, Some("bad\0name")).is_err());
-    }
-
-    #[test]
-    fn cleared_empty_environment_is_double_nul_terminated() {
-        let mut command = Command::new("node");
-        command.env_clear();
-        assert_eq!(environment_block(&command, true).unwrap(), [0, 0]);
-    }
-}
-
 fn append_quoted(out: &mut Vec<u16>, value: &OsStr) -> io::Result<()> {
     let encoded: Vec<u16> = value.encode_wide().collect();
     if encoded.contains(&0) {
@@ -784,4 +759,29 @@ pub(crate) fn wide_nul(value: &OsStr) -> io::Result<Vec<u16>> {
     }
     wide.push(0);
     Ok(wide)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_argv0_does_not_replace_executable_or_arguments() {
+        let mut command = Command::new("node");
+        command.args(["-e", "process.stdout.write(process.argv0)"]);
+        let line = command_line_with_argv0(&command, Some("custom name €")).unwrap();
+        assert_eq!(
+            String::from_utf16(&line[..line.len() - 1]).unwrap(),
+            "\"custom name €\" -e process.stdout.write(process.argv0)"
+        );
+        assert_eq!(command.get_program(), "node");
+        assert!(command_line_with_argv0(&command, Some("bad\0name")).is_err());
+    }
+
+    #[test]
+    fn cleared_empty_environment_is_double_nul_terminated() {
+        let mut command = Command::new("node");
+        command.env_clear();
+        assert_eq!(environment_block(&command, true).unwrap(), [0, 0]);
+    }
 }

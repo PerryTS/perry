@@ -2042,12 +2042,10 @@ pub(crate) fn throw_refused_write(receiver: f64, key: f64) -> ! {
             == crate::value::TAG_UNDEFINED;
     let name =
         unsafe { crate::object::object_ops::describe_value_for_type_error(key.get_nanbox_f64()) };
-    if !is_new {
-        if let Some(noun) = object_display_name(receiver.get_nanbox_f64()) {
-            crate::collection_iter::throw_type_error(&format!(
-                "Cannot assign to read only property '{name}' of object '{noun}'"
-            ));
-        }
+    if !is_new && let Some(noun) = object_display_name(receiver.get_nanbox_f64()) {
+        crate::collection_iter::throw_type_error(&format!(
+            "Cannot assign to read only property '{name}' of object '{noun}'"
+        ));
     }
     throw_immutable_write(u32::from(is_new), &name)
 }
