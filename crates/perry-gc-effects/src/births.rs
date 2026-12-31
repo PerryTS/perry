@@ -27,16 +27,35 @@
 //! plus the export body the runtime's build script emits for (module, key),
 //! or to the module's whole dispatch function. A body the compiler merged
 //! with an identical one is found through the declaration's function-info
-//! record, an export body through its getter, so no native is left
-//! unchecked for want of a symbol.
+//! record, an export body through its getter. A native whose body is in none
+//! of the archives FAILS unless its family covers it: pass the stdlib
+//! archive as well as the runtime's.
 //!
 //! The walk stops at an `in-hand` function: one that runs only when a byte
 //! cell already exists (its receiver or an argument is one), or that
 //! dispatches on a value the program holds (a member of the family is then
 //! reached only with the family live, and a member of core is a row of this
 //! check itself). Each cut is a line of the rules file with its reason, and
-//! a rule that matches no function fails the check (a renamed function
-//! would otherwise empty a cut, or the seed).
+//! the `caller` lines below it name every function that can call it, each
+//! with the reason why the cell exists there. A caller without a line FAILS
+//! (`review_cuts`): a cut holds for the callers that were read, no others.
+//! A cut that an install stores in a hook slot names the slot in a `slot`
+//! line: every function that names the slot is then a caller.
+//! A rule that matches no function fails the check (a renamed function
+//! would otherwise empty a cut, or the seed), and so do a cut that stops no
+//! path and a `caller` or `slot` line that matches nothing.
+//!
+//! A call of a function value (a closure, a reaction) is no edge of the
+//! graph. What it runs is program code, which the facts see; a realm native,
+//! which is a row of this check; or a function of the runtime itself (a job,
+//! a reaction, a timer callback). The last is no row, so the walk attributes
+//! it to whoever takes its address to make the value (see below).
+//!
+//! A cut may have something else in hand than a byte cell: a native stream,
+//! whose steps allocate their output long after the native that made it
+//! returned. What makes such a thing is a `carrier`, and the walk starts
+//! there as it does from the birth: a native that reaches it must be
+//! covered in the same way.
 //!
 //! A birth can also start outside every native's body: in a completion the
 //! event loop runs, a callback handed on, a scheduled task. The walk
@@ -323,9 +342,17 @@ pub fn body_nodes(g: &Graph, natives: &[Body]) -> Vec<Option<Vec<usize>>> {
     natives
         .iter()
         .map(|n| {
+            // The export body holds everything the member's call runs, the
+            // declared body too: it calls it or inlined it (and the archive
+            // then has no such symbol).
+            let export = n
+                .symbols
+                .iter()
+                .any(|s| s.starts_with('&') && !find(s).is_empty());
             let per: Vec<Vec<usize>> = n
                 .symbols
                 .iter()
+                .filter(|s| !export || s.starts_with('&') || *s == ROUTER || !find(s).is_empty())
                 .map(|s| {
                     let mut nodes = find(s);
                     if nodes.is_empty() && s.starts_with('&') {
@@ -378,6 +405,8 @@ pub struct Report {
     /// through a pointer (a callback, a completion the event loop runs).
     pub roots: String,
     pub failures: usize,
+    /// The realm natives that fail (reach a birth and nothing covers them).
+    pub failed_natives: Vec<String>,
 }
 
 fn path(g: &Graph, next: &[Option<usize>], mut i: usize) -> String {
@@ -402,6 +431,129 @@ fn path(g: &Graph, next: &[Option<usize>], mut i: usize) -> String {
     out
 }
 
+fn describe(rule: &Rule) -> String {
+    rule.description()
+        .replace("seeds.txt", "byte_cell_births.txt")
+}
+
+/// Holds every cut to its reviewed callers (`caller` lines). A cut says "a
+/// byte cell exists whenever this function runs", and that is a statement
+/// about the functions that call it, so:
+///
+/// - every caller of a cut function must match a `caller` line of its rule:
+///   a new one fails until someone has read it and written its line. A
+///   caller is a function that calls it, the wrapper of a slot it is
+///   delegated to, a function that names a slot of a `slot` line, and
+///   whoever takes its address;
+/// - its address may not sit where no caller can be named: in data no code
+///   of the archives names, or in a slot that neither a GC rule delegates
+///   nor a `slot` line names;
+/// - a `caller` or `slot` line that matches nothing fails, and so does a cut that
+///   stops no path to a birth: both are left over from older code.
+fn review_cuts(
+    g: &Graph,
+    indirect_pred: &[Vec<usize>],
+    rules: &[Rule],
+    cut_by: &[Vec<usize>],
+    next: &[Option<usize>],
+    fills: &[bool],
+    held_as_value: &[bool],
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for (rule, cuts) in rules.iter().zip(cut_by) {
+        if rule.kind != "in-hand" {
+            continue;
+        }
+        let name = describe(rule);
+        let mut seen = vec![false; rule.callers.len()];
+        let mut unknown: BTreeMap<String, &str> = BTreeMap::new();
+        // The functions that name a slot the cut is stored in.
+        let mut by_slot: Vec<usize> = Vec::new();
+        for (line, seen) in rule.callers.iter().zip(&mut seen) {
+            if line.kind == "slot" {
+                for (_, users) in g.users_of_data.iter().filter(|(s, _)| line.matches(s)) {
+                    *seen = true;
+                    by_slot.extend(users);
+                }
+            }
+        }
+        by_slot.sort_unstable();
+        by_slot.dedup();
+        for &c in cuts {
+            if g.loose[c] && !held_as_value[c] {
+                out.push(format!(
+                    "{name}: FAIL: data no code of the archives names holds the address of {}: \
+                     its callers are unknown",
+                    g.label(c)
+                ));
+            }
+            let taken = g.taken_by[c].iter().filter(|_| !held_as_value[c]);
+            if indirect_pred[c].is_empty()
+                && let Some(&install) = g.taken_by[c]
+                    .iter()
+                    .find(|&&t| fills[t] && by_slot.binary_search(&t).is_err())
+            {
+                out.push(format!(
+                    "{name}: FAIL: {} stores {} in a slot no GC rule delegates and no `slot` line \
+                     names: its callers are unknown",
+                    g.label(install),
+                    g.label(c)
+                ));
+            }
+            let callers = (g.pred[c].iter().map(|&i| (i, "calls it")))
+                .chain(indirect_pred[c].iter().map(|&i| (i, "calls it by a slot")))
+                .chain(by_slot.iter().map(|&i| (i, "names its slot")))
+                .chain(taken.map(|&i| (i, "takes its address")));
+            for (caller, how) in callers {
+                // The rule's own functions call each other; an install fills
+                // a slot, and who reads the slot is a caller above.
+                if cuts.contains(&caller) || fills[caller] {
+                    continue;
+                }
+                let spellings = g.spellings(caller);
+                let mut known = false;
+                for (line, seen) in rule.callers.iter().zip(&mut seen) {
+                    if line.kind == "caller" && spellings.iter().any(|s| line.matches(s)) {
+                        *seen = true;
+                        known = true;
+                    }
+                }
+                if !known {
+                    unknown.entry(g.label(caller)).or_insert(how);
+                }
+            }
+        }
+        for (caller, how) in unknown {
+            out.push(format!(
+                "{name}: FAIL: NEW CALLER of a cut: {caller} {how}. Read whether a byte cell \
+                 always exists there; if so, add a `caller` line with the reason, else declare \
+                 the birth"
+            ));
+        }
+        for (line, _) in rule.callers.iter().zip(&seen).filter(|&(_, &seen)| !seen) {
+            out.push(format!(
+                "{}: FAIL: it names no caller of the cut any more; remove the line",
+                describe(line)
+            ));
+        }
+        let stops = |c: usize| {
+            next[c].is_none()
+                && (g.succ[c].iter().any(|&t| next[t].is_some())
+                    || (0..next.len()).any(|t| {
+                        next[t].is_some()
+                            && (indirect_pred[t].contains(&c)
+                                || (!held_as_value[t] && g.taken_by[t].contains(&c)))
+                    }))
+        };
+        if !cuts.iter().any(|&c| stops(c)) {
+            out.push(format!(
+                "{name}: FAIL: the cut stops no path to a birth; remove the rule"
+            ));
+        }
+    }
+    out
+}
+
 /// Checks every realm native against the graph. `indirect_pred` are the
 /// delegated indirect edges of the GC rules (a hook wrapper's callees).
 pub fn check(
@@ -415,6 +567,8 @@ pub fn check(
     let nn = g.nodes.len();
     let mut seed = vec![false; nn];
     let mut cut = vec![false; nn];
+    // The nodes of each in-hand rule, by rule.
+    let mut cut_by: Vec<Vec<usize>> = vec![Vec::new(); rules.len()];
     let mut origin = vec![false; nn];
     let mut fills = vec![false; nn];
     let mut early = vec![false; nn];
@@ -425,8 +579,11 @@ pub fn check(
             if spellings.iter().any(|s| rule.matches(s)) {
                 hits[r] += 1;
                 match rule.kind.as_str() {
-                    "birth" => seed[i] = true,
-                    "in-hand" => cut[i] = true,
+                    "birth" | "carrier" => seed[i] = true,
+                    "in-hand" => {
+                        cut[i] = true;
+                        cut_by[r].push(i);
+                    }
                     "origin" => origin[i] = true,
                     "fills" => fills[i] = true,
                     "before-claim" => early[i] = true,
@@ -439,7 +596,7 @@ pub fn check(
         .iter()
         .zip(&hits)
         .filter(|&(_, &n)| n == 0)
-        .map(|(r, _)| r.description().replace("seeds.txt", "byte_cell_births.txt"))
+        .map(|(r, _)| describe(r))
         .collect();
     if !dead.is_empty() {
         bail!(
@@ -447,7 +604,7 @@ pub fn check(
             dead.join("\n  ")
         );
     }
-    if !seed.iter().any(|&s| s) {
+    if !rules.iter().any(|r| r.kind == "birth") {
         bail!("no birth rule: the check would be vacuous");
     }
     let found = body_nodes(g, natives);
@@ -499,6 +656,17 @@ pub fn check(
         }
     }
     let mut report = Report::default();
+    let reviewed = review_cuts(
+        g,
+        indirect_pred,
+        rules,
+        &cut_by,
+        &next,
+        fills,
+        held_as_value,
+    );
+    report.failures += reviewed.len();
+    report.lines.extend(reviewed);
     // What runs before an image's claim is set must bear no byte cell: the
     // claim would not see it.
     for i in (0..nn).filter(|&i| early[i] && next[i].is_some()) {
@@ -602,6 +770,13 @@ pub fn check(
             (None, _) if known.is_some() => format!("not in the graph ({})", known.unwrap()),
             (None, _) => {
                 unchecked += 1;
+                report.failures += 1;
+                report.lines.push(format!(
+                    "{}: FAIL: UNCHECKED: a function its call runs is in none of the archives \
+                     ({}); pass the archive that holds it",
+                    n.name,
+                    n.symbols.join(" ")
+                ));
                 "not in the graph, UNCHECKED".to_owned()
             }
             (Some(_), None) => "no birth".to_owned(),
@@ -609,6 +784,7 @@ pub fn check(
                 Some(why) => why.to_owned(),
                 None => {
                     report.failures += 1;
+                    report.failed_natives.push(n.name.clone());
                     report.lines.push(format!(
                         "{}: FAIL: its body can reach a byte-cell birth, and neither its family \
                          nor a declared birth says so\n      {}",
@@ -654,6 +830,10 @@ pub fn check(
 }
 
 #[cfg(test)]
+#[path = "births_tests.rs"]
+mod walk_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -693,7 +873,7 @@ mod tests {
         assert_eq!(rules.iter().filter(|r| r.kind == "birth").count(), 1);
         assert!(rules.iter().all(|r| matches!(
             r.kind.as_str(),
-            "birth" | "in-hand" | "origin" | "before-claim" | "fills"
+            "birth" | "carrier" | "in-hand" | "origin" | "before-claim" | "fills"
         )));
     }
 

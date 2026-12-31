@@ -9,6 +9,8 @@ pub struct Rule {
     pub reason: String,
     pub line: usize,
     pub targets: Option<Box<Rule>>,
+    /// The `caller` and `slot` lines below an `in-hand` rule (`births.rs`).
+    pub callers: Vec<Rule>,
     matcher: Matcher,
 }
 enum Matcher {
@@ -60,6 +62,7 @@ impl Rule {
             reason: reason.into(),
             line,
             targets,
+            callers: Vec::new(),
             matcher,
         })
     }
@@ -78,7 +81,7 @@ impl Rule {
     }
 }
 pub fn load_rules(text: &str) -> Result<Vec<Rule>> {
-    let mut out = Vec::new();
+    let mut out: Vec<Rule> = Vec::new();
     for (n, line) in text.lines().enumerate() {
         let n = n + 1;
         if line.trim().is_empty() || line.trim_start().starts_with('#') {
@@ -130,12 +133,23 @@ pub fn load_rules(text: &str) -> Result<Vec<Rule>> {
             "origin",
             "before-claim",
             "fills",
+            "carrier",
+            "caller",
+            "slot",
         ]
         .contains(&kind)
         {
             bail!("seeds.txt:{n}: unknown kind {kind}");
         }
-        out.push(Rule::new(kind, mt, pattern, reason.trim(), n)?);
+        let rule = Rule::new(kind, mt, pattern, reason.trim(), n)?;
+        if kind == "caller" || kind == "slot" {
+            match out.last_mut() {
+                Some(cut) if cut.kind == "in-hand" => cut.callers.push(rule),
+                _ => bail!("seeds.txt:{n}: a {kind} line belongs below an in-hand rule"),
+            }
+        } else {
+            out.push(rule);
+        }
     }
     Ok(out)
 }
