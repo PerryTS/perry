@@ -352,6 +352,16 @@ pub(crate) unsafe fn object_alloc_bag_with_keys(entries: &[(&str, f64)]) -> *mut
     object_alloc_with_key_attrs_sized::<0>(entries, &[], entries.len() as u32, false, false)
 }
 
+/// An object literal born holding `entries` as its data properties, in order.
+///
+/// # Safety
+/// Same suppression and distinct-key requirements as
+/// [`object_alloc_null_proto_with_key_attrs`]; no key is an array index or
+/// `__proto__`.
+pub(crate) unsafe fn object_alloc_literal(entries: &[(&str, f64)]) -> *mut ObjectHeader {
+    object_alloc_with_key_attrs_sized::<0>(entries, &[], entries.len() as u32, false, true)
+}
+
 /// R-LIT-ACCESSOR: a fresh object literal whose keys are all static and
 /// some of which are accessors (`{ a, get x() {}, b }`), born with its final
 /// key list in source order, accessor attributes included, instead of one
