@@ -614,8 +614,7 @@ fn lower_module(
         std::collections::HashSet::new();
     let mut funcs_reading_dynamic_this: std::collections::HashSet<u32> =
         std::collections::HashSet::new();
-    let mut funcs_counting_arguments: std::collections::HashSet<u32> =
-        std::collections::HashSet::new();
+    let mut funcs_counting_arguments = arguments::ArgumentSlots::new();
     for f in &hir.functions {
         // Include both truly-async functions and those transformed from
         // async to generator (was_plain_async=true, is_async=false after
@@ -633,8 +632,8 @@ fn lower_module(
         if perry_hir::analysis::body_reads_dynamic_this(&f.body) {
             funcs_reading_dynamic_this.insert(f.id);
         }
-        if arguments::reads_only_argument_count(&f.params, &f.body) {
-            funcs_counting_arguments.insert(f.id);
+        if let Some(slot) = arguments::argument_slot(&f.params, &f.body) {
+            funcs_counting_arguments.insert(f.id, slot);
         }
     }
 
@@ -1082,7 +1081,7 @@ fn lower_module(
             .filter(|id| {
                 helpers::inline_arena_enabled()
                     && !funcs_reading_dynamic_this.contains(id)
-                    && !funcs_counting_arguments.contains(id)
+                    && !funcs_counting_arguments.contains_key(id)
             })
             .collect();
     let collected = closure_collect::collect_module_closures(hir);

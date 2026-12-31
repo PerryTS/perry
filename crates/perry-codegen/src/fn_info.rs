@@ -167,10 +167,10 @@ pub(crate) struct FnInfoFacts {
     /// The one generic entry for this body's fixed-signature operation.
     pub call_entry: Option<String>,
     pub call_entry_offset_words: u8,
-    /// R-ARGC: the body's trailing slot is the call's argument count
-    /// (`codegen::arguments::reads_only_argument_count`), not a bundle. Only
+    /// R-ARGC, R-ARGV: what the body's trailing slot holds
+    /// (`codegen::arguments::argument_slot`) when it is not a bundle. Only
     /// the generic entry calls such a body, so nothing at run time reads it.
-    pub argument_count: bool,
+    pub argument_slot: Option<crate::codegen::arguments::ArgumentSlot>,
     pub metadata: Option<(String, u32)>,
     /// A source module body has stack identity but no callable birth or startup publication.
     pub module_frame: bool,
@@ -1182,7 +1182,7 @@ impl FnInfoState {
             // Every fact a worker can note crosses the merge: the list names
             // each field of `FnInfoFacts` (the destructuring below fails to
             // compile when one is missing), so no fact is set in a worker and
-            // dropped here (R-ARGC `argument_count` was, #16445).
+            // dropped here (R-ARGC `argument_slot` was, #16445).
             macro_rules! fields {
                 ($($name:ident),* $(,)?) => {
                     let FnInfoFacts { flags: _, $($name: _),* } = &incoming;
@@ -1212,7 +1212,7 @@ impl FnInfoState {
                 private_async_resume_frame,
                 call_entry,
                 call_entry_offset_words,
-                argument_count,
+                argument_slot,
                 metadata,
                 module_frame,
                 definition,
@@ -1292,11 +1292,12 @@ mod callable_merge_tests {
         // the bundle pointer as the count.
         let base = FnInfoState::default();
         let mut worker = base.clone();
-        worker.facts_mut("counting").argument_count = true;
+        let slot = Some(crate::codegen::arguments::ArgumentSlot::Count);
+        worker.facts_mut("counting").argument_slot = slot;
         worker.facts_mut("born").born_own_slots = Some(2);
         let mut merged = base.clone();
         merged.merge_callable(&base, worker);
-        assert!(merged.facts("counting").argument_count);
+        assert_eq!(merged.facts("counting").argument_slot, slot);
         assert_eq!(merged.facts("born").born_own_slots, Some(2));
     }
     #[test]

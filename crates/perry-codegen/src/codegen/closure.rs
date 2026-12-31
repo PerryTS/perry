@@ -546,12 +546,12 @@ pub(super) fn compile_closure(
         ),
         _ => return Err(anyhow!("compile_closure: expected Expr::Closure")),
     };
-    // R-ARGC: this body takes the argument count in its trailing slot. Its
+    // R-ARGC, R-ARGV: this body takes no bundle in its trailing slot. Its
     // one caller is its generic entry: every direct closure call excludes a
     // body with a rest or `arguments` slot.
     let counted_params;
-    let counts_arguments = super::arguments::reads_only_argument_count(params, body);
-    let params = if counts_arguments {
+    let argument_slot = super::arguments::argument_slot(params, body);
+    let params = if argument_slot.is_some() {
         counted_params = super::arguments::count_params(params);
         &counted_params
     } else {
@@ -609,8 +609,8 @@ pub(super) fn compile_closure(
     } else {
         crate::fn_info::closure_body_symbol(module_prefix, func_id)
     };
-    if counts_arguments {
-        llmod.note_fn_info(&public_llvm_name, |info| info.argument_count = true);
+    if argument_slot.is_some() {
+        llmod.note_fn_info(&public_llvm_name, |info| info.argument_slot = argument_slot);
     }
     let typed_public_trampoline = if cross_module.typed_f64_closures.contains(&func_id) {
         Some(TypedFunctionTrampolineKind::F64)
@@ -642,7 +642,7 @@ pub(super) fn compile_closure(
             && !private_resume_frame
             && !private_async_resume_frame
             && !continuation
-            && !counts_arguments
+            && argument_slot.is_none()
             && !is_async
             && !is_generator
     });
@@ -717,6 +717,7 @@ pub(super) fn compile_closure(
     // Emit the same frame the top-level function path gets (function.rs).
     // #10663: decided before any statement is lowered.
     crate::codegen::helpers::decide_straight_line_store_outline(lf, body);
+    let mut argument_root_base = 0;
     let mut shadow_slot_map = if super::helpers::precise_root_analysis_enabled() {
         let flat_const_ids: std::collections::HashSet<u32> =
             cross_module.flat_const_arrays.keys().copied().collect();
@@ -741,7 +742,8 @@ pub(super) fn compile_closure(
         let capture_root_slots =
             u32::from(captures_this || enclosing_class.is_some() || entry_bound_this)
                 + u32::from(captures_new_target);
-        lf.enable_shadow_frame(m.len() as u32 + capture_root_slots);
+        argument_root_base = m.len() as u32 + capture_root_slots;
+        lf.enable_shadow_frame(argument_root_base + super::arguments::value_roots(argument_slot));
         m
     } else {
         std::collections::HashMap::new()
@@ -879,6 +881,13 @@ pub(super) fn compile_closure(
         }
         map
     };
+    let argument_values = super::arguments::unpack_argument_values(
+        lf,
+        params,
+        argument_slot,
+        &locals,
+        argument_root_base,
+    );
 
     // Start with the closure's own params as local_types, then
     // merge in the module-wide map so captured-from-outer ids have
@@ -1833,6 +1842,7 @@ pub(super) fn compile_closure(
         params,
         Some(body),
         super::arguments::ArgumentsCallee::CurrentClosure,
+        argument_values,
     );
 
     // #10906: the entry `this` slot holds the receiver parameter (stored
@@ -1983,7 +1993,7 @@ pub(super) fn compile_closure(
         && !private_resume_frame
         && !private_async_resume_frame
         && !continuation
-        && !counts_arguments
+        && argument_slot.is_none()
         && !is_async
         && !is_generator
         && !params.iter().any(|p| p.arguments_object.is_some())
