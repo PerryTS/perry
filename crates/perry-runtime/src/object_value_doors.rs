@@ -32,6 +32,7 @@ pub(crate) use object_door;
 #[cfg(target_family = "wasm")]
 mod slots {
     use crate::array::ArrayHeader;
+    use crate::builtins::InspectSettingsGuard;
     use crate::error::ErrorHeader;
     use crate::feature_hooks::Hook;
     use crate::gc::RuntimeHandle;
@@ -46,6 +47,9 @@ mod slots {
     type Redirect = unsafe fn(bool, &mut f64, &'static [u8], &mut [f64]) -> Option<f64>;
 
     pub(crate) static CONSOLE_PRINT: Hook<fn(&str, *const ArrayHeader, bool)> = Hook::empty();
+    pub(crate) static BEGIN_DEFAULT_LENGTHS: Hook<fn() -> Option<InspectSettingsGuard>> =
+        Hook::empty();
+    pub(crate) static STYLIZE_TEXT: Hook<fn(&str, &str) -> String> = Hook::empty();
     pub(crate) static RUNTIME_ATOMS: Hook<fn() -> &'static [AtomRef]> = Hook::empty();
     pub(crate) static SHAPE_SEED: Hook<fn()> = Hook::empty();
     pub(crate) static SETTLE_SHAPES: Hook<fn(bool)> = Hook::empty();
@@ -94,6 +98,8 @@ pub(crate) fn install() {
         let _ = crate::state::state();
         crate::gc::object_support::install();
         CONSOLE_PRINT.set(crate::builtins::console::print_with_object_support);
+        BEGIN_DEFAULT_LENGTHS.set(crate::builtins::begin_default_lengths);
+        STYLIZE_TEXT.set(crate::builtins::stylize_text);
         RUNTIME_ATOMS.set(crate::object::runtime_layouts::atom_list::runtime_atoms);
         SHAPE_SEED.set(crate::object::static_shapes::run_static_seed);
         SETTLE_SHAPES.set(crate::gc::settle_shapes_after_full_trace);
