@@ -292,7 +292,10 @@ pub const OWNFRAMES: u16 = 128;
 pub const LIVE_HANDLES: u16 = 4096;
 
 /// Every `PHEAP_SABOTAGE` word. The scan, the cycle and the heap each decode their own words from it.
-pub const SABOTAGE_WORDS: [&str; 73] = [
+pub const SABOTAGE_WORDS: [&str; 76] = [
+    "askgives",
+    "pairgives",
+    "jobsilent",
     "recordgives",
     "noidedges",
     "idsfree",
