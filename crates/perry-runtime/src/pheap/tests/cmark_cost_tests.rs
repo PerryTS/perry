@@ -161,7 +161,15 @@ fn the_room_and_the_limit_hold_for_every_rise_below_the_room() {
                 test_set_reads(cells);
                 test_set_bytes(old, survivors);
                 let window = young_window_bytes().unwrap();
-                for young in [0, REGION, window / 2, window - PAGE, window - 1] {
+                // A young heap that has reached its window is due and is not asked about
+                // (`young_scavenge_cap_probe`). Asked all the same, the answer is no
+                // quiet: the window itself, for no rise at all.
+                for young in [window, window + PAGE] {
+                    assert_eq!(young_limit_over(young, window, band - old), (window, 0));
+                }
+                let below = [0, REGION, window / 2, window - PAGE, window - 1];
+                // The least window is one region.
+                for young in below.into_iter().filter(|&young| young < window) {
                     let asked_of = if young < REGION { REGION } else { window };
                     let (limit, room) = young_limit_over(young, asked_of, band - old);
                     assert!(young < limit && limit <= window, "{young} {limit} {window}");
