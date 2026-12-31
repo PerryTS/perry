@@ -33,5 +33,6 @@ st.clear();
 // A refused freeze of one area changes no later store of the other.
 try { Object.freeze(st); } catch {}
 try { st.setItem("a", "b"); } catch {}
+console.log("same area", st.getItem("a"));
 se.q = "1"; put(se, "q", "2"); console.log("other area", sessionStorage.getItem("q"));
 sessionStorage.clear();

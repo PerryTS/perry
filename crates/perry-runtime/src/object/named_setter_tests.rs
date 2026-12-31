@@ -160,7 +160,12 @@ fn store_after_a_mirror_write_that_throws() {
     let local = scope.root_nanbox_f64(crate::web_storage::local_storage_global_value());
     let session = scope.root_nanbox_f64(crate::web_storage::session_storage_global_value());
     frozen(local.get_nanbox_f64());
-    assert!(put(local.get_nanbox_f64(), "frozenArea", "a").is_err());
+    // The area itself takes the item, and is not left borrowed.
+    for value in ["a", "b"] {
+        assert!(put(local.get_nanbox_f64(), "frozenArea", value).is_err());
+        let item = crate::web_storage::test_local_item("frozenArea");
+        assert_eq!(item.as_deref(), Some(value));
+    }
     assert!(object_takes_store_value(session.get_nanbox_f64()));
     assert!(object_takes_store_value(local.get_nanbox_f64()));
 
