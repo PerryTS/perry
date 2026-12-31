@@ -1333,11 +1333,23 @@ pub(crate) fn graceful_close(id: impl Into<Target>) {
 
 /// `session.destroy()`: no GOAWAY, no drain.
 pub(crate) fn destroy_connection(id: impl Into<Target>) {
-    end_connection(id.into(), false);
+    let id = id.into();
+    end_connection(id);
+    id.fail(false);
 }
 
-/// `broken` for an error of the transport.
-fn end_connection(id: Target, broken: bool) {
+/// [`destroy_connection`] for `session.destroy()`, whose GOAWAY the peer reads.
+/// Windows resets a closed socket that data still arrives at, and the reset
+/// takes the GOAWAY from the peer. The end of the shutdown closes instead.
+pub(super) fn destroy_after_goaway(id: Target) {
+    end_connection(id);
+    match id {
+        Target::Client(client) if cfg!(windows) && tl::shutdown(client, 0).is_ok() => {}
+        _ => id.fail(false),
+    }
+}
+
+fn end_connection(id: Target) {
     let existed = with_owned(id, |conn| {
         conn.closing = true;
         conn.destroyed = true;
@@ -1354,7 +1366,6 @@ fn end_connection(id: Target, broken: bool) {
         crate::server::http2_server::mark_turnloop_session_closed(session);
     }
     id.cancel_timer();
-    id.fail(broken);
 }
 
 /// End the write side and close once it has drained. turnloop orders a
@@ -1582,7 +1593,8 @@ pub(super) fn on_error(id: impl Into<Target>, code: Option<&str>, syscall: Optio
             crate::server::http2_server::fail_server_session(session, || {
                 perry_ext_net::socket_error_value(syscall, code, None)
             });
-            return end_connection(id, true);
+            end_connection(id);
+            return id.fail(true);
         }
         let target = match id {
             Target::Client(client) if syscall == "connect" => connect_target(client),

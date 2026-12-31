@@ -132,6 +132,31 @@ pub(crate) fn install_uncaught_filter_once() {
     });
 }
 
+type InvalidParameterHandler =
+    unsafe extern "C" fn(*const u16, *const u16, *const u16, core::ffi::c_uint, usize);
+
+unsafe extern "C" {
+    fn _set_invalid_parameter_handler(
+        handler: Option<InvalidParameterHandler>,
+    ) -> Option<InvalidParameterHandler>;
+}
+
+unsafe extern "C" fn answer_with_an_error(
+    _: *const u16,
+    _: *const u16,
+    _: *const u16,
+    _: core::ffi::c_uint,
+    _: usize,
+) {
+}
+
+/// The CRT ends the process at a descriptor that is not open. With a handler
+/// that returns, as libuv installs one, the call fails with `EBADF`.
+pub(crate) fn refuse_closed_descriptors() {
+    // SAFETY: the handler touches nothing and lives as long as the process.
+    unsafe { _set_invalid_parameter_handler(Some(answer_with_an_error)) };
+}
+
 #[repr(C)]
 pub struct ExceptionRecord {
     exception_code: u32,

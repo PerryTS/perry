@@ -1283,6 +1283,22 @@ pub unsafe fn reset_on_close(core: *mut TransportCore, link: OwnerLink) -> NetRe
     .unwrap_or_else(|| Err(no_loop()))
 }
 
+/// Before a close whose last bytes the peer has to get: drop what it sent, on
+/// the system where unread bytes turn the close into a reset that loses them.
+///
+/// # Safety
+/// See [`bind`].
+pub unsafe fn discard_unread(core: *mut TransportCore, link: OwnerLink) {
+    #[cfg(windows)]
+    if let Ok((c, _)) = bind(core, link, "")
+        && let Some(entry) = c.entry.as_ref().filter(|e| !e.connecting && !e.closing)
+    {
+        with_driver(|driver| super::write_queue::discard_unread(driver, entry.handle));
+    }
+    #[cfg(not(windows))]
+    let _ = (core, link);
+}
+
 /// Node's `ref()`/`unref()`: remembered on the core, so a handle installed
 /// later inherits it.
 ///
