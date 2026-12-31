@@ -326,3 +326,16 @@ fn an_operator_stays_in_its_interval() {
         }
     }
 }
+
+#[test]
+fn a_literal_is_an_exact_integer_or_none() {
+    for n in [0, EXACT, -EXACT] {
+        assert_eq!(integer_literal(&int(n)), Some(n));
+    }
+    for n in [EXACT + 1, -EXACT - 1, i64::MAX, i64::MIN] {
+        assert_eq!(integer_literal(&int(n)), None);
+    }
+    for f in [-0.0, 0.5, f64::NAN, f64::INFINITY] {
+        assert_eq!(integer_literal(&Expr::Number(f)), None);
+    }
+}

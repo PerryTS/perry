@@ -31,12 +31,11 @@
 
 mod ranges;
 
-use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use anyhow::Result;
 use perry_hir::types::Type;
-use perry_hir::{BinaryOp, CompareOp, Expr, LogicalOp, Stmt, UpdateOp};
+use perry_hir::{BinaryOp, CompareOp, Expr, LogicalOp, Stmt, UnaryOp, UpdateOp};
 
 use crate::expr::{FnCtx, SlotRep, int64_local, lower_expr, with_non_escaping_read};
 use crate::lower_string_method::STRING_HEADER_SIZE;
@@ -77,19 +76,14 @@ fn writable(ctx: &FnCtx<'_>, id: u32, span: Span) -> bool {
         }
 }
 
-thread_local! {
-    /// The copy of an outer loop that is being lowered rarely runs.
-    static IN_RARE_COPY: Cell<bool> = const { Cell::new(false) };
-}
-
 /// Run `lower`, which lowers a copy of a loop that rarely runs, without
 /// integer clones of the loops inside. An outer loop with an int32 counter is
 /// lowered twice, so a loop three deep would get four of them. The other loops
 /// that are lowered twice do not call this.
-pub(super) fn in_rare_copy<T>(lower: impl FnOnce() -> T) -> T {
-    let before = IN_RARE_COPY.replace(true);
-    let lowered = lower();
-    IN_RARE_COPY.set(before);
+pub(super) fn in_rare_copy<T>(ctx: &mut FnCtx<'_>, lower: impl FnOnce(&mut FnCtx<'_>) -> T) -> T {
+    let before = std::mem::replace(&mut ctx.in_rare_loop_copy, true);
+    let lowered = lower(ctx);
+    ctx.in_rare_loop_copy = before;
     lowered
 }
 
@@ -99,7 +93,7 @@ fn match_loop(
     update: Option<&Expr>,
     body: &[Stmt],
 ) -> Option<Plan> {
-    if IN_RARE_COPY.get()
+    if ctx.in_rare_loop_copy
         || !ctx.pending_labels.is_empty()
         || ctx.try_depth != 0
         || ctx.is_async_fn
@@ -421,10 +415,14 @@ impl Lane {
                 let r = self.test(ctx, right);
                 match op {
                     LogicalOp::Or => ctx.block().or(I1, &l, &r),
-                    _ => ctx.block().and(I1, &l, &r),
+                    LogicalOp::And => ctx.block().and(I1, &l, &r),
+                    LogicalOp::Coalesce => unreachable!("ranges::plan admits no `??`"),
                 }
             }
-            Expr::Unary { operand, .. } => {
+            Expr::Unary {
+                op: UnaryOp::Not,
+                operand,
+            } => {
                 let v = self.test(ctx, operand);
                 ctx.block().xor(I1, &v, "true")
             }

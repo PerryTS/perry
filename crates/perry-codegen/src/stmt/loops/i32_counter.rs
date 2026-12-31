@@ -78,7 +78,7 @@ pub(super) fn lower(
     ctx.block().br(&merge_label);
 
     ctx.current_block = slow_idx;
-    crate::stmt::int_lane_loop::in_rare_copy(|| {
+    crate::stmt::int_lane_loop::in_rare_copy(ctx, |ctx| {
         lower_for_after_init_impl(
             ctx,
             ForParts {

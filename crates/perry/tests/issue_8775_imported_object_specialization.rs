@@ -2,10 +2,11 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::Once;
 
 #[path = "support/gc_verify.rs"]
 mod gc_verify;
+#[path = "support/runtime_archive.rs"]
+mod runtime_archive;
 
 const GC_ENV_OVERRIDES: &[&str] = &[
     "PERRY_GEN_GC",
@@ -38,17 +39,6 @@ fn fixture_dir() -> PathBuf {
     workspace_root().join("tests/fixtures/programs/fixtures/issue_8775_imported_object")
 }
 
-fn target_debug_dir() -> PathBuf {
-    let target = std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| workspace_root().join("target"));
-    if cfg!(windows) {
-        target.join("x86_64-pc-windows-msvc").join("debug")
-    } else {
-        target.join("debug")
-    }
-}
-
 fn assert_success(label: &str, output: &Output) {
     assert!(
         output.status.success(),
@@ -56,38 +46,6 @@ fn assert_success(label: &str, output: &Output) {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-}
-
-fn ensure_runtime_archive() {
-    static BUILD_RUNTIME: Once = Once::new();
-    BUILD_RUNTIME.call_once(|| {
-        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-        let mut command = Command::new(cargo);
-        command
-            .current_dir(workspace_root())
-            .arg("build")
-            .arg("--profile=dev")
-            .arg("-p")
-            .arg("perry-runtime-static");
-        if cfg!(windows) {
-            command.arg("--target").arg("x86_64-pc-windows-msvc");
-        }
-        let output = command.output().expect("build static runtime archive");
-        assert_success("static runtime build", &output);
-        // The GC effects sidecar beside the archives just built: perry reads it
-        // before codegen and refuses archives without one in the workspace.
-        assert!(
-            std::process::Command::new("bash")
-                .arg(concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/../../scripts/gc_call_effects/sidecars.sh"
-                ))
-                .args(["--cargo-profile", "debug"])
-                .status()
-                .is_ok_and(|status| status.success()),
-            "scripts/gc_call_effects/sidecars.sh failed"
-        );
-    });
 }
 
 fn copy_fixture(dir: &Path) {
@@ -105,7 +63,6 @@ fn copy_fixture(dir: &Path) {
 }
 
 fn compile(dir: &Path, entry: &str, explain: bool) -> PathBuf {
-    ensure_runtime_archive();
     let binary = dir.join(format!("{entry}.bin"));
     let mut command = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_perry")));
     command
@@ -118,7 +75,7 @@ fn compile(dir: &Path, entry: &str, explain: bool) -> PathBuf {
         .arg("--trace")
         .arg("llvm")
         .env("PERRY_NO_AUTO_OPTIMIZE", "1")
-        .env("PERRY_RUNTIME_DIR", target_debug_dir());
+        .env("PERRY_RUNTIME_DIR", runtime_archive::runtime_dir());
     if explain {
         command.arg("--opt-report=json").arg("--explain-lowering");
     }
@@ -229,7 +186,7 @@ fn stable_imported_object_methods_use_guarded_direct_closure_bodies() {
         let symbol = format!("perry_closure_adapter_js__{func_id}");
         let fast_block = runner_ir
             .split("\n\n")
-            .find(|block| block.contains("object_method_cache.direct.") && block.contains(&symbol))
+            .find(|block| block.contains("object_method.direct.") && block.contains(&symbol))
             .unwrap_or_else(|| panic!("no dynamic-object direct block for {symbol}:\n{runner_ir}"));
         assert!(
             !fast_block.contains("js_native_call_method_by_id")
@@ -242,13 +199,15 @@ fn stable_imported_object_methods_use_guarded_direct_closure_bodies() {
     assert!(runner_ir.contains("call double @js_native_call_method_by_id"));
     assert!(main_ir.contains("call i64 @js_closure_exact_func_guard"));
     assert!(runner_ir.contains("call i64 @js_closure_exact_func_guard"));
-    assert!(main_ir.contains("call i64 @js_object_own_method_cache_miss"));
-    assert!(runner_ir.contains("call i64 @js_object_own_method_cache_miss"));
+    assert!(main_ir.contains("call double @perry_probe_get_value("));
+    assert!(runner_ir.contains("call double @perry_probe_get_value("));
     assert!(!main_ir.contains("call i32 @js_typed_feedback_closure_direct_call_guard"));
     assert!(!runner_ir.contains("call i32 @js_typed_feedback_closure_direct_call_guard"));
     assert!(
-        main_ir.contains("object_method_cache.direct.")
-            && main_ir.contains("call double @__perry_wrap_perry_fn_runner_js__"),
+        main_ir.split("\n\n").any(|block| {
+            block.contains("object_method.direct.")
+                && block.contains("call double @perry_closure_runner_js__1(")
+        }),
         "the no-this concise wrapper method must be published and selected:\n{main_ir}"
     );
     assert!(
@@ -260,33 +219,27 @@ fn stable_imported_object_methods_use_guarded_direct_closure_bodies() {
     );
 
     let records = read_native_records(temp.path());
-    let selected: Vec<_> = records
-        .iter()
-        .filter(|record| record["consumer"] == "imported_object_literal_method_direct_call")
-        .collect();
-    assert!(
-        !selected.is_empty(),
-        "missing selected records: {records:#?}"
-    );
-    for record in selected {
-        let notes = record_notes(record);
-        assert!(notes.contains(&"receiver_provenance=imported_object_literal_metadata"));
-        assert!(notes.contains(&"generic_dispatch_fallback=js_native_call_method_by_id"));
-        assert!(
-            notes.contains(
-                &"guards=receiver_identity,live_shape_cache,own_key_slot,function_identity"
-            )
-        );
-        assert!(notes.contains(&"append_only_shape_successors=revalidated_and_cached"));
-    }
     let dynamic: Vec<_> = records
         .iter()
         .filter(|record| record["consumer"] == "whole_program_object_literal_method_direct_call")
         .collect();
-    assert!(
-        dynamic.len() >= 4,
-        "wrapper-parameter calls were not selected: {records:#?}"
-    );
+    // The two calls in `main` on imported objects, and those the wrapper makes
+    // on its parameter.
+    for method in [
+        "setup",
+        "perform",
+        "createEntity",
+        "addComponent",
+        "destroyEntity",
+    ] {
+        let note = format!("method={method}");
+        assert!(
+            dynamic
+                .iter()
+                .any(|record| record_notes(record).contains(&note.as_str())),
+            "the call of {method} was not selected: {records:#?}"
+        );
+    }
     for record in dynamic {
         let notes = record_notes(record);
         assert!(notes.contains(&"receiver_provenance=dynamic_local_with_producer_candidates"));
