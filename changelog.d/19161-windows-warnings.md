@@ -1,0 +1,1 @@
+Windows builds of the workspace no longer print compiler or clippy warnings, but for the lines two open drafts change. `perry-component-host` compiles on Windows: its files are `std::fs::File`, which `system-interface` reads and writes at an offset on every system.
