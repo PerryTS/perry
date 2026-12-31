@@ -66,7 +66,7 @@ fn test_layout_mask_pointer_free_array_scans_zero_slots() {
     assert_eq!(crate::array::js_array_mark_numeric_f64_layout(arr), 1);
 
     let valid_ptrs = ValidPointerSet::new();
-    let mut worklist = Vec::new();
+    let mut worklist = TraceList::new();
     test_reset_trace_slot_reads();
     unsafe {
         trace_array(arr as *mut u8, &valid_ptrs, &mut worklist);
@@ -253,7 +253,7 @@ fn test_layout_mask_small_mixed_array_scans_exact_pointer_slot() {
     assert_eq!(test_layout_pointer_slot_count(arr as usize, 4), None);
 
     let valid_ptrs = ValidPointerSet::new();
-    let mut worklist = Vec::new();
+    let mut worklist = TraceList::new();
     test_reset_trace_slot_reads();
     unsafe {
         trace_array(arr as *mut u8, &valid_ptrs, &mut worklist);
@@ -320,7 +320,7 @@ fn test_pointer_store_restores_side_mask_from_stale_pointer_free() {
     assert_eq!(test_layout_pointer_slot_count(arr as usize, 4), None);
 
     let valid_ptrs = ValidPointerSet::new();
-    let mut worklist = Vec::new();
+    let mut worklist = TraceList::new();
     unsafe {
         trace_array(arr as *mut u8, &valid_ptrs, &mut worklist);
         assert_ne!(
@@ -364,7 +364,7 @@ fn test_layout_mask_heap_conversion_keeps_sparse_words_zeroed() {
     assert_eq!(test_layout_pointer_slot_count(arr as usize, 66), None);
 
     let valid_ptrs = ValidPointerSet::new();
-    let mut worklist = Vec::new();
+    let mut worklist = TraceList::new();
     test_reset_trace_slot_reads();
     unsafe {
         trace_array(arr as *mut u8, &valid_ptrs, &mut worklist);
@@ -406,7 +406,7 @@ fn test_layout_mask_object_and_closure_slots() {
     unsafe { restamp_with_rep(obj, f64_lanes((0..8).filter(|&slot| slot != 1))) };
     assert_eq!(test_heap_child_slot_count(obj as *mut u8), 1);
     let valid_ptrs = ValidPointerSet::new();
-    let mut worklist = Vec::new();
+    let mut worklist = TraceList::new();
     test_reset_trace_slot_reads();
     unsafe {
         trace_object(obj as *mut u8, &valid_ptrs, &mut worklist);
@@ -431,7 +431,7 @@ fn test_layout_mask_object_and_closure_slots() {
 
     assert_eq!(test_layout_pointer_slot_count(closure as usize, 8), None);
     let valid_ptrs = ValidPointerSet::new();
-    let mut worklist = Vec::new();
+    let mut worklist = TraceList::new();
     test_reset_trace_slot_reads();
     unsafe {
         trace_closure(closure as *mut u8, &valid_ptrs, &mut worklist);

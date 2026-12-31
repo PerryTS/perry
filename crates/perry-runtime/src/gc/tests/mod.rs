@@ -178,6 +178,7 @@ mod telemetry_verifier;
 mod temp_roots;
 mod tiny_parse_pressure;
 mod tls_fill_reentrancy;
+mod trace_front;
 mod trigfull;
 mod trigger_path_tls;
 mod trigger_watermark;

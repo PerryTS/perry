@@ -42,7 +42,7 @@ pub(super) fn t0_copy(h: &mut Heap) {
         "cmark t0 copy: cells out of address order"
     );
     // The marker has not run yet: a cell with `fmark` is on its stack or was born marked.
-    let mut pushed: Vec<usize> = cm.stack.iter().map(|&e| pushed_header(e)).collect();
+    let mut pushed: Vec<usize> = cm.stack.iter().map(pushed_header).collect();
     pushed.sort_unstable();
     let promoted: Vec<usize> = cells
         .iter()

@@ -117,7 +117,7 @@ fn malloc_ephemeron_words_are_not_unconditional_remembered_edges() {
 
 unsafe fn fold(header: *mut GcHeader, valid: &ValidPointerSet) -> StickyRememberedSet {
     let mut sticky = StickyRememberedSet::default();
-    let mut worklist = Vec::new();
+    let mut worklist = TraceList::new();
     mark::trace_heap_rewrite_slots_remembering::<{ cfg!(test) }>(
         &mark::TraceFacts::read(),
         header,

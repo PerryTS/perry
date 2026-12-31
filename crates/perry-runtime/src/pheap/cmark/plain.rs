@@ -59,7 +59,7 @@ fn is_leaf(cm: &Cm, all_arrays: bool, header: usize) -> bool {
 /// R-LEAF in the other loop: the cell pushed last is taken off again if it is a leaf.
 #[inline(never)]
 pub(super) fn drop_leaf(cm: &mut Cm) {
-    let Some(&entry) = cm.stack.last() else {
+    let Some(entry) = cm.stack.last() else {
         return;
     };
     let (header, words) = (pushed_header(entry), (entry >> LEN_SHIFT) as usize);

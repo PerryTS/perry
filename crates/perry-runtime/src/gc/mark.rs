@@ -130,8 +130,8 @@ fn classifier_outside_page_heap(addr: usize, header: *mut GcHeader) -> bool {
 }
 
 crate::perry_thread_local! {
-    pub(super) static MARK_SEEDS: std::cell::UnsafeCell<Vec<*mut GcHeader>> =
-        const { std::cell::UnsafeCell::new(Vec::new()) };
+    pub(super) static MARK_SEEDS: std::cell::UnsafeCell<TraceList> =
+        const { std::cell::UnsafeCell::new(TraceList::new()) };
 }
 
 /// The membership oracle a cycle traces through.
@@ -389,24 +389,21 @@ pub(super) fn push_mark_seed(header: *mut GcHeader) {
     });
 }
 
-/// Push `headers`, in their order: the list is handed over where no seed waits.
-pub(super) fn push_mark_seeds(mut headers: Vec<*mut GcHeader>) {
+/// Push the cells of `headers` in their order.
+pub(super) fn push_mark_seeds(headers: TraceList) {
     #[cfg(perry_gc_instruments)]
-    for &header in &headers {
-        super::life_why::marked(header as usize);
-    }
-    MARK_SEEDS.with(|cell| unsafe {
-        let seeds = &mut *cell.get();
-        if seeds.is_empty() {
-            *seeds = headers;
-        } else {
-            seeds.append(&mut headers);
+    {
+        let mut headers = headers;
+        while let Some(header) = headers.take() {
+            push_mark_seed(header);
         }
-    });
+    }
+    #[cfg(not(perry_gc_instruments))]
+    MARK_SEEDS.with(|cell| unsafe { (*cell.get()).append(headers) });
 }
 
 #[inline]
-pub(super) fn take_mark_seeds() -> Vec<*mut GcHeader> {
+pub(super) fn take_mark_seeds() -> TraceList {
     MARK_SEEDS.with(|cell| unsafe { std::mem::take(&mut *cell.get()) })
 }
 
@@ -419,7 +416,7 @@ pub(super) fn clear_mark_seeds() {
     // consume these seeds. `try_with` keeps normal cleanup identical while
     // making the teardown path order-independent.
     let _ = MARK_SEEDS.try_with(|cell| unsafe {
-        (*cell.get()).clear();
+        *cell.get() = TraceList::new();
     });
 }
 
@@ -506,7 +503,7 @@ pub(super) fn try_mark_raw_root_addr(addr: usize, valid_ptrs: &ValidPointerSet) 
 pub(super) unsafe fn mark_field_into_worklist(
     val_bits: u64,
     valid_ptrs: &ValidPointerSet,
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
     proxy_trace_active: bool,
 ) -> bool {
     // `proxy_trace_active` is `super::full_trace::handle_trace_active()`, read by
@@ -526,7 +523,7 @@ pub(super) unsafe fn mark_field_into_worklist(
 pub(super) unsafe fn mark_decoded_field_into_worklist(
     ptr_val: usize,
     valid_ptrs: &ValidPointerSet,
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
     proxy_trace_active: bool,
 ) -> bool {
     mark_decoded_field_edge(ptr_val, valid_ptrs, worklist, proxy_trace_active).newly_marked
@@ -577,7 +574,7 @@ impl TraceFacts {
 pub(super) unsafe fn mark_decoded_field_edge(
     ptr_val: usize,
     valid_ptrs: &ValidPointerSet,
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
     proxy_trace_active: bool,
 ) -> EdgeMark {
     mark_decoded_field_edge_in(
@@ -609,7 +606,7 @@ pub(super) unsafe fn mark_decoded_field_edge_in(
     facts: &crate::pheap::EdgeFacts,
     ptr_val: usize,
     valid_ptrs: &ValidPointerSet,
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
     proxy_trace_active: bool,
 ) -> EdgeMark {
     if facts.marker {
@@ -624,7 +621,7 @@ unsafe fn marker_edge_step(
     facts: &crate::pheap::EdgeFacts,
     ptr_val: usize,
     valid_ptrs: &ValidPointerSet,
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
     proxy_trace_active: bool,
 ) -> EdgeMark {
     edge_step::<true>(facts, ptr_val, valid_ptrs, worklist, proxy_trace_active)
@@ -636,7 +633,7 @@ unsafe fn edge_step<const MARKER: bool>(
     facts: &crate::pheap::EdgeFacts,
     ptr_val: usize,
     valid_ptrs: &ValidPointerSet,
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
     proxy_trace_active: bool,
 ) -> EdgeMark {
     const NO_EDGE: EdgeMark = EdgeMark {
@@ -868,7 +865,7 @@ pub(super) fn try_mark_young_user_ptr_as_seed(
 /// by `O(young live set + RS roots)` instead of `O(all live)`.
 #[cfg(test)]
 pub(super) fn drain_trace_worklist<const DIAGNOSTICS: bool>(
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
     valid_ptrs: &ValidPointerSet,
 ) {
     drain_trace_worklist_inner::<DIAGNOSTICS>(worklist, valid_ptrs, false);
@@ -876,47 +873,34 @@ pub(super) fn drain_trace_worklist<const DIAGNOSTICS: bool>(
 
 #[cfg(test)]
 pub(super) fn drain_trace_worklist_inner<const DIAGNOSTICS: bool>(
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
     valid_ptrs: &ValidPointerSet,
     minor_only: bool,
 ) {
-    let mut cursor = 0;
-    while !drain_trace_worklist_step::<DIAGNOSTICS>(
-        worklist,
-        &mut cursor,
-        valid_ptrs,
-        minor_only,
-        usize::MAX,
-    ) {}
+    while !worklist.is_empty() {
+        drain_trace_worklist_step_remembering::<DIAGNOSTICS>(
+            worklist,
+            valid_ptrs,
+            minor_only,
+            usize::MAX,
+            None,
+        );
+    }
 }
 
-#[cfg(test)]
-pub(super) fn drain_trace_worklist_step<const DIAGNOSTICS: bool>(
-    worklist: &mut Vec<*mut GcHeader>,
-    cursor: &mut usize,
-    valid_ptrs: &ValidPointerSet,
-    minor_only: bool,
-    budget: usize,
-) -> bool {
-    drain_trace_worklist_step_impl::<DIAGNOSTICS, false>(
-        worklist, cursor, valid_ptrs, minor_only, budget, None,
-    )
-}
-
+/// Trace at most `budget` cells of the list, the longest waiting first; returns how many.
 pub(super) fn drain_trace_worklist_step_remembering<const DIAGNOSTICS: bool>(
-    worklist: &mut Vec<*mut GcHeader>,
-    cursor: &mut usize,
+    worklist: &mut TraceList,
     valid_ptrs: &ValidPointerSet,
     minor_only: bool,
     budget: usize,
     sticky: Option<&mut StickyRememberedSet>,
-) -> bool {
+) -> usize {
     // Choose once per drain, rather than adding a remembering-mode branch to
     // every young object in a minor's existing mark traversal.
     if let Some(sticky) = sticky {
         drain_trace_worklist_step_impl::<DIAGNOSTICS, true>(
             worklist,
-            cursor,
             valid_ptrs,
             minor_only,
             budget,
@@ -924,34 +908,31 @@ pub(super) fn drain_trace_worklist_step_remembering<const DIAGNOSTICS: bool>(
         )
     } else {
         drain_trace_worklist_step_impl::<DIAGNOSTICS, false>(
-            worklist, cursor, valid_ptrs, minor_only, budget, None,
+            worklist, valid_ptrs, minor_only, budget, None,
         )
     }
 }
 
 fn drain_trace_worklist_step_impl<const DIAGNOSTICS: bool, const REMEMBER: bool>(
-    worklist: &mut Vec<*mut GcHeader>,
-    cursor: &mut usize,
+    worklist: &mut TraceList,
     valid_ptrs: &ValidPointerSet,
     minor_only: bool,
     budget: usize,
     mut sticky: Option<&mut StickyRememberedSet>,
-) -> bool {
+) -> usize {
     let mut remaining = budget;
     // Read once per step: nothing a step runs begins or ends a trace, changes
     // the heap's mode or moves the reservation (see `TraceFacts`).
     let facts = TraceFacts::read();
-    let first = *cursor;
-    while remaining > 0 && *cursor < worklist.len() {
-        let header = worklist[*cursor];
+    while remaining > 0 {
+        let Some(header) = worklist.take() else { break };
         // #10182: the drain visits headers in queue order and each one is a
         // cold DRAM read on a heap larger than the cache (a 20 MB JSON tree);
         // start the read of the entry a few places ahead, as the copying
         // minor's drain already does. A prefetch cannot fault.
-        if let Some(&ahead) = worklist.get(*cursor + super::prefetch::PREFETCH_DISTANCE) {
+        if let Some(ahead) = worklist.ahead(super::prefetch::PREFETCH_DISTANCE - 1) {
             super::prefetch::prefetch_read(ahead as usize);
         }
-        *cursor += 1;
         #[cfg(perry_gc_instruments)]
         super::life_why::parent(header as usize);
         if facts.edge.parents {
@@ -973,8 +954,9 @@ fn drain_trace_worklist_step_impl<const DIAGNOSTICS: bool, const REMEMBER: bool>
         remaining -= 1;
     }
     // One cell per header taken (`pheap::note_traced_cell`).
-    facts.edge.note_traced_cells(*cursor - first);
-    *cursor >= worklist.len()
+    let taken = budget - remaining;
+    facts.edge.note_traced_cells(taken);
+    taken
 }
 
 /// In line: it is the body of the drain, once per cell.
@@ -983,7 +965,7 @@ fn trace_one_worklist_header<const DIAGNOSTICS: bool, const REMEMBER: bool>(
     facts: &TraceFacts,
     header: *mut GcHeader,
     valid_ptrs: &ValidPointerSet,
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
     minor_only: bool,
     sticky: Option<&mut StickyRememberedSet>,
 ) {
@@ -1093,7 +1075,7 @@ pub(super) unsafe fn trace_remembered_parent(
     facts: &TraceFacts,
     header: *mut GcHeader,
     valid_ptrs: &ValidPointerSet,
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
     due: &crate::pheap::DueSlots,
 ) -> bool {
     if let Some(new_user) = forwarded_user(header) {
@@ -1196,7 +1178,7 @@ pub(super) fn mark_block_persisting_arena_objects_remembering<const DIAGNOSTICS:
     valid_ptrs: &ValidPointerSet,
     mut sticky: Option<&mut StickyRememberedSet>,
 ) -> BlockPersistTraceStats {
-    let mut worklist: Vec<*mut GcHeader> = Vec::new();
+    let mut worklist = TraceList::new();
     let mut stats = BlockPersistTraceStats::default();
     loop {
         stats.iterations += 1;
@@ -1277,15 +1259,15 @@ pub(super) fn mark_block_persisting_arena_objects_remembering<const DIAGNOSTICS:
         // requiring another round to pick them up (but only within the
         // recent window — old blocks' newly-traced marks don't re-enter
         // the block-persist pump).
-        let mut cursor = 0;
-        while !drain_trace_worklist_step_remembering::<DIAGNOSTICS>(
-            &mut worklist,
-            &mut cursor,
-            valid_ptrs,
-            false,
-            usize::MAX,
-            sticky.as_deref_mut(),
-        ) {}
+        while !worklist.is_empty() {
+            drain_trace_worklist_step_remembering::<DIAGNOSTICS>(
+                &mut worklist,
+                valid_ptrs,
+                false,
+                usize::MAX,
+                sticky.as_deref_mut(),
+            );
+        }
     }
     stats
 }
@@ -1298,7 +1280,7 @@ pub(super) fn mark_block_persisting_arena_objects_remembering<const DIAGNOSTICS:
 pub(super) unsafe fn trace_array(
     user_ptr: *mut u8,
     valid_ptrs: &ValidPointerSet,
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
 ) {
     // Issue #233: a runtime-installed FORWARDED flag (from
     // js_array_grow) means this user_ptr's first 8 bytes hold the
@@ -1327,7 +1309,7 @@ pub(super) unsafe fn trace_array(
 pub(super) unsafe fn trace_object(
     user_ptr: *mut u8,
     valid_ptrs: &ValidPointerSet,
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
 ) {
     let header = (user_ptr as *const u8).sub(GC_HEADER_SIZE) as *mut GcHeader;
     trace_heap_rewrite_slots::<{ cfg!(test) }>(header, valid_ptrs, worklist);
@@ -1341,7 +1323,7 @@ pub(super) unsafe fn trace_object(
 pub(super) unsafe fn trace_closure(
     user_ptr: *mut u8,
     valid_ptrs: &ValidPointerSet,
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
 ) {
     let header = (user_ptr as *const u8).sub(GC_HEADER_SIZE) as *mut GcHeader;
     trace_heap_rewrite_slots::<{ cfg!(test) }>(header, valid_ptrs, worklist);

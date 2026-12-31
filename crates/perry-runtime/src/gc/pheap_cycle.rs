@@ -388,7 +388,7 @@ pub(super) fn young_roots(valid_ptrs: &super::mark::ValidPointerSet) {
         pinned
     });
     let (skip_all, skip_large) = (sabotage(SABOTAGE_REMEMBERED), sabotage(SABOTAGE_DIRTY));
-    let mut reached: Vec<*mut GcHeader> = Vec::new();
+    let mut reached = TraceList::new();
     // Read once for every remembered parent (see `mark::TraceFacts`).
     let mut facts = super::mark::TraceFacts::read();
     // R-START-OWN-SLOTS: the slots of a remembered parent give a starting cycle

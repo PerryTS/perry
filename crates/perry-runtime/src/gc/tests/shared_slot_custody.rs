@@ -60,7 +60,7 @@ fn full_mark_does_not_remember_one_shared_keys_word_for_every_carrier() {
         let mut shared_words = 0;
         let mut sticky = StickyRememberedSet::default();
         let valid = ValidPointerSet::new();
-        let mut worklist = Vec::new();
+        let mut worklist = TraceList::new();
         for header in headers {
             visit_gc_rewrite_slots::<{ cfg!(test) }>(header, |slot| {
                 if slot.slot == keys_slot {

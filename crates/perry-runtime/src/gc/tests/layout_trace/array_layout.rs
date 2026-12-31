@@ -33,14 +33,14 @@ fn test_layout_mask_overflow_fields_and_array_grow_transfer() {
         assert_eq!(test_layout_pointer_slot_count(spill, 9), None);
     }
     let valid_ptrs = ValidPointerSet::new();
-    let mut worklist = Vec::new();
+    let mut worklist = TraceList::new();
     unsafe {
         trace_object(obj as *mut u8, &valid_ptrs, &mut worklist);
         // #6812 spill: the overflow value is no longer owner-adjacent — the
         // chain is obj → meta record → spill buffer → child, so drain the
         // worklist exactly like production marking does instead of relying
         // on a single hop.
-        while let Some(queued) = worklist.pop() {
+        while let Some(queued) = worklist.take() {
             let user = (queued as *mut u8).add(crate::gc::GC_HEADER_SIZE);
             trace_object(user, &valid_ptrs, &mut worklist);
         }

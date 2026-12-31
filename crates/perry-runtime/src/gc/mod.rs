@@ -141,7 +141,9 @@ mod layout_slot_visit;
 pub use layout::*;
 use layout_slot_visit::*;
 mod mark;
+pub(crate) mod trace_list;
 pub(crate) use mark::*;
+use trace_list::TraceList;
 mod barrier;
 pub use barrier::*;
 /// #7630: the runtime slot-store helpers, split from `barrier.rs` (2000-line cap).

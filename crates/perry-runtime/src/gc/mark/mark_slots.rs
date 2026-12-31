@@ -6,7 +6,7 @@ use crate::pheap::DueSlots;
 pub(in crate::gc) unsafe fn trace_heap_rewrite_slots<const DIAGNOSTICS: bool>(
     header: *mut GcHeader,
     valid_ptrs: &ValidPointerSet,
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
 ) {
     trace_heap_rewrite_slots_in::<DIAGNOSTICS>(&TraceFacts::read(), header, valid_ptrs, worklist);
 }
@@ -16,7 +16,7 @@ pub(in crate::gc) unsafe fn trace_heap_rewrite_slots_in<const DIAGNOSTICS: bool>
     facts: &TraceFacts,
     header: *mut GcHeader,
     valid_ptrs: &ValidPointerSet,
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
 ) {
     trace_heap_rewrite_slots_impl::<DIAGNOSTICS, false, false, Every>(
         facts, header, valid_ptrs, worklist, None, KEEP_OFF, Every,
@@ -44,7 +44,7 @@ pub(in crate::gc) unsafe fn trace_heap_rewrite_slots_keeping<const DIAGNOSTICS: 
     facts: &TraceFacts,
     header: *mut GcHeader,
     valid_ptrs: &ValidPointerSet,
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
     due: &DueSlots,
 ) -> bool {
     let keep = (due.lo, due.hi);
@@ -95,7 +95,7 @@ pub(in crate::gc) unsafe fn trace_heap_rewrite_slots_remembering<const DIAGNOSTI
     facts: &TraceFacts,
     header: *mut GcHeader,
     valid_ptrs: &ValidPointerSet,
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
     sticky: Option<&mut StickyRememberedSet>,
 ) {
     if let Some(sticky) = sticky {
@@ -183,7 +183,7 @@ unsafe fn trace_heap_rewrite_slots_impl<
     facts: &TraceFacts,
     header: *mut GcHeader,
     valid_ptrs: &ValidPointerSet,
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
     mut sticky: Option<&mut StickyRememberedSet>,
     keep: (usize, usize),
     slots: S,
@@ -444,7 +444,7 @@ unsafe fn trace_decoded_slot<const REMEMBER: bool, const HANDLES: bool>(
     slot: GcMutableSlot,
     bits: u64,
     valid_ptrs: &ValidPointerSet,
-    worklist: &mut Vec<*mut GcHeader>,
+    worklist: &mut TraceList,
     sticky: &mut Option<&mut StickyRememberedSet>,
     old_parent: bool,
     keep: (usize, usize),

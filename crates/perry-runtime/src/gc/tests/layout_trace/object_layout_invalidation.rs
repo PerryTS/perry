@@ -174,7 +174,7 @@ fn test_heap_child_iterator_all_f64_lane_object_yields_no_child_slots() {
     assert_eq!(test_heap_child_slot_count(obj as *mut u8), 0);
 
     let valid_ptrs = ValidPointerSet::new();
-    let mut worklist = Vec::new();
+    let mut worklist = TraceList::new();
     test_reset_trace_slot_reads();
     unsafe {
         trace_object(obj as *mut u8, &valid_ptrs, &mut worklist);
