@@ -50,6 +50,17 @@ use text_gates::{
 #[path = "feature_detect/computed_members.rs"]
 mod computed_members;
 
+/// Does this module import a value from `"bun"` or a `"bun:*"` module? The
+/// `Bun` global does not count: a module that also runs on Node names it
+/// behind a `typeof Bun` test, which is false without `--platform bun`.
+pub(crate) fn module_uses_bun(module: &perry_hir::Module) -> bool {
+    module.imports.iter().any(|import| {
+        !import.type_only
+            && !import.runtime_erased
+            && (import.source == "bun" || import.source.starts_with("bun:"))
+    })
+}
+
 /// Select features after CJS open arms have been resolved, retaining the full
 /// graph for the detector's imported-enum and other producer facts.
 ///

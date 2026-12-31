@@ -106,7 +106,9 @@ pub(crate) use expr_member::{
     private_storage_property, unwrap_transparent, wrap_private_guard,
 };
 mod expr_misc;
+mod import_meta_bun_names;
 pub(crate) use expr_misc::drop_super_value;
+pub use import_meta_bun_names::{set_import_meta_bun_names, take_import_meta_bun_names_missed};
 /// The Web constructors exported by node:buffer and the argument index
 /// of their options dictionary. A bare global is a live property read,
 /// while a resolved module export holds the intrinsic.

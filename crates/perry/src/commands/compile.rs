@@ -69,6 +69,7 @@ mod huge_pages;
 mod i18n_emit;
 mod import_consts;
 mod import_cycles;
+mod import_meta_bun_names;
 mod incr_verify;
 mod init_order;
 mod kept_answers;

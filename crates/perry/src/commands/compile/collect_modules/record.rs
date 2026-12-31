@@ -897,6 +897,7 @@ fn settings(config: WalkConfig<'_>) -> Digest {
         cache_root,
         cache_dir,
         bun_platform,
+        import_meta_bun_names,
         native_browser_code_type,
         define,
         parsed_defines,
@@ -938,12 +939,13 @@ fn settings(config: WalkConfig<'_>) -> Digest {
         cross_module_class_accessors: _,
         export_prunes,
     } = config;
-    let parts: [&dyn Debug; 40] = [
+    let parts: [&dyn Debug; 41] = [
         &project_root,
         &entry_canonical,
         &cache_root,
         &cache_dir,
         &bun_platform,
+        &import_meta_bun_names,
         &native_browser_code_type,
         &sorted(define),
         &parsed_defines,
