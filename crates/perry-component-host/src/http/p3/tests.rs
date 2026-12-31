@@ -490,7 +490,16 @@ fn p3_http_persistent_driver_cancellation_retires_store_and_releases_native_admi
         assert!(block_on(poll_once(&mut driver)).unwrap().is_err());
         assert!(client.call("", "absent", &[]).is_err());
         drop(peer);
-        let pending = server.accept().unwrap();
+        // The driver thread ends the cancelled exchange after `drop` returns.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let pending = loop {
+            match server.accept() {
+                Err(Error::ConnectionLimitReached) if std::time::Instant::now() < deadline => {
+                    std::thread::yield_now();
+                }
+                pending => break pending.unwrap(),
+            }
+        };
         drop(pending);
     });
 }

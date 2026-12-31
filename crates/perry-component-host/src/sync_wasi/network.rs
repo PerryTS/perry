@@ -48,7 +48,7 @@ impl From<native_io::Error> for SocketError {
     fn from(e: native_io::Error) -> Self {
         use perry_abi::component_io as a;
         if e.0.os != 0 {
-            return std::io::Error::from_raw_os_error(e.0.os).into();
+            return perry_component_io::os_error(e.0.os).into();
         }
         Self::Code(match e.0.kind {
             a::ERR_UNSUPPORTED => ErrorCode::NotSupported,
