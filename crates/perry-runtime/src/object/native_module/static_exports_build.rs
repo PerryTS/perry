@@ -40,6 +40,9 @@ pub fn emit(out: &Path) {
                 "v8" if property == "GCProfiler" || property.ends_with("erializer") => {
                     "crate::node_v8::attach_v8_constructor".to_string()
                 }
+                "bun" if matches!(property, "hash" | "plugin") => {
+                    "super::callable_exports::nm_attach_bun".to_string()
+                }
                 _ => "no_decoration".to_string(),
             };
             let constructor = match bucket {

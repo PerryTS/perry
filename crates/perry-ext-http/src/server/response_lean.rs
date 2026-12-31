@@ -235,7 +235,7 @@ pub(crate) fn write_head(handle: i64, status: f64, arg2: i64, arg3: i64) -> Opti
 
 fn push_date(head: &mut Vec<u8>) {
     head.extend_from_slice(b"Date: ");
-    head.extend_from_slice(httpdate::fmt_http_date(std::time::SystemTime::now()).as_bytes());
+    super::http_date::with_now(|text| head.extend_from_slice(text.as_bytes()));
     head.extend_from_slice(b"\r\n");
 }
 

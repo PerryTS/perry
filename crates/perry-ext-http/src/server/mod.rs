@@ -62,6 +62,7 @@ pub(crate) mod http2_server;
 mod http2_session_settings;
 pub(crate) mod http2_settings;
 mod http2_stream_props;
+mod http_date;
 mod https_server;
 // #10428: runtime callback for http/https/http2 exports used as values.
 mod http_server;

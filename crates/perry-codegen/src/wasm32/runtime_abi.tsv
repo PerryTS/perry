@@ -53,6 +53,7 @@ js_argon2_verify	ptr	i64,i64,i64
 js_arguments_bundle_call_spread	f64	f64,f64,i64,f64,f64
 js_arguments_bundle_get_slow	f64	f64,f64,f64,ptr,i32s
 js_arguments_bundle_index_get	f64	f64,f64
+js_arguments_bundle_values	void	f64,i32u,ptr
 js_arguments_call_spread	f64	f64,f64,i64,f64,f64
 js_arguments_forward_apply	f64	f64,f64,f64,f64
 js_arguments_length_value	f64	f64
@@ -1815,7 +1816,6 @@ js_handle_bag_holds_only_listeners	i32s	ptr
 js_handle_clear_side_tables	void	i64
 js_handle_count	i64	
 js_handle_method_dispatch	f64	i64,ptr,usize,ptr,usize
-js_handle_own_property_names_dispatch	f64	i64
 js_handle_property_dispatch	f64	i64,ptr,usize
 js_handle_property_set_dispatch	void	i64,ptr,usize,f64
 js_handle_prototype_dispatch	f64	i64,bool
@@ -3606,7 +3606,6 @@ js_register_global_headers_prototype	void	ptr
 js_register_handle_method_dispatch	void	ptr
 js_register_handle_method_dispatch_extension	void	ptr
 js_register_handle_method_missing_probe	void	ptr
-js_register_handle_own_property_names_dispatch	void	ptr
 js_register_handle_property_dispatch	void	ptr
 js_register_handle_property_dispatch_extension	void	ptr
 js_register_handle_property_set_dispatch	void	ptr

@@ -97,6 +97,7 @@ pub(crate) fn bind_inline_constructor_params(
         params,
         None,
         crate::codegen::arguments::ArgumentsCallee::Undefined,
+        None,
     );
 
     saved

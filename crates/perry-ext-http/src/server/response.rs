@@ -392,7 +392,7 @@ impl ResponseState {
         if self.send_date && !self.native_headers.contains_key("date") {
             out.push((
                 "Date".to_string(),
-                httpdate::fmt_http_date(std::time::SystemTime::now()),
+                crate::server::http_date::with_now(str::to_string),
             ));
         }
         out

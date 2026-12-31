@@ -413,7 +413,7 @@ pub(crate) fn select_closures(hir: &perry_hir::Module, cm: &mut CrossModuleCtx) 
             || (!*is_arrow
                 && !*captures_new_target
                 && perry_hir::analysis::body_reads_new_target(body))
-            || super::arguments::reads_only_argument_count(params, body)
+            || super::arguments::argument_slot(params, body).is_some()
             || cm.async_step_closures.contains(&id)
             || cm.local_generator_funcs.contains(&id)
             || cm.region_closures.contains(&id)

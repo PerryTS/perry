@@ -444,7 +444,19 @@ pub(crate) unsafe extern "C" fn js_to_primitive(value: f64, hint: i32) -> f64 {
     if crate::object::class_ref_id(value).is_some() {
         return crate::value::to_string::class_ref_to_primitive(value, hint);
     }
+    let hint_name: &[u8] = match hint {
+        1 => b"number",
+        2 => b"string",
+        _ => b"default",
+    };
     let bits = value.to_bits();
+    // A native handle is an object whose payload is an id: only its own and
+    // inherited `@@toPrimitive` applies, none of the address probes below.
+    if crate::value::JSValue::from_bits(bits).is_handle() {
+        return crate::value::to_string_class_ref::custom_to_primitive(value, hint_name)
+            .primitive_or_throw()
+            .unwrap_or_else(|| value_handle.get_nanbox_f64());
+    }
     let tag = bits & 0xFFFF_0000_0000_0000;
     if tag != POINTER_TAG {
         return value;
@@ -480,12 +492,7 @@ pub(crate) unsafe extern "C" fn js_to_primitive(value: f64, hint: i32) -> f64 {
     // A Date runs `@@toPrimitive` like any object: an own or subclass method
     // answers; the built-in `Date.prototype[@@toPrimitive]` is recognised in
     // `custom_to_primitive` and runs OrdinaryToPrimitive without a call.
-    let hint: &[u8] = match hint {
-        1 => b"number",
-        2 => b"string",
-        _ => b"default",
-    };
-    crate::value::to_string_class_ref::custom_to_primitive(value_handle.get_nanbox_f64(), hint)
+    crate::value::to_string_class_ref::custom_to_primitive(value_handle.get_nanbox_f64(), hint_name)
         .primitive_or_throw()
         .unwrap_or_else(|| value_handle.get_nanbox_f64())
 }
