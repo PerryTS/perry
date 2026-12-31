@@ -1448,7 +1448,7 @@ pub(super) unsafe fn young_scanned(h: *mut Heap, header: usize) {
     if !(*h).judge
         && crate::gc_type_is_object!(cell.obj_type)
         && cell.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
-        && crate::object::shapes::cmark_row_given(header + HEADER)
+        && crate::object::shapes::cmark_object_row(header + HEADER).0
         && !crate::weakref::is_weak_holder_header(header as *mut _)
     {
         return;

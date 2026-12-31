@@ -43,14 +43,6 @@ pub(crate) unsafe fn cmark_object_row(user: usize) -> (bool, usize) {
     };
     (row.flags() & NOTES == NOTES, slots)
 }
-/// R-ROW-ONCE alone.
-///
-/// # Safety
-/// As [`cmark_object_row`].
-#[inline(always)]
-pub(crate) unsafe fn cmark_row_given(user: usize) -> bool {
-    cmark_object_row(user).0
-}
 #[cold]
 #[inline(never)]
 unsafe fn arguments_slots(
