@@ -1102,7 +1102,8 @@ fn raw_native_handles_decline_heap_probes_and_keep_named_dispatch() {
 #[test]
 fn an_inherited_hop_matches_the_probe_atom_by_identity_and_other_words_by_bytes() {
     let _no_gc = crate::gc::GcSuppressScope::new();
-    let names = ["alphaKey", "betaKey", "gammaKey", "deltaKey"];
+    // Names of one length and one last byte: no other are compared by bytes.
+    let names = ["alphaKey", "bravoKey", "gammaKey", "deltaKey"];
     let prototype = js_object_alloc(0, 0);
     for (i, name) in names.iter().enumerate() {
         js_object_set_field_by_name(prototype, key(name), i as f64);

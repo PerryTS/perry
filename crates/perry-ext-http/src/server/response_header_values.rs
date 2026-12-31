@@ -13,7 +13,7 @@ use perry_ffi::{
 use std::collections::HashMap;
 
 /// Up to this many names are searched in place; more get the index.
-const SCANNED_NAMES: usize = 16;
+const SCANNED_NAMES: usize = 64;
 
 #[derive(Default)]
 pub(crate) struct HeaderFields {
@@ -1058,7 +1058,7 @@ mod header_fields_tests {
 
     #[test]
     fn few_and_many_names_are_found() {
-        for count in [1, 15, 16, 17, 40] {
+        for count in [1, 40, 64, 65, 90] {
             let mut fields = HeaderFields::default();
             let mut names: Vec<String> = (0..count).map(|i| format!("X-Name-{i}")).collect();
             for (i, name) in names.iter().enumerate() {
