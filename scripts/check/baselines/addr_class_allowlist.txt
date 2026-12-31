@@ -220,3 +220,4 @@ crates/perry-runtime/src/arena/pinned.rs | let header = cell as *mut GcHeader; |
 crates/perry-runtime/src/pheap/audit_held.rs | *(header as *const crate::gc::GcHeader) | `cell.header` is the header address of an allocated cell the page rows resolved, never a NaN-box payload.
 crates/perry-runtime/src/pheap/cmark/plain.rs | let cell = &*(header as *const GcHeader); | The marker's own stack, as in pheap/cmark.rs: a popped header is an allocated cell start.
 crates/perry-runtime/src/pheap/cmark.rs | (*(header as *const crate::gc::GcHeader)) | The marker's own stack: `header` was found as an allocated cell start by the page rows or the malloc registry before it was pushed, never taken from a NaN-box payload unchecked.
+crates/perry-runtime/src/pheap/cmark/check.rs | (*(header as *const crate::gc::GcHeader)) | `is_cell_start` just above proved `header` the start of an allocated cell of this heap.
